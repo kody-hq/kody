@@ -64,7 +64,19 @@ export function listenForAccountChanges(onLeave: AccountChangeListener) {
 		typeof BroadcastChannel === 'undefined'
 			? undefined
 			: new BroadcastChannel(channelName)
-	const listener = { channel, onLeave }
+	const listener = {
+		channel,
+		onLeave: (navigation: AccountNavigation) => {
+			// A faster tab can announce the same change as it reloads. Once
+			// we're leaving, that reply must not interrupt our own redirect.
+			stopListening()
+			onLeave(navigation)
+		},
+	}
+	function stopListening() {
+		if (browser === listener) browser = undefined
+		channel?.close()
+	}
 	browser = listener
 	channel?.addEventListener('message', ({ data }) => {
 		// Ordinary sign-out leaves unrelated tabs alone. An embedded app can
@@ -76,8 +88,5 @@ export function listenForAccountChanges(onLeave: AccountChangeListener) {
 			return
 		reloadAfterAccountChange()
 	})
-	return () => {
-		if (browser === listener) browser = undefined
-		channel?.close()
-	}
+	return stopListening
 }

@@ -594,18 +594,29 @@ test('a password reset in another tab closes the previous account’s active and
 		await openPasswordResetLink(other, second.email)
 		expect(frames.every((frame) => !frame.isDetached())).toBe(true)
 		await other.getByLabel('New password').fill('new-test-password')
-		// The reset itself must close both apps even if the account page
-		// hasn't loaded the scripts that announce a change to other tabs.
-		const hydration = await pauseHydration(other)
+		// Let the apps tab receive the account change and announce it again
+		// before the reset tab can finish its redirect.
+		const landing = createRequestGate()
+		await other.route('**/account', async (route) => {
+			await landing.promise
+			await route.continue()
+		})
 		try {
-			await other.getByRole('button', { name: 'Update password' }).click()
-			await other.waitForURL(/\/account$/, { waitUntil: 'commit' })
-			await expect
-				.poll(() => frames.every((frame) => frame.isDetached()))
-				.toBe(true)
+			await Promise.all([
+				page.waitForEvent(
+					'framenavigated',
+					(frame) => frame === page.mainFrame(),
+				),
+				other
+					.getByRole('button', { name: 'Update password' })
+					.click({ noWaitAfter: true }),
+			])
+			await waitForClientHydration(page)
+			expect(frames.every((frame) => frame.isDetached())).toBe(true)
 		} finally {
-			hydration.resolve()
+			landing.resolve()
 		}
+		await expect(other).toHaveURL(/\/account$/)
 		await expect(other.getByTestId('account-username')).toContainText(
 			second.username,
 		)

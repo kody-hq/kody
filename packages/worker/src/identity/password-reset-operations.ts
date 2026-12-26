@@ -473,14 +473,14 @@ export async function confirmWebsitePasswordReset({
 		{ issuedAt: result.changedAtMs + 1 },
 	)
 	// The password was saved even if another tab changed accounts first.
-	if (!cookies)
-		return authOperationResult({
-			ok: true,
-			requiresSignIn: true,
-			redirectTo: completedAccountSignInPath('password_reset_sign_in'),
-		})
 	return authOperationResult(
-		{ ok: true, redirectTo: '/account' },
+		{
+			ok: true,
+			requiresSignIn: !cookies,
+			redirectTo: cookies
+				? '/account'
+				: completedAccountSignInPath('password_reset_sign_in'),
+		},
 		{ headers: appendSessionCookies(new Headers(), cookies) },
 	)
 }

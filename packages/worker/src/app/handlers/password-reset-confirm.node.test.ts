@@ -109,7 +109,11 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	})
 
 	expect(response.status).toBe(200)
-	expect(response.data).toEqual({ ok: true, redirectTo: '/account' })
+	expect(response.data).toEqual({
+		ok: true,
+		requiresSignIn: false,
+		redirectTo: '/account',
+	})
 	const cookie = response.headers.get('Set-Cookie')
 	expect(cookie).toMatch(/^__Host-kody_session=/)
 	expect(cookie).toContain('Secure')
@@ -234,7 +238,11 @@ test.each(['current', 'replaced'])(
 				await verifyPassword('brand-new-password', targetUser.password_hash),
 			).toBe(true)
 		} else {
-			expect(response.data).toEqual({ ok: true, redirectTo: '/account' })
+			expect(response.data).toEqual({
+				ok: true,
+				requiresSignIn: false,
+				redirectTo: '/account',
+			})
 			const auth = await loadResolvedRequestAuth(
 				request(response.headers.getSetCookie()),
 				env,
