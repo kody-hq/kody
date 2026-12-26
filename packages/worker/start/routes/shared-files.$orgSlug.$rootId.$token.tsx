@@ -41,7 +41,7 @@ import {
 	workspaceMarkdownCss,
 	workspaceProse,
 } from '../pages/workspace-prose.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+import { spacing, typography } from '#universal/styles/tokens.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { documentHead } from '../components/document-head.ts'
 const PageEditor = lazy(() =>
@@ -505,7 +505,19 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+			<pre
+				css={{
+					margin: 0,
+					// The same side gutter as the header above, at both widths.
+					padding: spacing.lg,
+					'@media(max-width:600px)': { padding: spacing.md },
+					fontFamily: typography.fontFamilyMono,
+					fontSize: typography.fontSize.sm,
+					lineHeight: 1.6,
+					whiteSpace: 'pre-wrap',
+					overflowWrap: 'anywhere',
+				}}
+			>
 				{file.content}
 			</pre>
 		)
@@ -527,6 +539,8 @@ function PublicPreview({
 				content={file.encoding === 'base64' ? undefined : file.content}
 				assetUrl={src}
 				inline={depth > 0}
+				// The page header has the download; an embed has no header of its own.
+				hideDownload={depth === 0}
 			/>
 		</div>
 	)

@@ -65,44 +65,56 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	resolveSavedPackageRef: vi.fn(),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async (input: { sourceId: string }) => ({
-		manifest:
-			input.sourceId === 'src-1'
-				? {
-						name: '@owner/sentry-bridge',
-						exports: { './handle-sentry-webhook': './src/sentry.ts' },
-						kody: {
-							id: 'sentry-bridge',
-							webhooks: [{ name: 'sentry', export: './handle-sentry-webhook' }],
+vi.mock('#worker/package-registry/source.ts', async () => {
+	const { loadManifestsOneByOne } =
+		await import('#worker/test-support/package-manifest-mocks.ts')
+	const loadPackageManifestBySourceId = vi.fn(
+		async (input: { sourceId: string }) => ({
+			manifest:
+				input.sourceId === 'src-1'
+					? {
+							name: '@owner/sentry-bridge',
+							exports: { './handle-sentry-webhook': './src/sentry.ts' },
+							kody: {
+								id: 'sentry-bridge',
+								webhooks: [
+									{ name: 'sentry', export: './handle-sentry-webhook' },
+								],
+							},
+						}
+					: {
+							name: '@owner/raycast',
+							exports: {
+								'./list-commands': './src/list-commands.ts',
+								'./run': './src/run.ts',
+							},
+							kody: {
+								id: 'raycast',
+								webhooks: [
+									{
+										name: 'list-commands',
+										export: './list-commands',
+										responseMode: 'sync',
+										inputMode: 'params',
+									},
+									{
+										name: 'run',
+										export: './run',
+										responseMode: 'sync',
+										inputMode: 'params',
+									},
+								],
+							},
 						},
-					}
-				: {
-						name: '@owner/raycast',
-						exports: {
-							'./list-commands': './src/list-commands.ts',
-							'./run': './src/run.ts',
-						},
-						kody: {
-							id: 'raycast',
-							webhooks: [
-								{
-									name: 'list-commands',
-									export: './list-commands',
-									responseMode: 'sync',
-									inputMode: 'params',
-								},
-								{
-									name: 'run',
-									export: './run',
-									responseMode: 'sync',
-									inputMode: 'params',
-								},
-							],
-						},
-					},
-	})),
-}))
+		}),
+	)
+	return {
+		loadPackageManifestBySourceId,
+		loadPackageManifestsBySourceIds: loadManifestsOneByOne(
+			loadPackageManifestBySourceId,
+		),
+	}
+})
 
 function createEnv() {
 	const sqlite = new DatabaseSync(':memory:')

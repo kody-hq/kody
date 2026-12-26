@@ -8,6 +8,8 @@ import {
 } from '#start/server/file-invitations'
 import { AccountManagementShell } from '../pages/account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Alert } from '../components/alert.tsx'
+import { Stack } from '../components/layout.tsx'
 export const Route = createFileRoute('/files/invites/$token')({
 	staticData: { sessionVerification: 'page-data' },
 	preload: false,
@@ -66,9 +68,18 @@ function Page() {
 					)}
 				</>
 			) : (
-				<p>{offer.message}</p>
+				<Stack gap="md" align="start">
+					<Alert tone="warning">{offer.message}</Alert>
+					<Button href="/" variant="secondary" size="md">
+						Go to Kody
+					</Button>
+				</Stack>
 			)}
-			{message && <p role="status">{message}</p>}
+			{message && (
+				<Alert tone="error" role="alert">
+					{message}
+				</Alert>
+			)}
 		</AccountManagementShell>
 	)
 }

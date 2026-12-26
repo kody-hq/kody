@@ -92,7 +92,8 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 		exact: true,
 	})
 	await addPeople.fill('Wri')
-	await panel.getByRole('option', { name: 'Writers', exact: true }).click()
+	// The suggestion says it is a team, since a person can share the name.
+	await panel.getByRole('option', { name: /^Writers\s*Team$/ }).click()
 	await panel.getByRole('button', { name: 'Share', exact: true }).click()
 	const writers = panel.getByLabel('Access for Writers', { exact: true })
 	await expect(writers).toHaveValue('read')
@@ -188,6 +189,14 @@ test('inherited access and asset URLs stay collapsed until opened', async ({
 	).toHaveText('Inherit access from Plans')
 	const inherited = panel.getByText('Inherited from Plans (2 people and teams)')
 	await expect(inherited).toBeVisible()
+	// Both use the shared disclosure look: a drawn chevron, no browser marker.
+	for (const summary of [
+		inherited,
+		panel.getByText('Advanced: asset URLs', { exact: true }),
+	]) {
+		await expect(summary).toHaveCSS('list-style-type', 'none')
+		await expect(summary).toHaveCSS('display', 'flex')
+	}
 	const sam = panel.getByRole('listitem').filter({ hasText: 'Sam' })
 	await expect(sam).toBeHidden()
 	await inherited.click()
@@ -226,6 +235,9 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 	await expect(storedLink).toHaveAttribute('aria-checked', 'false')
 	await expect(storedLink).toBeDisabled()
 	await page.goto('https://permissions.test/?readonly')
+	await expect(page.getByRole('note')).toContainText(
+		'only someone who can manage it can change who has access',
+	)
 	await expect(
 		page.getByRole('combobox', { name: 'General access', exact: true }),
 	).toBeDisabled()

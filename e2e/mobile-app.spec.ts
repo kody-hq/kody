@@ -185,6 +185,9 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 		page.getByRole('heading', { name: /available in the app/ }),
 	).toBeVisible()
 
+	// Leave first: a request still running on /pricing would come back signed out
+	// and reload that page, cancelling the visit to /login.
+	await page.goto('about:blank')
 	await page.context().clearCookies()
 	await page.goto('/login')
 	await waitForClientHydration(page)
