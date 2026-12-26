@@ -20,9 +20,44 @@ test('active needs both the hostname and the certificate', () => {
 		}),
 	).toEqual({ state: 'active', reason: null })
 	expect(
-		describePackageAppCustomDomainStatus({ ...base, hostnameStatus: 'active' })
-			.reason,
+		describePackageAppCustomDomainStatus({
+			...base,
+			hostnameStatus: 'active',
+			sslValidationRecords: [{ type: 'txt' }],
+		}).reason,
 	).toMatch(/certificate validation TXT/)
+	const httpPending = describePackageAppCustomDomainStatus({
+		...base,
+		hostnameStatus: 'active',
+		sslValidationRecords: [{ type: 'http' }, { type: 'http' }],
+	})
+	expect(httpPending).toMatchObject({
+		state: 'pending',
+		reason: expect.stringMatching(/HTTP certificate validation/i),
+	})
+	expect(httpPending.reason).toMatch(/No extra DNS record is needed/i)
+	expect(httpPending.reason).not.toMatch(/TXT/)
+	const unknownPending = describePackageAppCustomDomainStatus({
+		...base,
+		hostnameStatus: 'active',
+		sslValidationRecords: [],
+	})
+	expect(unknownPending).toMatchObject({
+		state: 'pending',
+		reason: expect.stringMatching(/finish certificate validation/i),
+	})
+	expect(unknownPending.reason).not.toMatch(/TXT/)
+	const httpTimeout = describePackageAppCustomDomainStatus({
+		...base,
+		hostnameStatus: 'active',
+		needsAttentionAt: '2026-10-20T00:00:00.000Z',
+		sslValidationRecords: [{ type: 'http' }],
+	})
+	expect(httpTimeout).toMatchObject({
+		state: 'needs_attention',
+		reason: expect.stringMatching(/48 hours.*HTTP certificate validation/i),
+	})
+	expect(httpTimeout.reason).not.toMatch(/TXT/)
 })
 
 test('pending explains what Cloudflare is waiting on, preferring its own error', () => {
