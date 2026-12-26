@@ -75,12 +75,10 @@ function selectAutomaticMemories<
 
 async function loadAutomaticMemories(input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
-	callerContext: McpCallerContext
 	userId: OwnerId
 	query: string
 	conversationId: string
 	limit?: number
-	acknowledgeSurfaced?: boolean
 	embedText?: EmbedTextFn
 	minVectorScore?: number
 }) {
@@ -89,10 +87,6 @@ async function loadAutomaticMemories(input: {
 		userId: input.userId,
 		// Auto-surface reads only the person's own personal org, which they own.
 		scope: { kind: 'all' },
-		storageContext: {
-			sessionId: input.callerContext.storageContext?.sessionId ?? null,
-			appId: input.callerContext.storageContext?.appId ?? null,
-		},
 		query: input.query,
 		conversationId: input.conversationId,
 		// Default search already returns 5; keep at least n=2 plus overscan so a
@@ -126,7 +120,6 @@ export async function loadRelevantMemoriesForTool(input: {
 		constraints?: Array<string>
 	} | null
 	limit?: number
-	acknowledgeSurfaced?: boolean
 	embedText?: EmbedTextFn
 }): Promise<MemoryToolSummary | null> {
 	const userId = automaticMemoryOwner(input.callerContext)
@@ -135,12 +128,10 @@ export async function loadRelevantMemoriesForTool(input: {
 	if (!retrievalQuery) return null
 	const result = await loadAutomaticMemories({
 		env: input.env,
-		callerContext: input.callerContext,
 		userId,
 		query: retrievalQuery,
 		conversationId: input.conversationId,
 		limit: input.limit,
-		acknowledgeSurfaced: input.acknowledgeSurfaced,
 		minVectorScore: searchMemorySurfaceMinVectorScore,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
@@ -180,7 +171,6 @@ export async function surfaceToolMemories(input: {
 	if (!retrievalQuery) return null
 	const result = await loadAutomaticMemories({
 		env: input.env,
-		callerContext: input.callerContext,
 		userId,
 		query: retrievalQuery,
 		conversationId: input.conversationId,

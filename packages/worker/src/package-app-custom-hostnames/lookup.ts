@@ -52,31 +52,6 @@ export function isPackageAppCustomHostnameVerified(row: {
 	return row.hostnameStatus === 'active' && row.sslStatus === 'active'
 }
 
-export type PackageAppCustomHostnameCandidate = {
-	hostname: string
-	hostnameStatus: string
-	sslStatus: string
-}
-
-/**
- * Primary custom hostname for Open app / public hosted URLs.
- *
- * Only fully verified rows (hostname and certificate both `active`). Pending
- * and needs-attention hostnames never win. When more than one verified
- * hostname exists, pick the lexicographically smallest hostname so the choice
- * is stable across syncs.
- */
-export function pickPrimaryVerifiedAppCustomHostname(
-	candidates: ReadonlyArray<PackageAppCustomHostnameCandidate>,
-): string | null {
-	const verified = candidates
-		.filter((row) => isPackageAppCustomHostnameVerified(row))
-		.map((row) => row.hostname.trim().toLowerCase())
-		.filter(Boolean)
-		.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-	return verified[0] ?? null
-}
-
 export function isVerifiedAppCustomHostname(
 	row: PackageAppCustomHostnameLookup,
 ): row is VerifiedAppCustomHostname {
@@ -314,7 +289,6 @@ function prepareVerifiedHostnameLookup(
 /**
  * Primary verified app-level custom hostname for the package an app-origin URL
  * names (`/@username/packages/{kodyId}`).
- * {@link pickPrimaryVerifiedAppCustomHostname}
  */
 export async function lookupVerifiedAppCustomHostnameForPackage(
 	input: PackageHostnameLookupInput & { scope?: PackageHostnameScope },

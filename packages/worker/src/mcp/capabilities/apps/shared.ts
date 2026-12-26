@@ -39,7 +39,6 @@ export const sessionBroadcastOutputSchema = z.object({
 })
 
 export type PackageRealtimeContext = {
-	user: ReturnType<typeof requireMcpUser>
 	savedPackage: NonNullable<Awaited<ReturnType<typeof getSavedPackageById>>>
 	realtime: Awaited<ReturnType<typeof createPackageRealtimeClient>>
 }
@@ -92,7 +91,6 @@ export async function requirePackageRealtimeContext(input: {
 		{ type: 'app', id: savedPackage.id, orgId: ownerOrgId },
 	)
 	return {
-		user,
 		savedPackage,
 		realtime: await createPackageRealtimeClient({
 			env: input.env,

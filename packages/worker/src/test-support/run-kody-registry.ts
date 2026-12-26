@@ -525,17 +525,13 @@ export function createJobMutationDatabase(input: {
 }
 
 export function createJobMutationKv() {
-	const deletedKeys: Array<string> = []
 	return {
-		deletedKeys,
 		async get() {
 			return null
 		},
 		async put() {},
-		async delete(key: string) {
-			deletedKeys.push(key)
-		},
-	} as unknown as KVNamespace & { deletedKeys: Array<string> }
+		async delete() {},
+	} as unknown as KVNamespace
 }
 
 export function createRunKodyRegistryTestEnv(

@@ -238,7 +238,6 @@ export type StorageRunnerTransferStub = Pick<
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; value: unknown }>
 	}) => Promise<{ ok: true; written: number; cleared: boolean }>
-	clearStorage: () => Promise<StorageClearResult>
 	exportSqlSchema: () => Promise<Array<StorageSqlSchemaObject>>
 	exportSqlRows: (payload: {
 		table: string

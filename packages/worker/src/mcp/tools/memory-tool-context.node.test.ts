@@ -136,16 +136,12 @@ function loadMemories(
 const rankOne = automaticMemorySingleListRankOneScore
 
 test('memory tool context filters weak matches and formats markdown', async () => {
-	const filtered = await loadMemories(
-		'ranked search',
-		[
-			memory('active-rank-one', rankOne),
-			memory('active-rank-two', 1 / 62),
-			memory('active-rank-three', 1 / 63),
-			memory('archived-strong', 0.04, { status: 'archived' }),
-		],
-		{ acknowledgeSurfaced: false },
-	)
+	const filtered = await loadMemories('ranked search', [
+		memory('active-rank-one', rankOne),
+		memory('active-rank-two', 1 / 62),
+		memory('active-rank-three', 1 / 63),
+		memory('archived-strong', 0.04, { status: 'archived' }),
+	])
 	expect(filtered?.memories).toEqual(
 		['active-rank-one', 'active-rank-two'].map((id) => ({
 			id,

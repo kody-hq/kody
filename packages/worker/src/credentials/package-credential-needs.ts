@@ -106,8 +106,6 @@ export async function describePackageCredentialNeeds(input: {
 	sourceId: string
 	/** Saved package id so Keys bound to this package can fill its needs. */
 	packageId: string
-	/** The caller's already-read flag result, so the needs agree with it. */
-
 	/**
 	 * The source row to read the needs at, for a caller that describes a
 	 * commit other than the latest publish (the serving commit while a publish

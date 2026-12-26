@@ -126,7 +126,6 @@ test.each([
 					await vi.advanceTimersByTimeAsync(hostnameMs)
 				}
 				expect(await request).toBe(90 + manifestMs + (overlap ? 0 : hostnameMs))
-				console.info(`cold replay (overlap=${overlap}): ${await request} ms`)
 			}
 		} finally {
 			vi.restoreAllMocks()

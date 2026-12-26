@@ -84,7 +84,6 @@ test('follow-up mail meta threads when an acknowledgement Message-ID is stored',
 	})
 	expect(meta).toEqual({
 		subject: 'Re: Kody feedback: Setup',
-		threaded: true,
 		headers: {
 			'In-Reply-To': '<ack@cf.example>',
 			References: '<ack@cf.example>',
@@ -101,7 +100,6 @@ test('follow-up mail meta keeps the subject without usable threading headers', (
 		}),
 	).toEqual({
 		subject,
-		threaded: false,
 	})
 	expect(
 		buildPlatformFeedbackFollowUpMailMeta({
@@ -110,6 +108,5 @@ test('follow-up mail meta keeps the subject without usable threading headers', (
 		}),
 	).toEqual({
 		subject,
-		threaded: false,
 	})
 })

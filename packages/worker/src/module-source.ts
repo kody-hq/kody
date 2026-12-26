@@ -183,9 +183,7 @@ function createModuleSourceParser(
 
 function getProgramBody(parsed: ModuleAstNode) {
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
-	const body =
-		program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
-	return Array.isArray(body) ? body : []
+	return Array.isArray(program?.body) ? program.body : []
 }
 
 function getNodeName(node: unknown) {

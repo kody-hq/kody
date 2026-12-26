@@ -175,15 +175,7 @@ export function parseKodyPackageSpecifier(
 	}
 
 	const trimmed = specifier.slice(packageSpecifierPrefix.length).trim()
-	if (!trimmed) {
-		throw unsupportedSpecifierError(specifier)
-	}
-
 	const segments = trimmed.split('/').map((segment) => segment.trim())
-	if (segments.length < 2 || segments[0] === '' || segments[1] === '') {
-		throw unsupportedSpecifierError(specifier)
-	}
-
 	const scope = segments[0]
 	const packageLeaf = segments[1]
 	if (!scope || !packageLeaf) {

@@ -2497,7 +2497,6 @@ async function servePackageAppRequestWithId(input: {
 			phase: 'entrypoint-response',
 			runtimeRunId: fetched.headers.get(packageAppRuntimeRunIdHeader),
 		})
-		const requestUrl = new URL(request.url)
 		const appName = getPackageNameLeaf(savedPackage.name)
 		const served = await applyPackageAppDefaults({
 			request,

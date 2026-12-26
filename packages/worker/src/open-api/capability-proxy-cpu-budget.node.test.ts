@@ -292,7 +292,6 @@ test('fails open when KV or UserMeter is unavailable', async () => {
 })
 
 test('concurrent breaker opens for the same org coalesce into one KV write', async () => {
-	resetCapabilityProxyCpuBudgetIsolateState()
 	let releasePut!: () => void
 	const putBarrier = new Promise<void>((resolve) => {
 		releasePut = resolve

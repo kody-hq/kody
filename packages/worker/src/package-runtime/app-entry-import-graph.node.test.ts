@@ -24,7 +24,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	collectAppEntryReachableFiles,
 	collectStaticKodySpecifiersFromFiles,
-	resolveAppEntryKodyDependencies,
+	resolveAppEntryKodyDependenciesWithFiles,
 	resolveNonAppPackageStaticKodyDependencies,
 } from './app-entry-import-graph.ts'
 import {
@@ -291,7 +291,7 @@ test('app entry graph excludes unreached sibling files and declared kody.depende
 	})
 	expect(scan).toEqual({ status: 'clean', capabilities: [] })
 
-	const deps = await resolveAppEntryKodyDependencies({
+	const { dependencies } = await resolveAppEntryKodyDependenciesWithFiles({
 		env: t.env,
 		baseUrl: 'https://example.com',
 		userId: t.orgId,
@@ -299,7 +299,7 @@ test('app entry graph excludes unreached sibling files and declared kody.depende
 		manifest: appManifest,
 		files: appFiles,
 	})
-	expect(deps).toEqual([])
+	expect(dependencies).toEqual([])
 
 	// Simulate a stale pre-fix profile grant record containing package:execute on @acme/admin-tools.
 	await recordPackageAppPublisher({

@@ -627,9 +627,8 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 			sourceId: 'source-trace',
 		}),
 	)
-	expect(built.warnings).toEqual([])
 	expect(sourceMocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
-	expect(built.rows[0]).toMatchObject({
+	expect(built[0]).toMatchObject({
 		readmeSnippet: null,
 		projection: expect.objectContaining({
 			kodyId: 'trace-package',
@@ -637,7 +636,7 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 		}),
 	})
 
-	const result = await searchRows(built.rows, 'trace package')
+	const result = await searchRows(built, 'trace package')
 	const packageMatch = result.matches.find((match) => match.type === 'package')
 	expect(packageMatch).toMatchObject({
 		type: 'package',
@@ -674,7 +673,7 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 			hasSkills: false,
 		}),
 	)
-	const degraded = await searchRows(failedHydration.rows, 'observed package')
+	const degraded = await searchRows(failedHydration, 'observed package')
 	expect(degraded.matches).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({

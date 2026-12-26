@@ -4,16 +4,8 @@ import type { SearchMatch } from './search-format-types.ts'
 import {
 	buildMcpServerSearchMatch,
 	listSynthesizedMcpServers,
-	queryMatchesSynthesizedMcpServer,
 } from './search-mcp-servers.ts'
 import type { SearchCandidate } from './search-types.ts'
-
-export function queryMatchesSynthesizedProvider(input: {
-	query: string
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
-}) {
-	return queryMatchesSynthesizedMcpServer(input)
-}
 
 /**
  * Unscoped search ranks MCP servers, not their individual tools. Drop any

@@ -24,37 +24,13 @@ const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 type TestUser = ReturnType<typeof createUser>
 
-function createProfileTestDb(
-	initialUsers: Array<TestUser>,
-	options?: { persistUsernameUpdates?: boolean },
-) {
-	const persistUsernameUpdates = options?.persistUsernameUpdates !== false
+function createProfileTestDb(initialUsers: Array<TestUser>) {
 	const users = new Map(initialUsers.map((user) => [user.id, { ...user }]))
 	const db = {
 		prepare(query: string) {
 			const normalizedQuery = query.replace(/\s+/g, ' ').trim().toLowerCase()
 			return {
 				bind(...params: Array<unknown>) {
-					const updateUsername = () => {
-						const [username, updatedAt, id] = params as Array<string | number>
-						const user = users.get(Number(id))
-						if (!user) return null
-						if (
-							Array.from(users.values()).some(
-								(existingUser) =>
-									existingUser.id !== user.id &&
-									existingUser.username.toLowerCase() ===
-										String(username).toLowerCase(),
-							)
-						) {
-							throw new Error('UNIQUE constraint failed: users.username')
-						}
-						if (persistUsernameUpdates) {
-							user.username = String(username)
-						}
-						user.updated_at = String(updatedAt)
-						return user
-					}
 					const selectUser = () => {
 						const needle = String(params[0] ?? '')
 						const matchers: Array<[RegExp, (user: TestUser) => boolean]> = [
@@ -76,13 +52,6 @@ function createProfileTestDb(
 							: null
 					}
 					const executeAll = async () => {
-						if (normalizedQuery.includes('update "users"')) {
-							const user = updateUsername()
-							return {
-								results: user ? [{ ...user }] : [],
-								meta: { changes: user ? 1 : 0, last_row_id: 0 },
-							}
-						}
 						const user =
 							normalizedQuery.startsWith('select') &&
 							normalizedQuery.includes('from "users"')
@@ -114,10 +83,7 @@ function createProfileTestDb(
 							return result.results[0] ?? null
 						},
 						async run() {
-							const user = normalizedQuery.includes('update "users"')
-								? updateUsername()
-								: null
-							return { meta: { changes: user ? 1 : 0, last_row_id: 0 } }
+							return { meta: { changes: 0, last_row_id: 0 } }
 						},
 					}
 				},
@@ -151,19 +117,14 @@ function createUser(id: number, username: string) {
 	}
 }
 
-function createProfileClient(
-	usernames: Array<string>,
-	options: { persistUsernameUpdates?: boolean; kv?: KVNamespace } = {},
-) {
+function createProfileClient(usernames: Array<string>) {
 	const testDb = createProfileTestDb(
 		usernames.map((username, index) => createUser(index + 1, username)),
-		options,
 	)
 	const env = {
 		APP_DB: testDb.db,
 		COOKIE_SECRET: testCookieSecret,
 		APP_BASE_URL: 'http://example.com',
-		...(options.kv ? { BUNDLE_ARTIFACTS_KV: options.kv } : {}),
 	} as Env
 	const { execute } = testAccountProfileApiHandler(env)
 	const email = `${usernames[0]}@example.com`

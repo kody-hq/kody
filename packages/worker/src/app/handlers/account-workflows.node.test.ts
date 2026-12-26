@@ -176,25 +176,6 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 	})
 	expect(unauthorized.status).toBe(401)
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
-			username: 'test-user',
-			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})
 	const methodNotAllowed = await handler.execute({
 		request: new Request('https://example.com/account/workflows.json', {
 			method: 'PUT',

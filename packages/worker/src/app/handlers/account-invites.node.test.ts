@@ -188,10 +188,6 @@ async function post(
 	const response = await create({
 		env: createEnv(),
 		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(
-			`https://kody.test/account/organizations/invites/${inviteId}/${action}.json`,
-			{ method: 'POST' },
-		),
 		inviteId,
 	})
 	return {

@@ -76,8 +76,6 @@ function packageDetail(input: {
 			id: kodyId,
 			title: name,
 			description,
-			baseUrl: 'http://localhost',
-			ownerUsername: 'test-user',
 			hostedUrl: input.hostedUrl ?? null,
 			listingAhead: input.listingAhead ?? null,
 			record: {
@@ -501,6 +499,7 @@ test('package search formatting keeps runnable actions and hosted URLs in struct
 				],
 				score: 0.92,
 				matchedTerms: ['calendar', 'create', 'event'],
+				exportLocalMatchedTermCount: 3,
 			},
 		],
 	})
@@ -549,6 +548,7 @@ test('package search formatting keeps runnable actions and hosted URLs in struct
 					],
 					score: 0.9,
 					matchedTerms: ['shade'],
+					exportLocalMatchedTermCount: 1,
 				},
 			],
 		})

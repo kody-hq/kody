@@ -32,7 +32,6 @@ import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
 } from '#worker/authorization/package-viewer-access.ts'
-import { setRequestDataCacheLookup } from '#app/request-cache.ts'
 import {
 	countCommunityForksByListingIds,
 	listCommunityForksByListingIdsAndUser,
@@ -76,17 +75,14 @@ function isCommunityDataCacheEnabled(env: Env) {
 
 async function loadWithCommunityCache<T>(
 	env: Env,
-	request: Request,
 	key: string,
 	load: () => Promise<T>,
 ): Promise<T> {
 	if (!isCommunityDataCacheEnabled(env)) {
-		setRequestDataCacheLookup(request, 'miss')
 		return load()
 	}
 
-	const { value, lookup } = await getOrSetDataCache({ key, load })
-	setRequestDataCacheLookup(request, lookup)
+	const { value } = await getOrSetDataCache({ key, load })
 	return value
 }
 
@@ -156,7 +152,7 @@ async function loadCommunityIndexDataUncached(
 	const cached = await recordServerTiming(
 		'community-listings',
 		() =>
-			loadWithCommunityCache(env, request, cacheKey, async () => {
+			loadWithCommunityCache(env, cacheKey, async () => {
 				if (overview) {
 					const overviewResult = await listCommunityIndexOverview({
 						env,
@@ -262,18 +258,13 @@ export async function loadOnboardingFeaturedListings(
 	)
 	const viewerPromise = readOptionalAuthenticatedViewer(request, env)
 	try {
-		const listings = await loadWithCommunityCache(
-			env,
-			request,
-			cacheKey,
-			async () => {
-				const rows = await listFeaturedCommunityListingsWithAggregates({
-					env,
-					limit: onboardingFeaturedListingLimit,
-				})
-				return rows.map(toOnboardingFeaturedListing)
-			},
-		)
+		const listings = await loadWithCommunityCache(env, cacheKey, async () => {
+			const rows = await listFeaturedCommunityListingsWithAggregates({
+				env,
+				limit: onboardingFeaturedListingLimit,
+			})
+			return rows.map(toOnboardingFeaturedListing)
+		})
 		const user = await viewerPromise
 		return overlayViewerInstallsOnListings({
 			env,
@@ -301,7 +292,6 @@ export async function loadOnboardingMcpChooserListings(
 	try {
 		const listings = await loadWithCommunityCache(
 			env,
-			request,
 			buildCommunityOnboardingMcpPackagesCacheKey(),
 			async () => {
 				const rows = await getCommunityListingsByIds(env.APP_DB, listingIds, {
@@ -384,7 +374,6 @@ function loadCommunityDetailPublicData(
 ): Promise<CommunityDetailPublicData | null> {
 	return loadWithCommunityCache(
 		env,
-		request,
 		buildCommunityDetailListingCacheKey(listingId),
 		() =>
 			recordServerTiming(

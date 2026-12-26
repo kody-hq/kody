@@ -488,8 +488,7 @@ function evaluateGuideSections(
 					exactPhraseInHeading ||
 					queryCoversHeading ||
 					headingCoversQuery ||
-					((hasLearnIntent || sectionCoversAllQueryTokens) &&
-						(phraseHitInHeading || headingMatchedCount >= 2) &&
+					((phraseHitInHeading || headingMatchedCount >= 2) &&
 						sectionCoversAllQueryTokens)
 				) {
 					matched = true

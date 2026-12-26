@@ -28,16 +28,11 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 	env: EmailDeliveryAlertEnv
 	now?: Date
 	threshold?: number
-	windowMinutes?: number
-	cooldownMinutes?: number
 }): Promise<EmailDeliveryAlertResult> {
 	const now = input.now ?? new Date()
 	const threshold = input.threshold ?? emailDeliveryAlertThreshold
-	const windowMinutes = input.windowMinutes ?? emailDeliveryAlertWindowMinutes
-	const cooldownMinutes =
-		input.cooldownMinutes ?? emailDeliveryAlertCooldownMinutes
 	const windowStart = new Date(
-		now.getTime() - windowMinutes * 60_000,
+		now.getTime() - emailDeliveryAlertWindowMinutes * 60_000,
 	).toISOString()
 	const row = await input.env.APP_DB.prepare(
 		`SELECT COUNT(*) AS count
@@ -59,7 +54,7 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 		const lastSentMs = lastSentRaw ? Number(lastSentRaw) : Number.NaN
 		if (
 			Number.isFinite(lastSentMs) &&
-			now.getTime() - lastSentMs < cooldownMinutes * 60_000
+			now.getTime() - lastSentMs < emailDeliveryAlertCooldownMinutes * 60_000
 		) {
 			return { status: 'cooldown', count }
 		}
@@ -74,7 +69,7 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 			event: buildEmailDeliveryBurstEvent({
 				count,
 				threshold,
-				windowMinutes,
+				windowMinutes: emailDeliveryAlertWindowMinutes,
 				insightsUrl: joinAppUrl({
 					env: input.env,
 					path: '/admin/insights',
@@ -91,7 +86,7 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 		await input.env.BUNDLE_ARTIFACTS_KV.put(
 			emailDeliveryAlertKvKey,
 			String(now.getTime()),
-			{ expirationTtl: (cooldownMinutes + 60) * 60 },
+			{ expirationTtl: (emailDeliveryAlertCooldownMinutes + 60) * 60 },
 		)
 	}
 	console.warn('email-delivery-burst-alerted', {

@@ -3,10 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	recordAgentPackageConversationUse,
-	recordAgentPackageConversationUses,
-} from './agent-package-conversation-uses.ts'
+import { recordAgentPackageConversationUses } from './agent-package-conversation-uses.ts'
 
 function createTestDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -29,23 +26,23 @@ function seedPackages(
 	}
 }
 
-test('recordAgentPackageConversationUse upserts idempotently per conversation', async () => {
+test('recordAgentPackageConversationUses upserts idempotently per conversation', async () => {
 	const { sqlite, db } = createTestDb()
 	seedPackages(sqlite, [['pkg-1', 'mail', 'Mail helper']])
-	await recordAgentPackageConversationUse(
+	await recordAgentPackageConversationUses(
 		{ APP_DB: db },
 		{
 			userId: ownerIdFromStored('user-a'),
-			packageId: 'pkg-1',
+			packageIds: ['pkg-1'],
 			conversationId: 'conv-1',
 			usedAt: '2026-07-01T10:00:00.000Z',
 		},
 	)
-	await recordAgentPackageConversationUse(
+	await recordAgentPackageConversationUses(
 		{ APP_DB: db },
 		{
 			userId: ownerIdFromStored('user-a'),
-			packageId: 'pkg-1',
+			packageIds: ['pkg-1'],
 			conversationId: 'conv-1',
 			usedAt: '2026-07-01T12:00:00.000Z',
 		},
@@ -87,11 +84,11 @@ test('recordAgentPackageConversationUse upserts idempotently per conversation', 
 
 test('recordAgentPackageConversationUses batches distinct package ids and skips missing APP_DB', async () => {
 	await expect(
-		recordAgentPackageConversationUse(
+		recordAgentPackageConversationUses(
 			{},
 			{
 				userId: ownerIdFromStored('user-a'),
-				packageId: 'pkg-1',
+				packageIds: ['pkg-1'],
 				conversationId: 'conv-1',
 			},
 		),

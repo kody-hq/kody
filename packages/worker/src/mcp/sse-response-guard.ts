@@ -513,12 +513,11 @@ function reportGuardDiagnostic(
 	label: string,
 	reason: SseGuardFailureReason,
 	diagnostics: Pick<Console, 'info'> = console,
-): { ok: true } | { ok: false; kind: 'diagnostics_failed' } {
+): void {
 	try {
 		reportHandledError(label, reason, diagnostics)
-		return { ok: true }
 	} catch {
-		return { ok: false, kind: 'diagnostics_failed' }
+		// Diagnostics must never break the guarded stream.
 	}
 }
 

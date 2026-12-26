@@ -656,22 +656,6 @@ async function inspectAppTemplate(input: {
 	return { template, servesApp, clientPointer }
 }
 
-function derivedKvKey(input: {
-	sourceId: string
-	commit: string
-	kind: BundleArtifactKind
-	artifactName: string | null
-	entryPoint: string
-}) {
-	return buildPublishedBundleArtifactKvKey({
-		sourceId: input.sourceId,
-		publishedCommit: input.commit,
-		kind: input.kind,
-		artifactName: input.artifactName,
-		entryPoint: input.entryPoint,
-	})
-}
-
 function parseCursor(cursor: string | null | undefined) {
 	if (cursor == null) return { offset: 0, fingerprint: null }
 	const match = /^(\d{1,6})\.([0-9a-f]{16})$/.exec(cursor)
@@ -683,7 +667,6 @@ function parseCursor(cursor: string | null | undefined) {
 
 async function planTargets(input: {
 	env: Env
-	ownerId: string
 	sourceId: string
 	rows: Array<PublishedBundleArtifactRecord>
 	jobs: Array<JobRecord>
@@ -822,7 +805,11 @@ async function inspectTarget(input: {
 			row != null &&
 			safeCommit(row.publishedCommit) != null &&
 			row.kvKey ===
-				derivedKvKey({ ...identity, entryPoint, commit: row.publishedCommit })
+				buildPublishedBundleArtifactKvKey({
+					...identity,
+					entryPoint,
+					publishedCommit: row.publishedCommit,
+				})
 		// Mirrors hydratePublishedBundleArtifactRow: a different requested
 		// commit reads the commit-keyed key; otherwise the row's own key.
 		if (
@@ -840,10 +827,10 @@ async function inspectTarget(input: {
 		} else if (requestedCommit != null) {
 			selected = await inspectPayload({
 				kv,
-				kvKey: derivedKvKey({
+				kvKey: buildPublishedBundleArtifactKvKey({
 					...identity,
 					entryPoint,
-					commit: requestedCommit,
+					publishedCommit: requestedCommit,
 				}),
 				kvKeyDerived: true,
 				...identity,
@@ -957,7 +944,6 @@ export async function loadPackageArtifactEvidence(input: {
 		.sort((left, right) => left.id.localeCompare(right.id))
 	const { plans, manifest } = await planTargets({
 		env: input.env,
-		ownerId,
 		sourceId: pkg.sourceId,
 		rows,
 		jobs,

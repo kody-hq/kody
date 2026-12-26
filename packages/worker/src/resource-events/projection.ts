@@ -334,7 +334,6 @@ export function buildResourceChangeEvent(input: {
 	orgSlug: string | null
 	occurredAt: string
 	eventId: string
-	actor?: ResourceChangeEvent['actor'] | null
 }): ResourceChangeEvent {
 	const { projection } = input
 	return {
@@ -350,7 +349,6 @@ export function buildResourceChangeEvent(input: {
 		org: { slug: input.orgSlug },
 		changed_fields: projection.changedFields,
 		changes: projection.changes,
-		...(input.actor ? { actor: input.actor } : {}),
 		occurred_at: input.occurredAt,
 	}
 }

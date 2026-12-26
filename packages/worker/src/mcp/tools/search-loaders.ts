@@ -20,14 +20,14 @@ import {
 import { buildSavedPackageSearchRows } from './search-package-rows.ts'
 import { loadCachedSearchPackageRows } from './search-result-cache.ts'
 import type {
-	LoadedPackageRows,
 	OptionalSearchRowsResult,
+	PackageSearchRow,
 } from './search-types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function loadOptionalSearchRows(input: {
 	userId: OwnerId | null
-	loadPackages: () => Promise<LoadedPackageRows>
+	loadPackages: () => Promise<Array<PackageSearchRow>>
 	loadUserSecrets: () => Promise<Array<SecretSearchRow>>
 	loadUserIntegrations: () => Promise<Array<JoinedIntegration>>
 }): Promise<OptionalSearchRowsResult> {
@@ -40,16 +40,11 @@ export async function loadOptionalSearchRows(input: {
 		}
 	}
 
-	const [loadedPackageRows, userSecretRows, userIntegrationRows] =
-		await Promise.all([
-			input.loadPackages(),
-			input.loadUserSecrets(),
-			input.loadUserIntegrations(),
-		])
-	const packageRows = Array.isArray(loadedPackageRows)
-		? loadedPackageRows
-		: loadedPackageRows.rows
-
+	const [packageRows, userSecretRows, userIntegrationRows] = await Promise.all([
+		input.loadPackages(),
+		input.loadUserSecrets(),
+		input.loadUserIntegrations(),
+	])
 	return {
 		packageRows,
 		userSecretRows,
@@ -92,7 +87,7 @@ export async function loadSearchRowsAndRegistry(input: {
 					userId: input.userId,
 					loadPackages: async () => {
 						if (!input.userId) {
-							return { rows: [], warnings: [] }
+							return []
 						}
 						// Packages are keyed by the bound org, not the acting person.
 						const ownerId = request?.org.id ?? input.userId

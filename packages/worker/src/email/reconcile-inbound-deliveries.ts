@@ -11,7 +11,7 @@ import { inboundEffectLeaseMs } from './inbound-delivery-transitions.ts'
 import {
 	pruneSystemExpiredInboundDedupePointers,
 	reconcileSystemStaleInboundDeliveries,
-} from './system-inbound-delivery-authority.ts'
+} from './system-inbound-delivery-store.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
 	deferInboundDueOwner,

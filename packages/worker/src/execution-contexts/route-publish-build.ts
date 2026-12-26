@@ -80,7 +80,6 @@ export async function routePublishBuild(input: {
 	/** Ceiling for the whole routed run; sits past `limits.timeoutMs`. */
 	runDeadlineMs: number
 	fallbackToCloud?: boolean
-	signal?: AbortSignal
 	clock?: DeadlineClock
 }): Promise<
 	| RoutePublishBuildFailure
@@ -141,9 +140,7 @@ export async function routePublishBuild(input: {
 					credentials: null,
 					apiUrl: input.apiUrl,
 					waitMs: input.limits.timeoutMs,
-					signal: input.signal
-						? AbortSignal.any([input.signal, signal])
-						: signal,
+					signal,
 					publishBuild: { loadSource: input.loadSource, limits: input.limits },
 				}),
 		)

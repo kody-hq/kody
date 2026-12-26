@@ -249,23 +249,13 @@ export class CloudflareCustomHostnamesClient {
 		if (!hostname) {
 			throw new Error('hostname is required to add a custom hostname.')
 		}
-		const sslMethod = input.sslMethod ?? 'http'
-		switch (sslMethod) {
-			case 'http':
-			case 'txt':
-				break
-			default: {
-				sslMethod satisfies never
-				throw new Error('sslMethod must be http or txt.')
-			}
-		}
 		const response = await this.client.rawRequest({
 			method: 'POST',
 			path: this.collectionPath(),
 			body: {
 				hostname,
 				ssl: {
-					method: sslMethod,
+					method: input.sslMethod ?? 'http',
 					type: 'dv',
 				},
 			},

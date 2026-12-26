@@ -33,10 +33,6 @@ export type OptionalSearchRowsResult = {
 	warnings: Array<string>
 }
 
-export type LoadedPackageRows =
-	| Array<PackageSearchRow>
-	| BuildSavedPackageSearchRowsResult
-
 export type SearchScoreComponents = {
 	base: number
 	lexical: number
@@ -201,11 +197,6 @@ export type SearchUnifiedResult = {
 	guidance?: string
 	/** `search-confident-match-detail`: refs of matches marked exact. */
 	exactMatchEntities?: Array<string>
-}
-
-export type BuildSavedPackageSearchRowsResult = {
-	rows: Array<PackageSearchRow>
-	warnings: Array<string>
 }
 
 export type SearchMemoryEnrichmentSettlement = {

@@ -73,10 +73,6 @@ vi.mock('./security-audit-state.ts', () => ({
 }))
 vi.mock('./package-storage-use.ts', () => ({
 	findPublishedPackageStorageMatches: vi.fn(async () => []),
-	publishedPackageUsesStorage: vi.fn(async () => false),
-	sourceFilesUsePackageStorage: vi.fn(() => false),
-	findPackageStorageMatchesInFiles: vi.fn(() => []),
-	findPackageStorageMatchesInSource: vi.fn(() => []),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof Authorize>()),

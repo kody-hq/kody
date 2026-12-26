@@ -133,10 +133,8 @@ async function runWithDynamicWorkerEvaluationPermit<T>(
 ): Promise<T> {
 	const { gate } = context
 	throwIfEvaluationDeadlineAborted(signal)
-	let acquired = false
 	if (gate.active < maxConcurrentDynamicWorkerEvaluationsPerRequest) {
 		gate.active += 1
-		acquired = true
 	} else if (context.depth > 0) {
 		// A nested evaluation cannot wait safely once the request is saturated:
 		// every active permit may belong to an ancestor/sibling that is itself
@@ -181,7 +179,6 @@ async function runWithDynamicWorkerEvaluationPermit<T>(
 			}
 			gate.queue.push(waiter)
 		})
-		acquired = true
 	}
 	try {
 		throwIfEvaluationDeadlineAborted(signal)
@@ -193,13 +190,11 @@ async function runWithDynamicWorkerEvaluationPermit<T>(
 			evaluate,
 		)
 	} finally {
-		if (acquired) {
-			const next = gate.queue.shift()
-			if (next) {
-				next.resolve()
-			} else {
-				gate.active -= 1
-			}
+		const next = gate.queue.shift()
+		if (next) {
+			next.resolve()
+		} else {
+			gate.active -= 1
 		}
 	}
 }

@@ -33,15 +33,14 @@ type CloudflareMockProbeResult =
 async function probeCloudflareMockReady(
 	origin: string,
 	token: string,
-	options?: { fetch?: typeof fetch; timeoutMs?: number },
+	options?: { timeoutMs?: number },
 ): Promise<CloudflareMockProbeResult> {
-	const fetchImpl = options?.fetch ?? fetch
 	const timeoutMs = options?.timeoutMs ?? 1_000
 	const url = new URL('/__mocks/meta', origin)
 	url.searchParams.set('token', token)
 	let response: Response | undefined
 	try {
-		response = await fetchImpl(url, {
+		response = await fetch(url, {
 			signal: AbortSignal.timeout(timeoutMs),
 		})
 		if (!response.ok) {

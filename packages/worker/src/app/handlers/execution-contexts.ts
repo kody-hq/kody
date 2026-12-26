@@ -318,16 +318,14 @@ export function normalizeContext(
 }
 
 function readContexts(result: Record<string, unknown>) {
-	const list = result.contexts ?? result.items ?? result.executionContexts
+	const list = result.contexts
 	return Array.isArray(list)
 		? list.flatMap((item) => normalizeContext(item) ?? [])
 		: []
 }
 
 function readContext(result: Record<string, unknown>) {
-	return normalizeContext(
-		record(result.context) ?? (typeof result.id === 'string' ? result : null),
-	)
+	return normalizeContext(record(result.context))
 }
 
 export function normalizeRun(value: unknown): ExecutionContextRun | null {

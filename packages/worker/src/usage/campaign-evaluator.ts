@@ -146,12 +146,6 @@ export function evaluateUsageCampaign(
 	}
 
 	const state = resolveUsageCampaignState(snapshot, persisted)
-	if (persisted.state != null)
-		usageCampaignState.parse(
-			usageCampaignState.is(usageCampaignPhases[persisted.state])
-				? usageCampaignPhases[state]
-				: usageCampaignPhases[persisted.state],
-		)
 	const coolingTerminal =
 		persisted.coolingTerminal ||
 		(state === 'Cooling' &&

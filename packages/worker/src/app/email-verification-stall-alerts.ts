@@ -1,4 +1,3 @@
-import { shouldRunEmailVerificationStallAlertCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
 import {
 	emailVerificationStallAfterMinutes,
@@ -9,8 +8,6 @@ import {
 import { dispatchUserEmailVerificationStalledSubscriptionEvent } from '#worker/identity/email-verification-stalled-package-subscriptions.ts'
 import { buildUserEmailVerificationStalledEvent } from '#worker/identity/email-verification-stalled-subscription-event.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-
-export { shouldRunEmailVerificationStallAlertCron }
 
 const emailVerificationStallScanCursorKvKey =
 	'ops-alert:email-verification-stall:scan-cursor'

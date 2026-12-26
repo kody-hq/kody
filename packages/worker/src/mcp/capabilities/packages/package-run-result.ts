@@ -9,7 +9,7 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import { reconciledPushPublishWorkflowName } from '#worker/jobs/reconciled-push-publish.constants.ts'
-import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
+import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,

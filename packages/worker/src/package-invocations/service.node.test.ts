@@ -76,11 +76,6 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 		repoMockModule.runBundledModuleWithRegistry(...args),
 }))
 
-vi.mock('#worker/usage/agent-package-conversation-uses.ts', () => ({
-	recordAgentPackageConversationUse: (...args: Array<unknown>) =>
-		repoMockModule.recordAgentPackageConversationUse(...args),
-}))
-
 vi.mock('#worker/run-records/package-subscriptions.ts', () => ({
 	dispatchRunErrorSubscriptionEvents: (...args: Array<unknown>) =>
 		repoMockModule.dispatchRunErrorSubscriptionEvents(...args),

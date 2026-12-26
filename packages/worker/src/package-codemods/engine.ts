@@ -30,7 +30,7 @@ import {
 import {
 	fastForwardPackageCodemodBranch,
 	writePackageCodemodBranch,
-} from '#worker/repo/source-sync.ts'
+} from '#worker/repo/published-source-sync.ts'
 import {
 	closeKodyPackageMergeRequest,
 	openKodyPackageMergeRequest,
@@ -2241,17 +2241,6 @@ async function runPackageCodemodPage(
 	const codemod = getPackageCodemodById(input.codemodId)
 	if (!codemod) {
 		throw new McpCallerError(`Unknown package codemod "${input.codemodId}".`)
-	}
-	switch (input.mode) {
-		case 'scan':
-		case 'dry-run':
-		case 'apply':
-		case 'revert':
-			break
-		default: {
-			const exhaustive: never = input.mode
-			throw new Error(`Unknown package codemod mode: ${String(exhaustive)}`)
-		}
 	}
 	const limit = resolveStepLimit(input.mode, input.limit)
 	if (input.mode === 'revert' && !input.revertOfRunId && !input.runId) {

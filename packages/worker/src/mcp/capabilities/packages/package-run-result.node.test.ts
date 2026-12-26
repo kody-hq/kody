@@ -7,7 +7,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
-import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
+import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
 
 const mockModule = vi.hoisted(() => ({
 	compileAccessForRequest: vi.fn(),

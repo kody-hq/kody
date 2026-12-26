@@ -1,6 +1,6 @@
 import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
@@ -102,26 +102,6 @@ const isolatedEnv = {
 		get: async () => null,
 	},
 } as unknown as Env
-
-beforeEach(() => {
-	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map(),
-	)
-	mockModule.publishedBundleArtifactForPackageTarget.mockImplementation(
-		(input: {
-			loadedByIdentity: Map<string, null>
-			sourceId: string
-			target: {
-				kind: string
-				artifactName?: string | null
-				entryPoint: string
-			}
-		}) =>
-			input.loadedByIdentity.get(
-				`${input.sourceId}:${input.target.kind}:${input.target.artifactName ?? ''}:${input.target.entryPoint}`,
-			) ?? null,
-	)
-})
 
 function setup({
 	targets = sampleTargets,

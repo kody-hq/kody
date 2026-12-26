@@ -8,7 +8,6 @@ import {
 } from '#worker/package-runtime/package-invocation-sources.ts'
 import type { listPackageSubscriptions } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { PackageInvocationStoredResponse } from './repo.ts'
 
@@ -138,14 +137,6 @@ export function buildSavedPackageNotFoundMessage(packageIdOrKodyId: string) {
 	const message = `Saved package ${JSON.stringify(packageIdOrKodyId)} was not found for this user.`
 	if (!npmScopedPackageNamePattern.test(packageIdOrKodyId)) return message
 	return `${message} Dynamic package invocation uses the bare kodyId (for example, "github"), not the npm-scoped package name (for example, "@acme/github").`
-}
-
-export function buildPackageInvocationStorageId(packageId: string) {
-	// Shared with packageStorage() so all surfaces name the same bucket. Since
-	// the ambient `storage` binding was removed from invocation runs, this only
-	// feeds `callerContext.storageContext` (secret scoping and runtime-debug
-	// metadata) — package code reaches the bucket via `packageStorage()`.
-	return buildPackageStorageId(packageId)
 }
 
 export function createRepoContext(source: EntitySourceRow) {

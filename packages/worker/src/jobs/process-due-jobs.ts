@@ -138,6 +138,5 @@ export function applyExecutionOutcome(
 			overrides.disabledReason === undefined
 				? job.disabledReason
 				: overrides.disabledReason,
-		killSwitchEnabled: overrides.killSwitchEnabled ?? job.killSwitchEnabled,
 	}
 }

@@ -17,16 +17,8 @@ function manifest(name = '@user/demo') {
 }
 
 function contextOf(files: Record<string, string>) {
-	try {
-		const parsed = JSON.parse(files['package.json'] ?? '') as {
-			name?: unknown
-		}
-		return {
-			packageName: typeof parsed.name === 'string' ? parsed.name : '@user/demo',
-		}
-	} catch {
-		return { packageName: '@user/demo' }
-	}
+	const { name } = JSON.parse(files['package.json']!) as { name: string }
+	return { packageName: name }
 }
 
 function findings(entries: Array<[path: string, snippet: string]>) {

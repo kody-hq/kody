@@ -4,8 +4,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
-	isActiveWorkflowStatus,
-	isTerminalWorkflowStatus,
 	loadAccountWorkflowsData,
 	readAccountWorkflowsSelectedWorkflowId,
 } from '#app/account-workflows-data.ts'
@@ -75,9 +73,6 @@ function makeWorkflow(
 }
 
 test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to projection', async () => {
-	expect(isActiveWorkflowStatus('queued')).toBe(true)
-	expect(isActiveWorkflowStatus('complete')).toBe(false)
-	expect(isTerminalWorkflowStatus('cancelled')).toBe(true)
 	expect(
 		readAccountWorkflowsSelectedWorkflowId(
 			'https://example.com/account/workflows/dynwf-path?selected=dynwf-query',

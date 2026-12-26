@@ -27,9 +27,9 @@ const mcpServerLogoCacheControl = 'private, no-store'
  * Relative serving path for a user-added MCP server favicon. `v` is the
  * content hash so a re-fetch busts the private cache key.
  */
-function buildMcpServerLogoPath(server: {
+export function buildMcpServerAutoLogoPath(server: {
 	id: string
-	logoKey: string | null
+	logoKey?: string | null
 }): string | null {
 	if (!server.logoKey) return null
 	const contentTag = /\/([0-9a-f]{16})[^/]*$/.exec(server.logoKey)?.[1]
@@ -37,16 +37,6 @@ function buildMcpServerLogoPath(server: {
 		{ serverId: server.id },
 		contentTag ? { searchParams: { v: contentTag } } : undefined,
 	)
-}
-
-export function buildMcpServerAutoLogoPath(server: {
-	id: string
-	logoKey?: string | null
-}): string | null {
-	return buildMcpServerLogoPath({
-		id: server.id,
-		logoKey: server.logoKey ?? null,
-	})
 }
 
 function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {

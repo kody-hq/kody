@@ -184,16 +184,10 @@ export async function bumpPackageSubscriptionTopicGeneration(input: {
  */
 async function scanPackageSubscriptionTopicMap(input: {
 	env: SubscriptionTopicCacheEnv
-	baseUrl: string
 	userId: string
-	generation?: number
+	generation: number
 }): Promise<PackageSubscriptionTopicScanResult> {
-	const generation =
-		input.generation ??
-		(await readPackageSubscriptionTopicGeneration({
-			env: input.env,
-			userId: input.userId,
-		}))
+	const { generation } = input
 	let savedPackages: Array<SavedPackageRecord>
 	try {
 		savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
@@ -393,29 +387,15 @@ export async function getOrFillPackageSubscriptionTopicMap(input: {
 }
 
 /**
- * Read the topic map when present and generation-current. Returns `null` when
- * KV is unavailable, the key is missing, or the map is stale.
- */
-export async function tryReadPackageSubscriptionTopicMap(input: {
-	env: SubscriptionTopicCacheEnv
-	userId: string
-}): Promise<PackageSubscriptionTopicMap | null> {
-	if (!getSubscriptionTopicKv(input.env)) return null
-	return await readPackageSubscriptionTopicMap(input)
-}
-
-/**
- * Write a wake-built map only when it matches the current generation and the
- * scan had no manifest failures. Returns whether the write was attempted.
+ * Write a wake-built map. Callers check that the generation is unchanged and
+ * that the scan had no manifest failures.
  */
 export async function fillPackageSubscriptionTopicMapFromWakeScan(input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
 	generation: number
 	byTopic: Record<string, Array<string>>
-	manifestLoadFailures: number
 }) {
-	if (input.manifestLoadFailures > 0) return false
 	await writePackageSubscriptionTopicMap({
 		env: input.env,
 		map: {
@@ -426,5 +406,4 @@ export async function fillPackageSubscriptionTopicMapFromWakeScan(input: {
 			cachedAt: new Date().toISOString(),
 		},
 	})
-	return true
 }

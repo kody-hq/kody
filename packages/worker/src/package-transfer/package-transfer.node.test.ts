@@ -177,7 +177,7 @@ function packageScope(input: {
 				)
 				.bind(plan.from.id, plan.to.id)
 				.all<PackageOwnerRedirectRow>()
-			return reviewPackageTransfer({
+			const reviewed = reviewPackageTransfer({
 				snapshot: await withSubscriberEdges({
 					db: input.db,
 					snapshot,
@@ -193,6 +193,7 @@ function packageScope(input: {
 				followCounts: new Map(),
 				baseUrl: 'https://kody.test',
 			})
+			return { clashes: [], ...reviewed }
 		},
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
@@ -1314,32 +1315,12 @@ test('apply refuses when a moved package changed since the dry run', async () =>
 			) VALUES ('sub-a', ?, ?, 'subscription', 'platform.tick', '', 'person-brad', 'on', 'enabled', ?, ?)`,
 		)
 		.run(src, pkgA, now, now)
-	const listed: Array<string> = []
-	const postCommitKv = {
-		get: async () => null,
-		put: async () => {},
-		delete: async () => {},
-		list: async ({ prefix }: { prefix: string }) => {
-			listed.push(prefix)
-			return { keys: [], list_complete: true, cacheStatus: null }
-		},
-	} as unknown as KVNamespace
 	const applied = await runOrgResourceTransfer({
 		db,
 		effects: createEffects({
 			db,
 			calls: [],
 			backups: [],
-			overrides: {
-				afterCommit: async (afterCommitInput) => {
-					expect(afterCommitInput.scoped).toBe(true)
-					return await runOrgTransferPostCommit({
-						env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: postCommitKv } as Env,
-						baseUrl: 'https://kody.test',
-						...afterCommitInput,
-					})
-				},
-			},
 		}),
 		actorUserId: 'person-admin',
 		fromOrgId: src,

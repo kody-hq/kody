@@ -123,10 +123,10 @@ import { getRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	buildComputedPackageImportCallBundle,
 	maxComputedPackageImportDepth,
-	resolveComputedPackageImportArtifact,
 	throwComputedPackageImportFailure,
 	type ComputedPackageImportTools,
 } from '#worker/package-runtime/computed-package-import.ts'
+import { resolveCurrentDynamicPackageArtifact } from '#worker/package-runtime/module-graph-hydration.ts'
 import { kodyProviderEvaluateBindingName } from '#worker/kody-evaluate-bindings.ts'
 import {
 	collectLiteralImportSpecifiers,
@@ -304,17 +304,6 @@ async function scheduleAgentPackageConversationUses(
 	await work
 }
 
-export type {
-	PackageEventDispatchInput,
-	PackageEventTools,
-	RunPackageEventTools,
-	PackageInvokeCheckResult,
-	PackageInvokeContract,
-	PackageInvokeInput,
-	PackageInvokeNormalizedInput,
-	PackageWorkflowTools,
-} from '#mcp/runtime-helper-manifest.ts'
-
 export type PackageContextOptions = {
 	packageId: string
 	kodyId: string
@@ -482,24 +471,6 @@ export function createWorkflowTools(input: {
 			})
 		},
 	}
-}
-
-export async function buildKodyFns(
-	env: Env,
-	callerContext: McpCallerContext,
-	options?: {
-		trackSecretInputValue?: (value: string) => void
-		additionalTools?: AdditionalKodyTools
-		packageStorageTools?: PackageStorageToolOptions
-		packageSecretTools?: PackageSecretToolOptions
-		credentialClientTools?: CredentialClientToolOptions
-		emailTools?: EmailToolOptions
-		workflowTools?: PackageWorkflowTools
-		skipCapabilityRegistry?: boolean
-		capabilityRegistry?: BuiltCapabilityRegistry
-	},
-) {
-	return (await buildKodyToolContext(env, callerContext, options)).tools
 }
 
 export async function buildKodyToolContext(
@@ -1338,7 +1309,7 @@ function createComputedPackageImportTools(input: {
 					`Computed kody:@ import exceeded the maximum nested depth (${maxComputedPackageImportDepth}).`,
 				)
 			}
-			const artifact = await resolveComputedPackageImportArtifact({
+			const artifact = await resolveCurrentDynamicPackageArtifact({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: packageOwnerUserId,

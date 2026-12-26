@@ -622,25 +622,6 @@ function buildJevQuestions(indexes: ReadonlyArray<number>) {
 	return questions
 }
 
-async function runJevScoreRequest(
-	runtime: JevRuntimeEnv & { AI: Ai },
-	body: {
-		state: Record<string, unknown>
-		questions: ReturnType<typeof buildJevQuestions>
-	},
-	options?: { gateway: { id: string }; signal?: AbortSignal },
-	tally?: { aiCallCount: number },
-): Promise<JevNormalizedRunResponse> {
-	if (tally) tally.aiCallCount += 1
-	// Model is not yet in the generated AiModels map; cast at the boundary.
-	const raw: unknown = await runtime.AI.run(
-		jevSearchModel as Parameters<Ai['run']>[0],
-		body,
-		options,
-	)
-	return normalizeJevRunResponse(raw)
-}
-
 function toJevErrorReason(error: unknown): string {
 	if (error instanceof Error && !error.message.trim()) {
 		return 'unknown-jev-error'
@@ -662,15 +643,14 @@ async function runJevViaGateway(
 		throw new Error(jevSearchGatewayRequiredReason)
 	}
 	try {
-		return await runJevScoreRequest(
-			runtime,
+		if (tally) tally.aiCallCount += 1
+		// Model is not yet in the generated AiModels map; cast at the boundary.
+		const raw: unknown = await runtime.AI.run(
+			jevSearchModel as Parameters<Ai['run']>[0],
 			body,
-			{
-				gateway: { id: gatewayId },
-				signal,
-			},
-			tally,
+			{ gateway: { id: gatewayId }, signal },
 		)
+		return normalizeJevRunResponse(raw)
 	} catch (error) {
 		if (signal.aborted) throw error
 		console.warn(

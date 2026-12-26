@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
 	},
 	kvPut: vi.fn(),
 	openMergeRequest: vi.fn(),
-	dbCalls: [] as Array<string>,
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -83,8 +82,7 @@ const refs = [
 ]
 const workspace = { fs: {}, dir: '/repo' }
 const appDb = {
-	prepare: (sql: string) => {
-		mocks.dbCalls.push(sql)
+	prepare: (_sql: string) => {
 		return {
 			bind: (..._values: Array<unknown>) => ({
 				first: async () => ({ user_id: 'owner-person-1' }),
@@ -134,7 +132,6 @@ function setup(remoteRefs = refs) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.dbCalls.length = 0
 	setup()
 })
 

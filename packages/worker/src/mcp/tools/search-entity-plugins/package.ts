@@ -45,13 +45,13 @@ import {
 import {
 	buildEntityRef,
 	buildPackageActionImportUsage,
-	buildPackageHostedUrl,
 	buildPackageListNextStep,
 	buildPackageMaintainSnippets,
 	buildPackageRootImportUsage,
 	buildPackageSourceFollowUp,
 	getPrimaryPackageActionFunction,
 } from '../search-format-helpers.ts'
+import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 import type { PackageActionMatch, SearchMatch } from '../search-format-types.ts'
 import {
 	buildCandidateBaseScore,
@@ -152,7 +152,7 @@ function buildPackageActionMatches(input: {
 		.filter(
 			(match) =>
 				match.functions.length > 0 &&
-				(match.exportLocalMatchedTermCount ?? match.matchedTerms.length) > 0 &&
+				match.exportLocalMatchedTermCount > 0 &&
 				(match.matchedTerms.length >= 2 || match.score >= 0.35),
 		)
 		.sort((left, right) => {
@@ -170,9 +170,7 @@ function buildPackageActionMatches(input: {
 function shouldPromotePackageExportCandidate(
 	actionMatch: PackageActionMatch,
 ): boolean {
-	const exportLocalMatchedTermCount =
-		actionMatch.exportLocalMatchedTermCount ?? actionMatch.matchedTerms.length
-	if (exportLocalMatchedTermCount < 1) return false
+	if (actionMatch.exportLocalMatchedTermCount < 1) return false
 	return (
 		actionMatch.matchedTerms.length >= 2 ||
 		actionMatch.score >= packageExportCandidateMinScore
@@ -677,7 +675,7 @@ export const packageSearchEntityPlugin = {
 			...(match.listingAhead === true ? { listingAhead: true as const } : {}),
 			hostedUrl:
 				match.hasApp && username
-					? buildPackageHostedUrl({
+					? resolveHostedPackageAppUrl({
 							packageAppBaseUrl: packageAppBaseUrl ?? null,
 							appBaseUrl: baseUrl,
 							username,

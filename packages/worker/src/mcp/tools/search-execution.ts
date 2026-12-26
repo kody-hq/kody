@@ -41,7 +41,7 @@ import type {
 	SearchUnifiedResult,
 } from './search-types.ts'
 import type { SearchToolArgs } from './search-tool-definition.ts'
-import { queryMatchesSynthesizedProvider } from './search-provider-overview.ts'
+import { queryMatchesSynthesizedMcpServer } from './search-mcp-servers.ts'
 import { normalizeSearchText } from './understand-search-query.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
@@ -167,7 +167,7 @@ export async function executeSearchList(
 			userId: input.userId,
 			includeHiddenPackages: input.includeHiddenPackages,
 		})
-		identityMatchesProvider = queryMatchesSynthesizedProvider({
+		identityMatchesProvider = queryMatchesSynthesizedMcpServer({
 			query: input.query,
 			registry: preloadedSearchRows.registry,
 		})

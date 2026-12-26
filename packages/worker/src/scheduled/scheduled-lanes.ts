@@ -72,11 +72,6 @@ import {
 	releaseScheduledLaneLease,
 	scheduledLaneLeaseMs,
 } from './scheduled-lane-lease.ts'
-
-export {
-	type ScheduledLaneMessage,
-	type ScheduledLaneName,
-} from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import {
 	isJobsWorkerLocalLane,
 	type ScheduledLaneMessage,

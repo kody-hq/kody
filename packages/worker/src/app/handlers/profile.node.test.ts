@@ -191,7 +191,6 @@ type ProfileResponseBody = {
 	query?: string | null
 	packages?: Array<unknown>
 	activity?: Array<unknown>
-	loaderData?: { profileShell?: unknown; profileList?: unknown }
 }
 
 const env = {} as Env

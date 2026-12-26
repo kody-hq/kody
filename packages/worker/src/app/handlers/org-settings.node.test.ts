@@ -24,16 +24,6 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	renderAppPage: vi.fn(async (input: { status?: number; notFound?: boolean }) =>
-		Response.json(
-			{
-				notFound: input.notFound ?? false,
-				unauthorized: false,
-			},
-			{ status: input.status ?? 200 },
-		),
-	),
 	softDeleteOrg: vi.fn(),
 	processUserAvatar: vi.fn(),
 	saveOrgAvatar: vi.fn(),
@@ -41,10 +31,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (...args: Array<unknown>) =>
 		mocks.readAuthenticatedAppUser(...args),
-}))
-vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: (...args: Array<unknown>) =>
-		mocks.requireAuthenticatedPageUser(...args),
 }))
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof SoftDeleteModule>()
@@ -204,14 +190,11 @@ async function signIn(person: Person, request: Request) {
 		}),
 	} as AuthenticatedAppUser
 	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
-	mocks.requireAuthenticatedPageUser.mockResolvedValue(user)
 	return user
 }
 
 beforeEach(async () => {
 	mocks.readAuthenticatedAppUser.mockReset()
-	mocks.requireAuthenticatedPageUser.mockReset()
-	mocks.renderAppPage.mockClear()
 	mocks.softDeleteOrg.mockClear()
 	mocks.processUserAvatar.mockReset()
 	mocks.saveOrgAvatar.mockReset()
@@ -284,7 +267,7 @@ test('settings JSON is 404 for an unknown slug, collaborator, and 403 for a memb
 		(
 			await readSettings(env, {
 				request: unknown,
-			} as never)
+			})
 		).status,
 	).toBe(404)
 
@@ -294,7 +277,7 @@ test('settings JSON is 404 for an unknown slug, collaborator, and 403 for a memb
 		(
 			await readSettings(env, {
 				request: collab,
-			} as never)
+			})
 		).status,
 	).toBe(404)
 
@@ -302,7 +285,7 @@ test('settings JSON is 404 for an unknown slug, collaborator, and 403 for a memb
 	await signIn('bob', memberGet)
 	const readable = await readSettings(env, {
 		request: memberGet,
-	} as never)
+	})
 	expect(readable.status).toBe(200)
 	expect(readable.data).toMatchObject({
 		ok: true,
@@ -323,7 +306,7 @@ test('settings JSON is 404 for an unknown slug, collaborator, and 403 for a memb
 		(
 			await callSettings(updateOrganizationProfile, env, {
 				request: memberWrite,
-			} as never)
+			})
 		).status,
 	).toBe(403)
 })
@@ -338,7 +321,7 @@ test('owner can update team settings and cannot delete a personal org', async ()
 	await signIn('ada', update)
 	const updated = await callSettings(updateOrganizationProfile, env, {
 		request: update,
-	} as never)
+	})
 	expect(updated.status).toBe(200)
 	expect(updated.data).toMatchObject({
 		ok: true,
@@ -356,7 +339,7 @@ test('owner can update team settings and cannot delete a personal org', async ()
 	await signIn('ada', personal)
 	const blocked = await callSettings(deleteOrganization, env, {
 		request: personal,
-	} as never)
+	})
 	expect(blocked.status).toBe(400)
 	expect(blocked.data).toMatchObject({
 		ok: false,
@@ -374,7 +357,7 @@ test('owner can update team settings and cannot delete a personal org', async ()
 		(
 			await callSettings(deleteOrganization, env, {
 				request: del,
-			} as never)
+			})
 		).status,
 	).toBe(200)
 	expect(mocks.softDeleteOrg).toHaveBeenCalled()
@@ -398,7 +381,7 @@ test('org avatar upload keeps validation as 400 and storage failures as 500', as
 	await signIn('ada', invalid)
 	const invalidResponse = await callSettings(saveOrganizationPhoto, env, {
 		request: invalid,
-	} as never)
+	})
 	expect(invalidResponse.status).toBe(400)
 	expect(invalidResponse.data).toMatchObject({
 		ok: false,
@@ -427,7 +410,7 @@ test('org avatar upload keeps validation as 400 and storage failures as 500', as
 	await signIn('ada', failing)
 	const failed = await callSettings(saveOrganizationPhoto, env, {
 		request: failing,
-	} as never)
+	})
 	expect(failed.status).toBe(500)
 	expect(failed.data).toMatchObject({
 		ok: false,
@@ -450,7 +433,7 @@ test('a second owner still treats a signup org as personal', async () => {
 
 	const get = new Request('https://kody.test/@ada/-/settings.json')
 	await signIn('bob', get)
-	const body = await (await readSettings(env, { request: get } as never)).data
+	const body = await (await readSettings(env, { request: get })).data
 	expect(body).toMatchObject({
 		ok: true,
 		org: { slug: 'ada', personal: true },
@@ -465,7 +448,7 @@ test('a second owner still treats a signup org as personal', async () => {
 	await signIn('bob', del)
 	const blocked = await callSettings(deleteOrganization, env, {
 		request: del,
-	} as never)
+	})
 	expect(blocked.status).toBe(400)
 	expect(mocks.softDeleteOrg).not.toHaveBeenCalled()
 })
@@ -479,7 +462,7 @@ test('owner sees personal identity lock on their signup org and edits a team org
 		await (
 			await readSettings(env, {
 				request: personalGet,
-			} as never)
+			})
 		).data,
 	).toMatchObject({
 		ok: true,
@@ -495,7 +478,7 @@ test('owner sees personal identity lock on their signup org and edits a team org
 		await (
 			await readSettings(env, {
 				request: teamGet,
-			} as never)
+			})
 		).data,
 	).toMatchObject({
 		ok: true,
@@ -539,7 +522,7 @@ test('former platform orgs are not personal for settings identity editing', asyn
 		await (
 			await readSettings(env, {
 				request: get,
-			} as never)
+			})
 		).data,
 	).toMatchObject({
 		ok: true,
@@ -556,7 +539,7 @@ test('former platform orgs are not personal for settings identity editing', asyn
 	await signIn('ada', update)
 	const updated = await callSettings(updateOrganizationProfile, env, {
 		request: update,
-	} as never)
+	})
 	expect(updated.status).toBe(200)
 	expect(updated.data).toMatchObject({
 		ok: true,
@@ -592,9 +575,7 @@ test('paid personal orgs manage custom domains in settings; free personal orgs a
 	sqlite.prepare(`UPDATE orgs SET plan = 'pro' WHERE slug = 'ada'`).run()
 	const get = new Request('https://kody.test/@ada/-/settings.json')
 	await signIn('ada', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
 		ok: true,
 		org: { slug: 'ada', personal: true },
 		canManage: false,
@@ -635,9 +616,7 @@ test('members without org:write cannot manage custom domains', async () => {
 	const env = createEnv()
 	const get = new Request('https://kody.test/@zeta-co/-/settings.json')
 	await signIn('bob', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
 		ok: true,
 		canManage: false,
 		canManageDomains: false,
@@ -654,7 +633,7 @@ test('profile write succeeds without loading unrelated custom domain settings', 
 	await signIn('ada', request)
 	const result = await callSettings(updateOrganizationProfile, env, {
 		request,
-	} as never)
+	})
 	expect(result.status).toBe(200)
 	expect(result.data).toMatchObject({
 		ok: true,
@@ -668,9 +647,11 @@ test('owners toggle page visibility in settings with an audit event; members can
 	const env = { ...createEnv(), AUDIT_DB: auditDb } as Env
 	const get = new Request('https://kody.test/@zeta-co/-/settings.json')
 	await signIn('ada', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({ ok: true, canManage: true, profileVisibility: 'public' })
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
+		ok: true,
+		canManage: true,
+		profileVisibility: 'public',
+	})
 
 	const update = new Request('https://kody.test/@zeta-co/-/settings.json', {
 		method: 'POST',
@@ -682,13 +663,13 @@ test('owners toggle page visibility in settings with an audit event; members can
 		(
 			await callSettings(updateOrganizationProfile, env, {
 				request: update,
-			} as never)
+			})
 		).status,
 	).toBe(200)
 	await signIn('ada', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({ profileVisibility: 'private' })
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
+		profileVisibility: 'private',
+	})
 	const { results } = await auditDb
 		.prepare(
 			`SELECT action, details_json FROM org_audit_events
@@ -712,13 +693,13 @@ test('owners toggle page visibility in settings with an audit event; members can
 		(
 			await callSettings(updateOrganizationProfile, env, {
 				request: memberWrite,
-			} as never)
+			})
 		).status,
 	).toBe(403)
 	const personalGet = new Request('https://kody.test/@ada/-/settings.json')
 	await signIn('ada', personalGet)
 	expect(
-		(await readSettings(env, { request: personalGet } as never)).data,
+		(await readSettings(env, { request: personalGet })).data,
 	).toMatchObject({ profileVisibility: null })
 })
 
@@ -746,18 +727,14 @@ test('owners set member permissions on a team org; members and personal orgs can
 	}
 	const get = new Request('https://kody.test/@zeta-co/-/settings.json')
 	await signIn('ada', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
 		memberCreation: { packages: false, credentials: true },
 		usageWarnings: true,
 	})
 
 	expect((await writeAs('ada', 'zeta-co', { packages: true })).status).toBe(200)
 	await signIn('ada', get)
-	expect(
-		(await readSettings(env, { request: get } as never)).data,
-	).toMatchObject({
+	expect((await readSettings(env, { request: get })).data).toMatchObject({
 		memberCreation: { packages: true, credentials: true },
 	})
 	const { results } = await auditDb
@@ -775,6 +752,6 @@ test('owners set member permissions on a team org; members and personal orgs can
 	const personalGet = new Request('https://kody.test/@ada/-/settings.json')
 	await signIn('ada', personalGet)
 	expect(
-		(await readSettings(env, { request: personalGet } as never)).data,
+		(await readSettings(env, { request: personalGet })).data,
 	).toMatchObject({ memberCreation: null })
 })

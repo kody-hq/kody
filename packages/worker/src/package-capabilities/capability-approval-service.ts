@@ -26,7 +26,6 @@ import {
 } from './capability-approvals-repo.ts'
 import {
 	buildCapabilitySet,
-	capabilitySetsEqual,
 	extractAllowedProfileGrants,
 	type CapabilitySet,
 } from './capability-set.ts'
@@ -614,17 +613,6 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 	}
 
 	return { refreshed: false, approval: latest }
-}
-
-export function approvalMatchesCurrentSet(input: {
-	currentFingerprint: string
-	approval: PackageCapabilityApprovalRecord | null
-}) {
-	if (!input.approval) return false
-	return capabilitySetsEqual(
-		input.currentFingerprint,
-		input.approval.fingerprint,
-	)
 }
 
 export class CapabilityApprovalError extends Error {

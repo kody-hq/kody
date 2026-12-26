@@ -36,15 +36,6 @@ import {
 
 const openSessionTransientRetryDelaysMs = [100, 500] as const
 
-function createRepoSessionId() {
-	return (
-		crypto.randomUUID?.() ??
-		`repo-session-${Date.now().toString(36)}-${Math.random()
-			.toString(36)
-			.slice(2, 10)}`
-	)
-}
-
 function delay(ms: number) {
 	return new Promise<void>((resolve) => {
 		setTimeout(resolve, ms)
@@ -151,7 +142,7 @@ export const repoOpenSessionCapability = defineDomainCapability(
 			let session
 			let attempt = 0
 			for (;;) {
-				const sessionId = createRepoSessionId()
+				const sessionId = crypto.randomUUID()
 				try {
 					session = await withDeadline(
 						{

@@ -47,18 +47,12 @@ const mockModule = vi.hoisted(() => ({
 	),
 	getPublishedBundleArtifactByIdentity: vi.fn(),
 	listPublishedBundleArtifactsByIdentities: vi.fn(),
-	identityKey: (identity: {
+	identityKey: (_identity: {
 		sourceId: string
 		artifactKind: string
 		artifactName: string | null
 		entryPoint: string
-	}) =>
-		[
-			identity.sourceId,
-			identity.artifactKind,
-			identity.artifactName ?? '',
-			identity.entryPoint,
-		].join('\0'),
+	}): string => '',
 	fanOutListPublishedBundleArtifactsByIdentities: async (
 		db: unknown,
 		input: {

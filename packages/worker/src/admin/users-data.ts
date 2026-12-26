@@ -171,7 +171,7 @@ export function readAdminUsersSelectedStableUserId(
 	requestUrl: string,
 	pathStableUserId?: string,
 ): string | null {
-	const fromPathParam = parseSelectedStableUserId(pathStableUserId)
+	const fromPathParam = parsePersonId(pathStableUserId)
 	if (fromPathParam != null) return fromPathParam
 
 	const url = new URL(requestUrl, 'http://localhost')
@@ -179,12 +179,12 @@ export function readAdminUsersSelectedStableUserId(
 	if (url.pathname.startsWith(detailPrefix)) {
 		const segment = decodePathSegment(url.pathname.slice(detailPrefix.length))
 		if (segment && !segment.includes('/')) {
-			const fromPath = parseSelectedStableUserId(segment)
+			const fromPath = parsePersonId(segment)
 			if (fromPath != null) return fromPath
 		}
 	}
 
-	return parseSelectedStableUserId(url.searchParams.get('selected'))
+	return parsePersonId(url.searchParams.get('selected'))
 }
 
 function decodePathSegment(value: string) {
@@ -195,12 +195,6 @@ function decodePathSegment(value: string) {
 		// the raw segment simply fails stable-id parsing below.
 		return value
 	}
-}
-
-function parseSelectedStableUserId(
-	value: string | null | undefined,
-): string | null {
-	return parsePersonId(value)
 }
 
 /** Read the `q`, `role`, and `verification` filter query params. */
@@ -354,9 +348,7 @@ export async function readAdminUsersData(
 		filters,
 		new Date(),
 	)
-	const selectedStableUserId = parseSelectedStableUserId(
-		input.selectedStableUserId,
-	)
+	const selectedStableUserId = parsePersonId(input.selectedStableUserId)
 	const selectedUserRead = selectedStableUserId
 		? filters.status === 'deleted'
 			? loadAdminUserByTargetForPage(env.APP_DB, {

@@ -82,8 +82,6 @@ export type PlatformFeedbackRow = {
 	admin_note: string | null
 	resolution_note: string | null
 	resolution_pr_urls: string | null
-	resolution_history?: string | null
-	reopen_history?: string | null
 	created_at: string
 	updated_at: string
 }

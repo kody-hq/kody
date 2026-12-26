@@ -79,53 +79,24 @@ export const repoEditFilesCapability = defineDomainCapability(
 							sessionId: args.session_id,
 							userId: ownerId,
 							edits: args.edits.map((edit) => {
-								switch (edit.kind) {
-									case 'write':
-										return {
-											kind: 'write' as const,
-											path: edit.path,
-											content: edit.content,
-										}
-									case 'replace':
-										return {
-											kind: 'replace' as const,
-											path: edit.path,
-											search: edit.search,
-											replacement: edit.replacement,
-											options: edit.options
-												? {
-														caseSensitive: edit.options.case_sensitive,
-														regex: edit.options.regex,
-														wholeWord: edit.options.whole_word,
-														contextBefore: edit.options.context_before,
-														contextAfter: edit.options.context_after,
-														maxMatches: edit.options.max_matches,
-														spaces: edit.options.spaces,
-													}
-												: undefined,
-										}
-									case 'writeJson':
-										return {
-											kind: 'writeJson' as const,
-											path: edit.path,
-											value: edit.value,
-											options: edit.options,
-										}
-									case 'delete':
-										return {
-											kind: 'delete' as const,
-											path: edit.path,
-										}
-									case 'move':
-										return {
-											kind: 'move' as const,
-											path: edit.path,
-											to: edit.to,
-										}
-									default: {
-										const exhaustive: never = edit
-										return exhaustive
-									}
+								if (edit.kind !== 'replace') return edit
+								const { options } = edit
+								return {
+									kind: 'replace' as const,
+									path: edit.path,
+									search: edit.search,
+									replacement: edit.replacement,
+									options: options
+										? {
+												caseSensitive: options.case_sensitive,
+												regex: options.regex,
+												wholeWord: options.whole_word,
+												contextBefore: options.context_before,
+												contextAfter: options.context_after,
+												maxMatches: options.max_matches,
+												spaces: options.spaces,
+											}
+										: undefined,
 								}
 							}),
 							dryRun: args.dry_run,

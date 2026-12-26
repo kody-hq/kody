@@ -1,8 +1,4 @@
-import {
-	IllegalStateTransitionError,
-	sqlSourcesOf,
-	nextState,
-} from '@kody-internal/shared/state-machine.ts'
+import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import type { InboundDelivery } from './inbound-delivery.ts'
@@ -97,7 +93,6 @@ export async function claimSystemInboundSubscriptionEffect(input: {
 	).toISOString()
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -154,7 +149,6 @@ export async function completeSystemInboundSubscriptionEffect(input: {
 	const path = input.detailField ?? '$.subscriptionEffectCompletedAt'
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -203,24 +197,7 @@ export async function failSystemInboundSubscriptionEffect(input: {
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
 	nextState(inboundSubscriptionEffectState, 'processing', {
-		type: (() => {
-			switch ((input.deadLettered ? 'dead-letter' : 'pending') as string) {
-				case 'pending':
-					return 'RESET' as const
-				case 'processing':
-					return 'CLAIM' as const
-				case 'complete':
-					return 'COMPLETE' as const
-				case 'dead-letter':
-					return 'DEAD_LETTER' as const
-				default:
-					throw new IllegalStateTransitionError(
-						inboundSubscriptionEffectState.id,
-						'processing',
-						{ type: String(input.deadLettered ? 'dead-letter' : 'pending') },
-					)
-			}
-		})(),
+		type: input.deadLettered ? 'DEAD_LETTER' : 'RESET',
 	})
 	const retryDelayMs = input.fastRetry
 		? inboundPreExecutionFastEffectRetryMs
@@ -234,7 +211,6 @@ export async function failSystemInboundSubscriptionEffect(input: {
 		: ''
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -333,7 +309,6 @@ export async function recordSystemInboundUsageEffect(input: {
 	}
 	await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.delivery.deliveryId,
 		before,
 		dedicated: input.db
 			.prepare(

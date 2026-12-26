@@ -61,7 +61,6 @@ function createContext(
 				roles,
 			},
 		}),
-		adminStableUserId,
 	}
 }
 

@@ -158,7 +158,6 @@ type RewriteState = {
 	 */
 	linkKodyPackageImports: boolean
 	proxies: Map<string, string>
-	dynamicPackageImports: Map<string, string>
 	packages: LoadedKodyGraphPackages
 	/**
 	 * Dependencies recorded on published importable artifacts that were
@@ -1033,7 +1032,6 @@ export async function prepareKodyGraphFiles(input: {
 		rootPackageId: input.rootPackageId?.trim() || null,
 		linkKodyPackageImports: input.linkKodyPackageImports === true,
 		proxies: new Map(),
-		dynamicPackageImports: new Map(),
 		packages: new Map(),
 		publishedArtifactDependencies: [],
 		composedCredentialPins: new Map(),

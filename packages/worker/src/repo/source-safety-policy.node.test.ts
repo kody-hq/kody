@@ -20,17 +20,19 @@ const {
 	buildPublishedCommitHeadMismatchCallerMessage,
 	buildSourceRecoveryProblemMessage,
 	destructiveOverwriteConfirmationField,
-	isArtifactsGitReadTimeoutMessage,
-	isArtifactsOpaqueInternalRetryMessage,
-	isArtifactsRepoLookupTimeoutMessage,
 	isDestructiveOverwriteConfirmationMessage,
 	isPrivateVisibilityChangeConfirmationMessage,
 	isPublishedCommitHeadMismatchMessage,
-	isSourceRecoveryOpaqueInternalErrorMessage,
 	privateVisibilityChangeConfirmationField,
 	assertPackagePrivateVisibilityChangeAllowed,
 	assertPackageSourceOverwriteAllowed,
 } = await import('./source-safety-policy.ts')
+const {
+	isArtifactsGitReadTimeoutMessage,
+	isArtifactsOpaqueInternalRetryMessage,
+	isArtifactsRepoLookupTimeoutMessage,
+	isSourceRecoveryOpaqueInternalErrorMessage,
+} = await import('./source-retry-messages.ts')
 
 function packageSource(
 	overrides: Partial<EntitySourceRow> = {},

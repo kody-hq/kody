@@ -620,11 +620,10 @@ async function buildModuleRewrites(input: {
 			)
 			.join('\n')
 		const prefix = insertAt === 0 ? '' : '\n'
-		const suffix = insertAt === 0 ? '\n' : '\n'
 		rewrites.push({
 			start: insertAt,
 			end: insertAt,
-			replacement: `${prefix}${importBlock}${suffix}`,
+			replacement: `${prefix}${importBlock}\n`,
 		})
 	}
 
@@ -1028,14 +1027,8 @@ async function transform(
 	if (dependencyResult.manual) {
 		needsManual.push({ path: packageManifestPath, message: manifestMessage })
 	}
-	if (dependencyResult.changed) {
-		nextFiles[packageManifestPath] =
-			dependencyResult.files[packageManifestPath] ??
-			nextFiles[packageManifestPath] ??
-			''
-		if (!changedPaths.includes(packageManifestPath)) {
-			changedPaths.push(packageManifestPath)
-		}
+	if (dependencyResult.changed && !changedPaths.includes(packageManifestPath)) {
+		changedPaths.push(packageManifestPath)
 	}
 	return {
 		files: dependencyResult.changed ? dependencyResult.files : nextFiles,

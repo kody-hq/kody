@@ -717,7 +717,6 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 ]
 
 const runtimeHelperRuntimeBindingOrder: Array<string> = [
-	'storage',
 	'packageStorage',
 	'execute',
 	'packageSecretsFactory',

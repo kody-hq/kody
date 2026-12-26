@@ -95,10 +95,8 @@ beforeEach(() => {
 	mocks.listIntegrations.mockResolvedValue([])
 	mocks.listServerRefs.mockResolvedValue([])
 	mocks.buildRows.mockImplementation(
-		async (input: { records: Array<{ id: string }> }) => ({
-			rows: input.records.map((record) => ({ record })),
-			warnings: [],
-		}),
+		async (input: { records: Array<{ id: string }> }) =>
+			input.records.map((record) => ({ record })),
 	)
 	mocks.listPackages.mockImplementation(
 		async (_db: unknown, input: { userId: string }) =>

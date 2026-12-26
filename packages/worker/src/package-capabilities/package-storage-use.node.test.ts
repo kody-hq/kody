@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import {
 	findPackageStorageMatchesInSource,
-	sourceFilesUsePackageStorage,
+	sourceFilesPackageStorageAccess,
 } from './package-storage-use.ts'
 
 test('detects executable storage access and fails closed on broken modules', async () => {
@@ -91,7 +91,10 @@ test('detects executable storage access and fails closed on broken modules', asy
 		],
 	] as const) {
 		expect
-			.soft(await sourceFilesUsePackageStorage(files), JSON.stringify(files))
+			.soft(
+				(await sourceFilesPackageStorageAccess(files)) !== null,
+				JSON.stringify(files),
+			)
 			.toBe(expected)
 	}
 })

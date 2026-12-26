@@ -266,7 +266,7 @@ export function parseInboundDeliveryDetailJson(
 	}
 }
 
-async function readSystemEmailDailyCounter(input: {
+export async function readSystemInboundReceiveCount(input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	day: string
@@ -285,17 +285,13 @@ async function readSystemEmailDailyCounter(input: {
  * Point-read today's user inbound receive count from UserMeter. Cold meters
  * initialize at zero. Daily counters live only in UserMeter (no D1
  * daily-counter table).
- *
- * `db` remains for call-site stability.
  */
 export async function readUserInboundReceiveCount(input: {
-	db: D1Database
 	env: UserMeterEnv
 	userId: OwnerId
 	day: string
 	now?: Date
 }) {
-	void input.db
 	const now = input.now ?? new Date()
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
@@ -335,18 +331,6 @@ export async function readUserInboundReceiveCount(input: {
 		}
 	}
 	return result.count
-}
-
-export async function readSystemInboundReceiveCount(input: {
-	db: D1Database
-	localPart: SystemEmailLocal
-	day: string
-}) {
-	return await readSystemEmailDailyCounter({
-		db: input.db,
-		localPart: input.localPart,
-		day: input.day,
-	})
 }
 
 export function userInboundQuotaDay(now: Date) {

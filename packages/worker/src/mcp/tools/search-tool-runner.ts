@@ -597,37 +597,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 	}
 
 	try {
-		const outcome:
-			| {
-					mode: 'list'
-					execution: SearchListExecutionResult
-					exactMatchDetails: Array<ExactMatchDetail>
-					structuredWarnings: Array<string>
-					waitingMarkdown: string | null
-					waitingStructured: ReturnType<typeof toSearchWaitingStructured>
-					appStartersMarkdown: string | null
-					appStartersStructured: SearchAppStartersStructured | null
-			  }
-			| {
-					mode: 'entity'
-					detail: Awaited<ReturnType<typeof resolveEntityDetail>>
-			  }
-			| {
-					mode: 'entity-batch'
-					results: Array<
-						| {
-								ok: true
-								entityRef: string
-								detail: Awaited<ReturnType<typeof resolveEntityDetail>>
-						  }
-						| {
-								ok: false
-								entityRef: string
-								error: string
-								callerError: boolean
-						  }
-					>
-			  } = await Sentry.startSpan(
+		const outcome = await Sentry.startSpan(
 			{
 				name: 'mcp.tool.search',
 				op: 'mcp.tool',

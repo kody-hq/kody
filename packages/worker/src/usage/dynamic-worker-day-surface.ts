@@ -48,22 +48,7 @@ export function dynamicWorkerDaySurfaceFromRunSurface(
 	surface: RunSurface | null | undefined,
 ): DynamicWorkerDaySurface {
 	if (!surface) return 'unknown'
-	switch (surface) {
-		case 'execute':
-		case 'export':
-		case 'job':
-		case 'workflow':
-		case 'subscription':
-		case 'app_fetch':
-		case 'app_realtime':
-		case 'webhook':
-			return runSurfaceToDynamicWorkerDaySurface[surface]
-		default: {
-			const exhaustive: never = surface
-			void exhaustive
-			return 'unknown'
-		}
-	}
+	return runSurfaceToDynamicWorkerDaySurface[surface] ?? 'unknown'
 }
 
 /**

@@ -76,22 +76,20 @@ function ownAppFiles(
 }
 
 type FilePlan = {
-	path: string
 	rewritten: string | null
 	manual: string | null
 }
 
-function planFile(path: string, source: string, target: Target): FilePlan {
+function planFile(source: string, target: Target): FilePlan {
 	if (!target.mention.test(source)) {
-		return { path, rewritten: null, manual: null }
+		return { rewritten: null, manual: null }
 	}
 	if (originCheckPattern.test(source)) {
-		return { path, rewritten: null, manual: manualOriginCheckMessage }
+		return { rewritten: null, manual: manualOriginCheckMessage }
 	}
 	target.rewritable.lastIndex = 0
 	const rewritten = source.replace(target.rewritable, target.host)
 	return {
-		path,
 		rewritten: rewritten === source ? null : rewritten,
 		manual: target.mention.test(rewritten) ? manualOtherFormMessage : null,
 	}
@@ -112,7 +110,7 @@ function planPackage(
 		const source = located.files[path]
 		if (typeof source !== 'string') continue
 		if (!textFilePattern.test(path) || ignoredFilePattern.test(path)) continue
-		const plan = planFile(path, source, target)
+		const plan = planFile(source, target)
 		if (plan.rewritten === null && plan.manual === null) continue
 		plans.push({ ...plan, key: path })
 	}

@@ -20,7 +20,6 @@ import {
 	iconFitMaxDimension,
 } from './icon-fit.ts'
 import {
-	findIdentityIconPath,
 	identityIconSourcePaths,
 	isIdentityIconSourcePath,
 	type IdentityIconSourcePath,
@@ -91,12 +90,6 @@ export function communityIconR2ListingPrefixes(listingId: string) {
 	return communityIconAssetVersions.map(
 		(version) => `community-icon:v${version}/${listingId}/`,
 	)
-}
-
-export function findCommunityIconPath(
-	files: Readonly<Record<string, string>>,
-): IdentityIconSourcePath | null {
-	return findIdentityIconPath(files, { includePackageAppIcon: true })
 }
 
 export async function getCommunityIconObject(input: {

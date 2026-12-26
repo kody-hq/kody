@@ -1,3 +1,4 @@
+import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -55,7 +56,6 @@ import {
 	shouldConsumeAutomationInvocationEntitlement,
 } from './automation-invocation-entitlement.ts'
 import {
-	buildPackageInvocationStorageId,
 	createRepoContext,
 	resolveInvocationMeteringSurface,
 	resolveInvocationRuntimeName,
@@ -149,13 +149,6 @@ export type SavedPackageModuleRunInput = {
 	notFoundCode: 'export_not_found' | 'subscription_not_found'
 	runtimeInvokeDepth?: number
 	waitUntil?: (promise: Promise<unknown>) => void
-	/**
-	 * Artifact already prepared by a host invoke check phase moments
-	 * earlier; skips a second manifest + artifact load.
-	 */
-	preloadedModuleArtifact?: Awaited<
-		ReturnType<typeof ensureModuleArtifact>
-	> | null
 	/**
 	 * Overrides the surface's sandbox wall-clock budget. Workflow and queued
 	 * webhook callers pass the background budget for their export invocations.
@@ -272,16 +265,14 @@ export async function runSavedPackageModuleOnce(
 				}),
 			}
 		}
-		const { artifact, source: sourceRow } =
-			input.preloadedModuleArtifact ??
-			(await ensureModuleArtifact({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				packageManifest: subscriptionManifest,
-				savedPackage: input.savedPackage,
-				selector: input.moduleSelector,
-				userId: input.actor.orgId,
-			}))
+		const { artifact, source: sourceRow } = await ensureModuleArtifact({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			packageManifest: subscriptionManifest,
+			savedPackage: input.savedPackage,
+			selector: input.moduleSelector,
+			userId: input.actor.orgId,
+		})
 		const executionTarget = input.executionTarget ?? null
 		const repoSource =
 			artifact.packageContext?.sourceId == null ||
@@ -384,7 +375,8 @@ export async function runSavedPackageModuleOnce(
 				sessionId: null,
 				appId: input.savedPackage.id,
 				packageId: input.savedPackage.id,
-				storageId: buildPackageInvocationStorageId(input.savedPackage.id),
+				// Shared with packageStorage() so all surfaces name the same bucket.
+				storageId: buildPackageStorageId(input.savedPackage.id),
 			},
 			repoContext: repoSource ? createRepoContext(repoSource) : null,
 			source: input.actor.request,

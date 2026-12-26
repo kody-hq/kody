@@ -1,9 +1,7 @@
+import type { JsonAuthFailureRule } from '../integrations/auth-failure-detection-match.ts'
 import { storageSqlBatchQueryIssue } from '@kody-internal/shared/storage-sql-batch.ts'
 import { selectMcpTool, type McpToolNames } from './mcp-tools.ts'
-import {
-	inspectJsonAuthFailure,
-	type JsonAuthFailureRule,
-} from '../mcp/execute-modules/kody-runtime-utils.ts'
+import { inspectJsonAuthFailure } from '../mcp/execute-modules/kody-runtime-utils.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { redactEchoedSecrets, withLanding } from '../secrets/echo-redaction.ts'
 import { encodeFetchResult } from './fetch-result.ts'

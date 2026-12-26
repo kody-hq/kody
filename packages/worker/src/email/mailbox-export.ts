@@ -46,14 +46,8 @@ export function exportMailboxFromStore(
 	let { phase, startAfterId } = parseMailboxExportCursor(startAfterRaw)
 	let remaining = pageSize
 	let phaseIndex = phaseOrder.indexOf(phase)
-	const maxIterations = phaseOrder.length + 1
-	let iterations = 0
 
 	while (phaseIndex < phaseOrder.length) {
-		iterations += 1
-		if (iterations > maxIterations) {
-			throw new Error('exportMailbox exceeded phase iteration budget')
-		}
 		if (remaining <= 0) {
 			const nextPhase = phaseOrder[phaseIndex]!
 			const handoff = mailboxExportCursorPrefixForPhase(nextPhase)
@@ -120,14 +114,6 @@ function exportPhasePage(
 	truncated: boolean
 	nextId: string
 } {
-	if (input.limit <= 0) {
-		return {
-			rows: [],
-			taken: 0,
-			truncated: false,
-			nextId: input.startAfterId,
-		}
-	}
 	const limit = Math.trunc(input.limit)
 	const tableForPhase = (phase: MailboxExportPhase) => {
 		switch (phase) {
@@ -276,9 +262,6 @@ function listAttachmentBlobReferences(
 		limit: number
 	},
 ): MailboxBlobReferencePage {
-	if (input.limit <= 0) {
-		return { references: [], nextStartAfter: null, truncated: false }
-	}
 	// Scan past non-canonical keys so callers never receive forgeable refs.
 	const scanLimit = Math.max(input.limit * 4, 32)
 	const rows = sql

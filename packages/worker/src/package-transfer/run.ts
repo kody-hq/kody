@@ -482,7 +482,7 @@ export function packageTransferScope(input: {
 				),
 				baseUrl: input.baseUrl,
 			})
-			const clashes = [...reviewed.clashes]
+			const clashes: Array<OrgTransferFinding> = []
 			const blockers = [...reviewed.blockers]
 			if (repoints) blockers.push(...repoints.blockers)
 			if (

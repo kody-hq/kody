@@ -236,12 +236,8 @@ export type IsolatedArtifactRebuildRunner = {
 export function createIsolatedArtifactRebuildRunner(
 	env: Env | undefined,
 ): IsolatedArtifactRebuildRunner | null {
-	const namespace = (
-		env as (Env & { REPO_SESSION?: DurableObjectNamespace }) | undefined
-	)?.REPO_SESSION
-	const stagingKv = (
-		env as (Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace }) | undefined
-	)?.BUNDLE_ARTIFACTS_KV
+	const namespace = env?.REPO_SESSION
+	const stagingKv = env?.BUNDLE_ARTIFACTS_KV
 	if (!namespace || !stagingKv) return null
 	function throwawayStub(userId: OwnerId) {
 		// A fresh, user-namespaced id per call puts every heavy step in its own

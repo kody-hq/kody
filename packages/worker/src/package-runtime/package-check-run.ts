@@ -19,8 +19,10 @@ import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifac
 import {
 	packageCheckUploadKey,
 	packageRunResultKey,
-	type PackageCheckPrepareRequest,
-	type PackageCheckPrepareResult,
+} from '#worker/repo/package-run-staging-keys.ts'
+import type {
+	PackageCheckPrepareRequest,
+	PackageCheckPrepareResult,
 } from '#worker/repo/package-check-upload.ts'
 import {
 	bindPublishHeavyWork,

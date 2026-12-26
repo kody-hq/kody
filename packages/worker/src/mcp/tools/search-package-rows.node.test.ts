@@ -76,7 +76,7 @@ function makeRecord(updatedAt: string) {
 }
 
 async function hydrateFresh(record: ReturnType<typeof makeRecord>) {
-	const { rows } = await buildSavedPackageSearchRows({
+	const rows = await buildSavedPackageSearchRows({
 		env: {} as Env,
 		baseUrl: 'https://kody.test',
 		userId: 'person-1',

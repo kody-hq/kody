@@ -50,25 +50,13 @@ function getDeclaredPackageDependencies(sourceFiles: Record<string, string>) {
 	}
 }
 
-function getMissingInstalledDependencies(input: {
-	sourceFiles: Record<string, string>
-	dependencies: Array<string>
-}) {
-	return input.dependencies.filter(
-		(dependencyName) =>
-			input.sourceFiles[`node_modules/${dependencyName}/package.json`] == null,
-	)
-}
-
 export function listMissingPublishedSourceInstalledDependencies(
 	sourceFiles: Record<string, string>,
 ) {
-	const dependencies = getDeclaredPackageDependencies(sourceFiles)
-	if (dependencies.length === 0) return []
-	return getMissingInstalledDependencies({
-		sourceFiles,
-		dependencies,
-	})
+	return getDeclaredPackageDependencies(sourceFiles).filter(
+		(dependencyName) =>
+			sourceFiles[`node_modules/${dependencyName}/package.json`] == null,
+	)
 }
 
 export function isPublishedRuntimeBundleMissingError(error: unknown) {

@@ -194,12 +194,7 @@ async function writeReservedUsernameRecord(input: {
 	}
 	await kv.put(reservedUsernamesKvKey, JSON.stringify(record))
 	reservedUsernameRecords.clear(input.env)
-	return record satisfies {
-		added: Array<string>
-		removed: Array<string>
-		updatedAt: string
-		updatedBy: string
-	}
+	return record
 }
 
 export async function addReservedUsernames(input: {

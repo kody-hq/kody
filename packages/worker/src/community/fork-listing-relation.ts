@@ -8,13 +8,6 @@ import { getCommunityListingById } from '#worker/community/repo.ts'
 import type { SavedPackageWithCommunityProvenanceRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 
-function needsForkListingAncestry(input: {
-	originCommit: string | null | undefined
-	listingPinnedCommit: string | null | undefined
-}) {
-	return classifyForkListingRelation(input) === 'ahead'
-}
-
 /**
  * Compare two origin-repo SHAs: the listing pin and the fork's last absorbed
  * origin commit. Walks the listing's Artifacts repo, not the fork's copy.
@@ -61,7 +54,7 @@ export async function applySavedPackageForkListingAncestry(input: {
 			record.sourceListingId == null ||
 			record.originCommit == null ||
 			record.listingPinnedCommit == null ||
-			!needsForkListingAncestry(record)
+			classifyForkListingRelation(record) !== 'ahead'
 		) {
 			return null
 		}

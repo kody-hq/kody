@@ -25,13 +25,6 @@ type CommunityForkUpstreamUpdatedAliasInput = {
 	publishedAt: string
 }
 
-/** Same object `buildCommunityForkUpstreamUpdatedEvent` returns. */
-function communityForkUpstreamUpdatedAliasParams(
-	input: CommunityForkUpstreamUpdatedAliasInput,
-) {
-	return buildCommunityForkUpstreamUpdatedEvent(input)
-}
-
 type FollowAliasInvokeResult = 'delivered' | 'zero_credits' | 'none' | 'failed'
 
 /**
@@ -44,11 +37,10 @@ type FollowAliasInvokeResult = 'delivered' | 'zero_credits' | 'none' | 'failed'
  */
 export async function deliverCommunityForkUpstreamUpdatedAlias(input: {
 	env: Env
-	baseUrl?: string
 	alias: CommunityForkUpstreamUpdatedAliasInput
 }): Promise<FollowAliasInvokeResult> {
-	const baseUrl = input.baseUrl ?? getAppBaseUrl({ env: input.env })
-	const params = communityForkUpstreamUpdatedAliasParams(input.alias)
+	const baseUrl = getAppBaseUrl({ env: input.env })
+	const params = buildCommunityForkUpstreamUpdatedEvent(input.alias)
 	let subscriptions: Array<LoadedPackageSubscription> = []
 	try {
 		const loaded = await loadMatchingPackageSubscriptions({

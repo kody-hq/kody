@@ -334,12 +334,7 @@ async function fetchApplyDestination(input: {
 }
 
 async function readApplyResponseBody(response: Response): Promise<string> {
-	if (response.body == null) {
-		const text = await response.text()
-		return text.length > applyResponseBodyMaxBytes
-			? text.slice(0, applyResponseBodyMaxBytes)
-			: text
-	}
+	if (response.body == null) return ''
 	const reader = response.body.getReader()
 	const decoder = new TextDecoder()
 	let body = ''

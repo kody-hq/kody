@@ -50,7 +50,6 @@ export function launchSearchMemoryEnrichment(input: {
 		callerContext: input.callerContext,
 		conversationId: input.conversationId,
 		memoryContext,
-		acknowledgeSurfaced: false,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
 	// Marks the launch handled; settleSearchMemoryEnrichment awaits it.

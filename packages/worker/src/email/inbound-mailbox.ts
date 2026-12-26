@@ -36,13 +36,6 @@ export type InboundReceivedTerminalWorkInput = {
 	logLabel: string
 }
 
-export type InboundRejectedTerminalWorkInput = {
-	env: InboundMailboxEnv
-	userId: OwnerId
-	deliveryId: string
-	ctx?: ExecutionContext
-}
-
 /**
  * One ordered received-terminal task:
  * 1) the graph and delivery terminal are already durable in Mailbox
@@ -102,24 +95,6 @@ export async function scheduleInboundReceivedTerminalWork(
 	})().catch((error: unknown) => {
 		console.error(input.logLabel, error)
 	})
-
-	if (input.ctx) {
-		input.ctx.waitUntil(task)
-		return
-	}
-	await task
-}
-
-/**
- * Rejected USER delivery state is already durable in Mailbox. Keep this
- * no-op coordinator so callers can preserve their terminal scheduling shape.
- */
-export async function scheduleInboundRejectedTerminalWork(
-	input: InboundRejectedTerminalWorkInput,
-) {
-	if (isSystemEmailOwner(input.userId)) return
-
-	const task = Promise.resolve()
 
 	if (input.ctx) {
 		input.ctx.waitUntil(task)

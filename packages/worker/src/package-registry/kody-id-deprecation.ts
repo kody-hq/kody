@@ -61,14 +61,6 @@ function isRepoPackageTargetArgs(args: unknown): boolean {
 	)
 }
 
-/**
- * True when the capability input used leftover `kody_id` / `kodyId` (top-level
- * or nested under `target`, matching protocol-metrics classification).
- */
-function argsUsedKodyIdPackageIdentity(args: unknown): boolean {
-	return leftoverIdentityStyle(args) !== null
-}
-
 function readTrimmedString(
 	record: Record<string, unknown>,
 	keys: ReadonlyArray<string>,
@@ -309,11 +301,7 @@ function buildKodyIdDeprecationHint(result: unknown, args?: unknown): string {
 	} else if (name !== undefined) {
 		parts.push(`For this package use name: ${JSON.stringify(name)}.`)
 	} else if (packageId !== undefined) {
-		parts.push(
-			style === 'camel'
-				? `For this package use packageId: ${JSON.stringify(packageId)}.`
-				: `For this package use package_id: ${JSON.stringify(packageId)}.`,
-		)
+		parts.push(`For this package use package_id: ${JSON.stringify(packageId)}.`)
 	}
 	parts.push(
 		style === 'camel'
@@ -331,7 +319,7 @@ export function attachKodyIdDeprecationHint(
 	args: unknown,
 	result: unknown,
 ): unknown {
-	if (!argsUsedKodyIdPackageIdentity(args)) return result
+	if (leftoverIdentityStyle(args) === null) return result
 	if (!isRecord(result)) return result
 	if (typeof result[kodyIdDeprecationField] === 'string') return result
 	return {

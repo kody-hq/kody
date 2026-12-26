@@ -42,20 +42,6 @@ const maxSyntheticSubscriptionResultBytes = 102_400
 
 const packageRuntimeCallerErrorMessage = `${packageSubscriptionDispatchCapabilityName} is unavailable from package runtime contexts. It is the interactive-MCP post-publish subscription smoke test. Compose another package with a static kody:@scope/pkg/export import.`
 
-function requireExactlyOneDispatchInput(input: {
-	email_message_id?: string
-	params?: Record<string, unknown>
-}) {
-	const count =
-		(input.email_message_id !== undefined ? 1 : 0) +
-		(input.params !== undefined ? 1 : 0)
-	if (count !== 1) {
-		throw new McpCallerError(
-			`Provide exactly one of \`email_message_id\` (replay a stored inbound email) or \`params\` (synthetic envelope) to ${packageSubscriptionDispatchCapabilityName}.`,
-		)
-	}
-}
-
 function readInvocationError(response: {
 	status: number
 	body: Record<string, unknown>
@@ -186,7 +172,6 @@ export const packageSubscriptionDispatchCapability = defineDomainCapability(
 				ctx.callerContext,
 				packageRuntimeCallerErrorMessage,
 			)
-			requireExactlyOneDispatchInput(args)
 			const owner = await resolvePackageOwnerContext(ctx.env, {
 				user,
 				request: requireMcpRequest(ctx.callerContext),

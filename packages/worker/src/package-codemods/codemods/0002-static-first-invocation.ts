@@ -292,7 +292,6 @@ async function transform(
 				changedPaths.push(path)
 			}
 		}
-		needsManual.push(...objectRepair.needsManual)
 	}
 
 	return {

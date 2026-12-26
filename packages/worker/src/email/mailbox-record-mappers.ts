@@ -1,14 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
-	MailboxAttachmentRecord,
 	MailboxDeliveryEventRecord,
 	MailboxMessageRecord,
 } from './mailbox-types.ts'
-import type {
-	EmailAttachmentRecord,
-	EmailDeliveryEventRecord,
-	EmailMessageRecord,
-} from './types.ts'
+import type { EmailDeliveryEventRecord, EmailMessageRecord } from './types.ts'
 
 /** Map an owner-bound Mailbox message to the shared product record shape. */
 export function mailboxMessageToEmailMessageRecord(
@@ -19,13 +14,6 @@ export function mailboxMessageToEmailMessageRecord(
 		...message,
 		userId,
 	}
-}
-
-/** Map Mailbox attachment metadata to the shared product record shape. */
-export function mailboxAttachmentToEmailAttachmentRecord(
-	attachment: MailboxAttachmentRecord,
-): EmailAttachmentRecord {
-	return { ...attachment }
 }
 
 /** Map an owner-bound Mailbox event to the shared product record shape. */

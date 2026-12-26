@@ -85,12 +85,6 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export {
-	shouldRunDrExportCatchUpCron,
-	shouldRunDrExportCron,
-	shouldRunDrExportWatchdogCron,
-} from '#worker/dr/exporter-schedule.ts'
-
 // The 69 nightly slots need to cover large multipage dumps as well as the
 // owner, R2, and artifact inventories. Keep daytime and operator slices short.
 const drExportNightlyBudgetMs = 150_000

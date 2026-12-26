@@ -5,7 +5,7 @@ import { isCloudflareOpaqueInternalErrorMessage } from '#worker/cloudflare-opaqu
  * from repository *lookup* timeouts (`resolveExistingArtifactSourceRepo`),
  * which never reached the git remote.
  */
-export const artifactsGitReadTimeoutMessagePhrase =
+const artifactsGitReadTimeoutMessagePhrase =
 	'timed out reading the Artifacts git remote.'
 
 /**
@@ -13,7 +13,7 @@ export const artifactsGitReadTimeoutMessagePhrase =
  * (`resolveExistingArtifactSourceRepo` / binding `get` / REST). Not a git
  * protocol failure. Do not suggest packageSave as a git-remote fallback.
  */
-export const artifactsRepoLookupTimeoutMessagePhrase =
+const artifactsRepoLookupTimeoutMessagePhrase =
 	'timed out looking up the Artifacts repository.'
 
 export function buildArtifactsGitReadTimeoutMessage(input: {
@@ -66,7 +66,7 @@ export function isArtifactsRepoLookupTimeoutMessage(message: string) {
  * retry-oriented class as `buildArtifactsGitReadTimeoutMessage`, not a
  * source-recovery problem. Matched by MCP observability and Sentry beforeSend.
  */
-export const artifactsOpaqueInternalRetryMessagePhrase =
+const artifactsOpaqueInternalRetryMessagePhrase =
 	'hit a transient Cloudflare Artifacts internal error.'
 
 export function buildArtifactsOpaqueInternalErrorMessage(input: {

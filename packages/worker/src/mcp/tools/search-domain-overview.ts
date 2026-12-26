@@ -109,12 +109,6 @@ export function buildDomainOverviewMatches(input: {
 	if (input.capabilityDomains.length === 0) return null
 
 	const domainIndex = buildDomainIndexMatches(input)
-	const specsByDomain = new Map<string, Array<CapabilitySpec>>()
-	for (const spec of Object.values(input.capabilitySpecs)) {
-		const group = specsByDomain.get(spec.domain) ?? []
-		group.push(spec)
-		specsByDomain.set(spec.domain, group)
-	}
 	const visibleDomains = input.capabilityDomains.filter((domain) =>
 		domainIndex.some(
 			(match) => match.type === 'domain' && match.name === domain.name,

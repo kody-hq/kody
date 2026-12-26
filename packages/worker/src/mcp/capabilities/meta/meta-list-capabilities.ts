@@ -61,14 +61,6 @@ function compareCapabilities(
 	)
 }
 
-function applyDomainFilter<T extends { domain: string }>(
-	capabilities: Array<T>,
-	domain: string | undefined,
-): Array<T> {
-	if (!domain) return capabilities
-	return capabilities.filter((capability) => capability.domain === domain)
-}
-
 export const metaListCapabilitiesCapability = defineDomainCapability(
 	capabilityDomainNames.meta,
 	{
@@ -167,9 +159,8 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 					domains,
 				}
 			}
-			const filteredSpecs = applyDomainFilter(
-				Object.values(registry.capabilitySpecs),
-				args.domain,
+			const filteredSpecs = Object.values(registry.capabilitySpecs).filter(
+				(capability) => capability.domain === args.domain,
 			)
 			const detailsByDomain = args.detail
 				? new Map(

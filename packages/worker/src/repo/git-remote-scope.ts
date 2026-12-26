@@ -8,7 +8,7 @@
  */
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 
-export const gitRemoteReadOnlyPushRejectedMessage =
+const gitRemoteReadOnlyPushRejectedMessage =
 	"this remote is read-only; request scope: 'write'"
 
 export type GitRemoteAccessScope = 'read' | 'write'

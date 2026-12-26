@@ -30,12 +30,12 @@ vi.mock('#worker/integrations/credentials.ts', () => ({
 }))
 
 const {
-	buildIntegrationAuthFailedReconnectUrl,
 	dispatchIntegrationAuthFailedSubscriptionEvents,
 	dispatchIntegrationAuthSucceededSubscriptionEvents,
 	integrationAuthFailedTopic,
 	integrationAuthSucceededTopic,
 } = await import('./package-subscriptions.ts')
+const { buildIntegrationReconnectUrl } = await import('./account-identity.ts')
 
 const env = {
 	APP_DB: {},
@@ -114,7 +114,7 @@ test('reconnect URLs add loginHint only when the account label is an email', () 
 	]
 	for (const [integrationName, accountLabel, query] of cases) {
 		expect(
-			buildIntegrationAuthFailedReconnectUrl({
+			buildIntegrationReconnectUrl({
 				baseUrl: 'https://example.com',
 				integrationName,
 				...(accountLabel ? { accountLabel } : {}),

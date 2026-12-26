@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import {
-	hintInboundDueOwner,
 	listDueInboundOwners,
 	replaceInboundDueOwnerHint,
 } from './inbound-due-owners.ts'
@@ -152,33 +151,6 @@ test('due-owner drain is bounded and ordered by due time', async () => {
 	expect(drainedUserIds.at(-1)).toBe(latestUserId)
 	expect(batchSizes).toEqual([25, 25, 25, 25, 1])
 	expect(drainedUserIds).toHaveLength(101)
-})
-
-test('hint upsert keeps the earliest due time and its reason', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const userId = `hint-merge-${crypto.randomUUID()}`
-	// [dueAt, reason, stored due_at, stored reason]: a later hint never moves
-	// the due time forward or replaces the reason; an earlier hint wins both.
-	const hints = [
-		['11:30', 'mailbox-due-work', '11:30', 'mailbox-due-work'],
-		['11:45', 'scheduled-refresh', '11:30', 'mailbox-due-work'],
-		['11:15', 'scheduled-refresh', '11:15', 'scheduled-refresh'],
-	] as const
-	const at = (time: string) => `2026-08-03T${time}:00.000Z`
-	const stored: Array<unknown> = []
-	for (const [dueAt, reason] of hints) {
-		await hintInboundDueOwner({
-			db: env.APP_DB,
-			userId,
-			dueAt: at(dueAt),
-			reason,
-			now,
-		})
-		stored.push((await readDueOwners([userId]))[0])
-	}
-	expect(stored).toMatchObject(
-		hints.map(([, , dueAt, reason]) => ({ due_at: at(dueAt), reason })),
-	)
 })
 
 test('sweep time budget defers later owners to the next pass', async () => {

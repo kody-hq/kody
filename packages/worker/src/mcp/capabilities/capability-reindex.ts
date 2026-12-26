@@ -18,7 +18,6 @@ export async function reindexCapabilityVectors(
 	}
 
 	const candidates = Object.values(specs)
-		.slice()
 		.sort((left, right) => left.name.localeCompare(right.name))
 		.map((spec) => ({
 			id: spec.name,

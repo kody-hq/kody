@@ -1,7 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mailboxRpc, type MailboxEnv } from './mailbox-client.ts'
 import {
-	mailboxAttachmentToEmailAttachmentRecord,
 	mailboxDeliveryEventToEmailDeliveryEventRecord,
 	mailboxMessageToEmailMessageRecord,
 } from './mailbox-record-mappers.ts'
@@ -142,21 +141,9 @@ export async function listOwnerEmailMessagesPage(
 export async function listOwnerEmailAttachmentsForMessage(
 	input: OwnerReadBase & { messageId: string },
 ): Promise<Array<EmailAttachmentRecord>> {
-	const attachments = await ownerMailbox(input).listAttachmentsForMessage({
+	return await ownerMailbox(input).listAttachmentsForMessage({
 		messageId: input.messageId,
 	})
-	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
-}
-
-async function getOwnerEmailAttachmentRecordById(
-	input: OwnerReadBase & { attachmentId: string },
-): Promise<EmailAttachmentRecord | null> {
-	const attachment = await ownerMailbox(input).getAttachment({
-		attachmentId: input.attachmentId,
-	})
-	return attachment
-		? mailboxAttachmentToEmailAttachmentRecord(attachment)
-		: null
 }
 
 export async function getOwnerEmailAttachmentById(
@@ -165,7 +152,9 @@ export async function getOwnerEmailAttachmentById(
 		attachmentId: string
 	},
 ) {
-	const attachment = await getOwnerEmailAttachmentRecordById(input)
+	const attachment = await ownerMailbox(input).getAttachment({
+		attachmentId: input.attachmentId,
+	})
 	if (!attachment) return null
 	const message = await getOwnerEmailMessageById({
 		...input,

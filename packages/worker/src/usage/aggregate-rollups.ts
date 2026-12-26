@@ -35,7 +35,7 @@ import type {
 import { proCreditsPlanLimits } from '#universal/plans.ts'
 import { writeUsageRows } from './write-usage-rows.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
+import { listSystemInboundUsageRows } from '#worker/email/system-inbound-effect-store.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	liveBillingOwnerSql,

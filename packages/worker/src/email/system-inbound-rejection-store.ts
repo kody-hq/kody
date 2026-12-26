@@ -30,7 +30,6 @@ export async function recordBoundedSystemEmailRejection(input: {
 		db: input.db,
 		mutations: [
 			{
-				eventId: aggregateId,
 				dedicated: input.db
 					.prepare(
 						`INSERT INTO system_email_delivery_events (
@@ -71,7 +70,6 @@ export async function recordBoundedSystemEmailRejection(input: {
 					),
 			},
 			{
-				eventId: detailId,
 				dedicated: input.db
 					.prepare(
 						`INSERT INTO system_email_delivery_events (

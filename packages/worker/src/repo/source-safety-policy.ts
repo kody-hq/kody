@@ -79,18 +79,6 @@ export function buildPublishedCommitHeadMismatchCallerMessage(
 	].join(' ')
 }
 
-export {
-	artifactsGitReadTimeoutMessagePhrase,
-	artifactsRepoLookupTimeoutMessagePhrase,
-	buildArtifactsGitReadTimeoutMessage,
-	buildArtifactsRepoLookupTimeoutMessage,
-	isArtifactsGitReadTimeoutMessage,
-	isArtifactsRepoLookupTimeoutMessage,
-	artifactsOpaqueInternalRetryMessagePhrase,
-	buildArtifactsOpaqueInternalErrorMessage,
-	isArtifactsOpaqueInternalRetryMessage,
-	isSourceRecoveryOpaqueInternalErrorMessage,
-} from './source-retry-messages.ts'
 function rethrowPublishedPackageSourceRepoArtifactsError(input: {
 	source: EntitySourceRow
 	operation: string

@@ -327,12 +327,6 @@ export async function adminCodemodsRun({
 	body: Record<string, unknown>
 }) {
 	const actor = await requireUserWithRole(request, env, 'admin')
-	if (!body || typeof body !== 'object') {
-		return adminOperationResult(
-			{ ok: false, error: 'Invalid request body.' },
-			400,
-		)
-	}
 
 	const parsed = parseRunBody(body)
 	if (!parsed.ok) {

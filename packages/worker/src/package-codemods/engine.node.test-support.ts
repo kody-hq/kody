@@ -76,6 +76,8 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 vi.mock('#worker/repo/source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: mocks.syncArtifactSourceSnapshot,
+}))
+vi.mock('#worker/repo/published-source-sync.ts', () => ({
 	writePackageCodemodBranch: mocks.writePackageCodemodBranch,
 	fastForwardPackageCodemodBranch: mocks.fastForwardPackageCodemodBranch,
 }))

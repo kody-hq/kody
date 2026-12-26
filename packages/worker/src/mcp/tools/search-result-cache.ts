@@ -1,7 +1,6 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import type {
-	BuildSavedPackageSearchRowsResult,
 	OptionalSearchRowsResult,
 	PackageSearchRow,
 	SearchUnifiedResult,
@@ -25,12 +24,11 @@ const rankedSearchResultCache = new PromiseLruCache<SearchUnifiedResult>({
 	limit: 200,
 })
 
-const searchPackageRowsCache =
-	new PromiseLruCache<BuildSavedPackageSearchRowsResult>({
-		ttlMs: searchPackageRowsCacheTtlMs,
-		limit: 64,
-		retainSettled: true,
-	})
+const searchPackageRowsCache = new PromiseLruCache<Array<PackageSearchRow>>({
+	ttlMs: searchPackageRowsCacheTtlMs,
+	limit: 64,
+	retainSettled: true,
+})
 
 const packageCatalogVersionByRows = new WeakMap<
 	ReadonlyArray<PackageSearchRow>,
@@ -47,19 +45,19 @@ export async function loadCachedSearchPackageRows(input: {
 	ownerId: string
 	baseUrl: string
 	records: ReadonlyArray<PackageSearchRow['record']>
-	build: () => Promise<BuildSavedPackageSearchRowsResult>
-}): Promise<BuildSavedPackageSearchRowsResult> {
+	build: () => Promise<Array<PackageSearchRow>>
+}): Promise<Array<PackageSearchRow>> {
 	const catalogVersion = await sha256Hex(JSON.stringify(input.records))
-	const result = await searchPackageRowsCache.getOrCreate({
+	const cachedRows = await searchPackageRowsCache.getOrCreate({
 		cacheKey: [input.ownerId, input.baseUrl, catalogVersion].join('\n'),
 		create: input.build,
 	})
 	// Ranking writes hydrated exports and READMEs onto the rows it reads.
 	// Hand out shallow copies so those writes stay in this search; the
 	// memoized `hydrate` source load is still shared.
-	const rows = result.rows.map((row) => ({ ...row }))
+	const rows = cachedRows.map((row) => ({ ...row }))
 	packageCatalogVersionByRows.set(rows, catalogVersion)
-	return { ...result, rows }
+	return rows
 }
 
 /**

@@ -3,10 +3,8 @@ import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineCapability } from '#mcp/capabilities/define-capability.ts'
 import type { CapabilityDomain } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	defineSynthesizedDomain,
-	tokenizeCapabilityKeywords,
-} from '#mcp/capabilities/synthesized-domain.ts'
+import { defineDomain } from '#mcp/capabilities/define-domain.ts'
+import { tokenizeCapabilityKeywords } from '#mcp/capabilities/synthesized-domain.ts'
 import type { Capability, DomainSpec } from '#mcp/capabilities/types.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
@@ -208,7 +206,7 @@ export function synthesizeMcpServerToolDomain(input: {
 	}
 
 	return {
-		domain: defineSynthesizedDomain({
+		domain: defineDomain({
 			name: domainIdForCapabilities,
 			description: domainDescription,
 			keywords: ['mcp', 'integration'],

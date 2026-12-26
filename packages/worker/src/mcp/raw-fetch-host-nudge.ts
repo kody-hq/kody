@@ -61,43 +61,6 @@ export function createRawFetchHostSink() {
 	}
 }
 
-export function readHostnameFromFetchInput(input: RequestInfo | URL) {
-	if (typeof input === 'string') {
-		return readLiteralRequestHostname(input)
-	}
-	if (input instanceof URL) {
-		return readLiteralRequestHostname(input.toString())
-	}
-	return readLiteralRequestHostname(input.url)
-}
-
-/**
- * Test/helper wrapper that records literal hostnames from fetch inputs.
- * Do not pass the result to WorkerLoader `globalOutbound` — LOADER requires a
- * real Fetcher binding. Production counting routes sandbox `fetch` through
- * AsyncLocalStorage to this evaluate's host dispatcher before native fetch
- * (see `#mcp/executor.ts` and `#mcp/evaluation-side-effects.ts`).
- */
-export function wrapOutboundFetcherRecordingHosts(
-	outbound: Fetcher,
-	sink: RawFetchHostSink,
-	options: { excludedHostname?: string | null } = {},
-): Fetcher {
-	const excluded = options.excludedHostname
-		? normalizeHost(options.excludedHostname)
-		: ''
-	return {
-		fetch(input: RequestInfo | URL, init?: RequestInit) {
-			const hostname = normalizeHost(readHostnameFromFetchInput(input))
-			if (hostname && hostname !== excluded) {
-				sink.add(hostname)
-			}
-			// oxlint-disable-next-line kody-custom/require-outbound-deadline -- Fetcher wrapper: forwards the caller's init and signal unchanged
-			return outbound.fetch(input, init)
-		},
-	} as Fetcher
-}
-
 /**
  * True when execute/package source references raw OAuth/integration auth
  * helpers. Used only to sharpen the packages-first failure-moment steer —
@@ -127,33 +90,6 @@ export function formatRawFetchHostNudge(input: {
 	return `Raw-fetched ${input.hostname} ${input.count}x this conversation. ${mentalModel} ${packagesFirst}`
 }
 
-/**
- * Hosts that would tip the nudge threshold after applying `hostCounts`, and
- * have not already been nudged. Used to decide whether a binding-host lookup
- * is worth doing on the execute hot path.
- */
-export function listHostsApproachingRawFetchNudge(input: {
-	state: RawFetchHostNudgeState | null | undefined
-	conversationId: string
-	hostCounts: ReadonlyMap<string, number> | Record<string, number>
-}): Array<string> {
-	const conversationId = input.conversationId.trim()
-	if (!conversationId) return []
-	const state = normalizeRawFetchHostNudgeState(input.state)
-	const conversation = state.byConversation[conversationId]
-	const approaching: Array<string> = []
-	for (const [hostname, increment] of toHostCountEntries(input.hostCounts)) {
-		if (increment <= 0) continue
-		const existing = conversation?.hosts[hostname]
-		if (existing?.nudged) continue
-		const nextCount = (existing?.count ?? 0) + increment
-		if (nextCount >= rawFetchHostNudgeThreshold) {
-			approaching.push(hostname)
-		}
-	}
-	return approaching
-}
-
 export function applyRawFetchHostCounts(input: {
 	state: RawFetchHostNudgeState | null | undefined
 	conversationId: string
@@ -172,7 +108,7 @@ export function applyRawFetchHostCounts(input: {
 	const conversationId = input.conversationId.trim()
 	if (!conversationId) {
 		return {
-			state: normalizeRawFetchHostNudgeState(input.state),
+			state: cloneRawFetchHostNudgeState(input.state),
 			nudges: [],
 		}
 	}
@@ -209,12 +145,6 @@ export function applyRawFetchHostCounts(input: {
 	trimConversationHosts(conversation)
 	trimConversations(next)
 	return { state: next, nudges }
-}
-
-function normalizeRawFetchHostNudgeState(
-	state: RawFetchHostNudgeState | null | undefined,
-): RawFetchHostNudgeState {
-	return cloneRawFetchHostNudgeState(state)
 }
 
 export function readBaseUrlHostname(baseUrl: string) {

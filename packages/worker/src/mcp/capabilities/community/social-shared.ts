@@ -87,19 +87,7 @@ export function toCommunityProfilePackageOutput(
 	pkg: PublicProfilePackage,
 	options: { includePackageId: boolean },
 ) {
-	const output: {
-		package_id?: string
-		name: string
-		kody_id: string
-		description: string
-		tags: Array<string>
-		updated_at: string
-		community_listing_id: string | null
-		community_published_at: string | null
-		needs_republish: boolean
-		hidden?: boolean
-		is_private?: boolean
-	} = {
+	const output: z.infer<typeof communityProfilePackageSchema> = {
 		name: pkg.name,
 		kody_id: pkg.kodyId,
 		description: pkg.description,

@@ -1,16 +1,11 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { personalUsageSlug } from './account-usage.ts'
 import { personalOrgUsageRedirectUrl } from './org-usage.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireAuthenticatedPageUser: vi.fn<() => Promise<unknown>>(),
 	getOrgById: vi.fn<(db: unknown, id: string) => Promise<unknown>>(),
-}))
-
-vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: () => mockModule.requireAuthenticatedPageUser(),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -18,21 +13,14 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 }))
 
 const env = { APP_DB: {} } as Env
-
-beforeEach(() => {
-	vi.clearAllMocks()
-	mockModule.requireAuthenticatedPageUser.mockResolvedValue({
-		userId: 7,
-		username: 'ada',
-		mcpUser: { userId: ownerIdFromStored('stable-7') },
-	})
-	mockModule.getOrgById.mockResolvedValue({ slug: 'ada' })
-})
+const user = {
+	userId: 7,
+	username: 'ada',
+	mcpUser: { userId: ownerIdFromStored('stable-7') },
+} as unknown as AuthenticatedAppUser
 
 async function getUsage(search = '') {
 	const request = new Request(`https://kody.codes/account/usage${search}`)
-	const user =
-		(await mockModule.requireAuthenticatedPageUser()) as AuthenticatedAppUser
 	return personalOrgUsageRedirectUrl({
 		requestUrl: request.url,
 		slug: await personalUsageSlug(env, user),

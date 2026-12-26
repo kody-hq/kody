@@ -41,17 +41,14 @@ function record(
 }
 
 function rowsFor(records: Array<PackageSearchRow['record']>) {
-	return {
-		rows: records.map(
-			(entry) =>
-				({
-					record: entry,
-					listingAhead: null,
-					projection: {},
-				}) as unknown as PackageSearchRow,
-		),
-		warnings: [],
-	}
+	return records.map(
+		(entry) =>
+			({
+				record: entry,
+				listingAhead: null,
+				projection: {},
+			}) as unknown as PackageSearchRow,
+	)
 }
 
 function scope(
@@ -145,7 +142,7 @@ test('catalog version changes when packages, secrets, integrations, or capabilit
 		records: Array<PackageSearchRow['record']>,
 		extra: Partial<OptionalSearchRowsResult> = {},
 	): OptionalSearchRowsResult => ({
-		packageRows: rowsFor(records).rows,
+		packageRows: rowsFor(records),
 		userSecretRows: [],
 		userIntegrationRows: [],
 		warnings: [],
@@ -231,8 +228,8 @@ test('package rows are reused for an unchanged catalog and rebuilt when it chang
 	expect(build).toHaveBeenCalledTimes(1)
 	// Each search gets its own row objects (ranking writes hydrated exports
 	// onto them) that share the memoized source load.
-	expect(second.rows[0]).not.toBe(first.rows[0])
-	expect(second.rows[0]!.hydrate).toBe(first.rows[0]!.hydrate)
+	expect(second[0]).not.toBe(first[0])
+	expect(second[0]!.hydrate).toBe(first[0]!.hydrate)
 
 	await loadCachedSearchPackageRows({
 		...input,

@@ -45,9 +45,6 @@ import {
 import { publishedRuntimeBundleMissingMessage } from './published-source-dependencies.ts'
 import { collectStaticKodyPackageImportsFromFiles } from './static-kody-imports.ts'
 
-/** Host module name the CLI registers in local workerd (`localWorkerModuleNames.runtime`). */
-export const localExecuteHostRuntimeModuleName = 'kody:runtime'
-
 /**
  * A Wasm module in a graph. Bytes stored in `PACKAGE_WASM` stay out of the
  * JSON: the CLI fetches them by sha256 with the `grant` signed for it.

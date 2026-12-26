@@ -17,8 +17,6 @@ import {
 	resolveExistingArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
 import {
-	artifactsGitReceivePackBusyCode,
-	isArtifactsGitReceivePackBusyResponse,
 	readCappedResponseText,
 	repositoryBusyRetryResponse,
 } from '@kody-internal/shared/artifacts-receive-pack-wait.ts'
@@ -67,13 +65,6 @@ export const plainRepoGitAuthFailureIpRateLimit: RateLimitConfig = {
 export const plainRepoGitAuthFailureSourceRateLimit: RateLimitConfig = {
 	maxRequests: 120,
 	windowSeconds: 60,
-}
-
-export {
-	artifactsGitReceivePackBusyCode,
-	isArtifactsGitReceivePackBusyResponse,
-	readCappedResponseText,
-	repositoryBusyRetryResponse,
 }
 
 const hopByHopResponseHeaders = new Set([

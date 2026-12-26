@@ -272,12 +272,7 @@ function parseCounts(value: unknown): FleetPackageErrorRateCounts | null {
 	if (typeof record.events !== 'number' || typeof record.errors !== 'number') {
 		return null
 	}
-	const rate =
-		record.rate === null
-			? null
-			: typeof record.rate === 'number'
-				? record.rate
-				: null
+	const rate = typeof record.rate === 'number' ? record.rate : null
 	const counts = countsOf(record.events, record.errors)
 	return { ...counts, rate: rate ?? counts.rate }
 }
@@ -496,7 +491,7 @@ export async function refreshFleetPackageErrorRateSnapshot(input: {
 			: null,
 	}
 
-	await writeFleetPackageErrorRateSnapshot(kv, snapshot)
+	await kv.put(fleetPackageErrorRateKvKey, JSON.stringify(snapshot))
 	return { status: 'refreshed', snapshot, elevation }
 }
 
@@ -519,13 +514,6 @@ async function resolveElevatedConcentration(input: {
 		console.warn('fleet-package-error-rate-concentration-failed', error)
 		return null
 	}
-}
-
-async function writeFleetPackageErrorRateSnapshot(
-	kv: KVNamespace,
-	snapshot: FleetPackageErrorRateSnapshot,
-) {
-	await kv.put(fleetPackageErrorRateKvKey, JSON.stringify(snapshot))
 }
 
 function toAnalyticsDateTime(date: Date) {

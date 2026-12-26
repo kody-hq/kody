@@ -24,31 +24,7 @@ import {
 	type EmailMessageView,
 } from '#worker/email/types.ts'
 
-const adminSystemEmailListItemFieldNames = [
-	'id',
-	'thread_id',
-	'direction',
-	'inbox_local_part',
-	'from_address',
-	'envelope_from',
-	'subject',
-	'processing_status',
-	'raw_size',
-	'received_at',
-	'created_at',
-	'to_addresses',
-	'classification',
-	'classification_reason',
-	'archived_at',
-] as const
-
-type AdminSystemEmailListItemFieldName =
-	(typeof adminSystemEmailListItemFieldNames)[number]
-
-type AdminSystemEmailListItem = Record<
-	AdminSystemEmailListItemFieldName,
-	unknown
-> & {
+type AdminSystemEmailListItem = {
 	id: string
 	thread_id: string | null
 	direction: 'inbound' | 'outbound'
@@ -163,11 +139,6 @@ async function listAttachments(db: D1Database, messageId: string) {
 function toAdminSystemEmailPreview(row: Record<string, unknown>) {
 	return {
 		...toListItem(row),
-		to_addresses: parseJsonStringArray(
-			row['to_addresses_json'] == null
-				? null
-				: String(row['to_addresses_json']),
-		),
 		reply_to_addresses: parseJsonStringArray(
 			row['reply_to_addresses_json'] == null
 				? null

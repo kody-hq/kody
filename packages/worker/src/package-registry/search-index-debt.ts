@@ -41,14 +41,13 @@ async function markSavedPackageSearchIndexDebt(input: {
 	packageId: string
 	userId: OwnerId
 	embedText: string
-	lastError?: string | null
-}): Promise<number> {
+}) {
 	const now = new Date().toISOString()
 	await input.db
 		.prepare(
 			`INSERT INTO saved_package_search_index_debt (
 				package_id, user_id, generation, embed_text, last_error, created_at, updated_at
-			) VALUES (?, ?, 1, ?, ?, ?, ?)
+			) VALUES (?, ?, 1, ?, NULL, ?, ?)
 			ON CONFLICT(package_id) DO UPDATE SET
 				user_id = excluded.user_id,
 				generation = saved_package_search_index_debt.generation + 1,
@@ -56,22 +55,8 @@ async function markSavedPackageSearchIndexDebt(input: {
 				last_error = excluded.last_error,
 				updated_at = excluded.updated_at`,
 		)
-		.bind(
-			input.packageId,
-			input.userId,
-			input.embedText,
-			input.lastError ?? null,
-			now,
-			now,
-		)
+		.bind(input.packageId, input.userId, input.embedText, now, now)
 		.run()
-	const row = await input.db
-		.prepare(
-			`SELECT generation FROM saved_package_search_index_debt WHERE package_id = ?`,
-		)
-		.bind(input.packageId)
-		.first<{ generation: number }>()
-	return row?.generation ?? 1
 }
 
 export async function clearSavedPackageSearchIndexDebt(input: {

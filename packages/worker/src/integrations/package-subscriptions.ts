@@ -62,26 +62,6 @@ type IntegrationAuthTopic =
 	| typeof integrationAuthFailedTopic
 	| typeof integrationAuthSucceededTopic
 
-export function buildIntegrationAuthFailedReconnectUrl(input: {
-	baseUrl: string
-	integrationName: string
-	accountLabel?: string | null
-}) {
-	return buildIntegrationReconnectUrl({
-		baseUrl: input.baseUrl,
-		integrationName: input.integrationName,
-		accountLabel: input.accountLabel,
-	})
-}
-
-function buildIntegrationAuthAccountUrl(input: {
-	baseUrl: string
-	orgSlug: string
-	integrationName: string
-}) {
-	return buildIntegrationAccountUrl(input)
-}
-
 function buildSubscriptionIdempotencyKey(input: {
 	topic: IntegrationAuthTopic
 	eventId: string
@@ -109,7 +89,7 @@ function buildFailedEventPayload(input: {
 		integration: input.integration,
 		reason: input.reason,
 		provider: input.provider,
-		reconnect_url: buildIntegrationAuthFailedReconnectUrl({
+		reconnect_url: buildIntegrationReconnectUrl({
 			baseUrl: input.baseUrl,
 			integrationName: input.integration.name,
 			accountLabel: input.integration.account_label,
@@ -136,7 +116,7 @@ function buildSucceededEventPayload(input: {
 		event_id: input.eventId,
 		integration: input.integration,
 		source: input.source,
-		account_url: buildIntegrationAuthAccountUrl({
+		account_url: buildIntegrationAccountUrl({
 			baseUrl: input.baseUrl,
 			orgSlug: input.orgSlug,
 			integrationName: input.integration.name,

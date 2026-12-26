@@ -10,11 +10,6 @@ import {
 	emailDeliveryStatusValues,
 	emailDirectionValues,
 	emailProcessingStatusValues,
-	type EmailClassification,
-	type EmailDeliveryEventType,
-	type EmailDeliveryStatus,
-	type EmailDirection,
-	type EmailProcessingStatus,
 } from './types.ts'
 import {
 	mailboxInboundDeliveryStateValues,
@@ -22,10 +17,7 @@ import {
 	mailboxSubscriptionEffectStateValues,
 	type MailboxAttachmentRecord,
 	type MailboxDeliveryEventRecord,
-	type MailboxInboundDeliveryState,
 	type MailboxMessageRecord,
-	type MailboxStorageKind,
-	type MailboxSubscriptionEffectState,
 	type MailboxThreadRecord,
 } from './mailbox-types.ts'
 
@@ -110,7 +102,7 @@ export function mapMailboxMessageRow(
 			emailDirectionValues,
 			row['direction'],
 			'direction',
-		) as EmailDirection,
+		),
 		inboxId: row['inbox_id'] == null ? null : String(row['inbox_id']),
 		threadId: row['thread_id'] == null ? null : String(row['thread_id']),
 		senderIdentityId:
@@ -151,12 +143,12 @@ export function mapMailboxMessageRow(
 			emailProcessingStatusValues,
 			row['processing_status'],
 			'processingStatus',
-		) as EmailProcessingStatus,
+		),
 		classification: requirePersistedEnum(
 			emailClassificationValues,
 			row['classification'],
 			'classification',
-		) as EmailClassification,
+		),
 		classificationReason:
 			row['classification_reason'] == null
 				? null
@@ -170,7 +162,7 @@ export function mapMailboxMessageRow(
 			emailDeliveryStatusValues,
 			row['delivery_status'],
 			'deliveryStatus',
-		) as EmailDeliveryStatus | null,
+		),
 		deliveryStatusAt:
 			row['delivery_status_at'] == null
 				? null
@@ -199,7 +191,7 @@ export function mapMailboxAttachmentRow(
 			mailboxStorageKindValues,
 			row['storage_kind'],
 			'storageKind',
-		) as MailboxStorageKind,
+		),
 		storageKey: row['storage_key'] == null ? null : String(row['storage_key']),
 		createdAt: String(row['created_at']),
 	}
@@ -216,7 +208,7 @@ export function mapMailboxDeliveryEventRow(
 			emailDeliveryEventTypeValues,
 			row['event_type'],
 			'eventType',
-		) as EmailDeliveryEventType,
+		),
 		provider: row['provider'] == null ? null : String(row['provider']),
 		providerMessageId:
 			row['provider_message_id'] == null
@@ -232,7 +224,7 @@ export function mapMailboxDeliveryEventRow(
 			mailboxInboundDeliveryStateValues,
 			row['state'],
 			'state',
-		) as MailboxInboundDeliveryState | null,
+		),
 		fingerprint: row['fingerprint'] == null ? null : String(row['fingerprint']),
 		storageLease:
 			row['storage_lease'] == null ? null : String(row['storage_lease']),
@@ -291,7 +283,7 @@ export function mapMailboxDeliveryEventRow(
 			mailboxSubscriptionEffectStateValues,
 			row['subscription_effect_state'],
 			'subscriptionEffectState',
-		) as MailboxSubscriptionEffectState | null,
+		),
 		subscriptionEffectLease:
 			row['subscription_effect_lease'] == null
 				? null

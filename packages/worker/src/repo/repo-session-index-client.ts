@@ -28,5 +28,3 @@ export function repoSessionIndexRpc(input: {
 		namespace.idFromName(repoSessionIndexDurableObjectName(input.userId)),
 	) as unknown as RepoSessionIndexRpc
 }
-
-export type { RepoSessionIndexRpc }

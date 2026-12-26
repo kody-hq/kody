@@ -4,7 +4,6 @@ import {
 	createPackageCodeRequest,
 } from '#worker/package-runtime/package-app-serve.ts'
 import {
-	isPackageAppSyntheticRequest,
 	packageAppSyntheticHeaderName,
 	packageAppSyntheticHeaderValue,
 } from '#worker/package-runtime/package-app-synthetic.ts'
@@ -23,7 +22,6 @@ test('createPackageCodeRequest strips Kody-Synthetic from real inbound traffic',
 	expect(inbound.headers.get(packageAppSyntheticHeaderName)).toBeNull()
 	expect(inbound.headers.get('X-Kody-Connector-Session-Key')).toBeNull()
 	expect(inbound.headers.get('Cookie')).toBeNull()
-	expect(isPackageAppSyntheticRequest(inbound)).toBe(false)
 })
 
 test('trusted synthetic dispatch exposes Kody-Synthetic only after platform opt-in', () => {
@@ -40,15 +38,17 @@ test('trusted synthetic dispatch exposes Kody-Synthetic only after platform opt-
 		inbound,
 		'https://apps.example.com/probe',
 	)
-	expect(isPackageAppSyntheticRequest(stripped)).toBe(false)
+	expect(stripped.headers.get(packageAppSyntheticHeaderName)).toBeNull()
 
 	const trusted = applyTrustedPackageAppDispatch(stripped, { synthetic: true })
-	expect(isPackageAppSyntheticRequest(trusted)).toBe(true)
+	expect(trusted.headers.get(packageAppSyntheticHeaderName)).toBe(
+		packageAppSyntheticHeaderValue,
+	)
 	expect(
-		isPackageAppSyntheticRequest(
-			applyTrustedPackageAppDispatch(stripped, undefined),
+		applyTrustedPackageAppDispatch(stripped, undefined).headers.get(
+			packageAppSyntheticHeaderName,
 		),
-	).toBe(false)
+	).toBeNull()
 })
 
 test('createPackageCodeRequest never follows the app redirects', () => {

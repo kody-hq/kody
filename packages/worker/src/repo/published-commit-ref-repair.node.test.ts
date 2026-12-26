@@ -218,7 +218,6 @@ test('dry-run classifies packages without writing anything', async () => {
 				? sourceRow({ id, published_commit: null })
 				: sourceRow({ id }),
 	)
-	mocks.listArtifactServerRefs.mockImplementation(async () => [])
 	let call = 0
 	mocks.listArtifactServerRefs.mockImplementation(async () => {
 		call += 1
@@ -235,7 +234,6 @@ test('dry-run classifies packages without writing anything', async () => {
 
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		rebuildArtifacts,
 	})
 
@@ -264,7 +262,6 @@ test('apply requires explicit package ids', async () => {
 	await expect(
 		runPublishedCommitRefRepair({
 			env,
-			baseUrl: 'https://kody.test',
 			dryRun: false,
 			rebuildArtifacts,
 		}),
@@ -277,7 +274,6 @@ test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then 
 
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		dryRun: false,
 		packageIds: ['package-1'],
 		rebuildArtifacts,
@@ -335,7 +331,6 @@ test('apply leaves published pointers alone when the repaired ref is not confirm
 
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		dryRun: false,
 		packageIds: ['package-1'],
 		rebuildArtifacts,
@@ -356,7 +351,6 @@ test('apply refuses to advance published_commit if it moved during repair', asyn
 
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		dryRun: false,
 		packageIds: ['package-1'],
 		rebuildArtifacts,
@@ -373,7 +367,6 @@ test('apply never repairs a package whose published commit is reachable', async 
 
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		dryRun: false,
 		packageIds: ['package-1'],
 		rebuildArtifacts,
@@ -433,7 +426,6 @@ test('scan skips packages whose owner is mid-deletion or deleted', async () => {
 	)
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		rebuildArtifacts,
 	})
 	expect(mocks.listOwnerIdsPendingDeletion).toHaveBeenCalledWith(env.APP_DB, [
@@ -461,7 +453,6 @@ test('apply with explicit ids still skips a package whose owner is being deleted
 	mocks.listOwnerIdsPendingDeletion.mockResolvedValue(new Set([deletingOwner]))
 	const result = await runPublishedCommitRefRepair({
 		env,
-		baseUrl: 'https://kody.test',
 		dryRun: false,
 		packageIds: ['pkg-deleting'],
 		rebuildArtifacts,

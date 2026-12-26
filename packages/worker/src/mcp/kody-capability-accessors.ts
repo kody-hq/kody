@@ -20,23 +20,17 @@ export const kodyCapabilityNamespaceConfigs = {
 	},
 } satisfies Record<KodyCapabilityNamespace, KodyCapabilityNamespaceConfig>
 
-type AccessorNameMode = 'literal' | 'expression'
-
 function buildNamespacedKodyAccessor(input: {
 	namespace: KodyCapabilityNamespace
 	entryName: string
 	toolName: string
-	entryNameMode?: AccessorNameMode
-	toolNameMode?: AccessorNameMode
+	entryNameMode?: 'expression'
 }) {
 	const entryAccessor = `kody.${input.namespace}[${
 		input.entryNameMode === 'expression'
 			? input.entryName
 			: JSON.stringify(input.entryName)
 	}]`
-	if (input.toolNameMode === 'expression') {
-		return `${entryAccessor}.${input.toolName}`
-	}
 	if (isJavaScriptIdentifier(input.toolName)) {
 		return `${entryAccessor}.${input.toolName}`
 	}
@@ -69,7 +63,6 @@ function buildKodyFlatCapabilityHint(namespace: KodyCapabilityNamespace) {
 		entryName: config.entryNamePlaceholder,
 		toolName: config.toolNamePlaceholder,
 		entryNameMode: 'expression',
-		toolNameMode: 'expression',
 	})}(input)`
 }
 

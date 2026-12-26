@@ -946,36 +946,3 @@ export const Mailbox = Sentry.instrumentDurableObjectWithSentry(
 	MailboxBase,
 )
 export type Mailbox = InstanceType<typeof Mailbox>
-
-export type { MailboxRpc } from './mailbox-types.ts'
-export {
-	mailboxDeliveryEventRetentionDays,
-	mailboxMessageRetentionDays,
-	mailboxRetentionContinuationDelayMs,
-	mailboxRetentionRetryDelayMs,
-	type MailboxAttachmentInput,
-	type MailboxAttachmentRecord,
-	type MailboxBlobReferencePage,
-	type MailboxCountResult,
-	type MailboxDeleteDeliveryEventInput,
-	type MailboxDeleteMessageMetadataInput,
-	type MailboxDeleteResult,
-	type MailboxDeleteThreadIfEmptyInput,
-	type MailboxDeliveryEventInput,
-	type MailboxDeliveryEventRecord,
-	type MailboxExportResult,
-	type MailboxMessageInput,
-	type MailboxMessageRecord,
-	type MailboxPartialMutationResult,
-	type MailboxRunRetentionNowResult,
-	type MailboxSetMessageClassificationInput,
-	type MailboxThreadInput,
-	type MailboxThreadRecord,
-	type MailboxTouchThreadInput,
-	type MailboxUpdateMessageDeliveryInput,
-	type MailboxUpsertMessageGraphInput,
-} from './mailbox-types.ts'
-export {
-	computeMailboxRetentionReschedule,
-	selectMailboxRetentionWriteAlarm,
-} from './mailbox-retention.ts'

@@ -48,11 +48,6 @@ import {
 	platformFeedbackOutcomeStatuses,
 } from './types.ts'
 
-export {
-	platformFeedbackActiveQueueLimit,
-	platformFeedbackSubmissionRateLimit,
-} from './limits.ts'
-
 const maxSummaryLength = 200
 const maxDetailsLength = 8_000
 const maxAdminNoteLength = 2_000

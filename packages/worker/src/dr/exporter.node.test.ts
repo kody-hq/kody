@@ -33,10 +33,12 @@ import {
 	__testOnlyParseProgress,
 	runDrExportTick,
 	runDrExportWatchdogTick,
+} from '#worker/dr/exporter.ts'
+import {
 	shouldRunDrExportCatchUpCron,
 	shouldRunDrExportCron,
 	shouldRunDrExportWatchdogCron,
-} from '#worker/dr/exporter.ts'
+} from '#worker/dr/exporter-schedule.ts'
 import {
 	listPlatformOwnerInventory,
 	listPlatformStorageInventory,

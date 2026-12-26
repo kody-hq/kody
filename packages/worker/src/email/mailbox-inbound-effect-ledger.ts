@@ -1,8 +1,4 @@
-import {
-	IllegalStateTransitionError,
-	sqlSourcesOf,
-	nextState,
-} from '@kody-internal/shared/state-machine.ts'
+import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 /**
  * Mailbox USER inbound effect authority CAS primitives.
@@ -588,26 +584,7 @@ export function failMailboxInboundSubscriptionEffect(
 		inboundSubscriptionEffectState,
 		current.subscriptionEffectState ?? 'pending',
 		{
-			type: (() => {
-				switch ((failure.deadLettered ? 'dead-letter' : 'pending') as string) {
-					case 'pending':
-						return 'RESET' as const
-					case 'processing':
-						return 'CLAIM' as const
-					case 'complete':
-						return 'COMPLETE' as const
-					case 'dead-letter':
-						return 'DEAD_LETTER' as const
-					default:
-						throw new IllegalStateTransitionError(
-							inboundSubscriptionEffectState.id,
-							current.subscriptionEffectState ?? 'pending',
-							{
-								type: String(failure.deadLettered ? 'dead-letter' : 'pending'),
-							},
-						)
-				}
-			})(),
+			type: failure.deadLettered ? 'DEAD_LETTER' : 'RESET',
 		},
 	)
 	const next: MailboxInboundDeliverySnapshot = {

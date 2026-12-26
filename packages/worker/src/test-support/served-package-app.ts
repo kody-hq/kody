@@ -118,7 +118,6 @@ export async function setupServedPackageApp(input: {
 	kodyId?: string
 	capabilities?: Array<string>
 	credentials?: Record<string, unknown>
-	visitorNeeds?: Array<unknown>
 	/** Owned by a team org (the owner person is its Owner) instead of a personal org. */
 	teamOrg?: boolean
 }) {
@@ -235,7 +234,6 @@ export async function setupServedPackageApp(input: {
 					entry: 'src/app.ts',
 					prewarm: input.prewarm,
 					capabilities: input.capabilities,
-					...(input.visitorNeeds ? { visitorNeeds: input.visitorNeeds } : {}),
 				},
 			},
 		}),
@@ -270,11 +268,6 @@ export async function setupServedPackageApp(input: {
 		onVisit?: (nonce: string | null) => void
 		identity?: { userId: string; username: string } | null
 		inboundHeaders?: Record<string, string>
-		executorVisit?: {
-			visitor: RuntimePackageAppVisitor
-			grantId: string
-			scopes: ReadonlyArray<string>
-		} | null
 	}) {
 		const callerContext = await createPackageAppCallerContext({
 			baseUrl: 'https://kody.dev',
@@ -296,7 +289,7 @@ export async function setupServedPackageApp(input: {
 			runtime: {
 				callerContext,
 				servingUsername: appSlug,
-				executorVisit: input.executorVisit ?? null,
+				executorVisit: null,
 			},
 		})
 		const inbound = new Request(`https://${appSlug}.packages.isolated.test/`, {

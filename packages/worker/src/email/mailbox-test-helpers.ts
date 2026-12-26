@@ -7,13 +7,13 @@ import { expect } from 'vitest'
 import { mailboxDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import { mailboxRpc } from './mailbox-client.ts'
+import type { Mailbox } from './mailbox-do.ts'
 import type {
-	Mailbox,
 	MailboxAttachmentInput,
 	MailboxDeliveryEventInput,
 	MailboxMessageInput,
 	MailboxThreadInput,
-} from './mailbox-do.ts'
+} from './mailbox-types.ts'
 
 function mailboxEnv(): { MAILBOX: DurableObjectNamespace<Mailbox> } {
 	const mailbox = env.MAILBOX

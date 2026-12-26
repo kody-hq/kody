@@ -15,7 +15,6 @@ import { markdownResponse } from '#app/markdown-negotiation.ts'
 import { docMarkdownHref, resolveLegacyDocSlug } from '#universal/docs-nav.ts'
 import { anonymousPersonalizedJsonCacheHeaders } from '#app/anonymous-html-cache.ts'
 import { requestIsDocsAdmin, viewerCanAccessGuide } from '#app/docs-access.ts'
-import { jsonResponse } from '#worker/json-response.ts'
 import { parseOgTheme } from '#worker/og/palette.ts'
 import {
 	highlightMarkdownFences,
@@ -244,23 +243,11 @@ function withSearch(pathname: string, request: Request): string {
 function docDetailRedirect(
 	slug: string,
 	request: Request,
-	twin: '' | '.md' | '.json' | '/og.png',
+	twin: '.md' | '/og.png',
 ): Response | null {
 	const alias = resolveLegacyDocSlug(slug)
 	if (alias.slug === slug) return null
-	const fragment = twin === '' && alias.fragment ? `#${alias.fragment}` : ''
-	return permanentRedirect(
-		`${withSearch(`/docs/${alias.slug}${twin}`, request)}${fragment}`,
-	)
-}
-
-async function missingDocResponse(
-	kind: 'markdown' | 'json',
-): Promise<Response> {
-	if (kind === 'markdown') {
-		return markdownResponse('# Doc not found\n', 404)
-	}
-	return jsonResponse({ ok: false, error: 'Doc not found.' }, 404)
+	return permanentRedirect(withSearch(`/docs/${alias.slug}${twin}`, request))
 }
 
 async function resolveAccessibleGuide(
@@ -349,7 +336,7 @@ export function createDocDetailMarkdownHandler(env: Env) {
 		if (redirect) return redirect
 		const guide = await resolveAccessibleGuide(request, env, params.slug)
 		if (!guide) {
-			return missingDocResponse('markdown')
+			return markdownResponse('# Doc not found\n', 404)
 		}
 		return guideMarkdownResponse(guide)
 	}

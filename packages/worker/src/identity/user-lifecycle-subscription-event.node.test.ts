@@ -3,7 +3,6 @@ import {
 	buildUserCreatedEvent,
 	buildUserDeletedEvent,
 	buildUserLifecycleIdempotencyKey,
-	isUserLifecycleEventTopic,
 	userCreatedTopic,
 	userDeletedTopic,
 } from './user-lifecycle-subscription-event.ts'
@@ -79,7 +78,6 @@ test('user lifecycle event builders keep a metadata-only identity snapshot', () 
 		created_at: '2026-08-20T12:00:00.000Z',
 		deleted_at: '2026-08-20T13:00:00.000Z',
 	})
-	expect(isUserLifecycleEventTopic('user.updated')).toBe(false)
 	expect(
 		buildUserLifecycleIdempotencyKey({
 			event: created,

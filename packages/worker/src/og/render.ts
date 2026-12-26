@@ -48,7 +48,6 @@ export type SatoriElement = {
 		strokeWidth?: number
 		strokeLinecap?: 'butt' | 'round' | 'square'
 		strokeOpacity?: number
-		opacity?: number
 		cx?: number
 		cy?: number
 		r?: number

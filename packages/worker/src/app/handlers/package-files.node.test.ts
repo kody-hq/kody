@@ -77,17 +77,6 @@ vi.mock('#app/community-package-route.ts', () => ({
 	resolveCommunityFilesRoute: (
 		...args: Parameters<typeof CommunityPackageRoute.resolveCommunityFilesRoute>
 	) => mockModule.resolveCommunityFilesRoute(...args),
-	resolveCanonicalFilesPath: async () => null,
-	treeHrefFromPackageHome: (
-		packageHref: string,
-		input: { ref?: string; relativePath?: string },
-	) => {
-		const ref = input.ref?.trim() || 'main'
-		const relativePath = input.relativePath?.trim()
-		return relativePath
-			? `${packageHref}/tree/${ref}/${relativePath}`
-			: `${packageHref}/tree/${ref}`
-	},
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -115,13 +104,6 @@ vi.mock('#app/package-files-data.ts', () => ({
 	loadAccessiblePackageFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadAccessiblePackageFilesData>
 	) => mockModule.loadAccessiblePackageFilesData(...args),
-	readPackageFilesSelectedPath: (requestUrl: string) => {
-		const url = new URL(requestUrl, 'http://localhost')
-		const raw = url.searchParams.get('path')
-		if (raw == null) return ''
-		if (raw.includes('..')) return null
-		return raw
-	},
 }))
 
 const native = vi.hoisted(() => ({

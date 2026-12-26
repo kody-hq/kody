@@ -7,7 +7,6 @@ import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 
 const mockFns = vi.hoisted(() => ({
 	buildKodyToolContext: vi.fn(),
-	buildKodyFns: vi.fn(),
 	executeGatewayFetch: vi.fn(),
 	createAuthenticatedFetch: vi.fn(),
 	createCapabilityProxyPackageHostTools: vi.fn(),
@@ -15,7 +14,6 @@ const mockFns = vi.hoisted(() => ({
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	buildKodyToolContext: mockFns.buildKodyToolContext,
-	buildKodyFns: mockFns.buildKodyFns,
 	createWorkflowTools: () => ({ create: async () => null }),
 }))
 
@@ -78,7 +76,6 @@ test('capability proxy authenticatedFetch expands via createAuthenticatedFetch +
 			headers: { 'content-type': 'application/json' },
 		}),
 	)
-	mockFns.buildKodyFns.mockResolvedValue({})
 
 	const result = await runCapabilityProxyCall({
 		ctx,
@@ -123,18 +120,6 @@ test('capability proxy packageStorageGet uses local-execute package host tools',
 			return { value: 42 }
 		},
 	})
-	mockFns.buildKodyToolContext.mockImplementation(
-		async (
-			_env: unknown,
-			_caller: unknown,
-			options: { additionalTools?: Record<string, unknown> },
-		) => ({
-			mcpServers: [],
-			tools: {
-				...options.additionalTools,
-			},
-		}),
-	)
 
 	const result = await runCapabilityProxyCall({
 		ctx,
@@ -167,18 +152,6 @@ test('capability proxy packageEventDispatch uses local-execute package host tool
 			}
 		},
 	})
-	mockFns.buildKodyToolContext.mockImplementation(
-		async (
-			_env: unknown,
-			_caller: unknown,
-			options: { additionalTools?: Record<string, unknown> },
-		) => ({
-			mcpServers: [],
-			tools: {
-				...options.additionalTools,
-			},
-		}),
-	)
 
 	const result = await runCapabilityProxyCall({
 		ctx,

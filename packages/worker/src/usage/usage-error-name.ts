@@ -54,14 +54,9 @@ export function usageErrorNameFromUnknown(error: unknown): string {
 		if (fromMessage) return fromMessage
 	}
 	const name = record['name']
-	if (typeof name === 'string' && name !== 'Error') {
-		const fromName = sanitizeUsageErrorName(name)
-		if (fromName) return fromName
-	}
-	if (typeof name === 'string') {
-		return sanitizeUsageErrorName(name)
-	}
-	return usageErrorNameUnrecorded
+	return typeof name === 'string'
+		? sanitizeUsageErrorName(name)
+		: usageErrorNameUnrecorded
 }
 
 function bracketCodeFromMessage(message: string): string | null {

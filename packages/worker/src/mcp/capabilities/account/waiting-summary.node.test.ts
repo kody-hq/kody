@@ -24,7 +24,7 @@ function createWaitingTestDb(input: {
 			prepare(query: string) {
 				const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
 				return {
-					bind(...params: Array<unknown>) {
+					bind() {
 						return {
 							async first<T>() {
 								if (input.missingUser) return null
@@ -52,7 +52,6 @@ function createWaitingTestDb(input: {
 											: null,
 									} as T
 								}
-								void params
 								return null
 							},
 							async all() {

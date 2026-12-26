@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 	access: null as Authorize.EffectivePermissions | null,
 	computeEffectivePermissions: vi.fn(),
 	packages: new Map<string, Record<string, unknown>>(),
-	loadPackageSourceBySourceId: vi.fn(),
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
@@ -25,10 +24,6 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/package-app-profile-host.ts', () => ({
-	hasProfilePackageApp: async () => false,
-}))
-
-vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 	applySavedPackageForkListingAncestry: async ({
 		records,
 	}: {
@@ -52,13 +47,6 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		_db: unknown,
 		input: { userId: string; ref: string },
 	) => findPackage(input),
-}))
-
-vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceBySourceId(...args),
-	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceBySourceId(...args),
 }))
 
 const { resolvePackageIdentitySearch } =
@@ -114,9 +102,6 @@ function access(
 
 const principals = {
 	owner: access({ isOwner: true }),
-	orgWideReader: access({
-		permissions: new Set<OrgPermission>(['package:read', 'search:read']),
-	}),
 	profileGrantedPkgA: access({
 		isOwner: true,
 		profileChain: {
@@ -134,16 +119,6 @@ const principals = {
 	}),
 	memberGrantedPkgA: access({
 		resourcePermissions: grants([[pkgA.id, ['package:read']]]),
-	}),
-	tokenWithoutPackageRead: access({
-		isOwner: true,
-		credentialScopes: new Set<OrgPermission>(['search:read']),
-	}),
-	executeOnlyPkgB: access({
-		resourcePermissions: grants([
-			[pkgA.id, ['package:read']],
-			[pkgB.id, ['package:execute']],
-		]),
 	}),
 }
 
@@ -187,16 +162,6 @@ beforeEach(() => {
 	mocks.computeEffectivePermissions.mockImplementation(async () => {
 		if (!mocks.access) throw new Error('no access fixture')
 		return mocks.access
-	})
-	mocks.loadPackageSourceBySourceId.mockReset()
-	mocks.loadPackageSourceBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/pkg',
-			exports: { '.': './index.ts' },
-			kody: { id: 'pkg' },
-		},
-		files: { 'index.ts': 'export default () => 1' },
-		source: { published_commit: 'commit-1' },
 	})
 })
 

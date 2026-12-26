@@ -138,14 +138,6 @@ function walkMatchRanges(
 	}
 }
 
-function isInsideRanges(
-	index: number,
-	end: number,
-	ranges: ReadonlyArray<{ start: number; end: number }>,
-) {
-	return ranges.some((range) => index >= range.start && end <= range.end)
-}
-
 /**
  * True when this match should be treated as prose. Fail closed: when ranges
  * are null (parse failure), never skip.
@@ -156,7 +148,7 @@ function isProseMatch(
 	ranges: Array<{ start: number; end: number }> | null,
 ) {
 	if (ranges === null) return false
-	return isInsideRanges(index, end, ranges)
+	return ranges.some((range) => index >= range.start && end <= range.end)
 }
 
 /**
@@ -226,9 +218,6 @@ export async function findPackageStorageMatchesInSource(
 	path: string,
 	source: string,
 ): Promise<Array<PackageStorageMatch>> {
-	storageIdentifierPattern.lastIndex = 0
-	kodyBracketPattern.lastIndex = 0
-	storageBracketKeyPattern.lastIndex = 0
 	const identifiers = [...source.matchAll(storageIdentifierPattern)]
 	const computed = [...source.matchAll(kodyBracketPattern)]
 	const bracketKeys = [...source.matchAll(storageBracketKeyPattern)]
@@ -304,12 +293,6 @@ function packageStorageAccessOf(
 ): PackageStorageAccess | null {
 	if (matches.length === 0) return null
 	return matches.every((match) => match.access === 'read') ? 'read' : 'write'
-}
-
-export async function sourceFilesUsePackageStorage(
-	files: Record<string, string>,
-): Promise<boolean> {
-	return (await findPackageStorageMatchesInFiles(files)).length > 0
 }
 
 /** Storage access of scoped source files (for example the app entry graph). */

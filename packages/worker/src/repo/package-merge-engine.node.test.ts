@@ -475,7 +475,6 @@ test('failed finalize can retry from the merged main commit and records merger a
 
 test('merge resolves the request before deleting its topic branch', async () => {
 	const env = { APP_DB: {} } as Env
-	mockModule.resolvePackageMergeRequest.mockClear()
 	const result = await runPackageMergeEngine({
 		env,
 		request: baseRequest,
@@ -515,7 +514,6 @@ test('merge resolves the request before deleting its topic branch', async () => 
 })
 
 test('finish-publishing retry preserves the stored base when main equals candidate', async () => {
-	setFreshRefs()
 	mockModule.candidate = 'base-1'
 	const env = { APP_DB: {} } as Env
 

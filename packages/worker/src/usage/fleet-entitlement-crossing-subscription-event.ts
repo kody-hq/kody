@@ -3,11 +3,7 @@ import type { AdminUsageEntitlementResource } from '#universal/loader-data.ts'
 
 export const fleetEntitlementCrossedTopic = 'fleet.entitlement.crossed'
 
-const fleetEntitlementCrossingEventTopics = [
-	fleetEntitlementCrossedTopic,
-] as const
-
-export type FleetEntitlementCrossedTopic = typeof fleetEntitlementCrossedTopic
+type FleetEntitlementCrossedTopic = typeof fleetEntitlementCrossedTopic
 
 const fleetEntitlementCrossingThresholds = ['approaching', 'reached'] as const
 
@@ -75,14 +71,6 @@ export type FleetEntitlementCrossedEvent =
 	| FleetRuntimeDurationCrossedEvent
 	| FleetRepeatedEntitlementCrossedEvent
 	| FleetDynamicWorkerCostCrossedEvent
-
-export function isFleetEntitlementCrossingEventTopic(
-	value: string,
-): value is FleetEntitlementCrossedTopic {
-	return (
-		fleetEntitlementCrossingEventTopics as ReadonlyArray<string>
-	).includes(value)
-}
 
 export function buildFleetEntitlementResourceCrossedEvent(input: {
 	user: FleetEntitlementCrossingUser

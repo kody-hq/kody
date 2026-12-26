@@ -11,38 +11,6 @@ const mocks = vi.hoisted(() => ({
 	listRuns: vi.fn(async () => ({ runs: [], nextCursor: null })),
 	listPackageRunSuccesses: vi.fn(async () => []),
 	listActivationMilestones: vi.fn(async () => []),
-	getAdminInsightsSnapshot: vi.fn(async () => ({
-		workflowStatusCounts: [],
-		activationMilestones: [],
-		jobRunCounts: { success: 0, error: 0 },
-	})),
-	getSqlBillingStats: vi.fn(async () => ({
-		databaseSize: 0,
-		rowsReadTotal: 0,
-		rowsWrittenTotal: 0,
-		ops: [],
-	})),
-	inspectSqlBilling: vi.fn(async () => ({
-		schemaVersion: 11,
-		billing: {
-			databaseSize: 0,
-			rowsReadTotal: 0,
-			rowsWrittenTotal: 0,
-			ops: [],
-		},
-		runLogsIndexes: [],
-		runLogsColumns: [],
-		tableCounts: {
-			runs: 0,
-			runLogs: 0,
-			packageInvocationLedger: 0,
-			workflowProjections: 0,
-			runDayCounts: 0,
-		},
-		runCount: { meta: 0, actual: 0, matches: true },
-		explainRunLogsDeleteByRunId: [],
-		explainRunLogsSelectByRunId: [],
-	})),
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
@@ -71,9 +39,6 @@ function createEnv(overrides: Partial<Env> = {}) {
 				listRuns: mocks.listRuns,
 				listPackageRunSuccesses: mocks.listPackageRunSuccesses,
 				listActivationMilestones: mocks.listActivationMilestones,
-				getAdminInsightsSnapshot: mocks.getAdminInsightsSnapshot,
-				getSqlBillingStats: mocks.getSqlBillingStats,
-				inspectSqlBilling: mocks.inspectSqlBilling,
 			}),
 		},
 		APP_DB: {},

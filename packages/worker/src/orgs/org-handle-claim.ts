@@ -22,21 +22,10 @@ export function orgHandleRestorableError(slug: string) {
 }
 
 /**
- * Validate a candidate org handle before insert. Returns a user-facing error
- * or null when the handle is claimable. Callers must still treat UNIQUE on
- * `handles` / `orgs.slug` as a race fallback.
- */
-export async function getOrgHandleClaimError(
-	slug: string,
-	db: D1Database,
-	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-) {
-	return (await getOrgHandleClaim(slug, db, env)).error
-}
-
-/**
- * {@link getOrgHandleClaimError} with the site-admin name-policy exemption:
- * a site admin may claim reserved handles, never a taken or malformed one.
+ * Validate a candidate org handle before insert. `error` is user-facing, or
+ * null when the handle is claimable. Callers must still treat UNIQUE on
+ * `handles` / `orgs.slug` as a race fallback. A site admin may claim reserved
+ * handles, never a taken or malformed one.
  */
 export async function getOrgHandleClaim(
 	slug: string,

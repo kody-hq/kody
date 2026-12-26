@@ -68,39 +68,6 @@ async function ensureSchema() {
 	await ensureEntitlementTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
 	await runSql(entitySourcesTableSql)
-	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
-		id TEXT PRIMARY KEY NOT NULL,
-		user_id TEXT NOT NULL,
-		name TEXT NOT NULL,
-		kody_id TEXT NOT NULL,
-		description TEXT NOT NULL,
-		tags_json TEXT NOT NULL DEFAULT '[]',
-		search_text TEXT,
-		source_id TEXT NOT NULL,
-		has_app INTEGER NOT NULL DEFAULT 0 CHECK (has_app IN (0, 1)),
-		has_skills INTEGER NOT NULL DEFAULT 0 CHECK (has_skills IN (0, 1)),
-		hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
-		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
-		is_internet_visible INTEGER NOT NULL DEFAULT 0,
-		locked_at TEXT,
-		codemods_opted_out_at TEXT,
-		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
-		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
-		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-	)`)
-	for (const column of [
-		'is_private INTEGER NOT NULL DEFAULT 1',
-		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
-		'locked_at TEXT',
-		'codemods_opted_out_at TEXT',
-		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
-	]) {
-		try {
-			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
-		} catch {
-			// Column already present on newer schemas.
-		}
-	}
 	await runSql(`CREATE TABLE IF NOT EXISTS published_bundle_artifacts (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,

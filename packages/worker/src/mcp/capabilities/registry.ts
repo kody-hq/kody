@@ -131,18 +131,6 @@ async function buildCapabilityRegistryForDynamicSources(input: {
 	})
 }
 
-function filterRegistryForContext(input: {
-	registry: BuiltCapabilityRegistry
-	callerContext: McpCallerContext
-	featureFlags: CallerFeatureFlags | null
-}) {
-	return filterCapabilityRegistryForCaller(
-		input.registry,
-		input.callerContext,
-		input.featureFlags,
-	)
-}
-
 async function resolveFeatureFlagsForRegistry(input: {
 	env: Env
 	callerContext: McpCallerContext
@@ -190,22 +178,22 @@ export async function getCapabilityRegistryForContext(input: {
 	// now; awaiting `flagsPromise` later still throws.
 	void flagsPromise.catch(() => {})
 	if (!ownerId) {
-		return filterRegistryForContext({
-			registry: await staticRegistryPromise,
-			callerContext: input.callerContext,
-			featureFlags: await flagsPromise,
-		})
+		return filterCapabilityRegistryForCaller(
+			await staticRegistryPromise,
+			input.callerContext,
+			await flagsPromise,
+		)
 	}
 	const mcpServerRefs = await loadEnabledMcpServerRefs({
 		env: input.env,
 		userId: ownerId,
 	})
 	if (mcpServerRefs.length === 0) {
-		return filterRegistryForContext({
-			registry: await staticRegistryPromise,
-			callerContext: input.callerContext,
-			featureFlags: await flagsPromise,
-		})
+		return filterCapabilityRegistryForCaller(
+			await staticRegistryPromise,
+			input.callerContext,
+			await flagsPromise,
+		)
 	}
 	const mcpServerSnapshots = await loadMcpServerSnapshots({
 		env: input.env,
@@ -237,11 +225,11 @@ export async function getCapabilityRegistryForContext(input: {
 			input.callerContext,
 		)
 	}
-	return filterRegistryForContext({
+	return filterCapabilityRegistryForCaller(
 		registry,
-		callerContext: input.callerContext,
+		input.callerContext,
 		featureFlags,
-	})
+	)
 }
 
 // The proxy has one address, unlike discovery or a sandbox that needs every

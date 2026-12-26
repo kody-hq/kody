@@ -14,14 +14,14 @@ import {
 } from './package-subscriptions.ts'
 import { getInternalEmailMessageById } from './mailbox-internal-read.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
+import { getSystemInboundDelivery } from './system-inbound-delivery-store.ts'
 import {
 	claimSystemInboundSubscriptionEffect,
 	completeSystemInboundSubscriptionEffect,
 	failSystemInboundSubscriptionEffect,
-	getSystemInboundDelivery,
 	listDueSystemInboundEffects,
 	recordSystemInboundUsageEffect,
-} from './system-inbound-delivery-store.ts'
+} from './system-inbound-effect-store.ts'
 
 const maxSubscriptionEffectAttempts = 3
 

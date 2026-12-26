@@ -23,16 +23,11 @@ export function createSchemaTypeDefinition({
 	jsonSchema,
 	typeName,
 }: TypeDefinitionOptions) {
-	return createJsonSchemaTypeDefinition(jsonSchema, typeName)
-}
-
-function createJsonSchemaTypeDefinition(
-	schema: CapabilityJsonSchema,
-	typeName: string,
-) {
-	const description = isRecord(schema) ? readDescription(schema) : undefined
+	const description = isRecord(jsonSchema)
+		? readDescription(jsonSchema)
+		: undefined
 	const comment = description ? `${formatComment(description)}\n` : ''
-	return `${comment}type ${typeName} = ${jsonSchemaToType(schema)}`
+	return `${comment}type ${typeName} = ${jsonSchemaToType(jsonSchema)}`
 }
 
 function jsonSchemaToType(schema: unknown): string {

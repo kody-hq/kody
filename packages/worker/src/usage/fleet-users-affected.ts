@@ -390,12 +390,7 @@ function parseWindowMetrics(
 		windowEnd: record.windowEnd,
 		affectedUsers: Math.max(0, Math.round(record.affectedUsers)),
 		activeUsers: Math.max(0, Math.round(record.activeUsers)),
-		fraction:
-			record.fraction === null
-				? null
-				: typeof record.fraction === 'number'
-					? record.fraction
-					: null,
+		fraction: typeof record.fraction === 'number' ? record.fraction : null,
 		packages: Array.isArray(record.packages) ? (record.packages as never) : [],
 		byMetric: Array.isArray(record.byMetric) ? (record.byMetric as never) : [],
 		dominantPackage:
@@ -432,12 +427,7 @@ function parseFleetUsersAffectedHistory(
 			windowEnd: row.windowEnd,
 			affectedUsers: Math.max(0, Math.round(row.affectedUsers)),
 			activeUsers: Math.max(0, Math.round(row.activeUsers)),
-			fraction:
-				row.fraction === null
-					? null
-					: typeof row.fraction === 'number'
-						? row.fraction
-						: null,
+			fraction: typeof row.fraction === 'number' ? row.fraction : null,
 		})
 	}
 	return { version: 1, samples }

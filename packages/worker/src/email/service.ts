@@ -15,7 +15,7 @@ import {
 	deleteOutboundProviderIndexByMessageId,
 	getOutboundProviderIndexRow,
 } from './outbound-provider-index.ts'
-import { recordBoundedSystemEmailRejection } from './system-inbound-delivery-store.ts'
+import { recordBoundedSystemEmailRejection } from './system-inbound-rejection-store.ts'
 import {
 	recordEmailReportingEvent,
 	type EmailReportingEnv,

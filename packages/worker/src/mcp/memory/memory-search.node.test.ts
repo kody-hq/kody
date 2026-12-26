@@ -45,7 +45,6 @@ test('searchMemories fail-closes on foreign rows and keeps Vectorize misses lexi
 		query: 'summarize inbox threads for triage',
 		limit: 5,
 		userId: ownerIdFromStored('user-1'),
-		statuses: ['active', 'archived'],
 		rows: owned,
 		vectorRanked: [{ id: 'mem-weak', score: 0.5 }],
 	})
@@ -63,7 +62,6 @@ test('searchMemories fail-closes on foreign rows and keeps Vectorize misses lexi
 		query: 'summarize inbox threads for triage',
 		limit: 5,
 		userId: ownerIdFromStored('user-1'),
-		statuses: ['active'],
 		rows: [...owned, row('mem-foreign', 'user-2', 'x', 'summarize inbox')],
 		vectorRanked: [{ id: 'mem-weak', score: 0.5 }],
 	})

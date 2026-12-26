@@ -127,7 +127,6 @@ export async function deriveWaitingItemsForStableUser(input: {
 	orgId?: OwnerId | null
 	email: string
 	request?: RequestContext | null
-	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<Array<WaitingItem>> {
 	try {
@@ -170,7 +169,6 @@ export async function deriveWaitingItemsForStableUser(input: {
 				request: input.request ?? null,
 			},
 			orgSlug,
-			now: input.now,
 			waitUntil: input.waitUntil,
 		})
 		if (input.orgId && input.orgId !== userRow.personal_org_id) return items

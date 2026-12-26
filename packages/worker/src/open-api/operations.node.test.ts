@@ -27,8 +27,6 @@ import {
  * silently skip the API. Source of truth:
  * {@link openApiExcludedDomains} / {@link openApiExcludedCapabilities}.
  */
-const excludedDomains = openApiExcludedDomains
-const excludedCapabilities = openApiExcludedCapabilities
 
 function schemaTypes(schema: unknown): Array<string> {
 	if (!isRecord(schema)) return []
@@ -96,7 +94,7 @@ test('every capability operation is a public, non-admin capability with matching
 		if (operation.kind === 'capability') {
 			const capability =
 				registry.capabilityMap[capabilityNameForOperation(operation)]!
-			if (excludedDomains.has(capability.domain)) {
+			if (openApiExcludedDomains.has(capability.domain)) {
 				problems.push(`${operation.operationId}: excluded domain`)
 			}
 			if (capability.requiredRole || capability.requiredPermission) {
@@ -150,8 +148,8 @@ test('every public capability in an API domain has an operation', async () => {
 	const missing = registry.capabilityList
 		.filter(
 			(capability) =>
-				!excludedDomains.has(capability.domain) &&
-				!excludedCapabilities.has(capability.name) &&
+				!openApiExcludedDomains.has(capability.domain) &&
+				!openApiExcludedCapabilities.has(capability.name) &&
 				!capability.requiredRole &&
 				!capability.requiredPermission,
 		)
@@ -160,7 +158,7 @@ test('every public capability in an API domain has an operation', async () => {
 	expect(missing).toEqual([])
 	expect(registry.capabilitySpecs).not.toHaveProperty('packageAppFetch')
 	expect(covered.has('adminPlatformFeedbackGet')).toBe(false)
-	for (const name of excludedCapabilities) {
+	for (const name of openApiExcludedCapabilities) {
 		expect(capabilityApiAvailabilitySummary(name).apiAvailable).toBe(false)
 	}
 })

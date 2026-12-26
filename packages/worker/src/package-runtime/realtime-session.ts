@@ -514,20 +514,7 @@ function decodeInboundMessage(
 			}
 		}
 	}
-	const text = (() => {
-		try {
-			return new TextDecoder().decode(message)
-		} catch {
-			return null
-		}
-	})()
-	if (text == null) {
-		return {
-			kind: 'binary',
-			text: null,
-			json: null,
-		}
-	}
+	const text = new TextDecoder().decode(message)
 	try {
 		return {
 			kind: 'binary',

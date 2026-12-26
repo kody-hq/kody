@@ -81,9 +81,9 @@ test('single layout (the default) resolves every namespace to the existing index
 	expect(() => vectorIndexesForWrite({} as Env, ownerA)).toThrow(
 		/binding is required/,
 	)
-	expect(
-		() => buildEnv('sharded').env && hasVectorIndex(buildEnv('sharded').env),
-	).toThrow(/must be one of single, backfill, split/)
+	expect(() => hasVectorIndex(buildEnv('sharded').env)).toThrow(
+		/must be one of single, backfill, split/,
+	)
 })
 
 test('split layout reads one index per search and duplicates builtins into every index', () => {

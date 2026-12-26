@@ -34,23 +34,6 @@ export function assertNoPlatformSuppliedNodeModules(input: {
 	)
 }
 
-export function listNodeModulesPackageRoots(
-	files: Record<string, string>,
-): Array<string> {
-	const roots = new Set<string>()
-	for (const filePath of Object.keys(files)) {
-		if (!filePath.startsWith('node_modules/')) continue
-		const rest = filePath.slice('node_modules/'.length)
-		const segments = rest.split('/')
-		if (segments[0]?.startsWith('@') && segments.length >= 2) {
-			roots.add(`${segments[0]}/${segments[1]}`)
-			continue
-		}
-		if (segments[0]) roots.add(segments[0])
-	}
-	return [...roots].sort((left, right) => left.localeCompare(right))
-}
-
 type NodeModulesResolveArgs = {
 	path: string
 	resolveDir?: string

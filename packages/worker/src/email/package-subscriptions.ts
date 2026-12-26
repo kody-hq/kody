@@ -141,15 +141,6 @@ function buildSubscriptionIdempotencyKey(input: {
 	return `email:${input.messageId}:${input.packageId}:${input.topic}`
 }
 
-async function loadMatchingEmailSubscriptions(input: {
-	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
-	baseUrl: string
-	userId: OwnerId
-	topic: string
-}) {
-	return await loadMatchingPackageSubscriptions(input)
-}
-
 /**
  * A member sender runs only the packages they may execute in the mailbox
  * org. The actor is that member, and the org is the inbox — a team org has
@@ -246,7 +237,7 @@ export async function dispatchInboundEmailSubscriptionEvents(input: {
 			? inboundEmailQuarantinedTopic
 			: inboundEmailReceiptTopic
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingEmailSubscriptions({
+		await loadMatchingPackageSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.userId,
@@ -336,7 +327,7 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingEmailSubscriptions({
+		await loadMatchingPackageSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.message.userId,

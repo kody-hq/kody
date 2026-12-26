@@ -8,7 +8,6 @@
  */
 
 import {
-	gitRemoteReadOnlyPushRejectedMessage,
 	isGitReceivePackUrl,
 	mapGitRemotePushAuthFailure,
 } from './git-remote-scope.ts'
@@ -94,13 +93,6 @@ export function createArtifactsGitHttp(input?: { timeoutMs?: number }) {
 					headers,
 				}
 			} catch (error) {
-				if (error instanceof ArtifactsGitTimeoutError) throw error
-				if (
-					error instanceof Error &&
-					error.message === gitRemoteReadOnlyPushRejectedMessage
-				) {
-					throw error
-				}
 				if (isFetchDeadline(error)) {
 					throw new ArtifactsGitTimeoutError(timeoutMs, { cause: error })
 				}

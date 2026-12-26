@@ -8,7 +8,7 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	fastForwardPackageCodemodBranch,
 	writePackageHistoryRepairBranch,
-} from '#worker/repo/source-sync.ts'
+} from '#worker/repo/published-source-sync.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { publishCodemodBranchCommit } from './engine.ts'
 import { codemodParentFixAt } from './kody-commit.ts'

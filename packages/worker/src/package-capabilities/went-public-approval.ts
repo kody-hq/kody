@@ -7,7 +7,6 @@ import {
 	setPendingPackageApprovalRequestFlag,
 } from './approval-requests-repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 
 /**
  * Enqueue (or reuse) a `went_public` approval request for a package that is
@@ -122,19 +121,6 @@ export async function getPendingWentPublicApproval(input: {
 		ownerUserId: input.ownerUserId,
 		reason: 'went_public',
 	})
-}
-
-/**
- * Published commit for a package source owned by `ownerUserId`, or null.
- */
-export async function readPublishedCommitForPackage(input: {
-	env: Env
-	ownerUserId: OwnerId | string
-	sourceId: string
-}): Promise<string | null> {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	if (!source || source.user_id !== input.ownerUserId) return null
-	return source.published_commit ?? null
 }
 
 export function readWentPublicSummary(

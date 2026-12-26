@@ -322,7 +322,6 @@ function inferTaskSignals(
 		const matchedTerms = terms.filter(
 			(term) =>
 				tokenSet.has(term) ||
-				(term.includes(' ') && normalizedQuery.includes(term)) ||
 				(term === 'setup' && normalizedQuery.includes('set up')),
 		)
 		const setupBoost =

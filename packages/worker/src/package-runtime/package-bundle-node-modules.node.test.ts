@@ -1,8 +1,5 @@
 import { expect, test } from 'vitest'
-import {
-	assertNoPlatformSuppliedNodeModules,
-	listNodeModulesPackageRoots,
-} from './package-bundle-node-modules.ts'
+import { assertNoPlatformSuppliedNodeModules } from './package-bundle-node-modules.ts'
 
 test('assertNoPlatformSuppliedNodeModules allows snapshot node_modules and refuses injected remix or left-pad', () => {
 	const snapshotFiles = {
@@ -19,7 +16,6 @@ test('assertNoPlatformSuppliedNodeModules allows snapshot node_modules and refus
 		bundlerFiles: preparedFiles,
 		bundleLabel: 'Package bundle',
 	})
-	expect(listNodeModulesPackageRoots(preparedFiles)).toEqual(['preact'])
 
 	const remixSnapshotFiles = {
 		...snapshotFiles,
@@ -39,10 +35,6 @@ test('assertNoPlatformSuppliedNodeModules allows snapshot node_modules and refus
 		bundlerFiles: remixBundlerFiles,
 		bundleLabel: 'Package bundle',
 	})
-	expect(listNodeModulesPackageRoots(remixBundlerFiles)).toEqual([
-		'preact',
-		'remix',
-	])
 
 	expect(() =>
 		assertNoPlatformSuppliedNodeModules({
@@ -70,16 +62,4 @@ test('assertNoPlatformSuppliedNodeModules allows snapshot node_modules and refus
 	).toThrow(
 		/Package client bundle includes node_modules paths the package snapshot does not contain \("node_modules\/left-pad\/index.js"\)/,
 	)
-})
-
-test('listNodeModulesPackageRoots reports scoped and unscoped packages', () => {
-	expect(
-		listNodeModulesPackageRoots({
-			'src/index.ts': 'export {}',
-			'node_modules/left-pad/index.js': 'module.exports = () => {}',
-			'node_modules/@remix-run/ui/package.json': '{"name":"@remix-run/ui"}',
-			'node_modules/@remix-run/ui/dist/tabs.js': 'export {}',
-			'node_modules/remix/package.json': '{"name":"remix"}',
-		}),
-	).toEqual(['@remix-run/ui', 'left-pad', 'remix'])
 })

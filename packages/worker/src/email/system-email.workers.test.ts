@@ -16,7 +16,6 @@ import {
 } from './service.ts'
 import {
 	pruneSystemEmailRetention,
-	refundSystemEmailDailyReceive,
 	systemEmailDayKey,
 	systemEmailLimits,
 	systemEmailOwnerId,
@@ -357,28 +356,6 @@ test('user-subdomain mail delivers to live users (including reserved-local plus-
 		),
 	)
 	expect(await listSystemMessages()).toEqual([])
-})
-
-test('refundSystemEmailDailyReceive decrements local/day counter and floors at zero', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
-	const now = new Date('2026-07-05T12:00:00.000Z')
-	const day = systemEmailDayKey(now)
-	await env.APP_DB.prepare(
-		`INSERT INTO system_email_daily_counters (local_part, day, count, updated_at)
-		VALUES ('abuse', ?, 1, ?), ('support', ?, 2, ?)`,
-	)
-		.bind(day, now.toISOString(), day, now.toISOString())
-		.run()
-
-	for (let attempt = 0; attempt < 2; attempt += 1) {
-		await refundSystemEmailDailyReceive({
-			db: env.APP_DB,
-			localPart: 'abuse',
-			now,
-		})
-		expect(await readSystemDailyReceiveCount('abuse', day)).toBe(0)
-	}
-	expect(await readSystemDailyReceiveCount('support', day)).toBe(2)
 })
 
 test('system inbox R2/D1 failures and retries keep one durable quota charge', async () => {

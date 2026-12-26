@@ -184,38 +184,6 @@ export function storageRunnerMock(actual: Record<string, unknown>) {
 
 export function resetJobServiceMocks() {
 	vi.restoreAllMocks()
-	repoMockModule.cleanupArtifactReposForSource.mockClear()
-	repoMockModule.cleanupArtifactReposForSource.mockResolvedValue({
-		deleted: 0,
-		artifactAccessUnavailable: false,
-	})
-	repoMockModule.listRepoSessionsBySource.mockClear()
-	repoMockModule.listRepoSessionsBySource.mockResolvedValue([])
-	repoMockModule.deleteRepoSessionsBySourceForUser.mockClear()
-	repoMockModule.deleteRepoSessionsBySourceForUser.mockResolvedValue(0)
-	repoMockModule.cleanupSessionBranch.mockClear()
-	repoMockModule.cleanupSessionBranch.mockResolvedValue({ ok: true })
-	jobManagerMockModule.syncJobManagerAlarm.mockClear()
-	jobManagerMockModule.getJobManagerDebugState.mockReset()
-	jobManagerMockModule.getJobManagerDebugState.mockResolvedValue({
-		bindingAvailable: false,
-		status: 'missing_binding',
-		storedUserId: null,
-		alarmScheduledFor: null,
-		nextRunnableJobId: null,
-		nextRunnableRunAt: null,
-		alarmInSync: null,
-	})
-	storageRunnerMockModule.clearStorage.mockClear()
-	storageRunnerMockModule.clearStorage.mockResolvedValue({ ok: true })
-	storageRunnerMockModule.getEstimatedBytes.mockClear()
-	storageRunnerMockModule.getEstimatedBytes.mockResolvedValue({
-		estimatedBytes: 0,
-	})
-	identityMockModule.resolveBackgroundMcpUser.mockReset()
-	identityMockModule.resolveBackgroundMcpUser.mockImplementation(
-		mockBackgroundMcpUser,
-	)
 }
 
 export function workerBundlerModulesMock() {
