@@ -42,6 +42,9 @@ const appTablesWithSeparateLifecycles = [
 	'package_app_oauth_grants',
 	'package_app_open_link_redemptions',
 	'package_app_visits',
+	// Retired device groups contain no account IDs. Device request cleanup
+	// removes them after the last browser cookie for the group expires.
+	'revoked_account_device_browsers',
 
 	// Platform configuration, internal processing, or operational retention.
 	'credit_debit_cursor',
