@@ -32,9 +32,22 @@ export function navigateAfterAccountChange(
 	window.location.assign(location)
 }
 
+function reloadAfterAccountChange() {
+	// Firefox can ignore a second reload after a canceled beforeunload.
+	// Retry with a document navigation. Drop the stale choice on a login
+	// link so the destination keeps its fragment. On other pages, remove
+	// the fragment so the retry can't just scroll the old document.
+	const retry = new URL(window.location.href)
+	if (retry.pathname === '/login' && retry.searchParams.has('switchAccount'))
+		retry.searchParams.delete('switchAccount')
+	else retry.hash = ''
+	browser?.onLeave({ kind: 'reload', href: retry.href })
+	window.location.reload()
+}
+
 export function reloadIfAccountChanged(error: Error) {
 	if (error.message.startsWith('Your browser account changed'))
-		window.location.reload()
+		reloadAfterAccountChange()
 }
 
 let lastAnnouncedSwitch: string | null = null
@@ -60,12 +73,7 @@ export function listenForAccountChanges(onLeave: AccountChangeListener) {
 			!document.querySelector('iframe[data-workspace-app-frame]')
 		)
 			return
-		// A recovery click must fetch the document, even on a page with a
-		// fragment where following the same URL would only scroll.
-		const page = new URL(window.location.href)
-		page.hash = ''
-		onLeave({ kind: 'reload', href: page.href })
-		window.location.reload()
+		reloadAfterAccountChange()
 	})
 	return () => {
 		if (browser === listener) browser = undefined

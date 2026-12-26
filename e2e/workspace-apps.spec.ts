@@ -351,46 +351,61 @@ async function followAccountLink(
 	return other.getByRole('button', { name: `Switch to @${username}` })
 }
 
-test('an account confirmation from an earlier sign-in reloads without repeating the switch', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	const id = randomUUID().slice(0, 8)
-	const saved = await seedE2eUser({ username: 'link-saved-' + id })
-	const active = await seedE2eUser({ username: 'link-active-' + id })
-	await login({ ...saved, mode: 'login' })
-	await addAccountForLink(page, active)
-	const other = await page.context().newPage()
-	try {
-		const change = await followAccountLink(
-			other,
-			new URL(page.url()).origin,
-			saved.username,
-		)
-		await expect(change).toBeEnabled()
-		// A fresh sign-in for the same person passes the document identity check
-		// but leaves this confirmation tied to their previous visit.
-		await login({ ...active, mode: 'login' })
-		let switches = 0
-		other.on('request', (request) => {
-			if (
-				request.method() === 'POST' &&
-				serverFunctionId(request.url()).includes('switchAccount')
+for (const cancel of [false, true]) {
+	const title = cancel
+		? 'canceling a stale account reload removes the old choice and offers a retry'
+		: 'an account confirmation from an earlier sign-in reloads without repeating the switch'
+	test(title, async ({ page, seedE2eUser, login }) => {
+		const id = randomUUID().slice(0, 8)
+		const saved = await seedE2eUser({ username: 'link-saved-' + id })
+		const active = await seedE2eUser({ username: 'link-active-' + id })
+		await login({ ...saved, mode: 'login' })
+		await addAccountForLink(page, active)
+		const other = await page.context().newPage()
+		try {
+			const change = await followAccountLink(
+				other,
+				new URL(page.url()).origin,
+				saved.username,
 			)
-				switches++
-		})
-		await change.click()
-		await expect(other).toHaveURL(/\/account\?keep=1#details$/)
-		await waitForClientHydration(other)
-		await expect(other.getByTestId('account-username')).toContainText(
-			active.username,
-		)
-		expect(switches).toBe(1)
-	} finally {
-		await other.close()
-	}
-})
+			await expect(change).toBeEnabled()
+			// A fresh sign-in for the same person passes the document identity check
+			// but leaves this confirmation tied to their previous visit.
+			await login({ ...active, mode: 'login' })
+			let switches = 0
+			other.on('request', (request) => {
+				if (
+					request.method() === 'POST' &&
+					serverFunctionId(request.url()).includes('switchAccount')
+				)
+					switches++
+			})
+			if (cancel) {
+				await cancelNavigation(other, () => change.click())
+				const reload = other.getByRole('button', { name: 'Reload page' })
+				await expect(reload).toBeVisible()
+				await expect(change).toHaveCount(0)
+				const [retry] = await Promise.all([
+					other.waitForRequest((request) => request.isNavigationRequest()),
+					reload.click(),
+				])
+				expect(new URL(retry.url()).searchParams.has('switchAccount')).toBe(
+					false,
+				)
+			} else {
+				await change.click()
+			}
+			await expect(other).toHaveURL(/\/account\?keep=1#details$/)
+			await waitForClientHydration(other)
+			await expect(other.getByTestId('account-username')).toContainText(
+				active.username,
+			)
+			expect(switches).toBe(1)
+		} finally {
+			await other.close()
+		}
+	})
+}
 
 test('an outside link leaves apps open until the user confirms an account switch', async ({
 	page,
