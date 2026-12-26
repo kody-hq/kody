@@ -8,6 +8,7 @@ import {
 	redactEmailRecipient,
 } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import {
 	sendGatedTransactionalEmail,
@@ -466,13 +467,17 @@ export async function confirmWebsitePasswordReset({
 		}
 	}
 
+	// The password is saved and the reset link is spent. If sign-in fails
+	// or another tab changed accounts first, offer a fresh sign-in.
 	const cookies = await replaceBrowserSession(
 		request,
 		env,
 		{ stableUserId, email: userRecord.email, rememberMe: false },
 		{ issuedAt: result.changedAtMs + 1 },
-	)
-	// The password was saved even if another tab changed accounts first.
+	).catch((error) => {
+		reportHandledError('password-reset-sign-in', error)
+		return null
+	})
 	return authOperationResult(
 		{
 			ok: true,

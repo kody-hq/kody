@@ -178,9 +178,9 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	expect(replay.headers.has('Set-Cookie')).toBe(false)
 })
 
-test.each(['current', 'replaced'])(
-	'password reset respects the %s browser visit',
-	async (visit) => {
+test.each(['success', 'concurrent sign-in', 'write failure'])(
+	'password reset handles session replacement (%s)',
+	async (outcome) => {
 		const { sqlite, db } = createMigratedDb()
 		const env = createAppEnv(db, {
 			...emailConfig,
@@ -208,10 +208,15 @@ test.each(['current', 'replaced'])(
 		}
 		const first = await replaceBrowserSession(request([]), env, session)
 		if (!first) throw new Error('Expected the first sign-in to succeed')
-		const newer =
-			visit === 'replaced'
+		const current =
+			outcome === 'concurrent sign-in'
 				? await replaceBrowserSession(request(first), env, session)
-				: null
+				: first
+		if (!current) throw new Error('Expected the other tab to sign in')
+		if (outcome === 'write failure') {
+			sqlite.exec(`CREATE TRIGGER reject_visit BEFORE INSERT ON revoked_auth_sessions
+				BEGIN SELECT RAISE(ABORT, 'visit write failed'); END`)
+		}
 		const response = await confirmWebsitePasswordReset({
 			env,
 			request: request(first),
@@ -219,9 +224,11 @@ test.each(['current', 'replaced'])(
 			url,
 		})
 		expect(response.status).toBe(200)
-		expect((await loadResolvedRequestAuth(request(first), env)).user).toBeNull()
-		if (visit === 'replaced') {
-			if (!newer) throw new Error('Expected the other tab to sign in')
+		if (outcome !== 'write failure') {
+			const previous = await loadResolvedRequestAuth(request(first), env)
+			expect(previous.user).toBeNull()
+		}
+		if (outcome !== 'success') {
 			expect(response.headers.has('Set-Cookie')).toBe(false)
 			expect(response.data).toEqual({
 				ok: true,
@@ -229,8 +236,11 @@ test.each(['current', 'replaced'])(
 				redirectTo:
 					'/login?intent=add-account&formError=password_reset_sign_in',
 			})
-			const auth = await loadResolvedRequestAuth(request(newer), env)
+			const auth = await loadResolvedRequestAuth(request(current), env)
 			expect(auth.user?.mcpUser.userId).toBe(session.stableUserId)
+			expect(
+				sqlite.prepare('SELECT COUNT(*) AS count FROM password_resets').get(),
+			).toEqual({ count: 0 })
 			const targetUser = sqlite
 				.prepare('SELECT password_hash FROM users WHERE id = 2')
 				.get() as { password_hash: string }

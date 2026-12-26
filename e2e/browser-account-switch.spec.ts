@@ -228,11 +228,16 @@ test('a completed account change offers sign-in and keeps the current account', 
 	await login({ ...current, mode: 'login' })
 	const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
 	const resume = page.getByRole('button', { name: 'Continue to sign in' })
-	for (const [code, message] of [
+	const completed = [
 		['account_created_sign_in', 'Your account was created.'],
 		['account_restored_sign_in', 'Your account was restored.'],
-		['account_claimed_sign_in', 'You claimed your account.'],
-	] as const) {
+		['account_claimed_sign_in', 'You claimed your account. Sign in to use it.'],
+		[
+			'password_reset_sign_in',
+			'Your password was updated. Sign in with your new password.',
+		],
+	] as const
+	for (const [code, message] of completed) {
 		await page.goto('/login?intent=add-account&formError=' + code)
 		await waitForClientHydration(page)
 		await expect(page.getByText(message, { exact: false })).toBeVisible()
@@ -260,14 +265,14 @@ test('a completed account change offers sign-in and keeps the current account', 
 		current.username,
 	)
 	await clearBrowserSession(page)
-	await page.goto('/login?intent=add-account&formError=account_claimed_sign_in')
-	await waitForClientHydration(page)
-	await expect(
-		page.getByText('You claimed your account. Sign in to use it.'),
-	).toBeVisible()
-	await expect(page.getByRole('alert')).toHaveCount(0)
-	await expect(signIn).toBeEnabled()
-	await expect(resume).toHaveCount(0)
+	for (const [code, message] of completed) {
+		await page.goto('/login?intent=add-account&formError=' + code)
+		await waitForClientHydration(page)
+		await expect(page.getByText(message, { exact: false })).toBeVisible()
+		await expect(page.getByRole('alert')).toHaveCount(0)
+		await expect(signIn).toBeEnabled()
+		await expect(resume).toHaveCount(0)
+	}
 })
 
 // Deliver the held headers without following a redirect or signing in again.

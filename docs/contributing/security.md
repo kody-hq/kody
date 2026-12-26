@@ -306,9 +306,9 @@ back starts a fresh visit. Only the first request to end a visit can replace it.
 A new sign-in also ends the previous visit, including when Kody clears the old
 session to wait for a second factor. A
 [password reset](../../packages/worker/src/app/handlers/password-reset-confirm.node.test.ts)
-signs the person in and closes the previous account's apps. If another tab
-changed accounts first, Kody saves the new password and offers sign-in without
-replacing the newer visit. Adding another account keeps the current one active
+signs the person in and closes the previous account's apps. If sign-in fails or
+another tab changed accounts first, Kody confirms the reset, offers sign-in and
+sends no session cookies. Adding another account keeps the current one active
 until verification succeeds. If a switch response is lost, the stale cookie can
 no longer sign in or renew. Reloading the sign-in or OAuth consent page offers
 the next attempt for that retired visit or saved account list. The person must

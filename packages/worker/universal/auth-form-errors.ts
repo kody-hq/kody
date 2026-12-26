@@ -37,8 +37,7 @@ export type AuthFormError =
 	| 'account_deleted'
 	| CompletedAccountCode
 
-/** An account change finished in another tab. Keep that account active while
- * offering sign-in after this form's action succeeded. */
+/** Offer sign-in after the form succeeded without replacing the current account. */
 export function completedAccountSignInPath(code: CompletedAccountCode) {
 	return '/login?intent=add-account&formError=' + code
 }
