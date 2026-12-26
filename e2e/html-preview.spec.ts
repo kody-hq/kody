@@ -501,6 +501,7 @@ for (const hasAssets of [false, true]) {
 						window.addEventListener('message', (event) => {
 							if (event.source !== frame.contentWindow || event.origin !== 'null') return;
 							if (event.data?.type !== 'kody-preview-open-link' || typeof event.data.url !== 'string') return;
+							console.log('link request received');
 							if (!navigator.userActivation?.isActive) return;
 							const url = parseExternalPreviewUrl(event.data.url);
 							if (!url) return;
@@ -522,7 +523,13 @@ for (const hasAssets of [false, true]) {
 			return route.fulfill({ body: 'escaped' })
 		})
 
+		const unpromptedRequest = page.waitForEvent('console', {
+			predicate: (message) => message.text() === 'link request received',
+		})
 		await page.goto('https://preview.test/')
+		// Playwright's page reads run as user gestures, which would make the
+		// unprompted request look clicked. Let it arrive before the first read.
+		await unpromptedRequest
 		const doc = page
 			.frameLocator('iframe[title="preview"]')
 			.frameLocator('iframe')
