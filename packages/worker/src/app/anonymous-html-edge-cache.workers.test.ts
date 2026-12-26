@@ -78,6 +78,18 @@ test('anonymous auth pages are stored; cookie-bearing requests bypass the shared
 		expect(hit.response.headers.get(anonymousHtmlEdgeCacheHeader)).toBe('HIT')
 		expect(hit.text).toBe(completeDocument)
 
+		const device = await serve(
+			new Request(url, {
+				headers: { Cookie: '__Host-kody_account_device_signed_out=previous' },
+			}),
+			() =>
+				new Response('Recover sign-in', {
+					headers: { 'Cache-Control': 'no-store' },
+				}),
+		)
+		expect(device.text).toBe('Recover sign-in')
+		expect(device.response.headers.get(anonymousHtmlEdgeCacheHeader)).toBeNull()
+
 		const withCookie = await serve(
 			new Request(url, { headers: { Cookie: 'kody_session=stale' } }),
 			() =>

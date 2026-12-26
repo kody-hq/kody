@@ -8,7 +8,7 @@ import { loadBrowserAccountPicker } from '#app/browser-account-switch.ts'
 
 export function createSessionHandler(env: Env) {
 	return async ({ request }: { request: Request }) => {
-		const { session, setCookie } = await readAuthSessionResult(request)
+		const { session } = await readAuthSessionResult(request)
 		if (!session) {
 			return jsonResponse({ ok: false })
 		}
@@ -29,7 +29,6 @@ export function createSessionHandler(env: Env) {
 					.map((row) => row.username)
 			: []
 		if (includeAccounts) headers.set('Cache-Control', 'private, no-store')
-		if (!loaded.setCookie) appendSessionCookies(headers, setCookie)
 		return jsonResponse(
 			{
 				ok: true,

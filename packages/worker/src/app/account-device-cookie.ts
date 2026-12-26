@@ -19,6 +19,10 @@ const deviceSignOutWindowSeconds = 2 * accountDeviceCodeTtlSeconds + 1
 export const deviceBrowserLifetimeSeconds =
 	deviceSignOutWindowSeconds + rememberedSessionMaxAgeMs / 1000
 
+// A renewal can be issued on the last day of the current sign-in and
+// arrive after it expires. Keep its sign-out key through both lifetimes.
+const renewalLifetimeSeconds = 2 * (rememberedSessionMaxAgeMs / 1000) + 1
+
 function makeCookies(suffix: string, secret: string) {
 	const shared = {
 		httpOnly: true,
@@ -107,14 +111,21 @@ export async function readAccountDeviceEpoch(request: Request, env: Env) {
 		return null
 	const { signOut } = await getCookies(env)
 	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
-	const id = await cookie.parse(header)
-	return typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id) ? id : null
+	const value = await cookie.parse(header)
+	if (typeof value !== 'string') return null
+	const match = /^([a-f0-9-]{36})(\.pending)?$/.exec(value)
+	return match ? { id: match[1]!, pending: !!match[2] } : null
 }
 
-export async function reserveAccountDeviceGroup(request: Request, env: Env) {
+export async function reserveAccountDeviceGroup(
+	request: Request,
+	env: Env,
+	phase: 'pending' | 'completed',
+) {
 	const { signOut } = await getCookies(env)
 	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
-	return cookie.serialize(crypto.randomUUID(), {
+	const id = crypto.randomUUID()
+	return cookie.serialize(phase === 'pending' ? id + '.pending' : id, {
 		maxAge: deviceSignOutWindowSeconds,
 	})
 }
@@ -122,7 +133,11 @@ export async function reserveAccountDeviceGroup(request: Request, env: Env) {
 /** Two tabs may both open the first form before either response arrives.
  * Keep distinct names so neither reply can erase the other's sign-out key.
  * Once a tab sees both, use the same group regardless of cookie order. */
-export async function readAccountDeviceBrowsers(request: Request, env: Env) {
+export async function readAccountDeviceBrowsers(
+	request: Request,
+	env: Env,
+	options: { forSignOut?: boolean } = {},
+) {
 	const header = request.headers.get('Cookie') ?? ''
 	const browsers: Array<DeviceBrowser> = []
 	const secure = isSecureRequest(request)
@@ -137,7 +152,8 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 		const name = pair.trimStart().split('=', 1)[0]!
 		if (!name.startsWith(prefix)) continue
 		const slot = name.slice(prefix.length)
-		if (slot && !/^_[a-f0-9-]{36}$/.test(slot)) continue
+		const renewal = options.forSignOut && /^_renewal_[a-f0-9-]{36}$/.test(slot)
+		if (slot && !renewal && !/^_[a-f0-9-]{36}$/.test(slot)) continue
 		const value = await browserCookie(browserSecret, secure, slot).parse(header)
 		if (typeof value !== 'string' || !value) continue
 		// A previous Worker used one fixed name and signed only the group ID.
@@ -146,9 +162,18 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			continue
 		}
 		const [id, issued, confirm, recoveredFrom] = value.split('.')
-		if (!id || '_' + id !== slot || !confirm || !issued) continue
 		const at = Number(issued)
-		if (!Number.isSafeInteger(at) || at + deviceBrowserLifetimeSeconds <= now)
+		if (!id || !Number.isSafeInteger(at)) continue
+		if (renewal) {
+			if ('_renewal_' + id === slot && at + renewalLifetimeSeconds > now)
+				browsers.push({ id, slot, confirm: '', startBy: 0 })
+			continue
+		}
+		if (
+			'_' + id !== slot ||
+			!confirm ||
+			at + deviceBrowserLifetimeSeconds <= now
+		)
 			continue
 		browsers.push({
 			id,
@@ -159,6 +184,23 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 		})
 	}
 	return browsers.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Keep the group available to full sign-out without refreshing or
+ * overwriting the short-lived confirmation used to request a new code. */
+export async function rememberDeviceSignOutGroup(
+	request: Request,
+	env: Env,
+	id: string,
+) {
+	const { browserSecret } = await getCookies(env)
+	return browserCookie(
+		browserSecret,
+		isSecureRequest(request),
+		'_renewal_' + id,
+	).serialize([id, Math.floor(Date.now() / 1000)].join('.'), {
+		maxAge: renewalLifetimeSeconds,
+	})
 }
 
 /** Confirm receipt before allocating a code, including with JavaScript off. */
@@ -194,7 +236,7 @@ export async function clearAccountDeviceBrowsers(
 	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
 	return Promise.all([
-		reserveAccountDeviceGroup(request, env),
+		reserveAccountDeviceGroup(request, env, 'completed'),
 		...browsers.map(({ slot }) =>
 			browserCookie(browserSecret, secure, slot).serialize('', {
 				maxAge: 0,

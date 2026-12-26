@@ -86,6 +86,23 @@ export async function purgeExpiredDeviceAuthorizations(
 	])
 }
 
+/** Only extend a link that still exists. Full sign-out revokes its session
+ * and deletes the link in one transaction, so a later renewal cannot undo it. */
+export async function extendAccountDeviceSessionLink(
+	db: D1Database,
+	personId: string,
+	sessionId: string,
+	expiresAt: number,
+) {
+	return db
+		.prepare(
+			`UPDATE account_device_session_links SET expires_at = MAX(expires_at, ?)
+			 WHERE session_id = ? AND person_id = ? RETURNING browser_id`,
+		)
+		.bind(expiresAt, sessionId, personId)
+		.first<string>('browser_id')
+}
+
 export async function retiredAccountDeviceBrowsers(
 	db: D1Database,
 	browserIds: Array<string>,

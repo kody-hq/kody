@@ -267,7 +267,10 @@ export async function endBrowserAccountActivation(
 	}
 	const entries = options.signOut ?? []
 	const afterSignOutAttempt = replacement?.device?.afterSignOutAttempt
-	const attempt = afterSignOutAttempt ?? key.attempt
+	const attempt = Math.max(afterSignOutAttempt ?? 0, key.attempt)
+	// A fresh code can use the sign-out it observed. A newer retry may
+	// replace a pending sign-in, but must never pass a later sign-out.
+	const requireReplacement = device && attempt !== afterSignOutAttempt
 	// Recheck the destination in the same write that ends the opening visit.
 	const guard = device ?? (replacement && savedAccountGuard(replacement))
 	// The first claim requires an absent row. A retry requires the exact
@@ -301,7 +304,7 @@ export async function endBrowserAccountActivation(
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
 				 )${guard ? ' AND ' + guard.condition : ''}
-				 ${device && !afterSignOutAttempt ? 'AND NOT EXISTS (SELECT 1 FROM prior WHERE replacement_activation_id IS NULL)' : ''}
+				 ${requireReplacement ? 'AND NOT EXISTS (SELECT 1 FROM prior WHERE replacement_activation_id IS NULL)' : ''}
 				 ON CONFLICT(person_id, session_id) DO UPDATE SET
 				   replacement_person_id = excluded.replacement_person_id,
 				   replacement_activation_id = excluded.replacement_activation_id,
@@ -447,12 +450,25 @@ export async function prepareBrowserSignOut(request: Request, env: Env) {
 	if (
 		epoch &&
 		!(await runOnD1Primary(() =>
-			isAccountDeviceBrowserRetired(env.APP_DB, epoch),
+			isAccountDeviceBrowserRetired(env.APP_DB, epoch.id),
 		))
 	) {
 		return null
 	}
-	return reserveAccountDeviceGroup(request, env)
+	// Repeat the same POST, including from an older open tab. A pending
+	// reservation directs new starts without invalidating existing codes.
+	const url = new URL(request.url)
+	if (url.searchParams.has('confirmSignOut'))
+		throw new Error('Allow cookies and try signing out again.')
+	url.searchParams.set('confirmSignOut', '1')
+	return new Response(null, {
+		status: 307,
+		headers: {
+			Location: url.search,
+			'Cache-Control': 'private, no-store',
+			'Set-Cookie': await reserveAccountDeviceGroup(request, env, 'pending'),
+		},
+	})
 }
 
 /** Collect all signed sources, regardless of which account won the last
@@ -463,7 +479,7 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 		await Promise.all([
 			readBrowserSignOutKeys(request),
 			readAccountsForSignOut(request, env.COOKIE_SECRET),
-			readAccountDeviceBrowsers(request, env),
+			readAccountDeviceBrowsers(request, env, { forSignOut: true }),
 			readAccountDeviceCodeHash(request, env),
 			readAccountDeviceEpoch(request, env),
 		])
@@ -494,7 +510,7 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	}
 	// The first device redirect may not have delivered its marker yet.
 	const browserIds = new Set(browsers.map((browser) => browser.id))
-	if (epoch) browserIds.add(epoch)
+	if (epoch) browserIds.add(epoch.id)
 	const device =
 		browserIds.size || deviceCodeHash
 			? {

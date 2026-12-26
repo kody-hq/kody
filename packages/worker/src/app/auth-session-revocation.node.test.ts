@@ -250,6 +250,12 @@ test('sign out of all accounts ends every visit sent by this browser and leaves 
 		earlier,
 		'changed@example.com',
 	))!
+	expect(
+		(await readParsedAuthSession(requestWith(emailUpdate)))?.issuedAt,
+	).toBe(earlier.issuedAt)
+	expect(Number(emailUpdate.match(/Max-Age=(\d+)/)?.[1])).toBeLessThanOrEqual(
+		6 * 86400,
+	)
 	expect(await isSignedIn(recovery)).toBe(true)
 	const result = await signOutBrowserAccount(
 		requestWith(recovery, current, renewal),

@@ -387,24 +387,30 @@ anyone in. A code requested from a saved list still needs that list to finish.
 **Sign out of all accounts** needs a signed cookie that reserves a group for
 device sign-ins. If the browser has no current reservation, Kody sets one and
 repeats the POST once. The second request includes the cookies for any device
-sign-ins that were already finishing. New requests use the reserved group. If
-the browser blocks the cookie, Kody reports that sign-out failed.
+sign-ins that were already finishing. New requests use the reserved group. The
+reservation leaves existing codes usable if the second request fails. If the
+browser blocks the cookie, Kody reports that sign-out failed.
 
 In one transaction Kody retires those groups, cancels pending and approved codes
 and revokes sessions they issued. Both issuing and using a code check that the
 group is still active. The reply reserves the next group for just over ten
 minutes, enough time for both the redirect and the code it can issue.
 
-If the browser misses that reply, submitting the device form again starts a new
-group. An old redirect cannot do this. A new code records which sign-out already
-happened so another sign-out can still cancel it.
+If the browser misses that reply, a fresh visit to the sign-in page prepares a
+new group. A form already in flight goes back to that page and waits for another
+click. An old redirect cannot request a code. A new code records which sign-out
+already happened. A retry can replace a pending sign-in, but another sign-out
+still cancels the approval.
 
-The browser cookie lasts long enough to request and use the code and cover the
-longest session. Full sign-out removes the link between the browser, account and
-session IDs. Otherwise the link expires with the session after seven days, or 30
-with **Keep this browser signed in**. Clearing site data or losing these cookies
-can prevent Kody from linking a delayed response to this browser. Other browsers
-keep their own sign-ins.
+Full sign-out removes the link between the browser, account and session IDs.
+Otherwise the link expires with the session after seven days, or 30 with **Keep
+this browser signed in**. Kody extends the link before sending a renewal. A
+separate signed cookie keeps the group available for sign-out for 60 days from
+each remembered sign-in or renewal. That covers the current 30 days and a
+renewal issued on the last day, even if the response arrives late. This cookie
+cannot request a code or sign anyone in. Clearing site data or losing these
+cookies can prevent Kody from linking a delayed response to this browser. Other
+browsers keep their own sign-ins.
 
 When someone requests a device code,
 [cleanup](../../packages/worker/src/oauth-device/store.ts) deletes expired links

@@ -8,6 +8,7 @@ import {
 	formatDeviceLocation,
 	handleAccountDeviceSignInDocument,
 	loadAccountDeviceSignInView,
+	prepareDeviceSignInRecovery,
 	startAccountDeviceSignIn,
 } from '#app/account-device-sign-in.ts'
 import {
@@ -417,21 +418,33 @@ test('a failed sign-out rolls back device cancellation with the saved accounts',
 	await decide(userCode, 'approve', true)
 	const replacement = (await started({ cookie })) + '; ' + saved
 	const next = await pendingCode(replacement)
+	const post = (path: string, cookie: string) =>
+		new Request(new URL(path, appOrigin), {
+			method: 'POST',
+			headers: { Cookie: cookie, Origin: appOrigin },
+		})
+	const path = '/_serverFn/signOutAllAccounts'
+	const reservation = await prepareBrowserSignOut(post(path, replacement), env)
+	if (!reservation) throw new Error('Expected the sign-out reservation')
+	expect(reservation.status).toBe(307)
+	const confirmed = withCookies(replacement, reservation)
+	const follow = post(path + reservation.headers.get('Location'), confirmed)
+	expect(await prepareBrowserSignOut(follow, env)).toBeNull()
 	await env.APP_DB.prepare(`CREATE TRIGGER fail_device_sign_out BEFORE INSERT ON revoked_auth_sessions
 		BEGIN SELECT RAISE(ABORT, 'sign-out failed'); END`).run()
 	try {
 		await expect(
-			signOutBrowserAccount(limitedRequest(replacement), env, null, true),
+			signOutBrowserAccount(follow, env, null, true),
 		).rejects.toThrow(/sign-out failed/)
 	} finally {
 		await env.APP_DB.prepare('DROP TRIGGER fail_device_sign_out').run()
 	}
-	expect((await pendingCode(replacement)).userCode).toBe(next.userCode)
+	expect((await pendingCode(confirmed)).userCode).toBe(next.userCode)
 	// The browser must not have been retired by the aborted transaction.
-	await pendingCode(await started({ cookie: replacement }))
+	await pendingCode(await started({ cookie: confirmed }))
 	const finished = await handleAccountDeviceSignInDocument({
 		env,
-		request: limitedRequest(cookie),
+		request: limitedRequest(withCookies(cookie, reservation)),
 	})
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	expect(finished.headers.get('Location')).toBe('/account')
@@ -631,6 +644,14 @@ async function signedOutBrowser() {
 	return withCookies('', result.cookies)
 }
 
+async function visitSignIn(cookie: string) {
+	const request = new Request(appOrigin + '/login', {
+		headers: { Cookie: cookie },
+	})
+	const recovery = await prepareDeviceSignInRecovery(request, env)
+	return recovery ? withCookies(cookie, [recovery]) : cookie
+}
+
 test.each(['before', 'after'])(
 	'the first full sign-out covers a device completion that commits %s sign-out',
 	async (order) => {
@@ -644,7 +665,7 @@ test.each(['before', 'after'])(
 		const { userCode } = await pendingCode(device)
 		await decide(userCode, 'approve', true)
 		const pending = limitedRequest(device)
-		const confirm = limitedRequest(withCookies(device, [reservation]))
+		const confirm = limitedRequest(withCookies(device, reservation))
 		expect(await prepareBrowserSignOut(confirm, env)).toBeNull()
 		const signOut = () => signOutBrowserAccount(confirm, env, null, true)
 		const finish = () =>
@@ -703,7 +724,7 @@ test.each([
 	)
 	expect(delayed.headers.getSetCookie()).toEqual([])
 	const fresh = await started({
-		cookie: state === 'expired epoch' ? saved : cookie,
+		cookie: await visitSignIn(state === 'expired epoch' ? saved : cookie),
 	})
 	const { userCode } = await pendingCode(fresh)
 	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
@@ -743,23 +764,34 @@ test('another sign-out of the saved account cancels the new code too', async () 
 	).resolves.toEqual({ refreshSeconds: null })
 })
 
-test('a new full sign-out cancels recovery even if the device redirect arrives later', async () => {
+test('a new full sign-out cancels recovery even if the login page arrives later', async () => {
 	const epoch = await signedOutBrowser()
 	await signOutBrowserAccount(limitedRequest(epoch), env, null, true)
-	const redirect = await startOnLimitedBrowser({ cookie: epoch })
-	expect(redirect.status).toBe(307)
+	const recovery = await prepareDeviceSignInRecovery(limitedRequest(epoch), env)
+	if (!recovery) throw new Error('Expected recovery after sign-out')
 	const reservation = await prepareBrowserSignOut(limitedRequest(epoch), env)
 	if (!reservation) throw new Error('Expected the browser to confirm sign-out')
-	const confirmed = withCookies(epoch, [reservation])
+	const confirmed = withCookies(epoch, reservation)
 	await signOutBrowserAccount(limitedRequest(confirmed), env, null, true)
 	const delayed = await startOnLimitedBrowser({
-		cookie: withCookies(confirmed, redirect),
-		path: redirect.headers.get('Location')!,
+		cookie: withCookies(confirmed, [recovery]),
 	})
-	expect(delayed.headers.get('Location')).toBe(
-		'/login/device?error=invalid_request',
-	)
+	expect(delayed.headers.get('Location')).toBe('/login')
 	expect(delayed.headers.getSetCookie()).toEqual([])
+})
+
+test('a form already in flight cannot reopen a retired group before the sign-out reply arrives', async () => {
+	const before = await signedOutBrowser()
+	const submitted = { cookie: before, redirectTo: '/account/billing' }
+	// The browser sent this form before the other tab signed out, but its
+	// request reaches the server after sign-out committed.
+	await signOutBrowserAccount(limitedRequest(before), env, null, true)
+	const late = await startOnLimitedBrowser(submitted)
+	expect(late.status).toBe(303)
+	expect(late.headers.get('Location')).toBe(
+		'/login?redirectTo=%2Faccount%2Fbilling',
+	)
+	expect(late.headers.getSetCookie()).toEqual([])
 })
 
 test.each([0, 1])(
@@ -1028,6 +1060,67 @@ test.each([false, true])(
 	},
 )
 
+test.each([1, 2])(
+	'full sign-out covers a delayed remember-me renewal after device history expires (renewal %i)',
+	async (count) => {
+		await clearApproveLimit()
+		const otherEmail = 'device-second@example.com'
+		const otherId = testStableUserIdFromEmail(otherEmail)
+		await seedAccount({
+			db: env.APP_DB,
+			email: otherEmail,
+			username: 'devicesecond',
+		})
+		const device = await started({ rememberMe: true })
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		const result = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(device),
+		})
+		if (!(result instanceof Response)) throw new Error('Expected a sign-in')
+		const day = 86_400_000
+		const start = Date.now()
+		using clock = vi.spyOn(Date, 'now')
+		async function renew(cookie: string, elapsedDays: number) {
+			clock.mockReturnValue(start + elapsedDays * day)
+			const renewal = await readLiveAuthSession(limitedRequest(cookie), env)
+			if (!renewal.setCookie || !renewal.parsed?.sessionId)
+				throw new Error('Expected a renewal')
+			return {
+				sessionId: renewal.parsed.sessionId,
+				cookie: withCookies('', [renewal.setCookie].flat()),
+			}
+		}
+		const first = withCookies(device, result)
+		// On the second renewal the initial device marker and primary
+		// session have both expired. Only the first renewal reached us.
+		const current = count === 1 ? first : (await renew(first, 29)).cookie
+		const held = await renew(current, count * 29)
+		clock.mockReturnValue(start + (count * 29 + 3) * day)
+		await deviceStore.purgeExpiredDeviceAuthorizations(env.APP_DB)
+		const active = () => readLiveAuthSession(limitedRequest(held.cookie), env)
+		expect((await active()).parsed?.sessionId).toBe(held.sessionId)
+		const marker = current
+			.split('; ')
+			.find((pair) =>
+				pair.startsWith('__Host-kody_account_device_browser_renewal_'),
+			)
+		if (!marker) throw new Error('Expected a sign-out key')
+		const other = await createAuthCookie(
+			{ stableUserId: otherId, email: otherEmail, rememberMe: false },
+			true,
+		)
+		await signOutBrowserAccount(
+			limitedRequest(withCookies(marker, [other])),
+			env,
+			otherId,
+			true,
+		)
+		expect((await active()).parsed).toBeNull()
+	},
+)
+
 test('a marker left after the code cookie clears can cancel requests but cannot sign in', async () => {
 	await clearApproveLimit()
 	const response = await startOnLimitedBrowser()
@@ -1165,6 +1258,63 @@ test('a stale saved-account choice leaves the device approval available for a fr
 		await handleAccountDeviceSignInDocument({ env, request: retried }),
 	).toEqual({ refreshSeconds: null })
 })
+
+test.each([false, true])(
+	'a device retry after a missed sign-out can replace a pending login unless signed out again (sign out = %s)',
+	async (signOutAgain) => {
+		await clearApproveLimit()
+		const { saved, account } = await savedAccount()
+		const signOut = () =>
+			signOutBrowserAccount(limitedRequest(saved), env, null, true)
+		await signOut()
+		const device = await started({ cookie: saved })
+		const cookie = device + '; ' + saved
+		const { userCode } = await pendingCode(cookie)
+		await decide(userCode, 'approve', true)
+		const next = await retryInterruptedAccountChange(limitedRequest(saved), env)
+		if (!next) throw new Error('Expected a new login attempt')
+		const held = await replaceBrowserSession(
+			limitedRequest(withCookies(saved, [next])),
+			env,
+			account,
+		)
+		if (!held) throw new Error('Expected a sign-in')
+		const finish = (value: string) =>
+			handleAccountDeviceSignInDocument({ env, request: limitedRequest(value) })
+		const retry = await finish(cookie)
+		if (!(retry instanceof Response)) throw new Error('Expected a retry')
+		expect(retry.headers.get('Location')).toBe(accountDeviceSignInPath)
+		const retried = withCookies(cookie, retry)
+		if (signOutAgain) {
+			await signOut()
+			const later = await retryInterruptedAccountChange(
+				limitedRequest(retried),
+				env,
+			)
+			if (!later) throw new Error('Expected a new login attempt')
+			await expect(finish(withCookies(retried, [later]))).resolves.toEqual({
+				refreshSeconds: null,
+			})
+		} else {
+			const result = await finish(retried)
+			if (!(result instanceof Response))
+				throw new Error('Expected successful device sign-in')
+			expect(result.headers.get('Location')).toBe('/account')
+			expect(
+				(
+					await readLiveAuthSession(
+						limitedRequest(withCookies(retried, result)),
+						env,
+					)
+				).parsed,
+			).not.toBeNull()
+		}
+		expect(
+			(await readLiveAuthSession(limitedRequest(withCookies('', held)), env))
+				.parsed,
+		).toBeNull()
+	},
+)
 
 test.each([false, true])(
 	'failure to save a revocation link rolls back approval (saved account = %s)',

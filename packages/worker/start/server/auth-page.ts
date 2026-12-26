@@ -5,6 +5,7 @@ import {
 	type AccountPickerData,
 } from '#universal/account-switching.ts'
 import { oauthAuthorizeRequiresFreshAuth } from '#universal/safe-redirect.ts'
+import { hasAccountDeviceSignInCookie } from '#universal/oauth-paths.ts'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
 	.validator(
@@ -71,6 +72,12 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		const cookies = [setCookie, intentCookie]
 			.flat()
 			.filter((value): value is string => !!value)
+		if (!user && hasAccountDeviceSignInCookie(request)) {
+			const { prepareDeviceSignInRecovery } =
+				await import('#app/account-device-sign-in.ts')
+			const recovery = await prepareDeviceSignInRecovery(request, appEnv)
+			if (recovery) cookies.push(recovery)
+		}
 		if (!user && !setCookie && request.headers.has('Cookie')) {
 			const { retryInterruptedAccountChange } =
 				await import('#app/auth-session-revocation.ts')

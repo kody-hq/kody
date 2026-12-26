@@ -385,6 +385,48 @@ test('a limited browser signs in to the full Kody account from another device', 
 	await phone.close()
 })
 
+test('a new click on the sign-in page recovers a missed sign-out with JavaScript off', async ({
+	browser,
+	baseURL,
+}) => {
+	const limited = await limitedBrowser(browser, baseURL)
+	try {
+		const page = await limited.newPage()
+		const path = '/login?redirectTo=%2Faccount%2Fbilling'
+		const requestCode = () =>
+			page
+				.getByTestId('account-sign-in-on-another-device')
+				.getByRole('button', { name: 'Sign in with another device' })
+				.click()
+		const code = page.getByTestId('account-device-user-code')
+		await page.goto(path)
+		await requestCode()
+		const previous = (await code.innerText()).trim()
+		await page.goto(path)
+		// Sign-out committed while the form was open, but the browser
+		// never got the response replacing its device cookies.
+		executeE2eD1Command(
+			`INSERT INTO revoked_account_device_browsers (browser_id, expires_at)
+			 SELECT account_browser_id, unixepoch() + 600 FROM oauth_device_authorizations
+			 WHERE kind = 'account' AND user_code = ${quoteSqlString(previous.replace('-', ''))}`,
+		)
+		await requestCode()
+		await expect(page).toHaveURL(
+			(url) =>
+				url.pathname === '/login' &&
+				url.searchParams.get('redirectTo') === '/account/billing' &&
+				url.searchParams.get('plain') === '1',
+		)
+		await expect(code).toHaveCount(0)
+		await requestCode()
+		await expect(page).toHaveURL(/\/login\/device$/)
+		await expect(code).toHaveText(/^[B-Z]{4}-[B-Z]{4}$/)
+		await expect(code).not.toHaveText(previous)
+	} finally {
+		await limited.close()
+	}
+})
+
 test('two tabs can request their first device codes together with JavaScript off', async ({
 	browser,
 	baseURL,

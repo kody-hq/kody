@@ -19,9 +19,12 @@ import {
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
 	readParsedAuthSession,
+	rememberedSessionMaxAgeMs,
 	type ParsedAuthSession,
 } from '#app/auth-session.ts'
+import { rememberDeviceSignOutGroup } from '#app/account-device-cookie.ts'
 import { prepareRevokedAuthSessionLookup } from '#app/auth-session-revocation.ts'
+import { extendAccountDeviceSessionLink } from '#worker/oauth-device/store.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { readsD1Replica, runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
@@ -191,7 +194,8 @@ async function resolveRequestAuth(
 	request: Request,
 	env: Env,
 ): Promise<ResolvedRequestAuth> {
-	const parsedSession = await readParsedAuthSession(request)
+	const now = Date.now()
+	const parsedSession = await readParsedAuthSession(request, now)
 	if (!parsedSession) {
 		return {
 			sessionUserId: null,
@@ -251,6 +255,29 @@ async function resolveRequestAuth(
 	}
 
 	const stableUserId = personIdFromStored(userRecord.stable_user_id)
+	let renewal: SessionCookieHeader | undefined = setCookie ?? undefined
+	if (
+		setCookie &&
+		request.headers.get('Cookie')?.includes('kody_account_device_browser')
+	) {
+		// A held renewal still needs to be revocable after the preceding
+		// cookie expires. Extend its link before returning either cookie.
+		const browserId = await runOnD1Primary(() =>
+			extendAccountDeviceSessionLink(
+				env.APP_DB,
+				stableUserId,
+				sessionId,
+				Math.ceil((now + rememberedSessionMaxAgeMs) / 1000),
+			),
+		)
+		if (browserId)
+			renewal = [
+				setCookie,
+				await rememberDeviceSignOutGroup(request, env, browserId),
+			]
+		else if (isAuthSessionExpired({ issuedAt, rememberMe: session.rememberMe }))
+			renewal = undefined
+	}
 	const displayName = resolveStoredDisplayName(
 		userRecord.display_name,
 		resolveDisplayName({
@@ -272,7 +299,7 @@ async function resolveRequestAuth(
 
 	return {
 		sessionUserId: session.stableUserId,
-		setCookie: setCookie ?? undefined,
+		setCookie: renewal,
 		sessionExpiresAt: getAuthSessionExpiresAtMs({
 			rememberMe: session.rememberMe,
 			issuedAt,
@@ -379,7 +406,7 @@ export async function readLiveAuthSession(
 	if (!resolved.user) {
 		return { parsed: null, setCookie: resolved.setCookie ?? null }
 	}
-	return { parsed, setCookie: parsed.setCookie }
+	return { parsed, setCookie: resolved.setCookie ?? null }
 }
 
 /**

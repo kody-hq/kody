@@ -307,7 +307,15 @@ export async function createAuthCookie(
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
 	activationId?: string,
-	{ generation = 0, activatedAt, retryRoot, isRetry }: VisitOrder = {},
+	{
+		generation = 0,
+		activatedAt,
+		retryRoot,
+		isRetry,
+		maxAge,
+	}: VisitOrder & {
+		maxAge?: number
+	} = {},
 ) {
 	return getSessionCookie(secure, generation).serialize(
 		JSON.stringify({
@@ -319,7 +327,7 @@ export async function createAuthCookie(
 		}),
 		{
 			secure,
-			maxAge: getSessionMaxAgeSeconds(session),
+			maxAge: maxAge ?? getSessionMaxAgeSeconds(session),
 		},
 	)
 }
@@ -425,20 +433,27 @@ export type ParsedAuthSession = VisitOrder & {
 	desktopPackageApp?: true
 }
 
-/** Correcting the email keeps the same visit, including its order among retries. */
+/** An email correction keeps the visit and its expiry. Only a renewal
+ * can extend the lifetime of a device sign-in and its sign-out link. */
 export function updateAuthCookieEmail(
 	request: Request,
 	parsed: ParsedAuthSession,
 	email: string,
 ) {
-	if (!parsed.sessionId) return null
+	if (!parsed.sessionId || !parsed.issuedAt) return null
+	const maxAge = remainingAuthCookieSeconds({
+		rememberMe: parsed.session.rememberMe,
+		issuedAt: parsed.issuedAt,
+	})
+	if (maxAge < 1) return null
 	return createAuthCookie(
 		{ ...parsed.session, email },
 		isSecureRequest(request),
-		Date.now(),
+		parsed.issuedAt,
 		parsed.sessionId,
 		parsed.activationId,
 		{
+			maxAge,
 			generation: parsed.generation,
 			isRetry: parsed.isRetry,
 			activatedAt: parsed.activatedAt ?? parsed.issuedAt,

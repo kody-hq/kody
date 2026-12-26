@@ -10,6 +10,7 @@
  */
 
 import { hasSavedAccountCookie } from '#universal/account-switching.ts'
+import { hasAccountDeviceSignInCookie } from '#universal/oauth-paths.ts'
 
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
 
@@ -38,6 +39,16 @@ export function requestHasSessionCookie(request: Request): boolean {
 		/(?:^|;\s*)(?:__Host-)?kody_(?:session(?:_retry_\d+)?(?:_renewal)?|add_account)=/.test(
 			cookie,
 		)
+	)
+}
+
+/** The auth page can restore a missed sign-out even without a session.
+ * Other anonymous pages don't need the device cookies. */
+export function requestNeedsPrivateHtml(request: Request) {
+	return (
+		requestHasSessionCookie(request) ||
+		(hasAccountDeviceSignInCookie(request) &&
+			/^\/(?:login|signup)\/?$/.test(new URL(request.url).pathname))
 	)
 }
 
@@ -83,7 +94,7 @@ export function resolveAppPageCacheControl(input: {
 	if (input.responseSetsCookie) {
 		return { cacheControl: 'no-store' }
 	}
-	if (requestHasSessionCookie(input.request)) {
+	if (requestNeedsPrivateHtml(input.request)) {
 		return { cacheControl: 'no-store' }
 	}
 	if (!input.policy) return { cacheControl: 'no-store' }
