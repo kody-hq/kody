@@ -3,7 +3,11 @@ import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
 import { useCallback, useId, useRef, useState, type RefObject } from 'react'
-import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import {
 	useHotkey,
 	useHotkeys,
@@ -20,6 +24,7 @@ import {
 	type FileNotification,
 	type FileThread,
 } from '#universal/file-collaboration.ts'
+import { useNow } from '../lib/use-now.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Button } from '../components/button.tsx'
@@ -121,6 +126,8 @@ function Avatar({ actor }: { actor: CollaborationActor }) {
 		</span>
 	)
 }
+// A mention starts a word, so the "@example" in jane@example.com is not one.
+const commentTokens = /((?<![\w.@-])@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g
 function CommentBody({ body }: { body: string }) {
 	return (
 		<div
@@ -131,7 +138,7 @@ function CommentBody({ body }: { body: string }) {
 				fontSize: 13,
 			}}
 		>
-			{body.split(/(@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g).map((part, index) =>
+			{body.split(commentTokens).map((part, index) =>
 				part.startsWith('@') ? (
 					<span
 						key={index}
@@ -477,7 +484,14 @@ function CommentComposer({
 				>
 					@
 				</Button>
-				<span css={{ fontSize: 10, color: colors.textMuted }}>
+				<span
+					css={{
+						fontSize: 10,
+						color: colors.textMuted,
+						// A touch keyboard has no modifier key to press.
+						'@media (hover: none)': { display: 'none' },
+					}}
+				>
 					{formatForDisplay('Mod+Enter')}
 				</span>
 				<span css={{ flex: 1 }} />
@@ -644,6 +658,26 @@ export function FileComments({
 	const [notice, setNotice] = useState<{ id: string; name: string } | null>(
 		null,
 	)
+	// A resolve sent while offline is only queued, and the room may still
+	// refuse it. The notice waits until the discussion really is resolved.
+	const resolvedNotice =
+		notice &&
+		threads.some((thread) => thread.id === notice.id && thread.resolvedAt)
+			? notice
+			: null
+	const noticeRow = useRef<HTMLDivElement>(null)
+	const resolvedNoticeId = resolvedNotice?.id
+	useResourceLifetime(() => {
+		if (!resolvedNoticeId) return () => {}
+		// Long enough to read and reach Undo. It stays while Undo is in use.
+		const timer = setInterval(() => {
+			const row = noticeRow.current
+			if (row?.matches(':hover') || row?.contains(document.activeElement))
+				return
+			setNotice(null)
+		}, 8000)
+		return () => clearInterval(timer)
+	}, [resolvedNoticeId])
 	const [offset, setOffset] = useState(0)
 	const [loading, setLoading] = useState(false)
 	const [resolving, setResolving] = useState(false)
@@ -655,6 +689,8 @@ export function FileComments({
 	}>()
 	const pending = useRef(false)
 	const focusCreated = useRef<string | null>(null)
+	// Keeps "Now", "5m" and "2h" moving while the panel stays open.
+	useNow(30_000)
 	const selected = threads.find((thread) => thread.id === activeId)
 	const hasSelected = !!selected
 	useExternalInstanceSync(() => {
@@ -1038,8 +1074,9 @@ export function FileComments({
 					<CommentIcon kind="close" />
 				</Button>
 			</div>
-			{notice && (
+			{resolvedNotice && (
 				<div
+					ref={noticeRow}
 					role="status"
 					css={{
 						display: 'flex',
@@ -1050,13 +1087,15 @@ export function FileComments({
 						color: colors.textMuted,
 					}}
 				>
-					{notice.name}
+					{resolvedNotice.name}
 					<Button
 						variant="ghost"
 						size="xs"
 
 						onClick={() => {
-							const thread = threads.find((thread) => thread.id === notice.id)
+							const thread = threads.find(
+								(thread) => thread.id === resolvedNotice.id,
+							)
 							if (thread)
 								void execute({
 									kind: 'resolve',
@@ -1680,7 +1719,10 @@ function ThreadComments({
 											display: 'flex',
 											gap: spacing.xs,
 											alignItems: 'center',
-											margin: `2px 0 ${spacing.sm}`,
+											// As tall as the avatar, so the name sits level with it
+											// whatever the height of the buttons (taller on touch).
+											height: 26,
+											marginBottom: spacing.sm,
 											fontSize: 11,
 										}}
 									>
@@ -1786,7 +1828,19 @@ function ThreadComments({
 						</article>
 					))}
 			</div>
-			{clipboardError && <p role="alert">{clipboardError}</p>}
+			{clipboardError && (
+				<p
+					role="alert"
+					css={{
+						margin: `0 ${spacing.md}`,
+						color: colors.danger,
+						fontSize: 12,
+						lineHeight: 1.5,
+					}}
+				>
+					{clipboardError}
+				</p>
+			)}
 		</ContextMenuSurface>
 	)
 }

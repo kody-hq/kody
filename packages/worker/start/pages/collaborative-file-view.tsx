@@ -109,6 +109,14 @@ const avatarSize = 26
 const desktopAvatarLimit = 4
 const mobileAvatarLimit = 1
 
+/** Open discussions loaded so far, with a "+" while older pages are unread. */
+function openThreadCount(
+	threads: Array<{ resolvedAt: string | null }>,
+	more: boolean,
+) {
+	const count = threads.filter((thread) => !thread.resolvedAt).length
+	return count ? `${count}${more ? '+' : ''}` : null
+}
 function presenceOverflowLabel(count: number, visible: number) {
 	return count > visible ? `+${count - visible}` : '⋯'
 }
@@ -1013,7 +1021,7 @@ function CollaborationView({
 							aria-label="Comments"
 						>
 							<CommentIcon />
-							{threads.filter((t) => !t.resolvedAt).length || null}
+							{openThreadCount(threads, !!state.snapshot?.nextCursor)}
 						</Button>
 						{people && (
 							<div
