@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { matchQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { toast } from '#client/toast.ts'
@@ -26,9 +26,9 @@ import { Menu, MenuContent, MenuLinkItem, MenuTrigger } from './menu.tsx'
 import { SiteLink } from './site-link.tsx'
 import { UserAvatar } from './user-avatar.tsx'
 import { useReorderGesture } from '../lib/reorder-gesture.ts'
-import { useExternalInstanceSync } from '../lib/primitives.ts'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { updateOrganizationOrder } from '#start/server/account-mutations'
-import { invalidateShellQueries } from '../shell-query.ts'
+import { invalidateShellQueries, shellQueriesKey } from '../shell-query.ts'
 import {
 	switcherOrganizations,
 	useWorkspaceMenu,
@@ -231,18 +231,30 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 		strict: false,
 		select: (context) => context.actorKey ?? null,
 	})
-	// The order to show over the shell's. `seen` is the shell order when the
-	// save's own refresh failed: any other shell order after it is newer.
-	const [pending, setPending] = useState<{
-		slugs: Array<string>
-		seen: string | null
-	} | null>(null)
-	const shellOrder = organizations.map((org) => org.slug).join('\n')
-	const latestShellOrder = useRef(shellOrder)
-	useExternalInstanceSync(() => {
-		latestShellOrder.current = shellOrder
-	}, [shellOrder])
+	// The order to show over the shell's until the shell lists it.
+	const [pending, setPending] = useState<Array<string> | null>(null)
 	const latest = useRef(0)
+	// After a failed refresh: stop waiting for the next shell load.
+	const awaitingLoad = useRef<(() => void) | null>(null)
+	function stopAwaitingLoad() {
+		awaitingLoad.current?.()
+		awaitingLoad.current = null
+	}
+	useResourceLifetime(() => stopAwaitingLoad, [])
+	/** Retire the kept order at the next successful shell load. */
+	function retireAtNextLoad(attempt: number) {
+		stopAwaitingLoad()
+		awaitingLoad.current = queryClient.getQueryCache().subscribe((event) => {
+			if (
+				event.type !== 'updated' ||
+				event.action.type !== 'success' ||
+				!matchQuery({ queryKey: shellQueriesKey(actorKey) }, event.query)
+			)
+				return
+			stopAwaitingLoad()
+			if (attempt === latest.current) setPending(null)
+		})
+	}
 	// Refresh the shell; true once it lists what the server has.
 	const refresh = () =>
 		invalidateShellQueries(queryClient, actorKey, { throwOnError: true }).then(
@@ -259,13 +271,9 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 		onSuccess: async (_result, { attempt }) => {
 			const fresh = await refresh()
 			if (attempt !== latest.current) return
+			// Keep the saved order shown until the shell next loads.
 			if (fresh) setPending(null)
-			// Keep the saved order shown until the shell next changes.
-			else
-				setPending(
-					(current) =>
-						current && { ...current, seen: latestShellOrder.current },
-				)
+			else retireAtNextLoad(attempt)
 		},
 		onError: async (error, { attempt }) => {
 			await refresh()
@@ -278,24 +286,15 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 			)
 		},
 	})
-	// With no save running, a shell that lists the saved order, or any shell
-	// newer than a failed refresh, retires it.
-	if (
-		pending &&
-		!save.isPending &&
-		(organizations.every((org, index) => org.slug === pending.slugs[index]) ||
-			(pending.seen !== null && pending.seen !== shellOrder))
-	)
-		setPending(null)
 	const ordered = pending
 		? [...organizations].sort(
-				(left, right) =>
-					rank(pending.slugs, left.slug) - rank(pending.slugs, right.slug),
+				(left, right) => rank(pending, left.slug) - rank(pending, right.slug),
 			)
 		: organizations
 	function reorder(slugs: Array<string>) {
 		const attempt = ++latest.current
-		setPending({ slugs, seen: null })
+		stopAwaitingLoad()
+		setPending(slugs)
 		save.mutate({ slugs, attempt })
 	}
 	return { ordered, reorder }

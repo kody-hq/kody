@@ -44,10 +44,18 @@ export async function ensureShellQuery(
 	return client.ensureQueryData({ ...options, revalidateIfStale })
 }
 
+/** Every shell read for this actor, whatever its search or organization. */
+export function shellQueriesKey(actorKey: string | null) {
+	return ['shell', actorKey] as const
+}
+
 export function invalidateShellQueries(
 	client: QueryClient,
 	actorKey: string | null,
 	options?: { throwOnError?: boolean },
 ) {
-	return client.invalidateQueries({ queryKey: ['shell', actorKey] }, options)
+	return client.invalidateQueries(
+		{ queryKey: shellQueriesKey(actorKey) },
+		options,
+	)
 }
