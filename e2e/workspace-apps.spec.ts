@@ -13,6 +13,7 @@ import {
 	registerPublicClient,
 } from './oauth-authorize-fixtures.ts'
 import {
+	cancelNavigation,
 	expect,
 	test,
 	waitForClientHydration,
@@ -365,6 +366,50 @@ test('an inline OAuth sign-in closes active and hidden apps without another Kody
 		await expect(page.getByTestId('account-username')).toContainText(
 			second.username,
 		)
+	} finally {
+		await other.close()
+	}
+})
+
+test('canceling a reload after sign-out in another tab leaves apps closed and lets the user reload', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const owner = await seedE2eUser({
+		username: 'apps-reload-' + randomUUID().slice(0, 8),
+	})
+	await login({ ...owner, mode: 'login' })
+	const frames = await openActiveAndHiddenApps(page, owner.username)
+	const appUrl = page.url()
+	await page.evaluate(() => {
+		window.location.hash = 'agenda'
+	})
+	const other = await page.context().newPage()
+	try {
+		await other.goto('/account')
+		await waitForClientHydration(other)
+		await other.getByTestId('account-menu').click()
+		await cancelNavigation(page, () =>
+			other
+				.getByTestId('org-switcher-logout')
+				.filter({ visible: true })
+				.click(),
+		)
+		const reload = page.getByRole('button', { name: 'Reload page' })
+		await expect(reload).toBeVisible()
+		expect(frames.every((frame) => frame.isDetached())).toBe(true)
+		await expect(page.locator('iframe[data-workspace-app-frame]')).toHaveCount(
+			0,
+		)
+		// Visiting the fragment alone would leave the signed-out document in place.
+		await Promise.all([
+			page.waitForRequest(
+				(request) => request.isNavigationRequest() && request.url() === appUrl,
+			),
+			reload.click(),
+		])
+		await page.waitForURL(/\/login(?:\?|$)/, { waitUntil: 'commit' })
 	} finally {
 		await other.close()
 	}

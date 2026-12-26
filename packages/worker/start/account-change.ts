@@ -1,12 +1,21 @@
 const channelName = 'kody-browser-account'
-const leavingAccount = 'kody:leaving-account'
-let browserChannel: BroadcastChannel | undefined
 
 type AccountChangeScope = 'all' | 'apps'
+export type AccountNavigation = {
+	kind: 'redirect' | 'reload'
+	href: string
+}
+type AccountChangeListener = (navigation: AccountNavigation) => void
+let browser:
+	| {
+			channel: BroadcastChannel | undefined
+			onLeave: AccountChangeListener
+	  }
+	| undefined
 
 export function broadcastAccountChange(scope: AccountChangeScope = 'all') {
-	if (browserChannel) {
-		browserChannel.postMessage(scope)
+	if (browser?.channel) {
+		browser.channel.postMessage(scope)
 	} else if (typeof BroadcastChannel !== 'undefined') {
 		const channel = new BroadcastChannel(channelName)
 		channel.postMessage(scope)
@@ -19,7 +28,7 @@ export function navigateAfterAccountChange(
 	scope?: AccountChangeScope,
 ) {
 	broadcastAccountChange(scope)
-	window.dispatchEvent(new Event(leavingAccount))
+	browser?.onLeave({ kind: 'redirect', href: location })
 	window.location.assign(location)
 }
 
@@ -31,13 +40,13 @@ export function announceAccountSwitch(event: string | null) {
 	broadcastAccountChange()
 }
 
-export function listenForAccountChanges(onLeave: () => void) {
-	window.addEventListener(leavingAccount, onLeave)
+export function listenForAccountChanges(onLeave: AccountChangeListener) {
 	const channel =
 		typeof BroadcastChannel === 'undefined'
 			? undefined
 			: new BroadcastChannel(channelName)
-	browserChannel = channel
+	const listener = { channel, onLeave }
+	browser = listener
 	channel?.addEventListener('message', ({ data }) => {
 		// Ordinary sign-out leaves unrelated tabs alone. An embedded app can
 		// keep running even when hidden behind the app grid or another app.
@@ -46,12 +55,15 @@ export function listenForAccountChanges(onLeave: () => void) {
 			!document.querySelector('iframe[data-workspace-app-frame]')
 		)
 			return
-		onLeave()
+		// A recovery click must fetch the document, even on a page with a
+		// fragment where following the same URL would only scroll.
+		const page = new URL(window.location.href)
+		page.hash = ''
+		onLeave({ kind: 'reload', href: page.href })
 		window.location.reload()
 	})
 	return () => {
-		window.removeEventListener(leavingAccount, onLeave)
-		if (browserChannel === channel) browserChannel = undefined
+		if (browser === listener) browser = undefined
 		channel?.close()
 	}
 }

@@ -1,5 +1,6 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
 import {
+	cancelNavigation,
 	expect,
 	test,
 	waitForClientHydration,
@@ -32,6 +33,32 @@ async function openAddAccount(page: Page) {
 	})
 	await waitForClientHydration(page)
 }
+
+test('canceling navigation after log out lets a Files draft tab continue to sign in', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const owner = await seedE2eUser({ username: 'draft-' + Date.now() })
+	await login({ ...owner, mode: 'login' })
+	await page.goto(`/@${owner.username}/-/files?new=true`)
+	await waitForClientHydration(page)
+	const draft = page.getByLabel('Document text')
+	await draft.fill('Unsaved draft')
+	const menu = await openAccountMenu(page)
+	await cancelNavigation(page, () =>
+		menu.getByRole('menuitem', { name: 'Log out' }).click(),
+	)
+	const resume = page.getByRole('button', { name: 'Continue', exact: true })
+	await expect(resume).toBeVisible()
+	await expect(draft).toHaveCount(0)
+	await expect(page.getByTestId('account-menu')).toHaveCount(0)
+	expect(await (await page.request.get('/session')).json()).toMatchObject({
+		ok: false,
+	})
+	await resume.click()
+	await expect(page).toHaveURL(/\/login$/)
+})
 
 test('adds a password account, scopes organizations to the active account, and signs out', async ({
 	page,
