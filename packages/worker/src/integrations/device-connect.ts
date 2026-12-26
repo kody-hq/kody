@@ -14,11 +14,16 @@ import {
 } from '#worker/integrations/service.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
+import {
+	deviceCompletionKey,
+	readDeviceCompletion,
+} from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import type { buildConnectOauthNextSteps } from '#worker/integrations/connect-oauth-next-steps.ts'
 import {
 	persistConnectOauthTokens,
+	buildConnectionReceipt,
 	resolveTokenEndpointClientSecret,
 	type ConnectOauthHostApprovalLink,
 } from '#worker/integrations/connect-oauth-persist.ts'
@@ -250,6 +255,37 @@ export async function startIntegrationDeviceConnect(
 	})
 }
 
+function hasStartingSnapshot(session: DevicePollSuccess['session']) {
+	const target = session.connectTarget
+	return (
+		target === null ||
+		(target !== undefined &&
+			target.accountLabel !== undefined &&
+			target.description !== undefined)
+	)
+}
+
+async function discardSession(input: {
+	env: Env
+	userId: string
+	sessionId: string
+}): Promise<DevicePollFailure> {
+	try {
+		await consumeDevicePendingSession(input)
+	} catch (error) {
+		reportHandledError(
+			'poll-integration-device-connect-discard-conflict',
+			error,
+		)
+	}
+	return {
+		ok: false,
+		status: 'invalid_session',
+		httpStatus: 409,
+		error: 'This connection changed while signing in. Please reopen it.',
+	}
+}
+
 export async function pollIntegrationDeviceConnect(
 	input: DeviceConnectPollInput,
 ): Promise<DeviceConnectPollResult> {
@@ -271,6 +307,52 @@ export async function pollIntegrationDeviceConnect(
 		sessionId,
 	})
 	if (existing?.completion) return approvedReceipt(existing.completion)
+	const identity = { env: input.env, userId: ownerId, sessionId }
+	// A session from before snapshot capture must restart. Never turn a
+	// missing target into a fresh read at the time of approval.
+	if (existing && !hasStartingSnapshot(existing))
+		return discardSession(identity)
+	const finish = async (completion: DeviceCompletionReceipt) => {
+		try {
+			await completeDevicePendingSession({ ...identity, completion })
+		} catch (error) {
+			reportHandledError(
+				'poll-integration-device-connect-store-completion',
+				error,
+			)
+		}
+		return approvedReceipt(completion)
+	}
+	const key = await deviceCompletionKey(ownerId, sessionId)
+	const recover = async (
+		session: DevicePollSuccess['session'],
+	): Promise<DeviceConnectPollResult | null> => {
+		let outcome
+		try {
+			outcome = await readDeviceCompletion(input.env.APP_DB, key)
+		} catch (error) {
+			// An unavailable ledger cannot distinguish our commit from a stale
+			// grant. Leave the approval intact and retry without writing.
+			reportHandledError(
+				'poll-integration-device-connect-read-completion',
+				error,
+			)
+			return {
+				ok: false,
+				status: 'persist_failed',
+				error: 'Unable to confirm the sign-in. Please retry.',
+				httpStatus: 503,
+			}
+		}
+		if (!outcome) return null
+		return finish(buildConnectionReceipt(session, outcome.refreshTokenSaved))
+	}
+	// Replaying a cached provider response must not publish another success
+	// event, repeat a provider check or change the current account.
+	if (existing?.approvedTokenPayload) {
+		const completed = await recover(existing)
+		if (completed) return completed
+	}
 
 	const polled = await pollDeviceAuthorization({
 		env: input.env,
@@ -287,8 +369,11 @@ export async function pollIntegrationDeviceConnect(
 			userId: ownerId,
 			sessionId,
 		})
-		return after?.completion ? approvedReceipt(after.completion) : polled
+		if (after?.completion) return approvedReceipt(after.completion)
+		if (!polled.ok && existing) return (await recover(existing)) ?? polled
+		return polled
 	}
+	if (!hasStartingSnapshot(polled.session)) return discardSession(identity)
 
 	const platformApp = polled.session.platformAppSlug
 		? await getAvailablePlatformApp({
@@ -329,6 +414,7 @@ export async function pollIntegrationDeviceConnect(
 			extraAuthorizeParams: polled.session.extraAuthorizeParams,
 			tokenRecord: polled.tokenPayload,
 			connectTarget: polled.session.connectTarget,
+			deviceCompletionKey: key,
 			// A secret read from the saved app at start may be stale after a rotation.
 			clientSecret:
 				polled.session.clientSecretFromInput === true
@@ -337,34 +423,12 @@ export async function pollIntegrationDeviceConnect(
 			liveConnectionGuard: polled.session.liveConnectionGuard,
 		})
 	} catch (error) {
-		if (error instanceof IntegrationConnectConflictError) {
-			// Retrying a stale approved grant must not replace the newer login.
-			// Even a stale KV replica retains the original target snapshot.
-			try {
-				const latest = await loadDevicePendingSession({
-					env: input.env,
-					userId: ownerId,
-					sessionId,
-				})
-				if (latest?.completion) return approvedReceipt(latest.completion)
-				await consumeDevicePendingSession({
-					env: input.env,
-					userId: ownerId,
-					sessionId,
-				})
-			} catch (cleanupError) {
-				reportHandledError(
-					'poll-integration-device-connect-discard-conflict',
-					cleanupError,
-				)
-			}
-			return {
-				ok: false,
-				status: 'invalid_session',
-				error: error.message,
-				httpStatus: 409,
-			}
-		}
+		// A racing completion or a lost batch response can arrive here after
+		// our own commit. Distinguish that case from an unrelated new grant.
+		const completed = await recover(polled.session)
+		if (completed) return completed
+		if (error instanceof IntegrationConnectConflictError)
+			return discardSession(identity)
 		// Leave the approved session in KV so a retry poll can re-read tokens.
 		return {
 			ok: false,
@@ -392,20 +456,5 @@ export async function pollIntegrationDeviceConnect(
 		integrationName: persisted.integrationName,
 		nextSteps: persisted.nextSteps,
 	}
-	// Receipt is best-effort: credentials are already saved.
-	try {
-		await completeDevicePendingSession({
-			env: input.env,
-			userId: ownerId,
-			sessionId,
-			completion,
-		})
-	} catch (error) {
-		reportHandledError(
-			'poll-integration-device-connect-store-completion',
-			error,
-		)
-		// The caller already has the approved result.
-	}
-	return approvedReceipt(completion)
+	return finish(completion)
 }

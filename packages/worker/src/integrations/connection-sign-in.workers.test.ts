@@ -11,6 +11,10 @@ import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
+import {
+	deviceCompletionKey,
+	readDeviceCompletion,
+} from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
 import { upsertIntegration, getIntegration } from './service.ts'
 
@@ -32,12 +36,13 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 		connectTarget: Awaited<ReturnType<typeof snapshot>>,
 		id: string,
 		scope: string,
+		key?: string,
 	) => {
 		const tokenUrl = 'https://account.example.com/token'
 		const writeConnection = (signIn: ConnectionSignIn) =>
 			upsertIntegration({
 				...target,
-				signIn,
+				signIn: key ? { ...signIn, deviceCompletionKey: key } : signIn,
 				config: {
 					name,
 					clientId: id,
@@ -64,16 +69,32 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 			requestedScopes: [scope],
 		})
 	}
-	await save(first, 'old-client', 'list')
+	const approved = await deviceCompletionKey(userId, 'approved')
+	const blocked = await deviceCompletionKey(userId, 'blocked')
+	await save(first, 'old-client', 'list', approved)
+	expect(await readDeviceCompletion(db, approved)).toEqual({
+		refreshTokenSaved: true,
+	})
 	const prior = await snapshot()
 	expect(prior?.grantVersion).toBe(1)
 	expect(await resolveIntegrationRefreshToken(target)).toBe('fixture-refresh')
+	// Reusing a consumed key must roll back even a matching connection write.
+	await expect(
+		save(prior, 'duplicate-client', 'edit', approved),
+	).rejects.toThrow(
+		/UNIQUE constraint failed: oauth_authorization_code_claims\.code_hash/i,
+	)
+	expect(await snapshot()).toEqual(prior)
+	expect((await resolveIntegrationAccessToken(target))?.accessToken).toBe(
+		'old-client',
+	)
 	await save(prior, 'new-client', 'edit')
 	for (const stale of [first, prior]) {
-		await expect(save(stale, 'late-client', 'list')).rejects.toThrow(
+		await expect(save(stale, 'late-client', 'list', blocked)).rejects.toThrow(
 			IntegrationConnectConflictError,
 		)
 	}
+	expect(await readDeviceCompletion(db, blocked)).toBeNull()
 	expect(await getIntegration(target)).toMatchObject({
 		clientId: 'new-client',
 		authorization: { scopes: ['edit'] },

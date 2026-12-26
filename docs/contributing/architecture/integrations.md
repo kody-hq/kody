@@ -168,12 +168,18 @@ observation. The requested set stays independent, including for device clients
 without a browser authorization URL. A refresh lease guards renewal. Pending
 transfers copy the report with the access token during sync and finalization.
 
-Browser, pinned and device sign-ins check the original connection identity and
-grant version before saving. A new connection requires the name to remain
-available. One D1 batch saves any app changes, the connection settings and the
-encrypted grant together. A stale sign-in cannot overwrite newer settings or
-emit a success event. Pinned connections use the same provider scope check as
-other sign-ins.
+Browser and pinned sign-ins snapshot the connection at save time, after the
+token response arrives. Changes during the browser approval can therefore be
+part of that snapshot. Device sign-ins take the snapshot when authorization
+starts. Pinned connections use the same provider scope check as other sign-ins.
+
+One D1 batch saves app changes, connection settings and the encrypted grant. An
+existing connection must still match the snapshot's identity, grant version, app
+references, requested scopes, hosts, account label and description. The guard
+also checks member ownership where applicable. A new connection requires the
+name to remain available. A conflict aborts the save without emitting a success
+event. For a device-only client, omitting scopes on a settings edit keeps the
+previous request. An explicit empty list clears it.
 
 ### Host-side token refresh
 
@@ -349,10 +355,17 @@ stores token ciphertext and upserts app + connection.
   `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
   and client secret never leave the server; callers see an opaque session id,
   `user_code` and verification URI. `device_authorization_url` is additive. The
-  sealed session keeps the original connection snapshot across polls. A
-  transient save error can retry the approved payload. A changed connection ends
-  that session with `invalid_session` (409). After success, a receipt replaces
-  the sensitive payload so retrying a lost response is safe.
+  sealed session keeps the starting snapshot across polls. A transient save
+  failure leaves the approval available for retry. A conflicting save or a
+  legacy session missing its starting snapshot requires a new sign-in
+  (`invalid_session`, HTTP 409).
+- A successful device save records a one-hour completion marker in the same D1
+  batch, keyed by a hash of the owner and session in a separate namespace in
+  `oauth_authorization_code_claims`. The marker records only whether a refresh
+  token was saved. A receipt normally replaces the sensitive payload in KV. If
+  that write or the response is lost, a matching sealed session can recover its
+  own committed result without rewriting credentials or repeating the success
+  event. The marker alone cannot recover an expired or missing session.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

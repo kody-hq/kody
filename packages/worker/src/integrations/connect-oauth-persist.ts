@@ -36,6 +36,7 @@ import {
 	readGrantedScopes,
 	type GrantedScopesSource,
 } from '#worker/integrations/granted-scopes.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ConnectionSignIn } from './connection-sign-in.ts'
 import {
 	persistIntegrationTokens,
@@ -75,8 +76,9 @@ export type PersistConnectOauthTokensInput = {
 	scopeSeparator: string | null
 	extraAuthorizeParams: Record<string, string>
 	tokenRecord: Record<string, unknown>
-	/** Host-side snapshot taken before provider approval, including an absent row. */
+	/** Device snapshot taken at start. Other sign-ins snapshot at save time. */
 	connectTarget?: IntegrationConnectTarget | null
+	deviceCompletionKey?: string
 	clientSecret?: string | null
 	liveConnectionGuard?: LiveConnectionGuard
 }
@@ -152,6 +154,10 @@ export async function persistConnectedGrant(input: {
 		userId,
 		name,
 		persistPlatformHosts: false,
+	}).catch((error: unknown) => {
+		// This read only enriches a subscription event. The grant committed.
+		reportHandledError('connect-oauth-read-event-metadata', error)
+		return null
 	})
 	const requested = Array.from(
 		new Set(input.requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
@@ -219,8 +225,11 @@ export async function persistConnectOauthTokens(
 		requestedScopes: input.scopes,
 		audit,
 		connectTarget: input.connectTarget,
-		writeConnection: (signIn) =>
-			input.platformApp
+		writeConnection: (grant) => {
+			const signIn = input.deviceCompletionKey
+				? { ...grant, deviceCompletionKey: input.deviceCompletionKey }
+				: grant
+			return input.platformApp
 				? upsertPlatformIntegration({
 						env: input.env,
 						userId: ownerId,
@@ -259,22 +268,7 @@ export async function persistConnectOauthTokens(
 						audit,
 						liveConnectionGuard: input.liveConnectionGuard,
 						signIn,
-					}),
-	})
-	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
-	const nextSteps = buildConnectOauthNextSteps({
-		integrationName,
-		integration: {
-			name: integrationName,
-			tokenUrl: input.tokenUrl,
-			apiBaseUrl: input.apiBaseUrl,
-			requiredHosts: input.allowedHosts,
-			authorization: input.authorizeUrl
-				? {
-						authorizeUrl: input.authorizeUrl,
-						scopes: input.scopes,
-					}
-				: null,
+					})
 		},
 	})
 
@@ -296,12 +290,47 @@ export async function persistConnectOauthTokens(
 
 	return {
 		ok: true,
+		...buildConnectionReceipt(input, Boolean(refreshToken)),
+		scopeGrant,
+	}
+}
+
+/** Both a fresh grant and a recovered device completion show the same result. */
+export function buildConnectionReceipt(
+	input: Pick<
+		PersistConnectOauthTokensInput,
+		| 'provider'
+		| 'tokenUrl'
+		| 'apiBaseUrl'
+		| 'allowedHosts'
+		| 'authorizeUrl'
+		| 'scopes'
+	>,
+	refreshTokenSaved: boolean,
+) {
+	const integrationName = canonicalIntegrationName(input.provider)
+	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
+	const nextSteps = buildConnectOauthNextSteps({
 		integrationName,
-		refreshTokenSaved: Boolean(refreshToken),
+		integration: {
+			name: integrationName,
+			tokenUrl: input.tokenUrl,
+			apiBaseUrl: input.apiBaseUrl,
+			requiredHosts: input.allowedHosts,
+			authorization: input.authorizeUrl
+				? {
+						authorizeUrl: input.authorizeUrl,
+						scopes: input.scopes,
+					}
+				: null,
+		},
+	})
+	return {
+		integrationName,
+		refreshTokenSaved,
 		allowedHosts: input.allowedHosts,
 		hostApprovalLinks,
 		nextSteps,
-		scopeGrant,
 	}
 }
 

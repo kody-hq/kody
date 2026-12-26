@@ -403,6 +403,8 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 		appOwnerId: 'stable-user-1',
 		scopesJson: '[]',
 		requiredHostsJson: '[]',
+		accountLabel: null,
+		description: '',
 		hasAccessToken: 0,
 	}),
 }))

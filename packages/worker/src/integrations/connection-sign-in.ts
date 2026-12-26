@@ -14,6 +14,8 @@ export type ConnectionSignIn = {
 	userId: string
 	name: string
 	target: IntegrationConnectTarget | null
+	/** Present only for the host's device completion batch. */
+	deviceCompletionKey?: string
 	accessTokenEncrypted: string
 	refreshTokenEncrypted: string | null
 	refreshPolicy: IntegrationRefreshPolicy
@@ -41,6 +43,7 @@ export function connectionSignInGuard(
 			WHERE user_id = ? AND name = ? AND deleted_at IS NULL AND deleting_at IS NULL
 			AND id = ? AND oauth_grant_version = ? AND app_slug IS ? AND platform_app_slug IS ?
 			AND app_owner_id IS ? AND scopes_json = ? AND required_hosts_json = ?
+			AND account_label IS ? AND description IS ?
 			AND member_connection = ? AND (? IS NULL OR connected_by_user_id = ?))`,
 		args: [
 			userId,
@@ -52,6 +55,8 @@ export function connectionSignInGuard(
 			target.appOwnerId,
 			target.scopesJson,
 			target.requiredHostsJson,
+			target.accountLabel,
+			target.description,
 			memberCreatorId === undefined ? 0 : 1,
 			memberCreatorId ?? null,
 			memberCreatorId ?? null,
