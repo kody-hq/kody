@@ -31,6 +31,12 @@ export const publishedPayloadOrphanChunkCursorKey =
 	'published-payload-orphan-chunk-sweep:cursor'
 const publishedPayloadOrphanSeenPrefix = 'published-payload-orphan-seen:v1:'
 const publishedPayloadOrphanCursorTtlSeconds = 7 * 24 * 60 * 60
+/**
+ * Most chunk deletes one retention run attempts. Deleted chunks cannot be
+ * restored, so a wrong deletion must stay small enough to notice. A chunk is at
+ * most 20 MiB, so an hourly run still reclaims up to about 2 GB.
+ */
+const publishedPayloadOrphanChunkDeletesPerRun = 100
 
 export class PublishedPayloadLimitError extends Error {}
 export class PublishedPayloadIncompleteError extends Error {}
@@ -515,90 +521,42 @@ function orphanSeenRecord(value: unknown): { firstSeenAt: number } | null {
  *
  * Defer deletion until `graceMs` after the first unreferenced observation,
  * giving lazy readers time to finish reading a superseded generation.
- * When `persistCursor` is enabled, stores the KV list cursor so multi-page
- * sweeps resume across scheduled retention runs.
+ *
+ * Handles one KV list page. `cursor` in the result is where the next page
+ * starts; when `maxDeletes` stops the batch early it is this page again.
  */
 export async function pruneOrphanedPublishedPayloadChunks(input: {
 	kv: KVNamespace
 	now?: Date
 	cursor?: string
-	persistCursor?: boolean
 	limit?: number
 	graceMs?: number
+	maxDeletes?: number
 }): Promise<{
 	deletedChunkKeys: number
+	deleteAttempts: number
+	markedGenerations: number
 	kvDeleteErrors: number
 	cursor: string | undefined
 	hasMore: boolean
+	deleteLimitReached: boolean
 }> {
-	if (typeof input.kv.list !== 'function') {
-		return {
-			deletedChunkKeys: 0,
-			kvDeleteErrors: 0,
-			cursor: undefined,
-			hasMore: false,
-		}
-	}
 	const nowMs = (input.now ?? new Date()).getTime()
 	const graceMs = input.graceMs ?? publishedPayloadOrphanChunkGraceMs
-	const limit = input.limit ?? 200
+	const maxDeletes = input.maxDeletes ?? Number.POSITIVE_INFINITY
 	let kvDeleteErrors = 0
-
-	let activeCursor = input.cursor
-	let loadedPersistedCursor = false
-	if (input.persistCursor && activeCursor === undefined) {
-		try {
-			const storedCursor = await input.kv.get(
-				publishedPayloadOrphanChunkCursorKey,
-			)
-			if (typeof storedCursor === 'string' && storedCursor.length > 0) {
-				activeCursor = storedCursor
-				loadedPersistedCursor = true
-			}
-		} catch (error) {
-			kvDeleteErrors += 1
-			console.warn('published-payload-orphan-chunk-cursor-read-failed', {
-				cursorKey: publishedPayloadOrphanChunkCursorKey,
-				impact:
-					'Starting orphan chunk scan from the beginning of KV for this batch; later keys will be reached on subsequent sweeps.',
-				error,
-			})
-		}
-	}
-
-	let listed: KVNamespaceListResult<unknown, string>
-	try {
-		listed = await input.kv.list({
-			cursor: activeCursor,
-			limit,
-		})
-	} catch (error) {
-		if (!loadedPersistedCursor) throw error
-		kvDeleteErrors += 1
-		console.warn('published-payload-orphan-chunk-cursor-reset', {
-			cursorKey: publishedPayloadOrphanChunkCursorKey,
-			impact:
-				'Persisted KV list cursor was rejected; clearing it and restarting the orphan chunk sweep from the beginning.',
-			error,
-		})
-		try {
-			await input.kv.delete(publishedPayloadOrphanChunkCursorKey)
-		} catch (deleteError) {
-			kvDeleteErrors += 1
-			console.warn('published-payload-orphan-chunk-cursor-delete-failed', {
-				cursorKey: publishedPayloadOrphanChunkCursorKey,
-				impact:
-					'Stale orphan sweep cursor key remains stored until TTL expiry or a later sweep clears it.',
-				error: deleteError,
-			})
-		}
-		listed = await input.kv.list({ limit })
-	}
+	const listed: KVNamespaceListResult<unknown, string> = await input.kv.list({
+		cursor: input.cursor,
+		limit: input.limit ?? 200,
+	})
 
 	const liveHashByKey = new Map<string, string | null>()
 	const keyHashByKey = new Map<string, string>()
 	const orphanEligibleByGen = new Map<string, boolean>()
 	let deletedChunkKeys = 0
+	let markedGenerations = 0
+	let deleteAttempts = 0
+	let deleteLimitReached = false
 
 	for (const entry of listed.keys) {
 		const seenMeta = orphanSeenMetadata(entry.metadata)
@@ -667,6 +625,7 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 							firstSeenAt: nowMs,
 						} satisfies OrphanSeenMetadata,
 					})
+					markedGenerations += 1
 					eligible = false
 				} else {
 					eligible = nowMs - existing.firstSeenAt >= graceMs
@@ -685,7 +644,12 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 			orphanEligibleByGen.set(genCacheKey, eligible)
 		}
 		if (!eligible) continue
+		if (deleteAttempts >= maxDeletes) {
+			deleteLimitReached = true
+			break
+		}
 
+		deleteAttempts += 1
 		try {
 			await input.kv.delete(entry.name)
 			deletedChunkKeys += 1
@@ -701,43 +665,131 @@ export async function pruneOrphanedPublishedPayloadChunks(input: {
 		}
 	}
 
+	if (deleteLimitReached) {
+		return {
+			deletedChunkKeys,
+			deleteAttempts,
+			markedGenerations,
+			kvDeleteErrors,
+			cursor: input.cursor,
+			hasMore: true,
+			deleteLimitReached,
+		}
+	}
 	const nextCursor = listed.list_complete ? undefined : listed.cursor
-	const hasMore = !listed.list_complete && Boolean(nextCursor)
+	return {
+		deletedChunkKeys,
+		deleteAttempts,
+		markedGenerations,
+		kvDeleteErrors,
+		cursor: nextCursor,
+		hasMore: Boolean(nextCursor),
+		deleteLimitReached,
+	}
+}
 
-	if (input.persistCursor) {
-		if (hasMore && nextCursor) {
+/**
+ * One retention run's share of the orphan chunk sweep. The KV list cursor is
+ * read once at the start, kept in memory between batches, and saved once by
+ * `finish`: KV takes about one write per second per key and caches reads, so
+ * batches that hand the cursor over through KV reread the same page.
+ *
+ * A run that dies before `finish` leaves the older cursor, so the next run
+ * repeats pages. That is safe, as is an overlapping run: marks and deletes are
+ * idempotent and every batch reads the live manifest again.
+ */
+export function createPublishedPayloadOrphanChunkSweep(kv: KVNamespace) {
+	const totals = {
+		deletedChunkKeys: 0,
+		markedGenerations: 0,
+		kvDeleteErrors: 0,
+		deleteLimitReached: false,
+		sweepCompleted: false,
+	}
+	let started = false
+	let deleteAttempts = 0
+	let savedCursor: string | undefined
+	let cursor: string | undefined
+
+	async function loadCursor() {
+		try {
+			savedCursor =
+				(await kv.get(publishedPayloadOrphanChunkCursorKey)) || undefined
+			cursor = savedCursor
+		} catch (error) {
+			totals.kvDeleteErrors += 1
+			console.warn('published-payload-orphan-chunk-cursor-read-failed', {
+				cursorKey: publishedPayloadOrphanChunkCursorKey,
+				impact:
+					'Starting the orphan chunk sweep from the beginning of KV for this run.',
+				error,
+			})
+		}
+	}
+
+	/** Sweep one page. Resolves false when this run has no more to do. */
+	async function runBatch() {
+		if (typeof kv.list !== 'function') return false
+		const resuming = !started
+		if (!started) {
+			started = true
+			await loadCursor()
+		}
+		// Real execution time, not the cron's scheduled time, so a delayed run
+		// cannot shorten the grace window.
+		const prune = () =>
+			pruneOrphanedPublishedPayloadChunks({
+				kv,
+				cursor,
+				maxDeletes: publishedPayloadOrphanChunkDeletesPerRun - deleteAttempts,
+			})
+		let batch: Awaited<ReturnType<typeof prune>>
+		try {
+			batch = await prune()
+		} catch (error) {
+			if (!resuming || cursor === undefined) throw error
+			totals.kvDeleteErrors += 1
+			console.warn('published-payload-orphan-chunk-cursor-reset', {
+				cursorKey: publishedPayloadOrphanChunkCursorKey,
+				impact:
+					'The saved KV list cursor was rejected; restarting the orphan chunk sweep from the beginning.',
+				error,
+			})
+			cursor = undefined
+			batch = await prune()
+		}
+		cursor = batch.cursor
+		deleteAttempts += batch.deleteAttempts
+		totals.deletedChunkKeys += batch.deletedChunkKeys
+		totals.markedGenerations += batch.markedGenerations
+		totals.kvDeleteErrors += batch.kvDeleteErrors
+		totals.deleteLimitReached = batch.deleteLimitReached
+		totals.sweepCompleted = !batch.hasMore
+		return batch.hasMore && !batch.deleteLimitReached
+	}
+
+	/** Save where the next run resumes, with at most one KV write. */
+	async function finish() {
+		if (started && cursor !== savedCursor) {
 			try {
-				await input.kv.put(publishedPayloadOrphanChunkCursorKey, nextCursor, {
-					expirationTtl: publishedPayloadOrphanCursorTtlSeconds,
-				})
+				if (cursor === undefined)
+					await kv.delete(publishedPayloadOrphanChunkCursorKey)
+				else
+					await kv.put(publishedPayloadOrphanChunkCursorKey, cursor, {
+						expirationTtl: publishedPayloadOrphanCursorTtlSeconds,
+					})
 			} catch (error) {
-				kvDeleteErrors += 1
+				totals.kvDeleteErrors += 1
 				console.warn('published-payload-orphan-chunk-cursor-write-failed', {
 					cursorKey: publishedPayloadOrphanChunkCursorKey,
 					impact:
-						'Could not save orphan sweep cursor; the next retention run may rescan earlier KV pages.',
-					error,
-				})
-			}
-		} else if (loadedPersistedCursor || activeCursor !== undefined) {
-			try {
-				await input.kv.delete(publishedPayloadOrphanChunkCursorKey)
-			} catch (error) {
-				kvDeleteErrors += 1
-				console.warn('published-payload-orphan-chunk-cursor-delete-failed', {
-					cursorKey: publishedPayloadOrphanChunkCursorKey,
-					impact:
-						'Completed orphan sweep cursor key remains stored until TTL expiry or a later sweep clears it.',
+						'Could not save the orphan chunk sweep cursor; the next retention run may repeat earlier KV pages.',
 					error,
 				})
 			}
 		}
+		return totals
 	}
 
-	return {
-		deletedChunkKeys,
-		kvDeleteErrors,
-		cursor: nextCursor,
-		hasMore,
-	}
+	return { runBatch, finish }
 }
