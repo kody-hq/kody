@@ -208,17 +208,20 @@ function withDeletingAtAfterWritableCheck(
 				...statement,
 				bind(...params: Array<unknown>) {
 					const bound = statement.bind(...params)
+					const claimAfter = async <T>(read: Promise<T>) => {
+						const result = await read
+						await originalPrepare(
+							`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
+						)
+							.bind(deletingAt, params[0])
+							.run()
+						return result
+					}
 					return {
 						...bound,
-						async first<T>() {
-							const row = await bound.first<T>()
-							await originalPrepare(
-								`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
-							)
-								.bind(deletingAt, params[0])
-								.run()
-							return row
-						},
+						first: <T>() => claimAfter(bound.first<T>()),
+						// What a batch runs.
+						all: <T>() => claimAfter(bound.all<T>()),
 					}
 				},
 			}
