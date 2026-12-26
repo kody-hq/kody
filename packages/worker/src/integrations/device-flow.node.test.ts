@@ -387,11 +387,11 @@ test('completeDevicePendingSession keeps a receipt after provider expiry', async
 	pending.approvedTokenPayload = { access_token: 'at-late' }
 	pending.expiresAtMs = Date.now() - 1_000
 	await env.OAUTH_KV!.put(
-		`integration-device-session:${baseStart.userId}:${started.sessionId}`,
+		`integration-device-session-v2:${baseStart.userId}:${started.sessionId}`,
 		await sealPlatformSecret(
 			env,
 			'integration-device-session',
-			`integration-device-session:${baseStart.userId}:${started.sessionId}`,
+			`integration-device-session-v2:${baseStart.userId}:${started.sessionId}`,
 			JSON.stringify(pending),
 		),
 	)
@@ -696,7 +696,7 @@ test('pending sessions are sealed at rest and bound to user and session', async 
 	})
 	expect(started.ok).toBe(true)
 	if (!started.ok) return
-	const key = `integration-device-session:${baseStart.userId}:${started.sessionId}`
+	const key = `integration-device-session-v2:${baseStart.userId}:${started.sessionId}`
 	const stored = await env.OAUTH_KV!.get(key)
 	expect(stored).toMatch(/^v2\./)
 	expect(stored).not.toContain('dc-sealed-secret')
@@ -710,7 +710,7 @@ test('pending sessions are sealed at rest and bound to user and session', async 
 
 	// A ciphertext copied to another user's or session's key does not open.
 	await env.OAUTH_KV!.put(
-		`integration-device-session:other-user:${started.sessionId}`,
+		`integration-device-session-v2:other-user:${started.sessionId}`,
 		stored!,
 	)
 	expect(
@@ -721,7 +721,7 @@ test('pending sessions are sealed at rest and bound to user and session', async 
 		}),
 	).toBeNull()
 	await env.OAUTH_KV!.put(
-		`integration-device-session:${baseStart.userId}:other-session`,
+		`integration-device-session-v2:${baseStart.userId}:other-session`,
 		stored!,
 	)
 	expect(
@@ -731,6 +731,60 @@ test('pending sessions are sealed at rest and bound to user and session', async 
 			sessionId: 'other-session',
 		}),
 	).toBeNull()
+})
+
+test('old session keys expose only completed receipts across an upgrade', async () => {
+	const env = createSqliteEnv()
+	const started = await startDeviceAuthorization({
+		env,
+		...baseStart,
+		fetchImpl: async () =>
+			jsonResponse({
+				device_code: 'dc-upgrade',
+				user_code: 'UPGR-0001',
+				verification_uri: 'https://auth.example.com/verify',
+				expires_in: 600,
+				interval: 5,
+			}),
+	})
+	if (!started.ok) throw new Error('start failed')
+	const identity = {
+		env,
+		userId: baseStart.userId,
+		sessionId: started.sessionId,
+	}
+	const pending = await loadDevicePendingSession(identity)
+	if (!pending) throw new Error('pending session missing')
+	const key = `integration-device-session:${identity.userId}:${identity.sessionId}`
+	expect(await env.OAUTH_KV!.get(key)).toBeNull()
+	await consumeDevicePendingSession(identity)
+	const writeOldSession = async (session: typeof pending) => {
+		await env.OAUTH_KV!.put(
+			key,
+			await sealPlatformSecret(
+				env,
+				'integration-device-session',
+				key,
+				JSON.stringify(session),
+			),
+		)
+	}
+	await writeOldSession({
+		...pending,
+		approvedTokenPayload: { access_token: 'old-approval' },
+	})
+	expect(await loadDevicePendingSession(identity)).toBeNull()
+	const completion = {
+		refreshTokenSaved: false,
+		allowedHosts: ['api.example.com'],
+		hostApprovalLinks: [],
+		integrationName: pending.provider,
+		nextSteps: null,
+	}
+	await writeOldSession({ ...pending, deviceCode: '', completion })
+	expect((await loadDevicePendingSession(identity))?.completion).toEqual(
+		completion,
+	)
 })
 
 test('plaintext pending sessions fail closed', async () => {
@@ -758,7 +812,7 @@ test('plaintext pending sessions fail closed', async () => {
 		sessionId: started.sessionId,
 	})
 	expect(pending?.deviceCode).toBe('dc-legacy')
-	const key = `integration-device-session:${baseStart.userId}:${started.sessionId}`
+	const key = `integration-device-session-v2:${baseStart.userId}:${started.sessionId}`
 	await env.OAUTH_KV!.put(key, JSON.stringify(pending))
 	expect(
 		await loadDevicePendingSession({

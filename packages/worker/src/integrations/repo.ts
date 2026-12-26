@@ -853,29 +853,40 @@ export async function upsertIntegrationConnection(input: {
 			}),
 			...(signIn.deviceCompletionKey
 				? [
-						deviceCompletionStatement(
+						await deviceCompletionStatement(
 							input.db,
 							signIn.deviceCompletionKey,
 							!!signIn.refreshTokenEncrypted,
-							{ userId: signIn.userId, name: signIn.name },
+							{
+								...input.row,
+								oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
+							},
 						),
 					]
 				: []),
 		]
 		// A committed replacement always has a durable audit record, even
 		// if this worker loses the response to the batch.
-		const changed = signIn.replacementAudit
-			? (
-					await runAppDbBatchWithOrgAudit({
-						appDb: input.db,
-						statements,
-						...signIn.replacementAudit,
-						onlyIfChanged: true,
-					})
-				).changed
-			: (await input.db.batch(statements)).at(-1)?.meta.changes
-		if (!changed) throw new IntegrationConnectConflictError()
-		signIn.onCommitted?.()
+		let committedId = signIn.target?.credentialId
+		if (signIn.replacementAudit) {
+			if (!committedId) throw new IntegrationConnectConflictError()
+			const { changed } = await runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				statements,
+				...signIn.replacementAudit,
+				onlyIfChanged: true,
+			})
+			if (!changed) throw new IntegrationConnectConflictError()
+		} else {
+			const results = await input.db.batch<{ id: string }>(statements)
+			if (!results.at(-1)?.meta.changes)
+				throw new IntegrationConnectConflictError()
+			// The preceding INSERT assigns the ID by trigger. Read it from the
+			// guarded UPDATE in this transaction, never by name after commit.
+			committedId ??= results.at(signIn.deviceCompletionKey ? -2 : -1)
+				?.results[0]?.id
+		}
+		if (committedId) signIn.onCommitted?.(committedId)
 		return
 	}
 	const result = await connection.run()
@@ -1389,7 +1400,7 @@ function integrationCredentialStatement(
 				connected_at = COALESCE(connected_at, ?),
 				updated_at = ?${grantUpdate}${leaseRelease}
 			WHERE user_id = ? AND name = ?${leaseFence}${connectFence}${andLiveDeletedAtSql()}
-				${input.afterConnectionWrite ? 'AND changes() > 0' : ''}`,
+				${input.afterConnectionWrite ? 'AND changes() > 0 RETURNING id' : ''}`,
 		)
 		.bind(
 			input.accessTokenEncrypted,

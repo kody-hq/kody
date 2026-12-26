@@ -14,6 +14,10 @@ import type * as SystemEmail from '#worker/email/system-email.ts'
 import type * as UsageRollups from '#worker/usage/aggregate-rollups.ts'
 import type * as SecondAgentGiftReconciliation from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import type * as D1StorageReconciliation from '#worker/entitlements/d1-storage-reconciliation.ts'
+import {
+	deviceCompletionKey,
+	readDeviceCompletion,
+} from './integrations/device-completion.ts'
 import { createMcpCallerContextWire } from './mcp/context.ts'
 import {
 	oauthPurgeContinuationStorageKey,
@@ -357,6 +361,40 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 			scheduledAt: new Date(),
 		}),
 	).rejects.toThrow(/owned by the jobs worker/)
+})
+
+test('scheduled OAuth maintenance settles an interrupted notification after its connection was deleted', async () => {
+	const key = await deviceCompletionKey('fixture-owner', 'interrupted')
+	const now = Date.now()
+	await env.APP_DB.prepare(
+		`INSERT INTO oauth_authorization_code_claims
+		 (code_hash, claim_id, state, expires_at, created_at)
+		 VALUES (?, ?, 'consumed', ?, ?)`,
+	)
+		.bind(
+			key,
+			JSON.stringify({
+				result: 'device-access',
+				eventId: crypto.randomUUID(),
+				credentialId: 'deleted-connection',
+				binding: '0'.repeat(64),
+				leaseUntil: 0,
+			}),
+			new Date(now + 60_000).toISOString(),
+			new Date(now).toISOString(),
+		)
+		.run()
+	expect(
+		(await readDeviceCompletion(env.APP_DB, key))?.notification,
+	).toBeDefined()
+	await runScheduledLane({
+		env,
+		lane: 'oauth_purge_expired',
+		scheduledAt: new Date(now),
+	})
+	expect(await readDeviceCompletion(env.APP_DB, key)).toEqual({
+		refreshTokenSaved: false,
+	})
 })
 
 test('scheduled OAuth purge advances and revokes every grant token before the grant', async () => {

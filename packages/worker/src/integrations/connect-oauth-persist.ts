@@ -86,6 +86,7 @@ export type PersistConnectOauthTokensInput = {
 	/** Device snapshot taken at start. Other sign-ins snapshot at save time. */
 	connectTarget?: IntegrationConnectTarget | null
 	deviceCompletionKey?: string
+	onDeviceCommitted?: (refreshTokenSaved: boolean) => void
 	authorizedReuse?: AuthorizedAppReuse
 	clientSecret?: string | null
 	liveConnectionGuard?: LiveConnectionGuard
@@ -218,7 +219,7 @@ export async function persistConnectOauthTokens(
 	)
 		throw new IntegrationConnectConflictError()
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
-	let committed = false
+	let committedId: string | undefined
 	const { scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
@@ -239,8 +240,9 @@ export async function persistConnectOauthTokens(
 				...grant,
 				deviceCompletionKey: input.deviceCompletionKey,
 				reuseApp: reuse?.app,
-				onCommitted: () => {
-					committed = true
+				onCommitted: (id: string) => {
+					committedId = id
+					input.onDeviceCommitted?.(!!grant.refreshTokenEncrypted)
 				},
 			}
 			return input.platformApp
@@ -288,7 +290,7 @@ export async function persistConnectOauthTokens(
 	}).finally(async () => {
 		// The grant can commit before the service reads back the saved config.
 		// Device sign-ins deliver from their durable receipt on either path.
-		if (!committed || input.deviceCompletionKey) return
+		if (!committedId || input.deviceCompletionKey) return
 		const connected = await getJoinedIntegration({
 			env: input.env,
 			userId: ownerId,
@@ -298,7 +300,16 @@ export async function persistConnectOauthTokens(
 			reportHandledError('connect-oauth-read-event-metadata', error)
 			return null
 		})
+		// Never enrich a prior event with a successor's account or route it
+		// through whoever happens to own this name after the commit.
+		if (
+			connected &&
+			(connected.connection.credentialId !== committedId ||
+				connected.connection.lastAuthFailure)
+		)
+			return
 		await emitConnectOauthAuthSucceeded({
+			credentialId: committedId,
 			env: input.env,
 			userId: ownerId,
 			integration: {
@@ -479,12 +490,14 @@ async function saveIntegrationConfig(input: {
 }
 
 export async function emitConnectOauthAuthSucceeded(input: {
+	credentialId: string
 	env: Env
 	userId: OwnerId
 	integration: IntegrationAuthConnection
 }) {
 	try {
 		await dispatchIntegrationAuthSucceededSubscriptionEvents({
+			credentialId: input.credentialId,
 			env: input.env,
 			userId: input.userId,
 			eventId: crypto.randomUUID(),

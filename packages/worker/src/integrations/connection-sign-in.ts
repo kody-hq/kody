@@ -28,7 +28,7 @@ export type ConnectionSignIn = {
 	reuseApp?: UserOauthApp
 	replacementAudit?: { audit: OrgAuditWriter; event: OrgAuditOutboxEvent }
 	/** Marks the durable write before optional follow-up reads. */
-	onCommitted?: () => void
+	onCommitted?: (credentialId: string) => void
 	/** Present only for the host's device completion batch. */
 	deviceCompletionKey?: string
 	accessTokenEncrypted: string

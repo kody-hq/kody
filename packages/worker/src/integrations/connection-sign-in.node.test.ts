@@ -1,3 +1,4 @@
+import { drainDeviceNotifications } from './device-notifications.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -372,8 +373,9 @@ async function prepareDevice(input: PersistConnectOauthTokensInput) {
 		approvedTokenPayload: { access_token: 'late-token', scope: 'old' },
 	}
 	const fetchImpl = vi.fn(async () => new Response(null, { status: 500 }))
-	const poll = () =>
+	const poll = (waitUntil?: (task: Promise<unknown>) => void) =>
 		pollIntegrationDeviceConnect({
+			waitUntil,
 			env,
 			request,
 			mcpUser,
@@ -611,16 +613,13 @@ test('a retry of a pending success reuses the event ID and timestamp without ano
 	const { poll, approved, handle, fetchImpl } = await prepareDevice(input)
 	await storeDevicePendingSession({ ...handle, session: approved })
 	emit.mockRejectedValueOnce(new Error('could not reach subscriptions'))
-	await expect(poll()).resolves.toMatchObject({
-		status: 'persist_failed',
-		httpStatus: 503,
-	})
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 	const key = await deviceCompletionKey(handle.userId, handle.sessionId)
 	const pending = await readDeviceCompletion(db, key)
 	expect(pending?.notification).toMatchObject({
 		eventId: expect.any(String),
 		credentialId: snapshot().connections[0]?.id,
-		leaseUntil: 0,
+		leaseUntil: expect.any(Number),
 	})
 	const saved = snapshot()
 	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
@@ -634,40 +633,53 @@ test('a retry of a pending success reuses the event ID and timestamp without ano
 	})
 })
 
-test.each(['new grant', 'new failure', 'deleted', 'replaced at same time'])(
-	'a late notification skips a superseded connection (%s)',
-	async (change) => {
-		const { input, sqlite, snapshot } = harness()
-		const { poll, approved, handle } = await prepareDevice(input)
-		await storeDevicePendingSession({ ...handle, session: approved })
-		emit.mockRejectedValueOnce(new Error('temporarily offline'))
-		await expect(poll()).resolves.toMatchObject({ status: 'persist_failed' })
-		if (change === 'new grant') await persistConnectOauthTokens(input)
-		if (change === 'new failure')
-			sqlite.exec(
-				"UPDATE user_integrations SET auth_failed_at='2026-12-26T00:00:00.000Z'",
-			)
-		if (change === 'deleted') sqlite.exec('DELETE FROM user_integrations')
-		if (change === 'replaced at same time')
-			sqlite.exec("UPDATE user_integrations SET id='another-connection'")
-		emit.mockClear()
-		const prior = snapshot()
-		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
-		expect(emit).not.toHaveBeenCalled()
-		expect(snapshot()).toEqual(prior)
-	},
-)
+test.each([
+	'new grant',
+	'new failure',
+	'deleted',
+	'replaced at same time',
+	'renamed',
+	'scope change',
+])('a late notification skips a superseded connection (%s)', async (change) => {
+	const { input, sqlite, snapshot } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockRejectedValueOnce(new Error('temporarily offline'))
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	if (change === 'new grant') await persistConnectOauthTokens(input)
+	if (change === 'new failure')
+		sqlite.exec(
+			"UPDATE user_integrations SET auth_failed_at='2026-12-26T00:00:00.000Z'",
+		)
+	if (change === 'renamed')
+		sqlite.exec("UPDATE user_integrations SET name='renamed'")
+	if (change === 'scope change')
+		sqlite.exec(`UPDATE user_integrations SET scopes_json='["different"]'`)
+	if (change === 'deleted') sqlite.exec('DELETE FROM user_integrations')
+	if (change === 'replaced at same time')
+		sqlite.exec("UPDATE user_integrations SET id='another-connection'")
+	emit.mockClear()
+	const prior = snapshot()
+	await drainDeviceNotifications(input.env)
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(emit).not.toHaveBeenCalled()
+	expect(snapshot()).toEqual(prior)
+})
 
 test('a damaged receipt does not let a poll reapply an approval', async () => {
 	const { input, sqlite, snapshot } = harness()
 	const { poll, approved, handle } = await prepareDevice(input)
 	await storeDevicePendingSession({ ...handle, session: approved })
 	emit.mockRejectedValueOnce(new Error('delivery unavailable'))
-	await expect(poll()).resolves.toMatchObject({ status: 'persist_failed' })
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 	const saved = snapshot()
 	sqlite.exec(
 		"UPDATE oauth_authorization_code_claims SET claim_id='device-access:broken'",
 	)
+	// A sealed completion remains sufficient despite a damaged ledger.
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	// A stale cached approval, by contrast, cannot establish success.
+	await storeDevicePendingSession({ ...handle, session: approved })
 	await expect(poll()).resolves.toMatchObject({
 		status: 'persist_failed',
 		httpStatus: 503,
@@ -693,21 +705,17 @@ test('an interrupted notification lease can recover after expiry but cannot ackn
 	const first = poll()
 	await started.promise
 	try {
-		await expect(poll()).resolves.toMatchObject({
-			status: 'authorization_pending',
-		})
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		await drainDeviceNotifications(input.env)
 		expect(emit).toHaveBeenCalledTimes(1)
 		const key = await deviceCompletionKey(handle.userId, handle.sessionId)
 		const pending = await readDeviceCompletion(db, key)
 		expect(pending?.notification?.leaseUntil).toBeGreaterThan(Date.now())
 		sqlite
 			.prepare(
-				'UPDATE oauth_authorization_code_claims SET claim_id=? WHERE code_hash=?',
+				`UPDATE oauth_authorization_code_claims SET claim_id=json_set(claim_id,'$.leaseUntil',1) WHERE code_hash=?`,
 			)
-			.run(
-				`device-access:${pending?.notification?.eventId}:1:${pending?.notification?.credentialId}`,
-				key,
-			)
+			.run(key)
 		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 		expect(emit).toHaveBeenCalledTimes(2)
 		expect(emit.mock.calls[1]).toEqual(emit.mock.calls[0])
@@ -917,4 +925,232 @@ test('an interrupted device save retries the approval once and replays only its 
 	)
 	expect(emit).toHaveBeenCalledTimes(1)
 	expect(fetchImpl).not.toHaveBeenCalled()
+})
+
+test.each([false, true])(
+	'browser success keeps the committed credential after a failed read (replacement %s)',
+	async (replacement) => {
+		const { input, sqlite, db, snapshot } = harness()
+		if (replacement) await persistConnectOauthTokens(input)
+		emit.mockClear()
+		const batch = db.batch.bind(db)
+		let original: unknown
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			const result = await batch(statements)
+			original = snapshot().connections[0]?.id
+			sqlite.exec(
+				"UPDATE user_integrations SET id='successor', account_label='New account'",
+			)
+			return result
+		})
+		vi.spyOn(service, 'getJoinedIntegration').mockRejectedValueOnce(
+			new Error('metadata unavailable'),
+		)
+		await persistConnectOauthTokens(input)
+		expect(original).toEqual(expect.any(String))
+		expect(emit).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				credentialId: original,
+				integration: expect.objectContaining({ account_label: null }),
+			}),
+		)
+	},
+)
+
+test('browser success never blends in a replacement account read by name', async () => {
+	const { input, sqlite, db } = harness()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		const result = await batch(statements)
+		sqlite.exec(
+			"UPDATE user_integrations SET id='different-account', account_label='Successor'",
+		)
+		return result
+	})
+	await persistConnectOauthTokens(input)
+	expect(emit).not.toHaveBeenCalled()
+})
+
+test('a committed approval near provider expiry is final even when delivery is in progress', async () => {
+	const { input, snapshot } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({
+		...handle,
+		session: { ...approved, expiresAtMs: Date.now() + 900 },
+	})
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	emit.mockImplementationOnce(async () => {
+		started.resolve()
+		await release.promise
+		return []
+	})
+	const first = poll()
+	await started.promise
+	try {
+		const replay = await poll()
+		expect(replay).toMatchObject({
+			ok: true,
+			status: 'approved',
+			accessTokenSaved: true,
+		})
+		const saved = await loadDevicePendingSession(handle)
+		expect(saved?.approvedTokenPayload).toBeNull()
+		expect(saved?.expiresAtMs).toBeGreaterThan(Date.now() + 240_000)
+		expect(snapshot().connections[0]?.oauth_grant_version).toBe(1)
+	} finally {
+		release.resolve()
+		await first
+	}
+})
+
+test('a rollback cannot expose an approved device session to the old poller', async () => {
+	const { input } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	vi.spyOn(input.env.OAUTH_KV!, 'put').mockRejectedValueOnce(
+		new Error('receipt write interrupted'),
+	)
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(
+		(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+	).toBeTruthy()
+	expect(
+		await input.env.OAUTH_KV!.get(
+			'integration-device-session:' + handle.userId + ':' + handle.sessionId,
+		),
+	).toBeNull()
+})
+
+test('an interrupted device success is retried without a session or another provider call', async () => {
+	const { input, db, snapshot } = harness()
+	const { poll, approved, handle, fetchImpl } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const key = await deviceCompletionKey(handle.userId, handle.sessionId)
+	emit.mockRejectedValueOnce(new Error('subscription discovery failed'))
+	const tasks: Array<Promise<unknown>> = []
+	await expect(poll((task) => tasks.push(task))).resolves.toMatchObject({
+		status: 'approved',
+	})
+	expect(tasks).toHaveLength(1)
+	await Promise.all(tasks)
+	const pending = await readDeviceCompletion(db, key)
+	expect(pending?.notification?.eventId).toBeTruthy()
+	expect(
+		(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+	).toBeNull()
+	await consumeDevicePendingSession(handle)
+	const saved = snapshot()
+	await Promise.all([
+		drainDeviceNotifications(input.env),
+		drainDeviceNotifications(input.env),
+	])
+	await drainDeviceNotifications(input.env)
+	expect(snapshot()).toEqual(saved)
+	expect(fetchImpl).not.toHaveBeenCalled()
+	expect(emit).toHaveBeenCalledTimes(2)
+	expect(emit.mock.calls[1]).toEqual(emit.mock.calls[0])
+	expect(emit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			retryIncomplete: true,
+			credentialId: pending?.notification?.credentialId,
+			eventId: pending?.notification?.eventId,
+			occurredAt: pending?.notification?.occurredAt,
+		}),
+	)
+	expect(await readDeviceCompletion(db, key)).toEqual({
+		refreshTokenSaved: false,
+	})
+	await expect(poll()).resolves.toMatchObject({ status: 'invalid_session' })
+})
+
+test('successful device commit is authoritative if database reads fail until the next maintenance tick', async () => {
+	const { input, db, snapshot } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const batch = db.batch.bind(db)
+	const prepare = db.prepare.bind(db)
+	let offline = false
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		const result = await batch(statements)
+		offline = true
+		return result
+	})
+	vi.spyOn(db, 'prepare').mockImplementation((query) => {
+		if (offline) throw new Error('no post-commit reads')
+		return prepare(query)
+	})
+	await expect(poll()).resolves.toMatchObject({
+		status: 'approved',
+		refreshTokenSaved: false,
+	})
+	await expect(poll()).resolves.toMatchObject({
+		status: 'approved',
+		refreshTokenSaved: false,
+	})
+	expect(emit).not.toHaveBeenCalled()
+	offline = false
+	const saved = snapshot()
+	expect(saved.connections[0]?.oauth_grant_version).toBe(1)
+	await drainDeviceNotifications(input.env)
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect(snapshot()).toEqual(saved)
+})
+
+test('approval is returned before a blocked subscriber completes in the background', async () => {
+	const { input, db } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const gate = Promise.withResolvers<void>()
+	const entered = Promise.withResolvers<void>()
+	const tasks: Array<Promise<unknown>> = []
+	emit.mockImplementationOnce(async () => {
+		entered.resolve()
+		await gate.promise
+		return []
+	})
+	const key = await deviceCompletionKey(handle.userId, handle.sessionId)
+	try {
+		await expect(poll((task) => tasks.push(task))).resolves.toMatchObject({
+			ok: true,
+			status: 'approved',
+		})
+		await entered.promise
+		expect((await readDeviceCompletion(db, key))?.notification).toBeDefined()
+		expect((await loadDevicePendingSession(handle))?.completion).toBeDefined()
+	} finally {
+		gate.resolve()
+		await Promise.all(tasks)
+	}
+	expect(await readDeviceCompletion(db, key)).toEqual({
+		refreshTokenSaved: false,
+	})
+})
+
+test('a closed background context cannot undo an approved device sign-in', async () => {
+	const { input, snapshot } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const tasks: Array<Promise<unknown>> = []
+	await expect(
+		poll((task) => {
+			tasks.push(task)
+			throw new Error('request context closed')
+		}),
+	).resolves.toMatchObject({ status: 'approved' })
+	await Promise.all(tasks)
+	expect(snapshot().connections[0]?.oauth_grant_version).toBe(1)
+	expect((await loadDevicePendingSession(handle))?.completion).toBeDefined()
+})
+
+test('maintenance ignores expired receipts and unrelated authorization claims', async () => {
+	const { input, sqlite } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockRejectedValueOnce(new Error('unavailable'))
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	sqlite.exec(`INSERT INTO oauth_authorization_code_claims SELECT 'ordinary-code',claim_id,state,expires_at,created_at FROM oauth_authorization_code_claims;
+	UPDATE oauth_authorization_code_claims SET expires_at='2000-01-01' WHERE code_hash LIKE 'device:%';`)
+	await drainDeviceNotifications(input.env)
+	expect(emit).toHaveBeenCalledTimes(1)
 })

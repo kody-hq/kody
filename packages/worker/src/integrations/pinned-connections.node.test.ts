@@ -312,6 +312,28 @@ test('a member connects through the org app and owns the credential in that org'
 	expect(again).toMatchObject({ ok: true, credentialId: saved.credentialId })
 })
 
+test('a member sign-in cannot assign a creator grant to a replacement connection', async () => {
+	const t = await setup()
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		const result = await batch(statements)
+		await t.db
+			.prepare("UPDATE user_integrations SET id='replacement' WHERE user_id=?")
+			.bind(t.orgs.acme.id)
+			.run()
+		return result
+	})
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(
+		/connection changed/,
+	)
+	expect(await t.audits('credential.created')).toEqual([])
+	expect(
+		await t.db
+			.prepare("SELECT id FROM grants WHERE resource_id='replacement'")
+			.first(),
+	).toBeNull()
+})
+
 test('a pinned reconnect preserves a failed post-commit lookup as its cause', async () => {
 	const t = await setup()
 	expect(await t.connect('ann', t.orgs.acme)).toMatchObject({ ok: true })

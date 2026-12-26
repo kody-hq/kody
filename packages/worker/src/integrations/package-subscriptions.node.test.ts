@@ -17,6 +17,10 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 	invokePackageSubscription: mocks.invokePackageSubscription,
 }))
 
+vi.mock('#worker/orgs/repo.ts', () => ({
+	getOrgById: vi.fn(async () => null),
+}))
+
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
 }))
@@ -300,4 +304,123 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 		}),
 	)
 	expectNoSecretParams(['reconnect_url'])
+})
+
+const deviceEvent = {
+	env,
+	userId: ownerIdFromStored('user-1'),
+	orgSlug: 'ada',
+	eventId: 'device-event',
+	credentialId: 'saved-device',
+	occurredAt: '2026-08-18T18:00:00.000Z',
+	integration: { ...workIntegration, scopes: ['read'] },
+	source: 'oauth_connect' as const,
+	retryIncomplete: true,
+}
+
+function subscribeToSuccess() {
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		pkg(1, 'auth-notifier'),
+	])
+	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce(
+		subscribedManifest('auth-notifier', integrationAuthSucceededTopic),
+	)
+}
+
+test('recoverable success retries when the owner cannot be resolved', async () => {
+	const missingOwner = { ...deviceEvent, orgSlug: undefined }
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(missingOwner),
+	).rejects.toThrow(/owner lookup/)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents({
+			...missingOwner,
+			retryIncomplete: false,
+		}),
+	).resolves.toEqual([])
+	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
+})
+
+test('recoverable success requires discovery and reuses the package key after partial delivery', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockRejectedValueOnce(
+		new Error('database offline'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/discovery/)
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		pkg(1, 'auth-notifier'),
+		pkg(2, 'later'),
+	])
+	mocks.loadPackageManifestBySourceId
+		.mockResolvedValueOnce(
+			subscribedManifest('auth-notifier', integrationAuthSucceededTopic),
+		)
+		.mockRejectedValueOnce(new Error('manifest offline'))
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/discovery/)
+	const original = mocks.invokePackageSubscription.mock.lastCall?.[0]
+	expect(original?.idempotencyKey).toBe(
+		'integration-auth-succeeded:device-event:package-1',
+	)
+	subscribeToSuccess()
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).resolves.toHaveLength(1)
+	expect(
+		mocks.invokePackageSubscription.mock.lastCall?.[0].idempotencyKey,
+	).toBe(original?.idempotencyKey)
+})
+
+test('recoverable success retries infrastructure failures and accepts terminal handler results', async () => {
+	consoleWarn.mockImplementation(() => {})
+	for (const code of [
+		'artifact_preparation_failed',
+		'invocation_in_progress',
+		'authorization_unavailable',
+	]) {
+		subscribeToSuccess()
+		mocks.invokePackageSubscription.mockResolvedValueOnce({
+			status: 503,
+			body: { error: { code } },
+		})
+		await expect(
+			dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+		).rejects.toThrow(/incomplete/)
+		expect(
+			mocks.invokePackageSubscription.mock.lastCall?.[0]
+				.prioritizeRetryableFailures,
+		).toBe(true)
+	}
+	subscribeToSuccess()
+	mocks.invokePackageSubscription.mockRejectedValueOnce(
+		new Error('database unavailable before invocation'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/incomplete/)
+	subscribeToSuccess()
+	const terminal = {
+		status: 500,
+		body: { error: { code: 'invocation_failed' } },
+	}
+	mocks.invokePackageSubscription.mockResolvedValueOnce(terminal)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).resolves.toEqual([terminal])
+})
+
+test('ordinary success stays best-effort on a discovery failure', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockRejectedValueOnce(
+		new Error('unavailable'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents({
+			...deviceEvent,
+			retryIncomplete: false,
+		}),
+	).resolves.toEqual([])
 })

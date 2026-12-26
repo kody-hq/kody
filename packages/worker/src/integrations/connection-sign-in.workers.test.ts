@@ -14,6 +14,7 @@ import {
 import {
 	deviceCompletionKey,
 	deliverDeviceNotification,
+	pendingDeviceNotifications,
 	readDeviceCompletion,
 } from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
@@ -40,6 +41,7 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	const target = { userId, name, env: fixture, audit: null }
 	const snapshot = () => readIntegrationConnectTarget({ db, name, userId })
 	const first = await snapshot()
+	const committedIds: Array<string> = []
 	const save = (
 		connectTarget: Awaited<ReturnType<typeof snapshot>>,
 		id: string,
@@ -50,7 +52,11 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 		const writeConnection = (signIn: ConnectionSignIn) =>
 			upsertIntegration({
 				...target,
-				signIn: key ? { ...signIn, deviceCompletionKey: key } : signIn,
+				signIn: {
+					...signIn,
+					deviceCompletionKey: key,
+					onCommitted: (credentialId) => committedIds.push(credentialId),
+				},
 				config: {
 					name,
 					clientId: id,
@@ -91,6 +97,11 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	const receipt = await readDeviceCompletion(db, approved)
 	if (!receipt?.notification) throw new Error('Missing pending event')
 	expect(receipt.refreshTokenSaved).toBe(true)
+	const prior = await snapshot()
+	expect(prior?.credentialId).toEqual(expect.any(String))
+	expect(committedIds).toEqual([prior?.credentialId])
+	expect(receipt.notification.credentialId).toBe(prior?.credentialId)
+	expect(await pendingDeviceNotifications(db)).toEqual([approved])
 	const delivered: Array<string> = []
 	const send = async (event: { eventId: string }) => {
 		delivered.push(event.eventId)
@@ -105,7 +116,7 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	expect(await readDeviceCompletion(db, approved)).toEqual({
 		refreshTokenSaved: true,
 	})
-	const prior = await snapshot()
+	expect(await pendingDeviceNotifications(db)).toEqual([])
 	expect(prior?.grantVersion).toBe(1)
 	expect(await resolveIntegrationRefreshToken(target)).toBe('fixture-refresh')
 	// Reusing a consumed key must roll back even a matching connection write.
@@ -125,6 +136,7 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 		)
 	}
 	expect(await readDeviceCompletion(db, blocked)).toBeNull()
+	expect(committedIds).toEqual([prior?.credentialId, prior?.credentialId])
 	expect(await getIntegration(target)).toMatchObject({
 		clientId: 'new-client',
 		authorization: { scopes: ['edit'] },

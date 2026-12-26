@@ -393,30 +393,39 @@ stores token ciphertext and upserts app + connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- **Device authorization** (RFC 8628): browser `/connect/oauth?flow=device`
-  (`startDeviceConnect` / `pollDeviceConnect`) and MCP
-  `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
-  `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
-  and client secret never leave the server; callers see an opaque session id,
-  `user_code` and verification URI. `device_authorization_url` is additive. The
-  sealed session keeps the starting snapshot across polls. A transient save
-  failure leaves the approval available for retry. A conflicting save or a
-  legacy session missing its starting snapshot requires a new sign-in
-  (`invalid_session`, HTTP 409).
-- A successful device save records a one-hour completion marker in the same D1
-  batch, keyed by a hash of the owner and session in a separate namespace in
-  `oauth_authorization_code_claims`. The marker records whether a refresh token
-  was saved. Until success notification finishes it also holds the event ID, the
-  connection ID and a 30-second delivery lease. A retry after an interruption
-  uses the original time and event ID for package idempotency. Concurrent polls
-  wait for the lease holder. Recovery skips notifications for a superseded,
-  failed or deleted grant. Earlier completed markers need no notification.
-- A receipt normally replaces the sensitive payload in KV. If that write or the
-  response is lost, a matching sealed session can recover its committed result
-  without rewriting credentials. An approved session still in KV can confirm its
-  earlier commit even after the provider code expires. A missing session or
-  expired marker cannot be used for this recovery. The guarded token write
-  clears prior sign-in failures, so recovery never clears a later failure.
+- Browser sign-in captures the credential ID inside the save transaction. A
+  package notification uses that ID even when the account details are
+  unavailable. A later connection with the same name cannot receive the earlier
+  event or a member's creator grant.
+- **Device authorization** (RFC 8628) uses the same implementation in
+  `integrations/device-connect.ts` and `connect-oauth-persist.ts` for the
+  website (`startDeviceConnect` / `pollDeviceConnect`) and MCP
+  (`integrationDeviceConnectStart` / `integrationDeviceConnectPoll`). Callers
+  receive an opaque session ID, `user_code` and verification URI. The server
+  keeps the device code, client secret and starting connection snapshot in a
+  sealed session. A transient save failure allows a retry. A conflicting save
+  requires a new sign-in.
+- New sessions use the `integration-device-session-v2:` KV prefix so a
+  rolled-back Worker cannot apply a cached approval twice. Current Workers can
+  read completed receipts under the previous prefix. In-flight sign-ins from the
+  previous version must restart.
+- The encrypted grant and a one-hour completion record commit in one D1 batch. A
+  hash of the owner and session selects a distinct key in
+  `oauth_authorization_code_claims`. The result records whether Kody saved a
+  refresh token. A known commit returns `approved` even during a notification
+  outage. A receipt replaces sensitive fields in KV for at least five minutes
+  after the save, including when the provider code has expired. If the receipt
+  write or response is lost, a matching sealed session can recover the result
+  from D1 without rewriting the credential or clearing a later failure.
+- While delivery is pending, the record also holds opaque event and credential
+  IDs, a digest of the grant identity and a 30-second delivery lease. The
+  request starts delivery in the background. A later poll or the
+  `oauth_purge_expired` maintenance lane retries incomplete discovery and
+  transient invocation failures with the original event time and per-package
+  idempotency keys. Maintenance handles up to ten due records per tick and works
+  without KV. A terminal handler response ends that delivery attempt. Kody skips
+  deleted, renamed, failed or superseded grants. Acknowledgement leaves only the
+  refresh-token result.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.
