@@ -38,6 +38,7 @@ import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	getConnectablePlatformOauthApp,
 	listDiscoverablePlatformOauthApps,
+	type PlatformDeviceRegistration,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
@@ -822,6 +823,7 @@ export async function upsertPlatformIntegration(input: {
 	platformAppSlug: string
 	/** The server-selected registration from this sign-in. */
 	browserApp?: PlatformOauthApp
+	deviceRegistration?: PlatformDeviceRegistration
 	signIn?: ConnectionSignIn
 	name?: string | null
 	scopes: Array<string>
@@ -830,11 +832,24 @@ export async function upsertPlatformIntegration(input: {
 	audit: OrgAuditWriter | null
 }): Promise<IntegrationConfig> {
 	const selected = input.browserApp
-	const app = await getConnectablePlatformOauthApp({
-		db: input.env.APP_DB,
-		slug: input.platformAppSlug,
-		connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
-	})
+	const device = input.deviceRegistration
+	if (
+		device &&
+		(!input.signIn?.deviceCompletionKey ||
+			device.app !== selected ||
+			device.app.slug !== input.platformAppSlug ||
+			device.app.visibility !== 'published')
+	)
+		throw new IntegrationConnectConflictError()
+	// The device registration was read together with the approved client secret.
+	// Its grant settings are checked again in the write, even across a new label.
+	const app =
+		device?.app ??
+		(await getConnectablePlatformOauthApp({
+			db: input.env.APP_DB,
+			slug: input.platformAppSlug,
+			connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
+		}))
 	if (
 		!app ||
 		(selected &&
@@ -889,6 +904,7 @@ export async function upsertPlatformIntegration(input: {
 				app.visibility === 'draft' ? (app.preview?.expiresAt ?? null) : null,
 			updatedAt: app.updatedAt,
 			revision: app.registrationRevision ?? null,
+			devicePolicy: device?.policy,
 		},
 		signIn: input.signIn,
 		resetRefreshToken,

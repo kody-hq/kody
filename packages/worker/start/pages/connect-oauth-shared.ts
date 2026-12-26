@@ -252,6 +252,7 @@ async function saveConnectOauthConnection(input: {
 	callbackUrl: string
 	tokenPayload: Record<string, unknown>
 	orgSlug: string | null
+	onSaveSettled?: () => void
 }): Promise<
 	| {
 			ok: true
@@ -295,7 +296,7 @@ async function saveConnectOauthConnection(input: {
 					: {}),
 			},
 		},
-	})) as Record<string, unknown>
+	}).finally(input.onSaveSettled)) as Record<string, unknown>
 
 	return readSavedConnection(payload)
 }
@@ -583,6 +584,7 @@ async function exchangeConnectOauthCode(
 	code: string,
 	redirectUri: string,
 	orgSlug: string | null = null,
+	onSaveSettled?: () => void,
 ): Promise<OAuthExchangeResult> {
 	const params = new URLSearchParams()
 	params.set('grant_type', 'authorization_code')
@@ -621,7 +623,7 @@ async function exchangeConnectOauthCode(
 					},
 				},
 			},
-		})
+		}).finally(onSaveSettled)
 		return { ok: true, saved: readSavedConnection(saved) }
 	}
 	const payload = (await exchangeOAuthToken({

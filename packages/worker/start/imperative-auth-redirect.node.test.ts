@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createElement } from 'react'
+import { QueryClient } from '@tanstack/react-query'
+import { settleCredentialConnectionResources } from './connection-resource-settlement.ts'
+import { createOAuthCallbackNavigationScope } from './oauth-callback-navigation.ts'
 import { renderToString } from 'react-dom/server'
 import {
 	createMemoryHistory,
@@ -252,6 +255,60 @@ test('a built-in sign-in submits the code once to the selected workspace and rea
 	})
 	expect(state.exchange).not.toHaveBeenCalled()
 })
+
+test.each([false, true])(
+	'a departed callback refreshes only the submitting workspace after a built-in save (lost response %s)',
+	async (lost) => {
+		const { connection, navigate } = await renderAuthHooks()
+		const client = new QueryClient()
+		const scope = createOAuthCallbackNavigationScope({
+			href: '/connect/oauth?org=team',
+			state: { __TSR_index: 0 },
+		})
+		let finishSave!: () => void
+		const pending = new Promise<void>((resolve) => {
+			finishSave = resolve
+		})
+		let saved = false
+		state.connect.mockImplementationOnce(async () => {
+			await pending
+			saved = true
+			if (lost) throw new Error('Response lost')
+			return { accessTokenSaved: true, refreshTokenSaved: true }
+		})
+		const key = (orgSlug: string, actor = 'actor') =>
+			['page', actor, 'loadCredentialsPage', { orgSlug }] as const
+		const refresh = vi.fn(() =>
+			settleCredentialConnectionResources(client, 'actor', 'team', []),
+		)
+		const completion = connection.exchangeCode(
+			{ ...oauthConfig(), platformAppSlug: 'builtin' },
+			'example-code',
+			'https://kody.codes/connect/oauth',
+			'team',
+			refresh,
+		)
+		scope.navigate({ href: '/@team/-/credentials', state: { __TSR_index: 1 } })
+		expect(scope.isActive()).toBe(false)
+		const read = vi.fn(async () => saved)
+		for (const queryKey of [key('team'), key('other'), key('team', 'other')]) {
+			await client.fetchQuery({ queryKey, queryFn: read })
+		}
+		expect(refresh).not.toHaveBeenCalled()
+		finishSave()
+		if (lost) await expect(completion).rejects.toThrow('Response lost')
+		else await expect(completion).resolves.toMatchObject({ ok: true })
+		expect(refresh).toHaveBeenCalledTimes(1)
+		expect(client.getQueryData(key('team'))).toBe(true)
+		expect(client.getQueryData(key('other'))).toBe(false)
+		expect(client.getQueryData(key('team', 'other'))).toBe(false)
+		expect(read).toHaveBeenCalledTimes(4)
+		expect(navigate).not.toHaveBeenCalled()
+		expect(state.connect).toHaveBeenCalledTimes(1)
+		expect(state.exchange).not.toHaveBeenCalled()
+		client.clear()
+	},
+)
 
 test('a failed built-in sign-in never falls back to a browser token exchange', async () => {
 	const config = { ...oauthConfig(), platformAppSlug: 'builtin' }

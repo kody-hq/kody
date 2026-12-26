@@ -24,7 +24,10 @@ import {
 	upsertPlatformIntegration,
 	type LiveConnectionGuard,
 } from '#worker/integrations/service.ts'
-import type { PlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import type {
+	PlatformDeviceRegistration,
+	PlatformOauthApp,
+} from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegrationByName,
 	readIntegrationConnectTarget,
@@ -83,9 +86,10 @@ export type PersistConnectOauthTokensInput = {
 	scopeSeparator: string | null
 	extraAuthorizeParams: Record<string, string>
 	tokenRecord: Record<string, unknown>
-	/** Device snapshot taken at start. Other sign-ins snapshot at save time. */
+	/** Device flows snapshot at start, built-in browser callbacks before exchange. */
 	connectTarget?: IntegrationConnectTarget | null
 	deviceCompletionKey?: string
+	deviceRegistration?: PlatformDeviceRegistration
 	onDeviceCommitted?: (refreshTokenSaved: boolean) => void
 	authorizedReuse?: AuthorizedAppReuse
 	clientSecret?: string | null
@@ -251,6 +255,7 @@ export async function persistConnectOauthTokens(
 						userId: ownerId,
 						platformAppSlug: input.platformApp.slug,
 						browserApp: input.platformApp,
+						deviceRegistration: input.deviceRegistration,
 						name: integrationName,
 						scopes: input.scopes,
 						audit,

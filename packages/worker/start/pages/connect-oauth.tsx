@@ -17,6 +17,9 @@ import { useRouter } from '@tanstack/react-router'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { createOAuthCallbackNavigationScope } from '../oauth-callback-navigation.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
+import { useQueryClient } from '@tanstack/react-query'
+import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState, useRef, useCallback, useMemo, type FormEvent } from 'react'
 import {
 	useExternalInstanceSync,
@@ -316,7 +319,9 @@ export function ConnectOauthRoute({
 		displayName: session?.username ?? '',
 		avatarUrl: session?.avatarUrl ?? null,
 	}
-	const invalidatePages = usePageInvalidation(mutationResources)
+	const invalidatePages = useConnectionSettlement(
+		flowOrg ?? destinationOrg ?? null,
+	)
 	const [initialFlow] = useState(() =>
 		toConnectOauthUi(
 			initialOauthState(
@@ -510,7 +515,7 @@ export function ConnectOauthRoute({
 						refreshTokenSaved: result.refreshTokenSaved,
 						nextSteps: result.nextSteps,
 					}))
-					void invalidatePages()
+					invalidatePages()
 				},
 				update: () => {
 					setDeviceTick((tick) => tick + 1)
@@ -639,7 +644,7 @@ export function ConnectOauthRoute({
 				statusTone: 'info',
 				currentStep: 'connect',
 			})
-			void invalidatePages()
+			invalidatePages()
 		} catch (error) {
 			if (isFlowActive())
 				setStatus(
@@ -787,11 +792,19 @@ export function ConnectOauthRoute({
 					})
 					return
 				}
+				if (nextConfig.platformAppSlug && !nextConfig.pinnedAppSlug) {
+					update({
+						statusTone: 'info',
+						statusMessage:
+							'Saving your connection… If you leave, check Credentials before trying again.',
+					})
+				}
 				const exchange = await exchangeCode(
 					nextConfig,
 					callback.code,
 					getConnectOauthRedirectUri(ssrRedirectUri),
 					flowOrg,
+					invalidatePages,
 				)
 				if (!exchange || !isFlowActive()) return
 				if (!exchange.ok) {
@@ -815,6 +828,7 @@ export function ConnectOauthRoute({
 								callbackUrl: window.location.href,
 								tokenPayload: exchange.data,
 								orgSlug: flowOrg,
+								onSaveSettled: invalidatePages,
 							})
 				if (!payload || !isFlowActive()) return
 				if (!payload.ok) {
@@ -840,7 +854,6 @@ export function ConnectOauthRoute({
 					statusTone: 'info',
 					currentStep: 'success',
 				})
-				void invalidatePages()
 			} catch (error) {
 				if (isFlowActive())
 					update({
@@ -987,7 +1000,7 @@ export function ConnectOauthRoute({
 					onReconnect={() => setReconnecting(true)}
 					onDisconnect={() => {
 						setDisconnectedCredentialId(existingPinned.credentialId)
-						void invalidatePages()
+						invalidatePages()
 					}}
 				/>
 			) : null}
@@ -1153,8 +1166,18 @@ export function ConnectOauthRoute({
 	)
 }
 
-const mutationResources = [
-	'loadIntegrationsPage',
-	'loadOnboarding',
-	'loadAccountPage',
-] as const
+const accountResources = ['loadOnboarding', 'loadAccountPage'] as const
+
+function useConnectionSettlement(saveOrg: string | null) {
+	const queryClient = useQueryClient()
+	const { actorKey } = useMatchedPageScope()
+	const refreshAccount = usePageInvalidation(accountResources)
+	// The original workspace owns the write, even after a navigation or lost
+	// response. Only the mounted callback may update its own status and storage.
+	return useCallback(() => {
+		void settleCredentialConnectionResources(queryClient, actorKey, saveOrg, [
+			'loadIntegrationPlatformCatalog',
+		])
+		void refreshAccount()
+	}, [queryClient, actorKey, saveOrg, refreshAccount])
+}

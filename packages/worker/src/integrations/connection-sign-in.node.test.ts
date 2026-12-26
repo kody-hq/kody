@@ -562,60 +562,45 @@ async function approvedPlatformDevice(reconnect = false) {
 	return { ...h, ...device, save, changeAtCommit }
 }
 
-test('a single display edit retries the approved device save even when the code expires during commit', async () => {
-	const { poll, approved, handle, changeAtCommit, snapshot, fetchImpl } =
-		await approvedPlatformDevice()
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		changeAtCommit({ label: 'New name' }, () =>
-			vi.setSystemTime(approved.expiresAtMs + 1000),
-		)
-		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
-		expect(
-			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
-		).toBeNull()
-		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
-		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 1 }])
-		expect(emit).toHaveBeenCalledTimes(1)
-		expect(fetchImpl).not.toHaveBeenCalled()
-	} finally {
-		vi.useRealTimers()
-	}
-})
-
 test.each([false, true])(
-	'repeated display edits at commit preserve the sealed device approval for the next poll (reconnect %s)',
+	'repeated display edits through device expiry allow the original batch to commit once (reconnect %s)',
 	async (reconnect) => {
-		const { poll, handle, fetchImpl, snapshot, changeAtCommit } =
+		const { poll, approved, handle, fetchImpl, snapshot, db, save, sqlite } =
 			await approvedPlatformDevice(reconnect)
-		const before = snapshot()
-		changeAtCommit({ label: 'Team inbox', description: 'Updated help' })
-		changeAtCommit({ label: 'Team mail' })
-		await expect(poll()).resolves.toMatchObject({
-			ok: false,
-			status: 'persist_failed',
-			httpStatus: 503,
-		})
-		expect(snapshot()).toEqual(before)
-		expect(emit).not.toHaveBeenCalled()
-		expect(
-			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
-		).toBeTruthy()
-		await expect(poll()).resolves.toMatchObject({
-			ok: true,
-			status: 'approved',
-		})
-		const after = snapshot()
-		expect(after.connections).toMatchObject([
-			{ oauth_grant_version: reconnect ? 2 : 1 },
-		])
-		expect(
-			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
-		).toBeNull()
-		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
-		expect(snapshot()).toEqual(after)
-		expect(emit).toHaveBeenCalledTimes(1)
-		expect(fetchImpl).not.toHaveBeenCalled()
+		const batch = db.batch.bind(db)
+		let attempts = 0
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			vi.spyOn(db, 'batch').mockImplementation(async (statements) => {
+				if (++attempts <= 2) {
+					await save({ label: 'Team inbox', description: 'Updated help' })
+					await save({ label: 'Team mail' })
+					sqlite.exec(
+						"UPDATE platform_oauth_apps SET logo_key='new-logo', logo_content_type='image/png'",
+					)
+					vi.setSystemTime(approved.expiresAtMs + 1000)
+				}
+				return batch(statements)
+			})
+			await expect(poll()).resolves.toMatchObject({
+				ok: true,
+				status: 'approved',
+			})
+			expect(attempts).toBe(1)
+			const after = snapshot()
+			expect(after.connections).toMatchObject([
+				{ oauth_grant_version: reconnect ? 2 : 1 },
+			])
+			expect(
+				(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+			).toBeNull()
+			await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+			expect(snapshot()).toEqual(after)
+			expect(emit).toHaveBeenCalledTimes(1)
+			expect(fetchImpl).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
 	},
 )
 
@@ -705,21 +690,32 @@ test('a display edit cannot revive a device approval for a replaced grant', asyn
 	expect(fetchImpl).not.toHaveBeenCalled()
 })
 
-test('changing grant settings at commit ends the device attempt and explains how to remove the provider approval', async () => {
-	const { poll, snapshot, fetchImpl, handle, changeAtCommit } =
-		await approvedPlatformDevice()
-	const before = snapshot()
-	changeAtCommit({ clientId: 'new-client' })
-	await expect(poll()).resolves.toMatchObject({
-		status: 'invalid_session',
-		httpStatus: 409,
-		error: expect.stringMatching(/provider/i),
-	})
-	expect(snapshot()).toEqual(before)
-	expect(await loadDevicePendingSession(handle)).toBeNull()
-	expect(emit).not.toHaveBeenCalled()
-	expect(fetchImpl).not.toHaveBeenCalled()
-})
+test.each([
+	{ clientId: 'new-client' },
+	{ clientSecret: 'different-secret' },
+	{ provider: 'changed' },
+	{ tokenUrl: 'https://other.example.org/token' },
+	{ allowedScopes: ['mail.read'] },
+	{ enabled: false },
+	{ visibility: 'draft' as const },
+])(
+	'changing grant settings at commit rejects the device approval %j',
+	async (fields) => {
+		const { poll, snapshot, fetchImpl, handle, changeAtCommit } =
+			await approvedPlatformDevice()
+		const before = snapshot()
+		changeAtCommit(fields)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 409,
+			error: expect.stringMatching(/provider/i),
+		})
+		expect(snapshot()).toEqual(before)
+		expect(await loadDevicePendingSession(handle)).toBeNull()
+		expect(emit).not.toHaveBeenCalled()
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
 
 test('a stale device approval is terminal even if the old KV entry is observed again', async () => {
 	const { db, input, connection, snapshot } = harness()

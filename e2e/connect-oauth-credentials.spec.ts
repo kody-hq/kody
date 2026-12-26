@@ -174,6 +174,9 @@ test('built-in sign-in finishes the code exchange on the host and keeps provider
 		)
 		await waitForClientHydration(page)
 		await expect(page.locator('input[name="oauthClientSecret"]')).toHaveCount(0)
+		await expect(
+			page.getByText(/Kody saves your connection automatically/),
+		).toBeVisible()
 		const completion = page.waitForResponse((response) => {
 			const request = response.request()
 			return (

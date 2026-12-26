@@ -18,9 +18,13 @@ developer account or pasting a client ID or secret.
    Reconnecting replaces that account's authorization.
 2. Review the access requested. Choose only the permissions you need. Some
    providers bundle read and write access even for a task that only reads data.
-3. Continue to the provider, check the signed-in account and approve access.
-   When Kody confirms the connection, return to the app or package that needs
-   it.
+3. Continue to the provider and check the signed-in account. Decline access
+   there to cancel. If you approve, Kody starts saving the built-in connection
+   automatically when you return. Wait for confirmation before closing the tab.
+
+Leaving during the save can still connect the account. If you missed the
+confirmation, check **Credentials** in the original workspace before trying
+again.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm

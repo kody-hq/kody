@@ -25,7 +25,9 @@ import {
 	type IntegrationUsageMode,
 } from './usage-mode.ts'
 import {
+	devicePolicyMatchSql,
 	mapPlatformOauthAppRow,
+	type PlatformDeviceRegistration,
 	type PlatformOauthAppRow,
 } from './platform-apps.ts'
 import {
@@ -747,6 +749,7 @@ export async function upsertIntegrationConnection(input: {
 		until: string | null
 		updatedAt: string
 		revision: string | null
+		devicePolicy?: PlatformDeviceRegistration['policy']
 	}
 	signIn?: ConnectionSignIn
 	signInApp?: SignInApp
@@ -754,6 +757,7 @@ export async function upsertIntegrationConnection(input: {
 }): Promise<void> {
 	const now = new Date().toISOString()
 	const { signIn, signInApp } = input
+	const devicePolicy = input.platformGuard?.devicePolicy
 	const pendingApp = signInApp?.write
 	if (
 		(signInApp && (!signIn || !input.row.app_slug)) ||
@@ -791,7 +795,7 @@ export async function upsertIntegrationConnection(input: {
 			WHERE (?16 IS NULL OR EXISTS (
 				SELECT 1 FROM platform_oauth_apps
 				WHERE slug = ?4 AND enabled = 1
-					AND updated_at = ?16 AND registration_revision IS ?17
+					AND ${devicePolicy ? devicePolicyMatchSql : 'updated_at = ?16 AND registration_revision IS ?17'}
 					AND ((?15 IS NULL AND visibility = 'published') OR (
 						visibility = 'draft' AND flow = 'confidential' AND preview_org_id = ?1
 						AND preview_until = ?15
@@ -843,7 +847,7 @@ export async function upsertIntegrationConnection(input: {
 			input.memberCreatorId ?? null,
 			input.platformGuard?.until ?? null,
 			input.platformGuard?.updatedAt ?? null,
-			input.platformGuard?.revision ?? null,
+			...(devicePolicy ?? [input.platformGuard?.revision ?? null]),
 			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
 	if (signIn && guard) {

@@ -165,6 +165,23 @@ const platformAppColumns = [
 	'created_at',
 	'updated_at',
 ] as const satisfies ReadonlyArray<keyof PlatformOauthAppRow>
+// Include new settings by default. A display-only save rotates the registration
+// revision but cannot change where an approved device grant will be used.
+const devicePolicyColumns = platformAppColumns.filter(
+	(column) =>
+		![
+			'label',
+			'description',
+			'logo_key',
+			'logo_content_type',
+			'updated_at',
+			'registration_revision',
+		].includes(column),
+)
+export const devicePolicyMatchSql = devicePolicyColumns
+	.map((column) => `${column} IS ?`)
+	.join(' AND ')
+
 const platformAppSelectColumns = platformAppColumns.join(', ')
 const snapshotPlaceholders = platformAppColumns.map(() => '?').join(', ')
 
@@ -764,11 +781,49 @@ export async function getPlatformOauthAppClientSecret(input: {
 				JSON.stringify(expected.tokenOptions ?? null))
 	)
 		return null
-	return decryptPlatformOauthClientSecret(
-		input.env,
-		row.client_secret_encrypted,
-		platformOauthAppContext(slug),
+	return readRegistrationSecret(input.env, row)
+}
+
+function readRegistrationSecret(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	row: PlatformOauthAppRow,
+) {
+	return row.client_secret_encrypted
+		? decryptPlatformOauthClientSecret(
+				env,
+				row.client_secret_encrypted,
+				platformOauthAppContext(row.slug),
+			)
+		: null
+}
+
+/** Host only. Keep the stored settings, including ciphertext, out of the app projection. */
+export type PlatformDeviceRegistration = {
+	app: PlatformOauthApp
+	policy: ReadonlyArray<string | number | null>
+}
+
+/** Check the sealed session's secret and capture the SQL guard from the same row. */
+export async function getPublishedDeviceRegistration(input: {
+	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
+	slug: string
+	clientSecret: string | null
+}): Promise<PlatformDeviceRegistration | null> {
+	const row = await getPlatformOauthAppRowBySlug({
+		db: input.env.APP_DB,
+		slug: input.slug,
+	})
+	if (
+		!row ||
+		!row.enabled ||
+		row.visibility !== 'published' ||
+		(await readRegistrationSecret(input.env, row)) !== input.clientSecret
 	)
+		return null
+	return {
+		app: mapPlatformOauthAppRow(row),
+		policy: devicePolicyColumns.map((column) => row[column] ?? null),
+	}
 }
 
 async function getPlatformOauthAppRowBySlug(input: {

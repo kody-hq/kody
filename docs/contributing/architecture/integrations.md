@@ -96,11 +96,12 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `decryptPlatformOauthClientSecret`, `secrets/crypto.ts`), deliberately outside
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
-Host-side refresh, device and browser exchanges, and configured revocation read
+Host-side refresh, device start, browser exchange and configured revocation read
 the secret through
 [`getPlatformOauthAppClientSecret`](../../../packages/worker/src/integrations/platform-apps.ts).
-The same module also decrypts it in `renamePlatformOauthApp` to re-encrypt it
-under the new slug. The
+The same module checks the secret against the sealed device approval in
+`getPublishedDeviceRegistration` and re-encrypts it under the new slug during a
+rename. The
 [browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
 uses the registered token URL and client ID and drops any caller-supplied
 `client_secret`. The
@@ -108,13 +109,22 @@ uses the registered token URL and client ID and drops any caller-supplied
 omits the shared secret, token options and internal registration revision.
 
 The built-in callback sends the authorization code, redirect URI and any PKCE
-verifier to `connectOAuth`. The host validates the requested scopes, client ID
-and callback, then exchanges the code and saves the grant in one request. The
-browser receives a connection summary. Every registration save or rename assigns
-a fresh `registration_revision`, even within a single millisecond. Existing
-registrations start with a null revision. The shared secret lookup and the
-transaction that writes the connection and grant both check the revision
-selected for this request.
+verifier to `connectOAuth`. The host validates the request, selects the
+registration and snapshots the connection **before** exchanging the code. A
+connection change during exchange causes a conflict. The host saves the grant in
+the same request and returns a connection summary.
+
+Approval authorizes the save. After submission the Worker can finish even if the
+user leaves the callback. The
+[callback](../../../packages/worker/start/pages/connect-oauth.tsx) refreshes the
+original workspace's credential views when the request settles, including after
+in-app navigation or a lost response. Only an active callback updates its status
+or clears the browser's workspace selection.
+
+Every registration save or rename assigns a fresh `registration_revision`, even
+within a single millisecond. Existing registrations start with a null revision.
+For a built-in browser sign-in, the secret lookup and the transaction that
+writes the connection and grant both check the selected revision.
 
 Workspace permission is separate from app availability. Creating a connection
 requires `integration:create`. Replacing a grant requires `integration:write` on
@@ -224,10 +234,12 @@ observation. The requested set stays independent, including for device clients
 without a browser authorization URL. A refresh lease guards renewal. Pending
 transfers copy the report with the access token during sync and finalization.
 
-Browser and pinned sign-ins snapshot the connection at save time, after the
-token response arrives. Changes during the browser approval can therefore be
-part of that snapshot. Device sign-ins take the snapshot when authorization
-starts. Pinned connections use the same provider scope check as other sign-ins.
+Browser flows that exchange and save in separate requests snapshot the
+connection at save time, after the token response arrives. These include
+workspace apps, pinned connections and older tabs using published built-ins. The
+[combined built-in callback](#shared-client-secret-stays-server-side) takes its
+snapshot before exchange. Device sign-ins take it when authorization starts.
+Pinned connections use the same provider scope check as other sign-ins.
 
 One D1 batch saves app changes, connection settings and the encrypted grant.
 When an audited sign-in replaces an access token, the same batch adds the
@@ -440,13 +452,16 @@ code, stores token ciphertext and saves the connection.
   sealed session. Both entry points check permission at start and again against
   the original credential before saving. A transient save failure allows a
   retry.
-- Published device sign-ins bind approval to the registered client, destinations
-  and grant settings. The host checks the secret separately. A label,
-  description or logo edit during the write permits one immediate local retry if
-  the target still matches. Another display edit leaves the approval available
-  for the next poll until expiry. No retry resubmits an approved device code. A
-  different credential or incompatible app change requires a new sign-in. Check
-  for the unused approval at the provider and remove it before starting again.
+- For a published device app, the host verifies the client secret on the same
+  registration row it uses to check the approved settings. The
+  [transaction](../../../packages/worker/src/integrations/repo.ts) compares all
+  stored settings including the encrypted secret, except the label, description,
+  logo, revision and update timestamp. Repeated display edits leave the original
+  grant write valid even at code expiry. A changed credential or incompatible
+  registration requires a new sign-in. Check for an unused approval at the
+  provider and remove it before starting again.
+  [Device sign-in tests](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
+  cover both creation and replacement.
 - New sessions use the `integration-device-session-v2:` KV prefix so a
   rolled-back Worker cannot apply a cached approval twice. Current Workers can
   read completed receipts under the previous prefix. Unfinished sessions under
