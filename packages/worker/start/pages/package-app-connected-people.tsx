@@ -23,7 +23,7 @@ import { UserAvatar } from '../components/user-avatar.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	TimestampValue,
 } from './account-management-components.tsx'
@@ -203,11 +203,12 @@ export function PackageAppConnectedPeopleRoute({
 		>
 			<PackageRepoHeader {...shell} active="connected-people" />
 			<PackageRepoTabPanel>
-				{message ? (
-					<AccountManagementMessage tone={message.tone}>
-						{message.text}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
+					{message?.text}
+				</AccountManagementStatusToast>
 				<AccountManagementPanel
 					title={`Signed in with Kody (${total})`}
 					description="People who approved this app with Sign in with Kody, most recently used first. Signing someone out ends their access on their next call, the same as when they revoke it from Account > Connected apps. Their own credentials stay in their account."

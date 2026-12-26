@@ -14,6 +14,7 @@ import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -110,11 +111,12 @@ function ConfirmPanel({
 					{codeNote}
 				</AccountManagementMessage>
 			) : null}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			<div>
 				<Button
 					type="button"

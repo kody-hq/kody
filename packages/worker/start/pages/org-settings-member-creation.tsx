@@ -30,7 +30,7 @@ import {
 	type MemberCreation,
 } from './org-settings-member-creation-draft.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	accountActionsCss,
 } from './account-management-components.tsx'
@@ -157,11 +157,12 @@ export function OrgSettingsMemberCreation({
 						create access on{' '}
 						<TextLink href={orgGrantsPath(data.org.slug)}>Grants</TextLink>.
 					</p>
-					{message ? (
-						<AccountManagementMessage tone={message.tone}>
-							{message.text}
-						</AccountManagementMessage>
-					) : null}
+					<AccountManagementStatusToast
+						tone={message?.tone}
+						onDismiss={() => setMessage(null)}
+					>
+						{message?.text}
+					</AccountManagementStatusToast>
 					<div css={accountActionsCss}>
 						<Button
 							type="submit"

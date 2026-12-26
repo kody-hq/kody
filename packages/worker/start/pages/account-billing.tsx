@@ -485,7 +485,7 @@ export function AccountBillingPage({
 						})}
 						label="Referrals"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="clamp(32rem, calc(46.8rem - 16.3vw), 43rem)"
 						placeholder={<AccountManagementPanel title="Refer a friend" />}
 					>
 						{(referralProgram) =>

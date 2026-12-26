@@ -65,6 +65,7 @@ import { createPageQuery } from '../page-query.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -760,11 +761,12 @@ function GrantsList(props: {
 					</tbody>
 				</Table>
 			)}
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 		</section>
 	)
 }
@@ -893,11 +895,12 @@ function AddProfileGrantForm(props: {
 					</div>
 				</>
 			)}
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 		</form>
 	)
 }
@@ -970,11 +973,12 @@ function ShortenExpiryForm(props: {
 					{pending ? 'Saving…' : 'Shorten expiry'}
 				</Button>
 			</div>
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 		</form>
 	)
 }
@@ -1026,11 +1030,12 @@ function RevokeProfileButton(props: {
 						: ', and so would any sub-profile below it'}
 					.
 				</p>
-				{message ? (
-					<AccountManagementMessage tone="error">
-						{message}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setMessage(null)}
+				>
+					{message}
+				</AccountManagementStatusToast>
 				<DialogActions>
 					<Button
 						type="button"
@@ -1246,11 +1251,12 @@ function ProfileTokens(props: {
 					</div>
 				</form>
 			) : null}
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 		</section>
 	)
 }
@@ -1421,11 +1427,12 @@ function CreateProfilePanel(props: {
 							: 'Kody refuses any permission you do not hold on that resource.'}
 					</span>
 				</fieldset>
-				{message ? (
-					<AccountManagementMessage tone="error">
-						{message}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setMessage(null)}
+				>
+					{message}
+				</AccountManagementStatusToast>
 				<div css={accountActionsCss}>
 					<Button type="submit" disabled={pending} variant="primary">
 						{pending

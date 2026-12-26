@@ -31,6 +31,7 @@ import { Field } from '../components/field.tsx'
 import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
+import { PageSection } from '../components/page-section.tsx'
 import { MediaPlayer } from '../components/media-player.tsx'
 import { YouTubeLightPlayer } from '../components/youtube-light-player.tsx'
 import samplePoster from '../../../../e2e/fixtures/files/mark.svg?url&no-inline'
@@ -199,6 +200,14 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 
 // Exercise image errors locally without a network request.
 const unreadableImage = 'data:image/png;base64,AA=='
+
+// Never resolves, so the gallery shows the loading state.
+function galleryPendingQuery(name: string) {
+	return {
+		queryKey: ['ui-gallery', 'page-section', name] as const,
+		queryFn: () => new Promise<null>(() => {}),
+	}
+}
 
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
@@ -976,6 +985,43 @@ const uiGallerySections: ReadonlyArray<{
 					<Alert tone="error" role="alert">
 						That code expired. Request a new one.
 					</Alert>
+				</GalleryRow>
+			</>
+		),
+	},
+	{
+		id: 'page-section',
+		title: 'PageSection',
+		render: () => (
+			<>
+				<GalleryRow label="loading, space reserved">
+					<Stack gap="sm">
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('reserved')}
+							label="Reserved gallery section"
+							minBlockSize="4rem"
+							placeholder={<Alert role="status">Loading section…</Alert>}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below keeps its place</p>
+					</Stack>
+				</GalleryRow>
+				<GalleryRow label="loading, no space reserved">
+					<div>
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('unreserved')}
+							label="Unreserved gallery section"
+							minBlockSize="4rem"
+							placeholder={null}
+							reserveSpace={false}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below sits directly under it</p>
+					</div>
 				</GalleryRow>
 			</>
 		),

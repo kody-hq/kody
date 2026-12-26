@@ -43,6 +43,7 @@ export function PageSection<TData, TKey extends QueryKey>({
 	minBlockSize,
 	placeholder,
 	loadWhenVisible = false,
+	reserveSpace = true,
 	children,
 }: {
 	query: UseQueryOptions<TData, Error, TData, TKey>
@@ -51,6 +52,13 @@ export function PageSection<TData, TKey extends QueryKey>({
 	minBlockSize: CSSProperties['minBlockSize']
 	placeholder: ReactNode
 	loadWhenVisible?: boolean
+	/**
+	 * Pass false for a section that usually resolves to nothing. While it loads
+	 * it is taken out of flow, so resolving to nothing moves no content.
+	 * Inside a grid or flex parent the out of flow placeholder sits at the
+	 * parent's start, so `loadWhenVisible` loads once the parent is in view.
+	 */
+	reserveSpace?: boolean
 	children: (data: TData) => ReactNode
 }) {
 	const { observeSection, shouldLoad } =
@@ -76,12 +84,16 @@ export function PageSection<TData, TKey extends QueryKey>({
 		<div
 			id={id}
 			ref={observeSection}
-			css={{
-				display: 'flex',
-				minBlockSize,
-				minWidth: 0,
-				'& > *': { flex: 1, minWidth: 0 },
-			}}
+			css={
+				showPlaceholder && !reserveSpace
+					? { position: 'absolute', inlineSize: 1, blockSize: 1 }
+					: {
+							display: 'flex',
+							minBlockSize,
+							minWidth: 0,
+							'& > *': { flex: 1, minWidth: 0 },
+						}
+			}
 			aria-busy={showPlaceholder || undefined}
 			data-page-section={label}
 		>

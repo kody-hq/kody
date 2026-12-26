@@ -87,6 +87,7 @@ import { UndoToast } from '../components/undo-toast.tsx'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -416,11 +417,12 @@ function DeleteControls(props: {
 					chain, share and org it was in. You cannot undo this. Past runs still
 					show it in their history.
 				</p>
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
+					{error}
+				</AccountManagementStatusToast>
 				<DialogActions>
 					<Button
 						type="button"
@@ -834,11 +836,12 @@ function useDaemonControls(props: {
 
 	const messages = (
 		<>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{notice ? (
 				<AccountManagementMessage>{notice}</AccountManagementMessage>
 			) : null}
@@ -1180,11 +1183,12 @@ function CommandsPanel(props: {
 						) : null}
 					</p>
 				)}
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
+					{error}
+				</AccountManagementStatusToast>
 				{on && canTurnOff && confirming ? (
 					<Inline gap="sm" align="center">
 						<span>
@@ -1314,11 +1318,12 @@ function OptInControls(props: {
 	if (control.leftLocally !== leftLocally) setLeftLocally(control.leftLocally)
 	return (
 		<section css={sectionCss} aria-label="Your access">
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{control.kind === 'opted-in' ? (
 				<div
 					css={{
@@ -1603,11 +1608,12 @@ function SharingPanel(props: {
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{sharing.allMembers ? (
 				<p css={{ margin: 0 }}>
 					Everyone in @{props.orgSlug}, {presetLabels.use}{' '}
@@ -1840,11 +1846,12 @@ function MachineAccessPanel(props: {
 					? `What ${context.name} lets a run do on the machine itself. The machine defines each entry; you choose who else can use it. Your own runs can use all of them.`
 					: `What your profiles can use on ${context.name}.`}
 			</p>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{access.capabilities.length === 0 ? (
 				<p css={mutedCss} data-testid="context-machine-access-empty">
 					This machine defines no named commands or local network destinations
@@ -2112,11 +2119,12 @@ function MachineAccessGrantForm(props: {
 					They also need {context.name} itself shared with them under Sharing.
 				</p>
 			)}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 		</form>
 	)
 }

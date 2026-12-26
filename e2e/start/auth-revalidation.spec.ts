@@ -68,9 +68,7 @@ test('revoking the same user admin role blocks a warm cached revisit', async ({
 		const changeResult = await changed.text()
 		expect(changed.status(), changeResult).toBe(200)
 		expect(changeResult).toContain('updatedUser')
-		await expect
-			.poll(async () => operatorPage.locator('main').innerText())
-			.toContain('Removed admin role.')
+		await expect(operatorPage.getByText('Removed admin role.')).toBeVisible()
 		await page.evaluate(() =>
 			window.history.pushState(null, '', '/admin/feature-flags'),
 		)
