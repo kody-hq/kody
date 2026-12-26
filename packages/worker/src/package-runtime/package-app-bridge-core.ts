@@ -265,7 +265,10 @@ export class PackageAppBridgeCore {
 		ticket: string | null | undefined,
 		activate?: boolean,
 	) {
-		const visit = await this.requireVisit(ticket, { activate })
+		return this.actingVisit(await this.requireVisit(ticket, { activate }))
+	}
+
+	private actingVisit(visit: PackageAppVerifiedVisit | null) {
 		return visit?.visitor && !visit.executorOnly ? visit : null
 	}
 
@@ -281,7 +284,22 @@ export class PackageAppBridgeCore {
 		storageId: string | null,
 		ticket?: string | null,
 	) {
-		const visit = await this.requireActingVisit(ticket)
+		return this.callerContextForVisit(
+			storageId,
+			await this.requireVisit(ticket),
+		)
+	}
+
+	/**
+	 * The caller context for a visit `requireVisit` just returned. Call it
+	 * before any other wait: a visit can end while the call waits, and this
+	 * does not check again.
+	 */
+	protected callerContextForVisit(
+		storageId: string | null,
+		verifiedVisit: PackageAppVerifiedVisit | null,
+	) {
+		const visit = this.actingVisit(verifiedVisit)
 		const visitor = visit?.visitor ?? null
 		const email = visit?.owner.email ?? this.ctx.props.email
 		const displayName = visit?.owner.displayName ?? this.ctx.props.displayName
