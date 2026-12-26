@@ -151,9 +151,11 @@ pnpm run ship:status verify --pr "$pr" --id "$id" --target api
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --verified-worker-versions "$workerVersions" --evidence "$card_url"
 ```
 
-The check reads the checkpoint and probes the affected Workers again before
-recording the result. If the checkpoint or any serving commit changes, get the
-current versions and test again, even if the API commit stayed the same.
+The verifier checks the affected Workers before and after it rereads the release
+records. It then rechecks the site and API when they're part of the release.
+Deploys can continue during these checks. If the checkpoint or any serving
+commit changes, get the current versions and test again, even if the API commit
+stayed the same.
 
 If only Jobs, Highlight or the push queue changed, omit `--target`, `--page` and
 `--expect`. The returned `commit` is the last successful Worker checkpoint.

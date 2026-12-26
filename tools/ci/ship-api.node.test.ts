@@ -133,9 +133,11 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 				url: health,
 			})
 		}
+		// Three successful checks read API health before, during and after
+		// Worker verification. The stale proof stops after the first read.
 		expect(
 			fetch.mock.calls.filter(([url]) => String(url) === health),
-		).toHaveLength(7)
+		).toHaveLength(10)
 		expect(fetch).toHaveBeenCalledWith(
 			new URL('https://kody-' + worker + '.kody-a99.workers.dev/health'),
 			expect.objectContaining({ cache: 'no-store', redirect: 'error' }),
@@ -145,9 +147,13 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 	},
 )
 
-test.each([true, false])(
-	'rejects an API change during the final Jobs probe (checkpoint covers new commit=%s)',
-	async (covered) => {
+test.each([
+	{ probe: 2, covered: false },
+	{ probe: 2, covered: true },
+	{ probe: 3, covered: false },
+])(
+	'rejects an API change during Jobs probe $probe (checkpoint covers new commit=$covered)',
+	async ({ probe, covered }) => {
 		const { state, fetch } = fixture()
 		state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
 		state.checkpoint = covered ? later : serving
@@ -156,7 +162,7 @@ test.each([true, false])(
 		fetch.mockImplementation(async (url) => {
 			if (String(url) === health)
 				return Response.json({ ok: true, commit: api })
-			if (++probes === 2) {
+			if (++probes === probe) {
 				await setImmediate()
 				api = later
 			}
@@ -170,9 +176,11 @@ test.each([true, false])(
 				verifiedWorkerVersions: 'jobs=' + serving,
 			}),
 		).rejects.toThrow(
-			covered ? 'interrupted verification' : 'does not cover the API version',
+			probe === 2 && !covered
+				? 'does not cover the API version'
+				: 'interrupted verification',
 		)
-		expect(probes).toBe(2)
+		expect(probes).toBe(probe)
 	},
 )
 
@@ -244,7 +252,7 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 test.each([false, true])(
 	'a new Jobs deploy cannot use the previous checkpoint (API=%s)',
 	async (api) => {
-		const { state } = fixture()
+		const { state, frozen } = fixture()
 		state.files = [
 			{ filename: 'packages/jobs-worker/src/index.ts' },
 			...(api ? [apiFile] : []),
@@ -260,8 +268,17 @@ test.each([false, true])(
 		await expect(verifyRelease(change)).resolves.toMatchObject({
 			state: 'Live',
 		})
-		state.versions.set('jobs', later)
+		// Jobs switches while the final production metadata is in flight.
 		// The API and the last successful checkpoint still match the card.
+		frozen.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+			await setImmediate()
+			state.versions.set('jobs', later)
+			return false
+		})
+		await expect(verifyRelease(change)).rejects.toThrow(
+			'Worker release or rollback interrupted verification',
+		)
+		// Later checks must also reject the already running, unrecorded version.
 		await expect(verifyRelease(change)).rejects.toThrow(/jobs.*checkpoint/i)
 		await expect(verifyRelease({ pull: change.pull })).rejects.toThrow(
 			/jobs.*checkpoint/i,

@@ -29,7 +29,7 @@ const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
 	deployTargets: async () => ({ product: true, api: false, workers: [] }),
-	workerVersion: async () => merge,
+	publicVersion: async () => merge,
 	production: async () => current,
 	contains: async () => true,
 	readPage: async () => ({ tree, visible: true }),
@@ -233,8 +233,8 @@ test.each([true, false])(
 		await expect(
 			verifyRelease(proof, {
 				...checks,
-				workerVersion: async () => {
-					probes++
+				publicVersion: async (target) => {
+					if (target === 'jobs') probes++
 					return merge
 				},
 				production: async (target) =>
@@ -243,6 +243,14 @@ test.each([true, false])(
 						: checks.production(target),
 			}),
 		).rejects.toThrow('interrupted verification')
+		for (const changed of api ? ['product', 'api'] : ['product']) {
+			await expect(
+				verifyRelease(proof, {
+					...checks,
+					publicVersion: async (target) => (target === changed ? head : merge),
+				}),
+			).rejects.toThrow('interrupted verification')
+		}
 		await expect(
 			verifyRelease(proof, {
 				...checks,

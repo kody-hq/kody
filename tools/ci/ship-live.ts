@@ -220,7 +220,7 @@ export async function verifyRelease(
 		production,
 		readPage,
 		contains,
-		workerVersion: publicVersion,
+		publicVersion,
 	},
 ) {
 	const {
@@ -345,7 +345,7 @@ export async function verifyRelease(
 		if (!checkpoint) throw new Error('Missing successful Worker checkpoint.')
 		const versions = await Promise.all(
 			workers.map(async (worker) => {
-				const commit = await checks.workerVersion(worker)
+				const commit = await checks.publicVersion(worker)
 				if (!recheck) {
 					if (!(await checks.contains(merge, commit)))
 						throw new Error(
@@ -385,17 +385,36 @@ export async function verifyRelease(
 			throw new Error('The page is serving a different build.')
 		visible = !!input.expected?.trim() && page.visible
 	} else if (primary === 'api') url = apiHealth.href
-	// The site or API can switch versions before the checkpoint advances.
-	// Recheck production only after all the Worker probes have returned.
-	if (hasWorkers && (await readWorkers(true)) !== workerVersions)
-		throw new Error(
-			'A new Worker release or rollback interrupted verification.',
-		)
+	const recheckWorkers = async () => {
+		if ((await readWorkers(true)) !== workerVersions)
+			throw new Error(
+				'A new Worker release or rollback interrupted verification.',
+			)
+	}
+	// A Worker can start serving a new commit before Deploy advances the
+	// checkpoint. Check both sides of the slower production record reads.
+	if (hasWorkers) await recheckWorkers()
 	await Promise.all([
 		read(primary, release),
 		apiRelease && read('api', apiRelease),
 		workerRelease && read('workers', workerRelease),
 	])
+	if (hasWorkers) {
+		await recheckWorkers()
+		// A site or API rollout can also overtake the last Worker probe.
+		// Compare live health directly without another round of GitHub reads.
+		const recheckHealth = async (
+			target: 'product' | 'api',
+			expected: Release,
+		) => {
+			if ((await checks.publicVersion(target)) !== expected.commit)
+				throw new Error('A new release or rollback interrupted verification.')
+		}
+		await Promise.all([
+			primary !== 'workers' && recheckHealth(primary, release),
+			apiRelease && recheckHealth('api', apiRelease),
+		])
+	}
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
 		expected: visible ? input.expected?.trim() : undefined,
