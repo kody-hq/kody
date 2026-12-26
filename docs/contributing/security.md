@@ -387,9 +387,14 @@ anyone in. A code requested from a saved list still needs that list to finish.
 **Sign out of all accounts** needs a signed cookie that reserves a group for
 device sign-ins. If the browser has no current reservation, Kody sets one and
 repeats the POST once. The second request includes the cookies for any device
-sign-ins that were already finishing. New requests use the reserved group. The
-reservation leaves existing codes usable if the second request fails. If the
-browser blocks the cookie, Kody reports that sign-out failed.
+sign-ins that were already finishing. If the browser blocks the cookie, Kody
+reports that sign-out failed.
+
+Two tabs can each reserve a group before either confirms sign-out. A reservation
+alone cannot start a device sign-in. A delayed form returns to the sign-in page
+and waits for another click. Opening that page while sign-out is pending keeps
+the reserved group ID so the same sign-out can still cancel the new code.
+Existing codes stay usable if the transaction fails.
 
 In one transaction Kody retires those groups, cancels pending and approved codes
 and revokes sessions they issued. Both issuing and using a code check that the
@@ -397,10 +402,9 @@ group is still active. The reply reserves the next group for just over ten
 minutes, enough time for both the redirect and the code it can issue.
 
 If the browser misses that reply, a fresh visit to the sign-in page prepares a
-new group. A form already in flight goes back to that page and waits for another
-click. An old redirect cannot request a code. A new code records which sign-out
-already happened. A retry can replace a pending sign-in, but another sign-out
-still cancels the approval.
+new group. An old redirect cannot request a code. A new code records which
+sign-out already happened. A retry can replace a pending sign-in, but another
+sign-out still cancels the approval.
 
 Full sign-out removes the link between the browser, account and session IDs.
 Otherwise the link expires with the session after seven days, or 30 with **Keep

@@ -242,18 +242,23 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const browsers = candidates.filter((item) => !retired.has(item.id))
 	const id =
 		browsers[0]?.id ?? (fallback && !retired.has(fallback) ? fallback : null)
+	// Two sign-out redirects can reserve different groups. The second
+	// reservation can arrive too late for the first tab to retire it.
+	// Never turn a reservation alone into a code via an automatic POST.
+	const unconfirmed = group?.pending && !browsers.length
 	return {
 		browsers,
 		id,
 		recoveredFrom: epoch && retired.has(epoch) ? epoch : undefined,
-		needsRecovery: !id && retired.size > 0,
+		needsRecovery: unconfirmed || (!id && retired.size > 0),
 	}
 }
 
-/** Only a new visit to the sign-in page can recover a missed sign-out.
- * A form already in flight when the group retired cannot do that itself. */
+/** Only a new visit to the sign-in page can prepare another click. Keep a
+ * pending reservation's ID so a sign-out still in progress can retire it.
+ * After a missed success reply, the retired group needs a fresh ID. */
 export async function prepareDeviceSignInRecovery(request: Request, env: Env) {
-	const { needsRecovery, recoveredFrom } = await deviceBrowserState(
+	const { id, needsRecovery, recoveredFrom } = await deviceBrowserState(
 		request,
 		env,
 	)
@@ -261,7 +266,7 @@ export async function prepareDeviceSignInRecovery(request: Request, env: Env) {
 	const marker = await issueAccountDeviceBrowser(
 		request,
 		env,
-		null,
+		id ? { id, confirm: '' } : null,
 		nowSeconds(),
 		recoveredFrom,
 	)

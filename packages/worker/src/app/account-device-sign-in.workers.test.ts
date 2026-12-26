@@ -119,9 +119,12 @@ function withCookies(cookie: string, response: Response | Array<string>) {
 	return [...pairs.values()].join('; ')
 }
 
-async function started(input: Parameters<typeof startOnLimitedBrowser>[0]) {
+type StartInput = Parameters<typeof startOnLimitedBrowser>[0]
+
+/** Follow the browser's automatic POST, but never click a second time. */
+async function submitDeviceForm(input: StartInput, initial?: Response) {
 	let cookie = input?.cookie ?? ''
-	let response = await startOnLimitedBrowser(input)
+	let response = initial ?? (await startOnLimitedBrowser(input))
 	if (response.status === 307) {
 		cookie = withCookies(cookie, response)
 		response = await startOnLimitedBrowser({
@@ -130,9 +133,14 @@ async function started(input: Parameters<typeof startOnLimitedBrowser>[0]) {
 			path: response.headers.get('Location')!,
 		})
 	}
+	return { cookie: withCookies(cookie, response), response }
+}
+
+async function started(input: StartInput) {
+	const { cookie, response } = await submitDeviceForm(input)
 	expect(response.status).toBe(303)
 	expect(response.headers.get('Location')).toBe('/login/device')
-	const device = withCookies(cookie, response)
+	const device = cookie
 		.split('; ')
 		.filter((pair) => pair.startsWith('__Host-kody_account_device'))
 	const code = device.find((pair) =>
@@ -440,8 +448,10 @@ test('a failed sign-out rolls back device cancellation with the saved accounts',
 		await env.APP_DB.prepare('DROP TRIGGER fail_device_sign_out').run()
 	}
 	expect((await pendingCode(confirmed)).userCode).toBe(next.userCode)
-	// The browser must not have been retired by the aborted transaction.
-	await pendingCode(await started({ cookie: confirmed }))
+	// After the failed sign-out the old code still works, and the person
+	// can choose to request another code from the sign-in page.
+	const retry = await visitSignIn(confirmed)
+	await pendingCode(await started({ cookie: retry }))
 	const finished = await handleAccountDeviceSignInDocument({
 		env,
 		request: limitedRequest(withCookies(cookie, reservation)),
@@ -793,6 +803,75 @@ test('a form already in flight cannot reopen a retired group before the sign-out
 	)
 	expect(late.headers.getSetCookie()).toEqual([])
 })
+
+test.each(['before', 'after'])(
+	'a competing reservation cannot start a device sign-in %s the other tab commits sign-out',
+	async (order) => {
+		const [first, second] = await Promise.all([
+			prepareBrowserSignOut(limitedRequest(''), env),
+			prepareBrowserSignOut(limitedRequest(''), env),
+		])
+		if (!first || !second) throw new Error('Expected both reservations')
+		const initial = withCookies('', first)
+		const confirmed = limitedRequest(initial)
+		expect(await prepareBrowserSignOut(confirmed, env)).toBeNull()
+		// The second reservation reached the browser after the confirming
+		// request left. The sign-out reply has not reached either tab yet.
+		const form = {
+			cookie: withCookies(initial, second),
+			redirectTo: '/account/billing',
+		}
+		const early =
+			order === 'before' ? await startOnLimitedBrowser(form) : undefined
+		const signedOut = await signOutBrowserAccount(confirmed, env, null, true)
+		const { cookie, response } = await submitDeviceForm(form, early)
+		const code = await loadAccountDeviceSignInView({
+			request: limitedRequest(cookie),
+			env,
+			error: null,
+		})
+		expect(code.kind).toBe('none')
+		expect(response.status).toBe(303)
+		expect(response.headers.get('Location')).toBe(
+			'/login?redirectTo=%2Faccount%2Fbilling',
+		)
+		expect(response.headers.getSetCookie()).toEqual([])
+		const current = withCookies(cookie, signedOut.cookies)
+		const fresh = await started({ cookie: await visitSignIn(current) })
+		await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+	},
+)
+
+test.each(['before', 'after'])(
+	'a sign-in page opened during sign-out cannot leave a code active when clicked %s sign-out commits',
+	async (order) => {
+		const reservation = await prepareBrowserSignOut(limitedRequest(''), env)
+		if (!reservation) throw new Error('Expected a reservation')
+		const cookie = withCookies('', reservation)
+		const prepared = await visitSignIn(cookie)
+		expect(prepared).not.toBe(cookie)
+		// The confirming request only has the reservation, even when the
+		// other tab has already asked for a code.
+		const pending =
+			order === 'before' ? await started({ cookie: prepared }) : null
+		if (pending) await pendingCode(pending)
+		await signOutBrowserAccount(limitedRequest(cookie), env, null, true)
+		if (pending) {
+			const view = await loadAccountDeviceSignInView({
+				request: limitedRequest(pending),
+				env,
+				error: null,
+			})
+			expect(view.kind).toBe('none')
+		} else {
+			const late = await startOnLimitedBrowser({ cookie: prepared })
+			expect(late.headers.get('Location')).toBe('/login')
+			expect(late.headers.getSetCookie()).toEqual([])
+		}
+		const fresh = await started({ cookie: await visitSignIn(prepared) })
+		await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+	},
+)
 
 test.each([0, 1])(
 	'a retired marker in slot %i cannot decide a fresh redirect',
