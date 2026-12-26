@@ -5,7 +5,10 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 
 1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
    attempted [automatic recovery](#ci-only-production-deploys), check whether it
-   restored service before rolling back manually.
+   restored service before rolling back manually. If it restored an origin
+   without device notification recovery, check
+   [OAuth delivery](#oauth-delivery-and-scope-reports) immediately, even if
+   health is green.
 2. Use
    [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
    the live schema, bindings, and secrets are compatible with the rollback
@@ -269,8 +272,9 @@ are in the dashboard **Deployments** tab. Check a candidate with
 ### OAuth delivery and scope reports
 
 An approved device poll confirms the save. Package delivery can still be
-pending. Before rolling origin back to a version without device notification
-recovery, check `APP_DB` for unacknowledged events, including leased ones.
+pending. Before switching origin to a version without device notification
+recovery, check `APP_DB` for unacknowledged events, including leased ones. If
+Deploy automatically restored such a version, run this check immediately.
 
 ```sql
 SELECT count(*) AS outstanding, min(expires_at) AS first_expiry
@@ -279,20 +283,37 @@ WHERE code_hash GLOB 'device:*' AND state = 'consumed'
   AND claim_id NOT IN ('device-access', 'device-refresh');
 ```
 
-Keep a compatible origin serving `JobsHost` until the count reaches zero. The
-jobs cron schedules `oauth_purge_expired` every five minutes. Each run attempts
-up to ten due records. Allow for queue delays and the 15-minute wait before
-reclaiming an interrupted package invocation. **Use Path B** if events remain,
-new device saves can race the switch, or you cannot verify the count. Freezing
-deploys leaves sign-ins live.
+**Zero alone never proves delivery, even on the first check.** Records expire
+one hour after the save. An unrelated OAuth exchange can delete expired records
+before the query runs. Accept zero as drained only with evidence that no pending
+event expired. For example, verify that less than an hour has elapsed since a
+confirmed drain and that no earlier saves were still in flight.
 
-If an older version is already serving, restore recovery before the earliest
-expiry and recheck delivery. Each record expires one hour after the save. Expiry
-or cleanup can also reduce the count. After expiry, record possible missed
-events and reconcile subscriber state against the saved connections. Restoring
-code cannot replay expired events. Preserve the D1 records and sealed sessions.
-A Worker without the `integration-device-session-v2:` KV prefix cannot resume
-those sign-ins. Check the saved connection before restarting. See
+If expiry cannot be ruled out, record possible missed events and the affected
+UTC interval. Start at the last verified drain or, if none exists, the first
+deployment that could save these events. Compare subscriber state and package
+run outcomes with saved connections for that interval. Reconcile gaps before a
+manual rollback or immediately after automatic recovery. Restoring code cannot
+replay expired events. Avoid repeating side effects that already ran.
+
+- **Manual rollback.** Keep a compatible origin serving `JobsHost` while events
+  drain. Use [Path B](#4-path-b--forward-fix-via-main) if events remain, the
+  count or reconciliation is uncertain, or new saves can race the switch.
+  Freezing deploys leaves sign-ins live.
+- **Automatic recovery.** Record when the candidate began accepting sign-ins and
+  when Deploy restored the starting versions. Include in-flight saves. If events
+  remain, restore compatible recovery through CI in time to finish delivery
+  before `first_expiry`. If that deadline has passed, reconcile possible misses
+  while restoring delivery for unexpired events. Verify subscriber state even if
+  the count later falls to zero.
+
+Allow time for queue delays and the 15-minute wait to reclaim an interrupted
+package invocation. The jobs cron schedules `oauth_purge_expired` every five
+minutes. Each run attempts up to ten due records.
+
+Preserve the D1 records and sealed sessions. A Worker without the
+`integration-device-session-v2:` KV prefix cannot resume those sign-ins. Check
+the saved connection before restarting. See
 [device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
 
 Record the UTC window in which older Workers could refresh tokens without
@@ -590,9 +611,10 @@ inconclusive Globalping result only warns if no regional failure was detected.
 After a failure, every affected probe location must report the expected commit.
 If a retry cannot confirm recovery, Deploy attempts to freeze production merges
 and restore the starting Worker versions. Verify that those versions are live
-and healthy before following the manual rollback procedure. Roll back manually
-only if automatic recovery did not restore service or a further rollback is
-needed.
+and healthy. Check
+[OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) if the
+restored Workers lack those capabilities. Roll back manually only if automatic
+recovery did not restore service or a further rollback is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed
