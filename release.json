@@ -1,9 +1,9 @@
 {
-	"commit": "a78833155740c83d40fa465acec78893d702e022",
+	"commit": "6b6012006780e84ede9be4d00b9f26613580747b",
 	"versions": {
 		"platform": "5c5a3a55-d98e-48ad-935d-071433ea60da",
 		"runtime": "28d3545a-4dbd-4c92-8c79-3d745be7314f",
-		"origin": "41501887-13b3-4a84-8a92-5e791abc5d55"
+		"origin": "0f4cab8f-d865-4e5d-94fb-614cd7c4749d"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "1f81eef163dc028cac43b7608001dc545b164fc1:0518-invite-staged-grants.sql",
