@@ -10,10 +10,10 @@ import {
 	getAuthSessionId,
 	isAuthSessionExpired,
 	isSecureRequest,
-	readBrowserSignOutKeys,
 	restoreAuthCookie,
 	setAuthSessionSecret,
 	type AuthSession,
+	type ParsedAuthSession,
 } from '#app/auth-session.ts'
 import {
 	browserAccountChangedMessage,
@@ -27,7 +27,6 @@ import {
 	advancePickerClaim,
 	clearAddAccountIntent,
 	hasAddAccountIntent,
-	readAccountsForSignOut,
 	readAddAccountIntent,
 	readBackgroundAccounts,
 	writeAddAccountIntent,
@@ -76,16 +75,22 @@ export function parseAccountHint(values: Array<string>) {
 		: { kind: 'username' as const, value: username }
 }
 
-async function readActive(request: Request, env: Env) {
-	setAuthSessionSecret(env.COOKIE_SECRET)
-	const { parsed } = await readLiveAuthSession(request, env)
+function accountFromVisit(parsed: ParsedAuthSession | null) {
 	if (!parsed?.issuedAt) return null
-	const current = {
+	return {
 		...parsed.session,
 		issuedAt: parsed.issuedAt,
 		lastActiveAt: Date.now(),
 		sid: parsed.sessionId ?? undefined,
+		...(parsed.activationId && { activationId: parsed.activationId }),
 	}
+}
+
+async function readActive(request: Request, env: Env) {
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const { parsed } = await readLiveAuthSession(request, env)
+	const current = accountFromVisit(parsed)
+	if (!current) return null
 	const users = await loadAccountUsers(env, [current])
 	return users.has(current.stableUserId) ? current : null
 }
@@ -302,14 +307,7 @@ export async function switchToHintedBrowserAccount(
 		readBackgroundAccounts(request, env.COOKIE_SECRET),
 	])
 	if (background.length === 0) return []
-	const current = parsed?.issuedAt
-		? {
-				...parsed.session,
-				issuedAt: parsed.issuedAt,
-				lastActiveAt: Date.now(),
-				sid: parsed.sessionId ?? undefined,
-			}
-		: null
+	const current = accountFromVisit(parsed)
 	if (
 		current &&
 		(hint.kind === 'id'
@@ -386,16 +384,11 @@ export async function signOutBrowserAccount(
 		if (!all) return signOutPreviousAccount(request, env)
 	} else requireExpectedActor(current, expectedActor)
 	if (all) {
-		const signed = await readBrowserSignOutKeys(request)
-		const saved = await readAccountsForSignOut(request, env.COOKIE_SECRET)
-		await revokeAllBrowserSessions(request, env, [
-			...signed,
-			...saved.map(sessionKey),
-		])
+		const { hadSession } = await revokeAllBrowserSessions(request, env)
 		return {
 			location: '/login',
 			cookies: [
-				...(signed.length ? await clearPreviousAuthCookies(request) : []),
+				...(hadSession ? await clearPreviousAuthCookies(request) : []),
 				...(await writeVisitAccounts(
 					request,
 					env.COOKIE_SECRET,

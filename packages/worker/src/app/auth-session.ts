@@ -464,7 +464,7 @@ async function readStoredAuthSession(
 export async function readBrowserSignOutKeys(request: Request) {
 	const header = request.headers.get('Cookie') ?? ''
 	const secure = isSecureRequest(request)
-	const keys = new Map<string, { personId: string; sessionId: string }>()
+	const visits = []
 	for (const generation of authCookieGenerations(header, secure)) {
 		const name = getAuthSessionCookieName(secure, generation)
 		for (const renewal of [false, true]) {
@@ -476,12 +476,16 @@ export async function readBrowserSignOutKeys(request: Request) {
 				renewal,
 			)
 			if (!value?.issuedAt) continue
-			const sessionId = getAuthSessionId(value.issuedAt, value.sid)
-			const personId = value.stableUserId
-			keys.set(personId + ':' + sessionId, { personId, sessionId })
+			// A restored visit and a delayed renewal can share a family
+			// while naming different account changes.
+			visits.push({
+				personId: value.stableUserId,
+				sessionId: getAuthSessionId(value.issuedAt, value.sid),
+				activationId: value.activationId,
+			})
 		}
 	}
-	return [...keys.values()]
+	return visits
 }
 
 // The original cookie can expire before its rolling renewal. While both

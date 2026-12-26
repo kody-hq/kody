@@ -16,6 +16,7 @@ export type BackgroundAccount = AuthSession & {
 	issuedAt: number
 	lastActiveAt: number
 	sid?: string
+	activationId?: string
 }
 
 function browserCookie(name: string, request: Request, secret: string) {
@@ -74,6 +75,7 @@ function parsePicker(stored: unknown) {
 			issuedAt: row.issuedAt,
 			lastActiveAt: row.lastActiveAt,
 			...(row.sid ? { sid: row.sid } : {}),
+			...(row.activationId ? { activationId: row.activationId } : {}),
 		})
 	}
 	const savedAt = rows[0]?.pickerSavedAt
@@ -167,14 +169,24 @@ export async function readAccountPicker(request: Request, secret: string) {
 	return latest
 }
 
-// Sign-out-all must include accounts in a late response even if the
-// recovered visit is currently showing a different list.
+// Every signed list can have a pending sign-in, even while the browser
+// shows a different list or a newer active account.
 export async function readAccountsForSignOut(request: Request, secret: string) {
 	const { shared, recovered } = await readAccountLists(request, secret)
-	return [
-		...(shared?.accounts ?? []),
-		...recovered.flatMap(({ picker }) => picker.accounts),
-	]
+	const revision = await readPickerCookie(
+		request,
+		secret,
+		'kody_picker_revision',
+	)
+	const accounts = []
+	const claims = []
+	for (const picker of [shared, ...recovered.map((list) => list.picker)]) {
+		if (!picker) continue
+		accounts.push(...picker.accounts)
+		const claim = await pickerClaim(picker, revision)
+		if (claim) claims.push(claim)
+	}
+	return { accounts, claims }
 }
 
 export async function readBackgroundAccounts(request: Request, secret: string) {
@@ -186,14 +198,19 @@ export async function readBackgroundAccounts(request: Request, secret: string) {
 // accounts saved in the meantime or change the claim for a different list.
 export async function readPickerClaim(request: Request, secret: string) {
 	const picker = await readAccountPicker(request, secret)
+	return pickerClaim(
+		picker,
+		await readPickerCookie(request, secret, 'kody_picker_revision'),
+	)
+}
+
+async function pickerClaim(
+	picker: ReturnType<typeof parsePicker>,
+	revision: unknown,
+) {
 	if (!picker?.accounts[0]) return null
 	const listId =
 		picker.id ?? (await sha256Base64Url(JSON.stringify(picker.accounts)))
-	const revision = readJson(
-		await browserCookie('kody_picker_revision', request, secret).parse(
-			cookieHeader(request),
-		),
-	)
 	const id =
 		revision &&
 		typeof revision === 'object' &&

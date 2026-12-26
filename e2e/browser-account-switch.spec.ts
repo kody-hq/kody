@@ -287,14 +287,18 @@ async function switchWithoutDelivery(
 	expect(response.status()).toBe(303)
 }
 
-for (const [scenario, all] of [
+for (const [scenario, pendingAction] of [
 	[
 		'signing out of all accounts ends a pending sign-in before its response arrives',
-		true,
+		'sign-in',
+	],
+	[
+		'signing out of all accounts ends a pending sign-in from the saved list',
+		'picker',
 	],
 	[
 		'logging out during a switch ends only the account still shown in the tab',
-		false,
+		'switch',
 	],
 ] as const) {
 	test(scenario, async ({ page, browser, seedE2eUser, login }) => {
@@ -319,6 +323,7 @@ for (const [scenario, all] of [
 		)
 		await onboarding.scrollIntoViewIfNeeded()
 		await expect(onboarding).not.toHaveAttribute('aria-busy', 'true')
+		const all = pendingAction !== 'switch'
 		const panel = all ? await openAccounts(page) : await openAccountMenu(page)
 		const signOut = panel.getByRole('menuitem', {
 			name: all ? 'Sign out of all accounts' : 'Log out',
@@ -344,6 +349,14 @@ for (const [scenario, all] of [
 					accounts.getByRole('menuitem', { name: new RegExp(active.username) }),
 				).toContainText('Sign in again')
 				return
+			}
+			if (pendingAction === 'picker') {
+				// This sign-in started when only the saved list was present.
+				// The tab signing out has both the list and an active visit.
+				await other.clearCookies({ name: 'kody_session' })
+				expect(
+					(await other.cookies(origin)).map((cookie) => cookie.name),
+				).toContain('kody_accounts')
 			}
 			const pending = await seedE2eUser({ username: 'pending-' + Date.now() })
 			const response = await other.request.post(origin + '/login', {

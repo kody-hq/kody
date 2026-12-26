@@ -168,17 +168,135 @@ test('sign out of all accounts still works while a saved account switch response
 	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
 })
 
-test('sign out of all accounts ends a pending credential sign-in from a saved list', async () => {
-	const { env, original, request, deliver } = await expiredRecovery()
-	const held = await replaceBrowserSession(request(), env, original)
-	expect(held).not.toBeNull()
-	const signedOut = await signOutBrowserAccount(request(), env, null, true)
+async function signOutThenDeliver(
+	browser: Awaited<ReturnType<typeof accountBrowser>>,
+	actor: string | null,
+	pending: Array<string> | null,
+) {
+	const { env, request, deliver } = browser
+	expect(pending).not.toBeNull()
+	const signedOut = await signOutBrowserAccount(request(), env, actor, true)
 	deliver(signedOut.cookies)
-	deliver(held!)
-	expect((await readParsedAuthSession(request()))?.session.stableUserId).toBe(
-		original.stableUserId,
-	)
+	deliver(pending!)
+	// Distinguish a revoked sign-in from a response that never set its cookie.
+	return {
+		cookieActor: (await readParsedAuthSession(request()))?.session.stableUserId,
+		signedIn: Boolean((await readLiveAuthSession(request(), env)).parsed),
+	}
+}
+
+test('sign out of all accounts ends a pending credential sign-in from a saved list', async () => {
+	const browser = await expiredRecovery()
+	const { env, original, request } = browser
+	const pending = await replaceBrowserSession(request(), env, original)
+	await expect(signOutThenDeliver(browser, null, pending)).resolves.toEqual({
+		cookieActor: original.stableUserId,
+		signedIn: false,
+	})
+})
+
+test.each(['shared', 'recovered', 'revised'])(
+	'full sign-out cancels a sign-in from the %s list even after another account becomes active',
+	async (list) => {
+		const browser =
+			list === 'recovered' ? await expiredRecovery() : await accountBrowser()
+		const { env, original, saved, recovery, request, deliver, jar } = browser
+		if (list !== 'recovered')
+			deliver([
+				await writeBackgroundAccounts(request(), testCookieSecret, [saved]),
+			])
+		if (list === 'revised')
+			deliver((await replaceBrowserSession(request(), env, original))!)
+		else deliver([await createAuthCookie(original, true)])
+		const first = await replaceBrowserSession(request(), env, original)
+		// The sign-in cookie expires while the first response is missing.
+		// Another sign-in now starts from the list that is still present.
+		jar.delete('__Host-kody_session')
+		const pending = await replaceBrowserSession(request(), env, recovery)
+		deliver(first!)
+		await expect(
+			signOutThenDeliver(browser, original.stableUserId, pending),
+		).resolves.toEqual({ cookieActor: recovery.stableUserId, signedIn: false })
+	},
+)
+
+test('full sign-out cancels a pending retry from an older signed visit', async () => {
+	const browser = await accountBrowser()
+	const { env, original, saved, recovery, request, deliver } = browser
+	deliver([await writeBackgroundAccounts(request(), testCookieSecret, [saved])])
+	const first = await replaceBrowserSession(request(), env, original)
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	const second = await replaceBrowserSession(request(), env, recovery)
+	// The first response arrives after the retry has ended its visit.
+	deliver(first!)
 	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	const earlierRequest = request()
+	deliver(second!)
+	const pending = await replaceBrowserSession(earlierRequest, env, saved)
+	await expect(
+		signOutThenDeliver(browser, recovery.stableUserId, pending),
+	).resolves.toEqual({ cookieActor: saved.stableUserId, signedIn: false })
+})
+
+test('full sign-out follows a restored visit after it moves to the saved list', async () => {
+	const browser = await accountBrowser()
+	const { env, original, saved, recovery, request, deliver, now } = browser
+	deliver([
+		await createAuthCookie(original, true, now, 'a'.repeat(32), 'b'.repeat(32)),
+		await writeBackgroundAccounts(request(), testCookieSecret, [saved]),
+	])
+	const switched = await switchBrowserAccount(
+		request(),
+		env,
+		original.stableUserId,
+		0,
+		saved.stableUserId,
+	)
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	const pending = await replaceBrowserSession(request(), env, recovery)
+	deliver(switched)
+	await expect(
+		signOutThenDeliver(browser, saved.stableUserId, pending),
+	).resolves.toEqual({ cookieActor: recovery.stableUserId, signedIn: false })
+})
+
+test('full sign-out follows a renewal even when the same family has a newer visit', async () => {
+	const browser = await accountBrowser()
+	const { env, original, recovery, request, deliver, now } = browser
+	const family = 'a'.repeat(32)
+	deliver([
+		await createAuthCookie(
+			original,
+			true,
+			now - 15 * 86_400_000,
+			family,
+			'b'.repeat(32),
+		),
+	])
+	const renewal = (await readParsedAuthSession(request()))!.setCookie!
+	const pending = await replaceBrowserSession(request(), env, recovery)
+	deliver([
+		renewal,
+		await createAuthCookie(original, true, now, family, 'c'.repeat(32)),
+	])
+	await expect(
+		signOutThenDeliver(browser, original.stableUserId, pending),
+	).resolves.toEqual({ cookieActor: recovery.stableUserId, signedIn: false })
+})
+
+test('full sign-out follows consecutive replacements when the middle cookie is missing', async () => {
+	const browser = await accountBrowser()
+	const { env, original, saved, recovery, request, deliver } = browser
+	const first = await createAuthCookie(original, true)
+	deliver([first])
+	deliver((await replaceBrowserSession(request(), env, saved))!)
+	const pending = await replaceBrowserSession(request(), env, recovery)
+	// Sign-out was sent from the first tab before either response arrived.
+	deliver([first])
+	await expect(
+		signOutThenDeliver(browser, original.stableUserId, pending),
+	).resolves.toEqual({ cookieActor: recovery.stableUserId, signedIn: false })
 })
 
 test('sign out of all accounts cancels a sign-in retry already offered to another tab', async () => {

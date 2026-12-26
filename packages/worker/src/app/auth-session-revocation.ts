@@ -9,7 +9,9 @@ import {
 	clearPreviousAuthCookies,
 	createAuthCookie,
 	createAuthSessionId,
+	getAuthSessionId,
 	isSecureRequest,
+	readBrowserSignOutKeys,
 	readParsedAuthSession,
 	rememberedSessionMaxAgeMs,
 	setAuthSessionSecret,
@@ -18,6 +20,7 @@ import {
 import {
 	advancePickerClaim,
 	readAccountChangeAttempt,
+	readAccountsForSignOut,
 	readPickerClaim,
 	writeAccountChangeAttempt,
 	writeAccountSwitchMarker,
@@ -324,69 +327,82 @@ async function publishBrowserSession(
 	return cookies
 }
 
-/** Full sign-out includes the browser's signed families and any replacement
- * that committed before its cookie reached the browser. */
-export async function revokeAllBrowserSessions(
-	request: Request,
-	env: Env,
-	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
-) {
-	const source = await accountChangeSource(request, env, true)
-	const unique = new Map(
-		sessions.map((entry) => [entry.personId + ':' + entry.sessionId, entry]),
-	)
-	await revokeAuthSessions(env.APP_DB, [...unique.values()], source)
-}
+type RevocationKey = { personId: string; sessionId: string }
 
-function prepareBrowserSignOut(
-	db: D1Database,
-	{ personId, source }: { personId: string; source: string },
-	expiresAt: number,
-) {
-	return [
-		// A sign-in may have committed without delivering its cookie yet.
-		db
-			.prepare(
-				`INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at)
-				 SELECT replacement_person_id, replacement_session_id, ?
-				 FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?
-				   AND replacement_person_id IS NOT NULL AND replacement_session_id IS NOT NULL`,
-			)
-			.bind(expiresAt, personId, source),
-		// Reserve an unused visit or picker. For an existing claim, invalidate
-		// retries already offered to other tabs before forgetting the replacement.
-		db
-			.prepare(
-				`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)
-				 ON CONFLICT(person_id, session_id) DO UPDATE SET
-				   retry_count = revoked_auth_sessions.retry_count + 1,
-				   replacement_person_id = NULL, replacement_session_id = NULL, replacement_activation_id = NULL,
-				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at)`,
-			)
-			.bind(personId, source, expiresAt),
-	]
+/** Collect all signed sources, regardless of which account won the last
+ * switch. A saved account or an older renewal can have its own pending reply. */
+export async function revokeAllBrowserSessions(request: Request, env: Env) {
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const [signed, { accounts, claims }] = await Promise.all([
+		readBrowserSignOutKeys(request),
+		readAccountsForSignOut(request, env.COOKIE_SECRET),
+	])
+	const keys: Array<RevocationKey> = []
+	function addVisit(
+		personId: string,
+		sessionId: string,
+		activationId?: string,
+	) {
+		keys.push(
+			{ personId, sessionId },
+			{ personId, sessionId: activationKey(sessionId) },
+		)
+		if (activationId && activationId !== sessionId)
+			keys.push({ personId, sessionId: activationKey(activationId) })
+	}
+	for (const visit of signed)
+		addVisit(visit.personId, visit.sessionId, visit.activationId)
+	for (const account of accounts)
+		addVisit(
+			account.stableUserId,
+			getAuthSessionId(account.issuedAt, account.sid),
+			account.activationId,
+		)
+	for (const { personId, id, listId } of claims) {
+		keys.push({ personId, sessionId: 'picker:' + listId })
+		if (id !== listId) keys.push({ personId, sessionId: 'picker:' + id })
+	}
+	await revokeAuthSessions(env.APP_DB, keys)
+	return { hadSession: signed.length > 0 }
 }
 
 export async function revokeAuthSessions(
 	db: D1Database,
-	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
-	source?: { personId: string; source: string } | null,
+	sessions: ReadonlyArray<RevocationKey>,
 ) {
-	if (!sessions.length && !source) return
+	if (!sessions.length) return
 	const now = Date.now()
-	const expiresAt = now + rememberedSessionMaxAgeMs
+	// Only visit and picker rows point at replacements. A family ID alone
+	// revokes just that sign-in. Follow replacements before clearing the
+	// pointers, including a second switch made from a response we never saw.
+	// UNION visits each key once even if several cookies refer to it.
 	await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
-		...(source ? prepareBrowserSignOut(db, source, expiresAt) : []),
-		...sessions.map(({ personId, sessionId }) =>
-			db
-				.prepare(
-					'INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
-				)
-				.bind(personId, sessionId, expiresAt),
-		),
+		db
+			.prepare(
+				`WITH RECURSIVE targets(person_id, session_id) AS MATERIALIZED (
+				   SELECT json_extract(value, '$.personId'), json_extract(value, '$.sessionId')
+				   FROM json_each(?)
+				   UNION
+				   SELECT r.replacement_person_id, r.replacement_session_id
+				   FROM targets JOIN revoked_auth_sessions r USING (person_id, session_id)
+				   WHERE r.replacement_session_id IS NOT NULL
+				   UNION
+				   SELECT r.replacement_person_id, 'activation:' || r.replacement_activation_id
+				   FROM targets JOIN revoked_auth_sessions r USING (person_id, session_id)
+				   WHERE r.replacement_activation_id IS NOT NULL
+				 )
+				 INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at)
+				 SELECT person_id, session_id, ? FROM targets WHERE person_id IS NOT NULL
+				 ON CONFLICT(person_id, session_id) DO UPDATE SET
+				   requires_visit_check = 0,
+				   retry_count = revoked_auth_sessions.retry_count + 1,
+				   replacement_person_id = NULL, replacement_session_id = NULL, replacement_activation_id = NULL,
+				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at)`,
+			)
+			.bind(JSON.stringify(sessions), now + rememberedSessionMaxAgeMs),
 	])
 }
 
