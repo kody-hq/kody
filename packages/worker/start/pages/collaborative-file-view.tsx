@@ -1681,6 +1681,11 @@ function CollaborationView({
 							'& > aside': {
 								minWidth: 300,
 								height: '100%',
+								// A full-bleed viewer (HTML, image, video) gives the page no
+								// padding, so the panel keeps its own gutter at the edge.
+								'[data-workspace-media] &': {
+									paddingInlineEnd: 'var(--workspace-panel-gutter)',
+								},
 								transition: `transform ${commentsSlideMs}ms ease`,
 								transform: open ? 'translateX(0)' : 'translateX(100%)',
 								'@starting-style': { transform: 'translateX(100%)' },
