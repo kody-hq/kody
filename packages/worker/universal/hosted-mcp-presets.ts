@@ -8,6 +8,16 @@ export type HostedMcpPreset = {
 	description: string
 	revision: number
 	oauthScopes?: Array<string>
+	/** Exact local tool names. The provider may grant broader access. */
+	allowedTools?: Array<string>
+}
+
+// Permission names are distinct, case-sensitive ASCII tokens. Keep displaying
+// the reviewed request in order, but match equivalent sets as one choice.
+export function hostedMcpPermissionKey(scopes?: ReadonlyArray<string>) {
+	return Array.from(scopes ?? [])
+		.sort()
+		.join(' ')
 }
 
 // The marker keeps an old catalog link out of the custom token form.
@@ -52,6 +62,7 @@ export function resolveHostedMcpSetup(
 		url: string
 		hostedListing?: string
 		oauthScopes?: { requested: Array<string> }
+		allowedTools?: Array<string>
 	}>,
 ) {
 	if (
@@ -62,13 +73,18 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	// Only a stored directory identity proves this is a reviewed connection.
-	// A custom server can have the same URL and editable provider label.
+	// An endpoint can serve multiple products. Never reuse another product's
+	// connection or confuse a limited request with the provider's defaults.
+	const permissionKey = hostedMcpPermissionKey(preset.oauthScopes)
+	const toolKey = hostedMcpPermissionKey(preset.allowedTools)
 	const existing = servers.find(
 		(item) =>
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
-			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
+			// An empty saved list represents an unreadable policy, never all tools.
+			item.allowedTools?.length !== 0 &&
+			hostedMcpPermissionKey(item.allowedTools) === toolKey &&
+			hostedMcpPermissionKey(item.oauthScopes?.requested) === permissionKey,
 	)
 	const nameTaken =
 		!existing && servers.some((item) => item.name === preset.name)

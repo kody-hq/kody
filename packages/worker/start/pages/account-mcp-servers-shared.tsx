@@ -75,6 +75,7 @@ export type McpServerListItem = {
 	error: string | null
 	hasRefreshToken: boolean
 	oauthScopes?: McpOAuthScopeSummary
+	allowedTools?: Array<string>
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string

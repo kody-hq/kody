@@ -78,12 +78,23 @@ Changing a listing leaves existing connections in place.
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.
 
-If a connection was added from the same listing and still matches its address
-and requested permissions, choose **Open server** to manage it. A custom server
-stays separate even if you give it the same provider label. Changing that label
-does not change which listing you used. If the name is already taken, Kody shows
-an unused name for the new connection. Check the name and address before
-choosing **Add server**. Your existing connection stays unchanged.
+One service may offer several choices at the same address. Check the task
+description and expand **Requested permissions** and **Tools allowed in Kody**
+when available. A choice for viewing information can have its own sign-in
+alongside a connection for edits.
+
+An allowed tool list limits which tools Kody can call on this connection. It
+also blocks any new tools the provider adds. A single tool may perform several
+actions. Check those actions and the provider’s consent screen. Cancel if the
+provider requests more access than you want.
+
+If a connection was added from the same listing and still matches its address,
+requested permissions and allowed tools, choose **Open server** to manage it. A
+custom server stays separate even if you give it the same provider label.
+Changing that label does not change which listing you used. If the name is
+already taken, Kody shows an unused name for the new connection. Check the name
+and address before choosing **Add server**. Your existing connection stays
+unchanged.
 
 - [Jira and Confluence](/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
   Choose the site. For a lookup, clear **Write** and **Search**, expand **Read**
@@ -130,10 +141,20 @@ choosing **Add server**. Your existing connection stays unchanged.
   prefixes, so include the full path. Choose **Limited access** for read-only
   lookups and confirm the summary shows zero writes.
 
-To manage a team server, open **MCP servers** in the team workspace. For a
-personal server, open [MCP servers](/account/mcp-servers) in your personal
-workspace. You can [restrict it to a saved package](./locked-mcp-server.md). If
-a package needs direct API access through `credential(key).fetch`, use
+## Manage a hosted connection
+
+Open **Credentials** in the same workspace, select the server and choose
+**Manage server**. If you closed the sign-in page or the provider left you on an
+error page, choose **Reconnect** for a fresh link. Review the permissions again
+before approving.
+
+To discard an unfinished setup, choose **Remove**, then **Confirm remove**. This
+removes the server for everyone in the workspace. Check which packages use it
+first. If you granted access, check the provider’s connected apps and revoke any
+access you no longer want.
+
+You can [restrict a server to a saved package](./locked-mcp-server.md). If a
+package needs direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.
 
 ### If a tool needs sign-in after setup

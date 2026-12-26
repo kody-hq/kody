@@ -1,5 +1,6 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -14,6 +15,7 @@ import {
 	getPublishedHostedMcpPreset,
 	hostedMcpSaveSchema,
 	listPublishedHostedMcpPresets,
+	resolveHostedMcpSelection,
 } from '#worker/integrations/hosted-mcp-catalog.ts'
 import { integrationPlatformAppListCapability as catalog } from '../integrations/integration-platform-app-list.ts'
 import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
@@ -166,6 +168,152 @@ test('only a reviewed draft can be published, and hiding it removes both discove
 	expect(events[2]?.reason).toBe('hosted_mcp=checklists published revision=2')
 })
 
+test('upgrading the catalog preserves ordered requests, visibility and revision', () => {
+	using db = new DatabaseSync(':memory:')
+	applyRepositoryMigrations(db, migrationsDirectory, { before: '0529-' })
+	db.prepare(
+		"UPDATE platform_hosted_mcp SET revision=7,oauth_scopes='tools:read a:use Tools' WHERE name='trello'",
+	).run()
+	db.prepare(
+		"UPDATE platform_hosted_mcp SET visibility='draft',revision=5 WHERE name='clickup'",
+	).run()
+	const read = () =>
+		db
+			.prepare(
+				'SELECT name,label,url,description,visibility,revision,oauth_scopes FROM platform_hosted_mcp ORDER BY name',
+			)
+			.all()
+	const expected = read()
+	db.exec(
+		readFileSync(
+			new URL('0529-hosted-permission-choices.sql', migrationsDirectory),
+			'utf8',
+		),
+	)
+	expect(read()).toEqual(expected)
+	expect(
+		db
+			.prepare(
+				"SELECT scope_set FROM platform_hosted_mcp_choices WHERE name='trello'",
+			)
+			.get(),
+	).toEqual({ scope_set: 'Tools a:use tools:read' })
+	expect(
+		db
+			.prepare(
+				"SELECT count(*) AS n FROM platform_hosted_mcp_choices WHERE scope_set=''",
+			)
+			.get(),
+	).toEqual({ n: 9 })
+})
+
+test.each([{ oauthScopes: undefined }, { oauthScopes: ['tasks:read'] }])(
+	'a previous directory reader cannot offer a tool-limited server or replace its policy (%j)',
+	async ({ oauthScopes }) => {
+		const { sqlite, ctx, env } = createHarness()
+		const next = { ...draft, oauthScopes, allowedTools: ['list_tasks'] }
+		await save.handler(next, ctx)
+		const previousListing = () =>
+			sqlite
+				.prepare('SELECT name FROM platform_hosted_mcp WHERE name=?')
+				.get(next.name)
+		expect(previousListing()).toBeUndefined()
+		await save.handler(
+			{ ...next, visibility: 'published', expectedRevision: 1 },
+			ctx,
+		)
+		expect(previousListing()).toBeUndefined()
+		expect(
+			sqlite
+				.prepare(
+					"SELECT count(*) AS n FROM platform_hosted_mcp WHERE visibility='published'",
+				)
+				.get(),
+		).toEqual({ n: 10 })
+		expect(() =>
+			sqlite
+				.prepare(
+					"UPDATE platform_hosted_mcp SET visibility='draft',revision=revision+1 WHERE name=? AND revision=2",
+				)
+				.run(next.name),
+		).toThrow(/view/i)
+		expect(
+			await getPublishedHostedMcpPreset(env.APP_DB, next.name),
+		).toMatchObject({ revision: 2, allowedTools: next.allowedTools })
+	},
+)
+
+test('one endpoint supports independent listings and rejects duplicate permission sets, including on edit', async () => {
+	const { ctx, env } = createHarness()
+	const limited = {
+		...draft,
+		name: 'tasks-read',
+		label: 'Read tasks',
+		oauthScopes: ['tasks:read', 'account'],
+	}
+	const edit = {
+		...draft,
+		name: 'tasks-write',
+		label: 'Edit tasks',
+		oauthScopes: ['tasks:read', 'tasks:write'],
+	}
+	for (const entry of [draft, limited, edit]) {
+		await save.handler(entry, ctx)
+		await save.handler(
+			{ ...entry, expectedRevision: 1, visibility: 'published' },
+			ctx,
+		)
+	}
+	for (const scopes of [
+		undefined,
+		limited.oauthScopes.toReversed(),
+		edit.oauthScopes,
+	]) {
+		await expect(
+			save.handler(
+				{
+					...draft,
+					name: 'other',
+					label: 'Another option',
+					oauthScopes: scopes,
+				},
+				ctx,
+			),
+		).rejects.toThrow(McpCallerError)
+	}
+	await expect(
+		save.handler(
+			{
+				...edit,
+				expectedRevision: 2,
+				oauthScopes: limited.oauthScopes.toReversed(),
+			},
+			ctx,
+		),
+	).rejects.toThrow(McpCallerError)
+	const choices = await listPublishedHostedMcpPresets(env.APP_DB)
+	expect(
+		choices
+			.filter((row) => row.url === draft.url)
+			.map((row) => row.name)
+			.sort(),
+	).toEqual([draft.name, limited.name, edit.name])
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, limited.name),
+	).toMatchObject({ oauthScopes: limited.oauthScopes, revision: 2 })
+	await save.handler(
+		{ ...edit, expectedRevision: 2, oauthScopes: ['tasks:write'] },
+		ctx,
+	)
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, edit.name)).toBeNull()
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, draft.name),
+	).toMatchObject({ revision: 2 })
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, limited.name),
+	).toMatchObject({ revision: 2 })
+})
+
 test('a stale editor or conflicting name, URL or label cannot overwrite another listing', async () => {
 	const { ctx, env } = createHarness()
 	await expect(
@@ -221,6 +369,89 @@ test.each([
 	)
 })
 
+test('tool choices share an endpoint but keep their limits independent of the provider grant', async () => {
+	const { ctx, env, sqlite } = createHarness()
+	const allowedTools = ['list_tasks', 'get_task']
+	const entry = { ...draft, allowedTools }
+	const created = await save.handler(entry, ctx)
+	expect(created.entry.allowedTools).toEqual(['get_task', 'list_tasks'])
+	const other = { ...draft, name: 'other', label: 'Other actions' }
+	await expect(
+		save.handler({ ...other, allowedTools: allowedTools.toReversed() }, ctx),
+	).rejects.toThrow(McpCallerError)
+	await save.handler({ ...other, allowedTools: ['create_task'] }, ctx)
+	const publish = {
+		...entry,
+		expectedRevision: 1,
+		visibility: 'published' as const,
+	}
+	for (const changed of [
+		undefined,
+		['list_tasks'],
+		[...allowedTools, 'publish'],
+	]) {
+		await expect(
+			save.handler({ ...publish, allowedTools: changed }, ctx),
+		).rejects.toThrow(McpCallerError)
+	}
+	await save.handler(publish, ctx)
+	const hosted = { name: draft.name, revision: 2 }
+	const select = () => resolveHostedMcpSelection(env.APP_DB, { hosted })
+	expect((await select()).allowedTools).toEqual(['get_task', 'list_tasks'])
+	await expect(
+		resolveHostedMcpSelection(env.APP_DB, {
+			hosted,
+			allowedTools: ['create_task'],
+		}),
+	).rejects.toThrow(McpCallerError)
+	await expect(
+		resolveHostedMcpSelection(env.APP_DB, { hosted, allowedTools }),
+	).rejects.toThrow(McpCallerError)
+	await save.handler(
+		{ ...entry, expectedRevision: 2, allowedTools: ['list_tasks'] },
+		ctx,
+	)
+	await expect(select()).rejects.toThrow(McpCallerError)
+	await save.handler(
+		{ ...publish, expectedRevision: 3, allowedTools: ['list_tasks'] },
+		ctx,
+	)
+	expect(
+		(await getPublishedHostedMcpPreset(env.APP_DB, draft.name))?.allowedTools,
+	).toEqual(['list_tasks'])
+	for (const malformed of ['*', 'z a', 'read read', 'tool  extra', 'name?']) {
+		sqlite
+			.prepare('UPDATE platform_hosted_mcp_choices SET tool_set=? WHERE name=?')
+			.run(malformed, draft.name)
+		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+	}
+})
+
+test('tool filters require distinct, exact MCP names and limit the stored list size', () => {
+	for (const allowedTools of [
+		[],
+		['*'],
+		['task.*'],
+		['name name'],
+		['get_task', 'get_task'],
+		['read\n'],
+		['a'.repeat(129)],
+		Array.from({ length: 81 }, (_, i) => String(i)),
+		Array.from({ length: 40 }, (_, i) => 'x'.repeat(115) + i),
+	]) {
+		expect(
+			hostedMcpSaveSchema.safeParse({ ...draft, allowedTools }).success,
+		).toBe(false)
+	}
+	expect(
+		hostedMcpSaveSchema.safeParse({
+			...draft,
+			allowedTools: ['list_1', 'List_1', 'project.task-create'],
+		}).success,
+	).toBe(true)
+})
+
 test('a publication must match the draft’s exact permission list, including order and omissions', async () => {
 	const { ctx, env, sqlite } = createHarness()
 	const oauthScopes = ['tasks:read', 'tasks:create']
@@ -251,13 +482,16 @@ test('a publication must match the draft’s exact permission list, including or
 		await getPublishedHostedMcpPreset(env.APP_DB, draft.name),
 	).toMatchObject({ oauthScopes, revision: 2 })
 	for (const invalid of [
+		'a-valid-but-unreviewed-scope',
 		'read  write',
 		'read read',
 		'read*',
 		new Uint8Array([1]),
 	]) {
 		sqlite
-			.prepare('UPDATE platform_hosted_mcp SET oauth_scopes=? WHERE name=?')
+			.prepare(
+				'UPDATE platform_hosted_mcp_choices SET oauth_scopes=? WHERE name=?',
+			)
 			.run(invalid, draft.name)
 		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
 		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
@@ -268,7 +502,7 @@ test('an invalid stored address cannot be presented as trusted', async () => {
 	const { sqlite, env } = createHarness()
 	sqlite
 		.prepare(
-			"UPDATE platform_hosted_mcp SET url = 'https://localhost/' WHERE name='wix'",
+			"UPDATE platform_hosted_mcp_choices SET url = 'https://localhost/' WHERE name='wix'",
 		)
 		.run()
 	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
@@ -294,7 +528,11 @@ test('customer discovery exposes only published choices with the request workspa
 			orgBinding: { org: { id: 'team-org', slug }, role },
 		}),
 	})
-	const draftSettings = { ...draft, oauthScopes: ['checklists:read'] }
+	const draftSettings = {
+		...draft,
+		oauthScopes: ['checklists:read'],
+		allowedTools: ['list_items'],
+	}
 	await save.handler(draftSettings, ctx)
 	await expect(
 		catalog.handler({}, caller('workshop', 'member')),
@@ -315,6 +553,7 @@ test('customer discovery exposes only published choices with the request workspa
 		url: draft.url,
 		revision: 2,
 		oauthScopes: ['checklists:read'],
+		allowedTools: ['list_items'],
 		connectHref:
 			'/@workshop/-/mcp-servers/new?name=checklists&url=https%3A%2F%2Fchecklists.example.com%2Fmcp&listing=2',
 	})
@@ -329,7 +568,7 @@ test('customer discovery exposes only published choices with the request workspa
 		),
 	).toBe(true)
 	sqlite
-		.prepare('UPDATE platform_hosted_mcp SET url=? WHERE name=?')
+		.prepare('UPDATE platform_hosted_mcp_choices SET url=? WHERE name=?')
 		.run('https://other.example.com/?key=private', 'checklists')
 	const after = await catalog.handler({}, caller('workshop'))
 	expect(after.hostedMcp).toEqual(before.hostedMcp)

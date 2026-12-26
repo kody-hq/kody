@@ -55,8 +55,8 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 
 ## Provider-hosted tools in Integrations
 
-The public connection details in `platform_hosted_mcp` are independent of
-workspace settings, direct OAuth applications and onboarding recommendations.
+The public connection details in `platform_hosted_mcp_choices` are independent
+of workspace settings, direct OAuth applications and onboarding recommendations.
 The migration seeds the ten existing listings. Subsequent updates are data
 changes. Both operator capabilities require a site admin and record an audit
 event.
@@ -68,41 +68,64 @@ event.
    risks in the description. Keep credentials, signed URLs and
    workspace-specific data out of this table. For providers that report granted
    scopes, set the optional `oauthScopes` list and explain the requested actions
-   in the description.
+   in the description. Set `allowedTools` to limit what Kody can call through
+   this connection. One address can have multiple listings with different
+   permission or tool sets. Give each product or access level its own name and
+   label. Reordering names cannot create a new choice.
 2. Confirm distribution rights. In an isolated workspace, add the exact address
-   as a custom server with the same `oauthScopes` in `mcpServerAdd`. Restrict
-   **Usage** to the reviewed package. Check cancellation, consent, an actual
-   task with synthetic data, removal and provider revocation. A tool list alone
-   cannot verify access.
+   as a custom server with the same `oauthScopes` and `allowedTools` in
+   `mcpServerAdd`. Restrict **Usage** to the reviewed package. Check
+   cancellation, consent, an actual task with synthetic data, removal and
+   provider revocation. A tool list alone cannot verify access.
 3. Read back the draft. Send the same fields, including the exact permission
    list in the same order, with `visibility: "published"` and `expectedRevision`
    set to the draft revision. A stale revision or a change to the reviewed text
    or address fails. To withdraw or edit a listing, save a draft with the
    current revision. This leaves saved servers and grants intact.
 
-Integrations reads published entries when the service list opens. Setup checks
-the name, address and revision again on add. Reuse requires the same stored
-directory identity, endpoint and requested permissions. An editable provider
-label cannot identify a reviewed connection. A custom server or an older account
-without a stored listing stays separate, even at the same URL. Offer an unused
-local name when needed. The host loads permissions from D1 and rejects a bearer
-token for a reviewed listing. Publishing never contacts a provider or grants
-access.
+Integrations includes published entries in its deferred catalog read. The setup
+page looks up the requested name and checks the exact URL. It offers to open a
+saved server when the stored directory identity, address, requested permissions
+and allowed tools match. Editing the provider label never changes that identity.
+A limited request never matches the default listing. The directory keeps the
+original scope order for review and a separate sorted set for uniqueness. Rows
+with inconsistent values are hidden until an administrator reviews and saves the
+draft. A name collision can use a separate local name while keeping the reviewed
+listing. Before adding a listed server, the website rechecks the address and
+revision, loads the permission list from D1 and rejects static credentials.
+Listing and publishing never contact a provider or grant access.
 
-### Enforcing stored tool permissions
+### Tool limits on a connection
 
-The hub deploys before the picker can offer a list of allowed tools. This keeps
-existing limits in force if the next release rolls back. A separate
-`addToolLimitedServer` RPC stores an exact list before connecting. The hub
-filters discovery and checks the exact tool name on every call. An invalid
-stored list blocks all tools. A replacement connection cannot inherit a waiting
-call. The list survives reconnect, restart and workspace transfer. Removing the
-server deletes it. Without a list the connection keeps its existing behavior.
-Tool names cannot restrict arguments or narrow the provider’s own OAuth grant.
+Use the smallest set of exact tool names that covers the workflow. The list
+accepts 1–80 distinct, case-sensitive MCP names, up to 128 characters each and
+4,000 characters with separators. It is stored in sorted order in the directory.
+Copy the original names from the server’s `tools` in `mcpServerList`. The
+JavaScript accessor returned by search may have a different spelling. An omitted
+list allows every current and future tool. Test a blocked operation against a
+local fixture before publishing the listing.
 
-Before rolling back beyond the first hub that enforces tool limits, withdraw
-limited listings and disable affected connections. A withdrawn listing alone
-leaves already saved connections active.
+The hub stores the selection under the new server ID before connecting.
+`addToolLimitedServer` can also take an OAuth scope request. Its separate RPC
+prevents a caller from silently creating an unrestricted connection on an older
+hub. The list follows the connection through reconnect, client changes, restarts
+and workspace transfer. Removing the server deletes its list. Changing either
+limit requires a new connection.
+
+The hub filters discovered tools before returning snapshots and checks the name
+again on every `callTool`, including package credentials. Invalid saved lists
+block every call. New or renamed tools stay unavailable until reviewed. Tool
+names cannot constrain arguments, guarantee behavior or narrow a provider grant.
+Avoid general dispatch tools when they could run unrelated operations. Check the
+provider consent separately and restrict **Usage** to reviewed code.
+
+The read-only `platform_hosted_mcp` view hides tool-limited entries from older
+directory readers. During a rollback, leave directory edits paused until the
+current writer is back. Hiding a listing cannot disable a saved connection.
+Deploy hub enforcement before enabling setup and verify every running Worker
+supports it. Before rolling back beyond that hub, disable affected connections
+and withdraw their listings. After automatic recovery, check which hub handles
+calls before resuming access.
 
 ### Optional permissions on hosted servers
 

@@ -106,7 +106,7 @@ export function AccountMcpServerAuthorizePage({
 			<AccountPageHeader
 				entity="mcp-servers"
 				title={`Authorize ${data.serverName}`}
-				description="Review where Kody is sending you before you approve access. Nothing is approved until you click Continue."
+				description="Check the provider and the access you want to share with this workspace."
 				currentHref={href}
 			/>
 			{data.error ? (
@@ -117,7 +117,7 @@ export function AccountMcpServerAuthorizePage({
 			{pending && mode ? (
 				<AccountManagementPanel
 					title="Review this connection"
-					description={`Continue opens ${pending.authorizationServerHost}. After you approve there, you come back to Kody and this server's tools become available to this organization.`}
+					description={`Continue opens ${pending.authorizationServerHost} to review access. If you leave before setup finishes, open this server under Credentials in Kody and choose Manage server, then Reconnect.`}
 				>
 					<MetadataGrid
 						items={[
@@ -152,6 +152,14 @@ export function AccountMcpServerAuthorizePage({
 						]}
 					/>
 					<p css={noteCss}>{mode.detail}</p>
+					{pending.allowedTools ? (
+						<Section
+							title="Tools allowed in Kody"
+							description="This connection can call only these tools. The provider may grant more access. Check the next screen before approving."
+						>
+							<code css={codeCss}>{pending.allowedTools.join(', ')}</code>
+						</Section>
+					) : null}
 					{pending.oauthScopes ? (
 						<Section
 							title="Requested permissions"

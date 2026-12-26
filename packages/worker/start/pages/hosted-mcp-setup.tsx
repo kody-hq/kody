@@ -19,6 +19,7 @@ export function HostedMcpSetup(props: {
 	currentHref: string
 	existingHref: string | null
 	alternateName?: string
+	checkingExisting: boolean
 	busy: boolean
 	error: string | null
 	onAdd: () => void
@@ -35,9 +36,43 @@ export function HostedMcpSetup(props: {
 			<Stack gap="lg">
 				<div css={insetCardCss}>
 					<p css={descriptionCss}>{preset.description}</p>
+					{preset.allowedTools ? (
+						<details>
+							<summary>
+								Tools allowed in Kody ({preset.allowedTools.length})
+							</summary>
+							<p css={descriptionCss}>
+								Kody only calls these tools on this connection. The provider may
+								grant more access. Check its consent screen before you continue.
+							</p>
+							<ul>
+								{preset.allowedTools.map((name) => (
+									<li key={name}>
+										<code css={mcpCodeCss}>{name}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
+					{preset.oauthScopes ? (
+						<details>
+							<summary>Requested permissions</summary>
+							<ul>
+								{preset.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={mcpCodeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 					<code css={mcpCodeCss}>{preset.url}</code>
 				</div>
-				{existingHref ? (
+				{props.checkingExisting ? (
+					<p role="status" css={descriptionCss}>
+						Checking saved connections…
+					</p>
+				) : existingHref ? (
 					<p css={descriptionCss}>
 						This server is already in your workspace. Open it to check access or
 						finish signing in.
@@ -71,7 +106,7 @@ export function HostedMcpSetup(props: {
 					</AccountManagementMessage>
 				) : null}
 				<Inline>
-					{existingHref ? (
+					{props.checkingExisting ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : (
 						<Button type="button" onClick={props.onAdd} disabled={props.busy}>

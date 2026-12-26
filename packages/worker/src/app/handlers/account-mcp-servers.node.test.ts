@@ -507,8 +507,8 @@ test('listed server adds recheck the reviewed address and revision before contac
 		hostedRevision: 1,
 	}
 	sqlite
-		.prepare(`INSERT INTO platform_hosted_mcp (name,label,url,description,visibility,oauth_scopes)
-	VALUES (?, 'Test planner', ?, 'Check write access.', 'published', 'tasks:read tasks:write')`)
+		.prepare(`INSERT INTO platform_hosted_mcp_choices (name,label,url,description,visibility,oauth_scopes,scope_set,tool_set)
+	VALUES (?, 'Test planner', ?, 'Check write access.', 'published', 'tasks:read tasks:write','tasks:read tasks:write','create_task list_tasks')`)
 		.run(params.name, params.url)
 	mockModule.addMcpServer.mockClear()
 	for (const change of [
@@ -523,18 +523,25 @@ test('listed server adds recheck the reviewed address and revision before contac
 	}
 	expect(mockModule.addMcpServer).not.toHaveBeenCalled()
 	// Stale or untrusted form fields cannot override the reviewed list.
-	const form = { ...params, oauthScopes: ['publish'] }
+	const form = {
+		...params,
+		oauthScopes: ['publish'],
+		allowedTools: ['delete_task'],
+	}
 	const added = await addAccountMcpServer(form)
 	expect(added.status).toBe(200)
 	expect(added.data).toMatchObject({ ok: true, selectedServerId: 'server-2' })
 	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
 	expect(mockModule.addMcpServer.mock.calls[0]?.[0].bearerToken).toBeUndefined()
 	expect(mockModule.addMcpServer).toHaveBeenCalledWith(
-		expect.objectContaining({ oauthScopes: ['tasks:read', 'tasks:write'] }),
+		expect.objectContaining({
+			oauthScopes: ['tasks:read', 'tasks:write'],
+			allowedTools: ['create_task', 'list_tasks'],
+		}),
 	)
 	sqlite
 		.prepare(
-			"UPDATE platform_hosted_mcp SET oauth_scopes = 'tasks:read', revision = revision + 1 WHERE name = ?",
+			"UPDATE platform_hosted_mcp_choices SET oauth_scopes = 'tasks:read', scope_set = 'tasks:read', revision = revision + 1 WHERE name = ?",
 		)
 		.run(params.name)
 	expect((await addAccountMcpServer(params)).status).toBe(409)
@@ -991,7 +998,7 @@ test('the add capability resolves a reviewed reference without a caller URL or s
 	const args = { name: 'work-tasks', hosted: { name, revision: 3 } }
 	sqlite
 		.prepare(
-			"INSERT INTO platform_hosted_mcp (name,label,url,description,visibility,revision,oauth_scopes) VALUES (?, 'Task lists',?,'Choose your workspace.','published',3,'lists:read')",
+			"INSERT INTO platform_hosted_mcp_choices (name,label,url,description,visibility,revision,oauth_scopes,scope_set) VALUES (?, 'Task lists',?,'Choose your workspace.','published',3,'lists:read','lists:read')",
 		)
 		.run(name, url)
 	mockModule.addMcpServer.mockClear()
@@ -1015,7 +1022,9 @@ test('the add capability resolves a reviewed reference without a caller URL or s
 		}),
 	)
 	sqlite
-		.prepare("UPDATE platform_hosted_mcp SET visibility='draft' WHERE name=?")
+		.prepare(
+			"UPDATE platform_hosted_mcp_choices SET visibility='draft' WHERE name=?",
+		)
 		.run(name)
 	await expect(add(args)).rejects.toThrow(/listing changed/)
 	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)

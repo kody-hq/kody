@@ -398,6 +398,21 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 									? `${discoveredCount} discovered`
 									: 'Available once connected',
 					},
+					...(server.allowedTools
+						? [
+								{
+									label: 'Tools allowed in Kody',
+									value:
+										server.allowedTools.length > 0 ? (
+											<code css={mcpCodeCss}>
+												{server.allowedTools.join(', ')}
+											</code>
+										) : (
+											'No tools allowed. The saved tool list is invalid. Add a new connection.'
+										),
+								},
+							]
+						: []),
 					...(server.oauthScopes
 						? [
 								{
@@ -439,8 +454,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			{server.state === 'authenticating' && !server.authUrl ? (
 				<div css={getAccentCalloutCss()}>
 					<AccountManagementMessage tone="info">
-						Authorization needed. Click Reconnect to create a new authorization
-						link. You may need to approve access once more.
+						Sign-in is incomplete. Choose Reconnect for a new link, then review
+						the permissions again.
 					</AccountManagementMessage>
 				</div>
 			) : null}
@@ -448,8 +463,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			{server.authUrl && needsAuthorization ? (
 				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
 					<p css={{ margin: 0, color: colors.text }}>
-						Authorization needed. Approve access before this server&apos;s tools
-						become available.
+						Choose Authorize to review access. If you already tried signing in
+						and got stuck, choose Reconnect for a new link.
 					</p>
 					<div>
 						<Button

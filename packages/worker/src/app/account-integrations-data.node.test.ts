@@ -613,7 +613,7 @@ test('a hosted service can fill an explicit MCP need while generic needs and OAu
 	}
 	await db
 		.prepare(
-			"INSERT INTO platform_hosted_mcp (name,label,url,description,visibility) VALUES (?,?,?,?,'draft')",
+			"INSERT INTO platform_hosted_mcp_choices (name,label,url,description,visibility) VALUES (?,?,?,?,'draft')",
 		)
 		.bind(preset.name, preset.label, preset.url, preset.description)
 		.run()
@@ -640,7 +640,7 @@ test('a hosted service can fill an explicit MCP need while generic needs and OAu
 	expect(missing.searchParams.has('url')).toBe(false)
 	await db
 		.prepare(
-			"UPDATE platform_hosted_mcp SET visibility='published',revision=revision+1 WHERE name=?",
+			"UPDATE platform_hosted_mcp_choices SET visibility='published',revision=revision+1 WHERE name=?",
 		)
 		.bind(provider)
 		.run()

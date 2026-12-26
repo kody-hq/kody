@@ -144,6 +144,7 @@ export function AccountMcpServersPage({
 				error,
 				hasRefreshToken,
 				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -157,6 +158,7 @@ export function AccountMcpServersPage({
 				error,
 				hasRefreshToken,
 				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -406,8 +408,14 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
+	const checkingExisting =
+		statusPending && servers.some((item) => item.url === hostedPreset?.url)
 	const hosted = creating
-		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
+		? resolveHostedMcpSetup(
+				prefill,
+				hostedPreset,
+				checkingExisting ? [] : servers,
+			)
 		: undefined
 	if (
 		creating &&
@@ -454,10 +462,8 @@ export function AccountMcpServersPage({
 							: null
 					}
 					alternateName={alternateName}
-					busy={
-						isMutating ||
-						Boolean(preset.oauthScopes && servers.length && statusPending)
-					}
+					busy={isMutating}
+					checkingExisting={checkingExisting}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>
 						void submitServer({

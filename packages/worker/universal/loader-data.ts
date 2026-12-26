@@ -2410,6 +2410,7 @@ type AccountMcpServerListItem = {
 	error: string | null
 	hasRefreshToken: boolean
 	oauthScopes?: McpOAuthScopeSummary
+	allowedTools?: Array<string>
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string
@@ -2453,6 +2454,7 @@ export type McpServerAuthorizeLoaderData = {
 		authorizationServerHost: string
 		clientMode: McpOAuthClientMode
 		oauthScopes?: Array<string>
+		allowedTools?: Array<string>
 		csrfToken: string
 	} | null
 	error: string | null

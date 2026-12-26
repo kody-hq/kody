@@ -34,6 +34,7 @@ import {
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { mcpOAuthScopesSchema } from './oauth-scopes.ts'
+import { mcpAllowedToolsSchema } from './tool-limit.ts'
 import { mcpOAuthAttemptActorFromIds } from './oauth-attempt.ts'
 import { scheduleMcpServerFaviconFill } from './mcp-server-favicon.ts'
 import { deleteMcpServerLogoAsset } from './mcp-server-logo.ts'
@@ -233,6 +234,7 @@ export async function addMcpServer(input: {
 	 */
 	bearerToken?: string | null
 	oauthScopes?: Array<string>
+	allowedTools?: Array<string>
 	/** Reviewed directory name for package matching. Never infer it from a local alias. */
 	hostedProvider?: string
 	waitUntil?: (promise: Promise<unknown>) => void
@@ -253,6 +255,13 @@ export async function addMcpServer(input: {
 		)
 	}
 	const headers = mcpServerAuthorizationHeaders(tokenValidation.authorization)
+	if (
+		input.allowedTools !== undefined &&
+		!mcpAllowedToolsSchema.safeParse(input.allowedTools).success
+	)
+		throw new McpCallerError(
+			'Provide a non-empty list of distinct MCP tool names.',
+		)
 	if (input.oauthScopes !== undefined) {
 		if (headers)
 			throw new McpCallerError(
@@ -311,10 +320,11 @@ export async function addMcpServer(input: {
 			}),
 			...(headers ? { headers } : {}),
 			...(input.oauthScopes ? { oauthScopes: input.oauthScopes } : {}),
+			...(input.allowedTools ? { allowedTools: input.allowedTools } : {}),
 		})
 	} catch (error) {
-		// A rejected registration can already have written its scope limit.
-		if (input.oauthScopes) await rollback()
+		// A rejected registration can already have written its limits.
+		if (input.oauthScopes || input.allowedTools) await rollback()
 		const message = getErrorMessage(error)
 		throw new Error(`Unable to connect to MCP server: ${message}`)
 	}
