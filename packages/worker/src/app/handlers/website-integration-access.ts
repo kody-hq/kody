@@ -9,6 +9,8 @@ import {
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
+import type { AuthorizedAppReuse } from '#worker/integrations/connection-sign-in.ts'
+import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	findOauthAppReusedByConfig,
@@ -38,6 +40,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 	action: string
 	/** Check one connection (grants count); omit for org-wide app config. */
 	connectionName?: string
+	credentialId?: string
 	denialHint?: string
 }) {
 	const request = input.user.request
@@ -50,11 +53,13 @@ export async function requireWebsiteIntegrationPermission(input: {
 			if (!(error instanceof AuthorizationError)) throw error
 		}
 		const orgId = request.org.id
-		const credentialId = await findIntegrationCredentialId({
-			env: input.env,
-			userId: orgId,
-			name: input.connectionName,
-		})
+		const credentialId =
+			input.credentialId ??
+			(await findIntegrationCredentialId({
+				env: input.env,
+				userId: orgId,
+				name: input.connectionName,
+			}))
 		await authorize(
 			{ env: input.env, request },
 			input.permission,
@@ -87,32 +92,33 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	user: WebsiteUser
 	config: OauthAppConfigInput
 	appSlug?: string | null
-	clientSecret?: string | null
-}) {
+	writesClientSecret: boolean
+}): Promise<AuthorizedAppReuse | undefined> {
 	const denialHint =
 		'To use your own account, choose Connect your own account on the organization’s OAuth app. If there is no app yet, ask an Owner to set one up.'
-	if (!input.clientSecret?.trim()) {
+	if (!input.writesClientSecret) {
+		const connectionName = canonicalIntegrationName(input.config.name)
+		const target = await readIntegrationConnectTarget({
+			db: input.env.APP_DB,
+			userId: input.user.request.org.id,
+			name: connectionName,
+		})
 		const reused = await findOauthAppReusedByConfig({
 			env: input.env,
 			userId: input.user.request.org.id,
 			config: input.config,
 			appSlug: input.appSlug,
+			preferredSlug: target?.appSlug ?? undefined,
 		})
 		if (reused) {
-			const connectionName = canonicalIntegrationName(input.config.name)
-			const existing = await findIntegrationCredentialId({
-				env: input.env,
-				userId: input.user.request.org.id,
-				name: connectionName,
-			})
-			if (!existing) {
+			if (!target) {
 				await requireWebsiteCreatePermission({
 					env: input.env,
 					user: input.user,
 					permission: 'integration:create',
 					action: 'add connections',
 				})
-				return
+				return { app: reused, target }
 			}
 			await requireWebsiteIntegrationPermission({
 				env: input.env,
@@ -120,9 +126,10 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 				permission: 'integration:write',
 				action: 'replace this connection',
 				connectionName,
+				credentialId: target.credentialId,
 				denialHint,
 			})
-			return
+			return { app: reused, target }
 		}
 	}
 	await requireWebsiteIntegrationPermission({

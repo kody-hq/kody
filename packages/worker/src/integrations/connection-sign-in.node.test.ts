@@ -2,6 +2,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -205,6 +206,38 @@ test.each(['new', 'sole owner', 'unused app', 'unchanged match'])(
 	},
 )
 
+test.each([
+	['flow', 'device'],
+	['use_pkce', 0],
+	['scope_separator', ','],
+	['extra_authorize_params_json', '{"prompt":"login"}'],
+	['auth_failure_detection_json', '{"json":{"equals":{"error":"expired"}}}'],
+	['label', 'Work'],
+	['provider', 'other'],
+] as const)(
+	'rotating a secret cannot overwrite a concurrent %s edit with the same timestamp',
+	async (field, value) => {
+		const { input, db, sqlite, snapshot } = harness()
+		await persistConnectOauthTokens(input)
+		const batch = db.batch.bind(db)
+		let edited: ReturnType<typeof snapshot> | undefined
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			sqlite.prepare(`UPDATE user_oauth_apps SET ${field} = ?`).run(value)
+			edited = snapshot()
+			return batch(statements)
+		})
+		await expect(
+			persistConnectOauthTokens({
+				...input,
+				clientSecret: 'rotated-test-secret',
+			}),
+		).rejects.toThrow(IntegrationConnectConflictError)
+		expect(edited).toBeDefined()
+		expect(snapshot()).toEqual(edited)
+		expect(emit).toHaveBeenCalledTimes(1)
+	},
+)
+
 test('a lost device write response clears prior trouble once and preserves a later failure', async () => {
 	const { input, db, snapshot, sqlite } = harness()
 	await persistConnectOauthTokens(input)
@@ -395,6 +428,244 @@ test('a device-only settings edit keeps the requested scopes unless explicitly c
 	})
 	await service.upsertIntegration({ ...save, deviceScopes: [] })
 	expect(snapshot().connections[0]?.scopes_json).toBe('[]')
+})
+
+test('a lost reconnect response leaves one replacement audit and one success notification', async () => {
+	const { input, db, sqlite, snapshot } = harness()
+	await persistConnectOauthTokens(input)
+	const previous = snapshot().connections[0]
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockClear()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('response lost after commit')
+	})
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect(emit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId: handle.userId,
+			integration: expect.objectContaining({
+				name: input.provider,
+				lane: 'user',
+				scopes: input.scopes,
+			}),
+		}),
+	)
+	const rows = sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all()
+	expect(rows).toHaveLength(1)
+	const audit = JSON.parse(String(rows[0]?.payload_json)) as {
+		detailsJson: string
+	}
+	expect(audit).toMatchObject({
+		action: 'credential.value_replaced',
+		orgId: handle.userId,
+		resourceId: previous?.id,
+	})
+	expect(JSON.parse(audit.detailsJson)).toEqual({
+		fields: ['value'],
+		credentialKind: 'integration',
+		name: input.provider,
+	})
+	expect(JSON.stringify(rows)).not.toContain('late-token')
+	await storeDevicePendingSession({ ...handle, session: approved })
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect(
+		sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all(),
+	).toEqual(rows)
+	expect(snapshot().connections[0]?.oauth_grant_version).toBe(2)
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 0,
+		remaining: 0,
+	})
+	const delivered = await input.env.AUDIT_DB.prepare(
+		"SELECT resource_id FROM org_audit_events WHERE org_id=? AND action='credential.value_replaced'",
+	)
+		.bind(handle.userId)
+		.all()
+	expect(delivered.results).toEqual([{ resource_id: previous?.id }])
+})
+
+test('a failed replacement audit rolls back the grant and receipt together', async () => {
+	const { input, sqlite, snapshot, db } = harness()
+	await persistConnectOauthTokens(input)
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockClear()
+	const before = snapshot()
+	sqlite.exec(`CREATE TRIGGER stop_audit BEFORE INSERT ON org_audit_outbox
+		WHEN json_extract(NEW.payload_json,'$.action')='credential.value_replaced'
+		BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;`)
+	await expect(poll()).resolves.toMatchObject({ status: 'persist_failed' })
+	expect(snapshot()).toEqual(before)
+	expect(
+		await readDeviceCompletion(
+			db,
+			await deviceCompletionKey(handle.userId, handle.sessionId),
+		),
+	).toBeNull()
+	expect(emit).not.toHaveBeenCalled()
+	sqlite.exec('DROP TRIGGER stop_audit')
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(emit).toHaveBeenCalledTimes(1)
+})
+
+test.each(['device', 'browser'])(
+	'%s approval still publishes success if the first post-commit connection read fails',
+	async (kind) => {
+		const { input, db } = harness()
+		const device = kind === 'device' ? await prepareDevice(input) : null
+		if (device)
+			await storeDevicePendingSession({
+				...device.handle,
+				session: device.approved,
+			})
+		const batch = db.batch.bind(db)
+		const prepare = db.prepare.bind(db)
+		let unavailable = false
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			const results = await batch(statements)
+			unavailable = true
+			return results
+		})
+		vi.spyOn(db, 'prepare').mockImplementation((query) => {
+			if (unavailable && query.includes('i.id AS connection_id')) {
+				unavailable = false
+				throw new Error('post-commit lookup unavailable')
+			}
+			return prepare(query)
+		})
+		if (device) {
+			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
+			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
+		} else {
+			await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+				'post-commit lookup unavailable',
+			)
+		}
+		expect(unavailable).toBe(false)
+		expect(emit).toHaveBeenCalledTimes(1)
+	},
+)
+
+test('a retry of a pending success reuses the event ID and timestamp without another grant', async () => {
+	const { input, db, snapshot } = harness()
+	const { poll, approved, handle, fetchImpl } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockRejectedValueOnce(new Error('could not reach subscriptions'))
+	await expect(poll()).resolves.toMatchObject({
+		status: 'persist_failed',
+		httpStatus: 503,
+	})
+	const key = await deviceCompletionKey(handle.userId, handle.sessionId)
+	const pending = await readDeviceCompletion(db, key)
+	expect(pending?.notification).toMatchObject({
+		eventId: expect.any(String),
+		credentialId: snapshot().connections[0]?.id,
+		leaseUntil: 0,
+	})
+	const saved = snapshot()
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(snapshot()).toEqual(saved)
+	expect(fetchImpl).not.toHaveBeenCalled()
+	expect(emit).toHaveBeenCalledTimes(2)
+	expect(emit.mock.calls[1]).toEqual(emit.mock.calls[0])
+	expect(await readDeviceCompletion(db, key)).toEqual({
+		refreshTokenSaved: false,
+	})
+})
+
+test.each(['new grant', 'new failure', 'deleted', 'replaced at same time'])(
+	'a late notification skips a superseded connection (%s)',
+	async (change) => {
+		const { input, sqlite, snapshot } = harness()
+		const { poll, approved, handle } = await prepareDevice(input)
+		await storeDevicePendingSession({ ...handle, session: approved })
+		emit.mockRejectedValueOnce(new Error('temporarily offline'))
+		await expect(poll()).resolves.toMatchObject({ status: 'persist_failed' })
+		if (change === 'new grant') await persistConnectOauthTokens(input)
+		if (change === 'new failure')
+			sqlite.exec(
+				"UPDATE user_integrations SET auth_failed_at='2026-12-26T00:00:00.000Z'",
+			)
+		if (change === 'deleted') sqlite.exec('DELETE FROM user_integrations')
+		if (change === 'replaced at same time')
+			sqlite.exec("UPDATE user_integrations SET id='another-connection'")
+		emit.mockClear()
+		const prior = snapshot()
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(emit).not.toHaveBeenCalled()
+		expect(snapshot()).toEqual(prior)
+	},
+)
+
+test('a damaged receipt does not let a poll reapply an approval', async () => {
+	const { input, sqlite, snapshot } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	emit.mockRejectedValueOnce(new Error('delivery unavailable'))
+	await expect(poll()).resolves.toMatchObject({ status: 'persist_failed' })
+	const saved = snapshot()
+	sqlite.exec(
+		"UPDATE oauth_authorization_code_claims SET claim_id='device-access:broken'",
+	)
+	await expect(poll()).resolves.toMatchObject({
+		status: 'persist_failed',
+		httpStatus: 503,
+	})
+	expect(snapshot()).toEqual(saved)
+	expect(
+		(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+	).toBeTruthy()
+	expect(emit).toHaveBeenCalledTimes(1)
+})
+
+test('an interrupted notification lease can recover after expiry but cannot acknowledge another poll', async () => {
+	const { input, sqlite, db } = harness()
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	emit.mockImplementationOnce(async () => {
+		started.resolve()
+		await release.promise
+		return []
+	})
+	const first = poll()
+	await started.promise
+	try {
+		await expect(poll()).resolves.toMatchObject({
+			status: 'authorization_pending',
+		})
+		expect(emit).toHaveBeenCalledTimes(1)
+		const key = await deviceCompletionKey(handle.userId, handle.sessionId)
+		const pending = await readDeviceCompletion(db, key)
+		expect(pending?.notification?.leaseUntil).toBeGreaterThan(Date.now())
+		sqlite
+			.prepare(
+				'UPDATE oauth_authorization_code_claims SET claim_id=? WHERE code_hash=?',
+			)
+			.run(
+				`device-access:${pending?.notification?.eventId}:1:${pending?.notification?.credentialId}`,
+				key,
+			)
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(emit).toHaveBeenCalledTimes(2)
+		expect(emit.mock.calls[1]).toEqual(emit.mock.calls[0])
+	} finally {
+		release.resolve()
+	}
+	await first
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(emit).toHaveBeenCalledTimes(2)
 })
 
 test('an unavailable metadata lookup after commit cannot fail a completed sign-in', async () => {

@@ -174,10 +174,13 @@ const mockModule = vi.hoisted(() => ({
 		})),
 	),
 	upsertIntegration: vi.fn<typeof IntegrationsService.upsertIntegration>(
-		async (input) => ({
-			...input.config,
-			name: String(input.config.name).toLowerCase(),
-		}),
+		async (input) => {
+			input.signIn?.onCommitted?.()
+			return {
+				...input.config,
+				name: String(input.config.name).toLowerCase(),
+			}
+		},
 	),
 	upsertOauthAppWithoutConnection: vi.fn<
 		typeof IntegrationsService.upsertOauthAppWithoutConnection
@@ -209,13 +212,16 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => null),
 	upsertPlatformIntegration: vi.fn<
 		typeof IntegrationsService.upsertPlatformIntegration
-	>(async (input) => ({
-		name: String(input.name ?? input.platformAppSlug).toLowerCase(),
-		tokenUrl: 'https://example.com/oauth/token',
-		flow: 'confidential',
-		clientId: 'platform-client-id',
-		platform: true,
-	})),
+	>(async (input) => {
+		input.signIn?.onCommitted?.()
+		return {
+			name: String(input.name ?? input.platformAppSlug).toLowerCase(),
+			tokenUrl: 'https://example.com/oauth/token',
+			flow: 'confidential',
+			clientId: 'platform-client-id',
+			platform: true,
+		}
+	}),
 	getPlatformOauthAppClientSecret: vi.fn<
 		typeof platformApps.getPlatformOauthAppClientSecret
 	>(async () => null),

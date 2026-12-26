@@ -1,5 +1,8 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import type { ConnectionSignIn } from './connection-sign-in.ts'
+import {
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -581,18 +584,30 @@ export async function upsertIntegration(
 			existing.app.clientId !== config.clientId),
 	)
 
-	const { appSlug, signInApp } = await resolveOrCreateOauthApp({
-		env: input.env,
-		userId: input.userId,
-		config: appConfig,
-		deferAppWrite: Boolean(input.signIn),
-		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
-		appSlug: input.appSlug,
-		connecting: input.connecting,
-		clientSecret: input.clientSecret,
-		resetRefreshToken,
-		authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
-	})
+	// Reuse is an authorization decision. Do not resolve it a second time
+	// after the provider call or fall back to creating or editing an app.
+	const reuse = input.signIn?.reuseApp
+	if (
+		reuse &&
+		(input.clientSecret?.trim() ||
+			input.logoBase64 !== undefined ||
+			(input.appSlug && canonicalizeOauthAppSlug(input.appSlug) !== reuse.slug))
+	)
+		throw new IntegrationConnectConflictError()
+	const { appSlug, signInApp } = reuse
+		? { appSlug: reuse.slug, signInApp: { previous: reuse } }
+		: await resolveOrCreateOauthApp({
+				env: input.env,
+				userId: input.userId,
+				config: appConfig,
+				deferAppWrite: Boolean(input.signIn),
+				existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+				appSlug: input.appSlug,
+				connecting: input.connecting,
+				clientSecret: input.clientSecret,
+				resetRefreshToken,
+				authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
+			})
 
 	// Repoint only after clearing the old app's refresh token. In-place app
 	// edits instead clear it atomically with the app write.
@@ -651,7 +666,12 @@ export async function upsertIntegration(
 		)
 	}
 
-	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
+	if (
+		!reuse &&
+		existing &&
+		existing.lane === 'user' &&
+		existing.app.slug !== appSlug
+	) {
 		await deleteOauthAppIfNoConnections({
 			env: input.env,
 			userId: input.userId,
@@ -661,13 +681,14 @@ export async function upsertIntegration(
 
 	if (existing && input.logoBase64 !== undefined)
 		await input.authorizeAppWrite?.()
-	await applyUserOauthAppLogoWrite({
-		env: input.env,
-		userId: input.userId,
-		slug: appSlug,
-		logoBase64: input.logoBase64,
-		waitUntil: input.waitUntil,
-	})
+	if (!reuse)
+		await applyUserOauthAppLogoWrite({
+			env: input.env,
+			userId: input.userId,
+			slug: appSlug,
+			logoBase64: input.logoBase64,
+			waitUntil: input.waitUntil,
+		})
 
 	const saved = await getIntegration({
 		env: input.env,
@@ -1503,6 +1524,7 @@ export async function findOauthAppReusedByConfig(input: {
 	userId: string
 	config: OauthAppConfigInput
 	appSlug?: string | null
+	preferredSlug?: string
 }): Promise<UserOauthApp | null> {
 	let config: OauthAppWriteConfig
 	try {
@@ -1515,6 +1537,7 @@ export async function findOauthAppReusedByConfig(input: {
 		userId: input.userId,
 		config,
 		appSlug: input.appSlug,
+		preferredSlug: input.preferredSlug,
 	})
 }
 
@@ -1606,6 +1629,7 @@ async function resolveOrCreateOauthApp(input: {
 				: undefined
 		const row = buildRow(slug, app)
 		if (reuse && app) {
+			row.provider = app.provider
 			row.api_base_url = app.apiBaseUrl
 			row.flow = app.flow
 			row.use_pkce = app.usePkce == null ? null : Number(app.usePkce)

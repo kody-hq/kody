@@ -173,18 +173,28 @@ token response arrives. Changes during the browser approval can therefore be
 part of that snapshot. Device sign-ins take the snapshot when authorization
 starts. Pinned connections use the same provider scope check as other sign-ins.
 
-One D1 batch saves app changes, connection settings and the encrypted grant. An
-existing connection must still match the snapshot's identity, grant version, app
-references, requested scopes, hosts, account label and description. The guard
-also checks member ownership where applicable. A new connection requires the
-name to remain available. When using a workspace app, the first write also
-rechecks its slug, timestamps, client ID, endpoints and exchange style. A new
-app requires a free slug. An in-place rewrite that depends on being the sole
-connection stops if another connection has attached to that app. An explicit
-secret for a matching app can still update the shared credential. A conflict
-aborts the save without emitting a success event. For a device-only client,
-omitting scopes on a settings edit keeps the previous request. An explicit empty
-list clears it.
+One D1 batch saves app changes, connection settings and the encrypted grant.
+When an audited sign-in replaces an access token, the same batch adds the
+replacement event to the organization audit outbox. An existing connection must
+still match the snapshot's identity, grant version, app references, requested
+scopes, hosts, account label and description. The guard also checks member
+ownership where applicable. A new connection requires the name to remain
+available.
+
+A website sign-in authorized to reuse a workspace app keeps the approved app and
+connection snapshot through the provider check. It cannot create, edit or remove
+an app. The first write checks the app's slug, timestamps, client ID, endpoints,
+provider, label, flow, PKCE, exchange style, scope separator, extra
+authorization parameters and failure detection rule. An edit within the same
+millisecond can therefore still cause a conflict. A new app requires a free
+slug. A rewrite that depends on being the sole connection stops if another
+connection has attached. Replacing a shared client secret on the website
+requires permission to edit the organization's apps.
+
+A conflict aborts the save without emitting a success event. Browser sign-ins
+attempt success notification after a commit even if reading back the saved
+configuration fails. For a device-only client, omitting scopes on a settings
+edit keeps the previous request. An explicit empty list clears it.
 
 ### Host-side token refresh
 
@@ -366,14 +376,18 @@ stores token ciphertext and upserts app + connection.
   (`invalid_session`, HTTP 409).
 - A successful device save records a one-hour completion marker in the same D1
   batch, keyed by a hash of the owner and session in a separate namespace in
-  `oauth_authorization_code_claims`. The marker records only whether a refresh
-  token was saved. A receipt normally replaces the sensitive payload in KV. If
-  that write or the response is lost, a matching sealed session can recover its
-  own committed result without rewriting credentials or repeating the success
-  event. An approved session still in KV can confirm its earlier commit even
-  after the provider code expires. A missing session or expired marker cannot be
-  used for this recovery. The guarded token write also clears prior sign-in
-  failures, so recovering a lost response never clears a later failure.
+  `oauth_authorization_code_claims`. The marker records whether a refresh token
+  was saved. Until success notification finishes it also holds the event ID, the
+  connection ID and a 30-second delivery lease. A retry after an interruption
+  uses the original time and event ID for package idempotency. Concurrent polls
+  wait for the lease holder. Recovery skips notifications for a superseded,
+  failed or deleted grant. Earlier completed markers need no notification.
+- A receipt normally replaces the sensitive payload in KV. If that write or the
+  response is lost, a matching sealed session can recover its committed result
+  without rewriting credentials. An approved session still in KV can confirm its
+  earlier commit even after the provider code expires. A missing session or
+  expired marker cannot be used for this recovery. The guarded token write
+  clears prior sign-in failures, so recovery never clears a later failure.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

@@ -35,6 +35,8 @@ import {
 } from './connection-sign-in.ts'
 import {
 	credentialAuditActions,
+	credentialAuditEvent,
+	type CredentialAuditChange,
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
@@ -131,8 +133,25 @@ export async function persistIntegrationTokens(input: {
 		refreshTokenEncrypted,
 		refreshPolicy: input.refreshPolicy,
 	}
+	const replacement: CredentialAuditChange | null =
+		input.audit && previous?.hasAccessToken
+			? {
+					orgId: input.userId,
+					credential: {
+						id: previous.credentialId,
+						kind: 'integration',
+						name: input.name,
+					},
+					action: credentialAuditActions.valueReplaced,
+					details: { fields: ['value'] },
+				}
+			: null
 	if (input.writeConnection) {
 		await input.writeConnection({
+			replacementAudit:
+				input.audit && replacement
+					? { audit: input.audit, event: credentialAuditEvent(replacement) }
+					: undefined,
 			...fields,
 			target: previous,
 			grantedScopes: input.grantedScopes ?? null,
@@ -152,17 +171,8 @@ export async function persistIntegrationTokens(input: {
 		}
 		if (!written) throw new IntegrationConnectConflictError()
 	}
-	if (input.audit && previous?.hasAccessToken) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: {
-				id: previous.credentialId,
-				kind: 'integration',
-				name: input.name,
-			},
-			action: credentialAuditActions.valueReplaced,
-			details: { fields: ['value'] },
-		})
+	if (!input.writeConnection && replacement) {
+		await recordCredentialAudit(input.audit, replacement)
 	}
 }
 

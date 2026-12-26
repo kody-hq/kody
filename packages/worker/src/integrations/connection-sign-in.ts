@@ -2,6 +2,17 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { GrantedScopes } from './granted-scopes.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { IntegrationConnectTarget } from './repo.ts'
+import type { UserOauthApp } from './types.ts'
+import type {
+	OrgAuditWriter,
+	OrgAuditOutboxEvent,
+} from '#worker/orgs/org-audit.ts'
+
+/** Permission to attach this connection to this exact app, without editing it. */
+export type AuthorizedAppReuse = {
+	app: UserOauthApp
+	target: IntegrationConnectTarget | null
+}
 
 export class IntegrationConnectConflictError extends McpCallerError {
 	constructor() {
@@ -14,6 +25,10 @@ export type ConnectionSignIn = {
 	userId: string
 	name: string
 	target: IntegrationConnectTarget | null
+	reuseApp?: UserOauthApp
+	replacementAudit?: { audit: OrgAuditWriter; event: OrgAuditOutboxEvent }
+	/** Marks the durable write before optional follow-up reads. */
+	onCommitted?: () => void
 	/** Present only for the host's device completion batch. */
 	deviceCompletionKey?: string
 	accessTokenEncrypted: string

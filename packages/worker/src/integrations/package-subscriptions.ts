@@ -159,6 +159,7 @@ async function loadMatchingAuthSubscriptions(input: {
 }
 
 async function dispatchIntegrationAuthSubscriptionEvents(input: {
+	credentialId?: string
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	eventId: string
@@ -168,11 +169,13 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	const credentialId = await findIntegrationCredentialId({
-		env: input.env,
-		userId: ownerIdFromStored(input.userId),
-		name: input.integrationName,
-	})
+	const credentialId =
+		input.credentialId ??
+		(await findIntegrationCredentialId({
+			env: input.env,
+			userId: ownerIdFromStored(input.userId),
+			name: input.integrationName,
+		}))
 	const { subscriptions, discoveryErrors } =
 		await loadMatchingAuthSubscriptions({
 			env: input.env,
@@ -298,6 +301,7 @@ export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
  * storage.
  */
 export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: {
+	credentialId?: string
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	eventId: string
@@ -320,6 +324,7 @@ export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: 
 		env: input.env,
 		userId: input.userId,
 		eventId: input.eventId,
+		credentialId: input.credentialId,
 		topic: integrationAuthSucceededTopic,
 		eventPayload: buildSucceededEventPayload({
 			baseUrl,

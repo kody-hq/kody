@@ -13,16 +13,24 @@ import {
 } from './connection-sign-in.ts'
 import {
 	deviceCompletionKey,
+	deliverDeviceNotification,
 	readDeviceCompletion,
 } from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
 import { upsertIntegration, getIntegration } from './service.ts'
 
 test('D1 fences the client settings, connection and encrypted grant in a single batch', async () => {
-	const { APP_DB: db, TEST_MIGRATIONS: migrations } = env as Env & {
+	const {
+		APP_DB: db,
+		AUDIT_DB: auditDb,
+		TEST_MIGRATIONS: migrations,
+		TEST_AUDIT_MIGRATIONS: auditMigrations,
+	} = env as Env & {
 		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
 	}
 	await applyD1Migrations(db, migrations)
+	await applyD1Migrations(auditDb, auditMigrations)
 	const userId = ownerIdFromStored('review')
 	const fixture = {
 		APP_DB: db,
@@ -60,6 +68,14 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 			})
 		return persistConnectedGrant({
 			...target,
+			audit: {
+				appDb: db,
+				db: auditDb,
+				actorUserId: 'test-user',
+				actorUsername: null,
+				credentialId: null,
+				credentialKind: null,
+			},
 			connectTarget,
 			app: { provider: name, tokenUrl },
 			writeConnection,
@@ -72,6 +88,20 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	const approved = await deviceCompletionKey(userId, 'approved')
 	const blocked = await deviceCompletionKey(userId, 'blocked')
 	await save(first, 'old-client', 'list', approved)
+	const receipt = await readDeviceCompletion(db, approved)
+	if (!receipt?.notification) throw new Error('Missing pending event')
+	expect(receipt.refreshTokenSaved).toBe(true)
+	const delivered: Array<string> = []
+	const send = async (event: { eventId: string }) => {
+		delivered.push(event.eventId)
+	}
+	expect(await deliverDeviceNotification(db, approved, receipt, send)).toBe(
+		true,
+	)
+	expect(await deliverDeviceNotification(db, approved, receipt, send)).toBe(
+		true,
+	)
+	expect(delivered).toEqual([receipt.notification.eventId])
 	expect(await readDeviceCompletion(db, approved)).toEqual({
 		refreshTokenSaved: true,
 	})
@@ -105,4 +135,19 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	)
 	expect(await resolveIntegrationRefreshToken(target)).toBeNull()
 	expect((await snapshot())?.grantVersion).toBe(2)
+	const audits = await auditDb
+		.prepare(
+			"SELECT resource_id FROM org_audit_events WHERE org_id=? AND action='credential.value_replaced'",
+		)
+		.bind(userId)
+		.all()
+	expect(audits.results).toEqual([{ resource_id: prior?.credentialId }])
+	expect(
+		(
+			await db
+				.prepare('SELECT id FROM org_audit_outbox WHERE org_id=?')
+				.bind(userId)
+				.all()
+		).results,
+	).toEqual([])
 })

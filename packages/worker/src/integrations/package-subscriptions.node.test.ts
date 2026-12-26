@@ -275,6 +275,7 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 		userId: ownerIdFromStored('user-1'),
 		orgSlug: 'ada',
 		eventId: 'event-4',
+		credentialId: 'saved-connection',
 		occurredAt: '2026-08-18T18:00:00.000Z',
 		integration,
 		source: 'refresh',
@@ -286,6 +287,7 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 			savedPackage,
 			topic: integrationAuthSucceededTopic,
 			idempotencyKey: `integration-auth-succeeded:event-4:package-1`,
+			audience: { resource: { type: 'credential', id: 'saved-connection' } },
 			source: 'integrations',
 			params: {
 				event: integrationAuthSucceededTopic,

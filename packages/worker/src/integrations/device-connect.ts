@@ -14,8 +14,15 @@ import {
 } from '#worker/integrations/service.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
+import type { AuthorizedAppReuse } from './connection-sign-in.ts'
+import {
+	dispatchIntegrationAuthSucceededSubscriptionEvents,
+	type IntegrationAuthConnection,
+} from './package-subscriptions.ts'
 import {
 	deviceCompletionKey,
+	deliverDeviceNotification,
+	type DeviceNotification,
 	readDeviceCompletion,
 } from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
@@ -77,7 +84,9 @@ export type DeviceConnectPollInput = {
 	fetchImpl?: typeof fetch
 	nowMs?: number
 	/** Re-checks the caller may still persist this session right before tokens land. */
-	authorizePersist?: (session: DevicePollSuccess['session']) => Promise<void>
+	authorizePersist?: (
+		session: DevicePollSuccess['session'],
+	) => Promise<AuthorizedAppReuse | void>
 }
 
 type DeviceConnectPollApproved = {
@@ -286,6 +295,58 @@ async function discardSession(input: {
 	}
 }
 
+/** Only a still-current grant can announce success to its subscribers. */
+async function notifyDeviceSignIn(
+	input: DeviceConnectPollInput,
+	session: DevicePollSuccess['session'],
+	name: string,
+	event: DeviceNotification,
+) {
+	const { env, request } = input
+	const target = session.connectTarget
+	const row = await env.APP_DB.prepare(
+		`SELECT account_label, description, provider, connected_at, token_refreshed_at
+		FROM user_integrations WHERE user_id=? AND name=?
+			AND deleted_at IS NULL AND deleting_at IS NULL
+			AND oauth_grant_version=? AND id=? AND platform_app_slug IS ?
+			AND auth_failed_at IS NULL AND access_token_encrypted IS NOT NULL`,
+	)
+		.bind(
+			request.org.id,
+			name,
+			(target?.grantVersion ?? 0) + 1,
+			event.credentialId,
+			session.platformAppSlug,
+		)
+		.first<
+			Pick<
+				IntegrationAuthConnection,
+				| 'account_label'
+				| 'description'
+				| 'provider'
+				| 'connected_at'
+				| 'token_refreshed_at'
+			>
+		>()
+	if (!row) return
+	const { provider, ...metadata } = row
+	await dispatchIntegrationAuthSucceededSubscriptionEvents({
+		env,
+		userId: request.org.id,
+		orgSlug: request.org.slug ?? undefined,
+		...event,
+		source: 'oauth_connect',
+		integration: {
+			...metadata,
+			name,
+			lane: session.platformAppSlug ? 'platform' : 'user',
+			provider: session.platformAppSlug ? provider : null,
+			platform_app_slug: session.platformAppSlug,
+			scopes: session.scopes,
+		},
+	})
+}
+
 export async function pollIntegrationDeviceConnect(
 	input: DeviceConnectPollInput,
 ): Promise<DeviceConnectPollResult> {
@@ -327,16 +388,32 @@ export async function pollIntegrationDeviceConnect(
 	const recover = async (
 		session: DevicePollSuccess['session'],
 	): Promise<DeviceConnectPollResult | null> => {
-		let outcome
 		try {
-			outcome = await readDeviceCompletion(input.env.APP_DB, key)
-		} catch (error) {
-			// An unavailable ledger cannot distinguish our commit from a stale
-			// grant. Leave the approval intact and retry without writing.
-			reportHandledError(
-				'poll-integration-device-connect-read-completion',
-				error,
+			const outcome = await readDeviceCompletion(input.env.APP_DB, key)
+			if (!outcome) return null
+			const receipt = buildConnectionReceipt(session, outcome.refreshTokenSaved)
+			const delivered = await deliverDeviceNotification(
+				input.env.APP_DB,
+				key,
+				outcome,
+				(event) =>
+					notifyDeviceSignIn(input, session, receipt.integrationName, event),
 			)
+			if (!delivered)
+				return {
+					ok: true,
+					status: 'authorization_pending',
+					interval: 2,
+					expiresIn: Math.max(
+						1,
+						Math.ceil((session.expiresAtMs - Date.now()) / 1000),
+					),
+				}
+			return finish(receipt)
+		} catch (error) {
+			// The ledger or notification may be unavailable. Keep the sealed
+			// approval until a poll can finish the same event.
+			reportHandledError('poll-integration-device-connect-recover', error)
 			return {
 				ok: false,
 				status: 'persist_failed',
@@ -344,11 +421,9 @@ export async function pollIntegrationDeviceConnect(
 				httpStatus: 503,
 			}
 		}
-		if (!outcome) return null
-		return finish(buildConnectionReceipt(session, outcome.refreshTokenSaved))
 	}
-	// Replaying a cached provider response must not publish another success
-	// event, repeat a provider check or change the current account.
+	// A cached approval can finish a pending notification without asking the
+	// provider again or rewriting the connection.
 	if (existing?.approvedTokenPayload) {
 		const completed = await recover(existing)
 		if (completed) return completed
@@ -390,10 +465,13 @@ export async function pollIntegrationDeviceConnect(
 		}
 	}
 
-	if (!platformApp) await input.authorizePersist?.(polled.session)
+	const authorizedReuse = platformApp
+		? undefined
+		: await input.authorizePersist?.(polled.session)
 	let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
 	try {
 		persisted = await persistConnectOauthTokens({
+			authorizedReuse: authorizedReuse ?? undefined,
 			env: input.env,
 			request: input.request,
 			mcpUser: input.mcpUser,
@@ -449,12 +527,14 @@ export async function pollIntegrationDeviceConnect(
 			httpStatus: persisted.status,
 		}
 	}
-	const completion = {
-		refreshTokenSaved: persisted.refreshTokenSaved,
-		allowedHosts: persisted.allowedHosts,
-		hostApprovalLinks: persisted.hostApprovalLinks,
-		integrationName: persisted.integrationName,
-		nextSteps: persisted.nextSteps,
-	}
-	return finish(completion)
+	// The worker that received the batch response and a later poll both
+	// complete exactly the same notification before discarding the approval.
+	return (
+		(await recover(polled.session)) ?? {
+			ok: false,
+			status: 'persist_failed',
+			httpStatus: 503,
+			error: 'Unable to confirm the sign-in. Please retry.',
+		}
+	)
 }
