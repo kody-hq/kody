@@ -153,7 +153,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 								await call(input, 'fileList', { include_trash: true }),
 							).files,
 					)
-				: { selected: null },
+				: { selected: null, unavailable: undefined },
 		])
 		const list = listSchema.parse(files)
 		const { filesPageList } = await import('./files-page-list.ts')
