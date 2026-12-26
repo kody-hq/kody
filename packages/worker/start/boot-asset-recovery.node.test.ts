@@ -48,9 +48,13 @@ function openDocument(store = new Map<string, string>(), blocked = false) {
 		},
 	)
 	const reload = vi.fn()
+	const initialUrl = new URL(origin + '/connect/oauth?code=example')
 	const location = {
-		href: origin + '/connect/oauth?code=example',
+		href: initialUrl.href,
 		origin,
+		pathname: initialUrl.pathname,
+		search: initialUrl.search,
+		hash: initialUrl.hash,
 		reload,
 	}
 	runInNewContext(script, {
@@ -80,7 +84,11 @@ function openDocument(store = new Map<string, string>(), blocked = false) {
 		errorHandler,
 		removeEventListener,
 		navigate: (path: string) => {
-			location.href = origin + path
+			const next = new URL(path, origin)
+			location.href = next.href
+			location.pathname = next.pathname
+			location.search = next.search
+			location.hash = next.hash
 		},
 		fail: (target: Resource) => handlers.get('error')?.listener({ target }),
 		boot: () =>
@@ -179,6 +187,15 @@ test('a scheduled reload does not fire after client-side navigation to another U
 	page.navigate('/home')
 	vi.runAllTimers()
 	expect(page.reload).not.toHaveBeenCalled()
+})
+
+test('a hash fragment change on the same document still allows scheduled recovery', () => {
+	const store = new Map<string, string>()
+	const page = openDocument(store)
+	page.fail(preload)
+	page.navigate('/connect/oauth?code=example#section')
+	vi.advanceTimersByTime(2000)
+	expect(page.reload).toHaveBeenCalledOnce()
 })
 
 test('blocked storage makes recovery a no-op', () => {

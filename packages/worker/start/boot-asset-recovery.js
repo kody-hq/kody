@@ -2,7 +2,7 @@
 ;(function () {
 	const reloadFlag = 'kody:boot-asset-reload'
 	const retryDelays = [2000, 4000, 8000, 8000, 10000]
-	const initialHref = location.href
+	const initialPath = location.pathname + location.search
 	let retryTimer
 
 	function onBootAssetError(event) {
@@ -39,7 +39,7 @@
 			return
 		}
 		retryTimer = setTimeout(() => {
-			if (location.href === initialHref) location.reload()
+			if (location.pathname + location.search === initialPath) location.reload()
 		}, retryDelays[attempt])
 	}
 
