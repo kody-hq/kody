@@ -30,6 +30,18 @@ async function openRoom(page: Page, username: string) {
 			(field) => field.closest('form')!.getBoundingClientRect().bottom,
 		)
 	await expect.poll(composerBottom).toBe(757)
+	// A mouse gets smaller composer controls. Touch keeps the 44px target.
+	const targets = await message
+		.locator('..')
+		.getByRole('button')
+		.evaluateAll((nodes) =>
+			nodes.map((node) => {
+				const rect = node.getBoundingClientRect()
+				return Math.min(rect.width, rect.height)
+			}),
+		)
+	expect(targets.length).toBeGreaterThan(0)
+	for (const size of targets) expect(size).toBeGreaterThanOrEqual(44)
 	return { message, composerBottom }
 }
 
