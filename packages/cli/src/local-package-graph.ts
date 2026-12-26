@@ -6,6 +6,7 @@ import {
 import {
 	assertTokenSafeApiUrl,
 	capabilityProxyUrl,
+	localRunFetch,
 	type CapabilityProxyClientInput,
 } from './capability-proxy.js'
 import {
@@ -978,7 +979,7 @@ export async function fetchLocalPackageGraph(
 
 	const url = capabilityProxyUrl(input.apiUrl, localPackageGraphPath)
 	if (input.org) url.searchParams.set('org', input.org)
-	const fetchFn = input.fetchFn ?? fetch
+	const fetchFn = input.fetchFn ?? localRunFetch()
 	// Build the request from the imports that still need published modules,
 	// never from the original entry. Origin builds root aliases from the
 	// posted `code`'s static imports (it ignores `imports` when `code` is
@@ -996,6 +997,8 @@ export async function fetchLocalPackageGraph(
 			signal: input.signal,
 			headers: {
 				accept: 'application/json',
+				// The graph is mostly source text, about 4x smaller compressed.
+				'accept-encoding': 'gzip',
 				'content-type': 'application/json',
 				authorization: `Bearer ${input.token}`,
 				...cliApiHeaders(),
@@ -1052,7 +1055,7 @@ export async function fetchLocalPackageGraph(
 				...(await loadPackageGraphWasm({
 					refs: wasmRefs,
 					apiUrl: input.apiUrl,
-					fetchFn,
+					fetchFn: input.fetchFn,
 					...(input.signal ? { signal: input.signal } : {}),
 				})),
 			)

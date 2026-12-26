@@ -36,6 +36,16 @@ function recordingFetch(
 	return { calls, fetchFn }
 }
 
+function deferred<T>() {
+	let resolve!: (value: T) => void
+	let reject!: (reason: unknown) => void
+	const promise = new Promise<T>((onResolve, onReject) => {
+		resolve = onResolve
+		reject = onReject
+	})
+	return { promise, resolve, reject }
+}
+
 const ok: ToolCallResult = { content: [{ type: 'text', text: 'done' }] }
 
 test('execute begins a run record, then finishes it as success', async () => {
@@ -63,6 +73,102 @@ test('execute begins a run record, then finishes it as success', async () => {
 			],
 		],
 	)
+})
+
+test('the run starts while begin is unanswered, and finish waits for the run id', async () => {
+	mock.timers.enable({ apis: ['setInterval'] })
+	try {
+		for (const outcome of ['success', 'error'] as const) {
+			const paths: Array<string> = []
+			const begin = deferred<Response>()
+			const started = deferred<void>()
+			const runResult = deferred<ToolCallResult>()
+			const fetchFn = (async (
+				input: URL | Request | string,
+				init?: RequestInit,
+			) => {
+				const { pathname } = new URL(String(input))
+				paths.push(pathname)
+				if (pathname.endsWith(localExecuteRunBeginPath)) return begin.promise
+				assert.deepEqual(
+					JSON.parse(String(init?.body)),
+					outcome === 'success'
+						? { runId: 'run-slow', status: 'success' }
+						: {
+								runId: 'run-slow',
+								status: 'error',
+								errorName: 'TypeError',
+								errorMessage: 'bad module',
+							},
+				)
+				return Response.json({ runId: 'run-slow', status: outcome })
+			}) as typeof fetch
+			const reported = withLocalExecuteRunRecord(
+				{
+					apiUrl: 'https://kody.test',
+					token: 'tok',
+					fetchFn,
+					onWarning: (message) => assert.fail(message),
+				},
+				() => {
+					started.resolve(undefined)
+					return runResult.promise
+				},
+			)
+			const settled = Promise.allSettled([reported])
+			await Promise.race([
+				started.promise,
+				new Promise((resolve) => setImmediate(resolve)).then(() =>
+					assert.fail('the run waited for begin to answer'),
+				),
+			])
+			// No run id yet, so there is nothing to renew.
+			mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
+			if (outcome === 'success') runResult.resolve(ok)
+			else runResult.reject(new TypeError('bad module'))
+			await new Promise((resolve) => setImmediate(resolve))
+			assert.deepEqual(paths, [`/${localExecuteRunBeginPath}`])
+
+			begin.resolve(Response.json({ runId: 'run-slow' }))
+			const [settledRun] = await settled
+			if (outcome === 'success') {
+				assert.equal(settledRun.status, 'fulfilled')
+			} else {
+				assert.equal(settledRun.status, 'rejected')
+				assert.match(String(settledRun.reason), /bad module/)
+			}
+			// The heartbeat that began with the late answer is stopped again.
+			mock.timers.tick(localExecuteRunHeartbeatIntervalMs * 2)
+			assert.deepEqual(paths, [
+				`/${localExecuteRunBeginPath}`,
+				`/${localExecuteRunFinishPath}`,
+			])
+		}
+	} finally {
+		mock.timers.reset()
+	}
+})
+
+test('begin failing while the module still runs warns once and leaves the run alone', async () => {
+	const warned = deferred<string>()
+	const paths: Array<string> = []
+	const result = await withLocalExecuteRunRecord(
+		{
+			apiUrl: 'https://kody.test',
+			token: 'tok',
+			fetchFn: (async (input: URL | Request | string) => {
+				paths.push(new URL(String(input)).pathname)
+				throw new TypeError('fetch failed')
+			}) as typeof fetch,
+			onWarning: warned.resolve,
+		},
+		async () => {
+			assert.match(await warned.promise, /fetch failed.*The run is unaffected/)
+			return ok
+		},
+	)
+	assert.equal(result, ok)
+	assert.deepEqual(paths, [`/${localExecuteRunBeginPath}`])
 })
 
 test('execute rejects insecure API URLs before reporting or running', async () => {
@@ -199,6 +305,8 @@ test('a long local run heartbeats while running and stops after finishing', asyn
 			},
 		)
 		await started
+		// Heartbeats start once begin has answered.
+		await new Promise((resolve) => setImmediate(resolve))
 		assert.equal(calls.length, 1)
 		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
 		await new Promise((resolve) => setImmediate(resolve))
@@ -266,6 +374,8 @@ test('a 404 heartbeat on an older server stops heartbeating silently and still f
 			},
 		)
 		await started
+		// Heartbeats start once begin has answered.
+		await new Promise((resolve) => setImmediate(resolve))
 		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
 		await new Promise((resolve) => setImmediate(resolve))
 		// A second interval tick does not send another heartbeat after 404.

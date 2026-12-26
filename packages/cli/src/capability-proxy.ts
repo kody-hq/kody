@@ -169,9 +169,10 @@ export type CapabilityProxyFetchOptions = {
 
 /**
  * fetch-shaped sender for CapabilityProxy built on `node:http(s)`: keep-alive
- * across the session, package-graph and proxied calls, `timeoutMs` as the
- * only idle limit, and `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when Node's
- * env-proxy opt-in is set. Bodies are strings or bytes; responses are buffered.
+ * across every request it sends (see {@link capabilityProxyFetch}), `timeoutMs`
+ * as the only idle limit, and `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when
+ * Node's env-proxy opt-in is set. Bodies are strings or bytes; responses are
+ * buffered, and gunzipped when the caller sent `accept-encoding`.
  */
 export function createCapabilityProxyFetch(
 	options: CapabilityProxyFetchOptions = {},
@@ -210,6 +211,7 @@ export function createCapabilityProxyFetch(
 				'CapabilityProxy requests send string or byte bodies.',
 			)
 		}
+		const headers = new Headers(init.headers)
 		const sentAt = performance.now()
 		const transportTiming: HopTransportTiming = {
 			newConnection: false,
@@ -222,7 +224,7 @@ export function createCapabilityProxyFetch(
 				{
 					agent: transport.agent,
 					method: init.method ?? 'GET',
-					headers: Object.fromEntries(new Headers(init.headers)),
+					headers: Object.fromEntries(headers),
 				},
 				(response) => {
 					clearTimeout(connectTimer)
@@ -231,9 +233,20 @@ export function createCapabilityProxyFetch(
 					response.on('data', (chunk: Buffer) => chunks.push(chunk))
 					response.on('error', reject)
 					response.on('end', () => {
-						const built = toResponse(response, Buffer.concat(chunks))
-						hopTransportTimings.set(built, transportTiming)
-						resolve(built)
+						const settle = (body: Buffer) => {
+							const built = toResponse(response, body)
+							hopTransportTimings.set(built, transportTiming)
+							resolve(built)
+						}
+						const received = Buffer.concat(chunks)
+						if (
+							headers.has('accept-encoding') &&
+							response.headers['content-encoding']?.toLowerCase() === 'gzip'
+						) {
+							gunzipBody(received).then(settle, reject)
+						} else {
+							settle(received)
+						}
 					})
 				},
 			)
@@ -365,6 +378,13 @@ function abortError(reason: unknown): Error {
 	)
 }
 
+async function gunzipBody(body: Buffer): Promise<Buffer> {
+	const { gunzip } = await import('node:zlib')
+	return await new Promise((resolve, reject) => {
+		gunzip(body, (error, result) => (error ? reject(error) : resolve(result)))
+	})
+}
+
 function toResponse(response: IncomingMessage, body: Buffer): Response {
 	const headers = new Headers()
 	for (const [name, value] of Object.entries(response.headers)) {
@@ -394,6 +414,19 @@ let defaultCapabilityProxyFetch: typeof fetch | null = null
 export function capabilityProxyFetch(): typeof fetch {
 	defaultCapabilityProxyFetch ??= createCapabilityProxyFetch()
 	return defaultCapabilityProxyFetch
+}
+
+/**
+ * {@link capabilityProxyFetch} for the other requests of a local run, so they
+ * share its connections. Global fetch where that sender refuses to start (env
+ * proxy on older Node, a bad timeout setting): only capability calls need it.
+ */
+export function localRunFetch(): typeof fetch {
+	try {
+		return capabilityProxyFetch()
+	} catch {
+		return fetch
+	}
 }
 
 export type CapabilityProxySession = {
