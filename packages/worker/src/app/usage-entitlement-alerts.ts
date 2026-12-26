@@ -43,7 +43,6 @@ const fleetRepeatedEntitlementWindowDays = 7
 const fleetRepeatedEntitlementThresholdDays = 3
 const fleetRepeatedEntitlementResource =
 	'execute_unique_workers_per_day' as const satisfies AdminUsageEntitlementResource
-const dailyClaimLookbackDays = 3
 
 type FleetCrossingClaim =
 	| {
@@ -280,15 +279,15 @@ async function collectCrossingsForSnapshot(input: {
 			continue
 		}
 
-		await deleteCrossingClaims({
+		await deleteCrossingClaim({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: {
 				kind: 'entitlement',
 				threshold: 'reached',
 				resource: item.resource,
+				day: utcDayKey(input.now),
 			},
-			now: input.now,
 		})
 
 		if (atApproaching) {
@@ -322,15 +321,15 @@ async function collectCrossingsForSnapshot(input: {
 			continue
 		}
 
-		await deleteCrossingClaims({
+		await deleteCrossingClaim({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: {
 				kind: 'entitlement',
 				threshold: 'approaching',
 				resource: item.resource,
+				day: utcDayKey(input.now),
 			},
-			now: input.now,
 		})
 	}
 
@@ -359,11 +358,10 @@ async function collectCrossingsForSnapshot(input: {
 			)
 		}
 	} else {
-		await deleteCrossingClaims({
+		await deleteCrossingClaim({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: { kind: 'runtime_duration', month },
-			now: input.now,
 		})
 	}
 
@@ -400,14 +398,13 @@ async function collectCrossingsForSnapshot(input: {
 				)
 			}
 		} else {
-			await deleteCrossingClaims({
+			await deleteCrossingClaim({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: {
 					kind: 'repeated_entitlement',
 					resource: fleetRepeatedEntitlementResource,
 				},
-				now: input.now,
 			})
 		}
 
@@ -438,11 +435,10 @@ async function collectCrossingsForSnapshot(input: {
 				)
 			}
 		} else {
-			await deleteCrossingClaims({
+			await deleteCrossingClaim({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: { kind: 'dynamic_worker_cost', month },
-				now: input.now,
 			})
 		}
 	}
@@ -629,64 +625,21 @@ async function countExecuteReachedHits(input: {
 	return hits.filter((hit) => hit != null).length
 }
 
-async function deleteCrossingClaims(input: {
+async function deleteCrossingClaim(input: {
 	kv: KVNamespace
 	userId: string
-	crossing:
-		| {
-				kind: 'entitlement'
-				threshold: FleetEntitlementCrossingThreshold
-				resource: AdminUsageEntitlementResource
-		  }
-		| { kind: 'runtime_duration'; month: string }
-		| {
-				kind: 'repeated_entitlement'
-				resource: AdminUsageEntitlementResource
-		  }
-		| { kind: 'dynamic_worker_cost'; month: string }
-	now: Date
+	crossing: FleetCrossingClaim
 }) {
-	if (
-		input.crossing.kind === 'runtime_duration' ||
-		input.crossing.kind === 'repeated_entitlement' ||
-		input.crossing.kind === 'dynamic_worker_cost'
-	) {
-		await input.kv.delete(
-			fleetEntitlementCrossingKvKey({
-				userId: input.userId,
-				crossing: input.crossing,
-			}),
-		)
-		return
-	}
-	if (!isDailyEntitlementCrossingResource(input.crossing.resource)) {
-		await input.kv.delete(
-			fleetEntitlementCrossingKvKey({
-				userId: input.userId,
-				crossing: input.crossing,
-			}),
-		)
-		return
-	}
-	const entitlementCrossing = input.crossing
-	await Promise.all(
-		recentUtcDayKeys(input.now).map((day) =>
-			input.kv.delete(
-				fleetEntitlementCrossingKvKey({
-					userId: input.userId,
-					crossing: {
-						kind: 'entitlement',
-						threshold: entitlementCrossing.threshold,
-						resource: entitlementCrossing.resource,
-						day,
-					},
-				}),
-			),
-		),
+	// Claims for earlier UTC days are never read again and expire on their own.
+	await input.kv.delete(
+		fleetEntitlementCrossingKvKey({
+			userId: input.userId,
+			crossing: input.crossing,
+		}),
 	)
 }
 
-function recentUtcDayKeys(now: Date, dayCount = dailyClaimLookbackDays) {
+function recentUtcDayKeys(now: Date, dayCount: number) {
 	const keys: Array<string> = []
 	for (let daysAgo = 0; daysAgo < dayCount; daysAgo += 1) {
 		keys.push(
