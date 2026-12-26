@@ -49,15 +49,18 @@ test('opening files keeps the list on screen without downloading it again, and s
 		ids,
 	)
 
-	const reads: Array<{ url: string; body: string }> = []
-	page.on('response', async (response) => {
+	// Each Files page read and its body; a body that cannot be read fails the
+	// test where it is awaited, not silently.
+	const pending: Array<Promise<{ url: string; body: string }>> = []
+	page.on('response', (response) => {
 		if (!isFilesPageRead(response.url())) return
-		const body = await response.text().catch(() => null)
-		if (body !== null) reads.push({ url: response.url(), body })
+		pending.push(
+			response.text().then((body) => ({ url: response.url(), body })),
+		)
 	})
 	const settled = async () => {
 		await page.waitForLoadState('networkidle')
-		return reads.splice(0, reads.length)
+		return Promise.all(pending.splice(0, pending.length))
 	}
 
 	await login({ ...owner, mode: 'login' })
