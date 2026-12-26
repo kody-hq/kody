@@ -1,4 +1,5 @@
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
+import { packageAppFolderApprovalReasonPrefix } from '#universal/capability-review-app-access.ts'
 import {
 	listNoticesForViewer,
 	noticePayload,
@@ -919,7 +920,19 @@ async function collectAppAccessApprovalSignals(input: {
 				packageId: pkg.id,
 			}),
 		)
-		.map((pkg) => ({ id: pkg.id, name: pkg.name, kodyId: pkg.kodyId }))
+		.map((pkg) => {
+			const folderReasons = reviews
+				.get(pkg.id)
+				?.reasons.filter((reason) =>
+					reason.startsWith(packageAppFolderApprovalReasonPrefix),
+				)
+			return {
+				id: pkg.id,
+				name: pkg.name,
+				kodyId: pkg.kodyId,
+				...(folderReasons?.length ? { folderReasons } : {}),
+			}
+		})
 }
 
 type ActivationStampRow = {

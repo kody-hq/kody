@@ -815,6 +815,7 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 			scopeSeparator: null,
 			extraAuthorizeParams: {},
 			clientSecret: null,
+			connectTarget: null,
 			approvedTokenPayload: { access_token: 'member-device-token' },
 		},
 	})
@@ -872,6 +873,7 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			// Read from the saved app at start; the owner rotated it since.
 			clientSecret: 'stale-start-secret',
 			clientSecretFromInput: false,
+			connectTarget: null,
 			approvedTokenPayload: { access_token: 'owner-device-token' },
 		},
 	})

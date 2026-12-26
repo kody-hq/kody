@@ -3,6 +3,7 @@ import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
+import { deviceCompletionStatement } from './device-completion.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -772,6 +773,15 @@ export async function upsertIntegrationConnection(input: {
 				resetRefreshToken: input.resetRefreshToken,
 				afterConnectionWrite: true,
 			}),
+			...(signIn.deviceCompletionKey
+				? [
+						deviceCompletionStatement(
+							input.db,
+							signIn.deviceCompletionKey,
+							!!signIn.refreshTokenEncrypted,
+						),
+					]
+				: []),
 		])
 		if (!results.at(-1)?.meta.changes)
 			throw new IntegrationConnectConflictError()
@@ -1112,6 +1122,8 @@ export type IntegrationConnectTarget = {
 	appOwnerId: string | null
 	scopesJson: string
 	requiredHostsJson: string
+	accountLabel: string | null
+	description: string
 	hasAccessToken: number
 }
 
@@ -1126,6 +1138,7 @@ export async function readIntegrationConnectTarget(input: {
 			`SELECT id AS credentialId, oauth_grant_version AS grantVersion, provider,
 			app_slug AS appSlug, platform_app_slug AS platformAppSlug,
 			app_owner_id AS appOwnerId, scopes_json AS scopesJson, required_hosts_json AS requiredHostsJson,
+			account_label AS accountLabel, description,
 			access_token_encrypted IS NOT NULL AS hasAccessToken
 		FROM user_integrations WHERE user_id = ? AND name = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
 		)
