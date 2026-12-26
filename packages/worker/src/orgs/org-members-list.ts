@@ -161,7 +161,15 @@ export async function listPendingOrgInvites(
 		kind: row.kind,
 		role: row.role && isOrgRole(row.role) ? row.role : null,
 		teamIds: parseJsonStringList(row.team_ids_json, `Invite ${row.id} teams`),
-		stagedGrants: parseStagedInviteGrants(row.staged_grants_json),
+		stagedGrants: parseStagedInviteGrants(row.staged_grants_json).map(
+			({ id, resourceType, resourceId, preset, permissions }) => ({
+				id,
+				resourceType,
+				resourceId,
+				preset,
+				permissions,
+			}),
+		),
 		inviteeEmail: row.invitee_email,
 		inviteeUsername: row.invitee_username,
 		expiresAt: row.expires_at,

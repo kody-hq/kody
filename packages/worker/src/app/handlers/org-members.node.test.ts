@@ -496,6 +496,12 @@ test('creates and updates pending membership access without granting it early', 
 			stagedGrants: [stagedGrant],
 		},
 	])
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(acmeId, people.bob.personId)
+	await signIn('bob', request)
 	const user = await mocks.readAuthenticatedAppUser()
 	const changedGrant = { ...stagedGrant, permissions: ['team:read'] }
 	const update = (fields: {
@@ -520,6 +526,32 @@ test('creates and updates pending membership access without granting it early', 
 			})
 		).status,
 	).toBe(200)
+	const authorization = sqlite.prepare(
+		`SELECT invited_by_user_id, role_authorized_by_user_id,
+		        json_extract(staged_grants_json, '$[0].authorizedByUserId') AS grant_authorizer
+		 FROM invites WHERE id = ?`,
+	)
+	const editorAuthorization = {
+		invited_by_user_id: people.ada.personId,
+		role_authorized_by_user_id: people.bob.personId,
+		grant_authorizer: people.bob.personId,
+	}
+	expect(authorization.get(invites[0]!.id)).toEqual(editorAuthorization)
+	await signIn('ada', request)
+	expect(
+		(
+			await updateOrganizationMemberInvite({
+				request,
+				env,
+				user: await mocks.readAuthenticatedAppUser(),
+				orgSlug: 'zeta-co',
+				inviteId: invites[0]!.id,
+				role: 'billing',
+				stagedGrants: [changedGrant],
+			})
+		).status,
+	).toBe(200)
+	expect(authorization.get(invites[0]!.id)).toEqual(editorAuthorization)
 	expect((await update({ teamIds: ['missing'] })).status).toBe(400)
 	expect(
 		(

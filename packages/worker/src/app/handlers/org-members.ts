@@ -53,6 +53,7 @@ import {
 	markInviteRevoked,
 	updatePendingInvite,
 	updateOrgMemberRole,
+	type StoredStagedInviteGrant,
 } from '#worker/orgs/access-writes.ts'
 import { assertCanAcceptFreeOrgOwnership } from '#worker/orgs/billing.ts'
 import {
@@ -458,6 +459,7 @@ async function validateInviteMemberAccess(input: {
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	orgId: string
 	fields: InviteMemberAccess
+	existingGrants?: ReadonlyArray<StoredStagedInviteGrant>
 }) {
 	const parsed = pendingInviteAccessSchema.safeParse(input.fields)
 	if (!parsed.success)
@@ -475,6 +477,7 @@ async function validateInviteMemberAccess(input: {
 	}
 	const targets = new Set<string>()
 	const grantIds = new Set<string>()
+	const unchanged = new Map<string, StoredStagedInviteGrant>()
 	for (const grant of stagedGrants ?? []) {
 		if (grantIds.has(grant.id))
 			throw new McpCallerError('Choose a unique ID for each staged grant.')
@@ -487,6 +490,20 @@ async function validateInviteMemberAccess(input: {
 		if (targets.has(target))
 			throw new McpCallerError('Choose only one staged grant per resource.')
 		targets.add(target)
+		const existing = input.existingGrants?.find(
+			(entry) => entry.id === grant.id,
+		)
+		if (
+			existing &&
+			existing.resourceType === grant.resourceType &&
+			existing.resourceId === grant.resourceId &&
+			(existing.preset ?? null) === (grant.preset ?? null) &&
+			JSON.stringify(existing.permissions?.toSorted() ?? []) ===
+				JSON.stringify(grant.permissions?.toSorted() ?? [])
+		) {
+			unchanged.set(grant.id, existing)
+			continue
+		}
 		requirePresetOrPermissions({
 			preset: grant.preset ?? undefined,
 			permissions: grant.permissions ?? null,
@@ -506,7 +523,13 @@ async function validateInviteMemberAccess(input: {
 		role,
 		teamIds: ids,
 		teamNames: teams.map((team) => team.name),
-		stagedGrants,
+		stagedGrants: stagedGrants?.map(
+			(grant) =>
+				unchanged.get(grant.id) ?? {
+					...grant,
+					authorizedByUserId: input.user.mcpUser.userId,
+				},
+		),
 	}
 }
 
@@ -688,23 +711,32 @@ export async function updateOrganizationMemberInvite({
 			user,
 			orgId: access.org.id,
 			fields,
+			existingGrants: invite.stagedGrants,
 		})
 	} catch (error) {
 		return inviteMemberAccessErrorResponse(error)
 	}
 	const { role, teamIds, stagedGrants } = settings
-	if (role) {
-		const denial = inviteRoleDenial({ actor, role })
+	const changedRole = role === invite.role ? undefined : role
+	if (changedRole) {
+		const denial = inviteRoleDenial({ actor, role: changedRole })
 		if (denial) return operationResult({ ok: false, error: denial }, 403)
 	}
-	if (role === undefined && teamIds === undefined && stagedGrants === undefined)
+	if (
+		changedRole === undefined &&
+		teamIds === undefined &&
+		stagedGrants === undefined
+	)
 		return operationResult({ ok: true as const })
 	const changed = await updatePendingInvite({
 		db: env.APP_DB,
 		orgId: access.org.id,
 		inviteId,
 		expectedRole: invite.role,
-		role,
+		expectedStagedGrants:
+			stagedGrants === undefined ? undefined : invite.stagedGrants,
+		role: changedRole,
+		roleAuthorizedByUserId: changedRole ? user.mcpUser.userId : undefined,
 		teamIds,
 		stagedGrants,
 		audit: orgAuditWriterFromRequest(env, user.request),

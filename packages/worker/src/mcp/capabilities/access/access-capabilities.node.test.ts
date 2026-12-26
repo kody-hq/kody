@@ -4,7 +4,9 @@ import { compileAccessForRequest } from '#worker/authorization/access-compile.ts
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
 import { orgEpochFromRow } from '#worker/mcp-auth-cache.ts'
 import {
+	softDeleteGrant,
 	updatePendingInvite,
+	upsertGrant,
 	type GrantView,
 } from '#worker/orgs/access-writes.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
@@ -445,6 +447,41 @@ test('accepting a membership invite applies its updated role, teams, and live st
 		ownerOnOrg,
 	)
 	const packageId = await insertSavedPackage(db, org.id)
+	const editorId = testStableUserIdFromEmail('editor@example.com')
+	const grantorId = testStableUserIdFromEmail('grantor@example.com')
+	await provisionPersonalOrg(db, { stableUserId: editorId, username: 'editor' })
+	await provisionPersonalOrg(db, {
+		stableUserId: grantorId,
+		username: 'grantor',
+	})
+	await db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		 VALUES (?, ?, 'admin', CURRENT_TIMESTAMP)`,
+		)
+		.bind(org.id, editorId)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', CURRENT_TIMESTAMP)`,
+		)
+		.bind(org.id, grantorId)
+		.run()
+	const audit = createTestOrgAuditWriter()
+	const authorizeGrantor = () =>
+		upsertGrant({
+			db,
+			orgId: org.id,
+			resourceType: 'package',
+			resourceId: packageId,
+			subject: { type: 'user', id: grantorId },
+			preset: null,
+			permissions: ['package:manage_access'],
+			createdByUserId: ownerId,
+			audit,
+		})
+	const authority = await authorizeGrantor()
 	const invited = await inviteCreateCapability.handler(
 		{ kind: 'membership', email: 'guest@example.com' },
 		ownerOnOrg,
@@ -455,6 +492,7 @@ test('accepting a membership invite applies its updated role, teams, and live st
 			orgId: org.id,
 			inviteId: invited.invite.id,
 			role: 'billing',
+			roleAuthorizedByUserId: editorId,
 			teamIds: [team.id],
 			stagedGrants: [
 				{
@@ -462,6 +500,7 @@ test('accepting a membership invite applies its updated role, teams, and live st
 					resourceType: 'package',
 					resourceId: packageId,
 					permissions: ['package:read'],
+					authorizedByUserId: grantorId,
 				},
 				{
 					id: 'gone',
@@ -479,15 +518,66 @@ test('accepting a membership invite applies its updated role, teams, and live st
 			audit: createTestOrgAuditWriter(),
 		}),
 	).toBe(true)
-	await inviteAcceptCapability.handler(
-		{ token: invited.token },
-		capabilityContext({
-			db,
-			userId: guestId,
-			email: 'guest@example.com',
-			username: 'guest',
-		}),
-	)
+	const accept = () =>
+		inviteAcceptCapability.handler(
+			{ token: invited.token },
+			capabilityContext({
+				db,
+				userId: guestId,
+				email: 'guest@example.com',
+				username: 'guest',
+			}),
+		)
+	await db
+		.prepare(
+			`UPDATE org_memberships SET role = 'billing' WHERE org_id = ? AND user_id = ?`,
+		)
+		.bind(org.id, editorId)
+		.run()
+	await expect(accept()).rejects.toThrow(/no longer valid/)
+	await db
+		.prepare(
+			`UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?`,
+		)
+		.bind(org.id, editorId)
+		.run()
+	await softDeleteGrant({ db, orgId: org.id, grantId: authority.id, audit })
+	await expect(accept()).rejects.toThrow(/staged grant authorizer/)
+	await authorizeGrantor()
+	await db
+		.prepare(
+			`CREATE TRIGGER fail_grant BEFORE INSERT ON grant_permissions
+		 BEGIN SELECT RAISE(ABORT, 'test grant write failure'); END`,
+		)
+		.run()
+	silenceExpectedConsoleErrors(['access-change-failed'])
+	await expect(accept()).rejects.toThrow('Access change failed.')
+	expect(
+		await db
+			.prepare(`SELECT status FROM invites WHERE id = ?`)
+			.bind(invited.invite.id)
+			.first(),
+	).toEqual({ status: 'pending' })
+	expect(
+		await db
+			.prepare(`SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ?`)
+			.bind(org.id, guestId)
+			.first(),
+	).toBeNull()
+	expect(
+		await db
+			.prepare(`SELECT 1 FROM team_members WHERE user_id = ?`)
+			.bind(guestId)
+			.first(),
+	).toBeNull()
+	expect(
+		await db
+			.prepare(`SELECT 1 FROM all_grants WHERE org_id = ? AND subject_id = ?`)
+			.bind(org.id, guestId)
+			.first(),
+	).toBeNull()
+	await db.prepare(`DROP TRIGGER fail_grant`).run()
+	await accept()
 	expect(
 		await db
 			.prepare(
@@ -512,6 +602,14 @@ test('accepting a membership invite applies its updated role, teams, and live st
 				.all()
 		).results,
 	).toEqual([{ resource_id: org.id }, { resource_id: packageId }])
+	expect(
+		await db
+			.prepare(
+				`SELECT created_by_user_id FROM all_grants WHERE org_id = ? AND resource_id = ? AND subject_id = ?`,
+			)
+			.bind(org.id, packageId, guestId)
+			.first(),
+	).toEqual({ created_by_user_id: grantorId })
 	const mixed = await db
 		.prepare(
 			`SELECT gp.permission FROM all_grants g

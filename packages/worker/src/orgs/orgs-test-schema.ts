@@ -271,6 +271,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				role TEXT,
 				team_ids_json TEXT,
 				staged_grants_json TEXT,
+				role_authorized_by_user_id TEXT,
 				resource_type TEXT,
 				resource_id TEXT,
 				permissions_json TEXT,
