@@ -47,6 +47,7 @@ export async function ensureShellQuery(
 export function invalidateShellQueries(
 	client: QueryClient,
 	actorKey: string | null,
+	options?: { throwOnError?: boolean },
 ) {
-	return client.invalidateQueries({ queryKey: ['shell', actorKey] })
+	return client.invalidateQueries({ queryKey: ['shell', actorKey] }, options)
 }

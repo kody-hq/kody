@@ -232,10 +232,34 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 	})
 	const [pending, setPending] = useState<Array<string> | null>(null)
 	const latest = useRef(0)
+	// Refresh the shell; true once it lists what the server has.
+	const refresh = () =>
+		invalidateShellQueries(queryClient, actorKey, { throwOnError: true }).then(
+			() => true,
+			() => false,
+		)
 	const save = useMutation({
 		gcTime: 0,
-		mutationFn: (slugs: Array<string>) =>
+		// One save at a time, in order, so an older order can't land last.
+		scope: { id: 'organization-order' },
+		mutationFn: ({ slugs }: { slugs: Array<string>; attempt: number }) =>
 			updateOrganizationOrder({ data: { slugs } }),
+		// Here rather than per call: a later mutate replaces those callbacks.
+		onSuccess: async (_result, { attempt }) => {
+			const fresh = await refresh()
+			// A failed refresh keeps the saved order shown until the next one.
+			if (fresh && attempt === latest.current) setPending(null)
+		},
+		onError: async (error, { attempt }) => {
+			await refresh()
+			if (attempt !== latest.current) return
+			setPending(null)
+			toast.error(
+				error instanceof Error
+					? error.message
+					: 'Unable to save the organization order.',
+			)
+		},
 	})
 	const ordered = pending
 		? [...organizations].sort(
@@ -245,21 +269,7 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 	function reorder(slugs: Array<string>) {
 		const attempt = ++latest.current
 		setPending(slugs)
-		save.mutate(slugs, {
-			onError: (error) => {
-				if (attempt !== latest.current) return
-				setPending(null)
-				toast.error(
-					error instanceof Error
-						? error.message
-						: 'Unable to save the organization order.',
-				)
-			},
-			onSuccess: async () => {
-				await invalidateShellQueries(queryClient, actorKey)
-				if (attempt === latest.current) setPending(null)
-			},
-		})
+		save.mutate({ slugs, attempt })
 	}
 	return { ordered, reorder }
 }
