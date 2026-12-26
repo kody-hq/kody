@@ -39,6 +39,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
+	AccountManagementMessage,
 	AccountManagementPanel,
 	accountActionsCss,
 } from './account-management-components.tsx'
@@ -67,17 +68,22 @@ export function OrgMembersInviteLinks({
 	roles = ['member', 'billing'],
 	slug,
 	queryKey,
-	onMessage,
 	emailTabContent,
 }: {
 	links?: ReadonlyArray<OrgInviteLinkView>
 	roles?: ReadonlyArray<'member' | 'billing'>
 	slug: string
 	queryKey: QueryKey
-	onMessage: (message: string, tone: 'info' | 'error') => void
 	emailTabContent: ReactNode
 }) {
-	const [activeTab, setActiveTab] = useState<'link' | 'email'>('link')
+	const [activeTab, setActiveTab] = useState<'link' | 'email'>('email')
+	const [message, setMessage] = useState<{
+		text: string
+		tone: 'info' | 'error'
+	} | null>(null)
+	function onMessage(text: string, tone: 'info' | 'error') {
+		setMessage(text ? { text, tone } : null)
+	}
 	const [formOpen, setFormOpen] = useState(false)
 	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const { actorKey } = useMatchedPageScope()
@@ -117,6 +123,19 @@ export function OrgMembersInviteLinks({
 	const pendingFocusRef = useRef<'role' | 'open-create' | null>(null)
 	const creating = creatingLink || createMutation.isPending
 	const pending = creating || revokeMutation.isPending
+
+	function focusInviteControl(
+		node: HTMLButtonElement | HTMLSelectElement | null,
+		target: 'role' | 'open-create',
+	) {
+		if (!node) return
+		if (pendingFocusRef.current !== target) return
+		const frame = requestAnimationFrame(() => {
+			pendingFocusRef.current = null
+			node.focus()
+		})
+		return () => cancelAnimationFrame(frame)
+	}
 
 	function resetFormFields() {
 		setRole('member')
@@ -224,12 +243,7 @@ export function OrgMembersInviteLinks({
 			actions={
 				activeTab === 'link' && !formOpen ? (
 					<Button
-						ref={(node: HTMLButtonElement | null) => {
-							if (node && pendingFocusRef.current === 'open-create') {
-								pendingFocusRef.current = null
-								node.focus()
-							}
-						}}
+						ref={(node) => focusInviteControl(node, 'open-create')}
 						type="button"
 						disabled={pending}
 						variant="primary"
@@ -249,10 +263,15 @@ export function OrgMembersInviteLinks({
 				onActiveTabChange={(tab) => setActiveTab(tab as 'link' | 'email')}
 			>
 				<TabList aria-label="Invite method">
-					<Tab name="link">Invite link</Tab>
 					<Tab name="email">Email or username</Tab>
+					<Tab name="link">Invite link</Tab>
 				</TabList>
 				<TabPanel name="link" css={tabPanelCss} ref={observeSection}>
+					{message ? (
+						<AccountManagementMessage tone={message.tone}>
+							{message.text}
+						</AccountManagementMessage>
+					) : null}
 					{copiedLink ? (
 						<Stack gap="xs">
 							<div css={copiedLinkCss} data-testid="invite-link-url">
@@ -359,12 +378,7 @@ export function OrgMembersInviteLinks({
 							<Inline gap="md" align="end">
 								<Field label="Role">
 									<Select
-										ref={(node: HTMLSelectElement | null) => {
-											if (node && pendingFocusRef.current === 'role') {
-												pendingFocusRef.current = null
-												node.focus()
-											}
-										}}
+										ref={(node) => focusInviteControl(node, 'role')}
 										value={role}
 										aria-label="Invite link role"
 										css={roleSelectCss}
