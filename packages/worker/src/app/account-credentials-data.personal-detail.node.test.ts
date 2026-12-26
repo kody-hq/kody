@@ -14,14 +14,17 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
+import { setLocalReadEnabled } from '#worker/credentials/local-read-store.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 
 const mocks = vi.hoisted(() => ({
 	detailError: null as Error | null,
+	detailHeld: null as Promise<never> | null,
 	localReadsError: null as Error | null,
 }))
 
@@ -32,6 +35,7 @@ vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
 		loadCredentialDetail: async (
 			...args: Parameters<typeof actual.loadCredentialDetail>
 		) => {
+			if (mocks.detailHeld) return mocks.detailHeld
 			if (mocks.detailError) throw mocks.detailError
 			return actual.loadCredentialDetail(...args)
 		},
@@ -227,4 +231,46 @@ test('personal org detail keeps selected metadata when local reads reject', asyn
 	expect(page.selected?.usageUnreadable).toBe(0)
 	expect(page.selectedLocalReads).toBeNull()
 	expect(page.selectedLocalReadsUnavailableFor).toBe(t.credentialId)
+})
+
+test('the other panels load while the detail is still loading, and keep their data when it fails', async () => {
+	mocks.detailError = null
+	mocks.localReadsError = null
+	const t = await setup()
+	await setLocalReadEnabled({
+		db: t.env.APP_DB,
+		credentialId: t.credentialId,
+		orgId: t.personalOrgId,
+		enabled: true,
+		userId: 'ann',
+	})
+	const counting = createCountingD1(t.env.APP_DB)
+	const detail = Promise.withResolvers<never>()
+	mocks.detailHeld = detail.promise
+	const loading = loadAccountCredentialsData({
+		env: { ...t.env, APP_DB: counting.db },
+		user: t.user,
+		selectedId: t.credentialId,
+	})
+	try {
+		await vi.waitFor(() => {
+			for (const panel of [
+				/ FROM grants g .* g\.resource_id = \?/, // direct grants
+				/ FROM credential_local_read_events /, // local reads
+				/ FROM credential_local_read_settings WHERE credential_id IN /, // badges
+			]) {
+				expect(counting.statements).toContainEqual(expect.stringMatching(panel))
+			}
+		})
+	} finally {
+		mocks.detailHeld = null
+		detail.reject(new Error('detail blew up'))
+	}
+	const page = await loading
+	expect(page.selected?.grantsUnavailable).toBe(true)
+	expect(page.selectedDirectGrants).toEqual([])
+	expect(page.selectedLocalReads).toMatchObject({ enabled: true, reads: [] })
+	expect(page.localReadBadges).toEqual({
+		[t.credentialId]: { lastReadAt: null },
+	})
 })

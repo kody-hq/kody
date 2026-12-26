@@ -58,6 +58,31 @@ async function visiblePackages<T extends { id: string; userId: string }>(
 	return packages.filter((pkg) => canSeeResource(access, packageResource(pkg)))
 }
 
+async function loadLocalReadBadges(
+	db: D1Database,
+	orgId: string,
+	credentialIds: Array<string>,
+): Promise<AccountCredentialsResponse['localReadBadges']> {
+	try {
+		// Soft-fail only here: listLocalReadSettings must still throw for CLI
+		// local reads (missing map entry means off, not "query failed").
+		const settings = await listLocalReadSettings(db, credentialIds)
+		const badges: AccountCredentialsResponse['localReadBadges'] = {}
+		for (const [credentialId, setting] of settings) {
+			if (setting.enabled) {
+				badges[credentialId] = { lastReadAt: setting.lastReadAt }
+			}
+		}
+		return badges
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { scope: 'credentials.detail.local_reads' },
+			extra: { orgId },
+		})
+		return {}
+	}
+}
+
 /**
  * Load Credentials for the bound org, with detail for a selected credential.
  * Use {@link loadCredentialPackageChoices} for the on-demand package picker.
@@ -97,6 +122,15 @@ export async function loadAccountCredentialsData(input: {
 				? null
 				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
+	// Never rejects, so it can load beside the package labels below.
+	const localReadBadgesLoad = creation
+		? {}
+		: loadLocalReadBadges(input.env.APP_DB, orgId, [
+				...listed
+					.filter((item) => item.kind === 'secret' && item.packageId === null)
+					.map((item) => item.id),
+				...providers.map((binding) => binding.id),
+			])
 	const personalOrgSlug =
 		teamOrg && !creation ? (personalBinding?.org.slug ?? null) : orgSlug
 	const packages = await visiblePackages(
@@ -125,8 +159,10 @@ export async function loadAccountCredentialsData(input: {
 					(error: unknown) => ({ ok: false, error }) as const,
 				)
 			: ({ ok: true, target: null } as const)
-	const selected = selectedItem
-		? await (async () => {
+	// The selected credential's panels load together. They share no results and
+	// each catches its own failure, so none waits for or affects another.
+	const selectedLoad = selectedItem
+		? (async () => {
 				if (!pinnedLookup.ok) throw pinnedLookup.error
 				const pinned = pinnedLookup.target
 				const [detail, memberApp] = await Promise.all([
@@ -217,9 +253,9 @@ export async function loadAccountCredentialsData(input: {
 					})
 				: null
 			: input.user.request
-	const selectedDirectGrants =
+	const selectedDirectGrantsLoad =
 		directGrantsId && accessRequest && pinnedLookup.ok
-			? await loadCredentialDirectGrants({
+			? loadCredentialDirectGrants({
 					env: input.env,
 					request: accessRequest,
 					credentialId: directGrantsId,
@@ -241,8 +277,8 @@ export async function loadAccountCredentialsData(input: {
 			? selectedItem.id
 			: (selectedProvider?.id ?? null)
 	let selectedLocalReadsUnavailableFor: string | null = null
-	const selectedLocalReads = localReadsId
-		? await loadCredentialLocalReadsView({
+	const selectedLocalReadsLoad = localReadsId
+		? loadCredentialLocalReadsView({
 				env: input.env,
 				request: input.user.request,
 				credentialId: localReadsId,
@@ -263,8 +299,8 @@ export async function loadAccountCredentialsData(input: {
 			? selectedItem.id
 			: null
 	let selectedRawSigningUnavailableFor: string | null = null
-	const selectedRawSigning = rawSigningId
-		? await loadCredentialRawSigningView({
+	const selectedRawSigningLoad = rawSigningId
+		? loadCredentialRawSigningView({
 				env: input.env,
 				request: input.user.request,
 				credentialId: rawSigningId,
@@ -278,30 +314,19 @@ export async function loadAccountCredentialsData(input: {
 				return null
 			})
 		: null
-	let localReadBadges: AccountCredentialsResponse['localReadBadges'] = {}
-	try {
-		// Soft-fail only here: listLocalReadSettings must still throw for CLI
-		// local reads (missing map entry means off, not "query failed").
-		const settings = creation
-			? []
-			: await listLocalReadSettings(input.env.APP_DB, [
-					...listed
-						.filter((item) => item.kind === 'secret' && item.packageId === null)
-						.map((item) => item.id),
-					...providers.map((binding) => binding.id),
-				])
-		for (const [credentialId, setting] of settings) {
-			if (setting.enabled) {
-				localReadBadges[credentialId] = { lastReadAt: setting.lastReadAt }
-			}
-		}
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.detail.local_reads' },
-			extra: { orgId },
-		})
-		localReadBadges = {}
-	}
+	const [
+		selected,
+		selectedDirectGrants,
+		selectedLocalReads,
+		selectedRawSigning,
+		localReadBadges,
+	] = await Promise.all([
+		selectedLoad,
+		selectedDirectGrantsLoad,
+		selectedLocalReadsLoad,
+		selectedRawSigningLoad,
+		localReadBadgesLoad,
+	])
 	return {
 		ok: true,
 		selected,
