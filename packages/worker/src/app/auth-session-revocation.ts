@@ -324,9 +324,8 @@ async function publishBrowserSession(
 	return cookies
 }
 
-/** Signing out of all accounts never publishes a replacement. Reserve the
- * source if it is still free, but revoke every signed family the browser
- * presented even if a switch already claimed the source or it expired. */
+/** Full sign-out includes the browser's signed families and any replacement
+ * that committed before its cookie reached the browser. */
 export async function revokeAllBrowserSessions(
 	request: Request,
 	env: Env,
@@ -339,6 +338,35 @@ export async function revokeAllBrowserSessions(
 	await revokeAuthSessions(env.APP_DB, [...unique.values()], source)
 }
 
+function prepareBrowserSignOut(
+	db: D1Database,
+	{ personId, source }: { personId: string; source: string },
+	expiresAt: number,
+) {
+	return [
+		// A sign-in may have committed without delivering its cookie yet.
+		db
+			.prepare(
+				`INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at)
+				 SELECT replacement_person_id, replacement_session_id, ?
+				 FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?
+				   AND replacement_person_id IS NOT NULL AND replacement_session_id IS NOT NULL`,
+			)
+			.bind(expiresAt, personId, source),
+		// Reserve an unused visit or picker. For an existing claim, invalidate
+		// retries already offered to other tabs before forgetting the replacement.
+		db
+			.prepare(
+				`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)
+				 ON CONFLICT(person_id, session_id) DO UPDATE SET
+				   retry_count = revoked_auth_sessions.retry_count + 1,
+				   replacement_person_id = NULL, replacement_session_id = NULL, replacement_activation_id = NULL,
+				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at)`,
+			)
+			.bind(personId, source, expiresAt),
+	]
+}
+
 export async function revokeAuthSessions(
 	db: D1Database,
 	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
@@ -346,30 +374,18 @@ export async function revokeAuthSessions(
 ) {
 	if (!sessions.length && !source) return
 	const now = Date.now()
+	const expiresAt = now + rememberedSessionMaxAgeMs
 	await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
-		...(source
-			? [
-					db
-						.prepare(
-							`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)
-			 ON CONFLICT(person_id, session_id) DO NOTHING`,
-						)
-						.bind(
-							source.personId,
-							source.source,
-							now + rememberedSessionMaxAgeMs,
-						),
-				]
-			: []),
+		...(source ? prepareBrowserSignOut(db, source, expiresAt) : []),
 		...sessions.map(({ personId, sessionId }) =>
 			db
 				.prepare(
 					'INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
 				)
-				.bind(personId, sessionId, now + rememberedSessionMaxAgeMs),
+				.bind(personId, sessionId, expiresAt),
 		),
 	])
 }

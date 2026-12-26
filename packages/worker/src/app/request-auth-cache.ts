@@ -79,6 +79,8 @@ type ResolvedAuthUser = {
 
 export type ResolvedRequestAuth = {
 	sessionUserId: string | null
+	/** The signed cookie still names the account a tab can sign out of. */
+	visitEnded?: true
 	setCookie?: SessionCookieHeader | undefined
 	user: ResolvedAuthUser | null
 	/** Absolute expiry (ms) of the accepted `kody_session`; set with `user`. */
@@ -226,7 +228,7 @@ async function resolveRequestAuth(
 	// A request sent just before a switch can arrive after its response.
 	// Expiring the shared cookie here would delete the new account's sign-in.
 	if (revocation?.activation)
-		return { sessionUserId: session.stableUserId, user: null }
+		return { sessionUserId: session.stableUserId, visitEnded: true, user: null }
 	if (!userRecord || userRecord.deleted_at || revocation) {
 		return {
 			sessionUserId: session.stableUserId,

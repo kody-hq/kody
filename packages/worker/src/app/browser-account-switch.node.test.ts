@@ -168,6 +168,94 @@ test('sign out of all accounts still works while a saved account switch response
 	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
 })
 
+test('sign out of all accounts ends a pending credential sign-in from a saved list', async () => {
+	const { env, original, request, deliver } = await expiredRecovery()
+	const held = await replaceBrowserSession(request(), env, original)
+	expect(held).not.toBeNull()
+	const signedOut = await signOutBrowserAccount(request(), env, null, true)
+	deliver(signedOut.cookies)
+	deliver(held!)
+	expect((await readParsedAuthSession(request()))?.session.stableUserId).toBe(
+		original.stableUserId,
+	)
+	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+})
+
+test('sign out of all accounts cancels a sign-in retry already offered to another tab', async () => {
+	const { env, original, recovery, request, deliver } = await expiredRecovery()
+	const held = await replaceBrowserSession(request(), env, original)
+	expect(held).not.toBeNull()
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	const retry = request()
+	await signOutBrowserAccount(request(), env, null, true)
+	expect(await replaceBrowserSession(retry, env, recovery)).toBeNull()
+	// Even if the sign-out response was lost, reloading the sign-in page
+	// offers a new attempt that can still complete.
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	deliver((await replaceBrowserSession(request(), env, recovery))!)
+	expect(
+		(await readLiveAuthSession(request(), env)).parsed?.session.stableUserId,
+	).toBe(recovery.stableUserId)
+})
+
+test.each([
+	{ all: false, readFirst: false },
+	{ all: false, readFirst: true },
+	{ all: true, readFirst: false },
+	{ all: true, readFirst: true },
+])(
+	'a tab can end its own signed account while a switch response is pending (all: $all, read before switch: $readFirst)',
+	async ({ all, readFirst }) => {
+		const { env, db, now, original, saved, request, deliver } =
+			await accountBrowser()
+		const sessionId = 'a'.repeat(32)
+		const originalKey = { personId: original.stableUserId, sessionId }
+		deliver([
+			await createAuthCookie(original, true, now, sessionId),
+			await writeBackgroundAccounts(request(), testCookieSecret, [saved]),
+		])
+		const signOutRequest = request()
+		if (readFirst)
+			expect(
+				(await readLiveAuthSession(signOutRequest, env)).parsed,
+			).not.toBeNull()
+		const held = await switchBrowserAccount(
+			request(),
+			env,
+			original.stableUserId,
+			0,
+			saved.stableUserId,
+		)
+		expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+		// A different actor, even a saved one, cannot authorize the sign-out.
+		await expect(
+			signOutBrowserAccount(request(), env, saved.stableUserId, all),
+		).rejects.toThrow('account changed')
+		expect(await isAuthSessionRevoked(db, originalKey)).toBe(false)
+		const result = await signOutBrowserAccount(
+			signOutRequest,
+			env,
+			original.stableUserId,
+			all,
+		)
+		expect(result.location).toBe('/login')
+		if (!all) expect(result.cookies).toEqual([])
+		expect(await isAuthSessionRevoked(db, originalKey)).toBe(true)
+		deliver(result.cookies)
+		deliver(held)
+		const active = (await readLiveAuthSession(request(), env)).parsed
+		if (all) expect(active).toBeNull()
+		else {
+			expect(active?.session.stableUserId).toBe(saved.stableUserId)
+			// The old tab no longer has a matching signed cookie after delivery.
+			await expect(
+				signOutBrowserAccount(request(), env, original.stableUserId, true),
+			).rejects.toThrow('account changed')
+			expect((await readLiveAuthSession(request(), env)).parsed).not.toBeNull()
+		}
+	},
+)
+
 test.each([
 	{ active: false, add: false, usePicker: false },
 	{ active: true, add: false, usePicker: false },
@@ -420,7 +508,7 @@ test('two tabs switching from the same activation can publish only one replaceme
 
 	// Signing out also switches accounts when a saved account can take over.
 	const saved = next.rows.find((row) => row.targetId === first.stableUserId)!
-	const competing = await Promise.allSettled([
+	const [logout, change] = await Promise.allSettled([
 		signOutBrowserAccount(request(switched), env, third.stableUserId, false),
 		switchBrowserAccount(
 			request(switched),
@@ -430,14 +518,25 @@ test('two tabs switching from the same activation can publish only one replaceme
 			saved.targetId,
 		),
 	])
+	if (logout.status === 'rejected') throw logout.reason
+	if (change.status === 'fulfilled') {
+		expect(logout.value.cookies).toEqual([])
+	} else {
+		expect(change.reason).toMatchObject({
+			message: expect.stringContaining('account changed'),
+		})
+	}
+	const replacement =
+		change.status === 'fulfilled' ? change.value : logout.value.cookies
 	expect(
-		competing.filter((result) => result.status === 'fulfilled'),
-	).toHaveLength(1)
+		(await readLiveAuthSession(request(replacement), env)).parsed,
+	).not.toBeNull()
 	expect(
-		competing.find((result) => result.status === 'rejected')?.reason,
-	).toMatchObject({
-		message: expect.stringContaining('account changed'),
-	})
+		await isAuthSessionRevoked(db, {
+			personId: third.stableUserId,
+			sessionId: getAuthSessionId(third.issuedAt),
+		}),
+	).toBe(true)
 })
 
 test('background sessions never authenticate requests and promotion skips expired rows', async () => {

@@ -168,6 +168,6 @@ export const signOut = createServerFn({ method: 'POST' })
 			data.expectedActor,
 			false,
 		)
-		setResponseHeader('Set-Cookie', result.cookies)
+		if (result.cookies.length) setResponseHeader('Set-Cookie', result.cookies)
 		return { location: result.location }
 	})

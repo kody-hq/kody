@@ -21,6 +21,7 @@ import {
 	isAuthSessionRevoked,
 	replaceBrowserSession,
 	revokeAllBrowserSessions,
+	revokeRequestAuthSession,
 } from '#app/auth-session-revocation.ts'
 import {
 	advancePickerClaim,
@@ -364,6 +365,13 @@ export async function switchToHintedBrowserAccount(
 	]
 }
 
+// A switch in another tab already chose the replacement. End the signed
+// family without promoting an account or clearing the replacement cookie.
+async function signOutPreviousAccount(request: Request, env: Env) {
+	await revokeRequestAuthSession(request, env)
+	return { location: '/login', cookies: [] }
+}
+
 export async function signOutBrowserAccount(
 	request: Request,
 	env: Env,
@@ -371,7 +379,12 @@ export async function signOutBrowserAccount(
 	all: boolean,
 ) {
 	const current = await readActive(request, env)
-	requireExpectedActor(current, expectedActor)
+	if (!current && expectedActor !== null) {
+		const auth = await loadResolvedRequestAuth(request, env)
+		if (!auth.visitEnded || auth.sessionUserId !== expectedActor)
+			throw new Error(browserAccountChangedMessage)
+		if (!all) return signOutPreviousAccount(request, env)
+	} else requireExpectedActor(current, expectedActor)
 	if (all) {
 		const signed = await readBrowserSignOutKeys(request)
 		const saved = await readAccountsForSignOut(request, env.COOKIE_SECRET)
@@ -421,7 +434,10 @@ export async function signOutBrowserAccount(
 			? { ...sessionKey(promoted), activationId }
 			: undefined,
 	})
-	if (result.status === 'stale') throw new Error(browserAccountChangedMessage)
+	if (result.status === 'stale') {
+		if (current) return signOutPreviousAccount(request, env)
+		throw new Error(browserAccountChangedMessage)
+	}
 	const cookies = await clearPreviousAuthCookies(
 		request,
 		promoted ? result.generation : undefined,

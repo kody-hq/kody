@@ -3,6 +3,8 @@ import {
 	expect,
 	test,
 	waitForClientHydration,
+	type APIRequestContext,
+	type APIResponse,
 	type Page,
 } from './playwright-utils.ts'
 
@@ -257,6 +259,117 @@ test('a completed account change offers sign-in and keeps the current account', 
 	await expect(resume).toHaveCount(0)
 })
 
+// Deliver the held headers without following a redirect or signing in again.
+async function deliverLoginResponse(page: Page, response: APIResponse) {
+	await page.route(
+		'**/login',
+		(route) => route.fulfill({ response, status: 200 }),
+		{ times: 1 },
+	)
+	await page.evaluate(async () => {
+		await fetch('/login', { method: 'POST', redirect: 'manual' })
+	})
+}
+
+async function switchWithoutDelivery(
+	request: APIRequestContext,
+	origin: string,
+	username: string,
+) {
+	const response = await request.get(origin + '/account?authuser=' + username, {
+		headers: {
+			'Sec-Fetch-Mode': 'navigate',
+			'Sec-Fetch-Dest': 'document',
+			'Sec-Fetch-Site': 'same-origin',
+		},
+		maxRedirects: 0,
+	})
+	expect(response.status()).toBe(303)
+}
+
+for (const [scenario, all] of [
+	[
+		'signing out of all accounts ends a pending sign-in before its response arrives',
+		true,
+	],
+	[
+		'logging out during a switch ends only the account still shown in the tab',
+		false,
+	],
+] as const) {
+	test(scenario, async ({ page, browser, seedE2eUser, login }) => {
+		test.setTimeout(90_000)
+		const saved = await seedE2eUser({ username: 'saved-' + Date.now() })
+		const active = await seedE2eUser({ username: 'active-' + Date.now() })
+		await page.setViewportSize({ width: 1440, height: 900 })
+		await login({ ...saved, mode: 'login' })
+		await page.goto('/account')
+		await openAddAccount(page)
+		await page.locator('input[name=email]').fill(active.email)
+		await page.locator('input[name=password]').fill(active.password)
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(active.username),
+		)
+		const panel = all ? await openAccounts(page) : await openAccountMenu(page)
+		const signOut = panel.getByRole('menuitem', {
+			name: all ? 'Sign out of all accounts' : 'Log out',
+		})
+		await expect(signOut).toBeEnabled()
+
+		const origin = new URL(page.url()).origin
+		const other = await browser.newContext({
+			storageState: await page.context().storageState(),
+		})
+		try {
+			if (!all) {
+				await switchWithoutDelivery(other.request, origin, saved.username)
+				await signOut.click()
+				await expect(page).toHaveURL(/\/login$/)
+				const switched = await other.newPage()
+				await switched.goto(origin + '/account')
+				await expect(switched.getByTestId('account-menu')).toHaveAccessibleName(
+					new RegExp(saved.username),
+				)
+				const accounts = await openAccounts(switched)
+				await expect(
+					accounts.getByRole('menuitem', { name: new RegExp(active.username) }),
+				).toContainText('Sign in again')
+				return
+			}
+			const pending = await seedE2eUser({ username: 'pending-' + Date.now() })
+			const response = await other.request.post(origin + '/login', {
+				form: { email: pending.email, password: pending.password },
+				headers: { Origin: origin },
+				maxRedirects: 0,
+			})
+			expect(response.status()).toBe(303)
+			const held = (await other.cookies(origin)).find(
+				(cookie) => cookie.name === 'kody_session',
+			)
+			expect(held).toBeDefined()
+			expect(
+				await (await other.request.get(origin + '/session')).json(),
+			).toMatchObject({ ok: true })
+			await signOut.click()
+			await expect(page).toHaveURL(/\/login$/)
+			await waitForClientHydration(page)
+			await deliverLoginResponse(page, response)
+			expect(
+				(await page.context().cookies(origin)).some(
+					(cookie) =>
+						cookie.name === held!.name && cookie.value === held!.value,
+				),
+			).toBe(true)
+			expect(await (await page.request.get('/session')).json()).toMatchObject({
+				ok: false,
+			})
+		} finally {
+			await other.close()
+		}
+	})
+}
+
 for (const [scenario, expires] of [
 	[
 		'a lost account change response lets the next sign-in recover without deleting the new account',
@@ -319,17 +432,7 @@ for (const [scenario, expires] of [
 			await waitForClientHydration(page)
 
 			// The missing response can still arrive after the next sign-in succeeds.
-			// Deliver its headers without following a redirect or signing in again.
-			await page.route(
-				'**/login',
-				(route) => route.fulfill({ response, status: 200 }),
-				{
-					times: 1,
-				},
-			)
-			await page.evaluate(async () => {
-				await fetch('/login', { method: 'POST', redirect: 'manual' })
-			})
+			await deliverLoginResponse(page, response)
 			expect(
 				(await page.context().cookies(origin)).some(
 					(cookie) =>
@@ -409,18 +512,7 @@ for (const [scenario, recovered] of [
 				storageState: await page.context().storageState(),
 			})
 			try {
-				const response = await other.request.get(
-					origin + '/account?authuser=' + background.username,
-					{
-						headers: {
-							'Sec-Fetch-Mode': 'navigate',
-							'Sec-Fetch-Dest': 'document',
-							'Sec-Fetch-Site': 'same-origin',
-						},
-						maxRedirects: 0,
-					},
-				)
-				expect(response.status()).toBe(303)
+				await switchWithoutDelivery(other.request, origin, background.username)
 			} finally {
 				await other.close()
 			}

@@ -1443,6 +1443,7 @@ export async function handleAuthorizeInfo(
 			scopes: data.scopes,
 			emailVerified: data.emailVerified,
 			requireCredentials: data.requireCredentials,
+			expectedActor: data.expectedActor,
 			orgs: data.orgs,
 			selectedOrgSlug: data.selectedOrgSlug,
 			requiredOrgSlug: data.requiredOrgSlug,

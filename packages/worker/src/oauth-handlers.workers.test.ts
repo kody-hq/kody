@@ -25,6 +25,7 @@ import {
 	readAuthSessionResult,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import { writeVisitAccounts } from '#app/account-switch-cookies.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
 import {
@@ -630,6 +631,7 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
+		expectedActor: '',
 		client: {
 			id: baseClient.clientId,
 			name: baseClient.clientName,
@@ -3198,6 +3200,80 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 		error: oauthAuthorizeClobberedResubmitMessage,
 	})
 })
+
+test.for([true, false])(
+	'direct OAuth clients can return the reviewed actor with only a recovery list (signed in: %s)',
+	async (signedIn) => {
+		const actorEmail = `consent-${crypto.randomUUID()}@example.test`
+		await seedWorkerUser(actorEmail)
+		const completion = completingWith(
+			'https://example.com/callback?code=approved',
+		)
+		const bindings = createEnv(
+			createHelpers({
+				completeAuthorization: completion,
+				parseAuthRequest: async () => ({
+					...baseAuthRequest,
+					scope: ['profile'],
+				}),
+			}),
+			env.APP_DB,
+		)
+		const params = { ...baseAuthorizeParams, scope: 'profile' }
+		const url = exampleOAuthUrl('authorize-info', params)
+		const email = 'saved@example.com'
+		const now = Date.now()
+		const [, recovery] = await writeVisitAccounts(
+			new Request(url),
+			cookieSecret,
+			{ generation: 1 },
+			'b'.repeat(32),
+			[
+				{
+					email,
+					stableUserId: testStableUserIdFromEmail(email),
+					issuedAt: now,
+					lastActiveAt: now,
+					rememberMe: true,
+				},
+			],
+		)
+		const cookies = [getCookiePair(recovery!)]
+		if (signedIn) cookies.push(getCookiePair(await sessionCookie(actorEmail)))
+		const headers = { ...jsonAccept, Cookie: cookies.join('; ') }
+		const response = await handleAuthorizeInfo(
+			new Request(url, { headers }),
+			bindings,
+		)
+		expect(response.status).toBe(200)
+		const info = await response.json<{ expectedActor: string }>()
+		expect(info.expectedActor).toBe(
+			signedIn ? testStableUserIdFromEmail(actorEmail) : '',
+		)
+		const decision = signedIn
+			? { decision: 'approve' }
+			: { ...approveWithPassword, email: actorEmail }
+		const submit = (fields: Record<string, string>) =>
+			handleAuthorizeRequest(
+				formRequest(fields, headers, exampleOAuthUrl('authorize', params)),
+				bindings,
+			)
+		for (const fields of [
+			decision,
+			{ ...decision, expectedActor: testStableUserIdFromEmail(email) },
+		]) {
+			const refused = await submit(fields)
+			expect(refused.status).toBe(409)
+		}
+		expect(completion).not.toHaveBeenCalled()
+		const approved = await submit({
+			...decision,
+			expectedActor: info.expectedActor,
+		})
+		await expectApprovedRedirect(approved, callbackUri, { code: 'approved' })
+		expect(completion).toHaveBeenCalledTimes(1)
+	},
+)
 
 test('consent rejects a submission rendered for a different browser account', async () => {
 	const completion = completingWith('https://example.com/callback?code=test')

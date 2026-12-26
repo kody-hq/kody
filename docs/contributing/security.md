@@ -357,9 +357,12 @@ Current Workers can still distinguish a new visit to a saved account from a
 visit that ended.
 [Signing out of all accounts](../../packages/worker/src/app/browser-account-switch.node.test.ts)
 revokes every signed visit, renewal and saved account the browser sends,
-including accounts held only in a recovery list. This also works when no account
-is active or another tab has already started switching to a saved account. Other
-devices stay signed in. See the
+including accounts held only in a recovery list. The same transaction revokes
+any sign-in that replaced the current visit or saved list, so a
+[late sign-in response](../../e2e/browser-account-switch.spec.ts) cannot sign
+the browser back in. A tab waiting for a switch can still sign out of the
+account named in its signed cookie. That action leaves the new account alone.
+Other devices stay signed in. See the
 [rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
 reverting these checks.
 
@@ -604,6 +607,12 @@ reset and change; login never re-checks length. Details:
 
 ## OAuth / MCP hardening
 
+- Clients that read `/oauth/authorize-info` should send its `expectedActor` back
+  as a form field when they POST to `/oauth/authorize`. Keep the empty string
+  when signed out. If the account changed, or a saved account cookie is present
+  and the field is missing,
+  [Kody returns 409](../../packages/worker/src/oauth-handlers.workers.test.ts).
+  Reload the consent page so the person can review the account again.
 - **PKCE:** `getPkceValidationError` (`oauth-handlers.ts`) rejects any
   `code_challenge_method` other than `S256` when a `code_challenge` is present
   (plain PKCE does not stop code interception). The provider is S256-only; keep
