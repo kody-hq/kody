@@ -10,6 +10,7 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "KodyShellPlugin"
     public let jsName = "KodyShell"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "openAppInBrowser", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
@@ -18,6 +19,22 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private let haptic = UISelectionFeedbackGenerator()
+
+    /// Open a fresh browser visit. The web view never sends a cookie or a sign-in link.
+    @objc func openAppInBrowser(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let origin = self.bridge?.config.serverURL,
+                  let path = call.getString("path"),
+                  path.range(of: #"^/@[a-z0-9-]+/packages/[a-z0-9]+(-[a-z0-9]+)*/open\z"#, options: .regularExpression) != nil,
+                  let url = URL(string: path, relativeTo: origin)?.absoluteURL else {
+                return call.reject("Invalid app address.")
+            }
+            UIApplication.shared.open(url) { opened in
+                if opened { call.resolve() }
+                else { call.reject("Couldn't open the browser.") }
+            }
+        }
+    }
 
     @objc func openSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {

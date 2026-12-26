@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { PackageCustomDomainsSection } from '../components/custom-domain-status.tsx'
@@ -55,11 +56,21 @@ import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-function PackageAppLinks(props: { openHref: string | null }) {
+function PackageAppLinks(props: {
+	username: string
+	kodyId: string
+	openHref: string | null
+}) {
+	const launch = useWorkspaceAppLink(
+		props.username,
+		props.kodyId,
+		props.openHref,
+	)
 	if (!props.openHref) return 'No app'
 	return (
 		<a
 			href={props.openHref}
+			{...launch}
 			data-testid="open-package-app"
 			css={packageAppLinkCss}
 		>
@@ -372,6 +383,8 @@ export function AccountPackageOwnerDetails(props: {
 							label: 'App',
 							value: packageDetail.hasApp ? (
 								<PackageAppLinks
+									username={props.ownerUsername}
+									kodyId={packageDetail.kodyId}
 									openHref={
 										props.packageAppHref !== undefined
 											? props.packageAppHref

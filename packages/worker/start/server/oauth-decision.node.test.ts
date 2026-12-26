@@ -91,6 +91,31 @@ test('website consent retains original request identity, explicit authorize quer
 		'session=updated; HttpOnly',
 	])
 })
+test('an inline account change signals the client even on an external error redirect', async () => {
+	const headers = new Headers()
+	headers.append('Set-Cookie', '__Host-kody_session=next; HttpOnly')
+	headers.append('Set-Cookie', '__Host-kody_account_switch=event; HttpOnly')
+	state.operation.mockResolvedValueOnce({
+		status: 200,
+		data: {
+			ok: false,
+			redirectTo: 'https://client.test/callback?error=invalid_request',
+		},
+		headers,
+	})
+	const result = await submitOAuthDecision({
+		data: { search: '', fields: { decision: 'approve' } },
+	})
+	expect(result).toMatchObject({
+		accountChanged: true,
+		redirectTo: 'https://client.test/callback?error=invalid_request',
+	})
+	expect(state.header).toHaveBeenCalledWith(
+		'Set-Cookie',
+		headers.getSetCookie(),
+	)
+})
+
 test('rejected public form protection and deletion fence never issue authorization', async () => {
 	state.protection.mockResolvedValueOnce({
 		ok: false,

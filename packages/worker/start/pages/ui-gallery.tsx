@@ -1,5 +1,15 @@
 /** @jsxImportSource @emotion/react */
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
+import { parseSessionInfo } from '#client/session.ts'
+import { useAppLauncher } from '../app-launch.ts'
+import { MobileAppTabs } from '../components/mobile-app.tsx'
+import { PackageRepoHeader } from '../components/package-repo-nav.tsx'
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
+import { WorkspaceLayout } from '../components/workspace-layout.tsx'
+import {
+	AppMenu,
+	WorkspaceAppViewer,
+} from '../components/workspace-app-viewer.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Alert } from '../components/alert.tsx'
@@ -9,6 +19,7 @@ import {
 	AccountsPicker,
 } from '../components/account-picker.tsx'
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
+import { RestartAccountAdd } from '../components/restart-account-add.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -201,7 +212,7 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 const unreadableImage = 'data:image/png;base64,AA=='
 
 /**
- * One section per shared component. `npm run ui:verify` screenshots, scans,
+ * One section per shared component. `pnpm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
  * needs an entry here (and a heading in docs/contributing/ui-components.md).
  */
@@ -619,6 +630,28 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => <InstallAppDemo />,
 	},
 	{
+		id: 'restart-account-add',
+		title: 'Resume adding an account',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Sign-in expired">
+					<RestartAccountAdd visible disabled={false} onClick={() => {}} />
+				</GalleryRow>
+				<GalleryRow label="Account created, restored or claimed">
+					<RestartAccountAdd
+						visible
+						completed
+						disabled={false}
+						onClick={() => {}}
+					/>
+				</GalleryRow>
+				<GalleryRow label="Sign-in pending">
+					<RestartAccountAdd visible completed disabled onClick={() => {}} />
+				</GalleryRow>
+			</Stack>
+		),
+	},
+	{
 		id: 'account-switcher',
 		title: 'Account menu and picker',
 		render: () => (
@@ -689,6 +722,58 @@ const uiGallerySections: ReadonlyArray<{
 				currentPathname="/dev/ui"
 			/>
 		),
+	},
+	{
+		id: 'mobile-app-tabs',
+		title: 'Phone navigation',
+		render: () => (
+			<>
+				{(['member', null] as const).map((role) => (
+					<GalleryRow
+						key={role ?? 'collaborator'}
+						label={role ? 'Member' : 'Collaborator'}
+					>
+						<div
+							css={{
+								width: 'min(100%, 390px)',
+								'--app-tabs-height': '3.5rem',
+								'& [data-app-tabs]': { display: 'grid', position: 'static' },
+							}}
+						>
+							<MobileAppTabs
+								session={parseSessionInfo({
+									ok: true,
+									session: {
+										email: 'member@example.com',
+										username: 'gallery-member',
+										organizations: [{ slug: 'gallery-team', role }],
+									},
+								})!}
+								person={null}
+								pathname={
+									role ? '/@gallery-team/-/apps' : '/@gallery-team/-/files'
+								}
+							/>
+						</div>
+					</GalleryRow>
+				))}
+			</>
+		),
+	},
+	{
+		id: 'workspace-layout',
+		title: 'Workspace layout',
+		render: () => <GalleryWorkspaceLayout />,
+	},
+	{
+		id: 'workspace-apps',
+		title: 'Workspace apps',
+		render: () => <GalleryWorkspaceApps />,
+	},
+	{
+		id: 'package-app-links',
+		title: 'Package app links',
+		render: () => <GalleryPackageAppLinks />,
 	},
 	{
 		id: 'workspace-switcher',
@@ -1442,6 +1527,126 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+function GalleryPackageAppLinks() {
+	const launcher = useAppLauncher('gallery-team')
+	return (
+		<>
+			{[launcher.slug, 'gallery-community'].map((username) => {
+				const workspace = username === launcher.slug
+				return (
+					<WorkspaceAppContext.Provider
+						key={username}
+						value={workspace ? launcher : null}
+					>
+						<PackageRepoHeader
+							username={username}
+							kodyId="notes"
+							active="repo"
+							isPrivate={workspace}
+							isListed={!workspace}
+							viewerIsOwner={workspace}
+							viewerCanManage={workspace}
+							repoActions={{
+								fork: null,
+								publishHref: null,
+								packageAppHref: '/@' + username + '/packages/notes/open',
+							}}
+						/>
+					</WorkspaceAppContext.Provider>
+				)
+			})}
+		</>
+	)
+}
+
+function GalleryWorkspaceLayout() {
+	const [open, setOpen] = useState(true)
+	return (
+		<div
+			data-app-interface
+			css={{
+				minWidth: 0,
+				overflow: 'clip',
+				'& [data-workspace-layout]': { minHeight: 0 },
+				'& [data-workspace-files-content]': { height: '26rem' },
+				'@media (min-width: 601px)': {
+					'& [data-workspace-layout] > aside': { height: '26rem' },
+				},
+			}}
+		>
+			<WorkspaceLayout
+				as="div"
+				session={parseSessionInfo({
+					ok: true,
+					session: {
+						email: 'member@example.com',
+						username: galleryWorkspace.username,
+						organizations: galleryWorkspace.organizations.slice(0, 2),
+					},
+				})!}
+				navigation={{
+					rail: 'workspace',
+					item: 'apps',
+					orgSlug: 'gallery-team',
+				}}
+				pathname="/@gallery-team/-/apps"
+				panel={open ? 'app' : 'page'}
+			>
+				{open ? (
+					<GalleryWorkspacePanel close={() => setOpen(false)} />
+				) : (
+					<Button onClick={() => setOpen(true)}>Open Notes</Button>
+				)}
+			</WorkspaceLayout>
+		</div>
+	)
+}
+
+function GalleryWorkspacePanel({ close }: { close: () => void }) {
+	const launcher = useContext(WorkspaceAppContext)
+	if (!launcher) return null
+	return (
+		<WorkspaceAppViewer
+			launcher={launcher}
+			apps={[]}
+			selected="notes"
+			close={close}
+		/>
+	)
+}
+
+function GalleryWorkspaceApps() {
+	const launcher = useAppLauncher('gallery-team')
+	const [removed, setRemoved] = useState(true)
+	return (
+		<>
+			<GalleryRow label="Notes">
+				<AppMenu
+					launcher={launcher}
+					app={{
+						name: 'Notes',
+						kodyId: 'notes',
+						iconUrl: null,
+						appHref: '/@gallery-team/packages/notes/open',
+					}}
+				/>
+			</GalleryRow>
+			<div css={{ '& > section': { height: '9rem' } }}>
+				{removed ? (
+					<WorkspaceAppViewer
+						apps={[]}
+						selected="removed"
+						launcher={launcher}
+						close={() => setRemoved(false)}
+					/>
+				) : (
+					<Button onClick={() => setRemoved(true)}>Show unavailable app</Button>
+				)}
+			</div>
+		</>
 	)
 }
 

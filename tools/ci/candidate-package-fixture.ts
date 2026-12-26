@@ -63,6 +63,9 @@ export async function seedCandidateProbe(input: {
 		username: 'release-probe',
 		password: randomBytes(32).toString('hex'),
 	}
+	// Command errors can include the password and API responses can include
+	// tokens. Only report which operation failed.
+	let step = 'creating the test accounts'
 	try {
 		execFileSync(
 			process.execPath,
@@ -87,10 +90,12 @@ export async function seedCandidateProbe(input: {
 			],
 			{ stdio: 'ignore' },
 		)
+		step = 'opening the test session'
 		const session = await openRehearsalSession(input.origin, credentials, {
 			orgSlug: org,
 		})
 		try {
+			step = 'listing packages'
 			const { packages } = (await session.api('packageList')) as {
 				packages: Array<{ name: string; package_id: string }>
 			}
@@ -104,6 +109,8 @@ export async function seedCandidateProbe(input: {
 					`import dependency from 'kody:@${org}/${dependency}${input.broken ? '/broken' : ''}'; export default () => dependency()`,
 				],
 			] as const) {
+				step =
+					leaf === dependency ? 'saving the dependency' : 'saving the importer'
 				const existing = packages.find(
 					(entry) => entry.name === `@${org}/${leaf}`,
 				)
@@ -118,24 +125,27 @@ export async function seedCandidateProbe(input: {
 				})) as { package_id?: string } | null
 				if (!saved?.package_id) throw new Error('Package save returned no ID.')
 			}
+			step = 'issuing the API token'
+			const apiToken = await mintCliToken(
+				session,
+				{ api: input.api },
+				'Deployment rehearsal',
+				{ lifetime: 'short' },
+				['org:execute', 'package:read', 'package:execute'],
+			)
+			step = 'closing the test session'
 			return {
 				mcpOrigin: input.origin,
 				apiOrigin: input.api,
 				apiOrg: org,
 				mcpToken: session.accessToken,
-				apiToken: await mintCliToken(
-					session,
-					{ api: input.api },
-					'Deployment rehearsal',
-					{ lifetime: 'short' },
-					['org:execute', 'package:read', 'package:execute'],
-				),
+				apiToken,
 				packageImport: `kody:@${org}/${importer}`,
 			}
 		} finally {
 			await session.close()
 		}
 	} catch {
-		throw new Error('Could not seed isolated deployment probe fixtures.')
+		throw new Error(`Deployment probe setup failed while ${step}.`)
 	}
 }

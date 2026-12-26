@@ -9,6 +9,9 @@
  * edge cache module serves the marketing policy's stale window itself.
  */
 
+import { hasSavedAccountCookie } from '#universal/account-switching.ts'
+import { hasAccountDeviceSignInCookie } from '#universal/oauth-paths.ts'
+
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
 
 /**
@@ -31,8 +34,21 @@ export const anonymousVisibilityGatedCacheControl = 'public, max-age=60'
 
 export function requestHasSessionCookie(request: Request): boolean {
 	const cookie = request.headers.get('Cookie') ?? ''
-	return /(?:^|;\s*)(?:__Host-)?kody_(?:session|accounts|add_account)=/.test(
-		cookie,
+	return (
+		hasSavedAccountCookie(cookie) ||
+		/(?:^|;\s*)(?:__Host-)?kody_(?:session(?:_retry_\d+)?(?:_renewal)?|add_account)=/.test(
+			cookie,
+		)
+	)
+}
+
+/** The auth page can restore a missed sign-out even without a session.
+ * Other anonymous pages don't need the device cookies. */
+export function requestNeedsPrivateHtml(request: Request) {
+	return (
+		requestHasSessionCookie(request) ||
+		(hasAccountDeviceSignInCookie(request) &&
+			/^\/(?:login|signup)\/?$/.test(new URL(request.url).pathname))
 	)
 }
 
@@ -78,7 +94,7 @@ export function resolveAppPageCacheControl(input: {
 	if (input.responseSetsCookie) {
 		return { cacheControl: 'no-store' }
 	}
-	if (requestHasSessionCookie(input.request)) {
+	if (requestNeedsPrivateHtml(input.request)) {
 		return { cacheControl: 'no-store' }
 	}
 	if (!input.policy) return { cacheControl: 'no-store' }

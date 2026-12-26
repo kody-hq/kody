@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { isAppUrl, isExternalUrl } = require('../navigation.cjs')
+const {
+	isAppUrl,
+	isBrowserAppLaunch,
+	isExternalUrl,
+} = require('../navigation.cjs')
 
 test('keeps only the exact production origin inside the app', () => {
 	assert.equal(isAppUrl('https://kody.codes/account'), true)
@@ -15,6 +19,24 @@ test('keeps only the exact production origin inside the app', () => {
 	]) {
 		assert.equal(isAppUrl(url), false, url)
 	}
+})
+test('sends only clean Kody app launches to the system browser', () => {
+	const path = '/@my-team/packages/shopping-list/open'
+	assert.equal(isBrowserAppLaunch('https://kody.codes' + path), true)
+	assert.equal(
+		isBrowserAppLaunch('http://localhost:5288' + path, 'http://localhost:5288'),
+		true,
+	)
+	for (const url of [
+		'https://kody.codes' + path + '?__kody_embed=1',
+		'https://kody.codes' + path + '#account',
+		'https://kody.codes' + path + '/approve',
+		'https://kody.codes/account',
+		'https://other.test' + path,
+		'https://username@kody.codes' + path,
+		'not a URL',
+	])
+		assert.equal(isBrowserAppLaunch(url), false, url)
 })
 test('external links cannot launch arbitrary OS protocols', () => {
 	assert.equal(isExternalUrl('https://example.com/docs'), true)

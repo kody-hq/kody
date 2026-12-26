@@ -15,6 +15,7 @@ export function parseDocumentActor(value: string): string | null {
 export function verifyDocumentActor(input: {
 	headers: Headers
 	actor: string | null
+	signOutActor?: string | null
 	requestUrl: string
 }) {
 	const expected = input.headers.get(documentActorHeader)
@@ -27,11 +28,14 @@ export function verifyDocumentActor(input: {
 		!destination ||
 		!destination.startsWith('/') ||
 		destination.startsWith('//') ||
+		// oxlint-disable-next-line eslint/no-control-regex -- reject control characters before URL parsing can strip them
 		/[\\\u0000-\u0020\u007f]/.test(destination) ||
 		new URL(destination, input.requestUrl).origin !==
 			new URL(input.requestUrl).origin
 	)
 		throw new Error('Invalid document destination')
-	if (actor !== input.actor)
+	const signingOutEndedVisit =
+		input.actor === null && actor !== null && actor === input.signOutActor
+	if (actor !== input.actor && !signingOutEndedVisit)
 		throw redirect({ href: destination, reloadDocument: true, replace: true })
 }

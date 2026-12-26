@@ -3,7 +3,12 @@ import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 
 export const deviceAuthorizationState = setup({
 	schemas: {
-		events: { APPROVE: types<{}>(), DENY: types<{}>(), CONSUME: types<{}>() },
+		events: {
+			APPROVE: types<{}>(),
+			DENY: types<{}>(),
+			CANCEL: types<{}>(),
+			CONSUME: types<{}>(),
+		},
 	},
 }).createMachine({
 	id: 'oauth_device_authorizations.status',
@@ -12,9 +17,15 @@ export const deviceAuthorizationState = setup({
 	initial: 'pending',
 	states: {
 		pending: {
-			on: { APPROVE: { target: 'approved' }, DENY: { target: 'denied' } },
+			on: {
+				APPROVE: { target: 'approved' },
+				DENY: { target: 'denied' },
+				CANCEL: { target: 'denied' },
+			},
 		},
-		approved: { on: { CONSUME: { target: 'consumed' } } },
+		approved: {
+			on: { CONSUME: { target: 'consumed' }, CANCEL: { target: 'denied' } },
+		},
 		denied: { type: 'final' },
 		consumed: { type: 'final' },
 	},

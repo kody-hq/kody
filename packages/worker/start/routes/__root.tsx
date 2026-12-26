@@ -32,7 +32,10 @@ import {
 	useRouter,
 	useRouterState,
 } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Button } from '../components/button.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
@@ -74,6 +77,7 @@ import { documentForbiddenMessage } from '../document-failure.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { verifySession } from '#start/server/shell'
 import {
+	type AccountNavigation,
 	announceAccountSwitch,
 	listenForAccountChanges,
 } from '../account-change.ts'
@@ -92,7 +96,7 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import {
 	AppPurchaseGate,
-	MobileAppTabs,
+	NativeAppControls,
 	useMobileApp,
 } from '../components/mobile-app.tsx'
 import 'tw-fade/dist/tw-fade.css'
@@ -269,7 +273,55 @@ function Root() {
 }
 
 function LoadedAppLayout() {
-	useResourceLifetime(listenForAccountChanges, [])
+	const [navigation, setNavigation] = useState<AccountNavigation | null>(null)
+	useResourceLifetime(() => listenForAccountChanges(setNavigation), [])
+	return navigation ? (
+		<LeavingAccount navigation={navigation} />
+	) : (
+		<ActiveAppLayout />
+	)
+}
+
+function LeavingAccount({ navigation }: { navigation: AccountNavigation }) {
+	const { queryClient } = Route.useRouteContext()
+	const [showRetry, setShowRetry] = useState(false)
+	useResourceLifetime(() => {
+		// Unmount the old account before clearing its queries. A deferred read
+		// under the new identity could redirect back to the page we just left.
+		queryClient.clear()
+		function restore(event: PageTransitionEvent) {
+			if (event.persisted) window.location.reload()
+		}
+		window.addEventListener('pageshow', restore)
+		// Browsers don't reliably report canceled navigation. Offer a way
+		// forward if we're still here, without flashing it on a quick redirect.
+		const timer = window.setTimeout(() => setShowRetry(true), 1500)
+		return () => {
+			window.clearTimeout(timer)
+			window.removeEventListener('pageshow', restore)
+		}
+	}, [queryClient])
+	if (!showRetry) return <LoadingIndicator />
+	return (
+		<main
+			id="main"
+			css={{
+				minHeight: '100dvh',
+				display: 'grid',
+				placeContent: 'center',
+				justifyItems: 'center',
+				gap: spacing.md,
+			}}
+		>
+			<div role="status">Your sign-in changed.</div>
+			<Button onClick={() => window.location.replace(navigation.href)}>
+				{navigation.kind === 'reload' ? 'Reload page' : 'Continue'}
+			</Button>
+		</main>
+	)
+}
+
+function ActiveAppLayout() {
 	const { shellLocation, appShell } = Route.useLoaderData()
 	const pathname = shellLocation.pathname
 	const { session, youtubeWatch } = useShellData()
@@ -320,6 +372,7 @@ function LoadedAppLayout() {
 	)
 	const authShell = appShell.mode === 'auth'
 	const standalone = appShell.mode === 'standalone'
+	const showTabs = session && !authShell && !standalone
 	const focused = appShell.mode === 'focused'
 	const workspace = Boolean(workspaceLayoutNavigation(useMatches(), session))
 	const Content = workspace ? 'div' : 'main'
@@ -334,6 +387,7 @@ function LoadedAppLayout() {
 			<CommandProvider>
 				<div
 					data-app-frame
+					data-app-tabs-space={showTabs || undefined}
 					data-app-interface={pageNavigation ? '' : undefined}
 					css={[
 						appFrameCss,
@@ -382,8 +436,8 @@ function LoadedAppLayout() {
 							signupHref={signupHref}
 						/>
 					)}
-					{session && !authShell && !standalone ? (
-						<MobileAppTabs
+					{showTabs ? (
+						<NativeAppControls
 							session={session}
 							person={actorKey}
 							pathname={pathname}

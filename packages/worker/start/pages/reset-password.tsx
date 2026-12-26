@@ -27,6 +27,7 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { navigateAfterAccountChange } from '../account-change.ts'
 import { Honeypot } from '../components/honeypot-field.tsx'
 import { useTurnstileRef } from '../components/public-auth-protection.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -149,9 +150,16 @@ export function ResetPasswordRoute({
 			}
 			sendFormEvent({
 				type: 'RESPONSE_OK',
-				data: { message: 'Signing you in...' },
+				data: {
+					message: payload.requiresSignIn
+						? 'Sign in with your new password.'
+						: 'Signing you in...',
+				},
 			})
-			window.location.replace(payload.redirectTo ?? '/account')
+			// Keep the reset link out of history after the password is saved.
+			const destination = payload.redirectTo ?? '/account'
+			if (payload.requiresSignIn) window.location.replace(destination)
+			else navigateAfterAccountChange(destination, 'apps', 'replace')
 		} catch {
 			sendFormEvent({
 				type: 'RESPONSE_ERROR',

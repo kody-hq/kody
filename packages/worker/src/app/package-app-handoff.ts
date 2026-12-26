@@ -4,7 +4,11 @@ import {
 	bytesToBase64Url,
 	utf8ToBase64Url,
 } from '@kody-internal/shared/base64.ts'
-import { remainingCookieMaxAgeSeconds } from '#app/package-app-session.ts'
+import {
+	isPackageAppFrameBinding,
+	remainingCookieMaxAgeSeconds,
+	type PackageAppFrameBinding,
+} from '#app/package-app-session.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
 /**
@@ -37,27 +41,31 @@ export type PackageAppHandoffClaims = {
 	stableUserId: string
 	username: string
 	kodyId: string
+	/** Set only by Kody's frame launcher. The exchange must be in that frame. */
+	frame?: PackageAppFrameBinding
 }
 
 export type ConsumedPackageAppHandoff = PackageAppHandoffClaims & {
 	sessionExpiresAt: number
 }
 
+// Workers from before the viewer accept v2 and ignore extra fields. A frame
+// needs its own version so a rollback cannot turn it into a browser visit.
 type StoredHandoffPayload = {
-	v: 2
 	stableUserId: string
 	usr: string
 	pkg: string
 	exp: number
 	jti: string
 	sessExp?: number
-}
+} & ({ v: 2; frame?: never } | { v: 3; frame: PackageAppFrameBinding })
 
 function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
-		record.v === 2 &&
+		((record.v === 2 && record.frame === undefined) ||
+			(record.v === 3 && isPackageAppFrameBinding(record.frame))) &&
 		parsePersonId(record.stableUserId) !== null &&
 		typeof record.usr === 'string' &&
 		record.usr.length > 0 &&
@@ -101,7 +109,7 @@ export async function createPackageAppHandoffToken(input: {
 	const now = input.now ?? Date.now()
 	const payload = utf8ToBase64Url(
 		JSON.stringify({
-			v: 2,
+			...(input.claims.frame ? { v: 3, frame: input.claims.frame } : { v: 2 }),
 			stableUserId: input.claims.stableUserId,
 			usr: input.claims.username,
 			pkg: input.claims.kodyId,
@@ -134,7 +142,9 @@ export async function createPackageAppHandoffToken(input: {
 export async function consumePackageAppHandoffToken(input: {
 	env: Env
 	token: string
-	expected: Pick<PackageAppHandoffClaims, 'username' | 'kodyId'>
+	expected: Pick<PackageAppHandoffClaims, 'username' | 'kodyId'> & {
+		frameOrigin?: string
+	}
 	now?: number
 }): Promise<ConsumedPackageAppHandoff | null> {
 	const now = input.now ?? Date.now()
@@ -193,7 +203,8 @@ export async function consumePackageAppHandoffToken(input: {
 	}
 	if (
 		parsed.usr !== input.expected.username ||
-		parsed.pkg !== input.expected.kodyId
+		parsed.pkg !== input.expected.kodyId ||
+		parsed.frame?.origin !== input.expected.frameOrigin
 	) {
 		console.warn('Package app handoff rejected.', { reason: 'path' })
 		return null
@@ -219,6 +230,7 @@ export async function consumePackageAppHandoffToken(input: {
 		stableUserId: parsed.stableUserId,
 		username: parsed.usr,
 		kodyId: parsed.pkg,
+		...(parsed.frame && { frame: parsed.frame }),
 		sessionExpiresAt,
 	}
 }

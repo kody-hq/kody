@@ -4,14 +4,32 @@ const { renderCallbackPage } = require('./callback-page.cjs')
 const { parseString } = require('set-cookie-parser')
 const secret = () => randomBytes(32).toString('base64url')
 
+function isDesktopSessionCookie(name, secure) {
+	return secure
+		? /^__Host-kody_session(?:_retry_[1-9]\d*)?(?:_renewal)?$/.test(name)
+		: /^kody_session(?:_retry_[1-9]\d*)?(?:_renewal)?$/.test(name)
+}
+
+function isDesktopRecoveryPicker(name, secure) {
+	return secure
+		? /^__Host-kody_accounts_retry_[1-9]\d*$/.test(name)
+		: /^kody_accounts_retry_[1-9]\d*$/.test(name)
+}
+
 function readDesktopSessionCookie(setCookies, origin) {
 	const secure = new URL(origin).protocol === 'https:'
-	const cookieName = secure ? '__Host-kody_session' : 'kody_session'
-	const cookie = setCookies
+	const active = setCookies
 		.map((value) => parseString(value, { decodeValues: false }))
-		.find((cookie) => cookie.name === cookieName)
+		.filter(
+			(cookie) =>
+				isDesktopSessionCookie(cookie.name, secure) &&
+				!cookie.name.endsWith('_renewal') &&
+				cookie.value &&
+				cookie.maxAge !== 0,
+		)
+	const cookie = active[0]
 	if (
-		!cookie ||
+		active.length !== 1 ||
 		!cookie.httpOnly ||
 		cookie.domain ||
 		cookie.path !== '/' ||
@@ -25,16 +43,28 @@ function readDesktopAccountCookies(setCookies, origin) {
 	const secure = new URL(origin).protocol === 'https:'
 	const prefix = secure ? '__Host-' : ''
 	const active = readDesktopSessionCookie(setCookies, origin)
+	const picker = active.name.replace(
+		'kody_session_retry_',
+		'kody_accounts_retry_',
+	)
 	const expected = new Set([
 		`${prefix}kody_accounts`,
 		`${prefix}kody_add_account`,
 	])
 	const accountCookies = setCookies
 		.map((value) => parseString(value, { decodeValues: false }))
-		.filter((cookie) => expected.has(cookie.name))
+		.filter(
+			(cookie) =>
+				expected.has(cookie.name) ||
+				(isDesktopRecoveryPicker(cookie.name, secure) &&
+					(cookie.name === picker || cookie.maxAge === 0)) ||
+				(isDesktopSessionCookie(cookie.name, secure) && cookie.maxAge === 0),
+		)
+	const names = new Set(accountCookies.map(({ name }) => name))
 	if (
-		accountCookies.length !== expected.size ||
-		new Set(accountCookies.map(({ name }) => name)).size !== expected.size ||
+		accountCookies.length !== names.size ||
+		![...expected].every((name) => names.has(name)) ||
+		names.has(active.name) ||
 		accountCookies.some(
 			(cookie) =>
 				!cookie.httpOnly ||
@@ -192,6 +222,8 @@ function cliLogin({ grant, exchange }) {
 module.exports = {
 	browserLogin,
 	cliLogin,
+	isDesktopRecoveryPicker,
+	isDesktopSessionCookie,
 	readDesktopSessionCookie,
 	readDesktopAccountCookies,
 }

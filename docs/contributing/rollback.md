@@ -13,7 +13,9 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
    [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
    the live schema, bindings, and secrets are compatible with the rollback
    versions. [Freeze the deploy queue](#freeze-the-deploy-queue) and wait for
-   queued or running Deploy runs; do not cancel them.
+   queued or running Deploy runs to finish. Do not cancel them. If the origin
+   would change, [check its exact target version](#check-the-target-origin)
+   before restoring any Worker. If you can't verify it, use Path B.
 3. If [Path A is unsafe](#3-when-path-a-is-not-safe), use
    [Path B: forward fix](#4-path-b--forward-fix-via-main).
 
@@ -22,14 +24,14 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 Find the **bad SHA** (Actions deploy, Sentry release, or `commitSha` / `commit`
 on health). Path A is version rollback; Path B is a forward fix.
 
-| Symptom                                                         | First action                                                                                                                                                                                                      |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Origin `/health` failing; platform and runtime health ok        | Origin. UI-only deploys skip platform, runtime and jobs, so Path A on `kody-production` after the safety checks.                                                                                                  |
-| One of platform / runtime / jobs / highlight failing; others ok | Path A on that `--name` only for a [known-compatible tuple](#callee-only-rollback) (origin health does not prove `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT` or cross-script DO contracts); else roll the product trio. |
-| All product workers failing or mixed SHAs                       | Coordinated Path A in [rollback order](#rollback-order) after the safety checks; any failed check means Path B.                                                                                                   |
-| `POST /__maintenance/execute-smoke` failing; `/health` ok       | Origin `KodyFetchGateway` only (`scope: "origin-only"`; not MCP `execute`, which is on `kody-platform`). Path A origin if it started with this deploy and is safe; else Path B.                                   |
-| Sentry errors after deploy; health green                        | Confirm Sentry SHA equals `/health`. UI errors: Path A origin. MCP, mailbox or package-runtime: include platform and/or runtime. A D1 or DO migration in the SHA: Path B.                                         |
-| Bad UI only; APIs and MCP fine                                  | Path A on `kody-production` once the SHA has no D1 or DO migration.                                                                                                                                               |
+| Symptom                                                         | First action                                                                                                                                                                                  |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Origin `/health` failing; platform and runtime health ok        | Origin. UI-only deploys skip platform, runtime and jobs, so Path A on `kody-production` after the safety checks.                                                                              |
+| One of platform / runtime / jobs / highlight failing; others ok | Restore that Worker alone only for a [known-compatible tuple](#callee-only-rollback). Otherwise [check the target origin](#check-the-target-origin) for a coordinated rollback or use Path B. |
+| All product workers failing or mixed SHAs                       | Coordinated Path A in [rollback order](#rollback-order) after the safety checks; any failed check means Path B.                                                                               |
+| `POST /__maintenance/execute-smoke` failing; `/health` ok       | Origin `KodyFetchGateway` only (`scope: "origin-only"`; not MCP `execute`, which is on `kody-platform`). Path A origin if it started with this deploy and is safe; else Path B.               |
+| Sentry errors after deploy; health green                        | Confirm Sentry SHA equals `/health`. UI errors: Path A origin. MCP, mailbox or package-runtime: include platform and/or runtime. A D1 or DO migration in the SHA: Path B.                     |
+| Bad UI only; APIs and MCP fine                                  | Check migrations and the [target origin](#check-the-target-origin). Use [Path B](#g-the-target-predates-account-visits) to revert the viewer if the target predates account visits.           |
 
 Verify (expect `ok` / `status: "ok"` and the intended SHA):
 
@@ -151,10 +153,44 @@ and `CLOUDFLARE_ACCOUNT_ID`
 ```sh
 pnpm exec wrangler versions list --name <script>
 pnpm exec wrangler versions view <VERSION_ID> --name <script>
-pnpm exec wrangler rollback [<VERSION_ID>] --name <script> --message "rollback: <reason>"
 ```
 
-Prefer an explicit id; omitting it takes the version before the latest.
+### Check the target origin
+
+If the plan changes `kody-production`, verify the exact target version **before
+restoring any Worker**. This applies to an origin-only rollback and to a
+coordinated rollback. Direct Wrangler commands leave this check to you.
+
+From the repo root, run this read-only check in Bash with `jq` installed.
+Replace the placeholder with the target origin version ID. The check verifies
+the returned ID and the same `APP_BROWSER_VISITS=1` binding as the
+[approved rollback](../../tools/ci/production-worker-ledger.ts).
+
+```bash
+set -o pipefail
+ORIGIN_VERSION_ID='replace-with-target-origin-version-id'
+pnpm exec wrangler versions view "$ORIGIN_VERSION_ID" --name kody-production --json |
+  jq -e --arg id "$ORIGIN_VERSION_ID" '
+    .id == $id and any(.resources.bindings[];
+      .name == "APP_BROWSER_VISITS" and .type == "plain_text" and .text == "1")
+  '
+```
+
+Continue only if the command succeeds and prints `true`. If the binding is
+missing, the IDs differ, or you can't verify the target, **stop Path A**. Keep
+the queue frozen and follow the
+[account visit recovery steps](#g-the-target-predates-account-visits) for a
+[forward fix through main](#4-path-b--forward-fix-via-main).
+
+### Restore a verified version
+
+Use the explicit version ID you checked for each Worker. If you change the
+target origin, repeat the check before starting the
+[rollback order](#rollback-order).
+
+```sh
+pnpm exec wrangler rollback <VERSION_ID> --name <script> --message "rollback: <reason>"
+```
 
 | Script    | `--name`          |
 | --------- | ----------------- |
@@ -184,7 +220,10 @@ and target, or the target binds a deleted R2 bucket, KV namespace or queue
 
 ### Rollback order
 
-Reverse of the deploy uploads:
+For a coordinated rollback, [verify the target origin](#check-the-target-origin)
+first. If you cannot verify `APP_BROWSER_VISITS=1` on that exact version, use
+Path B without restoring any Worker. Otherwise restore the checked versions in
+this order.
 
 1. `kody-production` (origin — public caller)
 2. `kody-runtime`
@@ -262,8 +301,10 @@ is the Deploy **run id** plus the version ids it uploaded.
 
 3. If `pnpm exec wrangler deployments status --name kody-production` equals that
    run's origin version, rolling callees to that run's ids is in contract.
-   Otherwise, or with no run id and tuple, roll the trio in
-   [rollback order](#rollback-order).
+   Otherwise, identify a compatible release for all three Workers and
+   [check its target origin](#check-the-target-origin) before following the
+   [rollback order](#rollback-order). If you cannot verify the release or its
+   origin, use [Path B](#4-path-b--forward-fix-via-main).
 
 `versions list` shows only the 10 newest (`--json` too, no paging); older ones
 are in the dashboard **Deployments** tab. Check a candidate with
@@ -478,6 +519,74 @@ their last room cursor with `chatRead` and `chatStreamRead`. Restoring the
 Workers does not replay acknowledged notices. Reconcile missed requests against
 existing replies before taking action.
 
+### (g) The target predates account visits
+
+Keep the current sign-in checks when rolling back the embedded app viewer. Older
+Workers check only the sign-in ID in `revoked_auth_sessions`. When a visit ends,
+Kody also writes a record under that ID. An older Worker refuses the whole
+sign-in, including any later visit restored from the same saved account. The
+person may need to sign in again. Current Workers check the ended visit
+separately and still honor a full sign-out.
+
+The [release bundle](../../tools/ci/worker-release-bundles.ts) marks origins
+that understand visits with the plain text binding `APP_BROWSER_VISITS=1`. After
+an origin promotion starts,
+[automatic recovery](../../tools/ci/worker-promotion.ts) can restore the
+starting versions only if the previous origin has that marker. An error from the
+promotion command can come after the origin began serving traffic. If the marker
+is missing, Deploy attempts to freeze the queue and stops before restoring any
+Worker. Verify the freeze and the live versions, then use Path B. A failure
+before the origin step still allows recovery of the other Workers. The
+[approved rollback](../../tools/ci/production-worker-ledger.ts) also checks the
+exact target origin version before changing any Worker.
+
+Deploy also checks the freeze before it can ship a forward fix. Once the fix is
+ready, have an approved operator review the failure, verify the live versions
+and confirm the queue is clear before
+[lifting the freeze](./production-deploy-operations.md#production-freeze-and-release-ledger)
+for Path B.
+
+Use Path B to revert the viewer while preserving the active visit check in
+`request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
+Keep the columns and records from migrations 0519 through 0524, including
+`requires_visit_check = 1`, the desktop grant's `source_activation_id` and the
+device request's `account_browser_id`. Preserve
+`revoked_account_device_browsers`, `account_device_session_links`,
+`account_device_sign_out_links`, the signed browser cookies and the
+[device sign-out checks](../../packages/worker/src/oauth-device/store.ts). An
+older Worker can miss a code requested in another tab or a sign-in whose
+response arrived after the code expired. Keep the renewal and recovery readers
+in `auth-session.ts`, the saved account and revision readers in
+`account-switch-cookies.ts`, and the visit check in
+`desktop-package-app-session.ts`. Preserve the visit ID in
+[`chat/browser-session.ts`](../../packages/worker/src/chat/browser-session.ts)
+and the [Chat delivery check](../../packages/worker/src/chat/access.ts). Older
+sockets without a visit ID reconnect after an account change. The shared saved
+account list is still an array that older Workers can read and edit.
+
+If an older Worker served requests during recovery, a sign-in or account switch
+may have left the previous visit active. An older Worker also misses recovered
+visits when someone chooses **Sign out of all accounts**. Restoring the current
+Worker cannot create the missing revocations.
+
+1. Record the affected Worker versions and the UTC interval from the first
+   request served by an older version through the last. Use Path B to restore
+   the compatible versions through CI.
+2. Review sign-outs and account changes during that interval, including the
+   accounts people switched away from. Revoke the affected sign-ins, including
+   saved, recovered and device sign-ins the older Worker missed. If you cannot
+   identify all affected sessions, escalate to the incident lead. Use an audited
+   platform suspension for affected accounts that still need containment. A
+   suspension alone doesn't revoke sessions. Before lifting it, verify
+   revocation or invalidate all earlier sessions through the password reset
+   process. See the
+   [session and password change rules](./security.md#accepted-residual-risks-and-out-of-scope-items).
+3. Verify that the old sessions are refused. With test accounts, check a switch
+   before recovery and a change made during recovery. An ended visit and its
+   unused desktop grant must both fail. Confirm that switching back starts a new
+   visit, a delayed reply preserves saved accounts, and a full sign-out still
+   holds.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
@@ -571,8 +680,10 @@ pnpm exec wrangler versions list --name kody-highlight
 - [ ] Runtime `https://kody.run/__runtime/health` and platform
       `/__platform/health` on workers.dev.
 - [ ] You can locate `CAPABILITY_REINDEX_SECRET` without pasting it anywhere.
-- [ ] The last deploy is Path A safe: no DO migration, non-additive D1 migration
-      or secret rotation.
+- [ ] Check for DO migrations, non-additive D1 migrations and secret rotations.
+      Run the [read-only origin check](#check-the-target-origin) for the
+      proposed rollback version. Confirm that an unverified target sends you to
+      Path B.
 
 ## Production deploy operations
 
@@ -610,11 +721,15 @@ Cloudflare 503 or `error code: 1105`, or any serves another commit. An
 inconclusive Globalping result only warns if no regional failure was detected.
 After a failure, every affected probe location must report the expected commit.
 If a retry cannot confirm recovery, Deploy attempts to freeze production merges
-and restore the starting Worker versions. Verify that those versions are live
-and healthy. Check
-[OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) if the
-restored Workers lack those capabilities. Roll back manually only if automatic
-recovery did not restore service or a further rollback is needed.
+and restore compatible starting versions. Check the freeze, live versions and
+health. If the restored Workers lack device notification recovery or scope
+reporting, check
+[OAuth delivery and scope reports](#oauth-delivery-and-scope-reports)
+immediately. If the previous origin
+[predates account visits](#g-the-target-predates-account-visits) and promotion
+reached the origin, use Path B. Roll back manually only if the target is
+compatible and automatic recovery did not restore service or a further rollback
+is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

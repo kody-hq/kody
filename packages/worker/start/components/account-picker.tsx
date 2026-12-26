@@ -14,7 +14,10 @@ import {
 	type AccountPickerData,
 	type AccountPickerRow,
 } from '#universal/account-switching.ts'
-import { navigateAfterAccountChange } from '../account-change.ts'
+import {
+	navigateAfterAccountChange,
+	reloadIfAccountChanged,
+} from '../account-change.ts'
 import { signOutWithNavigation } from '../sign-out-navigation.ts'
 import { renderIcon } from './icon.tsx'
 import { MenuItem } from './menu.tsx'
@@ -143,10 +146,7 @@ function usePickerActions(
 			if (action.type === 'add') window.location.assign(location)
 			else if (action.type === 'switch') navigateAfterAccountChange(location)
 		},
-		onError: (error) => {
-			if (error.message.startsWith('Your browser account changed'))
-				window.location.reload()
-		},
+		onError: reloadIfAccountChanged,
 	})
 }
 

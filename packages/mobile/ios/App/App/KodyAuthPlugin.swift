@@ -86,10 +86,15 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
         }
         Task { @MainActor in
             do {
-                let cookies = try await Self.exchange(origin: origin, code: code, verifier: verifier)
+                let session = try await Self.exchange(origin: origin, code: code, verifier: verifier)
                 guard let webView = self.bridge?.webView else { throw URLError(.cancelled) }
                 let store = webView.configuration.websiteDataStore.httpCookieStore
-                for cookie in cookies { await store.setCookie(cookie) }
+                await store.setCookie(session)
+                // The exchange has no access to the web view's previous visit.
+                // Remove its extra cookies before loading the new account.
+                for cookie in await store.allCookies() where Self.isPreviousVisit(cookie, session: session) {
+                    await store.delete(cookie)
+                }
                 webView.load(URLRequest(url: origin.appendingPathComponent("account/chat")))
                 call.resolve()
             } catch {
@@ -98,10 +103,18 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
         }
     }
 
+    static func isPreviousVisit(_ cookie: HTTPCookie, session: HTTPCookie) -> Bool {
+        let prefix = session.name == "__Host-kody_session" ? "__Host-kody_" : "kody_"
+        guard cookie.domain == session.domain, cookie.path == "/", cookie.name.hasPrefix(prefix) else { return false }
+        let suffix = String(cookie.name.dropFirst(prefix.count))
+        return suffix.range(of: #"^session_(renewal|retry_[1-9][0-9]*(_renewal)?)$"#, options: .regularExpression) != nil
+            || suffix.range(of: #"^accounts_retry_[1-9][0-9]*$"#, options: .regularExpression) != nil
+    }
+
     // POST /desktop/session, as packages/desktop/main.cjs does, with no shared
     // cookie jar and no redirects. Only the httpOnly, host-only session cookie
     // is accepted, mirroring readDesktopSessionCookie.
-    private static func exchange(origin: URL, code: String, verifier: String) async throws -> [HTTPCookie] {
+    private static func exchange(origin: URL, code: String, verifier: String) async throws -> HTTPCookie {
         var request = URLRequest(url: origin.appendingPathComponent("desktop/session"))
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -121,7 +134,7 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
         guard let session = cookies.first(where: { $0.name == name }), session.isHTTPOnly, session.path == "/", !secure || session.isSecure else {
             throw URLError(.userAuthenticationRequired)
         }
-        return [session]
+        return session
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

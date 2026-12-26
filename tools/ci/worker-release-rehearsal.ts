@@ -427,6 +427,8 @@ async function rehearse({
 	const freeze = rehearsalRef('freeze', id)
 	try {
 		const candidate = await runWorkerPromotion({
+			// Rehearsal Workers never serve production accounts.
+			canRestoreOrigin: true,
 			readLive: async () => starting,
 			upload: target.upload,
 			async probe(phase) {

@@ -1,5 +1,9 @@
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
-import { setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	appendSessionCookies,
+	setAuthSessionSecret,
+	type SessionCookieHeader,
+} from '#app/auth-session.ts'
 import { getEnv } from '#app/env.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 
@@ -26,10 +30,13 @@ const privateRedirectHeaders = {
 	Vary: 'Cookie',
 }
 
-function privateRedirect(location: string, setCookie: string | undefined) {
+function privateRedirect(
+	location: string,
+	setCookie: SessionCookieHeader | undefined,
+) {
 	const headers = new Headers(privateRedirectHeaders)
 	headers.set('Location', location)
-	if (setCookie) headers.set('Set-Cookie', setCookie)
+	appendSessionCookies(headers, setCookie)
 	return new Response(null, { status: 302, headers })
 }
 

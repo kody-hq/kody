@@ -36,14 +36,30 @@ test.each([
 	'__Host-kody_session',
 	'kody_accounts',
 	'__Host-kody_accounts',
+	'kody_accounts_retry_1',
+	'__Host-kody_accounts_retry_20',
 	'kody_add_account',
 	'__Host-kody_add_account',
+	'kody_account_device',
+	'__Host-kody_account_device_signed_out',
+	'__Host-kody_account_device_browser_00000000-0000-0000-0000-000000000000',
 ])('anonymous HTML is not shared with a %s cookie', (name) => {
 	expect(
 		pageCache('/login', {
 			request: request('https://example.com/login', `other=1; ${name}=opaque`),
 		}),
 	).toEqual(noStore)
+})
+
+test('a device reservation only needs private HTML on the sign-in pages', () => {
+	expect(
+		pageCache('/pricing', {
+			request: request(
+				'https://example.com/pricing',
+				'kody_account_device_signed_out=pending',
+			),
+		}),
+	).toEqual(sharedHtml)
 })
 
 test('anonymous marketing HTML is cacheable only without a session', () => {
@@ -88,6 +104,33 @@ test('anonymous marketing HTML is cacheable only without a session', () => {
 		['/account', { policy: undefined }],
 		['/', { session: { id: 'user-1' } }],
 		['/', { request: request('https://example.com/', 'kody_session=stale') }],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'kody_session_renewal=renewed',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_1=recovered',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_2_renewal=renewed',
+				),
+			},
+		],
 		['/', { responseSetsCookie: true }],
 	]
 	for (const [pathname, overrides] of privateCases) {

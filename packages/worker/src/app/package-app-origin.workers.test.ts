@@ -6,6 +6,12 @@ import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
+	issueBrowserSession,
+	signOutBrowserAccount,
+	startBrowserAccountAdd,
+	switchBrowserAccount,
+} from '#app/browser-account-switch.ts'
+import {
 	createPackageCodeRequest,
 	handlePackageAppRequest,
 } from '#app/handlers/package-app.ts'
@@ -27,7 +33,10 @@ import {
 	silenceExpectedConsoleErrors,
 	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
-import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import {
+	createPackageAppSessionCookie,
+	readPackageAppSession,
+} from '#app/package-app-session.ts'
 import {
 	accessFixture,
 	accessFixtureOrigin,
@@ -36,6 +45,7 @@ import {
 	seedPackageAppAccessFixture,
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
@@ -251,6 +261,232 @@ async function seedTeamOrgPackageAppFixture() {
 async function outcome(response: Response) {
 	return { status: response.status, body: await response.text() }
 }
+
+test('a Kody frame scopes its handoff to one app origin and a partitioned visit', async () => {
+	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	const Cookie = await seedOwnerSessionCookie()
+	const entry = `${appOrigin}/@${ownerUsername}/packages/demo/open?__kody_embed=1`
+	const frame = { 'Sec-Fetch-Dest': 'iframe' }
+	for (const site of ['cross-site', 'same-site', 'none']) {
+		const denied = await workerFetch(entry, {
+			headers: { Cookie, ...frame, 'Sec-Fetch-Site': site },
+		})
+		expect(await denied.text()).not.toContain('<iframe')
+		expect(denied.headers.has('Location')).toBe(false)
+	}
+	const headers = { Cookie, ...frame, 'Sec-Fetch-Site': 'same-origin' }
+	for (const invalid of [
+		entry.replace('/open?', '?'),
+		entry.replace('/open?', '/open/extra?'),
+		entry + '&next=private',
+	]) {
+		expect(
+			await (await workerFetch(invalid, { headers })).text(),
+		).not.toContain('<iframe')
+	}
+	const signedOut = await workerFetch(entry, {
+		headers: { ...frame, 'Sec-Fetch-Site': 'same-origin' },
+	})
+	expect(signedOut.headers.get('Location')).toBeNull()
+	expect(await signedOut.text()).toContain('data-kody-launch="unavailable"')
+	const wrapper = await workerFetch(entry, { headers })
+	expect(wrapper.headers.get('Cache-Control')).toContain('no-store')
+	expect(wrapper.headers.get('Content-Security-Policy')).toContain(
+		`frame-src ${ownerDemoAppOrigin}`,
+	)
+	expect(wrapper.headers.get('Content-Security-Policy')).toContain(
+		"frame-ancestors 'self'",
+	)
+	const markup = await wrapper.text()
+	expect(markup).toContain(
+		'sandbox="allow-scripts allow-forms allow-same-origin allow-downloads"',
+	)
+	const target = new URL(
+		/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(markup)?.[1] ?? '',
+	)
+	expect(target.origin).toBe(ownerDemoAppOrigin)
+	expect(target.searchParams.has('__kody_embed')).toBe(false)
+	expect(target.searchParams.has(packageAppHandoffQueryParam)).toBe(true)
+	// A top-level navigation cannot redeem or burn a frame handoff.
+	expect((await workerFetch(target)).headers.getSetCookie()).toEqual([])
+	const exchange = await workerFetch(target, { headers: frame })
+	expect(exchange.status).toBe(302)
+	expect(exchange.headers.get('Location')).toBe(ownerDemoAppOrigin + '/')
+	const [cookie = '', clearUnpartitioned] = exchange.headers.getSetCookie()
+	expect(cookie).toMatch(/^__Host-kody_pkg_session_\S+_frame=/)
+	expect(clearUnpartitioned?.split('=')[0]).toBe(cookie.split('=')[0])
+	expect(clearUnpartitioned).not.toContain('Partitioned')
+	expect(clearUnpartitioned).toContain('Max-Age=0')
+	for (const attr of ['HttpOnly', 'Secure', 'SameSite=None', 'Partitioned']) {
+		expect(cookie).toContain(attr)
+	}
+	const missing = new URL(target)
+	missing.searchParams.set(packageAppHandoffQueryParam, '')
+	const rejected = await workerFetch(missing, {
+		headers: {
+			...frame,
+			Referer: appOrigin + '/',
+			Cookie: cookie.split(';')[0]!,
+		},
+	})
+	expect(rejected.status).toBe(403)
+	expect(rejected.headers.get('X-Kody-Handoff')).toBe('rejected')
+})
+
+test('switching accounts starts a new authorized frame visit or keeps the host out of the page', async () => {
+	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	await ensurePackageAppOauthGrantsTable()
+	await ensureUsersTestSchema({ db: env.APP_DB, columns: ['avatar_key'] })
+	const { orgSlug, publicApp, people } = accessFixture
+	const entry = `${appOrigin}/@${orgSlug}/packages/${publicApp.slug}/open?__kody_embed=1`
+	const frame = { 'Sec-Fetch-Dest': 'iframe' }
+	const open = async (Cookie: string) => {
+		const wrapper = await workerFetch(entry, {
+			headers: {
+				...frame,
+				'Sec-Fetch-Site': 'same-origin',
+				Cookie,
+			},
+		})
+		return wrapper.text()
+	}
+	const start = async (account: string) =>
+		new URL(
+			/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(await open(account))?.[1] ?? '',
+		)
+	const exchange = (target: URL, Cookie: string) =>
+		workerFetch(target, {
+			headers: { ...frame, Referer: appOrigin + '/', Cookie },
+		})
+	const visitAs = async (
+		email: string,
+		account: string,
+		previousCookie = '',
+	) => {
+		const person = testStableUserIdFromEmail(email)
+		await approvePackageAppRun(
+			env.APP_DB,
+			personIdFromStored(person),
+			publicApp.id,
+		)
+		const target = await start(account)
+		const response = await exchange(target, previousCookie)
+		expect(response.status).toBe(302)
+		const cookie = response.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+		if (previousCookie) {
+			const previousName = previousCookie.split('=')[0]!
+			expect(cookie.split('=')[0]).not.toBe(previousName)
+			expect(response.headers.getSetCookie()).toContainEqual(
+				expect.stringContaining(previousName + '=;'),
+			)
+		}
+		const visit = await readPackageAppSession({
+			env,
+			request: new Request(response.headers.get('Location')!, {
+				headers: { ...frame, Referer: appOrigin + '/', Cookie: cookie },
+			}),
+			slug: publicApp.slug,
+		})
+		expect(visit?.session.stableUserId).toBe(person)
+		const me = (Cookie = cookie) =>
+			workerFetch(new URL('/-/auth/me', target), {
+				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie },
+			})
+		expect(await (await me()).json()).toMatchObject({ userId: person })
+		return { account, person, cookie, me }
+	}
+	const browser = (Cookie: string) =>
+		new Request(appOrigin, { headers: { Cookie } })
+	const cookieHeader = (cookies: Array<string>) =>
+		cookies.map((cookie) => cookie.split(';')[0]).join('; ')
+	const owner = await visitAs(
+		people.owner.email,
+		await sessionCookieFor(people.owner.email),
+	)
+	const delayed = await start(owner.account)
+	const intent = await startBrowserAccountAdd(
+		browser(owner.account),
+		env,
+		owner.person,
+		undefined,
+	)
+	const added = await issueBrowserSession(
+		browser(cookieHeader([owner.account, intent])),
+		env,
+		{
+			email: people.member.email,
+			stableUserId: testStableUserIdFromEmail(people.member.email),
+			rememberMe: false,
+		},
+	)
+	expect((await owner.me()).status).toBe(401)
+	const member = await visitAs(
+		people.member.email,
+		cookieHeader(added),
+		owner.cookie,
+	)
+	// An already authorized owner response might reach the browser last.
+	// Its Set-Cookie cannot displace the new visit, in either header order.
+	for (const cookies of [
+		[owner.cookie, member.cookie],
+		[member.cookie, owner.cookie],
+	]) {
+		expect(await (await member.me(cookieHeader(cookies))).json()).toMatchObject(
+			{
+				userId: member.person,
+			},
+		)
+	}
+	// The owner stays signed in, but a late launch cannot replace the member.
+	const rejected = await exchange(delayed, member.cookie)
+	expect(rejected.status).toBe(403)
+	expect(rejected.headers.get('X-Kody-Handoff')).toBe('rejected')
+	expect(rejected.headers.getSetCookie()).toEqual([])
+	expect((await owner.me()).status).toBe(401)
+	expect(await (await member.me()).json()).toMatchObject({
+		userId: member.person,
+	})
+	const switched = await switchBrowserAccount(
+		browser(member.account),
+		env,
+		member.person,
+		0,
+		owner.person,
+	)
+	const restored = await visitAs(
+		people.owner.email,
+		cookieHeader(switched),
+		member.cookie,
+	)
+	expect((await member.me()).status).toBe(401)
+	expect((await owner.me()).status).toBe(401)
+	const inFlight = await start(restored.account)
+	await signOutBrowserAccount(
+		browser(restored.account),
+		env,
+		owner.person,
+		false,
+	)
+	expect((await restored.me()).status).toBe(401)
+	const signedOut = await exchange(inFlight, restored.cookie)
+	expect(signedOut.status).toBe(403)
+	expect(signedOut.headers.getSetCookie()).toEqual([])
+	// The collaborator can run a different app in this workspace.
+	const unavailable = await open(
+		await sessionCookieFor(people.collaborator.email),
+	)
+	expect(unavailable).toContain('data-kody-launch="unavailable"')
+	expect(unavailable).not.toContain('<iframe')
+})
 
 test('hosted package apps move to their own host behind a single-use handoff', async () => {
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
@@ -776,7 +1012,8 @@ test('shared app confirmation gates handoff and blocks a previously established 
 		testStableUserIdFromEmail(people.collaborator.email),
 	)
 	const cookie = await sessionCookieFor(people.collaborator.email)
-	const entry = `${appOrigin}/@${orgSlug}/packages/${privateApp.slug}/open/report?tab=1`
+	const open = `${appOrigin}/@${orgSlug}/packages/${privateApp.slug}/open`
+	const entry = open + '/report?tab=1'
 	const navigate = () =>
 		workerFetch(entry, { headers: { Cookie: cookie, Accept: 'text/html' } })
 	const ask = await navigate()
@@ -839,7 +1076,33 @@ test('shared app confirmation gates handoff and blocks a previously established 
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
+	const frameHeaders = {
+		'Sec-Fetch-Dest': 'iframe',
+		'Sec-Fetch-Mode': 'navigate',
+		'Sec-Fetch-Site': 'same-origin',
+		Cookie: cookie,
+	}
+	const openFrame = async () =>
+		(
+			await workerFetch(open + '?__kody_embed=1', { headers: frameHeaders })
+		).text()
+	const pendingFrame = new URL(
+		/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(await openFrame())?.[1] ?? '',
+	)
 	await removePackageAppRunApproval(env.APP_DB, personId, privateApp.id)
+	expect(await openFrame()).toContain('data-kody-launch="approval"')
+	const blockedFrame = await workerFetch(pendingFrame, {
+		headers: {
+			'Sec-Fetch-Dest': 'iframe',
+			'Sec-Fetch-Mode': 'navigate',
+			'Sec-Fetch-Site': 'cross-site',
+			Referer: appOrigin + '/',
+		},
+	})
+	expect(blockedFrame.status).toBe(403)
+	expect(blockedFrame.headers.has('Location')).toBe(false)
+	expect(blockedFrame.headers.getSetCookie()).toEqual([])
+	expect(await blockedFrame.text()).toContain('Open in browser')
 	const blockedExchange = await workerFetch(pendingHandoff, {
 		headers: { Accept: 'text/html' },
 	})
@@ -938,6 +1201,12 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 	expect(publicBody).toContain(publicAppUrl)
 	expect(publicBody).toContain('data-testid="package-app-origin-link"')
 	expect(publicBody).not.toContain(packageAppHandoffQueryParam)
+	const blockedFrame = await workerFetch(publicAppUrl, {
+		headers: { 'Sec-Fetch-Dest': 'iframe', Referer: appOrigin + '/' },
+	})
+	expect(blockedFrame.status).toBe(403)
+	expect(blockedFrame.headers.get('X-Kody-Handoff')).toBe('required')
+	expect(await blockedFrame.text()).toContain('Open in browser')
 	const privateEntry = await workerFetch(
 		`${appOrigin}/@${orgSlug}/packages/${privateApp.slug}`,
 	)

@@ -122,6 +122,8 @@ export type RuntimePackageAppVisitSession = {
 	/** Org handle and app slug the session was authorized for. */
 	handle: string
 	kodyId: string
+	/** The Kody sign-in and active account visit that opened an embedded app. */
+	frame?: { sessionId: string; activationId: string }
 	/** Set for an agent's visit opened with `appOpenLink`. */
 	credential?: RuntimePackageAppVisitSessionCredential | null
 }

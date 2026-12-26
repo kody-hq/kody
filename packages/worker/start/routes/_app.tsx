@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { WorkspaceLayout } from '../components/workspace-layout.tsx'
+import { WorkspaceRouteLayout } from '../components/workspace-layout.tsx'
 import { SidebarPreferencesProvider } from '../components/sidebar-preferences.tsx'
 import { readSidebarPreferences } from '../server/sidebar-preferences.ts'
 
@@ -13,7 +13,7 @@ function AppWorkspace() {
 	const { sidebarPreferences } = Route.useRouteContext()
 	return (
 		<SidebarPreferencesProvider value={sidebarPreferences}>
-			<WorkspaceLayout />
+			<WorkspaceRouteLayout />
 		</SidebarPreferencesProvider>
 	)
 }

@@ -12,7 +12,7 @@ function isSpeculative(headers: Headers) {
 	)
 }
 
-export function canSwitchOnDocumentNavigation(request: Request) {
+export function accountLinkPolicy(request: Request) {
 	const { headers } = request
 	if (
 		request.method !== 'GET' ||
@@ -21,13 +21,16 @@ export function canSwitchOnDocumentNavigation(request: Request) {
 		headers.get('Sec-Fetch-Dest') !== 'document' ||
 		isSpeculative(headers)
 	)
-		return false
+		return null
 	const site = headers.get('Sec-Fetch-Site')
-	return (
-		site === 'same-origin' ||
-		((site === 'same-site' || site === 'cross-site' || site === 'none') &&
-			headers.get('Sec-Fetch-User') === '?1')
-	)
+	const clicked = headers.get('Sec-Fetch-User') === '?1'
+	if (site === 'same-origin' || (site === 'none' && clicked))
+		return { confirmSwitch: false, allowSignIn: true }
+	// WebKit can omit Sec-Fetch-User on a click. It can still show the
+	// choice, but a missing click must never sign someone in automatically.
+	if (site === 'same-site' || site === 'cross-site')
+		return { confirmSwitch: true, allowSignIn: clicked }
+	return null
 }
 
 function isDocumentNavigation(headers: Headers) {
@@ -48,7 +51,7 @@ function isDocumentNavigation(headers: Headers) {
 	)
 }
 
-function supportsAutomaticSwitch(pathname: string) {
+function supportsAccountHint(pathname: string) {
 	try {
 		pathname = decodeURI(pathname.replace(/%25/gi, '%2525'))
 	} catch {
@@ -82,19 +85,24 @@ export async function resolveAuthuserNavigation(
 	const location = normalizeRedirectTo(url.pathname + stripAccountHint(url))
 	if (!location) return new Response(null, { status: 400, headers })
 	headers.set('Location', location)
-	if (
-		supportsAutomaticSwitch(url.pathname) &&
-		canSwitchOnDocumentNavigation(request)
-	) {
+	const policy = accountLinkPolicy(request)
+	if (policy && supportsAccountHint(url.pathname)) {
 		const hint = parseAccountHint(url.searchParams.getAll(authuserParam))
 		if (hint) {
 			try {
-				for (const cookie of await switchToHintedBrowserAccount(
-					request,
-					env,
-					hint,
-				))
-					headers.append('Set-Cookie', cookie)
+				const result = await switchToHintedBrowserAccount(request, env, hint, {
+					...policy,
+					destination: location,
+				})
+				if (Array.isArray(result)) {
+					for (const cookie of result) headers.append('Set-Cookie', cookie)
+				} else {
+					const params = new URLSearchParams({
+						...result,
+						redirectTo: location,
+					})
+					headers.set('Location', '/login?' + params)
+				}
 			} catch (error) {
 				reportHandledError('authuser-switch-failed', error)
 			}

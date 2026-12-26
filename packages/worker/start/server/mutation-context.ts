@@ -13,7 +13,11 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { guestWebsiteWriteError } from '#worker/guest/guest-policy.ts'
 
-type WebsiteScope = { scope?: { orgSlug: string; requireMembership?: boolean } }
+type WebsiteScope = {
+	scope?: { orgSlug: string; requireMembership?: boolean }
+	/** A mutation that replaces the session owns the response cookies. */
+	renewSession?: false
+}
 type WebsiteContext = {
 	request: Request
 	env: Env
@@ -34,7 +38,8 @@ async function websiteContext(options: WebsiteScope): Promise<WebsiteContext> {
 	setResponseHeader('Cache-Control', 'private, no-store')
 	const authenticated = await readAuthenticatedAppUser(request, env)
 	const resolved = await loadResolvedRequestAuth(request, env)
-	if (resolved.setCookie) setResponseHeader('Set-Cookie', resolved.setCookie)
+	if (resolved.setCookie && (!authenticated || options.renewSession !== false))
+		setResponseHeader('Set-Cookie', resolved.setCookie)
 	if (!authenticated) {
 		// A live session denied only by an explicit `?org=` is a missing org, not a
 		// sign-out; redirecting to /login would bounce straight back here.

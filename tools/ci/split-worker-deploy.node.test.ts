@@ -51,6 +51,11 @@ test('reads the 100% live version, not the newest staged secret version', async 
 											text: 'deployed-commit',
 										},
 										{
+											type: 'plain_text',
+											name: 'APP_BROWSER_VISITS',
+											text: '1',
+										},
+										{
 											type: 'durable_object_namespace',
 											name: 'PACKAGE_APP_RATE_LIMIT_BUCKET',
 											class_name: 'PackageAppRateLimitBucketV2',
@@ -65,6 +70,7 @@ test('reads the 100% live version, not the newest staged secret version', async 
 	}
 	await expect(readLiveWorkerVersion(input)).resolves.toEqual({
 		versionId,
+		supportsBrowserVisits: true,
 		message: 'release-hash',
 		commit: 'deployed-commit',
 		hasUndeployedVersion: true,

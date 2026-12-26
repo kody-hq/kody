@@ -8,6 +8,7 @@ import {
 	redactEmailRecipient,
 } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import {
 	sendGatedTransactionalEmail,
@@ -25,11 +26,9 @@ import {
 	passwordResetTokenExpiryMs,
 } from '#worker/identity/password-reset-tokens.ts'
 import { applyPasswordChange } from '#app/apply-password-change.ts'
-import {
-	createAuthCookie,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+import { appendSessionCookies } from '#app/auth-session.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
+import { completedAccountSignInPath } from '#universal/auth-form-errors.ts'
 import { clearedFactorsAuditReason } from '#app/clear-account-factors.ts'
 import { getPasswordPolicyError } from '@kody-internal/shared/password-policy.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
@@ -468,14 +467,25 @@ export async function confirmWebsitePasswordReset({
 		}
 	}
 
-	setAuthSessionSecret(env.COOKIE_SECRET)
-	const cookie = await createAuthCookie(
+	// The password is saved and the reset link is spent. If sign-in fails
+	// or another tab changed accounts first, offer a fresh sign-in.
+	const cookies = await replaceBrowserSession(
+		request,
+		env,
 		{ stableUserId, email: userRecord.email, rememberMe: false },
-		isSecureRequest(request),
-		result.changedAtMs + 1,
-	)
+		{ issuedAt: result.changedAtMs + 1 },
+	).catch((error) => {
+		reportHandledError('password-reset-sign-in', error)
+		return null
+	})
 	return authOperationResult(
-		{ ok: true, redirectTo: '/account' },
-		{ headers: { 'Set-Cookie': cookie } },
+		{
+			ok: true,
+			requiresSignIn: !cookies,
+			redirectTo: cookies
+				? '/account'
+				: completedAccountSignInPath('password_reset_sign_in'),
+		},
+		{ headers: appendSessionCookies(new Headers(), cookies) },
 	)
 }

@@ -111,7 +111,9 @@ stateDiagram-v2
     [*] --> pending
     pending --> approved: APPROVE
     pending --> denied: DENY
+    pending --> denied: CANCEL
     approved --> consumed: CONSUME
+    approved --> denied: CANCEL
     denied --> [*]
     consumed --> [*]
 ```
@@ -120,7 +122,9 @@ stateDiagram-v2
 | ------- | -------- | -------- | ----- |
 | APPROVE | pending  | approved |       |
 | DENY    | pending  | denied   |       |
+| CANCEL  | pending  | denied   |       |
 | CONSUME | approved | consumed |       |
+| CANCEL  | approved | denied   |       |
 
 ## agent_registrations.status
 

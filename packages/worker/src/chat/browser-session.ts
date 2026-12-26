@@ -20,6 +20,7 @@ export async function chatBrowserSession(
 	return {
 		request,
 		sessionId: auth.sessionId,
+		activationId: auth.activationId ?? auth.sessionId,
 		issuedAt: auth.issuedAt,
 		expiresAt: getAuthSessionExpiresAtMs({
 			rememberMe: auth.session.rememberMe,

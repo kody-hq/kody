@@ -1,5 +1,8 @@
 import { loadAccountOrganizationSnapshot } from '#app/account-organizations-data.ts'
-import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import {
+	destroyAuthCookie,
+	type SessionCookieHeader,
+} from '#app/auth-session.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import {
@@ -38,7 +41,7 @@ type SessionGuestInfo = {
 
 export type LoadedSessionResult = {
 	session: SessionInfo | null
-	setCookie?: string | undefined
+	setCookie?: SessionCookieHeader | undefined
 }
 
 /** Resolve website identity without loading workspace presentation data. */
@@ -56,7 +59,7 @@ export async function loadSessionViewer(request: Request, env: Env) {
 		return {
 			user: null,
 			setCookie: resolved.user?.accountDeleting
-				? await destroyAuthCookie(isSecureRequest(request))
+				? await destroyAuthCookie(request)
 				: resolved.setCookie,
 		}
 	}

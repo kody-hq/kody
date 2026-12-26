@@ -59,10 +59,11 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		mutationFn: () =>
 			signOutWithNavigation(
 				() => logout({ data: { expectedActor: actorKey } }),
-				({ location }) => {
-					if (location === '/login') window.location.assign(location)
-					else navigateAfterAccountChange(location)
-				},
+				({ location }) =>
+					navigateAfterAccountChange(
+						location,
+						location === '/login' ? 'apps' : 'all',
+					),
 			),
 	})
 	const button = (

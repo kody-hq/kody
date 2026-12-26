@@ -11,6 +11,23 @@ export function isHumanCheckError(message: unknown) {
  * after a plain HTML form POST (ADR 0094). Codes, not server text, travel in
  * the URL so nobody can put their own sentence on Kody's sign-in page.
  */
+const completedAccountMessages = {
+	account_created_sign_in:
+		'Your account was created. Sign in to add it to this browser.',
+	account_restored_sign_in: 'Your account was restored. Sign in to use it.',
+	account_claimed_sign_in: 'You claimed your account. Sign in to use it.',
+	password_reset_sign_in:
+		'Your password was updated. Sign in with your new password.',
+}
+
+type CompletedAccountCode = keyof typeof completedAccountMessages
+
+export function isCompletedAccountCode(
+	value: string | null | undefined,
+): value is CompletedAccountCode {
+	return !!value && Object.hasOwn(completedAccountMessages, value)
+}
+
 export type AuthFormError =
 	| 'invalid'
 	| 'human_check'
@@ -18,7 +35,12 @@ export type AuthFormError =
 	| 'unavailable'
 	| 'expired'
 	| 'account_deleted'
-	| 'account_created_sign_in'
+	| CompletedAccountCode
+
+/** Offer sign-in after the form succeeded without replacing the current account. */
+export function completedAccountSignInPath(code: CompletedAccountCode) {
+	return '/login?intent=add-account&formError=' + code
+}
 
 /**
  * The sentence a server-rendered auth form shows for `?formError=`.
@@ -29,6 +51,7 @@ export function authFormErrorMessage(
 	value: string | null | undefined,
 	options: { deviceSignIn?: boolean } = {},
 ) {
+	if (isCompletedAccountCode(value)) return completedAccountMessages[value]
 	switch (value as AuthFormError | null) {
 		case 'invalid':
 			return 'That did not work. Check what you entered and try again.'
@@ -44,8 +67,6 @@ export function authFormErrorMessage(
 			return 'Your sign-in expired. Sign in again.'
 		case 'account_deleted':
 			return deletedAccountAddMessage
-		case 'account_created_sign_in':
-			return 'Your account was created. Sign in to add it to this browser.'
 		default:
 			return null
 	}

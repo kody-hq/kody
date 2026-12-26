@@ -31,6 +31,7 @@ import {
 	createPackageAppSessionCookie,
 	destroyPackageAppSessionCookie,
 	readPackageAppSession,
+	readPackageAppSessionsForLogout,
 	type ParsedPackageAppSession,
 } from '#app/package-app-session.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -534,24 +535,26 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 	// session cookies: per-app names cannot be guessed.
 	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	const kodyId = await resolveLogoutAppSlug({ ...input, returnTo })
-	const endedSession = kodyId
-		? await readPackageAppSession({
+	const { embedded, sessions } = kodyId
+		? await readPackageAppSessionsForLogout({
 				request: input.request,
 				env: input.env,
 				slug: kodyId,
 			})
-		: null
+		: { embedded: false, sessions: [] }
 	// Best effort: logout never waits on D1. If closing fails (logged), the
 	// session's sockets stay open until the access alarm finds the cookie
 	// expired; the cookie itself is still cleared.
-	if (kodyId && endedSession) {
-		void deferWork('package-app-logout-realtime-end-failed', () =>
-			endPackageAppRealtimeVisit({
-				env: input.env,
-				kodyId,
-				ended: endedSession,
-			}),
-		)
+	if (kodyId) {
+		for (const endedSession of sessions) {
+			void deferWork('package-app-logout-realtime-end-failed', () =>
+				endPackageAppRealtimeVisit({
+					env: input.env,
+					kodyId,
+					ended: endedSession,
+				}),
+			)
+		}
 	}
 	const cookies = [
 		...(kodyId
@@ -559,6 +562,7 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 					env: input.env,
 					slug: kodyId,
 					secure,
+					frameRequest: embedded ? input.request : undefined,
 				})
 			: []),
 		await destroyPackageAppOauthPkceCookie({ env: input.env, secure }),
@@ -569,6 +573,7 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 				env: input.env,
 				slug: kodyId,
 				secure,
+				embedded,
 			}),
 		)
 	}
@@ -666,6 +671,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
 				},
+				embedded: Boolean(parsedSession.session.frame),
 				secure: isSecureRequest(input.request),
 			})
 	if (ticket) {
