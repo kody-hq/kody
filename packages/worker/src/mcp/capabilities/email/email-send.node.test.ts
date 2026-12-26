@@ -259,12 +259,17 @@ function teamOrgScheduledRunContext(options: {
 	}
 	const db = {
 		prepare: (sql: string) => ({
-			bind: (...values: Array<unknown>) => ({
-				first: async () =>
-					/FROM users/.test(sql) && values.includes(enablerId) ? enabler : null,
-				all: async () => ({ results: [] }),
-			}),
+			bind: (...values: Array<unknown>) => {
+				const row =
+					/FROM users/.test(sql) && values.includes(enablerId) ? enabler : null
+				return {
+					first: async () => row,
+					all: async () => ({ results: row ? [row] : [] }),
+				}
+			},
 		}),
+		batch: (statements: Array<{ all: () => Promise<unknown> }>) =>
+			Promise.all(statements.map((statement) => statement.all())),
 	}
 	// The shape `resolveJobRuntimeCallerContext` builds for a team-org tick:
 	// the MCP user is the org's identity, the enablement names the person.
