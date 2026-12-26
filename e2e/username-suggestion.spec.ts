@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
 	expect,
 	test,
@@ -9,7 +10,8 @@ import { seedUserInE2eDatabase } from './d1-utils.ts'
 import { requestHasMutationDataFields } from './server-function-requests.ts'
 
 function uniqueUsername() {
-	return `e2e-sug-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+	// A base-36 suffix can spell a reserved name like "kody" in every suggestion.
+	return `e2e-sug-${randomUUID().slice(-12)}`
 }
 
 async function seedTakenUsername(username: string) {
