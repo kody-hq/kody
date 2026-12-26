@@ -66,6 +66,25 @@ export function describeStorageUsage({
 	}
 }
 
+const storageTooltipShift = '--storage-tooltip-shift'
+const storageTooltipGutter = 16
+
+/**
+ * The tooltip ends at the meter's right edge. Where the meter sits near the
+ * left of a narrow screen, that puts its start off screen: move it right by
+ * the missing distance, and its arrow back by the same.
+ */
+function keepStorageTooltipOnScreen(event: { currentTarget: HTMLElement }) {
+	const meter = event.currentTarget
+	const tooltip = meter.querySelector<HTMLElement>('[role="tooltip"]')
+	if (!tooltip) return
+	const start = meter.getBoundingClientRect().right - tooltip.offsetWidth
+	meter.style.setProperty(
+		storageTooltipShift,
+		`${Math.max(0, storageTooltipGutter - start)}px`,
+	)
+}
+
 /** Files toolbar storage: a usage meter plus the bucket settings cog. */
 export function WorkspaceStorageControls({
 	usage,
@@ -100,6 +119,8 @@ export function WorkspaceStorageControls({
 				aria-valuenow={fraction}
 				aria-valuetext={label}
 				aria-describedby={storageTooltipId}
+				onFocus={keepStorageTooltipOnScreen}
+				onPointerEnter={keepStorageTooltipOnScreen}
 				css={{
 					display: 'inline-flex',
 					alignItems: 'center',
@@ -164,7 +185,19 @@ export function WorkspaceStorageControls({
 						{status}
 					</span>
 				)}
-				<Tooltip id={storageTooltipId} side="bottom" align="end">
+				<Tooltip
+					id={storageTooltipId}
+					side="bottom"
+					align="end"
+					css={{
+						'&&': {
+							right: `calc(-1 * var(${storageTooltipShift}, 0px))`,
+							'&::after': {
+								right: `calc(1rem + var(${storageTooltipShift}, 0px))`,
+							},
+						},
+					}}
+				>
 					{label}
 				</Tooltip>
 			</span>
