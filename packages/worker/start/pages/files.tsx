@@ -63,6 +63,8 @@ import {
 	workspaceFileAncestors,
 } from './workspace-breadcrumbs.tsx'
 import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
+import { WorkspaceFileMessage } from './workspace-file-message.tsx'
+import { fileStorageQuotaError } from '#universal/file-storage.ts'
 import { WorkspaceGallery } from './workspace-gallery.tsx'
 import {
 	WorkspaceFileBrowser,
@@ -349,6 +351,9 @@ export function FilesPage({
 			}
 		/>
 	)
+	const openStorage = data.canManageStorage
+		? () => setStorageOpen(true)
+		: undefined
 	const selected = data.selected
 	const canCreateIn = (id?: string) =>
 		id
@@ -602,7 +607,17 @@ export function FilesPage({
 					},
 				},
 			})
-			if (!result.ok) throw new Error('Workbook creation failed.')
+			if (!result.ok) {
+				// "Try again" cannot work while the workspace is full.
+				if (
+					result.code === 'file_error' &&
+					result.message === fileStorageQuotaError
+				) {
+					setMessage(fileStorageQuotaError)
+					return false
+				}
+				throw new Error('Workbook creation failed.')
+			}
 			await invalidateBeforeNavigation()
 			await router.navigate({ href: `/@${data.orgSlug}/-/files?file=${id}` })
 			return true
@@ -1961,7 +1976,13 @@ export function FilesPage({
 						event.target.value = ''
 					}}
 				/>
-				{message && !selected && !creating && <p role="status">{message}</p>}
+				{message && !selected && !creating && (
+					<WorkspaceFileMessage
+						message={message}
+						onOpenStorage={openStorage}
+						inset
+					/>
+				)}
 				{storageOpen && (
 					<FileStorageSettings
 						orgSlug={data.orgSlug}
@@ -1971,7 +1992,8 @@ export function FilesPage({
 				<WorkspaceExplorerLayout
 					browsing={
 						embedded ||
-						(!creating && ((!selected && !showTrash) || isDirectory))
+						(!creating &&
+							((!selected && !showTrash && !data.unavailable) || isDirectory))
 					}
 					onVisibilityChange={setExplorerVisible}
 					sidebar={
@@ -2422,7 +2444,13 @@ export function FilesPage({
 							}}
 						>
 							{(!selected || isDirectory) && !creating ? (
-								showPackages ? (
+								data.unavailable ? (
+									<UnavailableFile
+										orgSlug={data.orgSlug}
+										reason={data.unavailable}
+										explorerToggle={explorerToggle}
+									/>
+								) : showPackages ? (
 									<WorkspaceRepoBrowser
 										storageControls={storageControls}
 										focusHandoff={columnFocusHandoff}
@@ -2880,7 +2908,13 @@ export function FilesPage({
 												)}
 										</WorkspaceHeader>
 									</div>
-									{message && <p role="status">{message}</p>}
+									{message && (
+										<WorkspaceFileMessage
+											message={message}
+											onOpenStorage={openStorage}
+											inset={fullMediaPreview}
+										/>
+									)}
 									{historyOpen && selected && (
 										<section
 											aria-label="Version history"
@@ -3521,6 +3555,35 @@ function itemPath(files: Array<FileMetadata>, id: string) {
 		current = file.parentId
 	}
 	return path.join(' / ')
+}
+
+/** Stands in for a linked file that the viewer can no longer open. */
+function UnavailableFile({
+	orgSlug,
+	reason,
+	explorerToggle,
+}: {
+	orgSlug: string
+	reason: NonNullable<PageData['unavailable']>
+	explorerToggle: ReactNode
+}) {
+	return (
+		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
+			{explorerToggle}
+			<WorkspaceFileStatus
+				message={
+					reason === 'trashed'
+						? 'This file is in Trash.'
+						: 'This file is not available. It may have been deleted, or you may not have access to it.'
+				}
+				action={
+					reason === 'trashed'
+						? { label: 'View trash', href: `/@${orgSlug}/-/files?trash=1` }
+						: { label: 'Back to Files', href: `/@${orgSlug}/-/files` }
+				}
+			/>
+		</div>
+	)
 }
 
 function TrashView({

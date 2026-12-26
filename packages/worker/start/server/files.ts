@@ -6,6 +6,7 @@ import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../..
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { readLinkedFile } from './linked-file.ts'
 import {
 	fileAccessSchema,
 	fileContentSchema,
@@ -138,9 +139,21 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			'file:manage_access',
 		)
 		const input = { env, request, user }
-		const [files, selected] = await Promise.all([
+		const { fileId } = data
+		const [files, { selected, unavailable }] = await Promise.all([
 			call(input, 'fileList', { include_trash: data.includeTrash }),
-			data.fileId ? previewFile(input, data.fileId) : null,
+			// A link to a file that is gone, or that this person cannot read, opens
+			// Files with a notice instead of failing the whole page.
+			fileId
+				? readLinkedFile(
+						fileId,
+						() => previewFile(input, fileId),
+						async () =>
+							listSchema.parse(
+								await call(input, 'fileList', { include_trash: true }),
+							).files,
+					)
+				: { selected: null, unavailable: undefined },
 		])
 		const list = listSchema.parse(files)
 		const { filesPageList } = await import('./files-page-list.ts')
@@ -155,6 +168,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			...(await filesPageList(list.files, data.knownList)),
 			embeds: embeds.filter((file) => file !== null),
 			selected,
+			unavailable,
 			orgSlug: data.orgSlug,
 			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}
