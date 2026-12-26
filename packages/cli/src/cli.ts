@@ -1528,15 +1528,7 @@ async function dispatch(
 				kodyId: string
 				packageRoot: string
 			} | null = localPackageInvoke
-			// The package runtime has no --credential support yet; run a plain
-			// module so the picks still apply.
-			// Remove when: runLocalPackageModule accepts and forwards credentials.
-			if (
-				!localPackageRun &&
-				local &&
-				modulePath !== undefined &&
-				credentials === undefined
-			) {
+			if (!localPackageRun && local && modulePath !== undefined) {
 				try {
 					const { loadPackageManifest } = await import('./package-manifest.js')
 					const manifest = await loadPackageManifest(process.cwd())
@@ -1637,6 +1629,7 @@ async function dispatch(
 							await runLocalPackageModule({
 								modulePath: packageRun.modulePath,
 								params: args.params,
+								conversationId: args.conversationId as string | undefined,
 								token: packageToken,
 								apiUrl,
 								target,
@@ -1646,6 +1639,7 @@ async function dispatch(
 								}),
 								packageRoot: packageRun.packageRoot,
 								...(org ? { org } : {}),
+								...(credentials !== undefined ? { credentials } : {}),
 								...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
 								...(passthroughHosts.length > 0 && target === 'mock'
 									? { passthroughHosts }
