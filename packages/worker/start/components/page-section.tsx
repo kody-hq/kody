@@ -55,6 +55,8 @@ export function PageSection<TData, TKey extends QueryKey>({
 	/**
 	 * Pass false for a section that usually resolves to nothing. While it loads
 	 * it is taken out of flow, so resolving to nothing moves no content.
+	 * Inside a grid or flex parent the out of flow placeholder sits at the
+	 * parent's start, so `loadWhenVisible` loads once the parent is in view.
 	 */
 	reserveSpace?: boolean
 	children: (data: TData) => ReactNode
