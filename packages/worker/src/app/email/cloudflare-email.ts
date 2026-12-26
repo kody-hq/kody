@@ -111,8 +111,10 @@ async function sendViaCloudflareApi(
 		`client/v4/accounts/${config.accountId}/email/sending/send`,
 		normalizeApiBaseUrl(config.apiBaseUrl),
 	)
-	const send = () =>
-		withDeadline(
+	let receivedStatus: number | undefined
+	const send = () => {
+		receivedStatus = undefined
+		return withDeadline(
 			{ label: 'cloudflare_email.send', timeoutMs: outboundTimeoutMs.http },
 			async (signal) => {
 				const response = await fetch(endpoint.toString(), {
@@ -124,6 +126,7 @@ async function sendViaCloudflareApi(
 					body: JSON.stringify(toCloudflareSendBody(message)),
 					signal,
 				})
+				receivedStatus = response.ok ? undefined : response.status
 				try {
 					const payload = (await response.json()) as CloudflareApiEnvelope
 					return { response, payload, bodyError: undefined }
@@ -134,6 +137,7 @@ async function sendViaCloudflareApi(
 				}
 			},
 		)
+	}
 	let result: Awaited<ReturnType<typeof send>>
 	try {
 		result = await send().catch(async (error: unknown) => {
@@ -154,6 +158,7 @@ async function sendViaCloudflareApi(
 			console.warn('cloudflare-email-api-request-failed', error)
 		return {
 			ok: false,
+			...(receivedStatus === undefined ? {} : { status: receivedStatus }),
 			error:
 				error instanceof Error
 					? error.message
