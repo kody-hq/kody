@@ -1,3 +1,10 @@
+import {
+	connectionSignInGuard,
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
+import { deviceCompletionStatement } from './device-completion.ts'
+import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -21,7 +28,10 @@ import {
 	mapPlatformOauthAppRow,
 	type PlatformOauthAppRow,
 } from './platform-apps.ts'
-import { parseAuthFailureDetectionJson } from './auth-failure-detection.ts'
+import {
+	parseAuthFailureDetectionJson,
+	serializeAuthFailureDetectionRule,
+} from './auth-failure-detection.ts'
 import {
 	isIntegrationRefreshPolicy,
 	type IntegrationRefreshPolicy,
@@ -476,10 +486,8 @@ export const oauthClientSecretReentryMessage =
 	'Re-enter the client secret to change the OAuth app client ID, endpoints, or token exchange style. Nothing was changed.'
 
 /** Requires secret re-entry when the stored secret's client or endpoints change. */
-export async function upsertOauthApp(input: {
-	db: D1Database
+type OauthAppWrite = {
 	clientSecretEncrypted?: string
-	clearRefreshTokenFor?: string
 	row: Omit<
 		UserOauthAppRow,
 		| 'created_at'
@@ -494,12 +502,17 @@ export async function upsertOauthApp(input: {
 		created_at?: string
 		updated_at?: string
 	}
-}): Promise<void> {
+}
+
+function oauthAppWriteStatement(
+	input: OauthAppWrite & { db: D1Database },
+	guard?: ReturnType<typeof connectionSignInGuard>,
+) {
 	const now = new Date().toISOString()
 	const defaultExchangeStyle = resolveTokenExchangeStyle({
 		tokenUrl: input.row.token_url,
 	})
-	const write = input.db
+	return input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
 				user_id, slug, provider, label, client_id,
@@ -507,7 +520,9 @@ export async function upsertOauthApp(input: {
 				flow, use_pkce, token_exchange_style, scope_separator,
 				extra_authorize_params_json, auth_failure_detection_json,
 				created_at, updated_at, client_secret_encrypted
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE ${guard?.sql ?? '1'}
 			ON CONFLICT(user_id, slug)
 			DO UPDATE SET
 				client_secret_encrypted = COALESCE(excluded.client_secret_encrypted, user_oauth_apps.client_secret_encrypted),
@@ -554,9 +569,16 @@ export async function upsertOauthApp(input: {
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
 			input.clientSecretEncrypted ?? null,
+			...(guard?.args ?? []),
 			defaultExchangeStyle,
 			defaultExchangeStyle,
 		)
+}
+
+export async function upsertOauthApp(
+	input: OauthAppWrite & { db: D1Database; clearRefreshTokenFor?: string },
+): Promise<void> {
+	const write = oauthAppWriteStatement(input)
 	const result = input.clearRefreshTokenFor
 		? (
 				await input.db.batch([
@@ -639,6 +661,77 @@ export async function getIntegrationFillPlacement(input: {
 	return readCredentialFillPlacement(row?.placement_json)
 }
 
+/** Recheck the lookup used to choose the app on the first statement of the
+ * sign-in transaction. A different account may have taken a free slug, joined
+ * a previously private app, or changed a matched app since that lookup. */
+export type SignInApp = {
+	previous: UserOauthApp | null
+	write?: OauthAppWrite
+	requireUnshared?: boolean
+}
+
+function guardSignInApp(
+	guard: ReturnType<typeof connectionSignInGuard>,
+	signIn: ConnectionSignIn,
+	slug: string,
+	app: SignInApp,
+) {
+	const { userId } = signIn
+	const { previous, write } = app
+	if (
+		(write && (write.row.user_id !== userId || write.row.slug !== slug)) ||
+		(previous && (previous.userId !== userId || previous.slug !== slug)) ||
+		(!previous && !write)
+	)
+		throw new IntegrationConnectConflictError()
+	if (!previous)
+		return {
+			sql:
+				guard.sql +
+				' AND NOT EXISTS (SELECT 1 FROM user_oauth_apps WHERE user_id = ? AND slug = ?)',
+			args: [...guard.args, userId, slug],
+		}
+	const exclusive = app.requireUnshared
+	return {
+		sql:
+			guard.sql +
+			` AND EXISTS (SELECT 1 FROM user_oauth_apps
+			WHERE user_id = ? AND slug = ? AND deleted_at IS NULL
+			AND created_at = ? AND updated_at = ? AND client_id = ?
+			AND token_url = ? AND authorize_url IS ? AND device_authorization_url IS ?
+			AND api_base_url IS ? AND token_exchange_style IS ?
+			AND provider = ? AND label IS ? AND flow = ? AND use_pkce IS ?
+			AND scope_separator IS ? AND extra_authorize_params_json = ?
+			AND auth_failure_detection_json IS ?)` +
+			(exclusive
+				? ` AND NOT EXISTS (SELECT 1 FROM user_integrations
+				WHERE app_owner_id = ? AND app_slug = ? AND deleted_at IS NULL
+				AND id IS NOT ?)`
+				: ''),
+		args: [
+			...guard.args,
+			userId,
+			slug,
+			previous.createdAt,
+			previous.updatedAt,
+			previous.clientId,
+			previous.tokenUrl,
+			previous.authorizeUrl,
+			previous.deviceAuthorizationUrl,
+			previous.apiBaseUrl,
+			previous.tokenExchangeStyle,
+			previous.provider,
+			previous.label,
+			previous.flow,
+			previous.usePkce == null ? null : Number(previous.usePkce),
+			previous.scopeSeparator,
+			JSON.stringify(previous.extraAuthorizeParams),
+			serializeAuthFailureDetectionRule(previous.authFailureDetection),
+			...(exclusive ? [userId, slug, signIn.target?.credentialId ?? null] : []),
+		],
+	}
+}
+
 export async function upsertIntegrationConnection(input: {
 	db: D1Database
 	row: Omit<UserIntegrationRow, 'id' | 'created_at' | 'updated_at'> & {
@@ -646,17 +739,37 @@ export async function upsertIntegrationConnection(input: {
 		updated_at?: string
 	}
 	memberCreatorId?: string
+	signIn?: ConnectionSignIn
+	signInApp?: SignInApp
+	resetRefreshToken?: boolean
 }): Promise<void> {
 	const now = new Date().toISOString()
-	const result = await input.db
+	const { signIn, signInApp } = input
+	const pendingApp = signInApp?.write
+	if (
+		(signInApp && (!signIn || !input.row.app_slug)) ||
+		(signIn &&
+			(signIn.userId !== input.row.user_id ||
+				signIn.name !== input.row.name ||
+				Boolean(input.row.app_slug) !== Boolean(signInApp)))
+	) {
+		throw new IntegrationConnectConflictError()
+	}
+	let guard = signIn
+		? connectionSignInGuard(signIn, input.memberCreatorId)
+		: null
+	if (signIn && guard && signInApp && input.row.app_slug) {
+		guard = guardSignInApp(guard, signIn, input.row.app_slug, signInApp)
+	}
+	const connection = input.db
 		.prepare(
 			`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
 				created_at, updated_at, provider, placement_json, app_owner_id,
 				member_connection, connected_by_user_id
-			) VALUES (
-				?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+			)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
 					(SELECT provider FROM platform_oauth_apps WHERE slug = ?4),
 					(SELECT provider FROM user_oauth_apps
@@ -665,7 +778,7 @@ export async function upsertIntegrationConnection(input: {
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
 				?14 IS NOT NULL, ?14
-			)
+			WHERE ${pendingApp ? 'changes() > 0' : (guard?.sql ?? '1')}
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
 				app_owner_id = excluded.app_owner_id,
@@ -702,8 +815,61 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
+			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
-		.run()
+	if (signIn && guard) {
+		// A skipped app or connection must never update an existing grant.
+		// D1 executes the batch in a transaction and rolls it back on any error.
+		const statements = [
+			...(pendingApp
+				? [oauthAppWriteStatement({ ...pendingApp, db: input.db }, guard)]
+				: []),
+			connection,
+			integrationCredentialStatement({
+				db: input.db,
+				...signIn,
+				resetRefreshToken: input.resetRefreshToken,
+				afterConnectionWrite: true,
+			}),
+			...(signIn.deviceCompletionKey
+				? [
+						await deviceCompletionStatement(
+							input.db,
+							signIn.deviceCompletionKey,
+							!!signIn.refreshTokenEncrypted,
+							{
+								...input.row,
+								oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
+							},
+						),
+					]
+				: []),
+		]
+		// A committed replacement always has a durable audit record, even
+		// if this worker loses the response to the batch.
+		let committedId = signIn.target?.credentialId
+		if (signIn.replacementAudit) {
+			if (!committedId) throw new IntegrationConnectConflictError()
+			const { changed } = await runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				statements,
+				...signIn.replacementAudit,
+				onlyIfChanged: true,
+			})
+			if (!changed) throw new IntegrationConnectConflictError()
+		} else {
+			const results = await input.db.batch<{ id: string }>(statements)
+			if (!results.at(-1)?.meta.changes)
+				throw new IntegrationConnectConflictError()
+			// The preceding INSERT assigns the ID by trigger. Read it from the
+			// guarded UPDATE in this transaction, never by name after commit.
+			committedId ??= results.at(signIn.deviceCompletionKey ? -2 : -1)
+				?.results[0]?.id
+		}
+		if (committedId) signIn.onCommitted?.(committedId)
+		return
+	}
+	const result = await connection.run()
 	if (!result.meta.changes) {
 		throw new Error('That OAuth connection name is already in use.')
 	}
@@ -1025,6 +1191,39 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 	)
 }
 
+export type IntegrationConnectTarget = {
+	credentialId: string
+	grantVersion: number
+	provider: string | null
+	appSlug: string | null
+	platformAppSlug: string | null
+	appOwnerId: string | null
+	scopesJson: string
+	requiredHostsJson: string
+	accountLabel: string | null
+	description: string
+	hasAccessToken: number
+}
+
+/** Snapshot before any provider check. The audit only needs to know whether a value existed. */
+export async function readIntegrationConnectTarget(input: {
+	db: D1Database
+	userId: string
+	name: string
+}) {
+	return input.db
+		.prepare(
+			`SELECT id AS credentialId, oauth_grant_version AS grantVersion, provider,
+			app_slug AS appSlug, platform_app_slug AS platformAppSlug,
+			app_owner_id AS appOwnerId, scopes_json AS scopesJson, required_hosts_json AS requiredHostsJson,
+			account_label AS accountLabel, description,
+			access_token_encrypted IS NOT NULL AS hasAccessToken
+		FROM user_integrations WHERE user_id = ? AND name = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.name)
+		.first<IntegrationConnectTarget>()
+}
+
 export async function getIntegrationCredentialCiphertexts(input: {
 	db: D1Database
 	userId: string
@@ -1101,19 +1300,47 @@ export async function getIntegrationRefreshTokenCiphertextForLease(input: {
 	return { held: false, savedAt: current?.saved_at ?? null }
 }
 
-export async function updateIntegrationCredentialCiphertexts(input: {
+type IntegrationCredentialWrite = {
 	db: D1Database
 	userId: string
 	name: string
 	accessTokenEncrypted: string
 	refreshTokenEncrypted: string | null
 	refreshPolicy: IntegrationRefreshPolicy
+	grantedScopes?: GrantedScopes | null
+	connectTarget?: IntegrationConnectTarget | null
 	/** When set, the write only lands while this refresh lease is still held. */
 	refreshLeaseId?: string
-}): Promise<{ written: boolean }> {
+	resetRefreshToken?: boolean
+}
+
+export async function updateIntegrationCredentialCiphertexts(
+	input: IntegrationCredentialWrite,
+): Promise<{ written: boolean }> {
+	const result = await integrationCredentialStatement(input).run()
+	return { written: result.meta.changes > 0 }
+}
+
+function integrationCredentialStatement(
+	input: IntegrationCredentialWrite & { afterConnectionWrite?: boolean },
+) {
 	const now = new Date().toISOString()
 	const leaseFence =
 		input.refreshLeaseId === undefined ? '' : ' AND token_refresh_lease_id = ?'
+	const target = input.connectTarget
+	const connectFence = target
+		? ' AND id = ? AND oauth_grant_version = ? AND app_slug IS ? AND platform_app_slug IS ? AND deleting_at IS NULL'
+		: ''
+	// Only a refresh can omit scope and still describe the same grant. Write
+	// observations under the token's lease so a late response changes neither.
+	const grant = input.grantedScopes
+	const keepGrant = input.refreshLeaseId !== undefined && grant === undefined
+	const grantUpdate = keepGrant
+		? ''
+		: `,
+				granted_scopes_json = ?,
+				granted_scopes_source = ?,
+				granted_scopes_checked_at = ?`
 	// A connect or manual token save replaces the grant, so it ends any
 	// in-flight refresh: that refresher's lease-fenced write must not put the
 	// old grant's tokens back over these.
@@ -1131,15 +1358,25 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	// Stamp connected_at on first successful token write (user-lane OAuth
 	// connect used to leave it null). COALESCE keeps the original connect
 	// time across refreshes and reconnect token rotates.
-	const result = await input.db
+	const priorRefresh = input.resetRefreshToken
+		? 'NULL'
+		: 'refresh_token_encrypted'
+	return input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET access_token_encrypted = ?,
-				refresh_token_encrypted = COALESCE(?, refresh_token_encrypted),
+				refresh_token_encrypted = COALESCE(?, ${priorRefresh}),
 				refresh_policy = ?,
+				auth_failed_at = NULL,
+				auth_failed_reason = NULL,
+				auth_failed_provider_error = NULL,
+				auth_failed_provider_description = NULL,
+				auth_failed_http_status = NULL,
+				auth_failed_reconnectable = NULL,
 				connected_at = COALESCE(connected_at, ?),
-				updated_at = ?${leaseRelease}
-			WHERE user_id = ? AND name = ?${leaseFence}${andLiveDeletedAtSql()}`,
+				updated_at = ?${grantUpdate}${leaseRelease}
+			WHERE user_id = ? AND name = ?${leaseFence}${connectFence}${andLiveDeletedAtSql()}
+				${input.afterConnectionWrite ? 'AND changes() > 0 RETURNING id' : ''}`,
 		)
 		.bind(
 			input.accessTokenEncrypted,
@@ -1147,12 +1384,25 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 			input.refreshPolicy,
 			now,
 			now,
+			...(keepGrant
+				? []
+				: [
+						grant ? JSON.stringify(grant.scopes) : null,
+						grant?.source ?? null,
+						grant?.checkedAt ?? null,
+					]),
 			input.userId,
 			input.name,
 			...(input.refreshLeaseId === undefined ? [] : [input.refreshLeaseId]),
+			...(target
+				? [
+						target.credentialId,
+						target.grantVersion,
+						target.appSlug,
+						target.platformAppSlug,
+					]
+				: []),
 		)
-		.run()
-	return { written: result.meta.changes > 0 }
 }
 
 /**
@@ -1388,31 +1638,6 @@ function mapGrantedScopes(row: UserIntegrationRow): GrantedScopes | null {
 	}
 }
 
-/** Records what the provider granted on the token just stored for one connection. */
-export async function recordIntegrationGrantedScopes(input: {
-	db: D1Database
-	userId: string
-	name: string
-	granted: GrantedScopes | null
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
-			SET granted_scopes_json = ?,
-				granted_scopes_source = ?,
-				granted_scopes_checked_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.granted ? JSON.stringify(input.granted.scopes) : null,
-			input.granted?.source ?? null,
-			input.granted?.checkedAt ?? null,
-			input.userId,
-			input.name,
-		)
-		.run()
-}
-
 /**
  * Changes the scopes one platform connection requests on its next connect.
  * Touches only that connection row: the platform app's default and allowed
@@ -1514,28 +1739,6 @@ export async function writeIntegrationAuthFailure(input: {
 		)
 		.run()
 	return result.meta.changes === 1
-}
-
-export async function clearIntegrationAuthFailure(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
-			SET auth_failed_at = NULL,
-				auth_failed_reason = NULL,
-				auth_failed_provider_error = NULL,
-				auth_failed_provider_description = NULL,
-				auth_failed_http_status = NULL,
-				auth_failed_reconnectable = NULL,
-				updated_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(now, input.userId, input.name)
-		.run()
 }
 
 export type IntegrationTokenRefreshLeaseClaim =

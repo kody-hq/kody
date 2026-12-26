@@ -77,6 +77,7 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 			const user = requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
 			const polled = await pollIntegrationDeviceConnect({
+				waitUntil: ctx.waitUntil,
 				env: ctx.env,
 				request,
 				mcpUser: user,

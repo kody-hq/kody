@@ -5,7 +5,10 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 
 1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
    attempted [automatic recovery](#ci-only-production-deploys), check whether it
-   restored service before rolling back manually.
+   restored service before rolling back manually. If it restored an origin
+   without device notification recovery, check
+   [OAuth delivery](#oauth-delivery-and-scope-reports) immediately, even if
+   health is green.
 2. Use
    [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
    the live schema, bindings, and secrets are compatible with the rollback
@@ -134,7 +137,9 @@ gh run list --workflow=validate.yml --branch main --limit 5
    abort Path A if it landed a DO, D1 or secrets change).
 4. **Do not cancel**: `gh run cancel` races the run leaving `queued` and can
    land after jobs or highlight go live or a D1 migration applies.
-5. Confirm nothing is queued or running before rolling back.
+5. Confirm nothing is queued or running before rolling back. Check
+   [OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) before
+   switching to Workers without those capabilities.
 
 ### Commands
 
@@ -263,6 +268,66 @@ is the Deploy **run id** plus the version ids it uploaded.
 `versions list` shows only the 10 newest (`--json` too, no paging); older ones
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
+
+### OAuth delivery and scope reports
+
+An approved device poll confirms the save. Package delivery can still be
+pending. Before switching origin to a version without device notification
+recovery, check `APP_DB` for unacknowledged events, including leased ones. If
+Deploy automatically restored such a version, run this check immediately.
+
+```sql
+SELECT count(*) AS outstanding, min(expires_at) AS first_expiry
+FROM oauth_authorization_code_claims
+WHERE code_hash GLOB 'device:*' AND state = 'consumed'
+  AND claim_id NOT IN ('device-access', 'device-refresh');
+```
+
+**Zero alone never proves delivery, even on the first check.** Records expire
+one hour after the save. An unrelated OAuth exchange can delete expired records
+before the query runs. Accept zero as drained only with evidence that no pending
+event expired. For example, verify that less than an hour has elapsed since a
+confirmed drain and that no earlier saves were still in flight.
+
+If expiry cannot be ruled out, record possible missed events and the affected
+UTC interval. Start at the last verified drain or, if none exists, the first
+deployment that could save these events. Compare subscriber state and package
+run outcomes with saved connections for that interval. Reconcile gaps before a
+manual rollback or immediately after automatic recovery. Restoring code cannot
+replay expired events. Avoid repeating side effects that already ran.
+
+- **Manual rollback.** Keep a compatible origin serving `JobsHost` while events
+  drain. Use [Path B](#4-path-b--forward-fix-via-main) if events remain, the
+  count or reconciliation is uncertain, or new saves can race the switch.
+  Freezing deploys leaves sign-ins live.
+- **Automatic recovery.** Record when the candidate began accepting sign-ins and
+  when Deploy restored the starting versions. Include in-flight saves. If events
+  remain, restore compatible recovery through CI in time to finish delivery
+  before `first_expiry`. If that deadline has passed, reconcile possible misses
+  while restoring delivery for unexpired events. Verify subscriber state even if
+  the count later falls to zero.
+
+Allow time for queue delays and the 15-minute wait to reclaim an interrupted
+package invocation. The jobs cron schedules `oauth_purge_expired` every five
+minutes. Each run attempts up to ten due records.
+
+Preserve the D1 records and sealed sessions. A Worker without the
+`integration-device-session-v2:` KV prefix cannot resume those sign-ins. Check
+the saved connection before restarting. See
+[device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
+
+Record the UTC window in which older Workers could refresh tokens without
+recording reported scopes. Include in-flight requests. After cutover, check live
+`user_integrations` rows with `token_refreshed_at` **or** `updated_at` in that
+window. An interrupted refresh can save a token before it stamps
+`token_refreshed_at`. A later refresh can move both timestamps but preserve the
+old report if the provider omits `scope`.
+
+If checking late, also include rows with either timestamp after cutover and no
+`granted_scopes_checked_at` after the window. This can include unrelated edits.
+Keep only opaque connection IDs in the incident record. Verify affected grants
+with the provider or ask the owner to reconnect before relying on **Granted
+scopes**.
 
 ## 3. When Path A is not safe
 
@@ -546,9 +611,10 @@ inconclusive Globalping result only warns if no regional failure was detected.
 After a failure, every affected probe location must report the expected commit.
 If a retry cannot confirm recovery, Deploy attempts to freeze production merges
 and restore the starting Worker versions. Verify that those versions are live
-and healthy before following the manual rollback procedure. Roll back manually
-only if automatic recovery did not restore service or a further rollback is
-needed.
+and healthy. Check
+[OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) if the
+restored Workers lack those capabilities. Roll back manually only if automatic
+recovery did not restore service or a further rollback is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

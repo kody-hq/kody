@@ -174,10 +174,13 @@ const mockModule = vi.hoisted(() => ({
 		})),
 	),
 	upsertIntegration: vi.fn<typeof IntegrationsService.upsertIntegration>(
-		async (input) => ({
-			...input.config,
-			name: String(input.config.name).toLowerCase(),
-		}),
+		async (input) => {
+			input.signIn?.onCommitted?.('cred-integration')
+			return {
+				...input.config,
+				name: String(input.config.name).toLowerCase(),
+			}
+		},
 	),
 	upsertOauthAppWithoutConnection: vi.fn<
 		typeof IntegrationsService.upsertOauthAppWithoutConnection
@@ -209,13 +212,16 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => null),
 	upsertPlatformIntegration: vi.fn<
 		typeof IntegrationsService.upsertPlatformIntegration
-	>(async (input) => ({
-		name: String(input.name ?? input.platformAppSlug).toLowerCase(),
-		tokenUrl: 'https://example.com/oauth/token',
-		flow: 'confidential',
-		clientId: 'platform-client-id',
-		platform: true,
-	})),
+	>(async (input) => {
+		input.signIn?.onCommitted?.('cred-integration')
+		return {
+			name: String(input.name ?? input.platformAppSlug).toLowerCase(),
+			tokenUrl: 'https://example.com/oauth/token',
+			flow: 'confidential',
+			clientId: 'platform-client-id',
+			platform: true,
+		}
+	}),
 	getPlatformOauthAppClientSecret: vi.fn<
 		typeof platformApps.getPlatformOauthAppClientSecret
 	>(async () => null),
@@ -224,7 +230,17 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => []),
 	persistIntegrationTokens: vi.fn<
 		typeof IntegrationsCredentials.persistIntegrationTokens
-	>(async () => undefined),
+	>(async (input) => {
+		await input.writeConnection?.({
+			userId: input.userId,
+			name: input.name,
+			target: input.connectTarget ?? null,
+			accessTokenEncrypted: 'test-only',
+			refreshTokenEncrypted: null,
+			refreshPolicy: input.refreshPolicy,
+			grantedScopes: input.grantedScopes ?? null,
+		})
+	}),
 	persistUserOauthAppClientSecret: vi.fn<
 		typeof IntegrationsCredentials.persistUserOauthAppClientSecret
 	>(async () => undefined),
@@ -384,7 +400,19 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
 	getJoinedIntegrationByName: async () => null,
 	getOauthAppBySlug: async () => null,
-	recordIntegrationGrantedScopes: async () => {},
+	readIntegrationConnectTarget: async ({ name }: { name: string }) => ({
+		credentialId: 'fixture-id',
+		grantVersion: 0,
+		provider: name,
+		appSlug: name,
+		platformAppSlug: null,
+		appOwnerId: 'stable-user-1',
+		scopesJson: '[]',
+		requiredHostsJson: '[]',
+		accountLabel: null,
+		description: '',
+		hasAccessToken: 0,
+	}),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -733,6 +761,37 @@ test('connect oauth saves tokens via the secret store and persists app+connectio
 		integrationName: 'tesla',
 	})
 	expect(teslaPayload.allowedHosts).toEqual(expect.arrayContaining(teslaHosts))
+})
+
+test('a replaced connection returns a conflict without announcing sign-in', async () => {
+	const call = createHandler()
+	const { IntegrationConnectConflictError } =
+		await import('#worker/integrations/credentials.ts')
+	mockModule.persistIntegrationTokens.mockRejectedValueOnce(
+		new IntegrationConnectConflictError(),
+	)
+	mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents.mockClear()
+	const result = await call(
+		postRequest({
+			action: 'connect_oauth',
+			provider: 'example',
+			authorizeUrl: 'https://example.com/authorize',
+			tokenUrl: 'https://example.com/token',
+			apiBaseUrl: 'https://example.com/api',
+			flow: 'pkce',
+			clientId: 'example-client',
+			allowedHosts: ['example.com'],
+			tokenPayload: { access_token: 'new' },
+		}),
+	)
+	expect(result.status).toBe(409)
+	expect(result.data).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('reopen'),
+	})
+	expect(
+		mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents,
+	).not.toHaveBeenCalled()
 })
 
 test('connect oauth rejects invalid authorization metadata', async () => {

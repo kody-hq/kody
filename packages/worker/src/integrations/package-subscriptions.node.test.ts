@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildPackageSubscriptionArtifactName } from '#worker/package-runtime/subscription-artifacts.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
@@ -15,6 +16,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
 	invokePackageSubscription: mocks.invokePackageSubscription,
+}))
+
+vi.mock('#worker/orgs/repo.ts', () => ({
+	getOrgById: vi.fn(async () => null),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -275,17 +280,22 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 		userId: ownerIdFromStored('user-1'),
 		orgSlug: 'ada',
 		eventId: 'event-4',
+		credentialId: 'saved-connection',
 		occurredAt: '2026-08-18T18:00:00.000Z',
 		integration,
 		source: 'refresh',
 	})
 	expect(results).toHaveLength(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
+	expect(
+		mocks.invokePackageSubscription.mock.lastCall?.[0].idempotencyHashParams,
+	).toBeUndefined()
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledWith(
 		expect.objectContaining({
 			savedPackage,
 			topic: integrationAuthSucceededTopic,
 			idempotencyKey: `integration-auth-succeeded:event-4:package-1`,
+			audience: { resource: { type: 'credential', id: 'saved-connection' } },
 			source: 'integrations',
 			params: {
 				event: integrationAuthSucceededTopic,
@@ -298,4 +308,174 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 		}),
 	)
 	expectNoSecretParams(['reconnect_url'])
+})
+
+const deviceEvent = {
+	env,
+	userId: ownerIdFromStored('user-1'),
+	orgSlug: 'ada',
+	eventId: 'device-event',
+	credentialId: 'saved-device',
+	occurredAt: '2026-08-18T18:00:00.000Z',
+	integration: { ...workIntegration, scopes: ['read'] },
+	source: 'oauth_connect' as const,
+	retryIncomplete: true,
+}
+
+function subscribeToSuccess() {
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		pkg(1, 'auth-notifier'),
+	])
+	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce(
+		subscribedManifest('auth-notifier', integrationAuthSucceededTopic),
+	)
+}
+
+test('recoverable success retries when the owner cannot be resolved', async () => {
+	const missingOwner = { ...deviceEvent, orgSlug: undefined }
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(missingOwner),
+	).rejects.toThrow(/owner lookup/)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents({
+			...missingOwner,
+			retryIncomplete: false,
+		}),
+	).resolves.toEqual([])
+	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
+})
+
+test('recoverable success requires discovery and reuses the package key after partial delivery', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockRejectedValueOnce(
+		new Error('database offline'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/discovery/)
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		pkg(1, 'auth-notifier'),
+		pkg(2, 'later'),
+	])
+	mocks.loadPackageManifestBySourceId
+		.mockResolvedValueOnce(
+			subscribedManifest('auth-notifier', integrationAuthSucceededTopic),
+		)
+		.mockRejectedValueOnce(new Error('manifest offline'))
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/discovery/)
+	const original = mocks.invokePackageSubscription.mock.lastCall?.[0]
+	expect(original?.idempotencyKey).toBe(
+		'integration-auth-succeeded:device-event:package-1',
+	)
+	subscribeToSuccess()
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).resolves.toHaveLength(1)
+	expect(
+		mocks.invokePackageSubscription.mock.lastCall?.[0].idempotencyKey,
+	).toBe(original?.idempotencyKey)
+})
+
+test('a device retry keeps the original invocation when account details change', async () => {
+	const { createRequestHash } =
+		await import('#worker/package-invocations/idempotency.ts')
+	consoleWarn.mockImplementation(() => {})
+	subscribeToSuccess()
+	mocks.invokePackageSubscription.mockResolvedValueOnce({
+		status: 409,
+		body: { error: { code: 'invocation_in_progress' } },
+	})
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/incomplete/)
+	const edited = {
+		...deviceEvent.integration,
+		account_label: 'Sales',
+		description: 'Team inbox',
+		token_refreshed_at: '2026-08-18T18:05:00.000Z',
+	}
+	subscribeToSuccess()
+	await dispatchIntegrationAuthSucceededSubscriptionEvents({
+		...deviceEvent,
+		orgSlug: 'new-team',
+		integration: edited,
+	})
+	const calls = mocks.invokePackageSubscription.mock.calls.map(([call]) => call)
+	expect(calls).toHaveLength(2)
+	const [original, retry] = calls
+	expect(retry!.idempotencyKey).toBe(original!.idempotencyKey)
+	expect(retry!.params).toMatchObject({
+		integration: edited,
+		account_url: 'https://example.com/@new-team/-/integrations/google',
+	})
+	const hashes = await Promise.all(
+		calls.map((call) =>
+			createRequestHash({
+				packageId: call.savedPackage.id,
+				exportName: buildPackageSubscriptionArtifactName(call.topic),
+				params: call.idempotencyHashParams ?? call.params,
+				source: call.source ?? null,
+				topic: call.topic,
+			}),
+		),
+	)
+	expect(hashes[1]).toBe(hashes[0])
+	expect(retry!.idempotencyHashParams).toEqual({
+		event_id: deviceEvent.eventId,
+		owner_id: deviceEvent.userId,
+		credential_id: deviceEvent.credentialId,
+	})
+})
+
+test('recoverable success retries infrastructure failures and accepts terminal handler results', async () => {
+	consoleWarn.mockImplementation(() => {})
+	for (const code of [
+		'artifact_preparation_failed',
+		'invocation_in_progress',
+		'authorization_unavailable',
+	]) {
+		subscribeToSuccess()
+		mocks.invokePackageSubscription.mockResolvedValueOnce({
+			status: 503,
+			body: { error: { code } },
+		})
+		await expect(
+			dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+		).rejects.toThrow(/incomplete/)
+		expect(
+			mocks.invokePackageSubscription.mock.lastCall?.[0]
+				.prioritizeRetryableFailures,
+		).toBe(true)
+	}
+	subscribeToSuccess()
+	mocks.invokePackageSubscription.mockRejectedValueOnce(
+		new Error('database unavailable before invocation'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/incomplete/)
+	subscribeToSuccess()
+	const terminal = {
+		status: 500,
+		body: { error: { code: 'invocation_failed' } },
+	}
+	mocks.invokePackageSubscription.mockResolvedValueOnce(terminal)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).resolves.toEqual([terminal])
+})
+
+test('ordinary success stays best-effort on a discovery failure', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockRejectedValueOnce(
+		new Error('unavailable'),
+	)
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents({
+			...deviceEvent,
+			retryIncomplete: false,
+		}),
+	).resolves.toEqual([])
 })

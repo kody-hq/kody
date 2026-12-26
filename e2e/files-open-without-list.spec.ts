@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { Response } from '@playwright/test'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	expect,
+	test,
+	waitForClientHydration,
+	type Response,
+} from './playwright-utils.ts'
 
 const isFilesPageRead = (url: string) => {
 	const id = new URL(url).pathname.match(/^\/_serverFn\/([^/]+)$/)?.[1]
@@ -50,10 +54,10 @@ test('opening files keeps the list on screen without downloading it again, and s
 		ids,
 	)
 
-	// Inspect the Files responses for the two opens below. Chromium discards
-	// outstanding response bodies on the later full-page reload.
+	// Only capture the opens whose payloads we check. History navigation can
+	// leave a read in flight when reload discards the old document’s bodies.
 	const pending: Array<Promise<{ url: string; body: string }>> = []
-	const collectRead = (response: Response) => {
+	const captureRead = (response: Response) => {
 		if (!isFilesPageRead(response.url())) return
 		pending.push(
 			response.text().then((body) => ({ url: response.url(), body })),
@@ -76,9 +80,9 @@ test('opening files keeps the list on screen without downloading it again, and s
 	for (const name of ['alpha', 'bravo', 'charlie', 'delta'])
 		await expect(row(name)).toBeVisible()
 	await page.waitForLoadState('networkidle')
-	page.on('response', collectRead)
 
 	// Opening another file reads that file, not the list.
+	page.on('response', captureRead)
 	await row('bravo').click()
 	await expect(page.getByText('Text of bravo.')).toBeVisible()
 	await expect(page).toHaveTitle('bravo-listed.md | Kody')
@@ -107,7 +111,7 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(row('foxtrot')).toBeVisible()
 	await expect(row('delta')).toHaveCount(0)
 	const changed = await settled()
-	page.off('response', collectRead)
+	page.off('response', captureRead)
 	expect(changed.some((read) => read.body.includes('echo-listed.md'))).toBe(
 		true,
 	)
@@ -117,9 +121,11 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of bravo.')).toBeVisible()
 	await expect(row('bravo')).toHaveAttribute('aria-current', 'page')
 	await expect(row('echo')).toBeVisible()
+	await settled()
 	await page.goForward()
 	await expect(page.getByText('Text of charlie.')).toBeVisible()
 	await expect(row('foxtrot')).toBeVisible()
+	await settled()
 
 	// A reload on the file URL starts over from the whole list.
 	await page.reload()
@@ -127,6 +133,7 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of charlie.')).toBeVisible()
 	for (const name of ['alpha', 'bravo', 'charlie', 'echo', 'foxtrot'])
 		await expect(row(name)).toBeVisible()
+	await page.waitForLoadState('networkidle')
 
 	// A second tab has its own list and sees a file trashed elsewhere.
 	await elsewhere(
@@ -155,4 +162,5 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of bravo.')).toBeVisible()
 	await expect(row('alpha')).toHaveCount(0)
 	await expect(row('echo')).toBeVisible()
+	await settled()
 })
