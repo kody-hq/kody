@@ -5,7 +5,7 @@ import {
 	listEntitySourcesForExternalReconcile,
 	updateEntitySource,
 } from '#worker/repo/entity-sources.ts'
-import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import { resolveArtifactReconcileHead } from '#worker/repo/artifacts.ts'
 import { revokeStaleArtifactsTokens } from '#worker/repo/artifacts-tokens.ts'
 import { dispatchReconciledPushPublish } from './reconciled-push-publish.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -268,7 +268,7 @@ async function checkSource(input: {
 	}
 	const head = await withDeadline(
 		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
-		() => resolveArtifactSourceHead(env, source.repo_id),
+		() => resolveArtifactReconcileHead(env, source.repo_id),
 	)
 	if (input.shouldCleanupTokens) {
 		try {
