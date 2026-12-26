@@ -391,18 +391,22 @@ cookie. The browser must return both to confirm sign-out. Neither cookie can
 start a device sign-in. A delayed form returns to the sign-in page and waits for
 another click.
 
-If two tabs start signing out at once, one can send its confirmation before the
-other tab reserves a group. Before the sign-in page lets someone request a code,
-Kody links the new group to each outstanding sign-out in
-`account_device_sign_out_links`. Each row holds two random IDs and an expiry.
-Only overlapping groups need a row. The link lasts as long as the device browser
-cookie. A failed sign-out leaves existing approvals usable.
+Two tabs can sign out at different times even when they share a device group.
+Before sending a new device cookie, Kody checks which sign-outs are still in
+progress. It links the device group to each of those sign-outs in
+`account_device_sign_out_links`. Each link holds two random IDs and expires with
+the device browser cookie.
 
-In one transaction Kody follows the links, retires the groups, cancels pending
-and approved codes and revokes sessions they issued. Both issuing and using a
-code check that the group is still active. The reply reserves the next group for
-just over ten minutes, enough time for both the redirect and the code it can
-issue.
+The write checks that none of those sign-outs have finished since the first
+read. If one has, Kody discards the cookie. The person can start again from a
+fresh sign-in page, even if the browser missed the sign-out reply. A failed
+sign-out leaves existing approvals usable.
+
+In one transaction Kody marks the sign-out complete, follows its links, retires
+the groups, cancels pending and approved codes and revokes sessions they issued.
+Both issuing and using a code check that the group is still active. The reply
+reserves the next group for just over ten minutes, enough time for both the
+redirect and the code it can issue.
 
 If the browser misses that reply, a fresh visit to the sign-in page prepares a
 new group. An old redirect cannot request a code. A new code records which

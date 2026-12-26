@@ -3,6 +3,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	accountDeviceCodeTtlSeconds,
 	deviceBrowserLifetimeSeconds,
+	deviceSignOutKey,
 	issueAccountDeviceBrowser,
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
@@ -225,6 +226,9 @@ async function deviceBrowserState(request: Request, env: Env) {
 		readAccountDeviceEpoch(request, env),
 	])
 	const markers = cookies.filter((item) => !item.reservation)
+	const reservations = cookies.flatMap((item) =>
+		item.reservation ? [deviceSignOutKey(item.reservation)] : [],
+	)
 	const epoch = group?.id
 	// An existing code may predate the browser marker. Keep its sign-out link.
 	const previous =
@@ -240,7 +244,7 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const ids = candidates.map((item) => item.id)
 	if (fallback) ids.push(fallback)
 	const retired = await runOnD1Primary(() =>
-		retiredAccountDeviceBrowsers(env.APP_DB, ids),
+		retiredAccountDeviceBrowsers(env.APP_DB, [...ids, ...reservations]),
 	)
 	const browsers = candidates.filter((item) => !retired.has(item.id))
 	const id =
@@ -251,7 +255,7 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const unconfirmed = group?.pending && !browsers.length
 	return {
 		browsers,
-		needsRecovery: unconfirmed || (!id && retired.size > 0),
+		needsRecovery: unconfirmed || (!id && ids.length > 0),
 		async issueMarker(now: number) {
 			const marker = await issueAccountDeviceBrowser(
 				request,
@@ -260,13 +264,15 @@ async function deviceBrowserState(request: Request, env: Env) {
 				now,
 				epoch && retired.has(epoch) ? epoch : undefined,
 			)
-			await linkAccountDeviceReservations(
+			// A lost reply can leave a completed sign-out's cookie in place.
+			// Only sign-outs still in progress at this read can cancel a new start.
+			const linked = await linkAccountDeviceReservations(
 				env.APP_DB,
-				cookies.filter((item) => item.reservation).map((item) => item.id),
+				reservations.filter((key) => !retired.has(key)),
 				marker.id,
 				now + deviceBrowserLifetimeSeconds,
 			)
-			return marker
+			return linked ? marker : null
 		},
 	}
 }
@@ -278,7 +284,7 @@ export async function prepareDeviceSignInRecovery(request: Request, env: Env) {
 	const { needsRecovery, issueMarker } = await deviceBrowserState(request, env)
 	if (!needsRecovery) return
 	const marker = await issueMarker(nowSeconds())
-	return marker.cookie
+	return marker?.cookie
 }
 
 async function deviceBrowser(
@@ -301,6 +307,7 @@ async function deviceBrowser(
 	if (ready[0]) return ready[0]
 
 	const marker = await issueMarker(now)
+	if (!marker) return seeOther(startAgainUrl({ redirectTo }))
 	// Repeat the same form POST without putting the code or destination in
 	// the URL. Only the browser that stored this marker can finish the start.
 	return new Response(null, {

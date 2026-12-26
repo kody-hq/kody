@@ -105,6 +105,12 @@ type DeviceBrowser = {
 	recoveredFrom?: string
 }
 
+// Two sign-outs can share a device group. Track each confirmation separately
+// so finishing one doesn't hide the other from a new sign-in page.
+export function deviceSignOutKey(reservation: string) {
+	return 'sign-out:' + reservation
+}
+
 /** Full sign-out reserves the next group before any device redirect. The
  * next sign-out can therefore retire it even if that redirect is delayed. */
 export async function readAccountDeviceEpoch(request: Request, env: Env) {

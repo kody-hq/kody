@@ -826,13 +826,14 @@ test('a form already in flight cannot reopen a retired group before the sign-out
 	expect(late.headers.getSetCookie()).toEqual([])
 })
 
-async function overlappingSignOuts() {
+async function overlappingSignOuts(sameGroup = false) {
+	const before = sameGroup ? await signedOutBrowser() : ''
 	const [first, second] = await Promise.all([
-		prepareBrowserSignOut(limitedRequest(''), env),
-		prepareBrowserSignOut(limitedRequest(''), env),
+		prepareBrowserSignOut(limitedRequest(before), env),
+		prepareBrowserSignOut(limitedRequest(before), env),
 	])
 	if (!first || !second) throw new Error('Expected both reservations')
-	const initial = withCookies('', first)
+	const initial = withCookies(before, first)
 	const confirmed = confirmSignOut(first, initial)
 	expect(await prepareBrowserSignOut(confirmed, env)).toBeNull()
 	// The second reservation reaches the browser after the first tab
@@ -853,7 +854,7 @@ test('full sign-out needs both cookies from its redirect', async () => {
 	}
 })
 
-test('two sign-outs from the same group keep separate confirmations', async () => {
+async function signOutsFromSameGroup() {
 	const initial = await signedOutBrowser()
 	const [left, right] = await Promise.all([
 		prepareBrowserSignOut(limitedRequest(initial), env),
@@ -866,11 +867,15 @@ test('two sign-outs from the same group keep separate confirmations', async () =
 	expect(await prepareBrowserSignOut(first, env)).toBeNull()
 	expect(await prepareBrowserSignOut(second, env)).toBeNull()
 	const result = await signOutBrowserAccount(first, env, null, true)
-	const next = withCookies(cookie, result.cookies)
+	return { confirmed: second, cookie: withCookies(cookie, result.cookies) }
+}
+
+test('two sign-outs from the same group keep separate confirmations', async () => {
+	const { confirmed, cookie } = await signOutsFromSameGroup()
 	// The other tab has sent its POST but it hasn't committed yet.
-	const device = await started({ cookie: next })
+	const device = await started({ cookie })
 	const { userCode } = await pendingCode(device)
-	await signOutBrowserAccount(second, env, null, true)
+	await signOutBrowserAccount(confirmed, env, null, true)
 	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
 		kind: 'not_found',
 	})
@@ -956,6 +961,63 @@ test('sign-out covers a competing sign-in page opened before the code is request
 	const late = await startOnLimitedBrowser({ cookie: page })
 	expect(late.headers.get('Location')).toBe('/login')
 	expect(late.headers.getSetCookie()).toEqual([])
+})
+
+test.each(['page', 'same group page', 'redirect'])(
+	'a sign-out that commits during %s preparation stops the device marker before publication',
+	async (stage) => {
+		await clearApproveLimit()
+		const { confirmed, cookie } = await (stage === 'redirect'
+			? signOutsFromSameGroup()
+			: overlappingSignOuts(stage === 'same group page'))
+		const publish = deviceStore.linkAccountDeviceReservations
+		using paused = vi
+			.spyOn(deviceStore, 'linkAccountDeviceReservations')
+			.mockImplementationOnce(async (...args) => {
+				// The sign-in request already chose a group. Commit sign-out
+				// before its link is written and drop the sign-out reply.
+				await signOutBrowserAccount(confirmed, env, null, true)
+				return publish(...args)
+			})
+		const form = { cookie, redirectTo: '/account/billing' }
+		if (stage !== 'redirect') expect(await visitSignIn(cookie)).toBe(cookie)
+		const late = await startOnLimitedBrowser(form)
+		expect(paused).toHaveBeenCalledOnce()
+		expect(late.status).toBe(303)
+		expect(late.headers.get('Location')).toBe(
+			'/login?redirectTo=%2Faccount%2Fbilling',
+		)
+		expect(late.headers.getSetCookie()).toEqual([])
+
+		// The same browser can intentionally start over, even if it still
+		// carries the completed sign-out's cookies.
+		const fresh = await started({ cookie: await visitSignIn(cookie) })
+		const { userCode } = await pendingCode(fresh)
+		await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+			kind: 'approved',
+		})
+		const finish = await handleAccountDeviceSignInDocument({
+			request: limitedRequest(fresh),
+			env,
+		})
+		if (!(finish instanceof Response)) throw new Error('Expected a sign-in')
+		const session = await readLiveAuthSession(
+			limitedRequest(withCookies(fresh, finish)),
+			env,
+		)
+		expect(session.parsed?.session.stableUserId).toBe(person.personId)
+	},
+)
+
+test('a leftover sign-out confirmation alone does not send a fresh start back to login', async () => {
+	const { confirmed } = await overlappingSignOuts()
+	await signOutBrowserAccount(confirmed, env, null, true)
+	const remaining = confirmed.headers
+		.get('Cookie')!
+		.split('; ')
+		.filter((pair) => pair.includes('_browser_pending_'))
+	expect(remaining).toHaveLength(1)
+	await pendingCode(await started({ cookie: remaining[0] }))
 })
 
 test('cleanup removes expired sign-out links and keeps a refreshed link', async () => {

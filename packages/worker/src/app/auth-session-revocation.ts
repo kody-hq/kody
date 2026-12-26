@@ -38,6 +38,7 @@ import {
 import {
 	clearAccountDeviceBrowsers,
 	deviceBrowserLifetimeSeconds,
+	deviceSignOutKey,
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
 	readAccountDeviceEpoch,
@@ -518,6 +519,11 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	// The first device redirect may not have delivered its marker yet.
 	const browserIds = new Set(browsers.map((browser) => browser.id))
 	if (epoch) browserIds.add(epoch.id)
+	// Retire only this POST's reservation. Another tab may have sent its
+	// own confirmation for the same group and still need to follow links.
+	const confirmed = new URL(request.url).searchParams.get('confirmSignOut')
+	if (confirmed && browsers.some((item) => item.reservation === confirmed))
+		browserIds.add(deviceSignOutKey(confirmed))
 	const device =
 		browserIds.size || deviceCodeHash
 			? {

@@ -89,8 +89,8 @@ export async function purgeExpiredDeviceAuthorizations(
 	])
 }
 
-/** A sign-out POST can already be on the way when another tab chooses
- * its group. Make that group visible to the POST before sending its marker. */
+/** Publish all links in one write. If sign-out committed since the page read
+ * its reservations, discard the marker and start again on a fresh page. */
 export async function linkAccountDeviceReservations(
 	db: D1Database,
 	reservations: Array<string>,
@@ -98,16 +98,26 @@ export async function linkAccountDeviceReservations(
 	expiresAt: number,
 ) {
 	const others = reservations.filter((id) => id !== browserId)
-	if (!others.length) return
-	await db
+	if (!others.length) return true
+	const result = await db
 		.prepare(
 			`INSERT INTO account_device_sign_out_links (reservation_id, browser_id, expires_at)
-			 SELECT value, ?, ? FROM json_each(?) WHERE true
+			 SELECT value, ?, ? FROM json_each(?)
+			 WHERE NOT EXISTS (
+			   SELECT 1 FROM revoked_account_device_browsers
+			   WHERE browser_id IN (SELECT value FROM json_each(?))
+			 )
 			 ON CONFLICT(reservation_id, browser_id) DO UPDATE SET
 			   expires_at = MAX(expires_at, excluded.expires_at)`,
 		)
-		.bind(browserId, expiresAt, JSON.stringify(others))
+		.bind(
+			browserId,
+			expiresAt,
+			JSON.stringify(others),
+			JSON.stringify([browserId, ...others]),
+		)
 		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 /** Only extend a link that still exists. Full sign-out revokes its session
