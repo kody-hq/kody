@@ -3,6 +3,7 @@ import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
+import { browserCompletionStatement } from './browser-completion.ts'
 import { deviceCompletionStatement } from './device-completion.ts'
 import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
@@ -864,20 +865,37 @@ export async function upsertIntegrationConnection(input: {
 				resetRefreshToken: input.resetRefreshToken,
 				afterConnectionWrite: true,
 			}),
-			...(signIn.deviceCompletionKey
-				? [
-						await deviceCompletionStatement(
-							input.db,
-							signIn.deviceCompletionKey,
-							!!signIn.refreshTokenEncrypted,
-							{
-								...input.row,
-								oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
-							},
-						),
-					]
-				: []),
 		]
+		const grantIndex = statements.length - 1
+		if (signIn.browserAttemptId) {
+			if (
+				!signIn.platformAccess ||
+				!input.row.platform_app_slug ||
+				signIn.deviceCompletionKey
+			)
+				throw new IntegrationConnectConflictError()
+			statements.push(
+				await browserCompletionStatement(input.db, {
+					orgId: signIn.userId,
+					actorId: signIn.platformAccess.actorId,
+					name: signIn.name,
+					platformAppSlug: input.row.platform_app_slug,
+					attemptId: signIn.browserAttemptId,
+				}),
+			)
+		} else if (signIn.deviceCompletionKey) {
+			statements.push(
+				await deviceCompletionStatement(
+					input.db,
+					signIn.deviceCompletionKey,
+					!!signIn.refreshTokenEncrypted,
+					{
+						...input.row,
+						oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
+					},
+				),
+			)
+		}
 		// A committed replacement always has a durable audit record, even
 		// if this worker loses the response to the batch.
 		let committedId = signIn.target?.credentialId
@@ -896,8 +914,7 @@ export async function upsertIntegrationConnection(input: {
 				throw new IntegrationConnectConflictError()
 			// The preceding INSERT assigns the ID by trigger. Read it from the
 			// guarded UPDATE in this transaction, never by name after commit.
-			committedId ??= results.at(signIn.deviceCompletionKey ? -2 : -1)
-				?.results[0]?.id
+			committedId ??= results[grantIndex]?.results[0]?.id
 		}
 		if (committedId) signIn.onCommitted?.(committedId)
 		return

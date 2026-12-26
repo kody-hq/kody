@@ -53,6 +53,8 @@ export const connectOAuthSchema = z.object({
 	platformCode: z
 		.strictObject({
 			code: z.string().min(1).max(16384),
+			/** One confirmation per submission. Older tabs omit it. */
+			attemptId: z.uuid().optional(),
 			redirectUri: z.string().min(1).max(2048),
 			verifier: z
 				.string()

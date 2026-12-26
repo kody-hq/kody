@@ -121,6 +121,18 @@ original workspace's credential views when the request settles, including after
 in-app navigation or a lost response. Only an active callback updates its status
 or clears the browser's workspace selection.
 
+For up to one hour, **Check sign-in** can confirm a submitted save after a lost
+response. The original tab keeps the last ten pending attempts per person and
+workspace in session storage. Each entry contains a random ID, connection name,
+app slug and deadline. The grant transaction inserts a
+[receipt](../../../packages/worker/src/integrations/browser-completion.ts) in
+`oauth_authorization_code_claims` under a separate `browser-connect:` prefix.
+Its key binds the attempt, workspace, person, name and slug by digest. The
+authenticated check reads the primary database and returns only whether that
+submission committed. An absent receipt can mean the save is still pending or
+the record expired. A receipt cannot establish current access, trigger another
+exchange or restore a removed connection.
+
 Every registration save or rename assigns a fresh `registration_revision`, even
 within a single millisecond. Existing registrations start with a null revision.
 For a built-in browser sign-in, the secret lookup and the transaction that
@@ -128,11 +140,18 @@ writes the connection and grant both check the selected revision.
 
 Workspace permission is separate from app availability. Creating a connection
 requires `integration:create`. Replacing a grant requires `integration:write` on
-the selected credential. The transaction checks the same credential ID and grant
-version, or requires the name to remain unused for a new connection. Older
-browser tabs can use separate exchange and save requests only for published
-apps. Both requests check workspace permission. A preview requires the combined
-callback. Reload the page and restart sign-in if prompted.
+the selected credential. After provider approval the combined browser callback
+and both built-in device poll handlers
+[reload workspace access](../../../packages/worker/src/integrations/platform-connection-access.ts)
+on the primary database and recheck that permission on the original target. The
+credential transaction checks that the workspace is still active, the role and
+access epoch match and the permission decision has not expired. It also checks
+the same credential ID and grant version or requires the name to remain unused
+for a new connection.
+
+Older browser tabs can use separate exchange and save requests only for
+published apps. Both requests check workspace permission. A preview requires the
+combined callback. Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -457,12 +476,16 @@ code, stores token ciphertext and saves the connection.
   [transaction](../../../packages/worker/src/integrations/repo.ts) compares all
   stored settings including the encrypted secret, except the label, description,
   logo, revision and update timestamp. Saving an identical secret under the same
-  slug keeps its ciphertext. The original grant can still commit after repeated
-  display edits or identical secret saves, even at code expiry. If Kody cannot
-  read or decrypt the registration, poll the same session again before the code
-  expires. A changed credential or incompatible registration requires a new
-  sign-in. Check for an unused approval at the provider and remove it before
-  starting again.
+  slug keeps its ciphertext. Reordering keys in an equivalent settings map
+  preserves the stored JSON. Array order still matters. Display edits and these
+  equivalent saves leave the approval usable. If Kody cannot read or decrypt the
+  registration, poll the same session again before the code expires.
+- If a poll or the grant transaction sees the app disabled or unpublished, Kody
+  first checks for a committed receipt. Without a prior commit, it discards that
+  approval. Restoring the app cannot resume the discarded session. A change that
+  starts and ends between checks may go unobserved. An incompatible registration
+  or changed credential also requires a fresh sign-in. Check for an unused
+  approval at the provider and remove it before starting again.
   [Device sign-in tests](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
   cover both creation and replacement.
 - New sessions use the `integration-device-session-v2:` KV prefix so a

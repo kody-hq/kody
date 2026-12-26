@@ -19,6 +19,7 @@ import { createOAuthCallbackNavigationScope } from '../oauth-callback-navigation
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useQueryClient } from '@tanstack/react-query'
 import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
+import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState, useRef, useCallback, useMemo, type FormEvent } from 'react'
 import {
@@ -319,9 +320,9 @@ export function ConnectOauthRoute({
 		displayName: session?.username ?? '',
 		avatarUrl: session?.avatarUrl ?? null,
 	}
-	const invalidatePages = useConnectionSettlement(
-		flowOrg ?? destinationOrg ?? null,
-	)
+	const { actorKey } = useMatchedPageScope()
+	const saveOrg = flowOrg ?? destinationOrg ?? null
+	const invalidatePages = useConnectionSettlement(actorKey, saveOrg)
 	const [initialFlow] = useState(() =>
 		toConnectOauthUi(
 			initialOauthState(
@@ -805,6 +806,7 @@ export function ConnectOauthRoute({
 					getConnectOauthRedirectUri(ssrRedirectUri),
 					flowOrg,
 					invalidatePages,
+					{ actorKey, orgSlug: saveOrg },
 				)
 				if (!exchange || !isFlowActive()) return
 				if (!exchange.ok) {
@@ -869,6 +871,8 @@ export function ConnectOauthRoute({
 		void complete()
 		return () => {}
 	}, [
+		actorKey,
+		saveOrg,
 		readIntegration,
 		update,
 		readChooser,
@@ -1086,6 +1090,16 @@ export function ConnectOauthRoute({
 						},
 					})
 				: null}
+			{currentStep === 'connect' &&
+			currentConfig.platformAppSlug &&
+			!pinnedFlow ? (
+				<PendingPlatformSignIns
+					actorKey={actorKey}
+					orgSlug={saveOrg}
+					name={currentConfig.provider}
+					platformAppSlug={currentConfig.platformAppSlug}
+				/>
+			) : null}
 			{currentStep === 'connect' && (!hasExistingPinned || reconnecting) ? (
 				<ConnectStep
 					{...{
@@ -1168,9 +1182,11 @@ export function ConnectOauthRoute({
 
 const accountResources = ['loadOnboarding', 'loadAccountPage'] as const
 
-function useConnectionSettlement(saveOrg: string | null) {
+function useConnectionSettlement(
+	actorKey: string | null,
+	saveOrg: string | null,
+) {
 	const queryClient = useQueryClient()
-	const { actorKey } = useMatchedPageScope()
 	const refreshAccount = usePageInvalidation(accountResources)
 	// The original workspace owns the write, even after a navigation or lost
 	// response. Only the mounted callback may update its own status and storage.

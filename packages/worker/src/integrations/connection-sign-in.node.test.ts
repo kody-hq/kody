@@ -524,6 +524,8 @@ async function approvedPlatformDevice(reconnect = false) {
 	const app = {
 		slug: 'device-mail',
 		provider: 'mail',
+		extraAuthorizeParams: { prompt: 'login', access_type: 'offline' },
+		authFailureDetection: { json: { equals: { ok: false, code: 401 } } },
 		clientId: input.clientId,
 		flow: 'device' as const,
 		visibility: 'published' as const,
@@ -561,6 +563,24 @@ async function approvedPlatformDevice(reconnect = false) {
 	}
 	return { ...h, ...device, save, changeAtCommit }
 }
+
+test.each([false, true])(
+	'reordering authorization parameters during commit preserves device approval (reconnect %s)',
+	async (reconnect) => {
+		const { poll, changeAtCommit, snapshot, fetchImpl } =
+			await approvedPlatformDevice(reconnect)
+		changeAtCommit({
+			extraAuthorizeParams: { access_type: 'offline', prompt: 'login' },
+			authFailureDetection: { json: { equals: { code: 401, ok: false } } },
+		})
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
 
 test.each([false, true])(
 	're-entering the same client secret at commit keeps a device approval (reconnect %s)',
@@ -665,6 +685,7 @@ test.each([
 	{ clientSecret: 'rotated-fixture' },
 	{ provider: 'different-provider' },
 	{ requiredHosts: ['another.example.org'] },
+	{ enabled: false },
 	{ visibility: 'draft' as const },
 ])(
 	'an approved device grant cannot move to a changed registration %j',
@@ -692,6 +713,26 @@ test.each([
 		})
 		expect(snapshot()).toEqual(before)
 		expect(await loadDevicePendingSession(handle)).toBeNull()
+		expect(emit).not.toHaveBeenCalled()
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([{ enabled: false }, { visibility: 'draft' as const }])(
+	'restoring an app cannot resume an approval rejected by a poll while unavailable %j',
+	async (change) => {
+		const { poll, save, snapshot, fetchImpl } = await approvedPlatformDevice()
+		await save(change)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			error: expect.stringMatching(/provider/i),
+		})
+		await save({ enabled: true, visibility: 'published' })
+		await expect(poll()).resolves.toMatchObject({
+			ok: false,
+			status: 'invalid_session',
+		})
+		expect(snapshot().connections).toEqual([])
 		expect(emit).not.toHaveBeenCalled()
 		expect(fetchImpl).not.toHaveBeenCalled()
 	},
@@ -747,6 +788,8 @@ test('a display edit cannot revive a device approval for a replaced grant', asyn
 
 test.each([
 	{ clientId: 'new-client' },
+	{ extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' } },
+	{ authFailureDetection: { json: { equals: { code: 403, ok: false } } } },
 	{ clientSecret: 'different-secret' },
 	{ provider: 'changed' },
 	{ tokenUrl: 'https://other.example.org/token' },

@@ -90,6 +90,8 @@ export type PersistConnectOauthTokensInput = {
 	connectTarget?: IntegrationConnectTarget | null
 	deviceCompletionKey?: string
 	deviceRegistration?: PlatformDeviceRegistration
+	platformAccess?: ConnectionSignIn['platformAccess']
+	browserAttemptId?: string
 	onDeviceCommitted?: (refreshTokenSaved: boolean) => void
 	authorizedReuse?: AuthorizedAppReuse
 	clientSecret?: string | null
@@ -243,6 +245,8 @@ export async function persistConnectOauthTokens(
 			const signIn = {
 				...grant,
 				deviceCompletionKey: input.deviceCompletionKey,
+				platformAccess: input.platformAccess,
+				browserAttemptId: input.browserAttemptId,
 				reuseApp: reuse?.app,
 				onCommitted: (id: string) => {
 					committedId = id

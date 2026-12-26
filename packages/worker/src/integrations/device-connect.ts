@@ -21,6 +21,7 @@ import {
 	type PlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
+import type { PlatformConnectionAccess } from './platform-connection-access.ts'
 import type { AuthorizedAppReuse } from './connection-sign-in.ts'
 import { resumeDeviceNotification } from './device-notifications.ts'
 import {
@@ -78,6 +79,13 @@ export type DeviceConnectStartInput = {
 
 export type DeviceConnectStartResult = DeviceStartSuccess | DeviceStartFailure
 
+type DeviceSaveSession = DevicePollSuccess['session'] & {
+	connectTarget: Exclude<
+		DevicePollSuccess['session']['connectTarget'],
+		undefined
+	>
+}
+
 export type DeviceConnectPollInput = {
 	waitUntil?: (promise: Promise<unknown>) => void
 	env: Env
@@ -88,8 +96,10 @@ export type DeviceConnectPollInput = {
 	nowMs?: number
 	/** Re-checks the caller may still persist this session right before tokens land. */
 	authorizePersist?: (
-		session: DevicePollSuccess['session'],
-	) => Promise<AuthorizedAppReuse | void>
+		session: DeviceSaveSession,
+	) => Promise<
+		AuthorizedAppReuse | { platformAccess: PlatformConnectionAccess } | void
+	>
 }
 
 type DeviceConnectPollApproved = {
@@ -332,7 +342,9 @@ async function matchesDeviceApproval(
 	return true
 }
 
-function hasStartingSnapshot(session: DevicePollSuccess['session']) {
+function hasStartingSnapshot(
+	session: DevicePollSuccess['session'],
+): session is DeviceSaveSession {
 	const target = session.connectTarget
 	return (
 		target === null ||
@@ -491,12 +503,16 @@ export async function pollIntegrationDeviceConnect(
 		}
 	}
 
-	const authorizedReuse = await input.authorizePersist?.(polled.session)
+	const access = await input.authorizePersist?.(polled.session)
 	let committedRefresh: boolean | undefined
 	let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
 	try {
 		persisted = await persistConnectOauthTokens({
-			authorizedReuse: authorizedReuse ?? undefined,
+			authorizedReuse: access && 'app' in access ? access : undefined,
+			platformAccess:
+				access && 'platformAccess' in access
+					? access.platformAccess
+					: undefined,
 			env: input.env,
 			request: input.request,
 			mcpUser: input.mcpUser,

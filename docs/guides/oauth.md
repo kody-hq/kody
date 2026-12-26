@@ -23,8 +23,12 @@ developer account or pasting a client ID or secret.
    automatically when you return. Wait for confirmation before closing the tab.
 
 Leaving during the save can still connect the account. If you missed the
-confirmation, check **Credentials** in the original workspace before trying
-again.
+confirmation, open **Credentials** in the original workspace in the same tab.
+Choose **Check sign-in** if it appears. This option lasts up to an hour and
+checks whether Kody saved that attempt. If there’s no confirmation yet, wait a
+moment and check again. Review the current connection before starting over. If
+you granted access but Kody couldn't save the connection, remove any unused
+approval in the provider's connected apps settings.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
@@ -224,9 +228,10 @@ may also store a client secret.
 
 If saving fails temporarily, keep the same page open so Kody can retry the
 approval. If Kody says the connection changed while you were signing in, reopen
-the connection and check its current settings before trying again. If the app
-changed and Kody asks you to remove the unused approval, open the provider's
-connected apps settings and remove that approval before starting again.
+the connection and check its current settings before trying again. If Kody finds
+that the built-in app was disabled or unpublished before it could save your
+approval, that sign-in ends. Remove the unused approval in the provider's
+connected apps settings. Start a new sign-in when the app is available again.
 
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the

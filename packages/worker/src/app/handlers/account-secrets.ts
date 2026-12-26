@@ -119,6 +119,7 @@ import {
 	requireWebsiteIntegrationPermission,
 	requireWebsiteOauthAppConnectAccess,
 	requireWebsiteConnectionAccess,
+	recheckWebsitePlatformAccess,
 } from '#app/handlers/website-integration-access.ts'
 import {
 	buildAccountSecretId,
@@ -417,6 +418,7 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const extraAuthorizeParams = input.fields.extraAuthorizeParams ?? {}
 	let tokenPayload = input.fields.tokenPayload
 	let connectTarget: IntegrationConnectTarget | null | undefined
+	let platformAccess
 
 	if (!provider) {
 		return operationResult({ ok: false, error: 'Provider is required.' }, 400)
@@ -521,6 +523,12 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 					exchanged.status,
 				)
 			}
+			platformAccess = await recheckWebsitePlatformAccess({
+				env: input.env,
+				user: input.user,
+				name: connectionName,
+				target: connectTarget,
+			})
 			tokenPayload = exchanged.data
 		}
 	}
@@ -556,6 +564,8 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 			})
 	const saved = await persistConnectOauthTokens({
 		connectTarget,
+		platformAccess,
+		browserAttemptId: platformCode?.attemptId,
 		authorizedReuse,
 		env: input.env,
 		request: input.user.request,
@@ -765,13 +775,14 @@ export async function pollAccountDeviceConnect(input: {
 		sessionId,
 		authorizePersist: async (session) => {
 			if (session.platformAppSlug) {
-				await requireWebsiteConnectionAccess({
-					env: input.env,
-					user: input.user,
-					name: session.provider,
-					target: session.connectTarget,
-				})
-				return
+				return {
+					platformAccess: await recheckWebsitePlatformAccess({
+						env: input.env,
+						user: input.user,
+						name: session.provider,
+						target: session.connectTarget,
+					}),
+				}
 			}
 			return requireWebsiteOauthAppConnectAccess({
 				env: input.env,

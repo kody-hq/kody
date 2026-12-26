@@ -2,12 +2,18 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import {
+	softDeleteGrant,
+	updateOrgMemberRole,
+	upsertGrant,
+} from '#worker/orgs/access-writes.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { integrationDeviceConnectStartCapability } from '#mcp/capabilities/integrations/integration-device-connect-start.ts'
 import { integrationDeviceConnectPollCapability } from '#mcp/capabilities/integrations/integration-device-connect-poll.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { readBrowserCompletion } from '#worker/integrations/browser-completion.ts'
 import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { connectOAuthSchema } from '#universal/secret-mutations.ts'
 import {
@@ -225,6 +231,199 @@ test('a member can reconnect just the credential they were granted, even with cr
 	expect(fetchMock).toHaveBeenCalledTimes(3)
 })
 
+function duringExchange(
+	team: Awaited<ReturnType<typeof platform>>,
+	edit: () => Promise<unknown>,
+) {
+	team.fetchMock.mockImplementationOnce(async () => {
+		await edit()
+		return Response.json({ access_token: 'new-token', scope: 'events.read' })
+	})
+}
+
+test.each(['draft', 'published'] as const)(
+	'a %s callback rechecks membership and creation access after provider exchange',
+	async (visibility) => {
+		const t = await platform(visibility)
+		const member = t.teamMember
+		duringExchange(t, t.turnOffCreation)
+		await runWithRequestContext(
+			new Request('https://kody.local/connect/oauth'),
+			async () => {
+				await expectDenied(t.connect(member), 'integration:create')
+			},
+		)
+		await t.setCreation(true)
+		duringExchange(t, async () => {
+			t.sqlite
+				.prepare(
+					'UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.run(new Date().toISOString(), t.teamId, member.mcpUser.userId)
+		})
+		await expectDenied(t.connect(t.member()), 'integration:create')
+		expect(t.snapshot()).toEqual([])
+		expect(t.fetchMock).toHaveBeenCalledTimes(2)
+	},
+)
+
+test('a callback cannot use the earlier role or a revoked grant to replace the captured credential', async () => {
+	const t = await platform()
+	const { db, teamId: orgId, teamAdmin, teamOwner, teamMember } = t
+	const audit = createTestOrgAuditWriter({ appDb: db })
+	expect((await t.connect(teamOwner)).status).toBe(200)
+	const before = t.snapshot()
+	duringExchange(t, async () => {
+		await updateOrgMemberRole({
+			db,
+			orgId,
+			userId: teamAdmin.mcpUser.userId,
+			role: 'member',
+			audit,
+		})
+	})
+	await expectDenied(t.connect(teamAdmin), 'integration:write')
+	const target = await t.target()
+	if (!target) throw Error('Missing test credential')
+	const grant = await upsertGrant({
+		db,
+		orgId,
+		resourceType: 'credential',
+		resourceId: target.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: teamMember.mcpUser.userId },
+		preset: null,
+		permissions: ['integration:write'],
+		createdByUserId: teamOwner.mcpUser.userId,
+		audit,
+	})
+	duringExchange(t, async () => {
+		await softDeleteGrant({ db, orgId, grantId: grant.id, audit })
+	})
+	await runWithRequestContext(
+		new Request('https://kody.local/connect/oauth'),
+		async () => {
+			await expectDenied(t.connect(teamMember), 'integration:write')
+		},
+	)
+	expect(t.snapshot()).toEqual(before)
+	expect(t.fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test.each([
+	{ change: 'epoch', reconnect: false },
+	{ change: 'epoch', reconnect: true },
+	{ change: 'suspension', reconnect: false },
+	{ change: 'removal', reconnect: true },
+])(
+	'the credential transaction rejects $change after authorization (reconnect $reconnect)',
+	async ({ change, reconnect }) => {
+		const t = await platform('published')
+		if (reconnect) expect((await t.connect(t.teamOwner)).status).toBe(200)
+		const before = t.snapshot()
+		const batch = t.db.batch.bind(t.db)
+		duringExchange(t, async () => {
+			vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+				if (change === 'removal') {
+					t.sqlite
+						.prepare(
+							'UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?',
+						)
+						.run(new Date().toISOString(), t.teamId, t.teamOwner.mcpUser.userId)
+				} else if (change === 'suspension') {
+					t.sqlite
+						.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
+						.run(new Date().toISOString(), t.teamId)
+				} else {
+					t.sqlite
+						.prepare(
+							'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+						)
+						.run(t.teamId)
+				}
+				return batch(statements)
+			})
+		})
+		expect(
+			(
+				await t.connect(t.teamOwner, {
+					platformCode: { ...t.grant, attemptId: crypto.randomUUID() },
+				})
+			).status,
+		).toBe(409)
+		expect(t.snapshot()).toEqual(before)
+		expect(
+			t.sqlite.prepare('SELECT * FROM oauth_authorization_code_claims').all(),
+		).toEqual([])
+	},
+)
+
+test.each([false, true])(
+	'a submitted callback can confirm a late commit without another exchange (reconnect %s)',
+	async (reconnect) => {
+		const t = await platform()
+		if (reconnect) expect((await t.connect(t.teamOwner)).status).toBe(200)
+		const attemptId = crypto.randomUUID()
+		const identity = {
+			actorId: t.teamOwner.mcpUser.userId,
+			orgId: t.teamId,
+			name: t.selected.provider,
+			platformAppSlug: t.app.slug,
+			attemptId,
+		}
+		const check = (changes: Partial<typeof identity> = {}) =>
+			readBrowserCompletion(t.db, { ...identity, ...changes })
+		const started = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		duringExchange(t, () => {
+			started.resolve()
+			return release.promise
+		})
+		const pending = t.connect(t.teamOwner, {
+			platformCode: { ...t.grant, attemptId },
+		})
+		await started.promise
+		try {
+			expect(await check()).toBe(false)
+		} finally {
+			release.resolve()
+		}
+		expect((await pending).status).toBe(200)
+		expect(await check()).toBe(true)
+		expect(await check({ actorId: t.teamMember.mcpUser.userId })).toBe(false)
+		expect(await check({ orgId: t.memberPersonal.request.org.id })).toBe(false)
+		expect(await check({ name: 'other' })).toBe(false)
+		expect(await check({ platformAppSlug: 'other' })).toBe(false)
+		expect(await check({ attemptId: crypto.randomUUID() })).toBe(false)
+		const rows = t.sqlite
+			.prepare('SELECT * FROM oauth_authorization_code_claims')
+			.all()
+		expect(rows).toHaveLength(1)
+		expect(JSON.stringify(rows)).not.toMatch(
+			/calendar|test-team|sample-code|new-token|secret|fixture/,
+		)
+		expect(JSON.stringify(rows)).not.toContain(attemptId)
+		expect(t.fetchMock).toHaveBeenCalledTimes(reconnect ? 2 : 1)
+		t.sqlite.exec(
+			"UPDATE oauth_authorization_code_claims SET expires_at='2001-01-01'",
+		)
+		expect(await check()).toBe(false)
+	},
+)
+
+test('a rejected save cannot leave a successful browser receipt', async () => {
+	const t = await platform()
+	duringExchange(t, t.saveApp)
+	const saved = await t.connect(t.teamOwner, {
+		platformCode: { ...t.grant, attemptId: crypto.randomUUID() },
+	})
+	expect(saved.status).toBe(409)
+	expect(t.snapshot()).toEqual([])
+	expect(
+		t.sqlite.prepare('SELECT * FROM oauth_authorization_code_claims').all(),
+	).toEqual([])
+})
+
 test('a preview rejects a different app at the selected name before exchanging a code', async () => {
 	const { db, env, app, connect, teamOwner, grant, snapshot, fetchMock } =
 		await platform()
@@ -343,65 +542,77 @@ test('a member authorized to create cannot replace a grant created during the pr
 	expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
-test('a team device sign-in needs permission at start and when committing approval', async () => {
-	const {
-		member,
-		otherMember,
-		setCreation,
-		env,
-		selected,
-		fetchMock,
-		snapshot,
-	} = await platform('published')
-	const start = (user: WebsiteUser) =>
-		startAccountDeviceConnect({ env, user, fields: selected })
-	const started = await start(member())
-	if (!('sessionId' in started.data)) throw Error('Session not started')
-	const sessionId = started.data.sessionId
-	await setCreation(false)
-	await expectDenied(start(member()), 'integration:create')
-	expect(fetchMock).toHaveBeenCalledTimes(1)
-	await expectDenied(
-		pollAccountDeviceConnect({ env, user: member(), fields: { sessionId } }),
-		'integration:create',
-	)
-	expect(snapshot()).toEqual([])
-	await setCreation(true)
-	const approved = await pollAccountDeviceConnect({
-		env,
-		user: member(),
-		fields: { sessionId },
-	})
-	expect(approved.data).toMatchObject({ ok: true, status: 'approved' })
-	await expectDenied(start(otherMember), 'integration:write')
-	expect(fetchMock).toHaveBeenCalledTimes(2)
-})
-
-test('MCP checks member creation again when saving a built-in device approval', async () => {
-	const { member, setCreation, env, selected, fetchMock, snapshot } =
-		await platform('published')
-	const ctx = () => {
-		const user = member()
-		return {
+test.each(['before poll', 'during exchange'])(
+	'website device sign-in checks creation access withdrawn %s',
+	async (when) => {
+		const t = await platform('published')
+		const {
+			member,
+			otherMember,
+			setCreation,
 			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://kody.local',
-				user: user.mcpUser,
-				orgBinding: { org: user.request.org, role: 'member' },
-			}),
+			selected,
+			fetchMock,
+			snapshot,
+		} = t
+		const start = (user: WebsiteUser) =>
+			startAccountDeviceConnect({ env, user, fields: selected })
+		const started = await start(member())
+		if (!('sessionId' in started.data)) throw Error('Session not started')
+		const sessionId = started.data.sessionId
+		if (when === 'during exchange') duringExchange(t, t.turnOffCreation)
+		else await setCreation(false)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		await expectDenied(
+			pollAccountDeviceConnect({ env, user: member(), fields: { sessionId } }),
+			'integration:create',
+		)
+		expect(snapshot()).toEqual([])
+		await expectDenied(start(member()), 'integration:create')
+		await setCreation(true)
+		const approved = await pollAccountDeviceConnect({
+			env,
+			user: member(),
+			fields: { sessionId },
+		})
+		expect(approved.data).toMatchObject({ ok: true, status: 'approved' })
+		await expectDenied(start(otherMember), 'integration:write')
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+	},
+)
+
+test.each(['before poll', 'during exchange'])(
+	'MCP device sign-in checks creation access withdrawn %s',
+	async (when) => {
+		const t = await platform('published')
+		const { member, setCreation, env, selected, fetchMock, snapshot } = t
+		const ctx = () => {
+			const user = member()
+			return {
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.local',
+					user: user.mcpUser,
+					orgBinding: { org: user.request.org, role: 'member' },
+				}),
+			}
 		}
-	}
-	const { sessionId } = await integrationDeviceConnectStartCapability.handler(
-		selected,
-		ctx(),
-	)
-	const poll = () =>
-		integrationDeviceConnectPollCapability.handler({ sessionId }, ctx())
-	await setCreation(false)
-	await expect(poll()).rejects.toThrow(AuthorizationError)
-	expect(snapshot()).toEqual([])
-	await setCreation(true)
-	await expect(poll()).resolves.toMatchObject({ ok: true, status: 'approved' })
-	expect(fetchMock).toHaveBeenCalledTimes(2)
-})
+		const { sessionId } = await integrationDeviceConnectStartCapability.handler(
+			selected,
+			ctx(),
+		)
+		const poll = () =>
+			integrationDeviceConnectPollCapability.handler({ sessionId }, ctx())
+		if (when === 'during exchange') duringExchange(t, t.turnOffCreation)
+		else await setCreation(false)
+		await expect(poll()).rejects.toThrow(AuthorizationError)
+		expect(snapshot()).toEqual([])
+		await setCreation(true)
+		await expect(poll()).resolves.toMatchObject({
+			ok: true,
+			status: 'approved',
+		})
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+	},
+)

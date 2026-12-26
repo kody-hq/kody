@@ -31,7 +31,7 @@ import {
 	isPackagePreviewStoragePurgeable,
 } from '#worker/package-previews/repo.ts'
 import { loadPreviewMember } from '#worker/package-previews/origin.ts'
-import { readOrgAccessEpoch } from '#worker/app/package-app-access-decision.ts'
+import { readOrgAccessEpoch } from '#worker/authorization/org-access-epoch.ts'
 import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'

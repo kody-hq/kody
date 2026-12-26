@@ -2,7 +2,11 @@ import {
 	validatePlatformAppPreview,
 	type PlatformAppPreview,
 } from './platform-app-preview.ts'
-import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import {
+	parseJsonStringArray,
+	parseJsonWithFallback,
+} from '@kody-internal/shared/json-parsing.ts'
 import {
 	decryptPlatformOauthClientSecret,
 	encryptPlatformOauthClientSecret,
@@ -352,6 +356,22 @@ export async function upsertPlatformOauthApp(
 	)
 }
 
+// D1 compares the stored JSON in the device grant transaction. Preserve the
+// original bytes for equivalent maps, including older, unsorted registrations.
+// Arrays keep their order. Invalid JSON can still be repaired by an edit.
+function preserveEquivalentJson(
+	previous: string | null | undefined,
+	next: string | null,
+) {
+	if (!previous || !next || previous === next) return next
+	const oldValue = parseJsonWithFallback<unknown>(previous, undefined)
+	if (oldValue === undefined) return next
+	return canonicalJsonStringify(oldValue) ===
+		canonicalJsonStringify(JSON.parse(next))
+		? previous
+		: next
+}
+
 async function secretForRegistrationSave(
 	{ app, env }: PlatformRegistrationEdit,
 	slug: string,
@@ -600,14 +620,20 @@ async function savePlatformRegistration(
 				: (input.app.scopeSeparator ?? null),
 			input.app.extraAuthorizeParams === undefined
 				? (existing?.extra_authorize_params_json ?? '{}')
-				: JSON.stringify(input.app.extraAuthorizeParams),
+				: preserveEquivalentJson(
+						existing?.extra_authorize_params_json,
+						JSON.stringify(input.app.extraAuthorizeParams),
+					),
 			JSON.stringify(allowedScopes),
 			JSON.stringify(defaultScopes),
 			input.app.requiredHosts === undefined
 				? (existing?.required_hosts_json ?? '[]')
 				: JSON.stringify(input.app.requiredHosts),
-			authFailureDetectionJson,
-			tokenOptionsJson,
+			preserveEquivalentJson(
+				existing?.auth_failure_detection_json,
+				authFailureDetectionJson,
+			),
+			preserveEquivalentJson(existing?.token_options_json, tokenOptionsJson),
 			enabled,
 			visibility,
 			preview?.orgId.trim() ?? null,

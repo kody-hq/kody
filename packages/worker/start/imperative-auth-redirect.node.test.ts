@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createElement } from 'react'
 import { QueryClient } from '@tanstack/react-query'
+import { PermissionDeniedError } from '#universal/permission-denied.ts'
+import { readSubmissions, pendingSubmissions } from './platform-submissions.ts'
 import { settleCredentialConnectionResources } from './connection-resource-settlement.ts'
 import { createOAuthCallbackNavigationScope } from './oauth-callback-navigation.ts'
 import { renderToString } from 'react-dom/server'
@@ -253,6 +255,61 @@ test('a built-in sign-in submits the code once to the selected workspace and rea
 			},
 		},
 	})
+	expect(state.exchange).not.toHaveBeenCalled()
+})
+
+test('only an uncertain built-in save keeps a check for the submitting workspace', async () => {
+	const { connection } = await renderAuthHooks()
+	const scope = { actorKey: 'alex', orgSlug: 'team' }
+	const config = { ...oauthConfig(), platformAppSlug: 'builtin', usePkce: true }
+	const store = new Map<string, string>()
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('sessionStorage', {
+		getItem: (key: string) =>
+			key.startsWith('connect-oauth:checks:')
+				? (store.get(key) ?? null)
+				: 'sample-verifier',
+		setItem: (key: string, value: string) => store.set(key, value),
+		removeItem: (key: string) => store.delete(key),
+	})
+	const submit = () =>
+		connection.exchangeCode(
+			config,
+			'example-code',
+			'https://kody.codes/connect/oauth',
+			'team',
+			undefined,
+			scope,
+		)
+	state.connect.mockResolvedValueOnce({
+		ok: false,
+		status: 409,
+		error: 'Reopen the connection.',
+	})
+	await expect(submit()).resolves.toMatchObject({ ok: false, status: 409 })
+	expect(readSubmissions(scope)).toBeNull()
+	state.connect.mockRejectedValueOnce(
+		new PermissionDeniedError('No longer a member.'),
+	)
+	await expect(submit()).rejects.toThrow('No longer a member.')
+	expect(readSubmissions(scope)).toBeNull()
+	state.connect.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+	await expect(submit()).rejects.toThrow('Check Credentials')
+	const pending = readSubmissions(scope)
+	expect(pending).not.toMatch(
+		/example-code|sample-verifier|clientId|tokenPayload/,
+	)
+	expect(pendingSubmissions(pending)).toEqual([
+		expect.objectContaining({
+			attemptId:
+				state.connect.mock.calls[2]?.[0]?.data.fields.platformCode.attemptId,
+			name: config.provider,
+			platformAppSlug: 'builtin',
+		}),
+	])
+	state.connect.mockResolvedValueOnce({ ok: true, accessTokenSaved: true })
+	await expect(submit()).resolves.toMatchObject({ ok: true })
+	expect(readSubmissions(scope)).toBe(pending)
 	expect(state.exchange).not.toHaveBeenCalled()
 })
 

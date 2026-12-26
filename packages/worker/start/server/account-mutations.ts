@@ -258,10 +258,24 @@ export const connectOAuth = createServerFn({ method: 'POST' })
 		])
 		return withWebsiteMutation(
 			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await connectAccountOAuth({ ...context, ...data }),
-				),
+			async (context) => {
+				const result = await connectAccountOAuth({ ...context, ...data })
+				// A known rejection ends this attempt. Transport errors and failures
+				// after a possible commit must leave the confirmation available.
+				if (
+					data.fields.platformCode?.attemptId &&
+					!result.data.ok &&
+					result.status >= 400 &&
+					result.status < 500
+				) {
+					return {
+						ok: false as const,
+						error: result.data.error,
+						status: result.status,
+					}
+				}
+				return requireOperationResult(result)
+			},
 		)
 	})
 

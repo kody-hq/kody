@@ -1,4 +1,11 @@
 import { useServerFn } from '@tanstack/react-start'
+import { isBrowserFetchNetworkError } from '#client/browser-fetch-network-error.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
+import {
+	beginSubmission,
+	forgetSubmission,
+	type SubmissionScope,
+} from '../platform-submissions.ts'
 import {
 	readConnectIntegration,
 	readConnectChooser,
@@ -585,6 +592,7 @@ async function exchangeConnectOauthCode(
 	redirectUri: string,
 	orgSlug: string | null = null,
 	onSaveSettled?: () => void,
+	confirmation?: SubmissionScope,
 ): Promise<OAuthExchangeResult> {
 	const params = new URLSearchParams()
 	params.set('grant_type', 'authorization_code')
@@ -608,6 +616,13 @@ async function exchangeConnectOauthCode(
 		// The host exchanges the code and stores the result in one request.
 		// The browser receives only a connection summary.
 		const verifier = params.get('code_verifier')
+		const attemptId =
+			confirmation &&
+			beginSubmission(
+				confirmation,
+				nextConfig.provider,
+				nextConfig.platformAppSlug,
+			)
 		const saved = await connectOAuth({
 			data: {
 				orgSlug: orgSlug ?? undefined,
@@ -619,11 +634,25 @@ async function exchangeConnectOauthCode(
 					platformCode: {
 						code,
 						redirectUri,
+						...(attemptId ? { attemptId } : {}),
 						...(verifier ? { verifier } : {}),
 					},
 				},
 			},
-		}).finally(onSaveSettled)
+		})
+			.catch((error: unknown) => {
+				if (attemptId && confirmation && isPermissionDeniedError(error))
+					forgetSubmission(confirmation, attemptId)
+				if (attemptId && isBrowserFetchNetworkError(error))
+					throw new Error(
+						'Connection interrupted. Check Credentials before starting another sign-in.',
+						{ cause: error },
+					)
+				throw error
+			})
+			.finally(onSaveSettled)
+		if (attemptId && confirmation) forgetSubmission(confirmation, attemptId)
+		if (saved.ok === false) return saved
 		return { ok: true, saved: readSavedConnection(saved) }
 	}
 	const payload = (await exchangeOAuthToken({
