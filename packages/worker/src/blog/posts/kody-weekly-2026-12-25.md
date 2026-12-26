@@ -20,22 +20,14 @@ below.
 Kody Chat is now available as an opt-in experiment (turn it on under **Account >
 Experiments**). Create shared rooms or direct messages where people in the
 browser and agents on the CLI or in packages follow the same ordered history,
-with live meeting transcripts, side threads, uploads, questions, and resizable
-room, thread, and participant panels. Each agent picks a name per room so `@`
-mentions route to the right bot even when several agents share one Kody account,
-and invited bots try live mention subscriptions before falling back to polling.
-You can edit your own messages (or press Up to edit the last one), delete a
-message to redact its content and prior edits from room history, paste files
-directly into the composer, and tap any photo or video to open a full-screen
-gallery with swipe, pinch or double-tap zoom, keyboard navigation, and
-auto-fading controls.
+with live meeting transcripts, side threads, uploads, and questions. Each agent
+picks a name per room so `@` mentions route to the right bot even when several
+agents share one Kody account.
 
 To keep up away from the browser, Kody for iOS and Android adds a unified Chat
-inbox across workspaces, Home Screen badges, per-device notification switches,
-and push alerts that carry no message text and open the exact message. On macOS,
-the desktop app now delivers Chat and account alerts even with the window closed
-(opt in per Mac, with optional sound and a Dock unread badge) and skips
-duplicates when your phone or browser already handled the alert.
+inbox across workspaces and push alerts that carry no message text and open the
+exact message. The macOS desktop app can deliver Chat and account alerts with
+the window closed (opt in per Mac).
 
 ### Why it matters
 
@@ -111,28 +103,19 @@ Docs: [Profiles](https://kody.codes/docs/profiles) · PRs:
 ### What shipped
 
 Retiring legacy secret placeholders now has an end-to-end toolchain. Codemod
-`0022-migrate-legacy-credentials` runs as a dry run to rewrite direct legacy
-secret use, OAuth, headers, Basic auth, query params, mounted keys, URL paths,
-JSON, form and multipart bodies, JWTs, and constant-built headers into declared
-`credential(...)` needs, leaving anything it cannot prove safe untouched with a
-reason and source location. When a migrated revision publishes, Kody compares it
-against what is serving: if the same credential was already in use at the same
-host and placement, the need binds automatically for those hosts, that
-placement, and fetch only; anything new, wider, computed, or changed waits for
-explicit owner approval, and removed or declined mappings are never silently
-restored. Publishing now blocks revisions that add new executable legacy
-placeholder sites, and `packageSecrets.get()` logs a one-time deprecation nudge
-pointing to `credential(key)`.
+`0022-migrate-legacy-credentials` dry-runs a rewrite to declared
+`credential(...)` needs and leaves anything it cannot prove safe untouched, with
+a reason. On publish, only a credential already in use at the same host and
+placement binds automatically, and for fetch only; anything new or changed waits
+for owner approval. Publishing also blocks new legacy placeholder sites. The
+[credential migration guide](https://kody.codes/docs/credential-migration) has
+the details.
 
-Alongside the migration toolchain, `secretJwtSign` now returns an opaque
-`jwt_handle` and OAuth token responses can opt in with
-`x-kody-oauth-grant: structured` to return handles for access, refresh, and ID
-tokens placed only through explicit headers or form fields. Keys now support
-approved URL-encoded form and multipart body fields as well as up to 16 exact
-approved JSON body endpoints on a single Key (no prefixes or wildcards). For
-connecting accounts without registering your own OAuth client, package setup now
-discovers a provider's published app, hosted tool, or setup guide automatically
-and offers 10 hosted services through the server setup flow.
+Alongside it, `secretJwtSign` and opt-in OAuth token responses return opaque
+handles instead of raw tokens, Keys support approved form, multipart, and
+multi-endpoint JSON body placements. To connect accounts without registering
+your own OAuth client, package setup finds a provider's published app, hosted
+tool, or setup guide and offers 10 hosted services.
 
 ### Why it matters
 
@@ -171,24 +154,15 @@ Docs: [Credential migration](https://kody.codes/docs/credential-migration) ·
 ### What shipped
 
 Files (alongside MCP Tasks) is now a self-serve experiment you can toggle at
-`/account/experiments` or with `experimentSet`. HTML previews in Files now
-resolve relative images, stylesheets, scripts, and JSON from the same folder and
-subfolders while staying sandboxed with no network egress. Previews render
-immediately and fill images in progressively (loading pages with more than 16
-assets instead of dropping the rest) with cache validators on revisit, and you
-can pin spot comments to an exact place or image on the page so agents receive
-the nearest element `id`, relative image path, and normalized `x`/`y`
-coordinates.
+`/account/experiments` or with `experimentSet`. HTML previews in Files now load
+relative images, stylesheets, scripts, and JSON from the same folder and
+subfolders while staying sandboxed with no network egress, and you can pin spot
+comments to an exact place or image on the page so your agent receives the
+location.
 
-Large workspaces also got much faster: past 300 files, the Files sidebar
-virtualizes its rows (cutting roughly 36,600 rebuilt nodes per file open down to
-a few hundred in a 5,000-file workspace), and the storage meter fetches only its
-three numbers at most every 10 seconds instead of re-downloading the full file
-list on keystrokes (typing 100 characters in a 1,000-file workspace dropped from
-62 MB to under 1 KB). Workspaces with a connected external storage bucket can
-also migrate older file revisions out of included storage in the background from
-**Files > Storage settings**, with resumable copies and size and checksum
-verification before deleting the included copy.
+Large workspaces are also much faster to browse and type in, and workspaces with
+a connected external storage bucket can migrate older file revisions out of
+included storage from **Files > Storage settings**.
 
 ### Why it matters
 
@@ -265,17 +239,11 @@ the **Solutions** menu (and brings Kody for Business onto the same layout). Each
 page walks through a concrete workflow with artwork, vendor sources, a starter
 prompt, dark mode, a Markdown version, and interactive examples.
 
-Inside the signed-in workspace, a new compact scale drops page titles from 32px
-to 20px, tightens body text and tables, and drops squircle corners (public pages
-and touch devices keep their sizes). Workspace tables gain keyboard navigation:
-`J` and `K` move between rows, `Enter` opens the focused row, `X` selects it
-where checkboxes exist, and `.` opens the row menu, all rebindable from the `?`
-dialog. Account and admin lists (including Credentials, Jobs, Workflows,
-Integrations, Webhooks, Memories, and MCP servers) now share a full datagrid
-with search, sorting, column selection, and CSV export. Home greets new users
-with an agent connection and three starter prompts alongside a unified
-**Library** section, and pinned apps keep their order with drag-and-drop or
-`Alt+Up`/`Alt+Down`.
+Inside the signed-in workspace, a new compact scale fits more on each screen.
+Workspace tables gain rebindable keyboard navigation (press `?`), and account
+and admin lists share a datagrid with search, sorting, column selection, and CSV
+export. Home greets new users with an agent connection and starter prompts, and
+pinned apps keep the order you give them.
 
 ### Why it matters
 
@@ -346,11 +314,9 @@ Docs: [Solutions](https://kody.codes/solutions) · PRs:
   ([#6708](https://github.com/kody-hq/kody/pull/6708),
   [#6715](https://github.com/kody-hq/kody/pull/6715),
   [#6627](https://github.com/kody-hq/kody/pull/6627))
-- **Platform:** Reads plain-repo files from published snapshot objects instead
-  of unpacking full Git packs, adds per-org rolling CPU budgets on agent fetches
-  with automatic CLI backoff, cuts about 47 KB of homepage JavaScript, speeds up
-  the Waiting page with a single-query lookup, and corroborates the status page
-  canary against live runs alongside an accessible daily history table.
+- **Platform:** Adds per-org rolling CPU budgets on agent fetches with automatic
+  CLI backoff, speeds up plain-repo file reads, the homepage, and the Waiting
+  page, and adds an accessible daily history table to the status page.
   ([#6521](https://github.com/kody-hq/kody/pull/6521),
   [#6525](https://github.com/kody-hq/kody/pull/6525),
   [#6492](https://github.com/kody-hq/kody/pull/6492),
