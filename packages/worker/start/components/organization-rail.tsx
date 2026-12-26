@@ -261,6 +261,14 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 			)
 		},
 	})
+	// Any later shell that lists the saved order retires it, even after an
+	// earlier refresh failed.
+	if (
+		pending &&
+		!save.isPending &&
+		organizations.every((org, index) => org.slug === pending[index])
+	)
+		setPending(null)
 	const ordered = pending
 		? [...organizations].sort(
 				(left, right) => rank(pending, left.slug) - rank(pending, right.slug),

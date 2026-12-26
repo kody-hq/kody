@@ -275,11 +275,22 @@ test('organization tiles reorder by drag and keyboard, and keep the order', asyn
 
 	// Keyboard: Alt+ArrowDown moves the focused tile one place down.
 	await tiles.getByRole('link', { name: new RegExp(alpha) }).focus()
+	// Saves run one at a time; a reload before this one lands would drop it.
+	const saved = page.waitForResponse((response) => {
+		const body = response.request().postData() ?? ''
+		const at = [gamma, beta, alpha].map((slug) => body.indexOf(slug))
+		return (
+			response.request().method() === 'POST' &&
+			at.every((index, i) => index !== -1 && (i === 0 || index > at[i - 1]!))
+		)
+	})
 	await page.keyboard.press('Alt+ArrowDown')
 	await expect.poll(order).toEqual([gamma, beta, alpha])
 	await expect(
 		tiles.getByRole('link', { name: new RegExp(alpha) }),
 	).toBeFocused()
+
+	expect((await saved).ok()).toBe(true)
 
 	// Saved to the account: a fresh document lists the same order, in the
 	// tiles and in the narrow switcher.
