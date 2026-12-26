@@ -36,6 +36,7 @@ import {
 	chatCause,
 	listChatRooms,
 	requireActor,
+	startChatRooms,
 	type ChatSession,
 	type ChatViewer,
 } from './access.ts'
@@ -54,11 +55,12 @@ import { chatEnabled, requireChatEnabled } from './feature.ts'
 export async function listChat(ctx: CapabilityContext, includeUnread = false) {
 	const { env, callerContext } = ctx
 	const request = requireMcpRequest(callerContext)
+	const started = startChatRooms(env, request)
 	const [access] = await Promise.all([
 		computeEffectivePermissions({ env, request }),
 		requireChatEnabled(env.APP_DB, request),
 	])
-	const rooms = await listChatRooms(env, request, access)
+	const rooms = await listChatRooms(env, request, access, started)
 	if (includeUnread) {
 		const { userId } = requireActor(request)
 		const orgId = request.org.id
@@ -95,6 +97,7 @@ export async function loadChatWorkspace(
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
 	const { userId } = requireActor(request)
+	const started = startChatRooms(ctx.env, request)
 	const [access, enabled] = await Promise.all([
 		computeEffectivePermissions({ env: ctx.env, request }),
 		chatEnabled(ctx.env.APP_DB, request),
@@ -109,7 +112,7 @@ export async function loadChatWorkspace(
 		}
 	const canCreate = checkPermission(access, 'chat:create').allowed
 	const canDirect = checkPermission(access, 'chat:dm').allowed
-	const rooms = await listChatRooms(ctx.env, request, access)
+	const rooms = await listChatRooms(ctx.env, request, access, started)
 	if (!roomId)
 		return {
 			enabled: true as const,

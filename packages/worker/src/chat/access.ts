@@ -16,7 +16,9 @@ import {
 	computeEffectivePermissions,
 	resourceListScope,
 	type EffectivePermissions,
+	type ResourceListScope,
 } from '#worker/authorization/authorize.ts'
+import { rolePresets } from '#worker/authorization/access-compile.ts'
 import {
 	getApiTokenRecord,
 	getApiTokenIssuedAtMs,
@@ -34,7 +36,7 @@ import { attestedPackageStampFromCaller } from '#worker/credentials/package-stam
 import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
-export type RoomRow = {
+type RoomRow = {
 	id: string
 	name: string
 	kind: 'room' | 'direct'
@@ -134,14 +136,12 @@ const roomColumns = `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
 			AND u.deleted_at IS NULL
 	),'Deleted user') ELSE r.name END AS name`
 
-export async function listChatRooms(
+async function selectChatRooms(
 	env: Env,
 	request: RequestContext,
-	access: EffectivePermissions,
+	scope: ResourceListScope,
 ) {
 	const { userId } = requireActor(request)
-	const scope = resourceListScope(access, 'chat:read', 'chat')
-	if (scope.kind === 'granted' && scope.ids.size === 0) return []
 	const rows = await env.APP_DB.prepare(
 		`SELECT ${roomColumns}
 		 FROM chat_rooms r WHERE org_id = ? AND deleted_at IS NULL
@@ -157,7 +157,46 @@ export async function listChatRooms(
 			...(scope.kind === 'granted' ? [JSON.stringify([...scope.ids])] : []),
 		)
 		.all<RoomRow>()
-	return rows.results.flatMap((row) => roomSummary(request, access, row) ?? [])
+	return rows.results
+}
+
+/**
+ * Start the room query beside the permission and Chat flag checks, only when
+ * the caller's role reads every room and no token scope or profile can narrow
+ * it. It is then the same query `listChatRooms` would send, so no extra room
+ * is read. Everyone else waits for the grant filter: null.
+ *
+ * The rows are unchecked. Pass them to `listChatRooms`, which decides.
+ */
+export function startChatRooms(env: Env, request: RequestContext) {
+	const { credential, membership } = request
+	if (
+		!membership ||
+		!rolePresets[membership.role].has('chat:read') ||
+		credential.profileId ||
+		(credential.scopes && !credential.scopes.includes('chat:read'))
+	)
+		return null
+	const rows = selectChatRooms(env, request, { kind: 'all' })
+	// A refused caller never awaits these rows. Their failure must not become
+	// an unhandled rejection; `listChatRooms` still throws it.
+	rows.catch(() => {})
+	return rows
+}
+
+export async function listChatRooms(
+	env: Env,
+	request: RequestContext,
+	access: EffectivePermissions,
+	started: ReturnType<typeof startChatRooms> = null,
+) {
+	requireActor(request)
+	const scope = resourceListScope(access, 'chat:read', 'chat')
+	if (scope.kind === 'granted' && scope.ids.size === 0) return []
+	const rows = await (scope.kind === 'all' && started
+		? started
+		: selectChatRooms(env, request, scope))
+	return rows.flatMap((row) => roomSummary(request, access, row) ?? [])
 }
 
 /** Names come only from the authenticated account, source and profile chain. */
