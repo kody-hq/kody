@@ -114,7 +114,10 @@ function applyAudienceGate(input: {
 
 export function evaluateFlagState(input: {
 	key: string
-	/** User id for user flags, source id for repo flags; null skips rollout. */
+	/**
+	 * User id for user flags, source id for repo flags, org id for org routing
+	 * flags; null is outside every percentage rollout.
+	 */
 	rolloutSubject: number | string | null
 	overrideEnabled: boolean | null
 	/**

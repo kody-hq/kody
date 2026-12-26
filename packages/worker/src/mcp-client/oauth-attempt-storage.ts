@@ -10,10 +10,11 @@
  * bound. The hub only ever wants the lasting rows.
  *
  * That layout is not a public contract, so it is used to save reads and for
- * nothing else: a row is stepped over only when both its key and its value
- * are an attempt as the SDK writes it today. Anything else is returned, as a
- * full list would. `oauth-storage-layout.node.test.ts` runs the real SDK
- * through a sign-in and fails when it touches a key this file does not name.
+ * nothing else: a row that is read is left out only when both its key and its
+ * value are an attempt as the SDK writes one, and anything else read is
+ * returned. A page that ends on such a row jumps the rest of its attempt range
+ * without reading it. `hub-oauth-storage-layout.workers.test.ts` runs the real
+ * SDK through a sign-in and fails when it touches a key this file does not name.
  */
 
 /** Rows per page. A server has a handful of lasting rows. */

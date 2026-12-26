@@ -348,12 +348,6 @@ export async function runAppDbBatchWithOrgAudit(input: {
 	return { changed }
 }
 
-/**
- * Transitional: records audit after APP_DB already committed (member
- * offboarding, invite acceptance, MCP server OAuth). Prefer
- * `runAppDbBatchWithOrgAudit` for new access writes. Enqueue failures fail the
- * request so audit is not silently lost.
- */
 export type {
 	OrgAuditOutboxEvent,
 	OrgAuditOutboxPlan,
@@ -364,6 +358,12 @@ export {
 	commitOrgAuditOutbox,
 } from './org-audit-outbox.ts'
 
+/**
+ * Transitional: records audit after APP_DB already committed (member
+ * offboarding, invite acceptance, MCP server OAuth). Prefer
+ * `runAppDbBatchWithOrgAudit` for new access writes. Enqueue failures fail the
+ * request so audit is not silently lost.
+ */
 export async function recordOrgAuditEvent(
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,

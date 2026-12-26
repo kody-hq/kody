@@ -181,9 +181,10 @@ app-owned keys in it. App-owned `BUNDLE_ARTIFACTS_KV` keys are:
   Agent Skills index (frontmatter + digests, no file contents) written at
   publish; served by Skills-over-MCP to clients that declare the extension.
 - `inbound-email-deferral:v1:{sha256}`: marks an inbound email whose storage
-  already failed once. The hash covers the recipient and Message-ID. The first
-  failure is only logged; a later failure of the same email reaches Sentry.
-  Expires after five days.
+  already failed once. The hash covers the recipient and Message-ID (the sender
+  and raw size for an email without one). The first failure is only logged; a
+  later failure of the same email reaches Sentry, as does a failure whose marker
+  cannot be read or written. Expires after five days.
 - `derived-cache:v1:mcp-oauth-refresh-family:{userId}:{grantId}` and
   `derived-cache:v1:mcp-oauth-refresh-replay:{userId}:{grantId}:{tokenHash}` —
   encrypted MCP OAuth refresh-family snapshots used so concurrent hosts sharing

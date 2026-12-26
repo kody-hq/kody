@@ -2,7 +2,8 @@ import { vi } from 'vitest'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 
-// Mock storage, the lifecycle and transport, then load the real hub against them.
+// Mock the Agents SDK client manager, lifecycle and Workers base class, then load
+// the real hub against them. Each test brings its own Durable Object storage.
 type FakeServerRow = {
 	id: string
 	name: string

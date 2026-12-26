@@ -18,7 +18,7 @@ type BatchingFlagKey =
 /**
  * One answer per flag and org, kept for 30 seconds from when its read began. Calls
  * that overlap share the read; a caller whose shared read has not settled
- * within the read's own deadline (its request ended) reads for itself.
+ * within the wait deadline reads for itself.
  */
 const isolateFlagCache = isolateCollection(
 	new PromiseLruCache<boolean>({
@@ -38,10 +38,10 @@ export function resetExecuteBundleMessageBatchingFlagCache() {
  * `esbuild-message-batching.ts`). A missing database, a failed read or a slow
  * one means off.
  *
- * The answer is kept for 30 seconds in each isolate, and calls that overlap
- * share one read, so an org costs one read every 30 seconds in an isolate.
- * The one exception: the cache holds 256 orgs, and an isolate that serves
- * more than that within 30 seconds reads again for an org it had to drop.
+ * The isolate caches answers for 30 seconds, with 256 entries shared by both
+ * flags and all orgs. Overlapping calls share a read until the wait deadline.
+ * An evicted entry or a read that has not settled by that deadline can cause
+ * another read before the TTL expires.
  */
 export async function shouldBatchExecuteBundleMessages(input: {
 	env: { APP_DB?: D1Database }
@@ -70,8 +70,8 @@ export async function shouldBatchPublishBundleMessages(input: {
  * Ask when each target's build starts, not once for a set of targets. The
  * targets of a publish are built in sequence and a long sequence outlasts the
  * 30 second cache, so an answer held for the set would keep starting batched
- * builds after the flag was turned off. Asking again is a cache lookup, and a
- * read only when the answer is older than 30 seconds.
+ * builds after the flag was turned off. Asking again reuses a cached answer
+ * when available, subject to eviction and the in-flight wait deadline.
  */
 export async function publishBundleMessageBatchingOption(input: {
 	env: { APP_DB?: D1Database }

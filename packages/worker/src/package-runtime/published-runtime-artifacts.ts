@@ -1280,7 +1280,7 @@ const kvBulkReadMaxKeys = 100
  * bulk read per {@link kvBulkReadMaxKeys} sources. Only a head start: a
  * source is left out when its row does not carry `artifactPublication` for
  * its commit, when its snapshot is missing or stored in chunks, or when its
- * bulk read fails. Read those one at a time, which also recovers them.
+ * bulk read fails. Fall back to individual loading for those sources.
  */
 export async function loadPublishedSourceManifestSnapshots(input: {
 	env: Env
