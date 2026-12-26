@@ -8,11 +8,14 @@ export type TscRunResult = {
 	env: NodeJS.ProcessEnv
 }
 
-// Running tsc's JS entry with node avoids the Windows `tsc.cmd` shim, which
-// needs a shell (same reason `tools/run-nx.ts` uses `process.execPath`).
+// Typechecks run on native TypeScript 7 (`typescript-native`). The repo's own
+// compiler API users (checks, state machine generator) still import
+// `typescript` 6: 7 replaced that API. Both packages ship a `tsc` bin, so
+// resolve the package instead of trusting `node_modules/.bin/tsc`. Running the
+// JS entry with node also avoids the Windows `tsc.cmd` shim.
 function resolveTscEntry() {
 	const require = createRequire(import.meta.url)
-	const packageJsonPath = require.resolve('typescript/package.json')
+	const packageJsonPath = require.resolve('typescript-native/package.json')
 	const { bin } = require(packageJsonPath) as { bin: { tsc: string } }
 	return join(dirname(packageJsonPath), bin.tsc)
 }

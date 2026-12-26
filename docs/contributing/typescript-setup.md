@@ -80,6 +80,12 @@ The root `tsconfig.json` is the **solution** file:
 Adding a package means giving it a `typecheck` target (a `typecheck` npm script
 is enough); `run-many` picks it up without touching the root script.
 
+Typechecks run on the native TypeScript 7 compiler, installed as
+`typescript-native` and started through `tools/run-tsc.ts`. Scripts that import
+the compiler API still use `typescript` 6, because 7 replaced that API. Use
+`node tools/run-tsc.ts` instead of a bare `tsc`: both packages ship that bin.
+`packages/cli` keeps its own TypeScript for its published declarations.
+
 The root solution file (and therefore `tsconfig-tools.json`) is used by the
 editor, not by `pnpm run typecheck`.
 

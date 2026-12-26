@@ -23,7 +23,7 @@
     ]
   },
   "scripts": {
-    "files:spike:check": "tsc -p tools/files-spike/tsconfig.browser.json && tsc -p tools/files-spike/tsconfig.worker.json && pnpm run files:spike:build && vitest run --config tools/files-spike/vitest.config.ts",
+    "files:spike:check": "node tools/run-tsc.ts -p tools/files-spike/tsconfig.browser.json && node tools/run-tsc.ts -p tools/files-spike/tsconfig.worker.json && pnpm run files:spike:build && vitest run --config tools/files-spike/vitest.config.ts",
     "files:spike:agent": "node tools/files-spike/agent.ts",
     "files:spike:build": "node tools/files-spike/build.ts",
     "files:spike": "pnpm run files:spike:build && wrangler dev --config tools/files-spike/wrangler.jsonc --persist-to .wrangler/files-spike",
@@ -198,6 +198,7 @@
     "tsx": "^4.20.5",
     "tw-fade": "0.10.0",
     "typescript": "^6.0.3",
+    "typescript-native": "npm:typescript@^7.1.2",
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
     "wrangler": "^4.171.0",
