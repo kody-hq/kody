@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 import {
 	getRequest,
+	getResponseHeaders,
 	setResponseHeader,
 	setResponseStatus,
 } from '@tanstack/react-start/server'
@@ -82,6 +83,10 @@ export const decidePackageAppOauthConsent = createServerFn({ method: 'POST' })
 				throw new Error(
 					'Authorization decisions must return a protocol response',
 				)
+			// The device result page needs the one-time completion cookie.
+			// Keep any session renewal already set by the website mutation.
+			for (const cookie of result.headers.getSetCookie())
+				getResponseHeaders().append('Set-Cookie', cookie)
 			const location = result.headers.get('Location')
 			if (location) throw redirect({ href: location, reloadDocument: true })
 			throw new Error(await result.text())

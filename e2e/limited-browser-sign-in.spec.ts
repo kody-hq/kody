@@ -210,6 +210,8 @@ test('a limited browser signs in on another device, and a denial shares nothing'
 		appSignInPath(owner.username, kodyId),
 	)
 	await phonePage.goto(`/device?user_code=${deniedCode}`)
+	// Exercise the JavaScript decision handler as well as the plain form.
+	await waitForClientHydration(phonePage)
 	await expect(phonePage.getByTestId('package-app-oauth-device')).toContainText(
 		'Kindle browser (Chrome 80)',
 	)
@@ -218,6 +220,9 @@ test('a limited browser signs in on another device, and a denial shares nothing'
 	).toHaveText(deniedCode)
 	await phonePage.getByTestId('package-app-oauth-deny').click()
 	await expect(phonePage).toHaveURL(/\/device\?result=denied/)
+	await expect(
+		phonePage.getByRole('heading', { name: 'Sign-in denied' }),
+	).toBeVisible()
 	await ereader.getByTestId('package-app-device-check-now').click()
 	await expect(
 		ereader.getByRole('heading', { name: 'Sign-in was denied' }),
@@ -234,6 +239,7 @@ test('a limited browser signs in on another device, and a denial shares nothing'
 		appSignInPath(owner.username, kodyId),
 	)
 	await phonePage.goto(`/device?user_code=${code}`)
+	await waitForClientHydration(phonePage)
 	await phonePage.getByTestId('package-app-oauth-approve').click()
 	await expect(phonePage).toHaveURL(/\/device\?result=approved/)
 	await expect(
@@ -646,9 +652,12 @@ test('with JavaScript on, the code screen saves Keep this browser signed in as i
 		.getByRole('checkbox', { name: 'Keep this browser signed in' })
 		.check()
 	await saved
-	await page.reload()
+	// Read the saved value in a new document. Reloading can restore the
+	// browser's own checkbox state or race the code screen's auto-refresh.
+	const reopened = await context.newPage()
+	await reopened.goto('/login/device')
 	await expect(
-		form.getByRole('checkbox', { name: 'Keep this browser signed in' }),
+		reopened.getByRole('checkbox', { name: 'Keep this browser signed in' }),
 	).toBeChecked()
 	await context.close()
 })
