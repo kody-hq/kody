@@ -14,6 +14,7 @@ import {
 } from './oauth-authorize-fixtures.ts'
 import {
 	cancelNavigation,
+	createRequestGate,
 	expect,
 	test,
 	waitForClientHydration,
@@ -272,8 +273,9 @@ test('a plain login closes the previous app while the new account waits for veri
 
 async function openActiveAndHiddenApps(page: Page, username: string) {
 	const grid = await hostedApps(page, username)
+	// The Library tabs stay visible on phones when the workspace rail collapses.
 	await page
-		.getByRole('navigation', { name: 'Library pages' })
+		.getByRole('navigation', { name: 'Library pages', exact: true })
 		.getByRole('link', { name: 'Apps', exact: true })
 		.click()
 	for (const name of ['Notes', 'Calendar']) {
@@ -310,15 +312,20 @@ test('an inline OAuth sign-in closes active and hidden apps without another Kody
 		prompt: 'login',
 	})
 	const other = await page.context().newPage()
+	const hydration = createRequestGate()
 	try {
-		// Before hydration the browser must not be able to send the credentials
-		// directly and leave Kody without notifying its other tabs.
-		await other.route('**/*', (route) =>
-			route.request().resourceType() === 'script'
-				? route.abort()
-				: route.continue(),
-		)
-		await other.goto(authorize)
+		// Let the parser run the head script, then hold hydration until we
+		// verify that the server-rendered form cannot submit credentials.
+		await other.route('**/*', async (route) => {
+			const resource = route.request()
+			if (
+				resource.resourceType() === 'script' &&
+				!new URL(resource.url()).pathname.endsWith('/page-init.js')
+			)
+				await hydration.promise
+			await route.continue()
+		})
+		await other.goto(authorize, { waitUntil: 'commit' })
 		const email = other.locator('input[name="email"]')
 		const password = other.locator('input[name="password"]')
 		const submit = other.getByTestId('oauth-authorize-approve')
@@ -326,15 +333,15 @@ test('an inline OAuth sign-in closes active and hidden apps without another Kody
 		await expect(password).toBeDisabled()
 		await expect(submit).toBeDisabled()
 		expect(frames.every((frame) => !frame.isDetached())).toBe(true)
-		await other.unroute('**/*')
+		hydration.resolve()
+		await waitForClientHydration(other)
+		await other.unrouteAll({ behavior: 'wait' })
 
 		// End on the client origin. No subsequent Kody document can announce
 		// the account change on behalf of the consent page.
 		await other.route(callbackRedirectUri + '**', (route) =>
 			route.fulfill({ contentType: 'text/html', body: '<h1>Connected</h1>' }),
 		)
-		await other.reload()
-		await waitForClientHydration(other)
 		await email.fill(second.email)
 		await password.fill(second.password)
 		const navigations: Array<string> = []
@@ -367,6 +374,7 @@ test('an inline OAuth sign-in closes active and hidden apps without another Kody
 			second.username,
 		)
 	} finally {
+		hydration.resolve()
 		await other.close()
 	}
 })
@@ -424,6 +432,7 @@ test('signing out in another tab closes both active and hidden apps before the n
 	const first = await seedE2eUser({ username: 'apps-a-' + id })
 	const second = await seedE2eUser({ username: 'apps-b-' + id })
 	await login({ ...first, mode: 'login' })
+	await page.setViewportSize({ width: 390, height: 780 })
 	const frames = await openActiveAndHiddenApps(page, first.username)
 	const other = await page.context().newPage()
 	try {
