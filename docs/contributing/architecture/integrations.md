@@ -393,10 +393,12 @@ stores token ciphertext and upserts app + connection.
   request starts delivery in the background. A later poll or the
   `oauth_purge_expired` maintenance lane retries incomplete discovery and
   transient invocation failures with the original event time and per-package
-  idempotency keys. Maintenance handles up to ten due records per tick and works
-  without KV. A terminal handler response ends that delivery attempt. Kody skips
-  deleted, renamed, failed or superseded grants. Acknowledgement leaves only the
-  refresh-token result.
+  idempotency keys. The request hash uses the event, owner and credential IDs so
+  changes to display details or the account URL cannot block a retry. Handlers
+  receive current metadata. Every five minutes, maintenance can attempt up to
+  ten due records without KV. A terminal handler response ends that delivery
+  attempt. Kody skips deleted, renamed, failed or superseded grants.
+  Acknowledgement leaves only the refresh-token result.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.
