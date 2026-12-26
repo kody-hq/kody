@@ -251,6 +251,26 @@ test.each([
 	['POST', '/v1/local-execute/package-graph', {}],
 	['POST', '/v1/capability-proxy/call', {}],
 	[
+		'GET',
+		`/v1/local-execute/package-wasm/${'a'.repeat(64)}`,
+		{ 'Kody-Package-Wasm-Grant': '' },
+	],
+	[
+		'POST',
+		`/v1/local-execute/package-wasm/${'a'.repeat(64)}`,
+		{ 'Kody-Package-Wasm-Grant': 'test-grant' },
+	],
+	[
+		'GET',
+		'/v1/local-execute/package-wasm/not-a-hash',
+		{ 'Kody-Package-Wasm-Grant': 'test-grant' },
+	],
+	[
+		'POST',
+		'/v1/local-execute/package-graph',
+		{ 'Kody-Package-Wasm-Grant': 'test-grant' },
+	],
+	[
 		'POST',
 		'/v1/capability-proxy/call',
 		{ 'Kody-ECP-Signature': 'test-signature' },
@@ -289,12 +309,50 @@ test.each([
 		)
 		expect(response.status).toBe(429)
 		expect(forwarded).toHaveLength(0)
-		expect(limited).toEqual([
-			'ip:203.0.113.9',
-			...(headers.has('Authorization') ? [`token:${'a'.repeat(20)}`] : []),
-		])
+		expect(limited).toEqual(['ip:203.0.113.9'])
 	},
 )
+
+test('an exact Wasm download with only a grant skips the shared IP bucket', async () => {
+	const { env, forwarded, limited } = createEnv({ ipAllowed: false })
+	const response = await handleApiEdgeRequest(
+		new Request(
+			`https://api.kody.test/v1/local-execute/package-wasm/${'a'.repeat(64)}`,
+			{
+				headers: {
+					'CF-Connecting-IP': '203.0.113.9',
+					'Kody-Package-Wasm-Grant': 'test-grant',
+				},
+			},
+		),
+		env,
+	)
+	expect(response.status).toBe(200)
+	expect(forwarded).toHaveLength(1)
+	expect(forwarded[0]?.headers.get('Kody-Package-Wasm-Grant')).toBe(
+		'test-grant',
+	)
+	expect(limited).toEqual([])
+})
+
+test('an IP refusal does not consume token quota', async () => {
+	const { env, forwarded, limited } = createEnv({
+		ipAllowed: false,
+		tokenAllowed: false,
+	})
+	const response = await handleApiEdgeRequest(
+		new Request('https://api.kody.test/v1/me', {
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'CF-Connecting-IP': '203.0.113.9',
+			},
+		}),
+		env,
+	)
+	await expectRateLimit(response, 'ip', 600, 'this IP')
+	expect(limited).toEqual(['ip:203.0.113.9'])
+	expect(forwarded).toHaveLength(0)
+})
 
 async function expectRateLimit(
 	response: Response,

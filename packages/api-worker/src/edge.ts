@@ -103,6 +103,7 @@ const corsAllowHeaders = [
 
 const apiEdgeRateLimitWindowSeconds = 60
 const apiEdgeRateLimits = { ip: 600, token: 300 } as const
+const packageWasmGrantHeader = 'Kody-Package-Wasm-Grant'
 /** Static policy advertisement (CF RateLimit binding does not expose remaining). */
 const apiEdgeRateLimitPolicy = `ip;q=${apiEdgeRateLimits.ip};w=${apiEdgeRateLimitWindowSeconds}, token;q=${apiEdgeRateLimits.token};w=${apiEdgeRateLimitWindowSeconds}`
 
@@ -116,12 +117,24 @@ const localRunSupportRoutes = new Set([
 	'POST v1/capability-proxy/gateway-fetch',
 ])
 
-function isLocalRunSupportRequest(request: Request, pathname: string) {
+function skipsSharedIpRateLimit(
+	request: Request,
+	pathname: string,
+	hasBearer: boolean,
+) {
 	const path = apiRoutePathSegments(pathname).join('/')
+	const isWasmDownload =
+		request.method === 'GET' &&
+		/^v1\/local-execute\/package-wasm\/[0-9a-f]{64}$/.test(path)
+	// Only origin verifies credentials. Keep this exception on exact support routes.
+	const hasSupportCredential =
+		hasBearer ||
+		(Boolean(request.headers.get(ecpSignatureHeader)) &&
+			Boolean(request.headers.get(ecpRunHeader))) ||
+		(isWasmDownload && Boolean(request.headers.get(packageWasmGrantHeader)))
 	return (
-		localRunSupportRoutes.has(`${request.method} ${path}`) ||
-		(request.method === 'GET' &&
-			/^v1\/local-execute\/package-wasm\/[0-9a-f]{64}$/.test(path))
+		hasSupportCredential &&
+		(isWasmDownload || localRunSupportRoutes.has(`${request.method} ${path}`))
 	)
 }
 
@@ -232,7 +245,7 @@ function buildForwardHeaders(
 		'User-Agent',
 		'CF-Connecting-IP',
 		// Local package Wasm grant; origin verifies it per hash.
-		'Kody-Package-Wasm-Grant',
+		packageWasmGrantHeader,
 		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
 		// it picks which module kinds origin may return, never what the
 		// caller may read.
@@ -487,21 +500,17 @@ async function routeApiEdgeRequest(
 	}
 
 	const keys = await rateLimitKeys(request)
-	// Only origin verifies credentials. Keep this exception on exact support routes.
-	const hasSupportCredential =
-		keys.token !== null ||
-		(Boolean(request.headers.get(ecpSignatureHeader)) &&
-			Boolean(request.headers.get(ecpRunHeader)))
 	const ipLimited =
 		keys.ip &&
-		!(
-			hasSupportCredential && isLocalRunSupportRequest(request, url.pathname)
-		) &&
+		!skipsSharedIpRateLimit(request, url.pathname, keys.token !== null) &&
 		(await isRateLimited(env.API_IP_RATE_LIMITER, keys.ip))
-	const tokenLimited =
-		keys.token && (await isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token))
 	if (ipLimited) return rateLimitResponse('ip')
-	if (tokenLimited) return rateLimitResponse('token')
+	if (
+		keys.token &&
+		(await isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token))
+	) {
+		return rateLimitResponse('token')
+	}
 
 	if (
 		request.method === 'PUT' &&
