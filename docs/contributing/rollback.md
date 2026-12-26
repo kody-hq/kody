@@ -446,8 +446,11 @@ Keep the columns and records from migrations 0511 through 0513, including
 `requires_visit_check = 1` and the desktop grant's `source_activation_id`. Keep
 the renewal and recovery readers in `auth-session.ts`, the saved account and
 revision readers in `account-switch-cookies.ts`, and the visit check in
-`desktop-package-app-session.ts`. The shared saved account list is still an
-array that older Workers can read and edit.
+`desktop-package-app-session.ts`. Preserve the visit ID in
+[`chat/browser-session.ts`](../../packages/worker/src/chat/browser-session.ts)
+and the [Chat delivery check](../../packages/worker/src/chat/access.ts). Older
+sockets without a visit ID reconnect after an account change. The shared saved
+account list is still an array that older Workers can read and edit.
 
 If an older Worker served requests during recovery, a sign-in or account switch
 may have left the previous visit active. An older Worker also misses recovered

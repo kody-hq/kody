@@ -354,7 +354,11 @@ ends the visit and revokes the requested sign-ins in one write. Each ended visit
 also leaves a record under the sign-in ID so an
 [older Worker will refuse that sign-in after a rollback](../../packages/worker/src/app/auth-session-revocation.node.test.ts).
 Current Workers can still distinguish a new visit to a saved account from a
-visit that ended.
+visit that ended. [Chat](../../packages/worker/src/chat/access.ts) checks the
+sign-in and the opening visit before sending events or returning a waiting read,
+and every five seconds while streaming attachments. An older socket without a
+visit ID must reconnect after an account change.
+
 [Signing out of all accounts](../../packages/worker/src/app/browser-account-switch.node.test.ts)
 revokes every signed visit, renewal and saved account the browser sends,
 including accounts held only in a recovery list. The same transaction follows

@@ -2673,7 +2673,7 @@
 			"export type PinnedConnectionPermissions = ReadonlyMap<string, ReadonlySet<string>>;"
 		],
 		"packages/worker/src/chat/access.ts:ChatSession": [
-			"export type ChatSession = {\n    request: RequestContext;\n    issuedAt: number;\n    expiresAt: number;\n    sessionId?: string;\n    oauthGrantId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestContext */"
+			"export type ChatSession = {\n    request: RequestContext;\n    issuedAt: number;\n    expiresAt: number;\n    sessionId?: string;\n    activationId?: string;\n    oauthGrantId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestContext */"
 		],
 		"packages/worker/src/chat/access.ts:ChatViewer": [
 			"export type ChatViewer = {\n    orgId: OwnerId;\n    userId: PersonId;\n    room: ChatRoomSummary;\n    actor: ChatActor;\n    directUserIds?: Array<string>;\n    packageId?: string | null;\n    resourceEventDepth?: number | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:PersonId, packages/worker/universal/kody-chat.ts:ChatRoomSummary, packages/worker/universal/kody-chat.ts:ChatActor */"
