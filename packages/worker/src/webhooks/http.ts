@@ -323,6 +323,23 @@ function enablementNotOnResponse(input: {
 	)
 }
 
+function accountBlockedResponse(input: {
+	httpStatus: number
+	code: string
+	message: string
+}) {
+	return jsonResponse(
+		{
+			ok: false,
+			error: {
+				code: input.code,
+				message: input.message,
+			},
+		},
+		{ status: input.httpStatus },
+	)
+}
+
 function invalidParamsResponse() {
 	return jsonResponse(
 		{
@@ -464,6 +481,29 @@ export async function handleWebhookIngressRequest(
 	if (!matched) {
 		return notFoundResponse()
 	}
+	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
+	// Loads while the enablement check runs. A failure is held, not reported,
+	// until the webhook is known to be on. `waitUntil` lets the load settle after
+	// an early 404: other requests for this package wait on it while in flight.
+	const declarationLoad = (async () => {
+		try {
+			const loaded = await loadPackageManifestBySourceId({
+				env,
+				baseUrl,
+				userId: packageOwnerId,
+				sourceId: savedPackage.sourceId,
+			})
+			return {
+				ok: true as const,
+				declared: listPackageWebhooks(loaded.manifest).find(
+					(webhook) => webhook.name === route.webhookName,
+				),
+			}
+		} catch (error) {
+			return { ok: false as const, error }
+		}
+	})()
+	waitUntil?.(declarationLoad)
 	const enablementPresence = await getWebhookEnablementPresence({
 		db: env.APP_DB,
 		orgId: packageOwnerId,
@@ -475,22 +515,11 @@ export async function handleWebhookIngressRequest(
 	const liveEndpoint = matched.endpoint
 	const secretMatch = matched.secretMatch
 
-	const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-	let declared
-	try {
-		const loaded = await loadPackageManifestBySourceId({
-			env,
-			baseUrl,
-			userId: packageOwnerId,
-			sourceId: savedPackage.sourceId,
-		})
-		declared = listPackageWebhooks(loaded.manifest).find(
-			(webhook) => webhook.name === route.webhookName,
-		)
-	} catch (error) {
-		reportHandledError('load-webhook-declared-manifest', error)
-		declared = undefined
+	const declaration = await declarationLoad
+	if (!declaration.ok) {
+		reportHandledError('load-webhook-declared-manifest', declaration.error)
 	}
+	const declared = declaration.ok ? declaration.declared : undefined
 
 	const rateLimit = await checkRateLimit(
 		env.APP_DB,
@@ -528,55 +557,42 @@ export async function handleWebhookIngressRequest(
 		return value
 	}
 
-	async function rejectAccountStateWithoutDelivery(input: {
-		httpStatus: number
-		code: string
-		message: string
-	}) {
-		return jsonResponse(
-			{
-				ok: false,
-				error: {
-					code: input.code,
-					message: input.message,
-				},
-			},
-			{ status: input.httpStatus },
-		)
-	}
-
-	async function assertOwnerAllowsChallenge(): Promise<Response | null> {
+	/**
+	 * Reads both account states at once. Deletion is settled first, so it wins
+	 * over suspension and a failed suspension read cannot hide it.
+	 */
+	async function findAccountBlock() {
+		const suspension = isAccountSuspended({
+			db: env.APP_DB,
+			stableUserId: liveEndpoint.userId,
+		})
+		// Marks the rejection handled if the check below throws or returns
+		// first; the await at the end still surfaces it.
+		suspension.catch(() => {})
 		try {
 			await assertAccountWritable(env, liveEndpoint.userId)
 		} catch (error) {
 			if (!(error instanceof AccountDeletionInProgressError)) throw error
-			return rejectAccountStateWithoutDelivery({
+			return {
 				httpStatus: 409,
 				code: 'account_deleting',
 				message: error.message,
-			})
+			}
 		}
-		if (
-			await isAccountSuspended({
-				db: env.APP_DB,
-				stableUserId: liveEndpoint.userId,
-			})
-		) {
-			return rejectAccountStateWithoutDelivery({
-				httpStatus: 403,
-				code: accountSuspendedErrorCode,
-				message: accountSuspendedMessage,
-			})
+		if (!(await suspension)) return null
+		return {
+			httpStatus: 403,
+			code: accountSuspendedErrorCode,
+			message: accountSuspendedMessage,
 		}
-		return null
 	}
 
 	// Subscription challenges are answered by the platform only — never invoke
 	// package code, never record delivery history, never mutate kody state.
 	// Account-state rejects for challenge probes also skip delivery history.
 	if (declared.challenge && request.method === 'GET') {
-		const accountBlock = await assertOwnerAllowsChallenge()
-		if (accountBlock) return accountBlock
+		const accountBlock = await findAccountBlock()
+		if (accountBlock) return accountBlockedResponse(accountBlock)
 		const challengeResult = await handleWebhookSubscriptionChallenge({
 			request,
 			challenge: declared.challenge,
@@ -632,66 +648,26 @@ export async function handleWebhookIngressRequest(
 			bodyText,
 		})
 		if (challengeResult.kind === 'respond') {
-			const accountBlock = await assertOwnerAllowsChallenge()
-			if (accountBlock) return accountBlock
+			const accountBlock = await findAccountBlock()
+			if (accountBlock) return accountBlockedResponse(accountBlock)
 			return challengeResult.response
 		}
 	}
 
-	try {
-		await assertAccountWritable(env, liveEndpoint.userId)
-	} catch (error) {
-		if (!(error instanceof AccountDeletionInProgressError)) throw error
+	const accountBlock = await findAccountBlock()
+	if (accountBlock) {
 		await recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,
 			kodyId: savedPackage.kodyId,
 			outcome: 'rejected',
-			httpStatus: 409,
-			error: 'account_deleting',
+			httpStatus: accountBlock.httpStatus,
+			error: accountBlock.code,
 			payloadBytes: bodyBytes.byteLength,
 			startedAt: receivedAt,
 			waitUntil,
 		})
-		return jsonResponse(
-			{
-				ok: false,
-				error: {
-					code: 'account_deleting',
-					message: error.message,
-				},
-			},
-			{ status: 409 },
-		)
-	}
-
-	if (
-		await isAccountSuspended({
-			db: env.APP_DB,
-			stableUserId: liveEndpoint.userId,
-		})
-	) {
-		await recordWebhookDelivery({
-			env,
-			endpoint: liveEndpoint,
-			kodyId: savedPackage.kodyId,
-			outcome: 'rejected',
-			httpStatus: 403,
-			error: accountSuspendedErrorCode,
-			payloadBytes: bodyBytes.byteLength,
-			startedAt: receivedAt,
-			waitUntil,
-		})
-		return jsonResponse(
-			{
-				ok: false,
-				error: {
-					code: accountSuspendedErrorCode,
-					message: accountSuspendedMessage,
-				},
-			},
-			{ status: 403 },
-		)
+		return accountBlockedResponse(accountBlock)
 	}
 
 	const rejectUnauthorized = (error: string) =>

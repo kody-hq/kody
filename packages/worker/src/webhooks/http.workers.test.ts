@@ -559,6 +559,7 @@ async function sendWebhook(
 		headers?: Record<string, string>
 		/** Skips the endpoint's default `x-kody-signature`. */
 		unsigned?: true
+		db?: D1Database
 	} = {},
 ) {
 	const method = init.method ?? 'POST'
@@ -589,11 +590,47 @@ async function sendWebhook(
 						body: body as BodyInit,
 					},
 		),
-		env,
+		init.db ? { ...env, APP_DB: init.db } : env,
 		ctx,
 	)
 	await waitOnExecutionContext(ctx)
 	return response
+}
+
+const accountDeletionRead = /SELECT deleting_at, stable_user_id/
+const accountSuspensionRead = /SELECT suspended_at FROM users/
+const enablementPresenceRead = /FROM enablements[^]*disabled_at IS NOT NULL/
+
+/** The test database, running `before` ahead of each read whose SQL matches. */
+function dbWithReadHook(before: (sql: string) => Promise<void> | void) {
+	return new Proxy(env.APP_DB, {
+		get(db, property) {
+			if (property !== 'prepare') {
+				const value: unknown = Reflect.get(db, property, db)
+				return typeof value === 'function' ? value.bind(db) : value
+			}
+			return (sql: string) => {
+				const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+					new Proxy(statement, {
+						get(target, key) {
+							if (key === 'bind') {
+								return (...values: Array<unknown>) =>
+									wrap(target.bind(...values))
+							}
+							if (key === 'first') {
+								return async () => {
+									await before(sql)
+									return await target.first()
+								}
+							}
+							const value: unknown = Reflect.get(target, key, target)
+							return typeof value === 'function' ? value.bind(target) : value
+						},
+					})
+				return wrap(db.prepare(sql))
+			}
+		},
+	})
 }
 
 async function statusOf(...args: Parameters<typeof sendWebhook>) {
@@ -1024,6 +1061,114 @@ test('webhook ingress rejects suspended owners before any dispatch', async () =>
 	}
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
 	expect(mocks.enqueueWebhookDispatch).not.toHaveBeenCalled()
+})
+
+test('webhook ingress reads the manifest and account states side by side', async () => {
+	await setupOwnerWithWebhooks(['ack-hook'])
+	declareWebhook({ name: 'ack-hook' })
+	const manifestStarted = Promise.withResolvers<void>()
+	const presenceStarted = Promise.withResolvers<void>()
+	const suspensionStarted = Promise.withResolvers<void>()
+	const deletionStarted = Promise.withResolvers<void>()
+	const loadManifest =
+		mocks.loadPackageManifestBySourceId.getMockImplementation()!
+	const overlapped: Array<string> = []
+	// Each read of a pair stays open until the other starts, so neither order
+	// of running them one after the other passes.
+	const startsDuring = async (name: string, other: Promise<void>) => {
+		const started = await Promise.race([
+			other.then(() => true),
+			new Promise<false>((resolve) => setTimeout(resolve, 1_000, false)),
+		])
+		if (started) overlapped.push(name)
+	}
+
+	mocks.loadPackageManifestBySourceId.mockImplementation(async (...args) => {
+		manifestStarted.resolve()
+		await startsDuring('presence', presenceStarted.promise)
+		return await loadManifest(...args)
+	})
+	const db = dbWithReadHook(async (sql) => {
+		if (enablementPresenceRead.test(sql)) {
+			presenceStarted.resolve()
+			await startsDuring('manifest', manifestStarted.promise)
+		}
+		if (accountSuspensionRead.test(sql)) {
+			suspensionStarted.resolve()
+			await startsDuring('deletion', deletionStarted.promise)
+		}
+		if (accountDeletionRead.test(sql)) {
+			deletionStarted.resolve()
+			await startsDuring('suspension', suspensionStarted.promise)
+		}
+	})
+
+	expect(await statusOf('ack-hook', { db })).toBe(202)
+	expect(overlapped.sort()).toEqual([
+		'deletion',
+		'manifest',
+		'presence',
+		'suspension',
+	])
+})
+
+test('a deleting owner answers 409 ahead of a suspension or a failed suspension read, which fails the request on its own', async () => {
+	const userId = await setupOwnerWithWebhooks(['ack-hook'])
+	declareWebhook({ name: 'ack-hook' })
+	const unhandled: Array<unknown> = []
+	const onUnhandled = (event: PromiseRejectionEvent) => {
+		unhandled.push(event.reason)
+	}
+	addEventListener('unhandledrejection', onUnhandled)
+	// Suspension fails at once while the deletion read is still running.
+	const db = dbWithReadHook(async (sql) => {
+		if (accountSuspensionRead.test(sql)) {
+			throw new Error('suspension read failed')
+		}
+		if (accountDeletionRead.test(sql)) {
+			await new Promise((resolve) => setTimeout(resolve, 50))
+		}
+	})
+
+	await expect(sendWebhook('ack-hook', { db })).rejects.toThrow(
+		'suspension read failed',
+	)
+
+	await suspendOwner(userId, '2026-09-23T00:00:00.000Z')
+	await env.APP_DB.prepare(
+		`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
+	)
+		.bind('2026-09-23T00:00:00.000Z', userId)
+		.run()
+	for (const attemptDb of [db, undefined]) {
+		const response = await sendWebhook('ack-hook', { db: attemptDb })
+		expect(response.status).toBe(409)
+		await expect(response.json()).resolves.toMatchObject({
+			error: { code: 'account_deleting' },
+		})
+	}
+	removeEventListener('unhandledrejection', onUnhandled)
+	expect(unhandled).toEqual([])
+	expect(mocks.enqueueWebhookDispatch).not.toHaveBeenCalled()
+})
+
+test('a manifest failure is reported for a webhook that is on, never for one that is off', async () => {
+	const userId = await setupOwnerWithWebhooks(['on-hook'])
+	await mintWebhook({ userId, webhookName: 'off-hook', enablementState: 'off' })
+	mocks.loadPackageManifestBySourceId.mockRejectedValue(
+		new Error('manifest load failed'),
+	)
+	const reports = () =>
+		consoleInfo.mock.calls.filter(([line]) =>
+			String(line).includes('load-webhook-declared-manifest'),
+		).length
+
+	expect(await statusOf('off-hook')).toBe(404)
+	expect(reports()).toBe(0)
+	expect(await listDeliveries(userId, 'off-hook')).toEqual([])
+
+	expect(await statusOf('on-hook')).toBe(404)
+	expect(reports()).toBe(1)
 })
 
 test('a webhook that declares no verification runs on its URL secret alone, with no signature', async () => {
