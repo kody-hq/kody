@@ -1,6 +1,7 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
 import {
 	cancelNavigation,
+	clearBrowserSession,
 	expect,
 	test,
 	waitForClientHydration,
@@ -261,6 +262,8 @@ test('a completed account change offers sign-in and keeps the current account', 
 		await expect(resume).toBeEnabled()
 	}
 	await page.getByRole('button', { name: 'Cancel' }).click()
+	await page.waitForURL(/\/account$/, { waitUntil: 'commit' })
+	await waitForClientHydration(page)
 	await expect(page.getByTestId('account-username')).toContainText(
 		current.username,
 	)
@@ -272,10 +275,11 @@ test('a completed account change offers sign-in and keeps the current account', 
 	await expect(signIn).toBeEnabled()
 	await expect(resume).toBeHidden()
 	await page.goto('/account')
+	await waitForClientHydration(page)
 	await expect(page.getByTestId('account-username')).toContainText(
 		current.username,
 	)
-	await page.context().clearCookies()
+	await clearBrowserSession(page)
 	await page.goto('/login?intent=add-account&formError=account_claimed_sign_in')
 	await waitForClientHydration(page)
 	await expect(
