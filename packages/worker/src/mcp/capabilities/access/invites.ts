@@ -59,8 +59,10 @@ import {
 	markInviteRevoked,
 	upsertGrant,
 	type GrantResourceType,
+	type StagedInviteGrant,
 	type StoredInvite,
 } from '#worker/orgs/access-writes.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	credentialPermissionFamily,
 	getOrgCredential,
@@ -70,6 +72,8 @@ import {
 	assertCompedSeatAvailable,
 } from '#worker/orgs/billing.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { sendOrgInviteEmail } from '#worker/orgs/invite-email.ts'
+import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
 import { chatAudience } from '#worker/chat/feature.ts'
 import { isChatPermission } from '#universal/chat-permissions.ts'
@@ -412,6 +416,50 @@ type GrantInviteTarget = {
 	family: OrgResourceType | 'org'
 }
 
+async function resolveStagedInviteTarget(
+	db: D1Database,
+	orgId: string,
+	grant: StagedInviteGrant,
+): Promise<GrantInviteTarget | null> {
+	const { resourceType } = grant
+	const resourceId = grant.resourceId ?? (resourceType === 'org' ? orgId : null)
+	if (!resourceId) return null
+	switch (resourceType) {
+		case 'org':
+			if (resourceId !== orgId) return null
+			break
+		case 'package':
+		case 'app': {
+			const row = await db
+				.prepare(
+					`SELECT id FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(resourceId, orgId)
+				.first<{ id: string }>()
+			if (!row) return null
+			break
+		}
+		case 'credential': {
+			const credential = await getOrgCredential(
+				db,
+				ownerIdFromStored(orgId),
+				resourceId,
+			)
+			if (!credential?.live) return null
+			return {
+				resourceType,
+				resourceId,
+				family: credentialPermissionFamily(credential.kind),
+			}
+		}
+		case 'chat':
+			if (!(await chatGrantTargets(db, orgId, [resourceId])).has(resourceId))
+				return null
+			break
+	}
+	return { resourceType, resourceId, family: resourceType }
+}
+
 async function assertInviteTargetsStillValid(
 	env: Env,
 	db: D1Database,
@@ -488,6 +536,34 @@ async function acceptStoredInvite(input: {
 		input.db,
 		invite,
 	)
+	const stagedGrants = []
+	if (invite.kind === 'membership') {
+		for (const grant of invite.stagedGrants) {
+			const target = await resolveStagedInviteTarget(
+				input.db,
+				invite.orgId,
+				grant,
+			)
+			if (!target) continue
+			const permissions = resolveGrantPermissions({
+				family: target.family,
+				preset: grant.preset ?? null,
+				permissions: grant.permissions ?? null,
+			})
+			if (permissions.some(isChatPermission)) {
+				const enabled = await chatAudience(input.db, invite.orgId, [
+					input.acceptedByUserId,
+					invite.invitedByUserId,
+				])
+				if (
+					!enabled.has(input.acceptedByUserId) ||
+					!enabled.has(invite.invitedByUserId)
+				)
+					continue
+			}
+			stagedGrants.push({ grant, target })
+		}
+	}
 	if (invite.kind === 'membership' && isOwnerRole(invite.role)) {
 		await assertCanAcceptFreeOrgOwnership({
 			db: input.db,
@@ -516,12 +592,24 @@ async function acceptStoredInvite(input: {
 			db: input.db,
 			inviteId: invite.id,
 			acceptedByUserId: input.acceptedByUserId,
+			expectedAccess: invite.kind === 'membership' ? invite : undefined,
 		})
 	} catch (error) {
 		if (
 			error instanceof Error &&
 			error.message === 'Invite could not be accepted.'
 		) {
+			if (invite.kind === 'membership') {
+				const latest = await getInviteById({
+					db: input.db,
+					orgId: invite.orgId,
+					inviteId: invite.id,
+				})
+				if (latest?.status === 'pending')
+					throw new McpCallerError(
+						'This invite changed. Reload it and try again.',
+					)
+			}
 			throw new McpCallerError('This invite was already accepted.')
 		}
 		throw error
@@ -545,6 +633,18 @@ async function acceptStoredInvite(input: {
 					teamId,
 					userId: input.acceptedByUserId,
 					addedByUserId: invite.invitedByUserId,
+					audit: input.audit,
+				})
+			}
+			for (const { grant, target } of stagedGrants) {
+				await upsertGrant({
+					db: input.db,
+					orgId: invite.orgId,
+					...target,
+					subject: { type: 'user', id: input.acceptedByUserId },
+					preset: grant.preset ?? null,
+					permissions: grant.permissions ?? null,
+					createdByUserId: invite.invitedByUserId,
 					audit: input.audit,
 				})
 			}
@@ -710,6 +810,7 @@ export const inviteCreateCapability = defineDomainCapability(
 				const kind = args.kind
 				let role: OrgRole | null = null
 				let teamIds: Array<string> | null = null
+				let teamNames: Array<string> = []
 				let resourceType: GrantResourceType | null = null
 				let resourceId: string | null = null
 				let preset: GrantPreset | null = null
@@ -744,6 +845,9 @@ export const inviteCreateCapability = defineDomainCapability(
 						const ids = args.team_ids ?? []
 						await assertTeamsInOrg(db, request.org.id, ids)
 						teamIds = ids.length > 0 ? ids : null
+						teamNames = (await listTeams(db, request.org.id, ids)).map(
+							(team) => team.name,
+						)
 						break
 					}
 					case 'grant': {
@@ -815,6 +919,17 @@ export const inviteCreateCapability = defineDomainCapability(
 					inviteId: created.id,
 				})
 				if (!invite) throw new Error('Invite was not saved.')
+				if (kind === 'membership' && role) {
+					await sendOrgInviteEmail({
+						env: ctx.env,
+						inviteeEmail: email ?? null,
+						inviteeUsername: username ?? null,
+						orgName: org.display_name || org.slug,
+						role,
+						teamNames,
+						expiresAt: invite.expiresAt,
+					})
+				}
 				const warnings =
 					invite.kind === 'grant' &&
 					invite.resourceType === 'package' &&

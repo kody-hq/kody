@@ -270,6 +270,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				kind TEXT NOT NULL,
 				role TEXT,
 				team_ids_json TEXT,
+				staged_grants_json TEXT,
 				resource_type TEXT,
 				resource_id TEXT,
 				permissions_json TEXT,

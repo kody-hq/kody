@@ -3,7 +3,10 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { compileAccessForRequest } from '#worker/authorization/access-compile.ts'
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
 import { orgEpochFromRow } from '#worker/mcp-auth-cache.ts'
-import type { GrantView } from '#worker/orgs/access-writes.ts'
+import {
+	updatePendingInvite,
+	type GrantView,
+} from '#worker/orgs/access-writes.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -12,7 +15,10 @@ import {
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -397,6 +403,103 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		'member.added',
 		'invite.accepted',
 	])
+})
+
+test('accepting a membership invite applies its updated role, teams, and live staged grants', async () => {
+	const db = await createDb()
+	const ownerId = testStableUserIdFromEmail('owner@example.com')
+	const guestId = testStableUserIdFromEmail('guest@example.com')
+	await provisionPersonalOrg(db, { stableUserId: ownerId, username: 'owner' })
+	await provisionPersonalOrg(db, { stableUserId: guestId, username: 'guest' })
+	const owner = {
+		db,
+		userId: ownerId,
+		email: 'owner@example.com',
+		username: 'owner',
+	}
+	const { org } = await orgCreateCapability.handler(
+		{ slug: 'invite-test' },
+		capabilityContext(owner),
+	)
+	const ownerOnOrg = capabilityContext({
+		...owner,
+		org: { id: org.id, slug: org.slug, role: 'owner' },
+	})
+	const { team } = await teamCreateCapability.handler(
+		{ slug: 'team-a', name: 'Team A' },
+		ownerOnOrg,
+	)
+	const packageId = await insertSavedPackage(db, org.id)
+	const invited = await inviteCreateCapability.handler(
+		{ kind: 'membership', email: 'guest@example.com' },
+		ownerOnOrg,
+	)
+	expect(
+		await updatePendingInvite({
+			db,
+			orgId: org.id,
+			inviteId: invited.invite.id,
+			role: 'billing',
+			teamIds: [team.id],
+			stagedGrants: [
+				{
+					id: 'live',
+					resourceType: 'package',
+					resourceId: packageId,
+					permissions: ['package:read'],
+				},
+				{
+					id: 'gone',
+					resourceType: 'package',
+					resourceId: 'gone',
+					permissions: ['package:read'],
+				},
+			],
+			audit: createTestOrgAuditWriter(),
+		}),
+	).toBe(true)
+	await inviteAcceptCapability.handler(
+		{ token: invited.token },
+		capabilityContext({
+			db,
+			userId: guestId,
+			email: 'guest@example.com',
+			username: 'guest',
+		}),
+	)
+	expect(
+		await db
+			.prepare(
+				`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ?`,
+			)
+			.bind(org.id, guestId)
+			.first(),
+	).toEqual({ role: 'billing' })
+	expect(
+		await db
+			.prepare(`SELECT team_id FROM team_members WHERE user_id = ?`)
+			.bind(guestId)
+			.first(),
+	).toEqual({ team_id: team.id })
+	expect(
+		(
+			await db
+				.prepare(
+					`SELECT resource_id FROM all_grants WHERE org_id = ? AND subject_type = 'user' AND subject_id = ?`,
+				)
+				.bind(org.id, guestId)
+				.all()
+		).results,
+	).toEqual([{ resource_id: packageId }])
+	expect(
+		await updatePendingInvite({
+			db,
+			orgId: org.id,
+			inviteId: invited.invite.id,
+			role: 'member',
+			audit: createTestOrgAuditWriter(),
+		}),
+	).toBe(false)
 })
 
 test('orgMemberList returns live members and requires member:read', async () => {

@@ -51,8 +51,10 @@ import {
 	type OrgAuditWriter,
 } from './org-audit.ts'
 import { inviteState, type InviteStatus } from './invite-state.ts'
+import type { StagedInviteGrant } from '#universal/org-people-mutations.ts'
 
 export type { InviteStatus } from './invite-state.ts'
+export type { StagedInviteGrant } from '#universal/org-people-mutations.ts'
 
 const inviteDecisionGuard = sqlSourcesOf(inviteState, 'ACCEPT', ['pending'])
 
@@ -867,6 +869,7 @@ export async function createInvite(input: {
 	kind: InviteKind
 	role?: OrgRole | null
 	teamIds?: ReadonlyArray<string> | null
+	stagedGrants?: ReadonlyArray<StagedInviteGrant>
 	resourceType?: GrantResourceType | null
 	resourceId?: string | null
 	preset?: GrantPreset | null
@@ -896,11 +899,11 @@ export async function createInvite(input: {
 			input.db
 				.prepare(
 					`INSERT INTO invites (
-					id, org_id, kind, role, team_ids_json,
+					id, org_id, kind, role, team_ids_json, staged_grants_json,
 					resource_type, resource_id, permissions_json, preset,
 					invitee_email, invitee_username, token_hash, status,
 					invited_by_user_id, expires_at, created_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
 				)
 				.bind(
 					id,
@@ -908,6 +911,9 @@ export async function createInvite(input: {
 					input.kind,
 					input.role ?? null,
 					input.teamIds ? JSON.stringify(input.teamIds) : null,
+					input.stagedGrants?.length
+						? JSON.stringify(input.stagedGrants)
+						: null,
 					input.resourceType ?? null,
 					input.resourceId ?? null,
 					input.permissions ? JSON.stringify(input.permissions) : null,
@@ -937,6 +943,58 @@ export async function createInvite(input: {
 		},
 	})
 	return { id, expiresAt }
+}
+
+export async function updatePendingInvite(input: {
+	db: D1Database
+	orgId: string
+	inviteId: string
+	expectedRole?: OrgRole | null
+	role?: OrgRole
+	teamIds?: ReadonlyArray<string>
+	stagedGrants?: ReadonlyArray<StagedInviteGrant>
+	audit: OrgAuditWriter
+}) {
+	const { changed } = await runAccessBatchWithAudit({
+		db: input.db,
+		audit: input.audit,
+		onlyIfChanged: true,
+		statements: [
+			input.db
+				.prepare(
+					`UPDATE invites
+				 SET role = COALESCE(?, role),
+				     team_ids_json = COALESCE(?, team_ids_json),
+				     staged_grants_json = COALESCE(?, staged_grants_json)
+				 WHERE id = ? AND org_id = ? AND kind = 'membership' AND status = 'pending'
+				   AND expires_at > ? AND (? = 0 OR role IS ?)`,
+				)
+				.bind(
+					input.role ?? null,
+					input.teamIds === undefined ? null : JSON.stringify(input.teamIds),
+					input.stagedGrants === undefined
+						? null
+						: JSON.stringify(input.stagedGrants),
+					input.inviteId,
+					input.orgId,
+					new Date().toISOString(),
+					Number(input.expectedRole !== undefined),
+					input.expectedRole ?? null,
+				),
+		],
+		event: {
+			orgId: input.orgId,
+			action: 'invite.updated',
+			resourceType: 'invite',
+			resourceId: input.inviteId,
+			details: {
+				role: input.role,
+				teamIds: input.teamIds,
+				stagedGrantCount: input.stagedGrants?.length,
+			},
+		},
+	})
+	return changed
 }
 
 export type GrantView = {
@@ -1171,6 +1229,7 @@ export type StoredInvite = {
 	kind: InviteKind
 	role: OrgRole | null
 	teamIds: Array<string>
+	stagedGrants: Array<StagedInviteGrant>
 	resourceType: GrantResourceType | null
 	resourceId: string | null
 	permissions: Array<OrgPermission> | null
@@ -1190,6 +1249,7 @@ type InviteRow = {
 	kind: string
 	role: string | null
 	team_ids_json: string | null
+	staged_grants_json: string | null
 	resource_type: string | null
 	resource_id: string | null
 	permissions_json: string | null
@@ -1203,7 +1263,7 @@ type InviteRow = {
 	created_at: string
 }
 
-function parseJsonStringList(value: string | null, label: string) {
+export function parseJsonStringList(value: string | null, label: string) {
 	if (!value) return []
 	let parsed: unknown
 	try {
@@ -1218,6 +1278,12 @@ function parseJsonStringList(value: string | null, label: string) {
 		throw new Error(`${label} must be a list of strings.`)
 	}
 	return parsed as Array<string>
+}
+
+export function parseStagedInviteGrants(
+	value: string | null,
+): Array<StagedInviteGrant> {
+	return value ? (JSON.parse(value) as Array<StagedInviteGrant>) : []
 }
 
 function parseStoredInvite(row: InviteRow): StoredInvite {
@@ -1249,6 +1315,7 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 		kind: row.kind,
 		role,
 		teamIds: parseJsonStringList(row.team_ids_json, `Invite ${row.id} teams`),
+		stagedGrants: parseStagedInviteGrants(row.staged_grants_json),
 		resourceType,
 		resourceId: row.resource_id,
 		permissions,
@@ -1263,7 +1330,7 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 	}
 }
 
-const inviteSelect = `SELECT id, org_id, kind, role, team_ids_json, resource_type,
+const inviteSelect = `SELECT id, org_id, kind, role, team_ids_json, staged_grants_json, resource_type,
 	resource_id, permissions_json, preset, invitee_email, invitee_username,
 	token_hash, status, invited_by_user_id, expires_at, created_at
 	FROM invites`
@@ -1303,6 +1370,7 @@ async function setInviteStatus(input: {
 	from: InviteStatus
 	to: InviteStatus
 	acceptedByUserId?: string | null
+	expectedAccess?: Pick<StoredInvite, 'role' | 'teamIds' | 'stagedGrants'>
 }) {
 	nextState(inviteState, input.from, {
 		type: (() => {
@@ -1327,9 +1395,22 @@ async function setInviteStatus(input: {
 					.prepare(
 						`UPDATE invites
 						 SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
-						 WHERE id = ? AND status = ? AND status IN ${inviteDecisionGuard}`,
+						 WHERE id = ? AND status = ? AND status IN ${inviteDecisionGuard}
+						 ${input.expectedAccess ? "AND role IS ? AND json(COALESCE(team_ids_json, '[]')) = ? AND json(COALESCE(staged_grants_json, '[]')) = ?" : ''}`,
 					)
-					.bind(input.acceptedByUserId ?? null, now, input.inviteId, input.from)
+					.bind(
+						input.acceptedByUserId ?? null,
+						now,
+						input.inviteId,
+						input.from,
+						...(input.expectedAccess
+							? [
+									input.expectedAccess.role,
+									JSON.stringify(input.expectedAccess.teamIds),
+									JSON.stringify(input.expectedAccess.stagedGrants),
+								]
+							: []),
+					)
 					.run()
 			: await input.db
 					.prepare(
@@ -1350,6 +1431,7 @@ export async function markInviteAccepted(input: {
 	db: D1Database
 	inviteId: string
 	acceptedByUserId: string
+	expectedAccess?: Pick<StoredInvite, 'role' | 'teamIds' | 'stagedGrants'>
 }) {
 	const changes = await setInviteStatus({
 		db: input.db,
@@ -1357,6 +1439,7 @@ export async function markInviteAccepted(input: {
 		from: 'pending',
 		to: 'accepted',
 		acceptedByUserId: input.acceptedByUserId,
+		expectedAccess: input.expectedAccess,
 	})
 	if (!changes) throw new Error('Invite could not be accepted.')
 }

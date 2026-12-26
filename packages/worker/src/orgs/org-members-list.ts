@@ -2,6 +2,11 @@ import {
 	orgRoles,
 	type OrgRole,
 } from '@kody-internal/shared/request-context.ts'
+import {
+	parseJsonStringList,
+	parseStagedInviteGrants,
+	type StagedInviteGrant,
+} from './access-writes.ts'
 
 export type ListedOrgMember = {
 	userId: string
@@ -15,6 +20,8 @@ export type ListedOrgInvite = {
 	id: string
 	kind: string
 	role: OrgRole | null
+	teamIds: Array<string>
+	stagedGrants: Array<StagedInviteGrant>
 	inviteeEmail: string | null
 	inviteeUsername: string | null
 	expiresAt: string
@@ -129,7 +136,7 @@ export async function listPendingOrgInvites(
 ): Promise<Array<ListedOrgInvite>> {
 	const rows = await db
 		.prepare(
-			`SELECT id, kind, role, invitee_email, invitee_username,
+			`SELECT id, kind, role, team_ids_json, staged_grants_json, invitee_email, invitee_username,
 			        expires_at, created_at
 			 FROM invites
 			 WHERE org_id = ?
@@ -142,6 +149,8 @@ export async function listPendingOrgInvites(
 			id: string
 			kind: string
 			role: string | null
+			team_ids_json: string | null
+			staged_grants_json: string | null
 			invitee_email: string | null
 			invitee_username: string | null
 			expires_at: string
@@ -151,6 +160,8 @@ export async function listPendingOrgInvites(
 		id: row.id,
 		kind: row.kind,
 		role: row.role && isOrgRole(row.role) ? row.role : null,
+		teamIds: parseJsonStringList(row.team_ids_json, `Invite ${row.id} teams`),
+		stagedGrants: parseStagedInviteGrants(row.staged_grants_json),
 		inviteeEmail: row.invitee_email,
 		inviteeUsername: row.invitee_username,
 		expiresAt: row.expires_at,

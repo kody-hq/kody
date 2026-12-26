@@ -17,7 +17,17 @@ import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
 } from '#worker/orgs/invite-link-options.ts'
-import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	authorizeGrantTarget,
+	requirePresetOrPermissions,
+	resolveAuthorizedGrantPermissions,
+} from '#mcp/capabilities/access/shared.ts'
+import { pendingInviteAccessSchema } from '#universal/org-people-mutations.ts'
 import {
 	demotesOwner,
 	inviteRevokeDenial,
@@ -41,6 +51,7 @@ import {
 	getInviteById,
 	createInvite,
 	markInviteRevoked,
+	updatePendingInvite,
 	updateOrgMemberRole,
 } from '#worker/orgs/access-writes.ts'
 import { assertCanAcceptFreeOrgOwnership } from '#worker/orgs/billing.ts'
@@ -54,6 +65,7 @@ import {
 	type ListedInviteLink,
 } from '#worker/orgs/invite-links.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
+import { sendOrgInviteEmail } from '#worker/orgs/invite-email.ts'
 import { onMemberSoftRemoved } from '#worker/orgs/member-offboarding.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
@@ -121,12 +133,18 @@ function toMemberView(
 	}
 }
 
-function toInviteView(invite: ListedOrgInvite): OrgInviteView {
+function toInviteView(
+	invite: ListedOrgInvite,
+	teamNames: Map<string, string>,
+): OrgInviteView {
 	return {
 		id: invite.id,
 		kind: invite.kind,
 		role: invite.role,
 		roleLabel: invite.role ? orgRoleLabel(invite.role) : null,
+		teamIds: invite.teamIds,
+		teamNames: invite.teamIds.flatMap((id) => teamNames.get(id) ?? []),
+		stagedGrants: invite.stagedGrants,
 		inviteeEmail: invite.inviteeEmail,
 		inviteeUsername: invite.inviteeUsername,
 		expiresAt: invite.expiresAt,
@@ -165,7 +183,12 @@ export async function loadOrgPendingMemberInvites(
 	db: D1Database,
 	orgId: string,
 ) {
-	return (await listPendingOrgInvites(db, orgId)).map(toInviteView)
+	const invites = await listPendingOrgInvites(db, orgId)
+	const teams = await listTeams(db, orgId, [
+		...new Set(invites.flatMap((invite) => invite.teamIds)),
+	])
+	const teamNames = new Map(teams.map((team) => [team.id, team.name]))
+	return invites.map((invite) => toInviteView(invite, teamNames))
 }
 
 export async function loadOrgMemberInviteLinks(db: D1Database, orgId: string) {
@@ -221,7 +244,7 @@ export async function loadOrgMembersData(input: {
 		members: members.map((member) =>
 			toMemberView(member, { actor, ownerCount }),
 		),
-		invites: invites.map(toInviteView),
+		invites: invites.map((invite) => toInviteView(invite, teamNamesById)),
 		inviteLinks: inviteLinks.flatMap((link) =>
 			toInviteLinkView(link, teamNamesById),
 		),
@@ -424,6 +447,73 @@ export async function removeOrganizationMember({
 	}
 	return operationResult({ ok: true as const })
 }
+type InviteMemberAccess = {
+	role?: unknown
+	teamIds?: unknown
+	stagedGrants?: unknown
+}
+
+async function validateInviteMemberAccess(input: {
+	env: Env
+	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	orgId: string
+	fields: InviteMemberAccess
+}) {
+	const parsed = pendingInviteAccessSchema.safeParse(input.fields)
+	if (!parsed.success)
+		throw new McpCallerError('Choose valid invite access settings.')
+	const { role, teamIds, stagedGrants } = parsed.data
+	const ids = teamIds === undefined ? undefined : [...new Set(teamIds)]
+	const teams = await listTeams(input.env.APP_DB, input.orgId, ids ?? [])
+	if (ids && teams.length !== ids.length)
+		throw new McpCallerError(
+			'An assigned team was not found in this organization.',
+		)
+	const ctx = {
+		env: input.env,
+		callerContext: { request: input.user.request, user: input.user.mcpUser },
+	}
+	const targets = new Set<string>()
+	for (const grant of stagedGrants ?? []) {
+		const resourceId =
+			grant.resourceId ?? (grant.resourceType === 'org' ? input.orgId : null)
+		if (!resourceId)
+			throw new McpCallerError('Choose a resource for each staged grant.')
+		const target = `${grant.resourceType}:${resourceId}`
+		if (targets.has(target))
+			throw new McpCallerError('Choose only one staged grant per resource.')
+		targets.add(target)
+		requirePresetOrPermissions({
+			preset: grant.preset ?? undefined,
+			permissions: grant.permissions ?? null,
+		})
+		const { family } = await authorizeGrantTarget(
+			ctx,
+			grant.resourceType,
+			resourceId,
+		)
+		await resolveAuthorizedGrantPermissions(ctx, {
+			family,
+			preset: grant.preset,
+			permissions: grant.permissions ?? null,
+		})
+	}
+	return {
+		role,
+		teamIds: ids,
+		teamNames: teams.map((team) => team.name),
+		stagedGrants,
+	}
+}
+
+function inviteMemberAccessErrorResponse(error: unknown) {
+	if (!(error instanceof McpCallerError)) throw error
+	return operationResult(
+		{ ok: false as const, error: error.message },
+		error instanceof AuthorizationError ? 403 : 400,
+	)
+}
+
 export async function inviteOrganizationMember({
 	request,
 	env,
@@ -437,9 +527,8 @@ export async function inviteOrganizationMember({
 	invitee?: unknown
 	email?: unknown
 	username?: unknown
-	role?: unknown
 	orgSlug?: string
-}) {
+} & InviteMemberAccess) {
 	const access = await resolveOrgManagementAccess({
 		request,
 		orgSlug,
@@ -490,6 +579,17 @@ export async function inviteOrganizationMember({
 	if (inviteDenial) {
 		return operationResult({ ok: false, error: inviteDenial }, 403)
 	}
+	let settings
+	try {
+		settings = await validateInviteMemberAccess({
+			env,
+			user,
+			orgId: access.org.id,
+			fields,
+		})
+	} catch (error) {
+		return inviteMemberAccessErrorResponse(error)
+	}
 	const token = generateInviteToken()
 	const tokenHash = await sha256Hex(token)
 	const created = await createInvite({
@@ -497,14 +597,27 @@ export async function inviteOrganizationMember({
 		orgId: access.org.id,
 		kind: 'membership',
 		role,
+		teamIds: settings.teamIds,
+		stagedGrants: settings.stagedGrants,
 		inviteeEmail,
 		inviteeUsername,
 		invitedByUserId: user.mcpUser.userId,
 		tokenHash,
 		audit: orgAuditWriterFromRequest(env, user.request),
 	})
+	const { sent: emailSent } = await sendOrgInviteEmail({
+		env,
+		requestUrl: request.url,
+		inviteeEmail,
+		inviteeUsername,
+		orgName: access.org.displayName || access.org.slug,
+		role,
+		teamNames: settings.teamNames,
+		expiresAt: created.expiresAt,
+	})
 	return operationResult({
 		ok: true as const,
+		emailSent,
 		invite: {
 			id: created.id,
 			expiresAt: created.expiresAt,
@@ -516,6 +629,90 @@ export async function inviteOrganizationMember({
 		},
 	})
 }
+export async function updateOrganizationMemberInvite({
+	request,
+	env,
+	user,
+	orgSlug,
+	inviteId,
+	...fields
+}: {
+	request: Request
+	env: Env
+	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	orgSlug: string
+	inviteId: string
+} & InviteMemberAccess) {
+	const access = await resolveOrgManagementAccess({
+		request,
+		env,
+		user,
+		orgSlug,
+		permission: 'member:write',
+	})
+	if (!access.ok)
+		return operationResult({ ok: false, error: access.error }, access.status)
+	if (access.org.personal) return personalOrgMembershipWriteResponse()
+	const invite = await getInviteById({
+		db: env.APP_DB,
+		orgId: access.org.id,
+		inviteId,
+	})
+	if (
+		invite?.kind !== 'membership' ||
+		invite.status !== 'pending' ||
+		invite.expiresAt <= new Date().toISOString()
+	)
+		return operationResult(
+			{ ok: false, error: 'That pending invite was not found.' },
+			404,
+		)
+	const actor = await computeEffectivePermissions({
+		env,
+		request: user.request,
+	})
+	const existingDenial = inviteRoleDenial({
+		actor,
+		role: invite.role ?? 'member',
+	})
+	if (existingDenial)
+		return operationResult({ ok: false, error: existingDenial }, 403)
+	let settings
+	try {
+		settings = await validateInviteMemberAccess({
+			env,
+			user,
+			orgId: access.org.id,
+			fields,
+		})
+	} catch (error) {
+		return inviteMemberAccessErrorResponse(error)
+	}
+	const { role, teamIds, stagedGrants } = settings
+	if (role) {
+		const denial = inviteRoleDenial({ actor, role })
+		if (denial) return operationResult({ ok: false, error: denial }, 403)
+	}
+	if (role === undefined && teamIds === undefined && stagedGrants === undefined)
+		return operationResult({ ok: true as const })
+	const changed = await updatePendingInvite({
+		db: env.APP_DB,
+		orgId: access.org.id,
+		inviteId,
+		expectedRole: invite.role,
+		role,
+		teamIds,
+		stagedGrants,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
+	if (!changed)
+		return operationResult(
+			{ ok: false, error: 'That invite changed. Reload it and try again.' },
+			409,
+		)
+	return operationResult({ ok: true as const })
+}
+
 export async function createOrganizationInviteLink({
 	request,
 	env,
