@@ -114,7 +114,7 @@ export async function applyPasswordChange(
 	const changedAt = new Date(Date.now()).toISOString()
 	const updatedAt = utcSqliteTimestamp()
 	const writableFence = input.requireWritableAccount
-		? ` AND deleting_at IS NULL${andLiveDeletedAtSql()}`
+		? ' AND deleting_at IS NULL'
 		: ''
 	const stamped = await input.d1
 		.prepare(
@@ -126,7 +126,7 @@ export async function applyPasswordChange(
 			              THEN '+0.001 seconds' ELSE '+1 second' END
 			     )), ?),
 			     updated_at = ?
-			 WHERE id = ?${writableFence}
+			 WHERE id = ?${andLiveDeletedAtSql()}${writableFence}
 			 RETURNING password_changed_at`,
 		)
 		.bind(passwordHash, changedAt, changedAt, updatedAt, input.userId)
