@@ -26,7 +26,10 @@ import {
 	loadDevicePendingSession,
 	storeDevicePendingSession,
 } from './device-flow.ts'
-import { upsertPlatformOauthApp } from './platform-apps.ts'
+import {
+	upsertPlatformOauthApp,
+	getPlatformOauthAppClientSecret,
+} from './platform-apps.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
 import * as service from './service.ts'
 import {
@@ -97,6 +100,131 @@ function harness() {
 	})
 	return { sqlite, db, input, connection, snapshot }
 }
+
+test.each([
+	['draft', 'lookup'],
+	['published', 'lookup'],
+	['draft', 'batch'],
+	['published', 'batch'],
+] as const)(
+	'a same-millisecond %s edit at %s preserves the existing grant',
+	async (visibility, stage) => {
+		const { db, sqlite, input, connection, snapshot } = harness()
+		const { env } = input
+		sqlite
+			.prepare(
+				"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+			)
+			.run(connection.userId)
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			const app = {
+				slug: 'mail',
+				clientId: input.clientId,
+				tokenUrl: input.tokenUrl,
+				authorizeUrl: 'https://account.example.org/authorize',
+				flow: 'confidential' as const,
+				allowedScopes: ['mail.read', 'mail.write'],
+				visibility,
+				preview:
+					visibility === 'draft'
+						? {
+								orgId: connection.userId,
+								expiresAt: new Date(Date.now() + 600_000).toISOString(),
+							}
+						: null,
+			}
+			const platformApp = await upsertPlatformOauthApp({
+				db,
+				env,
+				app: { ...app, clientSecret: 'fixture' },
+			})
+			await expect(
+				persistConnectOauthTokens({ ...input, platformApp }),
+			).resolves.toMatchObject({ ok: true })
+			const current = snapshot()
+			const edit = async () => {
+				const saved = await upsertPlatformOauthApp({
+					db,
+					env,
+					app: {
+						...app,
+						...(visibility === 'draft'
+							? { tokenUrl: 'https://account.example.org/new-token' }
+							: { provider: 'other' }),
+					},
+				})
+				expect(saved.updatedAt).toBe(platformApp.updatedAt)
+				expect(saved.registrationRevision).not.toBe(
+					platformApp.registrationRevision,
+				)
+			}
+			if (stage === 'lookup') await edit()
+			else {
+				const batch = db.batch.bind(db)
+				vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+					await edit()
+					return batch(statements)
+				})
+			}
+			await expect(
+				persistConnectOauthTokens({
+					...input,
+					platformApp,
+					scopes: ['mail.write'],
+					tokenRecord: { access_token: 'late-token', scope: 'mail.write' },
+				}),
+			).rejects.toThrow(IntegrationConnectConflictError)
+			expect(snapshot()).toEqual(current)
+			expect(emit).toHaveBeenCalledTimes(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
+test('browser exchange rejects a same-millisecond secret rotation and accepts a fresh selection', async () => {
+	const { db, input, connection } = harness()
+	const { env } = input
+	const app = {
+		slug: 'mail',
+		clientId: input.clientId,
+		clientSecret: 'fixture',
+		tokenUrl: input.tokenUrl,
+		authorizeUrl: 'https://account.example.org/authorize',
+		flow: 'confidential' as const,
+		visibility: 'published' as const,
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const selected = await upsertPlatformOauthApp({ db, env, app })
+		const saved = await upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, clientSecret: 'replacement' },
+		})
+		expect(saved.updatedAt).toBe(selected.updatedAt)
+		const lookup = { db, env, slug: app.slug, expectedApp: selected }
+		expect(
+			await getPlatformOauthAppClientSecret({
+				...lookup,
+				connectOrgId: connection.userId,
+			}),
+		).toBeNull()
+		expect(
+			await getPlatformOauthAppClientSecret({
+				...lookup,
+				expectedApp: saved,
+				connectOrgId: connection.userId,
+			}),
+		).toBe('replacement')
+		expect(
+			await getPlatformOauthAppClientSecret({ db, env, slug: app.slug }),
+		).toBe('replacement')
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 test('closing a preview at the write boundary leaves its existing connection and grant intact', async () => {
 	const { db, sqlite, input, connection, snapshot } = harness()

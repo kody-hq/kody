@@ -104,7 +104,15 @@ under the new slug. The
 uses the registered token URL and client ID and drops any caller-supplied
 `client_secret`. The
 [public app projection](../../../packages/worker/src/mcp/capabilities/integrations/platform-app-shared.ts)
-omits the shared secret and token options.
+omits the shared secret, token options and internal registration revision.
+
+Every registration save, including a rename, assigns a new
+`registration_revision`. Existing registrations start with a null revision. The
+browser exchange checks the selection again when it reads the shared secret. The
+save request selects the app independently and checks its revision again in the
+transaction that writes the connection and grant. These checks distinguish saves
+within a single millisecond. Keep the registration unchanged between exchange
+and save.
 
 ### Token request options for built-ins
 
@@ -180,6 +188,16 @@ admin audit records the target workspace and deadline.
    connections can still refresh after the deadline until explicitly
    disconnected. Disabling the registration blocks new sign-ins. Check
    revocation separately at the provider.
+
+If the selection changes during exchange or save, restart sign-in after checking
+the registration. An exchange can succeed before a save fails. In that case,
+check for a grant at the provider and remove it even if Kody has no saved
+connection.
+
+Open previews only after all Workers support the migration. Clear enrollment and
+check the link before a rollback. Earlier Workers hide drafts but can retain
+preview settings on edit. After recovery, check the workspace and deadline again
+before resuming tests.
 
 ### Scope menu
 

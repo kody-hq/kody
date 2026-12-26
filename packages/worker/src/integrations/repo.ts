@@ -742,8 +742,12 @@ export async function upsertIntegrationConnection(input: {
 		updated_at?: string
 	}
 	memberCreatorId?: string
-	/** Recheck a draft on the actual write, after the async lookups. */
-	previewGuard?: { until: string; updatedAt: string }
+	/** Recheck the selected registration in the same transaction as the grant. */
+	platformGuard?: {
+		until: string | null
+		updatedAt: string
+		revision: string | null
+	}
 	signIn?: ConnectionSignIn
 	signInApp?: SignInApp
 	resetRefreshToken?: boolean
@@ -756,6 +760,7 @@ export async function upsertIntegrationConnection(input: {
 		(signIn &&
 			(signIn.userId !== input.row.user_id ||
 				signIn.name !== input.row.name ||
+				Boolean(input.row.platform_app_slug) !== Boolean(input.platformGuard) ||
 				Boolean(input.row.app_slug) !== Boolean(signInApp)))
 	) {
 		throw new IntegrationConnectConflictError()
@@ -783,13 +788,16 @@ export async function upsertIntegrationConnection(input: {
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
 				?14 IS NOT NULL, ?14
-			WHERE (?15 IS NULL OR EXISTS (
+			WHERE (?16 IS NULL OR EXISTS (
 				SELECT 1 FROM platform_oauth_apps
-				WHERE slug = ?4 AND enabled = 1 AND visibility = 'draft'
-					AND flow = 'confidential' AND preview_org_id = ?1
-					AND preview_until = ?15 AND updated_at = ?16
-					AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?1${andActiveOrgSql('o')})
-					AND preview_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+				WHERE slug = ?4 AND enabled = 1
+					AND updated_at = ?16 AND registration_revision IS ?17
+					AND ((?15 IS NULL AND visibility = 'published') OR (
+						visibility = 'draft' AND flow = 'confidential' AND preview_org_id = ?1
+						AND preview_until = ?15
+						AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?1${andActiveOrgSql('o')})
+						AND preview_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+					))
 			))
 			AND ${pendingApp ? 'changes() > 0' : (guard?.sql ?? '1')}
 			ON CONFLICT(user_id, name)
@@ -833,8 +841,9 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
-			input.previewGuard?.until ?? null,
-			input.previewGuard?.updatedAt ?? null,
+			input.platformGuard?.until ?? null,
+			input.platformGuard?.updatedAt ?? null,
+			input.platformGuard?.revision ?? null,
 			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
 	if (signIn && guard) {
@@ -891,7 +900,7 @@ export async function upsertIntegrationConnection(input: {
 	}
 	const result = await connection.run()
 	if (!result.meta.changes) {
-		if (input.previewGuard)
+		if (input.platformGuard?.until)
 			throw new Error(
 				'The preview or connection changed. Check the name and reopen the preview.',
 			)

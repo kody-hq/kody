@@ -894,6 +894,37 @@ test('listJoinedIntegrations skips orphan OAuth joins; getJoinedIntegration stil
 	).rejects.toThrow(/references a missing OAuth app/)
 })
 
+test('a registration created before revisions can connect until a newer save replaces it', async () => {
+	const { sqlite, env } = createEnv()
+	const userId = 'review-org'
+	await provisionGithubPlatformApp(env)
+	sqlite.exec(
+		"UPDATE platform_oauth_apps SET registration_revision=NULL WHERE slug='github'",
+	)
+	const selected = await getAvailablePlatformApp({ env, slug: 'github' })
+	if (!selected) throw new Error('Missing published app')
+	expect(selected.registrationRevision).toBeNull()
+	const connect = () =>
+		upsertPlatformIntegration({
+			env,
+			userId,
+			platformAppSlug: selected.slug,
+			browserApp: selected,
+			scopes: ['read:user'],
+			audit: null,
+		})
+	await expect(connect()).resolves.toMatchObject({
+		name: 'github',
+		platform: true,
+	})
+	const saved = await provisionGithubPlatformApp(env)
+	expect(saved.registrationRevision).toBeTruthy()
+	await expect(connect()).rejects.toThrow(/not available/)
+	await expect(
+		connectPlatform(env, userId, ['read:user']),
+	).resolves.toMatchObject({ name: 'github', platform: true })
+})
+
 test('preview enrollment checks the workspace again and preserves unrelated credentials', async () => {
 	const { sqlite, env, save } = createEnv()
 	const db = env.APP_DB
@@ -980,7 +1011,11 @@ test('a closed preview cannot create or replace a connection at the write bounda
 	const write = (name: string, until = preview.expiresAt) =>
 		upsertIntegrationConnection({
 			db,
-			previewGuard: { until, updatedAt: selected.updatedAt },
+			platformGuard: {
+				until,
+				updatedAt: selected.updatedAt,
+				revision: selected.registrationRevision ?? null,
+			},
 			row: {
 				user_id: userId,
 				name,

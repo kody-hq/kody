@@ -86,7 +86,15 @@ test('admin preview shows the workspace and deadline, records them and clears on
 		slug: saveInput.slug,
 	})
 	if (!registration) throw new Error('Missing test registration')
+	expect(registration.registrationRevision).toBeTruthy()
 	expect(toPlatformOauthAppPublic(registration)).not.toHaveProperty('preview')
+	for (const app of [
+		toPlatformOauthAppPublic(registration),
+		saved.app,
+		listed.apps[0],
+	]) {
+		expect(app).not.toHaveProperty('registrationRevision')
+	}
 	expect(JSON.stringify([saved, listed])).not.toContain(saveInput.clientSecret)
 	expect(
 		auditSqlite

@@ -888,6 +888,12 @@ async function handlePlatformOAuthExchange(input: {
 	}
 	let clientSecret: string | null = null
 	if (platformApp.flow === 'confidential') {
+		if (!platformApp.hasClientSecret) {
+			return operationResult(
+				{ ok: false, error: 'Platform client secret is not configured.' },
+				500,
+			)
+		}
 		clientSecret = await getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
 			env: input.env,
@@ -897,8 +903,12 @@ async function handlePlatformOAuthExchange(input: {
 		})
 		if (!clientSecret) {
 			return operationResult(
-				{ ok: false, error: 'Platform client secret is not configured.' },
-				500,
+				{
+					ok: false,
+					error:
+						'Platform integration is no longer available. Please restart sign-in.',
+				},
+				409,
 			)
 		}
 	}

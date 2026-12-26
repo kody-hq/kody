@@ -1810,6 +1810,46 @@ test('platform exchange and save check the signed-in workspace and reject unavai
 	vi.unstubAllGlobals()
 })
 
+test.each([
+	[
+		true,
+		409,
+		'Platform integration is no longer available. Please restart sign-in.',
+	],
+	[false, 500, 'Platform client secret is not configured.'],
+] as const)(
+	'platform exchange distinguishes a changed selection from a missing secret (configured: %s)',
+	async (hasClientSecret, status, error) => {
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
+		try {
+			const app = {
+				...publishedGithubPlatformApp,
+				visibility: 'draft' as const,
+				preview: {
+					orgId: 'stable-user-1',
+					expiresAt: new Date(Date.now() + 60000).toISOString(),
+				},
+				hasClientSecret,
+			}
+			mockModule.getAvailablePlatformApp.mockResolvedValueOnce(app)
+			mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
+			const result = await createHandler()(
+				postRequest({
+					action: 'oauth_exchange',
+					platformAppSlug: app.slug,
+					params: 'grant_type=authorization_code&code=auth-code',
+				}),
+			)
+			expect(result.status).toBe(status)
+			expect(result.data).toEqual({ ok: false, error })
+			expect(fetchMock).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
+
 test('a built-in can send JSON body credentials only under operator configuration', async () => {
 	const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
 		Response.json({ access_token: 'fixture-access' }),

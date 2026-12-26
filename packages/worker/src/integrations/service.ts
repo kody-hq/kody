@@ -841,10 +841,12 @@ export async function upsertPlatformIntegration(input: {
 			(app.slug !== selected.slug ||
 				app.visibility !== selected.visibility ||
 				app.updatedAt !== selected.updatedAt ||
+				app.registrationRevision !== selected.registrationRevision ||
 				app.clientId !== selected.clientId ||
 				app.preview?.expiresAt !== selected.preview?.expiresAt ||
 				app.preview?.orgId !== selected.preview?.orgId))
 	) {
+		if (selected && input.signIn) throw new IntegrationConnectConflictError()
 		throw new Error(
 			`Platform integration "${input.platformAppSlug}" is not available.`,
 		)
@@ -882,13 +884,12 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
-		previewGuard:
-			app.visibility === 'draft' && app.preview
-				? {
-						until: app.preview.expiresAt,
-						updatedAt: app.updatedAt,
-					}
-				: undefined,
+		platformGuard: {
+			until:
+				app.visibility === 'draft' ? (app.preview?.expiresAt ?? null) : null,
+			updatedAt: app.updatedAt,
+			revision: app.registrationRevision ?? null,
+		},
 		signIn: input.signIn,
 		resetRefreshToken,
 		row: {

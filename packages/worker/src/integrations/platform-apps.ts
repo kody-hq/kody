@@ -92,6 +92,8 @@ export type PlatformOauthApp = {
 	visibility: PlatformOauthAppVisibility
 	/** Admin only. Never expose the preview workspace in a public projection. */
 	preview?: PlatformAppPreview | null
+	/** Host-only revision of the registration selected for a new sign-in. */
+	registrationRevision?: string | null
 	/** R2 key of the operator-uploaded logo asset, or null. */
 	logoKey: string | null
 	logoContentType: string | null
@@ -122,9 +124,10 @@ export type PlatformOauthAppRow = {
 	auth_failure_detection_json: string | null
 	enabled: number
 	visibility: PlatformOauthAppVisibility
-	// Joined credential reads deliberately omit operator preview information.
+	// Joined credential reads omit sign-in revision and operator preview data.
 	preview_org_id?: string | null
 	preview_until?: string | null
+	registration_revision?: string | null
 	logo_key: string | null
 	logo_content_type: string | null
 	created_at: string
@@ -156,6 +159,7 @@ const platformAppColumns = [
 	'visibility',
 	'preview_org_id',
 	'preview_until',
+	'registration_revision',
 	'logo_key',
 	'logo_content_type',
 	'created_at',
@@ -577,6 +581,7 @@ async function savePlatformRegistration(
 			visibility,
 			preview?.orgId.trim() ?? null,
 			preview ? new Date(preview.expiresAt).toISOString() : null,
+			crypto.randomUUID(),
 			logo === undefined ? (existing?.logo_key ?? null) : logo.logoKey,
 			logo === undefined
 				? (existing?.logo_content_type ?? null)
@@ -730,18 +735,23 @@ export async function getPlatformOauthAppClientSecret(input: {
 		| 'flow'
 		| 'tokenExchangeStyle'
 		| 'tokenOptions'
+		| 'registrationRevision'
 	>
 }): Promise<string | null> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
-	if (
-		input.connectOrgId !== undefined &&
-		!canConnect(mapPlatformOauthAppRow(row), input.connectOrgId)
-	)
-		return null
 	const expected = input.expectedApp
+	if (input.connectOrgId !== undefined) {
+		const current = mapPlatformOauthAppRow(row)
+		if (
+			!canConnect(current, input.connectOrgId) ||
+			(expected &&
+				current.registrationRevision !== expected.registrationRevision)
+		)
+			return null
+	}
 	if (
 		expected &&
 		(row.provider !== expected.provider ||
@@ -786,7 +796,7 @@ export function mapPlatformOauthAppRow(
 		label: row.label,
 		description: row.description ?? null,
 		clientId: row.client_id,
-		hasClientSecret: row.client_secret_encrypted != null,
+		hasClientSecret: Boolean(row.client_secret_encrypted),
 		tokenUrl: row.token_url,
 		authorizeUrl: row.authorize_url,
 		deviceAuthorizationUrl: row.device_authorization_url ?? null,
@@ -808,6 +818,7 @@ export function mapPlatformOauthAppRow(
 		...(row.preview_org_id && row.preview_until
 			? { preview: { orgId: row.preview_org_id, expiresAt: row.preview_until } }
 			: {}),
+		registrationRevision: row.registration_revision ?? null,
 		logoKey: row.logo_key ?? null,
 		logoContentType: row.logo_content_type ?? null,
 		createdAt: row.created_at,
