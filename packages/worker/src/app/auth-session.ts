@@ -383,12 +383,9 @@ export async function restoreAuthCookie(
 	secure: boolean,
 	now = Date.now(),
 	activationId = createAuthSessionId(),
-	{
-		generation = 0,
-		retryRoot,
-		isRetry,
-	}: Pick<VisitOrder, 'generation' | 'retryRoot' | 'isRetry'> = {},
+	{ generation = 0, activatedAt = now, retryRoot, isRetry }: VisitOrder = {},
 ) {
+	// Restoring a saved account starts a visit but keeps its original expiry.
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
 	if (maxAge <= 0) return expireAuthCookie(secure, generation)
 	return getSessionCookie(secure, generation).serialize(
@@ -399,7 +396,7 @@ export async function restoreAuthCookie(
 				getAuthSessionId(session.issuedAt, session.sid),
 				activationId,
 			),
-			activatedAt: now,
+			activatedAt,
 			retryRoot,
 			isRetry: isRetry || undefined,
 			generation: generation || undefined,

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	createAppEnv,
 	createMigratedDb,
@@ -71,6 +71,70 @@ async function accountBrowser() {
 		request,
 	}
 }
+
+test.each(['sign-in', 'sign-out promotion'])(
+	'a successful retry stays active when the database returns a late %s result',
+	async (action) => {
+		const { db, env, now, saved, original, recovery, deliver, request } =
+			await accountBrowser()
+		deliver([
+			await createAuthCookie(original, true, now),
+			await writeBackgroundAccounts(request(), testCookieSecret, [saved]),
+		])
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(now + 1000)
+		const batch = db.batch.bind(db)
+		let retried = false
+		using _delay = vi
+			.spyOn(db, 'batch')
+			.mockImplementation(async (statements) => {
+				const results = await batch(statements)
+				if (!retried && results.some(({ meta }) => meta.changes > 0)) {
+					// The change committed, but its caller has not received the result.
+					// Another tab still has the old cookies and completes a retry.
+					retried = true
+					clock.mockReturnValue(now + 2000)
+					deliver([(await retryInterruptedAccountChange(request(), env))!])
+					deliver(
+						(await replaceBrowserSession(request(), env, recovery, {
+							issuedAt: now,
+						}))!,
+					)
+					clock.mockReturnValue(now + 3000)
+				}
+				return results
+			})
+		const late =
+			action === 'sign-in'
+				? (await replaceBrowserSession(request(), env, saved))!
+				: (
+						await signOutBrowserAccount(
+							request(),
+							env,
+							original.stableUserId,
+							false,
+						)
+					).cookies
+		expect(retried).toBe(true)
+		// The visit starts before the write. Issuing a new credential still
+		// uses the current time, and promoting a saved one keeps its lifetime.
+		const first = new Request(request(), {
+			headers: {
+				Cookie: late.map((cookie) => cookie.split(';')[0]).join('; '),
+			},
+		})
+		expect(await readParsedAuthSession(first)).toMatchObject({
+			session: { stableUserId: saved.stableUserId },
+			activatedAt: now + 1000,
+			issuedAt: action === 'sign-in' ? now + 3000 : now,
+		})
+		deliver(late)
+		expect((await readLiveAuthSession(request(), env)).parsed).toMatchObject({
+			session: { stableUserId: recovery.stableUserId },
+			activatedAt: now + 2000,
+			issuedAt: now,
+		})
+	},
+)
 
 async function expiredRecovery() {
 	const browser = await accountBrowser()

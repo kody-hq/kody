@@ -165,22 +165,24 @@ export async function endBrowserAccountActivation(
 					key !== null,
 				)
 			: null
+	// Order the visit and its saved list by the start of the same change.
+	// A retry can finish before the first database call returns.
+	const activatedAt = Date.now()
 	if (!key) {
 		// With no visit or picker to replace, consuming the approval is the
 		// only write. A concurrent completion cannot issue a second session.
 		if (device && !(await device.consume.run()).meta.changes)
 			return { status: 'stale' as const, generation: 0 }
-		return { status: 'absent' as const, generation: 0 }
+		return { status: 'absent' as const, generation: 0, activatedAt }
 	}
 	const entries = options.signOut ?? []
-	const now = Date.now()
 	// The first claim requires an absent row. A retry requires the exact
 	// revision shown on its sign-in page. Retire the previous response's
 	// activation and store the new one under that same condition.
 	const [, claim, approval] = await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
-			.bind(now),
+			.bind(activatedAt),
 		db
 			.prepare(
 				`WITH prior AS MATERIALIZED (
@@ -227,7 +229,7 @@ export async function endBrowserAccountActivation(
 				key.personId,
 				key.sessionId ?? null,
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
-				now + rememberedSessionMaxAgeMs,
+				activatedAt + rememberedSessionMaxAgeMs,
 				key.attempt - 1,
 				...(device?.bindings ?? []),
 			),
@@ -237,9 +239,8 @@ export async function endBrowserAccountActivation(
 		claim!.meta.changes > 0 && (!device || approval!.meta.changes === 1)
 	return {
 		status: changed ? ('ended' as const) : ('stale' as const),
-		// Order saved lists by when the change started, before the database
-		// write. A delayed response can finish after a successful retry.
-		savedAt: now,
+		activatedAt,
+		savedAt: activatedAt,
 		generation: key.generation + key.attempt,
 		isRetry: key.attempt > 0,
 		retryRoot: key.retryRoot,
