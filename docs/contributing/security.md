@@ -373,11 +373,17 @@ including accounts held only in a recovery list. The same transaction follows
 pending sign-ins from each visit and each saved list, even if another account is
 now active. It cancels earlier retries and revokes those sign-ins so a
 [late response](../../e2e/browser-account-switch.spec.ts) cannot sign the
-browser back in. It also cancels this browser's pending or approved
-[device sign-in](../../packages/worker/src/app/account-device-sign-in.workers.test.ts).
-If Kody already issued a sign-in, the same transaction revokes it even if the
-response is still on its way. A device request that started from a saved list
-can only finish with that list and cannot retry after sign-out.
+browser back in.
+
+When someone requests a
+[device code](../../packages/worker/src/app/account-device-sign-in.workers.test.ts),
+Kody groups the requests from that browser with a signed five-minute cookie. The
+cookie cannot sign anyone in. It stays in place when a new code replaces the old
+one or the browser uses a code. **Sign out of all accounts** clears the cookie,
+cancels every pending or approved code in the group and revokes any sign-ins
+those codes already issued, even if the responses are still on their way. A code
+requested from a saved list can only finish with that list and cannot retry
+after sign-out.
 
 A tab waiting for a switch can still sign out of the account named in its signed
 cookie. That action leaves the new account alone. Other devices stay signed in.

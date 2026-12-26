@@ -382,7 +382,7 @@ test('a limited browser signs in to the full Kody account from another device', 
 	await phone.close()
 })
 
-test('signing out of all accounts cancels the code on this browser and the approval on the phone', async ({
+test('signing out of all accounts cancels the latest code and the earlier one open on a phone', async ({
 	page,
 	browser,
 	baseURL,
@@ -406,21 +406,25 @@ test('signing out of all accounts cancels the code on this browser and the appro
 		await accounts.getByRole('button', { name }).click()
 	}
 
+	async function requestCode() {
+		await page.goto('/login')
+		await waitForClientHydration(page)
+		await page
+			.getByTestId('account-sign-in-on-another-device')
+			.getByRole('button', { name: 'Sign in with another device' })
+			.click()
+		await expect(page).toHaveURL(/\/login\/device$/)
+		await waitForClientHydration(page)
+		const code = (
+			await page.getByTestId('account-device-user-code').innerText()
+		).trim()
+		await page.goto('about:blank')
+		return code
+	}
+
 	const first = await seedE2eUser({ username: 'first-' + Date.now() })
 	const second = await seedE2eUser({ username: 'second-' + Date.now() })
-	await page.goto('/login')
-	await waitForClientHydration(page)
-	await page
-		.getByTestId('account-sign-in-on-another-device')
-		.getByRole('button', { name: 'Sign in with another device' })
-		.click()
-	await expect(page).toHaveURL(/\/login\/device$/)
-	await waitForClientHydration(page)
-	const code = (
-		await page.getByTestId('account-device-user-code').innerText()
-	).trim()
-	// Leave the code screen and sign in another way before the phone responds.
-	await page.goto('about:blank')
+	const code = await requestCode()
 	const phone = await browser.newContext({ baseURL })
 	try {
 		await signInPhone(phone, first)
@@ -429,6 +433,9 @@ test('signing out of all accounts cancels the code on this browser and the appro
 		await expect(approval.getByTestId('account-device-grant')).toBeVisible()
 
 		await page.bringToFront()
+		// Replace the browser's code while the phone still shows the first one.
+		const replacement = await requestCode()
+		expect(replacement).not.toBe(code)
 		await login({ ...first, mode: 'login' })
 		if (!isMobile) await page.goto('/account')
 		await chooseAccountAction('Add account')
@@ -447,6 +454,10 @@ test('signing out of all accounts cancels the code on this browser and the appro
 		await approval.bringToFront()
 		await approval.getByTestId('account-device-confirm').check()
 		await approval.getByRole('button', { name: 'Sign that browser in' }).click()
+		await expect(
+			approval.getByText(/That code is not valid or has expired/),
+		).toBeVisible()
+		await approval.goto(`/device?user_code=${replacement}`)
 		await expect(
 			approval.getByText(/That code is not valid or has expired/),
 		).toBeVisible()

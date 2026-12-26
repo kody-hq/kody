@@ -39,6 +39,8 @@ export type DeviceAuthorizationRow = {
 	 * are full Kody account sign-ins (ADR 0094).
 	 */
 	kind: DeviceAuthorizationKind
+	/** Short-lived grouping for sign-out only. Never a sign-in credential. */
+	account_browser_id: string | null
 	/**
 	 * Package-app rows: the rest of the authorize request. Account rows: the
 	 * requesting browser, its opening account or list, where it lands, and
@@ -91,16 +93,21 @@ export async function insertDeviceAuthorization(
 		| 'created_at'
 		| 'expires_at'
 	> &
-		Partial<Pick<DeviceAuthorizationRow, 'kind' | 'request_json'>>,
+		Partial<
+			Pick<
+				DeviceAuthorizationRow,
+				'kind' | 'request_json' | 'account_browser_id'
+			>
+		>,
 ) {
 	const result = await db
 		.prepare(
 			`INSERT INTO ${table} (
 				id, device_code_hash, user_code, client_id, scope, resource,
 				requested_org_slug, status, interval_seconds, created_at, expires_at,
-				kind, request_json
+				kind, request_json, account_browser_id
 			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (user_code) DO NOTHING`,
 		)
 		.bind(
@@ -116,6 +123,7 @@ export async function insertDeviceAuthorization(
 			row.expires_at,
 			row.kind ?? 'cli',
 			row.request_json ?? null,
+			row.account_browser_id ?? null,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -346,28 +354,52 @@ export function prepareAccountDeviceApproval(
 }
 
 /** A cancellation has no denying user. A decision on the other device does. */
-export function prepareAccountDeviceCancellation(
+function cancelAccountDeviceRequests(
 	db: D1Database,
-	deviceCodeHash: string,
+	condition: string,
+	bindings: ReadonlyArray<string | null>,
 ) {
 	return db
 		.prepare(
 			`UPDATE ${table} SET status = 'denied', user_id = NULL, decided_at = ?
-			 WHERE kind = 'account' AND device_code_hash = ? AND status IN ${cancelGuard}`,
+			 WHERE kind = 'account' AND ${condition} AND status IN ${cancelGuard}`,
 		)
-		.bind(nowSeconds(), deviceCodeHash)
+		.bind(nowSeconds(), ...bindings)
+}
+
+export function prepareAccountDeviceCancellation(
+	db: D1Database,
+	deviceCodeHash: string,
+) {
+	return cancelAccountDeviceRequests(db, 'device_code_hash = ?', [
+		deviceCodeHash,
+	])
+}
+
+export type AccountDeviceSignOut = {
+	browserId: string | null
+	deviceCodeHash: string | null
 }
 
 /** Run both parts in the same batch as the browser's other revocations. */
 export function prepareAccountDeviceSignOut(
 	db: D1Database,
-	deviceCodeHash: string,
+	{ browserId, deviceCodeHash }: AccountDeviceSignOut,
 ) {
+	// The browser marker survives code replacement and completion. Also
+	// follow the signed code itself for older browsers and in-flight replies.
+	const match = `COALESCE(account_browser_id, id) IN (
+		SELECT ? UNION ALL
+		SELECT COALESCE(account_browser_id, id) FROM ${table}
+		WHERE kind = 'account' AND device_code_hash = ?
+	)`
+	const bindings = [browserId, deviceCodeHash]
 	return {
-		cancel: prepareAccountDeviceCancellation(db, deviceCodeHash),
+		cancel: cancelAccountDeviceRequests(db, match, bindings),
 		issued: `SELECT user_id, json_extract(request_json, '$.issuedSessionId')
-		         FROM ${table} WHERE kind = 'account' AND device_code_hash = ? AND status = 'consumed'
+		         FROM ${table} WHERE kind = 'account' AND ${match} AND status = 'consumed'
 		         AND json_extract(request_json, '$.issuedSessionId') IS NOT NULL`,
+		bindings,
 	}
 }
 

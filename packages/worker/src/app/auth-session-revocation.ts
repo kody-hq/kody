@@ -31,9 +31,12 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	prepareAccountDeviceApproval,
 	prepareAccountDeviceSignOut,
+	type AccountDeviceSignOut,
 } from '#worker/oauth-device/store.ts'
 import {
+	readAccountDeviceBrowser,
 	readAccountDeviceCodeHash,
+	serializeAccountDeviceBrowser,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
@@ -397,11 +400,13 @@ type RevocationKey = { personId: string; sessionId: string }
  * switch. A saved account or an older renewal can have its own pending reply. */
 export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const [signed, { accounts, claims }, deviceHash] = await Promise.all([
-		readBrowserSignOutKeys(request),
-		readAccountsForSignOut(request, env.COOKIE_SECRET),
-		readAccountDeviceCodeHash(request, env),
-	])
+	const [signed, { accounts, claims }, browserId, deviceCodeHash] =
+		await Promise.all([
+			readBrowserSignOutKeys(request),
+			readAccountsForSignOut(request, env.COOKIE_SECRET),
+			readAccountDeviceBrowser(request, env),
+			readAccountDeviceCodeHash(request, env),
+		])
 	const keys: Array<RevocationKey> = []
 	function addVisit(
 		personId: string,
@@ -427,25 +432,29 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 		keys.push({ personId, sessionId: 'picker:' + listId })
 		if (id !== listId) keys.push({ personId, sessionId: 'picker:' + id })
 	}
-	const clearDevice = deviceHash
-		? await serializeDeviceCookie({
-				env,
-				secure: isSecureRequest(request),
-				deviceCode: null,
-			})
-		: null
-	await revokeAuthSessions(env.APP_DB, keys, deviceHash)
+	const device =
+		browserId || deviceCodeHash ? { browserId, deviceCodeHash } : null
+	const secure = isSecureRequest(request)
+	const clearDevice = device
+		? await Promise.all([
+				serializeDeviceCookie({ env, secure, deviceCode: null }),
+				serializeAccountDeviceBrowser(env, secure, null),
+			])
+		: []
+	await revokeAuthSessions(env.APP_DB, keys, device)
 	return { hadSession: signed.length > 0, clearDevice }
 }
 
 export async function revokeAuthSessions(
 	db: D1Database,
 	sessions: ReadonlyArray<RevocationKey>,
-	deviceHash?: string | null,
+	deviceSignOut?: AccountDeviceSignOut | null,
 ) {
-	if (!sessions.length && !deviceHash) return
+	if (!sessions.length && !deviceSignOut) return
 	const now = Date.now()
-	const device = deviceHash ? prepareAccountDeviceSignOut(db, deviceHash) : null
+	const device = deviceSignOut
+		? prepareAccountDeviceSignOut(db, deviceSignOut)
+		: null
 	const deviceTargets = device
 		? `UNION SELECT person_id, session_id FROM issued
 		   UNION SELECT person_id, 'activation:' || session_id FROM issued`
@@ -485,7 +494,7 @@ export async function revokeAuthSessions(
 				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at)`,
 			)
 			.bind(
-				...(deviceHash ? [deviceHash] : []),
+				...(device?.bindings ?? []),
 				JSON.stringify(sessions),
 				now + rememberedSessionMaxAgeMs,
 			),

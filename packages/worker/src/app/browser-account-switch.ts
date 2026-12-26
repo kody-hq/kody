@@ -480,7 +480,7 @@ export async function signOutBrowserAccount(
 			location: '/login',
 			cookies: [
 				...(hadSession ? await clearPreviousAuthCookies(request) : []),
-				...(clearDevice ? [clearDevice] : []),
+				...clearDevice,
 				...(await writeVisitAccounts(
 					request,
 					env.COOKIE_SECRET,

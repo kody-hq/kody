@@ -2,7 +2,9 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	accountDeviceCodeTtlSeconds,
+	readAccountDeviceBrowser,
 	readAccountDeviceCodeHash,
+	serializeAccountDeviceBrowser,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -26,6 +28,7 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
@@ -185,6 +188,15 @@ async function readDeviceRow(request: Request, env: Env) {
 	return row?.kind === 'account' ? row : null
 }
 
+async function deviceBrowserId(request: Request, env: Env) {
+	const browserId = await readAccountDeviceBrowser(request, env)
+	if (browserId) return browserId
+	// The first code may predate the marker. Reuse its group even if
+	// another tab just requested it and a replica hasn't caught up.
+	const previous = await runOnD1Primary(() => readDeviceRow(request, env))
+	return previous?.account_browser_id ?? previous?.id ?? crypto.randomUUID()
+}
+
 function isSameOriginPost(request: Request, env: Env) {
 	const appOrigin = new URL(getAppBaseUrl({ env, requestUrl: request.url }))
 		.origin
@@ -263,6 +275,7 @@ export async function startAccountDeviceSignIn(input: {
 	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
+	const browserId = await deviceBrowserId(request, env)
 	const details: AccountDeviceRequest = {
 		v: 1,
 		openingSource: await deviceSignInSource(request, env),
@@ -286,6 +299,7 @@ export async function startAccountDeviceSignIn(input: {
 			created_at: now,
 			expires_at: now + accountDeviceCodeTtlSeconds,
 			kind: 'account',
+			account_browser_id: browserId,
 			request_json: JSON.stringify(details),
 		})
 	}
@@ -302,12 +316,10 @@ export async function startAccountDeviceSignIn(input: {
 		result: 'success',
 		ip,
 	})
+	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
-		await serializeDeviceCookie({
-			env,
-			secure: isSecureRequest(request),
-			deviceCode,
-		}),
+		await serializeDeviceCookie({ env, secure, deviceCode }),
+		await serializeAccountDeviceBrowser(env, secure, browserId),
 	])
 }
 
