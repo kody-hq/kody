@@ -6,12 +6,10 @@ declare module '@tanstack/router-core' {
 	interface StaticDataRouteOption {
 		anonymousDocumentCache?: AnonymousDocumentCachePolicy
 		/**
-		 * `false` keeps a marketing page out of the stale window of the
-		 * `anonymous-html-stale-refresh` flag: its shared copy is never served
-		 * past its fresh minute. Required on a page whose content follows a
-		 * moderation or visibility decision (a delisted, unpublished or removed
-		 * item), so that such a decision shows within the minute the cache
-		 * policy states.
+		 * `false` keeps a marketing page out of the Worker's stale window under
+		 * `anonymous-html-stale-refresh`. Use it for pages that follow moderation
+		 * or visibility decisions. It does not change the response's browser
+		 * cache directives.
 		 */
 		anonymousDocumentStaleWindow?: false
 	}

@@ -197,13 +197,14 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   conditional write, so a copy stored between that read and the write is still
   replaced. A render that finishes with nothing storeable (an error page, a
   redirect, a cookie, a truncated body) deletes the stale copy, so the next
-  visitor gets a render of their own. It deletes only the copy it set out to
-  replace: it reads the entry again and leaves one with another render time,
-  such as a copy a visitor's miss stored meanwhile. A render that throws or
-  hangs leaves the copy to run out its 120 seconds. The Worker version in the
-  key keeps a stale copy from crossing a deploy. Off: the store and the lookup
-  are the ones from before the window existed, and a copy stored while the flag
-  was on is a miss after 60 seconds.
+  visitor gets a render of their own. The
+  [delete checks the stored render time](../../../packages/worker/src/app/anonymous-html-edge-cache.ts)
+  first and skips an entry with another render time. The Cache API has no
+  conditional delete, so a newer copy stored between the lookup and deletion can
+  still be removed. A render that throws or hangs leaves the copy to run out its
+  120 seconds. The Worker version in the key keeps a stale copy from crossing a
+  deploy. Off: the store and the lookup are the ones from before the window
+  existed, and a copy stored while the flag was on is a miss after 60 seconds.
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
   under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`
