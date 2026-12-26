@@ -1,7 +1,6 @@
 import { jsonResponse } from '#worker/json-response.ts'
 import {
-	destroyAuthCookie,
-	isSecureRequest,
+	appendSessionCookies,
 	readAuthSessionResult,
 } from '#app/auth-session.ts'
 import { loadSessionInfo } from '#app/session-info.ts'
@@ -20,18 +19,8 @@ export function createSessionHandler(env: Env) {
 			sessionOrgPathname(request),
 			{ includeInvites: true },
 		)
-		if (!loaded.session) {
-			return jsonResponse(
-				{ ok: false },
-				{
-					headers: {
-						'Set-Cookie':
-							loaded.setCookie ??
-							(await destroyAuthCookie(isSecureRequest(request))),
-					},
-				},
-			)
-		}
+		const headers = appendSessionCookies(new Headers(), loaded.setCookie)
+		if (!loaded.session) return jsonResponse({ ok: false }, { headers })
 
 		const includeAccounts = new URL(request.url).searchParams.has('accounts')
 		const backgroundAccounts = includeAccounts
@@ -39,10 +28,8 @@ export function createSessionHandler(env: Env) {
 					.filter((row) => row.status === 'ready')
 					.map((row) => row.username)
 			: []
-		const headers = new Headers()
 		if (includeAccounts) headers.set('Cache-Control', 'private, no-store')
-		const cookie = setCookie ?? loaded.setCookie
-		if (cookie) headers.set('Set-Cookie', cookie)
+		if (!loaded.setCookie) appendSessionCookies(headers, setCookie)
 		return jsonResponse(
 			{
 				ok: true,

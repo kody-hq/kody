@@ -25,9 +25,6 @@ vi.mock('cloudflare:workers', () => ({ env: {} }))
 vi.mock('../../src/app/env.ts', () => ({
 	getEnv: () => ({ COOKIE_SECRET: 'trusted' }),
 }))
-vi.mock('../../src/app/auth-session.ts', () => ({
-	setAuthSessionSecret: vi.fn(),
-}))
 vi.mock('../../src/app/session-info.ts', () => ({
 	loadSessionViewer: state.session,
 }))
@@ -78,4 +75,5 @@ test('auth returns configuration without redirecting unauthenticated requests', 
 	).resolves.toMatchObject({
 		authConfig: { ok: true, providers: [] },
 	})
+	expect(state.header).not.toHaveBeenCalledWith('Set-Cookie', expect.anything())
 })

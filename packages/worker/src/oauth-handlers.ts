@@ -14,17 +14,23 @@ import {
 	type OAuthHelpers,
 } from '@cloudflare/workers-oauth-provider'
 import { createCookie } from 'remix/cookie'
+import { hasSavedAccountCookie } from '#universal/account-switching.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
-	createAuthCookie,
-	destroyAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
+	updateAuthCookieEmail,
 } from '#app/auth-session.ts'
+import {
+	browserAccountChangedMessage,
+	clearBrowserSessionForLogin,
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	createVerifySessionCookie,
@@ -983,10 +989,9 @@ async function handleResetClientRequest(
 					: "Revoked this account's grants for the client. Shared client registrations stay in place. Start the connection again from your client.",
 			},
 			{
-				headers: createSetCookieHeaders([
-					...clearResetVerificationCookie,
-					setCookie,
-				]),
+				headers: createSetCookieHeaders(
+					[...clearResetVerificationCookie, setCookie].flat(),
+				),
 			},
 		)
 	} catch (error) {
@@ -1126,27 +1131,17 @@ async function resolveAuthorizeSession(request: Request, env: Env) {
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const { parsed, setCookie } = await readLiveAuthSession(request, env)
-		if (!parsed) {
-			return {
-				session: null,
-				email: null,
-				stableUserId: null,
-				issuedAt: undefined,
-				setCookie,
-			}
-		}
-		const email = parsed.session.email.trim().toLowerCase()
 		return {
-			session: parsed.session,
-			email,
-			stableUserId: parsed.session.stableUserId,
-			issuedAt: parsed.issuedAt,
+			parsed,
+			email: parsed?.session.email.trim().toLowerCase() ?? null,
+			stableUserId: parsed?.session.stableUserId ?? null,
+			issuedAt: parsed?.issuedAt,
 			setCookie,
 		}
 	} catch (error) {
 		reportHandledError('resolve-authorize-session', error)
 		return {
-			session: null,
+			parsed: null,
 			email: null,
 			stableUserId: null,
 			issuedAt: undefined,
@@ -1278,7 +1273,14 @@ export async function loadOAuthAuthorizeData(
 		}
 	}
 	const authorizeSession = await resolveAuthorizeSession(request, env)
-	const sessionSetCookie = authorizeSession.setCookie
+	// Consent has its own sign-in form. Reloading it after a lost response
+	// must offer the same next attempt as /login, without replacing a live visit.
+	const sessionSetCookie =
+		!authorizeSession.parsed &&
+		!authorizeSession.setCookie &&
+		request.headers.has('Cookie')
+			? ((await retryInterruptedAccountChange(request, env)) ?? null)
+			: authorizeSession.setCookie
 	const requireCredentials = oidcGate.treatAsSignedOut
 	const sessionEmail = requireCredentials ? null : authorizeSession.email
 	let emailVerified: boolean | null = null
@@ -1327,7 +1329,10 @@ export async function loadOAuthAuthorizeData(
 						error: error.message,
 						allowClientReset: false,
 					},
-					setCookies: [...clearResetVerificationCookie, sessionSetCookie],
+					setCookies: [
+						...clearResetVerificationCookie,
+						sessionSetCookie,
+					].flat(),
 				}
 			}
 			throw error
@@ -1388,7 +1393,7 @@ export async function loadOAuthAuthorizeData(
 			...(workspaceAccess ? { workspaceAccess } : {}),
 			expectedActor: authorizeSession.stableUserId ?? '',
 		},
-		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
+		setCookies: [...clearResetVerificationCookie, sessionSetCookie].flat(),
 	}
 }
 
@@ -1438,6 +1443,7 @@ export async function handleAuthorizeInfo(
 			scopes: data.scopes,
 			emailVerified: data.emailVerified,
 			requireCredentials: data.requireCredentials,
+			expectedActor: data.expectedActor,
 			orgs: data.orgs,
 			selectedOrgSlug: data.selectedOrgSlug,
 			requiredOrgSlug: data.requiredOrgSlug,
@@ -1979,10 +1985,12 @@ async function completeGuestAuthorization(input: {
 		request,
 		env,
 	)
-	const setCookie = await createAuthCookie(
-		{ stableUserId: userId, email: created.email, rememberMe: true },
-		isSecureRequest(request),
-	)
+	const cookies = await replaceBrowserSession(request, env, {
+		stableUserId: userId,
+		email: created.email,
+		rememberMe: true,
+	})
+	if (!cookies) return decisionError(browserAccountChangedMessage, 409)
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
@@ -2008,7 +2016,7 @@ async function completeGuestAuthorization(input: {
 				clientName,
 			},
 		},
-		{ headers: createSetCookieHeaders([setCookie]) },
+		{ headers: createSetCookieHeaders(cookies) },
 	)
 }
 
@@ -2066,9 +2074,7 @@ export async function decideOAuthAuthorization({
 	const expectedActor = formData.get('expectedActor')
 	if (
 		(expectedActor !== null ||
-			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
-				request.headers.get('Cookie') ?? '',
-			)) &&
+			hasSavedAccountCookie(request.headers.get('Cookie'))) &&
 		expectedActor !== (authorizeSession.stableUserId ?? '')
 	) {
 		return decisionError(
@@ -2171,9 +2177,10 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	let setCookie = authorizeSession.setCookie
+	let sessionCookies: Array<string | null> = [authorizeSession.setCookie].flat()
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
-	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session
+	const parsed = oidcGate.treatAsSignedOut ? null : authorizeSession.parsed
+	const session = parsed?.session
 	const hasFormCredentials = Boolean(email && password)
 	const hasSession = Boolean(sessionEmail)
 
@@ -2287,7 +2294,9 @@ export async function decideOAuthAuthorization({
 				},
 				secure,
 			)
-			const clearSessionCookie = await destroyAuthCookie(secure)
+			const clearSessionCookie = await clearBrowserSessionForLogin(request, env)
+			if (!clearSessionCookie)
+				return decisionError(browserAccountChangedMessage, 409)
 			const authorizeResume = stripLoginFromAuthorizePrompt(
 				`${authorizeUrl.pathname}${authorizeUrl.search}`,
 			)
@@ -2306,7 +2315,10 @@ export async function decideOAuthAuthorization({
 				userId: stableUserId,
 				clientId: authRequest.clientId,
 			})
-			const headers = createSetCookieHeaders([verifyCookie, clearSessionCookie])
+			const headers = createSetCookieHeaders([
+				verifyCookie,
+				...clearSessionCookie,
+			])
 			return decisionResult(
 				{ ok: true, redirectTo, requiresTwoFactor: true },
 				{ headers },
@@ -2384,15 +2396,10 @@ export async function decideOAuthAuthorization({
 			username,
 		)
 		approvedUserId = personIdFromStored(userRecord.stable_user_id)
-		if (session && approvedEmail !== sessionEmail) {
-			setCookie = await createAuthCookie(
-				{
-					stableUserId: session.stableUserId,
-					email: approvedEmail,
-					rememberMe: session.rememberMe,
-				},
-				isSecureRequest(request),
-			)
+		if (parsed && approvedEmail !== sessionEmail) {
+			sessionCookies = [
+				await updateAuthCookieEmail(request, parsed, approvedEmail),
+			]
 		}
 	}
 
@@ -2427,24 +2434,23 @@ export async function decideOAuthAuthorization({
 			oauthEmailVerificationRequiredMessage,
 			403,
 			'email_verification_required',
-			createSetCookieHeaders([setCookie]),
+			createSetCookieHeaders(sessionCookies),
 		)
 	}
 
 	if (hasFormCredentials) {
-		setCookie = await createAuthCookie(
-			{
-				stableUserId: approvedUserId,
-				email: approvedEmail,
-				rememberMe: false,
-			},
-			isSecureRequest(request),
-		)
+		const replacement = await replaceBrowserSession(request, env, {
+			stableUserId: approvedUserId,
+			email: approvedEmail,
+			rememberMe: false,
+		})
+		if (!replacement) return decisionError(browserAccountChangedMessage, 409)
+		sessionCookies = replacement
 		if (requiresOrgChoiceReload) {
 			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
 			// This password sign-in satisfies max_age=0 for the consent round-trip.
 			if (oidcParams.maxAge === 0) reloadTo.searchParams.delete('max_age')
-			const cookieHeaders = createSetCookieHeaders([setCookie])
+			const cookieHeaders = createSetCookieHeaders(sessionCookies)
 			return decisionResult(
 				{ ok: true, redirectTo: reloadTo.href, requiresOrgChoice: true },
 				{ headers: cookieHeaders },
@@ -2461,6 +2467,7 @@ export async function decideOAuthAuthorization({
 			: authorizeSession.issuedAt
 				? Math.floor(authorizeSession.issuedAt / 1000)
 				: Math.floor(Date.now() / 1000)
+		let completion: { redirectTo: string }
 		let bindingFields: ReturnType<typeof grantBindingFields>
 		try {
 			const formSlug = readOrgSlugFromForm(formData)
@@ -2571,7 +2578,7 @@ export async function decideOAuthAuthorization({
 						unavailableOAuthProfileMessage,
 						400,
 						'invalid_request',
-						createSetCookieHeaders([setCookie]),
+						createSetCookieHeaders(sessionCookies),
 					)
 				bindingFields = grantBindingFields({
 					orgId: org.orgId,
@@ -2580,41 +2587,7 @@ export async function decideOAuthAuthorization({
 					profileId,
 				})
 			}
-		} catch (error) {
-			if (isAuthorizeBindingError(error)) {
-				if (requestedOrgSlug) {
-					return decisionError(
-						error.message,
-						400,
-						'invalid_request',
-						createSetCookieHeaders([setCookie]),
-					)
-				}
-				const redirectTo = createOidcClientErrorRedirectUrl(
-					authRequest,
-					'invalid_request',
-					error.message,
-					request,
-					env,
-				)
-				if (redirectTo) {
-					return decisionResult({
-						ok: false,
-						error: error.message,
-						redirectTo,
-					})
-				}
-				return decisionError(
-					error.message,
-					400,
-					'invalid_request',
-					createSetCookieHeaders([setCookie]),
-				)
-			}
-			throw error
-		}
-		const { redirectTo: providerRedirectTo } =
-			await helpers.completeAuthorization({
+			completion = await helpers.completeAuthorization({
 				request: authRequest,
 				userId,
 				metadata: {
@@ -2636,8 +2609,48 @@ export async function decideOAuthAuthorization({
 				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
 				revokeExistingGrants: false,
 			})
+		} catch (error) {
+			if (isAuthorizeBindingError(error)) {
+				if (requestedOrgSlug) {
+					return decisionError(
+						error.message,
+						400,
+						'invalid_request',
+						createSetCookieHeaders(sessionCookies),
+					)
+				}
+				const redirectTo = createOidcClientErrorRedirectUrl(
+					authRequest,
+					'invalid_request',
+					error.message,
+					request,
+					env,
+				)
+				if (redirectTo) {
+					return decisionResult(
+						{ ok: false, error: error.message, redirectTo },
+						{ headers: createSetCookieHeaders(sessionCookies) },
+					)
+				}
+				return decisionError(
+					error.message,
+					400,
+					'invalid_request',
+					createSetCookieHeaders(sessionCookies),
+				)
+			}
+			// Password sign-in has already replaced the previous visit. Both
+			// a lookup failure and a failed grant must return its cookies.
+			reportHandledError('complete-oauth-authorization', error)
+			return decisionError(
+				'Unable to complete authorization. Please try again.',
+				500,
+				'server_error',
+				createSetCookieHeaders(sessionCookies),
+			)
+		}
 		const redirectTo = stampClientAuthorizationRedirect(
-			providerRedirectTo,
+			completion.redirectTo,
 			request,
 			env,
 		)
@@ -2671,11 +2684,16 @@ export async function decideOAuthAuthorization({
 		)
 		return decisionResult(
 			{ ok: true, redirectTo },
-			{ headers: createSetCookieHeaders([setCookie]) },
+			{ headers: createSetCookieHeaders(sessionCookies) },
 		)
 	}
 
-	return decisionError(resolvedScopes.error)
+	return decisionError(
+		resolvedScopes.error,
+		400,
+		'invalid_request',
+		createSetCookieHeaders(sessionCookies),
+	)
 }
 
 /**

@@ -38,6 +38,9 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await page.context().clearCookies()
 
 	await page.goto('/')
+	// Finish each document's startup before navigating away. Otherwise
+	// Firefox reports canceled imports from hydrateStart as page errors.
+	await waitForClientHydration(page)
 	// The redesigned header has no "Home" link — the brand mark is the link
 	// home, so this is scoped to the header because the footer carries its own
 	// "Kody" brand link. The headline assertion goes with it, so the test
@@ -85,6 +88,7 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).toBeVisible()
 	await expect(page.getByTestId('account-menu')).toBeVisible()
 	await expect(page.getByTestId('org-switcher')).toHaveCount(0)
+	await waitForClientHydration(page)
 	await page.goto(`/@${primaryTestUser.username}/-/jobs`)
 	await waitForClientHydration(page)
 	const workspaceNav = page.getByRole('complementary', {
@@ -125,11 +129,42 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(page.getByRole('region', { name: 'Session' })).toHaveCount(0)
 	await waitForClientHydration(page)
 	await page.getByTestId('account-menu').click()
-	await page
-		.getByTestId('account-menu-panel')
-		.getByRole('menuitem', { name: 'Log out' })
-		.click()
+	// Hold the new document so a deferred read on the old account page
+	// would have a chance to redirect back to /account after sign-out.
+	let releaseLogin!: () => void
+	const held = new Promise<void>((resolve) => {
+		releaseLogin = resolve
+	})
+	await page.route(
+		'**/login',
+		async (route) => {
+			await held
+			await route.continue()
+		},
+		{ times: 1 },
+	)
+	try {
+		// Start observing before the click. Locator assertions wait for the
+		// pending document navigation to finish.
+		await Promise.all([
+			page.waitForFunction(
+				() =>
+					!document.querySelector('[data-testid="account-menu"]') &&
+					!!document.querySelector('[role="status"][aria-label="Loading"]'),
+				undefined,
+				// WebKit pauses animation frames while the login response is held.
+				{ polling: 50 },
+			),
+			page
+				.getByTestId('account-menu-panel')
+				.getByRole('menuitem', { name: 'Log out' })
+				.click({ noWaitAfter: true }),
+		])
+	} finally {
+		releaseLogin()
+	}
 	await expect(page).toHaveURL(/\/login$/)
+	await waitForClientHydration(page)
 	// The redesigned login screen renders without the site header, so the
 	// logged-out state shows the auth card instead of a header "Log in" link.
 	await expect(
@@ -145,6 +180,7 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).not.toBeVisible()
 
 	await page.goto('/privacy')
+	await waitForClientHydration(page)
 	await expect(page.getByRole('heading', { name: 'Privacy' })).toBeVisible()
 	await expect(
 		page.getByRole('heading', { name: 'Connected accounts' }),
@@ -160,6 +196,7 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).toBeVisible()
 
 	await page.goto('/pricing')
+	await waitForClientHydration(page)
 	await expect(
 		page.getByRole('heading', { name: 'Free', exact: true }),
 	).toBeVisible()

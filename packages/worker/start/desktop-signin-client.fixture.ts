@@ -94,11 +94,13 @@ export function desktopSignInClient(source?: string) {
 		transport,
 		approve,
 		mode,
+		cookies,
 	}: {
 		origin: string
 		transport: Transport
 		approve: (url: URL) => Promise<string>
 		mode: 'login' | 'signup'
+		cookies: Map<string, Cookie>
 	}) => {
 		let cookie: Cookie | undefined
 		let browserError: unknown
@@ -112,8 +114,14 @@ export function desktopSignInClient(source?: string) {
 			webContents: {
 				session: {
 					cookies: {
+						get: async ({ url }: { url: string }) =>
+							[...cookies.values()].filter((entry) => entry.url === url),
+						remove: async (url: string, name: string) => {
+							if (cookies.get(name)?.url === url) cookies.delete(name)
+						},
 						set: (value: Cookie) => {
 							cookie = value
+							cookies.set(value.name, value)
 						},
 					},
 				},

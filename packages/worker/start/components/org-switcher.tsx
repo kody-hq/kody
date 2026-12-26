@@ -41,7 +41,7 @@ import {
 	orgRoleLabel,
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { signOut } from '#start/server/security-mutations'
 import {
 	colors,
@@ -52,16 +52,15 @@ import {
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const preview = useContext(AccountPickerPreview)
-	const queryClient = useQueryClient()
 	const logout = useServerFn(signOut)
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const mutation = useMutation({
 		mutationFn: () => logout({ data: { expectedActor: actorKey } }),
-		onSuccess: async ({ location }) => {
-			await queryClient.cancelQueries()
-			queryClient.clear()
-			if (location === '/login') window.location.assign(location)
-			else navigateAfterAccountChange(location)
+		onSuccess: ({ location }) => {
+			navigateAfterAccountChange(
+				location,
+				location === '/login' ? 'apps' : 'all',
+			)
 		},
 	})
 	const button = (

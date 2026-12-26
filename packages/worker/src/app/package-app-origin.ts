@@ -5,6 +5,10 @@ import { isPackageAppAdmissionSnapshotFresh } from '#worker/package-runtime/pack
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppIdentity } from '@kody-internal/shared/runtime-worker.ts'
+import {
+	isPackageAppFrameRequest,
+	packageAppFrame,
+} from '#app/package-app-frame.ts'
 import { html } from 'remix/html-template'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { renderKodyHostPage } from '#app/package-app-host-page.ts'
@@ -109,6 +113,8 @@ import {
 } from '#app/package-app-visit-authorization.ts'
 import {
 	createPackageAppSessionCookie,
+	isFrameFromKody,
+	isPackageAppFrameRevoked,
 	readPackageAppSession,
 } from '#app/package-app-session.ts'
 import {
@@ -402,6 +408,17 @@ function createPackageAppSessionRequiredResponse(input: {
 	const message = input.handoffPresented
 		? 'Kody could not complete the session handoff. The link may have expired or already been used.'
 		: 'Hosted package apps run on their own domain and need a Kody handoff before they can load.'
+	if (input.request.headers.get('Sec-Fetch-Dest') === 'iframe') {
+		// A blocked third-party cookie cannot be fixed with a link that tries
+		// to navigate this sandbox back to Kody.
+		return new Response(
+			'This app couldn’t sign you in here. Use “Open in browser” above.',
+			{
+				status: 403,
+				headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' },
+			},
+		)
+	}
 	if (wantsJson(input.request)) {
 		return Response.json(
 			{
@@ -892,8 +909,9 @@ async function handleAppOriginPackageAppPath(input: {
 	url: URL
 	packagePath: PackageAppPath
 	packageAppOrigin: string
+	embedded: boolean
 }) {
-	const { request, env, url, packagePath, packageAppOrigin } = input
+	const { request, env, url, packagePath, packageAppOrigin, embedded } = input
 
 	// Resolve retired slugs before minting a handoff bound to the URL slug.
 	// The 308 stays on the app origin.
@@ -915,7 +933,8 @@ async function handleAppOriginPackageAppPath(input: {
 					}),
 			}),
 	)
-	if (retiredRedirect) return retiredRedirect
+	if (retiredRedirect)
+		return embedded ? packageAppFrame(url, 'unavailable') : retiredRedirect
 
 	const hostOrg = await pushServerTiming(serverTiming, 'org', () =>
 		resolvePackageAppOrgOwnerByHandle({
@@ -962,6 +981,9 @@ async function handleAppOriginPackageAppPath(input: {
 			: false
 
 	if (!user || !org || !canExecute) {
+		// Every frame starts with a fresh handoff for the active Kody account.
+		// Even a public host may still have a previous account's frame cookie.
+		if (embedded) return packageAppFrame(url, 'unavailable')
 		// A session-gated app has no anonymous page. Login stays on the app
 		// origin and returns the visitor to this path, so an expired owner
 		// session can still hand off. It does not reveal whether the package
@@ -994,6 +1016,7 @@ async function handleAppOriginPackageAppPath(input: {
 			personId: user.mcpUser.userId,
 		}))
 	) {
+		if (embedded) return packageAppFrame(url, 'approval')
 		return packageAppRunConsentResponse({
 			request,
 			baseUrl: url.origin,
@@ -1038,7 +1061,8 @@ async function handleAppOriginPackageAppPath(input: {
 	}
 
 	const parsedSession = await readParsedAuthSession(request)
-	if (!parsedSession) {
+	if (!parsedSession?.sessionId) {
+		if (embedded) return packageAppFrame(url, 'unavailable')
 		return await redirectToLoginWhenUnauthenticated(request, env)
 	}
 
@@ -1051,6 +1075,13 @@ async function handleAppOriginPackageAppPath(input: {
 				stableUserId: user.mcpUser.userId,
 				username: packagePath.username,
 				kodyId: handoffKodyId,
+				...(embedded && {
+					frame: {
+						origin: target.origin,
+						sessionId: parsedSession.sessionId,
+						activationId: parsedSession.activationId ?? parsedSession.sessionId,
+					},
+				}),
 			},
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
 				rememberMe: parsedSession.session.rememberMe,
@@ -1058,7 +1089,9 @@ async function handleAppOriginPackageAppPath(input: {
 			}),
 		}),
 	)
-	return redirectResponse({ location: target.toString(), status: 302 })
+	return embedded
+		? packageAppFrame(url, target)
+		: redirectResponse({ location: target.toString(), status: 302 })
 }
 
 /**
@@ -1591,11 +1624,14 @@ async function servePackageAppForSession(input: {
 				expected: {
 					username: packagePath.username,
 					kodyId: packagePath.kodyId,
+					...(request.headers.get('Sec-Fetch-Dest') === 'iframe' && {
+						frameOrigin: url.origin,
+					}),
 				},
 				now,
 			}),
 		)
-		if (claims) {
+		if (claims && !(await isPackageAppFrameRevoked(env, claims))) {
 			const hostOrg = await resolvePackageAppOrgOwnerByHandle({ env, handle })
 			const app =
 				hostOrg &&
@@ -1642,9 +1678,11 @@ async function servePackageAppForSession(input: {
 				status: 302,
 				setCookie: await createPackageAppSessionCookie({
 					env,
+					request,
 					session: {
 						stableUserId: claims.stableUserId,
 						username: claims.username,
+						...(claims.frame && { frame: claims.frame }),
 					},
 					slug: packagePath.kodyId,
 					secure: isSecureRequest(request),
@@ -1655,6 +1693,34 @@ async function servePackageAppForSession(input: {
 		}
 	}
 
+	// A rejected frame launch must never resume an earlier account's visit.
+	const rejectedFrame =
+		handoffToken !== null && request.headers.get('Sec-Fetch-Dest') === 'iframe'
+	const parsedSession = rejectedFrame
+		? null
+		: await pushServerTiming(serverTiming, 'appSession', () =>
+				readPackageAppSession({
+					request,
+					env,
+					slug: packagePath.kodyId,
+				}),
+			)
+	// If the browser blocked the frame cookie, offer the browser link even
+	// when the public app could otherwise open anonymously.
+	if (rejectedFrame || (!parsedSession && isFrameFromKody(request, env))) {
+		return createPackageAppSessionRequiredResponse({
+			env,
+			request,
+			appOriginUrl: buildAppOriginEntryUrl({
+				env,
+				appBaseUrl,
+				packagePath,
+				url,
+			}),
+			handoffPresented: rejectedFrame,
+		})
+	}
+
 	// A token that reaches here is stale, forged, or for another package, so
 	// it is still worthless, but it is still an internal auth artifact, and
 	// package code has no business seeing one. Serve the request as if it
@@ -1662,13 +1728,6 @@ async function servePackageAppForSession(input: {
 	const servedRequest = url.searchParams.has(packageAppHandoffQueryParam)
 		? new Request(withoutHandoffToken(url), request)
 		: request
-	const parsedSession = await pushServerTiming(serverTiming, 'appSession', () =>
-		readPackageAppSession({
-			request,
-			env,
-			slug: packagePath.kodyId,
-		}),
-	)
 	const secure = isSecureRequest(request)
 	// An agent's session is checked live on every request: a ticket carries
 	// no credential, and profile grants and token scopes can change any time.
@@ -1684,6 +1743,7 @@ async function servePackageAppForSession(input: {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
 				},
+				embedded: Boolean(parsedSession.session.frame),
 				secure,
 			}),
 		)
@@ -1775,6 +1835,7 @@ async function servePackageAppForSession(input: {
 			host: url.host,
 			slug: packagePath.kodyId,
 			sessionIssuedAt: authorized.sessionIssuedAt,
+			embedded: Boolean(parsedSession?.session.frame),
 			grant: {
 				owner: authorized.owner,
 				visitor: authorized.visitor,
@@ -2436,6 +2497,22 @@ async function dispatchPackageAppOriginRequest(
 	}
 
 	const packageAppOrigin = getPackageAppBaseUrl({ env })
+	const embedded =
+		!requestHost &&
+		!!packagePath &&
+		url.searchParams.get('__kody_embed') === '1'
+	if (embedded) {
+		if (
+			!packageAppOrigin ||
+			!isPackageAppFrameRequest(request) ||
+			!packagePath.openHandoff ||
+			packagePath.restPath !== '/' ||
+			url.searchParams.size !== 1
+		) {
+			return packageAppFrame(url, 'unavailable')
+		}
+		url.searchParams.delete('__kody_embed')
+	}
 	if (!packageAppOrigin) return null
 
 	if (requestHost) {
@@ -2521,6 +2598,7 @@ async function dispatchPackageAppOriginRequest(
 	if (!packagePath) return null
 
 	return await handleAppOriginPackageAppPath({
+		embedded,
 		request,
 		env,
 		url,

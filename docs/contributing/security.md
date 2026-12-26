@@ -274,6 +274,140 @@ tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
 (`package-runtime/package-app-serve.ts`) also requires session username,
 subdomain label and path owner to match.
 
+**Workspace app frames.** The `/open?__kody_embed=1` endpoint accepts only a
+same-origin iframe GET. A scriptless Kody document restricts `frame-src` to the
+server-resolved hosted origin and `frame-ancestors` to Kody. The inner frame can
+use scripts, its own origin, forms and downloads. It cannot open popups or
+navigate the top window. The main app's CSP stays unchanged. Inline deployments
+keep document navigation.
+
+Each launch requires execute access and a fresh handoff for the active Kody
+account. Tabs in the same browser partition share the frame visit for that
+account, app and host. Changing accounts unmounts the previous frames. Public
+links without execute access open in the browser. A rejected frame handoff
+cannot resume a previous visit. The one-use handoff is bound to the frame's
+exact origin and requires an iframe request. Frame handoffs use v3 so older
+Workers reject them after a rollback. Ordinary browser links still use v2. The
+session and fast-path ticket use separate, signed `_frame` cookies with
+`HttpOnly; Secure; SameSite=None; Partitioned`. The exchange then expires the
+unpartitioned copy of the frame session. Browsers that ignore `Partitioned`
+retain no frame identity. The ordinary browser link still works. A frame
+session's cookie name includes a hash of the app and the active visit. A late
+response from an older visit cannot overwrite the new cookie. If two visits are
+still valid, the server requires a fresh handoff instead of choosing one by
+cookie order. Frame logout clears the frame cookies even when a visit has ended
+or the revocation lookup is unavailable.
+
+The server checks the frame's exact origin and request context. At exchange and
+on later requests, even on a ticket hit, it checks both the Kody sign-in and the
+active account visit against `revoked_auth_sessions`. Switching accounts ends
+the visit while keeping the sign-in available in the account picker. Switching
+back starts a fresh visit. Only the first request to end a visit can replace it.
+A new sign-in also ends the previous visit, including when Kody clears the old
+session to wait for a second factor. Adding another account keeps the current
+one active until verification succeeds. If a switch response is lost, the stale
+cookie can no longer sign in or renew. Reloading the sign-in or OAuth consent
+page offers the next attempt for that retired visit or saved account list. The
+person must still sign in or select a saved account. A successful retry ends the
+visit from the missing response and records its own visit in the same database
+write. The retry uses a new cookie name with a signed attempt number. It leaves
+the previous cookie alone because another tab may have reused that name after it
+expired. The [session reader](../../packages/worker/src/app/auth-session.ts)
+uses the latest signed visit start time. For visits starting in the same
+millisecond, it takes the last attempt for each original visit or saved list.
+Then a
+[fresh sign-in wins over an unrelated retry](../../packages/worker/src/app/auth-session-revocation.node.test.ts),
+even when the sign-in reuses a recovery cookie name. If the missing visit has
+already changed accounts, the retry is stale.
+
+Each
+[saved account list](../../packages/worker/src/app/account-switch-cookies.ts)
+has a signed ID and save time on the first row of the array. Older Workers can
+still
+[read and edit the array](../../packages/worker/src/app/account-switch-cookies.node.test.ts).
+Two tabs using the same list compete for one change. Signing in or selecting a
+saved account with no active account advances the claim in a separate cookie
+without rewriting the list. If a switch from an active account is interrupted, a
+recovered visit keeps a signed copy of its saved accounts. That visit uses its
+own copy even if an earlier response arrives late. If the visit expires first,
+Kody uses the latest saved list with an unexpired account. The save time comes
+from before the account change was recorded, so response order does not decide
+which list wins. Each saved sign-in keeps its original expiry. The
+[login page](../../e2e/browser-account-switch.spec.ts) offers the person a
+choice. The database checks the saved sign-in, account details and personal
+workspace membership in the same write that ends the current visit. If a
+[password reset or another change](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+invalidates the choice, the current visit stays open. An explicit sign-out still
+completes and leaves the other saved accounts available. After the write, Kody
+checks that the saved sign-in has at least one full second left to issue a
+cookie. Otherwise the browser returns to sign-in. Following an
+[account link from another origin](./architecture/authentication.md#account-targeted-web-links)
+requires confirmation before it can end an active visit.
+
+A device sign-in consumes its approval in the same transaction as the browser
+account change. If either write fails, the person can retry with the same
+approval.
+[Desktop app grants](../../packages/worker/start/server/desktop-package-app-session.ts)
+record the sign-in and the issuing visit. The
+[exchange checks both](../../packages/worker/start/server/desktop-session.node.test.ts)
+when consuming the grant. The desktop helper keeps that visit ID and cannot
+renew the session. An older grant without a visit ID is refused if the sign-in
+has any revocation record.
+
+Remember-me renewal keeps both IDs and the visit start time in a separate
+cookie. Clearing the sign-in also clears any renewal. While the original cookie
+exists, a renewal only extends the same person's current visit. If the original
+expires first, the renewal still has to pass all session checks. Signing out
+ends the visit and revokes the requested sign-ins in one write. Each ended visit
+also leaves a record under the sign-in ID so an
+[older Worker will refuse that sign-in after a rollback](../../packages/worker/src/app/auth-session-revocation.node.test.ts).
+Current Workers can still distinguish a new visit to a saved account from a
+visit that ended. [Chat](../../packages/worker/src/chat/access.ts) checks the
+sign-in and the opening visit before sending events or returning a waiting read,
+and every five seconds while streaming attachments. An older socket without a
+visit ID must reconnect after an account change.
+
+[Signing out of all accounts](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+revokes every signed visit, renewal and saved account the browser sends,
+including accounts held only in a recovery list. The same transaction follows
+pending sign-ins from each visit and each saved list, even if another account is
+now active. It cancels earlier retries and revokes those sign-ins so a
+[late response](../../e2e/browser-account-switch.spec.ts) cannot sign the
+browser back in.
+
+A
+[device code](../../packages/worker/src/app/account-device-sign-in.workers.test.ts)
+lasts five minutes. Before issuing one, Kody checks that the browser saved a
+signed cookie for sign-out. A redirect repeats the form without JavaScript. Two
+tabs starting at once can each set a cookie without replacing the other. They
+use the same group once they see both cookies. Neither cookie can sign anyone
+in. A code requested from a saved list still needs that list to finish.
+
+**Sign out of all accounts** retires every group the browser sends, cancels its
+pending and approved codes and revokes the sign-ins they issued in one
+transaction. A late request cannot add a code to a retired group. A five-minute
+sign-out cookie also stops an earlier redirect that had yet to reach the
+browser.
+
+The sign-out link lasts longer than the code. Kody keeps the browser, account
+and session IDs until sign-out or session expiry (seven days, or 30 with **Keep
+this browser signed in**). The browser cookie allows time to request and use the
+code plus the longest session lifetime. The original device request still
+expires from storage a day after the code expires. Clearing site data or losing
+these cookies can prevent Kody from linking a delayed response to this browser.
+Other browsers keep their own sign-ins.
+
+A tab waiting for a switch can still sign out of the account named in its signed
+cookie. That action leaves the new account alone. Other devices stay signed in.
+See the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
+before reverting these checks.
+
+Account changes notify other tabs to unload active and hidden frames. A sleeping
+tab that misses the notification cannot continue using the previous visit. A
+top-level visit starts from the normal app link without a token from the frame.
+Sign-in and consent stay outside the frame. If the app needs approval during the
+handoff, the frame tells the person to use **Open in browser**.
+
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response
 (author apps, proxied upstreams, platform `/-/` routes) runs through
@@ -354,8 +488,9 @@ enforces:
 
 Member upgrades without a package-app visit session
 [get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-The DO stores person id, session `issuedAt` and cookie expiry, org handle, app
-slug, and for `appOpenLink` visits credential kind, token id, scopes and profile
+The DO stores person id, session `issuedAt` and cookie expiry, org handle and
+app slug. Embedded visits also carry the Kody sign-in's revocation key. For
+`appOpenLink` visits it stores credential kind, token id, scopes and profile
 chain. Member sockets close with `1008`:
 
 - `session-expired`: the access alarm
@@ -376,9 +511,9 @@ chain. Member sockets close with `1008`:
   [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
   on apps and previews alike. For hosted apps, the one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
-  the same `authorizePackageAppVisitorForOrg` as HTTP. Within one alarm it
-  shares the app authorization for matching person, app, and credential, while
-  checking each visit's cookie timestamps separately.
+  which also checks for Kody sign-out on each embedded visit. Within one alarm
+  it shares the app authorization for matching person, app, and credential,
+  while checking each visit's cookie timestamps separately.
   [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
   logs and retries later instead of closing.
 
@@ -508,6 +643,12 @@ reset and change; login never re-checks length. Details:
 
 ## OAuth / MCP hardening
 
+- Clients that read `/oauth/authorize-info` should send its `expectedActor` back
+  as a form field when they POST to `/oauth/authorize`. Keep the empty string
+  when signed out. If the account changed, or a saved account cookie is present
+  and the field is missing,
+  [Kody returns 409](../../packages/worker/src/oauth-handlers.workers.test.ts).
+  Reload the consent page so the person can review the account again.
 - **PKCE:** `getPkceValidationError` (`oauth-handlers.ts`) rejects any
   `code_challenge_method` other than `S256` when a `code_challenge` is present
   (plain PKCE does not stop code interception). The provider is S256-only; keep
@@ -686,9 +827,9 @@ relitigate them.
   is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
   password change.
   - Sign-out revokes that session id server-side, so a copied cookie (or a copy
-    renewed under the same id) fails like an invalid one. Derived credentials
-    minted earlier (package-app sessions, open file-collaboration sockets) keep
-    their own short lifetimes.
+    renewed under the same id) fails like an invalid one. Embedded apps check
+    the same revocation record. Separate browser visits to package apps and open
+    file-collaboration sockets keep their own lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and

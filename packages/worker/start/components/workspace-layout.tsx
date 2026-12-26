@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { ReactNode } from 'react'
 import { routes } from '#universal/routes.ts'
 import { WorkspaceGuideContext, useWorkspaceGuide } from '../workspace-guide.ts'
 import { WorkspaceUploads } from './workspace-uploads.tsx'
@@ -7,8 +8,13 @@ import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { Outlet, useMatches } from '@tanstack/react-router'
 import { useShellData } from '../routes/__root.tsx'
+import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
-import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
+import { useAppLauncher } from '../app-launch.ts'
+import {
+	WorkspaceLayoutContext,
+	WorkspaceAppContext,
+} from '../workspace-layout-context.ts'
 import {
 	pageRail,
 	ShellNavigation,
@@ -31,34 +37,96 @@ import { renderIcon } from './icon.tsx'
 import { workspaceTextureCss } from '#universal/styles/style-primitives.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { organizationsWithSignupFallback } from '#universal/org-pages.ts'
-import { getSessionDisplayName } from '#client/session.ts'
+import { getSessionDisplayName, type SessionInfo } from '#client/session.ts'
 
-export function WorkspaceLayout() {
-	const rail = useWorkspaceRail()
+function WorkspaceProviders({
+	slug,
+	children,
+}: {
+	slug?: string
+	children: ReactNode
+}) {
+	return (
+		<WorkspaceLayoutContext value={true}>
+			{slug ? <WorkspaceApps slug={slug}>{children}</WorkspaceApps> : children}
+		</WorkspaceLayoutContext>
+	)
+}
+
+function WorkspaceApps({
+	slug,
+	children,
+}: {
+	slug: string
+	children: ReactNode
+}) {
+	const launcher = useAppLauncher(slug)
+	return <WorkspaceAppContext value={launcher}>{children}</WorkspaceAppContext>
+}
+
+export function WorkspaceRouteLayout() {
 	const { session } = useShellData()
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)
-	const guide = useWorkspaceGuide(
-		session?.username ?? '',
-		matches.at(-1)?.pathname ?? '',
-	)
-	const expanded = rail.expanded || Boolean(guide.step)
-	const canTour =
-		navigation?.rail === 'workspace' &&
-		session?.organizations?.some(
-			(org) =>
-				org.role !== null &&
-				(navigation.orgSlug ? org.slug === navigation.orgSlug : org.personal),
-		)
+	if (!navigation || !session) return <Outlet />
 	const chat = matches.some(
 		(match) =>
 			match.staticData.navigation?.item === 'chat' &&
 			match.staticData.navigation.rail === 'workspace',
 	)
-	const fullPanel =
-		chat ||
-		matches.some((match) => match.staticData.navigation?.item === 'files')
-	if (!navigation || !session) return <Outlet />
+	const app = matches.some(
+		(match) =>
+			match.staticData.navigation?.item === 'apps' &&
+			'app' in match.search &&
+			Boolean(match.search.app),
+	)
+	const files = matches.some(
+		(match) => match.staticData.navigation?.item === 'files',
+	)
+	return (
+		<WorkspaceLayout
+			session={session}
+			navigation={navigation}
+			pathname={matches.at(-1)?.pathname ?? ''}
+			panel={app ? 'app' : chat ? 'chat' : files ? 'files' : 'page'}
+		>
+			<Outlet />
+		</WorkspaceLayout>
+	)
+}
+
+export function WorkspaceLayout({
+	session,
+	navigation,
+	pathname,
+	panel,
+	as: Panel = 'main',
+	children,
+}: {
+	session: SessionInfo
+	navigation: MatchedPageNavigation
+	pathname: string
+	panel: 'app' | 'chat' | 'files' | 'page'
+	as?: 'main' | 'div'
+	children: ReactNode
+}) {
+	const rail = useWorkspaceRail()
+	const guide = useWorkspaceGuide(session.username, pathname)
+	const expanded = rail.expanded || Boolean(guide.step)
+	const memberOrg =
+		navigation.rail === 'workspace'
+			? session.organizations?.find(
+					(org) =>
+						org.role !== null &&
+						(navigation.orgSlug
+							? org.slug === navigation.orgSlug
+							: org.personal),
+				)
+			: undefined
+	const canTour = Boolean(memberOrg)
+	const chat = panel === 'chat'
+	const viewingApp = panel === 'app'
+	const fullPanel = panel !== 'page'
 	const shellRail = pageRail({ session, navigation })
 	const switcher = shellRail.workspaceSwitcher
 	// Pages outside an organization (account settings and the like) keep the
@@ -185,7 +253,7 @@ export function WorkspaceLayout() {
 	) : null
 	return (
 		<WorkspaceUploads>
-			<WorkspaceLayoutContext value={true}>
+			<WorkspaceProviders slug={memberOrg?.slug}>
 				<div
 					data-workspace-layout
 					data-workspace-files={fullPanel || undefined}
@@ -206,7 +274,8 @@ export function WorkspaceLayout() {
 						width: '100%',
 						[accountManagementNarrowMq]: {
 							gridTemplateColumns: 'minmax(0, 1fr)',
-							gridTemplateRows: 'auto 1fr',
+							gridTemplateRows: viewingApp ? 'minmax(0, 1fr)' : 'auto 1fr',
+							...(viewingApp ? { '& > aside': { display: 'none' } } : {}),
 						},
 					}}
 				>
@@ -634,8 +703,8 @@ export function WorkspaceLayout() {
 							</div>
 						</div>
 					</aside>
-					<main
-						id="main"
+					<Panel
+						id={Panel === 'main' ? 'main' : undefined}
 						tabIndex={-1}
 						data-workspace-panel
 						css={{
@@ -671,11 +740,11 @@ export function WorkspaceLayout() {
 					>
 						{session.guest ? <GuestBanner guest={session.guest} /> : null}
 						<WorkspaceGuideContext value={canTour ? guide : null}>
-							<Outlet />
+							{children}
 						</WorkspaceGuideContext>
-					</main>
+					</Panel>
 				</div>
-			</WorkspaceLayoutContext>
+			</WorkspaceProviders>
 		</WorkspaceUploads>
 	)
 }

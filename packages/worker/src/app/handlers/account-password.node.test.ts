@@ -4,6 +4,7 @@ import {
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
+import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
@@ -234,6 +235,14 @@ test('signed-in password change requires the current password, revokes MCP grant
 	expect(setCookie).toContain('kody_session=')
 	const newSession = await readSession(setCookie?.split(';', 1)[0] ?? '')
 	expect(newSession?.session.rememberMe).toBe(true)
+	// Frames opened before the password change still refer to the old visit.
+	expect(
+		await isAuthSessionRevoked(db, {
+			personId: oldSession!.session.stableUserId,
+			sessionId: oldSession!.sessionId!,
+			activationId: oldSession!.activationId ?? oldSession!.sessionId!,
+		}),
+	).toBe(true)
 	expect(
 		isCredentialInvalidatedByStoredPasswordChange({
 			issuedAtMs: oldSession?.issuedAt,

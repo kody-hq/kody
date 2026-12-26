@@ -11,7 +11,15 @@ import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { readMessagePreview } from './message-preview.ts'
 import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
-import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
+import {
+	createAuthCookie,
+	createAuthSessionId,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
+import {
+	endBrowserAccountActivation,
+	revokeAuthSessions,
+} from '#app/auth-session-revocation.ts'
 import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { chatTranscriptType } from '#universal/chat-protocol.ts'
@@ -34,6 +42,7 @@ import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.t
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { canReceiveChat, chatAccess, chatActor } from './access.ts'
+import { chatBrowserSession } from './browser-session.ts'
 import { ChatOutbox, chatTopics } from './outbox.ts'
 import { loadChatInbox } from './person-inbox.ts'
 import { chatRoomRpc } from './room-client.ts'
@@ -1747,7 +1756,13 @@ test('API token polls reject a revoked token even if its account still owns the 
 	expect(await canReceiveChat(env, proof, room_id)).toBe(false)
 })
 
-test.each(['room grant', 'stream grant', 'browser session'])(
+test.each([
+	'room grant',
+	'stream grant',
+	'browser session',
+	'initial visit',
+	'restored visit',
+])(
 	'a live browser loses its socket before delivery after revocation of the %s',
 	async (revoked) => {
 		const { invite, as, partner, org, room_id, room, event } = await setup()
@@ -1755,12 +1770,28 @@ test.each(['room grant', 'stream grant', 'browser session'])(
 		const ctx = as('partner')
 		const viewer = await chatAccess(ctx, room_id)
 		const request = ctx.callerContext.request!
-		const session = {
-			request,
-			sessionId: crypto.randomUUID(),
-			issuedAt: Date.now(),
-			expiresAt: Date.now() + 60_000,
+		setAuthSessionSecret(env.COOKIE_SECRET)
+		const sessionId = createAuthSessionId()
+		async function visit(activationId?: string) {
+			const cookie = await createAuthCookie(
+				{
+					stableUserId: partner.userId,
+					email: partner.email,
+					rememberMe: true,
+				},
+				true,
+				Date.now(),
+				sessionId,
+				activationId,
+			)
+			const http = new Request('https://kody.test/', {
+				headers: { Cookie: cookie.split(';')[0]! },
+			})
+			return { http, session: await chatBrowserSession(http, request) }
 		}
+		const { http, session } = await visit(
+			revoked === 'initial visit' ? undefined : createAuthSessionId(),
+		)
 		await expect(
 			room.openSession(await chatAccess(as('bot'), room_id), session),
 		).rejects.toThrow(/browser session/)
@@ -1784,9 +1815,37 @@ test.each(['room grant', 'stream grant', 'browser session'])(
 			const sent = await event('host', { type: 'send', text: 'Shared' })
 			await received
 			expect(messages).toContainEqual({ type: 'event', event: sent })
-			if (revoked === 'browser session') {
+			if (revoked === 'initial visit' || revoked === 'restored visit') {
+				const download = (proof: typeof session) =>
+					canReceiveChat(env, proof, room_id, [
+						'chat:download',
+						'chat:read_stream',
+					])
+				expect(await download(session)).toBe(true)
+				expect((await endBrowserAccountActivation(http, env)).status).toBe(
+					'ended',
+				)
+				const next = await visit(createAuthSessionId())
+				expect(await download(next.session)).toBe(true)
+				expect(await download(session)).toBe(false)
+			} else if (revoked === 'browser session') {
+				// A rollback record for an earlier visit leaves the saved sign-in
+				// available. A full sign-out must still disconnect this socket.
+				await env.APP_DB.prepare(
+					'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at, requires_visit_check) VALUES (?, ?, ?, 1)',
+				)
+					.bind(partner.userId, sessionId, session.expiresAt)
+					.run()
+				expect(await canReceiveChat(env, session, room_id)).toBe(true)
+				expect(
+					await canReceiveChat(
+						env,
+						{ ...session, activationId: undefined },
+						room_id,
+					),
+				).toBe(false)
 				await revokeAuthSessions(env.APP_DB, [
-					{ personId: partner.userId, sessionId: session.sessionId },
+					{ personId: partner.userId, sessionId },
 				])
 				expect(await canReceiveChat(env, session, room_id)).toBe(false)
 				expect(

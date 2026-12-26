@@ -13,14 +13,25 @@ import {
 import {
 	createAuthCookie,
 	readParsedAuthSession,
+	rememberedSessionMaxAgeMs,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
-import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
+import {
+	writeAddAccountIntent,
+	writeBackgroundAccounts,
+} from '#app/account-switch-cookies.ts'
+import {
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from '#app/auth-session-revocation.ts'
+import { signOutBrowserAccount } from '#app/browser-account-switch.ts'
+import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	decideDeviceAuthorizationForPerson,
 	lookupDeviceAuthorization,
 } from '#worker/oauth-device/verification.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
+import * as deviceStore from '#worker/oauth-device/store.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { accountDeviceSignInPath } from '#universal/oauth-paths.ts'
@@ -63,6 +74,7 @@ async function startOnLimitedBrowser(
 		redirectTo?: string
 		rememberMe?: boolean
 		cookie?: string
+		path?: string
 	} = {},
 ) {
 	const body = new URLSearchParams()
@@ -70,28 +82,62 @@ async function startOnLimitedBrowser(
 	if (input.rememberMe) body.set('rememberMe', 'on')
 	return startAccountDeviceSignIn({
 		env,
-		request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
-			method: 'POST',
-			headers: {
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-				'User-Agent': kindleUserAgent,
-				'CF-Connecting-IP': input.ip ?? freshIp(),
-				...(input.cookie ? { Cookie: input.cookie } : {}),
+		request: new Request(
+			new URL(input.path ?? accountDeviceSignInPath, appOrigin),
+			{
+				method: 'POST',
+				headers: {
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+					'User-Agent': kindleUserAgent,
+					'CF-Connecting-IP': input.ip ?? freshIp(),
+					...(input.cookie ? { Cookie: input.cookie } : {}),
+				},
+				body,
+				cf: { city: 'Lehi', region: 'Utah', country: 'US' },
 			},
-			body,
-			cf: { city: 'Lehi', region: 'Utah', country: 'US' },
-		}),
+		),
 	})
 }
 
+function withCookies(cookie: string, response: Response | Array<string>) {
+	const pairs = new Map<string, string>()
+	for (const pair of cookie.split('; ')) {
+		if (pair) pairs.set(pair.split('=')[0]!, pair)
+	}
+	const lines = Array.isArray(response)
+		? response
+		: response.headers.getSetCookie()
+	for (const line of lines) {
+		const pair = line.split(';')[0]!
+		const name = pair.split('=')[0]!
+		if (line.includes('Max-Age=0')) pairs.delete(name)
+		else pairs.set(name, pair)
+	}
+	return [...pairs.values()].join('; ')
+}
+
 async function started(input: Parameters<typeof startOnLimitedBrowser>[0]) {
-	const response = await startOnLimitedBrowser(input)
+	let cookie = input?.cookie ?? ''
+	let response = await startOnLimitedBrowser(input)
+	if (response.status === 307) {
+		cookie = withCookies(cookie, response)
+		response = await startOnLimitedBrowser({
+			...input,
+			cookie,
+			path: response.headers.get('Location')!,
+		})
+	}
 	expect(response.status).toBe(303)
 	expect(response.headers.get('Location')).toBe('/login/device')
-	const cookie = response.headers.get('Set-Cookie')?.split(';')[0] ?? ''
-	expect(cookie).toMatch(/^__Host-kody_account_device=/)
-	return cookie
+	const device = withCookies(cookie, response)
+		.split('; ')
+		.filter((pair) => pair.startsWith('__Host-kody_account_device'))
+	const code = device.find((pair) =>
+		pair.startsWith('__Host-kody_account_device='),
+	)
+	expect(code).toBeDefined()
+	return [code, ...device.filter((pair) => pair !== code)].join('; ')
 }
 
 function limitedRequest(cookie: string, ip = '198.51.100.40') {
@@ -243,6 +289,581 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 	expect(notice).toContain('Lehi, Utah, US')
 	delete mutableEnv.CLOUDFLARE_API_TOKEN
 	delete mutableEnv.CLOUDFLARE_ACCOUNT_ID
+})
+
+async function savedAccount() {
+	const account = { stableUserId: person.personId, email, rememberMe: true }
+	const saved = (
+		await writeBackgroundAccounts(limitedRequest(''), env.COOKIE_SECRET, [
+			{ ...account, issuedAt: Date.now(), lastActiveAt: Date.now() },
+		])
+	).split(';')[0]!
+	return { account, saved }
+}
+
+test.each(['pending', 'approved', 'retry'])(
+	'signing out of all accounts cancels only this browser’s device sign-in (%s)',
+	async (stage) => {
+		await clearApproveLimit()
+		const { saved, account } = await savedAccount()
+		const device = await started({ cookie: saved })
+		const cookie = device + '; ' + saved
+		const { userCode } = await pendingCode(cookie)
+		const other = await started({})
+		const { userCode: otherCode } = await pendingCode(other)
+		await decide(otherCode, 'approve', true)
+		if (stage !== 'pending') await decide(userCode, 'approve', true)
+		let poll = cookie
+		if (stage === 'retry') {
+			await replaceBrowserSession(limitedRequest(saved), env, account)
+			const interrupted = await handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			})
+			if (!(interrupted instanceof Response))
+				throw new Error('Expected a retry')
+			expect(interrupted.headers.get('Location')).toBe(accountDeviceSignInPath)
+			poll += '; ' + interrupted.headers.getSetCookie()[0]!.split(';')[0]
+		}
+		const signedOut = await signOutBrowserAccount(
+			limitedRequest(cookie),
+			env,
+			null,
+			true,
+		)
+		if (stage === 'pending')
+			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+				kind: 'not_found',
+			})
+		for (const remaining of [poll, device]) {
+			await expect(
+				handleAccountDeviceSignInDocument({
+					env,
+					request: limitedRequest(remaining),
+				}),
+			).resolves.toEqual({ refreshSeconds: null })
+		}
+		expect(signedOut.cookies).toContainEqual(
+			expect.stringMatching(/^__Host-kody_account_device=;.*Max-Age=0/i),
+		)
+		await expect(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(device),
+				error: null,
+			}),
+		).resolves.toMatchObject({ kind: 'none' })
+		const finished = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(other),
+		})
+		if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+		expect(finished.headers.get('Location')).toBe('/account')
+	},
+)
+
+test.each(['old list', 'new login retry', 'no list'])(
+	'a late device request stops after full sign-out (%s)',
+	async (stage) => {
+		await clearApproveLimit()
+		const { saved } = await savedAccount()
+		const device = await started({ cookie: saved })
+		// The sign-out request left before the device response reached this tab.
+		await signOutBrowserAccount(limitedRequest(saved), env, null, true)
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		let cookie = stage === 'no list' ? device : device + '; ' + saved
+		if (stage === 'new login retry') {
+			const retry = await retryInterruptedAccountChange(
+				limitedRequest(saved),
+				env,
+			)
+			expect(retry).toBeTruthy()
+			cookie += '; ' + retry!.split(';')[0]
+		}
+		await expect(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		).resolves.toEqual({ refreshSeconds: null })
+		await expect(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(device),
+				error: null,
+			}),
+		).resolves.toMatchObject({ kind: 'none' })
+	},
+)
+
+test('full sign-out can cancel a device request even with no saved accounts', async () => {
+	await clearApproveLimit()
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
+	await decide(userCode, 'approve', true)
+	await signOutBrowserAccount(limitedRequest(device), env, null, true)
+	await expect(
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(device) }),
+	).resolves.toEqual({ refreshSeconds: null })
+})
+
+test('a failed sign-out rolls back device cancellation with the saved accounts', async () => {
+	await clearApproveLimit()
+	const { saved } = await savedAccount()
+	const cookie = (await started({ cookie: saved })) + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	const replacement = (await started({ cookie })) + '; ' + saved
+	const next = await pendingCode(replacement)
+	await env.APP_DB.prepare(`CREATE TRIGGER fail_device_sign_out BEFORE INSERT ON revoked_auth_sessions
+		BEGIN SELECT RAISE(ABORT, 'sign-out failed'); END`).run()
+	try {
+		await expect(
+			signOutBrowserAccount(limitedRequest(replacement), env, null, true),
+		).rejects.toThrow(/sign-out failed/)
+	} finally {
+		await env.APP_DB.prepare('DROP TRIGGER fail_device_sign_out').run()
+	}
+	expect((await pendingCode(replacement)).userCode).toBe(next.userCode)
+	// The browser must not have been retired by the aborted transaction.
+	await pendingCode(await started({ cookie: replacement }))
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(cookie),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.headers.get('Location')).toBe('/account')
+})
+
+test('full sign-out stops a delayed check of an earlier approved code after a new code replaces it', async () => {
+	await clearApproveLimit()
+	const first = await started({})
+	const { userCode } = await pendingCode(first)
+	await decide(userCode, 'approve', true)
+	const delayed = limitedRequest(first)
+	const second = await started({ cookie: first })
+	const { userCode: secondCode } = await pendingCode(second)
+	const other = await started({})
+	const { userCode: otherCode } = await pendingCode(other)
+
+	await signOutBrowserAccount(limitedRequest(second), env, null, true)
+	await expect(
+		handleAccountDeviceSignInDocument({ env, request: delayed }),
+	).resolves.toEqual({ refreshSeconds: null })
+	await expect(decide(secondCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'not_found',
+	})
+	await expect(decide(otherCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'approved',
+	})
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(other),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.headers.get('Location')).toBe('/account')
+})
+
+test('full sign-out covers every code even when two tabs request replacements at once', async () => {
+	await clearApproveLimit()
+	const first = await started({})
+	const [second, third] = await Promise.all([
+		started({ cookie: first }),
+		started({ cookie: first }),
+	])
+	const pending = await Promise.all(
+		[first, second, third].map((cookie) => pendingCode(cookie)),
+	)
+	await signOutBrowserAccount(limitedRequest(third), env, null, true)
+	for (const { userCode } of pending)
+		await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+			kind: 'not_found',
+		})
+})
+
+test('two first requests share the browser before either tab receives a code', async () => {
+	await clearApproveLimit()
+	const [left, right] = await Promise.all([
+		startOnLimitedBrowser(),
+		startOnLimitedBrowser(),
+	])
+	for (const response of [left, right]) {
+		expect(response.status).toBe(307)
+		expect(response.headers.getSetCookie()).not.toContainEqual(
+			expect.stringMatching(/^__Host-kody_account_device=/),
+		)
+	}
+	const jar = withCookies(withCookies('', left), right)
+	const follow = (response: Response) =>
+		started({ cookie: jar, path: response.headers.get('Location')! })
+	const [first, second] = await Promise.all([follow(left), follow(right)])
+	const codes = await Promise.all([pendingCode(first), pendingCode(second)])
+	const groups = await env.APP_DB.prepare(
+		'SELECT DISTINCT account_browser_id FROM oauth_device_authorizations WHERE user_code IN (?, ?)',
+	)
+		.bind(...codes.map(({ userCode }) => userCode.replace('-', '')))
+		.all()
+	expect(groups.results).toHaveLength(1)
+	expect(codes[0].userCode).not.toBe(codes[1].userCode)
+	await decide(codes[0].userCode, 'approve', true)
+	await signOutBrowserAccount(limitedRequest(second), env, null, true)
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(first),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+	await expect(
+		decide(codes[1].userCode, 'approve', true),
+	).resolves.toMatchObject({
+		kind: 'not_found',
+	})
+})
+
+test('sign-out covers the first tab even if its redirect ran before the second response arrived', async () => {
+	await clearApproveLimit()
+	const [left, right] = await Promise.all([
+		startOnLimitedBrowser(),
+		startOnLimitedBrowser(),
+	])
+	const first = await started({
+		cookie: withCookies('', left),
+		path: left.headers.get('Location')!,
+	})
+	const { userCode } = await pendingCode(first)
+	await decide(userCode, 'approve', true)
+	const second = await started({
+		cookie: withCookies(first, right),
+		path: right.headers.get('Location')!,
+	})
+	await signOutBrowserAccount(limitedRequest(second), env, null, true)
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(first),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+})
+
+test('a first redirect cannot issue a code without its cookie or after full sign-out', async () => {
+	const redirect = await startOnLimitedBrowser()
+	const path = redirect.headers.get('Location')!
+	const signedOut = await signOutBrowserAccount(
+		limitedRequest(''),
+		env,
+		null,
+		true,
+	)
+	const current = withCookies('', signedOut.cookies)
+	const late = withCookies(current, redirect)
+	for (const cookie of ['', late]) {
+		const result = await startOnLimitedBrowser({ cookie, path })
+		expect(result.status).toBe(303)
+		expect(result.headers.get('Location')).toBe(
+			'/login/device?error=invalid_request',
+		)
+		expect(result.headers.getSetCookie()).toEqual([])
+	}
+	const fresh = await started({ cookie: late })
+	await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+})
+
+test('full sign-out retires the browser before an in-flight replacement can insert', async () => {
+	const cookie = await started({})
+	let signedOut = ''
+	const insert = deviceStore.insertDeviceAuthorization
+	const paused = vi
+		.spyOn(deviceStore, 'insertDeviceAuthorization')
+		.mockImplementationOnce(async (db, row) => {
+			const result = await signOutBrowserAccount(
+				limitedRequest(cookie),
+				env,
+				null,
+				true,
+			)
+			signedOut = withCookies(cookie, result.cookies)
+			return insert(db, row)
+		})
+	try {
+		const result = await startOnLimitedBrowser({ cookie })
+		expect(paused).toHaveBeenCalled()
+		expect(result.headers.get('Location')).toBe(
+			'/login/device?error=invalid_request',
+		)
+		expect(result.headers.getSetCookie()).toEqual([])
+	} finally {
+		paused.mockRestore()
+	}
+	const fresh = await started({ cookie: signedOut })
+	await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+})
+
+test.each([false, true])(
+	'a delayed response can be revoked after the request is purged (remember = %s)',
+	async (rememberMe) => {
+		await clearApproveLimit()
+		const device = await started({ rememberMe })
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		const finished = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(device),
+		})
+		if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+		const session = finished.headers
+			.getSetCookie()
+			.find((value) => value.startsWith('__Host-kody_session='))!
+			.split(';')[0]!
+		const marker = device
+			.split('; ')
+			.filter((pair) => pair.includes('_browser'))
+			.join('; ')
+		using _clock = vi
+			.spyOn(Date, 'now')
+			.mockReturnValue(Date.now() + 2 * 86_400_000)
+		await deviceStore.purgeExpiredDeviceAuthorizations(env.APP_DB)
+		expect(
+			await env.APP_DB.prepare(
+				'SELECT 1 FROM oauth_device_authorizations WHERE user_code = ?',
+			)
+				.bind(userCode.replace('-', ''))
+				.first(),
+		).toBeNull()
+		const issued = await readParsedAuthSession(limitedRequest(session))
+		if (!issued?.sessionId || !issued.issuedAt)
+			throw new Error('Expected an issued session')
+		const remaining = await env.APP_DB.prepare(
+			'SELECT expires_at FROM account_device_session_links WHERE session_id = ?',
+		)
+			.bind(issued.sessionId)
+			.first<number>('expires_at')
+		const expectedDays = rememberMe ? 30 : 7
+		expect(remaining).toBe(
+			Math.ceil(issued.issuedAt / 1000) + expectedDays * 86400,
+		)
+		const independent = await createAuthCookie(
+			{ stableUserId: person.personId, email, rememberMe: false },
+			true,
+		)
+		await signOutBrowserAccount(
+			limitedRequest(marker + '; ' + independent.split(';')[0]),
+			env,
+			person.personId,
+			true,
+		)
+		expect(
+			(await readLiveAuthSession(limitedRequest(session), env)).parsed,
+		).toBeNull()
+		expect(
+			await env.APP_DB.prepare(
+				'SELECT 1 FROM account_device_session_links WHERE session_id = ?',
+			)
+				.bind(issued.sessionId)
+				.first(),
+		).toBeNull()
+	},
+)
+
+test('a marker left after the code cookie clears can cancel requests but cannot sign in', async () => {
+	await clearApproveLimit()
+	const response = await startOnLimitedBrowser()
+	const [marker] = response.headers.getSetCookie()
+	expect(marker).toMatch(/^__Host-kody_account_device_browser_/)
+	expect(Number(marker!.match(/Max-Age=(\d+)/)?.[1])).toBeGreaterThan(
+		rememberedSessionMaxAgeMs / 1000 + 300,
+	)
+	for (const flag of ['HttpOnly', 'SameSite=Lax', 'Path=/', 'Secure'])
+		expect(marker).toContain(flag)
+	const browserOnly = marker!.split(';')[0]!
+	const code = await startOnLimitedBrowser({
+		cookie: browserOnly,
+		path: response.headers.get('Location')!,
+	})
+	expect(code.headers.getSetCookie()[0]).toContain('Max-Age=300;')
+	const first = code.headers.getSetCookie()[0]!.split(';')[0]!
+	const { userCode } = await pendingCode(first)
+	await expect(
+		loadAccountDeviceSignInView({
+			env,
+			request: limitedRequest(browserOnly),
+			error: null,
+		}),
+	).resolves.toMatchObject({ kind: 'none' })
+	await decide(userCode, 'approve', true)
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(browserOnly),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+	const signedOut = await signOutBrowserAccount(
+		limitedRequest(browserOnly),
+		env,
+		null,
+		true,
+	)
+	expect(signedOut.cookies).toContainEqual(
+		expect.stringMatching(
+			/^__Host-kody_account_device_browser_.+=;.*Max-Age=0/i,
+		),
+	)
+	await expect(
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(first) }),
+	).resolves.toEqual({ refreshSeconds: null })
+})
+
+test('a replacement inherits an older code even when neither request has the browser marker', async () => {
+	await clearApproveLimit()
+	const first = (await started({})).split(';')[0]!
+	const { userCode } = await pendingCode(first)
+	// An account row written by the previous Worker has no browser ID.
+	const legacy = await env.APP_DB.prepare(
+		"UPDATE oauth_device_authorizations SET account_browser_id = NULL WHERE kind = 'account' AND user_code = ?",
+	)
+		.bind(userCode.replace('-', ''))
+		.run()
+	expect(legacy.meta.changes).toBe(1)
+	const second = (await started({ cookie: first })).split(';')[0]!
+	await signOutBrowserAccount(limitedRequest(second), env, null, true)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'not_found',
+	})
+})
+
+test.each(['original', 'replacement'])(
+	'full sign-out revokes a completed sign-in before its response arrives (%s code)',
+	async (stage) => {
+		await clearApproveLimit()
+		const device = await started({})
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		const finished = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(device),
+		})
+		if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+		const session = finished.headers
+			.getSetCookie()
+			.find((value) => value.startsWith('__Host-kody_session='))
+		expect(session).toBeDefined()
+		const { saved } = await savedAccount()
+		const current =
+			stage === 'replacement' ? await started({ cookie: device }) : device
+		await signOutBrowserAccount(
+			limitedRequest(current + '; ' + saved),
+			env,
+			null,
+			true,
+		)
+		const live = await readLiveAuthSession(
+			limitedRequest(session!.split(';')[0]!),
+			env,
+		)
+		expect(live.parsed).toBeNull()
+	},
+)
+
+test('a stale saved-account choice leaves the device approval available for a fresh attempt', async () => {
+	await clearApproveLimit()
+	const { saved, account } = await savedAccount()
+	const device = await started({ cookie: saved })
+	const cookie = device + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	// A competing sign-in commits but its response never reaches the device.
+	expect(
+		await replaceBrowserSession(limitedRequest(saved), env, account),
+	).not.toBeNull()
+	const interrupted = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(cookie),
+	})
+	expect((await pendingCode(cookie)).userCode).toBe(userCode)
+	if (!(interrupted instanceof Response))
+		throw new Error('Expected another attempt')
+	expect(interrupted.headers.get('Location')).toBe(accountDeviceSignInPath)
+	const retry = interrupted.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_account_retry='))
+	expect(retry).toBeTruthy()
+	const retried = limitedRequest(cookie + '; ' + retry!.split(';')[0])
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: retried,
+	})
+	if (!(finished instanceof Response))
+		throw new Error('Expected a successful redirect')
+	expect(finished.headers.get('Location')).toBe('/account')
+	expect(finished.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^__Host-kody_session_retry_1=/),
+	)
+	expect(
+		await handleAccountDeviceSignInDocument({ env, request: retried }),
+	).toEqual({ refreshSeconds: null })
+})
+
+test.each([false, true])(
+	'failure to save a revocation link rolls back approval (saved account = %s)',
+	async (withAccount) => {
+		await clearApproveLimit()
+		const saved = withAccount ? (await savedAccount()).saved : ''
+		const cookie = [await started({ cookie: saved }), saved]
+			.filter(Boolean)
+			.join('; ')
+		const { userCode } = await pendingCode(cookie)
+		await decide(userCode, 'approve', true)
+		const finish = () =>
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			})
+		await env.APP_DB.prepare(`CREATE TRIGGER fail_device_link BEFORE INSERT ON account_device_session_links
+		BEGIN SELECT RAISE(ABORT, 'link failed'); END`).run()
+		try {
+			await expect(finish()).rejects.toThrow(/link failed/)
+		} finally {
+			await env.APP_DB.prepare('DROP TRIGGER fail_device_link').run()
+		}
+		expect((await pendingCode(cookie)).userCode).toBe(userCode)
+		const result = await finish()
+		if (!(result instanceof Response)) throw new Error('Expected a redirect')
+		expect(result.headers.get('Location')).toBe('/account')
+	},
+)
+
+test('a failed device approval write rolls back the account change too', async () => {
+	await clearApproveLimit()
+	const { saved } = await savedAccount()
+	const cookie = (await started({ cookie: saved })) + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	const finish = () =>
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) })
+	await env.APP_DB.prepare(`CREATE TRIGGER fail_device_consumption BEFORE UPDATE OF status ON oauth_device_authorizations
+		WHEN NEW.status = 'consumed' BEGIN SELECT RAISE(ABORT, 'consumption failed'); END`).run()
+	try {
+		await expect(finish()).rejects.toThrow(/consumption failed/)
+	} finally {
+		await env.APP_DB.prepare('DROP TRIGGER fail_device_consumption').run()
+	}
+	expect((await pendingCode(cookie)).userCode).toBe(userCode)
+	const completions = await Promise.all([finish(), finish()])
+	const winners = completions.filter(
+		(value): value is Response => value instanceof Response,
+	)
+	expect(winners).toHaveLength(1)
+	const result = winners[0]!
+	expect(result.headers.get('Location')).toBe('/account')
+	const session = result.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_session='))
+	expect(session).toBeDefined()
+	const live = await readLiveAuthSession(
+		limitedRequest(session!.split(';')[0]!),
+		env,
+	)
+	expect(live.parsed?.session.stableUserId).toBe(person.personId)
 })
 
 test('remember-me on the asking browser carries into the session', async () => {
@@ -427,7 +1048,15 @@ test('starting is limited per network and refused cross-origin', async () => {
 	for (let i = 0; i < accountDeviceStartRateLimit.maxRequests; i += 1) {
 		await started({ ip })
 	}
-	const limited = await startOnLimitedBrowser({ ip })
+	// The redirect confirms the cookie. Only the POST that asks the
+	// database for a code uses the network's allowance.
+	const firstVisit = await startOnLimitedBrowser({ ip })
+	expect(firstVisit.status).toBe(307)
+	const limited = await startOnLimitedBrowser({
+		ip,
+		path: firstVisit.headers.get('Location')!,
+		cookie: withCookies('', firstVisit),
+	})
 	expect(limited.headers.get('Location')).toBe(
 		'/login/device?error=rate_limited',
 	)

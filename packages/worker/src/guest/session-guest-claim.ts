@@ -1,4 +1,5 @@
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { appendSessionCookies } from '#app/auth-session.ts'
 import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import {
 	isGuestEmail,
@@ -12,7 +13,7 @@ export async function handleSessionGuestClaim(request: Request, env: Env) {
 		'Cache-Control': 'private, no-store',
 		'Referrer-Policy': 'no-referrer',
 	})
-	if (setCookie) headers.set('Set-Cookie', setCookie)
+	appendSessionCookies(headers, setCookie)
 	if (
 		user &&
 		!user.accountDeleting &&

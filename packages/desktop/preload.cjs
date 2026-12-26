@@ -35,6 +35,7 @@ if (process.isMainFrame && location.origin === origin) {
 				}
 			: {}),
 		apps: {
+			embedded: true,
 			install: (app) => ipcRenderer.invoke('kody:package-apps', 'install', app),
 			list: () => ipcRenderer.invoke('kody:package-apps', 'list'),
 			uninstall: (app) =>

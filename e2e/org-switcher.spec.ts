@@ -105,11 +105,22 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 					.filter((icon) => icon.getClientRects().length)
 					.map((icon) => {
 						const box = icon.getBoundingClientRect()
-						return box.left + box.width / 2 - center
+						return [
+							icon.getAttribute('data-icon'),
+							box.left + box.width / 2 - center,
+						]
 					})
+					.sort()
 			}),
 		)
-		.toEqual([0, 0, 0, 0, 0])
+		.toEqual([
+			['apps', 0],
+			['book', 0], // Library
+			['book', 0], // Documentation
+			['search', 0],
+			['shield', 0],
+			['sidebar-expand', 0],
+		])
 	const last = tiles.getByRole('link', { name: new RegExp(beta) })
 	await last.click()
 	await expect(page).toHaveURL(`/@${beta}/-/library`)

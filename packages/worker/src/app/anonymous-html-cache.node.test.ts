@@ -36,6 +36,8 @@ test.each([
 	'__Host-kody_session',
 	'kody_accounts',
 	'__Host-kody_accounts',
+	'kody_accounts_retry_1',
+	'__Host-kody_accounts_retry_20',
 	'kody_add_account',
 	'__Host-kody_add_account',
 ])('anonymous HTML is not shared with a %s cookie', (name) => {
@@ -88,6 +90,33 @@ test('anonymous marketing HTML is cacheable only without a session', () => {
 		['/account', { policy: undefined }],
 		['/', { session: { id: 'user-1' } }],
 		['/', { request: request('https://example.com/', 'kody_session=stale') }],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'kody_session_renewal=renewed',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_1=recovered',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_2_renewal=renewed',
+				),
+			},
+		],
 		['/', { responseSetsCookie: true }],
 	]
 	for (const [pathname, overrides] of privateCases) {

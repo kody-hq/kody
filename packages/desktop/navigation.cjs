@@ -7,6 +7,25 @@ function isAppUrl(value) {
 		return false
 	}
 }
+// A browser request for a workspace app always starts with a fresh /open
+// visit. Never forward a handoff token or an embedded launch request.
+function isBrowserAppLaunch(value, origin = appOrigin) {
+	try {
+		const url = new URL(value)
+		return (
+			url.origin === origin &&
+			!url.username &&
+			!url.password &&
+			!url.search &&
+			!url.hash &&
+			/^\/@[a-z0-9-]+\/packages\/[a-z0-9]+(?:-[a-z0-9]+)*\/open$/.test(
+				url.pathname,
+			)
+		)
+	} catch {
+		return false
+	}
+}
 function isExternalUrl(value) {
 	try {
 		const url = new URL(value)
@@ -40,4 +59,10 @@ function isNavigationUrl(value) {
 		return false
 	}
 }
-module.exports = { appOrigin, isAppUrl, isExternalUrl, isNavigationUrl }
+module.exports = {
+	appOrigin,
+	isAppUrl,
+	isBrowserAppLaunch,
+	isExternalUrl,
+	isNavigationUrl,
+}

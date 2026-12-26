@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import * as oauthBinding from '#worker/profiles/oauth-binding.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	type AuthRequest,
@@ -24,6 +25,7 @@ import {
 	readAuthSessionResult,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import { writeVisitAccounts } from '#app/account-switch-cookies.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
 import {
@@ -629,6 +631,7 @@ test('authorize info, denial, approval, and default scopes follow the OAuth work
 	expect(successResponse.status).toBe(200)
 	await expect(successResponse.json()).resolves.toEqual({
 		ok: true,
+		expectedActor: '',
 		client: {
 			id: baseClient.clientId,
 			name: baseClient.clientName,
@@ -3198,6 +3201,80 @@ test('authorize recovers when a pre-hydration submit clobbers the OAuth query', 
 	})
 })
 
+test.for([true, false])(
+	'direct OAuth clients can return the reviewed actor with only a recovery list (signed in: %s)',
+	async (signedIn) => {
+		const actorEmail = `consent-${crypto.randomUUID()}@example.test`
+		await seedWorkerUser(actorEmail)
+		const completion = completingWith(
+			'https://example.com/callback?code=approved',
+		)
+		const bindings = createEnv(
+			createHelpers({
+				completeAuthorization: completion,
+				parseAuthRequest: async () => ({
+					...baseAuthRequest,
+					scope: ['profile'],
+				}),
+			}),
+			env.APP_DB,
+		)
+		const params = { ...baseAuthorizeParams, scope: 'profile' }
+		const url = exampleOAuthUrl('authorize-info', params)
+		const email = 'saved@example.com'
+		const now = Date.now()
+		const [, recovery] = await writeVisitAccounts(
+			new Request(url),
+			cookieSecret,
+			{ generation: 1 },
+			'b'.repeat(32),
+			[
+				{
+					email,
+					stableUserId: testStableUserIdFromEmail(email),
+					issuedAt: now,
+					lastActiveAt: now,
+					rememberMe: true,
+				},
+			],
+		)
+		const cookies = [getCookiePair(recovery!)]
+		if (signedIn) cookies.push(getCookiePair(await sessionCookie(actorEmail)))
+		const headers = { ...jsonAccept, Cookie: cookies.join('; ') }
+		const response = await handleAuthorizeInfo(
+			new Request(url, { headers }),
+			bindings,
+		)
+		expect(response.status).toBe(200)
+		const info = await response.json<{ expectedActor: string }>()
+		expect(info.expectedActor).toBe(
+			signedIn ? testStableUserIdFromEmail(actorEmail) : '',
+		)
+		const decision = signedIn
+			? { decision: 'approve' }
+			: { ...approveWithPassword, email: actorEmail }
+		const submit = (fields: Record<string, string>) =>
+			handleAuthorizeRequest(
+				formRequest(fields, headers, exampleOAuthUrl('authorize', params)),
+				bindings,
+			)
+		for (const fields of [
+			decision,
+			{ ...decision, expectedActor: testStableUserIdFromEmail(email) },
+		]) {
+			const refused = await submit(fields)
+			expect(refused.status).toBe(409)
+		}
+		expect(completion).not.toHaveBeenCalled()
+		const approved = await submit({
+			...decision,
+			expectedActor: info.expectedActor,
+		})
+		await expectApprovedRedirect(approved, callbackUri, { code: 'approved' })
+		expect(completion).toHaveBeenCalledTimes(1)
+	},
+)
+
 test('consent rejects a submission rendered for a different browser account', async () => {
 	const completion = completingWith('https://example.com/callback?code=test')
 	const bindings = createEnv(
@@ -3418,6 +3495,135 @@ test('website authorization binds org to the document query rather than the RPC 
 	expect(result.data.error).toMatch(/do not match/i)
 	expect(completion).not.toHaveBeenCalled()
 })
+
+test('reloading consent can recover a missing sign-in response without a detour through login', async () => {
+	const email = `retry-${crypto.randomUUID()}@example.test`
+	await seedWorkerUser(email)
+	const completeAuthorization = completingWith(
+		'https://example.com/callback?code=done',
+	)
+	const bindings = createEnv(
+		createHelpers({
+			completeAuthorization,
+			parseAuthRequest: async () => ({
+				...baseAuthRequest,
+				scope: ['profile'],
+			}),
+		}),
+		env.APP_DB,
+	)
+	const params = { ...baseAuthorizeParams, scope: 'profile' }
+	const reload = (cookie: string) =>
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', params), {
+				headers: { ...jsonAccept, Cookie: cookie },
+			}),
+			bindings,
+		)
+	const submit = async (cookie: string) => {
+		const request = formRequest(
+			{ ...approveWithPassword, email },
+			{ ...jsonAccept, Cookie: cookie },
+			'https://example.com/_serverFn/oauth',
+		)
+		return decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL(exampleOAuthUrl('authorize', params)),
+			formData: await request.clone().formData(),
+		})
+	}
+	const original = getCookiePair(await sessionCookie(email))
+	expect(
+		(await reload(original)).headers.getSetCookie().join(' '),
+	).not.toContain('kody_account_retry=')
+	const lost = await submit(original)
+	expect(lost.data.ok).toBe(true)
+	expect((await submit(original)).status).toBe(409)
+	const consent = await reload(original)
+	const retry = consent.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_account_retry='))
+	expect(retry).toBeDefined()
+	const recovered = await submit(original + '; ' + getCookiePair(retry!))
+	expect(recovered.data.ok).toBe(true)
+	expect(recovered.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^__Host-kody_session_retry_1=/),
+	)
+	expect(completeAuthorization).toHaveBeenCalledTimes(2)
+})
+
+test.each(['organization', 'scope', 'binding', 'completion'])(
+	'an inline login keeps its replacement session after an authorization failure during %s',
+	async (failure) => {
+		const email = `inline-${crypto.randomUUID()}@example.test`
+		await seedWorkerUser(email)
+		const scope = failure === 'scope' ? 'unsupported' : 'profile'
+		const completeAuthorization = completingWith(
+			'https://example.com/callback?code=unused',
+		)
+		if (failure === 'completion')
+			completeAuthorization.mockRejectedValueOnce(new Error('Grant failed'))
+		using lookup =
+			failure === 'binding'
+				? vi
+						.spyOn(oauthBinding, 'canApproveOAuthProfile')
+						.mockRejectedValueOnce(new Error('Lookup failed'))
+				: undefined
+		const bindings = createEnv(
+			createHelpers({
+				completeAuthorization,
+				parseAuthRequest: async () => ({ ...baseAuthRequest, scope: [scope] }),
+			}),
+			env.APP_DB,
+		)
+		const original = getCookiePair(await sessionCookie(email))
+		const request = formRequest(
+			{
+				...approveWithPassword,
+				email,
+				...(failure === 'organization' && { org: 'unavailable-team' }),
+				...(failure === 'binding' && { profile_id: crypto.randomUUID() }),
+			},
+			{ ...jsonAccept, Cookie: original },
+			'https://example.com/_serverFn/oauth',
+		)
+		const result = await decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL(
+				exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope }),
+			),
+			formData: await request.clone().formData(),
+		})
+		expect(result.data.ok).toBe(false)
+		if (failure === 'organization') {
+			expect(result.data.error).toContain('Organization unavailable')
+			expect(new URL(result.data.redirectTo!).searchParams.get('error')).toBe(
+				'invalid_request',
+			)
+		} else if (failure === 'completion' || failure === 'binding') {
+			if (lookup) expect(lookup).toHaveBeenCalledOnce()
+			expect(completeAuthorization).toHaveBeenCalledTimes(
+				failure === 'completion' ? 1 : 0,
+			)
+			expect(result.status).toBe(500)
+			expect(result.data.code).toBe('server_error')
+			expect(result.data.redirectTo).toBeUndefined()
+			expect(result.data.error).not.toContain('Grant failed')
+			expect(result.data.error).not.toContain('Lookup failed')
+		} else expect(result.data.error).toContain('Unsupported scopes')
+		const cookies = result.headers.getSetCookie()
+		const replacement = cookies.find((cookie) =>
+			cookie.startsWith('__Host-kody_session='),
+		)
+		expect(replacement).toBeTruthy()
+		expect(getCookiePair(replacement!)).not.toEqual(original)
+		expect(cookies).toContainEqual(
+			expect.stringMatching(/^__Host-kody_account_switch=/),
+		)
+	},
+)
 
 test('native inline 2FA reconnect resumes authorize rather than the RPC transport', async () => {
 	const authorizeUrl = exampleOAuthUrl('authorize', {

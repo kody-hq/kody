@@ -9,6 +9,8 @@
  * edge cache module serves the marketing policy's stale window itself.
  */
 
+import { hasSavedAccountCookie } from '#universal/account-switching.ts'
+
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
 
 /**
@@ -31,8 +33,11 @@ export const anonymousVisibilityGatedCacheControl = 'public, max-age=60'
 
 export function requestHasSessionCookie(request: Request): boolean {
 	const cookie = request.headers.get('Cookie') ?? ''
-	return /(?:^|;\s*)(?:__Host-)?kody_(?:session|accounts|add_account)=/.test(
-		cookie,
+	return (
+		hasSavedAccountCookie(cookie) ||
+		/(?:^|;\s*)(?:__Host-)?kody_(?:session(?:_retry_\d+)?(?:_renewal)?|add_account)=/.test(
+			cookie,
+		)
 	)
 }
 

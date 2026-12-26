@@ -27,8 +27,8 @@ const config: CapacitorConfig = {
 		// The app opens on conversations, not the marketing page.
 		appStartPath: '/account/chat',
 		// No allowNavigation: Capacitor trusts those hosts with the native bridge.
-		// Sign-in runs in the system browser (KodyAuthPlugin); every other origin
-		// opens in the phone's browser.
+		// Outside links open in the browser. Sandboxed package apps only run
+		// as subframes and never need bridge access.
 		errorPath: 'offline.html',
 	},
 }

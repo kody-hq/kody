@@ -230,6 +230,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
 	{
 		kind: 'user_columns',
+		table: 'account_device_session_links',
+		columns: ['person_id'],
+		includeInExport: false,
+		surface: 'account_device_session_links',
+		reason:
+			'Device sign-out keys expire with the issued session. Account deletion removes them.',
+	},
+	{
+		kind: 'user_columns',
 		table: 'oauth_org_access_lifecycle',
 		columns: ['person_id'],
 	},

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 /** @jsxRuntime automatic */
+import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
 import { BackLink } from './back-link.tsx'
 import { revealCurrentTab } from './reveal-current-tab.ts'
 import { useContext, type CSSProperties, type ReactNode } from 'react'
@@ -253,7 +254,12 @@ function PackageRepoChromeWithInstall(input: PackageRepoHeaderProps) {
 }
 
 function PackageRepoChrome(input: PackageRepoHeaderProps) {
-	const actions = renderPackageRepoActions(input.repoActions)
+	const launch = useWorkspaceAppLink(
+		input.username,
+		input.kodyId,
+		input.repoActions?.packageAppHref,
+	)
+	const actions = renderPackageRepoActions(input.repoActions, launch)
 	const backHref = input.viewerIsOwner
 		? orgResourcePath(input.username, 'repositories')
 		: withInstallOrg(routes.community.href(), input.installOrg)

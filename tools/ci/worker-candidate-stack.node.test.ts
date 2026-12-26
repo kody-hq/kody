@@ -487,7 +487,9 @@ test('candidate Artifacts requires its dedicated credential even with a deploy t
 test('release stacks can be provisioned but are outside automatic preview cleanup', () => {
 	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
 		expect(isPreviewProvisioningName(`${stack}-jobs-db`, stack)).toBe(true)
-		expect(() => assertPreviewResourceName(stack, 'worker')).toThrow()
+		expect(() => assertPreviewResourceName(stack, 'worker')).toThrow(
+			'Refusing to delete worker',
+		)
 	}
 })
 
@@ -556,6 +558,8 @@ test('a rehearsal after a rejected upload carries the dedicated token on its new
 				const versionId = live.get(name)!
 				return {
 					versionId,
+					supportsBrowserVisits:
+						name === candidateWorkerName(rehearsalStack, 'origin'),
 					hasUndeployedVersion: latest.get(name) !== versionId,
 					message: undefined,
 					commit: undefined,
@@ -593,6 +597,7 @@ test('a rehearsal after a rejected upload carries the dedicated token on its new
 			})
 			return runWorkerPromotion({
 				...target,
+				canRestoreOrigin: true,
 				async probe(phase) {
 					if (broken && phase === 'before') throw new Error('broken fixture')
 				},

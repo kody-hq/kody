@@ -575,9 +575,11 @@ html.is-settled {
 
 /*
  * Dialogs render outside the app frame, so the workspace gives them the
- * interface text size from the root. The compact scale below lowers it.
+ * interface text size from the root. A nested workspace only sets the scale
+ * inside its own interface, leaving the surrounding page unchanged.
  */
-:root:has([data-workspace-panel]) {
+:root:has(main[data-workspace-panel]),
+[data-app-interface]:has([data-workspace-panel]) {
 	--dialog-font-size: 0.9375rem;
 }
 
@@ -587,8 +589,8 @@ html.is-settled {
  * keeps the larger scale above. Public pages have no workspace panel.
  */
 @media (pointer: fine) {
-	:root:has([data-workspace-panel]),
-	:root:has([data-workspace-panel]) [data-app-interface] {
+	:root:has(main[data-workspace-panel]),
+	[data-app-interface]:has([data-workspace-panel]) {
 		--font-size-xs: 0.6875rem;
 		--font-size-sm: 0.75rem;
 		--font-size-base: 0.8125rem;
@@ -631,7 +633,7 @@ html.is-settled {
 		--button-font-lg: 550 0.8125rem/1.25rem;
 	}
 
-	:root:has([data-workspace-panel]) [data-app-interface] {
+	[data-app-interface]:has([data-workspace-panel]) {
 		font-size: var(--font-size-base);
 	}
 }
@@ -640,7 +642,8 @@ html.is-settled {
  * Form fields in the workspace follow its scale. Set on the root, not the
  * workspace panel, because dialogs and popovers render outside the panel.
  */
-:root:has([data-workspace-panel]) {
+:root:has(main[data-workspace-panel]),
+[data-app-interface]:has([data-workspace-panel]) {
 	--control-font-size: var(--font-size-base);
 	--control-line-height: 1.5;
 	--control-padding-y: var(--workspace-control-padding, 0.375rem);
@@ -648,7 +651,8 @@ html.is-settled {
 }
 
 @media (pointer: coarse) {
-	:root:has([data-workspace-panel]) {
+	:root:has(main[data-workspace-panel]),
+	[data-app-interface]:has([data-workspace-panel]) {
 		--control-font-size: 1rem;
 		--control-min-height: 44px;
 	}
@@ -831,14 +835,17 @@ body {
 	display: none;
 }
 @media (max-width: 600px) {
-	:root[data-kody-app]:has([data-app-tabs]) {
+	/* Reserve space before the phone loads its tab bar. */
+	:root[data-kody-app]:has([data-app-tabs-space]) {
 		--app-tabs-height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
 	}
 	:root[data-kody-app] [data-app-tabs] {
 		display: grid;
 	}
-	/* An open conversation or the keyboard needs the room more. */
-	:root[data-kody-app]:has([data-app-immersive='room']),
+	/* An open conversation, an app or the keyboard needs the room more. */
+	:root[data-kody-app]:has(
+			:is([data-app-immersive='room'], [data-app-immersive='app'])
+		),
 	:root[data-kody-app]:has(
 			:is(
 				textarea,
@@ -853,7 +860,10 @@ body {
 		) {
 		--app-tabs-height: 0px;
 	}
-	:root[data-kody-app]:has([data-app-immersive='room']) [data-app-tabs],
+	:root[data-kody-app]:has(
+			:is([data-app-immersive='room'], [data-app-immersive='app'])
+		)
+		[data-app-tabs],
 	:root[data-kody-app]:has(
 			:is(
 				textarea,

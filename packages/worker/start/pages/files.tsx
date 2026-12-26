@@ -127,7 +127,7 @@ import {
 	readFilePreview,
 	readPageLinkTitle,
 } from '#start/server/files'
-import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
+import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
 import { routes } from '#universal/routes.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
@@ -3762,6 +3762,8 @@ function WorkspaceRepoBrowser({
 	const selectedRepo = query.isError
 		? undefined
 		: repos.find((item) => item.kodyId === repo)
+	const appHref = selectedRepo?.appHref
+	const launch = useWorkspaceAppLink(owner, selectedRepo?.kodyId, appHref)
 	const tree = useQuery({
 		queryKey: ['workspace-repo-tree', actorKey, owner, repo],
 		enabled: !!selectedRepo,
@@ -3948,16 +3950,14 @@ function WorkspaceRepoBrowser({
 					opened: folder ? undefined : active,
 					actions: selectedRepo && (
 						<>
-							{selectedRepo.hasApp && (
+							{appHref && (
 								<Button
 									variant="secondary"
 									size="lg"
 									css={button}
 									reloadDocument
-									href={buildPackageAppOpenPath({
-										username: owner,
-										kodyId: selectedRepo.kodyId,
-									})}
+									href={appHref}
+									{...launch}
 								>
 									Open app
 								</Button>

@@ -5,9 +5,8 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
-	createAuthCookie,
-	isSecureRequest,
 	setAuthSessionSecret,
+	updateAuthCookieEmail,
 } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
@@ -91,20 +90,9 @@ export async function executeVerifyEmailChange({
 	}
 
 	const parsed = (await readLiveAuthSession(request, env)).parsed
-	const session = parsed?.session
-	// Keep the session id so signing out still revokes pre-change copies.
 	const setCookie =
-		session?.stableUserId === result.stableUserId && parsed?.sessionId
-			? await createAuthCookie(
-					{
-						stableUserId: session.stableUserId,
-						email: result.newEmail,
-						rememberMe: session.rememberMe,
-					},
-					isSecureRequest(request),
-					Date.now(),
-					parsed.sessionId,
-				)
+		parsed && parsed.session.stableUserId === result.stableUserId
+			? await updateAuthCookieEmail(request, parsed, result.newEmail)
 			: null
 
 	// Newsletter subscribers keep their choice; the ledger learns the new address.

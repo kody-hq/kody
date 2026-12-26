@@ -31,18 +31,27 @@ compares the hint with the active session and looks for targets only in the
 A missing or unusable match opens the clean destination normally, including the
 usual login redirect when required.
 
-An eligible top-level GET can promote a ready roster account before opening the
-destination, even if there is no active session. The
+Switching accounts changes every Kody tab and closes apps running under the
+previous account. When a link from another origin would replace an active
+account, the [sign-in page](../../../packages/worker/start/routes/login.tsx)
+offers to switch or open the link with the current account. Only the switch
+button submits the same-origin account picker action. The confirmation URL
+identifies the choice by the current visit, saved sign-in and destination,
+without putting either account ID in the URL. Opening it cannot grant access.
+
+The
 [navigation resolver](../../../packages/worker/src/app/authuser-navigation.ts)
-attempts automatic switching under `/account` and `/@<slug>`, excluding `.git`
-paths and `approve` or `authorize` segments (including hyphenated variants). The
-new active account applies to the whole browser, not just the linked tab. The
+handles links under `/account` and `/@<slug>`, excluding `.git` paths and
+`approve` or `authorize` segments (including hyphenated variants). Links from
+Kody itself, direct navigation and links with no active account can still select
+a ready saved account automatically. The
 [navigation eligibility checks](../../../packages/worker/src/app/authuser-navigation.node.test.ts)
 exclude frames and requests marked as prefetch or prerender. The same checks
-require `Sec-Fetch-User: ?1` for `same-site`, `cross-site`, and `none` and
-reject an absent or unrecognized site value. A misleading link someone clicks
-can still switch between accounts already signed in on that browser. Fetch
-Metadata is not an authorization credential.
+require `Sec-Fetch-User: ?1` for automatic sign-in from `same-site`,
+`cross-site` and `none` and reject an absent or unrecognized site value.
+Browsers that omit the click header can still show the choice for links from
+another origin. The Worker checks the saved sign-in again when the person
+confirms.
 
 Hinted requests bypass the anonymous document cache. The redirect removes the
 hint before rendering and sets `Referrer-Policy: no-referrer`. Kody omits the

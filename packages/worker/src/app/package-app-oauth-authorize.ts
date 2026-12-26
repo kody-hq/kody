@@ -6,7 +6,12 @@ import {
 	buildPackageAppSubdomainPath,
 	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
-import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import {
+	appendSessionCookies,
+	destroyAuthCookie,
+	isSecureRequest,
+	type SessionCookieHeader,
+} from '#app/auth-session.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createFlowCompletionCookie } from '#app/flow-completion-cookie.ts'
 import {
@@ -198,7 +203,7 @@ async function renderPackageAppSignInError(input: {
 	request: Request
 	app?: { redirectUri: string; orgUsername: string; kodyId: string }
 	destroySession: boolean
-	setCookie?: string
+	setCookie?: SessionCookieHeader
 }) {
 	const href = input.app
 		? packageAppSignInRetryHref({ ...input, ...input.app })
@@ -209,9 +214,9 @@ async function renderPackageAppSignInError(input: {
 		'Referrer-Policy': 'no-referrer',
 	})
 	const setCookie = input.destroySession
-		? await destroyAuthCookie(isSecureRequest(input.request))
+		? await destroyAuthCookie(input.request)
 		: input.setCookie
-	if (setCookie) headers.append('Set-Cookie', setCookie)
+	appendSessionCookies(headers, setCookie)
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign-in did not finish</title></head><body><main><h1>Sign-in did not finish</h1><p>Kody could not confirm your session for this app. Sign in again from the app to continue.</p>${href ? `<p><a href="${escapeHtml(href)}">Try signing in again</a></p>` : ''}</main></body></html>`,
 		{ status: 400, headers },

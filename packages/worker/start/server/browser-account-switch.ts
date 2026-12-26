@@ -52,6 +52,9 @@ export const switchAccount = createServerFn({ method: 'POST' })
 			index,
 			targetId: actor.unwrap(),
 			redirectTo: z.string().nullish(),
+			link: z
+				.object({ selection: z.string(), destination: z.string() })
+				.optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -70,6 +73,7 @@ export const switchAccount = createServerFn({ method: 'POST' })
 				data.expectedActor,
 				data.index,
 				data.targetId,
+				data.link,
 			),
 		)
 		return { location: location ?? '/account' }
