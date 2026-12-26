@@ -456,10 +456,13 @@ code, stores token ciphertext and saves the connection.
   registration row it uses to check the approved settings. The
   [transaction](../../../packages/worker/src/integrations/repo.ts) compares all
   stored settings including the encrypted secret, except the label, description,
-  logo, revision and update timestamp. Repeated display edits leave the original
-  grant write valid even at code expiry. A changed credential or incompatible
-  registration requires a new sign-in. Check for an unused approval at the
-  provider and remove it before starting again.
+  logo, revision and update timestamp. Saving an identical secret under the same
+  slug keeps its ciphertext. The original grant can still commit after repeated
+  display edits or identical secret saves, even at code expiry. If Kody cannot
+  read or decrypt the registration, poll the same session again before the code
+  expires. A changed credential or incompatible registration requires a new
+  sign-in. Check for an unused approval at the provider and remove it before
+  starting again.
   [Device sign-in tests](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
   cover both creation and replacement.
 - New sessions use the `integration-device-session-v2:` KV prefix so a

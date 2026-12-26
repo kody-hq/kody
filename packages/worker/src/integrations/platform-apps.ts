@@ -13,6 +13,7 @@ import {
 	type integrationFlowValues,
 	type tokenExchangeStyleValues,
 } from '#mcp/capabilities/integrations/integration-shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	assertSafeDeviceAuthorizationUrl,
@@ -351,6 +352,38 @@ export async function upsertPlatformOauthApp(
 	)
 }
 
+async function secretForRegistrationSave(
+	{ app, env }: PlatformRegistrationEdit,
+	slug: string,
+	existing: PlatformOauthAppRow | null,
+) {
+	const stored = existing?.client_secret_encrypted ?? null
+	const context = platformOauthAppContext(slug)
+	if (app.clientSecret === undefined) {
+		if (!existing || existing.slug === slug) return stored
+		// A rename must bind the carried secret to its new slug.
+		const carried = await readRegistrationSecret(env, existing)
+		return carried
+			? encryptPlatformOauthClientSecret(env, carried, context)
+			: null
+	}
+
+	const secret = app.clientSecret?.trim()
+	if (!secret) return null
+	// The device grant transaction compares ciphertext. Keep the original
+	// value on an identical save, without persisting a separate fingerprint.
+	if (stored && existing?.slug === slug) {
+		try {
+			if ((await readRegistrationSecret(env, existing)) === secret)
+				return stored
+		} catch (error) {
+			// An explicit replacement can repair an unreadable secret.
+			reportHandledError('replace-unreadable-platform-client-secret', error)
+		}
+	}
+	return encryptPlatformOauthClientSecret(env, secret, context)
+}
+
 async function savePlatformRegistration(
 	input: PlatformRegistrationEdit,
 	slug: string,
@@ -399,30 +432,11 @@ async function savePlatformRegistration(
 		}
 	}
 
-	// A carried secret must be bound to the destination slug. Do this
-	// before any row changes so a rejected edit leaves the source intact.
-	let retainedSecret = existing?.client_secret_encrypted ?? null
-	if (input.app.clientSecret === undefined && renaming && retainedSecret) {
-		retainedSecret = await encryptPlatformOauthClientSecret(
-			input.env,
-			await decryptPlatformOauthClientSecret(
-				input.env,
-				retainedSecret,
-				platformOauthAppContext(existing.slug),
-			),
-			platformOauthAppContext(slug),
-		)
-	}
-	const clientSecretEncrypted =
-		input.app.clientSecret === undefined
-			? retainedSecret
-			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
-				? null
-				: await encryptPlatformOauthClientSecret(
-						input.env,
-						input.app.clientSecret.trim(),
-						platformOauthAppContext(slug),
-					)
+	const clientSecretEncrypted = await secretForRegistrationSave(
+		input,
+		slug,
+		existing,
+	)
 	const enabled =
 		input.app.enabled === undefined
 			? (existing?.enabled ?? 1)

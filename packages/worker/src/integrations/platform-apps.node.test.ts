@@ -228,6 +228,29 @@ test('a partial save leaves unrecognized stored token options intact until expli
 	).resolves.toMatchObject({ tokenOptions: null })
 })
 
+test('resubmitting the same secret preserves ciphertext only under the original slug', async () => {
+	const { sqlite, db, env, upsert, readSecret } = createHarness()
+	const ciphertext = () =>
+		sqlite
+			.prepare('SELECT client_secret_encrypted FROM platform_oauth_apps')
+			.get()?.client_secret_encrypted
+	const original = await upsert(baseGithubApp)
+	const stored = ciphertext()
+	expect(stored).toBeTruthy()
+	const edited = await upsert({ ...baseGithubApp, label: 'Renamed label' })
+	expect(edited.registrationRevision).not.toBe(original.registrationRevision)
+	expect(ciphertext()).toBe(stored)
+	const renamed = await renamePlatformOauthApp({
+		db,
+		env,
+		slug: original.slug,
+		newSlug: 'other-app',
+		edit: baseGithubApp,
+	})
+	expect(ciphertext()).not.toBe(stored)
+	expect(await readSecret(renamed.slug)).toBe(githubSecret)
+})
+
 test('upsert lifecycle encrypts secrets, omits retain fields, null clears, and partial disable preserves data', async () => {
 	const { sqlite, db, upsert, readSecret } = createHarness()
 	await upsert({ ...baseGithubApp, description: 'Send-only Gmail, no inbox.' })

@@ -17,6 +17,7 @@ import {
 import {
 	getPlatformOauthAppClientSecret,
 	getPublishedDeviceRegistration,
+	type PlatformDeviceRegistration,
 	type PlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
@@ -368,6 +369,15 @@ async function discardSession(
 const changedDeviceApp =
 	'The app changed while signing in. Remove this approval at the provider before starting again.'
 
+function retryConfirmation() {
+	return {
+		ok: false,
+		status: 'persist_failed',
+		error: 'Unable to confirm the sign-in. Please retry.',
+		httpStatus: 503,
+	} as const
+}
+
 export async function pollIntegrationDeviceConnect(
 	input: DeviceConnectPollInput,
 ): Promise<DeviceConnectPollResult> {
@@ -428,12 +438,7 @@ export async function pollIntegrationDeviceConnect(
 			// The credential commit itself is still uncertain. Keep the sealed
 			// approval until another poll can read its receipt.
 			reportHandledError('poll-integration-device-connect-recover', error)
-			return {
-				ok: false,
-				status: 'persist_failed',
-				error: 'Unable to confirm the sign-in. Please retry.',
-				httpStatus: 503,
-			}
+			return retryConfirmation()
 		}
 	}
 	if (existing?.approvedTokenPayload) {
@@ -463,22 +468,27 @@ export async function pollIntegrationDeviceConnect(
 	if (!hasStartingSnapshot(polled.session)) return discardSession(identity)
 
 	const { platformAppSlug } = polled.session
-	const deviceRegistration = platformAppSlug
-		? await getPublishedDeviceRegistration({
+	let deviceRegistration: PlatformDeviceRegistration | undefined
+	if (platformAppSlug) {
+		try {
+			const current = await getPublishedDeviceRegistration({
 				env: input.env,
 				slug: platformAppSlug,
 				clientSecret: polled.clientSecret,
 			})
-		: undefined
-	if (
-		platformAppSlug &&
-		(!deviceRegistration ||
-			!(await matchesDeviceApproval(polled.session, deviceRegistration.app)))
-	) {
-		return (
-			(await recover(polled.session)) ??
-			discardSession(identity, changedDeviceApp)
-		)
+			if (current && (await matchesDeviceApproval(polled.session, current.app)))
+				deviceRegistration = current
+		} catch (error) {
+			// A failed lookup cannot establish that the approved app changed.
+			reportHandledError('poll-integration-device-connect-registration', error)
+			return (await recover(polled.session)) ?? retryConfirmation()
+		}
+		if (!deviceRegistration) {
+			return (
+				(await recover(polled.session)) ??
+				discardSession(identity, changedDeviceApp)
+			)
+		}
 	}
 
 	const authorizedReuse = await input.authorizePersist?.(polled.session)
@@ -493,7 +503,7 @@ export async function pollIntegrationDeviceConnect(
 			provider: polled.session.provider,
 			appSlug: polled.session.appSlug,
 			platformApp: deviceRegistration?.app ?? null,
-			deviceRegistration: deviceRegistration ?? undefined,
+			deviceRegistration,
 			tokenUrl: polled.session.tokenUrl,
 			apiBaseUrl: polled.session.apiBaseUrl,
 			authorizeUrl: polled.session.authorizeUrl,

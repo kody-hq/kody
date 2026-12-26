@@ -563,6 +563,61 @@ async function approvedPlatformDevice(reconnect = false) {
 }
 
 test.each([false, true])(
+	're-entering the same client secret at commit keeps a device approval (reconnect %s)',
+	async (reconnect) => {
+		const { poll, snapshot, fetchImpl, changeAtCommit } =
+			await approvedPlatformDevice(reconnect)
+		changeAtCommit({ clientSecret: '  device-fixture  ' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['lookup', 'decryption'])(
+	'a failed registration %s preserves the approved device session for another poll',
+	async (failure) => {
+		const { poll, db, sqlite, handle, save, snapshot, fetchImpl } =
+			await approvedPlatformDevice(true)
+		const before = snapshot()
+		if (failure === 'decryption') {
+			sqlite.exec(
+				"UPDATE platform_oauth_apps SET client_secret_encrypted='unreadable'",
+			)
+		} else {
+			const prepare = db.prepare.bind(db)
+			const read = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+				if (sql.includes('FROM platform_oauth_apps')) {
+					read.mockRestore()
+					throw new Error('Registration store unavailable')
+				}
+				return prepare(sql)
+			})
+		}
+		await expect(poll()).resolves.toEqual({
+			ok: false,
+			status: 'persist_failed',
+			httpStatus: 503,
+			error: 'Unable to confirm the sign-in. Please retry.',
+		})
+		expect(snapshot()).toEqual(before)
+		expect(
+			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+		).toBeTruthy()
+		expect(emit).not.toHaveBeenCalled()
+		if (failure === 'decryption') await save({ clientSecret: 'device-fixture' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 2 }])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
 	'repeated display edits through device expiry allow the original batch to commit once (reconnect %s)',
 	async (reconnect) => {
 		const { poll, approved, handle, fetchImpl, snapshot, db, save, sqlite } =
