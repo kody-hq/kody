@@ -12,8 +12,8 @@ import {
 	type ToastTone,
 } from '#client/toast.ts'
 import {
-	getAccentEdgeCss,
-	type AccentEdgeTone,
+	getToneOutlineCss,
+	type OutlineTone,
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -120,14 +120,14 @@ function ToastCard({ item }: { item: ToastRecord }) {
 	)
 }
 
-function toastAccentTone(tone: ToastTone): AccentEdgeTone {
+function toastOutlineTone(tone: ToastTone): OutlineTone {
 	switch (tone) {
 		case 'success':
 			return 'accent'
 		case 'error':
 			return 'danger'
 		case 'info':
-			return 'muted'
+			return 'neutral'
 		default: {
 			const exhaustive: never = tone
 			return exhaustive
@@ -169,8 +169,7 @@ function toastCardCss(tone: ToastTone): CSSObject {
 		color: colors.text,
 		boxShadow: shadows.md,
 		borderRadius: radius.lg,
-		border: `1px solid ${colors.border}`,
-		...getAccentEdgeCss({ side: 'left', tone: toastAccentTone(tone) }),
+		...getToneOutlineCss(toastOutlineTone(tone)),
 	}
 }
 

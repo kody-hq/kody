@@ -30,6 +30,15 @@ export function WorkspaceHeader({
 					rowGap: spacing.xs,
 					paddingBlockEnd: spacing.sm,
 					overflowX: 'visible',
+					// An open file always puts its actions on a second, end-aligned
+					// row. Wrapping wherever they stopped fitting left them scattered
+					// and moved them when the sync status changed length.
+					'& > [data-toolbar-break]': {
+						flexBasis: '100%',
+						height: 0,
+						marginBlockStart: `calc(-1 * ${spacing.xs})`,
+					},
+					'& > [data-toolbar-break] + *': { marginInlineStart: 'auto' },
 				},
 			}}
 		>

@@ -96,7 +96,14 @@ function readTimesFor(client: QueryClient, queryKey: QueryKey) {
 /** Query owns transport cancellation, independently of an individual navigation. */
 export function createPageQuery<TInput, TData>(
 	resource: string,
-	read: (options: { data: TInput; signal: AbortSignal }) => Promise<TData>,
+	read: (
+		options: { data: TInput; signal: AbortSignal },
+		/**
+		 * For a read that sends what the cache already holds. Passed only to a
+		 * reader that declares it, so every other reader is called as before.
+		 */
+		cache: { client: QueryClient; queryKey: QueryKey },
+	) => Promise<TData>,
 	policy: PageQueryPolicy<TInput> = {},
 ) {
 	return (actorKey: string | null, input: TInput) =>
@@ -105,7 +112,14 @@ export function createPageQuery<TInput, TData>(
 			queryFn: ({ signal, client, queryKey }) => {
 				const load = () =>
 					trackPageRead(client, queryKey, signal, () =>
-						read({ data: input, signal }),
+						read.length > 1
+							? read({ data: input, signal }, { client, queryKey })
+							: (
+									read as (options: {
+										data: TInput
+										signal: AbortSignal
+									}) => Promise<TData>
+								)({ data: input, signal }),
 					)
 				return policy.restartPendingReads
 					? readThroughPageInvalidation(client, queryKey, signal, load)

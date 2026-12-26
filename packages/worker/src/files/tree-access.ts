@@ -2,6 +2,7 @@ import type { FileMetadata } from '#universal/files.ts'
 import {
 	type AuthorizationError,
 	checkPermission,
+	checkProfileChain,
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -35,6 +36,26 @@ export function fileTreeAccess(
 		chain.push(file)
 		cursor = file.parentId
 	}
+	const layer = access.profileChain?.layers[0]
+	if (permission === 'file:read' && layer?.packageAppId) {
+		const publisher = checkChain(
+			{ ...access, profileChain: null },
+			chain,
+			permission,
+		)
+		if (!publisher.allowed) return publisher
+		return checkChain(access, chain, permission, { profileOnly: true })
+	}
+	return checkChain(access, chain, permission)
+}
+
+function checkChain(
+	access: EffectivePermissions,
+	chain: ReadonlyArray<FileMetadata>,
+	permission: OrgPermission,
+	{ profileOnly = false } = {},
+): FileTreeDecision {
+	const check = profileOnly ? checkProfileChain : checkPermission
 	const resource = (file: FileMetadata) => ({
 		type: 'file' as const,
 		id: file.id,
@@ -43,20 +64,20 @@ export function fileTreeAccess(
 	// Org-wide grants never reach through a restricted ancestor: only its direct grants count.
 	const directOnly = { ...access, permissions: new Set<OrgPermission>() }
 	for (const file of chain)
-		if (file.accessMode === 'restricted' && !access.isOwner) {
+		if (file.accessMode === 'restricted' && (profileOnly || !access.isOwner)) {
 			if (
 				permission !== 'file:read' &&
 				!access.resourcePermissions.get(`file:${file.id}`)?.has('file:read')
 			) {
-				const read = checkPermission(directOnly, 'file:read', resource(file))
+				const read = check(directOnly, 'file:read', resource(file))
 				if (!read.allowed) return read
 			}
-			const decision = checkPermission(directOnly, permission, resource(file))
+			const decision = check(directOnly, permission, resource(file))
 			if (!decision.allowed) return decision
 		}
 	const denials: Array<AuthorizationError> = []
 	for (const file of chain) {
-		const decision = checkPermission(access, permission, resource(file))
+		const decision = check(access, permission, resource(file))
 		if (decision.allowed) return decision
 		denials.push(decision.error)
 	}

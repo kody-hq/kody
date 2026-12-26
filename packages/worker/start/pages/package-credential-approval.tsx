@@ -45,15 +45,9 @@ import {
 	pageHeaderCss,
 	pageTitleCss,
 	stackedPageCss,
-	type AccentEdge,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
-const dangerAccentEdge: AccentEdge = {
-	side: 'left',
-	tone: 'danger',
-	width: 'lg',
-}
 const mutedCss = { margin: 0, color: colors.textMuted }
 const listCss = {
 	margin: 0,
@@ -88,7 +82,7 @@ function renderChange(
 			data-testid={`approval-change-${index}`}
 			css={{
 				...getInsetCardCss({
-					accentEdge: change.error ? dangerAccentEdge : null,
+					outlineTone: change.error ? 'danger' : null,
 				}),
 				display: 'grid',
 				gap: spacing.xs,
@@ -197,7 +191,7 @@ function renderEnable(
 			data-testid={`approval-enable-${index}`}
 			css={{
 				...getInsetCardCss({
-					accentEdge: entry.error ? dangerAccentEdge : null,
+					outlineTone: entry.error ? 'danger' : null,
 				}),
 				display: 'grid',
 				gap: spacing.xs,
@@ -362,7 +356,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					css={{
-						...getCardCss({ accentEdge: dangerAccentEdge }),
+						...getCardCss({ outlineTone: 'danger' }),
 						justifyItems: 'start',
 					}}
 				>
@@ -391,9 +385,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					aria-label="Note from your agent"
 					data-testid="credential-approval-reason"
-					css={getCardCss({
-						accentEdge: { side: 'left', tone: 'neutral', width: 'lg' },
-					})}
+					css={getCardCss()}
 				>
 					<p css={{ ...mutedCss, fontSize: typography.fontSize.sm }}>
 						Note from the agent that made this link (Kody did not write this):
@@ -406,9 +398,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="status"
 					data-testid="credential-approval-done"
-					css={getCardCss({
-						accentEdge: { side: 'left', tone: 'accent', width: 'lg' },
-					})}
+					css={getCardCss({ outlineTone: 'accent' })}
 				>
 					<h2 css={cardTitleCss}>Approved</h2>
 					<p css={{ margin: 0 }}>
@@ -430,7 +420,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					data-testid="credential-approval-errors"
-					css={getCardCss({ accentEdge: dangerAccentEdge })}
+					css={getCardCss({ outlineTone: 'danger' })}
 				>
 					<h2 css={cardTitleCss}>This link has problems</h2>
 					<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
