@@ -1,5 +1,7 @@
 import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { findPackageJobIntervalFloorViolation } from '#worker/jobs/package-job-interval-floor.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -1928,10 +1930,18 @@ export async function runRepoChecks(input: {
 			sourceFiles: {},
 		}
 	}
-	const { failures, notice: oidcNotice } = await checkOidcWebhookPublish(
-		manifest,
-		input,
-	)
+	const { failures: oidcFailures, notice: oidcNotice } =
+		await checkOidcWebhookPublish(manifest, input)
+	const failures = [...oidcFailures]
+	if (manifest.kody.jobs && input.env && input.userId) {
+		const jobScheduleFailure = await findPackageJobIntervalFloorViolation({
+			env: input.env,
+			userId: ownerIdFromStored(input.userId),
+			sourceId: input.sourceId,
+			jobs: manifest.kody.jobs,
+		})
+		if (jobScheduleFailure) failures.push(jobScheduleFailure)
+	}
 	if (failures.length) {
 		return {
 			ok: false,
