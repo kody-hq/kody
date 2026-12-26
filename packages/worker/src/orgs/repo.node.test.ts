@@ -16,6 +16,7 @@ import {
 	loadOrgBindingForPerson,
 	loadOrgBindingForSlug,
 	PersonalOrgBindingMissingError,
+	savePersonOrgOrder,
 } from './repo.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -314,6 +315,65 @@ test('listOrganizationsForPerson marks a minted personal org id as personal', as
 		{ slug: 'nova', personal: true },
 		{ slug: 'alpha', personal: false },
 	])
+})
+
+test('listOrganizationsForPerson follows the saved tile order by org id', async () => {
+	const db = await createDb()
+	const stableUserId = testStableUserIdFromEmail('lin@example.com')
+	await provisionPersonalOrg(db, {
+		stableUserId,
+		username: 'lin',
+		createdAt: '2026-01-02T00:00:00.000Z',
+	})
+	const at = '2026-01-02T00:00:00.000Z'
+	const orgs = [
+		['a'.repeat(64), 'alpha'],
+		['b'.repeat(64), 'bravo'],
+		['c'.repeat(64), 'charlie'],
+		['f'.repeat(64), 'foreign'],
+	] as const
+	for (const [id, slug] of orgs) {
+		await db
+			.prepare(
+				`INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
+				 VALUES (?, ?, NULL, ?, ?)`,
+			)
+			.bind(id, slug, at, at)
+			.run()
+		if (slug === 'foreign') continue
+		await db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, 'member', ?)`,
+			)
+			.bind(id, stableUserId, at)
+			.run()
+	}
+	const slugs = async () =>
+		(await listOrganizationsForPerson(db, stableUserId)).map((org) => org.slug)
+	expect(await slugs()).toEqual(['lin', 'alpha', 'bravo', 'charlie'])
+
+	// Unknown and non-member slugs are dropped; the rest follow by slug.
+	await expect(
+		savePersonOrgOrder(db, {
+			personId: stableUserId,
+			slugs: ['charlie', 'foreign', 'missing', 'charlie'],
+			now: at,
+		}),
+	).resolves.toBe(1)
+	expect(await slugs()).toEqual(['lin', 'charlie', 'alpha', 'bravo'])
+
+	await savePersonOrgOrder(db, {
+		personId: stableUserId,
+		slugs: ['bravo', 'charlie', 'alpha'],
+		now: at,
+	})
+	// A rename keeps the place: the order is stored by id.
+	await db
+		.prepare(`UPDATE orgs SET slug = 'bravissimo' WHERE id = ?`)
+		.bind('b'.repeat(64))
+		.run()
+	expect(await slugs()).toEqual(['lin', 'bravissimo', 'charlie', 'alpha'])
 })
 
 test('listOrganizationsForPerson puts the signup organization first and includes grant-only orgs', async () => {

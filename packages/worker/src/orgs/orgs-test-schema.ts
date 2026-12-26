@@ -131,6 +131,15 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS person_org_order (
+				person_id TEXT PRIMARY KEY NOT NULL,
+				org_ids_json TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS handles (
 				handle TEXT PRIMARY KEY NOT NULL,
 				user_id TEXT,

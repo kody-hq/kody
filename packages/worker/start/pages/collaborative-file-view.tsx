@@ -821,6 +821,8 @@ function CollaborationView({
 								flexShrink: 0,
 								width: `calc(${(desktopAvatarLimit + 1) * avatarSize}px + ${desktopAvatarLimit} * ${spacing.sm})`,
 								[mq.mobile]: {
+									// A phone toolbar has no room to hold for people who are not here.
+									display: sortedActors.length ? undefined : 'none',
 									width: `calc(${(mobileAvatarLimit + 1) * avatarSize}px + ${mobileAvatarLimit} * ${spacing.sm})`,
 									[`& > [data-presence-avatar]:nth-of-type(n+${mobileAvatarLimit + 1})`]:
 										{ display: 'none' },
@@ -1179,6 +1181,12 @@ function CollaborationView({
 						<div
 							ref={documentRoot}
 							css={{
+								// A viewer's loading mark takes the whole pane, so it stays
+								// in the middle, where "Connecting to file" was before it.
+								...(viewerKind &&
+									props.renderPreview && {
+										'& > .kody-loading': { height: '100%' },
+									}),
 								minWidth: 0,
 								width: '100%',
 								marginInline: 'auto',

@@ -3,6 +3,8 @@ import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
 import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { readWebsiteSessionInfo } from '#start/server/session-info'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
@@ -307,6 +309,13 @@ export function PublicFileShell({
 	)
 }
 export function SharedFileUnavailable() {
+	// The same check the Save a copy dialog makes: who is looking at the page.
+	const session = useQuery({
+		queryKey: ['website-session'],
+		queryFn: () => readWebsiteSessionInfo(),
+		retry: false,
+		staleTime: 0,
+	})
 	return (
 		<div
 			css={{
@@ -346,9 +355,19 @@ export function SharedFileUnavailable() {
 				>
 					Ask the sender for a new link or a direct invitation.
 				</p>
-				<Button href="/login" variant="secondary" size="sm">
-					Sign in to Kody <ShareIcon kind="arrow" />
-				</Button>
+				{/* Reserve the row so the text does not move when the check lands. */}
+				<div css={{ minHeight: 44, display: 'grid', placeItems: 'center' }}>
+					{/* A failed check does not mean signed out: offer the way in that works either way. */}
+					{session.isPending ? null : session.data || session.isError ? (
+						<Button href="/" variant="secondary" size="sm">
+							Go to Kody <ShareIcon kind="arrow" />
+						</Button>
+					) : (
+						<Button href="/login" variant="secondary" size="sm">
+							Sign in to Kody <ShareIcon kind="arrow" />
+						</Button>
+					)}
+				</div>
 			</div>
 		</div>
 	)

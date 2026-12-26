@@ -353,6 +353,11 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'app_push_devices',
 		columns: ['person_id'],
 	},
+	{
+		kind: 'user_columns',
+		table: 'person_org_order',
+		columns: ['person_id'],
+	},
 	{ kind: 'user_id', table: 'credit_debit_progress' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;
 	// only the granter id is anonymized.
