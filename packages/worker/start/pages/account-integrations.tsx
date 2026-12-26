@@ -595,7 +595,6 @@ export function AccountIntegrationsPage({
 						query={integrationCatalogQuery(actorKey, { orgSlug })}
 						label="Built-in integrations"
 						loadWhenVisible
-						reserveSpace={false}
 						minBlockSize="1px"
 						placeholder={null}
 					>
