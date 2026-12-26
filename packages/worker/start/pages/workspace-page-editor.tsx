@@ -2735,7 +2735,6 @@ const documentCss: import('@emotion/react').CSSObject = {
 	'& [data-kind="quote"] .block-text': workspaceProse.quote,
 	'& [data-kind="callout"] .block-row': {
 		background: colors.primarySoft,
-		borderInlineStart: '3px solid ' + colors.primary,
 		borderRadius: 6,
 		padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 10 / 4)`,
 	},

@@ -81,9 +81,7 @@ export function renderAccountEmailDestinationsPanel(
 								<Badge>Account email</Badge>
 							) : null}
 							{destination.isDefault ? <Badge>Default</Badge> : null}
-							{destination.verified ? (
-								<Badge tone="accent">Verified</Badge>
-							) : (
+							{destination.verified ? null : (
 								<Badge tone="warning">Unverified</Badge>
 							)}
 						</div>
