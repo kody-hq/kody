@@ -416,7 +416,11 @@ covers files added later and nested files and folders that inherit access.
 Restricted files and folders still follow the normal Files access rules, and the
 app can never read more than its publisher can. Republishing with the same
 publisher and folder retains the grant. Remove the folder declaration and
-republish to revoke it.
+republish to revoke it. The
+[folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+cover approval, inheritance and revocation, and the
+[profile chain tests](../../packages/worker/src/authorization/profile-chain.node.test.ts)
+cover the publisher limit.
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
