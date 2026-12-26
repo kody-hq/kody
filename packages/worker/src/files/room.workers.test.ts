@@ -305,6 +305,40 @@ test('an open human session stays present without heartbeat messages', async () 
 	}
 })
 
+test('a read for a page that may only be hovered lists no viewer, and opening the file does', async () => {
+	const f = await fixture()
+	const recent = async () => (await f.room.snapshot(f.request, f.fileId)).recent
+
+	expect(
+		(await f.room.read(f.request, f.fileId, { noteView: false })).content,
+	).toBe('Hello team')
+	expect(await recent()).toEqual([])
+
+	// Opening the file connects a session.
+	const response = await f.room.openSession(
+		f.request,
+		f.fileId,
+		crypto.randomUUID(),
+	)
+	const socket = response.webSocket!
+	socket.accept()
+	try {
+		expect(await recent()).toMatchObject([
+			{ actor: { personId: f.personId }, lastAction: 'viewed' },
+		])
+	} finally {
+		socket.close()
+	}
+})
+
+test('an ordinary read still lists the reader as a viewer', async () => {
+	const f = await fixture()
+	await f.room.read(f.request, f.fileId)
+	expect((await f.room.snapshot(f.request, f.fileId)).recent).toMatchObject([
+		{ actor: { personId: f.personId }, lastAction: 'viewed' },
+	])
+})
+
 test('a revision observer receives changes without joining file presence', async () => {
 	const f = await fixture()
 	const session = { issuedAt: Date.now(), expiresAt: Date.now() + 60_000 }

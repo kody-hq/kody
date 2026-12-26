@@ -52,8 +52,10 @@ import {
 } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
 	runIsolatedExecuteBundleBuild,
+	runPooledExecuteBundleBuild,
 	type IsolatedExecuteBundleOutcome,
 	type IsolatedExecuteBundleRequest,
+	type PooledExecuteBundleReply,
 } from '#worker/package-runtime/isolated-execute-bundle.ts'
 import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -4369,6 +4371,18 @@ class RepoSessionBase extends DurableObject<Env> {
 		input: IsolatedExecuteBundleRequest,
 	): Promise<IsolatedExecuteBundleOutcome> {
 		return await runIsolatedExecuteBundleBuild(this.env, input)
+	}
+
+	/**
+	 * The same build on a pool instance, which may answer `busy` instead of
+	 * building. A separate method, so an instance on code from before the pool
+	 * rejects the call and the caller builds on the instance named for the
+	 * source.
+	 */
+	async buildPooledExecuteBundle(
+		input: IsolatedExecuteBundleRequest,
+	): Promise<PooledExecuteBundleReply> {
+		return await runPooledExecuteBundleBuild(this.env, input)
 	}
 
 	/**

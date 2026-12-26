@@ -26,9 +26,42 @@ export type PackageGraphCache = {
 		apiUrl: string
 		/** Who the graph was fetched for (org and user ids, or the org slug). */
 		requester: string
-		code: string
+		/**
+		 * The `kody:@` specifiers the graph request names. Order and repeats do
+		 * not matter.
+		 */
+		imports: ReadonlyArray<string>
 	}) => PackageGraphCacheSlot
 	readonly size: number
+}
+
+/** The slot for a module's `kody:@` imports, for one API and requester. */
+export type PackageGraphCacheForImports = (
+	imports: ReadonlyArray<string>,
+) => PackageGraphCacheSlot
+
+/**
+ * Bumped when the slot key changes shape, so a slot never holds a graph
+ * stored under an older rule.
+ */
+const slotKeyVersion = 2
+
+/**
+ * Names the slot by what the graph request sends that picks the graph: the
+ * API, who asks, and the set of `kody:@` imports. The rest of the caller's
+ * source is not sent. Origin's revision covers the org, the imports and each
+ * package's commit, so a slot's graph is reused only when origin confirms it
+ * for this very request.
+ */
+function slotKey(scope: Parameters<PackageGraphCache['slot']>[0]) {
+	const imports = [...new Set(scope.imports)].sort((left, right) =>
+		left < right ? -1 : left > right ? 1 : 0,
+	)
+	return createHash('sha256')
+		.update(
+			JSON.stringify([slotKeyVersion, scope.apiUrl, scope.requester, imports]),
+		)
+		.digest('hex')
 }
 
 /** Where `kody execute --local` and daemon runs keep package graphs. */
@@ -51,13 +84,13 @@ type StoredGraph = Omit<LocalPackageGraph, 'modules'> & {
 }
 
 /**
- * Package graphs keyed by who asked and a hash of the module source (which
- * names every `kody:@` import), on disk so every local run on this machine
- * shares them: `kody execute --local` processes and daemon runs alike. A
- * cached graph is never used on its own: each run sends its revision to
- * origin, which checks access and package commits and answers `unchanged`
- * or a new graph. Only graphs with a revision are kept, at most
- * `maxEntries`, least recently used evicted first.
+ * Package graphs keyed by who asked and the set of `kody:@` imports, on disk
+ * so every local run on this machine shares them: `kody execute --local`
+ * processes and daemon runs alike. Two modules with the same imports share a
+ * graph, whatever else their source says. A cached graph is never used on
+ * its own: each run sends its revision to origin, which checks access and
+ * package commits and answers `unchanged` or a new graph. Only graphs with a
+ * revision are kept, at most `maxEntries`, least recently used evicted first.
  */
 const staleTempFileMs = 60_000
 
@@ -106,9 +139,7 @@ export function createPackageGraphCache(
 			return entryNames().length
 		},
 		slot(scope) {
-			const key = createHash('sha256')
-				.update(JSON.stringify([scope.apiUrl, scope.requester, scope.code]))
-				.digest('hex')
+			const key = slotKey(scope)
 			const path = join(dir, `${key}.json`)
 			return {
 				get: () => {

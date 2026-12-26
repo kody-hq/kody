@@ -30,9 +30,11 @@ import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/man
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import {
+	declaredAppReadFolders,
 	listKodyPackageDependencyNames,
 	type AuthoredPackageJson,
 } from '#worker/package-registry/types.ts'
+import { loadPackageAppReadFolders } from '#worker/package-runtime/package-app-folders.ts'
 import {
 	collectAppEntryReachableFiles,
 	resolveAppEntryKodyDependenciesWithFiles,
@@ -388,12 +390,24 @@ export async function computePackageCapabilitySet(input: {
 				packageId: input.packageId,
 				commit: input.publishedCommit,
 			})
+	const declaredFolders = declaredAppReadFolders(rootManifest)
 	const profileGrants = filterProfileGrantsForAppGraph({
 		hasApp,
 		grants: rawProfileGrants,
 		dependencies: dependencySnapshot.dependencies,
 		entries,
+		readFolderIds: new Set(declaredFolders.map((folder) => folder.id)),
 	})
+	const fileGrantIds = new Set(
+		profileGrants
+			?.filter((grant) => grant.resourceType === 'file')
+			.map((grant) => grant.resourceId),
+	)
+	const readFolders = await loadPackageAppReadFolders(
+		input.env,
+		input.ownerUserId,
+		declaredFolders.filter((folder) => fileGrantIds.has(folder.id)),
+	)
 	const siteRole = input.transferProjection
 		? input.transferProjection.siteRole
 		: await loadPackageAppProfileSiteRoleNeed({
@@ -415,8 +429,13 @@ export async function computePackageCapabilitySet(input: {
 		})
 	}
 	for (const grant of profileGrants ?? []) {
+		const name =
+			grant.resourceType === 'file'
+				? readFolders.get(grant.resourceId)?.name
+				: undefined
 		entries.push({
 			kind: 'profile-grant',
+			...(name ? { name } : {}),
 			hosts: [],
 			via: viaRoot,
 			profileGrant: {
@@ -484,9 +503,11 @@ export function filterProfileGrantsForAppGraph(input: {
 	grants: ReadonlyArray<RequestedProfileGrant> | null
 	dependencies: ReadonlyArray<BundleArtifactDependency>
 	entries: ReadonlyArray<CapabilitySetEntry>
+	readFolderIds?: ReadonlySet<string>
 }): Array<RequestedProfileGrant> | null {
 	if (!input.grants) return null
-	if (!input.hasApp) return [...input.grants]
+	if (!input.hasApp)
+		return input.grants.filter((grant) => grant.resourceType !== 'file')
 	const allowedDependencyPackageIds = new Set(
 		input.dependencies.flatMap((dep) =>
 			dep.packageId?.trim() ? [dep.packageId.trim()] : [],
@@ -515,6 +536,15 @@ export function filterProfileGrantsForAppGraph(input: {
 	)
 	const filtered: Array<RequestedProfileGrant> = []
 	for (const grant of input.grants) {
+		if (grant.resourceType === 'file') {
+			if (
+				input.readFolderIds?.has(grant.resourceId) &&
+				grant.permissions.includes('file:read')
+			) {
+				filtered.push({ ...grant, permissions: ['file:read'] })
+			}
+			continue
+		}
 		if (grant.resourceType === 'package') {
 			const keptPermissions = grant.permissions.filter((permission) => {
 				if (permission === 'package:execute') {

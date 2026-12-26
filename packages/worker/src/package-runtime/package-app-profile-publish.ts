@@ -10,6 +10,10 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
+	packageAppFolderApprovalReason,
+	packageAppFolderLabel,
+} from '#universal/capability-review-app-access.ts'
+import {
 	computeCredentialNeedsForPublishOrBackfill,
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
@@ -33,7 +37,10 @@ import type { CapabilitySetEntry } from '#worker/package-capabilities/capability
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	declaredAppReadFolders,
+	type AuthoredPackageJson,
+} from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
 import { collectAppEntryReachableFiles } from './app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
@@ -58,11 +65,13 @@ import {
 	PackageAppProfileGrantsMissingError,
 	requestPackageAppProfileReview,
 	recordPackageAppProfileGrantNeeds,
+	removeUndeclaredPackageAppFolderGrants,
 	packageAppProfileNeeds,
 	type PackageAppProfileMissing,
 	replacePackageAppProfileGrants,
 	resolvePackageAppProfileNeeds,
 } from './package-app-profile.ts'
+import { loadPackageAppReadFolders } from './package-app-folders.ts'
 
 export type PackageAppProfileScan =
 	| {
@@ -256,12 +265,12 @@ export async function reconcilePackageAppProfile(input: {
 	// the owner approves what they reach.
 	const approvalReasons =
 		scan.status === 'uncertain'
-			? scan.reasons
+			? [...scan.reasons]
 			: savedPackage?.isInternetVisible
 				? [
 						'The app is visible on the internet, so an owner approves its access.',
 					]
-				: null
+				: []
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from the app entry's reachable files.
 	const appReachable = await collectAppEntryReachableFiles({
@@ -302,6 +311,11 @@ export async function reconcilePackageAppProfile(input: {
 	const registry = await getStaticCapabilityIndexRegistry({
 		includeAdmin: true,
 	})
+	const readFolders = await loadPackageAppReadFolders(
+		env,
+		orgId as OwnerId,
+		declaredAppReadFolders(manifest),
+	)
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
@@ -312,6 +326,7 @@ export async function reconcilePackageAppProfile(input: {
 		surfacePermissionOf: (name) =>
 			registry.capabilityMap[name]?.orgPermission ?? null,
 		capabilityEntries: computed.capabilitySet.entries,
+		readFolders,
 		importedPackages: computed.dependencySnapshot.dependencies.flatMap(
 			(dependency) =>
 				dependency.packageId
@@ -335,7 +350,11 @@ export async function reconcilePackageAppProfile(input: {
 			missing: [{ label: 'this org', permission: 'org:read' }],
 		}
 	}
-	const resolved = resolvePackageAppProfileNeeds({ needs, publisherAccess })
+	const resolved = resolvePackageAppProfileNeeds({
+		needs,
+		publisherAccess,
+		readFolders,
+	})
 	// Declared, not scanned: a scan can miss an aliased call, and the role is
 	// one coarse grant the declared names already cap.
 	const siteRoleCapabilities = declaredCapabilitiesOf(manifest).filter(
@@ -369,7 +388,25 @@ export async function reconcilePackageAppProfile(input: {
 		grants: resolved.grants,
 		siteRole,
 	})
-	if (approvalReasons) {
+	const notHeld =
+		approvalReasons.length || readFolders.size
+			? await packageAppProfileGrantsNotHeld({
+					db,
+					orgId,
+					profileId,
+					grants: resolved.grants,
+				})
+			: []
+	for (const grant of notHeld) {
+		if (grant.resourceType !== 'file') continue
+		approvalReasons.push(
+			packageAppFolderApprovalReason(
+				grant.resourceId,
+				readFolders.get(grant.resourceId)?.name,
+			),
+		)
+	}
+	if (approvalReasons.length) {
 		// Publishing an approved commit again, perhaps by a new publisher, keeps
 		// its approval: the new profile gets the approved grants if live.
 		const approval = await getLatestPackageCapabilityApproval(db, {
@@ -399,18 +436,18 @@ export async function reconcilePackageAppProfile(input: {
 			(siteRole !== null &&
 				(await loadPackageAppProfileSiteRole({ db, orgId, profileId })) !==
 					siteRole) ||
-			(
-				await packageAppProfileGrantsNotHeld({
-					db,
-					orgId,
-					profileId,
-					grants: resolved.grants,
-				})
-			).length > 0
+			notHeld.length > 0
 		if (asksForMore) {
 			// Internet-visible apps wait on their held publish and capability
 			// approval; a private app's owners get this review to decide.
 			if (!savedPackage?.isInternetVisible) {
+				await removeUndeclaredPackageAppFolderGrants({
+					db,
+					orgId,
+					profileId,
+					readFolders,
+					now,
+				})
 				await requestPackageAppProfileReview({
 					db,
 					orgId,
@@ -647,6 +684,26 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 						orgId: input.orgId,
 						publisherId: input.approvedByUserId,
 					})
+		const folderGrants = grants.filter((grant) => grant.resourceType === 'file')
+		const readFolders = await loadPackageAppReadFolders(
+			input.env,
+			input.orgId as OwnerId,
+			folderGrants.map((grant) => ({ id: grant.resourceId })),
+		)
+		if (folderGrants.length && approverAccess && !approverAccess.isOwner) {
+			const newFolderGrants = await packageAppProfileGrantsNotHeld({
+				db,
+				orgId: input.orgId,
+				profileId: profile.profileId,
+				grants: folderGrants,
+			})
+			for (const grant of newFolderGrants) {
+				missing.push({
+					label: `org owner approval for ${packageAppFolderLabel(grant.resourceId)}`,
+					permission: 'file:read',
+				})
+			}
+		}
 		for (const [access, required, labelPrefix] of [
 			[publisherAccess, grants, ''],
 			[approverAccess, grantsForApprover, 'approver: '],
@@ -664,6 +721,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 					grants: required,
 					access,
 					labelPrefix,
+					readFolders,
 				}),
 			)
 		}
@@ -688,31 +746,24 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		}
 	}
 	if (missing.length > 0) return { status: 'missing', missing }
-	const added = await replacePackageAppProfileGrants({
-		db,
-		orgId: input.orgId,
-		profileId: profile.profileId,
-		publisherId,
-		grants,
-		now: new Date().toISOString(),
-	})
-	await setPackageAppProfileSiteRole({
-		db,
-		orgId: input.orgId,
-		profileId: profile.profileId,
-		siteRole,
-		now: new Date().toISOString(),
-	})
-	await markPackageAppProfileGrantsApplied({
-		db,
-		orgId: input.orgId,
-		packageId: input.packageId,
-		commit: input.commit,
-		grantsJson: recorded.json,
-		// Needs the approval did not cover keep their review waiting.
-		keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
-		now: new Date().toISOString(),
-	})
+	const added = await replacePackageAppProfileGrants(
+		{
+			db,
+			orgId: input.orgId,
+			profileId: profile.profileId,
+			publisherId,
+			grants,
+			now: new Date().toISOString(),
+		},
+		{
+			packageId: input.packageId,
+			commit: input.commit,
+			grantsJson: recorded.json,
+			siteRole,
+			keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
+		},
+	)
+	if (!added) return { status: 'skipped' }
 	await auditAddedProfileGrants({
 		env: input.env,
 		orgId: input.orgId,
