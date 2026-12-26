@@ -40,6 +40,13 @@ export function officeHost(
 				root.replaceChildren()
 				return render(event.data.bytes, root)
 			})
+			// The app keeps its own loading state over the frame until now.
+			.then(() =>
+				parent.postMessage(
+					{ type: 'kody-office-preview-status', state: 'rendered' },
+					'*',
+				),
+			)
 			.catch(() => {
 				parent.postMessage(
 					{ type: 'kody-office-preview-status', state: 'error' },
