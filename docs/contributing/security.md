@@ -334,7 +334,11 @@ Kody uses the latest saved list with an unexpired account. The save time comes
 from before the account change was recorded, so response order does not decide
 which list wins. Each saved sign-in keeps its original expiry. The
 [login page](../../e2e/browser-account-switch.spec.ts) offers the person a
-choice. Selecting a saved account still requires a fresh eligibility check.
+choice. The database checks the saved sign-in, account details and personal
+workspace membership in the same write that ends the current visit. If a
+[password reset or another change](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+invalidates the choice, the current visit stays open. An explicit sign-out still
+completes and leaves the other saved accounts available.
 
 A device sign-in consumes its approval in the same transaction as the browser
 account change. If either write fails, the person can retry with the same

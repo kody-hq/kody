@@ -29,6 +29,7 @@ import {
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { prepareAccountDeviceApproval } from '#worker/oauth-device/store.ts'
+import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
 
 // Older Workers only check the family ID. They must refuse a family with
 // ended visits. Here the activation record tells us which visit ended.
@@ -132,6 +133,47 @@ export async function retryInterruptedAccountChange(
 	)
 }
 
+type SavedAccountCheck = {
+	passwordChangedAt: string | null
+	expiresAt: number
+	email: string
+	username: string
+}
+
+type ReplacementVisit = {
+	personId: string
+	activationId: string
+	sessionId: string
+} & (
+	| { savedAccount: SavedAccountCheck; deviceId?: never }
+	| { savedAccount?: never; deviceId?: string }
+)
+
+// Match the exact password timestamp the picker validated, including NULL.
+// Restoring the cookie also needs at least one full second of lifetime.
+function savedAccountGuard(visit: ReplacementVisit) {
+	const saved = visit.savedAccount
+	if (!saved) return null
+	return {
+		condition: `EXISTS (
+			SELECT 1 ${personalOrgMembershipSql}
+			AND u.deleting_at IS NULL AND u.suspended_at IS NULL
+			AND u.password_changed_at IS ? AND u.email = ? AND u.username IS ?
+			AND ? >= unixepoch('subsec') * 1000 + 1000
+			AND NOT EXISTS (${revokedAuthSessionLookupSql})
+		)`,
+		bindings: [
+			visit.personId,
+			saved.passwordChangedAt,
+			saved.email,
+			saved.username,
+			saved.expiresAt,
+			visit.personId,
+			visit.sessionId,
+		],
+	}
+}
+
 /**
  * Only one transition may publish replacement cookies. A sign-out must also
  * revoke the requested sign-ins in the very same write, or remain retryable.
@@ -141,12 +183,7 @@ export async function endBrowserAccountActivation(
 	env: Env,
 	options: {
 		includePicker?: boolean
-		replacement?: {
-			personId: string
-			activationId: string
-			sessionId: string
-			deviceId?: string
-		}
+		replacement?: ReplacementVisit
 		signOut?: ReadonlyArray<{ personId: string; sessionId: string }>
 	} = {},
 ) {
@@ -156,12 +193,13 @@ export async function endBrowserAccountActivation(
 		options.includePicker === true,
 	)
 	const db = env.APP_DB
+	const replacement = options.replacement
 	const device =
-		options.replacement?.deviceId !== undefined
+		replacement?.deviceId !== undefined
 			? prepareAccountDeviceApproval(
 					db,
-					options.replacement.deviceId,
-					options.replacement.personId,
+					replacement.deviceId,
+					replacement.personId,
 					key !== null,
 				)
 			: null
@@ -169,6 +207,8 @@ export async function endBrowserAccountActivation(
 	// A retry can finish before the first database call returns.
 	const activatedAt = Date.now()
 	if (!key) {
+		if (replacement?.savedAccount)
+			return { status: 'stale' as const, generation: 0 }
 		// With no visit or picker to replace, consuming the approval is the
 		// only write. A concurrent completion cannot issue a second session.
 		if (device && !(await device.consume.run()).meta.changes)
@@ -176,6 +216,8 @@ export async function endBrowserAccountActivation(
 		return { status: 'absent' as const, generation: 0, activatedAt }
 	}
 	const entries = options.signOut ?? []
+	// Recheck the destination in the same write that ends the opening visit.
+	const guard = device ?? (replacement && savedAccountGuard(replacement))
 	// The first claim requires an absent row. A retry requires the exact
 	// revision shown on its sign-in page. Retire the previous response's
 	// activation and store the new one under that same condition.
@@ -206,7 +248,7 @@ export async function endBrowserAccountActivation(
 				   SELECT 1 FROM prior p JOIN revoked_auth_sessions r
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
-				 )${device ? ' AND ' + device.condition : ''}
+				 )${guard ? ' AND ' + guard.condition : ''}
 				 ON CONFLICT(person_id, session_id) DO UPDATE SET
 				   replacement_person_id = excluded.replacement_person_id,
 				   replacement_activation_id = excluded.replacement_activation_id,
@@ -222,16 +264,16 @@ export async function endBrowserAccountActivation(
 				key.source,
 				key.personId,
 				key.source,
-				options.replacement?.personId ?? null,
-				options.replacement?.activationId ?? null,
-				options.replacement?.sessionId ?? null,
+				replacement?.personId ?? null,
+				replacement?.activationId ?? null,
+				replacement?.sessionId ?? null,
 				key.attempt,
 				key.personId,
 				key.sessionId ?? null,
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				activatedAt + rememberedSessionMaxAgeMs,
 				key.attempt - 1,
-				...(device?.bindings ?? []),
+				...(guard?.bindings ?? []),
 			),
 		...(device ? [device.consume] : []),
 	])

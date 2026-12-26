@@ -124,6 +124,22 @@ function sessionKey(entry: BackgroundAccount) {
 	}
 }
 
+function savedAccountVisit(entry: BackgroundAccount, user: AccountUser) {
+	return {
+		account: { ...entry, email: user.email },
+		replacement: {
+			...sessionKey(entry),
+			activationId: createAuthSessionId(),
+			savedAccount: {
+				passwordChangedAt: user.password_changed_at,
+				expiresAt: getAuthSessionExpiresAtMs(entry),
+				email: user.email,
+				username: user.username,
+			},
+		},
+	}
+}
+
 async function isReady(env: Env, entry: BackgroundAccount, user: AccountUser) {
 	return (
 		!isAuthSessionExpired(entry) &&
@@ -262,15 +278,16 @@ async function publishBrowserAccountSwitch(
 			entry.stableUserId !== current?.stableUserId &&
 			users.has(entry.stableUserId),
 	)
-	const activationId = createAuthSessionId()
+	const { account, replacement } = savedAccountVisit(target, user)
 	const result = await endBrowserAccountActivation(request, env, {
 		includePicker: true,
-		replacement: { ...sessionKey(target), activationId },
+		replacement,
 	})
 	if (result.status === 'stale') return 'stale'
+	const { activationId } = replacement
 	return [
 		await restoreAuthCookie(
-			{ ...target, email: user.email },
+			account,
 			isSecureRequest(request),
 			now,
 			activationId,
@@ -409,24 +426,34 @@ export async function signOutBrowserAccount(
 				users.has(entry.stableUserId),
 		)
 		.sort((a, b) => b.lastActiveAt - a.lastActiveAt)
-	let promoted: BackgroundAccount | undefined
+	let promoted: ReturnType<typeof savedAccountVisit> | undefined
 	for (const entry of remaining) {
 		const user = users.get(entry.stableUserId)
 		if (user && (await canActivate(env, entry, user))) {
-			promoted = { ...entry, email: user.email }
+			promoted = savedAccountVisit(entry, user)
 			break
 		}
 	}
 	// Signing out can promote a saved account. Record that visit alongside
 	// the sign-outs so a retry can retire it if this response goes missing.
-	const activationId = createAuthSessionId()
-	const result = await endBrowserAccountActivation(request, env, {
+	const selectedId = promoted?.account.stableUserId
+	const otherAccounts = selectedId
+		? remaining.filter((account) => account.stableUserId !== selectedId)
+		: []
+	const signOut = {
 		includePicker: true,
 		signOut: current ? [sessionKey(current)] : [],
-		replacement: promoted
-			? { ...sessionKey(promoted), activationId }
-			: undefined,
+	}
+	let result = await endBrowserAccountActivation(request, env, {
+		...signOut,
+		replacement: promoted?.replacement,
 	})
+	if (result.status === 'stale' && promoted) {
+		// If the saved account changed, still honor sign-out. The same
+		// source check protects a switch that already won in another tab.
+		promoted = undefined
+		result = await endBrowserAccountActivation(request, env, signOut)
+	}
 	if (result.status === 'stale') {
 		if (current) return signOutPreviousAccount(request, env)
 		throw new Error(browserAccountChangedMessage)
@@ -438,10 +465,10 @@ export async function signOutBrowserAccount(
 	if (promoted)
 		cookies.unshift(
 			await restoreAuthCookie(
-				promoted,
+				promoted.account,
 				isSecureRequest(request),
 				Date.now(),
-				activationId,
+				promoted.replacement.activationId,
 				result,
 			),
 		)
@@ -453,12 +480,8 @@ export async function signOutBrowserAccount(
 				request,
 				env.COOKIE_SECRET,
 				result,
-				promoted ? activationId : null,
-				promoted
-					? remaining.filter(
-							(account) => account.stableUserId !== promoted.stableUserId,
-						)
-					: [],
+				promoted?.replacement.activationId ?? null,
+				otherAccounts,
 			)),
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		],

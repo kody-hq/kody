@@ -11,6 +11,7 @@ import {
 	createAuthCookie,
 	getAuthSessionId,
 	readParsedAuthSession,
+	rememberedSessionMaxAgeMs,
 	setAuthSessionSecret,
 } from './auth-session.ts'
 import {
@@ -19,6 +20,7 @@ import {
 	signOutBrowserAccount,
 	startBrowserAccountAdd,
 	switchBrowserAccount,
+	switchToHintedBrowserAccount,
 } from './browser-account-switch.ts'
 import { readLiveAuthSession } from './request-auth-cache.ts'
 import {
@@ -61,6 +63,7 @@ async function accountBrowser() {
 	return {
 		env,
 		db,
+		sqlite,
 		now,
 		makeAccount,
 		saved,
@@ -71,6 +74,135 @@ async function accountBrowser() {
 		request,
 	}
 }
+
+// The picker has checked the target. Commit a separate change just before
+// D1 starts the transaction that would end the current visit.
+function beforeAccountChange(db: D1Database, change: () => void) {
+	const batch = db.batch.bind(db)
+	let pending = true
+	return vi.spyOn(db, 'batch').mockImplementation(async (statements) => {
+		if (
+			pending &&
+			statements.some(
+				(statement) =>
+					'query' in statement &&
+					String(statement.query).includes('INSERT INTO revoked_auth_sessions'),
+			)
+		) {
+			pending = false
+			change()
+		}
+		return batch(statements)
+	})
+}
+
+test.each([
+	'password reset',
+	'account suspension',
+	'membership removal',
+	'session revocation',
+	'expiry',
+	'account link',
+	'saved list only',
+	'sign-out promotion',
+])(
+	'a saved account cannot take over after a concurrent change (%s)',
+	async (scenario) => {
+		const browser = await accountBrowser()
+		const { db, sqlite, env, now, request, deliver } = browser
+		const { saved, original, recovery } = browser
+		const target = saved.stableUserId
+		const actor = scenario === 'saved list only' ? null : original.stableUserId
+
+		// The Worker starts 10 seconds before the database runs the write.
+		using _clock =
+			scenario === 'expiry'
+				? vi.spyOn(Date, 'now').mockReturnValue(now - 10_000)
+				: undefined
+		if (scenario === 'expiry')
+			saved.issuedAt = now - rememberedSessionMaxAgeMs - 1
+		if (actor) deliver([await createAuthCookie(original, true)])
+		deliver([
+			await writeBackgroundAccounts(request(), testCookieSecret, [
+				saved,
+				recovery,
+			]),
+		])
+		const first = await readParsedAuthSession(request())
+		using _change = beforeAccountChange(db, () => {
+			if (scenario === 'session revocation')
+				sqlite
+					.prepare(
+						'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
+					)
+					.run(target, getAuthSessionId(saved.issuedAt), now + 60_000)
+			else if (scenario === 'membership removal')
+				sqlite
+					.prepare(
+						'UPDATE org_memberships SET deleted_at=CURRENT_TIMESTAMP WHERE user_id=?',
+					)
+					.run(target)
+			else if (scenario === 'account suspension')
+				sqlite
+					.prepare(
+						'UPDATE users SET suspended_at=CURRENT_TIMESTAMP WHERE stable_user_id=?',
+					)
+					.run(target)
+			else if (scenario !== 'expiry')
+				sqlite
+					.prepare(
+						'UPDATE users SET password_changed_at=? WHERE stable_user_id=?',
+					)
+					.run(new Date(now).toISOString(), target)
+		})
+
+		if (scenario === 'sign-out promotion') {
+			const signedOut = await signOutBrowserAccount(
+				request(),
+				env,
+				actor,
+				false,
+			)
+			expect(signedOut.location).toBe('/login')
+			expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+			deliver(signedOut.cookies)
+			expect(await readParsedAuthSession(request())).toBeNull()
+		} else {
+			if (scenario === 'account link')
+				expect(
+					await switchToHintedBrowserAccount(request(), env, {
+						kind: 'id',
+						value: target,
+					}),
+				).toEqual([])
+			else
+				await expect(
+					switchBrowserAccount(request(), env, actor, 0, target),
+				).rejects.toThrow('account changed')
+			expect((await readLiveAuthSession(request(), env)).parsed).toEqual(first)
+		}
+
+		// Neither a rejected switch nor an explicit logout should strand
+		// another valid account on the same saved list.
+		const picker = await loadBrowserAccountPicker(request(), env)
+		const other = picker.rows.find(
+			(row) => row.targetId === recovery.stableUserId,
+		)
+		expect(other?.status).toBe('ready')
+		deliver(
+			await switchBrowserAccount(
+				request(),
+				env,
+				picker.expectedActor,
+				other!.index,
+				other!.targetId,
+			),
+		)
+		expect(
+			(await readLiveAuthSession(request(), env)).parsed?.session.stableUserId,
+		).toBe(recovery.stableUserId)
+	},
+)
 
 test.each(['sign-in', 'sign-out promotion'])(
 	'a successful retry stays active when the database returns a late %s result',
