@@ -2,11 +2,12 @@ import { useActorRef } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import type { AccountFormerEmail } from '#universal/loader-data.ts'
 import {
+	requestWebsiteDeletedAccountEmailRelease,
 	requestWebsiteEmailChange,
 	requestWebsiteEmailRelease,
 } from '#start/server/auth-mutations'
@@ -38,8 +39,14 @@ export function useAccountEmailClaims(
 		mutationFn: (data: { email: string; password: string }) =>
 			requestWebsiteEmailChange({ data }),
 	})
+	const deletedAccountReleaseMutation = useMutation({
+		gcTime: 0,
+		mutationFn: (data: { email: string }) =>
+			requestWebsiteDeletedAccountEmailRelease({ data }),
+	})
 	const runReleaseActor = useActorRef(submissionGateState)
 	const runChangeActor = useActorRef(submissionGateState)
+	const runDeletedAccountReleaseActor = useActorRef(submissionGateState)
 	const releaseStatus: 'idle' | 'sending' = releaseMutation.isPending
 		? 'sending'
 		: 'idle'
@@ -58,6 +65,10 @@ export function useAccountEmailClaims(
 	const releaseTone = releaseFeedback?.tone ?? 'info'
 
 	const [draftEmail, setDraftEmail] = useState(initialEmail)
+	const emailChangeRevision = useRef(0)
+	const [deletedAccountReleaseEmail, setDeletedAccountReleaseEmail] = useState<
+		string | null
+	>(null)
 	const [emailChangePassword, setEmailChangePassword] = useState('')
 	const [emailChangeFeedback, setEmailChangeFeedback] =
 		useState<UiFeedback | null>(null)
@@ -65,12 +76,14 @@ export function useAccountEmailClaims(
 	const emailChangeTone = emailChangeFeedback?.tone ?? 'info'
 
 	function applyCurrentEmail(email: string) {
+		emailChangeRevision.current++
 		setDraftEmail(email)
+		setDeletedAccountReleaseEmail(null)
 	}
 
 	function updateDraftEmail(event: FormEvent<HTMLInputElement>) {
 		if (!(event.currentTarget instanceof HTMLInputElement)) return
-		setDraftEmail(event.currentTarget.value)
+		applyCurrentEmail(event.currentTarget.value)
 	}
 
 	function handleEmailChangeToggle(event: FormEvent<HTMLDetailsElement>) {
@@ -95,7 +108,7 @@ export function useAccountEmailClaims(
 	}
 
 	function useFormerEmailAsLogin(nextEmail: string) {
-		setDraftEmail(nextEmail)
+		applyCurrentEmail(nextEmail)
 		setEmailChangeOpen(true)
 		setEmailChangeFeedback(createUiFeedback(null))
 	}
@@ -177,6 +190,43 @@ export function useAccountEmailClaims(
 		}
 	}
 
+	async function handleDeletedAccountRelease() {
+		if (!deletedAccountReleaseEmail) return
+		if (!runDeletedAccountReleaseActor.getSnapshot().can({ type: 'SUBMIT' })) {
+			return
+		}
+		runDeletedAccountReleaseActor.send({ type: 'SUBMIT' })
+		const isSubmissionCurrent = captureScope()
+		const revision = emailChangeRevision.current
+		try {
+			const payload = await deletedAccountReleaseMutation.mutateAsync({
+				email: deletedAccountReleaseEmail,
+			})
+			if (!isSubmissionCurrent() || revision !== emailChangeRevision.current) {
+				return
+			}
+			if (!payload.successful || !payload.ok) {
+				throw new Error(payload.error || 'Unable to send the release email.')
+			}
+			setDeletedAccountReleaseEmail(null)
+			setEmailChangeFeedback(createUiFeedback(payload.message ?? null, 'info'))
+		} catch (error) {
+			if (!isSubmissionCurrent() || revision !== emailChangeRevision.current) {
+				return
+			}
+			setEmailChangeFeedback(
+				createUiFeedback(
+					error instanceof Error
+						? error.message
+						: 'Unable to send the release email.',
+					'error',
+				),
+			)
+		} finally {
+			runDeletedAccountReleaseActor.send({ type: 'SETTLED' })
+		}
+	}
+
 	async function handleEmailChangeSubmit(
 		event: FormEvent<HTMLFormElement>,
 		currentEmail: string,
@@ -184,6 +234,8 @@ export function useAccountEmailClaims(
 		event.preventDefault()
 		if (!runChangeActor.getSnapshot().can({ type: 'SUBMIT' })) return
 		runChangeActor.send({ type: 'SUBMIT' })
+		const revision = ++emailChangeRevision.current
+		setDeletedAccountReleaseEmail(null)
 		try {
 			return await (async () => {
 				const nextEmail = draftEmail.trim().toLowerCase()
@@ -213,6 +265,13 @@ export function useAccountEmailClaims(
 					})
 					if (!isSubmissionCurrent()) return
 					if (!payload.successful || !payload.ok) {
+						if (
+							'canRequestDeletedAccountRelease' in payload &&
+							payload.canRequestDeletedAccountRelease === true &&
+							revision === emailChangeRevision.current
+						) {
+							setDeletedAccountReleaseEmail(nextEmail)
+						}
 						throw new Error(
 							payload?.error || 'Unable to send the email change verification.',
 						)
@@ -252,6 +311,7 @@ export function useAccountEmailClaims(
 		requestFormerEmailRelease,
 		handleFormerEmailReleaseSubmit,
 		handleEmailChangeSubmit,
+		handleDeletedAccountRelease,
 		get snapshot() {
 			return {
 				emailChangeStatus,
@@ -266,6 +326,9 @@ export function useAccountEmailClaims(
 				emailChangePassword,
 				emailChangeMessage,
 				emailChangeTone,
+				canRequestDeletedAccountRelease:
+					deletedAccountReleaseEmail !== null && emailChangeTone === 'error',
+				isSendingDeletedAccountRelease: deletedAccountReleaseMutation.isPending,
 			}
 		},
 	}

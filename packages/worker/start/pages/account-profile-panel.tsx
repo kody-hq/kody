@@ -53,6 +53,9 @@ export type AccountProfilePanelProps = {
 	emailChangeMessage: string | null
 	emailChangeTone: 'error' | 'info'
 	emailChangeOpen: boolean
+	canRequestDeletedAccountRelease: boolean
+	isSendingDeletedAccountRelease: boolean
+	onDeletedAccountRelease: () => void
 	onProfileSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onEmailChangeSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onAvatarSelected: (event: FormEvent<HTMLElement>) => void
@@ -83,6 +86,9 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 		emailChangeMessage,
 		emailChangeTone,
 		emailChangeOpen,
+		canRequestDeletedAccountRelease,
+		isSendingDeletedAccountRelease,
+		onDeletedAccountRelease,
 		onProfileSubmit,
 		onEmailChangeSubmit,
 		onAvatarSelected,
@@ -343,6 +349,22 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 							>
 								{emailChangeMessage}
 							</p>
+						) : null}
+						{emailChangeMessage && canRequestDeletedAccountRelease ? (
+							<div>
+								<Button
+									data-testid="account-change-email-release-button"
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={isSendingDeletedAccountRelease}
+									onClick={onDeletedAccountRelease}
+								>
+									{isSendingDeletedAccountRelease
+										? 'Sending...'
+										: 'Send release email'}
+								</Button>
+							</div>
 						) : null}
 					</form>
 				</details>

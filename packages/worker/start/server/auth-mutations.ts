@@ -107,6 +107,31 @@ export const requestWebsiteEmailChange = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const requestWebsiteDeletedAccountEmailRelease = createServerFn({
+	method: 'POST',
+})
+	.validator(serverFnJsonRecord)
+	.handler(async ({ data }) => {
+		const [
+			{ requestWebsiteDeletedAccountEmailRelease: operation },
+			{ publishAuthResult },
+		] = await Promise.all([
+			import('../../src/identity/account-email-change-operations.ts'),
+			import('./auth-mutation-context.ts'),
+		])
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation({}, async ({ env, request }) =>
+			publishAuthResult(
+				await operation({
+					env,
+					request,
+					url: new URL('/account', request.url),
+					body: data,
+				}),
+			),
+		)
+	})
+
 export const requestWebsiteEmailRelease = createServerFn({ method: 'POST' })
 	.validator(serverFnJsonRecord)
 	.handler(async ({ data }) => {
