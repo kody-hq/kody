@@ -25,6 +25,7 @@ export type AccountJobsActionPayload = {
 			context: string
 			expiresAt: string | null
 		} | null
+		recordWarning?: string
 	}
 }
 
@@ -41,6 +42,13 @@ export type PostAccountJobsAction<TInput> = (
 
 /** Copy after Run now finishes (the run is awaited, not merely requested). */
 export function runNowSuccessMessage(payload: AccountJobsActionPayload) {
+	const message = runNowOutcomeMessage(payload)
+	const warning = payload.runNow?.recordWarning
+	if (!warning) return message
+	return `${message}${/[.!?]$/.test(message) ? '' : '.'} ${warning}`
+}
+
+function runNowOutcomeMessage(payload: AccountJobsActionPayload) {
 	if (payload.runNow && !payload.runNow.ok) {
 		return `Run finished with an error${payload.runNow.error ? `: ${payload.runNow.error}` : '.'}`
 	}

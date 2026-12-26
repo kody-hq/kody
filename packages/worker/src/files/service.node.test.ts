@@ -762,6 +762,107 @@ test('folder contributors can create inside their folder without root creation a
 	f.sqlite.close()
 })
 
+async function roomFixture(noteActivity: () => Promise<void>) {
+	const f = await fixture()
+	f.env.FILES_COLLABORATION_ENABLED = 'true'
+	f.env.WRANGLER_IS_LOCAL_DEV = 'true'
+	Object.assign(f.env, {
+		FILE_ROOM: {
+			idFromName: (id: string) => id,
+			get: () => ({ noteActivity }),
+		},
+	})
+	const image = { ...f.file, encoding: 'base64' as const }
+	f.store.metadata.mockResolvedValue(image)
+	f.store.read.mockResolvedValue({ ...image, content: 'aW1hZ2U=' })
+	const auditActions = async () =>
+		(
+			await f.audit.db
+				.prepare('SELECT action, resource_id FROM org_audit_events')
+				.all<{ action: string; resource_id: string }>()
+		).results
+	return { ...f, auditActions }
+}
+
+test('a saved file is reported and audited when its room note fails', async () => {
+	const note = vi.fn(async () => {
+		throw new Error('room unavailable')
+	})
+	const f = await roomFixture(note)
+	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	try {
+		const ctx = f.context(f.owner, 'owner')
+		const created = crypto.randomUUID()
+		await expect(
+			writeFile(ctx, {
+				file_id: created,
+				write_id: crypto.randomUUID(),
+				name: 'Notes.md',
+				media_type: 'text/markdown',
+				content: 'Draft',
+			}),
+		).resolves.toMatchObject({ ok: true, file: { id: created } })
+		const replacement = {
+			file_id: f.file.id,
+			write_id: crypto.randomUUID(),
+			base_revision_id: f.file.revisionId,
+			content: 'aW1hZ2U=',
+		}
+		await expect(writeFile(ctx, replacement)).resolves.toMatchObject({
+			ok: true,
+			file: { id: f.file.id },
+		})
+		expect(note).toHaveBeenCalledTimes(2)
+		expect(await f.auditActions()).toEqual([
+			{ action: 'file.create', resource_id: created },
+			{ action: 'file.write', resource_id: f.file.id },
+		])
+		expect(info).toHaveBeenCalledWith(
+			expect.stringMatching(
+				/"event":"handled_error","label":"write-file-note-activity".*room unavailable/,
+			),
+		)
+
+		f.store.write.mockRejectedValueOnce(new Error('store unavailable'))
+		await expect(writeFile(ctx, replacement)).rejects.toThrow(
+			'store unavailable',
+		)
+		expect(note).toHaveBeenCalledTimes(2)
+		expect(await f.auditActions()).toHaveLength(2)
+	} finally {
+		info.mockRestore()
+		f.sqlite.close()
+	}
+})
+
+test('an agent read fails when the room cannot recheck access', async () => {
+	const note = vi.fn(async (): Promise<void> => {
+		throw new Error('room unavailable')
+	})
+	const f = await roomFixture(note)
+	try {
+		const ctx = f.context(f.owner, 'owner')
+		const request = ctx.callerContext.request!
+		const agent = {
+			...ctx,
+			callerContext: {
+				...ctx.callerContext,
+				request: {
+					...request,
+					credential: { ...request.credential, kind: 'mcp-oauth' as const },
+				},
+			},
+		} as CapabilityContext
+		await expect(getFile(agent, f.file.id)).rejects.toThrow('room unavailable')
+		note.mockResolvedValueOnce(undefined)
+		await expect(getFile(agent, f.file.id)).resolves.toMatchObject({
+			file: { id: f.file.id, content: 'aW1hZ2U=' },
+		})
+	} finally {
+		f.sqlite.close()
+	}
+})
+
 const genericDenial = 'You do not have access to this file operation.'
 
 test('a missing file or ancestor reads as not found, not as a permission denial', async () => {

@@ -894,6 +894,7 @@ test('kill switch and run now are org-scoped, validate inputs, and do not read j
 	mockMutations.runJobNowViaManager.mockResolvedValueOnce({
 		job: packageJobRecord,
 		execution: { ok: false, error: 'execution failed', logs: [] },
+		recordWarning: 'The job record may be out of date.',
 	})
 	const failedRun = await runAccountJobNow({
 		env,
@@ -904,7 +905,11 @@ test('kill switch and run now are org-scoped, validate inputs, and do not read j
 	expect(failedRun.data).toEqual({
 		ok: true,
 		jobId: packageJobRecord.id,
-		runNow: { ok: false, error: 'execution failed' },
+		runNow: {
+			ok: false,
+			error: 'execution failed',
+			recordWarning: 'The job record may be out of date.',
+		},
 	})
 
 	mockMutations.runJobNowViaManager.mockResolvedValueOnce({

@@ -2484,10 +2484,10 @@
 			"export type RunJobNowFollowInput = {\n    userId: OwnerId;\n    jobId: string;\n    callerContext: McpCallerContext;\n    wait: boolean;\n    waitForCompletion?: boolean;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext */"
 		],
 		"packages/shared/src/jobs/rpc.ts:RunJobNowFollowResult": [
-			"export type RunJobNowFollowResult = {\n    status: 'completed';\n    run_id: string;\n    job: JobView;\n    execution: JobExecutionResult;\n} | {\n    status: 'in_progress';\n    run_id: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+			"export type RunJobNowFollowResult = ({\n    status: 'completed';\n    run_id: string;\n} & RunJobNowResult) | {\n    status: 'in_progress';\n    run_id: string;\n}; /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowResult */"
 		],
 		"packages/shared/src/jobs/rpc.ts:RunJobNowResult": [
-			"export type RunJobNowResult = {\n    job: JobView;\n    execution: JobExecutionResult;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+			"export type RunJobNowResult = {\n    job: JobView;\n    execution: JobExecutionResult;\n    recordWarning?: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
 		],
 		"packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult": [
 			"export type SettleHungDueJobsResult = {\n    settledCount: number;\n    jobOutcomes: Array<SchedulerJobOutcomeLog>;\n}; /* resolves: packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog */"
