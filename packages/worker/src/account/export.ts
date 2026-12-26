@@ -505,6 +505,26 @@ function sanitizeRow(
 	for (const [key, value] of Object.entries(row)) {
 		if (redactedColumns.includes(key)) continue
 		if (
+			table === 'invites' &&
+			key === 'staged_grants_json' &&
+			typeof value === 'string'
+		) {
+			const grants = JSON.parse(value) as Array<Record<string, unknown>>
+			sanitized[key] = JSON.stringify(
+				grants.map(({ authorizedByUserId, ...grant }) =>
+					typeof authorizedByUserId === 'string'
+						? {
+								...grant,
+								authorizedByUserId: ownedIds.has(authorizedByUserId)
+									? authorizedByUserId
+									: accountExportRedactedForeignUserId,
+							}
+						: grant,
+				),
+			)
+			continue
+		}
+		if (
 			(foreignUserIdColumns.includes(key) ||
 				(chatUserGrant && key === 'subject_id')) &&
 			typeof value === 'string' &&

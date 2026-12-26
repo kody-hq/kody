@@ -23,6 +23,11 @@ const mocks = vi.hoisted(() => ({
 	requireAuthenticatedPageUser: vi.fn(),
 	syncSeatsAfterMembershipChange: vi.fn(),
 	assertCanAcceptFreeOrgOwnership: vi.fn(),
+	sendEmail: vi.fn(),
+}))
+
+vi.mock('#worker/email/transactional-send-policy.ts', () => ({
+	sendGatedTransactionalEmail: mocks.sendEmail,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -47,6 +52,7 @@ vi.mock('#worker/orgs/billing.ts', async (importOriginal) => {
 })
 
 const {
+	updateOrganizationMemberInvite,
 	testOrgMembersInviteRevokePostHandler,
 	testOrgMembersApiHandler,
 	testOrgMembersInviteLinksPostHandler,
@@ -172,6 +178,7 @@ beforeEach(async () => {
 	mocks.readAuthenticatedAppUser.mockReset()
 	mocks.requireAuthenticatedPageUser.mockReset()
 	mocks.syncSeatsAfterMembershipChange.mockClear()
+	mocks.sendEmail.mockReset().mockResolvedValue({ ok: true })
 	await seed()
 })
 
@@ -448,6 +455,174 @@ function postJson(body: Record<string, unknown>) {
 		body: JSON.stringify(body),
 	})
 }
+
+test('creates and updates pending membership access without granting it early', async () => {
+	const env = createEnv()
+	sqlite
+		.prepare(
+			`INSERT INTO teams (id, org_id, slug, name, created_at, updated_at)
+		 VALUES ('team-a', ?, 'team-a', 'Team A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+		        ('team-b', ?, 'team-b', 'Team B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.run(acmeId, acmeId)
+	const stagedGrant = {
+		id: 'invite-grant',
+		resourceType: 'org',
+		resourceId: null,
+		permissions: ['org:read'],
+	}
+	const request = postJson({
+		invitee: 'recipient@example.com',
+		role: 'member',
+		teamIds: ['team-a'],
+		stagedGrants: [stagedGrant],
+	})
+	await signIn('ada', request)
+	const result = await testOrgMembersInvitePostHandler(env).execute({ request })
+	expect(result.status).toBe(200)
+	expect(result.data).toMatchObject({ ok: true, emailSent: true })
+	const listed = () =>
+		testOrgMembersApiHandler(env).execute({
+			request: new Request('https://kody.test/@zeta-co/-/members'),
+		})
+	const { invites } = (await listed()).data as {
+		invites: Array<{ id: string }>
+	}
+	expect(invites).toMatchObject([
+		{
+			role: 'member',
+			teamIds: ['team-a'],
+			teamNames: ['Team A'],
+			stagedGrants: [stagedGrant],
+		},
+	])
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(acmeId, people.bob.personId)
+	await signIn('bob', request)
+	const user = await mocks.readAuthenticatedAppUser()
+	const changedGrant = { ...stagedGrant, permissions: ['team:read'] }
+	const update = (fields: {
+		role?: string
+		teamIds?: Array<string>
+		stagedGrants?: unknown
+	}) =>
+		updateOrganizationMemberInvite({
+			request,
+			env,
+			user,
+			orgSlug: 'zeta-co',
+			inviteId: invites[0]!.id,
+			...fields,
+		})
+	expect(
+		(
+			await update({
+				role: 'billing',
+				teamIds: ['team-b'],
+				stagedGrants: [changedGrant],
+			})
+		).status,
+	).toBe(200)
+	const authorization = sqlite.prepare(
+		`SELECT invited_by_user_id, role_authorized_by_user_id,
+		        json_extract(staged_grants_json, '$[0].authorizedByUserId') AS grant_authorizer
+		 FROM invites WHERE id = ?`,
+	)
+	const editorAuthorization = {
+		invited_by_user_id: people.ada.personId,
+		role_authorized_by_user_id: people.bob.personId,
+		grant_authorizer: people.bob.personId,
+	}
+	expect(authorization.get(invites[0]!.id)).toEqual(editorAuthorization)
+	await signIn('ada', request)
+	expect(
+		(
+			await updateOrganizationMemberInvite({
+				request,
+				env,
+				user: await mocks.readAuthenticatedAppUser(),
+				orgSlug: 'zeta-co',
+				inviteId: invites[0]!.id,
+				role: 'billing',
+				stagedGrants: [changedGrant],
+			})
+		).status,
+	).toBe(200)
+	expect(authorization.get(invites[0]!.id)).toEqual(editorAuthorization)
+	expect((await update({ teamIds: ['missing'] })).status).toBe(400)
+	expect(
+		(
+			await update({
+				stagedGrants: [
+					changedGrant,
+					{ ...changedGrant, resourceType: 'package', resourceId: 'pkg' },
+				],
+			})
+		).status,
+	).toBe(400)
+	expect((await listed()).data).toMatchObject({
+		invites: [
+			{
+				role: 'billing',
+				teamIds: ['team-b'],
+				teamNames: ['Team B'],
+				stagedGrants: [changedGrant],
+			},
+		],
+	})
+	expect((await update({ teamIds: [], stagedGrants: [] })).status).toBe(200)
+	expect((await listed()).data).toMatchObject({
+		invites: [
+			{ role: 'billing', teamIds: [], teamNames: [], stagedGrants: [] },
+		],
+	})
+	expect(
+		sqlite.prepare(`SELECT COUNT(*) AS count FROM team_members`).get(),
+	).toEqual({ count: 0 })
+	expect(
+		sqlite.prepare(`SELECT COUNT(*) AS count FROM all_grants`).get(),
+	).toEqual({ count: 1 })
+})
+
+test.each([
+	['recipient@example.com', 'recipient@example.com'],
+	['dan', 'dan@example.com'],
+])('delivers the org invite addressed to %s', async (invitee, recipient) => {
+	const env = createEnv()
+	const request = postJson({ invitee, role: 'member' })
+	await signIn('ada', request)
+	const result = await testOrgMembersInvitePostHandler(env).execute({ request })
+	expect(result.data).toMatchObject({ ok: true, emailSent: true })
+	expect(mocks.sendEmail).toHaveBeenCalledWith(
+		expect.objectContaining({
+			category: 'essential',
+			kind: 'org_invite',
+			message: expect.objectContaining({
+				to: recipient,
+				subject: "You're invited to join Zeta Co on Kody",
+				html: expect.stringContaining('/account/waiting'),
+				text: expect.stringContaining('as Member'),
+			}),
+		}),
+	)
+})
+
+test('an unknown username or failed email does not prevent saving an invite', async () => {
+	const env = createEnv()
+	mocks.sendEmail.mockResolvedValue({ ok: false })
+	for (const invitee of ['unknown-user', 'recipient@example.com']) {
+		const request = postJson({ invitee })
+		await signIn('ada', request)
+		const result = await testOrgMembersInvitePostHandler(env).execute({
+			request,
+		})
+		expect(result.data).toMatchObject({ ok: true, emailSent: false })
+	}
+	expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
+})
 
 test('pending invites list as Pending and an owner can revoke them', async () => {
 	const env = createEnv()
