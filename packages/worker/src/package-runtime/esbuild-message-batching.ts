@@ -1,15 +1,15 @@
 /**
  * Delivery of esbuild's JavaScript-to-Go messages without a timer for each.
  *
- * The bundler runs esbuild's WebAssembly build on the calling thread. Every
- * message JavaScript sends to it (each answer to a resolve or load callback,
- * so several for every file in the build) waits for its own
+ * The bundler runs esbuild's WebAssembly build on the calling thread. Without
+ * batching, every message JavaScript sends to it (each answer to a resolve or
+ * load callback, so several for every file) waits for its own
  * `setTimeout(…, 0)`. A build of `lodash-es` sends 2,944 of them and spends
  * about four fifths of its wall time idle between timers.
  *
- * The messages of a build that asked for batching are delivered from a
- * microtask instead, in the order they were sent, and the event loop still
- * gets a turn after every {@link esbuildMessagesPerTurn} of them. The Go side
+ * For a batched build, the queue starts draining in a microtask and delivers
+ * messages in order. After {@link esbuildMessagesPerTurn} messages, a timer
+ * resumes delivery so the event loop gets a turn. The Go side
  * is entered only from an empty JavaScript stack either way: a microtask runs
  * after the current call has returned, as a timer callback does.
  *

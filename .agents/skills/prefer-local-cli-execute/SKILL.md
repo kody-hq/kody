@@ -23,13 +23,13 @@ If already on MCP, call `api` with:
 Run the returned `cli_command`, then run the module:
 
 ```sh
-npx @kodycodes/cli execute --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
+pnpm dlx @kodycodes/cli execute --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
 ```
 
 Omit `scopes` for the login-equivalent set and `lifetime` for a refreshable
 credential. `short` can expire during a CI wait. Interactive humans can run
-`npx @kodycodes/cli login`; unattended CI can set `KODY_API_TOKEN`. Never paste
-a token into chat. Use a static `kody:@…` import for saved packages.
+`pnpm dlx @kodycodes/cli login`; unattended CI can set `KODY_API_TOKEN`. Never
+paste a token into chat. Use a static `kody:@…` import for saved packages.
 
 ## Failure
 

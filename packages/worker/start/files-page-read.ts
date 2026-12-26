@@ -37,10 +37,10 @@ function loadedFilesPage(
 }
 
 /**
- * Every Files page read answers with the whole file list, and each open file
- * has its own read. So a read says which list this person already holds, and
- * the server leaves the list out when it has not changed. The server builds
- * and filters the list for every read either way, so a change by anyone still
+ * A Files page answer carries the whole file list, and each open file has its
+ * own read. So a read says which list this person already holds, the server
+ * leaves an unchanged list out, and this fills it back in. The server builds
+ * and filters the list for every read either way, so a change by anyone
  * arrives with the next read.
  */
 export async function readFilesPage(

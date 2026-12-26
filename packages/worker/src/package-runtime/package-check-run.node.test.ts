@@ -29,6 +29,10 @@ vi.mock('#worker/repo/package-check-artifact-build.ts', () => ({
 		mockModule.runPackageCheckArtifactBuild(...args),
 }))
 
+vi.mock('#worker/identity/background-mcp-user.ts', () => ({
+	resolveBackgroundMcpUser: vi.fn(async () => ({ email: '' })),
+}))
+
 const { runPackageCheckWorkflow } = await import('./package-check-run.ts')
 
 const userId = ownerIdFromStored('user-1')
@@ -37,7 +41,6 @@ const workflowId = 'dynwf-check-1'
 const params = {
 	upload_id: uploadId,
 	owner_scope: 'acme',
-	owner_email: 'user-1@example.com',
 	base_url: 'https://kody.test',
 }
 
@@ -214,7 +217,7 @@ test('a check run stores the full result in R2 under the run id and keeps only a
 		'prepare uploaded tree',
 		'resolve existing package',
 		'run publish checks',
-		'job floor and notices',
+		'collect notices',
 		'store check result',
 	])
 	expect(outcome.progress.map((entry) => entry.phase)).toEqual([
@@ -286,7 +289,10 @@ test('a build isolate memory limit is stored as a failed package check', async (
 	})
 })
 
-test('a check run reports a job schedule the plan refuses, as publish would', async () => {
+test.each([
+	{ expression: '*/10 * * * *', ok: false },
+	{ expression: '*/15 * * * *', ok: true },
+])('a check run accepts cron $expression: $ok', async ({ expression, ok }) => {
 	consoleWarn.mockImplementation(() => {})
 	const files = packageFiles()
 	const manifest = JSON.parse(files['package.json']!)
@@ -294,32 +300,39 @@ test('a check run reports a job schedule the plan refuses, as publish would', as
 	manifest.kody.jobs = {
 		poll: {
 			entry: './src/index.ts',
-			schedule: { type: 'cron', expression: '*/10 * * * *' },
+			schedule: { type: 'cron', expression },
 		},
 	}
 	files['package.json'] = JSON.stringify(manifest)
 	files['src/index.ts'] = 'export default async function poll() {}\n'
 	const outcome = await run({ files })
-	expect(outcome.result?.ok).toBe(false)
-	const denial = outcome.result?.checks.find(
-		(entry) => entry.kind === 'manifest' && entry.ok === false,
-	)
-	expect(denial?.message).toMatch(/^kody\.jobs\.poll\.schedule:/)
-	expect(denial?.message).toMatch(/15 minutes/)
-	// The checks passed, so the artifacts were built in the rebuild isolates
-	// with chunk progress, before the job floor refused the schedule.
-	expect(outcome.steps).toContain('build runtime artifacts')
-	expect(outcome.result?.checks).toContainEqual({
-		kind: 'bundle',
-		ok: true,
-		message: 'Built 2 artifacts.',
-	})
-	expect(outcome.progress).toContainEqual({
-		phase: 'artifact_build',
-		message: 'Built 2 of 2 artifact chunks.',
-		done: 2,
-		total: 2,
-	})
+	expect(outcome.result?.ok).toBe(ok)
+	if (ok) {
+		expect(outcome.steps).toContain('build runtime artifacts')
+		expect(outcome.result?.checks).toContainEqual({
+			kind: 'bundle',
+			ok: true,
+			message: 'Built 2 artifacts.',
+		})
+		expect(outcome.progress).toContainEqual({
+			phase: 'artifact_build',
+			message: 'Built 2 of 2 artifact chunks.',
+			done: 2,
+			total: 2,
+		})
+		return
+	}
+	expect(outcome.result?.checks).toEqual([
+		{
+			kind: 'manifest',
+			ok: false,
+			message: expect.stringMatching(
+				/^kody\.jobs\.poll\.schedule:.*15 minutes/,
+			),
+		},
+	])
+	expect(outcome.steps).not.toContain('build runtime artifacts')
+	expect(mockModule.runPackageCheckArtifactBuild).not.toHaveBeenCalled()
 })
 
 test('a check run reports an unusable upload as a failed check without running any', async () => {
