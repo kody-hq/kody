@@ -1,4 +1,4 @@
-/** `DurableObjectStorage.list` over a Map: sorted keys, ranges and limits. */
+/** In-memory list subset: ascending keys, prefix, bounds and limit only. */
 export function listMemoryDurableObjectStorage(
 	values: ReadonlyMap<string, unknown>,
 	options: DurableObjectListOptions = {},
