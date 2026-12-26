@@ -2,6 +2,7 @@ import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	applyD1Migrations,
 	env,
+	evictDurableObject,
 	runInDurableObject,
 	type D1Migration,
 } from 'cloudflare:test'
@@ -3511,7 +3512,7 @@ test('shell commands are listed newest first for one org, without named commands
 	expect(first.more).toBe(true)
 })
 
-test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queries', async () => {
+test('session DO creates indexes for hot alarm, ticket, and pruning queries', async () => {
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
 		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_indexes'),
 	)
@@ -3527,7 +3528,6 @@ test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queri
 				'history_dispatched',
 				'runs_state_deadline',
 				'runs_created_at',
-				'nonces_expires_at',
 				'tickets_expires_at',
 				'audit_at',
 				'queued_expires_at',
@@ -3539,7 +3539,6 @@ test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queri
 			`SELECT run_id FROM runs WHERE state = 'committed' AND deadline <= 1000`,
 			`SELECT MIN(deadline) FROM runs WHERE state = 'committed'`,
 			`DELETE FROM runs WHERE created_at < 1000 AND state NOT IN ('dispatched', 'committed')`,
-			`DELETE FROM nonces WHERE expires_at <= 1000`,
 			`DELETE FROM tickets WHERE expires_at <= 1000`,
 			`DELETE FROM audit WHERE at < 1000`,
 			`DELETE FROM queued WHERE expires_at <= 1000`,
@@ -3555,6 +3554,127 @@ test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queri
 		}
 	})
 })
+
+test('a nonce is refused for its whole window, across sweeps, a restart and the storage migration', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_nonce_window'),
+	)
+	const consume = async (nonce: string) =>
+		(await stub.consumeMachineNonce({ nonce })).ok
+	const start = Date.now()
+	vi.useFakeTimers({ now: start, toFake: ['Date'] })
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+
+	expect(await consume('n')).toBe(true)
+	expect(await consume('n')).toBe(false)
+	// Rebuild the storage an object had before 0009, with its live nonce.
+	await runInDurableObject(stub, (_instance, { storage: { sql } }) => {
+		sql.exec(
+			`CREATE TABLE old (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
+		)
+		sql.exec(`INSERT INTO old SELECT nonce, expires_at FROM nonces`)
+		sql.exec(`DROP TABLE nonces`)
+		sql.exec(`ALTER TABLE old RENAME TO nonces`)
+		sql.exec(`CREATE INDEX nonces_expires_at ON nonces (expires_at)`)
+		sql.exec(`DELETE FROM _migrations WHERE id = '0009-nonces-without-rowid'`)
+	})
+	await evictDurableObject(stub)
+	expect(await consume('n')).toBe(false)
+	await runInDurableObject(stub, (_instance, { storage: { sql } }) => {
+		expect(
+			sql.exec(`SELECT sql FROM sqlite_master WHERE name = 'nonces'`).one()[
+				'sql'
+			],
+		).toContain('WITHOUT ROWID')
+	})
+
+	for (const elapsed of [30_000, 60_000, 90_000, 120_000]) {
+		vi.setSystemTime(start + elapsed)
+		// A different nonce sweeps first.
+		expect(await consume(`other-${elapsed}`)).toBe(true)
+		expect(await consume('n')).toBe(false)
+		await evictDurableObject(stub)
+		expect(await consume('n')).toBe(false)
+	}
+
+	vi.setSystemTime(start + 300_000)
+	expect(await consume('last')).toBe(true)
+	await runInDurableObject(stub, (_instance, { storage: { sql } }) => {
+		expect(sql.exec(`SELECT nonce FROM nonces`).toArray()).toEqual([
+			{ nonce: 'last' },
+		])
+	})
+})
+
+test('the alarm drops an expired nonce even right after a call swept', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_nonce_alarm'),
+	)
+	const start = Date.now()
+	vi.useFakeTimers({ now: start, toFake: ['Date'] })
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	await runInDurableObject(stub, async (instance, { storage: { sql } }) => {
+		await instance.consumeMachineNonce({ nonce: 'n' })
+		vi.setSystemTime(start + 118_000)
+		await instance.consumeMachineNonce({ nonce: 'late' })
+		vi.setSystemTime(start + 123_000)
+		await instance.alarm()
+		expect(sql.exec(`SELECT nonce FROM nonces`).toArray()).toEqual([
+			{ nonce: 'late' },
+		])
+	})
+})
+
+test.each([
+	{ traffic: 'busy', everyMs: 100 },
+	{ traffic: 'quiet', everyMs: 15_000 },
+])(
+	'a $traffic session writes two nonce rows per signed call and reads a bounded number',
+	async ({ traffic, everyMs }) => {
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(`ec_nonce_rows_${traffic}`),
+		)
+		const start = Date.now()
+		vi.useFakeTimers({ now: start, toFake: ['Date'] })
+		onTestFinished(() => {
+			vi.useRealTimers()
+		})
+		await runInDurableObject(stub, async (instance, { storage: { sql } }) => {
+			let call = 0
+			const consume = async (calls: number) => {
+				for (const until = call + calls; call < until; call++) {
+					vi.setSystemTime(start + call * everyMs)
+					await instance.consumeMachineNonce({ nonce: `nonce-${call}` })
+				}
+			}
+			// Past one window plus a sweep, so sweeps delete as well as add.
+			await consume(Math.ceil(150_000 / everyMs))
+			const cursors: Array<SqlStorageCursor<Record<string, SqlStorageValue>>> =
+				[]
+			const exec = sql.exec.bind(sql)
+			vi.spyOn(sql, 'exec').mockImplementation(((
+				query: string,
+				...bindings: Array<SqlStorageValue>
+			) => {
+				const cursor = exec(query, ...bindings)
+				if (query.includes('nonces')) cursors.push(cursor)
+				return cursor
+			}) as typeof sql.exec)
+			const calls = 1_000
+			await consume(calls)
+			vi.mocked(sql.exec).mockRestore()
+			const perCall = (key: 'rowsRead' | 'rowsWritten') =>
+				cursors.reduce((sum, cursor) => sum + cursor[key], 0) / calls
+			expect(perCall('rowsWritten')).toBeLessThanOrEqual(2.1)
+			// A row is scanned once per 10 s sweep while it is stored (about 120 s).
+			expect(perCall('rowsRead')).toBeLessThanOrEqual(16)
+		})
+	},
+)
 
 test('a stale capability record cannot send a sandboxed run to an older live daemon', async () => {
 	const ecid = 'ec_sandbox_old'
