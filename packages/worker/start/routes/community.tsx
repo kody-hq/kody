@@ -17,6 +17,9 @@ export const Route = createFileRoute('/community')({
 		sessionVerification: 'page-data',
 		filterSearchKeys: ['q', 'sort', 'category', 'limit', 'org'],
 		anonymousDocumentCache: 'marketing',
+		// Listings leave this index when they are delisted or unpublished, so
+		// its shared copy is never served past its fresh minute.
+		anonymousDocumentStaleWindow: false,
 		shell: { gutters: 'page' },
 	},
 	validateSearch: (search: Record<string, unknown>) => search,

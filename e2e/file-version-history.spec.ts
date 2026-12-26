@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto'
+import {
+	connectAppMcpClient,
+	resolveAppMcpAuth,
+} from '../tools/mcp-oauth-client.ts'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
 test('a saved version is read-only: no Edit toggle until version history closes', async ({
 	page,
+	baseURL,
 	seedE2eUser,
 	login,
 }) => {
+	test.setTimeout(90_000)
 	const username = `version-history-${randomUUID().slice(0, 8)}`
 	const owner = await seedE2eUser({
 		username,
@@ -30,6 +36,39 @@ test('a saved version is read-only: no Edit toggle until version history closes'
 		.click()
 
 	const edit = page.getByRole('button', { name: 'Edit', exact: true })
+	await expect(edit).toBeVisible()
+
+	// "Current version" stands for the newest one, so an older version to pick
+	// needs a second save.
+	await expect(page).toHaveURL(/\?file=/)
+	const fileId = new URL(page.url()).searchParams.get('file')
+	const auth = await resolveAppMcpAuth(baseURL!, owner, {
+		clientName: 'Generic MCP client',
+	})
+	await using agent = await connectAppMcpClient(baseURL!, owner, {
+		...auth,
+		clientName: 'Claude Code',
+	})
+	const written = await agent.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default async function main({ fileId }) {
+  const original = await kody.fileGet({ file_id: fileId })
+  return await kody.fileWrite({
+    file_id: fileId,
+    write_id: crypto.randomUUID(),
+    base_revision_id: original.file.headVersion ?? original.file.revisionId,
+    content: '# Plan\\n\\nSecond saved version.',
+  })
+}`,
+			params: { fileId },
+		},
+	})
+	expect(written.isError, JSON.stringify(written.content)).not.toBe(true)
+	await expect(page.getByText('Second saved version.')).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
 	await expect(edit).toBeVisible()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
