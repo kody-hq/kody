@@ -281,9 +281,10 @@ WHERE code_hash GLOB 'device:*' AND state = 'consumed'
 
 Keep a compatible origin serving `JobsHost` until the count reaches zero. The
 jobs cron schedules `oauth_purge_expired` every five minutes. Each run attempts
-up to ten due records. Allow for backlog and interrupted package claims. **Use
-Path B** if events remain, new device saves can race the switch, or you cannot
-verify the count. Freezing deploys leaves sign-ins live.
+up to ten due records. Allow for queue delays and the 15-minute wait before
+reclaiming an interrupted package invocation. **Use Path B** if events remain,
+new device saves can race the switch, or you cannot verify the count. Freezing
+deploys leaves sign-ins live.
 
 If an older version is already serving, restore recovery before the earliest
 expiry and recheck delivery. Each record expires one hour after the save. Expiry
@@ -294,14 +295,18 @@ A Worker without the `integration-device-session-v2:` KV prefix cannot resume
 those sign-ins. Check the saved connection before restarting. See
 [device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
 
-Record the UTC window for any Worker that refreshes tokens without recording
-reported scopes. At cutover, identify live `user_integrations` rows whose
-`token_refreshed_at` falls in that window. Keep only their opaque IDs in the
-incident record. A later refresh can move that timestamp and still preserve the
-old report if the provider omits `scope`. If checking late, include later
-refreshes whose `granted_scopes_checked_at` is missing or predates the refresh.
-Verify affected grants with the provider or ask the owner to reconnect before
-relying on **Granted scopes**.
+Record the UTC window in which older Workers could refresh tokens without
+recording reported scopes. Include in-flight requests. After cutover, check live
+`user_integrations` rows with `token_refreshed_at` **or** `updated_at` in that
+window. An interrupted refresh can save a token before it stamps
+`token_refreshed_at`. A later refresh can move both timestamps but preserve the
+old report if the provider omits `scope`.
+
+If checking late, also include rows with either timestamp after cutover and no
+`granted_scopes_checked_at` after the window. This can include unrelated edits.
+Keep only opaque connection IDs in the incident record. Verify affected grants
+with the provider or ask the owner to reconnect before relying on **Granted
+scopes**.
 
 ## 3. When Path A is not safe
 
