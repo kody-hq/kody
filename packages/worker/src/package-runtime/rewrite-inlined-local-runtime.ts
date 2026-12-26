@@ -501,7 +501,7 @@ function readRemovableEsmInitNames(preambleSource: string) {
 	const names: Array<string> = []
 	const seen = new Set<string>()
 	for (const match of preambleSource.matchAll(
-		/(?:var|let|const)\s+(init_[A-Za-z0-9_$]+)\s*=\s*__esm\s*\(/g,
+		/\b(?:var|let|const)\s+(?:[A-Za-z_$][\w$]*,\s*)*(init_[A-Za-z0-9_$]+)\s*=\s*__esm\s*\(/g,
 	)) {
 		const name = match[1]
 		if (!name || seen.has(name)) continue

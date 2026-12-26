@@ -43,6 +43,11 @@ const baseDefaultImportSource = (specifierGroup: number) =>
 	`\\${specifierGroup}` +
 	String.raw`;?[ \t]*\n`
 const firstBoundExportSource = String.raw`var ${identifierSource} = __kodyCreatePackageBound[A-Za-z]+\d*\(("[^"\n]*")\);`
+const lazyFacadeStartSource = [
+	String.raw`var ${identifierSource}(?:, ${identifierSource})*(?:;[ \t]*\nvar |, )`,
+	String.raw`init_[\w$]+ = __esm\((?:\(\) => \{|\{[ \t]*\n[ \t]+"(?:[^"\\\n]|\\.)*"\(\) \{)[ \t]*\n`,
+].join('')
+const lazyFirstBoundExportSource = String.raw`[ \t]+${identifierSource} = __kodyCreatePackageBound[A-Za-z]+\d*\(("[^"\n]*")\)[;,]`
 
 /**
  * Head of a named facade as esbuild keeps it: the shared-runtime re-export
@@ -55,7 +60,7 @@ const namedFacadeHeadPattern = new RegExp(
 	[
 		String.raw`^import\s*\{([^}]*)\}\s*from\s*${runtimeSpecifierSource};?[ \t]*\n`,
 		baseDefaultImportSource(2),
-		firstBoundExportSource,
+		`(?:${firstBoundExportSource}|(?<lazyStart>${lazyFacadeStartSource})${lazyFirstBoundExportSource})`,
 	].join(''),
 	'gm',
 )
@@ -78,6 +83,8 @@ const starFacadeHeadPattern = new RegExp(
 )
 
 const facadeEndPattern = /^var KodyRuntime\d* = /m
+const lazyFacadeEndPattern = /(?:^[ \t]+|, )KodyRuntime\d* = /m
+const lazyInitializerEndPattern = /^\}\);[ \t]*$/m
 const boundDefaultEntriesPattern = /Object\.entries\(\{([^}]*)\}\)/
 /** The default export proxy's `get(target, property, receiver) {` line. */
 const proxyGetHeadPattern = new RegExp(
@@ -227,14 +234,20 @@ function repairNamedFacade(input: FacadeRepairInput): FacadeRepair | null {
 			: []),
 		helpers.creatorImport.trimEnd(),
 	].join('\n')
-	// Shared import first, then the rest of the head (base default import and
-	// the first bound export), then the bound helpers.
 	const restOfHead = head.slice(head.indexOf('\n') + 1)
+	const lazyStart = input.match.groups?.lazyStart
+	const bindingOffset = lazyStart ? restOfHead.indexOf(lazyStart) : -1
+	// Lazy facade helpers must stay outside __esm so author code can read them
+	// and the default export can use them when the lazy initializer runs.
+	const boundHead =
+		bindingOffset < 0
+			? `${restOfHead}\n${helpers.bindings}`
+			: `${restOfHead.slice(0, bindingOffset)}${helpers.bindings}\n${restOfHead.slice(bindingOffset)}`
 	const defaultEntries = targets
 		.map((target) => `${target.imported}: ${target.local}`)
 		.join(', ')
 	return {
-		head: `${imports}\n${restOfHead}\n${helpers.bindings}`,
+		head: `${imports}\n${boundHead}`,
 		patchBody: (body) =>
 			body.replace(
 				boundDefaultEntriesPattern,
@@ -320,7 +333,7 @@ function collectFacadeMatches(source: string): Array<FacadeMatch> {
 			match,
 			repair: repairNamedFacade,
 			creatorList: match[3]!,
-			idLiteral: match[4]!,
+			idLiteral: (match[4] ?? match[6])!,
 		}),
 	)
 	const star = [...source.matchAll(starFacadeHeadPattern)].map(
@@ -358,9 +371,17 @@ export function repairInlinedFacadeBindings(input: {
 		const sectionEnd =
 			matches[matchIndex + 1]?.match.index ?? input.source.length
 		const tail = input.source.slice(headEnd, sectionEnd)
-		const facadeEnd = facadeEndPattern.exec(tail)
+		const lazy = match.groups?.lazyStart !== undefined
+		const initializerEnd = lazy ? lazyInitializerEndPattern.exec(tail) : null
+		if (lazy && !initializerEnd) continue
+		const section = initializerEnd ? tail.slice(0, initializerEnd.index) : tail
+		const facadeEnd = (lazy ? lazyFacadeEndPattern : facadeEndPattern).exec(
+			section,
+		)
+		if (lazy && !facadeEnd) continue
 		const facadeBody = facadeEnd ? tail.slice(0, facadeEnd.index) : ''
-		if (!bindsOnlyPackage(facadeBody, facade.idLiteral)) continue
+		if (!bindsOnlyPackage(lazy ? section : facadeBody, facade.idLiteral))
+			continue
 		const repaired = facade.repair({ match, packageId, allocate })
 		if (repaired == null) continue
 		pieces.push(

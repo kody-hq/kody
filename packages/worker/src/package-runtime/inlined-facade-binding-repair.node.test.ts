@@ -1,3 +1,4 @@
+import { build } from 'esbuild'
 import { expect, test } from 'vitest'
 import {
 	repairInlinedFacadeBindings,
@@ -30,6 +31,109 @@ const outerCode = `async function call() {
 const innerCode = `async function innerCall() {
   return await createAuthenticatedFetch2("svc");
 }`
+
+test.each([false, true])(
+	'binds workflows in an esbuild lazy facade (minifySyntax: %s)',
+	async (minifySyntax) => {
+		const runtimeSpecifier = './.__kody_virtual__/runtime.js'
+		const facadeSource = `
+			export { workflows } from "./shared-runtime"
+			import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundStorage } from "./shared-runtime"
+			const packageStorage = __kodyCreatePackageBoundStorage("pkg-dependency")
+			const __kodyPackageBound = Object.fromEntries(
+				Object.entries({ packageStorage }).filter(([, value]) => value !== undefined)
+			)
+			const __kodyPackageRuntimeDefault = new Proxy(Object.create(__kodyBaseRuntimeDefault), {
+				get(target, property, receiver) {
+					if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property]
+					return Reflect.get(target, property, receiver)
+				}
+			})
+			export default __kodyPackageRuntimeDefault
+			export const KodyRuntime = Object.freeze({ defaultValue: __kodyPackageRuntimeDefault })
+		`
+		const { outputFiles } = await build({
+			stdin: { contents: 'export default () => import("author")' },
+			bundle: true,
+			format: 'esm',
+			minifySyntax,
+			write: false,
+			plugins: [
+				{
+					name: 'lazy-facade-fixture',
+					setup(plugin) {
+						plugin.onResolve({ filter: /^(author|facade)$/ }, ({ path }) => ({
+							path,
+							namespace: 'virtual',
+						}))
+						plugin.onResolve({ filter: /^\.\/shared-runtime$/ }, () => ({
+							path: runtimeSpecifier,
+							external: true,
+						}))
+						plugin.onLoad({ filter: /^facade$/ }, () => ({
+							contents: facadeSource,
+						}))
+						plugin.onLoad({ filter: /^author$/ }, () => ({
+							contents: `
+								import runtime, { KodyRuntime, workflows } from "facade"
+								export const createNamed = (input) => workflows.create(input)
+								export const createDefault = (input) => runtime.workflows.create(input)
+								export const createContext = (input) => KodyRuntime.defaultValue.workflows.create(input)
+							`,
+						}))
+					},
+				},
+			],
+		})
+		const source = outputFiles[0]!.text
+		expect(source).toMatch(/\binit_facade = __esm\(/)
+		expect(source).toContain(
+			'packageStorage = __kodyCreatePackageBoundStorage("pkg-dependency")',
+		)
+		expect(
+			repairInlinedFacadeBindings({
+				source,
+				allowedPackageIds: new Set(['pkg-caller']),
+			}),
+		).toBeNull()
+		expect(
+			repairInlinedFacadeBindings({
+				source: source.replace(
+					'packageStorage = __kodyCreatePackageBoundStorage("pkg-dependency")',
+					'packageStorage = __kodyCreatePackageBoundStorage("pkg-dependency"), __kodyCreatePackageBoundStorage("pkg-caller")',
+				),
+				allowedPackageIds: new Set(['pkg-caller', 'pkg-dependency']),
+			}),
+		).toBeNull()
+		const repaired = repairInlinedFacadeBindings({
+			source,
+			allowedPackageIds: new Set(['pkg-dependency']),
+		})!
+		expect(repaired).not.toBeNull()
+		const asModule = (code: string) =>
+			`data:text/javascript,${encodeURIComponent(code)}`
+		const sharedRuntime = asModule(`
+			export const __kodyCreatePackageBoundStorage = () => ({})
+			export const workflows = { create: async (input) => input }
+			export default { workflows }
+		`)
+		const { default: load } = await import(
+			asModule(repaired.replaceAll(runtimeSpecifier, sharedRuntime))
+		)
+		const { createNamed, createDefault, createContext } = await load()
+		const tick = { exportName: './wakes/tick' }
+		for (const create of [createNamed, createDefault, createContext]) {
+			await expect(create(tick)).resolves.toEqual({
+				...tick,
+				packageId: 'pkg-dependency',
+			})
+			const explicit = { ...tick, packageId: 'pkg-explicit' }
+			await expect(create(explicit)).resolves.toBe(explicit)
+			const inline = { code: 'export default () => 1' }
+			await expect(create(inline)).resolves.toBe(inline)
+		}
+	},
+)
 
 test('binds the integration helpers of an inlined facade to its package', () => {
 	const source = `// virtual:.__kody_virtual__/package-runtime/00.js\n${legacyFacade('pkg-outer')}\n${outerCode}\n`

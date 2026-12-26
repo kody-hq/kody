@@ -165,6 +165,43 @@ export async function searchMessages() { return typeof createAuthenticatedFetch 
 	).toBe(false)
 })
 
+test('rewrite keeps workflow bindings and the init stub for a compact lazy facade', async () => {
+	const source = inlinedDropboxStyleBundle()
+		.replace(
+			'var runtime_default = { createAuthenticatedFetch };',
+			`var workflows = __kodyOptionalRuntimeObjectExport("workflows", null);
+var runtime_default = { createAuthenticatedFetch, workflows };`,
+		)
+		.replace(
+			'var packageStorage2 =',
+			'var packageStorage2, packageSecrets2, __kodyPackageRuntimeDefault, KodyRuntime2, init_package = __esm(() => {\n  packageStorage2 =',
+		)
+		.replace('var packageSecrets2 =', '  packageSecrets2 =')
+		.replace(
+			'var __kodyPackageRuntimeDefault =',
+			'  __kodyPackageRuntimeDefault =',
+		)
+		.replace(
+			'var KodyRuntime2 = Object.freeze({ defaultValue: __kodyPackageRuntimeDefault });',
+			'  KodyRuntime2 = Object.freeze({ defaultValue: __kodyPackageRuntimeDefault });\n});',
+		)
+		.replace(
+			'return typeof fetchFn;',
+			`init_package();
+  return KodyRuntime2.defaultValue.workflows.create({ exportName: "./wakes/tick" });`,
+		)
+	const result = await rewriteInlinedLocalExecuteBundleSource({
+		modulePath: 'published/dependency.js',
+		source,
+		primaryRuntimePath: runtimeModulePath,
+	})
+	expect(result.source).toContain('var init_package = () => {};')
+	expect(result.source).toContain(
+		`var workflows = __kodyCreatePackageBoundWorkflows("${packageId}");`,
+	)
+	expect(result.source).toContain('\n\tworkflows,')
+})
+
 test('rewriteInlinedLocalExecuteBundleSource replaces inlined ALS runtime with shim factories', async () => {
 	const modulePath =
 		'.__kody_packages__/@kentcdodds/dropbox/.__published_bundle__/2e2f736d6f6b652d74657374/bundle.js'
