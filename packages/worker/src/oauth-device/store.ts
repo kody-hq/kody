@@ -86,18 +86,26 @@ export async function purgeExpiredDeviceAuthorizations(
 	])
 }
 
+export async function retiredAccountDeviceBrowsers(
+	db: D1Database,
+	browserIds: Array<string>,
+) {
+	if (!browserIds.length) return new Set<string>()
+	const { results } = await db
+		.prepare(
+			`SELECT browser_id FROM revoked_account_device_browsers
+			 WHERE browser_id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(JSON.stringify(browserIds))
+		.all<{ browser_id: string }>()
+	return new Set(results.map((row) => row.browser_id))
+}
+
 export async function isAccountDeviceBrowserRetired(
 	db: D1Database,
 	browserId: string,
 ) {
-	return Boolean(
-		await db
-			.prepare(
-				'SELECT 1 FROM revoked_account_device_browsers WHERE browser_id = ?',
-			)
-			.bind(browserId)
-			.first(),
-	)
+	return (await retiredAccountDeviceBrowsers(db, [browserId])).has(browserId)
 }
 
 /** A code may collide. An account start may also have lost to sign-out
@@ -370,6 +378,10 @@ export function prepareAccountDeviceApproval(
 	// A request that began with a saved list must still present that list.
 	const eligible = `id = ? AND kind = 'account' AND user_id = ?
 		AND status IN ${consumeGuard} AND expires_at > ?
+		AND NOT EXISTS (
+			SELECT 1 FROM revoked_account_device_browsers
+			WHERE browser_id = COALESCE(${table}.account_browser_id, ${table}.id)
+		)
 		AND (json_extract(request_json, '$.openingSource') IS NULL
 			OR json_extract(request_json, '$.openingSource') = ?)`
 	const bindings = [id, personId, now, source] as const

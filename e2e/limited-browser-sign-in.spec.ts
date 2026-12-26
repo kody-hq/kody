@@ -130,9 +130,12 @@ async function signInPhone(
 
 test.beforeEach(() => {
 	clearAuthRateLimitsInE2eDatabase()
-	// Each browser starts with its own allowance, even on a shared test IP.
+	// Checks of canceled codes count as failed attempts. Keep earlier tests
+	// on this shared test IP from using up the next browser's allowance.
 	executeE2eD1Command(
-		"DELETE FROM _rate_limits WHERE key LIKE 'oauth-device:account-start:ip:%'",
+		`DELETE FROM _rate_limits
+		 WHERE key LIKE 'oauth-device:account-start:ip:%'
+		    OR key LIKE 'oauth-device:verify:ip:%'`,
 	)
 })
 
@@ -499,7 +502,21 @@ test('signing out of all accounts cancels the latest code and the earlier one op
 			second.username,
 		)
 		await waitForClientHydration(page)
-		await chooseAccountAction('Sign out of all accounts')
+		// The browser confirms its first sign-out cookie automatically,
+		// using the same POST and one click on the account menu.
+		const [confirmed] = await Promise.all([
+			page.waitForResponse((response) => {
+				const url = new URL(response.url())
+				return (
+					url.pathname.startsWith('/_serverFn/') &&
+					url.searchParams.has('confirmSignOut')
+				)
+			}),
+			chooseAccountAction('Sign out of all accounts'),
+		])
+		expect(confirmed.ok()).toBe(true)
+		expect(confirmed.request().method()).toBe('POST')
+		expect(confirmed.request().redirectedFrom()?.method()).toBe('POST')
 		await expect(page).toHaveURL(/\/login$/)
 		await waitForClientHydration(page)
 		await approval.bringToFront()

@@ -21,6 +21,7 @@ import {
 	writeBackgroundAccounts,
 } from '#app/account-switch-cookies.ts'
 import {
+	prepareBrowserSignOut,
 	replaceBrowserSession,
 	retryInterruptedAccountChange,
 } from '#app/auth-session-revocation.ts'
@@ -629,6 +630,202 @@ async function signedOutBrowser() {
 	)
 	return withCookies('', result.cookies)
 }
+
+test.each(['before', 'after'])(
+	'the first full sign-out covers a device completion that commits %s sign-out',
+	async (order) => {
+		await clearApproveLimit()
+		// These first two requests share no cookies. The browser installs
+		// the device marker and checks the approval before the other reply.
+		const reservation = await prepareBrowserSignOut(limitedRequest(''), env)
+		if (!reservation)
+			throw new Error('Expected the browser to confirm sign-out')
+		const device = await started({})
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		const pending = limitedRequest(device)
+		const confirm = limitedRequest(withCookies(device, [reservation]))
+		expect(await prepareBrowserSignOut(confirm, env)).toBeNull()
+		const signOut = () => signOutBrowserAccount(confirm, env, null, true)
+		const finish = () =>
+			handleAccountDeviceSignInDocument({ env, request: pending })
+		if (order === 'after') {
+			await signOut()
+			await expect(finish()).resolves.toEqual({ refreshSeconds: null })
+		} else {
+			const held = await finish()
+			if (!(held instanceof Response)) throw new Error('Expected a sign-in')
+			const result = await signOut()
+			const late = withCookies(withCookies(device, result.cookies), held)
+			expect(
+				(await readLiveAuthSession(limitedRequest(late), env)).parsed,
+			).toBeNull()
+		}
+	},
+)
+
+test.each([
+	'no marker',
+	'ready marker',
+	'saved account',
+	'expired epoch',
+	'active account',
+])('a fresh code works after a lost sign-out response (%s)', async (state) => {
+	await clearApproveLimit()
+	const epoch = await signedOutBrowser()
+	const saved =
+		state === 'saved account' || state === 'expired epoch'
+			? (await savedAccount()).saved
+			: state === 'active account'
+				? (
+						await createAuthCookie(
+							{ stableUserId: person.personId, email, rememberMe: false },
+							true,
+						)
+					).split(';')[0]!
+				: ''
+	const redirect = await startOnLimitedBrowser({ cookie: epoch })
+	const old = withCookies(epoch, redirect)
+	const path = redirect.headers.get('Location')!
+	const previous =
+		state === 'no marker' ? epoch : await started({ cookie: old, path })
+	const cookie = saved ? previous + '; ' + saved : previous
+	// The database committed the sign-out, but the browser kept its cookies.
+	await signOutBrowserAccount(
+		limitedRequest(cookie),
+		env,
+		state === 'active account' ? person.personId : null,
+		true,
+	)
+	const delayed = await startOnLimitedBrowser({ cookie: old, path })
+	expect(delayed.headers.get('Location')).toBe(
+		'/login/device?error=invalid_request',
+	)
+	expect(delayed.headers.getSetCookie()).toEqual([])
+	const fresh = await started({
+		cookie: state === 'expired epoch' ? saved : cookie,
+	})
+	const { userCode } = await pendingCode(fresh)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'approved',
+	})
+	const current = saved ? fresh + '; ' + saved : fresh
+	const finish = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(current),
+	})
+	if (!(finish instanceof Response)) throw new Error('Expected a sign-in')
+	expect(finish.headers.get('Location')).toBe('/account')
+	const session = withCookies(current, finish)
+	expect(
+		(await readLiveAuthSession(limitedRequest(session), env)).parsed?.session
+			.stableUserId,
+	).toBe(person.personId)
+})
+
+test('another sign-out of the saved account cancels the new code too', async () => {
+	await clearApproveLimit()
+	const { saved } = await savedAccount()
+	const signOut = () =>
+		signOutBrowserAccount(limitedRequest(saved), env, null, true)
+	await signOut()
+	const fresh = await started({ cookie: saved })
+	const { userCode } = await pendingCode(fresh)
+	await decide(userCode, 'approve', true)
+	// Only the saved account links these requests. The second sign-out
+	// advances its revision before the device can finish.
+	await signOut()
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(fresh + '; ' + saved),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+})
+
+test('a new full sign-out cancels recovery even if the device redirect arrives later', async () => {
+	const epoch = await signedOutBrowser()
+	await signOutBrowserAccount(limitedRequest(epoch), env, null, true)
+	const redirect = await startOnLimitedBrowser({ cookie: epoch })
+	expect(redirect.status).toBe(307)
+	const reservation = await prepareBrowserSignOut(limitedRequest(epoch), env)
+	if (!reservation) throw new Error('Expected the browser to confirm sign-out')
+	const confirmed = withCookies(epoch, [reservation])
+	await signOutBrowserAccount(limitedRequest(confirmed), env, null, true)
+	const delayed = await startOnLimitedBrowser({
+		cookie: withCookies(confirmed, redirect),
+		path: redirect.headers.get('Location')!,
+	})
+	expect(delayed.headers.get('Location')).toBe(
+		'/login/device?error=invalid_request',
+	)
+	expect(delayed.headers.getSetCookie()).toEqual([])
+})
+
+test.each([0, 1])(
+	'a retired marker in slot %i cannot decide a fresh redirect',
+	async (slot) => {
+		// A missed reply can leave the retired marker in the browser long
+		// after the short-lived sign-out cookie expires. Try both sort orders.
+		const markers = await Promise.all([
+			startOnLimitedBrowser(),
+			startOnLimitedBrowser(),
+		])
+		markers.sort((a, b) =>
+			a.headers.getSetCookie()[0]!.localeCompare(b.headers.getSetCookie()[0]!),
+		)
+		const old = markers[slot]!
+		const fresh = markers[1 - slot]!
+		const cookie = withCookies('', old)
+		await signOutBrowserAccount(limitedRequest(cookie), env, null, true)
+		const both = withCookies(cookie, fresh)
+		const late = await startOnLimitedBrowser({
+			cookie: both,
+			path: old.headers.get('Location')!,
+		})
+		expect(late.headers.get('Location')).toBe(
+			'/login/device?error=invalid_request',
+		)
+		const device = await started({
+			cookie: both,
+			path: fresh.headers.get('Location')!,
+		})
+		await expect(pendingCode(device)).resolves.toMatchObject({
+			kind: 'pending',
+		})
+	},
+)
+
+test('a retired device group cannot consume an approval or publish its session', async () => {
+	await clearApproveLimit()
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
+	await decide(userCode, 'approve', true)
+	// Check the final write independently of the earlier cancellation.
+	const key = userCode.replace('-', '')
+	const retired = await env.APP_DB.prepare(
+		`INSERT INTO revoked_account_device_browsers (browser_id, expires_at)
+		 SELECT account_browser_id, unixepoch() + 600 FROM oauth_device_authorizations
+		 WHERE user_code = ?`,
+	)
+		.bind(key)
+		.run()
+	expect(retired.meta.changes).toBe(1)
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(device),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+	const row = await env.APP_DB.prepare(
+		`SELECT status, issued.session_id FROM oauth_device_authorizations AS code
+		 LEFT JOIN account_device_session_links AS issued ON issued.browser_id = code.account_browser_id
+		 WHERE code.user_code = ?`,
+	)
+		.bind(key)
+		.first()
+	expect(row).toEqual({ status: 'denied', session_id: null })
+})
 
 test('full sign-out blocks a first code even before the browser marker arrives', async () => {
 	const before = await signedOutBrowser()

@@ -95,6 +95,8 @@ type DeviceBrowser = {
 	slot: string
 	confirm: string
 	startBy: number
+	/** A new form submission after the browser missed a sign-out response. */
+	recoveredFrom?: string
 }
 
 /** Full sign-out reserves the next group before any device redirect. The
@@ -107,6 +109,14 @@ export async function readAccountDeviceEpoch(request: Request, env: Env) {
 	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
 	const id = await cookie.parse(header)
 	return typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id) ? id : null
+}
+
+export async function reserveAccountDeviceGroup(request: Request, env: Env) {
+	const { signOut } = await getCookies(env)
+	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
+	return cookie.serialize(crypto.randomUUID(), {
+		maxAge: deviceSignOutWindowSeconds,
+	})
 }
 
 /** Two tabs may both open the first form before either response arrives.
@@ -135,7 +145,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			browsers.push({ id: value, slot, confirm: '', startBy: 0 })
 			continue
 		}
-		const [id, issued, confirm] = value.split('.')
+		const [id, issued, confirm, recoveredFrom] = value.split('.')
 		if (!id || '_' + id !== slot || !confirm || !issued) continue
 		const at = Number(issued)
 		if (!Number.isSafeInteger(at) || at + deviceBrowserLifetimeSeconds <= now)
@@ -145,6 +155,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			slot,
 			confirm,
 			startBy: at + accountDeviceCodeTtlSeconds,
+			recoveredFrom,
 		})
 	}
 	return browsers.sort((a, b) => a.id.localeCompare(b.id))
@@ -156,6 +167,7 @@ export async function issueAccountDeviceBrowser(
 	env: Env,
 	previous: Pick<DeviceBrowser, 'id' | 'confirm'> | null,
 	at: number,
+	recoveredFrom?: string,
 ) {
 	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
@@ -168,7 +180,7 @@ export async function issueAccountDeviceBrowser(
 			)
 		: crypto.randomUUID()
 	const cookie = await browserCookie(browserSecret, secure, '_' + id).serialize(
-		[id, at, confirm].join('.'),
+		[id, at, confirm, recoveredFrom].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },
 	)
 	return { cookie, confirm }
@@ -179,15 +191,10 @@ export async function clearAccountDeviceBrowsers(
 	env: Env,
 	browsers: Array<DeviceBrowser>,
 ) {
-	const { browserSecret, signOut } = await getCookies(env)
+	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
 	return Promise.all([
-		(secure ? signOut.secure : signOut.insecure).serialize(
-			crypto.randomUUID(),
-			{
-				maxAge: deviceSignOutWindowSeconds,
-			},
-		),
+		reserveAccountDeviceGroup(request, env),
 		...browsers.map(({ slot }) =>
 			browserCookie(browserSecret, secure, slot).serialize('', {
 				maxAge: 0,

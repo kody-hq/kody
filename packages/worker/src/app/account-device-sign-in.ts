@@ -47,6 +47,7 @@ import {
 	nowSeconds,
 	prepareAccountDeviceCancellation,
 	purgeExpiredDeviceAuthorizations,
+	retiredAccountDeviceBrowsers,
 	updateAccountDeviceRequestJson,
 	type DeviceAuthorizationRow,
 } from '#worker/oauth-device/store.ts'
@@ -111,6 +112,7 @@ export type AccountDeviceLocation = {
 export type AccountDeviceRequest = {
 	v: 1
 	openingSource?: string
+	afterSignOutAttempt?: number
 	/** Plain label for the browser that asked, e.g. "Chrome 80 on Linux". */
 	requester: string
 	/** Cloudflare's IP geolocation for the asking browser. */
@@ -168,6 +170,13 @@ function parseAccountDeviceRequest(
 				typeof parsed.openingSource === 'string'
 					? parsed.openingSource
 					: undefined,
+			afterSignOutAttempt:
+				typeof parsed.openingSource === 'string' &&
+				typeof parsed.afterSignOutAttempt === 'number' &&
+				Number.isSafeInteger(parsed.afterSignOutAttempt) &&
+				parsed.afterSignOutAttempt > 0
+					? parsed.afterSignOutAttempt
+					: undefined,
 			requester:
 				typeof parsed.requester === 'string'
 					? parsed.requester
@@ -192,8 +201,18 @@ async function readDeviceRow(request: Request, env: Env) {
 	])
 	// When the first sign-out and start shared no cookies, the sign-out
 	// reply still tells us to ignore codes issued for an earlier group.
-	if (row?.kind !== 'account' || (epoch && row.account_browser_id !== epoch))
-		return null
+	if (row?.kind !== 'account') return null
+	if (epoch && row.account_browser_id !== epoch) {
+		const markers = await readAccountDeviceBrowsers(request, env)
+		if (
+			!markers.some(
+				(marker) =>
+					marker.id === row.account_browser_id &&
+					marker.recoveredFrom === epoch,
+			)
+		)
+			return null
+	}
 	return row
 }
 
@@ -202,7 +221,23 @@ async function deviceBrowser(request: Request, env: Env, now: number) {
 		readAccountDeviceBrowsers(request, env),
 		readAccountDeviceEpoch(request, env),
 	])
-	const browsers = epoch ? markers.filter((item) => item.id === epoch) : markers
+	// An existing code may predate the browser marker. Keep its sign-out link.
+	const previous =
+		epoch || markers.length
+			? null
+			: await runOnD1Primary(() => readDeviceRow(request, env))
+	const fallback = epoch ?? previous?.account_browser_id ?? previous?.id
+	const candidates = markers.filter(
+		(item) => !epoch || item.id === epoch || item.recoveredFrom === epoch,
+	)
+	// A lost sign-out reply can leave both retired and fresh markers in
+	// either order. Only active groups can confirm or receive a new code.
+	const ids = candidates.map((item) => item.id)
+	if (fallback) ids.push(fallback)
+	const retired = await runOnD1Primary(() =>
+		retiredAccountDeviceBrowsers(env.APP_DB, ids),
+	)
+	const browsers = candidates.filter((item) => !retired.has(item.id))
 	const confirm = new URL(request.url).searchParams.get('confirm')
 	const ready = browsers.filter((browser) => browser.startBy > now)
 	// Never loop when cookies are disabled, or continue a redirect from
@@ -211,22 +246,16 @@ async function deviceBrowser(request: Request, env: Env, now: number) {
 		return seeOther(devicePagePath('invalid_request'))
 	if (ready[0]) return ready[0]
 
-	// An existing code may predate the browser marker. Keep its sign-out link.
-	const previous =
-		epoch || browsers.length
-			? null
-			: await runOnD1Primary(() => readDeviceRow(request, env))
+	// Only a new form submission can recover a lost sign-out reply. Bind
+	// its new marker to the old cookie without overwriting a later sign-out.
 	const id =
-		epoch ?? browsers[0]?.id ?? previous?.account_browser_id ?? previous?.id
-	const retired =
-		id &&
-		(await runOnD1Primary(() => isAccountDeviceBrowserRetired(env.APP_DB, id)))
-	if (epoch && retired) return seeOther(devicePagePath('invalid_request'))
+		browsers[0]?.id ?? (fallback && !retired.has(fallback) ? fallback : null)
 	const marker = await issueAccountDeviceBrowser(
 		request,
 		env,
-		id && !retired ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
+		id ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
 		now,
+		epoch && retired.has(epoch) ? epoch : undefined,
 	)
 	// Repeat the same form POST without putting the code or destination in
 	// the URL. Only the browser that stored this marker can finish the start.
@@ -323,7 +352,7 @@ export async function startAccountDeviceSignIn(input: {
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
 	const details: AccountDeviceRequest = {
 		v: 1,
-		openingSource: await deviceSignInSource(request, env),
+		...(await deviceSignInSource(request, env)),
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
 		location: readRequestLocation(request),
 		redirectTo,
@@ -520,7 +549,9 @@ export async function handleAccountDeviceSignInDocument(input: {
 			email: user.email,
 			rememberMe: details.rememberMe,
 		},
-		{ deviceId: row.id },
+		{
+			device: { id: row.id, afterSignOutAttempt: details.afterSignOutAttempt },
+		},
 	)
 	if (!sessionCookies) {
 		if ((await readDeviceRow(request, env))?.status !== 'approved')

@@ -384,16 +384,20 @@ use the same group once they see both cookies. If both tabs refresh the same
 cookie, they share a confirmation but get separate codes. The cookie cannot sign
 anyone in. A code requested from a saved list still needs that list to finish.
 
-**Sign out of all accounts** retires every group the browser sends, cancels its
-pending and approved codes and revokes the sign-ins they issued in one
-transaction. A late request cannot add a code to a retired group.
+**Sign out of all accounts** needs a signed cookie that reserves a group for
+device sign-ins. If the browser has no current reservation, Kody sets one and
+repeats the POST once. The second request includes the cookies for any device
+sign-ins that were already finishing. New requests use the reserved group. If
+the browser blocks the cookie, Kody reports that sign-out failed.
 
-Full sign-out also sets a signed cookie that reserves the next group. This lets
-a second sign-out cancel a device request even before the browser receives its
-first redirect. If the first sign-out and device request shared no cookie, the
-server rejects the earlier code once the browser sends the new cookie. It lasts
-just over ten minutes to cover both the redirect and the code it can issue.
-Someone can start a new sign-in immediately.
+In one transaction Kody retires those groups, cancels pending and approved codes
+and revokes sessions they issued. Both issuing and using a code check that the
+group is still active. The reply reserves the next group for just over ten
+minutes, enough time for both the redirect and the code it can issue.
+
+If the browser misses that reply, submitting the device form again starts a new
+group. An old redirect cannot do this. A new code records which sign-out already
+happened so another sign-out can still cancel it.
 
 The browser cookie lasts long enough to request and use the code and cover the
 longest session. Full sign-out removes the link between the browser, account and

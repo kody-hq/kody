@@ -30,6 +30,7 @@ import {
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
+	isAccountDeviceBrowserRetired,
 	prepareAccountDeviceApproval,
 	prepareAccountDeviceSignOut,
 	type AccountDeviceSignOut,
@@ -40,6 +41,7 @@ import {
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
 	readAccountDeviceEpoch,
+	reserveAccountDeviceGroup,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
@@ -126,7 +128,34 @@ async function accountChangeSource(
 /** Remember which visit or saved list requested the code, even if its
  * response arrives after the browser cleared that list. */
 export async function deviceSignInSource(request: Request, env: Env) {
-	return (await accountChangeSource(request, env, true))?.source
+	const key = await accountChangeSource(request, env, true)
+	if (!key) return {}
+	// A lost sign-out response also leaves the old picker or visit behind.
+	// Only a code requested after that sign-out can use its exact revision.
+	const prior = await previousAccountChange(env, key)
+	return {
+		openingSource: key.source,
+		afterSignOutAttempt:
+			prior && !prior.replacement_activation_id
+				? prior.retry_count + 1
+				: undefined,
+	}
+}
+
+function previousAccountChange(
+	env: Env,
+	key: { personId: string; source: string },
+) {
+	return runOnD1Primary(() =>
+		env.APP_DB.prepare(
+			'SELECT retry_count, replacement_activation_id FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?',
+		)
+			.bind(key.personId, key.source)
+			.first<{
+				retry_count: number
+				replacement_activation_id: string | null
+			}>(),
+	)
 }
 
 /** Offer another attempt only when signing in without a live account. */
@@ -137,16 +166,7 @@ export async function retryInterruptedAccountChange(
 ) {
 	const key = await accountChangeSource(request, env, true)
 	if (!key) return
-	const previous = await runOnD1Primary(() =>
-		env.APP_DB.prepare(
-			'SELECT retry_count, replacement_activation_id FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?',
-		)
-			.bind(key.personId, key.source)
-			.first<{
-				retry_count: number
-				replacement_activation_id: string | null
-			}>(),
-	)
+	const previous = await previousAccountChange(env, key)
 	if (!previous || key.attempt === previous.retry_count + 1) return
 	// A code can recover a lost response, but cannot restart after sign-out.
 	if (method === 'device' && !previous.replacement_activation_id) return
@@ -171,7 +191,10 @@ type ReplacementVisit = {
 	sessionId: string
 } & (
 	| { savedAccount: SavedAccountCheck; device?: never }
-	| { savedAccount?: never; device?: { id: string; expiresAt: number } }
+	| {
+			savedAccount?: never
+			device?: { id: string; expiresAt: number; afterSignOutAttempt?: number }
+	  }
 )
 
 // Match the exact password timestamp the picker validated, including NULL.
@@ -243,6 +266,8 @@ export async function endBrowserAccountActivation(
 		return { status: 'absent' as const, generation: 0, activatedAt }
 	}
 	const entries = options.signOut ?? []
+	const afterSignOutAttempt = replacement?.device?.afterSignOutAttempt
+	const attempt = afterSignOutAttempt ?? key.attempt
 	// Recheck the destination in the same write that ends the opening visit.
 	const guard = device ?? (replacement && savedAccountGuard(replacement))
 	// The first claim requires an absent row. A retry requires the exact
@@ -276,7 +301,7 @@ export async function endBrowserAccountActivation(
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
 				 )${guard ? ' AND ' + guard.condition : ''}
-				 ${device ? 'AND NOT EXISTS (SELECT 1 FROM prior WHERE replacement_activation_id IS NULL)' : ''}
+				 ${device && !afterSignOutAttempt ? 'AND NOT EXISTS (SELECT 1 FROM prior WHERE replacement_activation_id IS NULL)' : ''}
 				 ON CONFLICT(person_id, session_id) DO UPDATE SET
 				   replacement_person_id = excluded.replacement_person_id,
 				   replacement_activation_id = excluded.replacement_activation_id,
@@ -295,12 +320,12 @@ export async function endBrowserAccountActivation(
 				replacement?.personId ?? null,
 				replacement?.activationId ?? null,
 				replacement?.sessionId ?? null,
-				key.attempt,
+				attempt,
 				key.personId,
 				key.sessionId ?? null,
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				activatedAt + rememberedSessionMaxAgeMs,
-				key.attempt - 1,
+				attempt - 1,
 				...(guard?.bindings ?? []),
 			),
 		...(device ? [device.consume, device.link] : []),
@@ -311,8 +336,8 @@ export async function endBrowserAccountActivation(
 		status: changed ? ('ended' as const) : ('stale' as const),
 		activatedAt,
 		savedAt: activatedAt,
-		generation: key.generation + key.attempt,
-		isRetry: key.attempt > 0,
+		generation: key.generation + attempt,
+		isRetry: attempt > 0,
 		retryRoot: key.retryRoot,
 		picker: key.picker,
 	}
@@ -325,7 +350,7 @@ export async function clearBrowserSessionForLogin(request: Request, env: Env) {
 
 type BrowserSignInOptions = {
 	issuedAt?: number
-	deviceId?: string
+	device?: { id: string; afterSignOutAttempt?: number }
 	savedAccounts?: ReadonlyArray<BackgroundAccount>
 }
 
@@ -350,12 +375,11 @@ async function publishBrowserSession(
 	const secure = isSecureRequest(request)
 	const sessionId = session ? createAuthSessionId() : null
 	// A late database reply must not extend the cookie beyond its sign-out link.
-	const issuedAt =
-		options.issuedAt ?? (options.deviceId ? Date.now() : undefined)
+	const issuedAt = options.issuedAt ?? (options.device ? Date.now() : undefined)
 	const device =
-		options.deviceId && session
+		options.device && session
 			? {
-					id: options.deviceId,
+					...options.device,
 					expiresAt: Math.ceil(
 						getAuthSessionExpiresAtMs({
 							issuedAt,
@@ -414,6 +438,22 @@ async function publishBrowserSession(
 }
 
 type RevocationKey = { personId: string; sessionId: string }
+
+/** Before accepting a full sign-out, establish a group in the browser.
+ * Any earlier device completion already sent its marker, so the next POST
+ * will see it. New requests must use the group the POST will retire. */
+export async function prepareBrowserSignOut(request: Request, env: Env) {
+	const epoch = await readAccountDeviceEpoch(request, env)
+	if (
+		epoch &&
+		!(await runOnD1Primary(() =>
+			isAccountDeviceBrowserRetired(env.APP_DB, epoch),
+		))
+	) {
+		return null
+	}
+	return reserveAccountDeviceGroup(request, env)
+}
 
 /** Collect all signed sources, regardless of which account won the last
  * switch. A saved account or an older renewal can have its own pending reply. */

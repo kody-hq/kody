@@ -134,6 +134,25 @@ export const signOutAllAccounts = createServerFn({ method: 'POST' })
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
 			await accountSwitchContext(true)
+		const { prepareBrowserSignOut } =
+			await import('#app/auth-session-revocation.ts')
+		const reservation = await prepareBrowserSignOut(request, env)
+		if (reservation) {
+			// Repeat the same POST with the cookie, including from an older
+			// open tab. Never report success or loop if cookies are disabled.
+			const url = new URL(request.url)
+			if (url.searchParams.has('confirmSignOut'))
+				throw new Error('Allow cookies and try signing out again.')
+			url.searchParams.set('confirmSignOut', '1')
+			throw new Response(null, {
+				status: 307,
+				headers: {
+					Location: url.search,
+					'Cache-Control': 'private, no-store',
+					'Set-Cookie': reservation,
+				},
+			})
+		}
 		const result = await operations.signOutBrowserAccount(
 			request,
 			env,
