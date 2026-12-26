@@ -160,6 +160,41 @@ any Worker that handles connections.
 edit menu); `default_scopes_json` is the minimal onboarding request. Saves fold
 defaults into allowed.
 
+The token write stores the provider's reported scopes, source and observation
+time together. A new sign-in without reported scopes clears the old report. A
+refresh that omits `scope` preserves the previous observation, including its
+timestamp. An explicit empty list means no scopes, and malformed data clears the
+observation. The requested set stays independent, including for device clients
+without a browser authorization URL. A refresh lease guards renewal. Pending
+transfers copy the report with the access token during sync and finalization.
+
+Browser and pinned sign-ins snapshot the connection at save time, after the
+token response arrives. Changes during the browser approval can therefore be
+part of that snapshot. Device sign-ins take the snapshot when authorization
+starts. Pinned connections use the same provider scope check as other sign-ins.
+
+One D1 batch saves app changes, connection settings and the encrypted grant.
+When an audited sign-in replaces an access token, the same batch adds the
+replacement event to the organization audit outbox. An existing connection must
+still match the snapshot's identity, grant version, app references, requested
+scopes, hosts, account label and description. The guard also checks member
+ownership where applicable. A new connection requires the name to remain
+available.
+
+A website sign-in authorized to reuse a workspace app keeps the approved app and
+connection snapshot through the provider check. It cannot create, edit or remove
+an app. The first write checks the app's slug, timestamps, client ID, endpoints,
+provider, label, flow, PKCE, exchange style, scope separator, extra
+authorization parameters and failure detection rule. An edit within the same
+millisecond can therefore still cause a conflict. A new app requires a free
+slug. A rewrite that depends on being the sole connection stops if another
+connection has attached. Replacing a shared client secret on the website
+requires permission to edit the organization's apps.
+
+A conflict in the guarded write aborts the save without emitting a success
+event. For a device-only client, omitting scopes on a settings edit keeps the
+previous request. An explicit empty list clears it.
+
 ### Host-side token refresh
 
 `integrationTokenRefresh` (`refreshIntegrationTokens`,
@@ -328,12 +363,49 @@ stores token ciphertext and upserts app + connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- **Device authorization** (RFC 8628): browser `/connect/oauth?flow=device`
-  (`startDeviceConnect` / `pollDeviceConnect`) and MCP
-  `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
-  `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
-  and client secret never leave the server; callers see an opaque session id,
-  `user_code` and verification URI. `device_authorization_url` is additive.
+- Browser sign-in captures the credential ID inside the save transaction.
+  Ordinary browser sign-ins attempt notification even if the account details are
+  unavailable. A later connection with the same name cannot receive the earlier
+  event or a member's creator grant.
+- When a member connects their own account through an organization's app, the
+  pinned connection must still match the saved ID. Kody checks live membership
+  and the creator grant before notifying packages. A failed lookup or audit
+  write can leave a saved connection without a creator grant or success event.
+  Check the saved connection and have the same member reconnect through the same
+  app. This can repair a missing creator grant without restoring a revoked one.
+- **Device authorization** (RFC 8628) uses the same implementation in
+  `integrations/device-connect.ts` and `connect-oauth-persist.ts` for the
+  website (`startDeviceConnect` / `pollDeviceConnect`) and MCP
+  (`integrationDeviceConnectStart` / `integrationDeviceConnectPoll`). Callers
+  receive an opaque session ID, `user_code` and verification URI. The server
+  keeps the device code, client secret and starting connection snapshot in a
+  sealed session. A transient save failure allows a retry. A conflicting save
+  requires a new sign-in.
+- New sessions use the `integration-device-session-v2:` KV prefix so a
+  rolled-back Worker cannot apply a cached approval twice. Current Workers can
+  read completed receipts under the previous prefix. In-flight sign-ins from the
+  previous version must restart.
+- The encrypted grant and a one-hour completion record commit in one D1 batch. A
+  hash of the owner and session selects a distinct key in
+  `oauth_authorization_code_claims`. The result records whether Kody saved a
+  refresh token. A known commit returns `approved` even during a notification
+  outage. A receipt replaces sensitive fields in KV for at least five minutes
+  after the save, including when the provider code has expired. If the receipt
+  write or response is lost, a matching sealed session can recover the result
+  from D1 without rewriting the credential or clearing a later failure.
+- While delivery is pending, the record also holds opaque event and credential
+  IDs, a digest of the grant identity and a 30-second delivery lease. The
+  request starts delivery in the background. A later poll or the
+  `oauth_purge_expired` maintenance lane retries incomplete discovery and
+  transient invocation failures with the original event time and per-package
+  idempotency keys. The request hash uses the event, owner and credential IDs so
+  changes to display details or the account URL cannot block a retry. Handlers
+  receive current metadata. Every five minutes, maintenance can attempt up to
+  ten due records without KV. A terminal handler response ends that delivery
+  attempt. Kody skips deleted, renamed, failed or superseded grants.
+  Acknowledgement leaves only the refresh-token result. Cleanup can remove
+  expired events before the first
+  [rollback check](../rollback.md#oauth-delivery-and-scope-reports).
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

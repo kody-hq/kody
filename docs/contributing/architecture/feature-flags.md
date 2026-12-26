@@ -131,12 +131,12 @@ exercised. Experiments are removed by deleting the definition and every gate.
 
 **`execute-bundle-message-batching`** (default **off**). Hosted `execute` builds
 a module that imports npm packages with that build's messages to the bundler
-delivered in batches from microtasks
+delivered in batches that start in microtasks
 (`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
 built modules are the same bytes either way; only the waiting between messages
 goes. Off: the bundler calls `setTimeout` for every message. Other builds
-(publish, saved packages, an execute module with no npm import) never read the
-flag.
+(publish, saved packages, an execute module with no npm import) never read this
+flag; publish builds have `publish-bundle-message-batching`, below.
 
 It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
 global row that is off is off for every org, whatever its org overrides say;
@@ -160,9 +160,10 @@ What the flag promises:
   and overlapping builds share one read, so a build that starts up to 30 seconds
   after the change can still use the old answer. A build that started batched
   stays batched until it ends. After that, no build of that org is batched.
-- **Reads.** One read per org every 30 seconds in each isolate. The cache holds
-  256 orgs; an isolate that builds for more than that within 30 seconds reads
-  again for an org it dropped.
+- **Reads.** Each isolate caches answers for 30 seconds in 256 entries shared by
+  the execute and publish flags, keyed by flag and org. Eviction can cause
+  another read before the TTL expires. So can an in-flight read that has not
+  settled by the wait deadline.
 - **The event loop.** A batched build gives the event loop a turn after every 64
   messages. On a laptop that left other work in the isolate waiting as long as
   it waits with the flag off (longest wait 72 to 92 ms either way, set by one
@@ -177,6 +178,40 @@ What the flag promises:
 
 Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
 source that import an npm package with many files (`date-fns`, `lodash-es`).
+
+**`publish-bundle-message-batching`** (default **off**). The same delivery for
+the builds of a package publish: the artifact builds of the publish rebuild
+(`RepoSession`'s `publishedPackageArtifactBuilders` and its one-target rebuild)
+and the bundle check (`validatePackageBundles`, which `packageCheck` and session
+publish run in `RepoSession` objects of their own). The stored artifacts are the
+same bytes either way. It is a flag of its own so that publish, which writes
+durable artifacts, can be turned on and off apart from execute; neither flag
+batches the other's builds. Evaluation, the 30 second cache, the read deadline
+and the promises above are those of `execute-bundle-message-batching`. The flag
+is asked as each target's build starts, not once for a publish: the targets of a
+rebuild or a bundle check are built one after another, and a target that starts
+more than 30 seconds after the flag was turned off is built plain. The esbuild
+builds one target starts (its own, and a shared npm module it is first to need)
+follow that target's answer, and each is batched or not as a whole. Asking again
+reuses a cached answer when available. Builds that never read it: the publish
+builder the CLI runs (`publish-offload/builder-entry.ts`), a saved package's
+first build on a call, previews, jobs and the import probe.
+
+Each batched build has a queue and a turn timer of its own, so two builds that
+overlap in two Durable Objects of one isolate each deliver their messages from
+their own object.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: false })`.
+
+Judge it by `rebuild_ms` in the `phase_timings` of a publish result, for a
+package with npm dependencies, against the same publish from an org with the
+flag off. An ordinary publish checks its bundles inside the rebuild, so its
+result has no `checks_bundle_ms`; that field appears only when the bundle check
+runs as its own phase.
 
 **`mcp-events-extension`** (default **off**,
 `defaultAudience: experiments_opt_in`;
@@ -201,12 +236,14 @@ subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
   for the window or almost none subscribe. Enable for members with
   `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
 
-**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` builds a
-module that imports a saved or npm package on one of `executeBundlePoolSize`
-build instances kept per org (`package-runtime/isolated-execute-bundle.ts`), so
-new source reaches a bundler that has already started. Off: every build runs on
-the instance named for its source, with the same instance names and calls as
-before the pool existed.
+**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` tries one of
+`executeBundlePoolSize` build instances per org for a module that imports a
+saved or npm package (`package-runtime/isolated-execute-bundle.ts`). New source
+can use a bundler that has already started. If all slots are busy or a pool call
+resets, fails before returning an outcome, or returns an invalid reply, the
+build falls back to the instance named for its source. A pool call deadline is
+surfaced immediately; an accepted build that returns an error is not retried.
+Off: every build runs on the instance named for its source.
 
 It is evaluated with `isOrgRoutingFeatureEnabled` against the request org, in
 this order, and audience and user overrides never apply:
@@ -216,8 +253,9 @@ this order, and audience and user overrides never apply:
 3. Global row on → on, or the rollout percent bucketed by org.
 4. No global row → off.
 
-The result is read at most once per org every 30 seconds in each isolate. A
-failed read, or one slower than 2 seconds, means off.
+Each isolate caches settled answers for 30 seconds unless evicted. Concurrent
+misses for one org can read separately. A failed read, or one slower than 2
+seconds, means off.
 
 - Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
 - Roll out:
@@ -244,13 +282,15 @@ the Kody team (home, pricing, solutions, use cases, comparisons, `/for/*`,
 `/with/*`, integrations, FAQ, about, contact, brand guide, case studies, docs,
 blog, onboarding, login, signup, `/llms.txt`, `/docs/llms.txt`).
 
-Out of it, with the flag on or off: the Community index (`/community`, with any
-search or filter), because it lists what members published and a delisted or
-unpublished listing must leave it within the fresh minute; and profile, package
-and listing pages (`anonymousDocumentCache: 'visibility'`). For these the store
-and the lookup keep no render time and nothing is served past 60 seconds. A
-marketing route whose content follows a moderation or visibility decision sets
-`staticData.anonymousDocumentStaleWindow: false`.
+The
+[Community index opts out of the Worker's stale window](../../../packages/worker/start/server/document-cache.node.test.ts),
+including searches and filters, because it shows member listings that can be
+delisted or unpublished. It still sends the marketing cache directive
+`public, max-age=60, stale-while-revalidate=300`, which downstream caches can
+honor. Marketing routes whose content follows a moderation or visibility
+decision set `staticData.anonymousDocumentStaleWindow: false`. Profile, package
+and listing pages use `anonymousDocumentCache: 'visibility'` instead, with
+`public, max-age=60` and no stale window.
 
 Anonymous pages answer without a database read, so
 `app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row

@@ -53,7 +53,7 @@ export default function ZipFileViewer({
 		return (
 			<WorkspaceFileStatus
 				message={error}
-				action={{ label: 'Download ZIP', href: download }}
+				action={{ label: 'Download', href: download }}
 			/>
 		)
 	if (!entries) return <LoadingIndicator label="Loading archive…" />

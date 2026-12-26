@@ -24,8 +24,9 @@ import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-s
 
 /**
  * The one access decision for a signed-in package-app visit session, shared
- * by every HTTP request on a package-app host and by realtime sockets opened
- * from those requests while they stay open.
+ * by HTTP requests on a package-app host and by realtime sockets opened from
+ * those requests while they stay open. A browser session's request that holds
+ * a valid access ticket is served from the ticket instead.
  */
 
 export type AuthorizedPackageAppServe =

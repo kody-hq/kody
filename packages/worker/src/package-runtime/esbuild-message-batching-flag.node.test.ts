@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
 	resetExecuteBundleMessageBatchingFlagCache,
 	shouldBatchExecuteBundleMessages,
+	shouldBatchPublishBundleMessages,
 } from './esbuild-message-batching-flag.ts'
 
 type FlagRow = {
@@ -249,6 +250,86 @@ test('off when the read is slower than two seconds', async () => {
 	try {
 		const { database } = createFlagDatabase(() => new Promise(() => {}))
 		const result = shouldBatchExecuteBundleMessages({
+			env: { APP_DB: database },
+			orgId: 'org-a',
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(await result).toBe(false)
+	} finally {
+		warn.mockRestore()
+		vi.useRealTimers()
+	}
+})
+
+test('the publish flag reads its own key and keeps its own answer for an org', async () => {
+	const keysRead: Array<unknown> = []
+	const { database, first, bind } = createFlagDatabase(async () => ({
+		// On for the publish flag only.
+		enabled: keysRead.at(-1) === 'publish-bundle-message-batching' ? 1 : 0,
+		rollout_percent: null,
+		audience: null,
+		org_enabled: null,
+	}))
+	bind.mockImplementation((...values: Array<unknown>) => {
+		keysRead.push(values[0])
+		return { first }
+	})
+	const env = { APP_DB: database }
+	expect(await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a' })).toBe(
+		false,
+	)
+	expect(await shouldBatchPublishBundleMessages({ env, orgId: 'org-a' })).toBe(
+		true,
+	)
+	expect(bind).toHaveBeenLastCalledWith(
+		'publish-bundle-message-batching',
+		'org-a',
+	)
+	// Each answer is cached under its own flag: neither is read again, and
+	// neither is given out for the other.
+	expect(await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a' })).toBe(
+		false,
+	)
+	expect(await shouldBatchPublishBundleMessages({ env, orgId: 'org-a' })).toBe(
+		true,
+	)
+	expect(first).toHaveBeenCalledTimes(2)
+})
+
+test('the publish flag is off when the read fails, when there is no database and when there is no org', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const { database, first } = createFlagDatabase(async () => {
+		throw new Error('D1 is unavailable')
+	})
+	expect(
+		await shouldBatchPublishBundleMessages({
+			env: { APP_DB: database },
+			orgId: 'org-a',
+		}),
+	).toBe(false)
+	expect(warn).toHaveBeenCalledWith(
+		'publish-bundle-message-batching-flag-read-failed',
+		{ error: 'D1 is unavailable' },
+	)
+	expect(
+		await shouldBatchPublishBundleMessages({ env: {}, orgId: 'org-a' }),
+	).toBe(false)
+	expect(
+		await shouldBatchPublishBundleMessages({
+			env: { APP_DB: database },
+			orgId: '',
+		}),
+	).toBe(false)
+	expect(first).toHaveBeenCalledTimes(1)
+	warn.mockRestore()
+})
+
+test('the publish flag is off when the read is slower than two seconds', async () => {
+	vi.useFakeTimers()
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	try {
+		const { database } = createFlagDatabase(() => new Promise(() => {}))
+		const result = shouldBatchPublishBundleMessages({
 			env: { APP_DB: database },
 			orgId: 'org-a',
 		})

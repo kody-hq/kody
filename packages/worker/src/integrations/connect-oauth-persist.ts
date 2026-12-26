@@ -27,19 +27,30 @@ import {
 import type { PlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegrationByName,
+	readIntegrationConnectTarget,
+	type IntegrationConnectTarget,
 	getOauthAppBySlug,
-	recordIntegrationGrantedScopes,
 } from '#worker/integrations/repo.ts'
 import {
 	compareRequestedAndGrantedScopes,
 	readGrantedScopes,
 	type GrantedScopesSource,
 } from '#worker/integrations/granted-scopes.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	type AuthorizedAppReuse,
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
 import {
 	persistIntegrationTokens,
+	requireIntegrationConnectTarget,
 	resolveUserOauthAppClientSecret,
 } from '#worker/integrations/credentials.ts'
-import { dispatchIntegrationAuthSucceededSubscriptionEvents } from '#worker/integrations/package-subscriptions.ts'
+import {
+	dispatchIntegrationAuthSucceededSubscriptionEvents,
+	type IntegrationAuthConnection,
+} from '#worker/integrations/package-subscriptions.ts'
 import { inferIntegrationRefreshPolicy } from '#worker/integrations/refresh-policy.ts'
 import {
 	resolveTokenExchangeStyle,
@@ -72,6 +83,11 @@ export type PersistConnectOauthTokensInput = {
 	scopeSeparator: string | null
 	extraAuthorizeParams: Record<string, string>
 	tokenRecord: Record<string, unknown>
+	/** Device snapshot taken at start. Other sign-ins snapshot at save time. */
+	connectTarget?: IntegrationConnectTarget | null
+	deviceCompletionKey?: string
+	onDeviceCommitted?: (refreshTokenSaved: boolean) => void
+	authorizedReuse?: AuthorizedAppReuse
 	clientSecret?: string | null
 	liveConnectionGuard?: LiveConnectionGuard
 }
@@ -89,7 +105,7 @@ export type PersistConnectOauthTokensResult =
 	| { ok: false; error: string; status: number }
 
 /** Requested vs actually granted scopes for the token a connect just stored. */
-export type ConnectOauthScopeGrant = {
+type ConnectOauthScopeGrant = {
 	requested: Array<string>
 	/** Null when the provider does not report the grant. */
 	granted: Array<string> | null
@@ -99,37 +115,53 @@ export type ConnectOauthScopeGrant = {
 }
 
 /**
- * Reads back what the provider granted on the new token and stores it on the
- * connection. Only reads; it never revokes the token or the app
- * authorization, so sibling connections for the same provider account keep
- * their tokens.
+ * Store the token and the provider's observation in one write. A separate
+ * post-connect write could label a later refresh with the previous grant.
  */
-export async function recordConnectGrantedScopes(input: {
-	env: Pick<Env, 'APP_DB'>
+export async function persistConnectedGrant(input: {
+	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	name: string
 	app: { provider: string | null; tokenUrl: string }
 	accessToken: string
+	refreshToken: string | null
 	tokenRecord: Record<string, unknown>
 	requestedScopes: Array<string>
+	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<ConnectOauthScopeGrant> {
+	connectTarget?: IntegrationConnectTarget | null
+	writeConnection?: (signIn: ConnectionSignIn) => Promise<unknown>
+}) {
+	const { env, userId, name } = input
+	const connectTarget =
+		input.connectTarget !== undefined
+			? input.connectTarget
+			: input.writeConnection
+				? await readIntegrationConnectTarget({ db: env.APP_DB, userId, name })
+				: await requireIntegrationConnectTarget(input)
+	const provider = input.app.provider ?? connectTarget?.provider ?? null
 	const granted = await readGrantedScopes({
-		app: input.app,
+		app: { provider, tokenUrl: input.app.tokenUrl },
 		accessToken: input.accessToken,
 		tokenRecord: input.tokenRecord,
 		fetchImpl: input.fetchImpl,
 	})
-	await recordIntegrationGrantedScopes({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name: input.name,
-		granted,
+	await persistIntegrationTokens({
+		env,
+		userId,
+		name,
+		accessToken: input.accessToken,
+		refreshToken: input.refreshToken,
+		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
+		grantedScopes: granted,
+		connectTarget,
+		writeConnection: input.writeConnection,
+		audit: input.audit,
 	})
 	const requested = Array.from(
 		new Set(input.requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
 	)
-	return {
+	const scopeGrant: ConnectOauthScopeGrant = {
 		requested,
 		granted: granted?.scopes ?? null,
 		source: granted?.source ?? null,
@@ -137,6 +169,7 @@ export async function recordConnectGrantedScopes(input: {
 			? compareRequestedAndGrantedScopes(requested, granted.scopes)
 			: { missing: [], extra: [] }),
 	}
+	return { scopeGrant }
 }
 
 export async function persistConnectOauthTokens(
@@ -168,83 +201,151 @@ export async function persistConnectOauthTokens(
 		}
 	}
 	const ownerId = input.request.org.id
-	let integrationName: string
-	try {
-		integrationName = input.platformApp
-			? (
-					await upsertPlatformIntegration({
-						env: input.env,
-						userId: ownerId,
-						platformAppSlug: input.platformApp.slug,
-						name: input.provider,
-						scopes: input.scopes,
-						audit: orgAuditWriterFromRequest(input.env, input.request),
-					})
-				).name
-			: await saveIntegrationConfig({
-					env: input.env,
-					userId: ownerId,
-					provider: input.provider,
-					appSlug: input.appSlug,
-					tokenUrl: input.tokenUrl,
-					apiBaseUrl: input.apiBaseUrl,
-					flow: input.flow,
-					usePkce: input.usePkce,
-					clientId: input.clientId,
-					clientSecret: input.clientSecret,
-					tokenExchangeStyle: resolveTokenExchangeStyle({
-						tokenUrl: input.tokenUrl,
-						tokenExchangeStyle: input.tokenExchangeStyle,
-					}),
-					deviceAuthorizationUrl: input.deviceAuthorizationUrl,
-					allowedHosts: input.allowedHosts,
-					authorization: input.authorizeUrl
-						? {
-								authorizeUrl: input.authorizeUrl,
-								scopes: input.scopes,
-								scopeSeparator: input.scopeSeparator,
-								extraAuthorizeParams: input.extraAuthorizeParams,
-							}
-						: null,
-					audit: orgAuditWriterFromRequest(input.env, input.request),
-					liveConnectionGuard: input.liveConnectionGuard,
-				})
-	} catch (error) {
+	const integrationName = canonicalIntegrationName(input.provider)
+	if (!integrationName) {
 		return {
 			ok: false,
-			error:
-				error instanceof Error
-					? error.message
-					: 'Unable to save OAuth connection.',
 			status: 400,
+			error: 'Provider must contain letters or numbers.',
 		}
 	}
-	await persistIntegrationTokens({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		accessToken,
-		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
-		audit: orgAuditWriterFromRequest(input.env, input.request),
-	})
-	const connected = await getJoinedIntegration({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-	})
-	const scopeGrant = await recordConnectGrantedScopes({
+	const reuse = input.authorizedReuse
+	if (
+		reuse &&
+		(input.platformApp ||
+			reuse.app.userId !== ownerId ||
+			(input.connectTarget !== undefined &&
+				input.connectTarget?.credentialId !== reuse.target?.credentialId))
+	)
+		throw new IntegrationConnectConflictError()
+	const audit = orgAuditWriterFromRequest(input.env, input.request)
+	let committedId: string | undefined
+	const { scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
 		app: {
-			provider: input.platformApp?.provider ?? connected?.app.provider ?? null,
+			provider: input.platformApp?.provider ?? null,
 			tokenUrl: input.tokenUrl,
 		},
 		accessToken,
+		refreshToken,
 		tokenRecord: input.tokenRecord,
-		requestedScopes: connected?.connection.scopes ?? input.scopes,
+		requestedScopes: input.scopes,
+		audit,
+		connectTarget:
+			input.connectTarget === undefined ? reuse?.target : input.connectTarget,
+		writeConnection: (grant) => {
+			const signIn = {
+				...grant,
+				deviceCompletionKey: input.deviceCompletionKey,
+				reuseApp: reuse?.app,
+				onCommitted: (id: string) => {
+					committedId = id
+					input.onDeviceCommitted?.(!!grant.refreshTokenEncrypted)
+				},
+			}
+			return input.platformApp
+				? upsertPlatformIntegration({
+						env: input.env,
+						userId: ownerId,
+						platformAppSlug: input.platformApp.slug,
+						name: integrationName,
+						scopes: input.scopes,
+						audit,
+						signIn,
+					})
+				: saveIntegrationConfig({
+						env: input.env,
+						userId: ownerId,
+						provider: integrationName,
+						appSlug: input.appSlug,
+						tokenUrl: input.tokenUrl,
+						apiBaseUrl: input.apiBaseUrl,
+						flow: input.flow,
+						usePkce: input.usePkce,
+						clientId: input.clientId,
+						clientSecret: input.clientSecret,
+						tokenExchangeStyle: resolveTokenExchangeStyle({
+							tokenUrl: input.tokenUrl,
+							tokenExchangeStyle: input.tokenExchangeStyle,
+						}),
+						deviceAuthorizationUrl: input.deviceAuthorizationUrl,
+						allowedHosts: input.allowedHosts,
+						deviceScopes: input.flow === 'device' ? input.scopes : undefined,
+						authorization: input.authorizeUrl
+							? {
+									authorizeUrl: input.authorizeUrl,
+									scopes: input.scopes,
+									scopeSeparator: input.scopeSeparator,
+									extraAuthorizeParams: input.extraAuthorizeParams,
+								}
+							: null,
+						audit,
+						liveConnectionGuard: input.liveConnectionGuard,
+						signIn,
+					})
+		},
+	}).finally(async () => {
+		// The grant can commit before the service reads back the saved config.
+		// Device sign-ins deliver from their durable receipt on either path.
+		if (!committedId || input.deviceCompletionKey) return
+		const connected = await getJoinedIntegration({
+			env: input.env,
+			userId: ownerId,
+			name: integrationName,
+			persistPlatformHosts: false,
+		}).catch((error: unknown) => {
+			reportHandledError('connect-oauth-read-event-metadata', error)
+			return null
+		})
+		// Never enrich a prior event with a successor's account or route it
+		// through whoever happens to own this name after the commit.
+		if (
+			connected &&
+			(connected.connection.credentialId !== committedId ||
+				connected.connection.lastAuthFailure)
+		)
+			return
+		await emitConnectOauthAuthSucceeded({
+			credentialId: committedId,
+			env: input.env,
+			userId: ownerId,
+			integration: {
+				name: integrationName,
+				lane: input.platformApp ? 'platform' : 'user',
+				account_label: connected?.connection.accountLabel ?? null,
+				description: connected?.connection.description ?? null,
+				provider: input.platformApp?.provider ?? null,
+				platform_app_slug: input.platformApp?.slug ?? null,
+				scopes: input.scopes,
+				connected_at: connected?.connection.connectedAt ?? null,
+				token_refreshed_at: connected?.connection.tokenRefreshedAt ?? null,
+			},
+		})
 	})
+
+	return {
+		ok: true,
+		...buildConnectionReceipt(input, Boolean(refreshToken)),
+		scopeGrant,
+	}
+}
+
+/** Both a fresh grant and a recovered device completion show the same result. */
+export function buildConnectionReceipt(
+	input: Pick<
+		PersistConnectOauthTokensInput,
+		| 'provider'
+		| 'tokenUrl'
+		| 'apiBaseUrl'
+		| 'allowedHosts'
+		| 'authorizeUrl'
+		| 'scopes'
+	>,
+	refreshTokenSaved: boolean,
+) {
+	const integrationName = canonicalIntegrationName(input.provider)
 	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
 	const nextSteps = buildConnectOauthNextSteps({
 		integrationName,
@@ -261,31 +362,12 @@ export async function persistConnectOauthTokens(
 				: null,
 		},
 	})
-
-	await emitConnectOauthAuthSucceeded({
-		env: input.env,
-		userId: ownerId,
-		integration: {
-			name: integrationName,
-			lane: input.platformApp ? 'platform' : 'user',
-			account_label: connected?.connection.accountLabel ?? null,
-			description: connected?.connection.description ?? null,
-			provider: input.platformApp?.provider ?? null,
-			platform_app_slug: input.platformApp?.slug ?? null,
-			scopes: input.scopes,
-			connected_at: connected?.connection.connectedAt ?? null,
-			token_refreshed_at: connected?.connection.tokenRefreshedAt ?? null,
-		},
-	})
-
 	return {
-		ok: true,
 		integrationName,
-		refreshTokenSaved: Boolean(refreshToken),
+		refreshTokenSaved,
 		allowedHosts: input.allowedHosts,
 		hostApprovalLinks,
 		nextSteps,
-		scopeGrant,
 	}
 }
 
@@ -347,6 +429,7 @@ export async function resolveTokenEndpointClientSecret(input: {
 }
 
 async function saveIntegrationConfig(input: {
+	signIn: ConnectionSignIn
 	env: Env
 	userId: OwnerId
 	provider: string
@@ -360,6 +443,7 @@ async function saveIntegrationConfig(input: {
 	tokenExchangeStyle: TokenExchangeStyle | null
 	deviceAuthorizationUrl?: string | null
 	allowedHosts: Array<string>
+	deviceScopes?: Array<string>
 	authorization: {
 		authorizeUrl: string
 		scopes: Array<string>
@@ -369,10 +453,6 @@ async function saveIntegrationConfig(input: {
 	audit: OrgAuditWriter | null
 	liveConnectionGuard?: LiveConnectionGuard
 }) {
-	const providerKey = canonicalIntegrationName(input.provider)
-	if (!providerKey) {
-		throw new Error('Provider must contain letters or numbers.')
-	}
 	const parsed = integrationConfigSchema.safeParse({
 		name: input.provider,
 		tokenUrl: input.tokenUrl,
@@ -398,6 +478,8 @@ async function saveIntegrationConfig(input: {
 		config: normalizeIntegrationConfig(parsed.data),
 		appSlug: input.appSlug,
 		connecting: true,
+		signIn: input.signIn,
+		deviceScopes: input.deviceScopes,
 		clientSecret: input.clientSecret,
 		waitUntil,
 		audit: input.audit,
@@ -407,22 +489,14 @@ async function saveIntegrationConfig(input: {
 }
 
 export async function emitConnectOauthAuthSucceeded(input: {
+	credentialId: string
 	env: Env
 	userId: OwnerId
-	integration: {
-		name: string
-		lane: 'user' | 'platform'
-		account_label: string | null
-		description: string | null
-		provider: string | null
-		platform_app_slug: string | null
-		scopes: Array<string>
-		connected_at: string | null
-		token_refreshed_at: string | null
-	}
+	integration: IntegrationAuthConnection
 }) {
 	try {
 		await dispatchIntegrationAuthSucceededSubscriptionEvents({
+			credentialId: input.credentialId,
 			env: input.env,
 			userId: input.userId,
 			eventId: crypto.randomUUID(),

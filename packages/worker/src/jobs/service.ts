@@ -153,7 +153,7 @@ import {
 } from '#worker/orgs/repo.ts'
 import {
 	assertJobScheduleIntervalFloor,
-	packageJobNeedsIntervalFloor,
+	findPackageJobScheduleRefusal,
 } from './package-job-interval-floor.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
@@ -729,35 +729,14 @@ export async function syncPackageJobsForPackage(input: {
 						),
 				})
 			}
-			const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
+			const refusal = await findPackageJobScheduleRefusal({
+				db: input.env.APP_DB,
 				userId: input.userId,
 				email: entitlementEmailForOwner(callerContext, input.userId),
+				jobs: desiredJobs,
+				existingJobs: packageRows,
 			})
-			const plan = entitlement.plan
-			for (const [jobName, definition] of Object.entries(desiredJobs)) {
-				const existing = existingByName.get(jobName)
-				const schedule = normalizeJobSchedule(definition.schedule)
-				const timezone = normalizeJobTimezone(definition.timezone)
-				if (
-					packageJobNeedsIntervalFloor({
-						existingSchedule: existing?.record.schedule,
-						existingTimezone: existing?.record.timezone,
-						schedule,
-						timezone,
-					})
-				) {
-					assertJobScheduleIntervalFloor({
-						plan,
-						ladder: entitlement.ladder,
-						creditWallet: entitlement.creditWallet,
-						schedule,
-						timezone,
-					})
-					// A schedule that cannot be placed is refused here, before
-					// any row is written and before its commit serves.
-					computeNextRunAt({ schedule, timezone })
-				}
-			}
+			if (refusal) throw refusal.error
 			if (input.checkOnly) return false
 			const now = new Date().toISOString()
 			let schedulerStateChanged = false
@@ -828,19 +807,6 @@ export async function syncPackageJobsForPackage(input: {
 							})
 							continue
 						}
-						if (
-							JSON.stringify(existing.record.schedule) !==
-								JSON.stringify(schedule) ||
-							existing.record.timezone !== timezone
-						) {
-							assertJobScheduleIntervalFloor({
-								plan,
-								ladder: entitlement.ladder,
-								creditWallet: entitlement.creditWallet,
-								schedule,
-								timezone,
-							})
-						}
 						const updated: JobRecord = {
 							...existing.record,
 							name: jobName,
@@ -886,13 +852,6 @@ export async function syncPackageJobsForPackage(input: {
 						continue
 					}
 
-					assertJobScheduleIntervalFloor({
-						plan,
-						ladder: entitlement.ladder,
-						creditWallet: entitlement.creditWallet,
-						schedule,
-						timezone,
-					})
 					const jobId = buildPackageJobId(input.packageId, jobName)
 					const created: JobRecord = {
 						version: 1,

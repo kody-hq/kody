@@ -318,6 +318,7 @@ async function buildSharedNpmModule(
 			entryPoint: entryPath,
 			...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
 			...(input.rejectWasmImports ? { rejectWasmImports: true } : {}),
+			...(input.batchEsbuildMessages ? { batchEsbuildMessages: true } : {}),
 		},
 		cache,
 		true,
@@ -525,19 +526,28 @@ export async function buildKodyModuleBundle(input: {
 	onResolvedDependencies?: DependencyResolutionObserver
 	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
+	/**
+	 * Publish builds: deliver this build's esbuild messages in batches. The
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
+	 */
+	batchEsbuildMessages?: boolean
 }) {
-	// Only an ad hoc execute module that imports npm packages reads the flag:
+	// A publish build was decided by its caller. Otherwise
+	// only an ad hoc execute module that imports npm packages reads the flag:
 	// those builds send esbuild thousands of messages, and a module without
 	// package imports is built in the calling isolate on every execute. Read
 	// when the build starts, so a bundle served from the cache reads nothing.
 	const batchEsbuildMessages = () =>
-		input.bundleContext === 'ad-hoc-execute' &&
-		Object.hasOwn(input.sourceFiles, 'package.json')
-			? shouldBatchExecuteBundleMessages({
-					env: input.env,
-					orgId: input.userId,
-				})
-			: Promise.resolve(false)
+		input.batchEsbuildMessages === true
+			? Promise.resolve(true)
+			: input.bundleContext === 'ad-hoc-execute' &&
+				  Object.hasOwn(input.sourceFiles, 'package.json')
+				? shouldBatchExecuteBundleMessages({
+						env: input.env,
+						orgId: input.userId,
+					})
+				: Promise.resolve(false)
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -706,6 +716,12 @@ export async function buildKodyImportableModuleBundle(input: {
 	onResolvedDependencies?: DependencyResolutionObserver
 	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
+	/**
+	 * Publish builds: deliver this build's esbuild messages in batches. The
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
+	 */
+	batchEsbuildMessages?: boolean
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -736,6 +752,9 @@ export async function buildKodyImportableModuleBundle(input: {
 		sourceFiles: input.sourceFiles,
 		linkKodyPackageImports: input.linkKodyPackageImports,
 		...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
+		...(input.batchEsbuildMessages === true
+			? { batchEsbuildMessages: true }
+			: {}),
 	})
 	const modules = {
 		...stripKodyRuntimeModules(bundle.modules as WorkerLoaderModules),
@@ -797,6 +816,12 @@ export async function buildKodyAppBundle(input: {
 	onResolvedDependencies?: DependencyResolutionObserver
 	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
+	/**
+	 * Publish builds: deliver this build's esbuild messages in batches. The
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
+	 */
+	batchEsbuildMessages?: boolean
 }) {
 	const buildBundle = async () => {
 		const prepared = await getOrPrepareKodyGraphFiles({
@@ -828,6 +853,9 @@ export async function buildKodyAppBundle(input: {
 			sourceFiles: input.sourceFiles,
 			linkKodyPackageImports: input.linkKodyPackageImports,
 			...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
+			...(input.batchEsbuildMessages === true
+				? { batchEsbuildMessages: true }
+				: {}),
 		})
 		const modules = {
 			...stripKodyRuntimeModules(bundle.modules as WorkerLoaderModules),

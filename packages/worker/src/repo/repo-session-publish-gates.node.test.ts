@@ -304,6 +304,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	) => mockModule.getSavedPackageById(...args),
 }))
 
+// The env here has an `APP_DB` without `prepare`; no feature flag is read.
+vi.mock('#worker/package-runtime/esbuild-message-batching-flag.ts', () => ({
+	publishBundleMessageBatchingOption: async () => ({}),
+}))
+
 vi.mock('#worker/package-runtime/package-app-authority.ts')
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: vi.fn(async () => undefined),

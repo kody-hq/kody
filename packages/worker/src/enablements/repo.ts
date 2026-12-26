@@ -893,7 +893,6 @@ export async function resumeEnablement(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
-/** Turn an enablement off for good. Returns false when it was already off. */
 /** The turn-off statement; changes no row when the enablement is already off. */
 export function buildDisableEnablementStatement(input: {
 	db: D1Database
@@ -1034,6 +1033,7 @@ export function buildReenableEnablementStatement(input: {
 		.bind(now, now, input.id, input.orgId, input.expectedRevision)
 }
 
+/** Turn an enablement off for good. Returns false when it was already off. */
 export async function disableEnablement(input: {
 	db: D1Database
 	orgId: string

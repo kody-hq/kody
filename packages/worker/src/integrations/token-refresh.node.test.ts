@@ -17,6 +17,7 @@ import { upsertPlatformOauthApp } from './platform-apps.ts'
 import { inferIntegrationRefreshPolicy } from './refresh-policy.ts'
 import { writeIntegrationAuthFailure } from './repo.ts'
 import {
+	getIntegration,
 	getJoinedIntegration,
 	upsertIntegration,
 	upsertPlatformIntegration,
@@ -193,9 +194,177 @@ test('a configured client uses its separate refresh endpoint and preserves the r
 		expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
 			'new-separate-token',
 		)
+		expect((await getIntegration(tokens))?.grantedScopes).toBeUndefined()
 		expect(await resolveIntegrationRefreshToken(tokens)).toBe(
 			'current-refresh-token',
 		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('renewal reports the new grant without changing the request or a sibling', async () => {
+	const { env } = createHarness()
+	const userId = ownerIdFromStored('refresh-scopes')
+	const tokens = { env, userId, name: 'separate' }
+	const scopes = ['read', 'write']
+	await seedPlatformConnection(env, userId, 'separate', {
+		app: { allowedScopes: scopes },
+		scopes,
+	})
+	await upsertPlatformIntegration({
+		env,
+		userId,
+		platformAppSlug: 'separate',
+		name: 'other',
+		scopes,
+		audit: null,
+	})
+	const fetchMock = stubTokenEndpoint({
+		access_token: 'fresh',
+		refresh_token: 'rotated',
+		scope: 'read,comment read',
+	})
+	try {
+		await refreshIntegrationTokens(tokens)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(await getIntegration(tokens)).toMatchObject({
+			authorization: { scopes },
+			grantedScopes: {
+				scopes: ['comment', 'read'],
+				source: 'token-response',
+				checkedAt: expect.any(String),
+				missing: ['write'],
+				extra: ['comment'],
+			},
+		})
+		const sibling = await getIntegration({ ...tokens, name: 'other' })
+		expect(sibling?.grantedScopes).toBeUndefined()
+		expect(await resolveIntegrationRefreshToken(tokens)).toBe('rotated')
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test.each([
+	['no scope field', {}, ['old']],
+	['an explicit null', { scope: null }, undefined],
+	['an empty scope string', { scope: '' }, []],
+	[
+		'an array of scopes',
+		{ scope: ['read', 'write', 'read'] },
+		['read', 'write'],
+	],
+	['a malformed scope', { scope: { read: true } }, undefined],
+	['a partially malformed array', { scope: ['read', 99] }, undefined],
+] as const)(
+	'refresh handles %s without inventing a grant',
+	async (_, response, expected) => {
+		const { env, sqlite } = createHarness()
+		const tokens = {
+			env,
+			userId: ownerIdFromStored('refresh-optional'),
+			name: 'separate',
+		}
+		await seedPlatformConnection(env, tokens.userId, 'separate')
+		const original = '2026-01-01T00:00:00.000Z'
+		sqlite
+			.prepare(
+				`UPDATE user_integrations SET granted_scopes_json = '["old"]',
+					granted_scopes_source = 'token-response', granted_scopes_checked_at = ?`,
+			)
+			.run(original)
+		stubTokenEndpoint({ access_token: 'new', ...response })
+		try {
+			await refreshIntegrationTokens(tokens)
+			const grant = (await getIntegration(tokens))?.grantedScopes
+			expect(grant?.scopes).toEqual(expected)
+			if (!('scope' in response)) {
+				expect(grant?.checkedAt).toBe(original)
+			} else if (grant) {
+				expect(grant.checkedAt).not.toBe(original)
+			}
+			expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+				'new',
+			)
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
+
+test('rejected renewal cannot change the last reported permissions', async () => {
+	const { env } = createHarness()
+	const tokens = {
+		env,
+		userId: ownerIdFromStored('rejected-renewal'),
+		name: 'separate',
+	}
+	await seedPlatformConnection(env, tokens.userId, 'separate')
+	const grantedScopes = {
+		scopes: ['read'],
+		source: 'token-response' as const,
+		checkedAt: '2026-01-01T00:00:00.000Z',
+	}
+	await persistIntegrationTokens({
+		...tokens,
+		accessToken: 'original',
+		refreshToken: 'original-refresh',
+		refreshPolicy: 'required',
+		grantedScopes,
+		audit: null,
+	})
+	vi.stubGlobal('fetch', async () =>
+		jsonResponse({ error: 'invalid_grant', scope: 'write' }, 400),
+	)
+	try {
+		await expect(refreshIntegrationTokens(tokens)).rejects.toSatisfy(
+			isCallerError('provider_rejected'),
+		)
+		expect((await getIntegration(tokens))?.grantedScopes).toMatchObject(
+			grantedScopes,
+		)
+		expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+			'original',
+		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('a reconnected grant clears the former permissions and fences off a late refresh', async () => {
+	const { env, sqlite } = createHarness()
+	const tokens = {
+		env,
+		userId: ownerIdFromStored('reconnect-grant'),
+		name: 'separate',
+	}
+	await seedPlatformConnection(env, tokens.userId, 'separate')
+	sqlite
+		.prepare(
+			`UPDATE user_integrations SET granted_scopes_json = '["old"]',
+				granted_scopes_source = 'token-response', granted_scopes_checked_at = '2026-01-01'`,
+		)
+		.run()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => {
+			await persistIntegrationTokens({
+				...tokens,
+				accessToken: 'reconnected',
+				refreshToken: 'replacement',
+				refreshPolicy: 'required',
+				audit: null,
+			})
+			return jsonResponse({ access_token: 'late', scope: 'write' })
+		}),
+	)
+	try {
+		await expect(refreshIntegrationTokens(tokens)).rejects.toThrow(/lease/)
+		expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+			'reconnected',
+		)
+		expect((await getIntegration(tokens))?.grantedScopes).toBeUndefined()
 	} finally {
 		vi.unstubAllGlobals()
 	}

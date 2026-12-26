@@ -297,16 +297,20 @@ Visitors share one isolate per commit per mount; the
 using a visitor header and a signed visit ticket rather than putting visitor
 identity in the cached build. The
 [ticket verifier](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
-requires a matching app audience and a live nonce on the D1 primary. For
-signed-in HTTP responses, the
+requires a matching app audience and checks liveness on the D1 primary. Eager
+visits require a live nonce row. A
+[lazy anonymous visit](../../packages/worker/src/package-runtime/package-app-visit-ticket.node.test.ts)
+can pass the liveness check before its nonce row exists; opening a credential
+client or registering tracked work activates the nonce. For signed-in HTTP
+responses, the
 [response rewriter](../../packages/worker/src/package-runtime/package-app-response-rewrite.ts)
 removes shared-cache directives and sets `private` unless `no-store` is set.
 
 For hosted apps, the runtime tracks background work registered via the handler's
 `ctx.waitUntil()` or `waitUntil()` imported from `cloudflare:workers`. The
-[response and work lifecycle](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
-keeps the nonce live until both the response and tracked work finish, subject to
-the fixed visit lifetime cap.
+[response and work lifecycle tests](../../packages/worker/src/package-runtime/package-app-visit-ticket.node.test.ts)
+verify that an activated visit with tracked work stays live until both the
+response and tracked work finish, subject to the fixed visit lifetime cap.
 
 Default claims: user id, name, avatar, access level; email only when requested
 and consented. Consent is skipped for apps the user or their org can execute,
@@ -415,22 +419,28 @@ you call and list the folders the app needs in `kody.app.files.readFolders`:
 }
 ```
 
-Use the folder's ID in the app's owning org (for example, from `fileList`). The
-optional `name` is a hint for authors; the approval shows the folder's current
-path and ID. Declaring a capability like `fileGet` does not itself grant access.
+Use the folder's UUID in the app's owning org (for example, from `fileList`).
+The manifest accepts up to 20 entries; duplicates count toward the limit before
+Kody deduplicates by ID. The approval shows the folder ID and
+[uses its current ancestry for the path](../../packages/worker/src/package-runtime/package-app-folders.ts),
+falling back to the optional manifest `name` if no ancestry is available.
+Declaring a capability like `fileGet` does not itself grant folder access.
 
 After publishing, an org owner opens the capability approval link in the publish
 result or opens **Review and approve** from the app's access item in Waiting.
-Review the named folders and approve the app access. This is required for new
-folders even when the app is private, and does not by itself make the app
-internet-visible.
+Review the named folders and approve the app access.
+[New folder grants require owner approval even for private apps](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts);
+this approval does not make the app internet-visible.
 
 Approval grants read access to the folder, not to a fixed list of files. It
 covers files added later and nested files and folders that inherit access.
-Restricted files and folders still follow the normal Files access rules, and the
-app can never read more than its publisher can. Republishing with the same
-publisher and folder retains the grant. Remove the folder declaration and
-republish to revoke it.
+[Restricted files and folders still follow the Files access rules, and each read must also pass the publisher's own access check](../../packages/worker/src/files/tree-access.ts).
+The
+[folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+cover inheritance and loss of access when the publisher loses access.
+Republishing with the same publisher and folder retains the grant. To revoke it,
+remove the folder declaration and publish a version that takes over serving. A
+[held public publish keeps the serving version's folder grant until approval](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as

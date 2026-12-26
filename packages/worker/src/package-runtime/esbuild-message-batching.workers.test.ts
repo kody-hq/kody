@@ -48,6 +48,21 @@ function installedScheduler() {
 }
 
 /**
+ * Installs the scheduler in this isolate, as the first batched build does, so
+ * a test can observe build starts without an earlier test having run.
+ */
+async function installSchedulerByBatchedBuild() {
+	await bundleWorkerFiles(
+		{
+			files: { 'entry.ts': 'export default 1\n' },
+			entryPoint: 'entry.ts',
+			batchEsbuildMessages: true,
+		},
+		null,
+	)
+}
+
+/**
  * Watch esbuild builds start in this isolate. `batched` records, for each,
  * whether the build was given batched send functions or esbuild's own.
  */
@@ -226,6 +241,7 @@ test(
 		await setOrgOverride(orgId, true)
 		const settled = new Set<string>()
 		const overlapAtBuildStart: Array<boolean> = []
+		await installSchedulerByBatchedBuild()
 		const starts = observeBuildStarts(() => {
 			overlapAtBuildStart.push(settled.size === 0)
 		})
@@ -281,6 +297,7 @@ test(
 		let next: Promise<unknown> | null = null
 		let runningSettled = false
 		let overlapped = false
+		await installSchedulerByBatchedBuild()
 		const starts = observeBuildStarts((started) => {
 			if (started === 1) {
 				// The running build has just started inside esbuild. Now this
@@ -337,6 +354,7 @@ test(
 		let next: Promise<unknown> | null = null
 		let runningSettled = false
 		let overlapped = false
+		await installSchedulerByBatchedBuild()
 		const starts = observeBuildStarts((started) => {
 			if (started === 1) {
 				resetExecuteBundleMessageBatchingFlagCache()
