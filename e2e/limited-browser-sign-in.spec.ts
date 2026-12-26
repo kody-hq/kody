@@ -522,6 +522,14 @@ test('signing out of all accounts cancels the latest code and the earlier one op
 		await approval.bringToFront()
 		await approval.getByTestId('account-device-confirm').check()
 		await approval.getByRole('button', { name: 'Sign that browser in' }).click()
+		// The error is visible in the server HTML before Firefox finishes
+		// following the form redirect. Finish that visit before opening the next code.
+		await approval.waitForURL(
+			(url) =>
+				url.pathname === '/device' &&
+				url.searchParams.get('error') === 'not_found',
+		)
+		await waitForClientHydration(approval)
 		await expect(
 			approval.getByText(/That code is not valid or has expired/),
 		).toBeVisible()
