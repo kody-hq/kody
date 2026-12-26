@@ -1126,6 +1126,16 @@ export function FilesPage({
 		showFileViewer ||
 		currentType === workspacePresentationMediaType ||
 		currentType === workspaceWorkbookMediaType
+	// A source editor or a CSV table takes the height of the pane and scrolls
+	// inside it, so the pane itself has nothing to scroll.
+	const fillTextPane =
+		!!collaboration &&
+		!!selected &&
+		!isDirectory &&
+		!isPage &&
+		!creating &&
+		!fullMediaPreview &&
+		(!preview || currentType === 'text/csv')
 	const fileHref = (id: string) => `/@${data.orgSlug}/-/files?file=${id}`
 	const canDuplicatePage = (item: {
 		mediaType: string
@@ -2411,7 +2421,9 @@ export function FilesPage({
 								minWidth: 0,
 								minHeight: 0,
 								display:
-									!creating && (!selected || isDirectory) ? 'flex' : undefined,
+									fillTextPane || (!creating && (!selected || isDirectory))
+										? 'flex'
+										: undefined,
 								flexDirection: 'column',
 								overflow: 'auto',
 								background: embedded ? colors.background : undefined,
@@ -3226,6 +3238,7 @@ export function FilesPage({
 														/>
 													</>
 												}
+												fillPane={fillTextPane}
 												renderPreview={
 													binary || showFileViewer
 														? (content) => (
@@ -3249,7 +3262,7 @@ export function FilesPage({
 																		orgSlug={data.orgSlug}
 																		content={content}
 																		mediaType={currentType}
-																		fill={fullHtmlPreview}
+																		fill={fullHtmlPreview || fillTextPane}
 																		resolveAsset={workspaceHtmlAssetResolver(
 																			data.orgSlug,
 																			data.files,
@@ -5109,7 +5122,8 @@ function FilePreview({
 				/>
 			</Suspense>
 		)
-	if (mediaType === 'text/csv') return <CsvPreview content={content} />
+	if (mediaType === 'text/csv')
+		return <CsvPreview content={content} fill={fill} />
 	if (
 		(mediaType === 'text/markdown' ||
 			mediaType === 'text/plain' ||
