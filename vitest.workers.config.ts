@@ -8,6 +8,7 @@ import {
 	sharedProjectConfig,
 	sharedTestExclude,
 } from './vitest-shared.ts'
+import { workersEntryModules } from './tools/workers-entry-modules.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
 import { workerMainExportTrackerPlugin } from './tools/test-module-map-worker-main.ts'
 import { workersRuntimeTestFiles } from './tools/workers-runtime-test-files.ts'
@@ -62,6 +63,7 @@ type PlainWorkerOptions = Pick<
 >
 
 export async function workersUnitProject(runtimeOnly: boolean) {
+	const entryModules = runtimeOnly ? undefined : workersEntryModules(rootDir)
 	const plain = runtimeOnly
 		? (unstable_getMiniflareWorkerOptions(wranglerConfig, 'test')
 				.workerOptions as PlainWorkerOptions)
@@ -92,6 +94,7 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 						]
 					: []),
 				harfbuzzWorker(),
+				...(entryModules ? [entryModules.plugin] : []),
 				cloudflareTest({
 					remoteBindings: false,
 					wrangler: runtimeOnly
@@ -111,6 +114,7 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 							modulesRules: plain.modulesRules,
 							r2Buckets: plain.r2Buckets,
 						}),
+						serviceBindings: entryModules?.serviceBindings,
 						// Schema for tests that seed real rows (users, orgs, credentials):
 						// `applyD1Migrations(env.APP_DB, env.TEST_MIGRATIONS)`.
 						bindings: {
@@ -173,6 +177,7 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 				hookTimeout: workersHookTimeout,
 				maxWorkers: workersMaxWorkers,
 				setupFiles: [
+					...(entryModules ? [entryModules.setupFile] : []),
 					resolve(
 						rootDir,
 						'packages/worker/src/test-support/transfer-publication-schema.ts',

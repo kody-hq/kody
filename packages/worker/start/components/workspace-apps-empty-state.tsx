@@ -23,7 +23,7 @@ export function WorkspaceAppsEmptyState(props: { orgSlug: string }) {
 	return (
 		<AccountManagementPanel
 			title="No apps in this workspace yet"
-			description="Apps are dashboards and tools your agent builds and hosts in Kody. Ask your agent to build one for this workspace. A dashboard is a good first win."
+			description="Apps are dashboards and tools your agent builds and hosts in Kody. Ask your agent to build one for this workspace."
 		>
 			<div css={emptyActionsCss} data-testid="workspace-apps-empty">
 				<div css={accountActionsCss}>

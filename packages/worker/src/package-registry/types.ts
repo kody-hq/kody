@@ -8,6 +8,7 @@ import { getAutomationExecutionSchema } from '#worker/execution-contexts/automat
 import { communityPackageCategories } from '#universal/community-categories.ts'
 import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+import { fileIdSchema, fileNameSchema } from '#universal/files.ts'
 import { lazyInitializer } from '#worker/lazy-initializer.ts'
 
 export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
@@ -240,6 +241,19 @@ export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 		 * never runs with that person's authority.
 		 */
 		capabilities: getPackageCapabilityDeclarationsSchema().optional(),
+		files: z
+			.strictObject({
+				readFolders: z
+					.array(
+						z.strictObject({
+							id: fileIdSchema,
+							name: fileNameSchema.optional(),
+						}),
+					)
+					.max(20)
+					.optional(),
+			})
+			.optional(),
 		/**
 		 * What the app may do with a signed-in visitor's own data, by key. Each
 		 * key is its own Sign in with Kody consent scope (`need:<key>`), shown to
@@ -1440,6 +1454,13 @@ export type AuthoredPackageJson = Omit<
 	'kody'
 > & {
 	kody: AuthoredPackageKody
+}
+
+export function declaredAppReadFolders(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+) {
+	const folders = manifest.kody.app?.files?.readFolders ?? []
+	return [...new Map(folders.map((folder) => [folder.id, folder])).values()]
 }
 
 export type SavedPackageRow = {

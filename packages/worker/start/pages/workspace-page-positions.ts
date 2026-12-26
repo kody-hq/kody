@@ -15,6 +15,8 @@ export function pageEditorPositions(state: EditorState) {
 		return {
 			/** Changes whenever the decoded positions could change. */
 			source: page as object | undefined,
+			/** False while a local edit has not reached the shared Page yet. */
+			current: (doc: EditorState['doc']) => page.visible.eq(doc),
 			encode(position: number) {
 				const anchor = page.encode(position)
 				return anchor ? JSON.stringify(anchor) : null
@@ -30,6 +32,7 @@ export function pageEditorPositions(state: EditorState) {
 	if (!binding) return null
 	return {
 		source: undefined,
+		current: () => true,
 		encode(position: number) {
 			return JSON.stringify(
 				absolutePositionToRelativePosition(

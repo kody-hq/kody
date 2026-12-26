@@ -35,6 +35,11 @@ export function ExperimentOptIn({
 			>
 				{mutation.isPending ? 'Turning on…' : children}
 			</Button>
+			{mutation.data && !mutation.data.enabled ? (
+				<p role="status">
+					Your preference was saved, but this experiment is currently disabled.
+				</p>
+			) : null}
 			{mutation.error ? <p role="alert">{mutation.error.message}</p> : null}
 		</div>
 	)
