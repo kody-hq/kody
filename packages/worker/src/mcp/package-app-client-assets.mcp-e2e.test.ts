@@ -241,12 +241,12 @@ export default async function main(input) {
 		expect(etag).toMatch(/^"client\.[A-Za-z0-9_-]{16}\.js"$/)
 		// Real esbuild output: TypeScript stripped, relative graph inlined,
 		// nothing left for the browser to resolve, exports preserved.
-		expect(clientSource).toContain('Clicked ${count} time')
+		expect(clientSource).toMatch(/Clicked \$\{[\w$]+\} time/)
 		expect(clientSource).not.toContain('type State')
 		// The declared external stays a bare import for the page's import map;
 		// the relative graph is inlined so nothing else is left to resolve.
-		expect(clientSource).toMatch(/from\s+"lit"/)
-		expect(clientSource).not.toMatch(/from\s+["']\.\//)
+		expect(clientSource).toMatch(/\bfrom\s*"lit"/)
+		expect(clientSource).not.toMatch(/\bfrom\s*["']\.\//)
 		expect(clientSource).toMatch(/export\s*\{/)
 		expect(pageHtml).toContain(
 			`<script type="importmap">{"imports":{"lit":"${appBasePath}/_assets/vendor/ui.js"}}</script>`,

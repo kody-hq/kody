@@ -393,6 +393,7 @@ async function buildKodyAppClientBundleLocal(input: {
 				files,
 				entryPoint,
 				bundle: true,
+				minify: true,
 				target: 'es2022',
 				...createPackageAppJsxBundleOptions(input.sourceFiles),
 				__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [

@@ -186,10 +186,16 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 		'package.json': JSON.stringify({
 			name: '@test/wasm-pkg',
 			exports: { '.': './index.ts' },
-			kody: { id: 'wasm-pkg', description: 'Wasm parity fixture' },
+			kody: {
+				id: 'wasm-pkg',
+				description: 'Wasm parity fixture',
+				app: { entry: './app.ts', client: './client.ts' },
+			},
 		}),
 		'index.ts':
 			'import mod from "./add.wasm"; export default function run() { return mod instanceof WebAssembly.Module }',
+		'client.ts':
+			'import url from "./add.wasm?url"; const browserWasmLocation = url; export { browserWasmLocation as wasmUrl }',
 		'add.wasm': rawWasm,
 	}
 	const plan: PublishBuildPlan = {
@@ -197,12 +203,15 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 			.update(source['package.json'])
 			.digest('hex'),
 		rootManifest: JSON.parse(source['package.json']),
-		artifactTargets: (['module', 'importable-module'] as const).map((kind) => ({
-			kind,
-			bundleKind: kind,
-			entryPoint: 'index.ts',
-			artifactName: '.',
-		})),
+		artifactTargets: [
+			...(['module', 'importable-module'] as const).map((kind) => ({
+				kind,
+				bundleKind: kind,
+				entryPoint: 'index.ts',
+				artifactName: '.',
+			})),
+			{ kind: 'app-client', bundleKind: 'app-client', entryPoint: 'client.ts' },
+		],
 		typecheckTargets: [
 			{ path: 'index.ts', kind: 'module', emittedEventTopics: [] },
 		],
@@ -222,12 +231,20 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 	const built = await local
 		.buildPublishTargets(input)
 		.finally(() => local.close())
-	assert.equal(built.targets.length, 2)
+	assert.equal(built.targets.length, 3)
 	assert(
 		built.targets.every((entry) =>
 			Object.keys(entry.modules).some((path) => path.endsWith('.wasm')),
 		),
 	)
+	const client = built.targets.find(
+		({ target }) => target.kind === 'app-client',
+	)
+	assert.ok(client)
+	const code = new TextDecoder().decode(client.modules[client.mainModule])
+	assert.match(code, /\.\/wasm\/[a-f0-9]{64}\.wasm/)
+	assert.match(code, /\bas wasmUrl\b/)
+	assert.doesNotMatch(code, /browserWasmLocation|\/\/ client\.ts/)
 	const worker = (path: string) =>
 		JSON.stringify(
 			fileURLToPath(new URL(`../../worker/src/${path}`, import.meta.url)),
@@ -236,7 +253,7 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 	writeFileSync(
 		harness,
 		`
-		import { buildKodyModuleBundle, buildKodyImportableModuleBundle } from ${worker('package-runtime/module-graph.ts')};
+		import { buildKodyAppClientBundle, buildKodyModuleBundle, buildKodyImportableModuleBundle } from ${worker('package-runtime/module-graph.ts')};
 		import { workerLoaderModuleBytes } from ${worker('publish-offload/module-hashes.ts')};
 		import { preparePublishBuildSourceTree } from ${worker('publish-offload/source-tree.ts')};
 		import { buildPublishedPackageArtifactTargetBundle } from ${worker('package-runtime/published-bundle-artifact-persist.ts')};
@@ -257,6 +274,7 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 				};
 				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					target,
+					buildAppClientBundle: ({ entryPoint }) => buildKodyAppClientBundle({ ...shared, entryPoint }),
 					buildModuleBundle: ({ entryPoint }) => buildKodyModuleBundle({ ...shared, entryPoint }),
 					buildImportableModuleBundle: ({ entryPoint }) => buildKodyImportableModuleBundle({ ...shared, entryPoint }),
 				});

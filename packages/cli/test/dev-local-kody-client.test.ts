@@ -243,7 +243,7 @@ test(
 			const client = await fetchClient()
 			assert.equal(client.status, 200, client.body)
 			assert.match(client.contentType, /^text\/javascript/)
-			assert.match(client.body, /dataset\.client = "v1"/)
+			assert.match(client.body, /dataset\.client\s*=\s*"v1"/)
 
 			await writeTree(appRoot, {
 				'src/client.js': "document.body.dataset.client = 'v2'\n",
