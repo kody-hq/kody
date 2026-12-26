@@ -3,7 +3,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	createAdHocExecuteSourceFiles,
@@ -24,6 +24,8 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
 import { createRuntimeModuleSource } from './runtime-source-modules.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
+import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
+import { buildExecuteModuleBundle } from './isolated-execute-bundle.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
@@ -635,5 +637,220 @@ export const html = render`,
 		).rejects.toThrow(
 			/unresolved bare package imports after bundling \("preact-render-to-string"\)/,
 		)
+	},
+)
+
+test(
+	'execute bundles built on a pool instance match the ones built on the instance named for their source',
+	{ timeout: 240_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const first = await publishImportablePackage({
+			kodyId: 'pool-first',
+			description: 'First package the execute pool test imports',
+			exportName: './double',
+			entryPoint: 'src/double.ts',
+			stampRoot: true,
+			files: {
+				'src/double.ts': `export type Doubled = { value: number }
+export default function double(value: number): Doubled { return { value: value * 2 } }
+export const label = 'double'`,
+			},
+		})
+		const owner = ownerIdFromStored(first.userId)
+		// A second package in the same org.
+		const secondSourceFiles = makePackageFiles(
+			'pool-second',
+			{
+				description: 'Second package the execute pool test imports',
+				exports: { './negate': './src/negate.ts' },
+			},
+			{ 'src/negate.ts': 'export default (value: number) => -value' },
+		)
+		const secondIds = {
+			packageId: `pkg-second-${first.packageId}`,
+			sourceId: `source-second-${first.packageId}`,
+		}
+		const now = new Date().toISOString()
+		await runSql(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, description, tags_json, search_text,
+				source_id, has_app, created_at, updated_at
+			) VALUES (?, ?, '@kentcdodds/pool-second', 'pool-second', 'second', '[]', NULL, ?, 0, ?, ?)`,
+			secondIds.packageId,
+			first.userId,
+			secondIds.sourceId,
+			now,
+			now,
+		)
+		await runSql(
+			`INSERT INTO entity_sources (
+				id, user_id, entity_kind, entity_id, repo_id, published_commit,
+				indexed_commit, manifest_path, source_root, created_at, updated_at
+			) VALUES (?, ?, 'package', ?, ?, 'commit-pool-second', NULL, 'package.json', '/', ?, ?)`,
+			secondIds.sourceId,
+			first.userId,
+			secondIds.packageId,
+			`repo-${secondIds.sourceId}`,
+			now,
+			now,
+		)
+		await persistPublishedSourceSnapshot({
+			env,
+			userId: first.userId,
+			source: {
+				id: secondIds.sourceId,
+				user_id: owner,
+				entity_kind: 'package' as const,
+				entity_id: secondIds.packageId,
+				repo_id: `repo-${secondIds.sourceId}`,
+				published_commit: 'commit-pool-second',
+				indexed_commit: null,
+				manifest_path: 'package.json',
+				source_root: '/',
+				last_external_check_at: null,
+				external_check_until: null,
+				created_at: now,
+				updated_at: now,
+			},
+			snapshot: { files: secondSourceFiles },
+		})
+		const otherOrg = ownerIdFromStored(`other-org-${first.packageId}`)
+		const double = `'kody:@kentcdodds/pool-first/double'`
+		const negate = `'kody:@kentcdodds/pool-second/negate'`
+		const scripts: Array<{ name: string; org?: typeof owner; code: string }> = [
+			{ name: 'no imports', code: 'export default async () => 1 + 1' },
+			{
+				name: 'one saved package',
+				code: `import double from ${double}\nexport default async () => double(2)`,
+			},
+			{
+				name: 'two saved packages',
+				code: `import double, { label } from ${double}\nimport negate from ${negate}\nexport default async () => [label, negate(double(2).value)]`,
+			},
+			{
+				name: 'small npm package',
+				code: `import kleur from 'kleur'\nexport default async () => typeof kleur.red`,
+			},
+			{
+				name: 'npm and saved packages',
+				code: `import kleur from 'kleur'\nimport ms from 'ms'\nimport double from ${double}\nexport default async () => [typeof kleur.red, ms('1h'), double(1)]`,
+			},
+			{
+				name: 'type-only import',
+				code: `import type { Doubled } from ${double}\nimport negate from ${negate}\nexport default async (): Promise<Doubled> => ({ value: negate(1) })`,
+			},
+			{
+				name: 'dynamic import',
+				code: `import negate from ${negate}\nexport default async () => negate((await import(${double})).default(3).value)`,
+			},
+			{
+				name: 'syntax error',
+				code: `import double from ${double}\nexport default async () => { return double(`,
+			},
+			{
+				name: 'missing saved package',
+				code: `import nothing from 'kody:@kentcdodds/pool-does-not-exist/nothing'\nexport default async () => nothing()`,
+			},
+			{
+				name: 'missing npm package',
+				code: `import nothing from 'kody-pool-test-package-that-does-not-exist'\nexport default async () => nothing()`,
+			},
+			{
+				name: 'a package another org cannot read',
+				org: otherOrg,
+				code: `import double from ${double}\nexport default async () => double(2)`,
+			},
+		]
+		const poolEnv = { ...env } as Env
+		const { isolateNames } = addInProcessExecuteBundleIsolates(poolEnv)
+		const buildAll = async (order: typeof scripts) => {
+			const outcomes = new Map<string, unknown>()
+			for (const script of order) {
+				outcomes.set(
+					script.name,
+					await buildExecuteModuleBundle({
+						env: poolEnv,
+						baseUrl,
+						userId: script.org ?? owner,
+						code: script.code,
+						sourceFiles: await createAdHocExecuteSourceFiles(script.code),
+						request: null,
+					}).then(
+						(bundle) => ({ bundle }),
+						(error: Error) => ({
+							error: { name: error.name, message: error.message },
+						}),
+					),
+				)
+			}
+			return outcomes
+		}
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		const cacheMisses = () =>
+			info.mock.calls.filter((call) =>
+				String(call[0]).includes('"outcome":"miss"'),
+			).length
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			// Pool off: every build runs on the instance named for its source.
+			await runSql(
+				`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
+			)
+			await runSql(
+				`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
+			)
+			await runSql(
+				`INSERT INTO feature_flags (key, enabled) VALUES ('execute-warm-bundler-pool', 0)`,
+			)
+			const onOwnInstances = await buildAll(scripts)
+			const ownNames = [...isolateNames]
+			expect(ownNames.some((name) => name.includes('-pool-'))).toBe(false)
+			const missesOnOwnInstances = cacheMisses()
+
+			// Pool on, after the bundle cache and the switch's cached read have
+			// expired, in the opposite order: each module is built again, in an
+			// isolate that has built the others.
+			await runSql(
+				`UPDATE feature_flags SET enabled = 1 WHERE key = 'execute-warm-bundler-pool'`,
+			)
+			vi.setSystemTime(Date.now() + 6 * 60_000)
+			isolateNames.length = 0
+			const onPool = await buildAll([...scripts].reverse())
+
+			expect(isolateNames.length).toBeGreaterThan(0)
+			expect(isolateNames.every((name) => name.includes('-pool-'))).toBe(true)
+			expect(cacheMisses() - missesOnOwnInstances).toBe(missesOnOwnInstances)
+			expect(missesOnOwnInstances).toBeGreaterThanOrEqual(6)
+			for (const script of scripts) {
+				expect(onPool.get(script.name)).toEqual(onOwnInstances.get(script.name))
+			}
+			const outcome = (name: string) =>
+				onPool.get(name) as {
+					bundle?: { modules: Record<string, unknown> }
+					error?: { name: string; message: string }
+				}
+			for (const name of [
+				'no imports',
+				'one saved package',
+				'two saved packages',
+				'small npm package',
+				'npm and saved packages',
+				'type-only import',
+				'dynamic import',
+			]) {
+				expect(outcome(name).error).toBeUndefined()
+			}
+			for (const name of [
+				'syntax error',
+				'missing saved package',
+				'missing npm package',
+				'a package another org cannot read',
+			]) {
+				expect(outcome(name).error?.message).toBeTruthy()
+			}
+		} finally {
+			vi.useRealTimers()
+		}
 	},
 )

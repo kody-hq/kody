@@ -257,7 +257,21 @@ export const featureFlagDefinitions = [
 		description:
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
 	},
+	{
+		key: 'execute-warm-bundler-pool',
+		removeWhen:
+			'The `bundle` Server-Timing entry of hosted execute calls with new source and a package import stays low for two weeks at 100 percent with no rise in execute bundle resource-limit errors; make the pool unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Hosted execute bundles a module that imports a saved or npm package on one of a few build instances kept per org, so new source reaches a bundler that has already started. A pool instance runs one build at a time; a build it does not take runs on the instance named for its source. Off (the default): every build runs on the instance named for its source. A global row that is off turns it off for every org, org overrides included. Otherwise an org override applies, then the rollout percent (by org). Audience and user overrides are ignored. A change takes up to 30 seconds to reach every Worker instance. Dogfood with org overrides.',
+		// Intentionally no successMetric: judged by the execute `bundle`
+		// Server-Timing entry, which no usage event stream records.
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const executeWarmBundlerPoolFlagKey =
+	'execute-warm-bundler-pool' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
