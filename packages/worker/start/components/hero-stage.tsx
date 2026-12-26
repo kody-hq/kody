@@ -237,20 +237,9 @@ export const stageParallaxRef: RefCallback<HTMLDivElement> = (node) => {
 	return () => controller.abort()
 }
 
-export type HeroStageProps = {
-	/** `landing` sizes itself to the hero width (640px); `auth` fills its
-	 *  wrapper, which owns the login-panel sizing. */
-	size: 'landing' | 'auth'
-	/** Alt text for the base illustration; pass '' inside aria-hidden scenes. */
-	alt: string
-}
-
-export function HeroStage(props: HeroStageProps) {
+export function HeroStage() {
 	return (
-		<div
-			css={props.size === 'auth' ? authStageCss : landingStageCss}
-			ref={stageParallaxRef}
-		>
+		<div css={stageCss} ref={stageParallaxRef}>
 			<img
 				src={publicAsset(heroBaseImage.src)}
 				srcSet={publicAssetSrcSet(heroBaseImage.srcSet)}
@@ -260,7 +249,7 @@ export function HeroStage(props: HeroStageProps) {
 				fetchPriority="high"
 				decoding="async"
 				data-depth="-0.06"
-				alt={props.alt}
+				alt=""
 				css={{ width: '100%', height: 'auto', display: 'block' }}
 			/>
 			{stageProps.map((prop) => (
@@ -299,14 +288,9 @@ const stageBaseCss: CSSObject = {
 	},
 }
 
-const landingStageCss: CSSObject = {
-	...stageBaseCss,
-	width: 'min(100%, 640px)',
-}
-
 /* The login panel's wrapper owns the stage width (440px, shrinking on short
    viewports) so its lantern glow stays aligned with the art. */
-const authStageCss: CSSObject = {
+const stageCss: CSSObject = {
 	...stageBaseCss,
 	width: '100%',
 }

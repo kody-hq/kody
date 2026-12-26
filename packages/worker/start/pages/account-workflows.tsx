@@ -19,7 +19,6 @@ import type {
 	AccountWorkflowRunStatus,
 	AccountWorkflowsLoaderData,
 } from '#universal/loader-data.ts'
-import { routes } from '#universal/routes.ts'
 import {
 	cardTitleCss,
 	descriptionCss,
@@ -78,11 +77,6 @@ const viewFilterOptions: Array<{
 	{ value: 'all', label: 'All' },
 ]
 
-/**
- * Latch key includes the selected workflow id because detail is loaded with
- * `?selected=`. Client-side `q` / `view` filters are omitted so search typing
- * and filter toggles do not refetch.
- */
 function emptyWorkflowsMessage(input: {
 	totalCount: number
 	filteredCount: number
@@ -274,7 +268,6 @@ export function AccountWorkflowsPage({
 				id: string
 				actorKey: string | null
 				orgSlug: string | null
-				failureMessage: string
 			}) => {
 				const id = input.id
 				const orgSlug = input.orgSlug ?? undefined
@@ -297,7 +290,6 @@ export function AccountWorkflowsPage({
 							id: workflow.id,
 							actorKey,
 							orgSlug,
-							failureMessage: 'Unable to cancel workflow run.',
 						})
 					},
 				})),
@@ -305,7 +297,6 @@ export function AccountWorkflowsPage({
 	function postAction(input: {
 		id: string
 		successMessage: (payload: ActionResult) => string | null
-		failureMessage: string
 	}) {
 		if (queryClient.isMutating({ mutationKey })) return
 		const isCurrent = captureSubmitter()
@@ -580,7 +571,6 @@ export function AccountWorkflowsPage({
 													payload.cancel?.alreadyTerminal
 														? `Workflow already finished with status "${statusLabel(payload.cancel.status)}".`
 														: 'Cancelled workflow run.',
-												failureMessage: 'Unable to cancel workflow run.',
 											})
 										}}
 									>

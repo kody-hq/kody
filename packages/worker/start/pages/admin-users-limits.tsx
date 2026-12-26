@@ -52,15 +52,7 @@ function parseValueText(text: string): LimitOverrideValue | null {
  * set, change, or remove an override with a reason. Every change is
  * recorded in the org audit log.
  */
-export function AdminOrgLimitsPanel({
-	orgId,
-	organizationSlug,
-	personalOrganizationMissing = false,
-}: {
-	orgId: string
-	organizationSlug?: string
-	personalOrganizationMissing?: boolean
-}) {
+export function AdminOrgLimitsPanel({ orgId }: { orgId: string }) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const client = useQueryClient()
 	const query = useQuery(adminOrgLimitsQuery(actorKey, orgId))
@@ -183,16 +175,6 @@ export function AdminOrgLimitsPanel({
 			title="Limit overrides"
 			description={
 				<>
-					{organizationSlug ? (
-						<>
-							<a href={`/admin/orgs/${encodeURIComponent(organizationSlug)}`}>
-								Open personal organization
-							</a>
-							.{' '}
-						</>
-					) : personalOrganizationMissing ? (
-						<>No personal organization. </>
-					) : null}
 					Raise any daily, weekly, or monthly cap for this org. The enforced
 					limit is the larger of the plan limit and the override. Credits and
 					billing are unchanged. Every change is recorded in the org audit log
@@ -202,10 +184,7 @@ export function AdminOrgLimitsPanel({
 		>
 			{message || query.error ? (
 				<AccountManagementMessage tone={query.error ? 'error' : messageTone}>
-					{message ??
-						(personalOrganizationMissing
-							? 'No personal organization.'
-							: query.error?.message)}
+					{message ?? query.error?.message}
 				</AccountManagementMessage>
 			) : null}
 			{limits ? (

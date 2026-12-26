@@ -33,10 +33,7 @@ export default mergeConfig(
 			// group, so a focused run mixing node-unit and mcp-e2e files needs
 			// mcp-e2e in its own group (it runs after the default group 0).
 			sequence: { groupOrder: 1 },
-			setupFiles: [
-				resolve(rootDir, 'packages/worker/src/test-support/console-spies.ts'),
-				resolve(rootDir, 'tools/vitest-mcp-e2e-setup.ts'),
-			],
+			setupFiles: [resolve(rootDir, 'tools/vitest-mcp-e2e-setup.ts')],
 		},
 	}),
 )

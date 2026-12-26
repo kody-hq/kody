@@ -13,8 +13,6 @@ export type UserAvatarSize =
 	| {
 			narrow: number
 			wide: number
-			/** Default 821 matches the site-header hamburger / profile stack. */
-			wideMinWidth?: number
 	  }
 
 export type UserAvatarProps = {
@@ -61,7 +59,8 @@ function avatarFaceSizeCss(input: {
 		}
 	}
 
-	const minWidth = input.size.wideMinWidth ?? 821
+	// Matches the site-header hamburger / profile stack.
+	const minWidth = 821
 	return {
 		width: `${input.size.narrow}px`,
 		height: `${input.size.narrow}px`,

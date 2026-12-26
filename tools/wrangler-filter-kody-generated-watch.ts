@@ -41,7 +41,7 @@ const patchedBundleWatchNeedle = 'WRANGLER_DISABLE_BUNDLE_WATCH'
 
 export function wranglerAdditionalModuleWatchSource(source: string) {
 	if (source.includes(patchMarker)) {
-		return { source, patched: true, changed: false }
+		return { source, changed: false }
 	}
 	if (!watchBlockPattern.test(source)) {
 		throw new Error(
@@ -50,14 +50,13 @@ export function wranglerAdditionalModuleWatchSource(source: string) {
 	}
 	return {
 		source: source.replace(watchBlockPattern, patchedBlock),
-		patched: true,
 		changed: true,
 	}
 }
 
 export function wranglerBundleWatchSource(source: string) {
 	if (source.includes(patchedBundleWatchNeedle)) {
-		return { source, patched: true, changed: false }
+		return { source, changed: false }
 	}
 	const match = unpatchedBundleWatchPattern.exec(source)
 	if (!match?.[1]) {
@@ -70,7 +69,6 @@ export function wranglerBundleWatchSource(source: string) {
 			unpatchedBundleWatchPattern,
 			`watch: ${match[1]}.dev.watch ?? (process.env.WRANGLER_DISABLE_BUNDLE_WATCH !== "true")`,
 		),
-		patched: true,
 		changed: true,
 	}
 }
@@ -83,7 +81,7 @@ export async function ensureWranglerFiltersKodyGeneratedWatch() {
 	if (changed) {
 		await writeFile(wranglerCliPath, bundle.source)
 	}
-	return { source: bundle.source, patched: true, changed }
+	return { source: bundle.source, changed }
 }
 
 if (isExecutedDirectly(import.meta.url)) {

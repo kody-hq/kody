@@ -27,16 +27,14 @@ import type { EnvironmentModuleNode, Plugin } from 'vite'
  * HMR keeps hot-swapping, and client-only files never reach a Worker
  * environment's `hotUpdate` with modules.
  */
-export function workerWholeGraphReload({
-	clientEnvironmentName = 'client',
-}: { clientEnvironmentName?: string } = {}): Plugin {
+export function workerWholeGraphReload(): Plugin {
 	return {
 		name: 'kody-worker-whole-graph-reload',
 		apply: 'serve',
 		hotUpdate: {
 			order: 'post',
 			handler({ file, modules }) {
-				if (this.environment.name === clientEnvironmentName) return
+				if (this.environment.name === 'client') return
 				if (!touchesComponentBoundary(modules)) return
 				const shortFile = path.relative(this.environment.config.root, file)
 				this.environment.logger.info(

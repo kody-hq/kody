@@ -18,7 +18,6 @@ import {
 	repoRelativePath,
 } from './tautological-absence.js'
 
-const EXAMPLE_IDENTIFIER = '__oxlint_plugin_example__'
 const CLIENT_ROUTE_FILE_PATTERN =
 	/(^|\/)packages\/worker\/client\/routes\/.+\.(ts|tsx)$/
 const PAGE_READ_ROUTE_FILE_PATTERN =
@@ -32,29 +31,6 @@ const SHARED_LOADER_DATA_TYPE_NAMES = new Set([
 	'AccountIntegrationsLoaderData',
 	'AccountIntegrationListItem',
 ])
-
-const noExampleIdentifierRule = {
-	meta: {
-		type: 'problem',
-		docs: {
-			description:
-				'Demonstrates how to author a custom oxlint JS plugin rule in this repo.',
-		},
-		schema: [],
-		messages: {
-			avoidExampleIdentifier:
-				'Avoid using __oxlint_plugin_example__. This identifier exists only to verify the custom oxlint rule example.',
-		},
-	},
-	createOnce(context) {
-		return {
-			Identifier(node) {
-				if (node.name !== EXAMPLE_IDENTIFIER) return
-				context.report({ node, messageId: 'avoidExampleIdentifier' })
-			},
-		}
-	},
-}
 
 function isLiteralFrameSrc(value) {
 	if (!value) return false
@@ -247,13 +223,6 @@ export const importBoundaries = [
 	},
 ]
 
-function getForbiddenPrefixes(boundary) {
-	if (Array.isArray(boundary.forbiddenPrefixes)) {
-		return boundary.forbiddenPrefixes
-	}
-	return boundary.forbiddenPrefix ? [boundary.forbiddenPrefix] : []
-}
-
 function findBoundaryViolation(boundary, specifier) {
 	specifier = specifier.replace(/^#worker\/(app|mcp)\//u, '#$1/')
 	if (
@@ -264,9 +233,7 @@ function findBoundaryViolation(boundary, specifier) {
 	}
 	const matchesForbidden =
 		boundary.forbiddenSpecifierPattern?.test(specifier) ||
-		getForbiddenPrefixes(boundary).some((prefix) =>
-			specifier.startsWith(prefix),
-		)
+		boundary.forbiddenPrefixes?.some((prefix) => specifier.startsWith(prefix))
 	if (!matchesForbidden) return null
 	const allowed = boundary.allowedSpecifiers.some(
 		(entry) => entry.specifier === specifier,
@@ -1841,7 +1808,6 @@ const plugin = {
 		'enforce-import-boundaries': enforceImportBoundariesRule,
 		'page-reads-start-in-loader': pageReadsStartInLoaderRule,
 		'no-describe': noDescribeRule,
-		'no-example-identifier': noExampleIdentifierRule,
 		'no-floating-promise': noFloatingPromiseRule,
 		'no-hand-copied-layout-token': noHandCopiedLayoutTokenRule,
 		'no-isolate-promise-memo': noIsolatePromiseMemoRule,

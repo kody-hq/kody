@@ -10,7 +10,7 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	seedUserInE2eDatabase,
 } from './d1-utils.ts'
-import { ensurePrimaryUserExists, primaryTestUser } from './auth-test-user.ts'
+import { primaryTestUser } from './auth-test-user.ts'
 import { usernameFromEmail } from '../packages/worker/src/identity/username.ts'
 import {
 	assertE2eWebServerAlive,
@@ -77,11 +77,6 @@ export const test = base.extend<{
 	 */
 	ensureE2eWebServerAlive: void
 	ensureNoHydrationDiagnostics: void
-	insertNewUser(options?: {
-		email?: string
-		username?: string
-		password?: string
-	}): Promise<{ email: string; username: string; password: string }>
 	assignRole(email: string, role: string): Promise<void>
 	seedE2eUser(options?: {
 		email?: string
@@ -145,30 +140,6 @@ export const test = base.extend<{
 		},
 		{ auto: true },
 	],
-	insertNewUser: async ({ page }, use) => {
-		await use(async (options) => {
-			const email = options?.email ?? primaryTestUser.email
-			const username =
-				options?.username ??
-				(email === primaryTestUser.email
-					? primaryTestUser.username
-					: usernameFromEmail(email))
-			const password = options?.password ?? primaryTestUser.password
-
-			if (
-				email === primaryTestUser.email &&
-				password === primaryTestUser.password
-			) {
-				await ensurePrimaryUserExists()
-				return { email, username: primaryTestUser.username, password }
-			}
-
-			clearAuthRateLimitsInE2eDatabase()
-			await signupOrLoginViaAuth(page.request, { email, username, password })
-
-			return { email, username, password }
-		})
-	},
 	// Playwright fixtures require object destructuring even with no deps.
 	// eslint-disable-next-line no-empty-pattern -- Playwright fixture signature
 	assignRole: async ({}, use) => {

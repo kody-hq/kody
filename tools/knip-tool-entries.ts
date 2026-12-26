@@ -175,8 +175,7 @@ function collectToolPaths(invoked: Set<string>, text: string, pattern: RegExp) {
 
 function invocationSourceFiles(repoRoot: string) {
 	const files: Array<string> = []
-	walk(repoRoot, '', (absolutePath, relativePath, isDirectory) => {
-		if (isDirectory) return
+	walk(repoRoot, '', (absolutePath, relativePath) => {
 		const name = path.posix.basename(relativePath)
 		if (name === 'package.json' || name === 'project.json') {
 			files.push(absolutePath)
@@ -202,8 +201,8 @@ function invocationSourceFiles(repoRoot: string) {
 function toolSourceFiles(repoRoot: string) {
 	const files: Array<string> = []
 	const toolsRoot = path.join(repoRoot, 'tools')
-	walk(toolsRoot, 'tools', (_absolutePath, relativePath, isDirectory) => {
-		if (isDirectory || !isToolSource(relativePath)) return
+	walk(toolsRoot, 'tools', (_absolutePath, relativePath) => {
+		if (!isToolSource(relativePath)) return
 		files.push(relativePath)
 	})
 	return files
@@ -219,11 +218,7 @@ function isToolSource(relativePath: string) {
 function walk(
 	directory: string,
 	relativeDirectory: string,
-	visit: (
-		absolutePath: string,
-		relativePath: string,
-		isDirectory: boolean,
-	) => void,
+	visit: (absolutePath: string, relativePath: string) => void,
 ) {
 	let names: Array<string>
 	try {
@@ -248,11 +243,10 @@ function walk(
 				continue
 			}
 			if (relativePath === '.husky/_') continue
-			visit(absolutePath, relativePath, true)
 			walk(absolutePath, relativePath, visit)
 			continue
 		}
-		visit(absolutePath, relativePath, false)
+		visit(absolutePath, relativePath)
 	}
 }
 

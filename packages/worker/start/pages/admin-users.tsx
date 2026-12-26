@@ -51,7 +51,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	TimestampValue,
 } from './account-management-components.tsx'
 import { AdminCreateUserPanel } from './admin-users-create.tsx'
@@ -454,7 +454,6 @@ export function AdminUsersPage(props: {
 		[loadMoreUsers, usersSnapshot.items.length, usersSnapshot.isLoadingMore],
 	)
 	const currentHref = props.currentHref
-	const pending = false
 
 	const { items: users, hasMore, totalCount, isLoadingMore } = usersSnapshot
 	const filters: AdminUserFilterState = {
@@ -527,15 +526,10 @@ export function AdminUsersPage(props: {
 		}
 	}
 	return (
-		<AccountManagementShell
-			layout="list"
-			currentHref={currentHref}
-			busy={pending}
-		>
-			<AdminPageHeader
+		<AccountManagementShell layout="list" currentHref={currentHref}>
+			<AccountManagementHeader
 				title="Admin users"
 				description="Review account metadata and manage role assignments. Plans and billing live on organizations. User content is never shown here."
-				currentHref={currentHref}
 			/>
 			{message ? (
 				<AccountManagementMessage tone="info">
@@ -576,7 +570,6 @@ export function AdminUsersPage(props: {
 			}
 			<RecordTable
 				mode="expand"
-				busy={pending}
 				ariaLabel="User accounts"
 				selectedId={selectedStableUserId}
 				// Unconditional: the snapshot keeps the previous window during a

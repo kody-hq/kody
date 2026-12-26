@@ -245,13 +245,6 @@ export function pacedD1StagingIndexPartKey(
 	return `${pacedD1StagingPrefix(day, databaseName)}index/${encodeURIComponent(table)}.parts/${part}.tsv`
 }
 
-export function pacedD1StagingTimeTravelKey(
-	day: string,
-	databaseName: string,
-): string {
-	return `${pacedD1StagingPrefix(day, databaseName)}time-travel.json`
-}
-
 export function pacedD1SealedPrefix(
 	tier: PacedD1RetentionTier,
 	databaseId: string,

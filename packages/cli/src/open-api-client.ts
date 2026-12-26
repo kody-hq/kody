@@ -509,8 +509,6 @@ export async function loadOpenApiOperations(input: {
 	apiUrl?: string
 	fetchFn?: typeof fetch
 	signal?: AbortSignal
-	/** Bypass cache (tests). */
-	bustCache?: boolean
 	/** Where the stale-route-map warning goes (default stderr). */
 	notice?: (text: string) => void
 }): Promise<Map<string, OpenApiOperationRoute>> {
@@ -519,11 +517,9 @@ export async function loadOpenApiOperations(input: {
 	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
 	// Bases that share an origin can serve different documents.
 	const cacheKey = url.href
-	if (!input.bustCache) {
-		const cached = openApiRouteCache.get(cacheKey)
-		if (cached) return cached.operations
-	}
-	const persisted = input.bustCache ? null : await readPersistedRoutes(cacheKey)
+	const cached = openApiRouteCache.get(cacheKey)
+	if (cached) return cached.operations
+	const persisted = await readPersistedRoutes(cacheKey)
 	const fetchFn = input.fetchFn ?? fetch
 	// Reuse the last route map this machine saw, uncached in memory so the
 	// next call retries the network. Routes added since then are missing.

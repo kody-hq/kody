@@ -6,7 +6,6 @@ import { runSecretHeader } from '../src/local-runtime-source.js'
 import {
 	certErrorCode,
 	certErrorMessage,
-	checkTlsCertificate,
 	extraTrustedCertificates,
 	tlsFailureMessage,
 } from '../src/tls-errors.js'
@@ -91,10 +90,6 @@ test('the bridge names a self-signed cert behind the run secret, without its con
 		forwardGatewayFetchStream: async () => {},
 	})
 	try {
-		assert.equal(
-			await checkTlsCertificate({ host: '127.0.0.1', port: https.port }),
-			'DEPTH_ZERO_SELF_SIGNED_CERT',
-		)
 		const check = (headers: Record<string, string>) =>
 			fetch(`http://127.0.0.1:${bridge.port}${localBridgeTlsCheckPath}`, {
 				method: 'POST',

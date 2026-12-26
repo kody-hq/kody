@@ -65,15 +65,6 @@ export function certErrorMessage(code: string, host: string) {
 	return `HTTPS request to ${host} failed: its TLS certificate could not be verified (${code}: ${problem.why}). ${fix}`
 }
 
-/** Node's verdict on a host's certificate, with the CAs this process trusts. */
-export async function checkTlsCertificate(input: {
-	host: string
-	port: number
-	timeoutMs?: number
-}): Promise<string | null> {
-	return (await probeTls(input)).code
-}
-
 type TlsProbe = {
 	/** The cert error code, or null when trusted or the handshake never finished. */
 	code: string | null
@@ -87,7 +78,6 @@ function probeTls(input: {
 	port: number
 	/** Trust only these CAs instead of Node's defaults. */
 	ca?: Array<string>
-	timeoutMs?: number
 }): Promise<TlsProbe> {
 	return new Promise((resolve) => {
 		const socket = tls.connect({
@@ -102,7 +92,7 @@ function probeTls(input: {
 			socket.destroy()
 			resolve({ code, trusted, address })
 		}
-		socket.setTimeout(input.timeoutMs ?? 5_000, () => done(null))
+		socket.setTimeout(5_000, () => done(null))
 		socket.once('error', () => done(null))
 		socket.once('secureConnect', () => {
 			if (socket.authorized) return done(null, true)

@@ -98,37 +98,10 @@ const reuseCardRight = 256
 const heroHeight = 232
 const reuseHeight = 308
 const setupHeight = 300
-function accountInfo(id: IntegrationAccountId) {
-	switch (id) {
-		case 'personal':
-			return accounts.personal
-		case 'work':
-			return accounts.work
-		default: {
-			const unknown: never = id
-			return unknown
-		}
-	}
-}
-function packageInfo(id: IntegrationPackageId) {
-	switch (id) {
-		case 'brief':
-			return packages.brief
-		case 'prep':
-			return packages.prep
-		case 'planner':
-			return packages.planner
-		default: {
-			const unknown: never = id
-			return unknown
-		}
-	}
-}
-function eventName(text: string) {
-	return text.split(' · ')[1] ?? text
-}
 /** Short enough to travel the gap between Kody and the package. */
-function packetEventName(text: string) {
+function packetEventName(
+	text: (typeof accounts)[IntegrationAccountId]['events'][number]['text'],
+) {
 	switch (text) {
 		case '09:00 · Project review':
 			return 'Review'
@@ -138,15 +111,13 @@ function packetEventName(text: string) {
 			return 'Dentist'
 		case '18:30 · Dinner with Sam':
 			return 'Dinner'
-		default:
-			return eventName(text)
 	}
 }
 export function integrationAccountStatus(
 	account: IntegrationAccountId,
 	event: IntegrationEventId | null,
 ) {
-	const info = accountInfo(account)
+	const info = accounts[account]
 	const events = info.events.map((entry) => entry.text).join(' and ')
 	const picked = info.events.find((entry) => entry.id === event)
 	const received = `Requested upcoming events from ${info.name} through Kody. weekly-brief received ${events} for ${info.email}.`
@@ -173,7 +144,7 @@ export function IntegrationsHeroScene(props: {
 	onEvent: (event: IntegrationEventId) => void
 }) {
 	const { account, event, shot, onAccount, onEvent } = props
-	const info = accountInfo(account)
+	const info = accounts[account]
 	const picked = info.events.find((entry) => entry.id === event)
 	const backLabel = picked ? packetEventName(picked.text) : '2 events'
 	return (
@@ -241,7 +212,7 @@ export function IntegrationsHeroScene(props: {
 					<span className="pw-int-count">2 accounts</span>
 				</span>
 				{(['personal', 'work'] as const).map((id) => {
-					const row = accountInfo(id)
+					const row = accounts[id]
 					return (
 						// oxlint-disable-next-line kody-custom/prefer-shared-button -- scene choice card hit target
 						<button
@@ -269,7 +240,7 @@ export function IntegrationsReuseScene(props: {
 	onSelect: (id: IntegrationPackageId) => void
 }) {
 	const { selected, shot, onSelect } = props
-	const info = packageInfo(selected)
+	const info = packages[selected]
 	const rowY = packageRowY[selected]
 	return (
 		<PrimitiveWidgetFrame
@@ -329,7 +300,7 @@ export function IntegrationsReuseScene(props: {
 					Choose the example package using google-work
 				</legend>
 				{packageOrder.map((id) => {
-					const row = packageInfo(id)
+					const row = packages[id]
 					const y = packageRowY[id]
 					return (
 						// oxlint-disable-next-line kody-custom/prefer-shared-button -- scene choice card hit target

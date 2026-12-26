@@ -35,7 +35,6 @@ export const ecpLostAfterDeadlineMs = 30_000
  * this long after the commit is lost unstarted.
  */
 export const ecpRunReadyWindowMs = 5_000
-export const ecpMaxRunLogLines = 200
 export const ecpMaxConcurrentRunsCap = 8
 export const ecpMaxChainContexts = 8
 export const ecpFramesPerSecond = 50

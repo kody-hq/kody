@@ -4,7 +4,6 @@ import {
 	computeNextRunAt,
 	computeNextRunAtAfterOccurrence,
 	estimateScheduleMinIntervalMs,
-	isJobDue,
 	isJobExpired,
 	normalizeJobExpiresAt,
 	normalizeJobSchedule,
@@ -125,9 +124,8 @@ test('expires_at helpers treat UTC expiry as a schedule gate separate from enabl
 		errorCount: 0,
 	}
 	expect(isJobExpired(base, now)).toBe(true)
-	expect(isJobDue(base, now)).toBe(false)
 	expect(
-		isJobDue({ ...base, expiresAt: '2026-04-20T19:00:00.000Z' }, now),
-	).toBe(true)
-	expect(isJobDue({ ...base, expiresAt: null }, now)).toBe(true)
+		isJobExpired({ ...base, expiresAt: '2026-04-20T19:00:00.000Z' }, now),
+	).toBe(false)
+	expect(isJobExpired({ ...base, expiresAt: null }, now)).toBe(false)
 })

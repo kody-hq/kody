@@ -493,11 +493,8 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		dialog.getByRole('combobox', { name: 'Search Kody', exact: true }),
 	).toBeFocused()
 	await page.setViewportSize({ width: 1280, height: 800 })
-	await page.emulateMedia({ colorScheme: 'dark' })
 	await expect(dialog.getByText('Searching…', { exact: true })).toHaveCount(0)
-	await page.screenshot({ path: '.tmp/command-menu-desktop.png' })
 	await page.setViewportSize({ width: 390, height: 844 })
-	await page.emulateMedia({ colorScheme: 'light' })
 	const box = await dialog.boundingBox()
 	expect(box!.x).toBeGreaterThanOrEqual(0)
 	expect(box!.x + box!.width).toBeLessThanOrEqual(390)
@@ -509,7 +506,6 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await expect(
 		dialog.getByRole('button', { name: 'Actions', exact: false }),
 	).toBeVisible()
-	await page.screenshot({ path: '.tmp/command-menu-mobile.png' })
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await dialog
 		.getByRole('button', { name: 'Keyboard shortcuts', exact: true })

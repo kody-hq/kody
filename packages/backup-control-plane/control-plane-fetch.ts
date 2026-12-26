@@ -44,9 +44,6 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 async function readForm(request: Request): Promise<URLSearchParams> {
 	const contentType = mediaType(request.headers.get('content-type'))
-	if (contentType === 'application/x-www-form-urlencoded') {
-		return new URLSearchParams(await request.text())
-	}
 	if (contentType === 'multipart/form-data') {
 		const form = await request.formData()
 		const params = new URLSearchParams()

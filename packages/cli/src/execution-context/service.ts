@@ -722,7 +722,6 @@ function managerState(input: {
 export function serviceStatus(input: {
 	apiUrl: string
 	ecid: string | null
-	contextName?: string
 	cliVersion: string
 	expectedUnit?: string | null
 	/** Service env keys the outdated check ignores (`kody daemon env`, hand-added). */

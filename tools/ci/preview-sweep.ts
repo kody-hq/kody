@@ -394,10 +394,9 @@ async function listPaged<T>(
 ) {
 	const items: Array<T> = []
 	for (let page = 1; page <= 100; page += 1) {
-		const separator = pathname.includes('?') ? '&' : '?'
 		const payload = await cloudflareApiRequest<unknown>({
 			...client,
-			pathname: `${pathname}${separator}page=${String(page)}&per_page=${String(perPage)}`,
+			pathname: `${pathname}?page=${String(page)}&per_page=${String(perPage)}`,
 		})
 		const result = readListedItems<T>(payload.result, pathname)
 		items.push(...result)
@@ -781,10 +780,9 @@ export async function listBranchPreviewSources(input: {
 	repository: string
 	githubToken: string
 	fetcher?: typeof fetch
-	pages?: number
 }) {
 	const runs: Array<Record<string, unknown>> = []
-	for (let page = 1; page <= (input.pages ?? 3); page += 1) {
+	for (let page = 1; page <= 3; page += 1) {
 		const json = (await githubGet({
 			...input,
 			url: `https://api.github.com/repos/${input.repository}/actions/workflows/preview.yml/runs?event=workflow_dispatch&per_page=100&page=${String(page)}`,

@@ -405,21 +405,15 @@ export function shouldSeedCompanionAccount(
 }
 
 /**
- * Build wrangler d1 execute args. Prefer `{ file }` for seed SQL — large
- * `--saved-packages` payloads exceed process argv limits when passed via
- * `--command`.
+ * Build wrangler d1 execute args. Seed SQL goes in a file because large
+ * `--saved-packages` payloads exceed process argv limits.
  */
 export function buildSeedWranglerArgs(
 	options: CliOptions,
-	input: { command: string } | { file: string },
+	file: string,
 	env: NodeJS.ProcessEnv = process.env,
 ) {
-	const args = ['d1', 'execute', 'APP_DB']
-	if ('file' in input) {
-		args.push('--file', input.file)
-	} else {
-		args.push('--command', input.command)
-	}
+	const args = ['d1', 'execute', 'APP_DB', '--file', file]
 	if (options.local) {
 		args.push(
 			'--local',
@@ -454,9 +448,7 @@ function executeSeedSql(
 	const sqlPath = join(tempDir, 'seed.sql')
 	try {
 		writeFileSync(sqlPath, sql, 'utf8')
-		const result = runWrangler(
-			buildSeedWranglerArgs(options, { file: sqlPath }, env),
-		)
+		const result = runWrangler(buildSeedWranglerArgs(options, sqlPath, env))
 		if (result.status !== 0) {
 			fail('Failed to write seed user directly to D1.')
 		}

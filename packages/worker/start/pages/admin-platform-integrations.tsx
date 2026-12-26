@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { textSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -38,7 +37,7 @@ import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import { IntegrationForm } from './admin-platform-integrations-form.tsx'
 import {
@@ -122,9 +121,6 @@ export function AdminPlatformIntegrationsPage(props: {
 		/** Bumped after a successful edit save so uncontrolled fields remount. */
 	)
 	const [formRevision, setFormRevision] = useState(0)
-	function applyData() {
-		setFeedback(createUiFeedback(null, 'info'))
-	}
 	function resetFormState() {
 		setPendingLogoBase64(undefined)
 		setRemoveLogoChecked(false)
@@ -147,7 +143,6 @@ export function AdminPlatformIntegrationsPage(props: {
 			await submit()
 			if (!isCurrent()) return false
 			if (lifetime.current?.signal.aborted) return false
-			applyData()
 			setFeedback(createUiFeedback(successMessage, 'info'))
 			return true
 		} catch (error) {
@@ -383,8 +378,6 @@ export function AdminPlatformIntegrationsPage(props: {
 		replaceLocation(platformIntegrationsRoute.buildNewHref(search))
 	}
 	const currentHref = props.currentHref
-	const pending = false
-	const status: string = 'ready'
 	const selection = props.selection
 	const filters = textSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
@@ -395,181 +388,167 @@ export function AdminPlatformIntegrationsPage(props: {
 	const isMutating = actionState !== 'idle'
 	const showEditor = selection.isCreating || editingApp != null
 	const showNotFound =
-		selection.selectedId != null &&
-		!selection.isCreating &&
-		editingApp == null &&
-		status === 'ready'
+		selection.selectedId != null && !selection.isCreating && editingApp == null
 	return (
 		<AccountManagementShell
 			ref={trackLifetime}
 			layout="list"
 			currentHref={currentHref}
-			busy={pending}
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Admin platform integrations"
 				description="Manage operator-provisioned OAuth apps stored in the platform_oauth_apps table. Users only discover and newly connect apps that are both enabled and published; drafts keep serving existing connections."
-				currentHref={currentHref}
 			/>
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading platform integrations…" />
-			) : null}
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>
 					{message}
 				</AccountManagementMessage>
 			) : null}
-			{status === 'ready' ? (
-				<RecordTable
-					mode="expand"
-					busy={pending}
-					ariaLabel="Platform integrations"
-					selectedId={selection.selectedId}
-					createRow={
-						selection.isCreating
-							? {
-									href: isMutating
-										? undefined
-										: platformIntegrationsRoute.buildNewHref(
-												pageLocation.searchStr,
-											),
-									label: 'New integration',
-								}
-							: undefined
-					}
-					onNavigate={() => {
-						resetSelectionState()
-					}}
-					countLabel={`${filteredApps.length} of ${apps.length} integrations`}
-					emptyLabel={
-						apps.length === 0
-							? 'No platform integrations yet. Create one to get started.'
-							: 'No integrations match the current search.'
-					}
-					toolbar={
-						<>
-							<RecordTableSearch
-								label="Search integrations"
-								placeholder="Search slug, provider, or label"
-								value={filters.q ?? ''}
-								onInput={(value) => {
-									return updateSearch(value)
+			<RecordTable
+				mode="expand"
+				ariaLabel="Platform integrations"
+				selectedId={selection.selectedId}
+				createRow={
+					selection.isCreating
+						? {
+								href: isMutating
+									? undefined
+									: platformIntegrationsRoute.buildNewHref(
+											pageLocation.searchStr,
+										),
+								label: 'New integration',
+							}
+						: undefined
+				}
+				onNavigate={() => {
+					resetSelectionState()
+				}}
+				countLabel={`${filteredApps.length} of ${apps.length} integrations`}
+				emptyLabel={
+					apps.length === 0
+						? 'No platform integrations yet. Create one to get started.'
+						: 'No integrations match the current search.'
+				}
+				toolbar={
+					<>
+						<RecordTableSearch
+							label="Search integrations"
+							placeholder="Search slug, provider, or label"
+							value={filters.q ?? ''}
+							onInput={(value) => {
+								return updateSearch(value)
+							}}
+						/>
+						<Button
+							type="button"
+							disabled={isMutating}
+							onClick={startCreateIntegration}
+							variant="primary"
+							size="sm"
+						>
+							Create integration
+						</Button>
+					</>
+				}
+				columns={[
+					{ key: 'slug', label: 'Slug', primary: true },
+					{ key: 'provider', label: 'Provider' },
+					{ key: 'label', label: 'Label' },
+					{ key: 'enabled', label: 'Enabled' },
+					{ key: 'visibility', label: 'Visibility' },
+					{
+						key: 'connections',
+						label: 'Connections',
+						align: 'end',
+						sortType: 'number',
+					},
+					{ key: 'updated', label: 'Updated' },
+				]}
+				rows={filteredApps.map((app) => ({
+					id: app.slug,
+					href: isMutating
+						? undefined
+						: platformIntegrationsRoute.buildDetailHref(
+								app.slug,
+								pageLocation.searchStr,
+							),
+					cells: {
+						slug: (
+							<code
+								css={{
+									fontSize: typography.fontSize.sm,
+									...recordCellClamp(24),
 								}}
-							/>
-							<Button
-								type="button"
-								disabled={isMutating}
-								onClick={startCreateIntegration}
-								variant="primary"
-								size="sm"
 							>
-								Create integration
-							</Button>
-						</>
-					}
-					columns={[
-						{ key: 'slug', label: 'Slug', primary: true },
-						{ key: 'provider', label: 'Provider' },
-						{ key: 'label', label: 'Label' },
-						{ key: 'enabled', label: 'Enabled' },
-						{ key: 'visibility', label: 'Visibility' },
-						{
-							key: 'connections',
-							label: 'Connections',
-							align: 'end',
-							sortType: 'number',
-						},
-						{ key: 'updated', label: 'Updated' },
-					]}
-					rows={filteredApps.map((app) => ({
-						id: app.slug,
-						href: isMutating
-							? undefined
-							: platformIntegrationsRoute.buildDetailHref(
-									app.slug,
-									pageLocation.searchStr,
-								),
-						cells: {
-							slug: (
-								<code
-									css={{
-										fontSize: typography.fontSize.sm,
-										...recordCellClamp(24),
-									}}
-								>
-									{app.slug}
-								</code>
-							),
-							provider: <span css={clampedCellCss}>{app.provider || '—'}</span>,
-							label: <span css={clampedCellCss}>{app.label || '—'}</span>,
-							enabled: (
-								<RecordDot
-									active={app.enabled}
-									title={app.enabled ? 'Enabled' : 'Disabled'}
-								/>
-							),
-							visibility: (
-								<span
-									data-testid={`platform-integration-visibility-${app.slug}`}
-								>
-									{app.visibility === 'published' ? 'Published' : 'Draft'}
-								</span>
-							),
-							connections: String(app.connectionCount),
-							updated: (
-								<span css={recordStampCss}>
-									{formatTimestampDate(app.updatedAt)}
-								</span>
-							),
-						},
-						values: {
-							slug: app.slug,
-							provider: app.provider || '—',
-							label: app.label || '—',
-							enabled: app.enabled ? 'Enabled' : 'Disabled',
-							visibility:
-								app.visibility === 'published' ? 'Published' : 'Draft',
-							connections: app.connectionCount,
-							updated: app.updatedAt,
-						},
-					}))}
-					dataControls={{
-						// Expand mode: paging could hide the selected integration.
-						pageSize: false,
-						visibilityKey: 'admin-platform-integrations',
-						exportName: 'platform-integrations',
-					}}
-					record={
-						showEditor ? (
-							<IntegrationForm
-								{...{
-									editingApp,
-									formRevision,
-									actionState,
-									pendingSlug,
-									removeLogoChecked,
-									onSubmit: handleSaveFormSubmit,
-									onLogoFileChange: handleLogoFileChange,
-									onRemoveLogoChange: (checked) => {
-										setRemoveLogoChecked(checked)
-										if (removeLogoChecked) {
-											setPendingLogoBase64(undefined)
-										}
-									},
-									onToggleEnabled: handleToggleEnabled,
-									onToggleVisibility: handleToggleVisibility,
-									onDelete: handleDelete,
-									onCancel: cancelEditor,
-								}}
+								{app.slug}
+							</code>
+						),
+						provider: <span css={clampedCellCss}>{app.provider || '—'}</span>,
+						label: <span css={clampedCellCss}>{app.label || '—'}</span>,
+						enabled: (
+							<RecordDot
+								active={app.enabled}
+								title={app.enabled ? 'Enabled' : 'Disabled'}
 							/>
-						) : showNotFound ? (
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								Platform integration not found.
-							</p>
-						) : null
-					}
-				/>
-			) : null}
+						),
+						visibility: (
+							<span data-testid={`platform-integration-visibility-${app.slug}`}>
+								{app.visibility === 'published' ? 'Published' : 'Draft'}
+							</span>
+						),
+						connections: String(app.connectionCount),
+						updated: (
+							<span css={recordStampCss}>
+								{formatTimestampDate(app.updatedAt)}
+							</span>
+						),
+					},
+					values: {
+						slug: app.slug,
+						provider: app.provider || '—',
+						label: app.label || '—',
+						enabled: app.enabled ? 'Enabled' : 'Disabled',
+						visibility: app.visibility === 'published' ? 'Published' : 'Draft',
+						connections: app.connectionCount,
+						updated: app.updatedAt,
+					},
+				}))}
+				dataControls={{
+					// Expand mode: paging could hide the selected integration.
+					pageSize: false,
+					visibilityKey: 'admin-platform-integrations',
+					exportName: 'platform-integrations',
+				}}
+				record={
+					showEditor ? (
+						<IntegrationForm
+							{...{
+								editingApp,
+								formRevision,
+								actionState,
+								pendingSlug,
+								removeLogoChecked,
+								onSubmit: handleSaveFormSubmit,
+								onLogoFileChange: handleLogoFileChange,
+								onRemoveLogoChange: (checked) => {
+									setRemoveLogoChecked(checked)
+									if (removeLogoChecked) {
+										setPendingLogoBase64(undefined)
+									}
+								},
+								onToggleEnabled: handleToggleEnabled,
+								onToggleVisibility: handleToggleVisibility,
+								onDelete: handleDelete,
+								onCancel: cancelEditor,
+							}}
+						/>
+					) : showNotFound ? (
+						<p css={{ margin: 0, color: colors.textMuted }}>
+							Platform integration not found.
+						</p>
+					) : null
+				}
+			/>
 		</AccountManagementShell>
 	)
 }

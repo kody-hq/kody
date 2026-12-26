@@ -115,8 +115,7 @@ function parseDocumentHeadings(markdown) {
 	})
 }
 
-function findOversizedDocumentSections(markdown, limit = maxGuideSectionChars) {
-	const limitFor = typeof limit === 'function' ? limit : () => limit
+function findOversizedDocumentSections(markdown, limitFor) {
 	const headings = parseDocumentHeadings(markdown)
 	const lines = markdown.split('\n')
 	const requestable = headings.filter((heading) => heading.level >= 2)

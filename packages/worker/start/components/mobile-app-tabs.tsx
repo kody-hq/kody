@@ -141,7 +141,6 @@ export function MobileAppTabBar({
 	const active = activeTab(pathname)
 	return (
 		<>
-			{' '}
 			{panel && person === panel.person ? (
 				<Suspense fallback={null}>
 					<AlertPanel

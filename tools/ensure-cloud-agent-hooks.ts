@@ -159,27 +159,6 @@ export function ensureCloudAgentHooks(
 	}
 }
 
-function formatResult(result: EnsureCloudAgentHooksResult) {
-	switch (result.status) {
-		case 'skipped':
-			return 'ensure-cloud-agent-hooks: skipped (no Cursor agent-hooks dispatcher)'
-		case 'composed':
-			return [
-				'ensure-cloud-agent-hooks: composed Cursor dispatcher with Husky',
-				`  agentHooksDir=${result.agentHooksDir}`,
-				`  originalHooksPath=${result.originalHooksPath}`,
-				`  restoredHooksPath=${result.restoredHooksPath}`,
-				`  linked=${result.linkedHookNames.join(',') || '(none)'}`,
-			].join('\n')
-		default: {
-			const exhaustive: never = result
-			throw new Error(
-				`Unhandled ensure-cloud-agent-hooks result: ${exhaustive}`,
-			)
-		}
-	}
-}
-
 export function main() {
 	if (process.env.HUSKY === '0') return
 	const repoRoot = process.cwd()
@@ -194,7 +173,15 @@ export function main() {
 		},
 	})
 	if (result.status === 'composed') {
-		console.log(formatResult(result))
+		console.log(
+			[
+				'ensure-cloud-agent-hooks: composed Cursor dispatcher with Husky',
+				`  agentHooksDir=${result.agentHooksDir}`,
+				`  originalHooksPath=${result.originalHooksPath}`,
+				`  restoredHooksPath=${result.restoredHooksPath}`,
+				`  linked=${result.linkedHookNames.join(',') || '(none)'}`,
+			].join('\n'),
+		)
 	}
 }
 

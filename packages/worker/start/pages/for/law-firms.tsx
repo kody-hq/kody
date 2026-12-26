@@ -567,7 +567,6 @@ const calendarCss: CSSObject = {
 	boxShadow: '0 22px 45px -26px rgb(0 0 0 / .36)',
 	display: 'grid',
 	gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-	borderBottom: '1px solid var(--for-line)',
 }
 const weekdayCss: CSSObject = {
 	paddingBottom: spacing.sm,

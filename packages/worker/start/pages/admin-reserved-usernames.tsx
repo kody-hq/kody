@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import {
 	addAdminReservedUsernames,
@@ -18,7 +17,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	IdValue,
 } from './account-management-components.tsx'
 import { Textarea } from '../components/input.tsx'
@@ -105,23 +104,13 @@ export function AdminReservedUsernamesPage(props: {
 		if (saved) form.reset()
 	}
 	const currentHref = props.currentHref
-	const pending = false
-	const status: string = 'ready'
 	const isMutating = actionState !== 'idle'
 	return (
-		<AccountManagementShell
-			layout="list"
-			currentHref={currentHref}
-			busy={pending}
-		>
-			<AdminPageHeader
+		<AccountManagementShell layout="list" currentHref={currentHref}>
+			<AccountManagementHeader
 				title="Reserved usernames"
 				description="Usernames become {username}.kody.run subdomains and {username}@ mail locals. Built-in names stay locked unless explicitly unreserved; system-email locals and kody-prefixed names cannot be unreserved."
-				currentHref={currentHref}
 			/>
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading reserved usernames…" />
-			) : null}
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>
 					{message}
@@ -164,7 +153,7 @@ export function AdminReservedUsernamesPage(props: {
 					Registered accounts whose username is in the effective reserved set.
 					Resolve these in production before expanding the built-in list.
 				</p>
-				{status === 'ready' && conflicts.length === 0 ? (
+				{conflicts.length === 0 ? (
 					<p css={{ color: colors.textMuted, margin: 0 }}>
 						No registered usernames collide with the effective reserved set.
 					</p>
@@ -208,7 +197,7 @@ export function AdminReservedUsernamesPage(props: {
 					Runtime names stored in platform KV. Removing one makes it available
 					again.
 				</p>
-				{status === 'ready' && added.length === 0 ? (
+				{added.length === 0 ? (
 					<p css={{ color: colors.textMuted, margin: 0 }}>
 						No custom reserved usernames.
 					</p>
@@ -261,7 +250,7 @@ export function AdminReservedUsernamesPage(props: {
 					Built-in names that operators have explicitly made available. Restore
 					puts them back on the reserved list.
 				</p>
-				{status === 'ready' && removed.length === 0 ? (
+				{removed.length === 0 ? (
 					<p css={{ color: colors.textMuted, margin: 0 }}>
 						No built-in names are currently unreserved.
 					</p>

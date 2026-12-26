@@ -38,18 +38,16 @@ type PreviewQueueBinding = {
 
 let cachedOriginProducers: Array<ProductionBoundQueueProducer> | undefined
 
-function loadOriginProductionQueueProducers(
-	configPath = originWranglerConfigPath,
-) {
-	if (configPath === originWranglerConfigPath && cachedOriginProducers) {
-		return cachedOriginProducers
-	}
+function loadOriginProductionQueueProducers() {
+	if (cachedOriginProducers) return cachedOriginProducers
 	const config = parseJsonc<Record<string, unknown>>(
-		readFileSync(configPath, 'utf8'),
+		readFileSync(originWranglerConfigPath, 'utf8'),
 	)
 	const env = config.env
 	if (!env || typeof env !== 'object' || Array.isArray(env)) {
-		throw new Error(`wrangler config "${configPath}" is missing "env".`)
+		throw new Error(
+			`wrangler config "${originWranglerConfigPath}" is missing "env".`,
+		)
 	}
 	const productionEnv = (env as Record<string, unknown>).production
 	if (
@@ -58,17 +56,14 @@ function loadOriginProductionQueueProducers(
 		Array.isArray(productionEnv)
 	) {
 		throw new Error(
-			`wrangler config "${configPath}" is missing "env.production".`,
+			`wrangler config "${originWranglerConfigPath}" is missing "env.production".`,
 		)
 	}
-	const producers = listProductionBoundQueueProducers({
+	cachedOriginProducers = listProductionBoundQueueProducers({
 		productionEnv: productionEnv as Record<string, unknown>,
-		configPath,
+		configPath: originWranglerConfigPath,
 	})
-	if (configPath === originWranglerConfigPath) {
-		cachedOriginProducers = producers
-	}
-	return producers
+	return cachedOriginProducers
 }
 
 /**

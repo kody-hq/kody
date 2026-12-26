@@ -270,13 +270,6 @@ export function formatScheduleSummary(input: {
 	return assertNeverJobSchedule(input.schedule)
 }
 
-export function isJobDue(job: JobRecord, now = new Date()) {
-	if (!job.enabled || job.killSwitchEnabled || isJobExpired(job, now)) {
-		return false
-	}
-	return new Date(job.nextRunAt).valueOf() <= now.valueOf()
-}
-
 export function toJobView(job: JobRecord): JobView {
 	const { userId: _userId, ...rest } = job
 	return {

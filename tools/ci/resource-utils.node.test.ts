@@ -27,7 +27,6 @@ import {
 	ensurePackageAppDnsRecords,
 	ensureR2BucketLifecycle,
 	isCloudflareQueueAlreadyGoneError,
-	isCloudflareQuotaExceededFailure,
 	isR2BucketAlreadyExistsOutput,
 	isR2BucketNotEmptyOutput,
 	isTransientCloudflareGone,
@@ -209,22 +208,6 @@ test('Wrangler / Cloudflare output and error classifiers', () => {
 		),
 	).toBe(false)
 	expect(isTransientCloudflareGone('not an error')).toBe(false)
-
-	expect(
-		isCloudflareQuotaExceededFailure(
-			'Cannot create Durable Object namespace [code: 10067]',
-		),
-	).toBe(true)
-	expect(
-		isCloudflareQuotaExceededFailure(
-			'A request to the Cloudflare API failed.\n [code: 10090]',
-		),
-	).toBe(true)
-	expect(
-		isCloudflareQuotaExceededFailure(
-			'Cloudflare API request failed (400): invalid queue name',
-		),
-	).toBe(false)
 })
 
 test('writeGeneratedWranglerConfig preserves migrations and copies environment asset routing', async () => {

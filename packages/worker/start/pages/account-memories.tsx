@@ -560,89 +560,80 @@ export function AccountMemoriesPage({
 										)}
 									</div>
 
-									{legacyReadOnly ? (
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											Read-only legacy row. Manage personal memories on your
-											personal org.
-										</p>
-									) : (
-										<div
-											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												flexWrap: 'wrap',
-												alignItems: 'center',
-											}}
+									<div
+										css={{
+											display: 'flex',
+											gap: spacing.sm,
+											flexWrap: 'wrap',
+											alignItems: 'center',
+										}}
+									>
+										<Button
+											type="button"
+											disabled={isMutating || detailMemory.status === 'deleted'}
+											onClick={() => setDeleteMode('soft')}
+											variant="danger"
 										>
-											<Button
-												type="button"
-												disabled={
-													isMutating || detailMemory.status === 'deleted'
-												}
-												onClick={() => setDeleteMode('soft')}
-												variant="danger"
-											>
-												Soft delete
-											</Button>
-											<Button
-												type="button"
-												disabled={isMutating}
-												onClick={() => setDeleteMode('hard')}
-												variant="danger"
-											>
-												Delete permanently
-											</Button>
-											<Dialog
-												open={deleteMode !== null}
-												onClose={() => {
-													if (!isMutating) setDeleteMode(null)
-												}}
-												role="alertdialog"
-												title={
-													deleteMode === 'soft'
-														? 'Soft delete this memory?'
-														: 'Delete this memory permanently?'
-												}
-												data-testid="memory-delete-dialog"
-											>
-												<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
-													{deleteMode === 'soft'
-														? `Agents stop using "${detailMemory.subject}". It stays in this list under Include deleted until you delete it permanently.`
-														: `This removes "${detailMemory.subject}" for good. You cannot undo this.`}
-												</p>
-												<DialogActions>
-													<Button
-														type="button"
-														variant="secondary"
-														size="sm"
-														disabled={isMutating}
-														onClick={() => setDeleteMode(null)}
-													>
-														Cancel
-													</Button>
-													<Button
-														type="button"
-														variant="danger"
-														size="sm"
-														disabled={isMutating}
-														data-testid="memory-delete-confirm"
-														onClick={() => {
-															void postDelete({
-																memoryId: detailMemory.id,
-																force: deleteMode === 'hard',
-															})
-														}}
-													>
-														{isMutating
-															? 'Deleting...'
-															: deleteMode === 'soft'
-																? 'Soft delete'
-																: 'Delete permanently'}
-													</Button>
-												</DialogActions>
-											</Dialog>
-										</div>
-									)}
+											Soft delete
+										</Button>
+										<Button
+											type="button"
+											disabled={isMutating}
+											onClick={() => setDeleteMode('hard')}
+											variant="danger"
+										>
+											Delete permanently
+										</Button>
+										<Dialog
+											open={deleteMode !== null}
+											onClose={() => {
+												if (!isMutating) setDeleteMode(null)
+											}}
+											role="alertdialog"
+											title={
+												deleteMode === 'soft'
+													? 'Soft delete this memory?'
+													: 'Delete this memory permanently?'
+											}
+											data-testid="memory-delete-dialog"
+										>
+											<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
+												{deleteMode === 'soft'
+													? `Agents stop using "${detailMemory.subject}". It stays in this list under Include deleted until you delete it permanently.`
+													: `This removes "${detailMemory.subject}" for good. You cannot undo this.`}
+											</p>
+											<DialogActions>
+												<Button
+													type="button"
+													variant="secondary"
+													size="sm"
+													disabled={isMutating}
+													onClick={() => setDeleteMode(null)}
+												>
+													Cancel
+												</Button>
+												<Button
+													type="button"
+													variant="danger"
+													size="sm"
+													disabled={isMutating}
+													data-testid="memory-delete-confirm"
+													onClick={() => {
+														void postDelete({
+															memoryId: detailMemory.id,
+															force: deleteMode === 'hard',
+														})
+													}}
+												>
+													{isMutating
+														? 'Deleting...'
+														: deleteMode === 'soft'
+															? 'Soft delete'
+															: 'Delete permanently'}
+												</Button>
+											</DialogActions>
+										</Dialog>
+									</div>
 								</section>
 							) : showMemoryNotFound ? (
 								<div css={{ ...recordBodyCss, gap: spacing.sm }}>

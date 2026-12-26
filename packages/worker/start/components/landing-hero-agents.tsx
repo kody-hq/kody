@@ -62,14 +62,15 @@ export type LandingHeroAgent = (typeof landingHeroSlots)[number] & {
 
 function pickLandingHeroRing(
 	allRow: ReadonlyArray<WalkthroughHost>,
-	slotCount: number = landingHeroSlots.length,
 ): Array<WalkthroughHost> {
 	const order = allRow.length > 0 ? allRow : listAllWalkthroughHosts()
 	const pinnedIds = new Set<string>(landingHeroPinnedHostIds)
 	const pinned = order.filter((host) => pinnedIds.has(host.id))
 	const rest = order.filter((host) => !pinnedIds.has(host.id))
 	const selectedIds = new Set(
-		[...pinned, ...rest].slice(0, slotCount).map((host) => host.id),
+		[...pinned, ...rest]
+			.slice(0, landingHeroSlots.length)
+			.map((host) => host.id),
 	)
 	return order.filter((host) => selectedIds.has(host.id))
 }
@@ -240,11 +241,6 @@ function attachTetherFollow(
 			track.setAttribute('d', d)
 			const hideLights = () => {
 				for (const light of lights) light.setAttribute('opacity', '0')
-			}
-			// Runtime type: the SVGPathElement querySelector cast is compile-time only.
-			if (!(track instanceof SVGGeometryElement)) {
-				hideLights()
-				continue
 			}
 			try {
 				const length = track.getTotalLength()

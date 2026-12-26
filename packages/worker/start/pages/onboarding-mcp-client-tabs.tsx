@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { publicAsset } from '../public-assets.ts'
 import type { CSSObject } from '@emotion/react'
-import {} from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	type McpClientKind,
@@ -53,7 +52,6 @@ type OnboardingMcpClientTabsProps = {
 		Record<McpClientKind, OnboardingSecondAgentDisableReason>
 	>
 	greyedTitles?: Partial<Record<McpClientKind, string>>
-	greyedReason?: string | null
 	ecosystemGroups?: ReadonlyArray<OnboardingStep3EcosystemGroup>
 }
 
@@ -205,7 +203,6 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 									greyedAgents={greyedAgents}
 									greyedReasons={greyedReasons}
 									greyedTitles={greyedTitles}
-									greyedReason={props.greyedReason ?? null}
 								/>
 							</section>
 						)
@@ -229,7 +226,6 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 					greyedAgents={greyedAgents}
 					greyedReasons={greyedReasons}
 					greyedTitles={greyedTitles}
-					greyedReason={props.greyedReason ?? null}
 				/>
 			</div>
 		)
@@ -248,7 +244,6 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 					greyedAgents={greyedAgents}
 					greyedReasons={greyedReasons}
 					greyedTitles={greyedTitles}
-					greyedReason={props.greyedReason ?? null}
 				/>
 				<p css={pickerLedeCss} id="onboarding-agent-not-listed-generic">
 					Or, connect any agent that speaks MCP
@@ -367,7 +362,6 @@ export function AgentPickerGrid(props: {
 		Record<McpClientKind, OnboardingSecondAgentDisableReason>
 	>
 	greyedTitles?: Partial<Record<McpClientKind, string>>
-	greyedReason?: string | null
 }) {
 	return (
 		<ul aria-labelledby={props.labelledBy} css={pickerGridCss}>
@@ -384,7 +378,7 @@ export function AgentPickerGrid(props: {
 				const search = props.search ?? ''
 				const connectedMark = greyedAgents.includes(id)
 				const reason = greyedReasons[id] ?? 'connected'
-				const title = greyedTitles[id] ?? props.greyedReason ?? null
+				const title = greyedTitles[id] ?? null
 				return (
 					<li key={id} css={onboardingViewportCss(shown, 'list-item')}>
 						<SiteLink

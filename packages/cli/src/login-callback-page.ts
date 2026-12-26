@@ -108,7 +108,6 @@ function pageCss(): string {
 	return `:root {
   color-scheme: light dark;
   --color-primary: oklch(0.54 0.18 145);
-  --color-primary-hover: oklch(0.48 0.17 145);
   --color-on-primary: oklch(1 0 0);
   --color-primary-text: oklch(0.455 0.17 145);
   --color-background: oklch(0.93 0.004 250);
@@ -119,7 +118,6 @@ function pageCss(): string {
   --color-danger: oklch(0.535 0.19 25);
   --color-on-danger: oklch(0.985 0.005 25);
   --color-primary-dark: oklch(0.72 0.205 145);
-  --color-primary-hover-dark: oklch(0.78 0.21 145);
   --color-on-primary-dark: oklch(0.2 0.05 148);
   --color-primary-text-dark: oklch(0.75 0.2 145);
   --color-background-dark: oklch(0.19 0.008 255);
@@ -139,7 +137,6 @@ function pageCss(): string {
   :root {
     color-scheme: dark;
     --color-primary: var(--color-primary-dark);
-    --color-primary-hover: var(--color-primary-hover-dark);
     --color-on-primary: var(--color-on-primary-dark);
     --color-primary-text: var(--color-primary-text-dark);
     --color-background: var(--color-background-dark);

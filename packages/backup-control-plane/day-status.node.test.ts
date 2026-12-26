@@ -26,7 +26,6 @@ function progress(
 		advancedAtMs: now.getTime() - 3 * 60_000,
 		ownerIndex: 736,
 		...overrides,
-		...(overrides.phase ? { phase: overrides.phase } : {}),
 	}
 }
 

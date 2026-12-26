@@ -77,7 +77,6 @@ import { Input, Select } from '../components/input.tsx'
 import { chatCreationPermissions } from '@kody-internal/shared/org-permissions.ts'
 import { GrantPermissionChecklist } from './grant-permissions.tsx'
 
-type EnabledData = ProfilesPageData
 const grantOptionsQuery = createPageQuery(
 	'loadProfileGrantOptions',
 	loadProfileGrantOptions,
@@ -96,17 +95,12 @@ const pageTitle = 'Agent profiles'
 const pageDescription =
 	'Scoped identities for the agents and bots you run, and the sub-profiles below them. Not your public profile.'
 
+type Composer = { parentId: string | null } | null
+
 export function ProfilesRoute(props: {
 	payload: ProfilesPageData
 	currentHref: string
 }) {
-	const { payload, currentHref } = props
-	return <EnabledPage payload={payload} currentHref={currentHref} />
-}
-
-type Composer = { parentId: string | null } | null
-
-function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 	const { payload, currentHref } = props
 	const { actorKey } = useMatchedPageScope()
 	const tokenQuery = useQuery({
@@ -443,7 +437,7 @@ function failureText(result: MutationResult) {
 
 function ProfileDetail(props: {
 	node: ProfileTreeNode
-	payload: EnabledData
+	payload: ProfilesPageData
 	tokens?: Array<ProfileTokenItem>
 	retryTokens?: () => void
 	onAddSubProfile: () => void

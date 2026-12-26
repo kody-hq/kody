@@ -216,7 +216,6 @@ test('accepted webhook outcome stays out of Query and resets transient mutation 
 	} finally {
 		unsubscribe()
 		client.clear()
-		vi.unstubAllGlobals()
 	}
 })
 
@@ -263,7 +262,6 @@ test('failed webhook write retains rows and invalidates only its submitted packa
 		expect(client.getQueryState(other)?.isInvalidated).toBe(false)
 	} finally {
 		client.clear()
-		vi.unstubAllGlobals()
 	}
 })
 

@@ -48,8 +48,6 @@ if (
  */
 async function startGame(main, triggers) {
 	document.dispatchEvent(new Event('pause-status-updates'))
-	// Older cached markup used a plain timer.
-	clearTimeout(Number(document.documentElement.dataset.refreshTimer))
 	main.querySelector('.status-controls')?.remove()
 	const reports = main.querySelector('[data-refresh-part="reports"]')
 	reports?.replaceWith(...reports.childNodes)

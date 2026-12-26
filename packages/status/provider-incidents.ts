@@ -30,22 +30,10 @@ const providerIncidentFetchTimeoutMs = 2500
 /** Keep a slightly stale cache across one missed cron tick / flaky API. */
 export const providerIncidentCacheStaleMs = 5 * 60_000
 
-type ProviderIncidentStatus =
-	| 'investigating'
-	| 'identified'
-	| 'monitoring'
-	| 'postmortem'
-	| 'resolved'
-	| 'scheduled'
-	| 'in_progress'
-	| 'verifying'
-	| 'completed'
-	| string
-
 export type ProviderIncident = {
 	id: string
 	name: string
-	status: ProviderIncidentStatus
+	status: string
 	impact: string
 	shortlink: string
 	updatedAt: string

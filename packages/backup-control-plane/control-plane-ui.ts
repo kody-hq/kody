@@ -43,9 +43,8 @@ const DASHBOARD_DAY_COUNT = 14
 function layout(
 	title: string,
 	body: string,
-	options?: { danger?: boolean; refresh?: boolean },
+	options?: { refresh?: boolean },
 ): string {
-	const accent = options?.danger ? '#f07178' : '#7aa2f7'
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -90,7 +89,6 @@ function layout(
 	--font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 	--radius-card: 14px;
 	--danger-bg: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
-	--accent: ${accent};
 }
 @media (prefers-color-scheme: dark) {
 	:root {
@@ -300,7 +298,7 @@ export type DayStatus = {
 	cells: DayCells
 }
 
-type CollectedDay = DayStatus & {
+type CollectedDay = Omit<DayStatus, 'cells'> & {
 	stagingSummary: StagingSummaryFacts | null | 'unreadable'
 	stagingProgress: StagingProgressFacts | null | 'unreadable'
 	seal: SealFacts
@@ -401,14 +399,6 @@ export async function collectDayStatuses(
 			stagingSummary,
 			stagingProgress,
 			seal,
-			cells: {
-				d1Manifest: { tone: 'neutral', label: '—' },
-				d1Verified: { tone: 'neutral', label: '—' },
-				d1Restorable: { tone: 'neutral', label: '—' },
-				staging: { tone: 'neutral', label: '—' },
-				sealed: { tone: 'neutral', label: '—' },
-				sealVerified: { tone: 'neutral', label: '—' },
-			},
 		})
 	}
 	let activeStagingDay =
@@ -448,8 +438,9 @@ export async function collectDayStatuses(
 	) {
 		activeStagingDay = lookbackEdge
 	}
-	for (const day of days) {
-		day.cells = deriveDayCells({
+	return days.map((day) => ({
+		...day,
+		cells: deriveDayCells({
 			day: day.day,
 			now,
 			today: utcDay(now),
@@ -460,14 +451,13 @@ export async function collectDayStatuses(
 			stagingProgress: day.stagingProgress,
 			activeStagingDay,
 			seal: day.seal,
-		})
-	}
-	return days
+		}),
+	}))
 }
 
 export async function renderDashboard(
 	env: BackupEnvironment,
-	options: { flashHtml?: string; now?: Date } = {},
+	options: { now?: Date } = {},
 ): Promise<string> {
 	const now = options.now ?? new Date()
 	const enabled = isBackupEnabled(env)
@@ -534,7 +524,6 @@ ${renderCell(day.cells.sealVerified)}
 	<h1>Kody DR backup control plane</h1>
 	<p>Operator dashboard for full-day sealing, isolated drills, and graduated production restore.</p>
 </header>
-${options.flashHtml ?? ''}
 <section class="panel">
 	<h2>Enable gate</h2>
 	<div class="grid">
@@ -617,7 +606,7 @@ export function renderMessagePage(
 	${options?.details ? disclosure('Technical details', `<pre>${escapeHtml(options.details)}</pre>`) : ''}
 	<p><a class="button" href="/">Back to dashboard</a></p>
 </section>`
-	return layout(title, body, { danger: options?.danger })
+	return layout(title, body)
 }
 
 export function renderSealStatusPage(input: {
@@ -665,7 +654,7 @@ export function renderSealStatusPage(input: {
 		<a class="button" href="/">Back to dashboard</a>
 	</p>
 </section>`
-	return layout(title, body, { danger, refresh: input.view.kind === 'pending' })
+	return layout(title, body, { refresh: input.view.kind === 'pending' })
 }
 
 function drillCell(value: boolean | null): string {
@@ -719,7 +708,6 @@ export function renderPacedDrillStatusPage(
   <p>${statusRefreshControl(refreshUrl, running ? 5 : 0)} <a class="button" href="/">Dashboard</a></p>
   <div data-refresh-part="sources">${sources}</div>`
 	return layout('Paced restore drill', body, {
-		danger: progress.status === 'failed',
 		refresh: running,
 	})
 }
@@ -755,7 +743,7 @@ export function renderRestorePreparePage(input: {
 	</form>
 	<p><a class="button" href="/">Cancel</a></p>
 </section>`
-	return layout('Confirm PRODUCTION restore', body, { danger: true })
+	return layout('Confirm PRODUCTION restore', body)
 }
 
 export function renderRestoreAlreadyStartedPage(instanceId: string): string {
@@ -771,7 +759,7 @@ export function renderRestoreAlreadyStartedPage(instanceId: string): string {
 		<a class="button" href="/">Dashboard</a>
 	</p>
 </section>`
-	return layout('Restore already started', body, { danger: true })
+	return layout('Restore already started', body)
 }
 
 export function renderRestoreStatusPage(input: {
@@ -817,7 +805,6 @@ export function renderRestoreStatusPage(input: {
 	</p>
 </section>`
 	return layout('Production restore status', body, {
-		danger: true,
 		refresh: active,
 	})
 }

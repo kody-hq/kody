@@ -1,5 +1,4 @@
 import type { PointerIntent, FlickSample } from './landing-pointer-state.ts'
-export type { PointerIntent, FlickSample } from './landing-pointer-state.ts'
 
 /** Slow walk of one lap around the real card set. */
 export const TESTIMONIALS_LAP_MS = 45_000
@@ -27,12 +26,10 @@ const FLICK_MAX_VELOCITY_PX_PER_MS = 3
 export function classifyPointerIntent(input: {
 	dx: number
 	dy: number
-	thresholdPx?: number
 }): PointerIntent {
-	const threshold = input.thresholdPx ?? DRAG_THRESHOLD_PX
 	const adx = Math.abs(input.dx)
 	const ady = Math.abs(input.dy)
-	if (adx < threshold && ady < threshold) return 'pending'
+	if (adx < DRAG_THRESHOLD_PX && ady < DRAG_THRESHOLD_PX) return 'pending'
 	if (ady >= adx) return 'scroll'
 	return 'drag'
 }
@@ -40,9 +37,8 @@ export function classifyPointerIntent(input: {
 export function appendFlickSample(
 	samples: ReadonlyArray<FlickSample>,
 	sample: FlickSample,
-	windowMs = FLICK_SAMPLE_WINDOW_MS,
 ): Array<FlickSample> {
-	const oldest = sample.t - windowMs
+	const oldest = sample.t - FLICK_SAMPLE_WINDOW_MS
 	const next: Array<FlickSample> = []
 	for (const entry of samples) {
 		if (entry.t >= oldest) next.push(entry)
@@ -69,27 +65,23 @@ function flickVelocityPxPerMs(samples: ReadonlyArray<FlickSample>) {
 function samplesForFlickVelocity(
 	samples: ReadonlyArray<FlickSample>,
 	end: FlickSample,
-	windowMs = FLICK_SAMPLE_WINDOW_MS,
 ): Array<FlickSample> {
-	const windowed = appendFlickSample(samples, end, windowMs)
+	const windowed = appendFlickSample(samples, end)
 	if (windowed.length >= 2) return windowed
 	const last = samples.at(-1)
 	if (last == null) return windowed
 	return [last, end]
 }
 
-function clampFlickVelocity(
-	velocity: number,
-	maxAbs = FLICK_MAX_VELOCITY_PX_PER_MS,
-) {
-	return Math.max(-maxAbs, Math.min(maxAbs, velocity))
+function clampFlickVelocity(velocity: number) {
+	return Math.max(
+		-FLICK_MAX_VELOCITY_PX_PER_MS,
+		Math.min(FLICK_MAX_VELOCITY_PX_PER_MS, velocity),
+	)
 }
 
-function shouldCoastFlick(
-	velocity: number,
-	minAbs = FLICK_MIN_VELOCITY_PX_PER_MS,
-) {
-	return Math.abs(velocity) >= minAbs
+function shouldCoastFlick(velocity: number) {
+	return Math.abs(velocity) >= FLICK_MIN_VELOCITY_PX_PER_MS
 }
 
 export function stepFlickCoast(input: {
@@ -207,15 +199,13 @@ export function listLanePlacements(input: {
 	cardWidth: number
 	offset: number
 	viewportWidth: number
-	overscan?: number
 }): Array<LanePlacement> {
 	const { count, stride, cardWidth, offset, viewportWidth } = input
-	const overscan = input.overscan ?? stride
 	const totalWidth = count * stride
 	if (count <= 0 || stride <= 0 || totalWidth <= 0) return []
 
-	const viewLeft = -overscan
-	const viewRight = viewportWidth + overscan
+	const viewLeft = -stride
+	const viewRight = viewportWidth + stride
 	const placements: Array<LanePlacement> = []
 
 	for (let itemIndex = 0; itemIndex < count; itemIndex += 1) {

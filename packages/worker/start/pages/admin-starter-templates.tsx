@@ -48,7 +48,7 @@ import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import {
 	RecordChips,
@@ -826,10 +826,9 @@ export function AdminStarterTemplatesPage(props: {
 
 	return (
 		<AccountManagementShell layout="list" currentHref={props.currentHref}>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Starter templates"
 				description="Choose which packages in the Kody org are recommended when an agent decides to build an app. This list does not create packages. It adds existing packages, ranks them, and turns them on or off."
-				currentHref={props.currentHref}
 			/>
 			{feedback?.message ? (
 				<AccountManagementMessage tone={feedback.tone}>

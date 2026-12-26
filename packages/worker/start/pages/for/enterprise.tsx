@@ -21,8 +21,6 @@ const palette: ForPalette = {
 	panel: ['oklch(0.935 0.014 245)', 'oklch(0.235 0.036 258)'],
 }
 
-/* ---------- The building, cut in half ---------- */
-
 /* ---------- Pick a floor ---------- */
 
 const clauseCss: CSSObject = {

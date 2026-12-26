@@ -475,7 +475,7 @@ export type SnapshotDifference = {
  */
 function keyedArrayView(
 	items: ReadonlyArray<unknown>,
-): { keyed: Record<string, unknown>; pathStyle: 'dot' } | null {
+): Record<string, unknown> | null {
 	const identityKeys = ['role', 'table', 'id'] as const
 	for (const identityKey of identityKeys) {
 		if (
@@ -502,7 +502,7 @@ function keyedArrayView(
 			seen.add(value)
 			keyed[value] = item
 		}
-		if (unique) return { keyed, pathStyle: 'dot' }
+		if (unique) return keyed
 	}
 	return null
 }
@@ -525,17 +525,13 @@ export function diffSnapshots(
 			const afterKeyed = keyedArrayView(after)
 			if (beforeKeyed && afterKeyed) {
 				const keys = new Set([
-					...Object.keys(beforeKeyed.keyed),
-					...Object.keys(afterKeyed.keyed),
+					...Object.keys(beforeKeyed),
+					...Object.keys(afterKeyed),
 				])
 				return [...keys]
 					.sort()
 					.flatMap((key) =>
-						diffSnapshots(
-							beforeKeyed.keyed[key],
-							afterKeyed.keyed[key],
-							`${path}.${key}`,
-						),
+						diffSnapshots(beforeKeyed[key], afterKeyed[key], `${path}.${key}`),
 					)
 			}
 		}

@@ -41,7 +41,6 @@ const sleep = (ms: number) =>
 	new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 class AuthRateLimitedError extends Error {
-	readonly status = 429
 	constructor(message: string) {
 		super(message)
 		this.name = 'AuthRateLimitedError'
@@ -52,16 +51,12 @@ class AuthRateLimitedError extends Error {
  * Honor `Retry-After` seconds. Missing or unparsable headers wait the
  * limiter window; the cap keeps a bad header from parking a job.
  */
-function authRetryAfterDelayMs(
-	response: Response,
-	fallbackMs = authRateLimitFallbackMs,
-	maxMs = authRateLimitFallbackMs,
-) {
+function authRetryAfterDelayMs(response: Response) {
 	const header = response.headers.get('Retry-After')?.trim()
 	if (header && /^\d+$/.test(header)) {
-		return Math.min(Number(header) * 1000, maxMs)
+		return Math.min(Number(header) * 1000, authRateLimitFallbackMs)
 	}
-	return fallbackMs
+	return authRateLimitFallbackMs
 }
 
 async function fetchAuthRateLimited(fetchOnce: () => Promise<Response>) {

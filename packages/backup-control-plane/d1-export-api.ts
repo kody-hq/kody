@@ -15,7 +15,6 @@ export type ApiOptions = {
 	sleep?: (milliseconds: number) => Promise<void>
 	maxRequestAttempts?: number
 	maxPollAttempts?: number
-	earlyPollCount?: number
 	earlyPollDelayMs?: number
 	pollDelayMs?: number
 	maxExportRestarts?: number
@@ -238,10 +237,9 @@ export async function pollD1Export(
 }
 
 function pollSleepMs(pollIndex: number, options: ApiOptions): number {
-	const earlyCount = options.earlyPollCount ?? DEFAULT_EARLY_POLL_COUNT
 	const earlyDelay = options.earlyPollDelayMs ?? DEFAULT_EARLY_POLL_DELAY_MS
 	const laterDelay = options.pollDelayMs ?? DEFAULT_POLL_DELAY_MS
-	return pollIndex <= earlyCount ? earlyDelay : laterDelay
+	return pollIndex <= DEFAULT_EARLY_POLL_COUNT ? earlyDelay : laterDelay
 }
 
 /**

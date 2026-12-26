@@ -193,12 +193,8 @@ export function AccountEmailPage({
 			resetScroll: false,
 		})
 
-	function getCurrentHref() {
-		return currentHref
-	}
-
 	function getCurrentSearch() {
-		return new URL(getCurrentHref(), 'http://localhost').search
+		return new URL(currentHref, 'http://localhost').search
 	}
 
 	function updateFilters(next: {
@@ -945,17 +941,9 @@ function EmailDestinations({
 		tone: accountEmailDestinations.tone,
 		pendingId: accountEmailDestinations.pendingId,
 		onDraftEmailInput: accountEmailDestinations.updateDraftEmail,
-		onAddSubmit: (event) => {
-			void accountEmailDestinations.handleAddSubmit(event)
-		},
-		onResend: (id) => {
-			void accountEmailDestinations.resend(id)
-		},
-		onSetDefault: (id) => {
-			void accountEmailDestinations.setDefault(id)
-		},
-		onRemove: (id) => {
-			void accountEmailDestinations.remove(id)
-		},
+		onAddSubmit: accountEmailDestinations.handleAddSubmit,
+		onResend: accountEmailDestinations.resend,
+		onSetDefault: accountEmailDestinations.setDefault,
+		onRemove: accountEmailDestinations.remove,
 	})
 }

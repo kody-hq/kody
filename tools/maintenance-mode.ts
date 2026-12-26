@@ -530,14 +530,11 @@ export async function runMaintenanceMode(
 				await applyWrite({
 					method: 'PATCH',
 					url: plannedUrl(rulePath(zone.id, entrypoint.id, existingRule.id)),
-					body: {
-						...buildMaintenanceRedirectRule({
-							zone: options.zone,
-							target: currentTarget,
-							enabled: false,
-						}),
+					body: buildMaintenanceRedirectRule({
+						zone: options.zone,
+						target: currentTarget,
 						enabled: false,
-					},
+					}),
 				})
 			}
 			const result: MaintenanceModeResult = {

@@ -1,7 +1,4 @@
-import {
-	parseCommunityListingCategory,
-	type CommunityListingCategory,
-} from '#universal/community-categories.ts'
+import type { CommunityListingCategory } from '#universal/community-categories.ts'
 import { routes } from '#universal/routes.ts'
 
 export const communityListingSorts = ['best', 'newest'] as const
@@ -14,15 +11,6 @@ export function parseCommunityListingSort(
 	raw: string | null | undefined,
 ): CommunityListingSort {
 	return raw === 'newest' ? 'newest' : defaultCommunityListingSort
-}
-
-export function readCommunitySearchFromHref(href: string) {
-	const url = new URL(href, 'http://localhost')
-	return {
-		query: url.searchParams.get('q') ?? '',
-		sort: parseCommunityListingSort(url.searchParams.get('sort')),
-		category: parseCommunityListingCategory(url.searchParams.get('category')),
-	}
 }
 
 /** Keeps the picked install org (`?org=`) on a site-relative href. */

@@ -3,8 +3,8 @@ import {
 	sanitizeFunnelClientId,
 	sanitizeMcpConnectErrorClass,
 	sanitizeOnboardingFunnelPlan,
-	sanitizeWaitingCardId,
-} from './onboarding-funnel.ts'
+} from './onboarding-funnel-point.ts'
+import { sanitizeWaitingCardId } from './onboarding-funnel.ts'
 
 test('waiting card ids drop secret names and unknown ids', () => {
 	expect(sanitizeWaitingCardId('first-use:search')).toBe('first-use:search')

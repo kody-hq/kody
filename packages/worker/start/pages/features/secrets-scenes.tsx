@@ -202,13 +202,11 @@ export function SecretsTripScene(props: {
 						) : (
 							icon('stripe')
 						)}
-						<strong id="destination">{destinationLabel(host)}</strong>
+						<strong>{destinationLabel(host)}</strong>
 					</div>
 					<span className="pw-sec-host-name">{name}</span>
 					<span className="pw-sec-k">Authorization</span>
-					<span id="ui-auth-status" className="pw-sec-auth">
-						{authStatus(host, sent)}
-					</span>
+					<span className="pw-sec-auth">{authStatus(host, sent)}</span>
 					<code className="pw-sec-bearer">{bearerLine(host, sent)}</code>
 					<p className="pw-sec-http">
 						{httpLines(host, sent).map((line) => (
@@ -405,11 +403,7 @@ export function SecretsVaultScene(props: {
 						<small>not visible</small>
 					</span>
 				</div>
-				<div
-					className="pw-node pw-sec-card pw-sec-source"
-					id="ms-source-drawer"
-					style={at(0, 54)}
-				>
+				<div className="pw-node pw-sec-card pw-sec-source" style={at(0, 54)}>
 					{vault ? (
 						<div className="pw-sec-op">
 							<span className="pw-sec-op-mark" aria-hidden="true"></span>
@@ -426,7 +420,7 @@ export function SecretsVaultScene(props: {
 					</span>
 					<span className="pw-sec-item">Stripe · live key</span>
 					<code className="pw-sec-mask-code">sk_••••••••</code>
-					<small id="ms-source-label">{sourceLabel(source)}</small>
+					<small>{sourceLabel(source)}</small>
 				</div>
 				<span
 					className="pw-sec-chip pw-sec-chip-ref"

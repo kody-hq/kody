@@ -5,8 +5,6 @@ import {
 	presetLabels,
 	registerCopy,
 	shareCopy,
-	sharingLevelHelp,
-	sharingLevelLabels,
 } from './execution-context-trust-copy.ts'
 
 const grants: Record<string, ExecutionContextGrantSummary> = {
@@ -79,17 +77,7 @@ test('share copy distinguishes the operator from a manager on every access combi
 	}
 })
 
-test('sharing levels interpolate org and team; presets keep Use/Contribute/Manage', () => {
-	expect(Object.keys(sharingLevelLabels).sort()).toEqual(
-		['only_me', 'org', 'people', 'team'].sort(),
-	)
-	expect(sharingLevelHelp({ level: 'people', orgSlug: 'acme' })).toContain(
-		'@acme',
-	)
-	expect(
-		sharingLevelHelp({ level: 'team', orgSlug: 'acme', team: 'build' }),
-	).toMatch(/team build.*@acme/)
-	expect(sharingLevelHelp({ level: 'org', orgSlug: 'acme' })).toContain('@acme')
+test('presets keep Use/Contribute/Manage', () => {
 	expect(presetLabels.use).toMatch(/^Use:/)
 	expect(presetLabels.contribute).toMatch(/^Contribute:/)
 	expect(presetLabels.manage).toMatch(/^Manage:/)

@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
 import { renderEmailMarkdown } from '@kody-internal/shared/email/markdown.ts'
 import { useRouter } from '@tanstack/react-router'
@@ -13,9 +12,8 @@ import type {
 } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
@@ -123,9 +121,6 @@ export function AdminPlatformFeedbackPage({
 	payload: AdminPlatformFeedbackLoaderData
 	currentHref: string
 }) {
-	const pending = false
-	const message = null
-	const status: string = 'ready'
 	const router = useRouter()
 	const replaceLocation = (href: string) =>
 		void router.navigate({ href, replace: true, resetScroll: false })
@@ -144,27 +139,15 @@ export function AdminPlatformFeedbackPage({
 			layout="list"
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
-			busy={pending}
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Platform feedback"
 				description="Read attributed feedback that users explicitly approved for admin review."
-				currentHref={currentHref}
 			/>
-
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading platform feedback…" />
-			) : null}
-			{message ? (
-				<AccountManagementMessage tone={status === 'error' ? 'error' : 'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
 
 			{data ? (
 				<RecordTable
 					mode="expand"
-					busy={pending}
 					ariaLabel="Platform feedback queue"
 					selectedId={selectedFeedbackId}
 					countLabel={`${data.total} submission${data.total === 1 ? '' : 's'}`}

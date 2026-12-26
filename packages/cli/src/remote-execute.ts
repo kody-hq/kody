@@ -2,7 +2,6 @@ import { assertTokenSafeApiUrl } from './capability-proxy.js'
 import { openApiRequest } from './open-api-client.js'
 import type { CredentialCallMapInput } from './credential-call-map.js'
 import type { ToolCallResult } from './tool-result.js'
-import { resolveExecuteInvokeCode } from './invoke-passthrough.js'
 
 export type RemoteExecuteInput = {
 	/** Module source; `--invoke` is already minted into this by the caller. */
@@ -72,8 +71,10 @@ export async function runRemoteExecuteWithToken(
 ): Promise<ToolCallResult> {
 	assertTokenSafeApiUrl(input.apiUrl)
 	const body: Record<string, unknown> = {}
-	// `--invoke` is client-side sugar: hosted execute accepts only `code`.
-	body.code = resolveRemoteExecuteCode({ code: input.code })
+	if (!input.code?.trim()) {
+		throw new Error('Provide --invoke, --code, --file, or a module string.')
+	}
+	body.code = input.code
 	if (input.params !== undefined) body.params = input.params
 	if (input.conversationId !== undefined)
 		body.conversationId = input.conversationId
@@ -111,22 +112,6 @@ function toolResultFromExecuteBody(payload: unknown): ToolCallResult {
 		}
 	}
 	return formatExecuteCapabilityResult(payload)
-}
-
-export function resolveRemoteExecuteCode(input: {
-	code?: string
-	invoke?: string
-}): string {
-	const code = input.code?.trim() ? input.code : undefined
-	const invoke = input.invoke?.trim() ? input.invoke : undefined
-	if (code && invoke) {
-		throw new Error(
-			'--invoke cannot be combined with --code, --file, or a module string.',
-		)
-	}
-	if (invoke) return resolveExecuteInvokeCode(invoke)
-	if (code) return code
-	throw new Error('Provide --invoke, --code, --file, or a module string.')
 }
 
 /**

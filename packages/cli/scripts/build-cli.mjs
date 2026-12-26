@@ -4,13 +4,11 @@ import { build } from 'esbuild'
 
 const pkg = createRequire(import.meta.url)('../package.json')
 
-export function buildCli({ write = true, metafile = false } = {}) {
+export function buildCli() {
 	return build({
 		absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
 		entryPoints: ['src/bin.ts', 'src/cli.ts', 'src/skill-refresh.ts'],
 		outdir: 'dist',
-		write,
-		metafile,
 		bundle: true,
 		splitting: true,
 		format: 'esm',
@@ -21,7 +19,7 @@ export function buildCli({ write = true, metafile = false } = {}) {
 		banner: {
 			js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
 		},
-		sourcemap: write,
+		sourcemap: true,
 		sourcesContent: false,
 		logLevel: 'warning',
 	})

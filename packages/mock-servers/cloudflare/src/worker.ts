@@ -554,11 +554,7 @@ function flattenNamedFrom(body: unknown) {
 	return { ...body, from: named.address, fromName: named.name }
 }
 
-async function handleEmailSend(
-	request: Request,
-	env: MockCloudflareEnv,
-	_accountId: string,
-) {
+async function handleEmailSend(request: Request, env: MockCloudflareEnv) {
 	const body = await readJsonBody(request)
 	if (body === null) {
 		return errorEnvelope(400, 1001, 'invalid JSON body')
@@ -921,11 +917,13 @@ async function routeApi(request: Request, env: MockCloudflareEnv, url: URL) {
 		)
 	}
 
-	const emailMatch = url.pathname.match(
-		/^\/client\/v4\/accounts\/([^/]+)\/email\/sending\/send\/?$/,
-	)
-	if (emailMatch && request.method === 'POST') {
-		return handleEmailSend(request, env, emailMatch[1]!)
+	if (
+		request.method === 'POST' &&
+		/^\/client\/v4\/accounts\/[^/]+\/email\/sending\/send\/?$/.test(
+			url.pathname,
+		)
+	) {
+		return handleEmailSend(request, env)
 	}
 
 	const artifactsReposMatch = url.pathname.match(
@@ -1036,8 +1034,7 @@ async function routeApi(request: Request, env: MockCloudflareEnv, url: URL) {
 }
 
 export default {
-	async fetch(request: Request, env: MockCloudflareEnv, ctx: ExecutionContext) {
-		void ctx
+	async fetch(request: Request, env: MockCloudflareEnv) {
 		const url = new URL(request.url)
 
 		if (request.method === 'GET' && url.pathname === '/') {
@@ -1079,11 +1076,5 @@ export default {
 	},
 } satisfies ExportedHandler<MockCloudflareEnv>
 
-export {
-	MockCloudflareArtifactsDurableObject,
-	createMockCloudflareArtifactsState,
-} from './mock-artifacts-do.ts'
-export {
-	MockCloudflareEmailMessagesDurableObject,
-	createMockCloudflareEmailState,
-} from './mock-email-messages-do.ts'
+export { MockCloudflareArtifactsDurableObject } from './mock-artifacts-do.ts'
+export { MockCloudflareEmailMessagesDurableObject } from './mock-email-messages-do.ts'

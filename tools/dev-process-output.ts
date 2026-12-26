@@ -5,7 +5,6 @@ type OutputTarget = 'stdout' | 'stderr'
 type BufferedLine = {
 	line: string
 	target: OutputTarget
-	sequence: number
 }
 
 const defaultMaxBufferedLines = 400
@@ -27,7 +26,6 @@ export function createProcessOutputController(options: {
 			: defaultMaxBufferedLines
 
 	let droppedLineCount = 0
-	let nextSequence = 0
 	let didFlushBufferedOutput = false
 	const bufferedLines: Array<BufferedLine> = []
 
@@ -46,11 +44,7 @@ export function createProcessOutputController(options: {
 			droppedLineCount += 1
 		}
 
-		bufferedLines.push({
-			line,
-			target,
-			sequence: nextSequence++,
-		})
+		bufferedLines.push({ line, target })
 	}
 
 	function handleExit(exit: {
@@ -78,9 +72,7 @@ export function createProcessOutputController(options: {
 			)
 		}
 
-		for (const entry of bufferedLines.toSorted(
-			(left, right) => left.sequence - right.sequence,
-		)) {
+		for (const entry of bufferedLines) {
 			getStream(entry.target).write(`${entry.line}\n`)
 		}
 	}

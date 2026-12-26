@@ -79,7 +79,7 @@ type HeroProps = {
 			visual?: ReactNode
 	  }
 	| {
-			layout?: 'split' | 'stack' | 'overlap' | 'stage' | 'panorama'
+			layout: 'stack' | 'overlap' | 'stage' | 'panorama'
 			visual: ReactNode
 	  }
 )
@@ -87,7 +87,7 @@ type HeroProps = {
 /** The page h1 comes from the audience registry so social images match it. */
 export function ForHero(props: HeroProps) {
 	const audience = audienceFor(props.slug)
-	const { layout = 'split' } = props
+	const { layout } = props
 	const copy = (
 		<div
 			css={[
@@ -146,7 +146,7 @@ export function ForHero(props: HeroProps) {
 			</header>
 		)
 	}
-	const split = layout === 'split' || layout === 'stage'
+	const split = layout === 'stage'
 	return (
 		<header
 			css={[

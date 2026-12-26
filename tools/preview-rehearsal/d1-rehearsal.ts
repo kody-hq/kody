@@ -85,15 +85,6 @@ export function resolveRehearsalWorkerName(input: string) {
 	)
 }
 
-/**
- * Workflow concurrency key for a dispatch input. Slug and full worker name
- * lock the same preview. GitHub Actions evaluates `concurrency.group` before
- * jobs run, so the workflow expression prefixes the same way.
- */
-export function rehearsalConcurrencyGroup(input: string) {
-	return `preview-rehearsal-${resolveRehearsalWorkerName(input)}`
-}
-
 function rehearsalDatabaseNames(workerName: string) {
 	assertRehearsalWorkerName(workerName)
 	const names = buildPreviewResourceNames(workerName)

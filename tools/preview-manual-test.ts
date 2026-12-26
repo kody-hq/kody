@@ -27,10 +27,6 @@ export const defaultWaitTimeoutMs = 15 * 60 * 1000
 export const defaultPollIntervalMs = 8_000
 export const defaultRequestTimeoutMs = 10_000
 
-export function previewManualTestUsage(): string {
-	return usageLines.join('\n')
-}
-
 const usageLines = [
 	'Usage: node tools/preview-manual-test.ts [options]',
 	'',
@@ -814,15 +810,6 @@ export function deriveSiblingWorkerUrl(
 	}
 }
 
-function sameOrigin(a: string, b: string | null) {
-	if (!b) return false
-	try {
-		return new URL(a).origin === new URL(b).origin
-	} catch {
-		return false
-	}
-}
-
 export function cookieHeaderFromSetCookie(
 	setCookieValues: ReadonlyArray<string>,
 ): string {
@@ -1459,7 +1446,7 @@ async function loadSnapshot(
 	const comment = await loadPreviewComment(pr.number, deps)
 	const parsed = comment ? parsePreviewComment(comment) : null
 	const workflow = await loadPreviewWorkflow(pr, comment, deps)
-	const previewUrl = options.previewUrl ?? parsed?.previewUrl ?? null
+	const previewUrl = parsed?.previewUrl ?? null
 	const workerName =
 		parsed?.workerName ??
 		(previewUrl ? workerNameFromPreviewUrl(previewUrl) : null)
@@ -1477,13 +1464,7 @@ async function loadSnapshot(
 		(previewUrl && workerName && platformWorkerName
 			? deriveSiblingWorkerUrl(previewUrl, workerName, platformWorkerName)
 			: null)
-	// The CLI must redeem on the same preview the smoke tests, so a `--url`
-	// that overrides the comment's preview ignores the comment's API host.
-	const apiFromComment =
-		parsed?.apiUrl &&
-		(!options.previewUrl || sameOrigin(options.previewUrl, parsed.previewUrl))
-			? parsed
-			: null
+	const apiFromComment = parsed?.apiUrl ? parsed : null
 	const previewWorkerName = previewUrl
 		? workerNameFromPreviewUrl(previewUrl)
 		: null

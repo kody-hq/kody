@@ -99,23 +99,22 @@ export function emailDestinationsQuery(actor: string | null) {
 		meta: { actorKey: actor },
 	})
 }
-function queries(actor: string | null, input: EmailResourceInput) {
-	const { list, messageId } = input
-	return [
-		emailListQuery(actor, list),
-		emailDetailQuery(actor, list.org, messageId),
-	] as const
-}
 export async function loadEmailResources(
 	client: QueryClient,
 	actor: string | null,
 	input: EmailResourceInput,
 ) {
-	const [list, detail] = queries(actor, input)
+	const { list, messageId } = input
 	// Start every independent read before awaiting, including on the server.
 	await Promise.all([
-		client.ensureQueryData({ ...list, revalidateIfStale: true }),
-		client.ensureQueryData({ ...detail, revalidateIfStale: true }),
+		client.ensureQueryData({
+			...emailListQuery(actor, list),
+			revalidateIfStale: true,
+		}),
+		client.ensureQueryData({
+			...emailDetailQuery(actor, list.org, messageId),
+			revalidateIfStale: true,
+		}),
 	])
 }
 export function useEmailResources(

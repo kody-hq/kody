@@ -178,8 +178,6 @@ async function runGlobalpingMeasurement(input: {
 	target: URL
 	fetchImpl: typeof fetch
 	sleep: (ms: number) => Promise<void>
-	pollIntervalMs?: number
-	pollAttempts?: number
 }): Promise<MeasureOutcome> {
 	const { target, fetchImpl, sleep } = input
 	let created: Response
@@ -219,9 +217,8 @@ async function runGlobalpingMeasurement(input: {
 		return { ok: false, reason: 'create returned malformed JSON' }
 	}
 	if (!id) return { ok: false, reason: 'create returned no measurement id' }
-	const pollAttempts = input.pollAttempts ?? 30
-	for (let attempt = 0; attempt < pollAttempts; attempt++) {
-		await sleep(input.pollIntervalMs ?? 1000)
+	for (let attempt = 0; attempt < 30; attempt++) {
+		await sleep(1000)
 		let polled: Response
 		try {
 			polled = await fetchImpl(`${globalpingApi}/${id}`, {

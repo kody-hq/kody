@@ -12,19 +12,11 @@ export type LifecycleGraph = {
 	edges: Array<{ source: string; event: string; target: string; guard: string }>
 }
 
-export function extractMachineGraph(machine: LifecycleMachine, file: string) {
-	return extractMachineGraphSource(
-		machine.id,
-		readFileSync(resolve(file), 'utf8'),
-		file,
-	)
-}
-
-function extractMachineGraphSource(
-	id: string,
-	source: string,
-	file = 'machine.ts',
+export function extractMachineGraph(
+	{ id }: LifecycleMachine,
+	file: string,
 ): LifecycleGraph {
+	const source = readFileSync(resolve(file), 'utf8')
 	const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
 	function fail(node: ts.Node, message: string): never {
 		const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1

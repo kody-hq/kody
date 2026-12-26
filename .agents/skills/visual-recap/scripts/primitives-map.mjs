@@ -29,8 +29,6 @@ const decisionRecordPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/
 
 /**
  * @typedef {{
- *   version: number
- *   groups: Array<{ id: string, name: string }>
  *   primitives: Array<Primitive>
  *   invariants: Array<Primitive>
  * }} PrimitivesMap
@@ -44,8 +42,6 @@ function parsePrimitivesMap(text) {
 	const lines = text.split(/\r?\n/)
 	/** @type {PrimitivesMap} */
 	const map = {
-		version: 1,
-		groups: [],
 		primitives: [],
 		invariants: [],
 	}
@@ -59,9 +55,7 @@ function parsePrimitivesMap(text) {
 
 	function finishCurrent() {
 		if (!current || !('id' in current)) return
-		if (section === 'groups' && 'name' in current) {
-			map.groups.push({ id: current.id, name: current.name })
-		} else if (section === 'primitives') {
+		if (section === 'primitives') {
 			const primitive = /** @type {Primitive} */ (current)
 			primitive.code ??= []
 			primitive.docs ??= []
@@ -77,16 +71,8 @@ function parsePrimitivesMap(text) {
 		listField = null
 	}
 
-	for (const rawLine of lines) {
-		const commentIndex = rawLine.indexOf('#')
-		const line =
-			commentIndex === -1
-				? rawLine
-				: // Keep `#` inside quoted scalars; our map never quotes.
-					/^\s*#/.test(rawLine)
-					? ''
-					: rawLine
-		if (!line.trim()) continue
+	for (const line of lines) {
+		if (!line.trim() || /^\s*#/.test(line)) continue
 
 		const sectionMatch = line.match(/^(groups|primitives|invariants):\s*$/)
 		if (sectionMatch) {
@@ -94,12 +80,6 @@ function parsePrimitivesMap(text) {
 			section = /** @type {'groups' | 'primitives' | 'invariants'} */ (
 				sectionMatch[1]
 			)
-			continue
-		}
-
-		const versionMatch = line.match(/^version:\s+(\d+)\s*$/)
-		if (versionMatch) {
-			map.version = Number(versionMatch[1])
 			continue
 		}
 

@@ -8,7 +8,6 @@ import {
 	usernameFromEmail,
 	type AppAuthUser,
 	type AppMcpOAuthSession,
-	type FetchLike,
 } from '../mcp-oauth-client.ts'
 
 const kodyIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -85,7 +84,7 @@ type PackageCreateCallTool = (
 
 const executeCallTimeoutMs = 180_000
 
-export type PackageCreateConnection = {
+type PackageCreateConnection = {
 	cookieHeader: string
 	oauth?: AppMcpOAuthSession
 	client: { callTool: PackageCreateCallTool }
@@ -137,17 +136,6 @@ export async function createPreviewPackage(input: {
 	cookieHeader?: string
 	oauth?: AppMcpOAuthSession
 	orgSlug?: string | null
-	connect?: (
-		origin: string,
-		user: AppAuthUser,
-		options: {
-			cookieHeader?: string
-			oauth?: AppMcpOAuthSession
-			orgSlug?: string
-		},
-	) => Promise<PackageCreateConnection>
-	pushHeadAhead?: (remote: GitRemoteResult) => Promise<void>
-	fetchImpl?: FetchLike
 }): Promise<PackageCreateReport> {
 	if (isProductionKodyOrigin(input.origin)) {
 		throw new Error('package-create refuses to run against https://kody.codes')
@@ -168,9 +156,11 @@ export async function createPreviewPackage(input: {
 		oauth: input.oauth,
 		...(input.orgSlug ? { orgSlug: input.orgSlug } : {}),
 	}
-	const connection = input.connect
-		? await input.connect(input.origin, user, connectOptions)
-		: await connectAppMcpClient(input.origin, user, connectOptions)
+	const connection: PackageCreateConnection = await connectAppMcpClient(
+		input.origin,
+		user,
+		connectOptions,
+	)
 	try {
 		const params: Record<string, unknown> = {
 			kodyId: input.kodyId,
@@ -194,14 +184,9 @@ export async function createPreviewPackage(input: {
 			},
 		)
 		const created = readCreatedPackage(toolResult)
-		const fetchImpl = input.fetchImpl ?? fetch
 		const username =
 			usernameFromPackageName(created.name, created.kodyId) ??
-			(await usernameFromSession(
-				input.origin,
-				connection.cookieHeader,
-				fetchImpl,
-			))
+			(await usernameFromSession(input.origin, connection.cookieHeader))
 		if (!username) {
 			throw new Error(
 				`Could not derive username from package name ${JSON.stringify(created.name)}.`,
@@ -214,8 +199,7 @@ export async function createPreviewPackage(input: {
 						'packageGetGitRemote did not return a minted remote for --head-ahead.',
 				)
 			}
-			const push = input.pushHeadAhead ?? pushHeadAheadCommit
-			await push(created.remote)
+			await pushHeadAheadCommit(created.remote)
 		}
 		const packagePagePath = `/@${username}/${created.kodyId}`
 		const accountPackagePath = `/account/packages/${created.packageId}`
@@ -244,7 +228,7 @@ type GitAuthorIdentity = {
 	email: string
 }
 
-export type GitRemoteResult = {
+type GitRemoteResult = {
 	package_id: string
 	kody_id: string
 	created?: boolean
@@ -319,12 +303,8 @@ function redactGitOutput(text: string) {
 	return text.replaceAll(/\/\/([^/@\s]+):([^@/\s]+)@/g, '//***:***@')
 }
 
-async function usernameFromSession(
-	origin: string,
-	cookieHeader: string,
-	fetchImpl: FetchLike,
-) {
-	const response = await fetchImpl(`${origin}/session`, {
+async function usernameFromSession(origin: string, cookieHeader: string) {
+	const response = await fetch(`${origin}/session`, {
 		headers: {
 			Accept: 'application/json',
 			Cookie: cookieHeader,

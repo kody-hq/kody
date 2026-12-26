@@ -199,7 +199,6 @@ export function applyIndividualClaSigningComments(
 ): { file: ClaSignersFile; recorded: Array<string> } {
 	let updated = file
 	const recorded: Array<string> = []
-	const recordedLogins = new Set<string>()
 
 	for (const comment of comments) {
 		const result = applyIndividualClaSigningComment({
@@ -209,16 +208,7 @@ export function applyIndividualClaSigningComments(
 			comment: comment.body,
 		})
 		updated = result.file
-		if (result.status !== 'recorded') {
-			continue
-		}
-
-		const login = normalize(result.github)
-		if (recordedLogins.has(login)) {
-			continue
-		}
-		recordedLogins.add(login)
-		recorded.push(result.github)
+		if (result.status === 'recorded') recorded.push(result.github)
 	}
 
 	return { file: updated, recorded }

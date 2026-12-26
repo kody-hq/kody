@@ -50,7 +50,6 @@ export async function writeLocalSiblingDevConfig({
 	port,
 	generatedBasename = 'wrangler-local-dev.generated.json',
 	dropAlwaysRemoteBindings = ['ai'],
-	originEnvPath = path.resolve(path.dirname(configPath), '../worker/.env'),
 }: {
 	configPath: string
 	envName: string
@@ -58,8 +57,8 @@ export async function writeLocalSiblingDevConfig({
 	port: string | undefined
 	generatedBasename?: string
 	dropAlwaysRemoteBindings?: ReadonlyArray<string>
-	originEnvPath?: string
 }) {
+	const originEnvPath = path.resolve(path.dirname(configPath), '../worker/.env')
 	const sourceText = await readFile(configPath, 'utf8')
 	const config = parseJsonc<JsonRecord>(sourceText)
 	const envs = config.env

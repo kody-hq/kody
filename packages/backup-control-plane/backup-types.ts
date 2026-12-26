@@ -56,21 +56,14 @@ export type LogRecord = {
 	event:
 		| 'backup-disabled'
 		| 'backup-failure'
-		| 'backup-unrestorable-statements'
-		| 'backup-stats-legacy-missing'
-		| 'source-size-success'
-		| 'source-size-failure'
 		| 'full-backup-sealed'
 		| 'full-backup-already-sealed'
 		| 'full-backup-seal-skipped'
 		| 'full-backup-seal-failure'
 		| 'full-backup-seal-scan-stopped'
-		| 'restore-drill-started'
 		| 'paced-restore-drill-source-passed'
 		| 'paced-restore-drill-source-failed'
 		| 'ui-run-paced-drill'
-		| 'restore-drill-success'
-		| 'restore-drill-failure'
 		| 'production-restore-safety-export-started'
 		| 'production-restore-safety-export-complete'
 		| 'production-restore-d1-import-started'
@@ -78,12 +71,11 @@ export type LogRecord = {
 		| 'production-restore-complete'
 		| 'production-restore-failure'
 		| 'ui-seal-day'
-		| 'ui-run-drill'
 		| 'ui-restore-prepare'
 		| 'ui-restore-execute'
 		| 'ui-auth-rejected'
 		| 'ui-action-failure'
-	status: 'success' | 'failure' | 'stale-success' | 'disabled'
+	status: 'success' | 'failure' | 'disabled'
 	day?: string
 	instanceId?: string
 	databaseId?: string
@@ -93,14 +85,7 @@ export type LogRecord = {
 	bytes?: number
 	sha256?: string
 	errorCode?: string
-	ageHours?: number
-	sourceBytes?: number
-	maxSourceBytes?: number
 	blobsVerified?: number
 	r2Calls?: number
 	elapsedMs?: number
-	maxStatementBytes?: number
-	oversizedStatementCount?: number
-	attempt?: number
-	maxAttempts?: number
 }

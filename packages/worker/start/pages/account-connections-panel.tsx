@@ -218,20 +218,10 @@ export function useAccountConnections(
 						: page,
 			)
 		},
-		setMessage(next: { text: string; tone: 'error' | 'info' } | null) {
-			setConnectionsMessage(next ?? connectionsMessage)
-		},
-		render() {
-			return renderPanel()
-		},
+		render: renderPanel,
 	}
 
 	function renderPanel() {
-		const onConnectProvider = (providerId: string) =>
-			void connectProvider(providerId)
-		const onDisconnectProvider = (providerId: string) =>
-			void disconnectProvider(providerId)
-		const onSyncDiscordMemberRole = () => void syncDiscordMemberRole()
 		return (
 			<AccountManagementPanel
 				title="Connected accounts"
@@ -321,7 +311,7 @@ export function useAccountConnections(
 												type="button"
 												disabled={connectionsBusy}
 												variant="secondary"
-												onClick={onSyncDiscordMemberRole}
+												onClick={syncDiscordMemberRole}
 											>
 												Sync Discord roles
 											</Button>
@@ -335,7 +325,7 @@ export function useAccountConnections(
 													: 'This connection is your only way to sign in. Set a password or register a passkey first.'
 											}
 											variant="danger"
-											onClick={() => onDisconnectProvider(connection.provider)}
+											onClick={() => disconnectProvider(connection.provider)}
 										>
 											Disconnect
 										</Button>
@@ -362,7 +352,7 @@ export function useAccountConnections(
 									type="button"
 									disabled={connectionsBusy}
 									variant="secondary"
-									onClick={() => onConnectProvider(provider.id)}
+									onClick={() => void connectProvider(provider.id)}
 								>
 									<ProviderIcon providerId={provider.id} />
 									Connect {provider.label}

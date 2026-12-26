@@ -19,15 +19,6 @@ export function healthUrlForOrigin(origin: string) {
 	return `${origin.replace(/\/$/, '')}/health`
 }
 
-export function parsePortFromOrigin(origin: string) {
-	try {
-		const port = Number.parseInt(new URL(origin).port, 10)
-		return Number.isFinite(port) && port > 0 ? port : null
-	} catch {
-		return null
-	}
-}
-
 export async function isWorkerHealthOk(
 	origin: string,
 	options: {

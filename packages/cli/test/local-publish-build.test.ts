@@ -1709,7 +1709,6 @@ test(
 			true,
 		)
 		// Run the separate CI upload step against the same Git tree and public output.
-		const { mkdirSync } = await import('node:fs')
 		const { uploadProviderBuild } = await import('../src/provider-upload.js')
 		const ci = fakeServer()
 		mkdirSync(join(dir, 'dist'))
@@ -1746,7 +1745,6 @@ test(
 
 test('external CI uploads only the declared output for the requested commit', async (t) => {
 	const { uploadProviderBuild } = await import('../src/provider-upload.js')
-	const { mkdirSync, symlinkSync } = await import('node:fs')
 	const { dir, commit } = repo({
 		'package.json': JSON.stringify({
 			name: '@probe/site',

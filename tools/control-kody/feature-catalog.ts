@@ -423,14 +423,10 @@ function classifyRouteKind(routePath: string): RouteKind {
 	) {
 		return 'protocol'
 	}
-	if (
-		routePath.includes('/webhooks/') ||
-		routePath === '/webhooks/stripe' ||
-		routePath.startsWith('/webhooks/')
-	) {
+	if (routePath.includes('/webhooks/')) {
 		return 'webhook'
 	}
-	if (routePath.includes('/raw/') || routePath.endsWith('/raw/$')) return 'raw'
+	if (routePath.includes('/raw/')) return 'raw'
 	if (
 		routePath.endsWith('.png') ||
 		routePath.includes('/icon/') ||
@@ -446,13 +442,7 @@ function classifyRouteKind(routePath: string): RouteKind {
 	}
 	if (routePath.endsWith('.json')) return 'json'
 	if (routePath.endsWith('.md')) return 'markdown'
-	if (
-		routePath.endsWith('.txt') ||
-		routePath.endsWith('.xml') ||
-		routePath === '/robots.txt' ||
-		routePath === '/sitemap.xml' ||
-		routePath === '/llms.txt'
-	) {
+	if (routePath.endsWith('.txt') || routePath.endsWith('.xml')) {
 		return 'feed'
 	}
 	return 'html'
@@ -524,14 +514,11 @@ export function findFeature(
 export function formatRouteInventory(
 	routes: ReadonlyArray<GeneratedRoute>,
 	catalog: ReadonlyArray<Feature> = featureCatalog,
-	filter?: { featureId?: string | null; prefix?: string | null },
+	filter?: { featureId?: string | null },
 ) {
-	const filtered = routes.filter((route) => {
-		if (filter?.featureId && route.featureId !== filter.featureId) return false
-		if (filter?.prefix && !coveragePrefixMatches(filter.prefix, route.path))
-			return false
-		return true
-	})
+	const filtered = routes.filter(
+		(route) => !filter?.featureId || route.featureId === filter.featureId,
+	)
 	const byFeature = new Map<string, Array<GeneratedRoute>>()
 	const unassigned: Array<GeneratedRoute> = []
 	for (const route of filtered) {
@@ -582,7 +569,7 @@ function normalizeNotesRouteRef(raw: string): string {
 	const query = path.indexOf('?')
 	if (query >= 0) path = path.slice(0, query)
 	path = path.replace(/\/$/, '') || '/'
-	path = path
+	return path
 		.replace(/\/@<slug>/g, '/@{$orgSlug}')
 		.replace(/\/@<orgSlug>/g, '/@{$orgSlug}')
 		.replace(/\/@:orgSlug/g, '/@{$orgSlug}')
@@ -590,9 +577,6 @@ function normalizeNotesRouteRef(raw: string): string {
 		.replace(/\/@<username>/g, '/@{$username}')
 		.replace(/\/:([A-Za-z_][\w]*)/g, '/$$$1')
 		.replace(/\/\{([A-Za-z_][\w]*)\}/g, '/$$$1')
-	// `$kodyId` / `:kodyId` already handled; leaf package paths use `$kodyId`
-	path = path.replace(/\/:kodyId\b/g, '/$kodyId')
-	return path
 }
 
 /**
@@ -630,8 +614,7 @@ function notesCoverRequiredPrefix(
 		feature.prefixes.some(
 			(owned) =>
 				coveragePrefixMatches(requiredPrefix, owned) ||
-				coveragePrefixMatches(owned, requiredPrefix) ||
-				owned === requiredPrefix,
+				coveragePrefixMatches(owned, requiredPrefix),
 		),
 	)
 }
@@ -687,7 +670,6 @@ export function checkFeatureCatalog(input: {
 		routeSource: input.routeSource,
 		catalog,
 	})
-	const byPath = new Map(inventory.map((route) => [route.path, route]))
 
 	for (const required of requiredNotesPrefixes) {
 		if (notesCoverRequiredPrefix(catalog, required)) continue
@@ -727,7 +709,6 @@ export function checkFeatureCatalog(input: {
 					.replace('/@{$slug}', '/@{$orgSlug}')
 					.replace('/$slug/', '/{$orgSlug}/')
 				if (inventoryHasRoute(routePaths, alt)) continue
-				if (byPath.has(ref)) continue
 				issues.push({
 					kind: 'unknown-route-ref',
 					id: feature.id,

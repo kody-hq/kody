@@ -24,7 +24,6 @@ export type LiveReloadHub = {
 	/** Serve the SSE stream; sends `hello` with the current build first. */
 	handleEvents: (req: IncomingMessage, res: ServerResponse) => void
 	broadcast: (message: LiveReloadMessage) => void
-	clientCount: () => number
 	close: () => void
 }
 
@@ -54,7 +53,6 @@ export function createLiveReloadHub(input: {
 		broadcast: (message) => {
 			for (const res of clients) send(res, message.event, message.data)
 		},
-		clientCount: () => clients.size,
 		close: () => {
 			clearInterval(keepAlive)
 			for (const res of clients) res.end()

@@ -11,7 +11,7 @@ import {
 import {
 	AccountManagementShell,
 	AccountManagementPanel,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -41,10 +41,9 @@ export function AdminInsightsRoute({
 					gap: spacing.md,
 				}}
 			>
-				<AdminPageHeader
+				<AccountManagementHeader
 					title="Admin insights"
 					description="Aggregated account metadata only. User content stays private."
-					currentHref={pageLocation.href}
 				/>
 				<nav
 					aria-label="Related insights"

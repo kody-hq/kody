@@ -57,7 +57,6 @@ export function isRetryableCloudflareFailure(message: string) {
 		// Cloudflare platform blip (also appears in wrangler stderr without an
 		// HTTP status envelope). Distinct from permanent "Authentication error".
 		/internal authentication error/i.test(message) ||
-		/504 Gateway Timeout/i.test(message) ||
 		/Gateway Timeout/i.test(message) ||
 		message.includes('fetch failed') ||
 		message.includes('ECONNRESET') ||
@@ -94,7 +93,6 @@ const retryableDeployFailurePatterns = [
 	// Preview runtime uploads (~19MB) hit Cloudflare gateway timeouts on
 	// GET .../deployments; production already retries these via wrangler, but
 	// the outer workflow retry must recognize them too (#3512).
-	/504 Gateway Timeout/i,
 	/Gateway Timeout/i,
 	/-> 504\b/i,
 ] as const

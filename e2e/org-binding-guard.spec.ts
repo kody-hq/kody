@@ -5,21 +5,20 @@ import {
 	waitForClientHydration,
 } from './playwright-utils.ts'
 
-const orgSectionApis = [
-	['memories', 'memories'],
-	['memories-export', 'memories'],
-	['workflows', 'workflows'],
-	['webhooks', 'webhooks'],
-	['mcp-servers', 'mcp-servers'],
-	['integrations', 'integrations'],
-	['secret-providers', 'secret-providers'],
-	['email', 'email'],
-	['activity', 'activity'],
-	['waiting', 'waiting'],
-	['secrets', 'secrets'],
-	['jobs', 'jobs'],
-	['connected-agents', 'agents'],
-] as const
+const orgSections = [
+	'memories',
+	'workflows',
+	'webhooks',
+	'mcp-servers',
+	'integrations',
+	'secret-providers',
+	'email',
+	'activity',
+	'waiting',
+	'secrets',
+	'jobs',
+	'agents',
+]
 
 test('an org the person cannot use is a 404 on every section, never their own data', async ({
 	page,
@@ -125,12 +124,12 @@ test('an org the person cannot use is a 404 on every section, never their own da
 		await waitForClientHydration(page)
 	}
 
-	for (const [, section] of orgSectionApis) {
+	for (const section of orgSections) {
 		const denied = await page.goto(`/@${vault}/-/${section}`)
 		expect(denied?.status(), section).toBe(404)
 		await expect(page.getByTestId('not-found-page')).toBeVisible()
 	}
-	for (const [, section] of orgSectionApis) {
+	for (const section of orgSections) {
 		const own = await page.goto(`/@${stranger.username}/-/${section}`)
 		expect(own?.status(), section).toBe(200)
 		await expect(page.getByTestId('not-found-page')).toHaveCount(0)

@@ -417,9 +417,6 @@ const availabilityCss: CSSObject = {
 		{
 			color: colors.error,
 		},
-	'&[data-status="unknown"]': {
-		color: colors.textMuted,
-	},
 }
 
 const suggestionsCss: CSSObject = {

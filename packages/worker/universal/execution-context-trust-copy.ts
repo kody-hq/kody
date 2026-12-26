@@ -11,7 +11,6 @@ import { orgScopedKodyCommand } from './org-copy.ts'
 import {
 	type ExecutionContextGrantSummary,
 	type ExecutionContextPreset,
-	type ExecutionContextSharingLevel,
 	runtimeLabel,
 } from './execution-contexts.ts'
 
@@ -92,35 +91,6 @@ export function optInCopy(input: {
 		checkboxLabel: 'Add it to the end of my fallback chain',
 		chainFullNote:
 			'Your chain is full, so this context will not be added to it.',
-	}
-}
-
-export const sharingLevelLabels: Record<ExecutionContextSharingLevel, string> =
-	{
-		only_me: 'Only me',
-		people: 'Specific people',
-		team: 'Team',
-		org: 'Everyone in an org',
-	}
-
-export function sharingLevelHelp(input: {
-	level: ExecutionContextSharingLevel
-	orgSlug: string
-	team?: string
-}) {
-	switch (input.level) {
-		case 'only_me':
-			return 'Only you can run code here.'
-		case 'people':
-			return `These people, including people outside @${input.orgSlug}, can run code here after opting in.`
-		case 'team':
-			return `Members of team ${input.team ?? '{team}'} in @${input.orgSlug} can run code here after opting in.`
-		case 'org':
-			return `Every member of @${input.orgSlug} can run code here after opting in (not outside collaborators).`
-		default: {
-			const exhaustive: never = input.level
-			return exhaustive
-		}
 	}
 }
 

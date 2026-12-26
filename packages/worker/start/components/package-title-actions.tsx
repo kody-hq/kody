@@ -53,7 +53,6 @@ import {
 	PACKAGE_FOLLOW_PANEL_ID,
 } from '#universal/package-repo-actions.ts'
 import { PackageFollowContext } from './package-follow-context.ts'
-export { type PackageRepoActions } from '#universal/package-repo-actions.ts'
 
 function hasPackageRepoActions(actions: PackageRepoActions | null) {
 	if (!actions) return false
@@ -198,42 +197,51 @@ function FollowControl({ follow }: { follow: PackageRepoFollowAction }) {
 function renderStatusControl(fork: PackageRepoForkAction) {
 	const install = fork.viewerInstall
 	if (install?.listingAhead && install.listingAheadPrompt) {
-		return renderLabeledControl({
-			href: install.listingDiffHref,
-			status: 'outdated',
-			icon: 'link-break',
-			label: 'Fork outdated',
-			tooltip: FORK_OUTDATED_COPY_TOOLTIP,
-			testId: 'package-title-status',
-			copyText: install.listingAheadPrompt,
-			outdated: true,
-			primary: false,
-		})
+		return (
+			<IconControl
+				input={{
+					href: install.listingDiffHref,
+					icon: 'link-break',
+					label: 'Fork outdated',
+					tooltip: FORK_OUTDATED_COPY_TOOLTIP,
+					testId: 'package-title-status',
+					copyText: install.listingAheadPrompt,
+					primary: false,
+				}}
+			/>
+		)
 	}
 	if (install) {
-		return renderLabeledControl({
-			href:
-				getCommunityPackageHrefFromName(install.targetName) ??
-				'/account/packages',
-			status: 'open',
-			icon: 'arrow-up-right',
-			label: OPEN_FORK_LABEL,
-			tooltip: `Open your fork, ${install.targetName}.`,
-			testId: 'package-title-status',
-			primary: true,
-		})
+		return (
+			<IconControl
+				input={{
+					href:
+						getCommunityPackageHrefFromName(install.targetName) ??
+						'/account/packages',
+					icon: 'arrow-up-right',
+					label: OPEN_FORK_LABEL,
+					tooltip: `Open your fork, ${install.targetName}.`,
+					testId: 'package-title-status',
+					primary: true,
+				}}
+			/>
+		)
 	}
-	return renderInstallControl({
-		...fork,
-		icon: 'git-fork',
-		label: FORK_LABEL,
-		tooltip: fork.viewerIsOwner
-			? OWN_PACKAGE_FORK_TOOLTIP
-			: fork.source
-				? READABLE_PACKAGE_FORK_TOOLTIP
-				: OTHER_ACCOUNT_FORK_TOOLTIP,
-		primary: !fork.viewerIsOwner,
-	})
+	return (
+		<InstallControl
+			input={{
+				...fork,
+				icon: 'git-fork',
+				label: FORK_LABEL,
+				tooltip: fork.viewerIsOwner
+					? OWN_PACKAGE_FORK_TOOLTIP
+					: fork.source
+						? READABLE_PACKAGE_FORK_TOOLTIP
+						: OTHER_ACCOUNT_FORK_TOOLTIP,
+				primary: !fork.viewerIsOwner,
+			}}
+		/>
+	)
 }
 
 function renderSetupPromptControl(
@@ -243,15 +251,18 @@ function renderSetupPromptControl(
 	if (install.status !== 'adaptation_required') return null
 	const prompt = install.agentPrompt.trim()
 	if (!prompt) return null
-	return renderLabeledControl({
-		status: null,
-		icon: 'clipboard',
-		label: COPY_SETUP_PROMPT_LABEL,
-		tooltip: 'Copy the prompt that adapts your fork to your account.',
-		testId: 'package-title-copy-setup',
-		copyText: prompt,
-		primary: false,
-	})
+	return (
+		<IconControl
+			input={{
+				icon: 'clipboard',
+				label: COPY_SETUP_PROMPT_LABEL,
+				tooltip: 'Copy the prompt that adapts your fork to your account.',
+				testId: 'package-title-copy-setup',
+				copyText: prompt,
+				primary: false,
+			}}
+		/>
+	)
 }
 
 export const PackageInstallContext = createContext<{
@@ -276,18 +287,6 @@ const emptyInstallContext: NonNullable<
 	inProgress: null,
 	onInstall: () => {},
 }
-function renderInstallControl(input: {
-	icon: IconName
-	label: string
-	tooltip: string
-	loggedIn: boolean
-	loginHref: string
-	trusted: boolean
-	listingId: string | null
-	primary: boolean
-}) {
-	return <InstallControl input={input} />
-}
 function InstallControl({
 	input,
 }: {
@@ -297,22 +296,23 @@ function InstallControl({
 		tooltip: string
 		loggedIn: boolean
 		loginHref: string
-		trusted: boolean
-		listingId: string | null
 		primary: boolean
 	}
 }) {
 	const install = useContext(PackageInstallContext) ?? emptyInstallContext
 	if (install.existingFork && !install.busy) {
-		return renderLabeledControl({
-			href: install.existingFork.href,
-			status: 'open',
-			icon: 'arrow-up-right',
-			label: OPEN_FORK_LABEL,
-			tooltip: `Open your fork, ${install.existingFork.targetName}.`,
-			testId: 'package-title-status',
-			primary: true,
-		})
+		return (
+			<IconControl
+				input={{
+					href: install.existingFork.href,
+					icon: 'arrow-up-right',
+					label: OPEN_FORK_LABEL,
+					tooltip: `Open your fork, ${install.existingFork.targetName}.`,
+					testId: 'package-title-status',
+					primary: true,
+				}}
+			/>
+		)
 	}
 	const inProgress = Boolean(install.inProgress) && !install.busy
 	const spinning = install.busy || inProgress
@@ -325,16 +325,6 @@ function InstallControl({
 
 	const shared = {
 		'data-testid': 'community-detail-install',
-		'data-package-title-status': 'verify',
-		'data-package-title-idle': 'verify',
-		...(input.listingId
-			? { 'data-package-title-listing': input.listingId }
-			: {}),
-		'data-title-idle-label': input.label,
-		'data-title-idle-tooltip': input.tooltip,
-		'data-community-install': '',
-		'data-trusted': input.trusted ? 'true' : 'false',
-		...(inProgress ? { 'data-fork-in-progress': '' } : {}),
 		'aria-label': label,
 		'aria-describedby': statusTooltipId,
 		'aria-busy': spinning ? true : undefined,
@@ -390,31 +380,16 @@ function InstallControl({
 	)
 }
 
-function renderLabeledControl(input: {
-	href?: string | null
-	status: 'open' | 'outdated' | null
-	icon: IconName
-	label: string
-	tooltip: string
-	testId: string
-	copyText?: string
-	outdated?: boolean
-	primary: boolean
-}) {
-	return <IconControl input={input} />
-}
 function IconControl({
 	input,
 }: {
 	input: {
 		href?: string | null
-		status: 'open' | 'outdated' | null
 		icon: IconName
 		label: string
 		tooltip: string
 		testId: string
 		copyText?: string
-		outdated?: boolean
 		primary: boolean
 	}
 }) {
@@ -445,23 +420,10 @@ function IconControl({
 	}
 
 	const tooltipId = input.copyText ? copyTooltipId : statusTooltipId
-	const copyAttrs = input.copyText
-		? {
-				'data-copy-prompt': '',
-				'data-copy-text': input.copyText,
-				'data-copy-tooltip': input.tooltip,
-				...(input.outdated ? { 'data-fork-outdated-copy': '' } : {}),
-			}
-		: {}
-	const statusAttrs = input.status
-		? { 'data-package-title-status': input.status }
-		: {}
 	const shared = {
 		'data-testid': input.testId,
 		'aria-label': input.label,
 		'aria-describedby': tooltipId,
-		...statusAttrs,
-		...copyAttrs,
 	}
 	const children = (
 		<>

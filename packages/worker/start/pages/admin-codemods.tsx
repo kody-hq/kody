@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import {
 	useCallback,
@@ -44,7 +43,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import {
 	renderCodemodItemsTable,
@@ -334,7 +333,6 @@ export function AdminCodemodsPage(props: {
 	}
 	function handleRunSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
-		if (!(event.currentTarget instanceof HTMLFormElement)) return
 		if (!selectedCodemodId) {
 			setFeedback({ tone: 'error', message: 'Select a codemod first.' })
 			return
@@ -352,10 +350,8 @@ export function AdminCodemodsPage(props: {
 		})
 	}
 	const currentHref = props.currentHref
-	const pending = false
-	const status: string = 'ready'
 	const isRunning = runPhase === 'running'
-	const canMutate = !isRunning && status === 'ready'
+	const canMutate = !isRunning
 	const applyConfirmActive =
 		pendingConfirmKey === getConfirmKey('apply', selectedCodemodId)
 	const revertFormConfirmActive =
@@ -365,16 +361,11 @@ export function AdminCodemodsPage(props: {
 			ref={trackLifetime}
 			layout="list"
 			currentHref={currentHref}
-			busy={pending}
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Admin codemods"
 				description="Scan, dry-run, apply, and revert package codemods across the fleet."
-				currentHref={currentHref}
 			/>
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading package codemods…" />
-			) : null}
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>
 					{message}
@@ -412,8 +403,6 @@ export function AdminCodemodsPage(props: {
 									value={selectedCodemodId}
 									disabled={!canMutate}
 									onChange={(event) => {
-										if (!(event.currentTarget instanceof HTMLSelectElement))
-											return
 										setSelectedCodemodId(event.currentTarget.value)
 									}}
 								>
@@ -430,8 +419,6 @@ export function AdminCodemodsPage(props: {
 									value={selectedMode}
 									disabled={!canMutate}
 									onChange={(event) => {
-										if (!(event.currentTarget instanceof HTMLSelectElement))
-											return
 										const next = event.currentTarget.value
 										for (const mode of runModes) {
 											if (mode === next) {
@@ -456,8 +443,6 @@ export function AdminCodemodsPage(props: {
 									value={userIdsFilter}
 									disabled={!canMutate}
 									onInput={(event) => {
-										if (!(event.currentTarget instanceof HTMLInputElement))
-											return
 										setUserIdsFilter(event.currentTarget.value)
 									}}
 								/>
@@ -470,8 +455,6 @@ export function AdminCodemodsPage(props: {
 									value={packageIdsFilter}
 									disabled={!canMutate}
 									onInput={(event) => {
-										if (!(event.currentTarget instanceof HTMLInputElement))
-											return
 										setPackageIdsFilter(event.currentTarget.value)
 									}}
 								/>
@@ -486,8 +469,6 @@ export function AdminCodemodsPage(props: {
 										value={revertOfRunId}
 										disabled={!canMutate}
 										onInput={(event) => {
-											if (!(event.currentTarget instanceof HTMLInputElement))
-												return
 											setRevertOfRunId(event.currentTarget.value)
 										}}
 									/>

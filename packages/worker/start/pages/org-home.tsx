@@ -199,7 +199,7 @@ function renderStep(input: {
 	icon: IconName
 	title: string
 	body: string
-	action: ReactNode | null
+	action: ReactNode
 }) {
 	return (
 		<li css={stepCss}>
@@ -209,7 +209,7 @@ function renderStep(input: {
 			<div css={stepCopyCss}>
 				<h3 css={stepTitleCss}>{input.title}</h3>
 				<p css={stepBodyCss}>{input.body}</p>
-				{input.action ? <div>{input.action}</div> : null}
+				<div>{input.action}</div>
 			</div>
 		</li>
 	)

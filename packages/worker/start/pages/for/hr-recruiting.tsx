@@ -552,12 +552,6 @@ const sheetCss: CSSObject = {
 }
 const marcoCss: CSSObject = {
 	fontWeight: 650,
-	'& span': {
-		display: 'block',
-		height: '2.4rem',
-		borderBottom:
-			'1px solid light-dark(oklch(0.7 0.02 350), oklch(0.5 0.02 350))',
-	},
 }
 const reviewCopyCss: CSSObject = {
 	display: 'grid',

@@ -13,7 +13,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	accountActionsCss,
 } from './account-management-components.tsx'
 import { AdminAccountDeletionSummaryList } from './admin-account-deletion-summary.tsx'
@@ -51,10 +51,9 @@ export function AdminAccountDeletionApprovalPage(props: {
 
 	return (
 		<AccountManagementShell layout="detail" currentHref={props.currentHref}>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Delete account"
 				description="Review this account, then approve the hard delete. Nothing is removed until you approve."
-				currentHref={props.currentHref}
 			/>
 			<AccountManagementPanel title="Account">
 				{approval.status === 'missing' ? (

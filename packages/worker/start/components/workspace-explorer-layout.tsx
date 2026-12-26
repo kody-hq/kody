@@ -287,9 +287,7 @@ export function WorkspaceExplorerLayout({
 								left: 0,
 								top: 0,
 								bottom: 0,
-								width,
 								maxWidth: 'calc(100% - 8px)',
-								borderInlineEnd: `1px solid ${colors.border}`,
 								borderRadius: '0 8px 8px 0',
 								boxShadow: flyout ? '4px 0 16px #0000000d' : '4px 0 16px #0000',
 								'@media (prefers-color-scheme: dark)': {

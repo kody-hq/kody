@@ -10,13 +10,6 @@ import { entitlementResources } from './plans.ts'
 import { onboardingChecklistItems } from './onboarding-process.ts'
 import { waitingFirstUseIds } from './waiting.ts'
 
-export {
-	onboardingFunnelStageLabels,
-	sanitizeFunnelClientId,
-	sanitizeMcpConnectErrorClass,
-	sanitizeOnboardingFunnelPlan,
-} from './onboarding-funnel-point.ts'
-
 const fixedWaitingCardIds = new Set([
 	'verify-email',
 	'secret-expired',

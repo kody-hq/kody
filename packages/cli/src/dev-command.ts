@@ -150,7 +150,6 @@ export async function runDevServe(input: {
 	port?: number
 	appBasePath?: string
 	allowPrivateNetwork?: boolean
-	passthroughHosts?: ReadonlyArray<string>
 	/** Inject the live-reload client into HTML responses (default true). */
 	liveReload?: boolean
 	/** Warn when one request runs longer than this (ms); 0 turns it off. */
@@ -236,11 +235,9 @@ export async function runDevServe(input: {
 			appBasePath: input.appBasePath,
 			...(input.auth.org ? { org: input.auth.org } : {}),
 			...(input.auth.depResolve ? { depResolve: input.auth.depResolve } : {}),
-			...(input.passthroughHosts?.length
-				? { passthroughHosts: input.passthroughHosts }
-				: input.auth.passthroughHosts?.length
-					? { passthroughHosts: input.auth.passthroughHosts }
-					: {}),
+			...(input.auth.passthroughHosts?.length
+				? { passthroughHosts: input.auth.passthroughHosts }
+				: {}),
 			allowPrivateNetwork: input.allowPrivateNetwork,
 			liveReload: input.liveReload ?? true,
 			...(input.cpuLimitMs !== undefined
@@ -1521,5 +1518,3 @@ export async function removeOwnedReadyFile(
 		// Missing or unreadable — nothing to clean up.
 	}
 }
-
-void (null as unknown as PackageAppDevServer)

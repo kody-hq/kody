@@ -2,7 +2,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
-import {} from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	backupBlobKey,
 	backupStagingSchemaVersion,

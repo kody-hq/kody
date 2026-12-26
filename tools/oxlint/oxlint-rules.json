@@ -41,7 +41,6 @@
 		"kody-custom/enforce-import-boundaries": "error",
 		"kody-custom/page-reads-start-in-loader": "error",
 		"kody-custom/user-meter-budget-check-via-helper": "error",
-		"kody-custom/no-example-identifier": "error",
 		"kody-custom/no-inline-type-only-import": "error",
 		"kody-custom/no-isolate-promise-memo": "error",
 		"kody-custom/no-literal-frame-src": "error",

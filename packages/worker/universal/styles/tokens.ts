@@ -19,11 +19,9 @@ export const colors = {
 	fieldBorder: 'var(--color-field-border)',
 	danger: 'var(--color-danger)',
 	dangerHover: 'var(--color-danger-hover)',
-	onDanger: 'var(--color-on-danger)',
 	warning: 'var(--color-warning)',
 	warningText: 'var(--color-warning-text)',
 	error: 'var(--color-danger)',
-	errorHover: 'var(--color-danger-hover)',
 	/**
 	 * Fixed white plate behind uploaded / third-party logos so dark marks
 	 * (GitHub, monochrome SVGs) stay readable in dark mode and colorful

@@ -303,8 +303,7 @@ jobs:
             })
             const headSha = pull.data.head.sha
 
-            // Mirror tools/ci/cla-workflow-events.ts pickClaRerunCandidate /
-            // claRerunEventOrder: check runs on pull_request_target; ignore
+            // The check runs on pull_request_target; ignore
             // skipped dual-trigger / closed-only runs so we re-run the real check.
             async function latestClaRun() {
               const runs = await github.rest.actions.listWorkflowRuns({

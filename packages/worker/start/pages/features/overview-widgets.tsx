@@ -61,13 +61,7 @@ function controlButton(options: {
 			variant={options.pressed ? 'primary' : 'secondary'}
 			key={options.label}
 			type="button"
-			aria-pressed={
-				options.pressed === undefined
-					? undefined
-					: options.pressed
-						? 'true'
-						: 'false'
-			}
+			aria-pressed={options.pressed}
 			onClick={options.onPress}
 		>
 			{options.label}

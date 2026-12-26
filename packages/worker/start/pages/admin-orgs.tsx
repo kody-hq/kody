@@ -41,7 +41,7 @@ import {
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountManagementMessage,
-	AdminPageHeader,
+	AccountManagementHeader,
 	MetadataGrid,
 	TimestampValue,
 } from './account-management-components.tsx'
@@ -624,10 +624,9 @@ export function AdminOrgsPage(props: {
 	}
 	return (
 		<AccountManagementShell layout="list" currentHref={props.currentHref}>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Organizations"
 				description="Review organization plans, seats, credits, budgets, and lifecycle state."
-				currentHref={props.currentHref}
 			/>
 			<AdminFileStorageQuota />
 			<RecordTable
@@ -767,10 +766,9 @@ export function AdminOrgDetailPage(props: {
 	const isDeleted = Boolean(softDelete?.deletedAt)
 	return (
 		<AccountManagementShell layout="detail" currentHref={props.currentHref}>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title={org.displayName || `@${org.slug}`}
 				description={`@${org.slug} · ${org.kind === 'personal' ? 'Personal organization' : 'Team organization'}`}
-				currentHref={props.currentHref}
 			/>
 			{softDelete?.deletedAt ? (
 				<AccountManagementMessage tone="error">

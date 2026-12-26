@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest'
 import {
-	resolveOrgChooserMode,
 	workspaceScopeActionLabel,
 	workspaceScopeAgentNote,
 	workspaceScopeKind,
@@ -24,43 +23,4 @@ test('workspace scope labels keep personal/team and create-flow verbs clear', ()
 	expect(workspaceScopeAgentNote({ slug: 'acme', kind: 'team' })).toContain(
 		'cannot be moved',
 	)
-})
-
-test('org chooser preselects, hides a sole org, and disables a fixed org', () => {
-	expect(
-		resolveOrgChooserMode({
-			orgCount: 1,
-			selectedSlug: 'jane',
-			fixedSlug: null,
-			signedIn: true,
-		}),
-	).toEqual({ kind: 'hidden', slug: 'jane' })
-
-	expect(
-		resolveOrgChooserMode({
-			orgCount: 3,
-			selectedSlug: 'acme',
-			fixedSlug: null,
-			signedIn: true,
-		}),
-	).toEqual({
-		kind: 'picker',
-		selectedSlug: 'acme',
-		disabled: false,
-		disabledReason: null,
-	})
-
-	const fixed = resolveOrgChooserMode({
-		orgCount: 3,
-		selectedSlug: 'acme',
-		fixedSlug: 'acme',
-		signedIn: true,
-		fixedReason: 'This agent connection was started for @acme.',
-	})
-	expect(fixed).toEqual({
-		kind: 'picker',
-		selectedSlug: 'acme',
-		disabled: true,
-		disabledReason: 'This agent connection was started for @acme.',
-	})
 })

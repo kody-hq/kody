@@ -25,10 +25,8 @@ export function filterAccountJobs<Job extends FilterableAccountJob>(
 	input: {
 		view: AccountJobsViewFilter
 		search: string
-		nowMs?: number
 	},
 ): Array<Job> {
-	const nowMs = input.nowMs ?? Date.now()
 	return jobs.filter((job) => {
 		if (input.view !== 'all') {
 			const active = isActiveAccountJob(job)

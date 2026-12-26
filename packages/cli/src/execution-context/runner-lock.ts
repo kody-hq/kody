@@ -249,7 +249,6 @@ export function describeHolder(holder: RunnerLockHolder) {
 export async function otherLocalDaemons(input: {
 	ecid: string
 	listProcesses?: () => Promise<Array<{ pid: number; cmd?: string }>>
-	exclude?: Array<number>
 }) {
 	let processes: Array<{ pid: number; cmd?: string }>
 	try {
@@ -257,7 +256,7 @@ export async function otherLocalDaemons(input: {
 	} catch {
 		return []
 	}
-	const skip = new Set([process.pid, process.ppid, ...(input.exclude ?? [])])
+	const skip = new Set([process.pid, process.ppid])
 	return processes.filter(
 		(entry) =>
 			!skip.has(entry.pid) &&

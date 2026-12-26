@@ -50,7 +50,7 @@ import {
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import { RecordTableSearch } from './record-table.tsx'
 import { Input } from '../components/input.tsx'
@@ -468,10 +468,9 @@ export function AdminProviderMarksRoute({
 			currentHref={currentHref}
 			busy={actionState !== 'idle'}
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Admin provider marks"
 				description="Operator-owned brand marks for saved integrations. Open a letter, pick a mark, and edit it in that group. Login and onboarding keep their inline icons."
-				currentHref={currentHref}
 			/>
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>

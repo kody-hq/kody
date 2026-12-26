@@ -52,15 +52,9 @@ export async function deliverOpsChannel(input: {
 	try {
 		switch (input.channel) {
 			case 'email': {
-				const oldReminderFooter = `\n\nStatus page: ${page.url}`
-				const body =
-					page.kind === 'incident_reminder' &&
-					page.body.endsWith(oldReminderFooter)
-						? page.body.slice(0, -oldReminderFooter.length)
-						: page.body
 				const email = composeStatusEmail({
 					subject: page.title,
-					bodyMarkdown: page.emailBodyMarkdown ?? body,
+					bodyMarkdown: page.emailBodyMarkdown ?? page.body,
 					statusPageUrl: page.url,
 					appBaseUrl: env.PRIMARY_ORIGIN,
 					...(page.kind === 'sentry' ? { linkLabel: 'Open in Sentry' } : {}),

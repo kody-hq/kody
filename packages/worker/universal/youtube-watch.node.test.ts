@@ -10,7 +10,6 @@ import {
 	youtubeNocookieEmbedUrl,
 	youtubeStartSeconds,
 	youtubeThumbPath,
-	youtubeWatchHref,
 } from './youtube-watch.ts'
 
 const videoId = 'QA0xYMAMjEg'
@@ -103,11 +102,7 @@ test('allowlist merge includes playlist, extra ids, and YouTube hrefs', () => {
 		mergeYoutubeWatchAllowlist({
 			playlistVideoIds: [videoId],
 			extraVideoIds: ['dQw4w9wgvcQ'],
-			hrefs: [
-				youtubeWatchHref('oHg5SJYRHA0'),
-				`https://youtu.be/${videoId}`,
-				null,
-			],
+			hrefs: ['/?youtubeId=oHg5SJYRHA0', `https://youtu.be/${videoId}`, null],
 		}),
 	).toEqual([videoId, 'dQw4w9wgvcQ', 'oHg5SJYRHA0'])
 	expect(

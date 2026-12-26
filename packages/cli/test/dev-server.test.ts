@@ -476,7 +476,7 @@ test('sweepStaleDevDirs reaps dirs of dead owners and legacy orphans only', asyn
 			undefined,
 			3_600_000,
 		)
-		const legacyFresh = await make('kody-dev-legacy-fresh')
+		await make('kody-dev-legacy-fresh')
 		const killed: Array<number> = []
 		const result = await sweepStaleDevDirs({
 			tmp,
@@ -518,7 +518,6 @@ test('sweepStaleDevDirs reaps dirs of dead owners and legacy orphans only', asyn
 			'kody-dev-legacy-fresh',
 			'kody-dev-live',
 		])
-		void legacyFresh
 	} finally {
 		await rm(tmp, { recursive: true, force: true, maxRetries: 10 })
 	}

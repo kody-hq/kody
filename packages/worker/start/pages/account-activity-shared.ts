@@ -11,16 +11,6 @@ import type {
 } from '#universal/loader-data.ts'
 import { colors } from '#universal/styles/tokens.ts'
 
-export {
-	activityEmptyLabel,
-	buildActivitySearch,
-	readAccountActivityRanOnFilter as readRanOnFilter,
-	readAccountActivityStatusFilter as readStatusFilter,
-	readAccountActivitySurfaceFilter as readSurfaceFilter,
-	readAccountActivityTriageFilter as readTriageFilter,
-	readAccountActivityViewFilter as readViewFilter,
-} from '#universal/account-activity-filters.ts'
-
 export const activityErrorReviewPrompt = [
 	'Look at my open Kody activity errors.',
 	'Start with runSummary, then runList for open errors, and runGet on the ones that matter.',

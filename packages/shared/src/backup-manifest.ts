@@ -161,7 +161,3 @@ export function canonicalBackupManifestPayload(
 ): string {
 	return canonicalJsonStringify(payload)
 }
-
-export function serializeBackupManifest(manifest: BackupManifest): string {
-	return `${canonicalJsonStringify(manifest)}\n`
-}

@@ -209,29 +209,6 @@ export function bindSourceDatabase(
 	}
 }
 
-export function resolveSourceDatabase(
-	env: BackupEnvironment,
-	selector: string | null | undefined,
-): SourceDatabase {
-	const sources = configuredSourceDatabases(env)
-	if (selector === null || selector === undefined || selector.trim() === '') {
-		return primarySourceDatabase(env)
-	}
-	const requested = selector.trim()
-	const match = sources.find(
-		(source) =>
-			source.name === requested ||
-			source.id.toLowerCase() === requested.toLowerCase(),
-	)
-	if (!match) {
-		throw new BackupError(
-			'unknown-source-database',
-			`source database ${requested} is not configured`,
-		)
-	}
-	return match
-}
-
 export function assertConfiguredIdentity(env: BackupEnvironment): void {
 	if (
 		!CLOUDFLARE_ID_PATTERN.test(env.SOURCE_ACCOUNT_ID) ||
