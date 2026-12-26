@@ -207,12 +207,31 @@ export function ChatActorProvider({
 	snapshot: Pick<ChatSnapshot, 'self' | 'participants'>
 	children: ReactNode
 }) {
-	const actors = useMemo(() => {
-		const byId = new Map([[self.id, self]])
-		for (const { actor } of participants) byId.set(actor.id, actor)
-		return byId
-	}, [participants, self])
+	const actors = useSameEntries(
+		useMemo(() => {
+			const byId = new Map([[self.id, self]])
+			for (const { actor } of participants) byId.set(actor.id, actor)
+			return byId
+		}, [participants, self]),
+	)
 	return <RoomActors value={actors}>{children}</RoomActors>
+}
+
+// The roster is a new list on every heartbeat, usually around the same
+// people. A lookup with the same entries keeps its identity, so only a real
+// change re-renders the rows that read it.
+export function useSameEntries<Key, Value>(next: Map<Key, Value>) {
+	const [kept, keep] = useState(next)
+	if (
+		kept === next ||
+		(kept.size === next.size &&
+			[...next].every(
+				([key, value]) => kept.has(key) && kept.get(key) === value,
+			))
+	)
+		return kept
+	keep(next)
+	return next
 }
 
 export function Avatar({

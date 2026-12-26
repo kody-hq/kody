@@ -23,7 +23,9 @@ export function WorkspaceGallery({
 	renderIcon,
 	renderPreview,
 	pointerHover = true,
+	emptyFolder = <WorkspaceEmptyFolder />,
 }: {
+	emptyFolder?: ReactNode
 	files: Array<FileMetadata>
 	orgSlug: string
 	itemHref?: (id: string) => string
@@ -91,7 +93,7 @@ export function WorkspaceGallery({
 		setSelectedId(file.id)
 		onSelect?.(file.id)
 	}
-	if (!files.length) return <WorkspaceEmptyFolder />
+	if (!files.length) return emptyFolder
 	return (
 		<section
 			aria-label="Workspace gallery"

@@ -11,10 +11,12 @@ import {
 	listOrganizationsForPerson,
 	listPendingInvitesForPerson,
 	listOrgsForPerson,
+	liveGrantForPersonSql,
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
 	loadOrgBindingForSlug,
 	PersonalOrgBindingMissingError,
+	savePersonOrgOrder,
 } from './repo.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -313,6 +315,65 @@ test('listOrganizationsForPerson marks a minted personal org id as personal', as
 		{ slug: 'nova', personal: true },
 		{ slug: 'alpha', personal: false },
 	])
+})
+
+test('listOrganizationsForPerson follows the saved tile order by org id', async () => {
+	const db = await createDb()
+	const stableUserId = testStableUserIdFromEmail('lin@example.com')
+	await provisionPersonalOrg(db, {
+		stableUserId,
+		username: 'lin',
+		createdAt: '2026-01-02T00:00:00.000Z',
+	})
+	const at = '2026-01-02T00:00:00.000Z'
+	const orgs = [
+		['a'.repeat(64), 'alpha'],
+		['b'.repeat(64), 'bravo'],
+		['c'.repeat(64), 'charlie'],
+		['f'.repeat(64), 'foreign'],
+	] as const
+	for (const [id, slug] of orgs) {
+		await db
+			.prepare(
+				`INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
+				 VALUES (?, ?, NULL, ?, ?)`,
+			)
+			.bind(id, slug, at, at)
+			.run()
+		if (slug === 'foreign') continue
+		await db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, 'member', ?)`,
+			)
+			.bind(id, stableUserId, at)
+			.run()
+	}
+	const slugs = async () =>
+		(await listOrganizationsForPerson(db, stableUserId)).map((org) => org.slug)
+	expect(await slugs()).toEqual(['lin', 'alpha', 'bravo', 'charlie'])
+
+	// Unknown and non-member slugs are dropped; the rest follow by slug.
+	await expect(
+		savePersonOrgOrder(db, {
+			personId: stableUserId,
+			slugs: ['charlie', 'foreign', 'missing', 'charlie'],
+			now: at,
+		}),
+	).resolves.toBe(1)
+	expect(await slugs()).toEqual(['lin', 'charlie', 'alpha', 'bravo'])
+
+	await savePersonOrgOrder(db, {
+		personId: stableUserId,
+		slugs: ['bravo', 'charlie', 'alpha'],
+		now: at,
+	})
+	// A rename keeps the place: the order is stored by id.
+	await db
+		.prepare(`UPDATE orgs SET slug = 'bravissimo' WHERE id = ?`)
+		.bind('b'.repeat(64))
+		.run()
+	expect(await slugs()).toEqual(['lin', 'bravissimo', 'charlie', 'alpha'])
 })
 
 test('listOrganizationsForPerson puts the signup organization first and includes grant-only orgs', async () => {
@@ -622,4 +683,203 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 		.run()
 	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
 	expect((await listOrgsForPerson(db, ada)).map((org) => org.id)).toEqual([ada])
+})
+
+const productionGrantIndexes = `
+	CREATE INDEX IF NOT EXISTS grants_live_resource ON grants (org_id, resource_type, resource_id)
+	WHERE deleted_at IS NULL;
+	CREATE INDEX IF NOT EXISTS grants_subject ON grants (subject_type, subject_id)
+	WHERE deleted_at IS NULL;
+	CREATE INDEX IF NOT EXISTS chat_grants_org ON chat_grants (org_id);
+	CREATE INDEX IF NOT EXISTS chat_grants_subject ON chat_grants (subject_type, subject_id)
+	WHERE deleted_at IS NULL;
+`
+
+test('loadOrgBindingForSlug reads only the grants of the org it names', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries })
+	await ensureOrgsTestSchema(db)
+	sqlite.exec(productionGrantIndexes)
+	queries.length = 0
+
+	await loadOrgBindingForSlug(
+		db,
+		testStableUserIdFromEmail('viewer@example.com'),
+		'acme',
+	)
+
+	expect(queries).toHaveLength(1)
+	const sql = queries[0]!
+	const bindings = Array.from(sql.matchAll(/\?/g), () => 'fixture')
+	const plan = sqlite
+		.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+		.all(...bindings)
+		.map((row) => row['detail'])
+		.join('\n')
+	expect(plan).toContain('SEARCH g USING INDEX grants_live_resource (org_id=?)')
+	expect(plan).toContain('SEARCH g USING INDEX chat_grants_org (org_id=?)')
+	expect(plan).not.toMatch(/\bSCAN\b|all_grants|AUTOMATIC/)
+})
+
+test('the live grant check finds the same orgs as the all_grants view', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const db = createD1FromSqlite(sqlite)
+	await ensureOrgsTestSchema(db)
+	const now = '2026-01-04T00:00:00.000Z'
+	const past = '2020-01-01T00:00:00.000Z'
+	const viewer = 'viewer'
+	const orgs: Array<string> = []
+	const insertOrg = sqlite.prepare(
+		`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+	)
+	const insertGrant = sqlite.prepare(
+		`INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, deleted_at, expires_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'use', 'owner', ?, ?, ?, ?)`,
+	)
+	const insertChatGrant = sqlite.prepare(
+		`INSERT INTO chat_grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, deleted_at, expires_at
+		) VALUES (?, ?, 'chat', ?, ?, ?, 'use', 'owner', ?, ?, ?, ?)`,
+	)
+	sqlite.exec(`
+		INSERT INTO teams (id, org_id, slug, name, created_at, updated_at, deleted_at) VALUES
+			('team-live', 'org-team', 'a', 'A', '${now}', '${now}', NULL),
+			('team-gone', 'org-team-gone', 'b', 'B', '${now}', '${now}', '${now}'),
+			('team-left', 'org-team-left', 'c', 'C', '${now}', '${now}', NULL),
+			('team-elsewhere', 'org-other', 'd', 'D', '${now}', '${now}', NULL);
+		INSERT INTO team_members (team_id, user_id, created_at, deleted_at) VALUES
+			('team-live', '${viewer}', '${now}', NULL),
+			('team-gone', '${viewer}', '${now}', NULL),
+			('team-left', '${viewer}', '${now}', '${now}'),
+			('team-elsewhere', '${viewer}', '${now}', NULL);
+		INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
+			('org-all-members', '${viewer}', 'member', '${now}');
+		INSERT INTO saved_packages (id, user_id, deleted_at) VALUES
+			('pkg-live', 'org-package', NULL),
+			('pkg-gone', 'org-package-gone', '${now}'),
+			('pkg-moved', 'org-other', NULL);
+		INSERT INTO chat_rooms (org_id, id, name, kind, created_by, direct_user_id, created_at, deleted_at) VALUES
+			('org-room', 'room', 'r', 'room', 'owner', NULL, '${now}', NULL),
+			('org-room-gone', 'room', 'r', 'room', 'owner', NULL, '${now}', '${now}'),
+			('org-direct', 'room', 'r', 'direct', 'owner', '${viewer}', '${now}', NULL),
+			('org-direct-other', 'room', 'r', 'direct', 'owner', 'someone', '${now}', NULL),
+			('org-chat-in-grants-live', 'room', 'r', 'room', 'owner', NULL, '${now}', NULL);
+	`)
+	const grant = (
+		org: string,
+		input: {
+			type?: string
+			resource?: string
+			subjectType?: string
+			subject?: string
+			deletedAt?: string
+			expiresAt?: string
+			chat?: boolean
+		} = {},
+	) => {
+		if (!orgs.includes(org)) {
+			orgs.push(org)
+			insertOrg.run(org, org, now, now)
+		}
+		const subjectType = input.subjectType ?? 'user'
+		const subject = input.subject ?? viewer
+		const deletedAt = input.deletedAt ?? null
+		const expiresAt = input.expiresAt ?? null
+		const id = `grant-${org}-${orgs.length}-${Math.random()}`
+		if (input.chat) {
+			insertChatGrant.run(
+				id,
+				org,
+				input.resource ?? 'room',
+				subjectType,
+				subject,
+				now,
+				now,
+				deletedAt,
+				expiresAt,
+			)
+			return
+		}
+		insertGrant.run(
+			id,
+			org,
+			input.type ?? 'job',
+			input.resource ?? 'job-1',
+			subjectType,
+			subject,
+			now,
+			now,
+			deletedAt,
+			expiresAt,
+		)
+	}
+	grant('org-direct-grant')
+	grant('org-revoked', { deletedAt: now })
+	grant('org-expired', { expiresAt: past })
+	grant('org-unexpired', { expiresAt: '2999-01-01T00:00:00.000Z' })
+	grant('org-someone-else', { subject: 'someone' })
+	grant('org-profile', { subjectType: 'profile' })
+	grant('org-all-members', {
+		subjectType: 'org',
+		subject: 'org-all-members',
+	})
+	grant('org-team', { subjectType: 'team', subject: 'team-live' })
+	grant('org-team-gone', { subjectType: 'team', subject: 'team-gone' })
+	grant('org-team-left', { subjectType: 'team', subject: 'team-left' })
+	grant('org-team-elsewhere', {
+		subjectType: 'team',
+		subject: 'team-elsewhere',
+	})
+	grant('org-package', { type: 'package', resource: 'pkg-live' })
+	grant('org-app', { type: 'app', resource: 'pkg-missing' })
+	grant('org-package-gone', { type: 'package', resource: 'pkg-gone' })
+	grant('org-package-moved', { type: 'package', resource: 'pkg-moved' })
+	grant('org-room', { chat: true })
+	grant('org-room-gone', { chat: true })
+	grant('org-room-missing', { chat: true })
+	grant('org-room-revoked', { chat: true, deletedAt: now })
+	grant('org-direct', { chat: true })
+	grant('org-direct-other', { chat: true })
+	grant('org-room-team', {
+		chat: true,
+		subjectType: 'team',
+		subject: 'team-live',
+	})
+	// A chat row in the general table is outside the view.
+	grant('org-chat-in-grants', { type: 'chat', resource: 'room' })
+	// The same with a live room: only the arm's own filter keeps it out.
+	grant('org-chat-in-grants-live', { type: 'chat', resource: 'room' })
+	insertOrg.run('org-empty', 'org-empty', now, now)
+
+	const liveGrant = liveGrantForPersonSql('o.id', viewer)
+	const [general = ''] = liveGrant.sql.split(' UNION ALL ')
+	// The query as it read the view: one arm, without the view's own filter.
+	const tableFilter = "AND g.resource_type <> 'chat'\n"
+	expect(general).toContain('FROM grants g')
+	expect(general).toContain(tableFilter)
+	const viewSql = general
+		.replace('FROM grants g', 'FROM all_grants g')
+		.replace(tableFilter, '')
+	const orgsWith = (sql: string, binds: Array<string>) =>
+		sqlite
+			.prepare(`SELECT o.id FROM orgs o WHERE EXISTS (${sql}) ORDER BY o.id`)
+			.all(...binds)
+			.map((row) => row['id'])
+
+	const fromTables = orgsWith(liveGrant.sql, liveGrant.binds)
+	expect(fromTables).toEqual(
+		orgsWith(viewSql, liveGrant.binds.slice(0, liveGrant.binds.length / 2)),
+	)
+	expect(fromTables).toEqual([
+		'org-direct',
+		'org-direct-grant',
+		'org-package',
+		'org-room',
+		'org-team',
+		'org-unexpired',
+	])
 })

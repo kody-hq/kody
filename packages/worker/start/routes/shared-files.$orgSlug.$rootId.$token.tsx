@@ -25,6 +25,7 @@ import { WorkspacePresentationView } from '../pages/workspace-presentation-view.
 import { SyncedPageBlock } from '../pages/synced-page-block.tsx'
 import { WorkspaceWorkbookGrid } from '../pages/lazy-workspace-workbook-grid.tsx'
 import { parseUuid } from '#universal/uuid.ts'
+import { fileIdSchema } from '#universal/files.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
 import {
@@ -41,7 +42,7 @@ import {
 	workspaceMarkdownCss,
 	workspaceProse,
 } from '../pages/workspace-prose.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+import { spacing, typography } from '#universal/styles/tokens.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { documentHead } from '../components/document-head.ts'
 const PageEditor = lazy(() =>
@@ -53,11 +54,22 @@ const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
 /** A damaged link must fail, never open a different page of the share. */
+const damagedId = 'damaged'
 function searchUuid(value: unknown) {
 	if (value === undefined) return
-	const id = parseUuid(value)
-	if (!id) throw new Error('This shared link has an invalid ID.')
-	return id
+	return parseUuid(value) ?? damagedId
+}
+function wellFormedLink(
+	params: { rootId: string; token: string },
+	deps: { item?: string; sessionId?: string },
+) {
+	return (
+		deps.item !== damagedId &&
+		deps.sessionId !== damagedId &&
+		fileIdSchema.safeParse(params.rootId).success &&
+		(/^[a-f0-9]{64}$/.test(params.token) ||
+			params.token === presentationMemberAudienceToken)
+	)
 }
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	staticData: {
@@ -80,20 +92,23 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 		invite: search.invite,
 	}),
 	loader: ({ params, deps }) =>
-		loadPublicFile({
-			data: {
-				...params,
-				itemId: deps.item,
-				sessionId: deps.sessionId,
-				invite: deps.invite,
-			},
-		}),
+		// A cut-off or mistyped link is an unavailable link, not a crash.
+		wellFormedLink(params, deps)
+			? loadPublicFile({
+					data: {
+						...params,
+						itemId: deps.item,
+						sessionId: deps.sessionId,
+						invite: deps.invite,
+					},
+				})
+			: { ok: false as const },
 	head: ({ loaderData }) => ({
 		meta: [
 			...documentHead(
 				fileDocumentHead(
 					loaderData?.ok ? loaderData.file.name : undefined,
-					'Shared file',
+					loaderData && !loaderData.ok ? 'Link unavailable' : 'Shared file',
 				),
 			).meta,
 			{ name: 'referrer', content: 'no-referrer' },
@@ -505,7 +520,19 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+			<pre
+				css={{
+					margin: 0,
+					// The same side gutter as the header above, at both widths.
+					padding: spacing.lg,
+					'@media(max-width:600px)': { padding: spacing.md },
+					fontFamily: typography.fontFamilyMono,
+					fontSize: typography.fontSize.sm,
+					lineHeight: 1.6,
+					whiteSpace: 'pre-wrap',
+					overflowWrap: 'anywhere',
+				}}
+			>
 				{file.content}
 			</pre>
 		)
@@ -527,6 +554,8 @@ function PublicPreview({
 				content={file.encoding === 'base64' ? undefined : file.content}
 				assetUrl={src}
 				inline={depth > 0}
+				// The page header has the download; an embed has no header of its own.
+				hideDownload={depth === 0}
 			/>
 		</div>
 	)

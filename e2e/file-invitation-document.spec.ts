@@ -74,3 +74,28 @@ export default async function main(input) { return await kody.fileCreate(input) 
 		executeE2eD1Command(`DELETE FROM invites WHERE id = ${quoteSqlString(id)}`)
 	}
 })
+
+test('an invitation that is not for this account says so and offers a way out', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const suffix = randomUUID().slice(0, 8)
+	const visitor = await seedE2eUser({
+		username: `invite-other-${suffix}`,
+		email: `invite-other-${suffix}@example.com`,
+	})
+	await login({ ...visitor, mode: 'login' })
+	const document = await page.goto(`/files/invites/${randomUUID()}`)
+	expect(document?.status()).toBe(200)
+	await expect(
+		page.getByText('This invitation is unavailable for this account.'),
+	).toBeVisible()
+	await expect(page.getByRole('link', { name: 'Go to Kody' })).toHaveAttribute(
+		'href',
+		'/',
+	)
+	await expect(
+		page.getByRole('button', { name: 'Accept invitation' }),
+	).toHaveCount(0)
+})

@@ -617,7 +617,7 @@ export function AccountBillingPage({
 
 					{billing.cancelAt ? (
 						<AccountManagementPanel
-							title="Before you go"
+							title="Cancellation feedback"
 							description="What led you to cancel? A sentence or two goes straight to the operator and shapes what gets fixed."
 						>
 							{cancellationFeedbackSent ? (
