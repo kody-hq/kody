@@ -1,5 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	accountDeviceCodeTtlSeconds,
 	deviceBrowserLifetimeSeconds,
@@ -246,32 +247,46 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const retired = await runOnD1Primary(() =>
 		retiredAccountDeviceBrowsers(env.APP_DB, [...ids, ...reservations]),
 	)
-	const browsers = candidates.filter((item) => !retired.has(item.id))
+	// A lost reply leaves completed sign-out cookies in the browser. Match
+	// the set the page already saw, independent of browser cookie order.
+	const completed = reservations.filter((key) => retired.has(key))
+	const completedSignOuts = completed.length
+		? await sha256Base64Url(completed.sort().join(','))
+		: undefined
+	const active = candidates.filter((item) => !retired.has(item.id))
+	const browsers = active.filter(
+		(item) =>
+			!completedSignOuts || item.completedSignOuts === completedSignOuts,
+	)
+	const previousMarker = browsers[0] ?? active[0]
 	const id =
-		browsers[0]?.id ?? (fallback && !retired.has(fallback) ? fallback : null)
-	// Two sign-out redirects can reserve different groups. The second
-	// reservation can arrive too late for the first tab to retire it.
-	// Never turn a reservation alone into a code via an automatic POST.
-	const unconfirmed = group?.pending && !browsers.length
+		previousMarker?.id ?? (fallback && !retired.has(fallback) ? fallback : null)
+	const pending = reservations.filter((key) => !retired.has(key))
+	function linkSignOuts(browserId: string, issuedAt: number) {
+		return linkAccountDeviceReservations(
+			env.APP_DB,
+			pending,
+			browserId,
+			issuedAt + deviceBrowserLifetimeSeconds,
+		)
+	}
+	// A reservation alone or a marker that missed a completed sign-out
+	// needs a new click on the sign-in page, never an automatic POST.
+	const unconfirmed = !browsers.length && (group?.pending || active.length > 0)
 	return {
 		browsers,
+		linkSignOuts,
 		needsRecovery: unconfirmed || (!id && ids.length > 0),
 		async issueMarker(now: number) {
 			const marker = await issueAccountDeviceBrowser(
 				request,
 				env,
-				id ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
+				id ? { id, confirm: previousMarker?.confirm ?? '' } : null,
 				now,
 				epoch && retired.has(epoch) ? epoch : undefined,
+				completedSignOuts,
 			)
-			// A lost reply can leave a completed sign-out's cookie in place.
-			// Only sign-outs still in progress at this read can cancel a new start.
-			const linked = await linkAccountDeviceReservations(
-				env.APP_DB,
-				reservations.filter((key) => !retired.has(key)),
-				marker.id,
-				now + deviceBrowserLifetimeSeconds,
-			)
+			const linked = await linkSignOuts(marker.id, now)
 			return linked ? marker : null
 		},
 	}
@@ -293,20 +308,25 @@ async function deviceBrowser(
 	now: number,
 	redirectTo: string | null,
 ) {
-	const { browsers, issueMarker, needsRecovery } = await deviceBrowserState(
-		request,
-		env,
-	)
+	const state = await deviceBrowserState(request, env)
 	const confirm = new URL(request.url).searchParams.get('confirm')
-	const ready = browsers.filter((browser) => browser.startBy > now)
+	const ready = state.browsers.filter(
+		(browser) =>
+			browser.confirm && browser.issuedAt + accountDeviceCodeTtlSeconds > now,
+	)
 	// Never loop when cookies are disabled, or continue a redirect from
 	// before sign-out under a new browser's marker.
 	if (confirm !== null && !ready.some((browser) => browser.confirm === confirm))
 		return seeOther(devicePagePath('invalid_request'))
-	if (needsRecovery) return seeOther(startAgainUrl({ redirectTo }))
-	if (ready[0]) return ready[0]
+	if (state.needsRecovery) return seeOther(startAgainUrl({ redirectTo }))
+	if (ready[0]) {
+		// Another tab may have reserved sign-out after the page prepared
+		// this marker. Link it before the code can be issued.
+		const linked = await state.linkSignOuts(ready[0].id, ready[0].issuedAt)
+		return linked ? ready[0] : seeOther(startAgainUrl({ redirectTo }))
+	}
 
-	const marker = await issueMarker(now)
+	const marker = await state.issueMarker(now)
 	if (!marker) return seeOther(startAgainUrl({ redirectTo }))
 	// Repeat the same form POST without putting the code or destination in
 	// the URL. Only the browser that stored this marker can finish the start.

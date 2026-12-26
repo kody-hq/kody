@@ -396,15 +396,16 @@ start a device sign-in. A delayed form returns to the sign-in page and waits for
 another click.
 
 Two tabs can sign out at different times even when they share a device group.
-Before sending a new device cookie, Kody checks which sign-outs are still in
-progress. It links the device group to each of those sign-outs in
-`account_device_sign_out_links`. Each link holds two random IDs and expires with
-the device browser cookie.
+Kody checks for pending sign-outs when it prepares the device cookie and again
+when the person requests a code. It links the device group to each pending
+sign-out in `account_device_sign_out_links`. Each link holds two random IDs and
+expires with the device browser cookie.
 
-The write checks that none of those sign-outs have finished since the first
-read. If one has, Kody discards the cookie. The person can start again from a
-fresh sign-in page, even if the browser missed the sign-out reply. A failed
-sign-out leaves existing approvals usable.
+If a sign-out finishes during either check, the link write fails and Kody
+returns to the sign-in page. A missed reply can leave a completed sign-out's
+cookie in the browser. The signed device cookie records a digest of the
+completed sign-outs the page saw. A later sign-out requires a fresh click on the
+sign-in page. A failed sign-out leaves existing approvals usable.
 
 In one transaction Kody marks the sign-out complete, follows its links, retires
 the groups, cancels pending and approved codes and revokes sessions they issued.

@@ -98,11 +98,13 @@ type DeviceBrowser = {
 	id: string
 	slot: string
 	confirm: string
-	startBy: number
+	issuedAt: number
 	/** A sign-out key only. It never confirms a device request. */
 	reservation?: string
 	/** A new form submission after the browser missed a sign-out response. */
 	recoveredFrom?: string
+	/** Digest of the completed sign-outs still present when this marker was issued. */
+	completedSignOuts?: string
 }
 
 // Two sign-outs can share a device group. Track each confirmation separately
@@ -177,20 +179,21 @@ export async function readAccountDeviceBrowsers(
 		if (pending) {
 			const [kind, reservation, id] = value.split('.')
 			if (kind === 'pending' && reservation === pending[1] && id)
-				browsers.push({ id, slot, confirm: '', startBy: 0, reservation })
+				browsers.push({ id, slot, confirm: '', issuedAt: 0, reservation })
 			continue
 		}
 		// A previous Worker used one fixed name and signed only the group ID.
 		if (!slot && /^[a-f0-9-]{36}$/.test(value)) {
-			browsers.push({ id: value, slot, confirm: '', startBy: 0 })
+			browsers.push({ id: value, slot, confirm: '', issuedAt: 0 })
 			continue
 		}
-		const [id, issued, confirm, recoveredFrom] = value.split('.')
+		const [id, issued, confirm, recoveredFrom, completedSignOuts] =
+			value.split('.')
 		const at = Number(issued)
 		if (!id || !Number.isSafeInteger(at)) continue
 		if (renewal) {
 			if ('_renewal_' + id === slot && at + renewalLifetimeSeconds > now)
-				browsers.push({ id, slot, confirm: '', startBy: 0 })
+				browsers.push({ id, slot, confirm: '', issuedAt: 0 })
 			continue
 		}
 		if (
@@ -203,8 +206,9 @@ export async function readAccountDeviceBrowsers(
 			id,
 			slot,
 			confirm,
-			startBy: at + accountDeviceCodeTtlSeconds,
+			issuedAt: at,
 			recoveredFrom,
+			completedSignOuts,
 		})
 	}
 	return browsers.sort((a, b) => a.id.localeCompare(b.id))
@@ -234,19 +238,20 @@ export async function issueAccountDeviceBrowser(
 	previous: Pick<DeviceBrowser, 'id' | 'confirm'> | null,
 	at: number,
 	recoveredFrom?: string,
+	completedSignOuts?: string,
 ) {
 	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
 	const id = previous?.id ?? crypto.randomUUID()
-	// Concurrent refreshes overwrite the same cookie. Give them the same
-	// confirmation, but rotate it on the next refresh or full sign-out.
+	// Concurrent refreshes overwrite the same cookie. Share a confirmation
+	// only when they saw the same previous marker and completed sign-outs.
 	const confirm = previous
 		? await sha256Base64Url(
-				`kody-account-device-confirm:v1:${id}:${previous.confirm}`,
+				`kody-account-device-confirm:v1:${id}:${previous.confirm}:${completedSignOuts ?? ''}`,
 			)
 		: crypto.randomUUID()
 	const cookie = await browserCookie(browserSecret, secure, '_' + id).serialize(
-		[id, at, confirm, recoveredFrom].join('.'),
+		[id, at, confirm, recoveredFrom, completedSignOuts].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },
 	)
 	return { cookie, confirm, id }

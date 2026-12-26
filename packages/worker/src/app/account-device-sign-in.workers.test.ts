@@ -837,8 +837,22 @@ async function overlappingSignOuts(sameGroup = false) {
 	const confirmed = confirmSignOut(first, initial)
 	expect(await prepareBrowserSignOut(confirmed, env)).toBeNull()
 	// The second reservation reaches the browser after the first tab
-	// sends its confirmation. Only the first tab completes sign-out.
-	return { confirmed, cookie: withCookies(initial, second) }
+	// sends its confirmation.
+	return { confirmed, cookie: withCookies(initial, second), initial, second }
+}
+
+async function recoveryBeforeSecondSignOut() {
+	const { confirmed, cookie, initial, second } = await overlappingSignOuts(true)
+	// The first sign-out committed but its reply was lost. The sign-in
+	// page was requested before the other tab received its reservation.
+	await signOutBrowserAccount(confirmed, env, null, true)
+	const page = await visitSignIn(initial)
+	expect(page).not.toBe(initial)
+	// The other tab confirms before the sign-in page arrives. Only the
+	// request for a code sees both the new marker and this reservation.
+	const other = confirmSignOut(second, cookie)
+	expect(await prepareBrowserSignOut(other, env)).toBeNull()
+	return { confirmed: other, cookie: withCookies(page, second) }
 }
 
 test('full sign-out needs both cookies from its redirect', async () => {
@@ -915,13 +929,28 @@ test.each(['before', 'after'])(
 	},
 )
 
-test.each(['pending', 'approved', 'issued'])(
-	'full sign-out covers the %s device sign-in from a competing reservation even if the reply is lost',
-	async (stage) => {
+const signOutDuringDeviceSignIn = [
+	{
+		source: 'a competing reservation',
+		prepare: async () => {
+			const { confirmed, cookie } = await overlappingSignOuts()
+			return { confirmed, cookie: await visitSignIn(cookie) }
+		},
+	},
+	{ source: 'a delayed recovery page', prepare: recoveryBeforeSecondSignOut },
+]
+
+test.each(
+	signOutDuringDeviceSignIn.flatMap((scenario) =>
+		['pending', 'approved', 'issued'].map((stage) => ({ ...scenario, stage })),
+	),
+)(
+	'full sign-out covers the $stage device sign-in from $source even if the reply is lost',
+	async ({ stage, prepare }) => {
 		await clearApproveLimit()
 		const other = await started({})
-		const { confirmed, cookie } = await overlappingSignOuts()
-		const device = await started({ cookie: await visitSignIn(cookie) })
+		const { confirmed, cookie } = await prepare()
+		const device = await started({ cookie })
 		const { userCode } = await pendingCode(device)
 		if (stage !== 'pending')
 			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
@@ -954,22 +983,33 @@ test.each(['pending', 'approved', 'issued'])(
 	},
 )
 
-test('sign-out covers a competing sign-in page opened before the code is requested', async () => {
-	const { confirmed, cookie } = await overlappingSignOuts()
-	const page = await visitSignIn(cookie)
-	await signOutBrowserAccount(confirmed, env, null, true)
-	const late = await startOnLimitedBrowser({ cookie: page })
-	expect(late.headers.get('Location')).toBe('/login')
-	expect(late.headers.getSetCookie()).toEqual([])
-})
+test.each(signOutDuringDeviceSignIn)(
+	'sign-out stops a code request from $source until the person visits sign-in again',
+	async ({ prepare }) => {
+		const { confirmed, cookie } = await prepare()
+		await signOutBrowserAccount(confirmed, env, null, true)
+		const late = await startOnLimitedBrowser({ cookie })
+		expect(late.headers.get('Location')).toBe('/login')
+		expect(late.headers.getSetCookie()).toEqual([])
+		// A browser can send the two completed sign-outs in either order.
+		const page = await visitSignIn(cookie)
+		const fresh = await started({
+			cookie: page.split('; ').reverse().join('; '),
+		})
+		await pendingCode(fresh)
+	},
+)
 
-test.each(['page', 'same group page', 'redirect'])(
-	'a sign-out that commits during %s preparation stops the device marker before publication',
-	async (stage) => {
+test.each([
+	{ stage: 'page', prepare: () => overlappingSignOuts() },
+	{ stage: 'same group page', prepare: () => overlappingSignOuts(true) },
+	{ stage: 'redirect', prepare: signOutsFromSameGroup },
+	{ stage: 'code request', prepare: recoveryBeforeSecondSignOut },
+])(
+	'a sign-out that commits during $stage preparation stops the device request',
+	async ({ stage, prepare }) => {
 		await clearApproveLimit()
-		const { confirmed, cookie } = await (stage === 'redirect'
-			? signOutsFromSameGroup()
-			: overlappingSignOuts(stage === 'same group page'))
+		const { confirmed, cookie } = await prepare()
 		const publish = deviceStore.linkAccountDeviceReservations
 		using paused = vi
 			.spyOn(deviceStore, 'linkAccountDeviceReservations')
@@ -980,7 +1020,8 @@ test.each(['page', 'same group page', 'redirect'])(
 				return publish(...args)
 			})
 		const form = { cookie, redirectTo: '/account/billing' }
-		if (stage !== 'redirect') expect(await visitSignIn(cookie)).toBe(cookie)
+		if (stage === 'page' || stage === 'same group page')
+			expect(await visitSignIn(cookie)).toBe(cookie)
 		const late = await startOnLimitedBrowser(form)
 		expect(paused).toHaveBeenCalledOnce()
 		expect(late.status).toBe(303)
