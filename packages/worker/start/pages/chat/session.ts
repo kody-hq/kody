@@ -3,6 +3,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { chatAction } from '#start/server/chat'
 import {
 	ChatDrafts,
@@ -190,6 +191,34 @@ function mergePresence(
 	return { participants: roster, joined }
 }
 
+// A memoized message compares by identity, and every read or heartbeat
+// carries the viewer, the room and each person again. Equal data keeps the
+// object it already has, so only a real change reaches the rows. The roster
+// itself stays a new list: a read tells by it that a heartbeat arrived.
+function keepKnown(
+	previous: ChatSnapshot,
+	patch: Partial<ChatSnapshot>,
+): Partial<ChatSnapshot> {
+	const { self, room, participants } = patch
+	const next = { ...patch }
+	if (self) next.self = replaceEqualDeep(previous.self, self)
+	if (room) next.room = replaceEqualDeep(previous.room, room)
+	if (participants) {
+		// People match by actor because the room may list them in another order.
+		const known = new Map(
+			previous.participants.map(({ actor }) => [actor.id, actor]),
+		)
+		next.participants = participants.map((participant) => ({
+			...participant,
+			actor: replaceEqualDeep(
+				known.get(participant.actor.id),
+				participant.actor,
+			),
+		}))
+	}
+	return next
+}
+
 const handshakeMs = 10_000
 // ChatRoom.alarm broadcasts presence every minute, even in an idle room.
 const silenceMs = 90_000
@@ -284,7 +313,11 @@ export class ChatSession {
 		patch: Partial<ChatSnapshot>,
 		connection = this.state.connection,
 	) {
-		this.state = { snapshot: { ...this.state.snapshot, ...patch }, connection }
+		const previous = this.state.snapshot
+		this.state = {
+			snapshot: { ...previous, ...keepKnown(previous, patch) },
+			connection,
+		}
 		for (const listener of this.listeners) listener()
 	}
 

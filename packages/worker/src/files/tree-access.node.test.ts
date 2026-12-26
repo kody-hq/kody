@@ -203,8 +203,10 @@ test('a package app cannot inherit through a restricted folder even if its publi
 			'leaf',
 		),
 	).toBe(true)
-	expect(fileTreeAccess(app, files, 'file:read', 'leaf')).toMatchObject({
+	const denied = fileTreeAccess(app, files, 'file:read', 'leaf')
+	expect(denied).toMatchObject({
 		allowed: false,
 		error: { code: 'profile_grant' },
 	})
+	expect(denialMessage(denied)).toContain('must be declared')
 })

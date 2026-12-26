@@ -1,5 +1,6 @@
 import type { StagedCredentialImport } from './module-graph-workspace.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
@@ -9,6 +10,7 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { observeCredentialNeedsD1 } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	createPromiseLruCacheByBinding,
 	packageArtifactCacheBudget,
@@ -1247,20 +1249,81 @@ export async function readPublishedSourceManifestSnapshot(input: {
 			? await readTransferArtifactPublication(input.env.APP_DB, identity)
 			: input.transferId,
 	)
-	const stored = await readPublishedPayloadJson(
-		getBundleArtifactsKv(input.env),
-		key,
+	return sourceManifestSnapshotFor(
+		identity,
+		await readPublishedPayloadJson(getBundleArtifactsKv(input.env), key),
 	)
+}
+
+/** `stored` when it is the manifest snapshot of this source at this commit. */
+function sourceManifestSnapshotFor(
+	identity: { sourceId: string; publishedCommit: string },
+	stored: unknown,
+) {
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceManifestSnapshot
 	if (
 		snapshot.version !== sourceManifestSnapshotVersion ||
-		snapshot.sourceId !== input.sourceId ||
-		snapshot.publishedCommit !== input.publishedCommit
+		snapshot.sourceId !== identity.sourceId ||
+		snapshot.publishedCommit !== identity.publishedCommit
 	) {
 		return null
 	}
 	return snapshot
+}
+
+/** The most keys one KV bulk read takes. */
+const kvBulkReadMaxKeys = 100
+
+/**
+ * {@link loadPublishedSourceManifestSnapshot} for many sources, in one KV
+ * bulk read per {@link kvBulkReadMaxKeys} sources. Only a head start: a
+ * source is left out when its row does not carry `artifactPublication` for
+ * its commit, when its snapshot is missing or stored in chunks, or when its
+ * bulk read fails. Read those one at a time, which also recovers them.
+ */
+export async function loadPublishedSourceManifestSnapshots(input: {
+	env: Env
+	sources: ReadonlyArray<EntitySourceRow>
+}): Promise<Map<string, PublishedSourceManifestSnapshot>> {
+	const kv = getBundleArtifactsKv(input.env)
+	const wanted = input.sources.flatMap((source) => {
+		const transferId = sourceArtifactTransferId(source)
+		if (!source.published_commit || transferId === undefined) return []
+		const identity = {
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		}
+		return [
+			{
+				identity,
+				key: transferArtifactKey(
+					buildPublishedSourceManifestSnapshotKvKey(identity),
+					transferId,
+				),
+			},
+		]
+	})
+	const snapshots = new Map<string, PublishedSourceManifestSnapshot>()
+	await Promise.all(
+		chunkArray(wanted, kvBulkReadMaxKeys).map(async (chunk) => {
+			const stored = await kv
+				.get(
+					chunk.map((entry) => entry.key),
+					'json',
+				)
+				.catch((error: unknown) => {
+					reportHandledError('published-source-manifest-bulk-read', error)
+					return null
+				})
+			if (!(stored instanceof Map)) return
+			for (const { identity, key } of chunk) {
+				const snapshot = sourceManifestSnapshotFor(identity, stored.get(key))
+				if (snapshot) snapshots.set(identity.sourceId, snapshot)
+			}
+		}),
+	)
+	return snapshots
 }
 
 export async function loadPublishedSourceManifestSnapshot(input: {
