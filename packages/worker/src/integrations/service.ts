@@ -62,7 +62,7 @@ import {
 	upsertIntegrationConnection,
 	updateMemberIntegrationConnection,
 	upsertOauthApp,
-	type OauthAppWrite,
+	type SignInApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -581,7 +581,7 @@ export async function upsertIntegration(
 			existing.app.clientId !== config.clientId),
 	)
 
-	const { appSlug, pendingApp } = await resolveOrCreateOauthApp({
+	const { appSlug, signInApp } = await resolveOrCreateOauthApp({
 		env: input.env,
 		userId: input.userId,
 		config: appConfig,
@@ -610,7 +610,7 @@ export async function upsertIntegration(
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		signIn: input.signIn,
-		pendingApp,
+		signInApp,
 		resetRefreshToken,
 		row: {
 			user_id: input.userId,
@@ -1577,7 +1577,7 @@ async function resolveOrCreateOauthApp(input: {
 	resetRefreshToken?: boolean
 	deferAppWrite?: boolean
 	authorizeAppWrite?: (() => Promise<void>) | undefined
-}): Promise<{ appSlug: string; pendingApp?: OauthAppWrite }> {
+}): Promise<{ appSlug: string; signInApp?: SignInApp }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
 	const clientSecret = input.clientSecret?.trim()
@@ -1616,8 +1616,16 @@ async function resolveOrCreateOauthApp(input: {
 				app.authFailureDetection,
 			)
 		}
-		if (input.deferAppWrite)
-			return { appSlug: slug, pendingApp: { row, clientSecretEncrypted } }
+		if (input.deferAppWrite) {
+			return {
+				appSlug: slug,
+				signInApp: {
+					previous: app ?? null,
+					write: { row, clientSecretEncrypted },
+					requireUnshared: Boolean(app && !reuse),
+				},
+			}
+		}
 		await upsertOauthApp({
 			db,
 			row,
@@ -1688,11 +1696,13 @@ async function resolveOrCreateOauthApp(input: {
 		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
 
 	if (matchedApp && !needsSecretForRematch(matchedApp)) {
-		// Additive reuse: attach/return only. Do not rewrite slug-derived
-		// identity (provider), label, created_at, or updated_at on the app.
-		if (clientSecret)
-			return save(matchedApp.slug, matchedApp, Boolean(selected))
-		return { appSlug: matchedApp.slug }
+		// Only explicit secret replacement writes the matching app. Preserve
+		// its existing client settings even when adding an account under an alias.
+		if (clientSecret) return save(matchedApp.slug, matchedApp, true)
+		return {
+			appSlug: matchedApp.slug,
+			signInApp: input.deferAppWrite ? { previous: matchedApp } : undefined,
+		}
 	}
 	if (input.appSlug) {
 		throw new Error(

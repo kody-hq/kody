@@ -20,7 +20,6 @@ import {
 	type IntegrationConnectTarget,
 	getIntegrationCredentialId,
 	getOauthAppClientSecretCiphertext,
-	clearIntegrationAuthFailure,
 	getIntegrationRefreshTokenCiphertextForLease,
 	isIntegrationNameTaken,
 	renameIntegrationConnectionRow,
@@ -164,16 +163,6 @@ export async function persistIntegrationTokens(input: {
 			action: credentialAuditActions.valueReplaced,
 			details: { fields: ['value'] },
 		})
-	}
-	try {
-		await clearIntegrationAuthFailure({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			name: input.name,
-		})
-	} catch (error) {
-		reportHandledError('persist-integration-tokens-clear-auth-failure', error)
-		// Clearing last-failure is best-effort; token persist must still succeed.
 	}
 }
 

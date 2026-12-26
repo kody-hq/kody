@@ -344,6 +344,7 @@ export async function savePinnedConnection(input: {
 		writeConnection: (signIn) =>
 			upsertIntegrationConnection({
 				signIn,
+				signInApp: { previous: target.app },
 				db,
 				memberCreatorId: target.personId,
 				row: {
