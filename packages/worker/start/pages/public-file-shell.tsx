@@ -357,7 +357,8 @@ export function SharedFileUnavailable() {
 				</p>
 				{/* Reserve the row so the text does not move when the check lands. */}
 				<div css={{ minHeight: 44, display: 'grid', placeItems: 'center' }}>
-					{session.isPending ? null : session.data ? (
+					{/* A failed check does not mean signed out: offer the way in that works either way. */}
+					{session.isPending ? null : session.data || session.isError ? (
 						<Button href="/" variant="secondary" size="sm">
 							Go to Kody <ShareIcon kind="arrow" />
 						</Button>
