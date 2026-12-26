@@ -2,7 +2,10 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
-import { stampFirstMcpConnected } from './activation-stamps.ts'
+import {
+	mcpConnectionStampMayWrite,
+	stampFirstMcpConnected,
+} from './activation-stamps.ts'
 
 async function insertLocalUser(input: {
 	stableUserId: string
@@ -180,4 +183,73 @@ test('local D1 handles client-name fill, day rollover, repeat no-op, separation,
 		mcp_client_name: 'codex',
 		last_active_at: '2026-08-27T09:00:00.000Z',
 	})
+})
+
+test('the connection stamp gate agrees with the UPDATE on the same rows', async () => {
+	await ensureUsersTestSchema({ db: env.APP_DB })
+	const at = '2026-08-27T00:00:00.000Z'
+	const connected = '2026-08-01T09:00:00.000Z'
+	const today = '2026-08-27T23:59:59.999Z'
+	const yesterday = '2026-08-26T23:59:59.999Z'
+	// [first connect, stored name, last active, incoming name, writes]
+	const cases: Array<
+		[string | null, string | null, string | null, string | null, boolean]
+	> = [
+		[null, 'cursor', today, null, true],
+		[connected, 'cursor', today, 'codex', false],
+		[connected, 'cursor', '2026-08-27 00:00:00', null, false],
+		[connected, 'cursor', '2026-08-28T00:00:00.000Z', null, false],
+		[connected, null, today, null, false],
+		[connected, null, today, '   ', false],
+		[connected, null, today, ' codex ', true],
+		[connected, '', today, 'codex', false],
+		[connected, 'cursor', yesterday, null, true],
+		[connected, 'cursor', '2026-08-26 23:59:59', null, true],
+		[connected, 'cursor', null, null, true],
+	]
+	const run = async ([
+		first,
+		name,
+		lastActive,
+		clientName,
+	]: (typeof cases)[0]) => {
+		const stableUserId = ownerIdFromStored(
+			crypto.randomUUID().replaceAll('-', '').padEnd(64, 'f'),
+		)
+		await insertLocalUser({ stableUserId })
+		const sentinel = '2026-01-01 00:00:01'
+		await env.APP_DB.prepare(
+			`UPDATE users SET first_mcp_connected_at = ?1, mcp_client_name = ?2,
+				last_active_at = ?3, updated_at = ?4 WHERE stable_user_id = ?5`,
+		)
+			.bind(first, name, lastActive, sentinel, stableUserId)
+			.run()
+		const gate = mcpConnectionStampMayWrite(
+			{
+				firstMcpConnectedAt: first,
+				mcpClientName: name,
+				lastActiveAt: lastActive,
+			},
+			{ clientName, at },
+		)
+		await stampFirstMcpConnected(env.APP_DB, { stableUserId, clientName, at })
+		const after = await readLocalMcpColumns(stableUserId)
+		return { gate, wrote: after?.updated_at !== sentinel }
+	}
+
+	for (const row of cases) {
+		const writes = row[4]
+		expect({ row, ...(await run(row)) }).toEqual({
+			row,
+			gate: writes,
+			wrote: writes,
+		})
+	}
+	// An unreadable last-active value is left to the SQL, never skipped.
+	for (const lastActive of ['not a date', '2026-13-45T00:00:00.000Z']) {
+		expect(await run([connected, 'cursor', lastActive, null, false])).toEqual({
+			gate: true,
+			wrote: false,
+		})
+	}
 })
