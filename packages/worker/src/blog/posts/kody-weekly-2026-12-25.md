@@ -112,7 +112,7 @@ for owner approval. Publishing also blocks new legacy placeholder sites. The
 the details.
 
 Alongside it, `secretJwtSign` and opt-in OAuth token responses return opaque
-handles instead of raw tokens, Keys support approved form, multipart, and
+handles instead of raw tokens, and Keys support approved form, multipart, and
 multi-endpoint JSON body placements. To connect accounts without registering
 your own OAuth client, package setup finds a provider's published app, hosted
 tool, or setup guide and offers 10 hosted services.
