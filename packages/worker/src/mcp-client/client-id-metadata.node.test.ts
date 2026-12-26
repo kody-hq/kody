@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { listMemoryDurableObjectStorage } from '#worker/test-support/memory-do-storage.ts'
 import {
 	buildMcpClientIdMetadataDocument,
 	createMcpClientOAuthProvider,
@@ -92,12 +93,8 @@ function createMemoryStorage() {
 				values.delete(item)
 			}
 		},
-		list: async ({ prefix }: { prefix?: string } = {}) =>
-			new Map(
-				[...values.entries()].filter(([key]) =>
-					prefix ? key.startsWith(prefix) : true,
-				),
-			),
+		list: async (options?: DurableObjectListOptions) =>
+			listMemoryDurableObjectStorage(values, options),
 	} as unknown as DurableObjectStorage
 	return { storage, values, hooks }
 }
@@ -1017,8 +1014,10 @@ test('checkState refuses when a concurrent redirect replaces the pending attempt
 		discovery: discoveryOnIssuer,
 	})
 	await writeMcpOAuthAttemptIdentity(storage, original!)
+	let checking = false
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
 		resolveLiveServerIdentity: async () => {
+			if (!checking) return live
 			await writeMcpOAuthAttemptIdentity(storage, replaced!)
 			return { ...live, clientId: 'client-replaced' }
 		},
@@ -1027,6 +1026,7 @@ test('checkState refuses when a concurrent redirect replaces the pending attempt
 	provider.clientId = 'client-1'
 	await provider.saveDiscoveryState(discoveryOnIssuer as never)
 	const state = await provider.state()
+	checking = true
 
 	const refused = await provider.checkState(state)
 	expect(refused.valid).toBe(false)
