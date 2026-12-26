@@ -91,6 +91,13 @@ publishing never contact a provider or grant access.
 
 ### Optional permissions on hosted servers
 
+The preceding directory release reserves `oauth_scopes` and hides any listing
+where it has a value. Wait for all Workers to support scope limits before
+publishing one. Before rolling back, withdraw those listings and pause
+reconnections. After an automatic rollback, check for pending authorizations and
+verify existing grants with the provider. A hidden listing leaves saved
+connections intact. Revoke unintended access before resuming.
+
 `addScopedServer` uses a distinct hub method so an older worker cannot silently
 ignore the request. The hub stores the public names with the server ID. They
 survive restarts, reconnects and workspace transfers. A different permission
