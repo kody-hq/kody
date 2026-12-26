@@ -111,7 +111,7 @@ export async function resolveGitHttpTargetAccess(input: {
 
 	let packagePage = await resolvePackagePageUrl({
 		db: input.env.APP_DB,
-		username: identity.handle,
+		owner: identity,
 		kodyId: input.repoName,
 	})
 	// A package moved to another org keeps its old remote: follow one hop and
@@ -132,10 +132,19 @@ export async function resolveGitHttpTargetAccess(input: {
 				: null
 	}
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
-		const access = await loadScopedPackageAccess({
-			...input,
-			ownerId: packagePage.userId,
-		})
+		// Reads need both checks to pass, so they run together. The source row
+		// read still waits for both: a failure there must not break a request
+		// that falls through to the public snapshot.
+		const [access, canView] = await Promise.all([
+			loadScopedPackageAccess({ ...input, ownerId: packagePage.userId }),
+			!input.needWrite &&
+				viewerCanReadSavedPackage({
+					env: input.env,
+					viewer: input.viewer,
+					ownerId: packagePage.userId,
+					packageId: packagePage.savedPackage.id,
+				}),
+		])
 		const resource = packageResource({
 			id: packagePage.savedPackage.id,
 			userId: packagePage.userId,
@@ -172,12 +181,6 @@ export async function resolveGitHttpTargetAccess(input: {
 				}
 			}
 		} else {
-			const canView = await viewerCanReadSavedPackage({
-				env: input.env,
-				viewer: input.viewer,
-				ownerId: packagePage.userId,
-				packageId: packagePage.savedPackage.id,
-			})
 			if (canView && canRead) {
 				const source = await getEntitySourceByEntity(input.env.APP_DB, {
 					userId: packagePage.userId,

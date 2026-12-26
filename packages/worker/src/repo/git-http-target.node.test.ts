@@ -200,6 +200,44 @@ test('resolveGitHttpTargetAccess returns null when the viewer is not in the reso
 	)
 })
 
+test.each([
+	{ check: 'scoped access', scoped: null, canView: true },
+	{ check: 'viewer access', scoped: 'allowed', canView: false },
+] as const)(
+	'a refused $check check refuses a read on its own, with both checks started together',
+	async ({ scoped, canView }) => {
+		resetMocks()
+		seedCrossOrgPackage()
+		const scopedCheck = Promise.withResolvers<unknown>()
+		const viewerCheck = Promise.withResolvers<boolean>()
+		loadOrgBindingForOrg.mockReturnValue(scopedCheck.promise)
+		viewerCanReadSavedPackage.mockReturnValue(viewerCheck.promise)
+
+		const pending = resolveGitHttpTargetAccess({
+			env: { APP_DB: {} } as Env,
+			viewer: { userId: viewerUserId, username: 'viewer' },
+			ownerHandle: 'kody',
+			repoName: 'issue-triage',
+			scopes: ['package:read'],
+			needWrite: false,
+		})
+		await vi.waitFor(() => {
+			expect(loadOrgBindingForOrg).toHaveBeenCalledOnce()
+			expect(viewerCanReadSavedPackage).toHaveBeenCalledOnce()
+		})
+		scopedCheck.resolve(
+			scoped && {
+				org: { id: resourceOwnerId, slug: 'kody' },
+				role: 'owner',
+			},
+		)
+		viewerCheck.resolve(canView)
+
+		await expect(pending).resolves.toBeNull()
+		expect(getEntitySourceByEntity).not.toHaveBeenCalled()
+	},
+)
+
 test('resolveGitHttpTargetAccess still resolves cross-org package write when membership allows', async () => {
 	resetMocks()
 	seedCrossOrgPackage({ repoName: 'clef' })
