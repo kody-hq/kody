@@ -5,7 +5,8 @@
  * stores eligible GET responses in `caches.default` using a versioned key
  * from `anonymous-html-edge-cache.ts`. Native routes opt in through their
  * cache policy. Hits restore the miss `Vary` (`Cookie`, plus `Accept` on
- * negotiated routes).
+ * negotiated routes). The Cache API has no `stale-while-revalidate`, so the
+ * edge cache module serves the marketing policy's stale window itself.
  */
 
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'

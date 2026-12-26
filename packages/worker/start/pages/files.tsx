@@ -6,6 +6,7 @@ import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
 import { useFileStorageUsage } from './file-storage-usage.ts'
+import { listVersionChoices } from './file-version-labels.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
@@ -33,7 +34,11 @@ import {
 	RecordTableSearch,
 	type RecordTableRow,
 } from './record-table.tsx'
-import type { RecordTableState } from './record-table-model.ts'
+import {
+	compareNaturalText,
+	type RecordTableState,
+} from './record-table-model.ts'
+import { selectionAfterTrash } from './workspace-trash-selection.ts'
 import { useFileItemHotkeys } from '../components/use-file-item-hotkeys.ts'
 import { workspaceUploadTarget } from '../components/workspace-upload-target.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
@@ -47,6 +52,7 @@ import {
 } from '../components/use-file-browser-preferences.ts'
 import {
 	WorkspaceEmptyFolder,
+	WorkspaceEmptyFolderActions,
 	WorkspaceEmptyPreview,
 	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
@@ -187,38 +193,6 @@ const fileDate = new Intl.DateTimeFormat('en-US', {
 	timeZone: 'UTC',
 })
 
-/**
- * Version labels to the minute, in the viewer's time zone. Versions saved in
- * the same minute keep their seconds so they can be told apart.
- */
-function labelVersionTimes(
-	revisions: Array<{ id: string; createdAt: string }>,
-) {
-	const thisYear = new Date().getFullYear()
-	const format = (createdAt: string, seconds: boolean) => {
-		const date = new Date(createdAt)
-		return date.toLocaleString(undefined, {
-			month: 'short',
-			day: 'numeric',
-			year: date.getFullYear() === thisYear ? undefined : 'numeric',
-			hour: 'numeric',
-			minute: '2-digit',
-			second: seconds ? '2-digit' : undefined,
-		})
-	}
-	const perMinute = new Map<string, number>()
-	for (const { createdAt } of revisions) {
-		const minute = format(createdAt, false)
-		perMinute.set(minute, (perMinute.get(minute) ?? 0) + 1)
-	}
-	return new Map(
-		revisions.map(({ id, createdAt }) => {
-			const minute = format(createdAt, false)
-			return [id, perMinute.get(minute)! > 1 ? format(createdAt, true) : minute]
-		}),
-	)
-}
-
 // Dense explorer rows are a fixed 28px, so touch keeps the same height.
 const compactHeight = {
 	minHeight: 28,
@@ -245,6 +219,7 @@ const hover = `color-mix(in srgb, ${colors.text} 7%, transparent)`
 const iconPaths = {
 	upload: 'M8 11V2.5m-3 3 3-3 3 3M3 10v3.5h10V10',
 	open: 'M9 3h4v4m0-4L7 9m5 0v4H3V4h4',
+	trash: 'M2 4h12M6 2h4M4 4l.5 10h7L12 4M6.5 6v5.5M9.5 6v5.5',
 }
 
 function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
@@ -534,9 +509,6 @@ export function FilesPage({
 			(olderHistory[selected.file.id] ? null : selected.file.historyCursor))
 		: null
 	const collaborationToolbar = useRef<HTMLDivElement | null>(null)
-	const versionTimes = historyOpen
-		? labelVersionTimes(historyRows)
-		: new Map<string, string>()
 	const collaboration =
 		!!selected &&
 		!historical &&
@@ -548,6 +520,16 @@ export function FilesPage({
 		creating && isPage
 			? Boolean(name.trim()) || draft !== initialDraft
 			: draft !== saved || creating
+	// With nothing unsaved, "Current version" is the head, so the head is not
+	// listed a second time under its time.
+	const versionHead =
+		selected?.file.headVersion ?? selected?.file.revisionId ?? null
+	const versionChoices = historyOpen
+		? listVersionChoices(
+				historyRows,
+				dirty || historical?.id === versionHead ? null : versionHead,
+			)
+		: []
 	const editable =
 		data.writes_enabled &&
 		!(selected?.file.collaboration && !data.collaborationEnabled) &&
@@ -832,11 +814,41 @@ export function FilesPage({
 			pendingManage.current = null
 			setContextAction(null)
 			if (action === 'trash') {
-				await invalidateBeforeNavigation()
-				await router.navigate({
-					href: `/@${data.orgSlug}/-/files?trash=1`,
-					ignoreBlocker: true,
+				const filesHref = `/@${data.orgSlug}/-/files`
+				toast.success(`Moved “${item.name}” to trash.`, {
+					action: {
+						label: 'View trash',
+						onClick: () =>
+							void router.navigate({ href: `${filesHref}?trash=1` }),
+					},
 				})
+				// Stay in the folder; the selection moves to a neighbour.
+				const next = selectionAfterTrash(data.files, item.id)
+				if (selected && isDescendant(data.files, selected.file.id, item.id)) {
+					const search = new URLSearchParams()
+					if (item.parentId) search.set('file', item.parentId)
+					if (next && next !== item.parentId) search.set('active', next)
+					await invalidateBeforeNavigation()
+					await router.navigate({
+						href: search.size ? `${filesHref}?${search}` : filesHref,
+						ignoreBlocker: true,
+					})
+				} else {
+					if (finderActive && isDescendant(data.files, finderActive, item.id))
+						onFinderSelectionChange?.(next)
+					await refresh()
+					// The row that opened the dialog is gone, so focus its neighbour
+					// once the dialog has closed.
+					window.setTimeout(() => {
+						const focused = document.activeElement
+						if (!next || (focused && focused !== document.body)) return
+						fileSurface.current
+							?.querySelector<HTMLElement>(
+								`[data-browser-item="${CSS.escape(next)}"]`,
+							)
+							?.focus({ preventScroll: true })
+					}, 50)
+				}
 			} else await refresh()
 			return true
 		} catch {
@@ -1090,6 +1102,16 @@ export function FilesPage({
 		showFileViewer ||
 		currentType === workspacePresentationMediaType ||
 		currentType === workspaceWorkbookMediaType
+	// A source editor or a CSV table takes the height of the pane and scrolls
+	// inside it, so the pane itself has nothing to scroll.
+	const fillTextPane =
+		!!collaboration &&
+		!!selected &&
+		!isDirectory &&
+		!isPage &&
+		!creating &&
+		!fullMediaPreview &&
+		(!preview || currentType === 'text/csv')
 	const fileHref = (id: string) => `/@${data.orgSlug}/-/files?file=${id}`
 	const canDuplicatePage = (item: {
 		mediaType: string
@@ -2375,7 +2397,9 @@ export function FilesPage({
 								minWidth: 0,
 								minHeight: 0,
 								display:
-									!creating && (!selected || isDirectory) ? 'flex' : undefined,
+									fillTextPane || (!creating && (!selected || isDirectory))
+										? 'flex'
+										: undefined,
 								flexDirection: 'column',
 								overflow: 'auto',
 								background: embedded ? colors.background : undefined,
@@ -2418,11 +2442,25 @@ export function FilesPage({
 										liveFiles={data.files}
 										search={search}
 										busy={busy}
-										onRestore={(file) => void manage(file, 'restore')}
+										onRestore={(file) =>
+											void manage(file, 'restore').then((restored) => {
+												if (!restored) return
+												toast.success(`Restored “${file.name}”.`, {
+													action: {
+														label: 'Open',
+														onClick: () =>
+															void router.navigate({ href: fileHref(file.id) }),
+													},
+												})
+											})
+										}
 									/>
 								) : (
 									<WorkspaceHome
 										storageControls={storageControls}
+										trashHref={
+											embedded ? undefined : `/@${data.orgSlug}/-/files?trash=1`
+										}
 										focusHandoff={columnFocusHandoff}
 										finderHover={finderHover}
 										files={data.files}
@@ -2861,6 +2899,7 @@ export function FilesPage({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
+													flexWrap: 'wrap',
 													gap: spacing.sm,
 													flex: '1 1 230px',
 													minWidth: 0,
@@ -2878,6 +2917,9 @@ export function FilesPage({
 												</span>
 												<Select
 													css={{
+														// Wide enough for a time and an author, so on a
+														// phone it wraps below its label, not beside it.
+														flex: '1 1 240px',
 														minWidth: 0,
 														textOverflow: 'ellipsis',
 													}}
@@ -2914,16 +2956,13 @@ export function FilesPage({
 													<option value="">
 														{dirty ? 'Current draft' : 'Current version'}
 													</option>
-													{[...historyRows].reverse().map((revision) => (
+													{versionChoices.map((choice) => (
 														<option
-															key={revision.id}
-															value={revision.id}
-															title={new Date(
-																revision.createdAt,
-															).toLocaleString()}
+															key={choice.id}
+															value={choice.id}
+															title={choice.title}
 														>
-															{versionTimes.get(revision.id)} ·{' '}
-															{revision.author}
+															{choice.label}
 														</option>
 													))}
 												</Select>
@@ -3187,6 +3226,7 @@ export function FilesPage({
 														/>
 													</>
 												}
+												fillPane={fillTextPane}
 												renderPreview={
 													binary || showFileViewer
 														? (content) => (
@@ -3210,7 +3250,7 @@ export function FilesPage({
 																		orgSlug={data.orgSlug}
 																		content={content}
 																		mediaType={currentType}
-																		fill={fullHtmlPreview}
+																		fill={fullHtmlPreview || fillTextPane}
 																		resolveAsset={workspaceHtmlAssetResolver(
 																			data.orgSlug,
 																			data.files,
@@ -3517,6 +3557,20 @@ function TrashView({
 					collection={{ name: 'Trash', href: `/@${orgSlug}/-/files?trash=1` }}
 				/>
 			</WorkspaceHeader>
+			{files.length > 0 && (
+				<p
+					css={{
+						margin: 0,
+						padding: `0 ${spacing.sm} ${spacing.sm}`,
+						color: colors.textMuted,
+						fontSize: typography.fontSize.xs,
+					}}
+				>
+					Items stay in trash until you restore them, and still count toward
+					storage. To delete one for good, ask your agent to delete it
+					permanently.
+				</p>
+			)}
 			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
 				{visible.map((file) => {
 					const from = trashedFrom(file, names)
@@ -4009,6 +4063,7 @@ function WorkspaceHome({
 	onCreatePageFromTemplate,
 	pageData,
 	storageControls,
+	trashHref,
 	finderActive,
 	onSelectionChange,
 	onRename,
@@ -4027,6 +4082,7 @@ function WorkspaceHome({
 	finderHover?: [boolean, (value: boolean) => void]
 	pageData?: PageData
 	storageControls?: ReactNode
+	trashHref?: string
 	finderActive?: string
 	onSelectionChange?: (id: string | undefined) => void
 	onCommitRename?: (
@@ -4145,9 +4201,9 @@ function WorkspaceHome({
 		)
 		.sort((a, b) =>
 			sort === 'name'
-				? a.name.localeCompare(b.name)
+				? compareNaturalText(a.name, b.name)
 				: b.updatedAt.localeCompare(a.updatedAt) ||
-					a.name.localeCompare(b.name),
+					compareNaturalText(a.name, b.name),
 		)
 	const galleryActive = files.find((file) => file.id === galleryActiveId)
 	const galleryFiles =
@@ -4158,11 +4214,23 @@ function WorkspaceHome({
 					.filter((file) => file.parentId === galleryActive.parentId)
 					.sort((a, b) =>
 						sort === 'name'
-							? a.name.localeCompare(b.name)
+							? compareNaturalText(a.name, b.name)
 							: b.updatedAt.localeCompare(a.updatedAt),
 					)
 			: visible
 
+	const emptyFolder = (
+		<WorkspaceEmptyFolder
+			actions={
+				!repoBrowser && canCreate(creationParent) ? (
+					<WorkspaceEmptyFolderActions
+						newPageHref={workspaceNewPageHref(orgSlug, creationParent)}
+						onUpload={onUpload}
+					/>
+				) : undefined
+			}
+		/>
+	)
 	const href =
 		repoBrowser?.href ?? ((id: string) => `/@${orgSlug}/-/files?file=${id}`)
 	const [tableToolbar, setTableToolbar] = useState<HTMLDivElement | null>(null)
@@ -4350,6 +4418,19 @@ function WorkspaceHome({
 						/>
 					)}
 					{storageControls}
+					{/* The explorer, which lists Trash, is hidden while browsing. */}
+					{trashHref && (
+						<Button
+							href={trashHref}
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Trash"
+							title="Trash"
+						>
+							<WorkspaceIcon name="trash" />
+						</Button>
+					)}
 					<WorkspaceViewControls
 						view={view}
 						changeView={changeView}
@@ -4388,9 +4469,9 @@ function WorkspaceHome({
 						filter={filter}
 						files={[...(repoBrowser?.columnFiles ?? files)].sort((a, b) =>
 							sort === 'name'
-								? a.name.localeCompare(b.name)
+								? compareNaturalText(a.name, b.name)
 								: b.updatedAt.localeCompare(a.updatedAt) ||
-									a.name.localeCompare(b.name),
+									compareNaturalText(a.name, b.name),
 						)}
 						rootId={columnRootId}
 						selectionKey={
@@ -4403,6 +4484,7 @@ function WorkspaceHome({
 							setColumnParent(id)
 							onDestinationChange?.(id)
 						}}
+						emptyFolder={emptyFolder}
 						emptyPreview={
 							repoBrowser ? undefined : (
 								<WorkspaceEmptyPreview
@@ -4438,6 +4520,7 @@ function WorkspaceHome({
 				) : view === 'gallery' ? (
 					<WorkspaceGallery
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						files={galleryFiles}
 						orgSlug={orgSlug}
 						activeId={galleryActiveId}
@@ -4472,6 +4555,7 @@ function WorkspaceHome({
 				) : view === 'icons' ? (
 					<WorkspaceIconGrid
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						thumbnailSize={thumbnailSize}
 						pointerHover={pointerHover}
 						includePackages={
@@ -4659,7 +4743,7 @@ function WorkspaceHome({
 							search || tableState.globalFilter ? (
 								<WorkspaceFileStatus message="No matching files." />
 							) : (
-								<WorkspaceEmptyFolder />
+								emptyFolder
 							)
 						}
 					/>
@@ -4974,7 +5058,7 @@ function treeRows(
 			(a, b) =>
 				Number(isWorkspaceContainer(b.mediaType)) -
 					Number(isWorkspaceContainer(a.mediaType)) ||
-				a.name.localeCompare(b.name),
+				compareNaturalText(a.name, b.name),
 		)) {
 			if (file.name.toLowerCase().includes(search.toLowerCase()))
 				rows.push(
@@ -5040,7 +5124,8 @@ function FilePreview({
 				/>
 			</Suspense>
 		)
-	if (mediaType === 'text/csv') return <CsvPreview content={content} />
+	if (mediaType === 'text/csv')
+		return <CsvPreview content={content} fill={fill} />
 	if (
 		(mediaType === 'text/markdown' ||
 			mediaType === 'text/plain' ||
