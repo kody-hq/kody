@@ -79,7 +79,31 @@ function clientChunkFileName({ name }: { name: string }) {
 		: 'assets/[name]-[hash].js'
 }
 
-export default defineConfig(async ({ command }) => {
+export default defineConfig(async ({ command, isPreview }) => {
+	if (isPreview) {
+		// Serves the bundle `tools/e2e-web-server.ts` built. The Cloudflare plugin
+		// reads its deploy config under the root, so rooting at the per-port build
+		// keeps parallel Playwright servers apart. Bindings come from the built
+		// `wrangler.json` files.
+		//
+		// Those files are already flattened to env=test. Selecting it again
+		// renames the Workers and breaks their service bindings.
+		process.env.CLOUDFLARE_ENV = ''
+		return {
+			root: process.env.KODY_VITE_OUTDIR,
+			publicDir: false,
+			plugins: [
+				cloudflare({
+					persistState: { path: path.resolve(persistPath) },
+					inspectorPort: false,
+					remoteBindings: false,
+				}),
+			],
+		}
+	}
+	// The Playwright server builds with its local bindings, then previews them.
+	const isE2eBuild =
+		command === 'build' && process.env.KODY_E2E_WEB_SERVER === '1'
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
 	const [publishBuilder, originEngines] = await Promise.all([
@@ -105,11 +129,11 @@ export default defineConfig(async ({ command }) => {
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
-		devOnly: true
+		devOnly: boolean
 	}> = []
 	let serveWranglerConfigPath = wranglerConfigPath
 
-	if (command === 'serve' && !isOriginDeployBuild) {
+	if ((command === 'serve' || isE2eBuild) && !isOriginDeployBuild) {
 		// Vite's Cloudflare plugin reads Worker bindings from the Wrangler
 		// config, not process env. Write the same local-dev vars wrangler-env
 		// used to pass with `--var` so origin `env` still sees them.
@@ -168,11 +192,11 @@ export default defineConfig(async ({ command }) => {
 		auxiliaryWorkers.push(
 			{
 				configPath: jobsDevConfigPath,
-				devOnly: true,
+				devOnly: !isE2eBuild,
 			},
 			{
 				configPath: highlightDevConfigPath,
-				devOnly: true,
+				devOnly: !isE2eBuild,
 			},
 		)
 		if (envName !== 'test') {
@@ -281,7 +305,9 @@ export default defineConfig(async ({ command }) => {
 		},
 		ssr: { noExternal: ['@tanstack/redact'] },
 		build: {
-			sourcemap: true,
+			// Nothing uploads or measures the Playwright bundle.
+			sourcemap: !isE2eBuild,
+			reportCompressedSize: !isE2eBuild,
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
@@ -357,6 +383,14 @@ export default defineConfig(async ({ command }) => {
 					srcDirectory: 'packages/worker/start',
 					serverFns: {
 						base: '/_serverFn',
+						// Specs read the function name from this ID, as the dev server
+						// writes it. Other builds keep the default hash.
+						generateFunctionId: isE2eBuild
+							? ({ filename, functionName }) =>
+									Buffer.from(
+										JSON.stringify({ file: filename, export: functionName }),
+									).toString('base64url')
+							: undefined,
 					},
 					router: {
 						basepath: '/',

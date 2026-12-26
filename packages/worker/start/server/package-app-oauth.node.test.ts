@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
 	host: vi.fn(),
 	mutation: vi.fn(),
 	header: vi.fn(),
+	responseHeaders: new Headers(),
 	request: new Request('https://kody.test/_serverFn/consent', {
 		headers: { Origin: 'https://kody.test', Cookie: 'session=actor' },
 	}),
@@ -28,6 +29,7 @@ vi.mock('@tanstack/react-start', () => ({
 }))
 vi.mock('@tanstack/react-start/server', () => ({
 	getRequest: () => state.request,
+	getResponseHeaders: () => state.responseHeaders,
 	setResponseHeader: state.header,
 	setResponseStatus: vi.fn(),
 }))
@@ -73,6 +75,7 @@ import {
 beforeEach(() => {
 	vi.clearAllMocks()
 	state.dedicatedHost = ''
+	state.responseHeaders = new Headers()
 	state.limit.mockReset().mockResolvedValue({ allowed: true })
 	state.resolve.mockReset().mockResolvedValue({ consent: { ok: true } })
 })
@@ -109,8 +112,16 @@ test('native decisions use the website write boundary and preserve protocol fiel
 	const destination =
 		'https://app.test/callback?code=code&state=literal%2Bstate'
 	state.resolve.mockResolvedValue(
-		new Response(null, { status: 302, headers: { Location: destination } }),
+		new Response(null, {
+			status: 302,
+			headers: {
+				Location: destination,
+				'Set-Cookie': 'kody_flow_done=signed; Path=/',
+			},
+		}),
 	)
+	// The website write boundary renews the session before the decision runs.
+	state.responseHeaders.append('Set-Cookie', 'session=renewed; Path=/')
 	await expect(
 		decidePackageAppOauthConsent({
 			data: {
@@ -123,6 +134,10 @@ test('native decisions use the website write boundary and preserve protocol fiel
 			},
 		}),
 	).rejects.toEqual({ redirect: { href: destination, reloadDocument: true } })
+	expect(state.responseHeaders.getSetCookie()).toEqual([
+		'session=renewed; Path=/',
+		'kody_flow_done=signed; Path=/',
+	])
 	expect(state.mutation).toHaveBeenCalledWith({})
 	const request = state.resolve.mock.calls.at(-1)![0] as Request
 	expect(request.method).toBe('POST')

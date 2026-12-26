@@ -135,6 +135,12 @@ test('adds a password account, scopes organizations to the active account, and s
 		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
 			new RegExp(first.username, 'i'),
 		)
+		// The switch reloads the other tab. Closing it as that reload starts can
+		// hang until the test times out.
+		await expect(otherTab.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(first.username, 'i'),
+		)
+		await waitForClientHydration(otherTab)
 	} finally {
 		await otherTab.close()
 	}

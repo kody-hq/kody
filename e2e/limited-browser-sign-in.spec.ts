@@ -4,7 +4,7 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 /**
  * Limited browsers (ADR 0094), for package-app visitors and full Kody
@@ -226,6 +226,8 @@ test('a limited browser signs in on another device, and a denial shares nothing'
 		appSignInPath(owner.username, kodyId),
 	)
 	await phonePage.goto(`/device?user_code=${code}`)
+	// A hydrated page approves through the server function, not the form POST.
+	await waitForClientHydration(phonePage)
 	await phonePage.getByTestId('package-app-oauth-approve').click()
 	await expect(phonePage).toHaveURL(/\/device\?result=approved/)
 	await expect(
