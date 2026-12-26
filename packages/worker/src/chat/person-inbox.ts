@@ -9,15 +9,23 @@ import {
 	type ChatInboxData,
 	type ChatInboxRoom,
 } from '#universal/chat-inbox.ts'
+import { compileAccessForRequests } from '#worker/authorization/access-compile.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
-import { loadOrgBindingForSlug, listOrgsForPerson } from '#worker/orgs/repo.ts'
+import {
+	listOrgsForPerson,
+	loadOrgBindingsForSlugs,
+} from '#worker/orgs/repo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { chatActor, listChatRooms, requireActor } from './access.ts'
-import { chatEnabled } from './feature.ts'
+import {
+	chatActor,
+	listChatRoomsForWorkspaces,
+	requireActor,
+} from './access.ts'
+import { chatEnabledOrgs } from './feature.ts'
 import { chatRoomRpc } from './room-client.ts'
 
 // Rooms past this still appear, newest first, without a preview or a badge.
@@ -36,32 +44,60 @@ export async function loadChatInbox(
 	const { env, user } = caller
 	const personId = user.mcpUser.userId
 	const orgs = await listOrgsForPerson(env.APP_DB, personId)
-	const workspaces = await mapWithConcurrency(orgs, 4, async (org) => {
-		const orgBinding = await loadOrgBindingForSlug(
-			env.APP_DB,
-			personId,
-			org.slug,
-		)
-		if (!orgBinding) return null
+	if (orgs.length === 0) {
+		return { enabled: false, rooms: [], workspaces: [] }
+	}
+	const bindings = await loadOrgBindingsForSlugs(
+		env.APP_DB,
+		personId,
+		orgs.map((org) => org.slug),
+	)
+	const candidates = orgs.flatMap((org) => {
+		const orgBinding = bindings.get(org.slug.trim().toLowerCase())
+		if (!orgBinding) return []
 		const request = requireMcpRequest(
 			websiteCapabilityContext({ ...caller, orgBinding }).callerContext,
 		)
-		if (!(await chatEnabled(env.APP_DB, request))) return null
-		const access = await computeEffectivePermissions({ env, request })
-		return {
-			slug: org.slug,
-			displayName: org.display_name ?? null,
-			canCreate: checkPermission(access, 'chat:create').allowed,
-			canDirect: checkPermission(access, 'chat:dm').allowed,
-			request,
-			access,
-			rooms: await listChatRooms(env, request, access),
-		}
+		return [{ org, request }]
 	})
-	const open = workspaces.filter((workspace) => workspace !== null)
+	if (candidates.length === 0) {
+		return { enabled: false, rooms: [], workspaces: [] }
+	}
+	const enabledOrgIds = await chatEnabledOrgs(
+		env.APP_DB,
+		personId,
+		candidates.map(({ request }) => request.org.id),
+	)
+	const enabledCandidates = candidates.filter(({ request }) =>
+		enabledOrgIds.has(request.org.id),
+	)
+	if (enabledCandidates.length === 0) {
+		return { enabled: false, rooms: [], workspaces: [] }
+	}
+	await compileAccessForRequests({
+		db: env.APP_DB,
+		requests: enabledCandidates.map(({ request }) => request),
+	})
+	const open = await Promise.all(
+		enabledCandidates.map(async ({ org, request }) => {
+			const access = await computeEffectivePermissions({ env, request })
+			return {
+				slug: org.slug,
+				displayName: org.display_name ?? null,
+				canCreate: checkPermission(access, 'chat:create').allowed,
+				canDirect: checkPermission(access, 'chat:dm').allowed,
+				request,
+				access,
+			}
+		}),
+	)
+	const roomsByOrg = await listChatRoomsForWorkspaces(env, open)
 	const listed = open
 		.flatMap((workspace) =>
-			workspace.rooms.map((room) => ({ room, workspace })),
+			(roomsByOrg.get(workspace.request.org.id) ?? []).map((room) => ({
+				room,
+				workspace,
+			})),
 		)
 		.sort((a, b) => b.room.createdAt.localeCompare(a.room.createdAt))
 		.map((entry, index) => ({ ...entry, glanced: index < maxGlances }))

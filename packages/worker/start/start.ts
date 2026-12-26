@@ -13,23 +13,29 @@ import {
 import { fetchWithDeploySkewCheck } from './deploy-skew-fetch.ts'
 import { readDocumentActor } from './document-actor.ts'
 import { permissionDeniedSerializationAdapter } from './permission-denied-serialization.ts'
+import { deferReadRedirectDuringSignOut } from './sign-out-navigation.ts'
 import {
 	documentActorHeader,
 	documentDestinationHeader,
 } from './session-identity.ts'
 
 const documentIdentity = createMiddleware({ type: 'function' })
-	.client(async ({ next }) => {
+	.client(async ({ next, method }) => {
 		if (typeof document === 'undefined') return next()
 		const actor = readDocumentActor()
 		const router: { latestLocation: { href: string } } =
 			await getRouterInstance()
-		return next({
-			headers: {
-				[documentActorHeader]: actor,
-				[documentDestinationHeader]: router.latestLocation.href,
-			},
-		})
+		try {
+			return await next({
+				headers: {
+					[documentActorHeader]: actor,
+					[documentDestinationHeader]: router.latestLocation.href,
+				},
+			})
+		} catch (error) {
+			if (method === 'GET') return deferReadRedirectDuringSignOut(error)
+			throw error
+		}
 	})
 	.server(async ({ next, serverFnMeta }) => {
 		await verifyBrowserDocument(serverFnMeta)

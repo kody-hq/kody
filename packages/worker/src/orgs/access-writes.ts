@@ -43,16 +43,28 @@ import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { grantPermissionsStatements } from './grant-permissions.ts'
 import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import type { OrgProfileVisibility } from '#worker/orgs/org-public-profile.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
+import {
+	commitOrgAuditOutbox,
+	orgAuditOutboxInsertStatement,
+	planOrgAuditOutbox,
 	recordOrgAuditEvent,
 	runAppDbBatchWithOrgAudit,
 	type OrgAuditOutboxEvent,
 	type OrgAuditWriter,
 } from './org-audit.ts'
 import { inviteState, type InviteStatus } from './invite-state.ts'
+import type { StagedInviteGrant } from '#universal/org-people-mutations.ts'
 
 export type { InviteStatus } from './invite-state.ts'
+export type { StagedInviteGrant } from '#universal/org-people-mutations.ts'
+
+export type StoredStagedInviteGrant = StagedInviteGrant & {
+	authorizedByUserId?: string
+}
 
 const inviteDecisionGuard = sqlSourcesOf(inviteState, 'ACCEPT', ['pending'])
 
@@ -265,6 +277,22 @@ export async function addTeamMember(input: {
 	if (!membership) {
 		throw new Error('Team members must be live members of the org.')
 	}
+	const { statements, alreadyLive, event } = await planTeamMember(input)
+	if (alreadyLive) {
+		await runBatch(input.db, statements)
+		return
+	}
+	await runAccessBatchWithAudit({
+		db: input.db,
+		audit: input.audit,
+		statements,
+		event,
+	})
+}
+
+async function planTeamMember(
+	input: Omit<Parameters<typeof addTeamMember>[0], 'audit'>,
+) {
 	const team = await input.db
 		.prepare(
 			`SELECT id FROM teams
@@ -294,13 +322,8 @@ export async function addTeamMember(input: {
 			.bind(input.teamId, input.userId, input.addedByUserId, now),
 		bumpAccessEpochStatement(input.db, input.orgId),
 	]
-	if (alreadyLive) {
-		await runBatch(input.db, memberStatements)
-		return
-	}
-	await runAccessBatchWithAudit({
-		db: input.db,
-		audit: input.audit,
+	return {
+		alreadyLive,
 		statements: memberStatements,
 		event: {
 			orgId: input.orgId,
@@ -309,7 +332,7 @@ export async function addTeamMember(input: {
 			resourceId: input.teamId,
 			targetUserId: input.userId,
 		},
-	})
+	}
 }
 
 export async function removeTeamMember(input: {
@@ -867,6 +890,7 @@ export async function createInvite(input: {
 	kind: InviteKind
 	role?: OrgRole | null
 	teamIds?: ReadonlyArray<string> | null
+	stagedGrants?: ReadonlyArray<StagedInviteGrant>
 	resourceType?: GrantResourceType | null
 	resourceId?: string | null
 	preset?: GrantPreset | null
@@ -896,11 +920,11 @@ export async function createInvite(input: {
 			input.db
 				.prepare(
 					`INSERT INTO invites (
-					id, org_id, kind, role, team_ids_json,
+					id, org_id, kind, role, team_ids_json, staged_grants_json,
 					resource_type, resource_id, permissions_json, preset,
 					invitee_email, invitee_username, token_hash, status,
 					invited_by_user_id, expires_at, created_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
 				)
 				.bind(
 					id,
@@ -908,6 +932,9 @@ export async function createInvite(input: {
 					input.kind,
 					input.role ?? null,
 					input.teamIds ? JSON.stringify(input.teamIds) : null,
+					input.stagedGrants?.length
+						? JSON.stringify(input.stagedGrants)
+						: null,
 					input.resourceType ?? null,
 					input.resourceId ?? null,
 					input.permissions ? JSON.stringify(input.permissions) : null,
@@ -937,6 +964,69 @@ export async function createInvite(input: {
 		},
 	})
 	return { id, expiresAt }
+}
+
+export async function updatePendingInvite(input: {
+	db: D1Database
+	orgId: string
+	inviteId: string
+	expectedRole?: OrgRole | null
+	expectedStagedGrants?: ReadonlyArray<StoredStagedInviteGrant>
+	role?: OrgRole
+	roleAuthorizedByUserId?: string
+	teamIds?: ReadonlyArray<string>
+	stagedGrants?: ReadonlyArray<StoredStagedInviteGrant>
+	audit: OrgAuditWriter
+}) {
+	const { changed } = await runAccessBatchWithAudit({
+		db: input.db,
+		audit: input.audit,
+		onlyIfChanged: true,
+		statements: [
+			input.db
+				.prepare(
+					`UPDATE invites
+				 SET role = COALESCE(?, role),
+				     role_authorized_by_user_id = COALESCE(?, role_authorized_by_user_id),
+				     team_ids_json = COALESCE(?, team_ids_json),
+				     staged_grants_json = COALESCE(?, staged_grants_json)
+				 WHERE id = ? AND org_id = ? AND kind = 'membership' AND status = 'pending'
+				   AND expires_at > ? AND (? = 0 OR role IS ?)
+				   AND (? IS NULL OR json(COALESCE(staged_grants_json, '[]')) = ?)`,
+				)
+				.bind(
+					input.role ?? null,
+					input.roleAuthorizedByUserId ?? null,
+					input.teamIds === undefined ? null : JSON.stringify(input.teamIds),
+					input.stagedGrants === undefined
+						? null
+						: JSON.stringify(input.stagedGrants),
+					input.inviteId,
+					input.orgId,
+					new Date().toISOString(),
+					Number(input.expectedRole !== undefined),
+					input.expectedRole ?? null,
+					input.expectedStagedGrants === undefined
+						? null
+						: JSON.stringify(input.expectedStagedGrants),
+					input.expectedStagedGrants === undefined
+						? null
+						: JSON.stringify(input.expectedStagedGrants),
+				),
+		],
+		event: {
+			orgId: input.orgId,
+			action: 'invite.updated',
+			resourceType: 'invite',
+			resourceId: input.inviteId,
+			details: {
+				role: input.role,
+				teamIds: input.teamIds,
+				stagedGrantCount: input.stagedGrants?.length,
+			},
+		},
+	})
+	return changed
 }
 
 export type GrantView = {
@@ -1091,6 +1181,27 @@ export async function addOrgMember(input: {
 	invitedByUserId: string
 	audit: OrgAuditWriter
 }) {
+	const { statements, alreadyLive, event } = await planOrgMember(input)
+	if (alreadyLive) {
+		await runBatch(input.db, statements)
+		return
+	}
+	const result = await runAppDbBatchWithOrgAudit({
+		appDb: input.db,
+		audit: input.audit,
+		statements,
+		onlyIfChanged: true,
+		event,
+	})
+	if (!result.changed) {
+		await throwIfCompedSeatCapFull(input.db, input.orgId)
+		throw new Error('That person could not be added to this organization.')
+	}
+}
+
+async function planOrgMember(
+	input: Omit<Parameters<typeof addOrgMember>[0], 'audit'>,
+) {
 	const alreadyLive = await input.db
 		.prepare(
 			`SELECT 1 AS ok FROM org_memberships
@@ -1125,25 +1236,15 @@ export async function addOrgMember(input: {
 				...(guardSeat ? [input.orgId] : []),
 			),
 	]
-	if (alreadyLive) {
-		await runBatch(input.db, membershipStatements)
-		return
-	}
-	const result = await runAppDbBatchWithOrgAudit({
-		appDb: input.db,
-		audit: input.audit,
+	return {
+		alreadyLive,
 		statements: membershipStatements,
-		onlyIfChanged: true,
 		event: {
 			orgId: input.orgId,
 			action: 'member.added',
 			targetUserId: input.userId,
 			details: { role: input.role },
 		},
-	})
-	if (!result.changed) {
-		await throwIfCompedSeatCapFull(input.db, input.orgId)
-		throw new Error('That person could not be added to this organization.')
 	}
 }
 
@@ -1171,6 +1272,8 @@ export type StoredInvite = {
 	kind: InviteKind
 	role: OrgRole | null
 	teamIds: Array<string>
+	stagedGrants: Array<StoredStagedInviteGrant>
+	roleAuthorizedByUserId: string | null
 	resourceType: GrantResourceType | null
 	resourceId: string | null
 	permissions: Array<OrgPermission> | null
@@ -1190,6 +1293,8 @@ type InviteRow = {
 	kind: string
 	role: string | null
 	team_ids_json: string | null
+	staged_grants_json: string | null
+	role_authorized_by_user_id: string | null
 	resource_type: string | null
 	resource_id: string | null
 	permissions_json: string | null
@@ -1203,7 +1308,7 @@ type InviteRow = {
 	created_at: string
 }
 
-function parseJsonStringList(value: string | null, label: string) {
+export function parseJsonStringList(value: string | null, label: string) {
 	if (!value) return []
 	let parsed: unknown
 	try {
@@ -1218,6 +1323,12 @@ function parseJsonStringList(value: string | null, label: string) {
 		throw new Error(`${label} must be a list of strings.`)
 	}
 	return parsed as Array<string>
+}
+
+export function parseStagedInviteGrants(
+	value: string | null,
+): Array<StoredStagedInviteGrant> {
+	return value ? (JSON.parse(value) as Array<StoredStagedInviteGrant>) : []
 }
 
 function parseStoredInvite(row: InviteRow): StoredInvite {
@@ -1249,6 +1360,8 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 		kind: row.kind,
 		role,
 		teamIds: parseJsonStringList(row.team_ids_json, `Invite ${row.id} teams`),
+		stagedGrants: parseStagedInviteGrants(row.staged_grants_json),
+		roleAuthorizedByUserId: row.role_authorized_by_user_id,
 		resourceType,
 		resourceId: row.resource_id,
 		permissions,
@@ -1263,7 +1376,7 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 	}
 }
 
-const inviteSelect = `SELECT id, org_id, kind, role, team_ids_json, resource_type,
+const inviteSelect = `SELECT id, org_id, kind, role, team_ids_json, staged_grants_json, role_authorized_by_user_id, resource_type,
 	resource_id, permissions_json, preset, invitee_email, invitee_username,
 	token_hash, status, invited_by_user_id, expires_at, created_at
 	FROM invites`
@@ -1274,6 +1387,120 @@ export async function getInviteByTokenHash(db: D1Database, tokenHash: string) {
 		.bind(tokenHash)
 		.first<InviteRow>()
 	return row ? parseStoredInvite(row) : null
+}
+
+export async function acceptMembershipInvite(input: {
+	db: D1Database
+	invite: StoredInvite
+	userId: string
+	accessEpoch: number
+	authorityExpiresAt: string | null
+	grants: ReadonlyArray<
+		Omit<Parameters<typeof planGrantUpsert>[0], 'db' | 'orgId' | 'subject'>
+	>
+	audit: OrgAuditWriter
+}) {
+	const { db, invite, userId, audit } = input
+	const role = invite.role ?? 'member'
+	const membership = await planOrgMember({
+		db,
+		orgId: invite.orgId,
+		userId,
+		role,
+		invitedByUserId: invite.invitedByUserId,
+	})
+	const teams = await Promise.all(
+		[...new Set(invite.teamIds)].map((teamId) =>
+			planTeamMember({
+				db,
+				orgId: invite.orgId,
+				teamId,
+				userId,
+				addedByUserId: invite.invitedByUserId,
+			}),
+		),
+	)
+	const grants = await Promise.all(
+		input.grants.map((grant) =>
+			planGrantUpsert({
+				...grant,
+				db,
+				orgId: invite.orgId,
+				subject: { type: 'user', id: userId },
+			}),
+		),
+	)
+	const now = new Date().toISOString()
+	const claim = db
+		.prepare(
+			`UPDATE invites
+		 SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
+		 WHERE id = ? AND status IN ${inviteDecisionGuard}
+		   AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		   AND (? IS NULL OR ? > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		   AND role IS ? AND role_authorized_by_user_id IS ?
+		   AND json(COALESCE(team_ids_json, '[]')) = ?
+		   AND json(COALESCE(staged_grants_json, '[]')) = ?
+		   AND EXISTS (SELECT 1 FROM orgs o
+		               WHERE o.id = ? AND o.access_epoch = ?${andActiveOrgSql('o')})`,
+		)
+		.bind(
+			userId,
+			now,
+			invite.id,
+			input.authorityExpiresAt,
+			input.authorityExpiresAt,
+			invite.role,
+			invite.roleAuthorizedByUserId,
+			JSON.stringify(invite.teamIds),
+			JSON.stringify(invite.stagedGrants),
+			invite.orgId,
+			input.accessEpoch,
+		)
+	const requireChanged = db
+		.prepare(`SELECT CASE WHEN changes() = 1 THEN 1 ELSE json(?) END`)
+		.bind('invite acceptance write was skipped')
+	const plans = [
+		...(membership.alreadyLive ? [] : [membership.event]),
+		...teams.filter((team) => !team.alreadyLive).map((team) => team.event),
+		...grants.map((grant) => grant.event),
+		{
+			orgId: invite.orgId,
+			action: 'invite.accepted',
+			resourceType: 'invite',
+			resourceId: invite.id,
+			targetUserId: userId,
+			details: { kind: invite.kind },
+		},
+	].map((event) => planOrgAuditOutbox(audit, event))
+	try {
+		await db.batch([
+			claim,
+			requireChanged,
+			...membership.statements,
+			requireChanged,
+			...teams.flatMap((team) => team.statements),
+			...grants.flatMap((grant) => grant.statements),
+			...plans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
+		])
+	} catch (error) {
+		if (!(error instanceof Error) || !/malformed JSON/i.test(error.message))
+			throw error
+		if (!membership.alreadyLive && isSeatRole(role))
+			await throwIfCompedSeatCapFull(db, invite.orgId)
+		const current = await getInviteById({
+			db,
+			orgId: invite.orgId,
+			inviteId: invite.id,
+		})
+		if (current?.status === 'pending')
+			throw new McpCallerError(
+				'This invite or its access changed. Reload it and try again.',
+			)
+		throw new McpCallerError('This invite is no longer pending.')
+	}
+	for (const plan of plans)
+		await commitOrgAuditOutbox({ ...audit, appDb: db }, plan)
 }
 
 export async function getInviteById(input: {

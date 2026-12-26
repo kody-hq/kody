@@ -1108,7 +1108,18 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'user_columns',
 		table: 'invites',
-		columns: ['invited_by_user_id', 'accepted_by_user_id'],
+		columns: [
+			'invited_by_user_id',
+			'accepted_by_user_id',
+			'role_authorized_by_user_id',
+		],
+	},
+	{
+		kind: 'replace_user_id_in_json_column',
+		table: 'invites',
+		column: 'staged_grants_json',
+		value: 'deleted-user',
+		includeInExport: false,
 	},
 	// Pending and consumed admin hard-delete approvals name both the target
 	// person and the requesting admin. Either account's deletion removes them.
@@ -1665,7 +1676,11 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	credential_inventory_runs: ['initiated_by_user_id'],
 	grants: ['created_by_user_id'],
 	chat_grants: ['created_by_user_id'],
-	invites: ['invited_by_user_id', 'accepted_by_user_id'],
+	invites: [
+		'invited_by_user_id',
+		'accepted_by_user_id',
+		'role_authorized_by_user_id',
+	],
 	org_invite_links: ['created_by_user_id'],
 	org_memberships: ['invited_by_user_id'],
 	org_user_budgets: ['set_by_user_id'],

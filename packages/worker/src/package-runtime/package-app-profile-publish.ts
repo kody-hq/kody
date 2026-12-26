@@ -614,6 +614,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	allowedGrants?: ReadonlyArray<RequestedProfileGrant>
 }): Promise<
 	| { status: 'skipped' }
+	| { status: 'superseded' }
 	| { status: 'unavailable' }
 	| { status: 'granted'; added: number }
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
@@ -763,7 +764,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
 		},
 	)
-	if (!added) return { status: 'skipped' }
+	if (!added) return { status: 'superseded' }
 	await auditAddedProfileGrants({
 		env: input.env,
 		orgId: input.orgId,

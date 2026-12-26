@@ -601,6 +601,17 @@ const restrictedOrgGrantPermissions: ReadonlySet<OrgPermission> =
 		...orgWideManagePermissions,
 	])
 
+export function canGrantOrgPermission(
+	access: Parameters<typeof hasOwnerAuthority>[0],
+	permission: OrgPermission,
+) {
+	return (
+		!restrictedOrgGrantPermissions.has(permission) ||
+		access.isOwner ||
+		(hasOwnerAuthority(access) && permission !== 'org:delete')
+	)
+}
+
 /**
  * Whether a grant hands out or takes away member or billing permissions. Only
  * an organization grant can, and that change needs a live person. Organization
@@ -668,9 +679,9 @@ export async function resolveAuthorizedGrantPermissions(
 	})
 	// An Admin holds every Owner permission but org:delete, so it may hand
 	// out the rest.
-	const allowed = access.isOwner
-		? true
-		: hasOwnerAuthority(access) && !restricted.includes('org:delete')
+	const allowed = restricted.every((permission) =>
+		canGrantOrgPermission(access, permission),
+	)
 	if (!allowed) {
 		throw new McpCallerError(
 			`Only an ${restricted.includes('org:delete') ? 'Owner' : 'Owner or Admin'} can grant ${restricted.join(', ')} on an organization.`,

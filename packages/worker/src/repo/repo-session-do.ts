@@ -3499,12 +3499,13 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * the isolate bindings.
 	 */
 	private publishWorkRunner(offloadedBuild = false): PublishWorkRunner {
+		const onStep = this.checkStepRecorder()
 		return (
-			createIsolatedPublishWorkRunner(this.env, offloadedBuild) ??
+			createIsolatedPublishWorkRunner(this.env, offloadedBuild, onStep) ??
 			createInlinePublishWorkRunner({
 				env: this.env,
 				cloneExternalRefFiles: (request) => this.cloneExternalRefFiles(request),
-				onStep: this.checkStepRecorder(),
+				onStep,
 			})
 		)
 	}
@@ -3528,7 +3529,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			}).runChecks(input.checks)
 		} finally {
 			await runner.discard(stagingKey)
-			if (!runner.isolated) await this.clearCheckStep()
+			await this.clearCheckStep()
 		}
 	}
 
@@ -5850,26 +5851,28 @@ class RepoSessionBase extends DurableObject<Env> {
 		// throwaway isolate over one staged tree; this Durable Object only
 		// coordinates (kody-hq/kody#4078).
 		const runner = this.publishWorkRunner(Boolean(input.uploadedBuildId))
-		const recordCheckStep = runner.isolated ? null : this.checkStepRecorder()
-		const cloned = await runner.cloneExternalRef({
-			userId: input.userId,
-			source,
-			commit: input.newCommit,
-			...(input.uploadedBuildId
-				? { uploadedBuildId: input.uploadedBuildId }
-				: {}),
-			...(input.branch ? { branch: input.branch } : {}),
-			expectedHead: input.expectedHead,
-			previousCommit: source.published_commit,
-		})
-		Object.assign(phaseTimings, cloned.phaseTimings)
-		const runId = crypto.randomUUID()
-		const work = bindPublishHeavyWork({
-			runner,
-			stagingKey: cloned.stagingKey,
-			userId: input.userId,
-		})
+		const recordCheckStep = this.checkStepRecorder()
+		let stagingKey: string | null = null
 		try {
+			const cloned = await runner.cloneExternalRef({
+				userId: input.userId,
+				source,
+				commit: input.newCommit,
+				...(input.uploadedBuildId
+					? { uploadedBuildId: input.uploadedBuildId }
+					: {}),
+				...(input.branch ? { branch: input.branch } : {}),
+				expectedHead: input.expectedHead,
+				previousCommit: source.published_commit,
+			})
+			stagingKey = cloned.stagingKey
+			Object.assign(phaseTimings, cloned.phaseTimings)
+			const runId = crypto.randomUUID()
+			const work = bindPublishHeavyWork({
+				runner,
+				stagingKey: cloned.stagingKey,
+				userId: input.userId,
+			})
 			const publishResult = await publishExternalRefSource({
 				env: this.env,
 				sourceId: source.id,
@@ -5903,7 +5906,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
-				...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
+				onCheckStep: recordCheckStep,
 				onChecksStatus: input.onChecksStatus,
 				...(input.deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
@@ -5917,7 +5920,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				...(input.beforeFinalize
 					? { beforeFinalize: input.beforeFinalize }
 					: {}),
-			}).finally(() => this.clearCheckStep())
+			})
 			if (publishResult.status === 'already_published') {
 				if (publishResult.assets_promoted) return publishResult
 				// D1 stays a no-op (overlapping inline + durable escalation). The
@@ -6004,7 +6007,8 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 			return attachPublishPhaseTimings(publishResult, phaseTimings)
 		} finally {
-			await runner.discard(cloned.stagingKey)
+			if (stagingKey) await runner.discard(stagingKey)
+			await this.clearCheckStep()
 		}
 	}
 

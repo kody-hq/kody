@@ -11,6 +11,7 @@ import {
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
+import { canGrantOrgPermission } from '#mcp/capabilities/access/shared.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type {
@@ -45,6 +46,9 @@ import {
 } from '#worker/orgs/org-grants-view.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
+import { isGrantablePermission } from '@kody-internal/shared/grant-presets.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import {
 	countOrgMembers,
 	grantRevokeAllowed,
@@ -360,6 +364,26 @@ export async function loadOrgSubjectGrantOptions(input: {
 	if (!target.ok) return null
 	const direct = await listGrants({ db, orgId: input.org.id, ...target })
 	return loadGrantOptions(input, direct)
+}
+
+export async function loadPendingInviteGrantOptions(input: AccessViewer) {
+	const [resources, access, canUseChat] = await Promise.all([
+		loadGrantOptions(input, []),
+		computeEffectivePermissions({
+			env: input.env,
+			request: input.user.request,
+		}),
+		chatEnabled(input.env.APP_DB, input.user.request),
+	])
+	return {
+		...resources,
+		orgPermissions: orgPermissions.filter(
+			(permission) =>
+				isGrantablePermission('org', permission) &&
+				canGrantOrgPermission(access, permission) &&
+				(canUseChat || !isChatPermission(permission)),
+		),
+	}
 }
 
 /** Resources in this organization the viewer may share. */
