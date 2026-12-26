@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import * as oauthBinding from '#worker/profiles/oauth-binding.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	type AuthRequest,
@@ -3419,7 +3420,7 @@ test('website authorization binds org to the document query rather than the RPC 
 	expect(completion).not.toHaveBeenCalled()
 })
 
-test.each(['organization', 'scope', 'completion'])(
+test.each(['organization', 'scope', 'binding', 'completion'])(
 	'an inline login keeps its replacement session after an authorization failure during %s',
 	async (failure) => {
 		const email = `inline-${crypto.randomUUID()}@example.test`
@@ -3430,6 +3431,12 @@ test.each(['organization', 'scope', 'completion'])(
 		)
 		if (failure === 'completion')
 			completeAuthorization.mockRejectedValueOnce(new Error('Grant failed'))
+		using lookup =
+			failure === 'binding'
+				? vi
+						.spyOn(oauthBinding, 'canApproveOAuthProfile')
+						.mockRejectedValueOnce(new Error('Lookup failed'))
+				: undefined
 		const bindings = createEnv(
 			createHelpers({
 				completeAuthorization,
@@ -3443,6 +3450,7 @@ test.each(['organization', 'scope', 'completion'])(
 				...approveWithPassword,
 				email,
 				...(failure === 'organization' && { org: 'unavailable-team' }),
+				...(failure === 'binding' && { profile_id: crypto.randomUUID() }),
 			},
 			{ ...jsonAccept, Cookie: original },
 			'https://example.com/_serverFn/oauth',
@@ -3461,12 +3469,16 @@ test.each(['organization', 'scope', 'completion'])(
 			expect(new URL(result.data.redirectTo!).searchParams.get('error')).toBe(
 				'invalid_request',
 			)
-		} else if (failure === 'completion') {
-			expect(completeAuthorization).toHaveBeenCalledOnce()
+		} else if (failure === 'completion' || failure === 'binding') {
+			if (lookup) expect(lookup).toHaveBeenCalledOnce()
+			expect(completeAuthorization).toHaveBeenCalledTimes(
+				failure === 'completion' ? 1 : 0,
+			)
 			expect(result.status).toBe(500)
 			expect(result.data.code).toBe('server_error')
 			expect(result.data.redirectTo).toBeUndefined()
 			expect(result.data.error).not.toContain('Grant failed')
+			expect(result.data.error).not.toContain('Lookup failed')
 		} else expect(result.data.error).toContain('Unsupported scopes')
 		const cookies = result.headers.getSetCookie()
 		const replacement = cookies.find((cookie) =>

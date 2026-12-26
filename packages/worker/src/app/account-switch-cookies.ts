@@ -2,11 +2,11 @@ import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { createCookie } from 'remix/cookie'
 import { maxBrowserAccounts } from '#universal/account-switching.ts'
 import {
-	authCookieGeneration,
 	getAuthSessionCookieName,
 	getAuthSessionExpiresAtMs,
 	isSecureRequest,
 	isStoredAuthSession,
+	readParsedAuthSession,
 	type AuthSession,
 } from '#app/auth-session.ts'
 
@@ -42,10 +42,19 @@ function readJson(value: unknown): unknown {
 	}
 }
 
-export async function readBackgroundAccounts(request: Request, secret: string) {
+export async function readAccountPicker(request: Request, secret: string) {
 	const cookie = browserCookie('kody_accounts', request, secret)
-	const rows = readJson(await cookie.parse(cookieHeader(request)))
-	if (!Array.isArray(rows) || rows.length >= maxBrowserAccounts) return []
+	const stored = readJson(await cookie.parse(cookieHeader(request)))
+	// Older browsers have a signed array without a picker ID.
+	let rows = stored
+	let id: string | undefined
+	if (stored && typeof stored === 'object' && 'accounts' in stored) {
+		if (!('id' in stored) || typeof stored.id !== 'string' || !stored.id)
+			return null
+		id = stored.id
+		rows = stored.accounts
+	}
+	if (!Array.isArray(rows) || rows.length >= maxBrowserAccounts) return null
 	const accounts: Array<BackgroundAccount> = []
 	for (const row of rows) {
 		if (
@@ -56,7 +65,7 @@ export async function readBackgroundAccounts(request: Request, secret: string) {
 			!Number.isFinite(row.lastActiveAt) ||
 			accounts.some((entry) => entry.stableUserId === row.stableUserId)
 		)
-			return []
+			return null
 		accounts.push({
 			stableUserId: row.stableUserId,
 			email: row.email,
@@ -66,7 +75,11 @@ export async function readBackgroundAccounts(request: Request, secret: string) {
 			...(row.sid ? { sid: row.sid } : {}),
 		})
 	}
-	return accounts
+	return { accounts, id }
+}
+
+export async function readBackgroundAccounts(request: Request, secret: string) {
+	return (await readAccountPicker(request, secret))?.accounts ?? []
 }
 
 export async function writeBackgroundAccounts(
@@ -93,17 +106,22 @@ export async function writeBackgroundAccounts(
 	)
 	if (!maxAge) return cookie.serialize('', { maxAge: 0, expires: new Date(0) })
 	return cookie.serialize(
-		JSON.stringify(accounts.map((entry) => ({ ...entry, v: 2 }))),
+		JSON.stringify({
+			id: crypto.randomUUID(),
+			accounts: accounts.map((entry) => ({ ...entry, v: 2 })),
+		}),
 		{ maxAge },
 	)
 }
 
 async function sessionFingerprint(request: Request) {
+	const header = cookieHeader(request)
 	const name = getAuthSessionCookieName(
 		isSecureRequest(request),
-		authCookieGeneration(request),
+		header.includes('kody_session_retry_')
+			? (await readParsedAuthSession(request))?.generation
+			: 0,
 	)
-	const header = cookieHeader(request)
 	const raw =
 		new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(header)?.[1] ??
 		new RegExp(`(?:^|;\\s*)${name}_renewal=([^;]+)`).exec(header)?.[1]

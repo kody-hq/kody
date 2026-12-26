@@ -17,6 +17,10 @@ import {
 	revokeRequestAuthSession,
 } from '#app/auth-session-revocation.ts'
 import { createSessionHandler } from '#app/handlers/session.ts'
+import {
+	writeBackgroundAccounts,
+	readBackgroundAccounts,
+} from '#app/account-switch-cookies.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import {
 	allowReplicaReads,
@@ -161,6 +165,152 @@ test('a session read that finishes after account replacement cannot rewrite the 
 	expect(
 		(await loadResolvedRequestAuth(requestWith(late), env)).user,
 	).toBeNull()
+})
+
+test('a fresh sign-in after expiry wins over a delayed recovery in either header order', async () => {
+	const now = Date.now()
+	const original = await createAuthCookie(session, true, now - 7 * dayMs + 100)
+	await replaceBrowserSession(requestWith(original), env, session, now)
+	const retry = (await retryInterruptedAccountChange(
+		requestWith(original),
+		env,
+	))!
+	const recovery = (await replaceBrowserSession(
+		requestWith(original, retry),
+		env,
+		session,
+		now + 10,
+	))!
+	const fresh = (await replaceBrowserSession(
+		requestWith(),
+		env,
+		session,
+		now + 200,
+	))![0]!
+	const newest = await readParsedAuthSession(requestWith(fresh))
+	for (const cookies of [
+		[fresh, recovery[0]!],
+		[recovery[0]!, fresh],
+	]) {
+		const selected = await readParsedAuthSession(requestWith(...cookies))
+		expect(selected?.sessionId).toBe(newest?.sessionId)
+	}
+	expect(recovery).not.toContainEqual(
+		expect.stringMatching(/^__Host-kody_session=/),
+	)
+	const next = (await replaceBrowserSession(
+		requestWith(recovery[0]!, fresh),
+		env,
+		session,
+	))!
+	expect(next[0]).toMatch(/^__Host-kody_session=/)
+	expect(next[1]).toMatch(/^__Host-kody_session_retry_1=.*Max-Age=0/)
+})
+
+test('a late renewal keeps its visit start and restoring a saved account starts a new visit', async () => {
+	const now = Date.now()
+	const remembered = { ...session, rememberMe: true }
+	const old = await createAuthCookie(
+		remembered,
+		true,
+		now - 15 * dayMs,
+		undefined,
+		undefined,
+		1,
+	)
+	const renewal = (await readParsedAuthSession(requestWith(old), now))!
+		.setCookie!
+	const fresh = await createAuthCookie(session, true, now - dayMs)
+	const active = await readParsedAuthSession(requestWith(fresh))
+	for (const cookies of [
+		[old, renewal, fresh],
+		[fresh, renewal],
+	]) {
+		expect(
+			(await readParsedAuthSession(requestWith(...cookies)))?.sessionId,
+		).toBe(active?.sessionId)
+	}
+	const restored = await restoreAuthCookie(
+		{ ...remembered, issuedAt: now - 20 * dayMs },
+		true,
+		now,
+	)
+	const selected = await readParsedAuthSession(requestWith(renewal, restored))
+	expect(selected?.issuedAt).toBe(now - 20 * dayMs)
+	expect(selected?.activatedAt).toBe(now)
+})
+
+test('ordinary sign-in leaves a reusable saved-account list after the active account expires', async () => {
+	const now = Date.now()
+	const savedEmail = 'saved@example.com'
+	const rows = [
+		{
+			email: savedEmail,
+			stableUserId: testStableUserIdFromEmail(savedEmail),
+			rememberMe: true,
+			issuedAt: now,
+			lastActiveAt: now,
+		},
+	]
+	const saved = await writeBackgroundAccounts(
+		requestWith(),
+		testCookieSecret,
+		rows,
+	)
+	const first = (await replaceBrowserSession(requestWith(saved), env, session))!
+	const picker = first.find((cookie) =>
+		cookie.startsWith('__Host-kody_accounts='),
+	)!
+	expect(picker).toBeDefined()
+	expect(
+		await replaceBrowserSession(requestWith(saved), env, session),
+	).toBeNull()
+	expect(
+		await readBackgroundAccounts(requestWith(picker), testCookieSecret),
+	).toEqual(rows)
+	const second = await replaceBrowserSession(
+		requestWith(first[0]!, picker),
+		env,
+		session,
+	)
+	expect(second).not.toBeNull()
+	// Only the saved accounts remain after the active cookie expires.
+	const nextPicker =
+		second!.find((cookie) => cookie.startsWith('__Host-kody_accounts=')) ??
+		picker
+	const retry = await retryInterruptedAccountChange(
+		requestWith(nextPicker),
+		env,
+	)
+	expect(retry).toBeUndefined()
+	const signedIn = await replaceBrowserSession(
+		requestWith(nextPicker),
+		env,
+		session,
+	)
+	expect(signedIn).not.toBeNull()
+	expect(await isSignedIn(signedIn![0]!)).toBe(true)
+})
+
+test('a rejected sign-in expires the main cookie and its renewal on the first response', async () => {
+	const primary = await createAuthCookie(
+		{ ...session, rememberMe: true },
+		true,
+		Date.now() - 15 * dayMs,
+	)
+	const renewal = (await readParsedAuthSession(requestWith(primary)))!
+		.setCookie!
+	await revokeRequestAuthSession(requestWith(primary), env)
+	const response = await createSessionHandler(env)({
+		request: requestWith(primary, renewal),
+	})
+	expect(await response.json()).toMatchObject({ ok: false })
+	const expired = response.headers.getSetCookie()
+	expect(expired.map((value) => value.split('=')[0]).sort()).toEqual([
+		'__Host-kody_session',
+		'__Host-kody_session_renewal',
+	])
+	expect(expired.every((cookie) => cookie.includes('Max-Age=0'))).toBe(true)
 })
 
 test('a repeated recovery retires only the superseded visit and survives delayed responses', async () => {

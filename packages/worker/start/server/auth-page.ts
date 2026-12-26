@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
+import type { AccountPickerData } from '#universal/account-switching.ts'
 import { oauthAuthorizeRequiresFreshAuth } from '#universal/safe-redirect.ts'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
@@ -56,9 +57,9 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				)
 			}
 		}
-		const cookies = [setCookie, intentCookie].filter(
-			(value): value is string => !!value,
-		)
+		const cookies = [setCookie, intentCookie]
+			.flat()
+			.filter((value): value is string => !!value)
 		if (!user && !setCookie && request.headers.has('Cookie')) {
 			const { retryInterruptedAccountChange } =
 				await import('#app/auth-session-revocation.ts')
@@ -75,9 +76,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
 				statusCode: 302,
 			})
-		let continueAccounts:
-			| import('#universal/account-switching.ts').AccountPickerData
-			| null = null
+		let continueAccounts: AccountPickerData | null = null
 		if (
 			!user &&
 			!oauthAuthorizeRequiresFreshAuth(data.redirectTo) &&

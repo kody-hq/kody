@@ -15,7 +15,11 @@ import {
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
-import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
+import {
+	writeAddAccountIntent,
+	writeBackgroundAccounts,
+} from '#app/account-switch-cookies.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
 import {
 	decideDeviceAuthorizationForPerson,
 	lookupDeviceAuthorization,
@@ -243,6 +247,50 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 	expect(notice).toContain('Lehi, Utah, US')
 	delete mutableEnv.CLOUDFLARE_API_TOKEN
 	delete mutableEnv.CLOUDFLARE_ACCOUNT_ID
+})
+
+test('a stale saved-account choice leaves the device approval available for a fresh attempt', async () => {
+	await clearApproveLimit()
+	const account = { stableUserId: person.personId, email, rememberMe: true }
+	const saved = (
+		await writeBackgroundAccounts(limitedRequest(''), env.COOKIE_SECRET, [
+			{ ...account, issuedAt: Date.now(), lastActiveAt: Date.now() },
+		])
+	).split(';')[0]!
+	const device = await started({ cookie: saved })
+	const cookie = device + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	// A competing sign-in commits but its response never reaches the device.
+	expect(
+		await replaceBrowserSession(limitedRequest(saved), env, account),
+	).not.toBeNull()
+	const interrupted = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(cookie),
+	})
+	expect((await pendingCode(cookie)).userCode).toBe(userCode)
+	if (!(interrupted instanceof Response))
+		throw new Error('Expected another attempt')
+	expect(interrupted.headers.get('Location')).toBe(accountDeviceSignInPath)
+	const retry = interrupted.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_account_retry='))
+	expect(retry).toBeTruthy()
+	const retried = limitedRequest(cookie + '; ' + retry!.split(';')[0])
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: retried,
+	})
+	if (!(finished instanceof Response))
+		throw new Error('Expected a successful redirect')
+	expect(finished.headers.get('Location')).toBe('/account')
+	expect(finished.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^__Host-kody_session_retry_1=/),
+	)
+	expect(
+		await handleAccountDeviceSignInDocument({ env, request: retried }),
+	).toEqual({ refreshSeconds: null })
 })
 
 test('remember-me on the asking browser carries into the session', async () => {

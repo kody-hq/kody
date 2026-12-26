@@ -424,9 +424,11 @@ Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
 Leave the replacement visit and retry columns on `revoked_auth_sessions` in
 place. Keep the renewal and recovery cookie readers in `auth-session.ts` so a
-late response cannot replace a recovered sign-in. Check that a visit from before
-an account switch stays signed out, a saved account can still start a fresh
-visit, and a delayed sign-in response cannot undo a retry.
+late response cannot replace a newer sign-in. Keep the saved account list reader
+and ID rotation in `account-switch-cookies.ts` and `auth-session-revocation.ts`.
+Check that a visit from before an account switch stays signed out, a saved
+account can still start a fresh visit, and a delayed sign-in response cannot
+undo a retry.
 
 ## 4. Path B — forward fix via `main`
 

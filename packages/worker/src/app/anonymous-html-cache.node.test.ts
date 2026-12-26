@@ -88,6 +88,33 @@ test('anonymous marketing HTML is cacheable only without a session', () => {
 		['/account', { policy: undefined }],
 		['/', { session: { id: 'user-1' } }],
 		['/', { request: request('https://example.com/', 'kody_session=stale') }],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'kody_session_renewal=renewed',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_1=recovered',
+				),
+			},
+		],
+		[
+			'/',
+			{
+				request: request(
+					'https://example.com/',
+					'__Host-kody_session_retry_2_renewal=renewed',
+				),
+			},
+		],
 		['/', { responseSetsCookie: true }],
 	]
 	for (const [pathname, overrides] of privateCases) {

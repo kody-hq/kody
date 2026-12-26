@@ -6,7 +6,6 @@
  * longer renew.
  */
 import {
-	authCookieGeneration,
 	clearPreviousAuthCookies,
 	createAuthCookie,
 	createAuthSessionId,
@@ -19,7 +18,9 @@ import {
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	readAccountChangeAttempt,
-	readBackgroundAccounts,
+	readAccountPicker,
+	writeBackgroundAccounts,
+	type BackgroundAccount,
 	writeAccountChangeAttempt,
 	writeAccountSwitchMarker,
 } from '#app/account-switch-cookies.ts'
@@ -75,24 +76,33 @@ async function accountChangeSource(
 	const parsed = await readParsedAuthSession(request)
 	let personId: string
 	let source: string
+	let saved: Array<BackgroundAccount> | undefined
 	if (parsed?.sessionId) {
 		personId = parsed.session.stableUserId
 		source = activationKey(parsed.activationId ?? parsed.sessionId)
 	} else {
 		if (!includePicker) return null
-		// A signed-out browser can still choose between saved accounts. Both
-		// tabs carry the same signed list, regardless of which row they choose.
-		const saved = await readBackgroundAccounts(request, env.COOKIE_SECRET)
-		if (!saved[0]) return null
-		personId = saved[0].stableUserId
-		source = 'picker:' + (await sha256Base64Url(JSON.stringify(saved)))
+		// Two tabs using the same picker compete for one transition. A new
+		// picker may contain exactly the same accounts after a later expiry.
+		const picker = await readAccountPicker(request, env.COOKIE_SECRET)
+		if (!picker?.accounts[0]) return null
+		saved = picker.accounts
+		personId = picker.accounts[0].stableUserId
+		source =
+			'picker:' + (picker.id ?? (await sha256Base64Url(JSON.stringify(saved))))
 	}
 	const attempt = await readAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
 		source,
 	)
-	return { personId, source, attempt }
+	return {
+		personId,
+		source,
+		attempt,
+		saved,
+		generation: parsed?.generation ?? 0,
+	}
 }
 
 /** Called only when displaying the sign-in page without a live account. */
@@ -109,7 +119,7 @@ export async function retryInterruptedAccountChange(
 			.bind(key.personId, key.source)
 			.first<{ retry_count: number }>(),
 	)
-	if (!previous) return
+	if (!previous || key.attempt === previous.retry_count + 1) return
 	return writeAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
@@ -136,8 +146,7 @@ export async function endBrowserAccountActivation(
 		env,
 		options.includePicker === true,
 	)
-	const generation = authCookieGeneration(request)
-	if (!key) return { status: 'absent' as const, generation }
+	if (!key) return { status: 'absent' as const, generation: 0 }
 	const entries = options.signOut ?? []
 	const now = Date.now()
 	const db = env.APP_DB
@@ -184,7 +193,8 @@ export async function endBrowserAccountActivation(
 	])
 	return {
 		status: claim!.meta.changes > 0 ? ('ended' as const) : ('stale' as const),
-		generation: generation + key.attempt,
+		generation: key.generation + key.attempt,
+		saved: key.saved,
 	}
 }
 
@@ -235,6 +245,12 @@ async function publishBrowserSession(
 				undefined,
 				previous.generation,
 			),
+		)
+	// Selection and sign-out already rewrite the list. A credential sign-in
+	// must also retire its picker ID without extending any saved sign-in.
+	if (previous.status === 'ended' && previous.saved)
+		cookies.push(
+			await writeBackgroundAccounts(request, env.COOKIE_SECRET, previous.saved),
 		)
 	if (previous.status === 'ended')
 		cookies.push(

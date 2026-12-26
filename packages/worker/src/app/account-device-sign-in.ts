@@ -7,7 +7,10 @@ import {
 	isSecureRequest,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
-import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
+import {
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
@@ -485,9 +488,6 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
 	if (!mayCompleteDeviceSignIn(request)) return { refreshSeconds: null }
-	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
-		return { refreshSeconds: null }
-	}
 	const fail = (reason: string) => {
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
@@ -511,7 +511,23 @@ export async function handleAccountDeviceSignInDocument(input: {
 		email: user.email,
 		rememberMe: details.rememberMe,
 	})
-	if (!sessionCookies) return fail('account_changed')
+	if (!sessionCookies) {
+		// The device can arrive here without ever visiting /login. Keep the
+		// approval and check the browser's current account again on redirect.
+		const retry = await retryInterruptedAccountChange(request, env)
+		if (retry) return seeOther(devicePagePath(), [retry])
+		return fail('account_changed')
+	}
+	// Only the request that consumes the still-live approval may send its cookies.
+	if (
+		!(await consumeApprovedDeviceAuthorization(
+			env.APP_DB,
+			row.id,
+			nowSeconds(),
+		))
+	) {
+		return { refreshSeconds: null }
+	}
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),

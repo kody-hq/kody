@@ -310,15 +310,24 @@ cookie can no longer sign in or renew. The sign-in page offers the next attempt
 for that retired visit or saved account list. The person must still sign in or
 select a saved account. A successful retry ends the visit from the missing
 response and records its own visit in the same database write. The retry uses a
-new cookie name with a signed attempt number so a late response cannot replace
-it. If the missing visit has already changed accounts, the retry is stale.
+new cookie name with a signed attempt number. It leaves the previous cookie
+alone because another tab may have reused that name after it expired. If more
+than one cookie arrives, the signed start time of the visit takes precedence.
+The attempt number breaks ties. If the missing visit has already changed
+accounts, the retry is stale.
 
-Remember-me renewal keeps both IDs and writes a separate cookie. While the
-original cookie exists, a renewal only extends the same person's current visit.
-If the original expires first, the renewal still has to pass all session checks.
-Signing out ends the visit and revokes the requested sign-ins in one write. See
-the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
-before reverting these checks.
+Each saved account list has a signed ID. Two tabs using the same list compete
+for one change. A successful sign-in from that list gives it a new ID and keeps
+the original expiry of each saved sign-in. A device sign-in consumes its
+approval only after the browser can accept the account change.
+
+Remember-me renewal keeps both IDs and the visit start time in a separate
+cookie. Clearing the sign-in also clears any renewal. While the original cookie
+exists, a renewal only extends the same person's current visit. If the original
+expires first, the renewal still has to pass all session checks. Signing out
+ends the visit and revokes the requested sign-ins in one write. See the
+[rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
+reverting these checks.
 
 Account changes notify other tabs to unload active and hidden frames. A sleeping
 tab that misses the notification cannot continue using the previous visit. A

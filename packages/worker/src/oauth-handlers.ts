@@ -20,7 +20,6 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
-	authCookieGeneration,
 	createAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
@@ -988,10 +987,9 @@ async function handleResetClientRequest(
 					: "Revoked this account's grants for the client. Shared client registrations stay in place. Start the connection again from your client.",
 			},
 			{
-				headers: createSetCookieHeaders([
-					...clearResetVerificationCookie,
-					setCookie,
-				]),
+				headers: createSetCookieHeaders(
+					[...clearResetVerificationCookie, setCookie].flat(),
+				),
 			},
 		)
 	} catch (error) {
@@ -1148,6 +1146,8 @@ async function resolveAuthorizeSession(request: Request, env: Env) {
 			issuedAt: parsed.issuedAt,
 			sessionId: parsed.sessionId,
 			activationId: parsed.activationId,
+			activatedAt: parsed.activatedAt,
+			generation: parsed.generation,
 			setCookie,
 		}
 	} catch (error) {
@@ -1334,7 +1334,10 @@ export async function loadOAuthAuthorizeData(
 						error: error.message,
 						allowClientReset: false,
 					},
-					setCookies: [...clearResetVerificationCookie, sessionSetCookie],
+					setCookies: [
+						...clearResetVerificationCookie,
+						sessionSetCookie,
+					].flat(),
 				}
 			}
 			throw error
@@ -1395,7 +1398,7 @@ export async function loadOAuthAuthorizeData(
 			...(workspaceAccess ? { workspaceAccess } : {}),
 			expectedActor: authorizeSession.stableUserId ?? '',
 		},
-		setCookies: [...clearResetVerificationCookie, sessionSetCookie],
+		setCookies: [...clearResetVerificationCookie, sessionSetCookie].flat(),
 	}
 }
 
@@ -2180,7 +2183,7 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	let sessionCookies: Array<string | null> = [authorizeSession.setCookie]
+	let sessionCookies: Array<string | null> = [authorizeSession.setCookie].flat()
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session
 	const hasFormCredentials = Boolean(email && password)
@@ -2410,7 +2413,8 @@ export async function decideOAuthAuthorization({
 					Date.now(),
 					authorizeSession.sessionId ?? undefined,
 					authorizeSession.activationId,
-					authCookieGeneration(request),
+					authorizeSession.generation,
+					authorizeSession.activatedAt ?? authorizeSession.issuedAt,
 				),
 			]
 		}
@@ -2480,6 +2484,7 @@ export async function decideOAuthAuthorization({
 			: authorizeSession.issuedAt
 				? Math.floor(authorizeSession.issuedAt / 1000)
 				: Math.floor(Date.now() / 1000)
+		let completion: { redirectTo: string }
 		let bindingFields: ReturnType<typeof grantBindingFields>
 		try {
 			const formSlug = readOrgSlugFromForm(formData)
@@ -2599,6 +2604,28 @@ export async function decideOAuthAuthorization({
 					profileId,
 				})
 			}
+			completion = await helpers.completeAuthorization({
+				request: authRequest,
+				userId,
+				metadata: {
+					email: approvedEmail,
+					clientId: authRequest.clientId,
+					...bindingFields.metadata,
+				},
+				scope: resolvedScopes,
+				props: {
+					userId,
+					email: approvedEmail,
+					username: approvedUsername,
+					displayName,
+					authTime,
+					...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
+					...bindingFields.props,
+				},
+				// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
+				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
+				revokeExistingGrants: false,
+			})
 		} catch (error) {
 			if (isAuthorizeBindingError(error)) {
 				if (requestedOrgSlug) {
@@ -2629,35 +2656,8 @@ export async function decideOAuthAuthorization({
 					createSetCookieHeaders(sessionCookies),
 				)
 			}
-			throw error
-		}
-		let completion: { redirectTo: string }
-		try {
-			completion = await helpers.completeAuthorization({
-				request: authRequest,
-				userId,
-				metadata: {
-					email: approvedEmail,
-					clientId: authRequest.clientId,
-					...bindingFields.metadata,
-				},
-				scope: resolvedScopes,
-				props: {
-					userId,
-					email: approvedEmail,
-					username: approvedUsername,
-					displayName,
-					authTime,
-					...(oidcParams.nonce ? { nonce: oidcParams.nonce } : {}),
-					...bindingFields.props,
-				},
-				// Concurrent hosts sharing one client_id (e.g. ChatGPT + Codex CIMD)
-				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
-				revokeExistingGrants: false,
-			})
-		} catch (error) {
-			// The password sign-in has already replaced the previous visit.
-			// Return its cookies even when the provider cannot issue a grant.
+			// Password sign-in has already replaced the previous visit. Both
+			// a lookup failure and a failed grant must return its cookies.
 			reportHandledError('complete-oauth-authorization', error)
 			return decisionError(
 				'Unable to complete authorization. Please try again.',

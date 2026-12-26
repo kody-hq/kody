@@ -1,11 +1,15 @@
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import {
+	appendSessionCookies,
+	type SessionCookieHeader,
+} from '#app/auth-session.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 
 export { normalizeRedirectTo }
 
 type RedirectToLoginOptions = {
 	redirectTo?: string
-	setCookie?: string
+	setCookie?: SessionCookieHeader
 }
 
 export function redirectToLogin(
@@ -25,10 +29,10 @@ export function redirectToLogin(
 	if (options.setCookie) {
 		return new Response(null, {
 			status: 302,
-			headers: {
-				Location: loginUrl.toString(),
-				'Set-Cookie': options.setCookie,
-			},
+			headers: appendSessionCookies(
+				new Headers({ Location: loginUrl.toString() }),
+				options.setCookie,
+			),
 		})
 	}
 

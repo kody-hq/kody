@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
+import { createCookie } from 'remix/cookie'
 import { maxBrowserAccounts } from '#universal/account-switching.ts'
 import {
 	clearAddAccountIntent,
+	readAccountPicker,
 	readAddAccountIntent,
 	readBackgroundAccounts,
 	writeAddAccountIntent,
@@ -63,6 +65,34 @@ test('the side cookie is bounded, signed, prunes expired entries and keeps their
 			now,
 		),
 	).rejects.toThrow('Invalid background account count.')
+})
+
+test('signed lists from before picker IDs still work and each new list gets its own ID', async () => {
+	const row = {
+		stableUserId: personId,
+		email: 'saved@example.test',
+		rememberMe: true,
+		issuedAt: now,
+		lastActiveAt: now,
+	}
+	const legacy = await createCookie('__Host-kody_accounts', {
+		secrets: [secret],
+	}).serialize(JSON.stringify([{ ...row, v: 2 }]))
+	expect(await readBackgroundAccounts(browser(pair(legacy)), secret)).toEqual([
+		row,
+	])
+	const writeAndRead = async () =>
+		readAccountPicker(
+			browser(
+				pair(await writeBackgroundAccounts(browser(), secret, [row], now)),
+			),
+			secret,
+		)
+	const first = await writeAndRead()
+	const second = await writeAndRead()
+	expect(first?.accounts).toEqual([row])
+	expect(first?.id).toBeTruthy()
+	expect(second?.id).not.toBe(first?.id)
 })
 
 test('add intent is bound to the exact active session and is absent after clearing', async () => {

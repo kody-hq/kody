@@ -15,6 +15,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	destroyAuthCookie,
+	type SessionCookieHeader,
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
 	readParsedAuthSession,
@@ -78,7 +79,7 @@ type ResolvedAuthUser = {
 
 export type ResolvedRequestAuth = {
 	sessionUserId: string | null
-	setCookie?: string | undefined
+	setCookie?: SessionCookieHeader | undefined
 	user: ResolvedAuthUser | null
 	/** Absolute expiry (ms) of the accepted `kody_session`; set with `user`. */
 	sessionExpiresAt?: number
@@ -366,7 +367,10 @@ export function loadResolvedRequestAuth(
 export async function readLiveAuthSession(
 	request: Request,
 	env: Env,
-): Promise<{ parsed: ParsedAuthSession | null; setCookie: string | null }> {
+): Promise<{
+	parsed: ParsedAuthSession | null
+	setCookie: SessionCookieHeader | null
+}> {
 	const parsed = await readParsedAuthSession(request)
 	if (!parsed) return { parsed: null, setCookie: null }
 	const resolved = await loadResolvedRequestAuth(request, env)
