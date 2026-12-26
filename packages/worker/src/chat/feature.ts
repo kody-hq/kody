@@ -2,7 +2,10 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { chatFlagKey } from '#universal/feature-flags/registry.ts'
 import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { enabledPeopleForFeature } from '#worker/feature-flags/service.ts'
+import {
+	enabledOrgsForFeature,
+	enabledPeopleForFeature,
+} from '#worker/feature-flags/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export function chatAudience(
@@ -13,15 +16,26 @@ export function chatAudience(
 	return enabledPeopleForFeature(db, chatFlagKey, orgId, people)
 }
 
-export async function chatEnabled(db: D1Database, request: RequestContext) {
-	if (!request.actor) return false
-	const { userId } = request.actor
+export async function chatEnabledOrgs(
+	db: D1Database,
+	userId: string,
+	orgIds: ReadonlyArray<string>,
+) {
+	if (!orgIds.length) return new Set<string>()
 	try {
-		return (await chatAudience(db, request.org.id, [userId])).has(userId)
+		return await enabledOrgsForFeature(db, chatFlagKey, userId, orgIds)
 	} catch (error) {
 		reportHandledError('chat-flag-evaluation', error)
-		return false
+		return new Set<string>()
 	}
+}
+
+export async function chatEnabled(db: D1Database, request: RequestContext) {
+	if (!request.actor) return false
+	const enabled = await chatEnabledOrgs(db, request.actor.userId, [
+		request.org.id,
+	])
+	return enabled.has(request.org.id)
 }
 
 export async function requireChatEnabled(
