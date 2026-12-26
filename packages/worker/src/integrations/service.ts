@@ -488,6 +488,23 @@ export async function upsertIntegration(
 	})
 	assertLocallyManagedIntegration(existing)
 	const appConfig = oauthAppWriteConfigFromIntegration(config)
+	// A device-only app has no authorization URL to carry scopes through
+	// integrationGet / integrationSave. Preserve them for the same client.
+	const priorDeviceScopes =
+		existing?.lane === 'user' &&
+		existing.app.flow === 'device' &&
+		existing.app.tokenUrl === config.tokenUrl &&
+		existing.app.clientId === config.clientId &&
+		existing.app.deviceAuthorizationUrl === config.deviceAuthorizationUrl
+			? existing.connection.scopes
+			: []
+	const requestedScopes =
+		config.authorization?.scopes ??
+		(config.flow === 'device'
+			? (input.deviceScopes ?? priorDeviceScopes)
+					.map((scope) => scope.trim())
+					.filter(Boolean)
+			: [])
 	const member =
 		existing?.lane === 'user'
 			? await input.env.APP_DB.prepare(
@@ -535,7 +552,7 @@ export async function upsertIntegration(
 				input.description === undefined
 					? existing.connection.description
 					: (input.description?.trim() ?? ''),
-			scopes: config.authorization?.scopes ?? [],
+			scopes: requestedScopes,
 			requiredHosts: normalizeAllowedHosts(config.requiredHosts ?? []),
 			now,
 		})
@@ -607,13 +624,7 @@ export async function upsertIntegration(
 				input.description === undefined
 					? (existing?.connection.description ?? '')
 					: (input.description?.trim() ?? ''),
-			scopes_json: JSON.stringify(
-				config.authorization?.scopes ??
-					(config.flow === 'device'
-						? input.deviceScopes?.map((scope) => scope.trim()).filter(Boolean)
-						: null) ??
-					[],
-			),
+			scopes_json: JSON.stringify(requestedScopes),
 			required_hosts_json: JSON.stringify(
 				normalizeAllowedHosts(config.requiredHosts ?? []),
 			),
