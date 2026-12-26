@@ -572,7 +572,13 @@ export function AccountManagementStatusToast(props: {
 	const id = useId()
 	const text = props.children
 	const tone = props.tone
-	const onDismiss = useEffectEvent(props.onDismiss)
+	// Reads the latest render, so a toast that ends after a newer message
+	// committed does not clear that newer message.
+	const onDismiss = useEffectEvent(
+		(shownText: string, shownTone: typeof tone) => {
+			if (shownText === text && shownTone === tone) props.onDismiss()
+		},
+	)
 	useExternalInstanceSync(() => {
 		if (!text) return
 		if (tone === 'error') toast.error(text, { id })
@@ -580,7 +586,7 @@ export function AccountManagementStatusToast(props: {
 		const unsubscribe = subscribeToasts(() => {
 			if (listToasts().some((item) => item.id === id)) return
 			unsubscribe()
-			onDismiss()
+			onDismiss(text, tone)
 		})
 		return () => {
 			unsubscribe()
