@@ -134,9 +134,10 @@ type GrantRow = {
 	allow_unmappable_credential_changes?: number | null
 }
 
+/** An org's cached compile for one person; all null when it has none. */
 type AccessCacheRow = {
-	epoch: number
-	compiled_json: string
+	cache_epoch: number | null
+	compiled_json: string | null
 	valid_until: string | null
 }
 
@@ -404,12 +405,20 @@ function dbCanPrepare(db: D1Database) {
 type OrgAccessRow = {
 	epoch: number
 	memberCreation: OrgMemberCreation
+	/** Unchecked; {@link freshCachedAccess} decides whether it may be used. */
+	cache: AccessCacheRow | null
 }
 
-/** Epoch and member-creation settings for each live org in `orgIds`. */
-async function readOrgEpochs(
+/**
+ * Epoch and member-creation settings for each live org in `orgIds`, with
+ * `cacheUserId`'s access_cache row. One statement reads both, so an org's
+ * epoch and cache row come from the same snapshot. A null `cacheUserId`
+ * leaves the cache unread.
+ */
+async function readOrgAccessRows(
 	db: D1Database,
 	orgIds: ReadonlyArray<string>,
+	cacheUserId: string | null,
 ): Promise<Map<string, OrgAccessRow>> {
 	if (!dbCanPrepare(db)) {
 		throw new Error(
@@ -417,28 +426,42 @@ async function readOrgEpochs(
 		)
 	}
 	const rows = new Map<string, OrgAccessRow>()
+	const cache =
+		cacheUserId === null
+			? { columns: '', join: '', binds: [] }
+			: {
+					columns: ', c.epoch AS cache_epoch, c.compiled_json, c.valid_until',
+					join: 'LEFT JOIN access_cache c ON c.org_id = o.id AND c.user_id = ?',
+					binds: [cacheUserId],
+				}
 	try {
-		for (const chunk of chunkArray(orgIds, maxD1BoundParameters)) {
+		for (const chunk of chunkArray(
+			orgIds,
+			maxD1BoundParameters - cache.binds.length,
+		)) {
 			const result = await retryAuthorizationRead(() =>
 				db
 					.prepare(
-						`SELECT id, access_epoch, members_can_create_packages,
-					        members_can_create_credentials
-					 FROM orgs
-					 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+						`SELECT o.id, o.access_epoch, o.members_can_create_packages,
+					        o.members_can_create_credentials${cache.columns}
+					 FROM orgs o ${cache.join}
+					 WHERE o.id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('o')}`,
 					)
-					.bind(...chunk)
-					.all<{
-						id: string
-						access_epoch: number
-						members_can_create_packages: number | null
-						members_can_create_credentials: number | null
-					}>(),
+					.bind(...cache.binds, ...chunk)
+					.all<
+						{
+							id: string
+							access_epoch: number
+							members_can_create_packages: number | null
+							members_can_create_credentials: number | null
+						} & AccessCacheRow
+					>(),
 			)
 			for (const row of result.results ?? []) {
 				rows.set(row.id, {
 					epoch: Number(row.access_epoch) || 0,
 					memberCreation: memberCreationFromRow(row),
+					cache: cacheUserId === null ? null : row,
 				})
 			}
 		}
@@ -456,47 +479,22 @@ async function readOrgEpochs(
 	return rows
 }
 
-/** Fresh access_cache rows for `userId` at each org's current epoch. */
-async function readAccessCaches(
-	db: D1Database,
-	userId: string,
-	epochs: ReadonlyMap<string, number>,
-	roles: ReadonlyMap<OwnerId, OrgRole | null>,
+/** The org's cached compile, or null unless it is current for `role` at `now`. */
+function freshCachedAccess(
+	orgId: OwnerId,
+	{ epoch, cache }: OrgAccessRow,
+	role: OrgRole | null,
 	now: string,
-): Promise<Map<string, CompiledAccess>> {
-	const cached = new Map<string, CompiledAccess>()
-	for (const chunk of chunkArray(
-		[...epochs.keys()],
-		maxD1BoundParameters - 1,
-	)) {
-		const result = await retryAuthorizationRead(() =>
-			db
-				.prepare(
-					`SELECT org_id, epoch, compiled_json, valid_until
-				 FROM access_cache
-				 WHERE user_id = ? AND org_id IN (${chunk.map(() => '?').join(', ')})`,
-				)
-				.bind(userId, ...chunk)
-				.all<AccessCacheRow & { org_id: string }>(),
-		)
-		for (const row of result.results ?? []) {
-			const epoch = epochs.get(row.org_id)
-			if (epoch === undefined || Number(row.epoch) !== epoch) continue
-			const validUntil = row.valid_until ?? null
-			if (compiledAccessExpired({ validUntil }, now)) continue
-			const parsed = parseCompiledJson(row.compiled_json)
-			if (!parsed) continue
-			const expectedRole = roles.get(row.org_id as OwnerId) ?? null
-			if (parsed.role !== expectedRole) continue
-			cached.set(row.org_id, {
-				orgId: row.org_id as OwnerId,
-				epoch,
-				...parsed.access,
-				validUntil,
-			})
-		}
+): CompiledAccess | null {
+	if (!cache || cache.cache_epoch === null || cache.compiled_json === null) {
+		return null
 	}
-	return cached
+	if (Number(cache.cache_epoch) !== epoch) return null
+	const validUntil = cache.valid_until ?? null
+	if (compiledAccessExpired({ validUntil }, now)) return null
+	const parsed = parseCompiledJson(cache.compiled_json)
+	if (!parsed || parsed.role !== role) return null
+	return { orgId, epoch, ...parsed.access, validUntil }
 }
 
 async function writeAccessCaches(
@@ -800,39 +798,38 @@ async function compileUncached(
 	const roles = new Map(orgs.map((org) => [org.orgId, org.role]))
 	const orgIds = [...roles.keys()]
 	const results = new Map<string, CompiledAccess | Error>()
-	const orgRows = await readOrgEpochs(db, orgIds)
-	for (const orgId of orgIds) {
-		if (!orgRows.has(orgId)) {
+	const readOnly = readOnlyCompiles.getStore()
+	const orgRows = await readOrgAccessRows(db, orgIds, readOnly ? null : userId)
+	const now = new Date().toISOString()
+	const misses: Array<OwnerId> = []
+	for (const [orgId, role] of roles) {
+		const row = orgRows.get(orgId)
+		if (!row) {
 			results.set(
 				orgId,
 				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- collected as a per-item result value, not thrown to a caller
 				new Error(`Org ${orgId} was not found while compiling access.`),
 			)
+			continue
 		}
+		const cached = freshCachedAccess(orgId, row, role, now)
+		if (cached) results.set(orgId, cached)
+		else misses.push(orgId)
 	}
-	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
-	if (epochs.size === 0) return results
-	const now = new Date().toISOString()
-	const readOnly = readOnlyCompiles.getStore()
-	const cached = readOnly
-		? new Map<string, CompiledAccess>()
-		: await readAccessCaches(db, userId, epochs, roles, now)
-	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
-	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
 
 	const [liveGrantRows, allMembersRows] = await Promise.all([
 		loadLiveGrantRows(db, misses, userId, now),
 		loadAllMembersContextGrantRows(
 			db,
-			misses.filter((orgId) => roles.get(orgId as OwnerId)),
+			misses.filter((orgId) => roles.get(orgId)),
 		),
 	])
 	const compiled = misses.map((orgId) =>
 		compileFromRoleAndGrants({
-			orgId: orgId as OwnerId,
-			epoch: epochs.get(orgId) ?? 0,
-			role: roles.get(orgId as OwnerId) ?? null,
+			orgId,
+			epoch: orgRows.get(orgId)?.epoch ?? 0,
+			role: roles.get(orgId) ?? null,
 			grantRows: [
 				...(liveGrantRows.get(orgId) ?? []),
 				...(allMembersRows.get(orgId) ?? []),

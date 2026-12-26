@@ -4,7 +4,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import {
 	d1LockRetryMaxAttempts,
 	readD1RetryAttempts,
@@ -24,10 +24,16 @@ import type { FileMetadata } from '#universal/files.ts'
 import {
 	bumpAccessEpochStatement,
 	compileAccessForActor,
+	compileAccessForActorInOrgs,
 	compileAccessForRequest,
+	withoutAccessCacheWrites,
 } from './access-compile.ts'
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import { computeEffectivePermissions, hasOwnerAuthority } from './authorize.ts'
+
+afterEach(() => {
+	vi.useRealTimers()
+})
 
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -185,7 +191,7 @@ test.each(['recovers', 'exhausts retries'])(
 		let attempts = 0
 		const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
 			const statement = prepare(sql)
-			if (!sql.includes('SELECT id, access_epoch')) return statement
+			if (!sql.includes('SELECT o.id, o.access_epoch')) return statement
 			attempts++
 			if (attempts === 1 || outcome === 'exhausts retries') {
 				const bind = statement.bind.bind(statement)
@@ -479,4 +485,157 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 	})
 	expect(repromotedCompiled.isAdmin).toBe(true)
 	expect(repromotedCompiled.orgPermissions.has('org:delete')).toBe(false)
+})
+
+const cacheUserId = 'cached-member'
+const cacheNow = new Date('2026-11-01T12:00:00.000Z')
+
+/**
+ * Orgs whose cache rows claim `org:delete`, which no Member compile grants,
+ * so the permission shows whether a compile trusted its cache row.
+ */
+async function createCacheDb(orgCount = 1) {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(cacheNow)
+	const sqlite = new DatabaseSync(':memory:')
+	const queries: Array<string> = []
+	let afterRead = () => {}
+	const db = createD1FromSqlite(sqlite, {
+		queries,
+		maxBindings: 100,
+		onQueryRows: () => afterRead(),
+	})
+	await ensureOrgsTestSchema(db)
+	const orgIds = Array.from({ length: orgCount }, (_, index) =>
+		ownerIdFromStored(`org-${index}`),
+	)
+	const insertOrg = sqlite.prepare(
+		`INSERT INTO orgs (id, slug, display_name, access_epoch, created_at, updated_at)
+		 VALUES (?, ?, ?, 0, '', '')`,
+	)
+	for (const orgId of orgIds) insertOrg.run(orgId, orgId, orgId)
+	const plant = (
+		orgId: string,
+		row: {
+			userId?: string
+			epoch?: number
+			json?: string
+			validUntil?: string
+		} = {},
+	) =>
+		sqlite
+			.prepare(
+				`INSERT INTO access_cache (org_id, user_id, epoch, compiled_json, computed_at, valid_until)
+				 VALUES (?, ?, ?, ?, '', ?)`,
+			)
+			.run(
+				orgId,
+				row.userId ?? cacheUserId,
+				row.epoch ?? 0,
+				row.json ??
+					JSON.stringify({
+						format: 8,
+						role: 'member',
+						isOwner: false,
+						orgPermissions: ['org:delete'],
+						resourcePermissions: {},
+					}),
+				row.validUntil ?? null,
+			)
+	/** Whether each org's compile trusted its row, and the SQL it took. */
+	const compile = async () => {
+		queries.length = 0
+		const compiled = await compileAccessForActorInOrgs({
+			db,
+			userId: cacheUserId,
+			orgs: orgIds.map((orgId) => ({ orgId, role: 'member' as const })),
+		})
+		return {
+			trusted: compiled.map((access) =>
+				access.orgPermissions.has('org:delete'),
+			),
+			queries: [...queries],
+		}
+	}
+	return {
+		sqlite,
+		orgIds,
+		plant,
+		compile,
+		onRead: (callback: () => void) => {
+			afterRead = callback
+		},
+	}
+}
+
+test('a current cache row answers a compile with one statement', async () => {
+	const { orgIds, plant, compile } = await createCacheDb()
+	plant(orgIds[0]!, { validUntil: '2026-11-01T12:00:01.000Z' })
+	const { trusted, queries } = await compile()
+	expect(trusted).toEqual([true])
+	expect(queries).toHaveLength(1)
+})
+
+const expiresDuringRead = '2026-11-01T12:00:01.000Z'
+
+test.each([
+	['is missing', null],
+	['belongs to another person', { userId: 'someone-else' }],
+	['has an older epoch', { epoch: -1 }],
+	['has a newer epoch', { epoch: 1 }],
+	['expires while it is read', { validUntil: expiresDuringRead }],
+	['is corrupt', { json: '{"format":8,"role":"member"' }],
+])('a compile recomputes when its cache row %s', async (_, row) => {
+	const { orgIds, plant, compile, onRead } = await createCacheDb()
+	if (row) plant(orgIds[0]!, row)
+	onRead(() => vi.setSystemTime(new Date(expiresDuringRead)))
+	expect((await compile()).trusted).toEqual([false])
+	// The recompile replaced the row, so the next compile is a hit.
+	const next = await compile()
+	expect(next.trusted).toEqual([false])
+	expect(next.queries).toHaveLength(1)
+})
+
+test('a batch over the bound-parameter limit trusts only its current rows', async () => {
+	// 99 org ids and the person fill one statement, so the 100th needs another.
+	const { orgIds, plant, compile } = await createCacheDb(100)
+	for (const index of [0, 98, 99]) plant(orgIds[index]!)
+	plant(orgIds[1]!, { epoch: 1 })
+	const { trusted, queries } = await compile()
+	expect(trusted.flatMap((hit, index) => (hit ? [index] : []))).toEqual([
+		0, 98, 99,
+	])
+	expect(
+		queries.filter((sql) => sql.includes('JOIN access_cache')),
+	).toHaveLength(2)
+	expect((await compile()).queries).toHaveLength(2)
+})
+
+test('a read-only compile neither trusts nor touches the cache', async () => {
+	const { sqlite, orgIds, plant, compile } = await createCacheDb()
+	plant(orgIds[0]!)
+	const rows = () => sqlite.prepare(`SELECT * FROM access_cache`).all()
+	const before = rows()
+	const { trusted, queries } = await withoutAccessCacheWrites(compile)
+	expect(trusted).toEqual([false])
+	expect(queries.filter((sql) => sql.includes('access_cache'))).toEqual([])
+	expect(rows()).toEqual(before)
+})
+
+test('a deleted org errors even with a current cache row', async () => {
+	const { sqlite, orgIds, plant, compile } = await createCacheDb()
+	plant(orgIds[0]!)
+	sqlite.exec(`UPDATE orgs SET deleted_at = '2026-11-01'`)
+	await expect(compile()).rejects.toThrow('Org org-0 was not found')
+})
+
+test('a database without an orgs table reports the org as not found', async () => {
+	await expect(
+		compileAccessForActor({
+			db: createD1FromSqlite(new DatabaseSync(':memory:')),
+			orgId: ownerIdFromStored('org-0'),
+			userId: cacheUserId,
+			role: 'member',
+		}),
+	).rejects.toThrow('Org org-0 was not found')
 })
