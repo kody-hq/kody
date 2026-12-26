@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { workerDefaultCache } from './worker-default-cache.ts'
 import { prepareNonceHtmlForDelivery } from './anonymous-html-nonce.ts'
@@ -18,6 +20,224 @@ export const anonymousHtmlCacheAcceptHtml = 'html'
 export const anonymousHtmlCacheKeyPathPrefix = '/__kody-anonymous-html'
 
 const browserVaryStorageHeader = 'X-Kody-Browser-Vary'
+/** The Cache-Control the render declared; the stored copy carries the store lifetime instead. */
+const browserCacheControlStorageHeader = 'X-Kody-Browser-Cache-Control'
+/** Epoch milliseconds at which the stored document was rendered. */
+const renderedAtStorageHeader = 'X-Kody-Rendered-At'
+
+/**
+ * The Workers Cache API ignores `stale-while-revalidate`: `cache.match`
+ * returns nothing once `max-age` has passed, so the window the marketing
+ * policy declares never applied inside the Worker and one visitor per
+ * minute, per URL and data center, waited for a full render. The Worker
+ * implements a window itself: an entry is stored for the fresh and stale
+ * lifetimes together, and its render time decides how it is served.
+ *
+ * Only while the `anonymous-html-stale-refresh` flag is on for the page, which
+ * the caller states by passing `refresh`. Without it this module stores and
+ * serves exactly as it did before the window existed.
+ */
+const anonymousHtmlFreshSeconds = 60
+/**
+ * Seconds past the fresh minute a marketing copy may still be served while
+ * it is replaced, so no copy is served older than two minutes. The window
+ * counts from the copy's render and a hit does not restart it. The pattern
+ * this answers is one visit per page and location a little over a minute
+ * after the one that rendered the copy (measured at 70 seconds); every such
+ * gap from 60 to 120 seconds is covered. The policy header declares 300. Nothing measured needs more
+ * than this, and a shorter window is a fresher page.
+ */
+const anonymousHtmlStaleSeconds = 60
+/**
+ * A background render that has not settled after this long is presumed
+ * dropped (Workers cancels work that outlives `waitUntil`), so the next
+ * stale request may start another.
+ */
+const refreshAbandonedAfterMs = 30_000
+/** A render that stored nothing is not retried for this long. */
+const refreshFailureBackoffMs = 10_000
+/** Head start the stale response gets over its background render. */
+const refreshDelayMs = 0
+/** Background renders one isolate runs at once, across all pages. */
+const maxConcurrentRefreshes = 8
+/** Pages one isolate tracks at once, rendering or waiting out a failure. */
+const maxRefreshMarks = 256
+
+/**
+ * Seconds a stored copy may be served past its fresh lifetime. Only the
+ * marketing policy declares a stale window; visibility-gated documents answer
+ * to an owner's switch and keep their hard one-minute limit.
+ */
+function staleSecondsForCacheControl(cacheControl: string | null) {
+	return cacheControl === anonymousHtmlCacheControl
+		? anonymousHtmlStaleSeconds
+		: 0
+}
+
+type AnonymousHtmlRefresh = {
+	cacheKeyUrl: string
+	/** The stored render time of the stale copy this refresh replaces. */
+	staleRenderedAt: string
+	/**
+	 * `stored`: the render replaced the stale copy. `superseded`: a storeable
+	 * render found another copy under the key and left it there. `rejected`:
+	 * nothing storeable came back.
+	 */
+	outcome: 'stored' | 'superseded' | 'rejected'
+}
+const refreshStorage = new AsyncLocalStorage<AnonymousHtmlRefresh>()
+/**
+ * Per cache key URL: the time before which no new refresh may start, and
+ * whether a render is still running. Entries are dropped once that time
+ * passes, so the map holds only the last half minute of stale pages.
+ */
+const refreshMarks = isolateCollection(
+	new Map<string, { until: number; running: boolean }>(),
+)
+
+/**
+ * The request a background refresh renders: the stale entry's URL and
+ * nothing else from the visitor who triggered it. No cookie, credential,
+ * language, user agent or address of theirs can shape the shared copy.
+ */
+function buildAnonymousHtmlRefreshRequest(request: Request) {
+	return new Request(request.url, {
+		method: 'GET',
+		headers: { Accept: 'text/html,text/plain;q=0.9,*/*;q=0.8' },
+	})
+}
+
+/**
+ * Start at most one background render per stale entry in this isolate.
+ * `render` must run {@link serveAnonymousHtmlFromCache} for the refresh
+ * request inside the scope this sets up; that call stores the document under
+ * the usual store rules, and only over the copy this refresh set out to
+ * replace ({@link storeAnonymousHtmlRefresh}).
+ *
+ * A render that finishes with nothing storeable (an error page, a redirect, a
+ * response that sets a cookie or is no longer public, a truncated body)
+ * removes the stale entry: the page may have changed for good, so the next
+ * visitor gets a render of their own, as they would have without the stale
+ * window. Only the copy this refresh set out to replace is removed
+ * ({@link deleteAnonymousHtmlRenderedAt}). A render that throws or never
+ * settles proves nothing and leaves the entry to run out its original
+ * lifetime.
+ */
+function refreshStaleAnonymousHtml(
+	cache: Cache,
+	cacheKey: Request,
+	/** The stored render time of the stale copy being replaced. */
+	staleRenderedAt: string,
+	request: Request,
+	render: (request: Request) => Promise<unknown>,
+): Promise<void> | undefined {
+	const now = Date.now()
+	let running = 0
+	for (const [url, mark] of refreshMarks) {
+		// A render Workers dropped never settles; its mark runs out here.
+		if (mark.until <= now) refreshMarks.delete(url)
+		else if (mark.running) running += 1
+	}
+	if (refreshMarks.has(cacheKey.url)) return undefined
+	if (running >= maxConcurrentRefreshes) return undefined
+	if (refreshMarks.size >= maxRefreshMarks) return undefined
+	const mark = { until: now + refreshAbandonedAfterMs, running: true }
+	refreshMarks.set(cacheKey.url, mark)
+	const refresh: AnonymousHtmlRefresh = {
+		cacheKeyUrl: cacheKey.url,
+		staleRenderedAt,
+		outcome: 'rejected',
+	}
+	return (async () => {
+		try {
+			// Rendering is CPU work on the isolate's one thread. Started in this
+			// turn it would run before the stale response leaves, and the visitor
+			// would wait for the render after all.
+			await new Promise((resolve) => setTimeout(resolve, refreshDelayMs))
+			await refreshStorage.run(refresh, () =>
+				render(buildAnonymousHtmlRefreshRequest(request)),
+			)
+			if (refresh.outcome === 'rejected') {
+				await deleteAnonymousHtmlRenderedAt(cache, cacheKey, staleRenderedAt)
+			}
+		} catch (error) {
+			reportHandledError('serve-anonymous-html-from-cache-refresh', error)
+		} finally {
+			mark.running = false
+			// A later attempt may already own the entry; leave its mark alone.
+			if (refreshMarks.get(cacheKey.url) === mark) {
+				// A superseded refresh has nothing to retry: the key holds a copy
+				// that answers to its own render time.
+				if (refresh.outcome !== 'rejected') refreshMarks.delete(cacheKey.url)
+				else mark.until = Date.now() + refreshFailureBackoffMs
+			}
+		}
+	})()
+}
+
+/**
+ * Remove the entry only while it is still the copy rendered at `renderedAt`.
+ * While a refresh renders, a visitor's miss (in this isolate once the stale
+ * window ends, or in another isolate of the same location at any time) or
+ * another isolate's refresh can store a newer copy under the same key, and
+ * that copy must outlive a refresh that failed to replace the older one.
+ *
+ * The Cache API has no conditional delete, so this reads the entry and then
+ * deletes it. A copy stored between those two calls is still removed; the
+ * cost is one render a visitor waits for, never a wrong page.
+ */
+async function deleteAnonymousHtmlRenderedAt(
+	cache: Cache,
+	cacheKey: Request,
+	renderedAt: string,
+) {
+	const current = await cache.match(cacheKey)
+	if (!current) return
+	// Only the headers are needed. Not awaited: nothing here depends on the
+	// body being released first.
+	void current.body?.cancel().catch(() => {})
+	if (current.headers.get(renderedAtStorageHeader) !== renderedAt) return
+	await cache.delete(cacheKey)
+}
+
+/**
+ * Store a background refresh's page only over the copy it set out to replace.
+ * While the refresh rendered, a visitor's miss (in this isolate once the stale
+ * window ended, or in another isolate of the same location at any time) or
+ * another isolate's refresh can have stored a different copy under the same
+ * key. That copy was stored later than the one this refresh read, and an
+ * unconditional `put` would replace it with a page that may be older and
+ * restart its freshness clock.
+ *
+ * An absent entry is stored over: the stale copy ran out its lifetime or a
+ * failed refresh removed it, nothing is there to protect, and the next
+ * visitor would otherwise wait for a render this one has already done.
+ *
+ * The Cache API has no conditional put, so this reads the entry and then
+ * stores. A copy stored between those two calls is still replaced; the page
+ * that replaces it was rendered within the same half minute.
+ */
+async function storeAnonymousHtmlRefresh(
+	cache: Cache,
+	cacheKey: Request,
+	response: Response,
+	staleRenderedAt: string,
+): Promise<AnonymousHtmlRefresh['outcome']> {
+	const stored = await storeCompleteAnonymousHtml(
+		cache,
+		cacheKey,
+		response,
+		true,
+		async () => {
+			const current = await cache.match(cacheKey)
+			if (!current) return true
+			// Only the headers are needed; a failed release changes nothing here.
+			void current.body?.cancel().catch(() => {})
+			return current.headers.get(renderedAtStorageHeader) === staleRenderedAt
+		},
+	)
+	return stored === 'superseded' ? 'superseded' : stored ? 'stored' : 'rejected'
+}
 
 type AnonymousHtmlCacheEnv = {
 	CF_VERSION_METADATA?: { id: string }
@@ -144,7 +364,12 @@ function isStoreableAnonymousCacheBody(contentType: string, body: string) {
 	return false
 }
 
-function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
+function buildAnonymousHtmlCacheEntry(
+	response: Response,
+	html: string,
+	/** Store for the stale window, with the render time. Off: the plain copy. */
+	timed: boolean,
+) {
 	const headers = new Headers(response.headers)
 	headers.delete(anonymousHtmlEdgeCacheHeader)
 	const originalVary = headers.get('Vary')
@@ -152,6 +377,18 @@ function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
 		headers.set(browserVaryStorageHeader, originalVary)
 	}
 	stripCookieVary(headers)
+	// The Cache API expires on `max-age` alone, so the stored copy states the
+	// whole lifetime. Deliveries restore the declared policy.
+	const cacheControl = headers.get('Cache-Control')
+	if (timed && cacheControl) {
+		headers.set(browserCacheControlStorageHeader, cacheControl)
+		headers.set(
+			'Cache-Control',
+			`public, max-age=${anonymousHtmlFreshSeconds + staleSecondsForCacheControl(cacheControl)}`,
+		)
+		headers.set(renderedAtStorageHeader, String(Date.now()))
+		headers.delete('Age')
+	}
 	return new Response(html, {
 		status: response.status,
 		statusText: response.statusText,
@@ -163,6 +400,9 @@ async function storeCompleteAnonymousHtml(
 	cache: Cache,
 	cacheKey: Request,
 	response: Response,
+	timed: boolean,
+	/** Asked once the body is known to be storeable; false leaves the entry. */
+	mayReplace?: () => Promise<boolean>,
 ) {
 	// Buffer first: an errored or truncated body must never reach `put`.
 	const body = await response.text()
@@ -174,18 +414,80 @@ async function storeCompleteAnonymousHtml(
 				bytes: body.length,
 			})
 		}
-		return
+		return false
 	}
-	await cache.put(cacheKey, buildAnonymousHtmlCacheEntry(response, body))
+	if (mayReplace && !(await mayReplace())) return 'superseded' as const
+	await cache.put(cacheKey, buildAnonymousHtmlCacheEntry(response, body, timed))
+	return true
+}
+
+type AnonymousHtmlCacheEntryRead = {
+	lookup: 'HIT' | 'STALE'
+	/** Present on a copy stored with its render time. */
+	timed?: {
+		ageSeconds: number
+		cacheControl: string
+		/** The stored render time, as written. */
+		renderedAt: string
+	}
+}
+
+/**
+ * How a matched entry may be served, or null for a miss.
+ *
+ * A plain copy (stored with the stale window off) is whatever the Cache API
+ * still returns, as before the window existed. A timed copy answers to its
+ * own render time, which no later hit moves: fresh for a minute, then stale for the marketing window
+ * when `staleWindow` is on, then a miss. With the window off a timed copy
+ * past its fresh minute is a miss, which is what ends stale serving when the
+ * flag is turned off while such copies are still in the cache.
+ */
+function readAnonymousHtmlCacheEntry(
+	cached: Response,
+	policy: AnonymousDocumentCachePolicy | undefined,
+	staleWindow: boolean,
+): AnonymousHtmlCacheEntryRead | null {
+	const renderedAtHeader = cached.headers.get(renderedAtStorageHeader)
+	if (renderedAtHeader === null) return { lookup: 'HIT' }
+	const renderedAt = Number(renderedAtHeader)
+	const cacheControl = cached.headers.get(browserCacheControlStorageHeader)
+	if (!Number.isFinite(renderedAt) || renderedAt <= 0 || !cacheControl) {
+		return null
+	}
+	const ageSeconds = Math.max(0, Math.floor((Date.now() - renderedAt) / 1000))
+	const timed = { ageSeconds, cacheControl, renderedAt: renderedAtHeader }
+	if (ageSeconds < anonymousHtmlFreshSeconds) return { lookup: 'HIT', timed }
+	const staleSeconds =
+		staleWindow && policy === 'marketing'
+			? staleSecondsForCacheControl(cacheControl)
+			: 0
+	if (ageSeconds < anonymousHtmlFreshSeconds + staleSeconds) {
+		return { lookup: 'STALE', timed }
+	}
+	return null
 }
 
 function withAnonymousHtmlCacheLookup(
 	response: Response,
-	lookup: 'HIT' | 'MISS',
+	lookup: 'HIT' | 'STALE' | 'MISS',
 	method: string,
+	entry?: AnonymousHtmlCacheEntryRead & { reportAge: boolean },
 ) {
 	const headers = new Headers(response.headers)
-	if (lookup === 'HIT') {
+	if (entry) {
+		if (entry.timed) {
+			headers.delete(renderedAtStorageHeader)
+			headers.delete(browserCacheControlStorageHeader)
+			// A copy past its fresh lifetime is for this delivery only: nothing
+			// downstream may keep it and add its own lifetime on top.
+			headers.set(
+				'Cache-Control',
+				lookup === 'STALE' ? 'private, no-store' : entry.timed.cacheControl,
+			)
+			if (entry.reportAge) {
+				headers.set('Age', String(entry.timed.ageSeconds))
+			}
+		}
 		const storedVary = headers.get(browserVaryStorageHeader)
 		headers.delete(browserVaryStorageHeader)
 		if (storedVary) {
@@ -214,8 +516,18 @@ export async function serveAnonymousHtmlFromCache(
 	env: AnonymousHtmlCacheEnv,
 	ctx: Pick<ExecutionContext, 'waitUntil'>,
 	next: () => Promise<Response>,
-	options: { policy?: AnonymousDocumentCachePolicy; nonce?: string } = {},
+	options: {
+		policy?: AnonymousDocumentCachePolicy
+		nonce?: string
+		/**
+		 * Turns the stale window on for this request. Render the given anonymous
+		 * request through this same function, outside the triggering visitor's
+		 * request. Without it nothing is stored for, or served from, the window.
+		 */
+		refresh?: (request: Request) => Promise<unknown>
+	} = {},
 ): Promise<Response> {
+	const staleWindow = options.refresh !== undefined
 	const eligible = isAnonymousHtmlCacheRequest(request, env, options.policy)
 	if (!eligible) {
 		return prepareNonceHtmlForDelivery(await next(), { cached: false })
@@ -223,18 +535,60 @@ export async function serveAnonymousHtmlFromCache(
 
 	const cacheKey = buildAnonymousHtmlCacheKey(request, env)
 	const cache = workerDefaultCache()
+	const refresh = refreshStorage.getStore()
+	if (refresh) {
+		// A background refresh: render, never serve the entry being replaced, and
+		// settle only once the copy is stored, superseded or rejected.
+		const response = await next()
+		if (
+			cache &&
+			request.method === 'GET' &&
+			refresh.cacheKeyUrl === cacheKey.url &&
+			isAnonymousHtmlCacheStoreable(response)
+		) {
+			refresh.outcome = await storeAnonymousHtmlRefresh(
+				cache,
+				cacheKey,
+				response,
+				refresh.staleRenderedAt,
+			)
+		} else {
+			await response.body?.cancel()
+		}
+		return new Response(null, {
+			status: 204,
+			headers: { 'Cache-Control': 'no-store' },
+		})
+	}
 	if (cache) {
 		const cached = await cache.match(cacheKey).catch((error: unknown) => {
 			// Hot path: one log per failed read, then the uncached fallback.
 			reportHandledError('serve-anonymous-html-from-cache-match', error)
 			return undefined
 		})
-		if (cached) {
+		const entry = cached
+			? readAnonymousHtmlCacheEntry(cached, options.policy, staleWindow)
+			: null
+		if (cached && entry) {
+			if (entry.lookup === 'STALE' && entry.timed && options.refresh) {
+				const refreshing = refreshStaleAnonymousHtml(
+					cache,
+					cacheKey,
+					entry.timed.renderedAt,
+					request,
+					options.refresh,
+				)
+				if (refreshing) ctx.waitUntil(refreshing)
+			}
 			return prepareNonceHtmlForDelivery(
-				withAnonymousHtmlCacheLookup(cached, 'HIT', request.method),
+				withAnonymousHtmlCacheLookup(cached, entry.lookup, request.method, {
+					...entry,
+					reportAge: staleWindow,
+				}),
 				{ cached: true, nonce: options.nonce },
 			)
 		}
+		await cached?.body?.cancel()
 	}
 
 	const response = await next()
@@ -244,11 +598,14 @@ export async function serveAnonymousHtmlFromCache(
 		isAnonymousHtmlCacheStoreable(response)
 	) {
 		ctx.waitUntil(
-			storeCompleteAnonymousHtml(cache, cacheKey, response.clone()).catch(
-				(error: unknown) => {
-					reportHandledError('serve-anonymous-html-from-cache-put', error)
-				},
-			),
+			storeCompleteAnonymousHtml(
+				cache,
+				cacheKey,
+				response.clone(),
+				staleWindow,
+			).catch((error: unknown) => {
+				reportHandledError('serve-anonymous-html-from-cache-put', error)
+			}),
 		)
 	}
 	return prepareNonceHtmlForDelivery(
