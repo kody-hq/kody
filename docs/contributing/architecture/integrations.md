@@ -204,9 +204,14 @@ One D1 batch saves app changes, connection settings and the encrypted grant. An
 existing connection must still match the snapshot's identity, grant version, app
 references, requested scopes, hosts, account label and description. The guard
 also checks member ownership where applicable. A new connection requires the
-name to remain available. A conflict aborts the save without emitting a success
-event. For a device-only client, omitting scopes on a settings edit keeps the
-previous request. An explicit empty list clears it.
+name to remain available. When using a workspace app, the first write also
+rechecks its slug, timestamps, client ID, endpoints and exchange style. A new
+app requires a free slug. An in-place rewrite that depends on being the sole
+connection stops if another connection has attached to that app. An explicit
+secret for a matching app can still update the shared credential. A conflict
+aborts the save without emitting a success event. For a device-only client,
+omitting scopes on a settings edit keeps the previous request. An explicit empty
+list clears it.
 
 ### Host-side token refresh
 
@@ -394,7 +399,10 @@ stores token ciphertext and upserts app + connection.
   token was saved. A receipt normally replaces the sensitive payload in KV. If
   that write or the response is lost, a matching sealed session can recover its
   own committed result without rewriting credentials or repeating the success
-  event. The marker alone cannot recover an expired or missing session.
+  event. An approved session still in KV can confirm its earlier commit even
+  after the provider code expires. A missing session or expired marker cannot be
+  used for this recovery. The guarded token write also clears prior sign-in
+  failures, so recovering a lost response never clears a later failure.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

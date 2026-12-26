@@ -21,6 +21,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { mcpServerDisplayState } from '#worker/mcp-client/oauth-token-recovery.ts'
 import { mcpOAuthAttemptActorFromIds } from '#worker/mcp-client/oauth-attempt.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
 import { sanitizeMcpErrorSnippet } from '#worker/mcp-client/oauth-settle-error.ts'
@@ -29,6 +30,7 @@ import { normalizeMcpPreRegisteredOAuthClientInput } from '#worker/mcp-client/pr
 import { getMcpServerOwnerId } from '#worker/mcp-client/settings-repo.ts'
 import {
 	getMcpServerSettingById,
+	persistMcpServerLastErrorIfChanged,
 	resolveMcpServerOAuthClientUrls,
 	setMcpServerLastError,
 	setMcpServerPreRegisteredOAuthClient,
@@ -304,25 +306,13 @@ async function handleConnectionAction(input: {
 		waitUntil,
 	})
 	const result = await hub.refreshServer({ serverId: setting.id })
-	if (result.state === 'ready') {
-		await setMcpServerLastError({
-			env: input.env,
-			userId: input.user.request.org.id,
-			id: setting.id,
-			lastError: null,
-		}).catch((error: unknown) => {
-			reportHandledError('handle-connection-action-clear-last-error', error)
-		})
-	} else if (result.lastError) {
-		await setMcpServerLastError({
-			env: input.env,
-			userId: input.user.request.org.id,
-			id: setting.id,
-			lastError: result.lastError,
-		}).catch((error: unknown) => {
-			reportHandledError('handle-connection-action-set-last-error', error)
-		})
-	}
+	await persistMcpServerLastErrorIfChanged({
+		env: input.env,
+		userId: ownerOrgId,
+		id: setting.id,
+		state: result.state,
+		lastError: result.lastError ?? null,
+	})
 	return operationResult(connectionOutcome(input, setting, result))
 }
 
@@ -569,7 +559,7 @@ function connectionOutcome(
 		ok: true as const,
 		selectedServerId: setting.id,
 		name: setting.name,
-		state: connection.state,
+		state: mcpServerDisplayState(connection),
 		toolCount: connection.toolCount,
 		error: connection.error,
 		authUrl: connection.authorizationPending

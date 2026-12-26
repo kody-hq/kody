@@ -210,6 +210,89 @@ test.each(['create', 'reconnect', 'change app'])(
 	},
 )
 
+test.each(['new', 'sole owner', 'unused app', 'unchanged match'])(
+	'a delayed sign-in rechecks its %s decision before writing',
+	async (scenario) => {
+		const { input, db, snapshot, sqlite } = harness()
+		if (scenario !== 'new') {
+			await persistConnectOauthTokens(input)
+			if (scenario === 'unused app')
+				sqlite.exec('DELETE FROM user_integrations')
+		}
+		const seeded = snapshot()
+		let winner: ReturnType<typeof snapshot> | undefined
+		const batch = db.batch.bind(db)
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			if (scenario === 'unchanged match') {
+				sqlite.exec("UPDATE user_oauth_apps SET client_id = 'other-client'")
+			} else {
+				// An independent connection attached to the selected slug after
+				// resolution but before the delayed app/credential batch.
+				await persistConnectOauthTokens({
+					...input,
+					provider: scenario === 'new' ? input.provider : 'second-account',
+					clientSecret: scenario === 'new' ? 'other-secret' : null,
+				})
+				if (scenario === 'new') {
+					// Only the new app remains, so the connection guard alone passes.
+					sqlite.exec('DELETE FROM user_integrations')
+				}
+			}
+			winner = snapshot()
+			return batch(statements)
+		})
+		await expect(
+			persistConnectOauthTokens({
+				...input,
+				...(scenario === 'unchanged match'
+					? { clientSecret: null }
+					: { clientId: 'replacement-client' }),
+			}),
+		).rejects.toThrow(IntegrationConnectConflictError)
+		expect(winner).toBeDefined()
+		expect(winner).not.toEqual(seeded)
+		expect(snapshot()).toEqual(winner)
+		expect(snapshot().apps).toHaveLength(1)
+	},
+)
+
+test('a lost device write response clears prior trouble once and preserves a later failure', async () => {
+	const { input, db, snapshot, sqlite } = harness()
+	await persistConnectOauthTokens(input)
+	const fail = (reason: string) =>
+		sqlite
+			.prepare(
+				`UPDATE user_integrations SET auth_failed_at = '2026-01-02T00:00:00.000Z',
+		auth_failed_reason = ?, auth_failed_provider_error = 'expired',
+		auth_failed_provider_description = 'Reconnect', auth_failed_http_status = 401,
+		auth_failed_reconnectable = 1`,
+			)
+			.run(reason)
+	fail('invalid_grant')
+	const { poll, approved, handle } = await prepareDevice(input)
+	await storeDevicePendingSession({ ...handle, session: approved })
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('response lost after commit')
+	})
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(snapshot().connections[0]).toMatchObject({
+		auth_failed_at: null,
+		auth_failed_reason: null,
+		auth_failed_provider_error: null,
+		auth_failed_provider_description: null,
+		auth_failed_http_status: null,
+		auth_failed_reconnectable: null,
+		oauth_grant_version: 2,
+	})
+	fail('invalid_grant')
+	const current = snapshot()
+	await storeDevicePendingSession({ ...handle, session: approved })
+	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+	expect(snapshot()).toEqual(current)
+})
+
 test('a failed token write rolls back the whole sign-in, including the new app', async () => {
 	const { sqlite, input, snapshot } = harness()
 	sqlite.exec(

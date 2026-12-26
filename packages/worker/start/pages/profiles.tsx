@@ -403,7 +403,9 @@ function HierarchyTree(props: {
 				).length
 				return (
 					<>
-						<ProfileStatusBadge status={profile.status} />
+						{profile.status === 'active' ? null : (
+							<ProfileStatusBadge status={profile.status} />
+						)}
 						<span css={rowMetaCss}>
 							{props.showOwner && profile.actingHandle
 								? `@${profile.actingHandle} · `

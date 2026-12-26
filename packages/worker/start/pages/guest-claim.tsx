@@ -108,9 +108,7 @@ function GuestClaimed(props: {
 			description={
 				data.mode === 'merge'
 					? 'Everything from the guest account moved into your account.'
-					: data.username
-						? `Welcome to Kody, ${data.username}. Your guest work is now yours to keep.`
-						: 'Your guest work is now yours to keep.'
+					: 'Your guest work is now yours to keep.'
 			}
 		>
 			<div css={stackCss}>

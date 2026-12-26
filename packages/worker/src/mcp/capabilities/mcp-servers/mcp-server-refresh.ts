@@ -8,6 +8,8 @@ import {
 import { authorizeMcpServer } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { mcpServerDisplayState } from '#worker/mcp-client/oauth-token-recovery.ts'
+import { persistMcpServerLastErrorIfChanged } from '#worker/mcp-client/settings-service.ts'
 import { resolveMcpServerSetting } from './shared.ts'
 
 const outputSchema = z.object({
@@ -48,10 +50,17 @@ export const mcpServerRefreshCapability = defineDomainCapability(
 				waitUntil: ctx.waitUntil,
 			})
 			const result = await hub.refreshServer({ serverId: setting.id })
+			await persistMcpServerLastErrorIfChanged({
+				env: ctx.env,
+				userId: requireMcpRequest(ctx.callerContext).org.id,
+				id: setting.id,
+				state: result.state,
+				lastError: result.lastError ?? null,
+			})
 			return {
 				id: setting.id,
 				name: setting.name,
-				state: result.state,
+				state: mcpServerDisplayState(result),
 				toolCount: result.toolCount,
 				error: result.error,
 			}

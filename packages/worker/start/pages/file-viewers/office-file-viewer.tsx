@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { ShortcutContext } from '../../commands/shortcut-context.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
+import { OfficePreviewFrame } from './office-preview-frame.tsx'
 import { colors } from '#universal/styles/tokens.ts'
 import { useCallback, useRef, useState } from 'react'
 import { useExternalInstanceSync } from '../../lib/primitives.ts'
@@ -24,6 +25,7 @@ function OfficeViewer({
 		ready = useRef(false),
 		bytes = useRef<ArrayBuffer | null>(null)
 	const [error, setError] = useState(false)
+	const [rendered, setRendered] = useState(false)
 
 	const href = `/office-preview/${encodeURIComponent(orgSlug)}/${kind}?script=${encodeURIComponent(scripts[kind])}`
 	function send() {
@@ -47,6 +49,7 @@ function OfficeViewer({
 				event.data?.type === 'kody-office-preview-status'
 			) {
 				if (event.data.state === 'error') setError(true)
+				if (event.data.state === 'rendered') setRendered(true)
 				if (event.data.state === 'ready') {
 					ready.current = true
 					send()
@@ -88,7 +91,9 @@ function OfficeViewer({
 			/>
 		)
 	return (
-		<>
+		// The frame takes its place at once and stays hidden, with its own
+		// spinner, under the loading state the app already shows.
+		<OfficePreviewFrame inline={inline} loading={!rendered}>
 			{kind === 'pptx' ? <ShortcutContext id="slides" /> : null}
 			<iframe
 				ref={frameRef}
@@ -108,9 +113,10 @@ function OfficeViewer({
 					flex: 1,
 					border: 0,
 					background: colors.background,
+					visibility: rendered ? undefined : 'hidden',
 				}}
 			/>
-		</>
+		</OfficePreviewFrame>
 	)
 }
 type Props = Omit<Parameters<typeof OfficeViewer>[0], 'kind'>

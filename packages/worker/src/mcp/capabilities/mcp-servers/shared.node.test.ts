@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildMcpOAuthBlockedSignInError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
 
@@ -102,6 +103,43 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 		'No MCP server matches "recipe-keeper".',
 	)
 	await expect(missing).rejects.not.toThrow('secret-vendor-prod')
+})
+
+test('a rejected tool sign-in is distinct from discovery, expired access and permission to authorize', () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	const blocked = buildMcpServerStatusView({
+		setting: setting(),
+		snapshot: snapshot({ authorizationPending: true, lastError }),
+		authorizeLink,
+	})
+	expect(blocked).toMatchObject({
+		state: 'authorization_failed',
+		connected: false,
+		toolCount: 1,
+		tools: ['ping'],
+		authUrl: null,
+		error: lastError.message,
+	})
+	const cold = buildMcpServerStatusView({
+		setting: setting({ lastError: lastError.message }),
+		snapshot: snapshot({ state: 'unknown', lastError }),
+		authorizeLink,
+	})
+	expect(cold).toMatchObject({
+		state: 'unknown',
+		connected: false,
+		error: lastError.message,
+	})
+	const recovered = buildMcpServerStatusView({
+		setting: setting({ lastError: lastError.message }),
+		snapshot: snapshot({}),
+		authorizeLink,
+	})
+	expect(recovered).toMatchObject({
+		state: 'ready',
+		connected: true,
+		error: null,
+	})
 })
 
 test('status views omit OAuth client ids and surface durable connection errors', () => {

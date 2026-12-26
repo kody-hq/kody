@@ -125,7 +125,7 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 	// The current writer checks an optional workspace preview at save time.
 	sqlite.exec(
 		readFileSync(
-			new URL('0507-platform-oauth-preview.sql', migrationsDirectory),
+			new URL('0514-platform-oauth-preview.sql', migrationsDirectory),
 			'utf8',
 		),
 	)
