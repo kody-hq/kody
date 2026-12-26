@@ -117,8 +117,10 @@ export function renderApprovalCard(props: {
 							disabled={submitting}
 							onClick={onApprove}
 							variant="primary"
+							pending={submitting}
+							pendingLabel="Approving…"
 						>
-							{submitting ? 'Approving…' : 'Approve'}
+							Approve
 						</Button>
 						<Button
 							href={relocateAccountHref(

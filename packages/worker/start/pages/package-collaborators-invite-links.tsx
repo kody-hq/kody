@@ -264,8 +264,10 @@ function PackageInviteLinksContent({
 						disabled={busy !== null}
 						variant="danger"
 						onClick={() => revoke(link.id)}
+						pending={busy === `revoke:${link.id}`}
+						pendingLabel="Revoking…"
 					>
-						{busy === `revoke:${link.id}` ? 'Revoking…' : 'Revoke'}
+						Revoke
 					</Button>
 				</span>
 			</li>

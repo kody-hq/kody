@@ -684,16 +684,16 @@ export function DesktopExecutionProvider({
 									(!target && !!needsReplacement && !replace)
 								}
 								onClick={() => void registerMachine()}
+								pending={busy}
+								pendingLabel="Registering…"
 							>
-								{busy
-									? 'Registering…'
-									: existingContext
-										? 'Use this machine’s existing registration'
-										: machine.data?.contextId
-											? target
-												? 'Continue'
-												: 'Enable this machine'
-											: 'Register this device'}
+								{existingContext
+									? 'Use this machine’s existing registration'
+									: machine.data?.contextId
+										? target
+											? 'Continue'
+											: 'Enable this machine'
+										: 'Register this device'}
 							</Button>
 						</>
 					) : step === 'attach' && target ? (
@@ -729,8 +729,10 @@ export function DesktopExecutionProvider({
 								variant="primary"
 								disabled={busy || (!!needsReplacement && !replace)}
 								onClick={() => void attachMachine()}
+								pending={busy}
+								pendingLabel="Adding…"
 							>
-								{busy ? 'Adding…' : `Make available to @${target}`}
+								{`Make available to @${target}`}
 							</Button>
 						</>
 					) : (

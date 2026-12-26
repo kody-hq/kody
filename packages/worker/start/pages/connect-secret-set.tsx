@@ -386,8 +386,10 @@ export function ConnectSecretSetRoute({
 							data-testid="connect-secret-set-save"
 							variant="primary"
 							size="md"
+							pending={saving}
+							pendingLabel="Saving…"
 						>
-							{saving ? 'Saving…' : 'Save secret'}
+							Save secret
 						</Button>
 					</form>
 				</section>

@@ -225,10 +225,12 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 									},
 								)
 							}}
+							pending={
+								mutation.isPending && mutation.variables.action === 'decline'
+							}
+							pendingLabel="Declining…"
 						>
-							{mutation.isPending && mutation.variables.action === 'decline'
-								? 'Declining…'
-								: 'Decline'}
+							Decline
 						</Button>
 					</div>
 				) : (

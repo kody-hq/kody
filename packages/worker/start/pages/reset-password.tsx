@@ -235,12 +235,10 @@ export function ResetPasswordRoute({
 						disabled={!hydrated || isSubmitting}
 						variant="primary"
 						size="md"
+						pending={isSubmitting}
+						pendingLabel="Submitting..."
 					>
-						{isSubmitting
-							? 'Submitting...'
-							: mode === 'confirm'
-								? 'Update password'
-								: 'Send reset link'}
+						{mode === 'confirm' ? 'Update password' : 'Send reset link'}
 					</Button>
 					<p
 						aria-live="polite"

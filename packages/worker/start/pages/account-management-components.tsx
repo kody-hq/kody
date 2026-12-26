@@ -19,6 +19,7 @@ import {
 } from 'react'
 import { listToasts, subscribeToasts, toast } from '#client/toast.ts'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
+import { isAfterPageAction, ToastPortal } from '../components/toaster.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	WorkspaceSwitcher,
@@ -615,7 +616,48 @@ export function useStatusMessage(
 	return { status, message: status?.text ?? null, setMessage, setErrorMessage }
 }
 
+/**
+ * A page message. One that arrives with the page stays in the flow. One that
+ * appears because of something the person just did floats as a toast, so it
+ * never pushes the content below it.
+ */
 export function AccountManagementMessage(props: AccountManagementMessageProps) {
+	const [floats] = useState(isAfterPageAction)
+	const [dismissed, setDismissed] = useState(false)
+	// A closed message comes back on the next press, so a repeated failure
+	// with the same text is still shown.
+	useExternalInstanceSync(() => {
+		if (!dismissed) return
+		const show = (event: Event) => {
+			if (event.type === 'click') {
+				const target = event.target
+				if (!(target instanceof Element)) return
+				if (
+					!target.closest('button') ||
+					target.closest('[data-testid="toast"]')
+				)
+					return
+			}
+			setDismissed(false)
+		}
+		document.addEventListener('submit', show, true)
+		document.addEventListener('click', show, true)
+		return () => {
+			document.removeEventListener('submit', show, true)
+			document.removeEventListener('click', show, true)
+		}
+	}, [dismissed])
+	if (floats) {
+		if (dismissed) return null
+		return (
+			<ToastPortal
+				tone={props.tone === 'error' ? 'error' : 'info'}
+				onDismiss={() => setDismissed(true)}
+			>
+				{props.children}
+			</ToastPortal>
+		)
+	}
 	return (
 		<p
 			role={props.tone === 'error' ? 'alert' : 'status'}

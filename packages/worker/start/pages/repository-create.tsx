@@ -251,8 +251,10 @@ function RepositoryCreateForm(props: {
 						type="submit"
 						disabled={mutation.isPending || !owner}
 						variant="primary"
+						pending={mutation.isPending}
+						pendingLabel="Creating…"
 					>
-						{mutation.isPending ? 'Creating…' : 'Create repository'}
+						Create repository
 					</Button>
 					<Button href={props.repositoriesHref} variant="secondary">
 						Cancel

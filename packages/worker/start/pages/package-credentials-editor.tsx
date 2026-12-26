@@ -369,8 +369,10 @@ export function usePackageMappingEditor(
 						disabled={state.saving}
 						data-testid="package-mapping-save"
 						variant="primary"
+						pending={state.saving}
+						pendingLabel="Saving…"
 					>
-						{state.saving ? 'Saving…' : 'Save mapping'}
+						Save mapping
 					</Button>
 					<Button
 						type="button"
@@ -437,8 +439,14 @@ export function usePackageMappingEditor(
 				</Select>
 				{state && renderMessages(input, state)}
 				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-					<Button type="submit" size="sm" disabled={saving || !selected}>
-						{state?.saving ? 'Saving…' : 'Save mapping'}
+					<Button
+						type="submit"
+						size="sm"
+						disabled={saving || !selected}
+						pending={state?.saving}
+						pendingLabel="Saving…"
+					>
+						Save mapping
 					</Button>
 					<Button
 						type="button"
@@ -483,8 +491,10 @@ export function usePackageMappingEditor(
 							disabled={open.saving}
 							data-testid="package-mapping-clear"
 							variant="primary"
+							pending={open.saving}
+							pendingLabel="Clearing…"
 						>
-							{open.saving ? 'Clearing…' : 'Clear mapping'}
+							Clear mapping
 						</Button>
 						<Button
 							type="button"

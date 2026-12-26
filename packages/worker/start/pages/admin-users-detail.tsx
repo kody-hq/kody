@@ -371,8 +371,10 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 						disabled={isMutating}
 						onClick={() => props.onSubmitRoleAction('assign_role')}
 						variant="primary"
+						pending={actionState === 'assigning'}
+						pendingLabel="Assigning…"
 					>
-						{actionState === 'assigning' ? 'Assigning…' : 'Assign'}
+						Assign
 					</Button>
 					<Button
 						type="button"
@@ -382,8 +384,10 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 						}
 						onClick={() => props.onSubmitRoleAction('remove_role')}
 						variant="secondary"
+						pending={actionState === 'removing'}
+						pendingLabel="Removing…"
 					>
-						{actionState === 'removing' ? 'Removing…' : 'Remove'}
+						Remove
 					</Button>
 				</div>
 			</AccountManagementPanel>
@@ -432,12 +436,12 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 							}}
 							onBlur={() => setMarkVerifiedArmed(false)}
 							variant="primary"
+							pending={actionState === 'verifying'}
+							pendingLabel="Working…"
 						>
-							{actionState === 'verifying'
-								? 'Working…'
-								: markVerifiedArmed
-									? 'Confirm mark verified'
-									: 'Mark email verified'}
+							{markVerifiedArmed
+								? 'Confirm mark verified'
+								: 'Mark email verified'}
 						</Button>
 						<Button
 							type="button"
@@ -446,8 +450,10 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								props.onSubmitVerificationAction('mint_verify_url')
 							}
 							variant="secondary"
+							pending={actionState === 'verifying'}
+							pendingLabel="Working…"
 						>
-							{actionState === 'verifying' ? 'Working…' : 'Mint verify link'}
+							Mint verify link
 						</Button>
 					</div>
 					{props.mintedVerifyUrl &&

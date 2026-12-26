@@ -54,8 +54,14 @@ export function AdminCreateUserPanel(input: {
 						disabled={input.isMutating}
 					/>
 				</Field>
-				<Button type="submit" disabled={input.isMutating} variant="primary">
-					{input.actionState === 'creatingUser' ? 'Creating…' : 'Create user'}
+				<Button
+					type="submit"
+					disabled={input.isMutating}
+					variant="primary"
+					pending={input.actionState === 'creatingUser'}
+					pendingLabel="Creating…"
+				>
+					Create user
 				</Button>
 			</div>
 			{input.createdUser ? (

@@ -749,8 +749,10 @@ function GrantsList(props: {
 													disabled={pending !== null}
 													aria-label={`Remove ${label ?? grant.resourceId}`}
 													onClick={() => void remove(grant.grantId!)}
+													pending={pending === grant.grantId}
+													pendingLabel="Removing…"
 												>
-													{pending === grant.grantId ? 'Removing…' : 'Remove'}
+													Remove
 												</Button>
 											) : null}
 										</td>
@@ -889,8 +891,10 @@ function AddProfileGrantForm(props: {
 							type="submit"
 							disabled={pending || !option}
 							variant="secondary"
+							pending={pending}
+							pendingLabel="Granting…"
 						>
-							{pending ? 'Granting…' : 'Grant access'}
+							Grant access
 						</Button>
 					</div>
 				</>
@@ -969,8 +973,14 @@ function ShortenExpiryForm(props: {
 				/>
 			</Field>
 			<div css={accountActionsCss}>
-				<Button type="submit" disabled={pending} variant="secondary">
-					{pending ? 'Saving…' : 'Shorten expiry'}
+				<Button
+					type="submit"
+					disabled={pending}
+					variant="secondary"
+					pending={pending}
+					pendingLabel="Saving…"
+				>
+					Shorten expiry
 				</Button>
 			</div>
 			<AccountManagementStatusToast
@@ -1042,8 +1052,10 @@ function RevokeProfileButton(props: {
 						disabled={pending}
 						variant="danger"
 						onClick={() => void confirm()}
+						pending={pending}
+						pendingLabel="Revoking…"
 					>
-						{pending ? 'Revoking…' : 'Revoke for good'}
+						Revoke for good
 					</Button>
 					<Button
 						type="button"
@@ -1245,8 +1257,14 @@ function ProfileTokens(props: {
 						/>
 					</fieldset>
 					<div css={accountActionsCss}>
-						<Button type="submit" disabled={pending} variant="secondary">
-							{pending ? 'Creating…' : 'Create profile token'}
+						<Button
+							type="submit"
+							disabled={pending}
+							variant="secondary"
+							pending={pending}
+							pendingLabel="Creating…"
+						>
+							Create profile token
 						</Button>
 					</div>
 				</form>
@@ -1434,12 +1452,14 @@ function CreateProfilePanel(props: {
 					{message}
 				</AccountManagementStatusToast>
 				<div css={accountActionsCss}>
-					<Button type="submit" disabled={pending} variant="primary">
-						{pending
-							? 'Creating…'
-							: parent
-								? 'Create sub-profile'
-								: 'Create profile'}
+					<Button
+						type="submit"
+						disabled={pending}
+						variant="primary"
+						pending={pending}
+						pendingLabel="Creating…"
+					>
+						{parent ? 'Create sub-profile' : 'Create profile'}
 					</Button>
 					<Button type="button" variant="secondary" onClick={props.onCancel}>
 						Cancel

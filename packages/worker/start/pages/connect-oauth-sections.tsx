@@ -584,12 +584,10 @@ export function PinnedConnectionActions({
 					disabled={disconnecting}
 					onBlur={() => setConfirming(false)}
 					onClick={() => void disconnect()}
+					pending={disconnecting}
+					pendingLabel="Disconnecting…"
 				>
-					{disconnecting
-						? 'Disconnecting…'
-						: confirming
-							? 'Confirm disconnect'
-							: 'Disconnect'}
+					{confirming ? 'Confirm disconnect' : 'Disconnect'}
 				</Button>
 			</div>
 			{message ? (

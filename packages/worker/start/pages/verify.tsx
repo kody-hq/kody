@@ -231,8 +231,10 @@ export function VerifyRoute({
 					disabled={requiresRestart || isSubmitting}
 					variant="primary"
 					size="md"
+					pending={isSubmitting}
+					pendingLabel="Verifying..."
 				>
-					{isSubmitting ? 'Verifying...' : 'Verify'}
+					Verify
 				</Button>
 				<p
 					aria-live="polite"

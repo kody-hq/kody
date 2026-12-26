@@ -416,8 +416,14 @@ export function AdminProviderMarksRoute({
 						flexWrap: 'wrap',
 					}}
 				>
-					<Button type="submit" disabled={isMutating} variant="primary">
-						{actionState === 'saving' ? 'Saving…' : 'Save mark'}
+					<Button
+						type="submit"
+						disabled={isMutating}
+						variant="primary"
+						pending={actionState === 'saving'}
+						pendingLabel="Saving…"
+					>
+						Save mark
 					</Button>
 					<Button
 						type="button"
