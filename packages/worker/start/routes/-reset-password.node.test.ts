@@ -10,7 +10,10 @@ vi.mock('../pages/reset-password.tsx', () => ({
 }))
 
 const { Route } = await import('./reset-password.tsx')
-const load = Route.options.loader!
+const routeLoader = Route.options.loader
+if (typeof routeLoader !== 'function')
+	throw new Error('Expected a route loader')
+const load = routeLoader
 
 function loadWith(abortController = new AbortController()) {
 	return load({ abortController } as Parameters<typeof load>[0])
