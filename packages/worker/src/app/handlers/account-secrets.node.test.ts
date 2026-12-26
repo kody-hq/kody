@@ -84,6 +84,7 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 		// Real scope validation so handler ordering tests exercise the actual
 		// allowlist semantics.
 		assertScopesAllowedForPlatformApp: actual.assertScopesAllowedForPlatformApp,
+		OauthConnectionNameTakenError: actual.OauthConnectionNameTakenError,
 	}
 })
 
@@ -113,7 +114,7 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
 	getJoinedIntegrationByName: async () => null,
 	getOauthAppBySlug: async () => null,
-	readIntegrationConnectTarget: async ({ name }: { name: string }) => ({
+	readIntegrationConnectTarget: vi.fn(async ({ name }: { name: string }) => ({
 		credentialId: 'fixture-id',
 		grantVersion: 0,
 		provider: name,
@@ -125,7 +126,7 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 		accountLabel: null,
 		description: '',
 		hasAccessToken: 0,
-	}),
+	})),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -1546,12 +1547,21 @@ test.each([
 				hasClientSecret,
 			}
 			mockModule.getAvailablePlatformApp.mockResolvedValueOnce(app)
+			const { readIntegrationConnectTarget } =
+				await import('#worker/integrations/repo.ts')
+			vi.mocked(readIntegrationConnectTarget).mockResolvedValueOnce(null)
 			mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
 			const result = await createHandler()(
 				postRequest({
-					action: 'oauth_exchange',
+					action: 'connect_oauth',
+					provider: app.slug,
 					platformAppSlug: app.slug,
-					params: 'grant_type=authorization_code&code=auth-code',
+					clientId: app.clientId,
+					platformCode: {
+						code: 'auth-code',
+						redirectUri: 'https://example.com/connect/oauth',
+						verifier: 'v'.repeat(64),
+					},
 				}),
 			)
 			expect(result.status).toBe(status)

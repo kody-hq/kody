@@ -86,6 +86,7 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 					authorizeIntegrationConnect(
 						ctx,
 						canonicalIntegrationName(session.provider),
+						session.connectTarget?.credentialId ?? null,
 					),
 			})
 			if (!polled.ok) {

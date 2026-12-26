@@ -205,6 +205,72 @@ test('all imperative connection operations yield to native identity redirects', 
 	)
 })
 
+test('a built-in sign-in submits the code once to the selected workspace and reads only the saved summary', async () => {
+	const verifier = 'v'.repeat(64)
+	vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => verifier) })
+	state.connect.mockResolvedValue({
+		accessTokenSaved: true,
+		refreshTokenSaved: true,
+		nextSteps: null,
+	})
+	const { connection } = await renderAuthHooks()
+	const config = {
+		...oauthConfig(),
+		platformAppSlug: 'builtin',
+		usePkce: true,
+		scopes: ['tasks:read'],
+	}
+	const redirectUri = 'https://kody.codes/connect/oauth'
+	const outcome = await connection.exchangeCode(
+		config,
+		'example-code',
+		redirectUri,
+		'team',
+	)
+	expect(outcome).toEqual({
+		ok: true,
+		saved: {
+			ok: true,
+			accessTokenSaved: true,
+			refreshTokenSaved: true,
+			nextSteps: null,
+			scopeGrant: null,
+		},
+	})
+	expect(state.connect).toHaveBeenCalledTimes(1)
+	expect(state.connect).toHaveBeenCalledWith({
+		data: {
+			orgSlug: 'team',
+			fields: {
+				provider: config.provider,
+				platformAppSlug: 'builtin',
+				clientId: config.clientId,
+				scopes: ['tasks:read'],
+				platformCode: { code: 'example-code', redirectUri, verifier },
+			},
+		},
+	})
+	expect(state.exchange).not.toHaveBeenCalled()
+})
+
+test('a failed built-in sign-in never falls back to a browser token exchange', async () => {
+	const config = { ...oauthConfig(), platformAppSlug: 'builtin' }
+	const redirectUri = 'https://kody.codes/connect/oauth'
+	const { connection, navigate } = await renderAuthHooks()
+	state.connect.mockRejectedValueOnce(new Error('Review access'))
+	await expect(
+		connection.exchangeCode(config, 'first', redirectUri),
+	).rejects.toThrow('Review access')
+	state.connect.mockRejectedValueOnce(
+		redirect({ href: '/connect/oauth', reloadDocument: true, replace: true }),
+	)
+	expect(
+		await connection.exchangeCode(config, 'second', redirectUri),
+	).toBeUndefined()
+	expect(navigate).toHaveBeenCalledTimes(1)
+	expect(state.exchange).not.toHaveBeenCalled()
+})
+
 test('connection operations retain token results and propagate ordinary failures', async () => {
 	state.exchange.mockResolvedValue({ access_token: 'token' })
 	state.connect.mockResolvedValue({

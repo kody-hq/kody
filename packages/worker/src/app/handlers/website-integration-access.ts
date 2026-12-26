@@ -10,7 +10,10 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
 import type { AuthorizedAppReuse } from '#worker/integrations/connection-sign-in.ts'
-import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
+import {
+	readIntegrationConnectTarget,
+	type IntegrationConnectTarget,
+} from '#worker/integrations/repo.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	findOauthAppReusedByConfig,
@@ -82,6 +85,46 @@ export async function requireWebsiteIntegrationPermission(input: {
 	}
 }
 
+// Authorize exactly the credential that the sign-in transaction will check.
+// A null target means creation only, even if the name is taken during consent.
+export async function requireWebsiteConnectionAccess(input: {
+	env: Env
+	user: WebsiteUser
+	name: string
+	target?: IntegrationConnectTarget | null
+	denialHint?: string
+}) {
+	const { env, user, denialHint } = input
+	const connectionName = canonicalIntegrationName(input.name)
+	const target =
+		input.target === undefined
+			? await readIntegrationConnectTarget({
+					db: env.APP_DB,
+					userId: user.request.org.id,
+					name: connectionName,
+				})
+			: input.target
+	if (!target) {
+		await requireWebsiteCreatePermission({
+			env,
+			user,
+			permission: 'integration:create',
+			action: 'add connections',
+		})
+	} else {
+		await requireWebsiteIntegrationPermission({
+			env,
+			user,
+			permission: 'integration:write',
+			action: 'replace this connection',
+			connectionName,
+			credentialId: target.credentialId,
+			denialHint,
+		})
+	}
+	return target
+}
+
 /**
  * Connecting through an org's existing OAuth app stays open to members when it
  * adds a new connection. Replacing an existing connection's tokens, or creating
@@ -111,22 +154,11 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			preferredSlug: target?.appSlug ?? undefined,
 		})
 		if (reused) {
-			if (!target) {
-				await requireWebsiteCreatePermission({
-					env: input.env,
-					user: input.user,
-					permission: 'integration:create',
-					action: 'add connections',
-				})
-				return { app: reused, target }
-			}
-			await requireWebsiteIntegrationPermission({
+			await requireWebsiteConnectionAccess({
 				env: input.env,
 				user: input.user,
-				permission: 'integration:write',
-				action: 'replace this connection',
-				connectionName,
-				credentialId: target.credentialId,
+				name: connectionName,
+				target,
 				denialHint,
 			})
 			return { app: reused, target }

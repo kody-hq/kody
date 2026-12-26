@@ -139,6 +139,73 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	expect(hydrationErrors).toEqual([])
 })
 
+test('built-in sign-in finishes the code exchange on the host and keeps provider tokens out of the browser', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const id = crypto.randomUUID().slice(0, 8)
+	const slug = `planner-${id}`
+	const name = `my-plans-${id}`
+	const user = await seedE2eUser({
+		email: `${slug}@example.com`,
+		username: slug,
+	})
+	const mock = readE2eCloudflareMockState()
+	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
+	const tokenUrl = `${mock.origin}/__mocks/rehearsal/oauth/token`
+	await login({ ...user, mode: 'login' })
+	executeE2eD1Command(`
+		INSERT INTO platform_oauth_apps
+			(slug, provider, label, client_id, token_url, authorize_url, flow, use_pkce, allowed_scopes_json, default_scopes_json, visibility)
+		VALUES ('${slug}', '${slug}', 'Planner', 'rehearsal-client', '${tokenUrl}', '${authorizeUrl}', 'pkce', 1, '["rehearsal.read"]', '["rehearsal.read"]', 'published');
+	`)
+	try {
+		const authorizations = observeRehearsalOauthAuthorizations(
+			page,
+			authorizeUrl,
+		)
+		const providerRequests: Array<string> = []
+		page.on('request', (request) => {
+			if (request.url() === tokenUrl) providerRequests.push(request.method())
+		})
+		await page.goto(
+			`/connect/oauth?provider=${name}&platform=${slug}&org=${user.username}`,
+		)
+		await waitForClientHydration(page)
+		await expect(page.locator('input[name="oauthClientSecret"]')).toHaveCount(0)
+		const completion = page.waitForResponse((response) => {
+			const request = response.request()
+			return (
+				request.method() === 'POST' &&
+				Boolean(request.postData()?.includes('platformCode'))
+			)
+		})
+		await page.getByRole('button', { name: /^Continue to / }).click()
+		const summary = await (await completion).text()
+		expect(summary).toContain('accessTokenSaved')
+		expect(summary).not.toMatch(/rehearsal_(at|rt)_|access_token|refresh_token/)
+		await expect(
+			page.getByText("You're connected.", { exact: true }),
+		).toBeVisible()
+		expect(authorizations).toHaveLength(1)
+		expect(authorizations[0]?.searchParams.get('scope')).toBe('rehearsal.read')
+		expect(authorizations[0]?.searchParams.get('code_challenge_method')).toBe(
+			'S256',
+		)
+		expect(providerRequests).toHaveLength(0)
+		await page.goto(`/@${user.username}/-/credentials?kind=oauth`)
+		await expect(
+			page.getByRole('row', { name: new RegExp(name) }),
+		).toBeVisible()
+	} finally {
+		executeE2eD1Command(`
+			DELETE FROM user_integrations WHERE platform_app_slug='${slug}';
+			DELETE FROM platform_oauth_apps WHERE slug='${slug}';
+		`)
+	}
+})
+
 test('a team Member connects through the org app and edits their allowed hosts', async ({
 	page,
 	seedE2eUser,

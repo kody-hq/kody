@@ -59,8 +59,11 @@ Include `org=<slug>` for a team org. Non-members or an empty `org=` are
 rejected. Without it, a single-org user saves to their personal org; a multi-org
 user chooses first, with personal as the default. App and provider prefill
 lookups are confined to the selected org. Saving or rotating a team app requires
-`integration:write`; deleting one requires `integration:delete`. Members can
-connect through existing apps.
+`integration:write`. Deleting one requires `integration:delete`.
+
+To add a shared connection, you need `integration:create` in the destination
+workspace. To reconnect an existing account, you need `integration:write` on
+that connection. These permissions apply even when Kody supplies the OAuth app.
 
 <a id="connect-your-own-account-through-an-orgs-app"></a>
 
@@ -217,8 +220,9 @@ may also store a client secret.
 
 If saving fails temporarily, keep the same page open so Kody can retry the
 approval. If Kody says the connection changed while you were signing in, reopen
-the connection and check its current settings before trying again. This protects
-a newer sign-in from a delayed device approval.
+the connection and check its current settings before trying again. If the app
+changed and Kody asks you to remove the unused approval, open the provider's
+connected apps settings and remove that approval before starting again.
 
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the

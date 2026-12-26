@@ -4,8 +4,9 @@ An **OAuth app** (client credentials and provider endpoints) plus one or more
 **connections** (connected accounts sharing it). Apps are **user lane**
 (`user_oauth_apps`, registered by the user) or **platform lane**
 (operator-provisioned `platform_oauth_apps`,
-[below](#platform-built-in-oauth-apps)); new built-in connects require enabled +
-published apps, everything else is bring-your-own.
+[below](#platform-built-in-oauth-apps)). General sign-in requires an enabled,
+published app. Operators can also
+[test a draft in one workspace](#test-a-draft-in-one-workspace).
 
 Tokens are ciphertext on the connection (`access_token_encrypted`,
 `refresh_token_encrypted`); user-lane client secrets on the app
@@ -106,13 +107,22 @@ uses the registered token URL and client ID and drops any caller-supplied
 [public app projection](../../../packages/worker/src/mcp/capabilities/integrations/platform-app-shared.ts)
 omits the shared secret, token options and internal registration revision.
 
-Every registration save, including a rename, assigns a new
-`registration_revision`. Existing registrations start with a null revision. The
-browser exchange checks the selection again when it reads the shared secret. The
-save request selects the app independently and checks its revision again in the
-transaction that writes the connection and grant. These checks distinguish saves
-within a single millisecond. Keep the registration unchanged between exchange
-and save.
+The built-in callback sends the authorization code, redirect URI and any PKCE
+verifier to `connectOAuth`. The host validates the requested scopes, client ID
+and callback, then exchanges the code and saves the grant in one request. The
+browser receives a connection summary. Every registration save or rename assigns
+a fresh `registration_revision`, even within a single millisecond. Existing
+registrations start with a null revision. The shared secret lookup and the
+transaction that writes the connection and grant both check the revision
+selected for this request.
+
+Workspace permission is separate from app availability. Creating a connection
+requires `integration:create`. Replacing a grant requires `integration:write` on
+the selected credential. The transaction checks the same credential ID and grant
+version, or requires the name to remain unused for a new connection. Older
+browser tabs can use separate exchange and save requests only for published
+apps. Both requests check workspace permission. A preview requires the combined
+callback. Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -173,8 +183,9 @@ admin audit records the target workspace and deadline.
    `/connect/oauth?provider=<available-name>&platform=<slug>&org=<workspace-slug>`.
    Check the workspace and the private preview note. Use an unused name or
    reconnect a test connection to the same app. The server checks the signed-in
-   workspace ID when loading, exchanging the code and saving the connection. The
-   link alone cannot grant access.
+   workspace ID when loading, exchanging the code and saving the connection.
+   Enrollment gives members no extra permission to create or replace
+   credentials.
 2. Use a test account and synthetic data. Check cancellation, consent, the
    requested permissions, a saved app or trigger and token renewal. The normal
    scope menu, host rules, package permissions and provider policies still
@@ -189,10 +200,10 @@ admin audit records the target workspace and deadline.
    disconnected. Disabling the registration blocks new sign-ins. Check
    revocation separately at the provider.
 
-If the selection changes during exchange or save, restart sign-in after checking
-the registration. An exchange can succeed before a save fails. In that case,
-check for a grant at the provider and remove it even if Kody has no saved
-connection.
+If the registration or connection changes during exchange or save, check its
+settings before restarting sign-in. The provider can issue a grant before the
+local transaction fails. Check for that grant at the provider and remove it even
+if Kody has no saved connection.
 
 Open previews only after all Workers support the migration. Clear enrollment and
 check the link before a rollback. Earlier Workers hide drafts but can retain
@@ -391,8 +402,8 @@ See
 
 ## `/connect/oauth` and authenticated fetch
 
-`/connect/oauth` runs authorize → callback → exchange in the browser session,
-stores token ciphertext and upserts app + connection.
+`/connect/oauth` starts authorization in the browser. The host exchanges the
+code, stores token ciphertext and saves the connection.
 
 - No `provider`: a chooser of saved connections startable by name, then
   undiscovered built-ins.
@@ -400,10 +411,10 @@ stores token ciphertext and upserts app + connection.
   is available. A saved name takes precedence and opens a reconnect in the
   selected workspace, even if the app slug differs. The connect page shows the
   registered label and permission notes while preserving the connection name.
-  The link can suggest a login and scopes from the approved menu. The browser,
-  `oauth_exchange` and `connect_oauth` use the app's registered endpoints and
-  hosts. The server rechecks scopes and calls `getConnectablePlatformOauthApp`.
-  Disabled apps cannot connect. A draft needs an explicit, active
+  The link can suggest a login and scopes from the approved menu. The host
+  selects the registered endpoints and hosts with
+  `getConnectablePlatformOauthApp` and rechecks scopes. Disabled apps cannot
+  connect. A draft needs an explicit, active
   [workspace preview](#test-a-draft-in-one-workspace).
 - Connections on discoverable apps reconnect in-lane. Hidden apps without an
   active preview still appear in saved connections. Reconnect is bring-your-own
@@ -426,12 +437,22 @@ stores token ciphertext and upserts app + connection.
   (`integrationDeviceConnectStart` / `integrationDeviceConnectPoll`). Callers
   receive an opaque session ID, `user_code` and verification URI. The server
   keeps the device code, client secret and starting connection snapshot in a
-  sealed session. A transient save failure allows a retry. A conflicting save
-  requires a new sign-in.
+  sealed session. Both entry points check permission at start and again against
+  the original credential before saving. A transient save failure allows a
+  retry.
+- Published device sign-ins bind approval to the registered client, destinations
+  and grant settings. The host checks the secret separately. A label,
+  description or logo edit during the write permits one immediate local retry if
+  the target still matches. Another display edit leaves the approval available
+  for the next poll until expiry. No retry resubmits an approved device code. A
+  different credential or incompatible app change requires a new sign-in. Check
+  for the unused approval at the provider and remove it before starting again.
 - New sessions use the `integration-device-session-v2:` KV prefix so a
   rolled-back Worker cannot apply a cached approval twice. Current Workers can
-  read completed receipts under the previous prefix. In-flight sign-ins from the
-  previous version must restart.
+  read completed receipts under the previous prefix. Unfinished sessions under
+  that prefix must restart. For v2 sessions without a registration digest, the
+  host checks the client, endpoints, exchange settings and allowed hosts sealed
+  at start.
 - The encrypted grant and a one-hour completion record commit in one D1 batch. A
   hash of the owner and session selects a distinct key in
   `oauth_authorization_code_claims`. The result records whether Kody saved a

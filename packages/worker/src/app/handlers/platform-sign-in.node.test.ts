@@ -1,0 +1,407 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { integrationDeviceConnectStartCapability } from '#mcp/capabilities/integrations/integration-device-connect-start.ts'
+import { integrationDeviceConnectPollCapability } from '#mcp/capabilities/integrations/integration-device-connect-poll.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
+import { connectOAuthSchema } from '#universal/secret-mutations.ts'
+import {
+	expectDenied,
+	setup,
+	type WebsiteUser,
+} from './website-integration-access.test-support.ts'
+import {
+	connectAccountOAuth,
+	exchangeAccountOAuthToken,
+	pollAccountDeviceConnect,
+	startAccountDeviceConnect,
+} from './account-secrets.ts'
+
+afterEach(() => vi.unstubAllGlobals())
+
+async function platform(visibility: 'draft' | 'published' = 'draft') {
+	const team = await setup()
+	const { db, teamId, sqlite } = team
+	const env = { ...team.env, OAUTH_KV: createMemoryKvNamespace().kv } as Env
+	const app = {
+		slug: 'calendar',
+		provider: 'planner',
+		clientId: 'planner-id',
+		flow: 'confidential' as const,
+		visibility,
+		tokenUrl: 'https://accounts.example.com/token',
+		authorizeUrl: 'https://accounts.example.com/authorize',
+		deviceAuthorizationUrl: 'https://accounts.example.com/device',
+		apiBaseUrl: 'https://api.example.com',
+		allowedScopes: ['events.read'],
+		usePkce: true,
+		preview:
+			visibility === 'draft'
+				? {
+						orgId: teamId,
+						expiresAt: new Date(Date.now() + 600000).toISOString(),
+					}
+				: null,
+	}
+	const saveApp = () =>
+		upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, clientSecret: 'test-shared-secret' },
+		})
+	await saveApp()
+	const provider = 'calendar-one'
+	const selected = {
+		provider,
+		platformAppSlug: app.slug,
+		scopes: ['events.read'],
+		clientId: app.clientId,
+	}
+	const grant = {
+		code: 'sample-code',
+		redirectUri: 'https://kody.local/connect/oauth',
+		verifier: 'v'.repeat(64),
+	}
+	const connect = (
+		user: WebsiteUser,
+		fields: Record<string, unknown> = { platformCode: grant },
+	) =>
+		connectAccountOAuth({
+			request: new Request('https://kody.local/_serverFn/connect'),
+			refresh: {} as never,
+			env,
+			user,
+			fields: connectOAuthSchema.parse({ ...selected, ...fields }),
+		})
+	const exchange = (user: WebsiteUser) =>
+		exchangeAccountOAuthToken({
+			user,
+			env,
+			fields: {
+				...selected,
+				params: 'grant_type=authorization_code&code=sample-code',
+			},
+		})
+	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+		if (url === app.deviceAuthorizationUrl)
+			return Response.json({
+				device_code: 'test-device',
+				user_code: 'example',
+				verification_uri: 'https://accounts.example.com/verify',
+				expires_in: 600,
+				interval: 1,
+			})
+		expect(url).toBe(app.tokenUrl)
+		expect(init?.method).toBe('POST')
+		return Response.json({
+			access_token: 'provider-access',
+			refresh_token: 'provider-refresh',
+			scope: 'events.read',
+		})
+	})
+	vi.stubGlobal('fetch', fetchMock)
+	const setCreation = (credentials: boolean) =>
+		updateOrgMemberCreation(db, {
+			orgId: teamId,
+			credentials,
+			audit: createTestOrgAuditWriter({ appDb: db }),
+		})
+	const member = () => team.userFor('member', { id: teamId, role: 'member' })
+	const target = () =>
+		readIntegrationConnectTarget({ db, userId: teamId, name: provider })
+	const snapshot = () =>
+		sqlite
+			.prepare('SELECT * FROM user_integrations WHERE user_id=? ORDER BY name')
+			.all(teamId)
+	return {
+		...team,
+		env,
+		selected,
+		app,
+		saveApp,
+		grant,
+		connect,
+		exchange,
+		fetchMock,
+		setCreation,
+		turnOffCreation: () => setCreation(false),
+		member,
+		target,
+		snapshot,
+	}
+}
+
+test.each(['draft', 'published'] as const)(
+	'a %s registration does not grant permission to create or replace a team connection',
+	async (visibility) => {
+		const {
+			connect,
+			teamOwner,
+			turnOffCreation,
+			member,
+			snapshot,
+			fetchMock,
+			target,
+			grant,
+		} = await platform(visibility)
+		await turnOffCreation()
+		await expectDenied(connect(member()), 'integration:create')
+		expect(fetchMock).not.toHaveBeenCalled()
+		expect(await target()).toBeNull()
+		const created = await connect(teamOwner)
+		expect(created.status).toBe(200)
+		expect(created.data).toMatchObject({
+			ok: true,
+			accessTokenSaved: true,
+			refreshTokenSaved: true,
+			scopeGrant: { granted: ['events.read'] },
+		})
+		expect(JSON.stringify(created.data)).not.toMatch(
+			/provider-access|provider-refresh|test-shared-secret/,
+		)
+		const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body))
+		expect(Object.fromEntries(sent)).toEqual({
+			grant_type: 'authorization_code',
+			client_id: 'planner-id',
+			client_secret: 'test-shared-secret',
+			redirect_uri: grant.redirectUri,
+			code: grant.code,
+			code_verifier: grant.verifier,
+		})
+		const before = snapshot()
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		await expectDenied(
+			connect(member(), { platformCode: grant, provider: ' CALENDAR-ONE ' }),
+			'integration:write',
+		)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(snapshot()).toEqual(before)
+		expect((await connect(teamOwner)).status).toBe(200)
+		expect((await target())?.grantVersion).toBe(2)
+	},
+)
+
+test('a member can reconnect just the credential they were granted, even with creation off', async () => {
+	const {
+		db,
+		teamId,
+		member,
+		connect,
+		teamOwner,
+		target,
+		grant,
+		fetchMock,
+		turnOffCreation,
+	} = await platform()
+	await turnOffCreation()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const second = { platformCode: grant, provider: 'calendar-two' }
+	expect((await connect(teamOwner, second)).status).toBe(200)
+	const first = await target()
+	if (!first) throw Error('Missing first connection')
+	await upsertGrant({
+		db,
+		orgId: teamId,
+		resourceType: 'credential',
+		resourceId: first.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: member().mcpUser.userId },
+		preset: null,
+		permissions: ['integration:write'],
+		createdByUserId: teamOwner.mcpUser.userId,
+		audit: createTestOrgAuditWriter({ appDb: db }),
+	})
+	expect((await connect(member())).status).toBe(200)
+	expect(await target()).toMatchObject({
+		credentialId: first.credentialId,
+		grantVersion: 2,
+	})
+	await expectDenied(connect(member(), second), 'integration:write')
+	expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test('a preview rejects a different app at the selected name before exchanging a code', async () => {
+	const { db, env, app, connect, teamOwner, grant, snapshot, fetchMock } =
+		await platform()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const before = snapshot()
+	await upsertPlatformOauthApp({
+		db,
+		env,
+		app: { ...app, slug: 'another-app', clientSecret: 'other-fixture' },
+	})
+	const attempt = await connect(teamOwner, {
+		platformCode: grant,
+		platformAppSlug: 'another-app',
+	})
+	expect(attempt.status).toBe(409)
+	expect(attempt.data).toMatchObject({
+		ok: false,
+		error: expect.stringMatching(/another name/),
+	})
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(snapshot()).toEqual(before)
+})
+
+test('a preview accepts only a fresh code for the registered client and redirect', async () => {
+	const { teamOwner, exchange, connect, fetchMock, grant, snapshot } =
+		await platform()
+	const tokenPayload = { access_token: 'fixture' }
+	expect((await exchange(teamOwner)).status).toBe(409)
+	expect((await connect(teamOwner, { tokenPayload })).status).toBe(409)
+	for (const fields of [
+		{ platformCode: grant, provider: '!!!' },
+		{ platformCode: grant, provider: '.._' },
+		{ platformCode: grant, tokenPayload },
+		{ platformCode: grant, clientSecret: 'untrusted' },
+		{ platformCode: grant, clientId: 'other' },
+		{
+			platformCode: {
+				...grant,
+				redirectUri: 'https://different.example.com/connect/oauth',
+			},
+		},
+		{ platformCode: { ...grant, verifier: undefined } },
+		{ platformCode: grant, scopes: ['other'] },
+	]) {
+		expect((await connect(teamOwner, fields)).status).toBe(400)
+	}
+	expect(fetchMock).not.toHaveBeenCalled()
+	expect(snapshot()).toEqual([])
+})
+
+test('a public built-in follows the operator PKCE setting and its flow default', async () => {
+	const { app, db, env, grant, connect, teamOwner, fetchMock } =
+		await platform('published')
+	const configure = (usePkce: boolean | null) =>
+		upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, flow: 'pkce', clientSecret: null, usePkce },
+		})
+	const fields = { platformCode: { ...grant, verifier: undefined } }
+	await configure(null)
+	expect((await connect(teamOwner, fields)).status).toBe(400)
+	expect(fetchMock).not.toHaveBeenCalled()
+	await configure(false)
+	expect((await connect(teamOwner, fields)).status).toBe(200)
+	const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body))
+	expect(sent.has('code_verifier')).toBe(false)
+	expect(sent.has('client_secret')).toBe(false)
+})
+
+test('a published registration also checks workspace permission on older browser requests', async () => {
+	const {
+		turnOffCreation,
+		member,
+		exchange,
+		connect,
+		teamOwner,
+		fetchMock,
+		snapshot,
+	} = await platform('published')
+	const payload = { tokenPayload: { access_token: 'legacy-token' } }
+	await turnOffCreation()
+	await expectDenied(exchange(member()), 'integration:create')
+	await expectDenied(connect(member(), payload), 'integration:create')
+	expect((await connect(teamOwner, payload)).status).toBe(200)
+	const before = snapshot()
+	await expectDenied(exchange(member()), 'integration:write')
+	await expectDenied(connect(member(), payload), 'integration:write')
+	expect(snapshot()).toEqual(before)
+	expect(fetchMock).not.toHaveBeenCalled()
+})
+
+test('a renewed preview during exchange rejects the old response without touching the grant', async () => {
+	const { teamOwner, connect, fetchMock, saveApp, snapshot } = await platform()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const before = snapshot()
+	fetchMock.mockImplementationOnce(async () => {
+		await saveApp()
+		return Response.json({ access_token: 'stale-token', scope: 'events.read' })
+	})
+	const saved = await connect(teamOwner)
+	expect(saved.status).toBe(409)
+	expect(saved.data).toMatchObject({ ok: false })
+	expect(snapshot()).toEqual(before)
+	expect((await connect(teamOwner)).status).toBe(200)
+})
+
+test('a member authorized to create cannot replace a grant created during the provider exchange', async () => {
+	const { member, teamOwner, connect, fetchMock, target } = await platform()
+	fetchMock.mockImplementationOnce(async () => {
+		expect((await connect(teamOwner)).status).toBe(200)
+		return Response.json({ access_token: 'out-of-date', scope: 'events.read' })
+	})
+	expect((await connect(member())).status).toBe(409)
+	expect((await target())?.grantVersion).toBe(1)
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+test('a team device sign-in needs permission at start and when committing approval', async () => {
+	const {
+		member,
+		otherMember,
+		setCreation,
+		env,
+		selected,
+		fetchMock,
+		snapshot,
+	} = await platform('published')
+	const start = (user: WebsiteUser) =>
+		startAccountDeviceConnect({ env, user, fields: selected })
+	const started = await start(member())
+	if (!('sessionId' in started.data)) throw Error('Session not started')
+	const sessionId = started.data.sessionId
+	await setCreation(false)
+	await expectDenied(start(member()), 'integration:create')
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	await expectDenied(
+		pollAccountDeviceConnect({ env, user: member(), fields: { sessionId } }),
+		'integration:create',
+	)
+	expect(snapshot()).toEqual([])
+	await setCreation(true)
+	const approved = await pollAccountDeviceConnect({
+		env,
+		user: member(),
+		fields: { sessionId },
+	})
+	expect(approved.data).toMatchObject({ ok: true, status: 'approved' })
+	await expectDenied(start(otherMember), 'integration:write')
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+test('MCP checks member creation again when saving a built-in device approval', async () => {
+	const { member, setCreation, env, selected, fetchMock, snapshot } =
+		await platform('published')
+	const ctx = () => {
+		const user = member()
+		return {
+			env,
+			callerContext: createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl: 'https://kody.local',
+				user: user.mcpUser,
+				orgBinding: { org: user.request.org, role: 'member' },
+			}),
+		}
+	}
+	const { sessionId } = await integrationDeviceConnectStartCapability.handler(
+		selected,
+		ctx(),
+	)
+	const poll = () =>
+		integrationDeviceConnectPollCapability.handler({ sessionId }, ctx())
+	await setCreation(false)
+	await expect(poll()).rejects.toThrow(AuthorizationError)
+	expect(snapshot()).toEqual([])
+	await setCreation(true)
+	await expect(poll()).resolves.toMatchObject({ ok: true, status: 'approved' })
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+})

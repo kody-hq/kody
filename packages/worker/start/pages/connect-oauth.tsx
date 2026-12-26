@@ -807,12 +807,15 @@ export function ConnectOauthRoute({
 					})
 					return
 				}
-				const payload = await saveConnection({
-					config: nextConfig,
-					callbackUrl: window.location.href,
-					tokenPayload: exchange.data,
-					orgSlug: flowOrg,
-				})
+				const payload =
+					'saved' in exchange
+						? exchange.saved
+						: await saveConnection({
+								config: nextConfig,
+								callbackUrl: window.location.href,
+								tokenPayload: exchange.data,
+								orgSlug: flowOrg,
+							})
 				if (!payload || !isFlowActive()) return
 				if (!payload.ok) {
 					update({

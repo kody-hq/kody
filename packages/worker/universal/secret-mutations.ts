@@ -48,7 +48,18 @@ export const connectOAuthSchema = z.object({
 	pinnedAppSlug: text,
 	allowedHosts: z.array(z.string()).default([]),
 	scopes: z.array(z.string()).default([]),
-	tokenPayload: z.record(z.string(), z.unknown()),
+	tokenPayload: z.record(z.string(), z.unknown()).optional(),
+	/** Authorization code only. The server selects the registration and saves the response. */
+	platformCode: z
+		.strictObject({
+			code: z.string().min(1).max(16384),
+			redirectUri: z.string().min(1).max(2048),
+			verifier: z
+				.string()
+				.regex(/^[A-Za-z0-9._~-]{43,128}$/)
+				.optional(),
+		})
+		.optional(),
 })
 export const exchangeOAuthTokenSchema = z.object({
 	params: z.string(),

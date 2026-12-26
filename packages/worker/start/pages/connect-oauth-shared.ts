@@ -95,6 +95,7 @@ export type ConnectOauthDevicePollResult =
 
 type OAuthExchangeResult =
 	| { ok: true; data: Record<string, unknown>; status: number }
+	| { ok: true; saved: ReturnType<typeof readSavedConnection> }
 	| { ok: false; status: number; error: string }
 
 type SaveOauthAppResult =
@@ -296,8 +297,12 @@ async function saveConnectOauthConnection(input: {
 		},
 	})) as Record<string, unknown>
 
+	return readSavedConnection(payload)
+}
+
+function readSavedConnection(payload: Record<string, unknown>) {
 	return {
-		ok: true,
+		ok: true as const,
 		accessTokenSaved: payload.accessTokenSaved === true,
 		refreshTokenSaved: payload.refreshTokenSaved === true,
 		nextSteps: payload.nextSteps,
@@ -597,6 +602,28 @@ async function exchangeConnectOauthCode(
 		}
 		params.set('code_verifier', verifier)
 	}
+	if (nextConfig.platformAppSlug && !nextConfig.pinnedAppSlug) {
+		// The host exchanges the code and stores the result in one request.
+		// The browser receives only a connection summary.
+		const verifier = params.get('code_verifier')
+		const saved = await connectOAuth({
+			data: {
+				orgSlug: orgSlug ?? undefined,
+				fields: {
+					provider: nextConfig.provider,
+					platformAppSlug: nextConfig.platformAppSlug,
+					clientId,
+					scopes: nextConfig.scopes,
+					platformCode: {
+						code,
+						redirectUri,
+						...(verifier ? { verifier } : {}),
+					},
+				},
+			},
+		})
+		return { ok: true, saved: readSavedConnection(saved) }
+	}
 	const payload = (await exchangeOAuthToken({
 		data: {
 			orgSlug: orgSlug ?? undefined,
@@ -608,9 +635,6 @@ async function exchangeConnectOauthCode(
 				provider: nextConfig.provider,
 				appSlug: nextConfig.appSlug,
 				allowedHosts: nextConfig.allowedHosts,
-				...(nextConfig.platformAppSlug
-					? { platformAppSlug: nextConfig.platformAppSlug }
-					: {}),
 				...(nextConfig.pinnedAppSlug
 					? { pinnedAppSlug: nextConfig.pinnedAppSlug }
 					: {}),

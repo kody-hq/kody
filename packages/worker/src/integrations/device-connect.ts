@@ -4,15 +4,20 @@
  * Shared by `/account/secrets.json` (`device_start` / `device_poll`) and MCP
  * `integrationDeviceConnectStart` / `integrationDeviceConnectPoll`.
  */
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
 	assertScopesAllowedForPlatformApp,
 	getAvailablePlatformApp,
 } from '#worker/integrations/service.ts'
-import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import {
+	getPlatformOauthAppClientSecret,
+	type PlatformOauthApp,
+} from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
 import type { AuthorizedAppReuse } from './connection-sign-in.ts'
 import { resumeDeviceNotification } from './device-notifications.ts'
@@ -170,7 +175,7 @@ export async function startIntegrationDeviceConnect(
 			: (input.allowedHosts ?? []),
 	)
 
-	if (!provider) {
+	if (!/[a-z0-9]/.test(canonicalIntegrationName(provider))) {
 		return { ok: false, error: 'Provider is required.', status: 400 }
 	}
 	if (!tokenUrl) {
@@ -210,11 +215,13 @@ export async function startIntegrationDeviceConnect(
 			: (input.tokenExchangeStyle ?? null),
 	})
 	if (platformApp) {
-		clientSecret = await getPlatformOauthAppClientSecret({
-			db: input.env.APP_DB,
-			env: input.env,
-			slug: platformApp.slug,
-		})
+		clientSecret = await deviceClientSecret(input.env, platformApp)
+		if (platformApp.hasClientSecret && !clientSecret)
+			return {
+				ok: false,
+				status: 409,
+				error: 'The application changed. Start device sign-in again.',
+			}
 	} else {
 		clientSecret = await resolveTokenEndpointClientSecret({
 			env: input.env,
@@ -251,6 +258,9 @@ export async function startIntegrationDeviceConnect(
 		provider,
 		appSlug: input.appSlug,
 		platformAppSlug: platformApp?.slug ?? null,
+		platformGrantPolicy: platformApp
+			? await deviceGrantPolicy(platformApp)
+			: undefined,
 		usePkce: usePkce ?? null,
 		tokenExchangeStyle,
 		...(platformApp || !input.liveConnectionGuard
@@ -258,6 +268,72 @@ export async function startIntegrationDeviceConnect(
 			: { liveConnectionGuard: input.liveConnectionGuard }),
 		fetchImpl: input.fetchImpl,
 	})
+}
+
+// The transaction guards every revision. For device approval a label, help
+// text or logo edit can safely retry with a fresh revision of the same client.
+// Include new registration settings by default. No secrets enter this digest.
+function deviceGrantPolicy(app: PlatformOauthApp) {
+	const {
+		label: _label,
+		description: _description,
+		logoKey: _logoKey,
+		logoContentType: _logoContentType,
+		registrationRevision: _revision,
+		updatedAt: _updatedAt,
+		...policy
+	} = app
+	return sha256Hex(canonicalJsonStringify(policy))
+}
+
+async function deviceClientSecret(env: Env, app: PlatformOauthApp) {
+	if (!app.hasClientSecret) return null
+	return getPlatformOauthAppClientSecret({
+		db: env.APP_DB,
+		env,
+		slug: app.slug,
+		expectedApp: app,
+	})
+}
+
+async function matchesDeviceApproval(
+	env: Env,
+	approved: DevicePollSuccess,
+	app: PlatformOauthApp,
+) {
+	const { session, clientSecret } = approved
+	if (session.platformGrantPolicy !== undefined) {
+		if ((await deviceGrantPolicy(app)) !== session.platformGrantPolicy)
+			return false
+	} else {
+		// A device code issued before this release has no policy digest.
+		// Check the client, endpoints and destinations saved in that sealed session.
+		const hosts = normalizeAllowedHosts([
+			...app.requiredHosts,
+			...[
+				app.apiBaseUrl,
+				app.tokenUrl,
+				app.deviceAuthorizationUrl,
+				app.authorizeUrl,
+			].map((url) => (url ? (safeParseHost(url) ?? '') : '')),
+		])
+		if (
+			app.clientId !== session.clientId ||
+			app.tokenUrl !== session.tokenUrl ||
+			app.deviceAuthorizationUrl !== session.deviceAuthorizationUrl ||
+			app.apiBaseUrl !== session.apiBaseUrl ||
+			(app.authorizeUrl || null) !== session.authorizeUrl ||
+			app.usePkce !== session.usePkce ||
+			resolveTokenExchangeStyle(app) !== session.tokenExchangeStyle ||
+			JSON.stringify(hosts.sort()) !==
+				JSON.stringify([...session.allowedHosts].sort())
+		)
+			return false
+	}
+	return (
+		app.hasClientSecret === Boolean(clientSecret) &&
+		(await deviceClientSecret(env, app)) === clientSecret
+	)
 }
 
 function hasStartingSnapshot(session: DevicePollSuccess['session']) {
@@ -270,11 +346,14 @@ function hasStartingSnapshot(session: DevicePollSuccess['session']) {
 	)
 }
 
-async function discardSession(input: {
-	env: Env
-	userId: string
-	sessionId: string
-}): Promise<DevicePollFailure> {
+async function discardSession(
+	input: {
+		env: Env
+		userId: string
+		sessionId: string
+	},
+	error = 'This connection changed while signing in. Please reopen it.',
+): Promise<DevicePollFailure> {
 	try {
 		await consumeDevicePendingSession(input)
 	} catch (error) {
@@ -287,9 +366,12 @@ async function discardSession(input: {
 		ok: false,
 		status: 'invalid_session',
 		httpStatus: 409,
-		error: 'This connection changed while signing in. Please reopen it.',
+		error,
 	}
 }
+
+const changedDeviceApp =
+	'The app changed while signing in. Remove this approval at the provider before starting again.'
 
 export async function pollIntegrationDeviceConnect(
 	input: DeviceConnectPollInput,
@@ -385,89 +467,125 @@ export async function pollIntegrationDeviceConnect(
 	}
 	if (!hasStartingSnapshot(polled.session)) return discardSession(identity)
 
-	const platformApp = polled.session.platformAppSlug
-		? await getAvailablePlatformApp({
-				env: input.env,
-				slug: polled.session.platformAppSlug,
-			})
-		: null
-	if (polled.session.platformAppSlug && !platformApp) {
-		return {
-			ok: false,
-			status: 'persist_failed',
-			error: 'Platform integration is not available.',
-			httpStatus: 400,
-		}
+	const { platformAppSlug } = polled.session
+	const selectedApp = () =>
+		platformAppSlug
+			? getAvailablePlatformApp({ env: input.env, slug: platformAppSlug })
+			: null
+	let platformApp = await selectedApp()
+	if (
+		platformAppSlug &&
+		(!platformApp ||
+			!(await matchesDeviceApproval(input.env, polled, platformApp)))
+	) {
+		return (
+			(await recover(polled.session)) ??
+			discardSession(identity, changedDeviceApp)
+		)
 	}
 
-	const authorizedReuse = platformApp
-		? undefined
-		: await input.authorizePersist?.(polled.session)
-	let committedRefresh: boolean | undefined
-	let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
-	try {
-		persisted = await persistConnectOauthTokens({
-			authorizedReuse: authorizedReuse ?? undefined,
-			env: input.env,
-			request: input.request,
-			mcpUser: input.mcpUser,
-			provider: polled.session.provider,
-			appSlug: polled.session.appSlug,
-			platformApp,
-			tokenUrl: polled.session.tokenUrl,
-			apiBaseUrl: polled.session.apiBaseUrl,
-			authorizeUrl: polled.session.authorizeUrl,
-			deviceAuthorizationUrl: polled.session.deviceAuthorizationUrl,
-			flow: 'device',
-			usePkce: polled.session.usePkce,
-			clientId: polled.session.clientId,
-			tokenExchangeStyle: polled.session.tokenExchangeStyle,
-			allowedHosts: polled.session.allowedHosts,
-			scopes: polled.session.scopes,
-			scopeSeparator: polled.session.scopeSeparator,
-			extraAuthorizeParams: polled.session.extraAuthorizeParams,
-			tokenRecord: polled.tokenPayload,
-			connectTarget: polled.session.connectTarget,
-			deviceCompletionKey: key,
-			onDeviceCommitted: (saved) => {
-				committedRefresh = saved
-			},
-			// A secret read from the saved app at start may be stale after a rotation.
-			clientSecret:
-				polled.session.clientSecretFromInput === true
-					? polled.clientSecret
-					: null,
-			liveConnectionGuard: polled.session.liveConnectionGuard,
-		})
-	} catch (error) {
-		// The write can succeed even if reading back the configuration fails.
-		if (committedRefresh !== undefined)
-			return finish(polled.session, committedRefresh)
-		// A racing completion or a lost batch response can arrive here after
-		// our own commit. Distinguish that case from an unrelated new grant.
-		const completed = await recover(polled.session)
-		if (completed) return completed
-		if (error instanceof IntegrationConnectConflictError)
-			return discardSession(identity)
-		// Leave the approved session in KV so a retry poll can re-read tokens.
-		return {
-			ok: false,
-			status: 'persist_failed',
-			error:
-				error instanceof Error
-					? error.message
-					: 'Unable to save OAuth connection.',
-			httpStatus: 500,
+	for (let attempt = 0; ; attempt++) {
+		const authorizedReuse = await input.authorizePersist?.(polled.session)
+		let committedRefresh: boolean | undefined
+		let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
+		try {
+			persisted = await persistConnectOauthTokens({
+				authorizedReuse: authorizedReuse ?? undefined,
+				env: input.env,
+				request: input.request,
+				mcpUser: input.mcpUser,
+				provider: polled.session.provider,
+				appSlug: polled.session.appSlug,
+				platformApp,
+				tokenUrl: polled.session.tokenUrl,
+				apiBaseUrl: polled.session.apiBaseUrl,
+				authorizeUrl: polled.session.authorizeUrl,
+				deviceAuthorizationUrl: polled.session.deviceAuthorizationUrl,
+				flow: 'device',
+				usePkce: polled.session.usePkce,
+				clientId: polled.session.clientId,
+				tokenExchangeStyle: polled.session.tokenExchangeStyle,
+				allowedHosts: polled.session.allowedHosts,
+				scopes: polled.session.scopes,
+				scopeSeparator: polled.session.scopeSeparator,
+				extraAuthorizeParams: polled.session.extraAuthorizeParams,
+				tokenRecord: polled.tokenPayload,
+				connectTarget: polled.session.connectTarget,
+				deviceCompletionKey: key,
+				onDeviceCommitted: (saved) => {
+					committedRefresh = saved
+				},
+				// A secret read from the saved app at start may be stale after a rotation.
+				clientSecret:
+					polled.session.clientSecretFromInput === true
+						? polled.clientSecret
+						: null,
+				liveConnectionGuard: polled.session.liveConnectionGuard,
+			})
+		} catch (error) {
+			// The write can succeed even if reading back the configuration fails.
+			if (committedRefresh !== undefined)
+				return finish(polled.session, committedRefresh)
+			// A racing completion or a lost batch response can arrive here after
+			// our own commit. Distinguish that case from an unrelated new grant.
+			const completed = await recover(polled.session)
+			if (completed) return completed
+			if (error instanceof IntegrationConnectConflictError) {
+				if (!platformApp) return discardSession(identity)
+				const current = await selectedApp()
+				if (
+					!current ||
+					!(await matchesDeviceApproval(input.env, polled, current))
+				)
+					return discardSession(identity, changedDeviceApp)
+				if (
+					current.registrationRevision === platformApp.registrationRevision &&
+					current.updatedAt === platformApp.updatedAt
+				)
+					return discardSession(identity)
+				const target = await readIntegrationConnectTarget({
+					db: input.env.APP_DB,
+					userId: ownerId,
+					name: canonicalIntegrationName(polled.session.provider),
+				})
+				if (
+					canonicalJsonStringify(target) !==
+					canonicalJsonStringify(polled.session.connectTarget)
+				)
+					return discardSession(identity)
+				// A display edit can race the final poll before code expiry. Retry
+				// once locally with the same approval and fresh authorization checks.
+				if (attempt === 0) {
+					platformApp = current
+					continue
+				}
+				return {
+					ok: false,
+					status: 'persist_failed',
+					httpStatus: 503,
+					error: 'The app was updated. Retry saving the existing approval.',
+				}
+			}
+			// Leave the approved session in KV so a retry poll can re-read tokens.
+			return {
+				ok: false,
+				status: 'persist_failed',
+				error:
+					error instanceof Error
+						? error.message
+						: 'Unable to save OAuth connection.',
+				httpStatus: 500,
+			}
 		}
-	}
-	if (!persisted.ok) {
-		// Leave the approved session in KV so a retry poll can re-read tokens.
-		return {
-			ok: false,
-			status: 'persist_failed',
-			error: persisted.error,
-			httpStatus: persisted.status,
+		if (!persisted.ok) {
+			// Leave the approved session in KV so a retry poll can re-read tokens.
+			return {
+				ok: false,
+				status: 'persist_failed',
+				error: persisted.error,
+				httpStatus: persisted.status,
+			}
 		}
+		return finish(polled.session, persisted.refreshTokenSaved)
 	}
-	return finish(polled.session, persisted.refreshTokenSaved)
 }
