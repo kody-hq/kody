@@ -1166,7 +1166,9 @@ export const choiceControlCss = {
 	margin: 0,
 	accentColor: colors.primary,
 	cursor: 'pointer',
-	'&:disabled': { cursor: 'not-allowed' },
+	'&:disabled': { cursor: 'not-allowed', opacity: 0.6 },
+	// A label that wraps a disabled control reads as unavailable too.
+	'label:has(> &:disabled)': { color: colors.textMuted, cursor: 'not-allowed' },
 }
 
 /**
