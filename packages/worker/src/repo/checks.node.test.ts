@@ -609,9 +609,7 @@ export default async (params) => {
 })
 
 test('runRepoChecks typechecks every callable through one language-service program', async () => {
-	const getSemanticDiagnostics = vi.fn((path: string) =>
-		path === moduleCheckPath ? [] : [],
-	)
+	const getSemanticDiagnostics = vi.fn((_path: string) => [])
 	const { result, typeScriptFileSystem } = await runChecks(
 		packageFiles(
 			manifest(

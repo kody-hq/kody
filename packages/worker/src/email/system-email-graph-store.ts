@@ -80,22 +80,6 @@ export async function getSystemEmailMessageById(input: {
 	return row ? messageRecord(row) : null
 }
 
-export async function countSystemEmailMessages(input: {
-	db: D1Database
-	direction?: 'inbound' | 'outbound'
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count
-			FROM system_email_messages
-			WHERE (? IS NULL OR direction = ?)`,
-		)
-		.bind(input.direction ?? null, input.direction ?? null)
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
-}
-
 export async function listSystemEmailMessages(input: {
 	db: D1Database
 	inboxId?: string | null

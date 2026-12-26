@@ -125,7 +125,6 @@ export const adminPublishedCommitRefRepairCapability = defineDomainCapability(
 				async () =>
 					await runPublishedCommitRefRepair({
 						env: ctx.env,
-						baseUrl,
 						dryRun,
 						afterId: args.cursor ?? null,
 						limit: args.limit,

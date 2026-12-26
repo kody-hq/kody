@@ -312,7 +312,6 @@ export async function inspectRemote(input: {
  */
 async function applyRepair(input: {
 	env: Env
-	baseUrl: string
 	source: EntitySourceRow
 	publishedCommit: string
 	inspection: RemoteInspection
@@ -527,7 +526,6 @@ async function listCandidatePackages(input: {
 
 export async function runPublishedCommitRefRepair(input: {
 	env: Env
-	baseUrl: string
 	dryRun?: boolean
 	afterId?: string | null
 	limit?: number
@@ -668,7 +666,6 @@ export async function runPublishedCommitRefRepair(input: {
 			}
 			const repaired = await applyRepair({
 				env: input.env,
-				baseUrl: input.baseUrl,
 				source,
 				publishedCommit,
 				inspection,

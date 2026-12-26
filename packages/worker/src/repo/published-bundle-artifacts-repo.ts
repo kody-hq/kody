@@ -861,14 +861,11 @@ export async function upsertPublishedBundleArtifactRow(
 			}
 			return raced.id
 		}
-		const updated = await updatePublishedBundleArtifactRowForLiveCommit(db, {
+		// Refused when the commit moved under us: the live identity stays as it is.
+		await updatePublishedBundleArtifactRowForLiveCommit(db, {
 			id: raced.id,
 			...input,
 		})
-		if (!updated) {
-			// Commit moved under us — leave the live identity alone.
-			return raced.id
-		}
 		return raced.id
 	}
 }

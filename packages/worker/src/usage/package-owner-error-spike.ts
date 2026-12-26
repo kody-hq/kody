@@ -255,12 +255,6 @@ function evaluateSpikeTransition(input: {
 				pendingMaxAgeMs,
 			})
 		) {
-			nextState(packageOwnerSpikeState, previous.status, {
-				type:
-					(previous.status as string) === 'ok'
-						? ('REFRESH' as const)
-						: ('REARM' as const),
-			})
 			if (input.window) {
 				// Drop the expired episode, then evaluate the current window as
 				// a fresh ok owner so a same-hour new spike is not written as
@@ -307,10 +301,7 @@ function evaluateSpikeTransition(input: {
 		}
 		return {
 			action: 'none',
-			next: {
-				...previous,
-				lastWindowEnd: previous.lastWindowEnd,
-			},
+			next: { ...previous },
 		}
 	}
 
@@ -512,25 +503,13 @@ function parseSpikeSnapshot(value: unknown): PackageOwnerSpikeState['spike'] {
 	if (typeof record.errors !== 'number' || typeof record.events !== 'number') {
 		return null
 	}
-	const rate =
-		record.rate === null
-			? null
-			: typeof record.rate === 'number'
-				? record.rate
-				: null
+	const rate = typeof record.rate === 'number' ? record.rate : null
 	const windowStart =
 		typeof record.windowStart === 'string'
 			? record.windowStart
-			: typeof record.startedAt === 'string'
-				? record.startedAt
-				: null
+			: record.startedAt
 	const windowEnd =
-		typeof record.windowEnd === 'string'
-			? record.windowEnd
-			: typeof record.startedAt === 'string'
-				? record.startedAt
-				: null
-	if (windowStart == null || windowEnd == null) return null
+		typeof record.windowEnd === 'string' ? record.windowEnd : record.startedAt
 	return {
 		startedAt: record.startedAt,
 		windowStart,
@@ -569,12 +548,7 @@ function parsePackageSummary(
 		kody_id: record.kody_id.trim(),
 		events: Math.max(0, Math.round(record.events)),
 		errors: Math.max(0, Math.round(record.errors)),
-		rate:
-			record.rate === null
-				? null
-				: typeof record.rate === 'number'
-					? record.rate
-					: null,
+		rate: typeof record.rate === 'number' ? record.rate : null,
 	}
 }
 
@@ -598,12 +572,7 @@ function parseMetricSummary(
 		metric: record.metric as PackageOwnerSpikeMetricSummary['metric'],
 		events: Math.max(0, Math.round(record.events)),
 		errors: Math.max(0, Math.round(record.errors)),
-		rate:
-			record.rate === null
-				? null
-				: typeof record.rate === 'number'
-					? record.rate
-					: null,
+		rate: typeof record.rate === 'number' ? record.rate : null,
 	}
 }
 
@@ -818,8 +787,8 @@ async function writePackageOwnerSpikeState(input: {
 	ownerId: string
 	state: PackageOwnerSpikeState
 	previousStatus?: PackageOwnerSpikeStateStatus | null
-	/** When set, index membership is deferred to one write at end of sweep. */
-	indexDraft?: AlertedOwnerIndexDraft
+	/** Index membership is deferred to one write at end of sweep. */
+	indexDraft: AlertedOwnerIndexDraft
 }) {
 	if (input.previousStatus != null) {
 		nextState(
@@ -850,31 +819,12 @@ async function writePackageOwnerSpikeState(input: {
 		JSON.stringify(input.state),
 		{ expirationTtl: stateTtlSeconds },
 	)
-	const previous = input.previousStatus ?? null
-	if (input.indexDraft) {
-		applyAlertedOwnerIndexMembership({
-			draft: input.indexDraft,
-			ownerId: input.ownerId,
-			status: input.state.status,
-			previousStatus: previous,
-		})
-		return
-	}
-	// Fallback path (tests / single-owner writes): one index rewrite.
-	const existing = await readAlertedOwnerIndex(input.kv)
-	const draft: AlertedOwnerIndexDraft = {
-		ownerIds: new Set(existing),
-		dirty: false,
-	}
 	applyAlertedOwnerIndexMembership({
-		draft,
+		draft: input.indexDraft,
 		ownerId: input.ownerId,
 		status: input.state.status,
-		previousStatus: previous,
+		previousStatus: input.previousStatus ?? null,
 	})
-	if (draft.dirty) {
-		await writeAlertedOwnerIndex(input.kv, [...draft.ownerIds])
-	}
 }
 
 function isIndexedSpikeStatus(status: PackageOwnerSpikeStateStatus | null) {
@@ -1154,12 +1104,6 @@ async function applyPackageOwnerSpikeTransition(input: {
 			return { alerted: 0, rearmed: 1 }
 		}
 
-		nextState(packageOwnerSpikeState, transition.next.status, {
-			type:
-				transition.next.status === 'pending'
-					? ('REFRESH' as const)
-					: ('TRIGGER' as const),
-		})
 		const pendingBase: PackageOwnerSpikeState = {
 			...transition.next,
 			status: 'pending',
@@ -1221,12 +1165,6 @@ async function applyPackageOwnerSpikeTransition(input: {
 
 		// Persist alerted only after a successful (or no-op) notify so a
 		// failed send cannot suppress the one email for this spike.
-		nextState(packageOwnerSpikeState, pendingBase.status, {
-			type:
-				pendingBase.status === 'alerted'
-					? ('REFRESH' as const)
-					: ('DELIVER' as const),
-		})
 		await writePackageOwnerSpikeState({
 			kv: input.kv,
 			ownerId: input.ownerId,

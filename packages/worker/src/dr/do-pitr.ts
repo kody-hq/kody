@@ -63,13 +63,6 @@ function assertBookmark(bookmark: string): string {
 	return bookmark
 }
 
-function safeLogPitrRestore(
-	record: PitrLogRecord,
-	logger: Pick<Console, 'log'>,
-): void {
-	logger.log(JSON.stringify(record))
-}
-
 function assertPitrEnvironmentAvailable(
 	environment: PitrEnvironment | undefined,
 ): void {
@@ -120,15 +113,14 @@ export async function restoreToBookmark(
 		ctx.storage,
 		targetBookmark,
 	)
-	safeLogPitrRestore(
-		{
-			event: 'do-pitr-restore-scheduled',
-			objectKind: options.objectKind,
-			targetBookmark,
-			undoBookmark,
-		},
-		options.logger ?? console,
-	)
+	const logRecord: PitrLogRecord = {
+		event: 'do-pitr-restore-scheduled',
+		objectKind: options.objectKind,
+		targetBookmark,
+		undoBookmark,
+	}
+	const logger = options.logger ?? console
+	logger.log(JSON.stringify(logRecord))
 	const scheduleAbort =
 		options.scheduleAbort ??
 		((reset: () => void) => {

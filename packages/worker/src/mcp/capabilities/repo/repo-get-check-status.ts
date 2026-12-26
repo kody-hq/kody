@@ -6,7 +6,6 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
-import type { RepoCheckKind } from '#worker/repo/checks.ts'
 import {
 	repoCheckStatusOutputSchema,
 	repoSessionIdSchema,
@@ -55,11 +54,7 @@ export const repoGetCheckStatusCapability = defineDomainCapability(
 				tree_hash: status.treeHash,
 				checked_at: status.checkedAt,
 				ok: status.ok ?? false,
-				results: (status.results ?? []).map((entry) => ({
-					kind: entry.kind as RepoCheckKind,
-					ok: entry.ok,
-					message: entry.message,
-				})),
+				results: status.results ?? [],
 			}
 		},
 	},

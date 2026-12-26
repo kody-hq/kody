@@ -25,18 +25,6 @@ export type OutboundProviderIndexHealthReport = {
 	healthy: boolean
 }
 
-function classifyOutboundProviderIndexHealth(
-	counts: Pick<
-		OutboundProviderIndexHealthReport,
-		'indexCount' | 'distinctOwnerCount' | 'malformedCount'
-	>,
-): OutboundProviderIndexHealthReport {
-	return {
-		...counts,
-		healthy: counts.malformedCount === 0,
-	}
-}
-
 function mapIndexRow(
 	row: Record<string, unknown>,
 ): EmailOutboundProviderIndexRow {
@@ -154,9 +142,10 @@ export async function loadOutboundProviderIndexHealthReport(input: {
 	const indexCount = Number(row?.index_count ?? 0)
 	const distinctOwnerCount = Number(row?.distinct_owner_count ?? 0)
 	const malformedCount = Number(row?.malformed_count ?? 0)
-	return classifyOutboundProviderIndexHealth({
+	return {
 		indexCount,
 		distinctOwnerCount,
 		malformedCount,
-	})
+		healthy: malformedCount === 0,
+	}
 }

@@ -150,12 +150,6 @@ function toRecord(row: McpEventSubscriptionRow): McpEventSubscriptionRecord {
 	}
 }
 
-function canonicalMcpEventArgumentsJson(
-	value: Record<string, unknown>,
-): string {
-	return canonicalJsonStringify(value)
-}
-
 /**
  * Deterministic `sub_` id over the canonical key. A routing handle only
  * (sent as `X-MCP-Subscription-Id`); it is never accepted as input.
@@ -454,7 +448,7 @@ async function writeMcpEventSubscription(input: {
 			input.key.oauthGrantId ?? null,
 			input.key.profileId ?? null,
 			input.key.eventName,
-			canonicalMcpEventArgumentsJson(input.key.arguments),
+			canonicalJsonStringify(input.key.arguments),
 			input.key.callbackUrl,
 			secretEncrypted,
 			input.refreshBefore.toISOString(),
@@ -520,7 +514,7 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 		.bind(
 			input.userId,
 			input.eventName,
-			canonicalMcpEventArgumentsJson(input.matchingArguments ?? {}),
+			canonicalJsonStringify(input.matchingArguments ?? {}),
 			...(input.subscribedBy ? [input.subscribedBy] : []),
 			...(input.onlyId ? [input.onlyId] : []),
 			input.now.toISOString(),
@@ -617,7 +611,7 @@ async function readTeamMcpEventSubscriptions(
 		.bind(
 			input.orgId,
 			input.eventName,
-			canonicalMcpEventArgumentsJson(input.matchingArguments ?? {}),
+			canonicalJsonStringify(input.matchingArguments ?? {}),
 			input.now.toISOString(),
 			...(input.recipientUserIds
 				? [JSON.stringify(input.recipientUserIds)]

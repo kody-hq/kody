@@ -47,18 +47,6 @@ async function ensureSavedPackageArtifactSchema() {
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
-	for (const column of [
-		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
-		'locked_at TEXT',
-		'codemods_opted_out_at TEXT',
-		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
-	]) {
-		try {
-			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
-		} catch {
-			// Column already present on newer schemas.
-		}
-	}
 	await runSql(`CREATE TABLE IF NOT EXISTS published_bundle_artifacts (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,

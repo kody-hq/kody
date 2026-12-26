@@ -68,9 +68,7 @@ test('fetchPreservingWebSocketUpgrade keeps Upgrade under Sentry-style Fetcher i
 		const request =
 			input instanceof Request && init === undefined
 				? input
-				: input instanceof Request
-					? new Request(input, init)
-					: new Request(input, init)
+				: new Request(input, init)
 		seen.push({
 			upgrade: request.headers.get('Upgrade'),
 			sentryTrace: request.headers.get('sentry-trace'),

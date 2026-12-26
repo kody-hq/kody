@@ -19,7 +19,7 @@ import type {
 	PackageEventDispatchInput,
 	PackageEventTools,
 	RunPackageEventTools,
-} from '#mcp/run-kody-registry.ts'
+} from '#mcp/runtime-helper-manifest.ts'
 import type { RunRecordContext } from '#worker/run-records/types.ts'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -351,7 +351,7 @@ export async function deliverPackageEvent(input: {
 							kind: 'platform-event',
 							sourceId: internalPackageEventSubscriptionTokenId,
 						}
-					: packageEventRequestSource(message),
+					: { kind: 'inherited', lineage: message.lineage },
 				...(target.sourceOrg
 					? {
 							crossOrgEvent: {
@@ -449,12 +449,6 @@ export async function deliverPackageEvent(input: {
 		delivered: subscribers.length - failed,
 		failed,
 	}
-}
-
-function packageEventRequestSource(
-	message: PackageEventsDispatchQueueMessage,
-): RequestSource {
-	return { kind: 'inherited', lineage: message.lineage }
 }
 
 const nonPackageEventEmitMessage =

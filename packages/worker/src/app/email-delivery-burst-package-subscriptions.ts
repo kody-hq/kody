@@ -16,7 +16,6 @@ const emailDeliveryBurstSubscriptionActorTokenId =
 export async function dispatchEmailDeliveryBurstSubscriptionEvent(input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	event: EmailDeliveryBurstEvent
-	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	return await dispatchAdminPackageSubscriptionEvent({
@@ -31,6 +30,5 @@ export async function dispatchEmailDeliveryBurstSubscriptionEvent(input: {
 				packageId: savedPackage.id,
 			}),
 		actorTokenId: emailDeliveryBurstSubscriptionActorTokenId,
-		waitUntil: input.waitUntil,
 	})
 }

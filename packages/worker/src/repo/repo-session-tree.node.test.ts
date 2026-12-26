@@ -52,11 +52,6 @@ test('resolveRepoWorkspacePath keeps in-workspace .. and rejects escapes and .gi
 
 	expect(
 		isRepoDisallowedPathMessage(
-			'Repo path "src/../exports/self-test.ts" is not allowed: paths cannot contain ".." or ".git" segments.',
-		),
-	).toBe(true)
-	expect(
-		isRepoDisallowedPathMessage(
 			'Repo path "src/.git/config" is not allowed for repo session paths: paths cannot contain ".git" segments.',
 		),
 	).toBe(true)

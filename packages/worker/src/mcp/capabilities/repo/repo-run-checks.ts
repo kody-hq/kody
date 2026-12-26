@@ -8,7 +8,6 @@ import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-packa
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import {
-	normalizeRepoManifestSummary,
 	repoRunChecksOutputSchema,
 	repoSessionIdSchema,
 } from './repo-shared.ts'
@@ -88,7 +87,12 @@ export const repoRunChecksCapability = defineDomainCapability(
 					ok: entry.ok,
 					message: entry.message,
 				})),
-				manifest: normalizeRepoManifestSummary(result.manifest),
+				manifest: result.manifest && {
+					name: result.manifest.name,
+					kody_id: result.manifest.kody.id,
+					description: result.manifest.kody.description,
+					has_app: result.manifest.kody.app !== undefined,
+				},
 			}
 		},
 	},

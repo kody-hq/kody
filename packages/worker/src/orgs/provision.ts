@@ -49,7 +49,7 @@ function orgSlugFromUsername(username: string) {
 	return normalized.toLowerCase()
 }
 
-/** Same logical batch as D1 `batch()`; sequential runs for test mocks without `.batch`. */
+/** Runs statements one by one, not as an atomic D1 `batch()`. */
 async function runProvisionStatements(
 	statements: Array<{ run(): Promise<unknown> }>,
 ) {

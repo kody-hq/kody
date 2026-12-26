@@ -1,6 +1,6 @@
 import type { ErrorEvent } from '@sentry/core'
 import type * as Sentry from '@sentry/cloudflare'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import {
 	ecpRunHeader,
@@ -105,10 +105,6 @@ function signedHopRequest(input?: {
 }
 
 beforeEach(() => {
-	vi.clearAllMocks()
-})
-
-afterEach(() => {
 	vi.clearAllMocks()
 })
 

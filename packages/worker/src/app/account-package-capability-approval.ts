@@ -283,8 +283,6 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 				'load-account-package-approve-capabilities-self-publish-blocker',
 				error,
 			)
-
-			selfPublishBlockerDetail = null
 		}
 	}
 

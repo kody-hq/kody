@@ -17,7 +17,6 @@ export type SynthesizedMcpServer = {
 	instructions: string | null
 	specs: Array<CapabilitySpec>
 	identityFields: Array<string>
-	operationIdentityFields: Array<string>
 	usage: string
 }
 
@@ -59,11 +58,6 @@ export function listSynthesizedMcpServers(
 		const existing = servers.get(key)
 		if (existing) {
 			existing.specs.push(spec)
-			existing.operationIdentityFields.push(
-				spec.name,
-				spec.mcpServer.mcpToolName,
-				spec.mcpServer.toolName,
-			)
 			continue
 		}
 		const domainMeta = domainsByName.get(spec.domain)
@@ -81,11 +75,6 @@ export function listSynthesizedMcpServers(
 			instructions,
 			specs: [spec],
 			identityFields: [spec.mcpServer.serverName, spec.mcpServer.kodyName],
-			operationIdentityFields: [
-				spec.name,
-				spec.mcpServer.mcpToolName,
-				spec.mcpServer.toolName,
-			],
 			usage: mcpServerUsage(spec.mcpServer.kodyName),
 		})
 	}

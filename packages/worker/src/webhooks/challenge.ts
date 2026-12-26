@@ -1,14 +1,8 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { jsonResponse } from '#worker/json-response.ts'
-import type {
-	PackageWebhookChallenge,
-	PackageWebhookSubscriptionChallenge,
-} from '#worker/package-registry/types.ts'
+import type { PackageWebhookSubscriptionChallenge } from '#worker/package-registry/types.ts'
 import { computeWebhookHmacSignature } from './crypto.ts'
 import { WebhookSecretNeedUnmappedError } from './secret-needs.ts'
-
-export type WebhookChallengeConfig = PackageWebhookChallenge
-export type NormalizedWebhookChallenge = PackageWebhookSubscriptionChallenge
 
 export type WebhookChallengeHandleResult =
 	| { kind: 'not_challenge' }
@@ -100,21 +94,11 @@ function whenValueAllows(
 	return allowed.includes(actual)
 }
 
-/**
- * Identity for `subscription-challenge` configs. Kept so callers can share
- * one normalized type without branching on challenge.shape.
- */
-function normalizeWebhookChallenge(
-	challenge: PackageWebhookChallenge,
-): NormalizedWebhookChallenge {
-	return challenge
-}
-
 async function verifyRequestHmac(input: {
 	request: Request
 	bodyText: string
 	prove: Extract<
-		NonNullable<NormalizedWebhookChallenge['prove']>,
+		NonNullable<PackageWebhookSubscriptionChallenge['prove']>,
 		{ kind: 'request-hmac' }
 	>
 	signingSecret: string
@@ -164,10 +148,17 @@ function queryWhenMismatchResponse(
 	)
 }
 
-async function handleNormalizedSubscriptionChallenge(input: {
+/**
+ * Answer a subscription-challenge probe on a minted webhook URL without
+ * invoking package code. Returns `not_challenge` when the request should
+ * continue on the normal delivery path (for example a POST after a body
+ * quiz filter does not match).
+ */
+export async function handleWebhookSubscriptionChallenge(input: {
 	request: Request
-	challenge: NormalizedWebhookChallenge
+	challenge: PackageWebhookSubscriptionChallenge
 	resolveSecret: (name: string) => Promise<string | null>
+	/** Pre-read POST body when the caller already consumed the stream. */
 	bodyText?: string
 }): Promise<WebhookChallengeHandleResult> {
 	const config = input.challenge
@@ -410,37 +401,16 @@ async function handleNormalizedSubscriptionChallenge(input: {
 	}
 }
 
-/**
- * Answer a subscription-challenge probe on a minted webhook URL without
- * invoking package code. Returns `not_challenge` when the request should
- * continue on the normal delivery path (for example a POST after a body
- * quiz filter does not match).
- */
-export async function handleWebhookSubscriptionChallenge(input: {
-	request: Request
-	challenge: WebhookChallengeConfig
-	resolveSecret: (name: string) => Promise<string | null>
-	/** Pre-read POST body when the caller already consumed the stream. */
-	bodyText?: string
-}): Promise<WebhookChallengeHandleResult> {
-	return handleNormalizedSubscriptionChallenge({
-		request: input.request,
-		challenge: normalizeWebhookChallenge(input.challenge),
-		resolveSecret: input.resolveSecret,
-		bodyText: input.bodyText,
-	})
-}
-
 export function webhookChallengeAllowsGet(
-	challenge: WebhookChallengeConfig | null | undefined,
+	challenge: PackageWebhookSubscriptionChallenge | null | undefined,
 ) {
 	if (!challenge) return false
-	return normalizeWebhookChallenge(challenge).method === 'GET'
+	return challenge.method === 'GET'
 }
 
 export function webhookChallengeAllowsPost(
-	challenge: WebhookChallengeConfig | null | undefined,
+	challenge: PackageWebhookSubscriptionChallenge | null | undefined,
 ) {
 	if (!challenge) return false
-	return normalizeWebhookChallenge(challenge).method === 'POST'
+	return challenge.method === 'POST'
 }

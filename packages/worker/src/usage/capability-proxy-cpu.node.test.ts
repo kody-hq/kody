@@ -434,7 +434,7 @@ test('a recovery rechecks a new crossing during the KV cooldown without a furthe
 	await vi.advanceTimersByTimeAsync(1)
 	await Promise.all(pending)
 	expect(JSON.parse(store.get(key)!)).toMatchObject({
-		openedAt: t + 62_000,
+		retryAt: t + 72_000,
 		cpuMsInWindow: 5_000,
 	})
 	await record(62_100, 1)
@@ -626,7 +626,7 @@ test('an explicit request time advances through a slow failed delete and a delay
 	])
 	expect(JSON.parse(store.get(key)!)).toMatchObject({
 		cpuMsInWindow: 5_001,
-		openedAt: requestTime + 4_100,
+		retryAt: requestTime + 14_100,
 	})
 	expect(remote.calls).toHaveLength(1)
 })

@@ -49,13 +49,6 @@ import {
 
 export { readAccountActivityFilters }
 
-export type {
-	AccountActivityStatusFilter,
-	AccountActivitySurfaceFilter,
-	AccountActivityTriageFilter,
-	AccountActivityViewFilter,
-}
-
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >

@@ -12,7 +12,6 @@ import {
 	webhookUrlApplyHttpMethods,
 	webhookUrlApplyPlaceholder,
 	webhookUrlApplySecretPlaceholder,
-	type WebhookUrlApplyDestination,
 } from '#worker/webhooks/apply.ts'
 import { applyWebhookUrlForUser } from '#worker/webhooks/service.ts'
 import { requireWebhookApplyDestinationGrantOrPending } from '#worker/webhooks/apply-destination-approval.ts'
@@ -171,12 +170,6 @@ async function assertHttpApplyDestinationApproved(input: {
 	}
 }
 
-function toApplyDestination(
-	destination: z.infer<typeof webhookUrlApplyDestinationSchema>,
-): WebhookUrlApplyDestination {
-	return destination
-}
-
 export const webhookUrlApplyCapability = defineDomainCapability(
 	capabilityDomainNames.webhooks,
 	{
@@ -227,7 +220,7 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 				email: user.email,
 				username: user.username,
 				handle: args.handle,
-				destination: toApplyDestination(args.destination),
+				destination: args.destination,
 				requestUrl: ctx.callerContext.baseUrl,
 				waitUntil: ctx.waitUntil,
 				expectedAuthCredentialId: approved.credentialId,

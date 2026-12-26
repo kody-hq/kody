@@ -125,11 +125,8 @@ export async function searchMemories(input: {
 	query: string
 	limit: number
 	userId: OwnerId
-	statuses: ReadonlyArray<McpMemoryRow['status']>
-	category?: string | null
 	rows: Array<McpMemoryRow>
 	vectorRanked?: ReadonlyArray<MemoryVectorHit>
-	embedText?: EmbedTextFn
 }): Promise<{ matches: Array<MemorySearchMatch>; offline: boolean }> {
 	const query = input.query.trim()
 	const offline = isCapabilitySearchOffline(input.env)
@@ -167,7 +164,7 @@ export async function searchMemories(input: {
 			vectorOrder.push(hit.id)
 			vectorScoreById.set(hit.id, hit.score)
 		}
-	} else if (offline) {
+	} else {
 		const queryVector = deterministicEmbedding(query)
 		const similarityById = Object.fromEntries(
 			ids.map((id) => {
@@ -176,38 +173,6 @@ export async function searchMemories(input: {
 			}),
 		)
 		vectorOrder = sortIdsByScore(ids, (id) => similarityById[id]!)
-	} else {
-		const index = vectorIndexForRead(input.env, {
-			namespace: userVectorNamespace(input.userId),
-		})!
-		const queryVector = await (
-			input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
-		)(query)
-		const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
-		const vectorMatches = await index.query(queryVector, {
-			topK,
-			namespace: userVectorNamespace(input.userId),
-			returnMetadata: 'none',
-			filter: buildMemoryVectorFilter({
-				userId: input.userId,
-				statuses: input.statuses,
-				category: input.category,
-			}),
-		})
-		const seen = new Set<string>()
-		const fromIndex: Array<string> = []
-		for (const match of vectorMatches.matches) {
-			if (typeof match.id !== 'string' || seen.has(match.id)) continue
-			const memoryId = getRawIdFromPassthroughVectorId({
-				prefix: 'memory',
-				vectorId: match.id,
-			})
-			if (!memoryId || !rowsById.has(memoryId)) continue
-			seen.add(match.id)
-			fromIndex.push(memoryId)
-			vectorScoreById.set(memoryId, match.score)
-		}
-		vectorOrder = fromIndex
 	}
 
 	const lexicalRankById = new Map<string, number>()

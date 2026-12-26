@@ -11,7 +11,6 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { createMcpCallerContext } from '#mcp/context.ts'
 import * as moduleGraph from '#worker/package-runtime/module-graph.ts'
 import {
-	buildKodyFns,
 	buildKodyToolContext,
 	createWorkflowTools,
 	credentialNeedsEntryPackageIds,
@@ -234,6 +233,10 @@ function createWorkflowEnv(savedPackageRow: Record<string, unknown> | null) {
 		} as Workflow<unknown>,
 	} as Env
 	return { workflowEnv, created }
+}
+
+async function buildKodyFns(...args: Parameters<typeof buildKodyToolContext>) {
+	return (await buildKodyToolContext(...args)).tools
 }
 
 test('buildKodyToolContext forwards localExecuteHop to capability handlers only when set', async () => {

@@ -1,7 +1,6 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { expect, test } from 'vitest'
 import {
-	capabilitySetsEqual,
 	dedupeCapabilityEntries,
 	fingerprintCapabilityEntries,
 	visitorCredentialIdsByNeedKey,
@@ -29,7 +28,6 @@ test('fingerprint ignores via paths and display names', async () => {
 		},
 	])
 	expect(first).toBe(second)
-	expect(capabilitySetsEqual(first, second)).toBe(true)
 })
 
 test('fingerprint changes when hosts or credential id change', async () => {

@@ -196,14 +196,6 @@ export async function updateCommunityProfile(input: {
 		patch.visibility = input.visibility
 	}
 
-	if (
-		patch.displayName === undefined &&
-		patch.bio === undefined &&
-		patch.visibility === undefined
-	) {
-		return
-	}
-
 	await updateUserProfileFields(input.env.APP_DB, {
 		numericUserId: input.numericUserId,
 		...patch,

@@ -284,6 +284,5 @@ export async function planFilesTransfer(input: {
 		mappedGrantIds,
 		items: moved,
 		revisions,
-		shareEvidence: grants,
 	}
 }

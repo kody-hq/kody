@@ -179,8 +179,6 @@ export async function resolveEntityDetail(input: {
 				parser: await loadModuleSourceParser(),
 			}).exports,
 			publishedCommit: loaded.source?.published_commit ?? null,
-			baseUrl: input.callerContext.baseUrl,
-			ownerUsername,
 			listingAhead: record.listingAhead ?? null,
 			hostedUrl:
 				record.hasApp && ownerUsername

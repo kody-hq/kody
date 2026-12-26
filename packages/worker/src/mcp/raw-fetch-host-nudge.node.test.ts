@@ -1,46 +1,33 @@
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import {
 	applyRawFetchHostCounts,
 	codeUsesIntegrationAuthHelpers,
 	createRawFetchHostSink,
 	formatRawFetchHostNudge,
-	listHostsApproachingRawFetchNudge,
 	maxRawFetchHostConversations,
 	maxRawFetchHostsPerConversation,
 	rawFetchHostNudgeThreshold,
 	readBaseUrlHostname,
-	readHostnameFromFetchInput,
 	readLiteralRequestHostname,
-	wrapOutboundFetcherRecordingHosts,
 } from '#mcp/raw-fetch-host-nudge.ts'
 
-test('raw-fetch host nudge counts hosts, tips at threshold once, excludes covered/own hosts, and evicts capped state', async () => {
+test('raw-fetch host nudge counts hosts, tips at threshold once, excludes covered/own hosts, and evicts capped state', () => {
 	expect(readLiteralRequestHostname('https://API.Notion.com/v1/pages')).toBe(
 		'api.notion.com',
 	)
 	expect(readLiteralRequestHostname('/relative')).toBe('')
 	expect(readLiteralRequestHostname('not a url')).toBe('')
 	expect(readBaseUrlHostname('https://heykody.dev/mcp')).toBe('heykody.dev')
-	expect(
-		readHostnameFromFetchInput(
-			new Request('https://api.kit.com/v4/subscribers'),
-		),
-	).toBe('api.kit.com')
 
 	const { sink, hostCounts } = createRawFetchHostSink()
-	const outboundFetch = vi.fn(async () => new Response('ok'))
-	const outbound = { fetch: outboundFetch } as unknown as Fetcher
-	const wrapped = wrapOutboundFetcherRecordingHosts(outbound, sink, {
-		excludedHostname: 'heykody.dev',
-	})
+	for (const hostname of [
+		'api.notion.com',
+		'API.Notion.com',
+		'',
+		'api.kit.com',
+	])
+		sink.add(hostname)
 
-	await wrapped.fetch('https://api.notion.com/v1/pages')
-	await wrapped.fetch(new URL('https://API.Notion.com/v1/users'))
-	await wrapped.fetch(new Request('https://heykody.dev/account'))
-	await wrapped.fetch('/local-path')
-	await wrapped.fetch('https://api.kit.com/v4/subscribers')
-
-	expect(outboundFetch).toHaveBeenCalledTimes(5)
 	expect(Object.fromEntries(hostCounts())).toEqual({
 		'api.notion.com': 2,
 		'api.kit.com': 1,
@@ -55,13 +42,6 @@ test('raw-fetch host nudge counts hosts, tips at threshold once, excludes covere
 	expect(
 		belowThreshold.state.byConversation['conv-a']?.hosts['api.notion.com'],
 	).toEqual({ count: 2, nudged: false })
-	expect(
-		listHostsApproachingRawFetchNudge({
-			state: belowThreshold.state,
-			conversationId: 'conv-a',
-			hostCounts: new Map([['api.notion.com', 1]]),
-		}),
-	).toEqual(['api.notion.com'])
 
 	const tip = applyRawFetchHostCounts({
 		state: belowThreshold.state,

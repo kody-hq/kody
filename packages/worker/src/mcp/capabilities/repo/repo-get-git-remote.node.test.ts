@@ -57,26 +57,6 @@ function resetMocks() {
 	for (const fn of Object.values(mockModule)) fn.mockReset()
 }
 
-function callerContextWithScopes(scopes: Array<OrgPermission> | null) {
-	const callerContext = createMcpCallerContext({
-		source: { kind: 'mcp-oauth' },
-		baseUrl: 'https://heykody.dev',
-		user: {
-			userId: personIdFromStored('user-1'),
-			email: 'user-1@example.com',
-			displayName: 'user-1',
-		},
-	})
-	if (!scopes || !callerContext.request) return callerContext
-	return {
-		...callerContext,
-		request: {
-			...callerContext.request,
-			credential: { ...callerContext.request.credential, scopes },
-		},
-	}
-}
-
 function orgWideAccess(permissions: Array<OrgPermission>) {
 	return {
 		orgId: ownerIdFromStored('user-1'),
@@ -148,18 +128,20 @@ function mockRepoRemote() {
 
 async function getRemote(
 	args: Record<string, unknown>,
-	{
-		access,
-		scopes = null,
-	}: {
-		access: ReturnType<typeof orgWideAccess>
-		scopes?: Array<OrgPermission> | null
-	},
+	{ access }: { access: ReturnType<typeof orgWideAccess> },
 ) {
 	mockModule.computeEffectivePermissions.mockResolvedValue(access)
 	return repoGetGitRemoteCapability.handler(args, {
 		env: { APP_DB: {} } as unknown as Env,
-		callerContext: callerContextWithScopes(scopes),
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://heykody.dev',
+			user: {
+				userId: personIdFromStored('user-1'),
+				email: 'user-1@example.com',
+				displayName: 'user-1',
+			},
+		}),
 	})
 }
 

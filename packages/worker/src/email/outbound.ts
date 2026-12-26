@@ -702,10 +702,6 @@ export async function sendOutboundEmail(
 	const input: EmailSendInput = {
 		...unsafeInput,
 		actorPersonId,
-		env: {
-			...unsafeInput.env,
-			APP_DB: unsafeInput.env.APP_DB,
-		},
 	}
 	const write = async (): Promise<EmailSendResult> => {
 		await assertUserEmailGraphAuthority({

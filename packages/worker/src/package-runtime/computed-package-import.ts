@@ -8,7 +8,6 @@ import type {
 } from './published-runtime-artifacts.ts'
 import { createRelativeImportSpecifier } from './module-graph-paths.ts'
 import { reportedCallerModulesForArtifact } from './module-graph-artifacts.ts'
-import { resolveCurrentDynamicPackageArtifact } from './module-graph-hydration.ts'
 
 /**
  * Nested depth budget for computed `kody:@` library loads. Matches the host
@@ -92,15 +91,6 @@ export default async function __kodyComputedImportCall(params) {
 					packageBindingRewrite: input.artifact.packageBindingRewrite,
 				}),
 	}
-}
-
-export async function resolveComputedPackageImportArtifact(input: {
-	env: Env
-	baseUrl: string
-	userId: string
-	specifier: string
-}) {
-	return await resolveCurrentDynamicPackageArtifact(input)
 }
 
 export function throwComputedPackageImportFailure(input: {

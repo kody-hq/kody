@@ -42,8 +42,6 @@ function createHomeControlsDetail(
 		id: 'home-controls',
 		title: '@user/home-controls',
 		description: 'Home control helpers.',
-		baseUrl: 'http://localhost',
-		ownerUsername: 'user',
 		hostedUrl: null,
 		listingAhead: null,
 		record: {

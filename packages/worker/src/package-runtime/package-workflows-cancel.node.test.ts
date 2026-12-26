@@ -1,7 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
-import type { WorkflowProjectionUpsertInput } from '#worker/run-records/service.ts'
 import { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 import {
 	packageWorkflowsRunRecordMocks as runRecordMocks,
@@ -32,61 +31,31 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 		finishRunRecord: (
 			...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
 		) => runRecordMocks.finishRunRecord(...args),
-		upsertWorkflowProjection: (...args: Array<unknown>) =>
-			runRecordMocks.upsertWorkflowProjection(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						projection: WorkflowProjectionUpsertInput
-					},
-				]),
-			),
-		getWorkflowProjection: (...args: Array<unknown>) =>
-			runRecordMocks.getWorkflowProjection(
-				...(args as [{ env: Env; userId: string; id: string }]),
-			),
-		findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-			runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						idempotencyKey: string
-						bindingName?: string | null
-					},
-				]),
-			),
-		listWorkflowProjections: (...args: Array<unknown>) =>
-			runRecordMocks.listWorkflowProjections(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						limit?: number | null
-						status?: string | null
-						bindingName?: string | null
-					},
-				]),
-			),
-		countActiveWorkflowProjections: (...args: Array<unknown>) =>
-			runRecordMocks.countActiveWorkflowProjections(
-				...(args as [{ env: Env; userId: string }]),
-			),
-		reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-			runRecordMocks.reserveWorkflowProjectionSlot(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						projection: WorkflowProjectionUpsertInput
-					},
-				]),
-			),
-		deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-			runRecordMocks.deleteWorkflowProjectionIfCreating(
-				...(args as [{ env: Env; userId: string; id: string }]),
-			),
+		upsertWorkflowProjection: (
+			...args: Parameters<typeof runRecordMocks.upsertWorkflowProjection>
+		) => runRecordMocks.upsertWorkflowProjection(...args),
+		getWorkflowProjection: (
+			...args: Parameters<typeof runRecordMocks.getWorkflowProjection>
+		) => runRecordMocks.getWorkflowProjection(...args),
+		findWorkflowProjectionByIdempotencyKey: (
+			...args: Parameters<
+				typeof runRecordMocks.findWorkflowProjectionByIdempotencyKey
+			>
+		) => runRecordMocks.findWorkflowProjectionByIdempotencyKey(...args),
+		listWorkflowProjections: (
+			...args: Parameters<typeof runRecordMocks.listWorkflowProjections>
+		) => runRecordMocks.listWorkflowProjections(...args),
+		countActiveWorkflowProjections: (
+			...args: Parameters<typeof runRecordMocks.countActiveWorkflowProjections>
+		) => runRecordMocks.countActiveWorkflowProjections(...args),
+		reserveWorkflowProjectionSlot: (
+			...args: Parameters<typeof runRecordMocks.reserveWorkflowProjectionSlot>
+		) => runRecordMocks.reserveWorkflowProjectionSlot(...args),
+		deleteWorkflowProjectionIfCreating: (
+			...args: Parameters<
+				typeof runRecordMocks.deleteWorkflowProjectionIfCreating
+			>
+		) => runRecordMocks.deleteWorkflowProjectionIfCreating(...args),
 	}
 })
 

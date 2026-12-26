@@ -60,9 +60,8 @@ export type PackageActionMatch = {
 	 * Tokens matched against export-local fields only (excludes parent package
 	 * identity). Nested display and first-pass promotion require at least one
 	 * so package aliases boost siblings without promoting identity-only hits.
-	 * When omitted (older fixtures), treat all `matchedTerms` as export-local.
 	 */
-	exportLocalMatchedTermCount?: number
+	exportLocalMatchedTermCount: number
 }
 
 export type SearchResultStructuredContent = {
@@ -607,9 +606,7 @@ export type SearchEntityDetail =
 			files: Record<string, string>
 			/** Export projections from `buildPackageSearchProjection` over `files`. */
 			exports: PackageSearchProjection['exports']
-			baseUrl: string
 			hostedUrl: string | null
-			ownerUsername?: string | null
 			listingAhead: boolean | null
 			/** Export subpath when opening `package:{id}#{subpath}`. */
 			section?: string

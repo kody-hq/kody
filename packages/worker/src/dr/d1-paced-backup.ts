@@ -869,14 +869,6 @@ async function sourceHasInProgressWork(
 	return progress.exists || meta.exists
 }
 
-async function sourceNeedsManifest(
-	s3: DrBackupS3Client,
-	day: string,
-	databaseName: string,
-) {
-	return !(await sourceHasManifest(s3, day, databaseName))
-}
-
 async function sourceNeedsSeal(
 	s3: DrBackupS3Client,
 	source: PacedD1SourceConfig,
@@ -912,7 +904,7 @@ async function findStrandedPacedDay(input: {
 	}
 	for (const source of input.sources) {
 		if (!resolvePacedD1Binding(input.env, source.binding)) continue
-		if (await sourceNeedsManifest(input.s3, input.today, source.name)) {
+		if (!(await sourceHasManifest(input.s3, input.today, source.name))) {
 			return input.today
 		}
 		if (await sourceNeedsSeal(input.s3, source, input.today)) {

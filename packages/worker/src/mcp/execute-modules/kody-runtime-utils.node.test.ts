@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import {
-	type AuthFailureDetectionRule,
 	type CapabilityArgs,
 	type KodyNamespace,
 	type ExecuteRequestInput,
@@ -11,6 +10,7 @@ import {
 	type secretHeaders,
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 } from './kody-runtime-utils.ts'
+import type { AuthFailureDetectionRule } from '#worker/integrations/auth-failure-detection-match.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { buildBasicAuthSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'

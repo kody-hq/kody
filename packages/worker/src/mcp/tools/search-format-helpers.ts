@@ -3,7 +3,6 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
 import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
-import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 
 import {
 	searchEntityRefTypes,
@@ -12,15 +11,6 @@ import {
 } from './search-format-types.ts'
 
 export { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
-
-export function buildPackageHostedUrl(input: {
-	packageAppBaseUrl: string | null
-	appBaseUrl: string
-	username: string
-	kodyId: string
-}) {
-	return resolveHostedPackageAppUrl(input)
-}
 
 export function buildEntityRef(
 	id: string,

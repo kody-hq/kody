@@ -79,7 +79,6 @@ export type SelfPublishBlockerReason =
 			needCount: number
 			/** Needs each visitor supplies (`supplier: "executor"`). */
 			executorNeedCount?: number
-			verdict?: string
 			/** The declared need keys and descriptions, for display. */
 			needs?: Array<{ key: string; description: string }>
 	  }

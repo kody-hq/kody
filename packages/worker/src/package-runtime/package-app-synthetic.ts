@@ -20,13 +20,6 @@ export type PackageAppTrustedDispatch = {
 /** Marks a visitor-need consent refusal; the response body names the need. */
 export const packageAppVisitorConsentRequiredHeader = 'X-Kody-Visitor-Consent'
 
-export function isPackageAppSyntheticRequest(request: Request) {
-	return (
-		request.headers.get(packageAppSyntheticHeaderName) ===
-		packageAppSyntheticHeaderValue
-	)
-}
-
 export function buildPackageAppNotFoundMessage() {
 	return `Saved package app not found. Declare package.json#kody.app and publish, then call the fetch handler with ${appFetchCapabilityName}.`
 }

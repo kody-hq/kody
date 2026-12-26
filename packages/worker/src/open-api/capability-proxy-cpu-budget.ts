@@ -33,7 +33,6 @@ export type CapabilityProxyCpuBudgetRoute =
 type CapabilityProxyCpuBudgetDenyEntry = {
 	retryAt: number
 	cpuMsInWindow: number
-	openedAt: number
 }
 
 function formatOrgCpuBudgetExceededMessage(retryAfterSeconds: number): string {
@@ -46,19 +45,13 @@ export class OrgCpuBudgetExceededError extends Error {
 	readonly code = capabilityProxyCpuBudgetErrorCode
 	readonly retryAfterSeconds: number
 	readonly cpuMsInWindow: number
-	readonly limitMs: number
 
-	constructor(input: {
-		retryAfterSeconds: number
-		cpuMsInWindow: number
-		limitMs?: number
-	}) {
+	constructor(input: { retryAfterSeconds: number; cpuMsInWindow: number }) {
 		const retryAfterSeconds = Math.max(1, Math.ceil(input.retryAfterSeconds))
 		super(formatOrgCpuBudgetExceededMessage(retryAfterSeconds))
 		this.name = 'OrgCpuBudgetExceededError'
 		this.retryAfterSeconds = retryAfterSeconds
 		this.cpuMsInWindow = Math.round(input.cpuMsInWindow)
-		this.limitMs = input.limitMs ?? capabilityProxyCpuBudgetLimitMs
 	}
 }
 
@@ -115,10 +108,6 @@ function parseDenyEntry(
 	return {
 		retryAt: record.retryAt,
 		cpuMsInWindow: record.cpuMsInWindow,
-		openedAt:
-			typeof record.openedAt === 'number' && Number.isFinite(record.openedAt)
-				? record.openedAt
-				: record.retryAt,
 	}
 }
 
@@ -187,7 +176,6 @@ export async function openCapabilityProxyCpuBudgetBreaker(input: {
 	const entry: CapabilityProxyCpuBudgetDenyEntry = {
 		retryAt: now + cooldownMs,
 		cpuMsInWindow: Math.round(input.cpuMsInWindow),
-		openedAt: now,
 	}
 
 	inFlightKvWrites.add(input.orgId)
@@ -425,7 +413,6 @@ export async function gateCapabilityProxyCpuBudget(input: {
 		const nextEntry: CapabilityProxyCpuBudgetDenyEntry = {
 			retryAt: now + cooldownMs,
 			cpuMsInWindow: Math.round(status.cpuMsInWindow),
-			openedAt: entry.openedAt,
 		}
 		setBounded(isolateState, input.orgId, {
 			entry: nextEntry,
@@ -480,6 +467,5 @@ async function handleOverBudgetDecision(input: {
 	throw new OrgCpuBudgetExceededError({
 		retryAfterSeconds: input.retryAfterSeconds,
 		cpuMsInWindow: input.cpuMsInWindow,
-		limitMs: capabilityProxyCpuBudgetLimitMs,
 	})
 }

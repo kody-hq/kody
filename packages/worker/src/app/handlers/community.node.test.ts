@@ -7,7 +7,6 @@ import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
 const mockModule = vi.hoisted(() => ({
 	listCommunityIndexOverview: vi.fn(),
 	getCommunityCategoryCounts: vi.fn(),
-	listCommunityListingsWithAggregates: vi.fn(),
 	searchCommunityListings: vi.fn(),
 	readAuthenticatedAppUser: vi.fn(),
 }))
@@ -17,8 +16,6 @@ vi.mock('#worker/community/service.ts', () => ({
 		mockModule.listCommunityIndexOverview(...args),
 	getCommunityCategoryCounts: (...args: Array<unknown>) =>
 		mockModule.getCommunityCategoryCounts(...args),
-	listCommunityListingsWithAggregates: (...args: Array<unknown>) =>
-		mockModule.listCommunityListingsWithAggregates(...args),
 	searchCommunityListings: (...args: Array<unknown>) =>
 		mockModule.searchCommunityListings(...args),
 }))
@@ -88,9 +85,6 @@ test('community API lists active listings and searches when q is provided', asyn
 		utilities: 0,
 		other: 0,
 	})
-	mockModule.listCommunityListingsWithAggregates.mockResolvedValue([
-		sampleListing,
-	])
 	mockModule.searchCommunityListings.mockResolvedValue([sampleListing])
 
 	const listResponse = await loadCommunityIndexData(

@@ -346,19 +346,13 @@ export function isArtifactsGitTransientHttpErrorMessage(message: string) {
 }
 
 /**
- * Drop Sentry events for Artifacts pack corruption whether or not a call site
- * wrapped them. The phrase is never produced by application logic — only by
- * isomorphic-git verifying a remote pack — so bare InternalError events from
- * `git.clone` paths are safe to filter the same way as wrapped ones.
+ * Pack corruption counts even when no call site wrapped it: only isomorphic-git
+ * verifying a remote pack produces that phrase.
  */
-export function isArtifactsGitPackfileCorruptionSentryMessage(message: string) {
-	return isIsomorphicGitPackfileCorruptionMessage(message)
-}
-
 export function isArtifactsGitTransientErrorMessage(message: string) {
 	return (
 		isArtifactsGitTransientHttpErrorMessage(message) ||
-		isArtifactsGitPackfileCorruptionSentryMessage(message) ||
+		isIsomorphicGitPackfileCorruptionMessage(message) ||
 		isArtifactsGitTimeoutMessage(message)
 	)
 }

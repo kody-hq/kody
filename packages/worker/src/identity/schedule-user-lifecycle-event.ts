@@ -98,16 +98,8 @@ export function scheduleGuestClaimedEvent(
 	} & Parameters<typeof buildUserGuestClaimedEvent>[0],
 ) {
 	const { env, ...event } = input
-	try {
-		scheduleUserLifecycleSubscriptionEvent({
-			env,
-			event: buildUserGuestClaimedEvent(event),
-		})
-	} catch (error) {
-		console.warn('user-lifecycle-subscription-dispatch-failed', {
-			event: 'user.guest_claimed',
-			userId: event.user.id,
-			error,
-		})
-	}
+	scheduleUserLifecycleSubscriptionEvent({
+		env,
+		event: buildUserGuestClaimedEvent(event),
+	})
 }

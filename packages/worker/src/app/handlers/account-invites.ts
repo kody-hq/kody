@@ -149,6 +149,5 @@ export async function declineWebsiteInvite({
 
 type InviteOperationContext = {
 	env: Env
-	request: Request
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 }

@@ -180,7 +180,6 @@ test.each([
 		)
 	}
 	sqlite.prepare('DELETE FROM published_bundle_artifacts').run()
-	const previousStage = git.stage.getMockImplementation()
 	git.stage.mockImplementation(async (request) => {
 		const ref = {
 			ref: `refs/kody/staged/${request.contentHash}`,
@@ -344,6 +343,5 @@ test.each([
 		).toEqual({ org_id: src, state: 'off' })
 	} finally {
 		git.stage.mockReset()
-		if (previousStage) git.stage.mockImplementation(previousStage)
 	}
 })

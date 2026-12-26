@@ -21,9 +21,8 @@ export async function alertWorkflowFailedAfterSideEffect(input: {
 	effectCount: number
 	writes: Array<RunExternalWrite>
 	errorMessage: string
-	now?: Date
 }) {
-	const now = input.now ?? new Date()
+	const now = new Date()
 	const cooldownKey = `${workflowFailedAfterSideEffectAlert}:${input.userId}`
 	// dispatchOpsAlert only starts the cooldown; skipping is up to the caller.
 	if ((await readOpsAlertCooldown(input.env, cooldownKey)) !== null) {

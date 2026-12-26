@@ -300,7 +300,6 @@ export type CredentialTransferDetails = {
 	/** Personal grants kept on the row; live again only after a reverse. */
 	dormant_org_grants: Array<{ credential: string; org_id: string }>
 	paused_enablements: Array<{ credential: string; enablement_id: string }>
-	/** Remaining source packages whose use could not be resolved. */
 }
 
 /** Owners' personal-org persons: `users.personal_org_id` (or stable id). */

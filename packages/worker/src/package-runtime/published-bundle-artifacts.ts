@@ -66,7 +66,6 @@ import {
 	toDbRowInput,
 	toPersistPublishedPackageArtifactInput,
 	upsertPreparedPublishedBundleArtifactRows,
-	writePreparedPublishedBundleArtifact,
 } from './published-bundle-artifact-persist.ts'
 
 export type LoadedPublishedBundleArtifact = {
@@ -512,7 +511,10 @@ export async function isPublishedPackageArtifactBuiltForCommit(input: {
 	const cutoff = snapshot?.invalidateArtifactsBefore
 	if (
 		cutoff &&
-		!publishedArtifactCreatedAtIsAtLeast(loaded.artifact.createdAt, cutoff)
+		!(
+			typeof loaded.artifact.createdAt === 'string' &&
+			loaded.artifact.createdAt >= cutoff
+		)
 	) {
 		return false
 	}
@@ -914,13 +916,6 @@ async function publishedPackageArtifactDependenciesMatchCurrent(input: {
 	return true
 }
 
-function publishedArtifactCreatedAtIsAtLeast(
-	createdAt: string | undefined,
-	cutoff: string,
-) {
-	return typeof createdAt === 'string' && createdAt >= cutoff
-}
-
 export async function rebuildPublishedPackageArtifacts(
 	input: {
 		env: Env
@@ -1035,7 +1030,7 @@ export async function rebuildPublishedPackageArtifacts(
 			const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
 			for (const [index, prepared] of pending.entries()) {
 				if (rowIds[index] == null) continue
-				await writePreparedPublishedBundleArtifact(prepared)
+				await writePublishedBundleArtifact(prepared)
 			}
 		} catch (error) {
 			failures.push(error)
@@ -1094,7 +1089,6 @@ export async function deletePublishedArtifactsForSource(input: {
 	)
 }
 
-export type { PublishedBundleArtifactRecord }
 export { collectPublishedPackageArtifactTargets }
 export type { PublishedPackageArtifactBuildTarget }
 export {

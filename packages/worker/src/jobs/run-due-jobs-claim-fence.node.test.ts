@@ -1048,8 +1048,6 @@ test('settleHungDueJobsForUser finishes stranded claimed jobs after a hung HOST 
 	upsertJobRunObservability.mockResolvedValue(null)
 	listRunRecords.mockReset()
 	listRunRecords.mockResolvedValueOnce({ runs: [], nextCursor: null })
-	upsertJobRunObservability.mockClear()
-	upsertJobRunObservability.mockResolvedValue(null)
 
 	await expect(
 		settleHungDueJobsForUser({

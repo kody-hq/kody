@@ -102,11 +102,9 @@ function emptyOnboardingFunnelWindow(
 	}
 }
 
-export function emptyOnboardingFunnel(input?: {
-	available?: boolean
-}): AdminInsightsOnboardingFunnel {
+export function emptyOnboardingFunnel(): AdminInsightsOnboardingFunnel {
 	return {
-		available: input?.available ?? false,
+		available: false,
 		windows: {
 			days7: emptyOnboardingFunnelWindow(7),
 			days28: emptyOnboardingFunnelWindow(28),

@@ -41,7 +41,6 @@ export async function reviewFilesInventory(input: {
 	toOrgId: string
 	selection: FilesTransferSelection
 	checkpoint: Checkpoint
-	maxPages?: number
 	stagedTransferId?: string
 	otherApplySteps?: number
 }) {
@@ -51,7 +50,7 @@ export async function reviewFilesInventory(input: {
 		inventorySteps++
 		return input.checkpoint(name, work)
 	}
-	const maxPages = input.maxPages ?? 256
+	const maxPages = 256
 	const from = ownerIdFromStored(fromOrgId)
 	const to = ownerIdFromStored(toOrgId)
 	const source = fileStoreRpc(env, from)

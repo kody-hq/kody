@@ -344,15 +344,6 @@ export function redactConnectTicket(value: string) {
 }
 
 /**
- * Shared Sentry options for the Cloudflare Worker and Durable Objects.
- * `dsn` may be undefined when Sentry is not configured (local dev / opt-out).
- */
-function filterRetryableD1LockSentryEvent(event: ErrorEvent, hint?: EventHint) {
-	if (!isRetryableD1LockSentryEvent(event, hint)) return event
-	return null
-}
-
-/**
  * Primary drop path for user-authored failures. Boundaries that know the code
  * is user-supplied throw `UserCodeError`; `beforeSend` receives that as
  * `hint.originalException` (including when wrapped further up the cause chain).
@@ -392,14 +383,6 @@ function isEntitlementLimitErrorSentryEvent(
 	)
 }
 
-function filterEntitlementLimitErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
-	if (!isEntitlementLimitErrorSentryEvent(event, hint)) return event
-	return null
-}
-
 /**
  * Caller-clearable failures (an id that does not resolve, a missing argument)
  * are routine agent turns, not platform defects. MCP observability already
@@ -416,11 +399,6 @@ function isMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 			isMcpCallerErrorName(value.type),
 		) ?? false
 	)
-}
-
-function filterMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
-	if (!isMcpCallerErrorSentryEvent(event, hint)) return event
-	return null
 }
 
 /**
@@ -440,11 +418,6 @@ function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 			message.includes('Build failed with') &&
 			message.includes('.__kody_root__/'),
 	)
-}
-
-function filterUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
-	if (!isUserModuleBundlerFailureSentryEvent(event)) return event
-	return null
 }
 
 /**
@@ -501,11 +474,6 @@ function isExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(isExecutorSandboxTimeoutMessage)
 }
 
-function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
-	if (!isExecutorSandboxTimeoutSentryEvent(event)) return event
-	return null
-}
-
 /**
  * OAuth token-refresh caller state (no refresh token on the connection,
  * provider HTTP 4xx / invalid_grant, missing secrets). MCP observability
@@ -518,11 +486,6 @@ function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 			typeof message === 'string' &&
 			isIntegrationTokenRefreshCallerMessage(message),
 	)
-}
-
-function filterIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
-	if (!isIntegrationTokenRefreshCallerSentryEvent(event)) return event
-	return null
 }
 
 /**
@@ -712,11 +675,6 @@ function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	)
 }
 
-function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
-	if (!isDurableObjectIsolateResetSentryEvent(event)) return event
-	return null
-}
-
 /**
  * Cloudflare Durable Object queue saturation when a single instance cannot keep
  * up with incoming RPC/fetch work. Four exact platform phrasings (see DO
@@ -770,11 +728,6 @@ function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	)
 }
 
-function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
-	if (!isDurableObjectOverloadedSentryEvent(event)) return event
-	return null
-}
-
 /**
  * Bare Cloudflare platform "internal error" with no support reference and no
  * app context. Observed on `repoOpenSession` when Durable Object / Artifacts
@@ -812,11 +765,6 @@ function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	)
 }
 
-function filterCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
-	if (!isCloudflareOpaqueInternalErrorSentryEvent(event)) return event
-	return null
-}
-
 /**
  * Cloudflare Artifacts git protocol HTTP 5xx / 429 after REST auth already
  * succeeded (KODY-CLOUDFLARE-4Y / 4Z / 50), and isomorphic-git packfile
@@ -849,14 +797,6 @@ function isArtifactsGitTransientHttpErrorSentryEvent(
 				isArtifactsGitReadTimeoutMessage(message) ||
 				isArtifactsRepoLookupTimeoutMessage(message)),
 	)
-}
-
-function filterArtifactsGitTransientHttpErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
-	if (!isArtifactsGitTransientHttpErrorSentryEvent(event, hint)) return event
-	return null
 }
 
 /**
@@ -896,11 +836,6 @@ function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	)
 }
 
-function filterMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
-	if (!isMcpAgentSessionDestroyedAbortSentryEvent(event)) return event
-	return null
-}
-
 /**
  * CIMD metadata lookup failures the OAuth provider already maps to
  * unknown-client / invalid_client (KODY-6K / KODY-6M). Probe traffic,
@@ -917,11 +852,6 @@ function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
 		messages.length > 0 &&
 		messages.every((message) => isCimdUnknownClientSentryMessage(message))
 	)
-}
-
-function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
-	if (!isCimdUnknownClientSentryEvent(event)) return event
-	return null
 }
 
 /**
@@ -947,11 +877,6 @@ function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 			isCloudflareKvTransientHttpErrorMessage(message),
 		)
 	)
-}
-
-function filterCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
-	if (!isCloudflareKvTransientHttpErrorSentryEvent(event)) return event
-	return null
 }
 
 const orgHostAllowedTagKeys = new Set([
@@ -1067,25 +992,20 @@ export function filterSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	}
 	// Marker first: primary mechanism for user-authored failures.
 	if (filterUserCodeErrorSentryEvent(event, hint) === null) return null
-	if (filterEntitlementLimitErrorSentryEvent(event, hint) === null) return null
-	if (filterMcpCallerErrorSentryEvent(event, hint) === null) return null
-	if (filterRetryableD1LockSentryEvent(event, hint) === null) return null
+	if (isEntitlementLimitErrorSentryEvent(event, hint)) return null
+	if (isMcpCallerErrorSentryEvent(event, hint)) return null
+	if (isRetryableD1LockSentryEvent(event, hint)) return null
 	// String-match backstops for paths that cannot yet be marked.
-	if (filterUserModuleBundlerFailureSentryEvent(event) === null) return null
-	if (filterExecutorSandboxTimeoutSentryEvent(event) === null) return null
-	if (filterIntegrationTokenRefreshCallerSentryEvent(event) === null)
-		return null
-	if (filterDurableObjectIsolateResetSentryEvent(event) === null) return null
-	if (filterDurableObjectOverloadedSentryEvent(event) === null) return null
-	if (filterCloudflareOpaqueInternalErrorSentryEvent(event) === null)
-		return null
-	if (filterArtifactsGitTransientHttpErrorSentryEvent(event, hint) === null)
-		return null
-	if (filterMcpAgentSessionDestroyedAbortSentryEvent(event) === null)
-		return null
-	if (filterCimdUnknownClientSentryEvent(event) === null) return null
-	if (filterCloudflareKvTransientHttpErrorSentryEvent(event) === null)
-		return null
+	if (isUserModuleBundlerFailureSentryEvent(event)) return null
+	if (isExecutorSandboxTimeoutSentryEvent(event)) return null
+	if (isIntegrationTokenRefreshCallerSentryEvent(event)) return null
+	if (isDurableObjectIsolateResetSentryEvent(event)) return null
+	if (isDurableObjectOverloadedSentryEvent(event)) return null
+	if (isCloudflareOpaqueInternalErrorSentryEvent(event)) return null
+	if (isArtifactsGitTransientHttpErrorSentryEvent(event, hint)) return null
+	if (isMcpAgentSessionDestroyedAbortSentryEvent(event)) return null
+	if (isCimdUnknownClientSentryEvent(event)) return null
+	if (isCloudflareKvTransientHttpErrorSentryEvent(event)) return null
 	return redactKodyCredentialsInSentryEvent(event)
 }
 
@@ -1106,6 +1026,10 @@ export function resolveWorkerSentryDsn(env: {
 	return dsn || undefined
 }
 
+/**
+ * Shared Sentry options for the Cloudflare Worker and Durable Objects.
+ * `dsn` may be undefined when Sentry is not configured (local dev / opt-out).
+ */
 export function buildSentryOptions(env: Env): CloudflareOptions {
 	const dsn = resolveWorkerSentryDsn(env)
 	const environment = env.SENTRY_ENVIRONMENT?.trim() || 'development'
@@ -1128,61 +1052,10 @@ export function buildSentryOptions(env: Env): CloudflareOptions {
 		// arbitrary inbound request bodies to captured events. Disable body capture
 		// at the source while preserving trace continuity and non-body metadata.
 		integrations: [httpServerIntegration({ maxRequestBodySize: 'none' })],
-		// D1 marks SQLITE_BUSY with NOSENTRY at the storage layer, but
-		// application capture paths (for example scheduled_lane_failed) still
-		// forwarded them. The same applies to "Currently processing a
-		// long-running export" while the nightly DR D1 export holds the DB,
-		// "Network connection lost" when the D1 binding drops mid-query,
-		// "D1 DB is overloaded. Requests queued for too long" / "Too many
-		// requests queued" when D1's request queue times out or rejects under
-		// platform load, and opaque D1 "internal error …; reference = …"
-		// platform faults (including storage object-reset). These are
-		// transient platform unavailability errors retried in app code and
-		// should not open or regress Sentry issues — including when Open API
-		// remaps them to ApiError / rebuild exhaustion wrappers with the D1
-		// blip as cause (KODY-AP), matching Artifacts git remaps (KODY-8P).
-		//
-		// User-authored failures are dropped primarily via `UserCodeError`
-		// (`filterUserCodeErrorSentryEvent`). Plan-limit denials
-		// (`EntitlementLimitError`) and caller-clearable failures
-		// (`McpCallerError`, e.g. a job id that does not resolve) are dropped
-		// the same way — expected account policy / caller state, still visible
-		// on structured `mcp-event` logs. Bundler
-		// / sandbox-timeout string matches remain as backstops for unmarked
-		// paths; see filterUserModuleBundlerFailureSentryEvent and
-		// filterExecutorSandboxTimeoutSentryEvent. OAuth token-refresh
-		// caller state (missing refresh token, provider 4xx / invalid_grant)
-		// is dropped the same way — see
-		// filterIntegrationTokenRefreshCallerSentryEvent. Bare Cloudflare Durable
-		// Object platform reset strings (memory/CPU limits, DO SQLite
-		// SQLITE_NOMEM including Agents SDK `SQL query failed:` SqlError
-		// wrappers — KODY-B9 — deploy-time code updates, blockConcurrencyWhile
-		// timeouts, DO storage operation timeouts, and DO storage object-reset
-		// with a support reference — `in` or `while starting up` phrasing,
-		// including D1_ERROR:-prefixed forms D1 bindings emit) are dropped the
-		// same way — see filterDurableObjectIsolateResetSentryEvent. Bare Durable
-		// Object queue
-		// saturation strings ("… overloaded. Requests queued for too long", etc.)
-		// are dropped the same way — see filterDurableObjectOverloadedSentryEvent.
-		// Exact opaque Cloudflare "An internal error occurred." (and Artifacts
-		// INTERNAL_ERROR wording) with no support reference are dropped the
-		// same way, including source-safety retry wrappers and recovery wraps
-		// whose reason is that opaque sentence (KODY-8F) — see
-		// filterCloudflareOpaqueInternalErrorSentryEvent.
-		// Artifacts git protocol HTTP 5xx / 429 wrappers (listServerRefs /
-		// git fetch / git clone), stalled info/refs deadlines, and
-		// isomorphic-git "Packfile payload corrupted" events are dropped the
-		// same way after brief call-site retries — including when Open API
-		// remaps them to ApiError with the wrapper as cause (KODY-8P) — see
-		// filterArtifactsGitTransientHttpErrorSentryEvent.
-		// Bare Durable Object abort token `destroyed` from Agents MCP session
-		// teardown (`ctx.abort("destroyed")`) is dropped the same way — see
-		// filterMcpAgentSessionDestroyedAbortSentryEvent. Expected CIMD
-		// unknown-client outcomes (missing document, HTTP 404, metadata fetch
-		// timeout) are dropped the same way — see
-		// filterCimdUnknownClientSentryEvent. Bare Workers KV binding HTTP
-		// 5xx / 429 (`KV PUT|GET|DELETE|LIST failed: …`) are dropped the same
-		// way — see filterCloudflareKvTransientHttpErrorSentryEvent.
+		// D1 marks SQLITE_BUSY with NOSENTRY at the storage layer, but application
+		// capture paths (for example scheduled_lane_failed) still forward it and
+		// the other transient D1 errors that app code already retries. The
+		// reason for each other drop is on its predicate above.
 		beforeSend: filterSentryEvent,
 		beforeSendTransaction: (event) => redactKodyCredentialsInSentryEvent(event),
 		beforeBreadcrumb: (breadcrumb) =>

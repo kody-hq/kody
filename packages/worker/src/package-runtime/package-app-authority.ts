@@ -48,25 +48,6 @@ import {
 	andLiveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
 
-export class PackageAppCapabilityNotDeclaredError extends Error {
-	readonly capabilityName: string
-
-	constructor(capabilityName: string) {
-		super(
-			`Package app capability "${capabilityName}" is not listed in kody.app.capabilities. Apps run as their publisher and may call only the Kody capabilities they declare.`,
-		)
-		this.name = 'PackageAppCapabilityNotDeclaredError'
-		this.capabilityName = capabilityName
-	}
-}
-
-export class PackageAppCapabilityUnavailableError extends Error {
-	constructor(capabilityName: string) {
-		super(`Package app capability "${capabilityName}" is not available.`)
-		this.name = 'PackageAppCapabilityUnavailableError'
-	}
-}
-
 export type PackageAppAuthorityScope = {
 	/** The org that owns the app. */
 	orgId: OwnerId

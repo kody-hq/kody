@@ -1,10 +1,7 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import { parseSecretNameOrPlaceholder } from '#worker/secrets/placeholders.ts'
-import {
-	assertIntegrationHostAllowed,
-	IntegrationHostNotAllowedError,
-} from '#worker/integrations/integration-host-allowlist.ts'
+import { assertIntegrationHostAllowed } from '#worker/integrations/integration-host-allowlist.ts'
 import {
 	isHtmlAuthFailureResponse,
 	matchesJsonAuthFailureRule,
@@ -19,12 +16,6 @@ import {
 	oauthGrantSealingUnavailable,
 	oauthGrantStructuredMode,
 } from '#mcp/oauth-grant-response.ts'
-
-export {
-	IntegrationHostNotAllowedError,
-	type AuthFailureDetectionRule,
-	type JsonAuthFailureRule,
-}
 
 type CapabilityResult = unknown
 type SecretScope = 'session' | 'package' | 'user'

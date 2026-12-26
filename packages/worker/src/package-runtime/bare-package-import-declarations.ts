@@ -500,16 +500,15 @@ function listUnresolvedBarePackageNames(specifiers: ReadonlyArray<string>) {
 export function isUndeclaredBarePackageImportFailure(input: {
 	unresolvedSpecifiers: ReadonlyArray<string>
 	sourceFiles: Record<string, string>
-	declaredDependencies?: ReadonlyArray<string>
 	/**
 	 * Specifiers the client bundle intentionally leaves external. Only apply
 	 * for app-client asserts; server/module bundles pass [].
 	 */
 	clientExternals?: ReadonlyArray<string>
 }) {
-	const declaredDependencies =
-		input.declaredDependencies ??
-		parseDeclaredNpmDependencyNames(input.sourceFiles['package.json'] ?? null)
+	const declaredDependencies = parseDeclaredNpmDependencyNames(
+		input.sourceFiles['package.json'] ?? null,
+	)
 	const clientExternals = input.clientExternals ?? []
 	const unresolvedPackages = listUnresolvedBarePackageNames(
 		input.unresolvedSpecifiers.filter(

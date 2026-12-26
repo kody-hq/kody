@@ -36,42 +36,6 @@ async function hashConversationId(conversationId: string): Promise<string> {
 }
 
 /**
- * Upsert one conversation-scoped agent package use. Idempotent for the same
- * (userId, packageId, conversationId). Never throws.
- */
-export async function recordAgentPackageConversationUse(
-	env: AgentPackageConversationUseEnv,
-	input: {
-		userId: string
-		packageId: string
-		conversationId: string
-		usedAt?: string
-	},
-): Promise<void> {
-	try {
-		const userId = input.userId.trim()
-		const packageId = input.packageId.trim()
-		const conversationId = input.conversationId.trim()
-		if (!userId || !packageId || !conversationId) {
-			return
-		}
-		const db = env.APP_DB
-		if (!db) {
-			console.debug('agent-package-conversation-use-skipped', 'missing APP_DB')
-			return
-		}
-		const usedAt = input.usedAt ?? new Date().toISOString()
-		const conversationKey = await hashConversationId(conversationId)
-		await db
-			.prepare(upsertStatement)
-			.bind(userId, packageId, conversationKey, usedAt)
-			.run()
-	} catch (error) {
-		console.warn('agent-package-conversation-use-record-failed', error)
-	}
-}
-
-/**
  * Record conversation uses for many packages (e.g. static/dynamic execute
  * deps). Dedupes package ids; never throws. Issues one D1 batch of upserts.
  */

@@ -324,23 +324,17 @@ async function fillUserOauthAppFavicon(input: {
 
 export async function scheduleUserOauthAppFaviconFill(input: {
 	db: D1Database
-	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
+	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	slug: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	if (
-		!('COMMUNITY_ASSETS' in input.env) ||
-		!input.env.COMMUNITY_ASSETS ||
-		!('IMAGES' in input.env) ||
-		!input.env.IMAGES
-	) {
+	if (!input.env.COMMUNITY_ASSETS || !input.env.IMAGES) {
 		return
 	}
-	const env = input.env as Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
 	const work = fillUserOauthAppFavicon({
 		db: input.db,
-		env,
+		env: input.env,
 		userId: input.userId,
 		slug: input.slug,
 	}).catch((error: unknown) => {
@@ -359,29 +353,23 @@ export async function scheduleUserOauthAppFaviconFill(input: {
 
 export async function backfillMissingUserOauthAppFavicons(input: {
 	db: D1Database
-	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'> | Pick<Env, 'APP_DB'>
+	env: Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	apps: Array<UserOauthApp>
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	if (
-		!('COMMUNITY_ASSETS' in input.env) ||
-		!input.env.COMMUNITY_ASSETS ||
-		!('IMAGES' in input.env) ||
-		!input.env.IMAGES
-	) {
+	if (!input.env.COMMUNITY_ASSETS || !input.env.IMAGES) {
 		return
 	}
 	const pending = input.apps
 		.filter((app) => shouldFetchUserOauthAppFavicon(app))
 		.slice(0, maxBackfillPerPage)
 	if (pending.length === 0) return
-	const env = input.env as Pick<Env, 'APP_DB' | 'COMMUNITY_ASSETS' | 'IMAGES'>
 	const work = (async () => {
 		for (const app of pending) {
 			await fillUserOauthAppFavicon({
 				db: input.db,
-				env,
+				env: input.env,
 				userId: input.userId,
 				slug: app.slug,
 			}).catch((error: unknown) => {

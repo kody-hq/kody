@@ -31,11 +31,6 @@ const executionContextPublishDocsUrl =
 export const executionContextsExperimentUrl =
 	'https://kody.codes/account/experiments'
 
-/**
- * The long-term path for packages that hit Kody cloud's compute limits:
- * build on this machine or on an execution context the publisher operates.
- * Every compute-limit failure in dev check and publish ends with this.
- */
 /** What an agent runs to build and publish a package on its own machine. */
 export const publishLocalBuildCommand =
 	'npx -y @kodycodes/cli@latest package publish <package> --build local'
@@ -48,6 +43,11 @@ export function hasPublishOutsideCloudAdvice(message: string) {
 	return message.includes(publishOutsideCloudAdviceLead)
 }
 
+/**
+ * The long-term path for packages that hit Kody cloud's compute limits:
+ * build on this machine or on an execution context the publisher operates.
+ * Every compute-limit failure in dev check and publish ends with this.
+ */
 export function publishOutsideCloudAdvice() {
 	return (
 		`${publishOutsideCloudAdviceLead} Build it on your machine with ` +

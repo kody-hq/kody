@@ -92,7 +92,7 @@ export const metaMemoryVerifyCapability = defineDomainCapability(
 					args.include_suppressed_in_conversation ?? false,
 			})
 			return {
-				candidate: formatCandidate(result.candidate),
+				candidate: result.candidate,
 				related_memories: result.relatedMemories.map((match) =>
 					formatMemoryMatch(match.memory, match.score),
 				),
@@ -125,23 +125,5 @@ function formatMemoryMatch(
 		source_uris: match.sourceUris,
 		dedupe_key: match.dedupeKey,
 		score,
-	}
-}
-
-function formatCandidate(candidate: {
-	subject: string
-	summary: string
-	category: string | null
-	tags: Array<string>
-	source_uris: Array<string>
-	dedupe_key: string | null
-}) {
-	return {
-		subject: candidate.subject,
-		summary: candidate.summary,
-		category: candidate.category,
-		tags: candidate.tags,
-		source_uris: candidate.source_uris,
-		dedupe_key: candidate.dedupe_key,
 	}
 }

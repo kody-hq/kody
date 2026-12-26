@@ -160,11 +160,15 @@ export async function readOnboardingChecklistDismissed(input: {
 	personId: OwnerId
 }): Promise<boolean> {
 	try {
-		const dismissedAt = await readDismissedAtColumn(
-			input.env.APP_DB,
-			input.personId,
+		const row = await input.env.APP_DB.prepare(
+			`SELECT onboarding_checklist_dismissed_at
+			 FROM users
+			 WHERE stable_user_id = ?
+			 ${andLiveDeletedAtSql()} LIMIT 1`,
 		)
-		return Boolean(dismissedAt)
+			.bind(input.personId)
+			.first<{ onboarding_checklist_dismissed_at: string | null }>()
+		return Boolean(row?.onboarding_checklist_dismissed_at?.trim())
 	} catch (error) {
 		reportHandledError('read-onboarding-checklist-dismissed', error)
 		return false
@@ -175,39 +179,12 @@ export async function dismissOnboardingChecklist(input: {
 	env: Pick<Env, 'APP_DB'>
 	personId: OwnerId
 }): Promise<void> {
-	await writeDismissedAtColumn(
-		input.env.APP_DB,
-		input.personId,
-		new Date().toISOString(),
-	)
-}
-
-async function readDismissedAtColumn(db: D1Database, personId: OwnerId) {
-	const row = await db
-		.prepare(
-			`SELECT onboarding_checklist_dismissed_at
-			 FROM users
-			 WHERE stable_user_id = ?
-			 ${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(personId)
-		.first<{ onboarding_checklist_dismissed_at: string | null }>()
-	const dismissedAt = row?.onboarding_checklist_dismissed_at?.trim()
-	return dismissedAt ? dismissedAt : null
-}
-
-async function writeDismissedAtColumn(
-	db: D1Database,
-	personId: OwnerId,
-	dismissedAt: string,
-) {
-	await db
-		.prepare(
-			`UPDATE users
+	await input.env.APP_DB.prepare(
+		`UPDATE users
 			 SET onboarding_checklist_dismissed_at = ?,
 			     updated_at = CURRENT_TIMESTAMP
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(dismissedAt, personId)
+	)
+		.bind(new Date().toISOString(), input.personId)
 		.run()
 }

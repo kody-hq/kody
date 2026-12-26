@@ -69,13 +69,8 @@ test('package codemod ledger pages runs and items with filters', async () => {
 		updatedAt: '2026-07-30T12:00:00.000Z',
 	})
 
-	const runIds = async (filters: Record<string, unknown>) =>
-		(await listPackageCodemodRuns(db, { limit: 10, ...filters })).map(
-			(run) => run.id,
-		)
-	expect(await runIds({ codemodId })).toEqual(['run-b', 'run-a'])
-	expect(await runIds({ scopeUserId: null })).toEqual(['run-b'])
-	expect(await runIds({ scopeUserId: 'user-1' })).toEqual(['run-a'])
+	const runs = await listPackageCodemodRuns(db, { limit: 2 })
+	expect(runs.map((run) => run.id)).toEqual(['run-c', 'run-b'])
 
 	await updatePackageCodemodRunStatus(db, { id: 'run-a', status: 'completed' })
 	expect(await getPackageCodemodRunById(db, 'run-a')).toMatchObject({
@@ -131,13 +126,9 @@ test('package codemod ledger pages runs and items with filters', async () => {
 			})
 		).map((item) => item.id)
 	expect(await itemIds({ afterId: 'item-2', limit: 2 })).toEqual(['item-3'])
-	expect(await itemIds({ status: 'applied' })).toEqual(['item-1', 'item-3'])
 	expect(await itemIds({ userId: ownerIdFromStored('user-1') })).toEqual([
 		'item-1',
 	])
-	expect(
-		await itemIds({ userId: ownerIdFromStored('user-1'), status: 'applied' }),
-	).toEqual(['item-1'])
 
 	// User-scoped reads only see runs scoped to that user and their own items.
 	expect(

@@ -34,12 +34,10 @@ function selectSearchWaitingItems(items: Array<WaitingItem>) {
 export function formatSearchWaitingMarkdown(input: {
 	items: Array<WaitingItem>
 	origin: string
-	cap?: number
 }): string | null {
 	const actionable = selectSearchWaitingItems(input.items)
 	if (actionable.length === 0) return null
-	const cap = input.cap ?? searchWaitingItemCap
-	const shown = actionable.slice(0, cap)
+	const shown = actionable.slice(0, searchWaitingItemCap)
 	const extra = actionable.length - shown.length
 	const origin = input.origin.replace(/\/+$/, '')
 	const lines = ['## Waiting', '']
@@ -62,15 +60,13 @@ export function formatSearchWaitingMarkdown(input: {
 export function toSearchWaitingStructured(input: {
 	items: Array<WaitingItem>
 	origin: string
-	cap?: number
 }): SearchWaitingStructured | null {
 	const actionable = selectSearchWaitingItems(input.items)
 	if (actionable.length === 0) return null
-	const cap = input.cap ?? searchWaitingItemCap
 	const origin = input.origin.replace(/\/+$/, '')
 	return {
 		count: actionable.length,
-		items: actionable.slice(0, cap).map((item) => ({
+		items: actionable.slice(0, searchWaitingItemCap).map((item) => ({
 			id: item.id,
 			kind: item.kind,
 			title: item.title,

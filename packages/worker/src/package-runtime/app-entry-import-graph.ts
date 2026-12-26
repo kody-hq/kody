@@ -386,23 +386,6 @@ export async function resolveAppEntryKodyDependenciesWithFiles(input: {
 }
 
 /**
- * Resolve transitive `kody:@` package dependencies strictly from an app's
- * entry import graph. Never reads `package.json#kody.dependencies` and never
- * scans files unreachable from `kody.app.entry`.
- */
-export async function resolveAppEntryKodyDependencies(input: {
-	env: Env
-	baseUrl: string
-	userId: string
-	rootPackageId?: string | null
-	manifest: AuthoredPackageJson
-	files: Record<string, string>
-}): Promise<Array<BundleArtifactDependency>> {
-	const result = await resolveAppEntryKodyDependenciesWithFiles(input)
-	return result.dependencies
-}
-
-/**
  * Resolve transitive `kody:@` package dependencies from all scannable source
  * files in a non-app package (libraries, jobs, webhooks).
  */

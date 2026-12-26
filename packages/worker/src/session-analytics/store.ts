@@ -263,12 +263,12 @@ export async function findOpenSession(
 	return null
 }
 
-function saveSessionStatements(
+export async function saveOpenSession(
 	db: D1Database,
 	session: OpenSession,
 	links: ReadonlyArray<SessionLink>,
 ) {
-	return [
+	await db.batch([
 		db
 			.prepare(
 				`INSERT INTO session_analytics_open_sessions (
@@ -346,15 +346,7 @@ function saveSessionStatements(
 					session.orgId,
 				),
 		),
-	]
-}
-
-export async function saveOpenSession(
-	db: D1Database,
-	session: OpenSession,
-	links: ReadonlyArray<SessionLink>,
-) {
-	await db.batch(saveSessionStatements(db, session, links))
+	])
 }
 
 /**

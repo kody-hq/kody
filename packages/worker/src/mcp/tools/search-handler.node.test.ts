@@ -1082,7 +1082,6 @@ test('search tool memory enrichment: structured context, timeout, and rejection 
 	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalledWith(
 		expect.objectContaining({
 			memoryContext: { task: 'search docs' },
-			acknowledgeSurfaced: false,
 		}),
 	)
 	expect(resultOf(structuredContextResult).memories?.surfaced).toEqual([
@@ -1118,9 +1117,7 @@ test('search tool memory enrichment: structured context, timeout, and rejection 
 			memoryEnrichmentWaitMs: expect.any(Number),
 		}),
 	)
-	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalledWith(
-		expect.objectContaining({ acknowledgeSurfaced: false }),
-	)
+	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalled()
 
 	const unhandled: Array<unknown> = []
 	const onUnhandled = (reason: unknown) => {
@@ -1205,7 +1202,6 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalledWith(
 		expect.objectContaining({
 			memoryContext: { task: 'draft an email' },
-			acknowledgeSurfaced: false,
 		}),
 	)
 	expect(textOf(whitespaceResponse)).toContain('## Relevant memories')

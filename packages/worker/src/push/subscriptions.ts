@@ -46,11 +46,10 @@ export async function saveBrowserPushSubscription(
 		auth: string
 		label: string
 		enabled?: boolean
-		now?: Date
 	},
 ): Promise<BrowserPushDevice> {
 	const enabled = input.enabled === false ? 0 : 1
-	const now = (input.now ?? new Date()).toISOString()
+	const now = new Date().toISOString()
 	const row = await db
 		.prepare(
 			`INSERT INTO browser_push_subscriptions
@@ -96,7 +95,7 @@ export async function listBrowserPushDevices(
 
 export async function setBrowserPushDeviceEnabled(
 	db: D1Database,
-	input: { userId: string; id: string; enabled: boolean; now?: Date },
+	input: { userId: string; id: string; enabled: boolean },
 ): Promise<boolean> {
 	const result = await db
 		.prepare(
@@ -105,7 +104,7 @@ export async function setBrowserPushDeviceEnabled(
 		)
 		.bind(
 			input.enabled ? 1 : 0,
-			(input.now ?? new Date()).toISOString(),
+			new Date().toISOString(),
 			input.id,
 			input.userId,
 		)

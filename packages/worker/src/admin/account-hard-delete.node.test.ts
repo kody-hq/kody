@@ -10,7 +10,7 @@ import { adminUserGetCapability } from '#mcp/capabilities/admin/admin-user-get.t
 import { adminUserCreateCapability } from '#mcp/capabilities/admin/admin-user-create.ts'
 import { d1LockRetryMaxAttempts } from '#worker/d1-retry.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
-import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
+import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
 import {
 	auditEventSummaries,
@@ -444,7 +444,7 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 		createdAt,
 	})
 	expect(await isUsernameClaimedInIdentity(appDb, 'ada-lovelace')).toBe(false)
-	expect(await getOrgHandleClaimError('ada-lovelace', appDb)).toBeNull()
+	expect((await getOrgHandleClaim('ada-lovelace', appDb)).error).toBeNull()
 	expect(await userCount(appDb, 'grace-hopper')).toBe(1)
 	expect(await userCount(appDb, 'ops-admin')).toBe(1)
 	const shared = await appDb

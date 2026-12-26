@@ -60,7 +60,6 @@ export async function scanPackageAppImportClosure(input: {
 	appFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
 	manifest?: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
-	entryPoint?: string | null
 	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageAppCapabilityHostFacts['closure']> {
 	const names = new Set<string>()
@@ -119,7 +118,6 @@ export async function scanPackageAppImportClosure(input: {
 	const appReachable = await collectAppEntryReachableFiles({
 		files: input.appFiles,
 		manifest: input.manifest,
-		entryPoint: input.entryPoint,
 		importNodesCache: input.importNodesCache,
 	})
 	const rootFiles = appReachable ? appReachable.reachableFiles : input.appFiles

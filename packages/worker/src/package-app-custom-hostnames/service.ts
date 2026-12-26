@@ -176,12 +176,6 @@ function serializeOwnershipVerification(
 	return record ? JSON.stringify(record) : null
 }
 
-function serializeSslValidationRecords(
-	records: Array<PackageAppCustomHostnameDnsRecord>,
-): string {
-	return JSON.stringify(records)
-}
-
 function rowFromSql(row: CustomHostnameRowSql): PackageAppCustomHostnameRow {
 	return {
 		id: row.id,
@@ -486,21 +480,10 @@ async function insertCustomHostnameRow(input: {
 	const ownershipJson = serializeOwnershipVerification(
 		input.ownershipVerification,
 	)
-	const sslRecordsJson = serializeSslValidationRecords(
-		input.sslValidationRecords,
-	)
+	const sslRecordsJson = JSON.stringify(input.sslValidationRecords)
 	// One explicit-column INSERT for both bindings. Split app/org VALUES
 	// clauses previously drifted (app omitted a placeholder for
 	// check_window_started_at after migration 0175).
-	switch (input.bindingKind) {
-		case 'app':
-		case 'org':
-			break
-		default: {
-			input.bindingKind satisfies never
-			throw new PackageAppCustomHostnameError('binding_kind is invalid.')
-		}
-	}
 	await input.env.APP_DB.prepare(
 		`INSERT INTO package_app_custom_hostnames (
 				id, hostname, binding_kind, package_id, org_id,
@@ -662,7 +645,7 @@ async function applyCloudflareStatus(input: {
 			verifiedAt,
 			dnsMissingSince,
 			serializeOwnershipVerification(ownershipVerification),
-			serializeSslValidationRecords(sslValidationRecords),
+			JSON.stringify(sslValidationRecords),
 			serializeVerificationErrors(verificationErrors),
 			checkWindowStartedAt,
 			needsAttentionAt,

@@ -120,18 +120,6 @@ type AccountExportEnv = Env & {
 const oauthSurfaceUnavailableWarning =
 	'OAuth provider binding and OAUTH_KV were unavailable; OAuth grant metadata was not exported.'
 
-/**
- * `OAUTH_PROVIDER` exists only inside the provider's `fetch` wrapper, so
- * `accountExportManifest` / `accountExportSection` served from the sessionful
- * `MCP` Durable Object on kody-platform get the library-built helpers from
- * `resolveOAuthHelpers` instead.
- */
-function resolveOAuthGrantReader(
-	env: AccountExportEnv,
-): Promise<OAuthHelpersShape | undefined> {
-	return resolveOAuthHelpers(env)
-}
-
 type UserSourceSnapshot = {
 	sourceId: string
 	publishedCommit: string | null
@@ -637,13 +625,6 @@ async function collectD1TableRows(input: {
 	return section
 }
 
-async function listUserStorageIds(env: Env, userId: OwnerId) {
-	return await listAccountUserStorageIds({
-		env,
-		userId,
-	})
-}
-
 /**
  * Entity/registry storage ids used by discovery paging (no manifests):
  * APP_DB registry buckets plus job storage ids from the jobs worker (ADR
@@ -912,7 +893,10 @@ async function collectInventory(input: {
 }): Promise<UserExportInventory> {
 	const [storageIds, sourceSnapshots, savedPackages, communityListingIds] =
 		await Promise.all([
-			listUserStorageIds(input.env, input.userId).catch((error) => {
+			listAccountUserStorageIds({
+				env: input.env,
+				userId: input.userId,
+			}).catch((error) => {
 				input.warnings.push(
 					`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
 				)
@@ -1249,7 +1233,9 @@ async function countOAuthGrants(input: {
 	userId: OwnerId
 	warnings: Array<string>
 }) {
-	const helpers = await resolveOAuthGrantReader(input.env)
+	// `OAUTH_PROVIDER` exists only inside the provider's `fetch` wrapper; the
+	// sessionful `MCP` Durable Object gets the library-built helpers instead.
+	const helpers = await resolveOAuthHelpers(input.env)
 	if (!helpers) {
 		input.warnings.push(oauthSurfaceUnavailableWarning)
 		return 0
@@ -1513,7 +1499,9 @@ async function listOAuthGrants(input: {
 	userId: OwnerId
 	warnings: Array<string>
 }) {
-	const helpers = await resolveOAuthGrantReader(input.env)
+	// `OAUTH_PROVIDER` exists only inside the provider's `fetch` wrapper; the
+	// sessionful `MCP` Durable Object gets the library-built helpers instead.
+	const helpers = await resolveOAuthHelpers(input.env)
 	if (!helpers) {
 		input.warnings.push(oauthSurfaceUnavailableWarning)
 		return [] as Array<{ id: string; clientId: string }>
@@ -2521,9 +2509,7 @@ export async function readAccountExportSection(input: {
 			if (input.kind === 'job_manager') {
 				return {
 					section: input.section,
-					items: cursor['done']
-						? []
-						: [{ kind: 'job_manager', userId: ownerUserId }],
+					items: [{ kind: 'job_manager', userId: ownerUserId }],
 					truncated: false,
 					nextStartAfter: null,
 					pageSize: 1,

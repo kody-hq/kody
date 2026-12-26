@@ -5,7 +5,6 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
-import { CommunityActionError } from '#worker/community/errors.ts'
 import { updateCommunityProfile } from '#worker/community/profile-service.ts'
 import {
 	normalizeUsername,
@@ -72,22 +71,15 @@ export async function saveAccountProfile({
 	}
 
 	if (hasProfileFields) {
-		try {
-			await updateCommunityProfile({
-				env,
-				numericUserId: user.userId,
-				...(displayName !== undefined ? { displayName } : {}),
-				...(bio !== undefined ? { bio } : {}),
-				...(profileVisibility !== undefined
-					? { visibility: profileVisibility }
-					: {}),
-			})
-		} catch (error) {
-			if (error instanceof CommunityActionError) {
-				throw error
-			}
-			throw error
-		}
+		await updateCommunityProfile({
+			env,
+			numericUserId: user.userId,
+			...(displayName !== undefined ? { displayName } : {}),
+			...(bio !== undefined ? { bio } : {}),
+			...(profileVisibility !== undefined
+				? { visibility: profileVisibility }
+				: {}),
+		})
 
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),

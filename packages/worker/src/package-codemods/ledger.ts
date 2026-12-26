@@ -16,8 +16,6 @@ import {
 	type PackageCodemodRunStatus,
 } from './package-codemod-run-state.ts'
 
-export type { PackageCodemodRunStatus } from './package-codemod-run-state.ts'
-
 export const packageHistoryRepairId = 'history-repair'
 
 const abandonGuard = sqlSourcesOf(packageCodemodRunState, 'ABANDON', [
@@ -433,38 +431,17 @@ export async function getPackageCodemodRunById(
 
 export async function listPackageCodemodRuns(
 	db: D1Database,
-	input: {
-		codemodId?: string
-		scopeUserId?: string | null
-		limit?: number
-	} = {},
+	input: { limit?: number } = {},
 ): Promise<Array<PackageCodemodRunRecord>> {
 	const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
-	const conditions: Array<string> = []
-	const params: Array<unknown> = []
-	if (input.codemodId != null) {
-		conditions.push('codemod_id = ?')
-		params.push(input.codemodId)
-	}
-	if (input.scopeUserId !== undefined) {
-		if (input.scopeUserId == null) {
-			conditions.push('scope_user_id IS NULL')
-		} else {
-			conditions.push('scope_user_id = ?')
-			params.push(input.scopeUserId)
-		}
-	}
-	const whereClause =
-		conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
 	const rows = await db
 		.prepare(
 			`SELECT ${runSelectColumns}
 			FROM package_codemod_runs
-			${whereClause}
 			ORDER BY created_at DESC, id DESC
 			LIMIT ?`,
 		)
-		.bind(...params, limit)
+		.bind(limit)
 		.all<Record<string, unknown>>()
 	return (rows.results ?? []).map(mapRunRow)
 }
@@ -554,62 +531,14 @@ export async function insertPackageCodemodRunItem(
 
 export async function updatePackageCodemodRunItem(
 	db: D1Database,
-	input: {
-		id: string
-		status?: string
-		beforeCommit?: string | null
-		afterCommit?: string | null
-		proposedCommit?: string | null
-		changedPaths?: Array<string>
-		findings?: Array<PackageCodemodFinding>
-		checkSummaryJson?: string | null
-		error?: string | null
-		revertSnapshotKey?: string | null
-		updatedAt?: string
-	},
+	input: { id: string; status: string; afterCommit?: string | null },
 ) {
-	const updates: Array<string> = []
-	const params: Array<unknown> = []
-	if (input.status !== undefined) {
-		updates.push('status = ?')
-		params.push(input.status)
-	}
-	if (input.beforeCommit !== undefined) {
-		updates.push('before_commit = ?')
-		params.push(input.beforeCommit)
-	}
+	const updates = ['status = ?', 'updated_at = ?']
+	const params: Array<unknown> = [input.status, new Date().toISOString()]
 	if (input.afterCommit !== undefined) {
 		updates.push('after_commit = ?')
 		params.push(input.afterCommit)
 	}
-	if (input.proposedCommit !== undefined) {
-		updates.push('proposed_commit = ?')
-		params.push(input.proposedCommit)
-	}
-	if (input.changedPaths !== undefined) {
-		updates.push('changed_paths_json = ?')
-		params.push(boundJsonStringArray(input.changedPaths))
-	}
-	if (input.findings !== undefined) {
-		updates.push('findings_json = ?')
-		params.push(boundFindingsJson(input.findings))
-	}
-	if (input.checkSummaryJson !== undefined) {
-		updates.push('check_summary_json = ?')
-		params.push(boundTextColumn(input.checkSummaryJson))
-	}
-	if (input.error !== undefined) {
-		updates.push('error = ?')
-		params.push(boundTextColumn(input.error))
-	}
-	if (input.revertSnapshotKey !== undefined) {
-		updates.push('revert_snapshot_key = ?')
-		params.push(input.revertSnapshotKey)
-	}
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
-	updates.push('updated_at = ?')
-	params.push(updatedAt)
-	if (updates.length === 1) return
 	params.push(input.id)
 	await db
 		.prepare(
@@ -627,17 +556,12 @@ export async function listPackageCodemodRunItems(
 		runId: string
 		afterId?: string | null
 		limit?: number
-		status?: string
 		userId?: string
 	},
 ): Promise<Array<PackageCodemodRunItemRecord>> {
 	const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
 	const conditions = ['run_id = ?', 'id > ?']
 	const params: Array<unknown> = [input.runId, input.afterId ?? '']
-	if (input.status != null) {
-		conditions.push('status = ?')
-		params.push(input.status)
-	}
 	if (input.userId != null) {
 		conditions.push('user_id = ?')
 		params.push(input.userId)

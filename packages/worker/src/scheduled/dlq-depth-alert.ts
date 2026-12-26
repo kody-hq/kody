@@ -136,8 +136,6 @@ export type DlqDepthAlertResult =
 export async function checkDlqDepthAndAlert(input: {
 	env: DlqDepthAlertEnv
 	now?: Date
-	sustainedMs?: number
-	cooldownMinutes?: number
 	upstreamRetryDelaysMs?: ReadonlyArray<number>
 }): Promise<DlqDepthAlertResult> {
 	if (isNonProductionRuntime(input.env)) {
@@ -153,8 +151,6 @@ export async function checkDlqDepthAndAlert(input: {
 	}
 
 	const now = input.now ?? new Date()
-	const sustainedMs = input.sustainedMs ?? dlqDepthSustainedMs
-	const cooldownMinutes = input.cooldownMinutes ?? dlqDepthAlertCooldownMinutes
 	const client = withUpstreamRetry(
 		createCloudflareRestClient({
 			CLOUDFLARE_API_TOKEN: apiToken,
@@ -237,7 +233,7 @@ export async function checkDlqDepthAndAlert(input: {
 				oldestMessageTimestampMs: metrics.oldestMessageTimestampMs,
 				now,
 				sinceMs: stored.sinceMs ?? null,
-				sustainedMs,
+				sustainedMs: dlqDepthSustainedMs,
 			})
 			if (verdict.kind === 'healthy') {
 				counts.healthy += 1
@@ -261,7 +257,7 @@ export async function checkDlqDepthAndAlert(input: {
 				return
 			}
 			counts.sustained += 1
-			if (isOnCooldown(stored.alertedMs, now, cooldownMinutes)) {
+			if (isOnCooldown(stored.alertedMs, now, dlqDepthAlertCooldownMinutes)) {
 				counts.cooldown += 1
 				await persist(queueName, stored, next)
 				return

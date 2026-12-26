@@ -6,7 +6,6 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { emptyCapabilityInputSchema } from '#mcp/capabilities/types.ts'
-import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-retention.ts'
 import { readAccountUsageTrend } from '#worker/entitlements/usage-trend.ts'
 const usageTrendDaySchema = z.object({
 	/** UTC day key (`YYYY-MM-DD`). */
@@ -84,8 +83,7 @@ export const usageTrendGetCapability = defineDomainCapability(
 						: {}),
 				})),
 				months: trend.months,
-				retentionDays:
-					trend.retentionDays || userMeterDailyCounterRetentionDays,
+				retentionDays: trend.retentionDays,
 				asOf: trend.asOf,
 			}
 		},

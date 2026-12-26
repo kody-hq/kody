@@ -322,16 +322,6 @@ async function persistPublishedBundleArtifacts(
 	})
 }
 
-export async function writePreparedPublishedBundleArtifact(
-	prepared: PreparedPublishedBundleArtifactPersist,
-) {
-	await writePublishedBundleArtifact({
-		env: prepared.env,
-		artifact: prepared.artifact,
-		kvKey: prepared.kvKey,
-	})
-}
-
 function writtenPublishedBundleArtifactIdentityKey(
 	entry: WrittenPublishedBundleArtifactPersist,
 ) {
@@ -534,11 +524,7 @@ export async function persistPublishedPackageArtifactTargets(
 		if (entries.length === 0) return
 		try {
 			const rowIds = await upsertPreparedPublishedBundleArtifactRows(
-				entries.map(({ prepared }) => ({
-					env: prepared.env,
-					kvKey: prepared.kvKey,
-					rowInput: prepared.rowInput,
-				})),
+				entries.map(({ prepared }) => prepared),
 			)
 			for (const [persistOffset, entry] of entries.entries()) {
 				const target = input.targets[entry.index]
@@ -553,7 +539,7 @@ export async function persistPublishedPackageArtifactTargets(
 					}
 					continue
 				}
-				await writePreparedPublishedBundleArtifact(entry.prepared)
+				await writePublishedBundleArtifact(entry.prepared)
 				results[entry.index] = {
 					ok: true,
 					target,

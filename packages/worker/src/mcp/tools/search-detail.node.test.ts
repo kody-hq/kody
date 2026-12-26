@@ -432,7 +432,6 @@ test.each(['demo', 'stale-id'])(
 		expect(detail).toMatchObject({
 			type: 'package',
 			hostedUrl: 'https://demo--kentcdodds.kody.run/',
-			baseUrl: 'https://heykody.dev',
 			listingAhead: null,
 		})
 	},

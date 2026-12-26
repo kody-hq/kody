@@ -55,30 +55,11 @@ const defaultD1Capabilities = Object.freeze({
  */
 export class D1DatabaseDriver implements DatabaseDriver<'sqlite'> {
 	#database: D1Database
-	#capabilities: DatabaseCapabilities
 	#transactions = new Set<string>()
 	#transactionCounter = 0
 
-	constructor(
-		database: D1Database,
-		options?: {
-			capabilities?: Partial<DatabaseCapabilities>
-		},
-	) {
+	constructor(database: D1Database) {
 		this.#database = database
-		this.#capabilities = Object.freeze({
-			returning:
-				options?.capabilities?.returning ?? defaultD1Capabilities.returning,
-			savepoints:
-				options?.capabilities?.savepoints ?? defaultD1Capabilities.savepoints,
-			upsert: options?.capabilities?.upsert ?? defaultD1Capabilities.upsert,
-			transactionalDdl:
-				options?.capabilities?.transactionalDdl ??
-				defaultD1Capabilities.transactionalDdl,
-			migrationLock:
-				options?.capabilities?.migrationLock ??
-				defaultD1Capabilities.migrationLock,
-		})
 	}
 
 	get dialect(): 'sqlite' {
@@ -86,7 +67,7 @@ export class D1DatabaseDriver implements DatabaseDriver<'sqlite'> {
 	}
 
 	get capabilities(): DatabaseCapabilities {
-		return this.#capabilities
+		return defaultD1Capabilities
 	}
 
 	compileSql(operation: DataManipulationOperation): Array<SqlStatement> {
@@ -249,15 +230,6 @@ export class D1DatabaseDriver implements DatabaseDriver<'sqlite'> {
 			throw new Error('Unknown transaction token: ' + token.id)
 		}
 	}
-}
-
-export function createD1DatabaseDriver(
-	database: D1Database,
-	options?: {
-		capabilities?: Partial<DatabaseCapabilities>
-	},
-) {
-	return new D1DatabaseDriver(database, options)
 }
 
 function hasReturningClause(statement: DataManipulationOperation) {

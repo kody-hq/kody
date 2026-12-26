@@ -47,15 +47,6 @@ export function splitUnifiedDiffSections(
 	})
 }
 
-/** Parse valid Git headers, retaining one section boundary per header. */
-export function parseGitDiffHeaders(
-	patchText: string,
-): Array<GitDiffHeaderPaths> {
-	return splitUnifiedDiffSections(patchText)
-		.map((section) => section.header)
-		.filter((header): header is GitDiffHeaderPaths => header != null)
-}
-
 /** Prefer ---/+++ names and fill missing sides from the section's Git header. */
 export function resolveUnifiedDiffFileNames(
 	patch: { oldFileName?: string; newFileName?: string },

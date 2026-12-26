@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { shouldRunEmailVerificationStallAlertCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -19,10 +20,8 @@ vi.mock(
 	}),
 )
 
-const {
-	checkEmailVerificationStallsAndNotify,
-	shouldRunEmailVerificationStallAlertCron,
-} = await import('./email-verification-stall-alerts.ts')
+const { checkEmailVerificationStallsAndNotify } =
+	await import('./email-verification-stall-alerts.ts')
 
 type SeedUser = {
 	username: string

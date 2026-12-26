@@ -376,7 +376,6 @@ export type ReceivePackCommandsRead =
 			commandBytes: number
 	  }
 
-const receiveOidPattern = /^[0-9a-fA-F]{40}$/
 const shallowLinePattern = /^shallow [0-9a-fA-F]{40}$/
 
 /**
@@ -449,12 +448,6 @@ export function readReceivePackCommands(
 		)
 		if (!commandMatch?.[1] || !commandMatch[2] || !commandMatch[3]) {
 			return { kind: 'invalid', reason: 'malformed receive-pack command' }
-		}
-		if (
-			!receiveOidPattern.test(commandMatch[1]) ||
-			!receiveOidPattern.test(commandMatch[2])
-		) {
-			return { kind: 'invalid', reason: 'malformed object id' }
 		}
 		commands.push({
 			oldOid: commandMatch[1].toLowerCase(),

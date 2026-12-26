@@ -14,12 +14,6 @@ import {
 	listLiveOrgMembershipsForPerson,
 } from './orgs.ts'
 import {
-	getLiveEntitySource,
-	getLiveSavedPackage,
-	getLiveSavedPackageWithSource,
-	listLiveSavedPackages,
-} from './saved-packages.ts'
-import {
 	getLiveSecretEntryMetadataById,
 	listLiveSecretEntryMetadata,
 } from './secret-entries.ts'
@@ -97,19 +91,6 @@ test('orgs and memberships are scoped by owner and skip removed members', async 
 	expect(
 		(await listLiveOrgMembershipsForPerson(db, alice)).map((m) => m.orgId),
 	).toEqual([ownerA, ownerB])
-})
-
-test('saved packages and their sources never resolve across owners', async () => {
-	await expect(getLiveSavedPackage(db, ownerA, 'pkg-1')).resolves.toMatchObject(
-		{ id: 'pkg-1', sourceId: 'src-1' },
-	)
-	await expect(getLiveSavedPackage(db, ownerB, 'pkg-1')).resolves.toBeNull()
-	await expect(getLiveEntitySource(db, ownerB, 'src-1')).resolves.toBeNull()
-	expect((await listLiveSavedPackages(db, ownerA)).map((p) => p.id)).toEqual([
-		'pkg-1',
-	])
-	const joined = await getLiveSavedPackageWithSource(db, ownerA, 'pkg-1')
-	expect(joined?.source?.id).toBe('src-1')
 })
 
 test('grants are scoped by owner and skip expired rows', async () => {

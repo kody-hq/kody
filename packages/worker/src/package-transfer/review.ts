@@ -145,7 +145,6 @@ function reviewTransferEnablements(
  * secrets and credentials that stay behind, and the redirect rows to write.
  */
 export function reviewPackageTransfer(input: PackageTransferReviewInput): {
-	clashes: Array<OrgTransferFinding>
 	blockers: Array<OrgTransferFinding>
 	warnings: Array<OrgTransferFinding>
 	details: PackageTransferDetails
@@ -458,7 +457,6 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	}
 
 	return {
-		clashes: [],
 		blockers,
 		warnings,
 		details: {

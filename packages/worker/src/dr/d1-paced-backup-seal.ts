@@ -12,7 +12,6 @@ import {
 	pacedD1StagingManifestKey,
 	pacedD1StagingPrefix,
 	parsePacedD1NightManifest,
-	type PacedD1NightManifest,
 	type PacedD1TableManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
@@ -180,23 +179,19 @@ export async function sealPacedD1SourceNight(input: {
 	s3: DrBackupS3Client
 	source: PacedD1SourceConfig
 	day: string
-	manifest?: PacedD1NightManifest
 	startedAtMs?: number
 	timeBudgetMs?: number
 	tableMetrics?: (table: string) => PacedD1TableSealMetrics
 }): Promise<PacedD1SealTickProgress & { complete: boolean }> {
 	const { s3, source, day } = input
 	const startedAtMs = input.startedAtMs ?? Date.now()
-	const staging = input.manifest
-		? { text: `${JSON.stringify(input.manifest, null, 1)}\n` }
-		: await s3.getText(pacedD1StagingManifestKey(day, source.name))
+	const staging = await s3.getText(pacedD1StagingManifestKey(day, source.name))
 	if (!staging) {
 		throw new Error(
 			`paced D1 missing staging manifest for ${source.name} on ${day}`,
 		)
 	}
-	const manifest =
-		input.manifest ?? parsePacedD1NightManifest(JSON.parse(staging.text))
+	const manifest = parsePacedD1NightManifest(JSON.parse(staging.text))
 	if (
 		manifest.day !== day ||
 		manifest.databaseName !== source.name ||

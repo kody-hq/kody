@@ -26,13 +26,10 @@ function buildEntitySourceRow(input: {
 	entityKind: EntityKind
 	entityId: string
 	repoId?: string
-	publishedCommit?: string | null
-	indexedCommit?: string | null
 	manifestPath?: string
 	sourceRoot?: string
-	now?: string
 }): EntitySourceRow {
-	const now = input.now ?? new Date().toISOString()
+	const now = new Date().toISOString()
 	return {
 		id: input.id ?? crypto.randomUUID(),
 		user_id: input.userId,
@@ -44,8 +41,8 @@ function buildEntitySourceRow(input: {
 				entityKind: input.entityKind,
 				entityId: input.entityId,
 			}),
-		published_commit: input.publishedCommit ?? null,
-		indexed_commit: input.indexedCommit ?? null,
+		published_commit: null,
+		indexed_commit: null,
 		manifest_path: input.manifestPath ?? 'package.json',
 		source_root: input.sourceRoot ?? '/',
 		last_external_check_at: null,

@@ -1,7 +1,7 @@
 import type {
 	PackageInvokeInput,
 	PackageInvokeNormalizedInput,
-} from '#mcp/run-kody-registry.ts'
+} from '#mcp/runtime-helper-manifest.ts'
 import {
 	packageSpecifierPrefix,
 	parseKodyPackageSpecifier,

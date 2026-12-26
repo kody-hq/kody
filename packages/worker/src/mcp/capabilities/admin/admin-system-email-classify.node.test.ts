@@ -125,5 +125,4 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 		'adminSystemEmailClassify:success',
 		'adminSystemEmailClassify:failure',
 	])
-	mocks.setEmailMessageClassification.mockReset()
 })

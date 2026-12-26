@@ -41,9 +41,9 @@ function toDevice(row: AppPushDeviceRow): AppPushDevice {
  */
 export async function saveAppPushDevice(
 	db: D1Database,
-	input: AppPushRegistration & { userId: string; now?: Date },
+	input: AppPushRegistration & { userId: string },
 ): Promise<AppPushDevice> {
-	const now = (input.now ?? new Date()).toISOString()
+	const now = new Date().toISOString()
 	const row = await db
 		.prepare(
 			`INSERT INTO app_push_devices
@@ -92,7 +92,7 @@ export async function listAppPushDevices(
 
 export async function setAppPushDeviceEnabled(
 	db: D1Database,
-	input: { userId: string; id: string; enabled: boolean; now?: Date },
+	input: { userId: string; id: string; enabled: boolean },
 ): Promise<boolean> {
 	const result = await db
 		.prepare(
@@ -101,7 +101,7 @@ export async function setAppPushDeviceEnabled(
 		)
 		.bind(
 			input.enabled ? 1 : 0,
-			(input.now ?? new Date()).toISOString(),
+			new Date().toISOString(),
 			input.id,
 			input.userId,
 		)

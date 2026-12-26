@@ -114,10 +114,6 @@ export class RetainedByteBudget {
 	private usedBytes = 0
 	private clock = 0
 
-	get retainedBytes() {
-		return this.usedBytes
-	}
-
 	/** @internal */
 	tick() {
 		this.clock += 1

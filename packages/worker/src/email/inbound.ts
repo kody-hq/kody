@@ -45,7 +45,6 @@ import {
 } from './platform-address.ts'
 import {
 	scheduleInboundReceivedTerminalWork,
-	scheduleInboundRejectedTerminalWork,
 	type InboundMailboxEnv,
 } from './inbound-mailbox.ts'
 import { classifyInboundStorageFailure } from './inbound-storage-retry.ts'
@@ -244,15 +243,15 @@ export async function handleInboundEmail(
 
 async function routeInboundEmail(
 	message: ForwardableEmailMessage,
-	inputEnv: InboundEmailEnv,
+	env: InboundEmailEnv,
 	ctx?: ExecutionContext,
 ) {
 	// Inbound accepts the canonical domains plus any LEGACY_*_EMAIL_DOMAINS;
 	// mail on those addresses resolves to the same inboxes. Outbound
 	// (senders, alert lanes) always uses the canonical domains only.
-	const acceptedUserDomains = getAcceptedUserEmailDomains(inputEnv)
-	const acceptedSystemDomains = getAcceptedSystemEmailDomains(inputEnv)
-	const systemDomain = getSystemEmailDomain(inputEnv)
+	const acceptedUserDomains = getAcceptedUserEmailDomains(env)
+	const acceptedSystemDomains = getAcceptedSystemEmailDomains(env)
+	const systemDomain = getSystemEmailDomain(env)
 	const route = resolveInboundMailboxRoute({
 		envelopeTo: message.to,
 		acceptedUserDomains,
@@ -266,7 +265,7 @@ async function routeInboundEmail(
 		case 'system':
 			await handleSystemInboundEmail({
 				message,
-				env: inputEnv,
+				env,
 				recipient: route.recipient,
 				localPart: route.localBase,
 				// Replies and threading always use the canonical system domain,
@@ -295,11 +294,6 @@ async function routeInboundEmail(
 		message.setReject('Email routing is not configured.')
 		return
 	}
-	const env = {
-		...inputEnv,
-		APP_DB: inputEnv.APP_DB,
-	}
-
 	const identity = await findPublicOwnerIdentityByHandle({
 		db: env.APP_DB,
 		handle: localPart,
@@ -606,7 +600,6 @@ async function routeInboundEmail(
 						'email_receives_per_day',
 					)
 					const receivesToday = await readUserInboundReceiveCount({
-						db: env.APP_DB,
 						env,
 						userId,
 						day: userInboundQuotaDay(quotaNow),
@@ -690,12 +683,6 @@ async function routeInboundEmail(
 				message.setReject(
 					claimedDelivery.rejectionReason ?? 'Failed to parse inbound email.',
 				)
-				await scheduleInboundRejectedTerminalWork({
-					env,
-					userId,
-					deliveryId: claimedDelivery.deliveryId,
-					ctx,
-				})
 				return
 			}
 			if (claimedDelivery.state === 'received') {
@@ -738,12 +725,6 @@ async function routeInboundEmail(
 				})
 				if (!rejected) return
 				await recordReceiveUsage({ outcome: 'error' })
-				await scheduleInboundRejectedTerminalWork({
-					env,
-					userId,
-					deliveryId: claimedDelivery.deliveryId,
-					ctx,
-				})
 				return
 			}
 			const storageClaim = await authority.claimStorage(

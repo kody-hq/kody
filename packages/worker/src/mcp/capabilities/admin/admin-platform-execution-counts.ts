@@ -100,9 +100,6 @@ export const adminPlatformExecutionCountsCapability = defineDomainCapability(
 			'metrics',
 			'counter',
 		],
-		readOnly: true,
-		idempotent: true,
-		destructive: false,
 		inputSchema,
 		outputSchema,
 		async handler(args, ctx) {

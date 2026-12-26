@@ -29,11 +29,11 @@ type OnboardingEnv = {
 }
 
 /**
- * Unique inbound MCP OAuth clients. Two grants for the same `clientId`
- * count as one host. Listing failures treat the user as still needing
- * onboarding so the banner stays available.
+ * True when the user has at least one inbound MCP OAuth grant (an AI host
+ * authorized against this account). Listing failures treat the user as still
+ * needing onboarding so the banner stays available.
  */
-async function countUniqueMcpOAuthClients(
+export async function userHasMcpOAuthGrants(
 	env: OnboardingEnv,
 	stableUserId: OwnerId,
 ) {
@@ -41,23 +41,7 @@ async function countUniqueMcpOAuthClients(
 		env.OAUTH_PROVIDER,
 		stableUserId,
 	)
-	return state.uniqueClientCount
-}
-
-/** Unique inbound MCP OAuth clients. Same as `countUniqueMcpOAuthClients`. */
-async function countMcpOAuthGrants(env: OnboardingEnv, stableUserId: OwnerId) {
-	return countUniqueMcpOAuthClients(env, stableUserId)
-}
-
-/**
- * True when the user has at least one inbound MCP OAuth grant (an AI host
- * authorized against this account).
- */
-export async function userHasMcpOAuthGrants(
-	env: OnboardingEnv,
-	stableUserId: OwnerId,
-) {
-	return (await countMcpOAuthGrants(env, stableUserId)) > 0
+	return state.uniqueClientCount > 0
 }
 
 export function loadPublicOnboardingData(input: {

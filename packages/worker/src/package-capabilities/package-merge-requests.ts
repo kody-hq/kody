@@ -469,8 +469,11 @@ async function loadPackageAccess(input: {
 	return { savedPackage, viewer, orgBinding, request }
 }
 
-async function sourceGitForSourceId(input: { env: Env; sourceId: string }) {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
+	const source = await getEntitySourceById(
+		input.env.APP_DB,
+		input.package.sourceId,
+	)
 	if (!source) {
 		throw new PackageMergeRequestError('Package source not found.', 'not_found')
 	}
@@ -507,13 +510,6 @@ async function sourceGitForSourceId(input: { env: Env; sourceId: string }) {
 		)
 	}
 	return { source, repo, info, token: token.plaintext, head }
-}
-
-async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
-	return sourceGitForSourceId({
-		env: input.env,
-		sourceId: input.package.sourceId,
-	})
 }
 
 async function liveRequest(input: {

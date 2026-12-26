@@ -38,16 +38,6 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export {
-	claimSystemInboundSubscriptionEffect,
-	completeSystemInboundSubscriptionEffect,
-	failSystemInboundSubscriptionEffect,
-	listDueSystemInboundEffects,
-	listSystemInboundUsageRows,
-	recordSystemInboundUsageEffect,
-} from './system-inbound-effect-store.ts'
-export { recordBoundedSystemEmailRejection } from './system-inbound-rejection-store.ts'
-
 const staleBatchSize = 20
 
 type DeliveryRow = {
@@ -174,7 +164,6 @@ export async function claimSystemInboundDeliveryWindow(input: {
 	try {
 		await commitSystemInboundEventMutation({
 			db: input.db,
-			eventId: pointerId,
 			dedicated: input.db
 				.prepare(
 					`INSERT INTO system_email_delivery_events (
@@ -267,7 +256,6 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 	try {
 		await commitSystemInboundEventMutation({
 			db: input.db,
-			eventId: input.delivery.deliveryId,
 			before: [
 				input.db
 					.prepare(
@@ -386,7 +374,6 @@ export async function claimSystemInboundDeliveryStorage(input: {
 	).toISOString()
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.delivery.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -461,7 +448,6 @@ export async function releaseSystemInboundDeliveryStorage(input: {
 	if (!input.delivery.storageLease) return
 	await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.delivery.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -502,7 +488,6 @@ export async function markSystemInboundDeliveryRejected(input: {
 	const expectedLease = input.delivery.storageLease ?? null
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.delivery.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -576,7 +561,6 @@ export async function markSystemInboundDeliveryReceived(input: {
 	const now = new Date().toISOString()
 	const { dedicatedResult } = await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.delivery.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -629,7 +613,6 @@ export async function pruneSystemExpiredInboundDedupePointers(input: {
 	const ids = (rows.results ?? []).map((row) => row.id)
 	if (ids.length === 0) return 0
 	const mutations = ids.map((id) => ({
-		eventId: id,
 		dedicated: input.db
 			.prepare(
 				`DELETE FROM system_email_delivery_events
@@ -666,7 +649,6 @@ async function deferSystemReconciliation(input: {
 	).toISOString()
 	await commitSystemInboundEventMutation({
 		db: input.db,
-		eventId: input.deliveryId,
 		dedicated: input.db
 			.prepare(
 				`UPDATE system_email_delivery_events
@@ -866,7 +848,6 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		const cleanupLease = crypto.randomUUID()
 		const { dedicatedResult } = await commitSystemInboundEventMutation({
 			db: input.db,
-			eventId: delivery.deliveryId,
 			dedicated: input.db
 				.prepare(
 					`UPDATE system_email_delivery_events
@@ -926,7 +907,6 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		).toISOString()
 		await commitSystemInboundEventMutation({
 			db: input.db,
-			eventId: delivery.deliveryId,
 			dedicated: input.db
 				.prepare(
 					`UPDATE system_email_delivery_events

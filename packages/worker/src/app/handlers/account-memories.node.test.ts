@@ -143,14 +143,14 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 
 const env = { APP_DB: {} as D1Database } as Env
 
-function createClient(
-	createHandler: typeof testAccountMemoriesApiHandler,
-	path: string,
-) {
-	const { execute } = createHandler(env)
+function createClient() {
+	const { execute } = testAccountMemoriesApiHandler(env)
 	return (search = '', init?: RequestInit) =>
 		execute({
-			request: new Request(`https://example.com${path}${search}`, init),
+			request: new Request(
+				`https://example.com/account/memories.json${search}`,
+				init,
+			),
 			params: {},
 		} as never)
 }
@@ -162,10 +162,7 @@ const postJson = (body: Record<string, unknown>): RequestInit => ({
 })
 
 test('memories API lists, filters, and selects user-scoped memories', async () => {
-	const request = createClient(
-		testAccountMemoriesApiHandler,
-		'/account/memories.json',
-	)
+	const request = createClient()
 
 	const listResponse = await request()
 	expect(listResponse.status).toBe(200)
@@ -241,10 +238,7 @@ test('memories API lists, filters, and selects user-scoped memories', async () =
 })
 
 test('memories API soft/force deletes and rejects invalid delete requests', async () => {
-	const request = createClient(
-		testAccountMemoriesApiHandler,
-		'/account/memories.json',
-	)
+	const request = createClient()
 
 	for (const force of [false, true]) {
 		const response = await request(
@@ -291,10 +285,7 @@ test('memories export supports authenticated HEAD without a response body', asyn
 })
 
 test('memories export downloads the signed-in user memories as JSON', async () => {
-	const request = createExportClient(
-		createAccountMemoriesExportHandler,
-		'/account/memories-export.json',
-	)
+	const request = createExportClient()
 
 	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null as never)
 	expect((await request()).status).toBe(401)
@@ -385,23 +376,20 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 	expect((await request('', { method: 'POST' })).status).toBe(405)
 })
 
-function createExportClient(
-	createHandler: typeof createAccountMemoriesExportHandler,
-	path: string,
-) {
-	const handler = createHandler(env)
+function createExportClient() {
+	const handler = createAccountMemoriesExportHandler(env)
 	return (search = '', init?: RequestInit) =>
 		handler({
-			request: new Request(`https://example.com${path}${search}`, init),
+			request: new Request(
+				`https://example.com/account/memories-export.json${search}`,
+				init,
+			),
 			params: {},
 		} as never)
 }
 
 test('accepted memory deletion does not depend on listing memories', async () => {
-	const request = createClient(
-		testAccountMemoriesApiHandler,
-		'/account/memories.json',
-	)
+	const request = createClient()
 	const original = mockModule.listMemoriesByUserId.getMockImplementation()
 	mockModule.listMemoriesByUserId.mockRejectedValue(
 		new Error('Page unavailable'),
@@ -425,10 +413,7 @@ test('accepted memory deletion does not depend on listing memories', async () =>
 })
 
 test('memories download rejects invalid, missing, and grant-only explicit org scopes before querying memories', async () => {
-	const request = createExportClient(
-		createAccountMemoriesExportHandler,
-		'/account/memories-export.json',
-	)
+	const request = createExportClient()
 	for (const binding of [
 		null,
 		{ org: { id: 'org-team', slug: 'team' }, role: null },
@@ -443,10 +428,7 @@ test('memories download rejects invalid, missing, and grant-only explicit org sc
 	expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
 })
 test('team-org memory page lists only legacy rows the caller may read', async () => {
-	const request = createClient(
-		testAccountMemoriesApiHandler,
-		'/account/memories.json',
-	)
+	const request = createClient()
 	const user = await mockModule.readAuthenticatedAppUser(
 		new Request('https://example.com/'),
 		env,
@@ -510,10 +492,7 @@ test('memories download denies a team-org member without memory:read before quer
 	})
 	memoryReadScope.mockClear()
 	mockModule.listMemoriesByUserIdPage.mockClear()
-	const request = createExportClient(
-		createAccountMemoriesExportHandler,
-		'/account/memories-export.json',
-	)
+	const request = createExportClient()
 	expect((await request('?org=%20TEAM%20&includeDeleted=true')).status).toBe(
 		404,
 	)
@@ -551,10 +530,7 @@ test('memories download exports only team-org legacy rows the caller may read', 
 			user_id: 'org-team' as OwnerId,
 		},
 	])
-	const request = createExportClient(
-		createAccountMemoriesExportHandler,
-		'/account/memories-export.json',
-	)
+	const request = createExportClient()
 	const response = await request('?org=team&includeDeleted=true')
 	expect(response.status).toBe(200)
 	expect(mockModule.listMemoriesByUserIdPage).toHaveBeenLastCalledWith(

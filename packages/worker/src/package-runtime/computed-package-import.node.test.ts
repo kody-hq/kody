@@ -3,8 +3,8 @@ import { expect, test } from 'vitest'
 import {
 	buildComputedPackageImportCallBundle,
 	computedPackageImportCallEntryPath,
-	resolveComputedPackageImportArtifact,
 } from './computed-package-import.ts'
+import { resolveCurrentDynamicPackageArtifact } from './module-graph-hydration.ts'
 
 test('buildComputedPackageImportCallBundle wraps the importable main with a callable entry and grants the callee', () => {
 	const bundle = buildComputedPackageImportCallBundle({
@@ -48,9 +48,9 @@ test('buildComputedPackageImportCallBundle wraps the importable main with a call
 	])
 })
 
-test('resolveComputedPackageImportArtifact denies sealed ./secretProvider exports before source load', async () => {
+test('resolveCurrentDynamicPackageArtifact denies sealed ./secretProvider exports before source load', async () => {
 	await expect(
-		resolveComputedPackageImportArtifact({
+		resolveCurrentDynamicPackageArtifact({
 			env: {} as Env,
 			baseUrl: 'https://kody.dev',
 			userId: ownerIdFromStored('user-1'),

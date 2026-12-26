@@ -217,12 +217,6 @@ async function call(
 
 beforeEach(async () => {
 	vi.clearAllMocks()
-	mocks.loadAccountUsageData.mockImplementation(
-		async (input: Record<string, unknown>) => ({
-			ok: true,
-			org: input.org,
-		}),
-	)
 	await seed()
 	signInAs('ada')
 })

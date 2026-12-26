@@ -156,14 +156,6 @@ const searchOutputSchema = z.object({
 		),
 })
 
-function normalizeLimit(
-	limit: number | undefined,
-	fallback = defaultSearchLimit,
-) {
-	if (!limit) return fallback
-	return Math.max(1, Math.min(Math.floor(limit), maxSearchLimit))
-}
-
 export const searchCapability = defineDomainCapability(
 	capabilityDomainNames.meta,
 	{
@@ -215,17 +207,7 @@ export const searchCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: searchOutputSchema,
-		async handler(
-			args: {
-				query?: string
-				domain?: string
-				limit?: number
-				conversationId?: string
-				memoryContext?: z.infer<typeof memoryContextInputField>
-				includeHiddenPackages?: boolean
-			},
-			ctx: CapabilityContext,
-		) {
+		async handler(args, ctx: CapabilityContext) {
 			const query = args.query?.trim() ?? ''
 			const domainFilter = args.domain?.trim() || undefined
 			const conversationId = resolveConversationId(args.conversationId)
@@ -247,10 +229,11 @@ export const searchCapability = defineDomainCapability(
 					conversationId,
 					query,
 					...(args.query !== undefined ? { memoryQuery: args.query } : {}),
-					limit: normalizeLimit(
-						args.limit,
-						domainFilter && !query ? domainBrowseDefaultLimit : undefined,
-					),
+					limit:
+						args.limit ??
+						(domainFilter && !query
+							? domainBrowseDefaultLimit
+							: defaultSearchLimit),
 					userId,
 					includeHiddenPackages,
 					memoryContext: args.memoryContext,

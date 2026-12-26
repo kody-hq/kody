@@ -14,15 +14,10 @@ type UsageDbInput = {
 	email: string
 	plan: string
 	stripePlan?: string | null
-	entitlementLadder?: string | null
 	stripeCustomerId?: string | null
 	packageCount?: number
 	uniqueWorkerDays?: number
-	durableObjectRowsRead?: number
-	activity?: Record<string, number>
 	creditsEligible?: boolean
-	/** Admin-set wallet eligibility; never written by Stripe. */
-	adminCreditsEligible?: boolean
 	creditBalanceMicroUsd?: number
 	giftExpiresAt?: string
 }
@@ -32,10 +27,9 @@ function createUsageTestDb(
 	stableUserId: string,
 	counters: { creditWalletQueries: number } = { creditWalletQueries: 0 },
 ) {
-	const rollups = [
-		['dynamic_worker_day', input.uniqueWorkerDays ?? 0],
-		['durable_object_rows_read', input.durableObjectRowsRead ?? 0],
-	].filter(([, count]) => Number(count) > 0)
+	const rollups = [['dynamic_worker_day', input.uniqueWorkerDays ?? 0]].filter(
+		([, count]) => Number(count) > 0,
+	)
 	return {
 		counters,
 		prepare(query: string) {
@@ -50,9 +44,9 @@ function createUsageTestDb(
 							id: input.userId,
 							plan: input.plan,
 							stripe_plan: input.stripePlan ?? null,
-							entitlement_ladder: input.entitlementLadder ?? 'public',
+							entitlement_ladder: 'public',
 							stripe_credits_eligible: input.creditsEligible ? 1 : 0,
-							admin_credits_eligible: input.adminCreditsEligible ? 1 : 0,
+							admin_credits_eligible: 0,
 							second_agent_standard_gift_expires_at:
 								input.giftExpiresAt ?? null,
 							referral_standard_credit_expires_at: null,
@@ -73,9 +67,9 @@ function createUsageTestDb(
 							display_name: 'Acme',
 							plan: input.plan,
 							stripe_plan: input.stripePlan ?? null,
-							entitlement_ladder: input.entitlementLadder ?? 'public',
+							entitlement_ladder: 'public',
 							stripe_credits_eligible: input.creditsEligible ? 1 : 0,
-							admin_credits_eligible: input.adminCreditsEligible ? 1 : 0,
+							admin_credits_eligible: 0,
 							second_agent_standard_gift_expires_at: null,
 							referral_standard_credit_expires_at: null,
 							stripe_customer_id: input.stripeCustomerId ?? null,
@@ -102,9 +96,10 @@ function createUsageTestDb(
 					}
 					if (!normalized.includes('from usage_rollups')) return { results: [] }
 					return {
-						results: [...rollups, ...Object.entries(input.activity ?? {})].map(
-							([metric, event_count]) => ({ metric, event_count }),
-						),
+						results: rollups.map(([metric, event_count]) => ({
+							metric,
+							event_count,
+						})),
 					}
 				},
 			}

@@ -1,8 +1,6 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -34,23 +32,8 @@ const { adminSystemEmailSendCapability } =
 	await import('./admin-system-email-send.ts')
 
 function createAdminCtx(roles: Array<string> = ['admin']) {
-	const auditSqlite = new DatabaseSync(':memory:')
-	auditSqlite.exec(`
-		CREATE TABLE audit_events (
-			id INTEGER PRIMARY KEY,
-			category TEXT NOT NULL,
-			action TEXT NOT NULL,
-			result TEXT NOT NULL,
-			email_hash TEXT,
-			ip_hash TEXT,
-			client_id TEXT,
-			path TEXT,
-			reason TEXT,
-			timestamp TEXT NOT NULL
-		);
-	`)
 	return {
-		env: { AUDIT_DB: createD1FromSqlite(auditSqlite) } as Env,
+		env: {} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -68,7 +51,6 @@ function createAdminCtx(roles: Array<string> = ['admin']) {
 
 test('adminSystemEmailSend is admin-gated, validates input, and audits a redacted send', async () => {
 	const ctx = createAdminCtx()
-	mockModule.sendSystemEmail.mockClear()
 	await expect(
 		adminSystemEmailSendCapability.handler(
 			{

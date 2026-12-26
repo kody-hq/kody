@@ -3,25 +3,25 @@ import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
+import { Mailbox } from './mailbox-do.ts'
 import {
 	computeMailboxRetentionReschedule,
-	Mailbox,
-	mailboxDeliveryEventRetentionDays,
-	mailboxMessageRetentionDays,
-	mailboxRetentionContinuationDelayMs,
-	mailboxRetentionRetryDelayMs,
-	selectMailboxRetentionWriteAlarm,
-} from './mailbox-do.ts'
-import {
 	deleteMailboxRetentionCandidate,
 	enforceMailboxRetention,
 	selectMailboxRetentionCandidate,
+	selectMailboxRetentionWriteAlarm,
 	type MailboxRetentionMessageDeleteResult,
 } from './mailbox-retention.ts'
 import { MailboxStore } from './mailbox-store.ts'
 import { upsertMailboxProviderIndexRepair } from './mailbox-provider-index-repair.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'
-import { mailboxRetentionAlarmSkewMs } from './mailbox-types.ts'
+import {
+	mailboxDeliveryEventRetentionDays,
+	mailboxMessageRetentionDays,
+	mailboxRetentionAlarmSkewMs,
+	mailboxRetentionContinuationDelayMs,
+	mailboxRetentionRetryDelayMs,
+} from './mailbox-types.ts'
 import {
 	assertMailboxThrows,
 	baseAttachment,

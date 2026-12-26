@@ -1,9 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	webhookDefaultRateLimitPerMinute as defaultRateLimitPerMinute,
-	type WebhookFormFields,
-	type WebhookSignedPayload,
-} from '#worker/package-registry/types.ts'
+import { webhookDefaultRateLimitPerMinute as defaultRateLimitPerMinute } from '#worker/package-registry/types.ts'
 
 export type WebhookHmacAlgorithm = 'hmac-sha256' | 'hmac-sha1'
 
@@ -14,20 +10,6 @@ export type WebhookTimestampFormat =
 	| 'unix-millis'
 	| 'iso-8601'
 	| 'stripe-signature'
-
-export type WebhookVerificationConfig = {
-	type: WebhookHmacAlgorithm
-	header: string
-	/**
-	 * Optional credential need for a provider-issued signing secret. Omit for
-	 * package-owned HMAC minted onto the webhook endpoint record.
-	 */
-	secretName?: string
-	encoding: WebhookSignatureEncoding
-	prefix?: string
-	signedPayload?: WebhookSignedPayload
-	formFields?: WebhookFormFields
-}
 
 export const webhookDefaultReplayToleranceSeconds = 300
 

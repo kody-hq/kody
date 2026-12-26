@@ -1188,7 +1188,6 @@ async function runExternalPublishAttempt(input: {
 	ownerEmail: string
 	expectedPackageScope: string
 	packageId: string
-	packageDisplayName: string
 	kodyId: string
 	name: string
 	hasApp: boolean
@@ -2137,7 +2136,6 @@ export const publishExternalPushCapability = defineDomainCapability(
 				ownerEmail: owner.ownerEmail,
 				expectedPackageScope,
 				packageId,
-				packageDisplayName: name,
 				kodyId,
 				name,
 				hasApp,

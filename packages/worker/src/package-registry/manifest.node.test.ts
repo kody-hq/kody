@@ -5,7 +5,6 @@ import {
 	webhookSignedPayloadValues,
 } from '@kody-internal/shared/webhook-signed-payload.ts'
 import type { PackageWebhookListItem } from '#universal/loader-data.ts'
-import type { WebhookVerificationConfig } from '#worker/webhooks/types.ts'
 import {
 	buildPackageSearchProjection,
 	getPackageAppAssetsDeclaration,
@@ -67,9 +66,6 @@ test('manifest and public webhook verification share the signed payload enum and
 		{ type: 'hmac-sha1' | 'hmac-sha256' }
 	>
 	expectTypeOf<LoaderHmac['signedPayload']>().toEqualTypeOf<
-		WebhookSignedPayload | undefined
-	>()
-	expectTypeOf<WebhookVerificationConfig['signedPayload']>().toEqualTypeOf<
 		WebhookSignedPayload | undefined
 	>()
 })

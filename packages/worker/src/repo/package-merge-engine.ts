@@ -416,13 +416,6 @@ export async function runPackageMergeEngine(input: {
 			current_base_commit: currentBaseCommit,
 		}
 	}
-	if (!candidateCommit && !currentBaseCommit) {
-		return {
-			status: 'stale',
-			current_branch_commit: currentBranchCommit,
-			current_base_commit: null,
-		}
-	}
 	if (candidateCommit && currentBaseCommit === request.expectedBaseCommit) {
 		await deletePackageSourceBranch({
 			env: input.env,

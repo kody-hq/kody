@@ -689,10 +689,6 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		).rejects.toThrow(
 			'a staged dependency changed revision between builds. No fingerprint was issued.',
 		)
-		if (process.env['KODY_PROFILE_TRANSFER'])
-			process.stdout.write(
-				`transfer fixture timings ${JSON.stringify(result.timings?.map(({ phase, elapsed_ms }) => [phase, elapsed_ms]))}\n`,
-			)
 	} finally {
 		buildCheck.mockReset()
 		if (previousBuild) buildCheck.mockImplementation(previousBuild)

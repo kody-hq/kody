@@ -76,7 +76,6 @@ vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
-	buildKodyFns: async () => ({}),
 	createWorkflowTools: () => ({ create: async () => null }),
 	buildKodyToolContext: async (
 		_env: unknown,

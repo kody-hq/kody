@@ -3,7 +3,7 @@ import type {
 	PackageInvokeCheckResult,
 	PackageInvokeContract,
 	PackageInvokeInput,
-} from '#mcp/run-kody-registry.ts'
+} from '#mcp/runtime-helper-manifest.ts'
 import type { PackageExportProjection } from '#worker/package-registry/manifest.ts'
 import { normalizeExportName } from './common.ts'
 import {

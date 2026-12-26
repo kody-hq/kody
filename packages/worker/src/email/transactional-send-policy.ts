@@ -84,13 +84,11 @@ export const holdableTransactionalEmailKinds = [
 ] as const
 
 const essentialKindSet = new Set<string>(essentialTransactionalEmailKinds)
-const holdableKindSet = new Set<string>(holdableTransactionalEmailKinds)
 
 export function categoryForTransactionalEmailKind(
 	kind: string,
 ): TransactionalEmailCategory {
 	if (essentialKindSet.has(kind)) return 'essential'
-	if (holdableKindSet.has(kind)) return 'holdable'
 	// Unknown kinds fail closed as holdable so a new campaign cannot bypass
 	// the provider hold by accident.
 	return 'holdable'

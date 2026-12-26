@@ -19,16 +19,11 @@ import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (...args: Array<unknown>) =>
 		mocks.readAuthenticatedAppUser(...args),
-}))
-vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: (...args: Array<unknown>) =>
-		mocks.requireAuthenticatedPageUser(...args),
 }))
 
 const {
@@ -147,12 +142,10 @@ async function signIn(person: Person, request: Request) {
 		}),
 	} as AuthenticatedAppUser
 	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
-	mocks.requireAuthenticatedPageUser.mockResolvedValue(user)
 }
 
 beforeEach(async () => {
 	mocks.readAuthenticatedAppUser.mockReset()
-	mocks.requireAuthenticatedPageUser.mockReset()
 	await seed()
 })
 

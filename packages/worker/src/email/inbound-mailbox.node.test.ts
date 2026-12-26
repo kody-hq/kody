@@ -11,10 +11,8 @@ vi.mock('./inbound-effects.ts', () => ({
 	processInboundDeliveryEffects: mocks.processInboundDeliveryEffects,
 }))
 
-const {
-	scheduleInboundReceivedTerminalWork,
-	scheduleInboundRejectedTerminalWork,
-} = await import('./inbound-mailbox.ts')
+const { scheduleInboundReceivedTerminalWork } =
+	await import('./inbound-mailbox.ts')
 
 function createCapturedWaitUntilContext() {
 	const waitUntilPromises: Array<Promise<unknown>> = []
@@ -27,7 +25,7 @@ function createCapturedWaitUntilContext() {
 	return { ctx, waitUntilPromises }
 }
 
-test('received terminal work contains effect failures and rejected terminal work is already durable', async () => {
+test('received terminal work contains effect failures', async () => {
 	consoleError.mockImplementation(() => {})
 	mocks.processInboundDeliveryEffects.mockRejectedValueOnce(
 		new Error('effects exploded'),
@@ -45,16 +43,7 @@ test('received terminal work contains effect failures and rejected terminal work
 		ctx,
 		logLabel: 'Inbound email effect dispatch failed',
 	})
-	await scheduleInboundRejectedTerminalWork({
-		env,
-		userId: ownerIdFromStored('user-2'),
-		deliveryId: 'delivery-3',
-		ctx,
-	})
-	await expect(Promise.all(waitUntilPromises)).resolves.toEqual([
-		undefined,
-		undefined,
-	])
+	await expect(Promise.all(waitUntilPromises)).resolves.toEqual([undefined])
 
 	expect(consoleError).toHaveBeenCalledWith(
 		'Inbound email effect dispatch failed',
@@ -63,7 +52,7 @@ test('received terminal work contains effect failures and rejected terminal work
 	expect(mocks.processInboundDeliveryEffects).toHaveBeenCalledTimes(1)
 })
 
-test('received and rejected coordinators skip system:email', async () => {
+test('received terminal work skips system:email', async () => {
 	const env = {} as Parameters<
 		typeof scheduleInboundReceivedTerminalWork
 	>[0]['env']
@@ -73,11 +62,6 @@ test('received and rejected coordinators skip system:email', async () => {
 		messageId: 'message-system',
 		deliveryId: 'delivery-system',
 		logLabel: 'System should not run',
-	})
-	await scheduleInboundRejectedTerminalWork({
-		env,
-		userId: systemEmailOwnerId,
-		deliveryId: 'delivery-system',
 	})
 
 	expect(mocks.processInboundDeliveryEffects).not.toHaveBeenCalled()

@@ -75,7 +75,6 @@ type CapabilitySummaryRow = {
 }
 
 type CapabilityDetailRow = CapabilitySummaryRow & {
-	description: string
 	keywords: Array<string>
 	readOnly: boolean
 	idempotent: boolean
@@ -109,7 +108,6 @@ function toSummary(spec: CapabilitySpec): CapabilitySummaryRow {
 function toDetail(spec: CapabilitySpec): CapabilityDetailRow {
 	const row: CapabilityDetailRow = {
 		...toSummary(spec),
-		description: spec.description,
 		keywords: spec.keywords,
 		readOnly: spec.readOnly,
 		idempotent: spec.idempotent,
@@ -118,9 +116,6 @@ function toDetail(spec: CapabilitySpec): CapabilityDetailRow {
 		...(spec.outputTypeDefinition
 			? { outputTypeDefinition: spec.outputTypeDefinition }
 			: {}),
-	}
-	if (!spec.inputSchema) {
-		row.inputFields = spec.inputFields
 	}
 	if (!spec.outputSchema) {
 		row.outputFields = spec.outputFields

@@ -8,7 +8,7 @@ import {
 	parseStripePlanName,
 	resolveEntitlementLimits,
 } from '#universal/plans.ts'
-import { countDistinctInboundClientIds } from './campaign-inbound-clients.ts'
+import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import {
 	usageCampaignLimitAwareThreshold,
 	usageCampaignStrongUseActiveMs,
@@ -106,7 +106,11 @@ export function isStrongRecentUse(input: {
 
 async function countDistinctInboundClients(env: Env, userId: OwnerId) {
 	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
-	return countDistinctInboundClientIds(helpers, userId)
+	const state = await loadInboundMcpConnectionState(helpers, userId)
+	return {
+		uniqueClientCount: state.uniqueClientCount,
+		listingFailed: state.listingFailed === true,
+	}
 }
 
 async function readJobActivity(env: Env, userId: string) {

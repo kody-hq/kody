@@ -6,8 +6,6 @@ import {
 } from '#worker/execution-contexts/routing.ts'
 import type { RunLocation } from '#universal/run-locations.ts'
 
-export type { RunLocation }
-
 /** Run metadata key the CLI stamps on `kody execute` runs. */
 const localExecuteRanOnMetadataKey = 'ranOn'
 

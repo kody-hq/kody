@@ -575,57 +575,6 @@ export const repoRunChecksOutputSchema = z.object({
 		),
 })
 
-type RepoManifestSummaryInput = {
-	name?: unknown
-	title?: unknown
-	description?: unknown
-	kody?: {
-		id?: unknown
-		description?: unknown
-		app?: unknown
-	}
-}
-
-type RepoManifestSummary = {
-	name: string
-	kody_id: string
-	description: string
-	has_app: boolean
-}
-
-export function normalizeRepoManifestSummary(manifest: null): null
-export function normalizeRepoManifestSummary(
-	manifest: RepoManifestSummaryInput,
-): RepoManifestSummary
-export function normalizeRepoManifestSummary(
-	manifest: RepoManifestSummaryInput | null,
-): RepoManifestSummary | null
-export function normalizeRepoManifestSummary(
-	manifest: RepoManifestSummaryInput | null,
-): RepoManifestSummary | null {
-	if (manifest == null) return null
-	const packageName =
-		typeof manifest.name === 'string'
-			? manifest.name
-			: typeof manifest.title === 'string'
-				? manifest.title
-				: 'package'
-	const kodyId =
-		typeof manifest.kody?.id === 'string' ? manifest.kody.id : packageName
-	const description =
-		typeof manifest.kody?.description === 'string'
-			? manifest.kody.description
-			: typeof manifest.description === 'string'
-				? manifest.description
-				: ''
-	return {
-		name: packageName,
-		kody_id: kodyId,
-		description,
-		has_app: manifest.kody?.app !== undefined,
-	}
-}
-
 export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 	z.object({
 		status: z.literal('ok'),

@@ -72,12 +72,7 @@ export function createDetachableAbortSignal(
 	let detached = false
 	const forward = () => {
 		if (detached || controller.signal.aborted) return
-		const reason: unknown = upstream.reason
-		if (reason === undefined) {
-			controller.abort()
-			return
-		}
-		controller.abort(reason)
+		controller.abort(upstream.reason)
 	}
 	if (upstream.aborted) forward()
 	else upstream.addEventListener('abort', forward)

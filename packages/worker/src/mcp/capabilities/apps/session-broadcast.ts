@@ -32,24 +32,9 @@ export const sessionBroadcastCapability = defineDomainCapability(
 				topic: args.topic ?? null,
 				facet: args.facet ?? null,
 			})
-			const normalizedResult =
-				result && typeof result === 'object'
-					? (result as {
-							deliveredCount?: number
-							sessionIds?: Array<unknown>
-						})
-					: null
 			return {
-				delivered_count:
-					typeof normalizedResult?.deliveredCount === 'number'
-						? normalizedResult.deliveredCount
-						: 0,
-				session_ids: Array.isArray(normalizedResult?.sessionIds)
-					? normalizedResult.sessionIds.filter(
-							(value): value is string =>
-								typeof value === 'string' && value.trim().length > 0,
-						)
-					: [],
+				delivered_count: result.deliveredCount,
+				session_ids: result.sessionIds,
 			}
 		},
 	},

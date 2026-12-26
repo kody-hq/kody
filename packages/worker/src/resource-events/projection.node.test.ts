@@ -192,7 +192,7 @@ test('grants update the granted resource kind only', () => {
 	).toBeNull()
 })
 
-test('the envelope hides the actor unless one is passed', () => {
+test('the envelope carries no actor', () => {
 	const projection = projectResourceChange(
 		row('credential.created', { name: 'Mail', credentialKind: 'connection' }),
 	)!
@@ -217,14 +217,4 @@ test('the envelope hides the actor unless one is passed', () => {
 		occurred_at: '2026-01-01T00:00:00.000Z',
 	})
 	expect(JSON.stringify(event)).not.toContain('resource-1')
-	expect(
-		buildResourceChangeEvent({
-			projection,
-			name: 'Mail',
-			orgSlug: 'acme',
-			occurredAt: '2026-01-01T00:00:00.000Z',
-			eventId: 'event-1',
-			actor: { kind: 'person', username: 'pat' },
-		}).actor,
-	).toEqual({ kind: 'person', username: 'pat' })
 })

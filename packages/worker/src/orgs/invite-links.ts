@@ -70,8 +70,6 @@ export type InviteLinkTarget =
 			preset: InviteLinkResourcePreset
 	  }
 
-export type InviteLinkKind = InviteLinkTarget['kind']
-
 export type StoredInviteLink = {
 	id: string
 	orgId: string

@@ -1,15 +1,16 @@
 import { applyPatch, parsePatch } from 'diff'
 import { expect, test } from 'vitest'
 import {
-	parseGitDiffHeaders,
 	resolveUnifiedDiffFileNames,
 	splitUnifiedDiffSections,
 	stripUnifiedDiffPath,
 } from './unified-diff-paths.ts'
 
-test('parseGitDiffHeaders reads unquoted, quoted, rename, and multi-file paths', () => {
+test('splitUnifiedDiffSections reads headers from unquoted, quoted, rename, and multi-file paths', () => {
+	const readHeaders = (patch: string) =>
+		splitUnifiedDiffSections(patch).map((section) => section.header)
 	expect(
-		parseGitDiffHeaders(`diff --git a/foo.ts b/foo.ts
+		readHeaders(`diff --git a/foo.ts b/foo.ts
 index 111..222 100644
 @@ -1 +1 @@
 -a
@@ -18,19 +19,19 @@ index 111..222 100644
 	).toEqual([{ oldFileName: 'a/foo.ts', newFileName: 'b/foo.ts' }])
 
 	expect(
-		parseGitDiffHeaders(
+		readHeaders(
 			`diff --git "a/foo bar.ts" "b/foo bar.ts"\n@@ -1 +1 @@\n-a\n+b\n`,
 		),
 	).toEqual([{ oldFileName: 'a/foo bar.ts', newFileName: 'b/foo bar.ts' }])
 
 	expect(
-		parseGitDiffHeaders(
+		readHeaders(
 			`diff --git "a/foo\\"bar.ts" "b/foo\\"bar.ts"\n@@ -1 +1 @@\n-a\n+b\n`,
 		),
 	).toEqual([{ oldFileName: 'a/foo"bar.ts', newFileName: 'b/foo"bar.ts' }])
 
 	expect(
-		parseGitDiffHeaders(`diff --git a/old.ts b/new.ts
+		readHeaders(`diff --git a/old.ts b/new.ts
 similarity index 100%
 rename from old.ts
 rename to new.ts
@@ -38,7 +39,7 @@ rename to new.ts
 	).toEqual([{ oldFileName: 'a/old.ts', newFileName: 'b/new.ts' }])
 
 	expect(
-		parseGitDiffHeaders(`diff --git a/a.ts b/a.ts
+		readHeaders(`diff --git a/a.ts b/a.ts
 @@ -1 +1 @@
 -a
 +A

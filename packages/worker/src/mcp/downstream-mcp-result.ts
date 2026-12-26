@@ -226,41 +226,30 @@ export function untrustedContentLooksTextOnly(
 export function validateDownstreamMcpContentBlocks(
 	content: unknown,
 	source: DownstreamMcpResultSource,
-	options?: {
-		maxBlockCount?: number
-		maxPayloadBytes?: number
-		maxTextPayloadBytes?: number
-	},
 ): Array<ContentBlock> {
-	const maxBlockCount = options?.maxBlockCount ?? maxMcpContentBlockCount
-	const maxPayloadBytes =
-		options?.maxPayloadBytes ?? defaultMcpContentLimitBytes
-	const maxTextPayloadBytes =
-		options?.maxTextPayloadBytes ?? maxUntrustedMcpTextPayloadBytes
-
 	if (!Array.isArray(content)) {
 		throw new McpCallerError(
 			`${sourcePrefix(source)} returned invalid MCP content (expected an array of content blocks).`,
 		)
 	}
 
-	if (content.length > maxBlockCount) {
+	if (content.length > maxMcpContentBlockCount) {
 		throw new McpCallerError(
-			`${sourcePrefix(source)} returned too many MCP content blocks (${content.length.toLocaleString()} > limit ${maxBlockCount.toLocaleString()}).`,
+			`${sourcePrefix(source)} returned too many MCP content blocks (${content.length.toLocaleString()} > limit ${maxMcpContentBlockCount.toLocaleString()}).`,
 		)
 	}
 
 	const textOnly = untrustedContentLooksTextOnly(content)
 	const estimatedBytes = estimateUntrustedMcpContentPayloadBytes(content)
 	if (textOnly) {
-		if (estimatedBytes > maxTextPayloadBytes) {
+		if (estimatedBytes > maxUntrustedMcpTextPayloadBytes) {
 			throw new McpCallerError(
-				`${sourcePrefix(source)} returned MCP text content estimated at ${estimatedBytes.toLocaleString()} bytes, exceeding text content limit ${maxTextPayloadBytes.toLocaleString()} bytes before validation. Narrow the query or use pagination.`,
+				`${sourcePrefix(source)} returned MCP text content estimated at ${estimatedBytes.toLocaleString()} bytes, exceeding text content limit ${maxUntrustedMcpTextPayloadBytes.toLocaleString()} bytes before validation. Narrow the query or use pagination.`,
 			)
 		}
-	} else if (estimatedBytes > maxPayloadBytes) {
+	} else if (estimatedBytes > defaultMcpContentLimitBytes) {
 		throw new McpCallerError(
-			`${sourcePrefix(source)} returned MCP content estimated at ${estimatedBytes.toLocaleString()} bytes, exceeding content limit ${maxPayloadBytes.toLocaleString()} bytes before validation. Reduce image/audio payload size or split the response.`,
+			`${sourcePrefix(source)} returned MCP content estimated at ${estimatedBytes.toLocaleString()} bytes, exceeding content limit ${defaultMcpContentLimitBytes.toLocaleString()} bytes before validation. Reduce image/audio payload size or split the response.`,
 		)
 	}
 
@@ -299,14 +288,6 @@ function truncateTextContentBlocksToFit(
 ): Array<ContentBlock> | null {
 	const notice = `\n\n--- TRUNCATED ---\n${note}`
 	const textBlocks = blocks.filter(isTextContentBlock)
-
-	if (textBlocks.length === 0) {
-		const noticeOnly = [{ type: 'text' as const, text: notice.trim() }]
-		if (measureMcpContentBytes(noticeOnly) <= limitBytes) {
-			return noticeOnly
-		}
-		return null
-	}
 
 	for (let count = textBlocks.length; count >= 1; count--) {
 		const prefix = textBlocks.slice(0, count)

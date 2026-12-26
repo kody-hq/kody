@@ -3,7 +3,6 @@ import { memoryState } from './memory-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
-import type { StorageContext } from '#worker/storage-context.ts'
 import type { ResourceListScope } from '#worker/authorization/authorize.ts'
 import {
 	isCapabilitySearchOffline,
@@ -86,7 +85,6 @@ function memoryVectorSyncLogFields(input: {
 type MemoryOwnerContext = {
 	userId: OwnerId
 	userEmail?: string | null
-	storageContext?: StorageContext | null
 }
 
 type MemoryAuditInput = {
@@ -111,7 +109,6 @@ type MemoryUpsertInput = MemoryOwnerContext &
 		dedupeKey?: string | null
 		status?: 'active' | 'archived'
 		verificationReference?: string | null
-		waitUntil?: (promise: Promise<unknown>) => void
 	}
 
 type MemoryDeleteInput = MemoryOwnerContext &
@@ -445,7 +442,7 @@ export async function deleteMemory(
 						subject: deletedRow.subject,
 						summary: deletedRow.summary,
 						details: deletedRow.details,
-						tags: parseTags(deletedRow.tags_json),
+						tags: parseJsonStringArray(deletedRow.tags_json),
 						dedupeKey: deletedRow.dedupe_key,
 					}),
 				})
@@ -569,11 +566,8 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 		query,
 		limit: rankedLimit,
 		userId: input.userId,
-		statuses,
-		category,
 		rows: filteredRows,
 		...(vectorRanked ? { vectorRanked } : {}),
-		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
 	const filtered = await filterSuppressedMatches({
 		db: input.env.APP_DB,
@@ -610,7 +604,6 @@ export async function verifyMemoryCandidate(input: MemoryVerifyInput): Promise<{
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
-		storageContext: input.storageContext,
 		query,
 		limit: input.limit,
 		conversationId: input.conversationId ?? null,
@@ -647,7 +640,6 @@ export async function surfaceRelevantMemories(
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
-		storageContext: input.storageContext,
 		query: input.query,
 		limit: input.limit,
 		conversationId: input.conversationId,
@@ -813,14 +805,6 @@ async function filterSuppressedMatches(input: {
 	}
 }
 
-function parseTags(raw: string) {
-	return parseJsonStringArray(raw)
-}
-
-function parseSourceUris(raw: string) {
-	return parseJsonStringArray(raw)
-}
-
 function mapSearchMatchToMemoryRecord(match: MemorySearchMatch): MemoryRecord {
 	return {
 		id: match.id,
@@ -847,8 +831,8 @@ function toMemoryRecord(row: McpMemoryRow): MemoryRecord {
 		subject: row.subject,
 		summary: row.summary,
 		details: row.details,
-		tags: parseTags(row.tags_json),
-		sourceUris: parseSourceUris(row.source_uris_json),
+		tags: parseJsonStringArray(row.tags_json),
+		sourceUris: parseJsonStringArray(row.source_uris_json),
 		dedupeKey: row.dedupe_key,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,

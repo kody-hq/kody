@@ -9,7 +9,6 @@ import {
 	lookupPackageAppCustomHostname,
 	lookupVerifiedAppCustomHostnameForPackage,
 	normalizeCustomHostname,
-	pickPrimaryVerifiedAppCustomHostname,
 } from './lookup.ts'
 
 const migrationSql = readFileSync(
@@ -228,35 +227,6 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 	).resolves.toMatchObject({
 		hostname: 'app.customer-test.example',
 	})
-	const unverified = [
-		{
-			hostname: 'aaa.example.com',
-			hostnameStatus: 'pending',
-			sslStatus: 'pending',
-		},
-		{
-			hostname: 'bbb.example.com',
-			hostnameStatus: 'active',
-			sslStatus: 'pending_validation',
-		},
-	]
-	expect(pickPrimaryVerifiedAppCustomHostname([])).toBeNull()
-	expect(pickPrimaryVerifiedAppCustomHostname(unverified)).toBeNull()
-	expect(
-		pickPrimaryVerifiedAppCustomHostname([
-			...unverified,
-			{
-				hostname: 'zeta.customer-test.example',
-				hostnameStatus: 'active',
-				sslStatus: 'active',
-			},
-			{
-				hostname: 'app.customer-test.example',
-				hostnameStatus: 'active',
-				sslStatus: 'active',
-			},
-		]),
-	).toBe('app.customer-test.example')
 
 	// A retired handle that sorts first must not replace the live org slug.
 	await db

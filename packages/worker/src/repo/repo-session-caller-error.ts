@@ -149,19 +149,12 @@ export function buildRepoSearchEmptyPatternCallerMessage() {
 /**
  * Stable phrase from `resolveRepoWorkspacePath` when a caller path escapes
  * the session workspace or names a `.git` segment. Subclass identity does
- * not survive Durable Object RPC. Also match the pre-normalization wording
- * so in-flight events from the old "reject any `..`" guard stay off Sentry.
+ * not survive Durable Object RPC.
  */
 const repoDisallowedPathMessagePhrase = 'is not allowed for repo session paths'
 
-const repoLegacyDisallowedPathMessagePhrase =
-	'paths cannot contain ".." or ".git" segments'
-
 export function isRepoDisallowedPathMessage(message: string) {
-	return (
-		message.includes(repoDisallowedPathMessagePhrase) ||
-		message.includes(repoLegacyDisallowedPathMessagePhrase)
-	)
+	return message.includes(repoDisallowedPathMessagePhrase)
 }
 
 export function buildRepoDisallowedPathMessage(

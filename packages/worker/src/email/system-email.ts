@@ -217,54 +217,6 @@ export function systemEmailDayKey(now = new Date()) {
 	return utcDayKey(now)
 }
 
-export async function consumeSystemEmailDailyReceive(input: {
-	db: D1Database
-	localPart: SystemEmailLocal
-	now?: Date
-	limit?: number
-}) {
-	const now = input.now ?? new Date()
-	const limit = input.limit ?? systemEmailLimits.maxReceivesPerDay
-	const row = await input.db
-		.prepare(
-			`INSERT INTO system_email_daily_counters (
-				local_part, day, count, updated_at
-			) VALUES (?, ?, 1, ?)
-			ON CONFLICT(local_part, day) DO UPDATE SET
-				count = count + 1,
-				updated_at = excluded.updated_at
-			WHERE count < ?
-			RETURNING count`,
-		)
-		.bind(input.localPart, systemEmailDayKey(now), now.toISOString(), limit)
-		.first<{ count: number }>()
-	return row ? Number(row.count) : null
-}
-
-/**
- * Atomically refund one previously consumed system-inbox daily receive for
- * the given local_part/UTC day (floors at zero). Scoped by `local_part` so a
- * refund cannot touch another system inbox's counter. Pass the same `now`
- * (day key) as the matching `consumeSystemEmailDailyReceive` call.
- */
-export async function refundSystemEmailDailyReceive(input: {
-	db: D1Database
-	localPart: SystemEmailLocal
-	now?: Date
-}): Promise<void> {
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`UPDATE system_email_daily_counters
-			SET count = MAX(0, count - 1),
-				updated_at = ?
-			WHERE local_part = ?
-				AND day = ?`,
-		)
-		.bind(now.toISOString(), input.localPart, systemEmailDayKey(now))
-		.run()
-}
-
 /**
  * Counter key for operator sends. Sends share the daily-counter table with
  * receives but use a prefixed key so the two quotas stay independent (a busy

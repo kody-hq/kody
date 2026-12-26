@@ -1,10 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSystemEmailOwner } from './email-owner.ts'
 import { mailboxRpc, type MailboxEnv } from './mailbox-client.ts'
-import {
-	mailboxAttachmentToEmailAttachmentRecord,
-	mailboxMessageToEmailMessageRecord,
-} from './mailbox-record-mappers.ts'
+import { mailboxMessageToEmailMessageRecord } from './mailbox-record-mappers.ts'
 import type {
 	MailboxBlobReferencePage,
 	MailboxCountMessagesInput,
@@ -12,7 +9,6 @@ import type {
 	MailboxExportResult,
 } from './mailbox-types.ts'
 import {
-	countSystemEmailMessages,
 	getSystemEmailMessageById,
 	listSystemEmailAttachments,
 } from './system-email-graph-store.ts'
@@ -77,7 +73,7 @@ export async function listInternalEmailAttachmentsForMessage(input: {
 			messageId: input.messageId,
 		})
 	}
-	const attachments = await withDeadline(
+	return await withDeadline(
 		{
 			label: 'mailbox.list_attachments_for_message',
 			timeoutMs: outboundTimeoutMs.durableObject,
@@ -88,17 +84,6 @@ export async function listInternalEmailAttachmentsForMessage(input: {
 				userId: input.ownerId,
 			}).listAttachmentsForMessage({ messageId: input.messageId }),
 	)
-	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
-}
-
-export async function countInternalEmailMessages(input: {
-	env: MailboxInternalReadEnv
-	ownerId: OwnerId
-}): Promise<number> {
-	if (isSystemEmailOwner(input.ownerId)) {
-		return await countInternalSystemEmailMessages({ env: input.env })
-	}
-	return await countInternalUserEmailMessages(input)
 }
 
 export async function countInternalUserEmailMessages(input: {
@@ -120,14 +105,6 @@ export async function countInternalUserEmailMessages(input: {
 			}).countMessages(input.filters ?? {}),
 	)
 	return total
-}
-
-export async function countInternalSystemEmailMessages(input: {
-	env: { APP_DB: D1Database }
-}): Promise<number> {
-	return await countSystemEmailMessages({
-		db: input.env.APP_DB,
-	})
 }
 
 export async function exportInternalUserMailbox(input: {

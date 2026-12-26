@@ -29,7 +29,7 @@ import { invokePackageSubscription } from './service.ts'
 import {
 	fillPackageSubscriptionTopicMapFromWakeScan,
 	readPackageSubscriptionTopicGeneration,
-	tryReadPackageSubscriptionTopicMap,
+	readPackageSubscriptionTopicMap,
 } from './subscription-topic-cache.ts'
 
 export {
@@ -103,7 +103,7 @@ export async function loadMatchingPackageSubscriptions(input: {
 	userId: string
 	topic: string
 }) {
-	const cached = await tryReadPackageSubscriptionTopicMap({
+	const cached = await readPackageSubscriptionTopicMap({
 		env: input.env,
 		userId: input.userId,
 	}).catch((error: unknown) => {
@@ -158,7 +158,6 @@ export async function loadMatchingPackageSubscriptions(input: {
 				userId: input.userId,
 				generation,
 				byTopic: {},
-				manifestLoadFailures: 0,
 			})
 		} catch (error) {
 			console.warn('package-subscription-topic-map-fill-failed', {
@@ -212,7 +211,6 @@ export async function loadMatchingPackageSubscriptions(input: {
 				userId: input.userId,
 				generation,
 				byTopic: serialized,
-				manifestLoadFailures: 0,
 			})
 		} catch (error) {
 			console.warn('package-subscription-topic-map-fill-failed', {

@@ -183,7 +183,6 @@ test('native account loader redirects to login with a session-destroy cookie for
 			],
 		},
 		{
-			label: 'soft-deleted account',
 			stableUserId: softDeletedUserId,
 			email: 'soft-deleted@example.com',
 			users: [

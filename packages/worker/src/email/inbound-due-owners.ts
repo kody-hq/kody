@@ -19,33 +19,6 @@ export type InboundDueOwnersHealth = {
 	oldestDueAt: string | null
 }
 
-export async function hintInboundDueOwner(input: {
-	db: D1Database
-	userId: string
-	dueAt: string
-	reason: string
-	now?: Date
-}) {
-	if (input.userId === systemEmailOwnerId) return
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`INSERT INTO email_inbound_due_owners (
-				user_id, due_at, reason, attempt_count, last_error, updated_at
-			) VALUES (?, ?, ?, 0, NULL, ?)
-			ON CONFLICT(user_id) DO UPDATE SET
-				due_at = MIN(email_inbound_due_owners.due_at, excluded.due_at),
-				reason = CASE
-					WHEN excluded.due_at <= email_inbound_due_owners.due_at
-					THEN excluded.reason
-					ELSE email_inbound_due_owners.reason
-				END,
-				updated_at = excluded.updated_at`,
-		)
-		.bind(input.userId, input.dueAt, input.reason, now.toISOString())
-		.run()
-}
-
 export async function replaceInboundDueOwnerHint(input: {
 	db: D1Database
 	userId: string

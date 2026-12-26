@@ -60,12 +60,6 @@ function createAdminContext(env: Env) {
 }
 
 test('adminUserMeterStorageReconcile routes batch size, audits, and rejects OOB', async () => {
-	mockModule.reconcileD1StorageBytes.mockResolvedValueOnce({
-		scanned: 3,
-		updated: 2,
-		failed: 0,
-		deferred: 1,
-	})
 	const env = { APP_DB: {} as D1Database, USER_METER: {} } as Env
 	const ctx = createAdminContext(env)
 

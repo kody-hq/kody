@@ -3,7 +3,6 @@ import {
 	ArtifactsGitUnavailableError,
 	classifyArtifactsGitExhaustedFailure,
 	getArtifactsGitHttpStatus,
-	isArtifactsGitPackfileCorruptionSentryMessage,
 	isArtifactsGitTransientErrorMessage,
 	isArtifactsGitTransientHttpErrorMessage,
 	isArtifactsGitTransientRemapError,
@@ -155,9 +154,6 @@ test('Artifacts git packfile corruption is transient, wrapped for git clone, and
 	expect(wrapped.message).toContain('Packfile payload corrupted')
 	expect(wrapped.message).not.toContain('secret')
 	expect(isArtifactsGitTransientErrorMessage(wrapped.message)).toBe(true)
-	expect(
-		isArtifactsGitPackfileCorruptionSentryMessage(corruption.message),
-	).toBe(true)
 	expect(
 		isArtifactsGitTransientHttpErrorMessage(
 			'Artifacts git clone failed for https://example.test: HTTP Error: 500',

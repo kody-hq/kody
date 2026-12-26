@@ -78,10 +78,7 @@ export async function handleMailboxImportRequest(
 			assertExactRequestKeys(body)
 			const day = requireExactNonEmptyString(body['day'], 'day')
 			const owners = parseOwnerSelection(body['owners'])
-			const conflictPolicy =
-				body['conflictPolicy'] === undefined
-					? undefined
-					: body['conflictPolicy']
+			const conflictPolicy = body['conflictPolicy']
 			if (
 				conflictPolicy !== undefined &&
 				conflictPolicy !== 'refuse' &&

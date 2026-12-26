@@ -19,7 +19,7 @@ vi.mock(
 			await import('#worker/credentials/cached-migrations.test-support.ts')
 		).withCachedMigrations(await importOriginal()),
 )
-vi.mock('#worker/repo/source-sync.ts', () => ({
+vi.mock('#worker/repo/published-source-sync.ts', () => ({
 	writePackageHistoryRepairBranch: mocks.writePackageHistoryRepairBranch,
 	fastForwardPackageCodemodBranch: mocks.fastForwardPackageCodemodBranch,
 }))

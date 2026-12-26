@@ -255,7 +255,6 @@ test('a leftover disabled row for the deleted flag key does not hide a verified 
 test('verified app custom host OAuth uses the configured Kody origin', async () => {
 	configureOrigins()
 	await seedCustomHostnamePackage()
-	await ensureCustomHostnameSchema()
 
 	const response = await workerFetch(
 		`${customOrigin}${packageAppOauthPaths.login}?scope=profile`,
@@ -271,7 +270,6 @@ test('anonymous and signed-in outsiders are not redirected to an app custom host
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	await seedCustomHostnamePackage()
-	await ensureCustomHostnameSchema()
 	const outsiderEmail = 'custom-host-outsider@example.com'
 	await seedAccount({
 		db: env.APP_DB,
@@ -351,7 +349,6 @@ test('a private app on its verified custom hostname serves at / behind the same 
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	await seedCustomHostnamePackage()
-	await ensureCustomHostnameSchema()
 	const entryUrl = `${appOrigin}/@${ownerUsername}/packages/demo`
 
 	const missingSession = await workerFetch(`${customOrigin}/`)

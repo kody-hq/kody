@@ -5,10 +5,6 @@ import { dispatchCommunityListingPublishedSubscriptionEvent } from './listing-pu
 
 const communityListingPublishedDispatchRetryDelaySeconds = 30
 
-type ParsedCommunityListingDispatchQueueMessage = {
-	kind: 'published'
-} & CommunityListingPublishedDispatchQueueMessage
-
 function readNonEmptyString(value: unknown): string | null {
 	if (typeof value !== 'string') return null
 	const trimmed = value.trim()
@@ -17,25 +13,14 @@ function readNonEmptyString(value: unknown): string | null {
 
 function parseCommunityListingPublishedDispatchQueueMessage(
 	body: unknown,
-): ParsedCommunityListingDispatchQueueMessage | null {
+): CommunityListingPublishedDispatchQueueMessage | null {
 	if (!body || typeof body !== 'object' || Array.isArray(body)) return null
 	const record = body as Record<string, unknown>
 	const eventId = readNonEmptyString(record['eventId'])
 	const listingId = readNonEmptyString(record['listingId'])
 	if (!eventId || !listingId) return null
 	if (Object.keys(record).length !== 2) return null
-	return { kind: 'published', eventId, listingId }
-}
-
-async function dispatchParsedMessage(
-	env: Env,
-	parsed: ParsedCommunityListingDispatchQueueMessage,
-) {
-	await dispatchCommunityListingPublishedSubscriptionEvent({
-		env,
-		eventId: parsed.eventId,
-		listingId: parsed.listingId,
-	})
+	return { eventId, listingId }
 }
 
 export async function handleCommunityListingPublishedDispatchQueue(
@@ -52,7 +37,11 @@ export async function handleCommunityListingPublishedDispatchQueue(
 			continue
 		}
 		try {
-			await dispatchParsedMessage(env, parsed)
+			await dispatchCommunityListingPublishedSubscriptionEvent({
+				env,
+				eventId: parsed.eventId,
+				listingId: parsed.listingId,
+			})
 			queueMessage.ack()
 		} catch (error) {
 			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
@@ -64,7 +53,7 @@ export async function handleCommunityListingPublishedDispatchQueue(
 				'community-listing-published-dispatch-queue-processing-failed',
 				{
 					queueMessageId: queueMessage.id,
-					kind: parsed.kind,
+					kind: 'published',
 					eventId: parsed.eventId,
 					listingId: parsed.listingId,
 					error,

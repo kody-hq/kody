@@ -24,19 +24,12 @@ export function isWebSocketUpgradeRequest(request: Request) {
  * after Sentry (or any similar) outbound instrumentation.
  */
 function webSocketUpgradeFetchHeaders(
-	headers?: Headers | Record<string, string>,
+	headers: Headers,
 ): Record<string, string> {
 	const plain: Record<string, string> = {}
-	if (headers instanceof Headers) {
-		for (const [name, value] of headers.entries()) {
-			if (name.toLowerCase() === 'upgrade') continue
-			plain[name] = value
-		}
-	} else if (headers) {
-		for (const [name, value] of Object.entries(headers)) {
-			if (name.toLowerCase() === 'upgrade') continue
-			plain[name] = value
-		}
+	for (const [name, value] of headers.entries()) {
+		if (name.toLowerCase() === 'upgrade') continue
+		plain[name] = value
 	}
 	plain.Upgrade = 'websocket'
 	return plain

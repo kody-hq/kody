@@ -33,11 +33,13 @@ import {
 } from '#worker/repo/repo-session-caller-error.ts'
 import {
 	isDestructiveOverwriteConfirmationMessage,
+	isPrivateVisibilityChangeConfirmationMessage,
+} from '#worker/repo/source-safety-policy.ts'
+import {
 	isArtifactsGitReadTimeoutMessage,
 	isArtifactsOpaqueInternalRetryMessage,
 	isArtifactsRepoLookupTimeoutMessage,
-	isPrivateVisibilityChangeConfirmationMessage,
-} from '#worker/repo/source-safety-policy.ts'
+} from '#worker/repo/source-retry-messages.ts'
 import { isUserStorageSqlCallerMessage } from '#worker/storage-sql-caller-error.ts'
 import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'

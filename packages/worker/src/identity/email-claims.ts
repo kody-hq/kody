@@ -8,8 +8,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export type { EmailClaimStatus } from './email-claim-state.ts'
-
 export type ActiveEmailClaim = {
 	userId: number
 	email: string

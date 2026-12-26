@@ -35,19 +35,6 @@ async function ensureSchema(db: D1Database) {
 			)`,
 		)
 		.run()
-	for (const column of [
-		'is_private INTEGER NOT NULL DEFAULT 1',
-		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
-		'locked_at TEXT',
-		'codemods_opted_out_at TEXT',
-		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
-	]) {
-		try {
-			await db.prepare(`ALTER TABLE saved_packages ADD COLUMN ${column}`).run()
-		} catch {
-			// Column already present on newer schemas.
-		}
-	}
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS package_owner_redirects (

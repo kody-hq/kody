@@ -6,7 +6,6 @@ import {
 } from '#app/data-cache.ts'
 import {
 	deleteCommunityIconAssets,
-	findCommunityIconPath,
 	getCommunityIconObject,
 	processCommunityIcon,
 	refreshCommunityIconForPackagePublish,
@@ -276,13 +275,6 @@ test('community raster icon formats are validated then fitted to WebP', async ()
 		'@kentcdodds/github-tools',
 	)
 	expect(Array.from(fallbackPng.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47])
-	expect(
-		findCommunityIconPath({
-			'community-icon.jpeg': '',
-			'community-icon.svg': '',
-		}),
-	).toBe('community-icon.svg')
-	expect(findCommunityIconPath({ 'package.json': '{}' })).toBeNull()
 })
 
 test('pinned SVG icons load from Artifacts at the pinned commit', async () => {

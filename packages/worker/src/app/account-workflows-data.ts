@@ -19,7 +19,7 @@ type AuthenticatedUser = NonNullable<
 
 type AccountWorkflowSourceType = 'package' | 'inline'
 
-export type AccountWorkflowRunStatus = WorkflowRunStatus
+type AccountWorkflowRunStatus = WorkflowRunStatus
 
 type AccountWorkflowListItem = {
 	id: string
@@ -57,20 +57,6 @@ const knownWorkflowStatuses = new Set<string>([
 	...activeWorkflowStatusValues,
 	...terminalWorkflowStatusValues,
 ])
-
-const terminalWorkflowStatuses = new Set<string>(terminalWorkflowStatusValues)
-
-export function isTerminalWorkflowStatus(
-	status: AccountWorkflowRunStatus | null,
-) {
-	return status !== null && terminalWorkflowStatuses.has(status)
-}
-
-export function isActiveWorkflowStatus(
-	status: AccountWorkflowRunStatus | null,
-) {
-	return !isTerminalWorkflowStatus(status)
-}
 
 export function readAccountWorkflowsSelectedWorkflowId(
 	requestUrl: string,

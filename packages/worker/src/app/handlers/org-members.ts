@@ -179,7 +179,6 @@ export async function loadOrgMemberInviteLinks(db: D1Database, orgId: string) {
 
 export async function loadAssignableInviteTeams(input: {
 	env: Env
-	user: Parameters<typeof orgHasPermission>[1]
 	orgId: string
 }) {
 	const teams = await listTeams(input.env.APP_DB, input.orgId)

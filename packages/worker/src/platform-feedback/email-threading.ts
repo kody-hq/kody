@@ -53,7 +53,6 @@ export function normalizeRfcMessageId(
 export type PlatformFeedbackFollowUpMailMeta = {
 	subject: string
 	headers?: Record<string, string>
-	threaded: boolean
 }
 
 /**
@@ -68,7 +67,6 @@ export function buildPlatformFeedbackFollowUpMailMeta(input: {
 	if (!messageId) {
 		return {
 			subject: input.subject,
-			threaded: false,
 		}
 	}
 	return {
@@ -77,6 +75,5 @@ export function buildPlatformFeedbackFollowUpMailMeta(input: {
 			'In-Reply-To': messageId,
 			References: messageId,
 		},
-		threaded: true,
 	}
 }

@@ -6,7 +6,6 @@ import {
 	buildFleetRepeatedEntitlementCrossedEvent,
 	buildFleetRuntimeDurationCrossedEvent,
 	fleetEntitlementCrossedTopic,
-	isFleetEntitlementCrossingEventTopic,
 } from './fleet-entitlement-crossing-subscription-event.ts'
 
 const user = { id: 'user-1', username: 'maciek' }
@@ -58,8 +57,6 @@ test('fleet entitlement crossing builders keep a metadata-only operator snapshot
 		threshold_ms: 86_400_000,
 		...snakeLinks,
 	})
-	expect(isFleetEntitlementCrossingEventTopic('user.created')).toBe(false)
-
 	const daily = buildFleetEntitlementResourceCrossedEvent({
 		user,
 		resource: 'execute_unique_workers_per_day',

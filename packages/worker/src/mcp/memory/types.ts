@@ -7,7 +7,7 @@ export type { MemoryStatus } from './memory-state.ts'
 
 type MemoryCategory = string | null
 
-type MemoryRow = {
+export type McpMemoryRow = {
 	id: string
 	user_id: OwnerId
 	category: MemoryCategory
@@ -24,9 +24,7 @@ type MemoryRow = {
 	deleted_at: string | null
 }
 
-export type McpMemoryRow = MemoryRow
-
-type MemoryConversationSuppressionRow = {
+export type McpMemoryConversationSuppressionRow = {
 	user_id: string
 	conversation_id: string
 	memory_id: string
@@ -35,10 +33,7 @@ type MemoryConversationSuppressionRow = {
 	expires_at: string
 }
 
-export type McpMemoryConversationSuppressionRow =
-	MemoryConversationSuppressionRow
-
-type MemoryMetadata = {
+export type MemoryRecord = {
 	id: string
 	category: MemoryCategory
 	status: MemoryStatus
@@ -54,14 +49,10 @@ type MemoryMetadata = {
 	deletedAt: string | null
 }
 
-export type MemoryRecord = MemoryMetadata
-
-type MemorySearchHit = MemoryMetadata & {
+export type MemorySearchMatch = MemoryRecord & {
 	score: number
 	lexicalRank?: number
 	vectorRank?: number
 	/** Cosine similarity to the query embedding; absent offline or on a vector miss. */
 	vectorScore?: number
 }
-
-export type MemorySearchMatch = MemorySearchHit

@@ -3,11 +3,13 @@ import { http, HttpResponse } from 'msw'
 import {
 	type CapabilityArgs,
 	type KodyNamespace,
-	IntegrationHostNotAllowedError,
 	createAuthenticatedFetch,
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 } from './kody-runtime-utils.ts'
-import { assertIntegrationHostAllowed } from '#worker/integrations/integration-host-allowlist.ts'
+import {
+	assertIntegrationHostAllowed,
+	IntegrationHostNotAllowedError,
+} from '#worker/integrations/integration-host-allowlist.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'
 

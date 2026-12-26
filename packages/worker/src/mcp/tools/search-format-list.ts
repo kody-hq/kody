@@ -17,7 +17,6 @@ import type { SearchMatch } from './search-format-types.ts'
 export function formatSearchMarkdown(input: {
 	matches: Array<SearchMatch>
 	warnings?: Array<string>
-	warningCount?: number
 	guidance?: string
 	includePreamble?: boolean
 }) {
@@ -56,11 +55,6 @@ export function formatSearchMarkdown(input: {
 			// Keep full notice text (URLs / onboarding links); structured carries
 			// the same strings without truncation.
 			lines.push(`- ${escapeMarkdownText(warning.replace(/\s+/g, ' ').trim())}`)
-		}
-	} else {
-		const warningCount = input.warningCount ?? 0
-		if (warningCount > 0) {
-			lines.push('', `> ${String(warningCount)} search notice(s).`)
 		}
 	}
 

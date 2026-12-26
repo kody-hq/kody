@@ -190,7 +190,6 @@ function manifestChecks(input: {
 async function inspectStarterPackage(
 	env: Env,
 	savedPackage: SavedPackageRecord,
-	options: { checkFiles: boolean } = { checkFiles: true },
 ): Promise<AppStarterInspection> {
 	let files: Record<string, string> | null = null
 	let packageJson: unknown = null
@@ -207,11 +206,10 @@ async function inspectStarterPackage(
 			packageId: savedPackage.id,
 			error,
 		})
-		packageJson = null
 	}
 	const { starter, checks } = manifestChecks({
 		packageJson,
-		files: options.checkFiles ? files : null,
+		files,
 	})
 	checks.push(
 		savedPackage.hasApp
@@ -228,31 +226,28 @@ async function inspectStarterPackage(
 					detail: 'Add kody.app.entry so this package serves an app.',
 				},
 	)
-	if (options.checkFiles) {
-		const themePath = starter?.customize.themeTokens.replace(/^\.\//, '')
-		const css = themePath && files ? files[themePath] : undefined
-		const usage = css === undefined ? null : readSharedTokenUsage(css)
-		const tokensOk =
-			usage !== null && usage.missing.length === 0 && usage.hasDark
-		checks.push({
-			id: 'tokens',
-			label: 'Shared CSS tokens',
-			ok: tokensOk,
-			detail: tokensOk
-				? 'Uses the shared CSS custom property names.'
-				: usage && usage.missing.length > 0
-					? `The theme file does not use the shared token names. Add ${usage.missing.join(', ')}.`
-					: usage
-						? 'The theme file does not set dark values for the shared token names.'
-						: 'The theme file does not use the shared token names.',
-		})
-		const themeCheck = checks.find(
-			(check) => check.id === 'customize.themeTokens',
-		)
-		if (themeCheck?.ok && !tokensOk) {
-			themeCheck.ok = false
-			themeCheck.detail = `${themeCheck.detail} does not use the shared CSS custom property names.`
-		}
+	const themePath = starter?.customize.themeTokens.replace(/^\.\//, '')
+	const css = themePath && files ? files[themePath] : undefined
+	const usage = css === undefined ? null : readSharedTokenUsage(css)
+	const tokensOk = usage !== null && usage.missing.length === 0 && usage.hasDark
+	checks.push({
+		id: 'tokens',
+		label: 'Shared CSS tokens',
+		ok: tokensOk,
+		detail: tokensOk
+			? 'Uses the shared CSS custom property names.'
+			: usage && usage.missing.length > 0
+				? `The theme file does not use the shared token names. Add ${usage.missing.join(', ')}.`
+				: usage
+					? 'The theme file does not set dark values for the shared token names.'
+					: 'The theme file does not use the shared token names.',
+	})
+	const themeCheck = checks.find(
+		(check) => check.id === 'customize.themeTokens',
+	)
+	if (themeCheck?.ok && !tokensOk) {
+		themeCheck.ok = false
+		themeCheck.detail = `${themeCheck.detail} does not use the shared CSS custom property names.`
 	}
 	const listing = await getCommunityListingByOwnerAndPackage(env.APP_DB, {
 		ownerUserId: savedPackage.userId,
@@ -283,7 +278,6 @@ async function inspectStarterPackage(
 async function loadEntries(
 	env: Env,
 	rows: Array<AppStarterRow>,
-	options: { checkFiles: boolean },
 ): Promise<Array<AppStarterEntry>> {
 	if (rows.length === 0) return []
 	const org = await loadStarterOrg(env)
@@ -298,7 +292,7 @@ async function loadEntries(
 			if (savedPackage) {
 				return {
 					...row,
-					...(await inspectStarterPackage(env, savedPackage, options)),
+					...(await inspectStarterPackage(env, savedPackage)),
 				}
 			}
 			const check = {
@@ -322,9 +316,7 @@ async function loadEntries(
 
 /** Every starter on the list. A starter that stops passing stays, marked failed. */
 export async function listAdminAppStarters(env: Env) {
-	return loadEntries(env, await listAppStarterRows(env.APP_DB), {
-		checkFiles: true,
-	})
+	return loadEntries(env, await listAppStarterRows(env.APP_DB))
 }
 
 /** Enabled starters in rank order whose package still meets the starter contract. */
@@ -347,12 +339,12 @@ export async function listRecommendedAppStarters(
 		start += limit
 	) {
 		const entries = await withinMs(
-			loadEntries(env, rows.slice(start, start + limit), {
-				checkFiles: true,
-			}).catch((error: unknown) => {
-				console.error('app-starters-recommendation-batch-failed', error)
-				return null
-			}),
+			loadEntries(env, rows.slice(start, start + limit)).catch(
+				(error: unknown) => {
+					console.error('app-starters-recommendation-batch-failed', error)
+					return null
+				},
+			),
 			deadline - performance.now(),
 		)
 		// Out of time or failed: keep the starters already validated.

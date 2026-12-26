@@ -78,16 +78,18 @@ vi.mock('#worker/repo/artifacts.ts', () => ({
 }))
 
 const {
-	artifactsGitReceivePackBusyCode,
 	extractArtifactsTokenFromRequest,
 	handlePlainRepoGitHttpRequest,
-	isArtifactsGitReceivePackBusyResponse,
 	parsePlainRepoGitHttpPath,
 	plainRepoGitAuthFailureIpRateLimit,
 	plainRepoGitAuthFailureSourceRateLimit,
+} = await import('./plain-repo-git-http.ts')
+const {
+	artifactsGitReceivePackBusyCode,
+	isArtifactsGitReceivePackBusyResponse,
 	readCappedResponseText,
 	repositoryBusyRetryResponse,
-} = await import('./plain-repo-git-http.ts')
+} = await import('@kody-internal/shared/artifacts-receive-pack-wait.ts')
 
 const sourceId = '11111111-1111-4111-8111-111111111111'
 const artifactToken = 'art_plain_token_secret'

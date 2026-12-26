@@ -225,14 +225,12 @@ function toListItem(
 
 async function loadPackageExportsAndPublishedVersion(input: {
 	env: Env
-	requestUrl: string
 	userId: string
 	sourceId: string
 }): Promise<{
 	exports: Array<string> | null
 	publishedVersion: string | null
 }> {
-	void input.requestUrl
 	try {
 		const source = await loadPackageSourceRowForUser({
 			env: input.env,
@@ -291,14 +289,15 @@ async function toDetail(input: {
 	userId: string
 	username?: string
 	record: SavedPackageWithCommunityProvenanceRecord
-	hasCommunityListing: boolean
-	listingNeedsRepublish: boolean
-	ownerIsPersonal: boolean
-}): Promise<AccountPackageDetail> {
+}): Promise<
+	Omit<
+		AccountPackageDetail,
+		'hasCommunityListing' | 'listingNeedsRepublish' | 'ownerIsPersonal'
+	>
+> {
 	const [packageMetadata, sourceAndPending, communityFork] = await Promise.all([
 		loadPackageExportsAndPublishedVersion({
 			env: input.env,
-			requestUrl: input.requestUrl,
 			userId: input.userId,
 			sourceId: input.record.sourceId,
 		}),
@@ -354,11 +353,8 @@ async function toDetail(input: {
 			toListingAhead(input.record),
 			toForkAhead(input.record),
 		),
-		hasCommunityListing: input.hasCommunityListing,
-		listingNeedsRepublish: input.listingNeedsRepublish,
 		publishedVersion: packageMetadata.publishedVersion,
 		unpublishedChangeCount,
-		ownerIsPersonal: input.ownerIsPersonal,
 		searchText: input.record.searchText,
 		exports: packageMetadata.exports,
 		publishedCommit,
@@ -591,9 +587,6 @@ async function toDetailWithListingState(input: {
 			userId: input.userId,
 			username: input.username,
 			record: input.record,
-			hasCommunityListing: false,
-			listingNeedsRepublish: false,
-			ownerIsPersonal: true,
 		}),
 		// Owner-only: `username` is set only for viewers who can manage the package.
 		input.username

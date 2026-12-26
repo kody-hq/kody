@@ -1,3 +1,4 @@
+import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
@@ -33,7 +34,6 @@ import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
-	buildPackageInvocationStorageId,
 	resolveInvocationRuntimeName,
 	resolveInvocationRuntimeSurface,
 	type PackageInvocationActor,
@@ -44,7 +44,6 @@ import {
 	resolveExistingInvocation,
 	type ResolvableInvocationRecord,
 } from './idempotency.ts'
-import type { ensureModuleArtifact } from './module-artifacts.ts'
 import { runSavedPackageModuleOnce } from './module-execution.ts'
 import { buildJsonErrorResponse } from './responses.ts'
 import { buildSubscriptionInvocationRunMetadata } from './subscription-envelope.ts'
@@ -169,14 +168,6 @@ export async function invokeSavedPackageModule(input: {
 	pinnedSubscriptionCommit?: string
 	disallowOfflineQueue?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
-	/**
-	 * Artifact already prepared by a host invoke check phase moments
-	 * earlier; skips a second manifest + artifact load. The claim still
-	 * happens first, so replay semantics are unchanged.
-	 */
-	preloadedModuleArtifact?: Awaited<
-		ReturnType<typeof ensureModuleArtifact>
-	> | null
 	executorTimeoutMs?: number | null
 	signal?: AbortSignal
 	/** Where an automation asked to run (execution contexts). */
@@ -276,7 +267,8 @@ export async function invokeSavedPackageModule(input: {
 			// Known only after the artifact loads; module-execution enriches the
 			// handle context before the terminal write.
 			publishedCommit: null,
-			storageId: buildPackageInvocationStorageId(input.savedPackage.id),
+			// Shared with packageStorage() so all surfaces name the same bucket.
+			storageId: buildPackageStorageId(input.savedPackage.id),
 			surface: runtimeSurface,
 			name: resolveInvocationRuntimeName({
 				surface: runtimeSurface,
@@ -507,9 +499,7 @@ export async function invokeSavedPackageModule(input: {
 			})
 		}
 	}
-	if (disconnectFinishSucceeded) {
-		if (disconnectResponse) return disconnectResponse
-	} else if (disconnectFinish) {
+	if (disconnectFinish) {
 		await disconnectFinish
 		if (disconnectFinishSucceeded && disconnectResponse) {
 			return disconnectResponse
@@ -532,7 +522,6 @@ export async function invokeSavedPackageModule(input: {
 		disallowOfflineQueue: input.disallowOfflineQueue,
 		pinnedSubscriptionCommit: input.pinnedSubscriptionCommit,
 		waitUntil: input.waitUntil,
-		preloadedModuleArtifact: input.preloadedModuleArtifact,
 		executorTimeoutMs: input.executorTimeoutMs,
 		signal: input.signal,
 		externalRunRecordHandle: claimed.handle,

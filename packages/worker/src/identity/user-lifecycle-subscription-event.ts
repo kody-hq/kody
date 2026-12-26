@@ -9,16 +9,9 @@ export const userCreatedTopic = 'user.created'
 export const userDeletedTopic = 'user.deleted'
 const userGuestClaimedTopic = 'user.guest_claimed'
 
-const userLifecycleEventTopics = [
-	userCreatedTopic,
-	userDeletedTopic,
-	userGuestClaimedTopic,
-] as const
-
 type UserCreatedTopic = typeof userCreatedTopic
 type UserDeletedTopic = typeof userDeletedTopic
 type UserGuestClaimedTopic = typeof userGuestClaimedTopic
-export type UserLifecycleEventTopic = (typeof userLifecycleEventTopics)[number]
 
 const userCreatedSources = ['signup', 'oauth', 'admin', 'guest'] as const
 export type UserCreatedSource = (typeof userCreatedSources)[number]
@@ -110,12 +103,6 @@ export type UserLifecycleEvent =
 	| UserCreatedEvent
 	| UserDeletedEvent
 	| UserGuestClaimedEvent
-
-export function isUserLifecycleEventTopic(
-	value: string,
-): value is UserLifecycleEventTopic {
-	return (userLifecycleEventTopics as ReadonlyArray<string>).includes(value)
-}
 
 function toUserCreatedAttribution(
 	attribution: FirstTouchAttribution | null | undefined,

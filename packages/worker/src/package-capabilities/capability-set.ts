@@ -229,13 +229,6 @@ export async function buildCapabilitySet(
 	}
 }
 
-export function capabilitySetsEqual(
-	leftFingerprint: string,
-	rightFingerprint: string,
-) {
-	return leftFingerprint === rightFingerprint
-}
-
 /**
  * Extract the non-site-role profile grants from a computed capability set so
  * approval and carry-forward grant application both apply only the reviewed

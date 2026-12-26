@@ -348,16 +348,11 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 	)
 	expect(kv.store.has(failedItem!.revertSnapshotKey!)).toBe(true)
 
-	let headCalls = 0
 	mocks.syncArtifactSourceSnapshot.mockReset()
 	mocks.syncArtifactSourceSnapshot.mockResolvedValue('commit-after')
-	mocks.resolveArtifactSourceHead.mockImplementation(async () => {
-		headCalls += 1
-		return {
-			branch: 'main',
-			commit:
-				headCalls >= 1 ? 'commit-moved-before-publish' : 'commit-repo-publish',
-		}
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-moved-before-publish',
 	})
 	const driftBeforePublish = await step(env, applyPublish)
 	expect(driftBeforePublish.items[0]).toMatchObject({

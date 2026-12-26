@@ -1,5 +1,5 @@
 import { column as c, Database, table } from 'remix/data-table'
-import { createD1DatabaseDriver } from './d1-data-table-adapter.ts'
+import { D1DatabaseDriver } from './d1-data-table-adapter.ts'
 
 export const usersTable = table({
 	name: 'users',
@@ -86,7 +86,7 @@ export const oauthConnectionsTable = table({
 })
 
 export function createDb(db: D1Database) {
-	return new Database(createD1DatabaseDriver(db), {
+	return new Database(new D1DatabaseDriver(db), {
 		now: () => new Date().toISOString(),
 	})
 }

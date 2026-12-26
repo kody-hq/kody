@@ -15,10 +15,7 @@ import {
 	loadPackageSourceRowForUser,
 } from '#worker/package-registry/source.ts'
 
-import type {
-	BuildSavedPackageSearchRowsResult,
-	PackageSearchRow,
-} from './search-types.ts'
+import type { PackageSearchRow } from './search-types.ts'
 
 type HydratedPackageSearchRow = {
 	projection: PackageSearchProjection
@@ -168,8 +165,8 @@ export async function buildSavedPackageSearchRows(input: {
 	baseUrl: string
 	userId: string
 	records: Array<Awaited<ReturnType<typeof listSavedPackagesByUserId>>[number]>
-}): Promise<BuildSavedPackageSearchRowsResult> {
-	const rows = input.records.map((record) => {
+}): Promise<Array<PackageSearchRow>> {
+	return input.records.map((record) => {
 		let hydration: Promise<HydratedPackageSearchRow> | null = null
 		return {
 			record,
@@ -191,5 +188,4 @@ export async function buildSavedPackageSearchRows(input: {
 			},
 		} satisfies PackageSearchRow
 	})
-	return { rows, warnings: [] }
 }

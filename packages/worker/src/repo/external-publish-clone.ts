@@ -173,11 +173,8 @@ async function collectPublishWorkspaceFiles(input: {
 	listFiles: () => Promise<Array<string>>
 	trackedFileSizes: Array<TrackedFileSize>
 	sourceRoot?: string
-	maxTotalBytes?: number
 }) {
 	const dirPrefix = input.dir.endsWith('/') ? input.dir.slice(0, -1) : input.dir
-	const maxTotalBytes =
-		input.maxTotalBytes ?? externalPublishSnapshotMaxTotalBytes
 	const absolutePath = (relative: string) =>
 		`${dirPrefix}/${relative}`.replace(/\/+/g, '/')
 	const ignoredPath =
@@ -221,11 +218,11 @@ async function collectPublishWorkspaceFiles(input: {
 		}
 		totalBytes += bytes.byteLength
 		// The owner's package is too big: a caller refusal, not a platform fault.
-		if (totalBytes > maxTotalBytes) {
+		if (totalBytes > externalPublishSnapshotMaxTotalBytes) {
 			throw new McpCallerError(
 				buildExternalPublishSnapshotTooLargeMessage({
 					totalBytes,
-					limitBytes: maxTotalBytes,
+					limitBytes: externalPublishSnapshotMaxTotalBytes,
 					fileCount: Object.keys(files).length + 1,
 					largest: input.trackedFileSizes
 						.filter((file) => ignoredPath?.(file.path) == null)

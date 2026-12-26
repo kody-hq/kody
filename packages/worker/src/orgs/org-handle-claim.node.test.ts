@@ -5,7 +5,6 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	getOrgHandleClaim,
-	getOrgHandleClaimError,
 	orgHandleReservedError,
 	orgHandleTakenError,
 } from './org-handle-claim.ts'
@@ -19,25 +18,27 @@ async function createDb() {
 	return { db, sqlite }
 }
 
-test('getOrgHandleClaimError rejects built-in reserved handles with username copy', async () => {
+test('getOrgHandleClaim rejects built-in reserved handles with username copy', async () => {
 	const { db } = await createDb()
-	expect(await getOrgHandleClaimError('admin', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('me', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('ME', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('kody-r-0123456789abcdef', db)).toBe(
+	expect((await getOrgHandleClaim('admin', db)).error).toBe(
+		orgHandleReservedError,
+	)
+	expect((await getOrgHandleClaim('me', db)).error).toBe(orgHandleReservedError)
+	expect((await getOrgHandleClaim('ME', db)).error).toBe(orgHandleReservedError)
+	expect((await getOrgHandleClaim('kody-r-0123456789abcdef', db)).error).toBe(
 		orgHandleReservedError,
 	)
 })
 
-test('getOrgHandleClaimError rejects format failures after reserved', async () => {
+test('getOrgHandleClaim rejects format failures after reserved', async () => {
 	const { db } = await createDb()
-	expect(await getOrgHandleClaimError('-bad-', db)).toMatch(
+	expect((await getOrgHandleClaim('-bad-', db)).error).toMatch(
 		/3 to 32 characters/,
 	)
-	expect(await getOrgHandleClaimError('', db)).toBe('Username is required.')
+	expect((await getOrgHandleClaim('', db)).error).toBe('Username is required.')
 })
 
-test('getOrgHandleClaimError rejects handles claimed by a user username', async () => {
+test('getOrgHandleClaim rejects handles claimed by a user username', async () => {
 	const { db } = await createDb()
 	const personId = testStableUserIdFromEmail('ada@example.com')
 	await db
@@ -47,13 +48,13 @@ test('getOrgHandleClaimError rejects handles claimed by a user username', async 
 		)
 		.bind(personId)
 		.run()
-	expect(await getOrgHandleClaimError('ada-lovelace', db)).toBe(
+	expect((await getOrgHandleClaim('ada-lovelace', db)).error).toBe(
 		orgHandleTakenError,
 	)
-	expect(await getOrgHandleClaimError('fresh-team', db)).toBeNull()
+	expect((await getOrgHandleClaim('fresh-team', db)).error).toBeNull()
 })
 
-test('getOrgHandleClaimError rejects handles claimed by an org slug or handle row', async () => {
+test('getOrgHandleClaim rejects handles claimed by an org slug or handle row', async () => {
 	const { db } = await createDb()
 	const now = '2026-01-01T00:00:00.000Z'
 	await db
@@ -64,7 +65,9 @@ test('getOrgHandleClaimError rejects handles claimed by an org slug or handle ro
 		)
 		.bind(now, now)
 		.run()
-	expect(await getOrgHandleClaimError('zeta-co', db)).toBe(orgHandleTakenError)
+	expect((await getOrgHandleClaim('zeta-co', db)).error).toBe(
+		orgHandleTakenError,
+	)
 
 	await db
 		.prepare(
@@ -73,7 +76,7 @@ test('getOrgHandleClaimError rejects handles claimed by an org slug or handle ro
 		)
 		.bind(now)
 		.run()
-	expect(await getOrgHandleClaimError('handle-only', db)).toBe(
+	expect((await getOrgHandleClaim('handle-only', db)).error).toBe(
 		orgHandleTakenError,
 	)
 })

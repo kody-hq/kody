@@ -123,7 +123,6 @@ export function buildJsonErrorResponse(input: {
 	code: string
 	message: string
 	idempotencyKey?: string
-	replayed?: boolean
 	details?: unknown
 }) {
 	return {
@@ -141,7 +140,7 @@ export function buildJsonErrorResponse(input: {
 				? {
 						idempotency: {
 							key: input.idempotencyKey,
-							replayed: input.replayed ?? false,
+							replayed: false,
 						},
 					}
 				: {}),

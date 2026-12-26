@@ -599,20 +599,17 @@ function emptyVerifiedShell(input: {
 	pageSize: number
 	query: string
 	view: EmailMessageView
-	emailVerified: boolean
 }): AccountEmailLoaderData {
 	return {
 		ok: true,
-		emailVerified: input.emailVerified,
+		emailVerified: false,
 		email: input.user.email,
 		username: input.user.username,
 		inboxAddress: resolveInboxAddress({
 			env: input.env,
 			orgSlug: orgSlugFor(input.user),
 		}),
-		verificationMessage: input.emailVerified
-			? null
-			: emailVerificationRequiredMessage,
+		verificationMessage: emailVerificationRequiredMessage,
 		outboundDeliveryPausedAt: null,
 		inboxes: [],
 		messages: [],
@@ -821,7 +818,6 @@ export async function readAccountEmailData(input: {
 			pageSize,
 			query,
 			view,
-			emailVerified: false,
 		})
 	}
 

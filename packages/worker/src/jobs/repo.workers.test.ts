@@ -56,20 +56,6 @@ async function ensureJobsSchema() {
 			deleted_at TEXT
 		)`,
 	).run()
-	try {
-		await env.APP_DB.prepare(
-			`ALTER TABLE jobs ADD COLUMN expires_at TEXT`,
-		).run()
-	} catch {
-		// Column already present when migrations or a prior CREATE included it.
-	}
-	try {
-		await env.APP_DB.prepare(
-			`ALTER TABLE jobs ADD COLUMN disabled_reason TEXT`,
-		).run()
-	} catch {
-		// Column already present when a prior CREATE included it.
-	}
 	await ensureSoftDeleteTestColumns(env.APP_DB, ['jobs'])
 	for (const column of ['deleting_at', 'owner_transfer_id']) {
 		try {

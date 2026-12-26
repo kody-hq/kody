@@ -1,7 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
-	countInternalEmailMessages,
 	countInternalUserEmailMessages,
 	exportInternalUserMailbox,
 	getInternalEmailMessageById,
@@ -10,19 +9,13 @@ import {
 } from './mailbox-internal-read.ts'
 import type { MailboxMessageRecord } from './mailbox-types.ts'
 
-const {
-	countSystemEmailMessagesMock,
-	getSystemEmailMessageByIdMock,
-	listSystemEmailAttachmentsMock,
-} = vi.hoisted(() => ({
-	countSystemEmailMessagesMock: vi.fn(),
-	getSystemEmailMessageByIdMock: vi.fn(),
-	listSystemEmailAttachmentsMock: vi.fn(),
-}))
+const { getSystemEmailMessageByIdMock, listSystemEmailAttachmentsMock } =
+	vi.hoisted(() => ({
+		getSystemEmailMessageByIdMock: vi.fn(),
+		listSystemEmailAttachmentsMock: vi.fn(),
+	}))
 
 vi.mock('./system-email-graph-store.ts', () => ({
-	countSystemEmailMessages: (...args: Array<unknown>) =>
-		countSystemEmailMessagesMock(...args),
 	getSystemEmailMessageById: (...args: Array<unknown>) =>
 		getSystemEmailMessageByIdMock(...args),
 	listSystemEmailAttachments: (...args: Array<unknown>) =>
@@ -144,9 +137,6 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 		expect.objectContaining({ id: 'attachment-1', messageId: 'message-1' }),
 	])
 	await expect(
-		countInternalEmailMessages({ env, ownerId: ownerIdFromStored('user-a') }),
-	).resolves.toBe(3)
-	await expect(
 		countInternalUserEmailMessages({
 			env: { MAILBOX: env.MAILBOX },
 			ownerId: ownerIdFromStored('user-a'),
@@ -170,7 +160,6 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 	expect(rpc.getMessage).toHaveBeenCalledWith({ messageId: 'message-1' })
 	expect(getSystemEmailMessageByIdMock).not.toHaveBeenCalled()
 	expect(listSystemEmailAttachmentsMock).not.toHaveBeenCalled()
-	expect(countSystemEmailMessagesMock).not.toHaveBeenCalled()
 
 	const missingMailboxEnv = { APP_DB: {} as D1Database }
 	await expect(
@@ -180,14 +169,7 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 			messageId: 'message-1',
 		}),
 	).rejects.toThrow('MAILBOX Durable Object binding is not configured')
-	await expect(
-		countInternalEmailMessages({
-			env: missingMailboxEnv,
-			ownerId: ownerIdFromStored('user-a'),
-		}),
-	).rejects.toThrow('MAILBOX Durable Object binding is not configured')
 	expect(getSystemEmailMessageByIdMock).not.toHaveBeenCalled()
-	expect(countSystemEmailMessagesMock).not.toHaveBeenCalled()
 
 	const d1Message = {
 		...mailboxMessage(),
@@ -199,7 +181,6 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 	}
 	getSystemEmailMessageByIdMock.mockResolvedValue(d1Message)
 	listSystemEmailAttachmentsMock.mockResolvedValue([attachment])
-	countSystemEmailMessagesMock.mockResolvedValue(7)
 
 	await expect(
 		getInternalEmailMessageById({
@@ -215,12 +196,6 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 			messageId: 'system-message',
 		}),
 	).resolves.toEqual([attachment])
-	await expect(
-		countInternalEmailMessages({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-		}),
-	).resolves.toBe(7)
 	await expect(
 		exportInternalUserMailbox({
 			env,
