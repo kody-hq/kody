@@ -43,7 +43,10 @@ function createProductionEnv() {
 				consumer('kody-platform-feedback-dispatch'),
 				consumer('kody-community-activity-dispatch'),
 				consumer('kody-community-listing-published-dispatch'),
-				consumer('kody-package-events-dispatch', { max_concurrency: 16 }),
+				consumer('kody-package-events-dispatch', {
+					max_batch_timeout: 1,
+					max_concurrency: 16,
+				}),
 				consumer('kody-webhook-dispatch', {
 					max_batch_size: 1,
 					max_retries: 10,
@@ -166,6 +169,17 @@ test('production queue config requires all consumers and consistent producers', 
 			}),
 		).toThrow(`must bind "${binding}" to "${queue}"`)
 	}
+
+	expect(
+		parseEnv((env) => {
+			const packageEvents = env.queues.consumers.find(
+				(consumer) => consumer.queue === 'kody-package-events-dispatch',
+			)
+			Object.assign(packageEvents ?? {}, { max_batch_timeout: 5 })
+		}),
+	).toThrow(
+		'invalid production consumer settings for "kody-package-events-dispatch"',
+	)
 
 	for (const invalidSettings of [
 		{ max_batch_size: 2 },
