@@ -402,7 +402,10 @@ test('sign out of all accounts revokes a remembered account held only in the rec
 	const result = await signOutBrowserAccount(request(), env, null, true)
 	expect(result.location).toBe('/login')
 	deliver(result.cookies)
-	expect(jar.size).toBe(0)
+	// The only remaining cookie stops a device redirect that has not
+	// reached this browser yet. It grants no account access.
+	expect([...jar.keys()]).toEqual(['__Host-kody_account_device_signed_out'])
+	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
 	expect(
 		await isAuthSessionRevoked(db, {
 			personId: saved.stableUserId,
@@ -1064,7 +1067,13 @@ test('background sessions never authenticate requests and promotion skips expire
 		true,
 	)
 	expect(all.location).toBe('/login')
-	expect(all.cookies.every((cookie) => cookie.includes('Max-Age=0'))).toBe(true)
+	expect(all.cookies.filter((cookie) => !cookie.includes('Max-Age=0'))).toEqual(
+		[
+			expect.stringMatching(
+				/^kody_account_device_signed_out=.+;.*Max-Age=300;/,
+			),
+		],
+	)
 	expect((await readLiveAuthSession(promotedRequest, env)).parsed).toBeNull()
 	await expect(
 		switchBrowserAccount(

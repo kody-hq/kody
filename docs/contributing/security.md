@@ -375,15 +375,27 @@ now active. It cancels earlier retries and revokes those sign-ins so a
 [late response](../../e2e/browser-account-switch.spec.ts) cannot sign the
 browser back in.
 
-When someone requests a
-[device code](../../packages/worker/src/app/account-device-sign-in.workers.test.ts),
-Kody groups the requests from that browser with a signed five-minute cookie. The
-cookie cannot sign anyone in. It stays in place when a new code replaces the old
-one or the browser uses a code. **Sign out of all accounts** clears the cookie,
-cancels every pending or approved code in the group and revokes any sign-ins
-those codes already issued, even if the responses are still on their way. A code
-requested from a saved list can only finish with that list and cannot retry
-after sign-out.
+A
+[device code](../../packages/worker/src/app/account-device-sign-in.workers.test.ts)
+lasts five minutes. Before issuing one, Kody checks that the browser saved a
+signed cookie for sign-out. A redirect repeats the form without JavaScript. Two
+tabs starting at once can each set a cookie without replacing the other. They
+use the same group once they see both cookies. Neither cookie can sign anyone
+in. A code requested from a saved list still needs that list to finish.
+
+**Sign out of all accounts** retires every group the browser sends, cancels its
+pending and approved codes and revokes the sign-ins they issued in one
+transaction. A late request cannot add a code to a retired group. A five-minute
+sign-out cookie also stops an earlier redirect that had yet to reach the
+browser.
+
+The sign-out link lasts longer than the code. Kody keeps the browser, account
+and session IDs until sign-out or session expiry (seven days, or 30 with **Keep
+this browser signed in**). The browser cookie allows time to request and use the
+code plus the longest session lifetime. The original device request still
+expires from storage a day after the code expires. Clearing site data or losing
+these cookies can prevent Kody from linking a delayed response to this browser.
+Other browsers keep their own sign-ins.
 
 A tab waiting for a switch can still sign out of the account named in its signed
 cookie. That action leaves the new account alone. Other devices stay signed in.

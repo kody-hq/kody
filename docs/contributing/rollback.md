@@ -483,12 +483,15 @@ for Path B.
 
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
-Keep the columns and records from migrations 0511 through 0514, including
+Keep the columns and records from migrations 0511 through 0515, including
 `requires_visit_check = 1`, the desktop grant's `source_activation_id` and the
-device request's `account_browser_id`. Keep the signed browser cookie and the
-[device sign-out checks](../../packages/worker/src/oauth-device/store.ts) so
-replacing a code cannot leave an older sign-in active. Keep the renewal and
-recovery readers in `auth-session.ts`, the saved account and revision readers in
+device request's `account_browser_id`. Preserve
+`revoked_account_device_browsers`, `account_device_session_links`, the signed
+browser cookies and the
+[device sign-out checks](../../packages/worker/src/oauth-device/store.ts). An
+older Worker can miss a code requested in another tab or a sign-in whose
+response arrived after the code expired. Keep the renewal and recovery readers
+in `auth-session.ts`, the saved account and revision readers in
 `account-switch-cookies.ts`, and the visit check in
 `desktop-package-app-session.ts`. Preserve the visit ID in
 [`chat/browser-session.ts`](../../packages/worker/src/chat/browser-session.ts)
@@ -506,11 +509,12 @@ Worker cannot create the missing revocations.
    the compatible versions through CI.
 2. Review sign-outs and account changes during that interval, including the
    accounts people switched away from. Revoke the affected sign-ins, including
-   saved and recovered sign-ins the older Worker missed. If you cannot identify
-   all affected sessions, escalate to the incident lead. Use an audited platform
-   suspension for affected accounts that still need containment. A suspension
-   alone doesn't revoke sessions. Before lifting it, verify revocation or
-   invalidate all earlier sessions through the password reset process. See the
+   saved, recovered and device sign-ins the older Worker missed. If you cannot
+   identify all affected sessions, escalate to the incident lead. Use an audited
+   platform suspension for affected accounts that still need containment. A
+   suspension alone doesn't revoke sessions. Before lifting it, verify
+   revocation or invalidate all earlier sessions through the password reset
+   process. See the
    [session and password change rules](./security.md#accepted-residual-risks-and-out-of-scope-items).
 3. Verify that the old sessions are refused. With test accounts, check a switch
    before recovery and a change made during recovery. An ended visit and its

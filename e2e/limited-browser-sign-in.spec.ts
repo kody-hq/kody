@@ -382,6 +382,57 @@ test('a limited browser signs in to the full Kody account from another device', 
 	await phone.close()
 })
 
+test('two tabs can request their first device codes together with JavaScript off', async ({
+	browser,
+	baseURL,
+}) => {
+	const limited = await limitedBrowser(browser, baseURL)
+	try {
+		const tabs = await Promise.all([limited.newPage(), limited.newPage()])
+		let release!: () => void
+		const submitted = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let count = 0
+		const url = new URL('/login/device', localhostBase(baseURL)).href
+		// Both forms leave the browser before either tab can set a cookie.
+		await Promise.all(
+			tabs.map(async (tab) => {
+				await tab.goto('/login')
+				await tab.route(
+					url,
+					async (route) => {
+						if (++count === 2) release()
+						await submitted
+						await route.continue()
+					},
+					{ times: 1 },
+				)
+			}),
+		)
+		await Promise.all(
+			tabs.map(async (tab) => {
+				const response = tab.waitForResponse(
+					(res) => res.request().method() === 'POST' && res.url() === url,
+				)
+				await tab
+					.getByTestId('account-sign-in-on-another-device')
+					.getByRole('button', { name: 'Sign in with another device' })
+					.click()
+				expect((await response).status()).toBe(307)
+				await expect(tab.getByTestId('account-device-user-code')).toBeVisible()
+			}),
+		)
+		const markers = (await limited.cookies()).filter(({ name }) =>
+			name.includes('kody_account_device_browser_'),
+		)
+		expect(markers.length).toBe(2)
+		expect(markers.every(({ httpOnly }) => httpOnly)).toBe(true)
+	} finally {
+		await limited.close()
+	}
+})
+
 test('signing out of all accounts cancels the latest code and the earlier one open on a phone', async ({
 	page,
 	browser,

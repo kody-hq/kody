@@ -2,9 +2,9 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	accountDeviceCodeTtlSeconds,
-	readAccountDeviceBrowser,
+	issueAccountDeviceBrowser,
+	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
-	serializeAccountDeviceBrowser,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -42,6 +42,7 @@ import {
 import {
 	findDeviceAuthorizationByDeviceCodeHash,
 	insertDeviceAuthorization,
+	isAccountDeviceBrowserRetired,
 	nowSeconds,
 	prepareAccountDeviceCancellation,
 	purgeExpiredDeviceAuthorizations,
@@ -188,13 +189,41 @@ async function readDeviceRow(request: Request, env: Env) {
 	return row?.kind === 'account' ? row : null
 }
 
-async function deviceBrowserId(request: Request, env: Env) {
-	const browserId = await readAccountDeviceBrowser(request, env)
-	if (browserId) return browserId
-	// The first code may predate the marker. Reuse its group even if
-	// another tab just requested it and a replica hasn't caught up.
-	const previous = await runOnD1Primary(() => readDeviceRow(request, env))
-	return previous?.account_browser_id ?? previous?.id ?? crypto.randomUUID()
+async function deviceBrowser(request: Request, env: Env, now: number) {
+	const browsers = await readAccountDeviceBrowsers(request, env)
+	const confirm = new URL(request.url).searchParams.get('confirm')
+	const ready = browsers.filter((browser) => browser.startBy > now)
+	// Never loop when cookies are disabled, or continue a redirect from
+	// before sign-out under a new browser's marker.
+	if (confirm !== null && !ready.some((browser) => browser.confirm === confirm))
+		return seeOther(devicePagePath('invalid_request'))
+	if (ready[0]) return ready[0]
+
+	// An existing code may predate the browser marker. Keep its sign-out link.
+	const previous = browsers.length
+		? null
+		: await runOnD1Primary(() => readDeviceRow(request, env))
+	const id = browsers[0]?.id ?? previous?.account_browser_id ?? previous?.id
+	const retired =
+		id &&
+		(await runOnD1Primary(() => isAccountDeviceBrowserRetired(env.APP_DB, id)))
+	const marker = await issueAccountDeviceBrowser(
+		request,
+		env,
+		id && !retired ? id : crypto.randomUUID(),
+		now,
+	)
+	// Repeat the same form POST without putting the code or destination in
+	// the URL. Only the browser that stored this marker can finish the start.
+	return new Response(null, {
+		status: 307,
+		headers: {
+			Location: `${accountDeviceSignInPath}?confirm=${marker.confirm}`,
+			'Set-Cookie': marker.cookie,
+			'Cache-Control': 'no-store',
+			'Referrer-Policy': 'no-referrer',
+		},
+	})
 }
 
 function isSameOriginPost(request: Request, env: Env) {
@@ -233,6 +262,7 @@ export async function startAccountDeviceSignIn(input: {
 	env: Env
 }): Promise<Response> {
 	const { request, env } = input
+	const now = nowSeconds()
 	if (!isSameOriginPost(request, env)) {
 		return new Response('Cross-origin sign-in requests are not allowed.', {
 			status: 403,
@@ -263,6 +293,8 @@ export async function startAccountDeviceSignIn(input: {
 	const redirectTo = normalizeRedirectTo(
 		typeof redirectToValue === 'string' ? redirectToValue : null,
 	)
+	const browser = await deviceBrowser(request, env, now)
+	if (browser instanceof Response) return browser
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = await checkRateLimit(
 		env.APP_DB,
@@ -271,11 +303,9 @@ export async function startAccountDeviceSignIn(input: {
 	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
-	const now = nowSeconds()
 	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
-	const browserId = await deviceBrowserId(request, env)
 	const details: AccountDeviceRequest = {
 		v: 1,
 		openingSource: await deviceSignInSource(request, env),
@@ -299,9 +329,17 @@ export async function startAccountDeviceSignIn(input: {
 			created_at: now,
 			expires_at: now + accountDeviceCodeTtlSeconds,
 			kind: 'account',
-			account_browser_id: browserId,
+			account_browser_id: browser.id,
 			request_json: JSON.stringify(details),
 		})
+		if (
+			!inserted &&
+			((await runOnD1Primary(() =>
+				isAccountDeviceBrowserRetired(env.APP_DB, browser.id),
+			)) ||
+				nowSeconds() >= now + accountDeviceCodeTtlSeconds)
+		)
+			return seeOther(devicePagePath('invalid_request'))
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -319,7 +357,6 @@ export async function startAccountDeviceSignIn(input: {
 	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
 		await serializeDeviceCookie({ env, secure, deviceCode }),
-		await serializeAccountDeviceBrowser(env, secure, browserId),
 	])
 }
 

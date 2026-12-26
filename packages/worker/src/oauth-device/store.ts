@@ -71,13 +71,37 @@ export async function purgeExpiredDeviceAuthorizations(
 	db: D1Database,
 	now = nowSeconds(),
 ) {
-	await db
-		.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
-		.bind(now - deviceAuthorizationRetentionSeconds)
-		.run()
+	await db.batch([
+		db
+			.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
+			.bind(now - deviceAuthorizationRetentionSeconds),
+		db
+			.prepare('DELETE FROM account_device_session_links WHERE expires_at < ?')
+			.bind(now),
+		db
+			.prepare(
+				'DELETE FROM revoked_account_device_browsers WHERE expires_at < ?',
+			)
+			.bind(now),
+	])
 }
 
-/** Inserts a pending row; returns false when the user_code collided. */
+export async function isAccountDeviceBrowserRetired(
+	db: D1Database,
+	browserId: string,
+) {
+	return Boolean(
+		await db
+			.prepare(
+				'SELECT 1 FROM revoked_account_device_browsers WHERE browser_id = ?',
+			)
+			.bind(browserId)
+			.first(),
+	)
+}
+
+/** A code may collide. An account start may also have lost to sign-out
+ * while the browser was waiting. Check that in the insert itself. */
 export async function insertDeviceAuthorization(
 	db: D1Database,
 	row: Pick<
@@ -100,6 +124,14 @@ export async function insertDeviceAuthorization(
 			>
 		>,
 ) {
+	const browserId = row.kind === 'account' ? row.account_browser_id : null
+	if (row.kind === 'account' && !browserId)
+		throw new Error('Missing device browser')
+	const activeBrowser = browserId
+		? `WHERE ? > unixepoch() AND NOT EXISTS (
+			SELECT 1 FROM revoked_account_device_browsers WHERE browser_id = ?
+		)`
+		: ''
 	const result = await db
 		.prepare(
 			`INSERT INTO ${table} (
@@ -107,7 +139,8 @@ export async function insertDeviceAuthorization(
 				requested_org_slug, status, interval_seconds, created_at, expires_at,
 				kind, request_json, account_browser_id
 			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+			SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?
+			${activeBrowser}
 			ON CONFLICT (user_code) DO NOTHING`,
 		)
 		.bind(
@@ -123,7 +156,8 @@ export async function insertDeviceAuthorization(
 			row.expires_at,
 			row.kind ?? 'cli',
 			row.request_json ?? null,
-			row.account_browser_id ?? null,
+			browserId ?? null,
+			...(browserId ? [row.expires_at, browserId] : []),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -329,6 +363,7 @@ export function prepareAccountDeviceApproval(
 	personId: string,
 	sessionId: string,
 	source: string | null,
+	sessionExpiresAt: number,
 ) {
 	const now = nowSeconds()
 	// The source cookie may have gone away while the code was being approved.
@@ -350,6 +385,16 @@ export function prepareAccountDeviceApproval(
 			 WHERE ${eligible}${source ? ' AND changes() > 0' : ''}`,
 			)
 			.bind(now, sessionId, ...bindings),
+		// A held response can outlast both the five-minute code and the
+		// one-day request history. Copy only its revocation keys, and only
+		// when the immediately preceding consume succeeded.
+		link: db
+			.prepare(
+				`INSERT INTO account_device_session_links (browser_id, person_id, session_id, expires_at)
+			 SELECT COALESCE(account_browser_id, id), user_id, ?, ? FROM ${table}
+			 WHERE id = ? AND changes() = 1 AND kind = 'account' AND status = 'consumed'`,
+			)
+			.bind(sessionId, sessionExpiresAt, id),
 	}
 }
 
@@ -377,28 +422,47 @@ export function prepareAccountDeviceCancellation(
 }
 
 export type AccountDeviceSignOut = {
-	browserId: string | null
+	browserIds: Array<string>
 	deviceCodeHash: string | null
+	retainUntil: number
 }
 
-/** Run both parts in the same batch as the browser's other revocations. */
+/** Retire the groups and cancel unconsumed codes before revoking the issued
+ * sessions. Drop their links last, all in one batch. */
 export function prepareAccountDeviceSignOut(
 	db: D1Database,
-	{ browserId, deviceCodeHash }: AccountDeviceSignOut,
+	{ browserIds, deviceCodeHash, retainUntil }: AccountDeviceSignOut,
 ) {
 	// The browser marker survives code replacement and completion. Also
 	// follow the signed code itself for older browsers and in-flight replies.
-	const match = `COALESCE(account_browser_id, id) IN (
-		SELECT ? UNION ALL
+	const groups = `SELECT value FROM json_each(?) UNION
 		SELECT COALESCE(account_browser_id, id) FROM ${table}
-		WHERE kind = 'account' AND device_code_hash = ?
-	)`
-	const bindings = [browserId, deviceCodeHash]
+		WHERE kind = 'account' AND device_code_hash = ?`
+	const match = `COALESCE(account_browser_id, id) IN (${groups})`
+	const bindings = [JSON.stringify(browserIds), deviceCodeHash]
 	return {
+		retire: db
+			.prepare(
+				`INSERT INTO revoked_account_device_browsers (browser_id, expires_at)
+			 SELECT value, ? FROM (${groups}) WHERE value IS NOT NULL
+			 ON CONFLICT(browser_id) DO UPDATE SET
+			   expires_at = MAX(expires_at, excluded.expires_at)`,
+			)
+			.bind(retainUntil, ...bindings),
 		cancel: cancelAccountDeviceRequests(db, match, bindings),
-		issued: `SELECT user_id, json_extract(request_json, '$.issuedSessionId')
-		         FROM ${table} WHERE kind = 'account' AND ${match} AND status = 'consumed'
+		issued: `WITH browsers(id) AS MATERIALIZED (${groups})
+		         SELECT person_id, session_id FROM account_device_session_links
+		         WHERE browser_id IN (SELECT id FROM browsers)
+		         UNION
+		         SELECT user_id, json_extract(request_json, '$.issuedSessionId')
+		         FROM ${table} WHERE kind = 'account' AND status = 'consumed'
+		         AND COALESCE(account_browser_id, id) IN (SELECT id FROM browsers)
 		         AND json_extract(request_json, '$.issuedSessionId') IS NOT NULL`,
+		clear: db
+			.prepare(
+				`DELETE FROM account_device_session_links WHERE browser_id IN (${groups})`,
+			)
+			.bind(...bindings),
 		bindings,
 	}
 }

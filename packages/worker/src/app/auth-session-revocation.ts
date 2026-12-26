@@ -9,6 +9,7 @@ import {
 	clearPreviousAuthCookies,
 	createAuthCookie,
 	createAuthSessionId,
+	getAuthSessionExpiresAtMs,
 	getAuthSessionId,
 	isSecureRequest,
 	readBrowserSignOutKeys,
@@ -34,9 +35,10 @@ import {
 	type AccountDeviceSignOut,
 } from '#worker/oauth-device/store.ts'
 import {
-	readAccountDeviceBrowser,
+	clearAccountDeviceBrowsers,
+	deviceBrowserLifetimeSeconds,
+	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
-	serializeAccountDeviceBrowser,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
@@ -167,8 +169,8 @@ type ReplacementVisit = {
 	activationId: string
 	sessionId: string
 } & (
-	| { savedAccount: SavedAccountCheck; deviceId?: never }
-	| { savedAccount?: never; deviceId?: string }
+	| { savedAccount: SavedAccountCheck; device?: never }
+	| { savedAccount?: never; device?: { id: string; expiresAt: number } }
 )
 
 // Match the exact password timestamp the picker validated, including NULL.
@@ -216,26 +218,27 @@ export async function endBrowserAccountActivation(
 	)
 	const db = env.APP_DB
 	const replacement = options.replacement
-	const device =
-		replacement?.deviceId !== undefined
-			? prepareAccountDeviceApproval(
-					db,
-					replacement.deviceId,
-					replacement.personId,
-					replacement.sessionId,
-					key?.source ?? null,
-				)
-			: null
+	const device = replacement?.device
+		? prepareAccountDeviceApproval(
+				db,
+				replacement.device.id,
+				replacement.personId,
+				replacement.sessionId,
+				key?.source ?? null,
+				replacement.device.expiresAt,
+			)
+		: null
 	// Order the visit and its saved list by the start of the same change.
 	// A retry can finish before the first database call returns.
 	const activatedAt = Date.now()
 	if (!key) {
 		if (replacement?.savedAccount)
 			return { status: 'stale' as const, generation: 0 }
-		// With no visit or picker to replace, consuming the approval is the
-		// only write. A concurrent completion cannot issue a second session.
-		if (device && !(await device.consume.run()).meta.changes)
-			return { status: 'stale' as const, generation: 0 }
+		if (device) {
+			const [approval] = await db.batch([device.consume, device.link])
+			if (!approval!.meta.changes)
+				return { status: 'stale' as const, generation: 0 }
+		}
 		return { status: 'absent' as const, generation: 0, activatedAt }
 	}
 	const entries = options.signOut ?? []
@@ -299,7 +302,7 @@ export async function endBrowserAccountActivation(
 				key.attempt - 1,
 				...(guard?.bindings ?? []),
 			),
-		...(device ? [device.consume] : []),
+		...(device ? [device.consume, device.link] : []),
 	])
 	const changed =
 		claim!.meta.changes > 0 && (!device || approval!.meta.changes === 1)
@@ -345,6 +348,21 @@ async function publishBrowserSession(
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
 	const sessionId = session ? createAuthSessionId() : null
+	// A late database reply must not extend the cookie beyond its sign-out link.
+	const issuedAt =
+		options.issuedAt ?? (options.deviceId ? Date.now() : undefined)
+	const device =
+		options.deviceId && session
+			? {
+					id: options.deviceId,
+					expiresAt: Math.ceil(
+						getAuthSessionExpiresAtMs({
+							issuedAt,
+							rememberMe: session.rememberMe,
+						}) / 1000,
+					),
+				}
+			: undefined
 	const previous = await endBrowserAccountActivation(request, env, {
 		includePicker: session !== null,
 		replacement:
@@ -353,7 +371,7 @@ async function publishBrowserSession(
 						personId: session.stableUserId,
 						activationId: sessionId,
 						sessionId,
-						deviceId: options.deviceId,
+						device,
 					}
 				: undefined,
 	})
@@ -367,7 +385,7 @@ async function publishBrowserSession(
 			await createAuthCookie(
 				session,
 				secure,
-				options.issuedAt,
+				issuedAt,
 				sessionId,
 				undefined,
 				previous,
@@ -400,11 +418,11 @@ type RevocationKey = { personId: string; sessionId: string }
  * switch. A saved account or an older renewal can have its own pending reply. */
 export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const [signed, { accounts, claims }, browserId, deviceCodeHash] =
+	const [signed, { accounts, claims }, browsers, deviceCodeHash] =
 		await Promise.all([
 			readBrowserSignOutKeys(request),
 			readAccountsForSignOut(request, env.COOKIE_SECRET),
-			readAccountDeviceBrowser(request, env),
+			readAccountDeviceBrowsers(request, env),
 			readAccountDeviceCodeHash(request, env),
 		])
 	const keys: Array<RevocationKey> = []
@@ -433,14 +451,20 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 		if (id !== listId) keys.push({ personId, sessionId: 'picker:' + id })
 	}
 	const device =
-		browserId || deviceCodeHash ? { browserId, deviceCodeHash } : null
+		browsers.length || deviceCodeHash
+			? {
+					browserIds: browsers.map((browser) => browser.id),
+					deviceCodeHash,
+					retainUntil:
+						Math.ceil(Date.now() / 1000) + deviceBrowserLifetimeSeconds,
+				}
+			: null
 	const secure = isSecureRequest(request)
-	const clearDevice = device
-		? await Promise.all([
-				serializeDeviceCookie({ env, secure, deviceCode: null }),
-				serializeAccountDeviceBrowser(env, secure, null),
-			])
-		: []
+	const clearDevice = await clearAccountDeviceBrowsers(request, env, browsers)
+	if (device)
+		clearDevice.push(
+			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+		)
 	await revokeAuthSessions(env.APP_DB, keys, device)
 	return { hadSession: signed.length > 0, clearDevice }
 }
@@ -464,7 +488,7 @@ export async function revokeAuthSessions(
 	// pointers, including a second switch made from a response we never saw.
 	// UNION visits each key once even if several cookies refer to it.
 	await db.batch([
-		...(device ? [device.cancel] : []),
+		...(device ? [device.retire, device.cancel] : []),
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
@@ -498,6 +522,7 @@ export async function revokeAuthSessions(
 				JSON.stringify(sessions),
 				now + rememberedSessionMaxAgeMs,
 			),
+		...(device ? [device.clear] : []),
 	])
 }
 
