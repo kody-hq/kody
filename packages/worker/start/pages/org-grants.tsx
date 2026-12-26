@@ -31,6 +31,7 @@ import { renderIcon } from '../components/icon.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -694,11 +695,9 @@ function OrgWideAccessForm({
 							{form.authorityNote}
 						</p>
 					) : null}
-					{message ? (
-						<AccountManagementMessage tone={message.tone}>
-							{message.text}
-						</AccountManagementMessage>
-					) : null}
+					<AccountManagementStatusToast tone={message?.tone}>
+						{message?.text}
+					</AccountManagementStatusToast>
 					<div css={accountActionsCss}>
 						<Button
 							type="submit"

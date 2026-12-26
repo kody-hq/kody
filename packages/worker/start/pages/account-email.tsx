@@ -856,7 +856,8 @@ export function AccountEmailPage({
 						query={emailUsageQuery(actorKey, org)}
 						label="Email usage"
 						loadWhenVisible
-						minBlockSize="1.25rem"
+						// One line of copy; it wraps to two below 30rem.
+						minBlockSize="clamp(1.25rem, calc((30rem - 100vw) * 1000), 2.25rem)"
 						placeholder={null}
 					>
 						{(usage) =>
@@ -882,7 +883,7 @@ export function AccountEmailPage({
 						label="Email destinations"
 						id="email-destinations"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="18.8rem"
 						placeholder={null}
 					>
 						{(destinations) => (

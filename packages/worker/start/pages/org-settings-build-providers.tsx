@@ -27,6 +27,7 @@ import { Table } from '../components/table.tsx'
 import { orgDomainMutationOptions } from './org-domain-mutation.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
 
@@ -119,11 +120,9 @@ export function OrgSettingsBuildProviders({
 			}
 		>
 			<Stack data-testid="org-settings-build-providers">
-				{message ? (
-					<AccountManagementMessage tone={message.tone}>
-						{message.text}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast tone={message?.tone}>
+					{message?.text}
+				</AccountManagementStatusToast>
 				{targets.map((target) => {
 					const bindings = groups.get(target) ?? []
 					return (

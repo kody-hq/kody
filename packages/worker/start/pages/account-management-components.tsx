@@ -7,7 +7,15 @@ import { useMatches, useRouteContext } from '@tanstack/react-router'
 import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import type { CSSObject } from '@emotion/react'
-import { useContext, type ReactNode, type FormEvent, type Ref } from 'react'
+import {
+	useContext,
+	useId,
+	type ReactNode,
+	type FormEvent,
+	type Ref,
+} from 'react'
+import { toast } from '#client/toast.ts'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	WorkspaceSwitcher,
@@ -542,6 +550,27 @@ export function AdminPageHeader(props: AdminPageHeaderProps) {
 type AccountManagementMessageProps = {
 	children: AccountManagementSlot
 	tone?: 'info' | 'error'
+}
+
+/**
+ * Shows an action result as a toast. A toast floats over the page, so a status
+ * that arrives after a save never pushes the content below it. Toasts keep the
+ * status and alert live regions.
+ */
+export function AccountManagementStatusToast(props: {
+	tone: AccountManagementMessageProps['tone'] | undefined
+	children: string | null | undefined
+}) {
+	const id = useId()
+	const text = props.children
+	const tone = props.tone
+	useExternalInstanceSync(() => {
+		if (!text) return
+		if (tone === 'error') toast.error(text, { id })
+		else toast.success(text, { id })
+		return () => toast.dismiss(id)
+	}, [id, text, tone])
+	return null
 }
 
 export function AccountManagementMessage(props: AccountManagementMessageProps) {

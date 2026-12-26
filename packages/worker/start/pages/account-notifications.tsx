@@ -20,6 +20,7 @@ import { useShellData } from '../routes/__root.tsx'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -563,11 +564,9 @@ export function AccountNotificationsPage({
 				currentHref={currentHref}
 			/>
 			<Stack gap="lg">
-				{feedback ? (
-					<AccountManagementMessage tone={feedback.tone}>
-						{feedback.message}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast tone={feedback?.tone}>
+					{feedback?.message}
+				</AccountManagementStatusToast>
 				{mac ? <MacNotifications person={actorKey} /> : null}
 				{notificationCategories.map((category) => {
 					if (category.id === 'chat' && !showChat) return null

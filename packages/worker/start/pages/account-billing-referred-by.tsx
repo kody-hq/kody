@@ -12,6 +12,7 @@ import {
 import { requestAddReferrer } from '../billing-checkout.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
 import { Input } from '../components/input.tsx'
@@ -113,11 +114,9 @@ export function ReferredByPanel(props: {
 						</Button>
 					</div>
 				</div>
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast tone="error">
+					{error}
+				</AccountManagementStatusToast>
 			</form>
 			<Disclosure summary="Rules" tone="muted">
 				<p css={descriptionCss}>

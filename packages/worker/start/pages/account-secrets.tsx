@@ -24,6 +24,7 @@ import { secretsSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -485,11 +486,9 @@ export function AccountSecretsPage({
 				? renderAlreadyAddedNotice(alreadyAddedNotice.items)
 				: null}
 
-			{message ? (
-				<AccountManagementMessage tone={'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone={'info'}>
+				{message}
+			</AccountManagementStatusToast>
 
 			<RecordTable
 				mode="expand"

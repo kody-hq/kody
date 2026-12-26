@@ -36,6 +36,7 @@ import { useUndoableAction } from '../components/use-undoable-action.ts'
 import { UndoToast } from '../components/undo-toast.tsx'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -211,6 +212,7 @@ export function AccountIntegrationsPage({
 	async function submitUsage(connection: AccountIntegrationListItem) {
 		if (usageSavingName) return
 		const isCurrent = capture()
+		setMessage(null)
 		const draft = usageDraftFor(connection)
 		setUsageSavingName(connection.name)
 		try {
@@ -252,6 +254,7 @@ export function AccountIntegrationsPage({
 	async function submitApproval() {
 		if (!approval || approvalSubmitting) return
 		const isCurrent = capture()
+		setMessage(null)
 		setApprovalSubmitting(true)
 		try {
 			await mutation.mutateAsync({
@@ -288,6 +291,7 @@ export function AccountIntegrationsPage({
 		accountLabel?: string | null
 	}) {
 		const isCurrent = capture()
+		setMessage(null)
 		let decide!: (commit: boolean) => void
 		const decision = new Promise<boolean>((resolve) => {
 			decide = resolve
@@ -336,6 +340,7 @@ export function AccountIntegrationsPage({
 
 	async function startDeleteApp(app: AccountOauthAppListItem) {
 		const isCurrent = capture()
+		setMessage(null)
 		const title = oauthAppTitle(app)
 		const connectionCount = app.connections.length
 		let decide!: (commit: boolean) => void
@@ -472,11 +477,9 @@ export function AccountIntegrationsPage({
 				}
 			/>
 
-			{message ? (
-				<AccountManagementMessage tone="info">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone="info">
+				{message}
+			</AccountManagementStatusToast>
 
 			{approval
 				? renderApprovalCard({
@@ -592,6 +595,7 @@ export function AccountIntegrationsPage({
 						query={integrationCatalogQuery(actorKey, { orgSlug })}
 						label="Built-in integrations"
 						loadWhenVisible
+						reserveSpace={false}
 						minBlockSize="1px"
 						placeholder={null}
 					>

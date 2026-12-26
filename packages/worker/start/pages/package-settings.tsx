@@ -13,7 +13,7 @@ import {
 	detailArticleCss,
 	renderMissingListing,
 } from '../components/community-detail-sections.tsx'
-import { AccountManagementMessage } from './account-management-components.tsx'
+import { AccountManagementStatusToast } from './account-management-components.tsx'
 import { AccountPackageOwnerDetails } from './account-package-owner-details.tsx'
 import { PackageWebhookSettings } from './package-webhook-settings.tsx'
 export function PackageSettingsRoute({
@@ -99,11 +99,9 @@ export function PackageSettingsRoute({
 				}
 			/>
 			<PackageRepoTabPanel>
-				{message ? (
-					<AccountManagementMessage tone="error">
-						{message}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast tone="error">
+					{message}
+				</AccountManagementStatusToast>
 				<AccountPackageOwnerDetails
 					ownerUsername={username}
 					packageAppHref={data.repoActions?.packageAppHref ?? null}

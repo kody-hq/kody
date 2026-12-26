@@ -49,6 +49,7 @@ import type {
 import type { RoleName } from '#universal/permissions.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -537,11 +538,9 @@ export function AdminUsersPage(props: {
 				description="Review account metadata and manage role assignments. Plans and billing live on organizations. User content is never shown here."
 				currentHref={currentHref}
 			/>
-			{message ? (
-				<AccountManagementMessage tone="info">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone="info">
+				{message}
+			</AccountManagementStatusToast>
 			{props.payload.deletionReviews?.length ? (
 				<AccountManagementPanel title="Your pending deletion requests">
 					{props.payload.deletionReviews.map((request) => (

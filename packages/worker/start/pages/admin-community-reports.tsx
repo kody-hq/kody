@@ -23,6 +23,7 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import {
 	AccountManagementInlineLinkNav,
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AdminPageHeader,
 	IdValue,
@@ -164,11 +165,11 @@ export function AdminCommunityReportsPage({
 			{status === 'loading' ? (
 				<LoadingIndicator label="Loading community reports…" />
 			) : null}
-			{message ? (
-				<AccountManagementMessage tone={status === 'error' ? 'error' : 'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={status === 'error' ? 'error' : 'info'}
+			>
+				{message}
+			</AccountManagementStatusToast>
 
 			<div css={{ display: 'grid', gap: spacing.lg }}>
 				{status === 'ready' && reports.length === 0 ? (

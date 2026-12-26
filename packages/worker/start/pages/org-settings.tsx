@@ -52,6 +52,7 @@ import { OrgSettingsSessionAnalytics } from './org-settings-session-analytics.ts
 import { OrgSettingsUsageWarnings } from './org-settings-usage-warnings.tsx'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -86,8 +87,8 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 			query={domains}
 			label="Custom domains"
 			loadWhenVisible
-			minBlockSize="2rem"
-			placeholder={null}
+			minBlockSize="clamp(11.25rem, calc(15.2rem - 4.4vw), 14.2rem)"
+			placeholder={<AccountManagementPanel title="Custom domains" />}
 		>
 			{(result) =>
 				result && (
@@ -108,6 +109,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 			query={providers}
 			label="Build providers"
 			loadWhenVisible
+			reserveSpace={false}
 			minBlockSize="2rem"
 			placeholder={null}
 		>
@@ -218,11 +220,9 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 				description="The organization's name, handle, photo, and who can see its page."
 				currentHref={`/@${data.org.slug}/-/settings`}
 			/>
-			{message ? (
-				<AccountManagementMessage tone={message.tone}>
-					{message.text}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone={message?.tone}>
+				{message?.text}
+			</AccountManagementStatusToast>
 			{data.org.personal ? (
 				<>
 					<AccountManagementPanel title="Identity">

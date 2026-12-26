@@ -29,6 +29,7 @@ import { SiteLink } from '../components/site-link.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -345,11 +346,9 @@ function PreviewPanel({
 					value becomes a credit for {targetName}.
 				</span>
 			</label>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone="error">
+				{error}
+			</AccountManagementStatusToast>
 			<div>
 				<Button
 					type="button"
@@ -477,11 +476,9 @@ function TransferStatusPanel({
 					{transfer.errorMessage}
 				</AccountManagementMessage>
 			) : null}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast tone="error">
+				{error}
+			</AccountManagementStatusToast>
 			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
 				<Button
 					type="button"
