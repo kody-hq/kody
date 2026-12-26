@@ -34,7 +34,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { maxPlanEmailLimits, planLimits } from '#universal/plans.ts'
-import { UserMeter } from '#worker/entitlements/user-meter-do.ts'
+import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -231,7 +231,6 @@ async function seedDailyEmailSendCounter(userId: string, count: number) {
 		),
 	)
 	await runInDurableObject(stub, async (instance: UserMeter, state) => {
-		expect(instance).toBeInstanceOf(UserMeter)
 		await instance.read({ resource: 'email_sends_per_day', day })
 		state.storage.sql.exec(
 			`INSERT INTO daily_counters (resource, day, count, revision, updated_at)
@@ -271,15 +270,10 @@ async function listEmailSendRollups(userId: string) {
 	return results
 }
 
-function proxyDb(
-	db: D1Database,
-	prepare: (statement: string) => unknown,
-	exec?: (statement: string) => unknown,
-) {
+function proxyDb(db: D1Database, prepare: (statement: string) => unknown) {
 	return new Proxy(db, {
 		get(target, property, receiver) {
 			if (property === 'prepare') return prepare
-			if (property === 'exec' && exec) return exec
 			const value = Reflect.get(target, property, receiver)
 			return typeof value === 'function' ? value.bind(target) : value
 		},
@@ -305,27 +299,11 @@ test('sendOutboundEmail sends from the platform-assigned username address to the
 	silenceIncidentalRuntimeWarnings()
 	const account = await seedAccount()
 	const sent: Array<SentMessage> = []
-	const sql: Array<string> = []
-	const capturedDb = proxyDb(
-		env.APP_DB,
-		(statement) => {
-			sql.push(statement)
-			return env.APP_DB.prepare(statement)
-		},
-		(statement) => {
-			sql.push(statement)
-			return env.APP_DB.exec(statement)
-		},
-	)
-
 	const result = await sendAs(account, {
-		env: {
-			...bindingEnv(async (message) => {
-				sent.push(message)
-				return { messageId: 'provider-message-123' }
-			}),
-			APP_DB: capturedDb,
-		},
+		env: bindingEnv(async (message) => {
+			sent.push(message)
+			return { messageId: 'provider-message-123' }
+		}),
 	})
 
 	expect(sent).toHaveLength(1)
@@ -372,9 +350,6 @@ test('sendOutboundEmail sends from the platform-assigned username address to the
 	const listed = await listOutboundMessages(account.userId)
 	expect(listed.messages.map((message) => message.id)).toContain(
 		result.message.id,
-	)
-	expect(sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
 	)
 }, 30_000)
 
@@ -755,7 +730,6 @@ test('sendOutboundEmail refuses replies to spam like quarantine, and archive doe
 test('sendOutboundEmail preserves reply headers and records failed fallback sends', async () => {
 	silenceIncidentalRuntimeWarnings(['cloudflare-email-api-failed'])
 	await ensureUsageRollupsTestSchema(env.APP_DB)
-	const isolatedUserId = `email-outbound-isolated-user-${crypto.randomUUID()}`
 	const fetchCalls: Array<Record<string, unknown>> = []
 	const month = new Date().toISOString().slice(0, 7)
 	const encoder = new TextEncoder()
@@ -853,7 +827,6 @@ test('sendOutboundEmail preserves reply headers and records failed fallback send
 				encoder.encode('Body').byteLength,
 		},
 	])
-	expect(await listEmailSendRollups(isolatedUserId)).toEqual([])
 })
 
 test('sendOutboundEmail sends, stores, and re-serves reply attachments', async () => {

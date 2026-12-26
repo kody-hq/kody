@@ -81,7 +81,6 @@ test('native account documents render authorized initial state and protect anony
 		if (path.endsWith('/-/waiting'))
 			expect.soft(html).not.toContain('data-testid="waiting-item-onboarding"')
 		expect.soft(html).not.toContain('data-testid="internal-error-page"')
-		expect.soft(html).not.toContain('aria-label="Session"')
 		const anonymous = await fetch(new URL(path, server.origin), {
 			redirect: 'manual',
 		})

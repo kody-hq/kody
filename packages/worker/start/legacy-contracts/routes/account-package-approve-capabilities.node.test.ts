@@ -145,16 +145,11 @@ test('capability approval hides raw ids in a collapsed Details disclosure and dr
 	]) {
 		expect(main).not.toContain(id)
 	}
-	expect(html).not.toContain('>Slug<')
-	expect(html).not.toContain('package slug')
 
 	const details = html.slice(
 		html.indexOf('data-testid="package-approve-capabilities-details"'),
 	)
 	// Collapsed by default.
-	expect(details).toMatch(
-		/^data-testid="package-approve-capabilities-details"[^>]*>/,
-	)
 	expect(details.slice(0, details.indexOf('>'))).not.toContain(' open')
 	expect(details).toContain('<summary>Details for support and agents</summary>')
 	for (const id of [

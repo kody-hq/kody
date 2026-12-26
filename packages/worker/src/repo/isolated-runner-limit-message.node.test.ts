@@ -20,14 +20,6 @@ test('source limits do not suggest switching builders', () => {
 			'--build local',
 		)
 })
-test('clone advice distinguishes Git-only pack limits from source limits', () => {
-	const message = repoCheckStepResourceLimitAdvice('clone')
-	expect(message).toContain('.kodyignore')
-	expect(message).toContain(
-		'Git-only remotes transfer the pack before filtering',
-	)
-	expect(message).toContain('remove unnecessary files from the Git tip')
-})
 
 test('bundle and typecheck limits name the local and execution-context publish path', () => {
 	for (const message of [

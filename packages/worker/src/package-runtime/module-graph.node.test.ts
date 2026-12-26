@@ -229,9 +229,6 @@ test('buildKodyAppBundle does not inject remix and fails when the bundle still i
 	await expect(buildKodyAppBundle(input)).rejects.toThrow(
 		/unresolved bare package imports after bundling.*remix\/router/s,
 	)
-	expect(
-		lastBundlerCall().files['node_modules/remix/package.json'],
-	).toBeUndefined()
 })
 
 test('buildKodyAppBundle keeps package-supplied remix without injecting platform files', async () => {

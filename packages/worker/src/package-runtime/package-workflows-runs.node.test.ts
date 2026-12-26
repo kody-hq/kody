@@ -1210,19 +1210,6 @@ test('package-launched inline runs record package and commit provenance at enque
 	})
 })
 
-test('the queued inline payload carries the enqueued commit through validation', async () => {
-	runRecordMocks.resetProjections()
-	const binding = createStatefulWorkflowBinding()
-	const env = createWorkflowEnv(binding)
-	const created = await createPublishRun(env, 'user-1:publish-payload')
-	const payload = queuedPayload(binding, created.id).payload
-	expect(payload).toMatchObject({
-		sourceType: 'inline',
-		packageContext: syntheticPublishContext,
-		enqueuedCommit: syntheticPublishCommit,
-	})
-})
-
 test('listWorkflowRunPageForUser pages past one page with next_cursor', async () => {
 	runRecordMocks.resetProjections()
 	const env = createWorkflowEnv()

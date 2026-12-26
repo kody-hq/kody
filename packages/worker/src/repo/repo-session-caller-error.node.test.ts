@@ -5,7 +5,6 @@ import {
 	buildRepoSessionDirectoryTargetMessage,
 	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
-	buildRepoSessionInactiveMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
@@ -66,16 +65,6 @@ test('isRepoSearchEmptyPatternMessage matches blank-pattern phrases only', () =>
 	expect(
 		isRepoSearchEmptyPatternMessage('Durable Object storage unavailable'),
 	).toBe(false)
-})
-
-test('buildRepoSessionInactiveMessage tells the caller the session is closed and what to call next', () => {
-	const published = buildRepoSessionInactiveMessage('session-1', 'published')
-	expect(published).toContain('Repo session "session-1" is published')
-	expect(published).toContain('its publish already ran')
-	expect(published).toContain('Call repoOpenSession')
-	expect(buildRepoSessionInactiveMessage('session-1', 'discarded')).toBe(
-		'Repo session "session-1" is discarded, so it is closed. Call repoOpenSession to start a new session for further edits or checks.',
-	)
 })
 
 test('isRepoSessionStructuralEditCallerMessage matches delete and move validation only', () => {

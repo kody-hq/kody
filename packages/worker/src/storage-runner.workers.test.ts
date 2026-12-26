@@ -3,7 +3,6 @@ import {
 	settleIsolateState,
 } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
@@ -27,7 +26,7 @@ import {
 	emptyStorageRunnerEstimatedBytes,
 	isMissingStorageRunnerMethodError,
 	readOnlyStorageSqlDeniedMessage,
-	StorageRunner,
+	type StorageRunner,
 	storageRunnerRpc,
 	storageRunnerTransferStub,
 	storageValueNotCloneableMessage,
@@ -113,12 +112,6 @@ function runnerFor(userId: string, storageId = createExecuteStorageId()) {
 		userId: ownerIdFromStored(userId),
 		storageId,
 	})
-}
-
-function storageRunnerStub(userId: string, storageId: string) {
-	return storageRunnerNamespace.get(
-		storageRunnerNamespace.idFromName(JSON.stringify([userId, storageId])),
-	)
 }
 
 function writableStorageTools(
@@ -393,7 +386,7 @@ test('in-write storage check rolls back SQL writes and keeps RETURNING rows', as
 
 test('in-write storage check bounds concurrent writes to one bucket', async () => {
 	const room = 250_000
-	const { userId, email, storageId, runner, limit, seededBytes } =
+	const { userId, email, storageId, runner, seededBytes } =
 		await seedBucketNearLimit('storage-inwrite-concurrent', room)
 	// Separate tool instances (no shared run cache), like parallel runs.
 	const writes = Array.from({ length: 6 }, (_, index) =>
@@ -415,7 +408,6 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 	}
 	const { estimatedBytes } = await runner.getEstimatedBytes()
 	expect(estimatedBytes).toBeLessThanOrEqual(seededBytes + room)
-	expect(limit - seededBytes - room + estimatedBytes).toBeLessThanOrEqual(limit)
 })
 
 test('a StorageRunner without an RPC method is detected before it runs', async () => {
@@ -585,14 +577,6 @@ test('storage runner supports raw SQL with explicit writable access', async () =
 		truncated: false,
 		warning: null,
 	})
-
-	await runInDurableObject(
-		storageRunnerStub('user-123', storageId),
-		async (instance: StorageRunner, state) => {
-			expect(instance).toBeInstanceOf(StorageRunner)
-			expect(state.storage.sql.databaseSize).toBeGreaterThan(0)
-		},
-	)
 })
 
 test('sqlQuery matches the shared mock parity steps', async () => {

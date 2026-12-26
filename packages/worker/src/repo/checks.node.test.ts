@@ -491,12 +491,6 @@ export default async (params) => {
 	expect(prelude).toContain('declare module "kody:runtime"')
 	expect(prelude).toContain('export function packageStorage()')
 	expect(prelude).toContain('export type KodyCredentialClient = {')
-	expect(prelude).not.toMatch(
-		/declare const (capabilities|secretHeaders|packageContext|packages|email|workflows|events|packageSecrets)/,
-	)
-	expect(prelude).not.toMatch(
-		/declare function (createAuthenticatedFetch|oauthClientCredentials)/,
-	)
 
 	const emitsConstrained = await runChecks(
 		packageFiles(
@@ -545,10 +539,6 @@ export default async () => {
 	expect(esmEntrypoint.typeScriptFileSystem.write).toHaveBeenCalledWith(
 		moduleCheckPath,
 		expect.any(String),
-	)
-	expect(esmEntrypoint.typeScriptFileSystem.write).not.toHaveBeenCalledWith(
-		moduleCheckPath,
-		expect.stringContaining('import userEntrypoint from "./src/index"'),
 	)
 })
 

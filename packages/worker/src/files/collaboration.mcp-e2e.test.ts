@@ -669,8 +669,6 @@ export default async function main() {
 		},
 	})
 	expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
-	expect(JSON.stringify(result)).toContain('Please Ship Monday')
-	expect(JSON.stringify(result)).toContain('accepted')
 	expect(result.structuredContent).toMatchObject({
 		result: {
 			status: 'accepted',

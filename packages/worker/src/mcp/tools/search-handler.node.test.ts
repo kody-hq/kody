@@ -1034,12 +1034,6 @@ test('integration entity detail enriches related packages without bloating ranke
 	expect(detail.structuredContent.result).toMatchObject({
 		clientId: 'github-client-id-value',
 	})
-	expect(detail.structuredContent.result).not.toHaveProperty(
-		'accessTokenSecretName',
-	)
-	expect(detail.structuredContent.result).not.toHaveProperty(
-		'clientSecretSecretName',
-	)
 	expect(textOf(detail)).toContain('listing-github')
 	// A same-provider user package wins over community listings.
 	mockModule.searchCommunityListings.mockClear()

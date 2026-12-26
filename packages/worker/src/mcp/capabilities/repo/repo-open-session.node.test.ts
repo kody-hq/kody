@@ -344,6 +344,7 @@ test('repoOpenSession mints a new session when conversation_id is omitted', asyn
 		expect.objectContaining({
 			userId,
 			sourceId: 'source-package-1',
+			sourceRoot: '/',
 			conversationId: null,
 		}),
 	)
