@@ -7,18 +7,26 @@ import {
 import { oauthAuthorizeRequiresFreshAuth } from '#universal/safe-redirect.ts'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
-	.validator((input: { redirectTo?: string | null; addAccount?: boolean }) => {
-		if (
-			!input ||
-			typeof input !== 'object' ||
-			(input.redirectTo != null && typeof input.redirectTo !== 'string')
-		)
-			throw new Error('Invalid auth return destination')
-		return {
-			redirectTo: input.redirectTo ?? null,
-			addAccount: input.addAccount === true,
-		}
-	})
+	.validator(
+		(input: {
+			redirectTo?: string | null
+			addAccount?: boolean
+			switchAccount?: string | null
+		}) => {
+			if (
+				!input ||
+				typeof input !== 'object' ||
+				(input.redirectTo != null && typeof input.redirectTo !== 'string')
+			)
+				throw new Error('Invalid auth return destination')
+			return {
+				redirectTo: input.redirectTo ?? null,
+				addAccount: input.addAccount === true,
+				switchAccount:
+					typeof input.switchAccount === 'string' ? input.switchAccount : null,
+			}
+		},
+	)
 	.handler(async ({ data }) => {
 		const [
 			{ env },
@@ -74,11 +82,22 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				'Set-Cookie',
 				cookies.length === 1 ? cookies[0]! : cookies,
 			)
-		if (user && !addExpectedActor)
-			throw redirect({
-				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
-				statusCode: 302,
-			})
+		let accountLink = null
+		if (user && !addExpectedActor) {
+			const destination = normalizeRedirectTo(data.redirectTo)
+			if (data.switchAccount && destination) {
+				const { loadAccountLinkChoice } =
+					await import('#app/browser-account-switch.ts')
+				accountLink = await loadAccountLinkChoice(
+					request,
+					appEnv,
+					data.switchAccount,
+					destination,
+				)
+			}
+			if (!accountLink)
+				throw redirect({ href: destination ?? '/account', statusCode: 302 })
+		}
 		let continueAccounts: AccountPickerData | null = null
 		if (
 			!user &&
@@ -95,6 +114,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		return {
 			adding,
 			addExpectedActor,
+			accountLink,
 			continueAccounts,
 			authConfig: {
 				ok: true as const,

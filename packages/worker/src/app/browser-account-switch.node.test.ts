@@ -170,10 +170,19 @@ test.each([
 		} else {
 			if (scenario === 'account link')
 				expect(
-					await switchToHintedBrowserAccount(request(), env, {
-						kind: 'id',
-						value: target,
-					}),
+					await switchToHintedBrowserAccount(
+						request(),
+						env,
+						{
+							kind: 'id',
+							value: target,
+						},
+						{
+							confirmSwitch: false,
+							allowSignIn: true,
+							destination: '/account',
+						},
+					),
 				).toEqual([])
 			else
 				await expect(
@@ -196,6 +205,64 @@ test.each([
 				picker.expectedActor,
 				other!.index,
 				other!.targetId,
+			),
+		)
+		expect(
+			(await readLiveAuthSession(request(), env)).parsed?.session.stableUserId,
+		).toBe(recovery.stableUserId)
+	},
+)
+
+test.each([1000, 999, -1])(
+	'logout restores a saved account only if its cookie can still be issued (%i ms left after the write)',
+	async (left) => {
+		const { db, env, now, saved, original, recovery, request, deliver } =
+			await accountBrowser()
+		const expiresAt = now + 60_000
+		saved.issuedAt = expiresAt - rememberedSessionMaxAgeMs
+		deliver([
+			await createAuthCookie(original, true, now),
+			await writeBackgroundAccounts(request(), testCookieSecret, [
+				saved,
+				recovery,
+			]),
+		])
+		const before = request()
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+		const batch = db.batch.bind(db)
+		using _delay = vi
+			.spyOn(db, 'batch')
+			.mockImplementation(async (statements) => {
+				const results = await batch(statements)
+				if (results.some(({ meta }) => meta.changes > 0))
+					clock.mockReturnValue(expiresAt - left)
+				return results
+			})
+		const logout = await signOutBrowserAccount(
+			before,
+			env,
+			original.stableUserId,
+			false,
+		)
+		expect(logout.location).toBe(left >= 1000 ? '/account' : '/login')
+		expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+		deliver(logout.cookies)
+		const picker = await loadBrowserAccountPicker(request(), env)
+		expect(picker.expectedActor).toBe(left >= 1000 ? saved.stableUserId : null)
+		expect(
+			picker.rows.find((row) => row.targetId === saved.stableUserId)?.status,
+		).toBe(left >= 1000 ? 'current' : left > 0 ? 'sign-in-again' : undefined)
+		const next = picker.rows.find(
+			(row) => row.targetId === recovery.stableUserId,
+		)!
+		expect(next.status).toBe('ready')
+		deliver(
+			await switchBrowserAccount(
+				request(),
+				env,
+				picker.expectedActor,
+				next.index,
+				next.targetId,
 			),
 		)
 		expect(

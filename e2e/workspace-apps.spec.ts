@@ -6,6 +6,7 @@ import {
 	seedStableUserIdFromEmail,
 } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
+import { openAddAccount } from './account-fixtures.ts'
 import {
 	buildAuthorizePath,
 	callbackRedirectUri,
@@ -293,6 +294,71 @@ async function openActiveAndHiddenApps(page: Page, username: string) {
 	expect(frames).toHaveLength(2)
 	return frames
 }
+
+test('an outside link leaves apps open until the user confirms an account switch', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	const id = randomUUID().slice(0, 8)
+	const saved = await seedE2eUser({ username: 'workprojectsanddocuments' + id })
+	const active = await seedE2eUser({ username: 'work-' + id })
+	await login({ ...saved, mode: 'login' })
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await page.goto('/account')
+	await openAddAccount(page)
+	await page.locator('input[name=email]').fill(active.email)
+	await page.locator('input[name=password]').fill(active.password)
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await expect(page.getByTestId('account-username')).toContainText(
+		active.username,
+	)
+	await waitForClientHydration(page)
+	const frames = await openActiveAndHiddenApps(page, active.username)
+	const other = await page.context().newPage()
+	const outside = 'https://mail.example.test/inbox'
+	const origin = new URL(page.url()).origin
+	try {
+		await other.route(outside, (route) =>
+			route.fulfill({
+				contentType: 'text/html',
+				body: `<a href="${origin}/account?authuser=${saved.username}&amp;keep=1#details">Account link</a>`,
+			}),
+		)
+		for (const confirm of [false, true]) {
+			if (confirm) await other.setViewportSize({ width: 340, height: 780 })
+			await other.goto(outside)
+			await other.getByRole('link', { name: 'Account link' }).click()
+			const change = other.getByRole('button', {
+				name: `Switch to @${saved.username}`,
+			})
+			await expect(change).toBeVisible()
+			await waitForClientHydration(other)
+			expect(
+				await other.evaluate(
+					() => document.documentElement.scrollWidth <= innerWidth,
+				),
+			).toBe(true)
+			for (const frame of frames) expect(frame.isDetached()).toBe(false)
+			if (confirm) await change.click()
+			else
+				await other
+					.getByRole('link', { name: `Keep using @${active.username}` })
+					.click()
+			await expect(other).toHaveURL(/\/account\?keep=1#details$/)
+			await waitForClientHydration(other)
+			await expect(other.getByTestId('account-username')).toContainText(
+				confirm ? saved.username : active.username,
+			)
+		}
+		await expect
+			.poll(() => frames.every((frame) => frame.isDetached()))
+			.toBe(true)
+	} finally {
+		await other.close()
+	}
+})
 
 test('an inline OAuth sign-in closes active and hidden apps without another Kody page', async ({
 	page,

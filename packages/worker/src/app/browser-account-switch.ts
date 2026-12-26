@@ -1,3 +1,4 @@
+import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	maxBrowserAccounts,
 	type AccountPickerData,
@@ -10,6 +11,7 @@ import {
 	getAuthSessionId,
 	isAuthSessionExpired,
 	isSecureRequest,
+	remainingAuthCookieSeconds,
 	restoreAuthCookie,
 	setAuthSessionSecret,
 	type AuthSession,
@@ -142,7 +144,7 @@ function savedAccountVisit(entry: BackgroundAccount, user: AccountUser) {
 
 async function isReady(env: Env, entry: BackgroundAccount, user: AccountUser) {
 	return (
-		!isAuthSessionExpired(entry) &&
+		remainingAuthCookieSeconds(entry) > 0 &&
 		!isSessionInvalidatedByStoredPasswordChange({
 			issuedAt: entry.issuedAt,
 			storedPasswordChangedAt: user.password_changed_at,
@@ -232,6 +234,7 @@ export async function switchBrowserAccount(
 	expectedActor: string | null,
 	index: number,
 	targetId: string,
+	link?: { selection: string; destination: string },
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
@@ -243,6 +246,14 @@ export async function switchBrowserAccount(
 		target.stableUserId === current?.stableUserId
 	)
 		throw new Error('This account is no longer available.')
+	// Another tab can sign back into the same account while the prompt is open.
+	if (
+		link &&
+		(!current ||
+			(await accountLinkSelection(current, target, link.destination)) !==
+				link.selection)
+	)
+		throw new Error(browserAccountChangedMessage)
 	const users = await loadAccountUsers(env, background)
 	const user = users.get(target.stableUserId)
 	if (!user || !(await canActivate(env, target, user)))
@@ -271,7 +282,7 @@ async function publishBrowserAccountSwitch(
 	users: Map<string, AccountUser>,
 ) {
 	const now = Date.now()
-	if (getAuthSessionExpiresAtMs(target) - now < 1000) return null
+	if (remainingAuthCookieSeconds(target, now) <= 0) return null
 	const remaining = background.filter(
 		(entry) =>
 			entry.stableUserId !== target.stableUserId &&
@@ -310,10 +321,60 @@ async function publishBrowserAccountSwitch(
 	]
 }
 
+// Keep account identifiers out of the confirmation URL. This only selects
+// a row for display. The normal picker POST still authorizes the change.
+function accountLinkSelection(
+	current: BackgroundAccount,
+	target: BackgroundAccount,
+	destination: string,
+) {
+	return sha256Base64Url(
+		JSON.stringify([
+			current.activationId ?? sessionKey(current).sessionId,
+			current.stableUserId,
+			sessionKey(target),
+			destination,
+		]),
+	)
+}
+
+export async function loadAccountLinkChoice(
+	request: Request,
+	env: Env,
+	selection: string,
+	destination: string,
+) {
+	const current = await readActive(request, env)
+	if (!current) return null
+	const accounts = await readBackgroundAccounts(request, env.COOKIE_SECRET)
+	for (const [index, target] of accounts.entries()) {
+		if (
+			(await accountLinkSelection(current, target, destination)) !== selection
+		)
+			continue
+		const users = await loadAccountUsers(env, [current, target])
+		const actor = users.get(current.stableUserId)
+		const user = users.get(target.stableUserId)
+		if (!actor || !user || !(await canActivate(env, target, user))) return null
+		return {
+			currentUsername: actor.username,
+			targetUsername: user.username,
+			choice: {
+				expectedActor: current.stableUserId,
+				index,
+				targetId: target.stableUserId,
+				link: { selection, destination },
+			},
+		}
+	}
+	return null
+}
+
 export async function switchToHintedBrowserAccount(
 	request: Request,
 	env: Env,
 	hint: NonNullable<ReturnType<typeof parseAccountHint>>,
+	link: { confirmSwitch: boolean; allowSignIn: boolean; destination: string },
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const { user: actor } = await loadResolvedRequestAuth(request, env)
@@ -325,6 +386,7 @@ export async function switchToHintedBrowserAccount(
 	])
 	if (background.length === 0) return []
 	const current = accountFromVisit(parsed)
+	if (!current && !link.allowSignIn) return []
 	if (
 		current &&
 		(hint.kind === 'id'
@@ -360,6 +422,15 @@ export async function switchToHintedBrowserAccount(
 		)
 	const user = target ? users.get(target.stableUserId) : undefined
 	if (!target || !user || !(await canActivate(env, target, user))) return []
+	if (current && link.confirmSwitch) {
+		return {
+			switchAccount: await accountLinkSelection(
+				current,
+				target,
+				link.destination,
+			),
+		}
+	}
 	const cookies = await publishBrowserAccountSwitch(
 		request,
 		env,
@@ -436,10 +507,6 @@ export async function signOutBrowserAccount(
 	}
 	// Signing out can promote a saved account. Record that visit alongside
 	// the sign-outs so a retry can retire it if this response goes missing.
-	const selectedId = promoted?.account.stableUserId
-	const otherAccounts = selectedId
-		? remaining.filter((account) => account.stableUserId !== selectedId)
-		: []
 	const signOut = {
 		includePicker: true,
 		signOut: current ? [sessionKey(current)] : [],
@@ -458,24 +525,31 @@ export async function signOutBrowserAccount(
 		if (current) return signOutPreviousAccount(request, env)
 		throw new Error(browserAccountChangedMessage)
 	}
-	const cookies = await clearPreviousAuthCookies(
-		request,
-		promoted ? result.generation : undefined,
-	)
-	if (promoted)
-		cookies.unshift(
-			await restoreAuthCookie(
+	// The database may have committed before the saved cookie ran out of
+	// time. Decide the landing page and cookie lifetime at the same instant.
+	const restoreAt = Date.now()
+	if (promoted && remainingAuthCookieSeconds(promoted.account, restoreAt) <= 0)
+		promoted = undefined
+	const restored = promoted
+		? await restoreAuthCookie(
 				promoted.account,
 				isSecureRequest(request),
-				Date.now(),
+				restoreAt,
 				promoted.replacement.activationId,
 				result,
-			),
-		)
+			)
+		: null
+	const otherAccounts = remaining.filter(
+		(entry) => entry.stableUserId !== promoted?.account.stableUserId,
+	)
 	return {
 		location: promoted ? '/account' : '/login',
 		cookies: [
-			...cookies,
+			...(restored ? [restored] : []),
+			...(await clearPreviousAuthCookies(
+				request,
+				promoted ? result.generation : undefined,
+			)),
 			...(await writeVisitAccounts(
 				request,
 				env.COOKIE_SECRET,

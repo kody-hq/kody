@@ -201,6 +201,14 @@ export function getAuthSessionExpiresAtMs(input: {
 	)
 }
 
+/** A restored cookie needs a whole second of its original lifetime. */
+export function remainingAuthCookieSeconds(
+	session: Pick<AuthSession, 'rememberMe'> & { issuedAt: number },
+	now = Date.now(),
+) {
+	return Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
+}
+
 /**
  * True when the cookie is past its absolute lifetime (7 days, or 30 with
  * remember-me). Missing `issuedAt` fails closed — same choice as
@@ -386,7 +394,7 @@ export async function restoreAuthCookie(
 	{ generation = 0, activatedAt = now, retryRoot, isRetry }: VisitOrder = {},
 ) {
 	// Restoring a saved account starts a visit but keeps its original expiry.
-	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
+	const maxAge = remainingAuthCookieSeconds(session, now)
 	if (maxAge <= 0) return expireAuthCookie(secure, generation)
 	return getSessionCookie(secure, generation).serialize(
 		JSON.stringify({

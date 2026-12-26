@@ -338,7 +338,11 @@ choice. The database checks the saved sign-in, account details and personal
 workspace membership in the same write that ends the current visit. If a
 [password reset or another change](../../packages/worker/src/app/browser-account-switch.node.test.ts)
 invalidates the choice, the current visit stays open. An explicit sign-out still
-completes and leaves the other saved accounts available.
+completes and leaves the other saved accounts available. After the write, Kody
+checks that the saved sign-in has at least one full second left to issue a
+cookie. Otherwise the browser returns to sign-in. Following an
+[account link from another origin](./architecture/authentication.md#account-targeted-web-links)
+requires confirmation before it can end an active visit.
 
 A device sign-in consumes its approval in the same transaction as the browser
 account change. If either write fails, the person can retry with the same

@@ -1,5 +1,10 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
 import {
+	openAccountMenu,
+	openAccounts,
+	openAddAccount,
+} from './account-fixtures.ts'
+import {
 	cancelNavigation,
 	clearBrowserSession,
 	expect,
@@ -9,31 +14,6 @@ import {
 	type APIResponse,
 	type Page,
 } from './playwright-utils.ts'
-
-async function openAccountMenu(page: Page) {
-	await waitForClientHydration(page)
-	await page.getByTestId('account-menu').click()
-	return page.getByTestId('account-menu-panel')
-}
-
-async function openAccounts(page: Page) {
-	const menu = await openAccountMenu(page)
-	await menu.getByTestId('switch-account').click()
-	await expect(menu.getByLabel('Accounts', { exact: true })).toBeVisible()
-	return menu
-}
-
-async function openAddAccount(page: Page) {
-	const picker = await openAccounts(page)
-	await picker.getByRole('menuitem', { name: 'Add account' }).click()
-	// A server action starts a full document navigation. Wait for that
-	// document to commit before checking its hydration marker.
-	await page.waitForURL(/\/login\?intent=add-account$/, {
-		waitUntil: 'commit',
-		timeout: 20_000,
-	})
-	await waitForClientHydration(page)
-}
 
 test('canceling navigation after log out lets a Files draft tab continue to sign in', async ({
 	page,
