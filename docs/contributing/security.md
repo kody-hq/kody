@@ -527,9 +527,21 @@ enforces:
 Member upgrades without a package-app visit session
 [get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
 The DO stores person id, session `issuedAt` and cookie expiry, org handle and
-app slug. Embedded visits also carry the Kody sign-in's revocation key. For
-`appOpenLink` visits it stores credential kind, token id, scopes and profile
-chain. Member sockets close with `1008`:
+app slug. For `appOpenLink` visits it stores credential kind, token id, scopes
+and profile chain.
+
+An embedded socket also carries the Kody sign-in and the visit that opened it.
+[Switching accounts ends that visit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+Signing out ends the sign-in. Neither action changes the org's access epoch, so
+[realtime](../../packages/worker/src/package-runtime/realtime-session.ts) checks
+both IDs on the primary database before handling an incoming message, sending
+data or running a connect or disconnect hook. A broadcast
+[checks all embedded recipients in one read](../../packages/worker/src/app/auth-session-revocation.ts).
+The next delivery always checks again. If that read fails, Kody skips delivery
+to the affected frames and closes them with `1011` (`access-check-failed`).
+Separate browser visits stay open.
+
+Member sockets close with `1008` for these reasons:
 
 - `session-expired`: the access alarm
   [closes expired sessions](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
@@ -547,13 +559,12 @@ chain. Member sockets close with `1008`:
   last verified at an older org `access_epoch` is rechecked (one check per visit
   session, epoch read cached for one second), so a
   [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
-  on apps and previews alike. For hosted apps, the one-minute alarm uses
+  on apps and previews alike. For idle hosted apps, the one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
   which also checks for Kody sign-out on each embedded visit. Within one alarm
   it shares the app authorization for matching person, app, and credential,
-  while checking each visit's cookie timestamps separately.
-  [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
-  logs and retries later instead of closing.
+  while checking each visit's cookie timestamps separately. If the alarm check
+  throws, Kody logs the failure and retries later.
 
 Team-org apps: upgrades take the HTTP serving path, so a visitor HTTP would
 refuse gets no socket. Hooks run as the app's live-checked

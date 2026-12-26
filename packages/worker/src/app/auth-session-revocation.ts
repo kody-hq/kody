@@ -90,6 +90,42 @@ export async function isAuthSessionRevoked(
 	)
 }
 
+/** One primary read per delivery. Two sockets for the same person can
+ * belong to different visits, so return the affected recipient IDs. */
+export async function revokedVisitRecipients(
+	db: D1Database,
+	visits: ReadonlyArray<RevocationKey & { id: string; activationId: string }>,
+) {
+	const [first] = visits
+	if (!first) return new Set<string>()
+	if (visits.length === 1) {
+		return new Set((await isAuthSessionRevoked(db, first)) ? [first.id] : [])
+	}
+	const keys = visits.map(({ id, personId, sessionId, activationId }) => ({
+		id,
+		personId,
+		sessionId,
+		activation: activationKey(activationId),
+	}))
+	const { results } = await runOnD1Primary(() =>
+		db
+			.prepare(
+				`SELECT json_extract(v.value, '$.id') AS id
+				 FROM json_each(?) v WHERE EXISTS (
+					SELECT 1 FROM revoked_auth_sessions
+					WHERE person_id = json_extract(v.value, '$.personId')
+					  AND session_id IN (
+						json_extract(v.value, '$.sessionId'), json_extract(v.value, '$.activation')
+					  )
+					  AND requires_visit_check = 0
+				 )`,
+			)
+			.bind(JSON.stringify(keys))
+			.all<{ id: string }>(),
+	)
+	return new Set(results.map(({ id }) => id))
+}
+
 async function accountChangeSource(
 	request: Request,
 	env: Env,

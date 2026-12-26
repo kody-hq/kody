@@ -1,9 +1,13 @@
 import { env, exports } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
-import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	createAuthSessionId,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
 import {
 	endBrowserAccountActivation,
 	revokeRequestAuthSession,
@@ -12,6 +16,10 @@ import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { readPackageAppSession } from '#app/package-app-session.ts'
 import { revokeApiToken } from '#worker/api-tokens/service.ts'
 import { reservePackagePreview } from '#worker/package-previews/repo.ts'
+import {
+	consoleWarn,
+	silenceExpectedConsoleWarns,
+} from '#worker/test-support/console-spies.ts'
 import {
 	accessFixture,
 	packageAppSessionCookieFor,
@@ -39,7 +47,10 @@ const privateOrigin = `https://${privateApp.slug}--${orgSlug}.packages.isolated.
 
 type TestInstance = {
 	env: Env
-	resolveRealtimeHookResult: () => Promise<Array<unknown>>
+	broadcast: (input: { data: string }) => Promise<{ deliveredCount: number }>
+	resolveRealtimeHookResult: (input: {
+		payload: { event: string; facet: string }
+	}) => Promise<Array<unknown>>
 	recordSessionUsage: () => void
 	alarm: () => Promise<void>
 	stateSnapshot: {
@@ -137,6 +148,29 @@ function visitSessionFor(
 	}
 }
 
+async function memberFrame(binding: TestBinding) {
+	const session = visitSessionFor('member')
+	const frame = {
+		sessionId: createAuthSessionId(),
+		activationId: createAuthSessionId(),
+	}
+	const cookie = await createAuthCookie(
+		{
+			stableUserId: session.stableUserId,
+			email: accessFixture.people.member.email,
+			rememberMe: false,
+		},
+		true,
+		session.issuedAt,
+		frame.sessionId,
+		frame.activationId,
+	)
+	const request = new Request(binding.baseUrl, {
+		headers: { Cookie: cookie.split(';')[0]! },
+	})
+	return { request, session, visit: { ...session, frame } }
+}
+
 async function connect(
 	binding: TestBinding,
 	facet: string,
@@ -156,6 +190,9 @@ async function connect(
 	)
 	const socket = response.webSocket
 	socket?.accept()
+	onTestFinished(() => {
+		if (socket?.readyState === WebSocket.OPEN) socket.close(1000, 'done')
+	})
 	const messages: Array<string> = []
 	socket?.addEventListener('message', (event) => {
 		messages.push(String(event.data))
@@ -182,49 +219,155 @@ test('a member connect without the visit session it was opened from is refused',
 	expect(refused.response.status).toBe(403)
 })
 
-test.each(['account switch', 'sign-out'])(
-	'Kody %s closes the frame socket at recheck without ending a separate browser visit',
-	async (change) => {
+test.each([
+	{ change: 'account switch', delivery: 'alarm' },
+	{ change: 'sign-out', delivery: 'alarm' },
+	{ change: 'account switch', delivery: 'message' },
+	{ change: 'sign-out', delivery: 'message' },
+	{ change: 'account switch', delivery: 'broadcast' },
+	{ change: 'sign-out', delivery: 'emit' },
+])(
+	'Kody $change stops the frame at the next $delivery and leaves a separate browser visit open',
+	async ({ change, delivery }) => {
 		const binding = createBinding()
 		await prepare(binding)
-		const session = visitSessionFor('member')
-		const sessionId = 'a'.repeat(32)
-		const activationId = 'b'.repeat(32)
-		const frame = await connect(binding, 'frame', {
-			...session,
-			frame: { sessionId, activationId },
-		})
+		const { request, session, visit } = await memberFrame(binding)
+		const frame = await connect(binding, 'frame', visit)
 		const browser = await connect(binding, 'browser', session)
 		expect(frame.response.status).toBe(101)
 		expect(browser.response.status).toBe(101)
-		const cookie = await createAuthCookie(
-			{
-				stableUserId: session.stableUserId,
-				email: accessFixture.people.member.email,
-				rememberMe: false,
-			},
-			true,
-			session.issuedAt,
-			sessionId,
-			activationId,
-		)
-		const request = new Request(binding.baseUrl, {
-			headers: { Cookie: cookie.split(';')[0]! },
+		// Warm both sockets' org access checks. Neither change bumps that epoch.
+		const rpc = packageRealtimeSessionRpc(binding)
+		await expect(rpc.broadcast({ data: 'before' })).resolves.toMatchObject({
+			deliveredCount: 2,
 		})
+		const hooks: Array<string> = []
+		await inInstance(binding, async (instance) => {
+			instance.resolveRealtimeHookResult = async ({ payload }) => {
+				if (payload.facet === 'frame') hooks.push(payload.event)
+				return []
+			}
+		})
+		frame.socket!.send('before')
+		await vi.waitFor(() => expect(hooks).toEqual(['message']))
 		if (change === 'account switch')
 			await endBrowserAccountActivation(request, env)
 		else await revokeRequestAuthSession(request, env)
-		await inInstance(binding, async (instance) => {
-			await instance.alarm()
-		})
+		if (delivery === 'alarm') {
+			await inInstance(binding, async (instance) => {
+				await instance.alarm()
+			})
+		} else if (delivery === 'message') {
+			frame.socket!.send('after')
+			await vi.waitFor(() => expect(frame.isOpen()).toBe(false))
+		} else if (delivery === 'broadcast') {
+			await expect(rpc.broadcast({ data: 'after' })).resolves.toMatchObject({
+				deliveredCount: 1,
+			})
+			await vi.waitFor(() =>
+				expect(browser.messages).toEqual(['before', 'after']),
+			)
+		} else {
+			const { sessions } = await rpc.listSessions({ facet: 'frame' })
+			await expect(rpc.emit(sessions[0]!.session_id, 'after')).resolves.toEqual(
+				{
+					delivered: false,
+					reason: 'session_not_connected',
+				},
+			)
+		}
 		await expect(frame.closed).resolves.toEqual({
 			code: 1008,
 			reason: 'access-revoked',
 		})
 		expect(await openFacets(binding)).toEqual(['browser'])
-		browser.socket?.close(1000, 'done')
+		expect(frame.messages).toEqual(['before'])
+		expect(hooks).toEqual(['message'])
 	},
 )
+
+test('a broadcast checks all embedded visits in one read and keeps the new visit of a saved account', async () => {
+	const binding = createBinding()
+	await prepare(binding)
+	const { visit, request } = await memberFrame(binding)
+	const original = await connect(binding, 'original', visit)
+	const otherTab = await connect(binding, 'other-tab', visit)
+	const otherSignIn = await memberFrame(binding)
+	const signedOut = await connect(binding, 'signed-out', otherSignIn.visit)
+	const current = await connect(binding, 'current', {
+		...visit,
+		frame: { ...visit.frame, activationId: createAuthSessionId() },
+	})
+	const rpc = packageRealtimeSessionRpc(binding)
+	expect((await rpc.broadcast({ data: 'warm' })).deliveredCount).toBe(4)
+	await inInstance(binding, async (instance) => {
+		const prepare = vi.spyOn(instance.env.APP_DB, 'prepare')
+		try {
+			expect(
+				(await instance.broadcast({ data: 'before' })).deliveredCount,
+			).toBe(4)
+			expect(
+				prepare.mock.calls.filter(([sql]) =>
+					sql.includes('FROM revoked_auth_sessions'),
+				),
+			).toHaveLength(1)
+		} finally {
+			prepare.mockRestore()
+		}
+	})
+	await endBrowserAccountActivation(request, env)
+	await revokeRequestAuthSession(otherSignIn.request, env)
+	expect((await rpc.broadcast({ data: 'after' })).deliveredCount).toBe(1)
+	for (const client of [original, otherTab, signedOut]) {
+		await expect(client.closed).resolves.toEqual({
+			code: 1008,
+			reason: 'access-revoked',
+		})
+		expect(client.messages).toEqual(['warm', 'before'])
+	}
+	await vi.waitFor(() =>
+		expect(current.messages).toEqual(['warm', 'before', 'after']),
+	)
+	const delayed = await connect(binding, 'delayed', visit)
+	expect(delayed.response.status).toBe(403)
+	expect(await openFacets(binding)).toEqual(['current'])
+})
+
+test('a failed visit check blocks embedded delivery without closing an independent browser socket', async () => {
+	const binding = createBinding()
+	await prepare(binding)
+	const { visit, session } = await memberFrame(binding)
+	const frame = await connect(binding, 'frame', visit)
+	const browser = await connect(binding, 'browser', session)
+	silenceExpectedConsoleWarns(['package-realtime-frame-check-failed'])
+	await inInstance(binding, async (instance) => {
+		await instance.alarm()
+		const db = instance.env.APP_DB
+		const original = db.prepare.bind(db)
+		const prepare = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+			if (sql.includes('FROM revoked_auth_sessions'))
+				throw new Error('Read unavailable')
+			return original(sql)
+		})
+		try {
+			expect((await instance.broadcast({ data: 'hello' })).deliveredCount).toBe(
+				1,
+			)
+		} finally {
+			prepare.mockRestore()
+		}
+	})
+	await expect(frame.closed).resolves.toEqual({
+		code: 1011,
+		reason: 'access-check-failed',
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-realtime-frame-check-failed',
+		expect.objectContaining({ message: 'Read unavailable' }),
+	)
+	expect(frame.messages).toEqual([])
+	await vi.waitFor(() => expect(browser.messages).toEqual(['hello']))
+})
 
 test('removing a grant closes that member socket at the next recheck while the owner stays connected', async () => {
 	const binding = createBinding()
