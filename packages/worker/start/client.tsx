@@ -34,7 +34,7 @@ function reportReactError(error: unknown, context?: ClientErrorContext) {
 	captureClientException(error, context)
 }
 
-function clearReloadFlagsAfterSuccessfulHydration(router: AnyRouter) {
+function clearReloadFlagsAfterSuccessfulHydration(router: AnyRouter): boolean {
 	// A failed recovery must retain the one-shot flag across another reload.
 	if (
 		router.state.matches.length > 0 &&
@@ -43,7 +43,9 @@ function clearReloadFlagsAfterSuccessfulHydration(router: AnyRouter) {
 		window.dispatchEvent(new Event('kody:client-booted'))
 		clearDeploySkewReloadFlag()
 		clearStaleRouteChunkReloadFlag()
+		return true
 	}
+	return false
 }
 
 function startBrowserLocationEffects(router: AnyRouter) {
@@ -104,7 +106,13 @@ function startBrowserLocationEffects(router: AnyRouter) {
 
 hydrateStart()
 	.then((router) => {
-		clearReloadFlagsAfterSuccessfulHydration(router)
+		if (!clearReloadFlagsAfterSuccessfulHydration(router)) {
+			const unsubscribe = router.subscribe('onResolved', () => {
+				if (clearReloadFlagsAfterSuccessfulHydration(router)) {
+					unsubscribe()
+				}
+			})
+		}
 		startBrowserLocationEffects(router)
 		syncSidebarViewportWithRouter(router)
 		armNavigationLoads(router)

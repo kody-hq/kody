@@ -269,7 +269,11 @@ async function applyCarriedForwardProfileGrants(
 			approvedByUserId: carried.approvedByUserId,
 			allowedGrants: carried.allowedGrants,
 		})
-		if (applied.status === 'missing' || applied.status === 'unavailable') {
+		if (
+			applied.status === 'missing' ||
+			applied.status === 'unavailable' ||
+			applied.status === 'superseded'
+		) {
 			console.warn('carried-forward-profile-grants-not-applied', {
 				packageId: carried.packageId,
 				status: applied.status,

@@ -18,12 +18,44 @@ const flag = 'kody:boot-asset-reload'
 type Resource = { tagName: string; src?: string; rel?: string; href?: string }
 
 function openDocument(store = new Map<string, string>(), blocked = false) {
-	const handlers = new Map<string, (event: { target: Resource }) => void>()
-	const addEventListener = vi.fn(handlers.set.bind(handlers))
+	const handlers = new Map<
+		string,
+		{ listener: (event: { target: Resource }) => void; capture: boolean }
+	>()
+	const addEventListener = vi.fn(
+		(
+			type: string,
+			listener: (event: { target: Resource }) => void,
+			options?: boolean | { capture?: boolean },
+		) => {
+			const capture =
+				typeof options === 'boolean' ? options : Boolean(options?.capture)
+			handlers.set(type, { listener, capture })
+		},
+	)
+	const removeEventListener = vi.fn(
+		(
+			type: string,
+			listener: (event: { target: Resource }) => void,
+			options?: boolean | { capture?: boolean },
+		) => {
+			const capture =
+				typeof options === 'boolean' ? options : Boolean(options?.capture)
+			const current = handlers.get(type)
+			if (current?.listener === listener && current.capture === capture) {
+				handlers.delete(type)
+			}
+		},
+	)
 	const reload = vi.fn()
+	const location = {
+		href: origin + '/connect/oauth?code=example',
+		origin,
+		reload,
+	}
 	runInNewContext(script, {
 		URL,
-		location: { href: origin + '/connect/oauth?code=example', origin, reload },
+		location,
 		get sessionStorage() {
 			if (blocked) throw new Error('Storage unavailable')
 			return {
@@ -35,18 +67,24 @@ function openDocument(store = new Map<string, string>(), blocked = false) {
 		setTimeout,
 		clearTimeout,
 		addEventListener,
-		removeEventListener: handlers.delete.bind(handlers),
+		removeEventListener,
 	})
 	expect(addEventListener).toHaveBeenCalledWith(
 		'error',
 		expect.any(Function),
 		true,
 	)
+	const errorHandler = handlers.get('error')?.listener
 	return {
 		reload,
-		fail: (target: Resource) => handlers.get('error')?.({ target }),
+		errorHandler,
+		removeEventListener,
+		navigate: (path: string) => {
+			location.href = origin + path
+		},
+		fail: (target: Resource) => handlers.get('error')?.listener({ target }),
 		boot: () =>
-			handlers.get('kody:client-booted')?.({ target: { tagName: '' } }),
+			handlers.get('kody:client-booted')?.listener({ target: { tagName: '' } }),
 	}
 }
 
@@ -103,6 +141,11 @@ test('successful boot clears the flag and hands off subsequent failures to the c
 	const store = new Map([[flag, '5']])
 	const page = openDocument(store)
 	page.boot()
+	expect(page.removeEventListener).toHaveBeenCalledWith(
+		'error',
+		page.errorHandler,
+		true,
+	)
 	expect(store.has(flag)).toBe(false)
 	page.fail(preload)
 	vi.runAllTimers()
@@ -119,9 +162,23 @@ test('a successful boot cancels recovery scheduled by a failed preload', () => {
 	const page = openDocument(store)
 	page.fail(preload)
 	page.boot()
+	expect(page.removeEventListener).toHaveBeenCalledWith(
+		'error',
+		page.errorHandler,
+		true,
+	)
 	vi.runAllTimers()
 	expect(page.reload).not.toHaveBeenCalled()
 	expect(store.has(flag)).toBe(false)
+})
+
+test('a scheduled reload does not fire after client-side navigation to another URL', () => {
+	const store = new Map<string, string>()
+	const page = openDocument(store)
+	page.fail(preload)
+	page.navigate('/home')
+	vi.runAllTimers()
+	expect(page.reload).not.toHaveBeenCalled()
 })
 
 test('blocked storage makes recovery a no-op', () => {
