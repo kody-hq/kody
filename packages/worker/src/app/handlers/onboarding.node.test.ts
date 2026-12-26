@@ -10,6 +10,7 @@ import {
 import { onboardingIndexRedirectHref } from '#universal/onboarding-process.ts'
 import type { OnboardingLoaderData } from '#universal/loader-data.ts'
 import type * as McpServersShared from '#mcp/capabilities/mcp-servers/shared.ts'
+import { buildMcpOAuthBlockedSignInError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import type * as OnboardingChecklist from '#mcp/onboarding-checklist.ts'
 
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
@@ -254,6 +255,35 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 	expectDisconnectedFeaturedCatalog(
 		await loadOnboardingFeaturedMcpServers(env, ownerIdFromStored('viewer-1')),
 	)
+})
+
+test('onboarding does not offer a tool list as a signed-in account after an OAuth refusal', async () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	mockModule.listMcpServerSettings.mockResolvedValue([
+		mcpServer('srv-linear', 'linear', 'https://mcp.linear.app/mcp'),
+		mcpServer('srv-acme', 'acme', 'https://mcp.acme.example/mcp'),
+	])
+	mockModule.loadMcpClientHubReadSnapshotOrNull.mockResolvedValue({
+		servers: ['srv-linear', 'srv-acme'].map((serverId) => ({
+			...hubReady(serverId, 'list').servers[0],
+			lastError,
+			authorizationPending: true,
+		})),
+	})
+	const owner = ownerIdFromStored('viewer-1')
+	const featured = await loadOnboardingFeaturedMcpServers({} as Env, owner)
+	const custom = await loadOnboardingCustomMcpServers({} as Env, owner)
+	for (const server of [
+		featured.find((entry) => entry.id === 'linear'),
+		custom[0],
+	]) {
+		expect(server).toMatchObject({
+			connected: false,
+			state: 'authorization_failed',
+			authorizationPending: false,
+			error: lastError.message,
+		})
+	}
 })
 
 test('onboarding custom MCP servers exclude featured remotes', async () => {
