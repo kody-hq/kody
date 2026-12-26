@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { startCloudflareMock } from '#worker/test-support/cloudflare-mock-server.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { sendCloudflareEmail } from './cloudflare-email.ts'
 
 const mockAccountId = 'cf_account_mock_123'
@@ -27,6 +28,30 @@ function message(
 		...overrides,
 	}
 }
+
+test('the send deadline also covers consuming the provider response body', async () => {
+	vi.useFakeTimers()
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockImplementation(async () => {
+			return new Response(new ReadableStream({}))
+		})
+	consoleWarn.mockImplementation(() => {})
+	try {
+		const result = sendCloudflareEmail(testApiConfig, message('Invite'))
+		await vi.advanceTimersByTimeAsync(outboundTimeoutMs.http)
+		expect(await result).toMatchObject({ ok: false })
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+		expect(consoleWarn).toHaveBeenCalledWith(
+			'cloudflare-email-api-request-failed',
+			expect.any(Error),
+		)
+	} finally {
+		fetchMock.mockRestore()
+		vi.useRealTimers()
+	}
+})
 
 test('sendCloudflareEmail delivers through the mock API and handles configuration and transport failures', async () => {
 	const token = 'cloudflare-email-mock-token'

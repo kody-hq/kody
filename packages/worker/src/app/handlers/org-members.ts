@@ -474,7 +474,11 @@ async function validateInviteMemberAccess(input: {
 		callerContext: { request: input.user.request, user: input.user.mcpUser },
 	}
 	const targets = new Set<string>()
+	const grantIds = new Set<string>()
 	for (const grant of stagedGrants ?? []) {
+		if (grantIds.has(grant.id))
+			throw new McpCallerError('Choose a unique ID for each staged grant.')
+		grantIds.add(grant.id)
 		const resourceId =
 			grant.resourceId ?? (grant.resourceType === 'org' ? input.orgId : null)
 		if (!resourceId)

@@ -558,8 +558,17 @@ async function acceptStoredInvite(input: {
 				if (
 					!enabled.has(input.acceptedByUserId) ||
 					!enabled.has(invite.invitedByUserId)
-				)
+				) {
+					const nonChatPermissions = permissions.filter(
+						(permission) => !isChatPermission(permission),
+					)
+					if (nonChatPermissions.length === 0) continue
+					stagedGrants.push({
+						target,
+						grant: { ...grant, preset: null, permissions: nonChatPermissions },
+					})
 					continue
+				}
 			}
 			stagedGrants.push({ grant, target })
 		}

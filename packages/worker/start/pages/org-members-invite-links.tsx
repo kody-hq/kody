@@ -257,6 +257,11 @@ export function OrgMembersInviteLinks({
 				) : null
 			}
 		>
+			{message ? (
+				<AccountManagementMessage tone={message.tone}>
+					{message.text}
+				</AccountManagementMessage>
+			) : null}
 			<Tabs
 				variant="underline"
 				activeTab={activeTab}
@@ -267,11 +272,6 @@ export function OrgMembersInviteLinks({
 					<Tab name="link">Invite link</Tab>
 				</TabList>
 				<TabPanel name="link" css={tabPanelCss} ref={observeSection}>
-					{message ? (
-						<AccountManagementMessage tone={message.tone}>
-							{message.text}
-						</AccountManagementMessage>
-					) : null}
 					{copiedLink ? (
 						<Stack gap="xs">
 							<div css={copiedLinkCss} data-testid="invite-link-url">

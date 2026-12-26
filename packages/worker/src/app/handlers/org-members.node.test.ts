@@ -521,6 +521,16 @@ test('creates and updates pending membership access without granting it early', 
 		).status,
 	).toBe(200)
 	expect((await update({ teamIds: ['missing'] })).status).toBe(400)
+	expect(
+		(
+			await update({
+				stagedGrants: [
+					changedGrant,
+					{ ...changedGrant, resourceType: 'package', resourceId: 'pkg' },
+				],
+			})
+		).status,
+	).toBe(400)
 	expect((await listed()).data).toMatchObject({
 		invites: [
 			{

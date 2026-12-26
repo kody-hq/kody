@@ -407,6 +407,21 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 
 test('accepting a membership invite applies its updated role, teams, and live staged grants', async () => {
 	const db = await createDb()
+	await db
+		.prepare(
+			`CREATE TABLE feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
+		)
+		.run()
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const guestId = testStableUserIdFromEmail('guest@example.com')
 	await provisionPersonalOrg(db, { stableUserId: ownerId, username: 'owner' })
@@ -454,6 +469,12 @@ test('accepting a membership invite applies its updated role, teams, and live st
 					resourceId: 'gone',
 					permissions: ['package:read'],
 				},
+				{
+					id: 'mixed',
+					resourceType: 'org',
+					resourceId: null,
+					permissions: ['package:create', 'chat:create'],
+				},
 			],
 			audit: createTestOrgAuditWriter(),
 		}),
@@ -485,12 +506,21 @@ test('accepting a membership invite applies its updated role, teams, and live st
 		(
 			await db
 				.prepare(
-					`SELECT resource_id FROM all_grants WHERE org_id = ? AND subject_type = 'user' AND subject_id = ?`,
+					`SELECT resource_id FROM all_grants WHERE org_id = ? AND subject_type = 'user' AND subject_id = ? ORDER BY resource_type`,
 				)
 				.bind(org.id, guestId)
 				.all()
 		).results,
-	).toEqual([{ resource_id: packageId }])
+	).toEqual([{ resource_id: org.id }, { resource_id: packageId }])
+	const mixed = await db
+		.prepare(
+			`SELECT gp.permission FROM all_grants g
+			 JOIN grant_permissions gp ON gp.grant_id = g.id
+			 WHERE g.resource_type = 'org' AND g.resource_id = ? AND g.subject_id = ?`,
+		)
+		.bind(org.id, guestId)
+		.all()
+	expect(mixed.results).toEqual([{ permission: 'package:create' }])
 	expect(
 		await updatePendingInvite({
 			db,
