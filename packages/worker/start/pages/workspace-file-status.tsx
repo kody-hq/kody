@@ -4,8 +4,9 @@ import { Button } from '../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
 /**
- * A viewer that has a file pane to itself sets this, so every error and empty
- * state inside it sits in the middle of the pane. Embeds and lists stay compact.
+ * A viewer that has a file pane to itself sets this, so each
+ * `WorkspaceFileStatus` inside it sits in the middle of the pane. Embeds and
+ * lists stay compact.
  */
 export const WorkspaceFileStatusPane = createContext(false)
 

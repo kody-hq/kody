@@ -444,11 +444,12 @@ export async function loadPackageManifestBySourceId(input: {
 
 /**
  * {@link loadPackageManifestBySourceId} for many of one owner's packages, for
- * listing what they declare. The source rows come from one D1 read and the
- * stored manifests from one KV bulk read per 100 not already cached, whatever
- * the number of packages. A package that fails is a rejected entry beside the
- * others. When the shared source read fails, each package is loaded on its
- * own instead, so the answer is never worse than one load per package.
+ * listing what they declare. The source rows come from one D1 read whatever
+ * the number of packages, and the stored manifests not already cached from one
+ * KV bulk read per 100 (one at a time for any a bulk read does not answer). A
+ * package that fails is a rejected entry beside the others. When the shared
+ * source read fails, each package is loaded on its own instead, so the answer
+ * is never worse than one load per package.
  */
 export async function loadPackageManifestsBySourceIds(input: {
 	env: Env

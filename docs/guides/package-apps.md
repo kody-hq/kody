@@ -421,6 +421,9 @@ this approval does not make the app internet-visible.
 Approval grants read access to the folder, not to a fixed list of files. It
 covers files added later and nested files and folders that inherit access.
 [Restricted files and folders still follow the Files access rules, and each read must also pass the publisher's own access check](../../packages/worker/src/files/tree-access.ts).
+The
+[folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+cover inheritance and loss of access when the publisher loses access.
 Republishing with the same publisher and folder retains the grant. To revoke it,
 remove the folder declaration and publish a version that takes over serving. A
 [held public publish keeps the serving version's folder grant until approval](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).

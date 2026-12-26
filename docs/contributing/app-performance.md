@@ -46,9 +46,9 @@ sharing one list (filtered Credentials views) reuse the loaded query. Every
 route in `routes.txt` is covered by the
 [round-trip budget](#round-trip-budgets).
 
-Each open file in Files has its own page read, and every answer used to carry
-the whole file list. A read now sends `knownList`, the `listVersion` of the list
-the browser already holds, and the server leaves an unchanged list out
+Each open file in Files has its own page read, and an answer carries the whole
+file list. A read sends `knownList`, the `listVersion` of the list the browser
+already holds, and the server leaves an unchanged list out
 ([`filesPageList`](../../packages/worker/start/server/files-page-list.ts),
 [`readFilesPage`](../../packages/worker/start/files-page-read.ts)). The server
 still builds and filters the list for every read, so a change by anyone arrives
