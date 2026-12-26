@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
+import { readAddServerPrefill } from '#universal/hosted-mcp-presets.ts'
 import { textSearch, withoutTextSearch } from '../filter-search.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -16,9 +18,18 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/mcp-servers_/new')({
 	},
 	validateSearch: textSearch,
 	loaderDeps: ({ search }) => withoutTextSearch(search),
-	beforeLoad: ({ params }) => ({
-		pageQueryInput: { orgSlug: params.orgSlug, serverId: undefined },
-	}),
+	beforeLoad: ({ params, location }) => {
+		const { name, url, listingRevision } = readAddServerPrefill(location.href)
+		// Keep the custom URL out of the query key and server function input.
+		return {
+			pageQueryInput: {
+				orgSlug: params.orgSlug,
+				...(url && mcpServerNamePattern.test(name)
+					? { hostedName: name, listingRevision }
+					: {}),
+			},
+		}
+	},
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, preload }) =>
 		loadPageQuery(
@@ -30,11 +41,12 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/mcp-servers_/new')({
 	component: Page,
 })
 function Page() {
-	const { payload } = usePageData()
+	const { payload, hostedPreset } = usePageData()
 	const { pageLocation: location } = Route.useRouteContext()
 	return (
 		<AccountMcpServersPage
 			payload={payload}
+			hostedPreset={hostedPreset}
 			currentHref={location.href}
 			selection={{ selectedId: null, isCreating: true }}
 		/>

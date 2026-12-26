@@ -1,10 +1,17 @@
 import { expect, test } from 'vitest'
 import {
-	hostedMcpPresets,
+	hostedMcpSetupHref,
+	readAddServerPrefill,
 	resolveHostedMcpSetup,
 } from './hosted-mcp-presets.ts'
 
-const preset = hostedMcpPresets.trello
+const preset = {
+	name: 'checklists',
+	label: 'Checklists',
+	url: 'https://mcp.example.com/checklists',
+	description: 'Choose the lists to read.',
+	revision: 2,
+}
 const custom = {
 	id: 'other',
 	name: preset.name,
@@ -12,37 +19,92 @@ const custom = {
 }
 const saved = { id: 'saved', name: 'sales', url: preset.url }
 
-test.each(Object.values(hostedMcpPresets))(
+test('server setup reads only the name and exact trimmed URL from the link', () => {
+	const url = 'https://mcp.example.com/custom?view=1&mode=2'
+	const params = new URLSearchParams({
+		name: ' my-server ',
+		url: ' ' + url + ' ',
+		revision: '4',
+	})
+	expect(readAddServerPrefill('/account/mcp-servers/new?' + params)).toEqual({
+		name: 'my-server',
+		url,
+	})
+	expect(readAddServerPrefill('/account/mcp-servers/new')).toEqual({
+		name: '',
+		url: '',
+	})
+})
+
+test('a directory link retains its revision and never trusts a changed or ambiguous listing', () => {
+	const href = hostedMcpSetupHref('my-team', preset)
+	const prefill = readAddServerPrefill(href)
+	expect(prefill).toEqual({
+		name: preset.name,
+		url: preset.url,
+		listingRevision: 2,
+	})
+	expect(resolveHostedMcpSetup(prefill, preset, [])?.preset).toBe(preset)
+	expect(
+		resolveHostedMcpSetup(prefill, { ...preset, revision: 3 }, []),
+	).toBeUndefined()
+	expect(resolveHostedMcpSetup(prefill, null, [])).toBeUndefined()
+	for (const suffix of [
+		'',
+		'02',
+		'0',
+		'2.0',
+		'9007199254740993',
+		'2&listing=2',
+		'2&name=x',
+		'2&url=other',
+	]) {
+		const bad = readAddServerPrefill(
+			href.replace(/listing=2$/, 'listing=' + suffix),
+		)
+		expect(bad.listingRevision).toBe(0)
+		expect(resolveHostedMcpSetup(bad, preset, [])).toBeUndefined()
+	}
+})
+
+test.each([preset])(
 	'$label setup only recognizes its exact name and URL',
 	({ name, url }) => {
-		expect(resolveHostedMcpSetup({ name, url }, [])).toMatchObject({
+		expect(resolveHostedMcpSetup({ name, url }, null, [])).toBeUndefined()
+		expect(resolveHostedMcpSetup({ name, url }, preset, [])).toMatchObject({
 			preset: { name, url },
 			existingId: null,
 			nameTaken: false,
 		})
-		expect(resolveHostedMcpSetup({ name: 'custom', url }, [])).toBeUndefined()
 		expect(
-			resolveHostedMcpSetup({ name, url: url + '?another=1' }, []),
+			resolveHostedMcpSetup({ name: 'custom', url }, preset, []),
 		).toBeUndefined()
 		expect(
-			resolveHostedMcpSetup({ name, url: new URL('/other', url).href }, []),
+			resolveHostedMcpSetup({ name, url: url + '?another=1' }, preset, []),
+		).toBeUndefined()
+		expect(
+			resolveHostedMcpSetup(
+				{ name, url: new URL('/other', url).href },
+				preset,
+				[],
+			),
 		).toBeUndefined()
 	},
 )
 
 test('open an existing endpoint even under a different name and never replace a custom server', () => {
-	expect(resolveHostedMcpSetup(preset, [custom, saved])).toEqual({
+	expect(resolveHostedMcpSetup(preset, preset, [custom, saved])).toEqual({
 		preset,
 		existingId: saved.id,
 		nameTaken: false,
 	})
-	expect(resolveHostedMcpSetup(preset, [custom])).toEqual({
+	expect(resolveHostedMcpSetup(preset, preset, [custom])).toEqual({
 		preset,
 		existingId: null,
 		nameTaken: true,
 	})
 	expect(
-		resolveHostedMcpSetup(preset, [{ ...saved, name: preset.name }]),
+		resolveHostedMcpSetup(preset, preset, [{ ...saved, name: preset.name }]),
 	).toEqual({
 		preset,
 		existingId: saved.id,

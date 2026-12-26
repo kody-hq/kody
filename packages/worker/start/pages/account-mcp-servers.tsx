@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
+import {
+	readAddServerPrefill,
+	resolveHostedMcpSetup,
+	type HostedMcpPreset,
+} from '#universal/hosted-mcp-presets.ts'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
+import { orgResourcePath } from '#universal/org-pages.ts'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
@@ -47,7 +52,6 @@ import {
 	type McpServerUsageDraft,
 	type MessageTone,
 	filterServers,
-	readAddServerPrefill,
 	readOAuthResultFromHref,
 	renderNamedServer,
 	stateColor,
@@ -84,10 +88,12 @@ function useMcpWrite<TInput, TResult>(
 
 export function AccountMcpServersPage({
 	payload,
+	hostedPreset = null,
 	currentHref,
 	selection,
 }: {
 	payload: AccountMcpServersPayload
+	hostedPreset?: HostedMcpPreset | null
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
@@ -180,7 +186,7 @@ export function AccountMcpServersPage({
 	const prefill = readAddServerPrefill(currentHref)
 	const [addName, setAddName] = useState(creating ? prefill.name : '')
 	const [addUrl, setAddUrl] = useState(creating ? prefill.url : '')
-	const prefillKey = creating ? `${prefill.name}\n${prefill.url}` : null
+	const prefillKey = creating ? JSON.stringify(prefill) : null
 	const [addBearerToken, setAddBearerToken] = useState('')
 	const [seenPrefill, setSeenPrefill] = useState(prefillKey)
 	if (prefillKey !== seenPrefill) {
@@ -304,10 +310,20 @@ export function AccountMcpServersPage({
 		setAddUrl(url)
 		const token = String(formData.get('bearerToken') ?? '')
 		setAddBearerToken(token)
-		await submitServer(name, url, token.trim())
+		await submitServer({ name, url, bearerToken: token.trim() })
 	}
 
-	async function submitServer(name: string, url: string, bearerToken?: string) {
+	async function submitServer({
+		name,
+		url,
+		bearerToken,
+		hostedRevision,
+	}: {
+		name: string
+		url: string
+		bearerToken?: string
+		hostedRevision?: number
+	}) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
 			return
@@ -323,6 +339,7 @@ export function AccountMcpServersPage({
 					name,
 					url,
 					...(bearerToken ? { bearerToken } : {}),
+					...(hostedRevision !== undefined ? { hostedRevision } : {}),
 				}),
 			successMessage: (payload) => {
 				setAddName('')
@@ -378,7 +395,35 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
-	const hosted = creating ? resolveHostedMcpSetup(prefill, servers) : undefined
+	const hosted = creating
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
+		: undefined
+	if (
+		creating &&
+		prefill.listingRevision !== undefined &&
+		!(hosted && orgSlug)
+	) {
+		return (
+			<AccountManagementShell
+				ref={finishOAuthReturn}
+				layout="form"
+				currentHref={currentHref}
+				busy={false}
+			>
+				<AccountPageHeader
+					entity="mcp-servers"
+					currentHref={currentHref}
+					title="Review this connection again"
+					description="This listing changed or is no longer available. Check the current address and permissions in Integrations."
+				/>
+				{orgSlug ? (
+					<Button href={orgResourcePath(orgSlug, 'integrations')}>
+						Back to Integrations
+					</Button>
+				) : null}
+			</AccountManagementShell>
+		)
+	}
 	if (hosted && orgSlug) {
 		const { preset, existingId, nameTaken } = hosted
 		return (
@@ -400,7 +445,13 @@ export function AccountMcpServersPage({
 					nameTaken={nameTaken}
 					busy={isMutating}
 					error={messageTone === 'error' ? message : null}
-					onAdd={() => void submitServer(preset.name, preset.url)}
+					onAdd={() =>
+						void submitServer({
+							name: preset.name,
+							url: preset.url,
+							hostedRevision: preset.revision,
+						})
+					}
 				/>
 			</AccountManagementShell>
 		)

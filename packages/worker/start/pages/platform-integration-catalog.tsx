@@ -1,8 +1,10 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 
-import { credentialCreateHandoffHref } from '#client/routes/connect-credential-shared.ts'
-import type { HostedMcpPreset } from '#universal/hosted-mcp-presets.ts'
+import {
+	hostedMcpSetupHref,
+	type HostedMcpPreset,
+} from '#universal/hosted-mcp-presets.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
@@ -62,16 +64,12 @@ export function HostedMcpCatalog({
 		<ConnectionLinks
 			kind="hosted-mcp"
 			testId="integrations-hosted-catalog"
-			items={items.map(({ name, label, url, description }) => ({
-				slug: name,
-				provider: name,
-				label,
-				description,
-				connectHref: credentialCreateHandoffHref({
-					kind: 'mcp',
-					orgSlug,
-					search: new URLSearchParams({ name, url }),
-				}),
+			items={items.map((preset) => ({
+				slug: preset.name,
+				provider: preset.name,
+				label: preset.label,
+				description: preset.description,
+				connectHref: hostedMcpSetupHref(orgSlug, preset),
 			}))}
 		/>
 	)

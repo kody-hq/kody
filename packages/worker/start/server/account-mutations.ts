@@ -906,6 +906,7 @@ export const addMcpServer = createServerFn({ method: 'POST' })
 			name: z.string(),
 			url: z.string(),
 			bearerToken: z.string().optional(),
+			hostedRevision: z.number().int().positive().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {

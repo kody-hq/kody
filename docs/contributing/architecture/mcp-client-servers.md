@@ -53,6 +53,37 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
   verdicts; after OAuth the hub retries `server/discover` with the token, then
   the legacy retry.
 
+## Provider-hosted tools in Integrations
+
+The public connection details in `platform_hosted_mcp` are independent of
+workspace settings, direct OAuth applications and onboarding recommendations.
+The migration seeds the ten existing listings. Subsequent updates are data
+changes. Both operator capabilities require a site admin and record an audit
+event.
+
+1. Call `adminPlatformHostedMcpList` to check existing names and endpoints. Use
+   `adminPlatformHostedMcpSave` with a stable `name`, unique `label`, canonical
+   public HTTPS `url`, a plain language `description` and `visibility: "draft"`.
+   Omit `expectedRevision` only for a new entry. Include the permission and cost
+   risks in the description. Keep credentials, signed URLs and
+   workspace-specific data out of this table.
+2. Confirm distribution rights. In an isolated workspace, add the exact address
+   as a custom server. Restrict **Usage** to the reviewed package. Check
+   cancellation, consent, an actual task with synthetic data, removal and
+   provider revocation. A tool list alone cannot verify access.
+3. Read back the draft. Send those same four fields with
+   `visibility: "published"` and `expectedRevision` set to the draft revision. A
+   stale revision or a change to the reviewed text or address fails. To withdraw
+   or edit a listing, save a draft with the current revision. This leaves saved
+   servers and grants intact.
+
+Integrations includes published entries in its deferred catalog read. The setup
+page looks up the requested name and checks the exact URL. It opens an existing
+server for the same address or warns about a conflicting name. Before adding a
+listed server, the website rechecks the address and revision and rejects a
+static bearer token. Custom setup remains available separately. Listing and
+publishing never contact a provider or grant access.
+
 ## OAuth flow
 
 1. `addServer` registers callback

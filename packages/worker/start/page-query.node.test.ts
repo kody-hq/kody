@@ -116,6 +116,20 @@ it('page query ownership: shares MCP server lists across rows within the same ac
 	expect(
 		mcpServersPageQuery('actor-a', { orgSlug: 'other' }).queryKey,
 	).not.toEqual(list.queryKey)
+	const hosted = (hostedName: string) =>
+		mcpServersPageQuery('actor-a', { ...input, hostedName }).queryKey
+	expect(hosted('calendar')).not.toEqual(list.queryKey)
+	expect(hosted('calendar')).not.toEqual(hosted('invoices'))
+	const published = (listingRevision: number) =>
+		mcpServersPageQuery('actor-a', {
+			...input,
+			hostedName: 'calendar',
+			listingRevision,
+		})
+	expect(published(1).queryKey).not.toEqual(hosted('calendar'))
+	expect(published(2).queryKey).not.toEqual(published(1).queryKey)
+	expect(published(2).meta?.freshAuthorization).toBe(true)
+	expect(list.meta?.freshAuthorization).toBe(false)
 	expect(approval('package-a')).not.toEqual(list.queryKey)
 	expect(approval('package-a')).not.toEqual(approval('package-b'))
 })

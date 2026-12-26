@@ -34,10 +34,17 @@ export function credentialKindLabel(kind: CredentialKind) {
 	}
 }
 
-export function credentialStatusLabel(status: CredentialListItemStatus) {
+export function credentialStatusLabel({
+	status,
+	kind,
+}: {
+	status: CredentialListItemStatus
+	kind: CredentialKind
+}) {
 	switch (status) {
 		case 'ok':
-			return 'Ready'
+			// The list reads saved settings. Only the server page checks live access.
+			return kind === 'mcp' ? 'Enabled' : 'Ready'
 		case 'expired':
 			return 'Expired'
 		case 'needs_attention':

@@ -1,10 +1,22 @@
 import { expect, test } from 'vitest'
 import type { CredentialListItem } from './credential-contracts.ts'
 import {
+	credentialStatusLabel,
 	filterCredentialList,
 	readCredentialListFilters,
 	writeCredentialListQuery,
 } from './credentials-list.ts'
+
+test('an enabled tool server can still need sign-in', () => {
+	expect(credentialStatusLabel({ kind: 'mcp', status: 'ok' })).toBe('Enabled')
+	expect(
+		credentialStatusLabel({ kind: 'mcp', status: 'needs_attention' }),
+	).toBe('Needs attention')
+	expect(credentialStatusLabel({ kind: 'mcp', status: 'disabled' })).toBe(
+		'Disabled',
+	)
+	expect(credentialStatusLabel({ kind: 'oauth', status: 'ok' })).toBe('Ready')
+})
 
 test('writing filters replaces every filter key and keeps other params', () => {
 	const params = new URLSearchParams('kind=secret&locked=true&tab=all')
