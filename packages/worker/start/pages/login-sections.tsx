@@ -39,6 +39,7 @@ import { UsernameChoiceField } from '../components/username-choice-field.tsx'
 import type { AuthStatus } from './login.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 
 const motionOk = '@media (prefers-reduced-motion: no-preference)'
 const mobileMq = '@media (max-width: 900px)'
@@ -183,6 +184,22 @@ export function AuthForm({
 		'password',
 		'username',
 	])
+	const humanCheckMessages = {
+		loading: 'Loading the human check…',
+		pending: 'Complete the human check to continue.',
+		ready: '',
+		error: props.deviceSignIn
+			? 'The human check could not run. Retry it, or use Sign in with another device below.'
+			: 'The human check could not run. Retry it, or open this page in another browser.',
+		slow: props.deviceSignIn
+			? 'The human check is taking longer than usual. You can keep waiting, retry it, or use Sign in with another device below.'
+			: 'The human check is taking longer than usual. You can keep waiting or retry it.',
+	}
+	const humanCheckStatus = props.isInteractive
+		? props.turnstileStatus
+		: undefined
+	const showHumanCheckRetry =
+		humanCheckStatus === 'slow' || humanCheckStatus === 'error'
 	return (
 		<form
 			aria-busy={props.isSubmitting}
@@ -298,33 +315,32 @@ export function AuthForm({
 						className={turnstileWidgetClassName}
 						data-sitekey={props.turnstileSiteKey}
 					/>
-					<p role="status" css={[formMessageCss, turnstileStatusCss]}>
-						{props.isInteractive && props.turnstileStatus === 'loading'
-							? 'Loading the human check…'
-							: props.isInteractive && props.turnstileStatus === 'pending'
-								? 'Complete the human check to continue.'
-								: props.isInteractive && props.turnstileStatus === 'error'
-									? props.deviceSignIn
-										? 'The human check could not run. Retry it, or use Sign in with another device below.'
-										: 'The human check could not run. Retry it, or open this page in another browser.'
-									: props.isInteractive && props.turnstileStatus === 'slow'
-										? props.deviceSignIn
-											? 'The human check is taking longer than usual. You can keep waiting, retry it, or use Sign in with another device below.'
-											: 'The human check is taking longer than usual. You can keep waiting or retry it.'
-										: null}
-					</p>
-					{props.isInteractive &&
-					(props.turnstileStatus === 'slow' ||
-						props.turnstileStatus === 'error') ? (
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							onClick={props.onRetryTurnstile}
-						>
-							Retry human check
-						</Button>
-					) : null}
+					<div css={turnstileStatusCss}>
+						{Object.entries(humanCheckMessages).map(([status, message]) => (
+							<p
+								key={status}
+								aria-hidden="true"
+								css={[formMessageCss, { visibility: 'hidden' }]}
+							>
+								{message}
+							</p>
+						))}
+						<p role="status" css={formMessageCss}>
+							{humanCheckStatus ? humanCheckMessages[humanCheckStatus] : null}
+						</p>
+						<HumanCheckHelp deviceSignIn={Boolean(props.deviceSignIn)} />
+					</div>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						aria-hidden={!showHumanCheckRetry || undefined}
+						disabled={!showHumanCheckRetry}
+						css={{ visibility: showHumanCheckRetry ? undefined : 'hidden' }}
+						onClick={props.onRetryTurnstile}
+					>
+						Retry human check
+					</Button>
 				</div>
 			) : null}
 			{props.isSignup ? (
@@ -578,7 +594,8 @@ export const formMessageCss: CSSObject = {
 }
 
 const turnstileStatusCss: CSSObject = {
-	minBlockSize: '1lh',
+	display: 'grid',
+	'& > p': { gridArea: '1 / 1' },
 }
 
 const authSubmitCss = [

@@ -127,4 +127,5 @@ const helpCss: CSSObject = {
 	lineHeight: 1.5,
 	color: colors.error,
 	textAlign: 'center',
+	'&[hidden]': { display: 'block', visibility: 'hidden' },
 }
