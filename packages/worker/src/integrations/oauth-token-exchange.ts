@@ -263,14 +263,14 @@ function readTrimmedString(value: unknown): string | null {
 	return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/** Replace anything this request sent as a credential, in case a provider echoes it back. */
-function redactSentCredentials(
+/** Remove sent and returned credentials if the provider repeats them in its error. */
+function redactCredentials(
 	text: string | null,
-	sentCredentials: ReadonlyArray<string | null | undefined>,
+	credentials: ReadonlyArray<string | null | undefined>,
 ): string | null {
 	if (!text) return text
 	let redacted = text
-	for (const credential of sentCredentials) {
+	for (const credential of credentials) {
 		if (credential) redacted = redacted.replaceAll(credential, '[redacted]')
 	}
 	return redacted
@@ -280,8 +280,7 @@ function redactSentCredentials(
  * `error` is the message the connect page shows, so it carries the provider's
  * own reason. Without one it names the HTTP status and whether the body was
  * JSON, which is all that is known. The provider's raw body is never echoed,
- * and `sentCredentials` (client secret, authorization code, PKCE verifier) are
- * removed from the reason because it is also logged.
+ * and credentials are removed from the reason because it is also logged.
  */
 export function buildOAuthTokenExchangeFailurePayload(input: {
 	providerStatus: number
@@ -294,15 +293,24 @@ export function buildOAuthTokenExchangeFailurePayload(input: {
 	error_description?: string
 	providerStatus: number
 } {
+	const issued = input.payload
+		? normalizeOAuthTokenExchangePayload(input.payload)
+		: null
+	const credentials = [
+		...input.sentCredentials,
+		readTrimmedString(issued?.access_token),
+		readTrimmedString(issued?.refresh_token),
+		readTrimmedString(issued?.id_token),
+	]
 	const providerError =
-		redactSentCredentials(
+		redactCredentials(
 			readTrimmedString(input.payload?.error),
-			input.sentCredentials,
+			credentials,
 		)?.slice(0, providerErrorCodeMaxLength) ?? null
 	const errorDescription =
-		redactSentCredentials(
+		redactCredentials(
 			readTrimmedString(input.payload?.error_description),
-			input.sentCredentials,
+			credentials,
 		)?.slice(0, providerErrorDescriptionMaxLength) ?? null
 	const reason =
 		providerError && errorDescription

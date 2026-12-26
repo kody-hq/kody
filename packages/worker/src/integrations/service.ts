@@ -36,9 +36,9 @@ import {
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
-	getDiscoverablePlatformOauthApp,
-	getPlatformOauthAppBySlug,
+	getConnectablePlatformOauthApp,
 	listDiscoverablePlatformOauthApps,
+	type PlatformDeviceRegistration,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
@@ -821,6 +821,9 @@ export async function upsertPlatformIntegration(input: {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
+	/** The server-selected registration from this sign-in. */
+	browserApp?: PlatformOauthApp
+	deviceRegistration?: PlatformDeviceRegistration
 	signIn?: ConnectionSignIn
 	name?: string | null
 	scopes: Array<string>
@@ -828,11 +831,37 @@ export async function upsertPlatformIntegration(input: {
 	description?: string | null
 	audit: OrgAuditWriter | null
 }): Promise<IntegrationConfig> {
-	const app = await getPlatformOauthAppBySlug({
-		db: input.env.APP_DB,
-		slug: input.platformAppSlug,
-	})
-	if (!app) {
+	const selected = input.browserApp
+	const device = input.deviceRegistration
+	if (
+		device &&
+		(!input.signIn?.deviceCompletionKey ||
+			device.app !== selected ||
+			device.app.slug !== input.platformAppSlug ||
+			device.app.visibility !== 'published')
+	)
+		throw new IntegrationConnectConflictError()
+	// The device registration was read together with the approved client secret.
+	// Its grant settings are checked again in the write, even across a new label.
+	const app =
+		device?.app ??
+		(await getConnectablePlatformOauthApp({
+			db: input.env.APP_DB,
+			slug: input.platformAppSlug,
+			connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
+		}))
+	if (
+		!app ||
+		(selected &&
+			(app.slug !== selected.slug ||
+				app.visibility !== selected.visibility ||
+				app.updatedAt !== selected.updatedAt ||
+				app.registrationRevision !== selected.registrationRevision ||
+				app.clientId !== selected.clientId ||
+				app.preview?.expiresAt !== selected.preview?.expiresAt ||
+				app.preview?.orgId !== selected.preview?.orgId))
+	) {
+		if (selected && input.signIn) throw new IntegrationConnectConflictError()
 		throw new Error(
 			`Platform integration "${input.platformAppSlug}" is not available.`,
 		)
@@ -857,6 +886,9 @@ export async function upsertPlatformIntegration(input: {
 		existing &&
 		(existing.lane !== 'platform' || existing.app.slug !== app.slug),
 	)
+	// A preview may refresh its own connection, never replace another app.
+	if (resetRefreshToken && app.visibility === 'draft')
+		throw new OauthConnectionNameTakenError(name)
 	if (!input.signIn && resetRefreshToken) {
 		await clearIntegrationRefreshToken({
 			db: input.env.APP_DB,
@@ -867,6 +899,13 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		platformGuard: {
+			until:
+				app.visibility === 'draft' ? (app.preview?.expiresAt ?? null) : null,
+			updatedAt: app.updatedAt,
+			revision: app.registrationRevision ?? null,
+			devicePolicy: device?.policy,
+		},
 		signIn: input.signIn,
 		resetRefreshToken,
 		row: {
@@ -973,10 +1012,13 @@ export async function listAvailablePlatformApps(input: {
 export async function getAvailablePlatformApp(input: {
 	env: Pick<Env, 'APP_DB'>
 	slug: string
+	/** Explicit browser connections only. Never infer this from a URL. */
+	connectOrgId?: string
 }): Promise<PlatformOauthApp | null> {
-	return getDiscoverablePlatformOauthApp({
+	return getConnectablePlatformOauthApp({
 		db: input.env.APP_DB,
 		slug: input.slug,
+		connectOrgId: input.connectOrgId,
 	})
 }
 

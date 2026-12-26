@@ -91,6 +91,8 @@ export type DevicePendingSession = {
 	provider: string
 	appSlug?: string | null
 	platformAppSlug: string | null
+	/** Server-selected non-secret settings when the device code was requested. */
+	platformGrantPolicy?: string
 	tokenUrl: string
 	apiBaseUrl: string | null
 	authorizeUrl: string | null
@@ -430,6 +432,8 @@ export async function startDeviceAuthorization(input: {
 	provider: string
 	appSlug?: string | null
 	platformAppSlug: string | null
+	/** Server-selected non-secret settings when the device code was requested. */
+	platformGrantPolicy?: string
 	usePkce: boolean | null
 	tokenExchangeStyle: TokenExchangeStyle | null
 	liveConnectionGuard?: { confirmed: boolean }
@@ -601,6 +605,7 @@ export async function startDeviceAuthorization(input: {
 		provider: input.provider,
 		appSlug: input.appSlug,
 		platformAppSlug: input.platformAppSlug,
+		platformGrantPolicy: input.platformGrantPolicy,
 		tokenUrl: input.tokenUrl,
 		apiBaseUrl: input.apiBaseUrl,
 		authorizeUrl: input.authorizeUrl,

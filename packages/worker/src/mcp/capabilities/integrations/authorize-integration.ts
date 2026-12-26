@@ -47,20 +47,28 @@ export async function authorizeIntegration(
 export async function authorizeIntegrationConnect(
 	ctx: CapabilityContext,
 	name: string,
+	// Device polls authorize the same credential selected at start.
+	targetId?: string | null,
 ) {
-	const credentialId = await findIntegrationCredentialId({
-		env: ctx.env,
-		userId: requireMcpRequest(ctx.callerContext).org.id,
-		name,
-	})
+	const request = requireMcpRequest(ctx.callerContext)
+	const credentialId =
+		targetId === undefined
+			? await findIntegrationCredentialId({
+					env: ctx.env,
+					userId: request.org.id,
+					name,
+				})
+			: targetId
+	const context = { env: ctx.env, request }
 	if (credentialId) {
-		await authorizeIntegration(ctx, 'integration:write', name)
+		await authorize(
+			context,
+			'integration:write',
+			credentialResource(request.org.id, { id: credentialId, name }),
+		)
 		return
 	}
-	await authorize(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		'integration:create',
-	)
+	await authorize(context, 'integration:create')
 }
 
 /** An MCP server's row id is its credential id. */

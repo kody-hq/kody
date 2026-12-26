@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createElement } from 'react'
+import { QueryClient } from '@tanstack/react-query'
+import { PermissionDeniedError } from '#universal/permission-denied.ts'
+import { readSubmissions, pendingSubmissions } from './platform-submissions.ts'
+import { settleCredentialConnectionResources } from './connection-resource-settlement.ts'
+import { createOAuthCallbackNavigationScope } from './oauth-callback-navigation.ts'
 import { renderToString } from 'react-dom/server'
 import {
 	createMemoryHistory,
@@ -203,6 +208,181 @@ test('all imperative connection operations yield to native identity redirects', 
 			replace: true,
 		}),
 	)
+})
+
+test('a built-in sign-in submits the code once to the selected workspace and reads only the saved summary', async () => {
+	const verifier = 'v'.repeat(64)
+	vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => verifier) })
+	state.connect.mockResolvedValue({
+		accessTokenSaved: true,
+		refreshTokenSaved: true,
+		nextSteps: null,
+	})
+	const { connection } = await renderAuthHooks()
+	const config = {
+		...oauthConfig(),
+		platformAppSlug: 'builtin',
+		usePkce: true,
+		scopes: ['tasks:read'],
+	}
+	const redirectUri = 'https://kody.codes/connect/oauth'
+	const outcome = await connection.exchangeCode(
+		config,
+		'example-code',
+		redirectUri,
+		'team',
+	)
+	expect(outcome).toEqual({
+		ok: true,
+		saved: {
+			ok: true,
+			accessTokenSaved: true,
+			refreshTokenSaved: true,
+			nextSteps: null,
+			scopeGrant: null,
+		},
+	})
+	expect(state.connect).toHaveBeenCalledTimes(1)
+	expect(state.connect).toHaveBeenCalledWith({
+		data: {
+			orgSlug: 'team',
+			fields: {
+				provider: config.provider,
+				platformAppSlug: 'builtin',
+				clientId: config.clientId,
+				scopes: ['tasks:read'],
+				platformCode: { code: 'example-code', redirectUri, verifier },
+			},
+		},
+	})
+	expect(state.exchange).not.toHaveBeenCalled()
+})
+
+test('only an uncertain built-in save keeps a check for the submitting workspace', async () => {
+	const { connection } = await renderAuthHooks()
+	const scope = { actorKey: 'alex', orgSlug: 'team' }
+	const config = { ...oauthConfig(), platformAppSlug: 'builtin', usePkce: true }
+	const store = new Map<string, string>()
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('sessionStorage', {
+		getItem: (key: string) =>
+			key.startsWith('connect-oauth:checks:')
+				? (store.get(key) ?? null)
+				: 'sample-verifier',
+		setItem: (key: string, value: string) => store.set(key, value),
+		removeItem: (key: string) => store.delete(key),
+	})
+	const submit = () =>
+		connection.exchangeCode(
+			config,
+			'example-code',
+			'https://kody.codes/connect/oauth',
+			'team',
+			undefined,
+			scope,
+		)
+	state.connect.mockResolvedValueOnce({
+		ok: false,
+		status: 409,
+		error: 'Reopen the connection.',
+	})
+	await expect(submit()).resolves.toMatchObject({ ok: false, status: 409 })
+	expect(readSubmissions(scope)).toBeNull()
+	state.connect.mockRejectedValueOnce(
+		new PermissionDeniedError('No longer a member.'),
+	)
+	await expect(submit()).rejects.toThrow('No longer a member.')
+	expect(readSubmissions(scope)).toBeNull()
+	state.connect.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+	await expect(submit()).rejects.toThrow('Check Credentials')
+	const pending = readSubmissions(scope)
+	expect(pending).not.toMatch(
+		/example-code|sample-verifier|clientId|tokenPayload/,
+	)
+	expect(pendingSubmissions(pending)).toEqual([
+		expect.objectContaining({
+			attemptId:
+				state.connect.mock.calls[2]?.[0]?.data.fields.platformCode.attemptId,
+			name: config.provider,
+			platformAppSlug: 'builtin',
+		}),
+	])
+	state.connect.mockResolvedValueOnce({ ok: true, accessTokenSaved: true })
+	await expect(submit()).resolves.toMatchObject({ ok: true })
+	expect(readSubmissions(scope)).toBe(pending)
+	expect(state.exchange).not.toHaveBeenCalled()
+})
+
+test.each([false, true])(
+	'a departed callback refreshes only the submitting workspace after a built-in save (lost response %s)',
+	async (lost) => {
+		const { connection, navigate } = await renderAuthHooks()
+		const client = new QueryClient()
+		const scope = createOAuthCallbackNavigationScope({
+			href: '/connect/oauth?org=team',
+			state: { __TSR_index: 0 },
+		})
+		let finishSave!: () => void
+		const pending = new Promise<void>((resolve) => {
+			finishSave = resolve
+		})
+		let saved = false
+		state.connect.mockImplementationOnce(async () => {
+			await pending
+			saved = true
+			if (lost) throw new Error('Response lost')
+			return { accessTokenSaved: true, refreshTokenSaved: true }
+		})
+		const key = (orgSlug: string, actor = 'actor') =>
+			['page', actor, 'loadCredentialsPage', { orgSlug }] as const
+		const refresh = vi.fn(() =>
+			settleCredentialConnectionResources(client, 'actor', 'team', []),
+		)
+		const completion = connection.exchangeCode(
+			{ ...oauthConfig(), platformAppSlug: 'builtin' },
+			'example-code',
+			'https://kody.codes/connect/oauth',
+			'team',
+			refresh,
+		)
+		scope.navigate({ href: '/@team/-/credentials', state: { __TSR_index: 1 } })
+		expect(scope.isActive()).toBe(false)
+		const read = vi.fn(async () => saved)
+		for (const queryKey of [key('team'), key('other'), key('team', 'other')]) {
+			await client.fetchQuery({ queryKey, queryFn: read })
+		}
+		expect(refresh).not.toHaveBeenCalled()
+		finishSave()
+		if (lost) await expect(completion).rejects.toThrow('Response lost')
+		else await expect(completion).resolves.toMatchObject({ ok: true })
+		expect(refresh).toHaveBeenCalledTimes(1)
+		expect(client.getQueryData(key('team'))).toBe(true)
+		expect(client.getQueryData(key('other'))).toBe(false)
+		expect(client.getQueryData(key('team', 'other'))).toBe(false)
+		expect(read).toHaveBeenCalledTimes(4)
+		expect(navigate).not.toHaveBeenCalled()
+		expect(state.connect).toHaveBeenCalledTimes(1)
+		expect(state.exchange).not.toHaveBeenCalled()
+		client.clear()
+	},
+)
+
+test('a failed built-in sign-in never falls back to a browser token exchange', async () => {
+	const config = { ...oauthConfig(), platformAppSlug: 'builtin' }
+	const redirectUri = 'https://kody.codes/connect/oauth'
+	const { connection, navigate } = await renderAuthHooks()
+	state.connect.mockRejectedValueOnce(new Error('Review access'))
+	await expect(
+		connection.exchangeCode(config, 'first', redirectUri),
+	).rejects.toThrow('Review access')
+	state.connect.mockRejectedValueOnce(
+		redirect({ href: '/connect/oauth', reloadDocument: true, replace: true }),
+	)
+	expect(
+		await connection.exchangeCode(config, 'second', redirectUri),
+	).toBeUndefined()
+	expect(navigate).toHaveBeenCalledTimes(1)
+	expect(state.exchange).not.toHaveBeenCalled()
 })
 
 test('connection operations retain token results and propagate ordinary failures', async () => {

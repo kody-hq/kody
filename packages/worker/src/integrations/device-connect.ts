@@ -4,16 +4,24 @@
  * Shared by `/account/secrets.json` (`device_start` / `device_poll`) and MCP
  * `integrationDeviceConnectStart` / `integrationDeviceConnectPoll`.
  */
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
 	assertScopesAllowedForPlatformApp,
 	getAvailablePlatformApp,
 } from '#worker/integrations/service.ts'
-import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import {
+	getPlatformOauthAppClientSecret,
+	getPublishedDeviceRegistration,
+	type PlatformDeviceRegistration,
+	type PlatformOauthApp,
+} from '#worker/integrations/platform-apps.ts'
 import { IntegrationConnectConflictError } from './credentials.ts'
+import type { PlatformConnectionAccess } from './platform-connection-access.ts'
 import type { AuthorizedAppReuse } from './connection-sign-in.ts'
 import { resumeDeviceNotification } from './device-notifications.ts'
 import {
@@ -71,6 +79,13 @@ export type DeviceConnectStartInput = {
 
 export type DeviceConnectStartResult = DeviceStartSuccess | DeviceStartFailure
 
+type DeviceSaveSession = DevicePollSuccess['session'] & {
+	connectTarget: Exclude<
+		DevicePollSuccess['session']['connectTarget'],
+		undefined
+	>
+}
+
 export type DeviceConnectPollInput = {
 	waitUntil?: (promise: Promise<unknown>) => void
 	env: Env
@@ -81,8 +96,10 @@ export type DeviceConnectPollInput = {
 	nowMs?: number
 	/** Re-checks the caller may still persist this session right before tokens land. */
 	authorizePersist?: (
-		session: DevicePollSuccess['session'],
-	) => Promise<AuthorizedAppReuse | void>
+		session: DeviceSaveSession,
+	) => Promise<
+		AuthorizedAppReuse | { platformAccess: PlatformConnectionAccess } | void
+	>
 }
 
 type DeviceConnectPollApproved = {
@@ -170,7 +187,7 @@ export async function startIntegrationDeviceConnect(
 			: (input.allowedHosts ?? []),
 	)
 
-	if (!provider) {
+	if (!/[a-z0-9]/.test(canonicalIntegrationName(provider))) {
 		return { ok: false, error: 'Provider is required.', status: 400 }
 	}
 	if (!tokenUrl) {
@@ -210,11 +227,13 @@ export async function startIntegrationDeviceConnect(
 			: (input.tokenExchangeStyle ?? null),
 	})
 	if (platformApp) {
-		clientSecret = await getPlatformOauthAppClientSecret({
-			db: input.env.APP_DB,
-			env: input.env,
-			slug: platformApp.slug,
-		})
+		clientSecret = await deviceClientSecret(input.env, platformApp)
+		if (platformApp.hasClientSecret && !clientSecret)
+			return {
+				ok: false,
+				status: 409,
+				error: 'The application changed. Start device sign-in again.',
+			}
 	} else {
 		clientSecret = await resolveTokenEndpointClientSecret({
 			env: input.env,
@@ -251,6 +270,9 @@ export async function startIntegrationDeviceConnect(
 		provider,
 		appSlug: input.appSlug,
 		platformAppSlug: platformApp?.slug ?? null,
+		platformGrantPolicy: platformApp
+			? await deviceGrantPolicy(platformApp)
+			: undefined,
 		usePkce: usePkce ?? null,
 		tokenExchangeStyle,
 		...(platformApp || !input.liveConnectionGuard
@@ -260,7 +282,69 @@ export async function startIntegrationDeviceConnect(
 	})
 }
 
-function hasStartingSnapshot(session: DevicePollSuccess['session']) {
+// Bind device authorization to the grant settings, independent of display edits.
+// Include new registration settings by default. No secrets enter this digest.
+function deviceGrantPolicy(app: PlatformOauthApp) {
+	const {
+		label: _label,
+		description: _description,
+		logoKey: _logoKey,
+		logoContentType: _logoContentType,
+		registrationRevision: _revision,
+		updatedAt: _updatedAt,
+		...policy
+	} = app
+	return sha256Hex(canonicalJsonStringify(policy))
+}
+
+async function deviceClientSecret(env: Env, app: PlatformOauthApp) {
+	if (!app.hasClientSecret) return null
+	return getPlatformOauthAppClientSecret({
+		db: env.APP_DB,
+		env,
+		slug: app.slug,
+		expectedApp: app,
+	})
+}
+
+async function matchesDeviceApproval(
+	session: DevicePollSuccess['session'],
+	app: PlatformOauthApp,
+) {
+	if (session.platformGrantPolicy !== undefined) {
+		if ((await deviceGrantPolicy(app)) !== session.platformGrantPolicy)
+			return false
+	} else {
+		// A device code issued before this release has no policy digest.
+		// Check the client, endpoints and destinations saved in that sealed session.
+		const hosts = normalizeAllowedHosts([
+			...app.requiredHosts,
+			...[
+				app.apiBaseUrl,
+				app.tokenUrl,
+				app.deviceAuthorizationUrl,
+				app.authorizeUrl,
+			].map((url) => (url ? (safeParseHost(url) ?? '') : '')),
+		])
+		if (
+			app.clientId !== session.clientId ||
+			app.tokenUrl !== session.tokenUrl ||
+			app.deviceAuthorizationUrl !== session.deviceAuthorizationUrl ||
+			app.apiBaseUrl !== session.apiBaseUrl ||
+			(app.authorizeUrl || null) !== session.authorizeUrl ||
+			app.usePkce !== session.usePkce ||
+			resolveTokenExchangeStyle(app) !== session.tokenExchangeStyle ||
+			JSON.stringify(hosts.sort()) !==
+				JSON.stringify([...session.allowedHosts].sort())
+		)
+			return false
+	}
+	return true
+}
+
+function hasStartingSnapshot(
+	session: DevicePollSuccess['session'],
+): session is DeviceSaveSession {
 	const target = session.connectTarget
 	return (
 		target === null ||
@@ -270,11 +354,14 @@ function hasStartingSnapshot(session: DevicePollSuccess['session']) {
 	)
 }
 
-async function discardSession(input: {
-	env: Env
-	userId: string
-	sessionId: string
-}): Promise<DevicePollFailure> {
+async function discardSession(
+	input: {
+		env: Env
+		userId: string
+		sessionId: string
+	},
+	error = 'This connection changed while signing in. Please reopen it.',
+): Promise<DevicePollFailure> {
 	try {
 		await consumeDevicePendingSession(input)
 	} catch (error) {
@@ -287,8 +374,20 @@ async function discardSession(input: {
 		ok: false,
 		status: 'invalid_session',
 		httpStatus: 409,
-		error: 'This connection changed while signing in. Please reopen it.',
+		error,
 	}
+}
+
+const changedDeviceApp =
+	'The app changed while signing in. Remove this approval at the provider before starting again.'
+
+function retryConfirmation() {
+	return {
+		ok: false,
+		status: 'persist_failed',
+		error: 'Unable to confirm the sign-in. Please retry.',
+		httpStatus: 503,
+	} as const
 }
 
 export async function pollIntegrationDeviceConnect(
@@ -351,12 +450,7 @@ export async function pollIntegrationDeviceConnect(
 			// The credential commit itself is still uncertain. Keep the sealed
 			// approval until another poll can read its receipt.
 			reportHandledError('poll-integration-device-connect-recover', error)
-			return {
-				ok: false,
-				status: 'persist_failed',
-				error: 'Unable to confirm the sign-in. Please retry.',
-				httpStatus: 503,
-			}
+			return retryConfirmation()
 		}
 	}
 	if (existing?.approvedTokenPayload) {
@@ -385,35 +479,47 @@ export async function pollIntegrationDeviceConnect(
 	}
 	if (!hasStartingSnapshot(polled.session)) return discardSession(identity)
 
-	const platformApp = polled.session.platformAppSlug
-		? await getAvailablePlatformApp({
+	const { platformAppSlug } = polled.session
+	let deviceRegistration: PlatformDeviceRegistration | undefined
+	if (platformAppSlug) {
+		try {
+			const current = await getPublishedDeviceRegistration({
 				env: input.env,
-				slug: polled.session.platformAppSlug,
+				slug: platformAppSlug,
+				clientSecret: polled.clientSecret,
 			})
-		: null
-	if (polled.session.platformAppSlug && !platformApp) {
-		return {
-			ok: false,
-			status: 'persist_failed',
-			error: 'Platform integration is not available.',
-			httpStatus: 400,
+			if (current && (await matchesDeviceApproval(polled.session, current.app)))
+				deviceRegistration = current
+		} catch (error) {
+			// A failed lookup cannot establish that the approved app changed.
+			reportHandledError('poll-integration-device-connect-registration', error)
+			return (await recover(polled.session)) ?? retryConfirmation()
+		}
+		if (!deviceRegistration) {
+			return (
+				(await recover(polled.session)) ??
+				discardSession(identity, changedDeviceApp)
+			)
 		}
 	}
 
-	const authorizedReuse = platformApp
-		? undefined
-		: await input.authorizePersist?.(polled.session)
+	const access = await input.authorizePersist?.(polled.session)
 	let committedRefresh: boolean | undefined
 	let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
 	try {
 		persisted = await persistConnectOauthTokens({
-			authorizedReuse: authorizedReuse ?? undefined,
+			authorizedReuse: access && 'app' in access ? access : undefined,
+			platformAccess:
+				access && 'platformAccess' in access
+					? access.platformAccess
+					: undefined,
 			env: input.env,
 			request: input.request,
 			mcpUser: input.mcpUser,
 			provider: polled.session.provider,
 			appSlug: polled.session.appSlug,
-			platformApp,
+			platformApp: deviceRegistration?.app ?? null,
+			deviceRegistration,
 			tokenUrl: polled.session.tokenUrl,
 			apiBaseUrl: polled.session.apiBaseUrl,
 			authorizeUrl: polled.session.authorizeUrl,
@@ -447,8 +553,14 @@ export async function pollIntegrationDeviceConnect(
 		// our own commit. Distinguish that case from an unrelated new grant.
 		const completed = await recover(polled.session)
 		if (completed) return completed
-		if (error instanceof IntegrationConnectConflictError)
-			return discardSession(identity)
+		if (error instanceof IntegrationConnectConflictError) {
+			return discardSession(
+				identity,
+				deviceRegistration
+					? 'The app or connection changed while signing in. Check for an unused approval at the provider before starting again.'
+					: undefined,
+			)
+		}
 		// Leave the approved session in KV so a retry poll can re-read tokens.
 		return {
 			ok: false,

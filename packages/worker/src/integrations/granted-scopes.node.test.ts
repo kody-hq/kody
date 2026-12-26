@@ -45,6 +45,7 @@ async function createEnv() {
 		env,
 		app: {
 			slug: 'github',
+			visibility: 'published',
 			provider: 'github',
 			clientId: 'platform-github-client-id',
 			clientSecret: 'platform-github-client-secret-value',

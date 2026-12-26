@@ -45,6 +45,7 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		env: platformEnv,
 		app: {
 			slug: 'github',
+			visibility: 'published',
 			label: 'GitHub',
 			clientId: 'platform-github-client',
 			clientSecret: 'platform-github-secret',
@@ -62,6 +63,10 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		scopes: ['read:user'],
 		audit: null,
 	})
+	// An existing connection remains available after the registration is hidden.
+	await env.APP_DB.prepare(
+		"UPDATE platform_oauth_apps SET visibility = 'draft' WHERE slug = 'github'",
+	).run()
 	await upsertIntegration({
 		env,
 		userId: ownerIdFromStored('user-chooser'),

@@ -1,10 +1,10 @@
 import { z } from 'zod'
+import { platformAppPreviewSchema } from '#worker/integrations/platform-app-preview.ts'
 import { platformTokenOptionsSchema } from '#worker/integrations/platform-token-options.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
-	canonicalIntegrationName,
 	integrationFlowValues,
 	tokenExchangeStyleValues,
 } from '#mcp/capabilities/integrations/integration-shared.ts'
@@ -13,19 +13,16 @@ import {
 	toPlatformOauthAppPublic,
 } from '#mcp/capabilities/integrations/platform-app-shared.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
-import { setPlatformOauthAppLogo } from '#worker/integrations/platform-app-logo.ts'
+import { savePlatformOauthAppWithLogo } from '#worker/integrations/platform-app-logo.ts'
 import {
 	PlatformOauthAppValidationError,
 	platformOauthAppVisibilityValues,
-	renamePlatformOauthApp,
-	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
 import { authFailureDetectionRuleSchema } from '#worker/integrations/auth-failure-detection.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const inputSchema = z
 	.object({
@@ -38,7 +35,7 @@ const inputSchema = z
 			.min(1)
 			.optional()
 			.describe(
-				'Renames the app in place before applying the rest of the save: the encrypted client secret, logo, and existing user connections all carry over to the new slug (connection names are untouched). Users then connect at /connect/oauth?provider=<newSlug>.',
+				'Rename the app as part of this save. The secret and logo carry over unless replaced. Existing connections keep their names. Use /connect/oauth?provider=<availableName>&platform=<newSlug> for new connections.',
 			),
 		provider: z.string().min(1).optional().describe('Provider family key.'),
 		label: z.string().min(1).nullable().optional(),
@@ -106,7 +103,13 @@ const inputSchema = z
 			.enum(platformOauthAppVisibilityValues)
 			.optional()
 			.describe(
-				'Catalog visibility. Only enabled + "published" apps appear on onboarding, account integrations, and the /connect/oauth chooser and accept new connects. "draft" hides the app from discovery while existing connections keep working. Defaults to "draft" on create; omit to keep the stored value.',
+				'Catalog visibility. Only enabled + "published" apps appear on onboarding, account integrations, and the /connect/oauth chooser. "draft" hides the app from discovery while existing connections keep working. Defaults to "draft" on create; omit to keep the stored value.',
+			),
+		preview: platformAppPreviewSchema
+			.nullable()
+			.optional()
+			.describe(
+				'Open browser sign-in for this enabled confidential draft to one workspace by stable org ID for up to 24 hours. Use an explicit platform link. Omit or pass null to close enrollment. Closing enrollment or disabling the app does not revoke existing grants. Disconnect test accounts and revoke provider access separately.',
 			),
 		logoBase64: z
 			.string()
@@ -121,6 +124,7 @@ const inputSchema = z
 const outputSchema = z.object({
 	app: platformOauthAppPublicSchema.extend({
 		tokenOptions: platformTokenOptionsSchema.nullable(),
+		preview: platformAppPreviewSchema.nullable(),
 	}),
 })
 
@@ -149,36 +153,17 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 				ctx,
 				'adminPlatformOauthAppSave',
 				async () => {
-					// A changed slug renames in place first (carrying the
-					// write-only secret, logo, and user connections), then the
-					// upsert applies the rest of the edit to it. Case-only
-					// changes canonicalize equal and are not renames.
-					const renameTo =
-						args.newSlug &&
-						canonicalIntegrationName(args.newSlug) !==
-							canonicalIntegrationName(args.slug)
-							? args.newSlug
-							: null
-					let renamedSlug: string | null = null
 					try {
-						if (renameTo) {
-							const renamed = await renamePlatformOauthApp({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: args.slug,
-								newSlug: renameTo,
-							})
-							renamedSlug = renamed.slug
-						}
-						const targetSlug = renamedSlug ?? args.slug
-						// Omitted optional fields stay `undefined` so the upsert's
-						// retain-on-omit semantics apply: a partial save never
-						// silently clears the scope menu, hosts, or stored secret.
-						let app = await upsertPlatformOauthApp({
+						const app = await savePlatformOauthAppWithLogo({
 							db: ctx.env.APP_DB,
 							env: ctx.env,
+							newSlug: args.newSlug,
+							sourceBytes:
+								args.logoBase64 == null
+									? args.logoBase64
+									: base64ToBytes(args.logoBase64),
 							app: {
-								slug: targetSlug,
+								slug: args.slug,
 								provider: args.provider,
 								label: args.label,
 								description: args.description,
@@ -200,42 +185,17 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 								authFailureDetection: args.authFailureDetection,
 								enabled: args.enabled,
 								visibility: args.visibility,
+								preview: args.preview,
 							},
 						})
-						if (args.logoBase64 !== undefined) {
-							app = await setPlatformOauthAppLogo({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: app.slug,
-								sourceBytes:
-									args.logoBase64 === null
-										? null
-										: base64ToBytes(args.logoBase64),
-							})
-						}
 						return {
 							app: {
 								...toPlatformOauthAppPublic(app),
 								tokenOptions: app.tokenOptions ?? null,
+								preview: app.preview ?? null,
 							},
 						}
 					} catch (error) {
-						// The rename committed before the failing step; undo it
-						// (best effort) so a rejected edit never leaves the row
-						// under a half-applied slug.
-						if (renamedSlug) {
-							await renamePlatformOauthApp({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: renamedSlug,
-								newSlug: args.slug,
-							}).catch((rollbackError: unknown) =>
-								reportHandledError(
-									'admin-platform-oauth-app-save-rename-rollback',
-									rollbackError,
-								),
-							)
-						}
 						// Staging/enable mistakes (secretless confidential while
 						// enabled, empty required fields) are caller-clearable —
 						// keep them off Sentry via McpCallerError.
@@ -246,7 +206,10 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 					}
 				},
 				{
-					successReason: ({ app }) => `platform_oauth_app=${app.slug}`,
+					successReason: ({ app }) =>
+						app.preview
+							? `platform_oauth_app=${app.slug} preview_org=${app.preview.orgId} preview_until=${app.preview.expiresAt}`
+							: `platform_oauth_app=${app.slug}`,
 				},
 			)
 		},

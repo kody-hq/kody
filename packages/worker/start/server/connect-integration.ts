@@ -1,5 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
+
 const scope = z.object({ orgSlug: z.string().optional() })
 export const readConnectIntegration = createServerFn({ method: 'GET' })
 	.validator(
@@ -23,6 +25,38 @@ export const readConnectIntegration = createServerFn({ method: 'GET' })
 			},
 		)
 	})
+
+// Keep submission identifiers out of URLs and caches. The authenticated
+// workspace and person, never browser-supplied IDs, select the receipt.
+export const checkConnectSubmission = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z.string().min(1),
+			attemptId: z.uuid(),
+			name: z.string().min(1).max(512),
+			platformAppSlug: z.string().min(1).max(512),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteRead } = await import('./mutation-context.ts')
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug } },
+			async ({ env, user }) => {
+				const { readBrowserCompletion } =
+					await import('../../src/integrations/browser-completion.ts')
+				return {
+					saved: await readBrowserCompletion(env.APP_DB, {
+						orgId: user.request.org.id,
+						actorId: user.mcpUser.userId,
+						name: normalizeProviderKey(data.name),
+						platformAppSlug: normalizeProviderKey(data.platformAppSlug),
+						attemptId: data.attemptId,
+					}),
+				}
+			},
+		)
+	})
+
 export const readConnectChooser = createServerFn({ method: 'GET' })
 	.validator(scope)
 	.handler(async ({ data }) => {

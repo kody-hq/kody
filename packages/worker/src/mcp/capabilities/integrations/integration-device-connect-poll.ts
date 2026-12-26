@@ -8,6 +8,7 @@ import {
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { authorizeIntegrationConnect } from './authorize-integration.ts'
 import { canonicalIntegrationName } from './integration-shared.ts'
+import { recheckPlatformConnectionAccess } from '#worker/integrations/platform-connection-access.ts'
 import { pollIntegrationDeviceConnect } from '#worker/integrations/device-connect.ts'
 
 const inputSchema = z.object({
@@ -82,11 +83,23 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 				request,
 				mcpUser: user,
 				sessionId: args.sessionId,
-				authorizePersist: (session) =>
-					authorizeIntegrationConnect(
+				authorizePersist: async (session) => {
+					const name = canonicalIntegrationName(session.provider)
+					if (session.platformAppSlug)
+						return {
+							platformAccess: await recheckPlatformConnectionAccess({
+								env: ctx.env,
+								request,
+								name,
+								target: session.connectTarget,
+							}),
+						}
+					return authorizeIntegrationConnect(
 						ctx,
-						canonicalIntegrationName(session.provider),
-					),
+						name,
+						session.connectTarget?.credentialId ?? null,
+					)
+				},
 			})
 			if (!polled.ok) {
 				return {

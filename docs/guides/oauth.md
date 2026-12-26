@@ -18,9 +18,17 @@ developer account or pasting a client ID or secret.
    Reconnecting replaces that account's authorization.
 2. Review the access requested. Choose only the permissions you need. Some
    providers bundle read and write access even for a task that only reads data.
-3. Continue to the provider, check the signed-in account and approve access.
-   When Kody confirms the connection, return to the app or package that needs
-   it.
+3. Continue to the provider and check the signed-in account. Decline access
+   there to cancel. If you approve, Kody starts saving the built-in connection
+   automatically when you return. Wait for confirmation before closing the tab.
+
+Leaving during the save can still connect the account. If you missed the
+confirmation, open **Credentials** in the original workspace in the same tab.
+Choose **Check sign-in** if it appears. This option lasts up to an hour and
+checks whether Kody saved that attempt. If there’s no confirmation yet, wait a
+moment and check again. Review the current connection before starting over. If
+you granted access but Kody couldn't save the connection, remove any unused
+approval in the provider's connected apps settings.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
@@ -59,8 +67,11 @@ Include `org=<slug>` for a team org. Non-members or an empty `org=` are
 rejected. Without it, a single-org user saves to their personal org; a multi-org
 user chooses first, with personal as the default. App and provider prefill
 lookups are confined to the selected org. Saving or rotating a team app requires
-`integration:write`; deleting one requires `integration:delete`. Members can
-connect through existing apps.
+`integration:write`. Deleting one requires `integration:delete`.
+
+To add a shared connection, you need `integration:create` in the destination
+workspace. To reconnect an existing account, you need `integration:write` on
+that connection. These permissions apply even when Kody supplies the OAuth app.
 
 <a id="connect-your-own-account-through-an-orgs-app"></a>
 
@@ -217,8 +228,10 @@ may also store a client secret.
 
 If saving fails temporarily, keep the same page open so Kody can retry the
 approval. If Kody says the connection changed while you were signing in, reopen
-the connection and check its current settings before trying again. This protects
-a newer sign-in from a delayed device approval.
+the connection and check its current settings before trying again. If Kody finds
+that the built-in app was disabled or unpublished before it could save your
+approval, that sign-in ends. Remove the unused approval in the provider's
+connected apps settings. Start a new sign-in when the app is available again.
 
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the

@@ -411,6 +411,7 @@ test('integrationSave changes scopes on one platform connection only and persist
 		env,
 		app: {
 			slug: 'github',
+			visibility: 'published',
 			clientId: 'platform-github-client-id',
 			clientSecret: 'platform-github-client-secret-value',
 			tokenUrl: 'https://github.com/login/oauth/access_token',

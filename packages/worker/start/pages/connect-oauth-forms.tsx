@@ -273,6 +273,14 @@ export function renderConnectStep(input: {
 				</TextLink>
 				.
 			</p>
+			{input.config.platformAppSlug &&
+			!input.config.pinnedAppSlug &&
+			input.config.flow !== 'device' ? (
+				<p css={descriptionCss}>
+					Kody saves your connection automatically when you return after
+					approval. To cancel, decline access at {displayName}.
+				</p>
+			) : null}
 			{/* The primary button yields to the replace confirmation so a
 			    different-app overwrite is never one ambient click away. */}
 			{input.wouldReplace && !input.replaceConfirmed ? null : (
