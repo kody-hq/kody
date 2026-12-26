@@ -64,6 +64,7 @@ export function renderNamedServer(input: {
 
 export type McpServerListItem = {
 	id: string
+	provider?: string
 	name: string
 	url: string
 	enabled: boolean

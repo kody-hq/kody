@@ -568,3 +568,34 @@ test('setMcpServerEnabled audits a real toggle with its before and after, and sk
 		fields: ['enabled'],
 	})
 })
+
+test('the reviewed name is used for provider matching and stays out of transport settings', async () => {
+	const userId = ownerIdFromStored('studio')
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	repo.insertMcpServerSettingRow.mockResolvedValue(undefined)
+	mockModule.hubClient.addServer.mockResolvedValue({
+		serverId: 'x',
+		state: 'ready',
+		authorizationPending: false,
+		error: null,
+		toolCount: 3,
+	})
+	await addMcpServer({
+		env,
+		userId,
+		name: 'boards-2',
+		url: 'https://tools.example.org/mcp',
+		hostedProvider: 'boards',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+	})
+	expect(repo.insertMcpServerSettingRow).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			hostedProvider: 'boards',
+			row: expect.objectContaining({ name: 'boards-2' }),
+		}),
+	)
+	expect(mockModule.hubClient.addServer.mock.lastCall?.[0]).not.toHaveProperty(
+		'hostedProvider',
+	)
+})

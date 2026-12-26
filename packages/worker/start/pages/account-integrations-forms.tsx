@@ -8,7 +8,6 @@ import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import {
 	addAccountAnchorId,
-	nextSuggestedConnectionName,
 	resolveAddAccountConnectionName,
 } from '#client/routes/integration-provider-catalog.ts'
 import { rotateOauthAppCredentials } from '#start/server/account-mutations'
@@ -16,7 +15,10 @@ import type {
 	AccountIntegrationListItem,
 	AccountOauthAppListItem,
 } from '#universal/loader-data.ts'
-import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
+import {
+	buildConnectOauthHref,
+	nextSuggestedConnectionName,
+} from '#universal/oauth-connect.ts'
 import {
 	descriptionCss,
 	fieldCss,

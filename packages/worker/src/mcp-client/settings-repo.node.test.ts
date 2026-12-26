@@ -8,6 +8,7 @@ import {
 	getMcpServerOwnerId,
 	getMcpServerSettingRowById,
 	insertMcpServerSettingRow,
+	updateMcpServerSettingRow,
 	updateMcpServerSettingLastErrorRow,
 } from './settings-repo.ts'
 
@@ -115,4 +116,70 @@ test('getMcpServerOwnerId finds the org that owns a live server by id alone', as
 		`UPDATE mcp_server_settings SET deleted_at = '2026-10-01T00:00:00Z' WHERE id = 'server-team'`,
 	)
 	expect(await getMcpServerOwnerId({ db, id: 'server-team' })).toBeNull()
+})
+
+test('only a reviewed server carries the directory provider for package matching, even when renamed locally', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyRepositoryMigrations(sqlite, migrationsDirectory)
+	const db = createD1FromSqlite(sqlite)
+	for (const name of ['local-alias', 'studio']) {
+		await insertMcpServerSettingRow({
+			db,
+			hostedProvider: name === 'local-alias' ? 'studio' : undefined,
+			row: {
+				id: name,
+				user_id: ownerIdFromStored('workshop'),
+				name,
+				url: 'https://studio.example.com/mcp',
+				enabled: true,
+				logo_key: null,
+				logo_content_type: null,
+				logo_source: null,
+				favicon_source_host: null,
+				usage_mode: 'any',
+				allowedPackageIds: [],
+				last_error: null,
+			},
+		})
+	}
+	expect(
+		sqlite
+			.prepare(
+				"SELECT name,provider FROM mcp_server_settings WHERE user_id='workshop' ORDER BY name",
+			)
+			.all(),
+	).toEqual([
+		{ name: 'local-alias', provider: 'studio' },
+		{ name: 'studio', provider: null },
+	])
+	const row = await getMcpServerSettingRowById({
+		db,
+		userId: 'workshop',
+		id: 'local-alias',
+	})
+	expect(row?.provider).toBe('studio')
+	expect(
+		await getMcpServerSettingRowById({
+			db,
+			userId: 'workshop',
+			id: 'studio',
+		}),
+	).not.toHaveProperty('provider')
+	expect(
+		await updateMcpServerSettingRow({
+			db,
+			row: { ...row!, url: 'https://stale.example.com/tools', enabled: false },
+		}),
+	).toBe(true)
+	expect(
+		sqlite
+			.prepare(
+				"SELECT provider,url,enabled FROM mcp_server_settings WHERE id='local-alias'",
+			)
+			.get(),
+	).toEqual({
+		provider: 'studio',
+		url: 'https://studio.example.com/mcp',
+		enabled: 0,
+	})
 })

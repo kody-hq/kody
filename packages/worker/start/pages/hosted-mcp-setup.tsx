@@ -18,7 +18,6 @@ export function HostedMcpSetup(props: {
 	orgSlug: string
 	currentHref: string
 	existingHref: string | null
-	nameTaken: boolean
 	alternateName?: string
 	busy: boolean
 	error: string | null
@@ -43,11 +42,6 @@ export function HostedMcpSetup(props: {
 						This server is already in your workspace. Open it to check access or
 						finish signing in.
 					</p>
-				) : props.nameTaken ? (
-					<p css={descriptionCss}>
-						A different server already uses the name “{preset.name}”. Choose
-						another name in the custom form and use the address above.
-					</p>
 				) : (
 					<Stack gap="sm">
 						{props.alternateName ? (
@@ -63,9 +57,11 @@ export function HostedMcpSetup(props: {
 							sign in and review permissions.
 						</p>
 						<p css={descriptionCss}>
-							By default, authorized tools are available to every package and
-							agent execution in this workspace. To limit access, select
-							specific packages under <strong>Usage</strong> before authorizing.
+							Kody can match this connection to packages that ask for{' '}
+							{preset.label} tools. By default, authorized tools are available
+							to every package and agent execution in this workspace. To limit
+							access, select specific packages under <strong>Usage</strong>{' '}
+							before authorizing.
 						</p>
 					</Stack>
 				)}
@@ -77,16 +73,6 @@ export function HostedMcpSetup(props: {
 				<Inline>
 					{existingHref ? (
 						<Button href={existingHref}>Open server</Button>
-					) : props.nameTaken ? (
-						<Button
-							href={
-								orgResourcePath(orgSlug, 'mcp-servers', 'new') +
-								'?url=' +
-								encodeURIComponent(preset.url)
-							}
-						>
-							Choose another name
-						</Button>
 					) : (
 						<Button type="button" onClick={props.onAdd} disabled={props.busy}>
 							{props.busy ? 'Adding…' : 'Add server'}

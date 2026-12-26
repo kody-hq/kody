@@ -1,8 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
-import { createPageQuery } from '../page-query.ts'
-import { loadIntegrationPlatformCatalog } from '#start/server/account-collections'
+import { integrationCatalogQuery } from '../integration-catalog-query.ts'
 import {
 	setIntegrationUsage,
 	approveIntegrationPackage,
@@ -60,17 +59,14 @@ import {
 	renderNamedProvider,
 } from './account-integrations-detail.tsx'
 import {
-	renderApprovalCard,
 	renderIntegrationsPlatformCatalog,
 	renderIntegrationCatalogs,
+} from './platform-integration-catalog.tsx'
+import {
+	renderApprovalCard,
 	renderIntegrationsSetupSections,
 	renderRecordNotFound,
 } from './account-integrations-sections.tsx'
-
-const integrationCatalogQuery = createPageQuery(
-	'loadIntegrationPlatformCatalog',
-	loadIntegrationPlatformCatalog,
-)
 
 export function AccountIntegrationsPage({
 	payload,

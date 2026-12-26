@@ -79,8 +79,9 @@ require your own app credentials. **Use draft visibility to hide a
 registration** and leave it enabled for existing users. Onboarding features an
 ordered allowlist (`onboardingFeaturedPlatformIntegrationSlugs`,
 `app/platform-integration-catalog.ts`), still subject to published + enabled;
-the account catalog shows every discoverable app. Both drop apps already
-connected or whose slug is already a connection name.
+the account catalog shows every discoverable app that has not been connected. If
+an unrelated connection has the same name, the catalog and OAuth chooser keep
+the platform slug and suggest an unused name for the new account.
 
 For package credential needs, the
 [built-in default lookup](../../../packages/worker/src/integrations/platform-apps.ts)
@@ -436,6 +437,20 @@ or `/@<slug>/-/integrations/built-in`.
   delayed-commit undoable: `disconnectIntegration` / `deleteOauthApp` run after
   the undo window or on leave. Built-ins cannot be deleted.
 
+### Hosted tool listings
+
+Integrations and credential creation use the same published directory and
+workspace-bound setup links. Direct apps come first. A declared MCP need looks
+up a published listing by exact provider name. An unspecified kind still
+requires a fetch-capable credential.
+
+The website and API pass `hosted: { name, revision }` to `mcpServerAdd`. The
+capability resolves the current published row before opening a connection. A
+stale revision, different URL, bearer token or scope override fails. The saved
+credential records the provider name from the listing even when its local alias
+differs. It follows existing MCP usage and package permissions. A provider is a
+matching hint. It proves neither tool availability nor consent.
+
 ## Capability surface
 
 Domain `integrations` (`mcp/capabilities/integrations/domain.ts`):
@@ -447,7 +462,7 @@ Domain `integrations` (`mcp/capabilities/integrations/domain.ts`):
 | `integrationOauthAppList`                        | Apps with connection counts and sibling connection names                                            |
 | `integrationOauthAppDelete`                      | Delete a user-lane app and every connection on it                                                   |
 | `integrationOauthAppRotateCredentials`           | Rotate shared app `clientId` / client-secret name                                                   |
-| `integrationPlatformAppList`                     | Discoverable (enabled + published) built-ins; operators use the admin list                          |
+| `integrationPlatformAppList`                     | Published direct apps and hosted MCP listings with workspace setup paths                            |
 | `integrationTokenRefresh`                        | Host-side OAuth refresh; returns metadata only, never token values                                  |
 | `integrationDeviceConnectStart` / `_Poll`        | RFC 8628 device grant; credentials persist server-side; no token/`device_code` out                  |
 

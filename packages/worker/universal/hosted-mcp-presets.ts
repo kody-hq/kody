@@ -50,6 +50,7 @@ export function resolveHostedMcpSetup(
 		id: string
 		name: string
 		url: string
+		provider?: string
 		oauthScopes?: { requested: Array<string> }
 	}>,
 ) {
@@ -61,26 +62,26 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	// An older connection at the same address might have a much wider grant.
-	// An unknown request must never count as a match for a limited listing.
+	// Only a stored directory identity proves this is a reviewed connection.
+	// A custom server at the same address cannot satisfy a package need.
 	const existing = servers.find(
 		(item) =>
 			item.url === preset.url &&
-			(!preset.oauthScopes ||
-				item.oauthScopes?.requested.join(' ') === preset.oauthScopes.join(' ')),
+			item.provider === preset.name &&
+			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
 	)
 	const nameTaken =
 		!existing && servers.some((item) => item.name === preset.name)
-	if (nameTaken && preset.oauthScopes) {
-		// A custom form would lose the reviewed request. Keep the listing and
+	if (nameTaken) {
+		// Keep the reviewed provider and permissions for package matching and
 		// choose an unused local name within the server's 64-character limit.
 		const taken = new Set(servers.map((item) => item.name))
 		for (let index = 2; ; index++) {
 			const suffix = '-' + index
 			const alternateName = preset.name.slice(0, 64 - suffix.length) + suffix
 			if (!taken.has(alternateName))
-				return { preset, existingId: null, nameTaken: false, alternateName }
+				return { preset, existingId: null, alternateName }
 		}
 	}
-	return { preset, existingId: existing?.id ?? null, nameTaken }
+	return { preset, existingId: existing?.id ?? null, alternateName: undefined }
 }

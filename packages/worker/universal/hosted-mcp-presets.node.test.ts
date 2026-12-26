@@ -17,7 +17,12 @@ const custom = {
 	name: preset.name,
 	url: 'https://other.example/v1',
 }
-const saved = { id: 'saved', name: 'sales', url: preset.url }
+const saved = {
+	id: 'saved',
+	name: 'sales',
+	url: preset.url,
+	provider: preset.name,
+}
 
 test('server setup reads only the name and exact trimmed URL from the link', () => {
 	const url = 'https://mcp.example.com/custom?view=1&mode=2'
@@ -74,7 +79,7 @@ test.each([preset])(
 		expect(resolveHostedMcpSetup({ name, url }, preset, [])).toMatchObject({
 			preset: { name, url },
 			existingId: null,
-			nameTaken: false,
+			alternateName: undefined,
 		})
 		expect(
 			resolveHostedMcpSetup({ name: 'custom', url }, preset, []),
@@ -101,11 +106,11 @@ test('a limited listing never opens a broader connection or loses permissions to
 	}
 	const taken = { ...custom, name: request.name + '-2' }
 	expect(resolveHostedMcpSetup(request, request, [broad, taken])).toMatchObject(
-		{ alternateName: 'checklists-3', existingId: null, nameTaken: false },
+		{ alternateName: 'checklists-3', existingId: null },
 	)
 	expect(resolveHostedMcpSetup(request, request, [saved])).toMatchObject({
 		existingId: null,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 	const limited = {
 		...saved,
@@ -123,22 +128,51 @@ test('a limited listing never opens a broader connection or loses permissions to
 	).toBe('a'.repeat(62) + '-2')
 })
 
+test('a custom server cannot stand in for a reviewed provider at the same address', () => {
+	const unlabeled = { id: 'mine', name: preset.name, url: preset.url }
+	const request = { ...preset, oauthScopes: ['lists:read'] }
+	const matching = {
+		...unlabeled,
+		oauthScopes: { requested: request.oauthScopes },
+	}
+	for (const provider of [undefined, 'another-product']) {
+		expect(
+			resolveHostedMcpSetup(preset, preset, [{ ...unlabeled, provider }]),
+		).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
+		expect(
+			resolveHostedMcpSetup(request, request, [{ ...matching, provider }]),
+		).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
+	}
+	const reviewed = {
+		...matching,
+		id: 'official',
+		name: 'alias',
+		provider: preset.name,
+	}
+	expect(
+		resolveHostedMcpSetup(request, request, [matching, reviewed])?.existingId,
+	).toBe('official')
+	expect(
+		resolveHostedMcpSetup(preset, preset, [reviewed])?.existingId,
+	).toBeNull()
+})
+
 test('open an existing endpoint even under a different name and never replace a custom server', () => {
 	expect(resolveHostedMcpSetup(preset, preset, [custom, saved])).toEqual({
 		preset,
 		existingId: saved.id,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 	expect(resolveHostedMcpSetup(preset, preset, [custom])).toEqual({
 		preset,
 		existingId: null,
-		nameTaken: true,
+		alternateName: 'checklists-2',
 	})
 	expect(
 		resolveHostedMcpSetup(preset, preset, [{ ...saved, name: preset.name }]),
 	).toEqual({
 		preset,
 		existingId: saved.id,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 })

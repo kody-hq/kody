@@ -85,14 +85,18 @@ export async function loadPlatformIntegrationCatalog(input: {
 		})
 		const ordered = input.order
 			? input.order.flatMap((slug) => {
-					const app = connectable.find((entry) => entry.slug === slug)
+					const app = connectable.find((entry) => entry.app.slug === slug)
 					return app ? [app] : []
 				})
 			: connectable
-		return ordered.map((app) => ({
+		return ordered.map(({ app, connectionName }) => ({
 			...toConnectablePlatformApp(app, marks),
 			description: app.description,
-			connectHref: buildPlatformConnectOauthHref(app.slug, input.orgSlug),
+			connectHref: buildPlatformConnectOauthHref(
+				app.slug,
+				input.orgSlug,
+				connectionName,
+			),
 		}))
 	} catch (error) {
 		reportHandledError('load-platform-integration-catalog', error)

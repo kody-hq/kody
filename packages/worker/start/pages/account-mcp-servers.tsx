@@ -4,6 +4,7 @@ import {
 	resolveHostedMcpSetup,
 	type HostedMcpPreset,
 } from '#universal/hosted-mcp-presets.ts'
+import { ServicePicker } from './service-picker.tsx'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { Button } from '../components/button.tsx'
@@ -430,7 +431,7 @@ export function AccountMcpServersPage({
 		)
 	}
 	if (hosted && orgSlug) {
-		const { preset, existingId, nameTaken, alternateName } = hosted
+		const { preset, existingId, alternateName } = hosted
 		return (
 			<AccountManagementShell
 				ref={finishOAuthReturn}
@@ -447,7 +448,6 @@ export function AccountMcpServersPage({
 							? mcpServersRoute.buildDetailHref(existingId, '', currentHref)
 							: null
 					}
-					nameTaken={nameTaken}
 					alternateName={alternateName}
 					busy={
 						isMutating ||
@@ -503,6 +503,10 @@ export function AccountMcpServersPage({
 					</Button>
 				}
 			/>
+
+			{creating && orgSlug && !prefill.name && !prefill.url ? (
+				<ServicePicker orgSlug={orgSlug} mode="mcp" />
+			) : null}
 
 			{oauthCallbackUrl
 				? renderOauthCallbackSection({

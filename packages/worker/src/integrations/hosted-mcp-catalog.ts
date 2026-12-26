@@ -63,6 +63,14 @@ const fields = z.object({
 export const hostedMcpEntrySchema = fields.extend({
 	revision: z.number().int().positive(),
 })
+export const hostedMcpPublicSchema = hostedMcpEntrySchema.pick({
+	name: true,
+	label: true,
+	description: true,
+	url: true,
+	oauthScopes: true,
+	revision: true,
+})
 export const hostedMcpSaveSchema = fields
 	.extend({
 		expectedRevision: z
@@ -104,8 +112,7 @@ function publishedPreset(row: Row | null): HostedMcpPreset | null {
 	if (!row) return null
 	const parsed = hostedMcpEntrySchema.safeParse(entryFields(row))
 	if (!parsed.success || parsed.data.visibility !== 'published') return null
-	const { visibility: _visibility, ...preset } = parsed.data
-	return preset
+	return hostedMcpPublicSchema.parse(parsed.data)
 }
 
 export async function listPublishedHostedMcpPresets(db: D1Database) {
@@ -128,6 +135,38 @@ export async function getPublishedHostedMcpPreset(
 		.bind(name)
 		.first<Row>()
 	return publishedPreset(row)
+}
+
+export class HostedMcpListingChangedError extends McpCallerError {
+	constructor() {
+		super('This listing changed. Return to Integrations to review it again.')
+	}
+}
+
+export const hostedMcpSelectionSchema = hostedMcpPublicSchema
+	.pick({ name: true, revision: true })
+	.strict()
+
+/** Resolve the public reference again at creation, regardless of the caller. */
+export async function resolveHostedMcpSelection(
+	db: D1Database,
+	input: {
+		hosted: z.infer<typeof hostedMcpSelectionSchema>
+		url?: string
+		bearerToken?: string
+		oauthScopes?: Array<string>
+	},
+) {
+	const preset = await getPublishedHostedMcpPreset(db, input.hosted.name)
+	if (
+		!preset ||
+		preset.revision !== input.hosted.revision ||
+		(input.url !== undefined && input.url !== preset.url) ||
+		input.bearerToken !== undefined ||
+		input.oauthScopes !== undefined
+	)
+		throw new HostedMcpListingChangedError()
+	return preset
 }
 
 export async function saveHostedMcpEntry(

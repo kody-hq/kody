@@ -15,6 +15,7 @@ import {
 	hostedMcpSaveSchema,
 	listPublishedHostedMcpPresets,
 } from '#worker/integrations/hosted-mcp-catalog.ts'
+import { integrationPlatformAppListCapability as catalog } from '../integrations/integration-platform-app-list.ts'
 import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
 
 const databases: Array<DatabaseSync> = []
@@ -272,4 +273,64 @@ test('an invalid stored address cannot be presented as trusted', async () => {
 		.run()
 	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
 	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(9)
+})
+
+test('customer discovery exposes only published choices with the request workspace on the link', async () => {
+	const { ctx, sqlite } = createHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id,slug,created_at,updated_at) VALUES ('team-org','workshop',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const caller = (slug: string | null, role: 'owner' | 'member' = 'owner') => ({
+		...ctx,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://kody.example',
+			user: {
+				userId: personIdFromStored('member'),
+				username: 'personal',
+				displayName: 'Workshop Member',
+				email: 'member@example.org',
+			},
+			orgBinding: { org: { id: 'team-org', slug }, role },
+		}),
+	})
+	const draftSettings = { ...draft, oauthScopes: ['checklists:read'] }
+	await save.handler(draftSettings, ctx)
+	await expect(
+		catalog.handler({}, caller('workshop', 'member')),
+	).rejects.toThrow(/integration:read/)
+	const before = await catalog.handler({}, caller('workshop'))
+	expect(before.hostedMcp.map((p) => p.name)).not.toContain('checklists')
+	await save.handler(
+		{ ...draftSettings, expectedRevision: 1, visibility: 'published' },
+		ctx,
+	)
+	const result = await catalog.handler({}, caller('workshop'))
+	expect(result.apps).toEqual(before.apps)
+	const listing = result.hostedMcp.find((p) => p.name === 'checklists')
+	expect(listing).toEqual({
+		name: draft.name,
+		label: draft.label,
+		description: draft.description,
+		url: draft.url,
+		revision: 2,
+		oauthScopes: ['checklists:read'],
+		connectHref:
+			'/@workshop/-/mcp-servers/new?name=checklists&url=https%3A%2F%2Fchecklists.example.com%2Fmcp&listing=2',
+	})
+	expect(
+		result.hostedMcp.every((p) =>
+			p.connectHref?.startsWith('/@workshop/-/mcp-servers/new?'),
+		),
+	).toBe(true)
+	expect(
+		(await catalog.handler({}, caller(null))).hostedMcp.every(
+			(p) => p.connectHref === null,
+		),
+	).toBe(true)
+	sqlite
+		.prepare('UPDATE platform_hosted_mcp SET url=? WHERE name=?')
+		.run('https://other.example.com/?key=private', 'checklists')
+	const after = await catalog.handler({}, caller('workshop'))
+	expect(after.hostedMcp).toEqual(before.hostedMcp)
 })

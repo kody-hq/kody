@@ -3,6 +3,8 @@ import {
 	buildConnectOauthChooserOptions,
 	buildConnectOauthHref,
 	buildPlatformConnectOauthHref,
+	nextSuggestedConnectionName,
+	selectConnectablePlatformApps,
 	isConnectOauthCallbackUrl,
 } from './oauth-connect.ts'
 
@@ -117,6 +119,53 @@ const platformApp = (slug: string, provider: string) => ({
 	catalogLogoPath: `/integrations/provider-marks/${provider}`,
 })
 
+test('next suggested connection name skips taken {slug}-{n} keys', () => {
+	expect(nextSuggestedConnectionName('google', ['google'])).toBe('google-2')
+	expect(nextSuggestedConnectionName('google', ['google', 'google-2'])).toBe(
+		'google-3',
+	)
+	expect(nextSuggestedConnectionName('google', ['google', 'google-work'])).toBe(
+		'google-2',
+	)
+	expect(
+		nextSuggestedConnectionName('google', [
+			'google',
+			'linear',
+			'Google-2',
+			'google-personal',
+		]),
+	).toBe('google-3')
+})
+
+test('numbered suggestions preserve other built-ins and previously allocated names in either order', () => {
+	const choices = (slugs: Array<string>, existing: Array<string>) =>
+		selectConnectablePlatformApps({
+			platformApps: slugs.map((slug) => ({ slug })),
+			connections: existing.map((name) => ({
+				name,
+				platform: false,
+				appSlug: 'own',
+			})),
+		}).map(({ connectionName }) => connectionName)
+	expect(choices(['service', 'service-2'], ['Service'])).toEqual([
+		'service-3',
+		'service-2',
+	])
+	expect(choices(['service-2', 'service'], ['Service'])).toEqual([
+		'service-2',
+		'service-3',
+	])
+	expect(choices(['Service', 'service', 'Service-2', 'SERVICE'], [])).toEqual([
+		'service',
+		'service-3',
+		'service-2',
+		'service-4',
+	])
+	expect(
+		choices(['Service', 'service', 'service-3'], ['SERVICE', 'service-2']),
+	).toEqual(['service-4', 'service-5', 'service-3'])
+})
+
 test('connect chooser offers published built-ins the user has not connected and reconnects discoverable ones in-lane', () => {
 	expect(buildPlatformConnectOauthHref('notion-platform')).toBe(
 		'/connect/oauth?provider=notion-platform&platform=notion-platform',
@@ -160,7 +209,12 @@ test('connect chooser offers published built-ins the user has not connected and 
 		'connection:github',
 		'connection:slack-platform',
 		'platform:notion-platform',
+		'platform:slack-platform',
 	])
+	expect(options[3]).toMatchObject({
+		href: '/connect/oauth?provider=slack-platform-2&platform=slack-platform',
+		kind: 'platform',
+	})
 	expect(options[0]).toMatchObject({
 		href: '/connect/oauth?provider=github',
 		detail: 'Reconnect this built-in account',

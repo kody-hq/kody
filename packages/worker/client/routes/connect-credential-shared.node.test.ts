@@ -8,6 +8,7 @@ import {
 	buildKeySaveBody,
 	createKeyFormState,
 	credentialCreateAgentPrompt,
+	credentialCatalogMode,
 	credentialCreateShowsAgentFirst,
 	credentialCreateStartPrompt,
 	credentialCreateFormKey,
@@ -99,6 +100,96 @@ test('choosing a kind keeps the prefill, and hand-offs carry it on', () => {
 			orgSlug: 'acme',
 		}),
 	).toBe('/@acme/-/mcp-servers/new?name=docs&url=https%3A%2F%2Fmcp.example.com')
+})
+
+test.each([
+	'listing=',
+	'listing=1&listing=2',
+	'name=other&listing=1',
+	'url=other&listing=1',
+])(
+	'the hosted credential handoff preserves invalid fields for review (%s)',
+	(extra) => {
+		const search = new URLSearchParams(
+			'kind=mcp&name=lists&url=https://example.org/mcp&private=omit&' + extra,
+		)
+		const link = new URL(
+			credentialCreateHandoffHref({ kind: 'mcp', search, orgSlug: 'test' })!,
+			'https://example.org',
+		)
+		for (const key of ['listing', 'name', 'url']) {
+			expect(link.searchParams.getAll(key)).toEqual(search.getAll(key))
+		}
+		expect(link.searchParams.has('private')).toBe(false)
+	},
+)
+
+test('a new built-in account for a package uses a free name without changing explicit reconnects', () => {
+	const handoff = (extra: string) =>
+		new URL(
+			credentialCreateHandoffHref({
+				kind: 'oauth',
+				orgSlug: 'workshop',
+				search: new URLSearchParams(
+					'kind=oauth&provider=mail&platform=mail-platform' + extra,
+				),
+				credentials: [
+					{ kind: 'oauth', name: 'mail', scope: 'org' },
+					{ kind: 'oauth', name: 'mail-2', scope: 'org' },
+					{ kind: 'mcp', name: 'mail-3', scope: 'org' },
+				],
+			})!,
+			'https://kody.example',
+		).searchParams
+	expect(Object.fromEntries(handoff('&forPackage=brief&need=inbox'))).toEqual({
+		kind: 'oauth',
+		provider: 'mail-4',
+		platform: 'mail-platform',
+		org: 'workshop',
+		forPackage: 'brief',
+		need: 'inbox',
+	})
+	expect(handoff('').get('provider')).toBe('mail')
+})
+
+test('the package handoff waits for saved names and only reuses the named built-in in this workspace', () => {
+	const input = {
+		kind: 'oauth' as const,
+		orgSlug: 'workshop',
+		search: new URLSearchParams(
+			'provider=mail&platform=mail-platform&forPackage=brief&need=inbox',
+		),
+	}
+	expect(credentialCreateHandoffHref(input)).toBeNull()
+	const saved = {
+		kind: 'oauth' as const,
+		scope: 'org' as const,
+		name: 'mail',
+		platformAppSlug: 'mail-platform',
+	}
+	const provider = (
+		credentials: NonNullable<
+			Parameters<typeof credentialCreateHandoffHref>[0]['credentials']
+		>,
+	) =>
+		new URL(
+			credentialCreateHandoffHref({ ...input, credentials })!,
+			'https://kody.example',
+		).searchParams.get('provider')
+	expect(provider([])).toBe('mail')
+	expect(provider([saved])).toBe('mail')
+	expect(provider([{ ...saved, platformAppSlug: 'mail-admin' }])).toBe('mail-2')
+	expect(provider([{ ...saved, kind: 'mcp' }])).toBe('mail-2')
+	expect(
+		provider([{ ...saved, scope: 'personal', platformAppSlug: 'other' }]),
+	).toBe('mail')
+	expect(
+		provider([
+			{ ...saved, name: 'mail-work' },
+			{ ...saved, platformAppSlug: 'other' },
+		]),
+	).toBe('mail-2')
+	expect(input.search.get('provider')).toBe('mail')
 })
 
 test('the Key form starts from the link and saves an org Key', () => {
@@ -592,7 +683,29 @@ test('a bare create page leads with the agent; any link prefill opens the form',
 		'allowedPackages=pkg_1',
 		'loginExchange=%7B%7D',
 	]) {
-		expect(leads(search), search).toBe(false)
+		expect(leads(search)).toBe(false)
+	}
+})
+
+test('a bare connect page offers direct and hosted choices, and focused setup links keep their meaning', () => {
+	const mode = (search: string) =>
+		credentialCatalogMode(new URLSearchParams(search))
+	expect(mode('')).toBe('all')
+	expect(mode('kind=oauth')).toBe('oauth')
+	expect(mode('kind=mcp&kindMode=required')).toBe('mcp')
+	for (const query of [
+		'kind=mcp&kind=oauth',
+		'kind=oauth&platform=mail',
+		'kind=mcp&name=mail',
+		'kind=mcp&url=https://example.org',
+		'kind=oauth&provider=selected',
+		'kind=mcp&forPackage=reports&need=forms',
+		'kind=secret',
+		'allowedHosts=example.org',
+		'kind=other',
+		'kind=oauth&scope=read',
+	]) {
+		expect(mode(query)).toBeNull()
 	}
 })
 

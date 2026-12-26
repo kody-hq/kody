@@ -106,6 +106,7 @@ export function resolveMcpServerOAuthClientUrls(input: {
 function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 	return {
 		id: row.id,
+		...(row.provider ? { provider: row.provider } : {}),
 		name: row.name,
 		url: row.url,
 		enabled: row.enabled,
@@ -232,6 +233,8 @@ export async function addMcpServer(input: {
 	 */
 	bearerToken?: string | null
 	oauthScopes?: Array<string>
+	/** Reviewed directory name for package matching. Never infer it from a local alias. */
+	hostedProvider?: string
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
 }): Promise<{
@@ -316,7 +319,11 @@ export async function addMcpServer(input: {
 		throw new Error(`Unable to connect to MCP server: ${message}`)
 	}
 	try {
-		await insertMcpServerSettingRow({ db: input.env.APP_DB, row })
+		await insertMcpServerSettingRow({
+			db: input.env.APP_DB,
+			row,
+			hostedProvider: input.hostedProvider,
+		})
 	} catch (error) {
 		// Roll back the hub registration so a failed insert does not leave
 		// orphaned connection state (or OAuth data) with no D1 record to
@@ -352,6 +359,7 @@ export async function addMcpServer(input: {
 	return {
 		setting: toMetadata({
 			...row,
+			provider: input.hostedProvider,
 			last_error: lastErrorJson,
 		}),
 		connection,

@@ -66,9 +66,12 @@ Check `integrationPlatformAppList` for a built-in app that covers the task. Send
 `platform`. Use the slug for `provider` if available, or choose an unused name
 in the [destination workspace](./oauth.md#choosing-the-organization-org). A
 saved name opens that connection. Explain the requested permissions before the
-user connects. An official remote MCP server may also support sign-in without
-developer setup. Check the [provider guide](/docs/connect) when a task needs a
-separate OAuth app, a personal access token, or an API key.
+user connects. Prefer a direct connection under `apps` when it fits. For a task
+that can use a provider's tools, look under `hostedMcp` in the same result. Open
+its `connectHref` in this workspace and verify a small read through the tool. A
+package that needs OAuth still needs a direct connection. Check the
+[provider guide](/docs/connect) when a task needs a separate OAuth app, a
+personal access token, or an API key.
 
 For a [saved secret](./account-secret-setup.md) or [OAuth](./oauth.md), send the
 setup URL on this deployment. Let the user enter the secret and confirm the

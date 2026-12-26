@@ -14,7 +14,7 @@ import {
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const selectColumns =
-	'id, user_id, name, url, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
+	'id, user_id, name, url, provider, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
 
 export async function listMcpServerSettingRows(input: {
 	db: D1Database
@@ -102,6 +102,7 @@ export async function getMcpServerSettingRowByName(input: {
 }
 
 export async function insertMcpServerSettingRow(input: {
+	hostedProvider?: string
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
@@ -113,8 +114,8 @@ export async function insertMcpServerSettingRow(input: {
 		.prepare(
 			`INSERT INTO mcp_server_settings (
 				id, user_id, name, url, enabled, created_at, updated_at,
-				usage_mode, allowed_packages_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				usage_mode, allowed_packages_json, provider
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			input.row.id,
@@ -126,10 +127,12 @@ export async function insertMcpServerSettingRow(input: {
 			input.row.updated_at ?? now,
 			input.row.usage_mode,
 			stringifyAllowedPackages(input.row.allowedPackageIds),
+			input.hostedProvider ?? null,
 		)
 		.run()
 }
 
+// Enabling or disabling must never replay a stale URL under a reviewed provider.
 export async function updateMcpServerSettingRow(input: {
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
@@ -140,13 +143,11 @@ export async function updateMcpServerSettingRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE mcp_server_settings
-			SET url = ?,
-				enabled = ?,
+			SET enabled = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
-			input.row.url,
 			input.row.enabled ? 1 : 0,
 			input.row.updated_at ?? now,
 			input.row.user_id,
@@ -257,6 +258,9 @@ function mapMcpServerSettingRow(
 		user_id: String(row['user_id']),
 		name: String(row['name']),
 		url: String(row['url']),
+		...(typeof row['provider'] === 'string'
+			? { provider: row['provider'] }
+			: {}),
 		enabled: Boolean(Number(row['enabled'])),
 		created_at: String(row['created_at']),
 		updated_at: String(row['updated_at']),
