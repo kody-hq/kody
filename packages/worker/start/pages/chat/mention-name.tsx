@@ -11,7 +11,13 @@ import { MessageEdits } from './edit-message.tsx'
 import { Button } from '../../components/button.tsx'
 import type { ComposerHandle } from './composer.tsx'
 import { mentionHandle } from './mentions.tsx'
-import { actorDetails, clipped, handle, useRoomActor } from './shared.tsx'
+import {
+	actorDetails,
+	clipped,
+	handle,
+	useRoomActor,
+	useSameEntries,
+} from './shared.tsx'
 
 type Target = {
 	composer: RefObject<ComposerHandle | null>
@@ -38,8 +44,7 @@ export function MentionProvider({
 		!paused &&
 		room.actions.includes('mention') &&
 		(thread ? room.actions.includes('thread') : room.canWrite)
-	const target = useMemo(() => {
-		if (!allowed) return
+	const roster = useMemo(() => {
 		const handles = new Map<string, string>()
 		const people = new Map<string, ChatActor>()
 		for (const participant of participants) {
@@ -48,8 +53,14 @@ export function MentionProvider({
 			if (tag && participant.actor.kind === 'human')
 				people.set(participant.actor.username, participant.actor)
 		}
-		return { handles, composer, people }
-	}, [allowed, participants, composer])
+		return { handles, people }
+	}, [participants])
+	const handles = useSameEntries(roster.handles)
+	const people = useSameEntries(roster.people)
+	const target = useMemo(
+		() => (allowed ? { handles, composer, people } : undefined),
+		[allowed, handles, composer, people],
+	)
 	return (
 		<MessageEdits thread={thread} events={thread ? undefined : events}>
 			<Destination value={target}>{children}</Destination>

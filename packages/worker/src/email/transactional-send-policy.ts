@@ -41,6 +41,7 @@ export type TransactionalEmailCategory =
 	(typeof transactionalEmailCategories)[number]
 
 export const essentialTransactionalEmailKinds = [
+	'org_invite',
 	'email_verification',
 	'founder_welcome',
 	'email_change',

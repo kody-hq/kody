@@ -376,6 +376,46 @@ test('a clean private app needs owner approval for folder access, which tracks l
 	expect(await held(profileId)).toEqual([])
 })
 
+test('an approved app loses folder access when its publisher does', async () => {
+	const t = await setupFolderApp()
+	const file = t.add('q3.txt', t.folder, 'text/plain')
+	t.sqlite
+		.prepare(
+			`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+		 VALUES ('publisher-file-grant', ?, 'file', ?, 'user', ?, ?, ?, ?)`,
+		)
+		.run(t.orgId, t.folder, t.member, t.owner, now, now)
+	t.sqlite.exec(
+		"INSERT INTO grant_permissions (grant_id, permission) VALUES ('publisher-file-grant', 'file:read')",
+	)
+	await bumpAccessEpochStatement(t.db, t.orgId).run()
+	const first = await t.publish('first', [t.folder])
+	if (first.status !== 'needs-approval') throw new Error('expected a review')
+	expect(await t.approve('first')).toEqual({ status: 'granted', added: 1 })
+	async function read() {
+		const runsAs = await t.runsAs()
+		if (runsAs.status !== 'ready') throw new Error('expected a ready app')
+		return await getFile(
+			{
+				env: t.env,
+				callerContext: {
+					user: { userId: runsAs.personId },
+					request: runsAs.request,
+				},
+			} as CapabilityContext,
+			file,
+		)
+	}
+	await expect(read()).resolves.toMatchObject({ file: { id: file } })
+
+	t.sqlite.exec("DELETE FROM grants WHERE id = 'publisher-file-grant'")
+	await bumpAccessEpochStatement(t.db, t.orgId).run()
+	await expect(read()).rejects.toThrow(/file:read/)
+	expect(await t.held(first.profileId)).toMatchObject([
+		{ resourceId: t.folder, permissions: ['file:read'] },
+	])
+})
+
 test('a held public publish keeps the serving version folder grant until approval', async () => {
 	const { folder, other, publish, approve, held, owner, db, scope } =
 		await setupFolderApp()
@@ -410,11 +450,37 @@ test.each(['newer commit', 'changed needs'])(
 				expect(await publish(newer, [], owner)).toMatchObject({
 					status: 'granted',
 				})
+				await db
+					.prepare(`UPDATE profiles SET site_role = 'admin' WHERE id = ?`)
+					.bind(first.profileId)
+					.run()
+				await db
+					.prepare(
+						`UPDATE package_app_authority
+						 SET profile_grants_applied_at = '2026-01-01T00:00:00.000Z'
+						 WHERE package_id = ?`,
+					)
+					.bind(scope.packageId)
+					.run()
 				return await batch(statements)
 			})
 		try {
-			expect(await approve('with-folder')).toEqual({ status: 'skipped' })
+			expect(await approve('with-folder')).toEqual({ status: 'superseded' })
 			expect(await held(first.profileId)).toEqual([])
+			const profileRow = await db
+				.prepare(`SELECT site_role FROM profiles WHERE id = ?`)
+				.bind(first.profileId)
+				.first<{ site_role: string | null }>()
+			expect(profileRow?.site_role).toBe('admin')
+			const authorityRow = await db
+				.prepare(
+					`SELECT profile_grants_applied_at FROM package_app_authority WHERE package_id = ?`,
+				)
+				.bind(scope.packageId)
+				.first<{ profile_grants_applied_at: string | null }>()
+			expect(authorityRow?.profile_grants_applied_at).toBe(
+				'2026-01-01T00:00:00.000Z',
+			)
 		} finally {
 			spy.mockRestore()
 		}

@@ -53,6 +53,9 @@ phase).
   headroom keep an explicit per-test timeout.
 - Agents must not “fix” pool slowness with `--no-isolate`, `setupFiles` /
   `globalSetup` DO warmups, `--no-verify`, or a shorter local `testTimeout`.
+- A `setupFiles` module may change how entry modules reach the isolate
+  (`tools/workers-entry-modules.ts` sends them in one response) as long as it
+  evaluates none of them and touches no Durable Object.
 - Misclassified `*.workers.test.ts` files that never need bindings or
   Workers-only APIs should become `*.node.test.ts`.
 - Revisit if Cloudflare’s pool loads DO classes cheaply (for example Vite

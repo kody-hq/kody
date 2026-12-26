@@ -1,5 +1,6 @@
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { filterChatGrants } from '#worker/orgs/chat-grant-targets.ts'
 import {
 	listOrgCredentialsByIds,
@@ -107,74 +108,58 @@ export async function listOrgGrantsForView(
 		.filter((grant) => grant.resourceType === 'credential')
 		.map((grant) => grant.resourceId)
 
+	// D1 binds at most 100 parameters per statement, so each id list is read
+	// in chunks, and the chunks of one list travel in a single round trip.
 	const [users, teams, packages, credentials] = await Promise.all([
-		userIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						user_id: string
-						username: string | null
-						display_name: string | null
-					}>,
+		allInChunks<
+			{
+				user_id: string
+				username: string | null
+				display_name: string | null
+			},
+			string
+		>(db, userIds, maxD1BoundParameters, (chunk) =>
+			db
+				.prepare(
+					`SELECT stable_user_id AS user_id, username, display_name
+					 FROM users
+					 WHERE deleted_at IS NULL
+					   AND stable_user_id IN (${chunk.map(() => '?').join(', ')})`,
 				)
-			: db
-					.prepare(
-						`SELECT stable_user_id AS user_id, username, display_name
-						 FROM users
-						 WHERE deleted_at IS NULL
-						   AND stable_user_id IN (${userIds.map(() => '?').join(', ')})`,
-					)
-					.bind(...userIds)
-					.all<{
-						user_id: string
-						username: string | null
-						display_name: string | null
-					}>()
-					.then((result) => result.results ?? []),
-		teamIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						id: string
-						slug: string
-						name: string
-					}>,
-				)
-			: db
+				.bind(...chunk),
+		),
+		// One parameter is the org id.
+		allInChunks<{ id: string; slug: string; name: string }, string>(
+			db,
+			teamIds,
+			maxD1BoundParameters - 1,
+			(chunk) =>
+				db
 					.prepare(
 						`SELECT id, slug, name FROM teams
 						 WHERE org_id = ?
 						   AND deleted_at IS NULL
-						   AND id IN (${teamIds.map(() => '?').join(', ')})`,
+						   AND id IN (${chunk.map(() => '?').join(', ')})`,
 					)
-					.bind(orgId, ...teamIds)
-					.all<{ id: string; slug: string; name: string }>()
-					.then((result) => result.results ?? []),
-		packageIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						id: string
-						name: string | null
-						kody_id: string | null
-					}>,
+					.bind(orgId, ...chunk),
+		),
+		allInChunks<
+			{
+				id: string
+				name: string | null
+				kody_id: string | null
+			},
+			string
+		>(db, packageIds, maxD1BoundParameters - 1, (chunk) =>
+			db
+				.prepare(
+					`SELECT id, name, kody_id FROM saved_packages
+					 WHERE user_id = ?
+					   AND deleted_at IS NULL
+					   AND id IN (${chunk.map(() => '?').join(', ')})`,
 				)
-			: // D1 binds at most 100 parameters; one is the org id.
-				Promise.all(
-					chunkArray(packageIds, 90).map((batch) =>
-						db
-							.prepare(
-								`SELECT id, name, kody_id FROM saved_packages
-								 WHERE user_id = ?
-								   AND deleted_at IS NULL
-								   AND id IN (${batch.map(() => '?').join(', ')})`,
-							)
-							.bind(orgId, ...batch)
-							.all<{
-								id: string
-								name: string | null
-								kody_id: string | null
-							}>()
-							.then((result) => result.results ?? []),
-					),
-				).then((batches) => batches.flat()),
+				.bind(orgId, ...chunk),
+		),
 		listOrgCredentialsByIds(db, orgId, credentialIds),
 	])
 

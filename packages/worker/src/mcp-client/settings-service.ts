@@ -42,7 +42,7 @@ import {
 	parseStoredMcpServerLastError,
 	stringifyMcpServerLastError,
 } from './oauth-settle-error.ts'
-import { isMcpOAuthMissingRefreshGrantLastError } from './oauth-token-recovery.ts'
+import { isMcpOAuthReadyWarning } from './oauth-token-recovery.ts'
 import {
 	filterEnabledMcpServerRefsForCaller,
 	type EnabledMcpServerRef,
@@ -106,7 +106,7 @@ export function resolveMcpServerOAuthClientUrls(input: {
 function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 	return {
 		id: row.id,
-		...(row.provider ? { provider: row.provider } : {}),
+		...(row.hostedListing ? { hostedListing: row.hostedListing } : {}),
 		name: row.name,
 		url: row.url,
 		enabled: row.enabled,
@@ -359,7 +359,7 @@ export async function addMcpServer(input: {
 	return {
 		setting: toMetadata({
 			...row,
-			provider: input.hostedProvider,
+			hostedListing: input.hostedProvider,
 			last_error: lastErrorJson,
 		}),
 		connection,
@@ -754,7 +754,7 @@ export async function persistMcpServerLastErrorIfChanged(input: {
 		if (
 			lastError &&
 			input.state === 'ready' &&
-			isMcpOAuthMissingRefreshGrantLastError(lastError)
+			isMcpOAuthReadyWarning(lastError)
 		) {
 			if (existing.lastError === lastError.message) return
 			await setMcpServerLastError({

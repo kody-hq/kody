@@ -258,10 +258,24 @@ export const connectOAuth = createServerFn({ method: 'POST' })
 		])
 		return withWebsiteMutation(
 			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await connectAccountOAuth({ ...context, ...data }),
-				),
+			async (context) => {
+				const result = await connectAccountOAuth({ ...context, ...data })
+				// A known rejection ends this attempt. Transport errors and failures
+				// after a possible commit must leave the confirmation available.
+				if (
+					data.fields.platformCode?.attemptId &&
+					!result.data.ok &&
+					result.status >= 400 &&
+					result.status < 500
+				) {
+					return {
+						ok: false as const,
+						error: result.data.error,
+						status: result.status,
+					}
+				}
+				return requireOperationResult(result)
+			},
 		)
 	})
 
@@ -1525,6 +1539,29 @@ export const updateExperiments = createServerFn({ method: 'POST' })
 					...context,
 					experimentsOptIn: data.experimentsOptIn,
 				}),
+			),
+		)
+	})
+
+export const updateOrganizationOrder = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			slugs: z.array(z.string().trim().min(1).max(100)).max(500),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ saveOrganizationOrder },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/organization-order.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation({}, async (context) =>
+			requireOperationResult(
+				await saveOrganizationOrder({ ...context, slugs: data.slugs }),
 			),
 		)
 	})

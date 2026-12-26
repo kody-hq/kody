@@ -3,6 +3,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { updateCredentialFields } from '#worker/credentials/credential-fields.ts'
 import { stringifyMcpServerLastError } from './oauth-settle-error.ts'
 import {
 	getMcpServerOwnerId,
@@ -118,7 +120,7 @@ test('getMcpServerOwnerId finds the org that owns a live server by id alone', as
 	expect(await getMcpServerOwnerId({ db, id: 'server-team' })).toBeNull()
 })
 
-test('only a reviewed server carries the directory provider for package matching, even when renamed locally', async () => {
+test('only reviewed additions retain their directory identity across provider edits and toggles', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
@@ -157,14 +159,34 @@ test('only a reviewed server carries the directory provider for package matching
 		userId: 'workshop',
 		id: 'local-alias',
 	})
-	expect(row?.provider).toBe('studio')
+	expect(row?.hostedListing).toBe('studio')
+	const editProvider = (credentialId: string, provider: string) =>
+		updateCredentialFields({
+			db,
+			orgId: ownerIdFromStored('workshop'),
+			credentialId,
+			update: { provider },
+			audit: createTestOrgAuditWriter({ appDb: db }),
+		})
+	// A custom service can have the exact provider label and URL.
+	await editProvider('studio', 'studio')
+	await editProvider('local-alias', 'other')
+	expect(
+		(
+			await getMcpServerSettingRowById({
+				db,
+				userId: 'workshop',
+				id: 'local-alias',
+			})
+		)?.hostedListing,
+	).toBe('studio')
 	expect(
 		await getMcpServerSettingRowById({
 			db,
 			userId: 'workshop',
 			id: 'studio',
 		}),
-	).not.toHaveProperty('provider')
+	).not.toHaveProperty('hostedListing')
 	expect(
 		await updateMcpServerSettingRow({
 			db,
@@ -174,11 +196,12 @@ test('only a reviewed server carries the directory provider for package matching
 	expect(
 		sqlite
 			.prepare(
-				"SELECT provider,url,enabled FROM mcp_server_settings WHERE id='local-alias'",
+				"SELECT provider,hosted_listing,url,enabled FROM mcp_server_settings WHERE id='local-alias'",
 			)
 			.get(),
 	).toEqual({
-		provider: 'studio',
+		provider: 'other',
+		hosted_listing: 'studio',
 		url: 'https://studio.example.com/mcp',
 		enabled: 0,
 	})

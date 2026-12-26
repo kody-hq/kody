@@ -28,6 +28,20 @@ on:
       - ready_for_review
       - edited
 
+# One scan of the open pull requests runs at a time, and at most one waits.
+# Each scan spends several GitHub API requests per open pull request from the
+# 1,000 an hour the Actions token allows, and merges that land seconds apart
+# used to start one scan each. A push that arrives while a scan waits replaces
+# the waiting scan, so the last push is always scanned. The running scan is
+# not cancelled: a steady run of merges would otherwise stop every scan before
+# it reached the older pull requests. Pull request runs each get their own
+# group and are never queued or cancelled.
+concurrency:
+  group: >-
+    merge-conflicts-${{ github.event_name == 'push' && 'open-pulls' ||
+    github.run_id }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   checks: write

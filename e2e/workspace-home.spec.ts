@@ -85,6 +85,64 @@ for (const width of [390, 1280]) {
 	)
 }
 
+test('the agent callout scrolls one agent at a time and can be paused', async ({
+	page,
+	login,
+	seedE2eUser,
+}, testInfo) => {
+	const user = await seedE2eUser({
+		username: 'sam-' + randomUUID().slice(0, 5),
+	})
+	await login({ ...user, mode: 'login' })
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await page.emulateMedia({
+		colorScheme: 'light',
+		reducedMotion: 'no-preference',
+	})
+	await page.goto('/@' + user.username + '/-/home')
+	await waitForClientHydration(page)
+
+	const track = page.locator('[data-agent-scroll]')
+	const pause = page.getByRole('button', { name: 'Pause agent icons' })
+	await expect(track).toBeVisible()
+	await pause.click()
+	await expect(track).toHaveCSS('animation-play-state', 'paused')
+	const frame = (ms: number) =>
+		track.evaluate((node, time) => {
+			node.getAnimations()[0]!.currentTime = time
+			const viewport = node.parentElement!.getBoundingClientRect()
+			return [...node.querySelectorAll('[data-agent]')].flatMap((icon) => {
+				const mark = icon.getBoundingClientRect()
+				return mark.bottom > viewport.top && mark.top < viewport.bottom
+					? [{ agent: icon.getAttribute('data-agent'), top: mark.top }]
+					: []
+			})
+		}, ms)
+	const first = await frame(0)
+	expect(first).toHaveLength(1)
+	expect(first[0]?.agent).toBe('chatgpt')
+	expect(await frame(1500)).toEqual(first)
+	await page.screenshot({ path: testInfo.outputPath('agent-icons-light.png') })
+	await page.emulateMedia({ colorScheme: 'dark' })
+	expect(await frame(2200)).toEqual([{ ...first[0], agent: 'claude' }])
+	await page.screenshot({ path: testInfo.outputPath('agent-icons-dark.png') })
+	expect(await frame(2100)).not.toEqual(await frame(2200))
+	const resume = page.getByRole('button', { name: 'Resume agent icons' })
+	await resume.click()
+	await expect(track).toHaveCSS('animation-play-state', 'running')
+
+	const card = page
+		.getByRole('heading', { name: 'Start with your AI agent' })
+		.locator('../..')
+	const animatedBounds = await card.boundingBox()
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await expect(track).toBeHidden()
+	await expect(pause).toBeHidden()
+	await expect(card.locator('[data-agent="chatgpt"]:visible')).toHaveCount(1)
+	await expect(card.locator('[data-agent="claude"]:visible')).toHaveCount(1)
+	expect(await card.boundingBox()).toEqual(animatedBounds)
+})
+
 test('an empty workspace with an agent goes straight to the starter prompts', async ({
 	page,
 	login,

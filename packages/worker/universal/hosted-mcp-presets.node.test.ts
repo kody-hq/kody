@@ -21,7 +21,7 @@ const saved = {
 	id: 'saved',
 	name: 'sales',
 	url: preset.url,
-	provider: preset.name,
+	hostedListing: preset.name,
 }
 
 test('server setup reads only the name and exact trimmed URL from the link', () => {
@@ -129,25 +129,31 @@ test('a limited listing never opens a broader connection or loses permissions to
 })
 
 test('a custom server cannot stand in for a reviewed provider at the same address', () => {
-	const unlabeled = { id: 'mine', name: preset.name, url: preset.url }
+	const unlabeled = {
+		id: 'mine',
+		name: preset.name,
+		url: preset.url,
+		provider: preset.name,
+	}
 	const request = { ...preset, oauthScopes: ['lists:read'] }
 	const matching = {
 		...unlabeled,
 		oauthScopes: { requested: request.oauthScopes },
 	}
-	for (const provider of [undefined, 'another-product']) {
+	for (const hostedListing of [undefined, 'another-product']) {
 		expect(
-			resolveHostedMcpSetup(preset, preset, [{ ...unlabeled, provider }]),
+			resolveHostedMcpSetup(preset, preset, [{ ...unlabeled, hostedListing }]),
 		).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
 		expect(
-			resolveHostedMcpSetup(request, request, [{ ...matching, provider }]),
+			resolveHostedMcpSetup(request, request, [{ ...matching, hostedListing }]),
 		).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
 	}
 	const reviewed = {
 		...matching,
 		id: 'official',
 		name: 'alias',
-		provider: preset.name,
+		hostedListing: preset.name,
+		provider: 'other',
 	}
 	expect(
 		resolveHostedMcpSetup(request, request, [matching, reviewed])?.existingId,

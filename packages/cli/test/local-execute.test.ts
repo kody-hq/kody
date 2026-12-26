@@ -2350,7 +2350,7 @@ test('runLocalExecute offers the cached package graph for revalidation and cache
 		token: goodToken,
 		apiUrl: 'https://api.kody.test',
 		fetchFn: failingFetch,
-		packageGraphCache: withImport.slot,
+		packageGraphCache: () => withImport.slot,
 	}).catch(() => {})
 	assert.deepEqual(withImport.counts, { gets: 1, sets: 0 })
 	const plain = slot()
@@ -2359,7 +2359,7 @@ test('runLocalExecute offers the cached package graph for revalidation and cache
 		token: goodToken,
 		apiUrl: 'https://api.kody.test',
 		fetchFn: failingFetch,
-		packageGraphCache: plain.slot,
+		packageGraphCache: () => plain.slot,
 	}).catch(() => {})
 	assert.deepEqual(plain.counts, { gets: 1, sets: 0 })
 })

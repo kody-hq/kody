@@ -190,8 +190,8 @@ CLI at the preview's API worker:
 ```bash
 API="$(jq -r .origins.api creds/credentials.json)"
 ALICE="$(jq -r '.users[] | select(.role == "alice") | .token' creds/credentials.json)"
-KODY_API_TOKEN="$ALICE" npx @kodycodes/cli whoami --api-url "$API"
-KODY_API_TOKEN="$ALICE" npx @kodycodes/cli execute --api-url "$API" --code 'import { kody } from "kody:runtime"; export default () => kody.packageList({})'
+KODY_API_TOKEN="$ALICE" pnpm dlx @kodycodes/cli whoami --api-url "$API"
+KODY_API_TOKEN="$ALICE" pnpm dlx @kodycodes/cli execute --api-url "$API" --code 'import { kody } from "kody:runtime"; export default () => kody.packageList({})'
 ```
 
 To store tokens instead (`kody auth bootstrap`), give every user its own config
@@ -199,8 +199,8 @@ directory; the CLI keys stored tokens by API host, so two users on one preview
 would otherwise overwrite each other:
 
 ```bash
-XDG_CONFIG_HOME="$PWD/.rehearsal/alice" npx @kodycodes/cli auth bootstrap --code <kody_bc_…> --lifetime short --api-url "$API"
-XDG_CONFIG_HOME="$PWD/.rehearsal/alice" npx @kodycodes/cli execute --api-url "$API" --code '…'
+XDG_CONFIG_HOME="$PWD/.rehearsal/alice" pnpm dlx @kodycodes/cli auth bootstrap --code <kody_bc_…> --lifetime short --api-url "$API"
+XDG_CONFIG_HOME="$PWD/.rehearsal/alice" pnpm dlx @kodycodes/cli execute --api-url "$API" --code '…'
 ```
 
 A bootstrap code comes from `cliCredentialBootstrap` as that user. Omit lifetime

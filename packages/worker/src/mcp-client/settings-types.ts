@@ -4,7 +4,7 @@ export type McpServerLogoSource = 'favicon'
 
 export type McpServerSettingRow = {
 	id: string
-	provider?: string
+	hostedListing?: string
 	user_id: string
 	name: string
 	url: string
@@ -22,7 +22,7 @@ export type McpServerSettingRow = {
 
 export type McpServerSettingMetadata = {
 	id: string
-	provider?: string
+	hostedListing?: string
 	name: string
 	url: string
 	enabled: boolean

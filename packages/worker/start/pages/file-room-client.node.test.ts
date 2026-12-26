@@ -173,3 +173,52 @@ test('a refused document edit still stops sync until retried', async () => {
 		client.dispose()
 	}
 })
+
+test('marking a discussion read does not show the file as saving', async () => {
+	const { client, socket } = await connect()
+	try {
+		const read = client.comment({
+			kind: 'read',
+			operationId: resolveCommand.operationId,
+			threadId: resolveCommand.threadId,
+			sequence: 1,
+		})
+		await vi.waitFor(() =>
+			expect(socket.sent.some((message) => message.type === 'comment')).toBe(
+				true,
+			),
+		)
+		expect(client.getSnapshot().status).toBe('saved')
+		socket.receive({
+			type: 'ack',
+			operationId: resolveCommand.operationId,
+			sequence: 2,
+			revisionId: '00000000-0000-4000-8000-000000000001',
+		})
+		await read
+		expect(client.getSnapshot().status).toBe('saved')
+
+		const reply = client.comment({
+			kind: 'reply',
+			operationId: '00000000-0000-4000-8000-0000000000cc',
+			threadId: resolveCommand.threadId,
+			commentId: '00000000-0000-4000-8000-0000000000dd',
+			body: 'Looks right.',
+		})
+		expect(client.getSnapshot().status).toBe('pending')
+		await vi.waitFor(() =>
+			expect(
+				socket.sent.filter((message) => message.type === 'comment'),
+			).toHaveLength(2),
+		)
+		socket.receive({
+			type: 'ack',
+			operationId: '00000000-0000-4000-8000-0000000000cc',
+			sequence: 3,
+			revisionId: '00000000-0000-4000-8000-000000000001',
+		})
+		await reply
+	} finally {
+		client.dispose()
+	}
+})

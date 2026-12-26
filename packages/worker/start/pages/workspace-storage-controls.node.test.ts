@@ -54,6 +54,7 @@ test('usage label explains full, external, and unavailable storage', () => {
 	).toEqual({
 		fraction: 1,
 		blocked: true,
+		status: 'Full',
 		label: '70 MiB of 64 MiB included storage used. Included storage is full.',
 	})
 	expect(
@@ -64,6 +65,7 @@ test('usage label explains full, external, and unavailable storage', () => {
 	).toEqual({
 		fraction: 0,
 		blocked: false,
+		status: null,
 		label: 'Storage usage is unavailable. New revisions use your bucket.',
 	})
 	expect(
@@ -72,4 +74,25 @@ test('usage label explains full, external, and unavailable storage', () => {
 			writesEnabled: false,
 		}).label,
 	).toBe('0 MiB of 0 MiB included storage used. File storage is unavailable.')
+})
+
+test('full and almost full storage say so in words beside the bar', async () => {
+	const render = (usedBytes: number, external = false) =>
+		renderStartPage(
+			createElement(WorkspaceStorageControls, {
+				usage: { includedBytes: 64 * mebibyte, usedBytes, external },
+				writesEnabled: true,
+			}),
+		)
+	const full = await render(64 * mebibyte)
+	expect(full).toMatch(/data-storage-status=""[^>]*>Full</)
+	expect(full).toContain('Included storage is full.')
+	const almost = await render(60 * mebibyte)
+	expect(almost).toMatch(/data-storage-status=""[^>]*>Almost full</)
+	expect(almost).toContain(
+		'aria-valuetext="60 MiB of 64 MiB included storage used. Included storage is almost full."',
+	)
+	expect(await render(32 * mebibyte)).not.toContain('data-storage-status')
+	// With a connected bucket the included allowance no longer limits writes.
+	expect(await render(70 * mebibyte, true)).not.toContain('data-storage-status')
 })

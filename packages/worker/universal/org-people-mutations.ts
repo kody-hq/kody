@@ -1,5 +1,9 @@
 import { orgRoles } from '@kody-internal/shared/request-context.ts'
-import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
+import {
+	chatRoomPermissions,
+	isOrgPermission,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import { z } from 'zod'
 /** Role change on Members. Admin is selectable; only an Owner may assign Owner. */
@@ -8,12 +12,28 @@ export const setOrganizationMemberRoleSchema = z.object({
 	role: z.enum(orgRoles),
 })
 export const removeOrganizationMemberSchema = z.object({ userId: z.string() })
-export const inviteOrganizationMemberSchema = z.object({
+const stagedInviteGrantSchema = z.object({
+	id: z.string().trim().min(1),
+	resourceType: z.enum(['package', 'app', 'credential', 'chat', 'org']),
+	resourceId: z.string().trim().min(1).nullable(),
+	preset: z.enum(grantPresets).nullish(),
+	permissions: z.array(z.custom<OrgPermission>(isOrgPermission)).nullish(),
+})
+export type StagedInviteGrant = z.infer<typeof stagedInviteGrantSchema>
+export const pendingInviteAccessSchema = z.object({
+	role: z.enum(orgRoles).optional(),
+	teamIds: z.array(z.string().trim().min(1)).optional(),
+	stagedGrants: z.array(stagedInviteGrantSchema).max(50).optional(),
+})
+export const inviteOrganizationMemberSchema = pendingInviteAccessSchema.extend({
 	invitee: z.string().optional(),
 	email: z.string().optional(),
 	username: z.string().optional(),
-	role: z.enum(orgRoles).optional(),
 })
+export const updateOrganizationMemberInviteSchema =
+	pendingInviteAccessSchema.extend({
+		inviteId: z.string().trim().min(1),
+	})
 /** Invite links cannot grant Owner or Admin; addressed invites can. */
 export const createOrganizationInviteLinkSchema = z.object({
 	role: z.enum(['member', 'billing']).optional(),

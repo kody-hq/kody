@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { routes } from '#universal/routes.ts'
-import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
+import {
+	cardCss,
+	descriptionCss,
+	stretchedLinkCss,
+	stretchedLinkRowCss,
+} from '#universal/styles/style-primitives.ts'
 import { Stack, stackCss } from '../components/layout.tsx'
 import { TextLink } from '../components/text-link.tsx'
 
@@ -25,9 +30,15 @@ export function OpenMergeRequests({
 			{requests.map(({ id, title, kodyId, packageName }) => (
 				<li
 					key={id}
-					css={[cardCss, stackCss('xs'), { overflowWrap: 'anywhere' }]}
+					css={[
+						cardCss,
+						stackCss('xs'),
+						stretchedLinkRowCss,
+						{ overflowWrap: 'anywhere' },
+					]}
 				>
 					<TextLink
+						css={stretchedLinkCss}
 						href={routes.communityPackageMergeRequest.href({
 							username,
 							kodyId,

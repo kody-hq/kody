@@ -50,7 +50,7 @@ export function resolveHostedMcpSetup(
 		id: string
 		name: string
 		url: string
-		provider?: string
+		hostedListing?: string
 		oauthScopes?: { requested: Array<string> }
 	}>,
 ) {
@@ -63,11 +63,11 @@ export function resolveHostedMcpSetup(
 	)
 		return undefined
 	// Only a stored directory identity proves this is a reviewed connection.
-	// A custom server at the same address cannot satisfy a package need.
+	// A custom server can have the same URL and editable provider label.
 	const existing = servers.find(
 		(item) =>
 			item.url === preset.url &&
-			item.provider === preset.name &&
+			item.hostedListing === preset.name &&
 			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
 	)
 	const nameTaken =

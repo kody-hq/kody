@@ -26,6 +26,7 @@ import {
 	mcpServerStatusError,
 } from '#mcp/capabilities/mcp-servers/shared.ts'
 import { listMcpServerSettings } from '#worker/mcp-client/settings-service.ts'
+import { mcpServerDisplayState } from '#worker/mcp-client/oauth-token-recovery.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import {
 	attachOnboardingMcpPackageListings,
@@ -157,12 +158,15 @@ async function loadOnboardingMcpChooserOverlay(
 				const server =
 					snapshot?.servers.find((entry) => entry.serverId === setting.id) ??
 					null
+				const state = server ? mcpServerDisplayState(server) : 'unknown'
 				return [
 					setting.id,
 					{
-						connected: server?.state === 'ready',
-						authorizationPending: server?.authorizationPending ?? false,
-						state: server?.state ?? 'unknown',
+						connected: state === 'ready',
+						authorizationPending:
+							state !== 'authorization_failed' &&
+							Boolean(server?.authorizationPending),
+						state,
 						error: mcpServerStatusError({ setting, snapshot: server }),
 					},
 				] as const

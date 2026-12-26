@@ -13,6 +13,7 @@ import type * as settingsRepo from '#worker/mcp-client/settings-repo.ts'
 import type * as settingsService from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
 import type { McpServerLastError } from '#worker/mcp-client/types.ts'
+import { buildMcpOAuthBlockedSignInError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import type * as orgsRepo from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
@@ -151,6 +152,13 @@ const mockModule = await vi.hoisted(async () => {
 				lastError: null,
 			}),
 		),
+		refreshServer: vi.fn<McpClientHubClient['refreshServer']>(async () => ({
+			serverId: 'server-1',
+			state: 'ready',
+			authorizationPending: false,
+			error: null,
+			toolCount: 2,
+		})),
 		reconnectServer: vi.fn<McpClientHubClient['reconnectServer']>(async () => ({
 			serverId: 'server-1',
 			state: 'authenticating',
@@ -290,13 +298,7 @@ vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 			reconnectServer: (
 				...args: Parameters<McpClientHubClient['reconnectServer']>
 			) => mockModule.reconnectServer(...args),
-			refreshServer: vi.fn(async () => ({
-				serverId: 'server-1',
-				state: 'ready',
-				authorizationPending: false,
-				error: null,
-				toolCount: 2,
-			})),
+			refreshServer: mockModule.refreshServer,
 		}
 	},
 }))
@@ -380,9 +382,10 @@ test('hosted identity comes from server settings even before discovery finishes'
 		id: 'server-1',
 	})
 	if (!custom) throw new Error('Missing test setting')
+	const labeledCustom = { ...custom, provider: 'linear' }
 	mockModule.listMcpServerSettings.mockResolvedValueOnce([
-		custom,
-		{ ...custom, id: 'alias', name: 'linear-2', provider: 'linear' },
+		labeledCustom,
+		{ ...custom, id: 'alias', name: 'linear-2', hostedListing: 'linear' },
 	])
 	const { servers } = await loadAccountMcpServersData({
 		env,
@@ -390,11 +393,43 @@ test('hosted identity comes from server settings even before discovery finishes'
 		includeStatus: false,
 		packageOptions: {},
 	})
-	expect(servers[0]).not.toHaveProperty('provider')
+	expect(servers[0]).not.toHaveProperty('hostedListing')
 	expect(servers[1]).toMatchObject({
 		name: 'linear-2',
-		provider: 'linear',
+		hostedListing: 'linear',
 		url: custom.url,
+	})
+})
+
+test('the page preserves a blocked sign-in state and keeps discovered tools visible', async () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	mockModule.getCachedMcpClientHubReadSnapshot.mockResolvedValueOnce({
+		servers: [
+			{
+				serverId: 'server-1',
+				name: 'linear',
+				url: 'https://mcp.example.com/mcp',
+				state: 'ready',
+				error: lastError.message,
+				lastError,
+				authorizationPending: false,
+				instructions: null,
+				tools: [{ name: 'list_issues', inputSchema: { type: 'object' } }],
+			},
+		],
+	})
+	const response = await createApiClient().get()
+	expect(response.data).toMatchObject({
+		servers: [
+			{
+				state: 'authorization_failed',
+				connected: false,
+				authUrl: null,
+				error: lastError.message,
+				tools: ['list_issues'],
+				toolCount: 1,
+			},
+		],
 	})
 })
 
@@ -670,6 +705,44 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 		toolCount: 0,
 	})
 })
+
+test.each(['refresh', 'reconnect'] as const)(
+	'%s preserves a blocked sign-in even when the tool list was refreshed',
+	async (action) => {
+		const { post } = createApiClient()
+		const lastError = buildMcpOAuthBlockedSignInError()
+		const operation =
+			action === 'refresh'
+				? mockModule.refreshServer
+				: mockModule.reconnectServer
+		operation.mockResolvedValueOnce({
+			serverId: 'server-1',
+			state: 'ready',
+			authorizationPending: false,
+			error: lastError.message,
+			toolCount: 2,
+			lastError,
+		})
+		const result = await post({ action, id: 'server-1' })
+		expect(result.status).toBe(200)
+		expect(result.data).toMatchObject({
+			state: 'authorization_failed',
+			authUrl: null,
+			toolCount: 2,
+			error: lastError.message,
+		})
+		expect(
+			mockModule.persistMcpServerLastErrorIfChanged,
+		).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				...userScope,
+				id: 'server-1',
+				state: 'ready',
+				lastError,
+			}),
+		)
+	},
+)
 
 test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcome', async () => {
 	const callback = createCallbackClient()

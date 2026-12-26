@@ -64,7 +64,7 @@ export function renderNamedServer(input: {
 
 export type McpServerListItem = {
 	id: string
-	provider?: string
+	hostedListing?: string
 	name: string
 	url: string
 	enabled: boolean
@@ -119,6 +119,15 @@ export function filterServers(
 	)
 }
 
+/** Discovery can finish before sign-in fails. A known count does not imply access. */
+export function discoveredToolCount(
+	server: Pick<McpServerListItem, 'connected' | 'state' | 'toolCount'>,
+) {
+	return server.connected || server.state === 'authorization_failed'
+		? server.toolCount
+		: null
+}
+
 export function stateLabel(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {
@@ -131,6 +140,8 @@ export function stateLabel(
 			return 'Status unknown'
 		case 'ready':
 			return 'Connected'
+		case 'authorization_failed':
+			return 'Sign-in blocked'
 		case 'authenticating':
 			return 'Authorization required'
 		case 'connecting':
@@ -149,7 +160,11 @@ export function stateColor(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {
 	if (!server.enabled) return colors.textMuted
-	if (isIncompleteToolDiscovery(server) || server.state === 'failed') {
+	if (
+		isIncompleteToolDiscovery(server) ||
+		server.state === 'failed' ||
+		server.state === 'authorization_failed'
+	) {
 		return colors.error
 	}
 	switch (server.state) {

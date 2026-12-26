@@ -1688,8 +1688,14 @@ async function dispatch(
 							...(org ? { org } : {}),
 						})))
 					: null
-				const runLocal = async () =>
-					await (
+				const runLocal = async () => {
+					const packageGraphCache =
+						target === 'mock'
+							? null
+							: (
+									await import('./execution-context/package-graph-cache.js')
+								).createPackageGraphCache()
+					return await (
 						await import('./local-execute.js')
 					).runLocalExecute({
 						code: args.code as string,
@@ -1701,19 +1707,16 @@ async function dispatch(
 						apiUrl,
 						target,
 						...(org ? { org } : {}),
-						...(target === 'mock'
-							? {}
-							: {
-									packageGraphCache: (
-										await import('./execution-context/package-graph-cache.js')
-									)
-										.createPackageGraphCache()
-										.slot({
+						...(packageGraphCache
+							? {
+									packageGraphCache: (imports: ReadonlyArray<string>) =>
+										packageGraphCache.slot({
 											apiUrl,
 											requester: org ?? '',
-											code: args.code as string,
+											imports,
 										}),
-								}),
+								}
+							: {}),
 						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
 						...(packageRootForMocks
 							? { packageRoot: packageRootForMocks }
@@ -1723,6 +1726,7 @@ async function dispatch(
 							parsed.values['allow-private-network'] === true,
 						onStatus: (message) => writeErr(`${message}\n`),
 					})
+				}
 				const result = local
 					? await reportLocalRun(localToken!, runLocal)
 					: cloudToken

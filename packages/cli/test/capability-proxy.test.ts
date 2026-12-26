@@ -139,6 +139,34 @@ test('openCapabilityProxySession explains rejected login OAuth and names the pla
 	)
 })
 
+test('capability proxy session and call report edge 429 headers', async () => {
+	const message = 'Too many requests for this API token (300 per 60s).'
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	const input = {
+		apiUrl: 'https://api.kody.codes',
+		token,
+		fetchFn: async () =>
+			Response.json(
+				{ error: { code: 'rate_limited', message } },
+				{
+					status: 429,
+					headers: { 'Retry-After': '60', 'RateLimit-Policy': policy },
+				},
+			),
+	}
+	const expected = {
+		name: 'CapabilityProxyError',
+		status: 429,
+		code: 'rate_limited',
+		message: `${message} (Retry-After: 60; RateLimit-Policy: ${policy})`,
+	}
+	await assert.rejects(openCapabilityProxySession(input), expected)
+	await assert.rejects(
+		callCapabilityProxy({ ...input, path: ['example'], args: [] }),
+		expected,
+	)
+})
+
 test('callCapabilityProxy preserves actionable EC hop lease rejection and session overload errors', async () => {
 	const leaseRejected = respondWith(401, {
 		error: {

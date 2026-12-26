@@ -1009,6 +1009,7 @@ async function stagedPublishSizeHints(input: {
 export function createIsolatedPublishWorkRunner(
 	env: Env | undefined,
 	offloadedBuild = false,
+	onStep?: (step: RepoCheckStep) => Promise<void>,
 ): PublishWorkRunner | null {
 	const namespace = (
 		env as (Env & { REPO_SESSION?: DurableObjectNamespace }) | undefined
@@ -1034,6 +1035,10 @@ export function createIsolatedPublishWorkRunner(
 			})
 		},
 		async run(request) {
+			const opStep =
+				publishWorkOpSteps[request.op] ??
+				(request.op === 'checks' ? 'package-checks' : undefined)
+			if (opStep) await onStep?.(opStep)
 			const stubId = freshStubId(request.userId, request.op)
 			const stub = stubFor(stubId)
 			try {
@@ -1086,6 +1091,7 @@ export function createIsolatedPublishWorkRunner(
 			}
 		},
 		async cloneExternalRef(request) {
+			await onStep?.('clone')
 			const stub = freshStub(request.userId, 'clone')
 			try {
 				return await withDeadline(

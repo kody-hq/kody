@@ -21,6 +21,7 @@ import { orgSettingsMutationOptions } from '../org-settings-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	accountActionsCss,
 } from './account-management-components.tsx'
@@ -109,11 +110,12 @@ export function OrgSettingsSessionAnalytics({
 						.
 					</p>
 				) : null}
-				{message ? (
-					<AccountManagementMessage tone={message.tone}>
-						{message.text}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
+					{message?.text}
+				</AccountManagementStatusToast>
 				{!canChange ? (
 					<p css={mutedCopyCss}>Only an Owner or Admin can change this.</p>
 				) : confirmingOff ? (

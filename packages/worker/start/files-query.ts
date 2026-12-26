@@ -1,5 +1,6 @@
 import { createPageQuery } from './page-query.ts'
-import { loadFilesPage, readFilePreview } from '#start/server/files'
+import { readFilePreview } from '#start/server/files'
+import { readFilesPage as loadFilesPage } from './files-page-read.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import type { PageResource } from './page-resources.ts'
 

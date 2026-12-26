@@ -11,6 +11,7 @@ import {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
 import { Input, Select } from '../components/input.tsx'
+import { sortMoveDestinations } from './file-move-destinations.ts'
 
 export function FileActionDialog({
 	item,
@@ -153,7 +154,7 @@ export function FileActionDialog({
 						}}
 					>
 						{canCreate && <option value="">Workspace</option>}
-						{destinations.map((option) => (
+						{sortMoveDestinations(destinations).map((option) => (
 							<option key={option.id} value={option.id}>
 								{option.name}
 							</option>
@@ -223,7 +224,9 @@ export function FileActionDialog({
 						disabled={
 							busy ||
 							(action === 'move' &&
-								((!canCreate && !parent) ||
+								// Nothing to do while the item is already there.
+								(parent === (item.parentId ?? '') ||
+									(!canCreate && !parent) ||
 									(collaborationEnabled && !movePreview))) ||
 							(action === 'rename' && !name.trim())
 						}

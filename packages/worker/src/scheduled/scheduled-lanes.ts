@@ -1,3 +1,5 @@
+import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
 import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
@@ -173,13 +175,19 @@ export async function runScheduledLane(input: {
 		case 'oauth_purge_expired': {
 			const id = input.env.OAUTH_PURGE_COORDINATOR.idFromName('global')
 			const stub = input.env.OAUTH_PURGE_COORDINATOR.get(id)
-			return withDeadline(
-				{
-					label: 'stub.run',
-					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-				},
-				() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
-			)
+			const [purged] = await Promise.all([
+				withDeadline(
+					{
+						label: 'stub.run',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
+				),
+				drainDeviceNotifications(input.env).catch((error: unknown) => {
+					reportHandledError('oauth-device-notification-maintenance', error)
+				}),
+			])
+			return purged
 		}
 		case 'org_audit_outbox':
 			return drainOrgAuditOutbox({

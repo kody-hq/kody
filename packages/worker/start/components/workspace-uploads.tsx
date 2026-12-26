@@ -15,7 +15,11 @@ import { invalidatePageResources } from '../page-invalidation-cache.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
-import { fileByteLimit, fileMediaTypeSchema } from '#universal/files.ts'
+import {
+	fileByteLimit,
+	fileMediaTypeSchema,
+	textFileByteLimit,
+} from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { uploadFetch } from './upload-fetch.ts'
 import { renderIcon } from './icon.tsx'
@@ -112,7 +116,9 @@ export function WorkspaceUploads({
 	const complete = jobs.filter((job) => job.status === 'complete').length
 	const canClear = jobs.some(
 		(job) =>
-			job.status === 'canceled' || (job.status === 'complete' && !job.embed),
+			job.status === 'canceled' ||
+			job.status === 'failed' ||
+			(job.status === 'complete' && !job.embed),
 	)
 	const title = running
 		? `${running} uploading`
@@ -210,6 +216,7 @@ export function WorkspaceUploads({
 										items.filter(
 											(job) =>
 												job.status !== 'canceled' &&
+												job.status !== 'failed' &&
 												(job.status !== 'complete' || job.embed),
 										),
 									)
@@ -285,12 +292,13 @@ export function WorkspaceUploads({
 										{activeStatus(job.status) && (
 											<Button
 												variant="ghost"
-												size="xs"
+												size="sm"
 												iconOnly
 												aria-label={`Cancel ${job.name}`}
+												title="Cancel"
 												onClick={() => cancel(job.id)}
 											>
-												×
+												{renderIcon('close', { size: '14px' })}
 											</Button>
 										)}
 										{job.status === 'failed' &&
@@ -369,6 +377,9 @@ export function WorkspaceUploads({
 	)
 }
 
+/** A failure whose message is written for the person uploading. */
+class UploadError extends Error {}
+
 /** Runs at most two uploads at a time and starts the next as each settles. */
 function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 	let jobs: Array<UploadJob> = []
@@ -407,9 +418,9 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 			patch(job.id, { status: 'preparing', error: undefined })
 			void (async () => {
 				try {
-					if (!job.file) throw new Error('Choose this file again.')
+					if (!job.file) throw new UploadError('Choose this file again.')
 					if (job.size > fileByteLimit)
-						throw new Error('File exceeds the 16 MiB limit.')
+						throw new UploadError('Files can be at most 16 MiB.')
 					const bytes = new Uint8Array(await job.file.arrayBuffer())
 					controller.signal.throwIfAborted()
 					const mime = fileMediaTypeSchema.safeParse(job.file.type)
@@ -430,6 +441,14 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 						} catch {
 							/* Preserve original bytes. */
 						}
+					}
+					// The server's own message for this is written for agents.
+					if (content !== undefined && bytes.byteLength > textFileByteLimit) {
+						// Sending the same file again cannot work: the row offers no Retry.
+						patch(job.id, { file: undefined })
+						throw new UploadError(
+							`Text files can be at most 64 KiB, and this one is ${Math.ceil(bytes.byteLength / 1024)} KiB. Split it into smaller files, or zip it to upload it whole.`,
+						)
 					}
 					patch(job.id, { status: 'uploading', progress: 0 })
 					const result = await saveFile({
@@ -456,16 +475,22 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 						),
 					})
 					if (!result.ok)
-						throw new Error(
-							'message' in result ? result.message : 'Could not upload file.',
+						throw new UploadError(
+							'message' in result
+								? result.message
+								: 'Could not upload this file. Try again.',
 						)
 					patch(job.id, { status: 'complete', progress: 1, file: undefined })
 					onUploaded(job)
 				} catch (error) {
 					patch(job.id, {
 						status: controller.signal.aborted ? 'canceled' : 'failed',
+						// Anything else is a network or browser error, whose own
+						// message ("Failed to fetch") says nothing to the reader.
 						error:
-							error instanceof Error ? error.message : 'Could not upload file.',
+							error instanceof UploadError
+								? error.message
+								: 'Could not upload. Check your connection and try again.',
 					})
 				} finally {
 					active.delete(job.id)

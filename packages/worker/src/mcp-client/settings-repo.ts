@@ -14,7 +14,7 @@ import {
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const selectColumns =
-	'id, user_id, name, url, provider, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
+	'id, user_id, name, url, hosted_listing, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
 
 export async function listMcpServerSettingRows(input: {
 	db: D1Database
@@ -114,8 +114,8 @@ export async function insertMcpServerSettingRow(input: {
 		.prepare(
 			`INSERT INTO mcp_server_settings (
 				id, user_id, name, url, enabled, created_at, updated_at,
-				usage_mode, allowed_packages_json, provider
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				usage_mode, allowed_packages_json, provider, hosted_listing
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			input.row.id,
@@ -127,6 +127,9 @@ export async function insertMcpServerSettingRow(input: {
 			input.row.updated_at ?? now,
 			input.row.usage_mode,
 			stringifyAllowedPackages(input.row.allowedPackageIds),
+			// The provider label is editable. Only a checked directory add can
+			// set the identity that permits reuse from the service picker.
+			input.hostedProvider ?? null,
 			input.hostedProvider ?? null,
 		)
 		.run()
@@ -258,8 +261,8 @@ function mapMcpServerSettingRow(
 		user_id: String(row['user_id']),
 		name: String(row['name']),
 		url: String(row['url']),
-		...(typeof row['provider'] === 'string'
-			? { provider: row['provider'] }
+		...(typeof row['hosted_listing'] === 'string'
+			? { hostedListing: row['hosted_listing'] }
 			: {}),
 		enabled: Boolean(Number(row['enabled'])),
 		created_at: String(row['created_at']),

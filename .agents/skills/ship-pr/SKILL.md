@@ -8,7 +8,7 @@ description: >
 ---
 
 ```bash
-npx @kodycodes/cli execute --org kody-ops \
+pnpm dlx @kodycodes/cli execute --org kody-ops \
   --credential github=github-kody-bot \
   --code 'import run from "kody:@kody-ops/ship-pr/tick"; export default (p) => run(p)' \
   --params '{
@@ -22,8 +22,8 @@ If the CLI says `No login stored for org "kody-ops"`, add a kody-ops org login:
 on the kody-ops org MCP connection call `cliCredentialBootstrap` and run the
 `cli_command` it returns (see
 [prefer-local-cli-execute](../prefer-local-cli-execute/SKILL.md)), or run
-`npx @kodycodes/cli login --org kody-ops`. That login becomes the default org,
-so pass `--org <your-org>` for packages in your personal org.
+`pnpm dlx @kodycodes/cli login --org kody-ops`. That login becomes the default
+org, so pass `--org <your-org>` for packages in your personal org.
 
 Follow what it returns, re-ticking until `exit.done`. The PR also shows up as a
 card on the factory board, so anyone can see where it is.
@@ -39,9 +39,9 @@ works: run the loop there, and file friction on `@kody-ops/kody-factory`.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via
-`npx @kodycodes/cli execute --org kody-ops`. Set `summary` to the report text
-and `outcome` to the result (for example, `"shipped"` for a merged PR). `prUrl`
-finds the card; pass `cardId` when known. If no card is linked, pass
+`pnpm dlx @kodycodes/cli execute --org kody-ops`. Set `summary` to the report
+text and `outcome` to the result (for example, `"shipped"` for a merged PR).
+`prUrl` finds the card; pass `cardId` when known. If no card is linked, pass
 `create: {}` to file one quietly and post the report there. Do not post ship
 summaries to Discord.
 

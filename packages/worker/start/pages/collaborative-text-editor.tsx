@@ -291,6 +291,12 @@ export function CollaborativeTextEditor({
 				minWidth: 0,
 				width: '100%',
 				overflow: 'hidden',
+				// Fills the file pane, and the text scrolls inside it. In a pane too
+				// short for a few lines the pane scrolls instead.
+				display: 'flex',
+				flexDirection: 'column',
+				flex: '1 1 0',
+				minHeight: 240,
 			}}
 		>
 			<ShortcutContext id="editor" />
@@ -443,9 +449,10 @@ export function CollaborativeTextEditor({
 					position: 'relative',
 					zIndex: 1,
 					width: '100%',
-					minHeight: '60vh',
+					flex: '1 1 0',
+					minHeight: 0,
 					marginTop: spacing.xl,
-					resize: 'vertical',
+					resize: 'none',
 					background: 'transparent',
 					color: colors.text,
 					outline: 'none',

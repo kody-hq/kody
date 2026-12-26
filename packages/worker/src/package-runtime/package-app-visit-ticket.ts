@@ -7,9 +7,10 @@
  * attaches it to every bridge and gateway call. The ticket is HMAC-signed with a
  * host-held key package code never sees, bound to one request nonce, and
  * stamped with an expiry. Verification requires a valid HMAC and matching
- * audience. Eager visits check a live nonce on the D1 primary. Lazy anonymous
- * visits activate there on first use and keep a tombstone through their signed
- * expiry, which is also the fixed visit lifetime cap.
+ * audience. Eager visits require a live nonce row on the D1 primary. Lazy
+ * anonymous visits can check liveness there without a row. Opening a credential
+ * client or registering tracked work activates the nonce; response completion
+ * leaves a tombstone through the signed expiry, the fixed visit lifetime cap.
  *
  * A ticket records the live grant and scopes observed at serve time. Visitor
  * credential access checks the grant again before each use.

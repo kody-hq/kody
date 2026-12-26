@@ -237,7 +237,7 @@ export async function packageAppSessionCookieFor(
 	return setCookies[0]?.split(';')[0] ?? ''
 }
 
-/** A live API token of `person` that may run apps, for agent visit sessions. */
+/** Seeds an `app:execute`-scoped token row and returns its ID; app access is checked separately. */
 export async function seedAgentApiToken(person: AccessFixturePerson) {
 	const token = { id: `agent-token-${person}` }
 	await run(

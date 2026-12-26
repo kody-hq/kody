@@ -2,9 +2,10 @@
  * The hidden profile a package app acts as (ADR 0104). Every app acts as one
  * profile in its owning org, derived from its publisher: the profile's acting
  * person is the publisher, so it never reaches more than the publisher holds
- * live. Nobody picks or sees it. Publish keeps its grants equal to what the
- * published version needs, and only from a clean static scan of that commit;
- * nothing is ever granted from what a run did.
+ * live. Nobody picks or sees it. Publish derives grant needs from the version's
+ * capabilities and declarations, including folder reads. An uncertain scan
+ * falls back to declared capabilities and asks for approval for new access.
+ * Grants are not inferred from runtime calls.
  */
 import {
 	chunkArray,
@@ -74,10 +75,9 @@ function credentialPermission(kind: string | undefined): OrgPermission {
 }
 
 /**
- * What the version needs, from the clean scan and its capability set: the
- * surface permission of each capability it calls (declared names stay the
- * outer cap at run time), the credentials and package storage its capability
- * set reaches, and the packages it imports.
+ * What the version needs: surface permissions from scanned or declared
+ * capabilities, credentials and storage reached by its capability set,
+ * imported packages, and declared read folders.
  */
 export function packageAppProfileNeeds(input: {
 	orgId: string
@@ -935,7 +935,10 @@ type PackageAppProfileApprovalState = {
 	keepReview: boolean
 }
 
-/** Replace the profile's grants and return the permissions added for audit. */
+/**
+ * Replace the profile's grants and return the permissions added for audit.
+ * With an approval, return null if the reviewed state no longer matches.
+ */
 export function replacePackageAppProfileGrants(
 	input: ReplacePackageAppProfileGrantsInput,
 ): Promise<Array<RequestedProfileGrant>>

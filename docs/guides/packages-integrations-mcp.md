@@ -78,10 +78,12 @@ Changing a listing leaves existing connections in place.
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.
 
-If an existing connection matches the address and requested permissions, choose
-**Open server** to manage it. If the name is already taken, Kody shows an unused
-name for the new connection. Check the name and address before choosing **Add
-server**. Your existing connection stays unchanged.
+If a connection was added from the same listing and still matches its address
+and requested permissions, choose **Open server** to manage it. A custom server
+stays separate even if you give it the same provider label. Changing that label
+does not change which listing you used. If the name is already taken, Kody shows
+an unused name for the new connection. Check the name and address before
+choosing **Add server**. Your existing connection stays unchanged.
 
 - [Jira and Confluence](/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
   Choose the site. For a lookup, clear **Write** and **Search**, expand **Read**
@@ -133,6 +135,15 @@ personal server, open [MCP servers](/account/mcp-servers) in your personal
 workspace. You can [restrict it to a saved package](./locked-mcp-server.md). If
 a package needs direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.
+
+### If a tool needs sign-in after setup
+
+Some services show a list of tools before sign-in. Test a small read that needs
+the selected account. If Kody shows **Sign-in blocked**, it could not verify the
+provider’s OAuth sign-in settings. Public tools may still work. Refreshing the
+tool list cannot confirm access to a private account. Check the provider’s setup
+instructions or choose an available direct connection for that task. Keep
+credentials out of chat.
 
 ## One example that uses all three
 

@@ -52,6 +52,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	renderIcon,
 	renderPreview,
 	emptyPreview,
+	emptyFolder = <WorkspaceEmptyFolder />,
 	onDestinationChange,
 	filter = 'all',
 	fullPreview = false,
@@ -82,6 +83,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	renderPreview?: (file: T) => ReactNode
 	/** Shown in the preview pane while no file is selected. */
 	emptyPreview?: ReactNode
+	/** Shown for a folder with nothing in it. */
+	emptyFolder?: ReactNode
 	onDestinationChange?: (id: string | undefined) => void
 }) {
 	const files =
@@ -568,7 +571,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 									Loading…
 								</p>
 							)}
-							{!children.length && !parent && <WorkspaceEmptyFolder />}
+							{!children.length && !parent && emptyFolder}
 						</nav>
 						<ResizeSeparator
 							label={`Resize ${label} column`}
@@ -665,11 +668,9 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							</SiteLink>
 						</div>
 					)}
-					{selected.mediaType === workspaceDirectoryMediaType ? (
-						<WorkspaceEmptyFolder />
-					) : (
-						renderPreview(selected)
-					)}
+					{selected.mediaType === workspaceDirectoryMediaType
+						? emptyFolder
+						: renderPreview(selected)}
 				</section>
 			)}
 		</div>
@@ -703,7 +704,9 @@ export function WorkspaceIconGrid({
 	includePackages = false,
 	pointerHover = true,
 	thumbnailSize = 130,
+	emptyFolder = <WorkspaceEmptyFolder />,
 }: {
+	emptyFolder?: ReactNode
 	pointerHover?: boolean
 	thumbnailSize?: number
 	includePackages?: boolean
@@ -720,7 +723,7 @@ export function WorkspaceIconGrid({
 			: includePackages
 				? 'system:packages'
 				: files[0]?.id
-	if (!files.length && !includePackages) return <WorkspaceEmptyFolder />
+	if (!files.length && !includePackages) return emptyFolder
 	return (
 		<VirtualCollection
 			label="Workspace icons"
