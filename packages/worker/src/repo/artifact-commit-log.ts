@@ -46,7 +46,11 @@ export async function listArtifactCommitsAfter(input: {
 	after: string | null
 	limit: number
 }): Promise<ArtifactCommitsAfter | null> {
-	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+	const repo = await resolveExistingArtifactSourceRepo(
+		input.env,
+		input.repoId,
+		{ objects: true },
+	)
 	if (!repo) return null
 	if (repo.objects) {
 		using objects = repo.objects

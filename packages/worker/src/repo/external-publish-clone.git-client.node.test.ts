@@ -327,6 +327,7 @@ function gitOnlyEnv() {
 					scope: 'read',
 					token: 'fixture-token',
 				}),
+				[Symbol.dispose]() {},
 			}),
 		},
 	} as unknown as Env

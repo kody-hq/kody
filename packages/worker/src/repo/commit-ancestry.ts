@@ -105,6 +105,7 @@ export async function checkSourceRepoCommitAncestry(input: {
 		const repo = await resolveExistingArtifactSourceRepo(
 			input.env,
 			input.repoId,
+			{ objects: true },
 		)
 		if (repo?.objects) {
 			using objects = repo.objects
