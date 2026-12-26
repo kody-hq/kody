@@ -311,6 +311,14 @@ for (const [scenario, all] of [
 		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
 			new RegExp(active.username),
 		)
+		// Finish the profile's deferred account read before changing accounts.
+		// If it runs during the switch it will correctly reload the old tab.
+		await waitForClientHydration(page)
+		const onboarding = page.locator(
+			'[data-page-section="Get started with Kody"]',
+		)
+		await onboarding.scrollIntoViewIfNeeded()
+		await expect(onboarding).not.toHaveAttribute('aria-busy', 'true')
 		const panel = all ? await openAccounts(page) : await openAccountMenu(page)
 		const signOut = panel.getByRole('menuitem', {
 			name: all ? 'Sign out of all accounts' : 'Log out',
