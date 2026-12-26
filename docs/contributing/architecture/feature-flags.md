@@ -206,9 +206,11 @@ their own object.
 - Roll back:
   `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: false })`.
 
-Judge it by `rebuild_ms` and `checks_bundle_ms` in the `phase_timings` of a
-publish result, for a package with npm dependencies, against the same publish
-from an org with the flag off.
+Judge it by `rebuild_ms` in the `phase_timings` of a publish result, for a
+package with npm dependencies, against the same publish from an org with the
+flag off. An ordinary publish checks its bundles inside the rebuild, so its
+result has no `checks_bundle_ms`; that field appears only when the bundle check
+runs as its own phase.
 
 **`mcp-events-extension`** (default **off**,
 `defaultAudience: experiments_opt_in`;
