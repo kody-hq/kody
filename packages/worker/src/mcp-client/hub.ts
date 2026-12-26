@@ -92,6 +92,7 @@ import {
 	sanitizePersistedMcpServerOptions,
 	sanitizeStoredMcpSessions,
 } from './restore.ts'
+import { listMcpOAuthServerRowsWithoutAttempts } from './oauth-attempt-storage.ts'
 import {
 	mcpOAuthAttemptStorageKey,
 	mcpOAuthAttemptVerifiedStorageKey,
@@ -1928,8 +1929,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		resource: string | null
 		authServer: string | null
 	}> {
-		const prefix = `/${mcpClientName}/${serverId}/`
-		const entries = await this.oauthStorage.list({ prefix })
+		const entries = await listMcpOAuthServerRowsWithoutAttempts(
+			this.oauthStorage,
+			mcpServerOAuthStoragePrefix(serverId),
+		)
 		for (const [key, value] of entries) {
 			if (
 				!key.endsWith('/oauth_discovery') &&
@@ -2678,8 +2681,10 @@ class McpClientHubBase extends DurableObject<Env> {
 				// Fall through to stored discovery blobs.
 			}
 		}
-		const prefix = `/${mcpClientName}/${serverId}/`
-		const entries = await this.oauthStorage.list({ prefix })
+		const entries = await listMcpOAuthServerRowsWithoutAttempts(
+			this.oauthStorage,
+			mcpServerOAuthStoragePrefix(serverId),
+		)
 		for (const value of entries.values()) {
 			if (mcpOAuthDiscoveryAdvertisesRefresh(value)) return true
 		}
