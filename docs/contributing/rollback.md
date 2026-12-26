@@ -264,6 +264,15 @@ is the Deploy **run id** plus the version ids it uploaded.
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
 
+### OAuth device sign-ins during a rollback
+
+A Worker that predates the `integration-device-session-v2:` KV prefix cannot
+resume device sign-ins started on the newer version. Check the saved connection
+before starting a fresh sign-in. Leave the sealed sessions and D1 receipts in
+place. A Worker with device notification recovery can resume pending events
+within one hour of the save, even if the session has expired. See
+[device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
+
 ## 3. When Path A is not safe
 
 Before returning to a version that predates platform OAuth token options

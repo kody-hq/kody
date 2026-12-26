@@ -159,6 +159,7 @@ async function loadMatchingAuthSubscriptions(input: {
 }
 
 async function dispatchIntegrationAuthSubscriptionEvents(input: {
+	retryIncomplete?: boolean
 	credentialId?: string
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
@@ -199,6 +200,7 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 							packageId: savedPackage.id,
 						}),
 						source: 'integrations',
+						prioritizeRetryableFailures: input.retryIncomplete,
 						request: { kind: 'platform-event', sourceId: 'integrations' },
 						audience: {
 							resource: credentialId
@@ -234,6 +236,20 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 			errorCount: discoveryErrors.length,
 			error: discoveryErrors[0],
 		})
+	}
+	// Only the durable device receipt can retry. Terminal handler results
+	// resolve normally. A rejected invocation or incomplete discovery leaves
+	// the event pending with the same per-package idempotency keys.
+	if (input.retryIncomplete) {
+		if (discoveryErrors.length)
+			throw new Error('Integration subscription discovery was incomplete.', {
+				cause: discoveryErrors[0],
+			})
+		const failure = settled.find((result) => result.status === 'rejected')
+		if (failure)
+			throw new Error('Integration subscription dispatch was incomplete.', {
+				cause: failure.reason,
+			})
 	}
 	return settled.map((result) =>
 		result.status === 'fulfilled' ? result.value : null,
@@ -294,13 +310,14 @@ export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
 /**
  * Fan a successful OAuth grant (host-side refresh or `/connect/oauth` persist)
  * out to the owning user's packages that declare `integration.auth.succeeded`.
- * Best-effort: discovery and invocation infrastructure failures are logged,
- * never thrown. Sequential successful refreshes and connect persists each
+ * Best-effort by default. A device receipt retries incomplete dispatch.
+ * Sequential successful refreshes and connect persists each
  * emit; concurrent in-flight refreshes of the same connection share one
  * attempt. Notifier packages edge-detect working ↔ failed in their own
  * storage.
  */
 export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: {
+	retryIncomplete?: boolean
 	credentialId?: string
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
@@ -317,6 +334,8 @@ export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: 
 		input.orgSlug,
 	)
 	if (!orgSlug) {
+		if (input.retryIncomplete)
+			throw new Error('Integration subscription owner lookup was incomplete.')
 		return []
 	}
 	const baseUrl = getAppBaseUrl({ env: input.env })
@@ -324,6 +343,7 @@ export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: 
 		env: input.env,
 		userId: input.userId,
 		eventId: input.eventId,
+		retryIncomplete: input.retryIncomplete,
 		credentialId: input.credentialId,
 		topic: integrationAuthSucceededTopic,
 		eventPayload: buildSucceededEventPayload({

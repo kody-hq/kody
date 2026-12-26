@@ -642,6 +642,7 @@ export async function pollAccountDeviceConnect(input: {
 		return operationResult({ ok: false, error: 'Session id is required.' }, 400)
 	}
 	const polled = await pollIntegrationDeviceConnect({
+		waitUntil,
 		env: input.env,
 		request: input.user.request,
 		mcpUser: input.user.mcpUser,

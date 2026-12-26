@@ -329,6 +329,7 @@ export async function savePinnedConnection(input: {
 	])
 	const now = new Date().toISOString()
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
+	let committedId: string | undefined
 	await persistConnectedGrant({
 		env: input.env,
 		userId: target.orgId,
@@ -343,7 +344,12 @@ export async function savePinnedConnection(input: {
 		fetchImpl: input.fetchImpl,
 		writeConnection: (signIn) =>
 			upsertIntegrationConnection({
-				signIn,
+				signIn: {
+					...signIn,
+					onCommitted: (id) => {
+						committedId = id
+					},
+				},
 				signInApp: { previous: target.app },
 				db,
 				memberCreatorId: target.personId,
@@ -372,6 +378,7 @@ export async function savePinnedConnection(input: {
 	})
 	if (!saved) throw new Error('The saved OAuth connection is unavailable.')
 	const credentialId = saved.connection.credentialId
+	if (credentialId !== committedId) throw new IntegrationConnectConflictError()
 	if (!existing) {
 		await recordOrgAuditEvent(audit, {
 			orgId: target.orgId,
@@ -427,6 +434,7 @@ export async function savePinnedConnection(input: {
 	}
 	bumpUsableCredentialsGeneration(db)
 	await emitConnectOauthAuthSucceeded({
+		credentialId,
 		env: input.env,
 		userId: target.orgId,
 		integration: {
