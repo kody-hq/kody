@@ -740,7 +740,10 @@ apart by status and headers:
 | `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
 
 An app can also return these statuses itself. A browser does not retry a failed
-module script, so reload the page after the first kind of `503`.
+module script, so reload the page after the first kind of `503`. `appFetch`
+strips `X-Kody-*` response headers (keeping `retry-after`), so a missing
+`X-Kody-Transient-Overload` header in `appFetch` output cannot rule out
+overload.
 
 ## Smoke with appFetch
 

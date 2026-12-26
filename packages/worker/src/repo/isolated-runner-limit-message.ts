@@ -295,15 +295,21 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 export function externalPublishResourceLimitMessage(
 	step: RepoCheckStep | null = null,
 	offloadedBuild = false,
+	lastObservedStep: string | null = null,
 ) {
 	const manifestStep = step === 'credentials' || step === 'notices'
 	const where = step
 		? `during ${repoCheckStepLabel(step)}`
 		: 'while cloning, checking, or rebuilding this package'
+	const observedStep = !step ? lastObservedStep?.trim() || null : null
+	const lastObservedNote = observedStep
+		? `Last observed step before the limit: ${observedStep} (the exact failing step could not be confirmed). `
+		: ''
 	return (
 		'packagePublishExternalPush hit the Durable Object isolate memory or ' +
 		`CPU limit ${where}, so the publish stopped instead of retrying the ` +
 		'same limit. ' +
+		lastObservedNote +
 		(manifestStep ? '' : resourceLimitVarianceNote + ' ') +
 		`${repoCheckStepResourceLimitAdvice(step, offloadedBuild)}` +
 		(offloadedBuild || manifestStep
