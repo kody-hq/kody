@@ -234,11 +234,13 @@ export async function streamSealedPacedD1TableLines(input: {
 		input.day,
 		input.table,
 	)
-	const dataObj = await input.reader.getText(dataKey)
+	const [dataObj, indexObj] = await Promise.all([
+		input.reader.getText(dataKey),
+		input.reader.getText(indexKey),
+	])
 	if (!dataObj) {
 		throw new Error(`paced D1 missing sealed data at ${dataKey}`)
 	}
-	const indexObj = await input.reader.getText(indexKey)
 	if (!indexObj) {
 		throw new Error(`paced D1 missing sealed index at ${indexKey}`)
 	}

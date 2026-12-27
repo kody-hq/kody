@@ -398,11 +398,13 @@ test(
 				s3: client,
 				day: tipDay,
 			})
+		let ticks = 1
 		let drill = await run()
-		for (let tick = 1; !drill.complete && tick < 20; tick += 1) {
+		for (; !drill.complete && ticks < 20; ticks += 1) {
 			drill = await run()
 		}
 
+		expect(ticks).toBe(1)
 		expect(drill).toMatchObject({
 			complete: true,
 			sourcesChecked: 1,
@@ -714,4 +716,76 @@ test('reaps abandoned scratch only after the old lease expires', async () => {
 		skipped: true,
 		reason: 'already-finished',
 	})
+})
+
+test('skips delta key matches outside the delta key range and checkpoints clean parts periodically', async () => {
+	const queries: Array<string> = []
+	const appDb = createProgressDb(queries)
+	const baseParts = 8
+	const base = Array.from(
+		{ length: baseParts },
+		(_, part) => basePartText(part) + (part === baseParts - 1 ? '\n' : ''),
+	)
+	// Deltas only touch keys in the final base part (21,001..24,000) plus new tail keys.
+	const delta = [
+		`${upsertLine(22_500, 2)}\nD\t[23000]\n`,
+		`${upsertLine(24_001, 2)}\n${upsertLine(24_500, 2)}\n`,
+	]
+	const expected = replayChecksum(base, delta)
+	const { client } = await createProceduralS3({ base, delta, expected })
+	const now = new Date(`${tipDay}T07:05:00.000Z`)
+	let clock = now.getTime()
+	const timedClient: DrBackupS3Client = {
+		...client,
+		async getBytes(key) {
+			// Advance 10s per base data part so an 8-part scan crosses 30s checkpoints.
+			if (key.includes(`/${baseDay}/`) && key.includes('/data/')) {
+				clock += 10_000
+			}
+			return client.getBytes(key)
+		},
+	}
+
+	// Yield after delta part 0 so deltaMinKey/deltaMaxKey resume across ticks.
+	expect(
+		await runD1PacedRestoreDrillTick({
+			env: drillEnv(appDb),
+			now,
+			s3: timedClient,
+			day: tipDay,
+			budgetRows: 1,
+			clock: () => clock,
+		}),
+	).toMatchObject({ complete: false })
+
+	queries.length = 0
+	const result = await runD1PacedRestoreDrillTick({
+		env: drillEnv(appDb),
+		now,
+		s3: timedClient,
+		day: tipDay,
+		clock: () => clock,
+	})
+	expect(result).toMatchObject({ complete: true, sourcesOk: 1 })
+	expect(result.sources[0]?.tables[0]).toMatchObject({
+		table,
+		manifestCount: expected.count,
+		restoredCount: expected.count,
+		ok: true,
+	})
+
+	const matchQueries = queries.filter((query) =>
+		query.includes('SELECT k.key FROM json_each'),
+	)
+	// Only the single base part overlapping [22_500, 24_500] queries D1 (3_000 rows -> 2 batches).
+	expect(matchQueries.length).toBeGreaterThan(0)
+	expect(matchQueries.length).toBeLessThanOrEqual(2)
+
+	const cursorCheckpoints = queries.filter((query) =>
+		query.includes('SET table_cursor = ?'),
+	)
+	// 1 delta part write + periodic 30s checkpoints during the 80s base scan + 1 checksum drain;
+	// strictly fewer than checkpointing all 8 base parts + delta + checksum (10+).
+	expect(cursorCheckpoints.length).toBeGreaterThanOrEqual(4)
+	expect(cursorCheckpoints.length).toBeLessThan(8)
 })
