@@ -104,10 +104,34 @@ test('approval records the current visitor and app under a write lease before re
 		env.APP_DB,
 		personId,
 		packageId,
+		null,
 	)
 	expect(response.status).toBe(200)
 	expect(response.headers.get('Refresh')).toBe(`0; url=${returnTo}`)
 	expect(response.headers.has('Set-Cookie')).toBe(false)
+})
+
+test('approval for a named app records that app, not the whole package', async () => {
+	using approve = vi.spyOn(runConsent, 'approvePackageAppRun')
+	const namedReturnTo = '/@publisher/packages/lantern@admin/open/inbox'
+	const url = new URL('/oauth/package-app/run-as-me', origin)
+	url.searchParams.set('returnTo', namedReturnTo)
+
+	const response = await postPackageAppRunConsent({
+		request: new Request(url, {
+			method: 'POST',
+			headers: { Origin: origin },
+			body: new URLSearchParams({ ...identity, decision: 'approve' }),
+		}),
+	})
+
+	expect(approve).toHaveBeenCalledExactlyOnceWith(
+		env.APP_DB,
+		personId,
+		packageId,
+		'admin',
+	)
+	expect(response.status).toBe(200)
 })
 
 test('decline reloads the confirmation with no approval, navigation to the app, or session cookie', async () => {

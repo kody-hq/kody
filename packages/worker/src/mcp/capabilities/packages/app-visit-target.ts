@@ -129,6 +129,7 @@ export async function resolveAppVisitTarget(
 		callerRequest,
 		ownerHandle: requested.ownerHandle,
 		appSlug: requested.appSlug,
+		packageAppId: requested.appId,
 	})
 	if (visit.kind === 'not-found') throw appNotFound(requested.label)
 	if (visit.kind === 'forbidden') {

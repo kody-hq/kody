@@ -803,6 +803,7 @@ test('package app worker exposes its public mount and records fetch query and re
 
 	expect(loaderWorkerOptions(loader)?.env['__kodyPackageContext']).toEqual({
 		packageId: 'package-public-context',
+		appId: 'default',
 		cookiePrefix: '__kapp_1358a8c63e1c_',
 		kodyId: 'renamed-app',
 		sourceId: 'source-1',

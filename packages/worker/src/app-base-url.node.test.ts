@@ -159,6 +159,7 @@ test('parsePackageAppRequestHost classifies apex, user subdomains, and rejects e
 			'https://newsletter--kentcdodds.kodyapps.dev/admin/',
 			{
 				kind: 'app-subdomain',
+				appId: null,
 				username: 'kentcdodds',
 				kodyId: 'newsletter',
 				role: 'canonical',
@@ -169,15 +170,27 @@ test('parsePackageAppRequestHost classifies apex, user subdomains, and rejects e
 			'https://ai--my-team.kodyapps.dev/',
 			{
 				kind: 'app-subdomain',
+				appId: null,
 				username: 'my-team',
 				kodyId: 'ai',
+				role: 'canonical',
+			},
+		],
+		[
+			env,
+			'https://admin--newsletter--kentcdodds.kodyapps.dev/',
+			{
+				kind: 'app-subdomain',
+				appId: 'admin',
+				username: 'kentcdodds',
+				kodyId: 'newsletter',
 				role: 'canonical',
 			},
 		],
 		[env, 'https://xn--kentcdodds.kodyapps.dev/', unrecognized],
 		[env, 'https://--kentcdodds.kodyapps.dev/', unrecognized],
 		[env, 'https://demo--xy.kodyapps.dev/', unrecognized],
-		[env, 'https://demo--a--kentcdodds.kodyapps.dev/', unrecognized],
+		[env, 'https://demo--a--b--kentcdodds.kodyapps.dev/', unrecognized],
 		[env, 'http://demo--kentcdodds.kodyapps.dev/', unrecognized],
 		[env, 'https://demo--kentcdodds.kodyapps.dev./', unrecognized],
 		// Hostnames the wildcard route still delivers, but that no user can own:
@@ -211,6 +224,7 @@ test('parsePackageAppRequestHost classifies apex, user subdomains, and rejects e
 			'https://demo--alice.kodyapps.dev/',
 			{
 				kind: 'app-subdomain',
+				appId: null,
 				username: 'alice',
 				kodyId: 'demo',
 				role: 'legacy',

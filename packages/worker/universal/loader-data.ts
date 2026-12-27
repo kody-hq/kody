@@ -4190,6 +4190,8 @@ export type AccountConnectedAppsLoaderData = {
 	apps: Array<AccountConnectedAppView>
 	runApprovals: Array<{
 		packageId: string
+		/** `''` for the package's `default` app, else the named app. */
+		appId: string
 		appName: string
 		publisher: string
 		publisherName: string

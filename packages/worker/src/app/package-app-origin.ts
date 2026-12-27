@@ -996,6 +996,7 @@ async function handleAppOriginPackageAppPath(input: {
 		(await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: slugLookup.savedPackage.id,
+			appId: packagePath.appId,
 			ownerId: org.userId,
 			personId: user.mcpUser.userId,
 		}))
@@ -1503,6 +1504,7 @@ async function exchangePackageAppOpenLink(input: {
 				issuedAt: now,
 				handle,
 				kodyId: packagePath.kodyId,
+				packageAppId: packagePath.appId,
 				credential: claims.credential,
 			})
 		: null
@@ -1621,6 +1623,7 @@ async function servePackageAppForSession(input: {
 				await needsPackageAppRunConsentForPerson({
 					db: env.APP_DB,
 					packageId,
+					appId: packagePath.appId,
 					ownerId: org.userId,
 					personId: personIdFromStored(claims.stableUserId),
 				})
@@ -1708,6 +1711,7 @@ async function servePackageAppForSession(input: {
 					parsed: parsedSession,
 					handle,
 					kodyId: packagePath.kodyId,
+					packageAppId: packagePath.appId,
 				}),
 				packagePath: packagePathForOwner(packagePath, handle, ticket.owner),
 				serverTiming,
@@ -1762,6 +1766,7 @@ async function servePackageAppForSession(input: {
 						parsed: parsedSession,
 						handle,
 						kodyId: packagePath.kodyId,
+						packageAppId: packagePath.appId,
 					})
 				: null,
 			packagePath: packagePathForOwner(packagePath, handle, authorized.owner),

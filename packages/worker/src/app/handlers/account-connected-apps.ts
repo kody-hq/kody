@@ -1,3 +1,4 @@
+import { buildPackageAppMountSegment } from '@kody-internal/shared/public-urls.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -79,12 +80,19 @@ export async function loadConnectedAppRunApprovals({
 		env.APP_DB,
 		user.mcpUser.userId,
 	)
-	return approvals.map(({ packageId, name, publisher, publisherName }) => ({
-		packageId,
-		appName: getPackageNameLeaf(name),
-		publisher,
-		publisherName,
-	}))
+	return approvals.map(
+		({ packageId, appId, name, publisher, publisherName }) => ({
+			packageId,
+			appId,
+			// A named app reads as `package@app`, the form its address uses.
+			appName: buildPackageAppMountSegment({
+				kodyId: getPackageNameLeaf(name),
+				appId,
+			}),
+			publisher,
+			publisherName,
+		}),
+	)
 }
 
 export async function loadConnectedAppSignIns(input: ConnectedAppsRead) {

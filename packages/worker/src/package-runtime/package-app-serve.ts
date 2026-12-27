@@ -1601,6 +1601,7 @@ async function servePackageAppRequestWithId(input: {
 		await needsPackageAppRunConsent({
 			db: env.APP_DB,
 			packageId: savedPackage.id,
+			appId: packagePath.appId,
 			visitor,
 		})
 	) {

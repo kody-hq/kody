@@ -1625,7 +1625,12 @@ export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	})
 
 export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
-	.validator(z.object({ packageId: z.string().trim().min(1).max(300) }))
+	.validator(
+		z.object({
+			packageId: z.string().trim().min(1).max(300),
+			appId: z.string().trim().max(64).optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const [{ withWebsiteMutation }, { removePackageAppRunApproval }] =
 			await Promise.all([
@@ -1637,6 +1642,7 @@ export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
 				env.APP_DB,
 				user.mcpUser.userId,
 				data.packageId,
+				data.appId,
 			)
 			return { ok: true as const }
 		})

@@ -108,6 +108,7 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		user,
 		destination,
 		packageId: app.savedPackage.id,
+		appId: target.appId ?? null,
 		publisherId: org.userId,
 		personId,
 		appName: getPackageNameLeaf(app.savedPackage.name),
@@ -118,6 +119,7 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		needsConsent: await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: app.savedPackage.id,
+			appId: target.appId,
 			ownerId: org.userId,
 			personId,
 		}),
@@ -161,7 +163,12 @@ export async function postPackageAppRunConsent({
 			holder: 'website:package-app-run-consent',
 			env,
 			write: () =>
-				approvePackageAppRun(env.APP_DB, view.personId, view.packageId),
+				approvePackageAppRun(
+					env.APP_DB,
+					view.personId,
+					view.packageId,
+					view.appId,
+				),
 		})
 	}
 	// The resumed app opening or authorization may redirect across origins.

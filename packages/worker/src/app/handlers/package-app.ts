@@ -150,6 +150,7 @@ async function handleTaggedPackageAppRequest(
 			issuedAt: packageAppSession.issuedAt,
 			handle: packagePath.username,
 			kodyId: packagePath.kodyId,
+			packageAppId: packagePath.appId,
 			credential: packageAppSession.session.credential,
 		})
 		if (authorized.kind === 'ok') {
@@ -163,6 +164,7 @@ async function handleTaggedPackageAppRequest(
 					parsed: packageAppSession,
 					handle: packagePath.username,
 					kodyId: packagePath.kodyId,
+					packageAppId: packagePath.appId,
 				}),
 				...(authorized.agent ? { dispatch: { agent: true } } : {}),
 			})
