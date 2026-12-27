@@ -215,6 +215,9 @@ test('a stale login page keeps the current account until a new sign-in replaces 
 		await expect(other.getByTestId('account-username')).toContainText(
 			first.username,
 		)
+		// The server renders the username before the account page finishes
+		// loading. Let it hydrate before replacing this document again.
+		await waitForClientHydration(other)
 		expect(frame.isDetached()).toBe(false)
 		// Plain forms use the document endpoint. The landing page announces
 		// the successful switch even though the form had no client handler.
@@ -225,6 +228,7 @@ test('a stale login page keeps the current account until a new sign-in replaces 
 		})
 		expect(response.status()).toBe(303)
 		await other.goto(response.headers().location!)
+		await waitForClientHydration(other)
 		await expect(other.getByTestId('account-username')).toContainText(
 			second.username,
 		)
