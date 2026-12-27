@@ -1,9 +1,9 @@
 {
-	"commit": "16ab3cb5ec6b75ca4c2073a617a3cb70dca76330",
+	"commit": "02446dd642640c9b44e1aa1965e4b31caaeb6fb3",
 	"versions": {
 		"platform": "07cb9d3d-4921-4f1a-b766-dc09f597087d",
 		"runtime": "8848ba93-388a-4466-aea2-762d9a48f463",
-		"origin": "46ad1207-eefa-477f-8f23-6b8117bbf447"
+		"origin": "ba30434d-d513-476a-8633-6637a5acb335"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "1930f240d88a7af362c52e7e456435379f71bfc9:0527-hosted-oauth-scopes.sql",
