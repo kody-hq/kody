@@ -109,8 +109,14 @@ export function HostedMcpSetup(props: {
 					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : (
-						<Button type="button" onClick={props.onAdd} disabled={props.busy}>
-							{props.busy ? 'Adding…' : 'Add server'}
+						<Button
+							type="button"
+							onClick={props.onAdd}
+							disabled={props.busy}
+							pending={props.busy}
+							pendingLabel="Adding…"
+						>
+							Add server
 						</Button>
 					)}
 					<Button

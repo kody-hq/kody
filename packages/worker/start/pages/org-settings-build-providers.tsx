@@ -307,8 +307,10 @@ export function OrgSettingsBuildProviders({
 								},
 							)
 						}}
+						pending={unbind.isPending}
+						pendingLabel="Removing…"
 					>
-						{unbind.isPending ? 'Removing…' : 'Remove'}
+						Remove
 					</Button>
 				</DialogActions>
 			</Dialog>
@@ -565,16 +567,20 @@ function AddProviderDialog({
 							type="submit"
 							disabled={!approved || pending || Boolean(duplicate)}
 							data-testid="build-providers-bind"
+							pending={bind.isPending}
+							pendingLabel="Approving…"
 						>
-							{bind.isPending ? 'Approving…' : 'Approve provider'}
+							Approve provider
 						</Button>
 					) : (
 						<Button
 							type="submit"
 							disabled={!providerPackageId || pending || Boolean(duplicate)}
 							data-testid="build-providers-review-button"
+							pending={reviewMutation.isPending}
+							pendingLabel="Checking…"
 						>
-							{reviewMutation.isPending ? 'Checking…' : 'Review commit'}
+							Review commit
 						</Button>
 					)}
 				</DialogActions>

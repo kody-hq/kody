@@ -318,8 +318,10 @@ export function AutomationExecutionSettings(props: {
 						}
 						void save(execution)
 					}}
+					pending={saving}
+					pendingLabel="Saving…"
 				>
-					{saving ? 'Saving…' : 'Save'}
+					Save
 				</Button>
 				{setting.override ? (
 					<Button

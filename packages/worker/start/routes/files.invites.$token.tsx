@@ -62,8 +62,10 @@ function Page() {
 									setBusy(false)
 								}
 							}}
+							pending={busy}
+							pendingLabel="Accepting…"
 						>
-							{busy ? 'Accepting…' : 'Accept invitation'}
+							Accept invitation
 						</Button>
 					)}
 				</>

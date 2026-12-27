@@ -142,10 +142,10 @@ export function OrgSettingsCustomDomains({
 												'Custom domain status refreshed from Cloudflare.',
 											)
 										}
+										pending={sync.isPending && sync.variables.id === row.id}
+										pendingLabel="Syncing…"
 									>
-										{sync.isPending && sync.variables.id === row.id
-											? 'Syncing…'
-											: 'Sync'}
+										Sync
 									</Button>
 									<Button
 										type="button"
@@ -161,10 +161,10 @@ export function OrgSettingsCustomDomains({
 												'Custom domain removed.',
 											)
 										}
+										pending={remove.isPending && remove.variables.id === row.id}
+										pendingLabel="Removing…"
 									>
-										{remove.isPending && remove.variables.id === row.id
-											? 'Removing…'
-											: 'Remove'}
+										Remove
 									</Button>
 								</div>
 							</li>
@@ -249,8 +249,14 @@ export function OrgSettingsCustomDomains({
 						</Select>
 					</Field>
 					<div css={accountActionsCss}>
-						<Button type="submit" variant="primary" disabled={isPending}>
-							{add.isPending ? 'Adding…' : 'Add domain'}
+						<Button
+							type="submit"
+							variant="primary"
+							disabled={isPending}
+							pending={add.isPending}
+							pendingLabel="Adding…"
+						>
+							Add domain
 						</Button>
 					</div>
 				</form>

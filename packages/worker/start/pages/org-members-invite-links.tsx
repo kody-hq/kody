@@ -350,11 +350,13 @@ export function OrgMembersInviteLinks({
 											variant="ghost"
 											size="sm"
 											onClick={() => void revokeLink(link.id)}
+											pending={
+												revokeMutation.isPending &&
+												revokeMutation.variables?.linkId === link.id
+											}
+											pendingLabel="Revoking…"
 										>
-											{revokeMutation.isPending &&
-											revokeMutation.variables?.linkId === link.id
-												? 'Revoking…'
-												: 'Revoke'}
+											Revoke
 										</Button>
 									</Inline>
 								</li>

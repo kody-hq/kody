@@ -50,7 +50,9 @@ test('embedding wrapper batches texts through AI Gateway and falls back to direc
 				[
 					CAPABILITY_EMBEDDING_MODEL,
 					request,
-					{ gateway: { id: 'gateway-123' } },
+					{
+						gateway: { id: 'gateway-123', collectLog: false, skipCache: true },
+					},
 				],
 			],
 		],
@@ -61,7 +63,13 @@ test('embedding wrapper batches texts through AI Gateway and falls back to direc
 				[
 					CAPABILITY_EMBEDDING_MODEL,
 					request,
-					{ gateway: { id: 'stale-gateway' } },
+					{
+						gateway: {
+							id: 'stale-gateway',
+							collectLog: false,
+							skipCache: true,
+						},
+					},
 				],
 				[CAPABILITY_EMBEDDING_MODEL, request, undefined],
 			],
@@ -138,7 +146,7 @@ test('embedding wrapper reports direct Workers AI failures and mismatched rows o
 				throw new Error('workers ai unavailable')
 			},
 			['alpha'],
-			/workers ai unavailable/,
+			/ai-unavailable/,
 		],
 		[
 			async () => ({
@@ -160,6 +168,81 @@ test('embedding wrapper reports direct Workers AI failures and mismatched rows o
 		await expect(
 			embedTextsForVectorize(aiEnv(run), [...texts]),
 		).rejects.toThrow(error)
+	}
+})
+
+test('embedding diagnostics keep upstream messages and malformed response data out of warnings and errors', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-sample-text'
+	const fail = async (...args: Array<unknown>) => {
+		throw new Error(
+			args[2]
+				? 'Gateway authentication is required for ' + text
+				: 'Cannot embed ' + text,
+		)
+	}
+	await expect(
+		embedTextsForVectorize(aiEnv(fail, { AI_GATEWAY_ID: 'search' }), [text]),
+	).rejects.toThrow(
+		/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: ai-authentication-failed\. Direct error: ai-request-failed$/,
+	)
+	expect(warn).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('ai-authentication-failed'),
+	)
+	expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	warn.mockRestore()
+	await expect(embedTextsForVectorize(aiEnv(fail), [text])).rejects.toThrow(
+		/^Workers AI embedding request failed: ai-request-failed$/,
+	)
+	const malformed = aiEnv(async () => ({
+		data: [embeddingRow(1)],
+		shape: [1, text],
+	}))
+	await expect(embedTextsForVectorize(malformed, [text])).rejects.toThrow(
+		/^Workers AI embedding response shape mismatch: expected \[1, 384\]\.$/,
+	)
+})
+
+test('a malformed direct embedding preserves the gateway category and only local parser details', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-fallback-text'
+	const env = aiEnv(
+		async (...args) => {
+			if (args[2]) throw new Error('429: temporarily busy for ' + text)
+			return { data: [embeddingRow(1)], shape: [1, text] }
+		},
+		{ AI_GATEWAY_ID: 'search' },
+	)
+	await expect(embedTextsForVectorize(env, [text])).rejects.toThrow(
+		/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: ai-rate-limited\. Direct error: Workers AI embedding response shape mismatch: expected \[1, 384\]\.$/,
+	)
+	expect(warn).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('ai-rate-limited'),
+	)
+	expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	warn.mockRestore()
+})
+
+test('a malformed gateway embedding keeps safe row counts when the direct retry fails', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-gateway-text'
+	const env = aiEnv(
+		async (...args) => {
+			if (args[2]) return { data: [[text], [text]] }
+			throw new Error('503 unavailable for ' + text)
+		},
+		{ AI_GATEWAY_ID: 'search' },
+	)
+	try {
+		await expect(embedTextsForVectorize(env, [text])).rejects.toThrow(
+			/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: Workers AI embedding response row count mismatch: expected 1, received 2\. Direct error: ai-unavailable$/,
+		)
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining('row count mismatch: expected 1, received 2.'),
+		)
+		expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	} finally {
+		warn.mockRestore()
 	}
 })
 

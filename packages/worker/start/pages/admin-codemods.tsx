@@ -590,8 +590,10 @@ export function AdminCodemodsPage(props: {
 									type="submit"
 									disabled={!canMutate || !selectedCodemodId}
 									variant="primary"
+									pending={isRunning}
+									pendingLabel="Running…"
 								>
-									{isRunning ? 'Running…' : 'Run'}
+									Run
 								</Button>
 							)}
 							{isRunning ? (
@@ -602,8 +604,10 @@ export function AdminCodemodsPage(props: {
 										requestStop()
 									}}
 									variant="secondary"
+									pending={stopRequested}
+									pendingLabel="Stopping…"
 								>
-									{stopRequested ? 'Stopping…' : 'Stop'}
+									Stop
 								</Button>
 							) : null}
 							{liveRunId ? (

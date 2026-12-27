@@ -224,8 +224,14 @@ export function AccountMcpOauthClientsPage({
 								/>
 							</Field>
 							<div>
-								<Button type="submit" disabled={isBusy} variant="primary">
-									{isBusy ? 'Working…' : 'Create client'}
+								<Button
+									type="submit"
+									disabled={isBusy}
+									variant="primary"
+									pending={isBusy}
+									pendingLabel="Working…"
+								>
+									Create client
 								</Button>
 							</div>
 						</form>

@@ -98,8 +98,10 @@ export function AdminUserDestinationPanel({
 					type="submit"
 					disabled={mutation.isPending || !email.trim()}
 					variant="primary"
+					pending={mutation.isPending}
+					pendingLabel="Working…"
 				>
-					{mutation.isPending ? 'Working…' : 'Mark destination verified'}
+					Mark destination verified
 				</Button>
 			</form>
 		</AccountManagementPanel>

@@ -135,12 +135,10 @@ export function AdminAccountDeletionApprovalPage(props: {
 								disabled={!canApprove}
 								data-testid="admin-account-deletion-approve"
 								variant="danger"
+								pending={mutation.isPending}
+								pendingLabel="Deleting…"
 							>
-								{mutation.isPending
-									? 'Deleting…'
-									: resuming
-										? 'Resume cleanup'
-										: 'Approve'}
+								{resuming ? 'Resume cleanup' : 'Approve'}
 							</Button>
 						</div>
 					</form>

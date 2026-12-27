@@ -57,7 +57,7 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 
 The public connection details in `platform_hosted_mcp_choices` are independent
 of workspace settings, direct OAuth applications and onboarding recommendations.
-The migration seeds the ten existing listings. Subsequent updates are data
+The first directory migration seeded ten listings. Subsequent updates are data
 changes. Both operator capabilities require a site admin. The shared admin audit
 helper attempts to log each operation. A failed audit write does not undo a
 directory change. Confirm publication by reading back the current revision.
@@ -91,17 +91,21 @@ A null name or revision requires a database repair.
    or address fails. To withdraw or edit a listing, save a draft with the
    current revision. This leaves saved servers and grants intact.
 
-Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It offers to open a
-saved server when the stored directory identity, address, requested permissions
-and allowed tools match. Editing the provider label never changes that identity.
-A limited request never matches the default listing. The directory keeps the
-original scope order for review and a separate sorted set for uniqueness. Rows
-with inconsistent values are hidden until an administrator reviews and saves the
-draft. A name collision can use a separate local name while keeping the reviewed
-listing. Before adding a listed server, the website rechecks the address and
-revision, loads the permission list from D1 and rejects static credentials.
-Listing and publishing never contact a provider or grant access.
+Integrations reads published entries when the service list opens. Setup shows
+the requested permissions and allowed tools. The host rechecks the name, address
+and revision on add, takes the restrictions from D1 and rejects a bearer token.
+Publishing never contacts a provider or grants access.
+
+Reuse requires the same stored listing, address, permission set and tool set. A
+custom server or an older account without a stored listing stays separate, even
+at the same URL. Changing the label cannot change the stored listing. Setup
+offers an unused local name when needed. The server checks that name against
+workspace accounts before contacting a provider. If status is unavailable, setup
+cannot reuse a previous connection.
+
+The directory preserves the reviewed scope order and stores a sorted copy for
+uniqueness. An inconsistent row stays hidden until an administrator saves a
+corrected draft and publishes it again.
 
 Withdrawal blocks the next listing lookup. It does not cancel an add that passed
 its final check. Links from before the directory have no revision marker and can
@@ -118,19 +122,11 @@ JavaScript accessor returned by search may have a different spelling. An omitted
 list allows every current and future tool. Test a blocked operation against a
 local fixture before publishing the listing.
 
-The hub stores the selection under the new server ID before connecting.
-`addToolLimitedServer` can also take an OAuth scope request. Its separate RPC
-prevents a caller from silently creating an unrestricted connection on an older
-hub. The list follows the connection through reconnect, client changes, restarts
-and workspace transfer. Removing the server deletes its list. Changing either
-limit requires a new connection.
-
-The hub filters discovered tools before returning snapshots and checks the name
-again on every `callTool`, including package credentials. Invalid saved lists
-block every call. New or renamed tools stay unavailable until reviewed. Tool
-names cannot constrain arguments, guarantee behavior or narrow a provider grant.
-Avoid general dispatch tools when they could run unrelated operations. Check the
-provider consent separately and restrict **Usage** to reviewed code.
+A new connection is required to change a limit. Tool names cannot constrain
+arguments, guarantee behavior or narrow a provider grant. Avoid general dispatch
+tools when they could run unrelated operations. Check provider consent
+separately and restrict **Usage** to reviewed code. Before publishing, confirm
+that every serving Worker can load and apply the tool list.
 
 The migration copies every directory row into `platform_hosted_mcp_choices`.
 Previous deployments can still read the original table. Triggers reject writes
@@ -145,15 +141,18 @@ use the new one.
 ### Optional permissions on hosted servers
 
 The directory reads `oauth_scopes` from the listing. An older directory hides
-entries using this column. Check the enforcing hub before allowing custom or
-listed setup. The consent page shows requested names. Compare those with the
-provider's consent screen and test an actual operation with the intended
-account. Limit package access and verify revocation separately.
+entries that use this column. Custom setup can accept a list immediately, so
+deploy and verify the [enforcing hub](#saved-permission-limits) before enabling
+either path. Keep that platform version or a compatible successor even if setup
+rolls back. Withdrawing entries leaves existing grants active. Follow the
+[rollback procedure](../rollback.md#saved-mcp-permissions) for pending
+authorizations and transfers.
 
-An operational restart restores the saved request without reading tokens for the
-website. A new report can confirm the latest grant. Missing permission status
-cannot establish a match, including after a read failure. Setup checks names
-against the same workspace accounts again before contacting the provider.
+The consent page checks the pending URL and shows the requested permissions. A
+provider can present additional choices. Review its consent screen and check the
+actual operation with the intended account. Permission names alone cannot
+restrict tool discovery or prove what a tool does. Limit package access and
+verify revocation separately.
 
 ## OAuth flow
 
@@ -240,6 +239,48 @@ If a server's live identity lacks the owner org or authorizing person, the
 asks the user to reconnect instead of returning a new authorization URL. A
 [provider test](../../../packages/worker/src/mcp-client/client-id-metadata.node.test.ts)
 checks that this path leaves the stored grant intact.
+
+### Saved permission limits
+
+The workspace hub enforces two optional limits for the lifetime of a
+registration. The first deployment adds the hub methods alone. Confirm that
+deployment before connecting a caller to either method. See the
+[rollback procedure](../rollback.md#saved-mcp-permissions).
+
+- `addScopedServer` records the requested OAuth scopes. Where the provider
+  advertises them, the hub limits dynamic registration and the authorization URL
+  to that selection. A new grant must explicitly report a subset. A refresh can
+  narrow the grant or omit the scope field to retain the previous grant. An
+  invalid or broader response fails before the hub saves the token. Check the
+  grant at the provider if an exchange fails.
+- Only an authorization code exchange with a verified attempt and matching actor
+  can replace a grant. A reconnect can renew a token but cannot use an earlier
+  callback to broaden access. If the provider asks for an additional permission,
+  the existing grant and the new offer must cover the selection. The sealed
+  refresh record keeps the client, issuer when supplied and the latest approved
+  scopes together. A missing SDK token row can recover that grant without
+  guessing scopes or borrowing another client’s token.
+- `addToolLimitedServer` records exact, case-sensitive tool names. It can also
+  request an OAuth limit. The hub filters discovery and checks each call,
+  including calls from packages. A corrupt tool list permits no tools. New
+  provider tools stay hidden until explicitly selected on a new connection. Tool
+  names cannot restrict the arguments or side effects of an allowed tool.
+- A reconnect can replace the SDK connection for the same registration. Pending
+  calls recheck the registration and tool list before dispatch. Removing the
+  server and adding another under the same ID invalidates them. Registration
+  cannot overwrite a staged transfer. A failed registration drops its new limits
+  only when the SDK did not save a server row.
+- A hub status field set to `null` confirms no corresponding limit. An absent
+  field means the limit is unknown. An operational restart restores the saved
+  request without reading tokens for the website. Cold status cannot confirm a
+  current grant. Approving a sign-in or looking at a tool list alone cannot
+  establish the permissions the authorization server actually returned.
+
+Transfers include an explicit declaration of both limits alongside the stored
+values. The receiving hub verifies them before staging, on a repeated stage and
+before activation. An older export with no declaration requires a retry with a
+compatible sender. A transfer already staged before the first release can finish
+only if neither limit is present.
 
 ### Pre-registered OAuth clients
 

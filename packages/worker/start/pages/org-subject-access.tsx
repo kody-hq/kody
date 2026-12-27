@@ -731,8 +731,10 @@ function GrantAccessCell({
 										),
 									})
 								}
+								pending={change.isPending}
+								pendingLabel="Saving…"
 							>
-								{change.isPending ? 'Saving…' : 'Save permissions'}
+								Save permissions
 							</Button>
 						</DialogActions>
 					</Dialog>

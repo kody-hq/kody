@@ -283,6 +283,7 @@ test('unavailable permissions never prove a hosted server is unrestricted', () =
 		{ oauthScopes: undefined, allowedTools: null },
 		{ oauthScopes: null, allowedTools: undefined },
 		{ oauthScopes: null, allowedTools: ['list'] },
+		{ oauthScopes: { requested: ['lists:read'] }, allowedTools: null },
 		{ oauthScopes: undefined, allowedTools: undefined },
 	]) {
 		expect(
@@ -313,4 +314,25 @@ test('the workspace suggestion reserves OAuth names and hidden aliases without r
 		existingId: saved.id,
 		alternateName: undefined,
 	})
+})
+
+test('a failed status refresh cannot reuse a previously matching server', () => {
+	const request = { ...preset, oauthScopes: ['lists:read'] }
+	const current = {
+		...saved,
+		name: preset.name,
+		oauthScopes: { requested: request.oauthScopes },
+	}
+	expect(resolveHostedMcpSetup(request, request, [current])?.existingId).toBe(
+		saved.id,
+	)
+	expect(
+		resolveHostedMcpSetup(request, request, [current], {
+			statusUnavailable: true,
+		}),
+	).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
+	expect(
+		resolveHostedMcpSetup(preset, preset, [saved], { statusUnavailable: true })
+			?.existingId,
+	).toBeNull()
 })

@@ -343,8 +343,10 @@ export function AccountPasskeysPage({
 								disabled={isBusy}
 								variant="primary"
 								onClick={handleRegisterPasskey}
+								pending={isBusy}
+								pendingLabel="Working..."
 							>
-								{isBusy ? 'Working...' : 'Register a passkey'}
+								Register a passkey
 							</Button>
 						</div>
 					</section>

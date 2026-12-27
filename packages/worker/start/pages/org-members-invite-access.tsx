@@ -298,8 +298,14 @@ export function PendingInviteAccess({
 				) : null}
 			</Stack>
 			<Inline>
-				<Button type="submit" size="sm" disabled={locked || mutation.isPending}>
-					{mutation.isPending ? 'Saving…' : 'Save changes'}
+				<Button
+					type="submit"
+					size="sm"
+					disabled={locked || mutation.isPending}
+					pending={mutation.isPending}
+					pendingLabel="Saving…"
+				>
+					Save changes
 				</Button>
 				<Button
 					type="button"

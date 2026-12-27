@@ -79,6 +79,7 @@ export function resolveHostedMcpSetup(
 		oauthScopes?: { requested: Array<string> } | null
 		allowedTools?: Array<string> | null
 	}>,
+	options?: { statusUnavailable: boolean },
 ) {
 	if (
 		!preset ||
@@ -94,6 +95,7 @@ export function resolveHostedMcpSetup(
 	const toolKey = hostedMcpPermissionKey(preset.allowedTools)
 	const existing = servers.find(
 		(item) =>
+			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
 			// Only explicit nulls prove no limit. An absent status is unknown
