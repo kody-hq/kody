@@ -1,13 +1,12 @@
+// Load the subscription double before the sign-in service.
+import {
+	emit,
+	harness,
+	signInFixture,
+} from '#worker/test-support/connection-sign-in.ts'
 import { drainDeviceNotifications } from './device-notifications.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, test, vi } from 'vitest'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { expect, test, vi } from 'vitest'
 import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
 	persistConnectOauthTokens,
 	type PersistConnectOauthTokensInput,
@@ -30,80 +29,12 @@ import {
 	upsertPlatformOauthApp,
 	getPlatformOauthAppClientSecret,
 } from './platform-apps.ts'
-import {
-	getJoinedIntegrationByName,
-	readIntegrationConnectTarget,
-} from './repo.ts'
+import * as repo from './repo.ts'
 import * as service from './service.ts'
 import {
 	deviceCompletionKey,
 	readDeviceCompletion,
 } from './device-completion.ts'
-import type * as Subscriptions from './package-subscriptions.ts'
-
-const emit = vi.hoisted(() => vi.fn(async () => []))
-vi.mock('./package-subscriptions.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof Subscriptions>()),
-	dispatchIntegrationAuthSucceededSubscriptionEvents: emit,
-}))
-afterEach(() => {
-	vi.unstubAllGlobals()
-	vi.restoreAllMocks()
-	emit.mockClear()
-})
-
-function harness() {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
-	const env = {
-		APP_DB: db,
-		OAUTH_KV: createMemoryKvNamespace().kv,
-		AUDIT_DB: createAuditTestDb(),
-		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-	} as unknown as Env
-	const request = sessionRequestContext('test-person')
-	const mcpUser = {
-		userId: personIdFromStored('test-person'),
-		email: 'test@example.org',
-		displayName: 'Tester',
-	}
-	const name = 'test-mail'
-	const connection = { env, userId: request.org.id, name }
-	const input: PersistConnectOauthTokensInput = {
-		env,
-		request,
-		mcpUser,
-		provider: name,
-		platformApp: null,
-		tokenUrl: 'https://account.example.org/token',
-		apiBaseUrl: 'https://api.example.org',
-		authorizeUrl: 'https://account.example.org/authorize',
-		deviceAuthorizationUrl: null,
-		flow: 'confidential',
-		usePkce: true,
-		clientId: 'current-client',
-		clientSecret: 'test-current-secret',
-		tokenExchangeStyle: null,
-		allowedHosts: ['api.example.org', 'account.example.org'],
-		scopes: ['mail.read'],
-		scopeSeparator: ' ',
-		extraAuthorizeParams: {},
-		tokenRecord: {
-			access_token: 'current-access',
-			refresh_token: 'current-refresh',
-			scope: 'mail.read',
-		},
-	}
-	const snapshot = () => ({
-		apps: sqlite.prepare('SELECT * FROM user_oauth_apps ORDER BY slug').all(),
-		connections: sqlite
-			.prepare('SELECT * FROM user_integrations ORDER BY name')
-			.all(),
-	})
-	return { sqlite, db, input, connection, snapshot }
-}
-
 test.each([
 	['draft', 'lookup'],
 	['published', 'lookup'],
@@ -606,7 +537,7 @@ test.each([
 			{ oauth_grant_version: reconnect ? 2 : 1 },
 		])
 		await expect(
-			getJoinedIntegrationByName({
+			repo.getJoinedIntegrationByName({
 				db,
 				userId: connection.userId,
 				name: connection.name,
@@ -879,7 +810,7 @@ test.each([
 test('a stale device approval is terminal even if the old KV entry is observed again', async () => {
 	const { db, input, connection, snapshot } = harness()
 	await persistConnectOauthTokens(input)
-	const before = await readIntegrationConnectTarget({
+	const before = await repo.readIntegrationConnectTarget({
 		db,
 		userId: connection.userId,
 		name: connection.name,
@@ -974,7 +905,7 @@ test('a device-only settings edit keeps the requested scopes unless explicitly c
 	expect(snapshot().connections[0]?.scopes_json).toBe('[]')
 })
 
-test('a lost reconnect response leaves one replacement audit and one success notification', async () => {
+test('a lost device reconnect response preserves the app edit, replacement audit and one notification', async () => {
 	const { input, db, sqlite, snapshot } = harness()
 	await persistConnectOauthTokens(input)
 	const previous = snapshot().connections[0]
@@ -998,31 +929,41 @@ test('a lost reconnect response leaves one replacement audit and one success not
 			}),
 		}),
 	)
-	const rows = sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all()
-	expect(rows).toHaveLength(1)
-	const audit = JSON.parse(String(rows[0]?.payload_json)) as {
-		detailsJson: string
+	const pendingAudits = () =>
+		sqlite
+			.prepare(
+				"SELECT payload_json FROM org_audit_outbox ORDER BY json_extract(payload_json, '$.action')",
+			)
+			.all()
+	const rows = pendingAudits()
+	expect(rows).toHaveLength(2)
+	// This reconnect also adds a device authorization URL to the browser app.
+	for (const [index, action, field] of [
+		[0, 'credential.details_updated', 'config'],
+		[1, 'credential.value_replaced', 'value'],
+	] as const) {
+		const audit = JSON.parse(String(rows[index]?.payload_json)) as {
+			detailsJson: string
+		}
+		expect(audit).toMatchObject({
+			action,
+			orgId: handle.userId,
+			resourceId: previous?.id,
+		})
+		expect(JSON.parse(audit.detailsJson)).toEqual({
+			fields: [field],
+			credentialKind: 'integration',
+			name: input.provider,
+		})
 	}
-	expect(audit).toMatchObject({
-		action: 'credential.value_replaced',
-		orgId: handle.userId,
-		resourceId: previous?.id,
-	})
-	expect(JSON.parse(audit.detailsJson)).toEqual({
-		fields: ['value'],
-		credentialKind: 'integration',
-		name: input.provider,
-	})
 	expect(JSON.stringify(rows)).not.toContain('late-token')
 	await storeDevicePendingSession({ ...handle, session: approved })
 	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 	expect(emit).toHaveBeenCalledTimes(1)
-	expect(
-		sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all(),
-	).toEqual(rows)
+	expect(pendingAudits()).toEqual(rows)
 	expect(snapshot().connections[0]?.oauth_grant_version).toBe(2)
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
-		delivered: 1,
+		delivered: 2,
 		remaining: 0,
 	})
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
@@ -1061,10 +1002,159 @@ test('a failed replacement audit rolls back the grant and receipt together', asy
 	expect(emit).toHaveBeenCalledTimes(1)
 })
 
-test.each(['device', 'browser'])(
-	'%s approval still publishes success if the first post-commit connection read fails',
+test.each([
+	['browser', 'created'],
+	['platform', 'created'],
+	['browser', 'details_updated'],
+	['platform', 'details_updated'],
+] as const)(
+	'%s sign-in rolls back a failed credential.%s enqueue with the grant and receipt',
+	async (kind, action) => {
+		const { input, sqlite, snapshot, audits, connection } =
+			await signInFixture(kind)
+		if (action === 'details_updated') {
+			await persistConnectOauthTokens(input)
+			input.scopes = ['mail.write']
+			input.tokenRecord = { access_token: 'changed', scope: 'mail.write' }
+		}
+		const before = snapshot()
+		const priorAudits = await audits()
+		if (kind === 'platform') {
+			sqlite
+				.prepare(
+					"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+				)
+				.run(connection.userId)
+			input.browserAttemptId = 'save-attempt'
+			input.platformAccess = {
+				orgId: connection.userId,
+				actorId: input.mcpUser.userId,
+				name: input.provider,
+				credentialId: before.connections[0]
+					? String(before.connections[0].id)
+					: null,
+				role: null,
+				epoch: 0,
+				validUntil: null,
+			}
+		}
+		emit.mockClear()
+		sqlite.exec(`CREATE TRIGGER stop_audit BEFORE INSERT ON org_audit_outbox
+			WHEN json_extract(NEW.payload_json,'$.action')='credential.${action}'
+			BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;`)
+		await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+			'audit unavailable',
+		)
+		expect(snapshot()).toEqual(before)
+		expect(await audits()).toEqual(priorAudits)
+		expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+		expect(
+			sqlite
+				.prepare(
+					"SELECT code_hash FROM oauth_authorization_code_claims WHERE claim_id='browser-saved'",
+				)
+				.all(),
+		).toEqual([])
+		expect(emit).not.toHaveBeenCalled()
+		sqlite.exec('DROP TRIGGER stop_audit')
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+		})
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await audits()).map(({ action }) => action)).toEqual(
+			action === 'created'
+				? ['credential.created']
+				: [
+						'credential.created',
+						'credential.details_updated',
+						'credential.value_replaced',
+					],
+		)
+	},
+)
+
+test.each(['browser', 'platform'] as const)(
+	'%s sign-in confirms an app switch when removing the old app fails',
 	async (kind) => {
-		const { input, db } = harness()
+		const { input, sqlite, connection, snapshot, audits } =
+			await signInFixture(kind)
+		await persistConnectOauthTokens({
+			...input,
+			platformApp: null,
+			clientId: 'original-client',
+			tokenRecord: { access_token: 'original' },
+		})
+		const id = snapshot().connections[0]?.id
+		if (kind === 'browser') {
+			// An existing matching client makes this a switch, not an in-place edit.
+			await persistConnectOauthTokens({ ...input, provider: 'second-account' })
+			input.appSlug = 'second-account'
+		}
+		emit.mockClear()
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		if (kind === 'platform') {
+			vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+				new Error('cleanup lookup unavailable'),
+			)
+		} else {
+			sqlite.exec(`CREATE TRIGGER stop_cleanup BEFORE DELETE ON user_oauth_apps
+				BEGIN SELECT RAISE(ABORT,'cleanup unavailable'); END;`)
+		}
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+			integrationName: input.provider,
+		})
+		expect(info).toHaveBeenCalledWith(
+			expect.stringContaining('connect-oauth-cleanup-previous-app'),
+		)
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+			'current-access',
+		)
+		expect(snapshot().connections).toContainEqual(
+			expect.objectContaining({
+				id,
+				app_slug: kind === 'browser' ? 'second-account' : null,
+				platform_app_slug: kind === 'platform' ? 'mail' : null,
+				oauth_grant_version: 2,
+			}),
+		)
+		expect(
+			(await audits()).filter((row) => row.id === id).map((row) => row.action),
+		).toEqual([
+			'credential.created',
+			'credential.details_updated',
+			'credential.value_replaced',
+		])
+	},
+)
+
+test('a settings edit still reports an unsuccessful app cleanup', async () => {
+	const { input, connection } = await signInFixture('platform')
+	await persistConnectOauthTokens({ ...input, platformApp: null })
+	vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+		new Error('cleanup lookup unavailable'),
+	)
+	await expect(
+		service.upsertPlatformIntegration({
+			...connection,
+			platformAppSlug: 'mail',
+			scopes: input.scopes,
+			audit: null,
+		}),
+	).rejects.toThrow('cleanup lookup unavailable')
+})
+
+test.each([
+	['device', 'throws'],
+	['browser', 'throws'],
+	['browser', 'returns null'],
+	['platform', 'throws'],
+	['platform', 'returns null'],
+] as const)(
+	'%s approval and audit survive when the optional connection lookup %s',
+	async (kind, failure) => {
+		const { input, db, snapshot, audits } = await signInFixture(kind)
 		const device = kind === 'device' ? await prepareDevice(input) : null
 		if (device)
 			await storeDevicePendingSession({
@@ -1072,32 +1162,71 @@ test.each(['device', 'browser'])(
 				session: device.approved,
 			})
 		const batch = db.batch.bind(db)
-		const prepare = db.prepare.bind(db)
-		let unavailable = false
+		const failRead = vi.fn(async () => {
+			if (failure === 'throws')
+				throw new Error('post-commit lookup unavailable')
+			return null
+		})
 		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
 			const results = await batch(statements)
-			unavailable = true
+			vi.spyOn(repo, 'getJoinedIntegrationByName').mockImplementationOnce(
+				failRead,
+			)
 			return results
-		})
-		vi.spyOn(db, 'prepare').mockImplementation((query) => {
-			if (unavailable && query.includes('i.id AS connection_id')) {
-				unavailable = false
-				throw new Error('post-commit lookup unavailable')
-			}
-			return prepare(query)
 		})
 		if (device) {
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 		} else {
-			await expect(persistConnectOauthTokens(input)).rejects.toThrow(
-				'post-commit lookup unavailable',
-			)
+			await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+				ok: true,
+				integrationName: input.provider,
+				refreshTokenSaved: true,
+				scopeGrant: { requested: input.scopes, granted: input.scopes },
+			})
 		}
-		expect(unavailable).toBe(false)
+		// Device delivery uses its receipt directly. Only browsers look up event metadata.
+		expect(failRead).toHaveBeenCalledTimes(device ? 0 : 1)
+		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 1 }])
 		expect(emit).toHaveBeenCalledTimes(1)
+		expect(await audits()).toEqual([
+			{
+				action: 'credential.created',
+				id: snapshot().connections[0]?.id,
+				details: {
+					fields: [],
+					credentialKind: 'integration',
+					name: input.provider,
+				},
+			},
+		])
 	},
 )
+
+test('a browser write with no commit acknowledgement cannot claim success', async () => {
+	const { input, db, snapshot, audits } = await signInFixture('browser')
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'batch response unavailable',
+	)
+	expect(snapshot().connections).toHaveLength(1)
+	expect(emit).not.toHaveBeenCalled()
+	expect(await audits()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	expect(await audits()).toEqual([
+		expect.objectContaining({
+			action: 'credential.created',
+			id: snapshot().connections[0]?.id,
+		}),
+	])
+})
 
 test('a retry of a pending success reuses the event ID and timestamp without another grant', async () => {
 	const { input, db, snapshot } = harness()

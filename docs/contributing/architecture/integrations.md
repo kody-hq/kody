@@ -262,13 +262,21 @@ workspace apps, pinned connections and older tabs using published built-ins. The
 snapshot before exchange. Device sign-ins take it when authorization starts.
 Pinned connections use the same provider scope check as other sign-ins.
 
-One D1 batch saves app changes, connection settings and the encrypted grant.
-When an audited sign-in replaces an access token, the same batch adds the
-replacement event to the organization audit outbox. An existing connection must
-still match the snapshot's identity, grant version, app references, requested
-scopes, hosts, account label and description. The guard also checks member
-ownership where applicable. A new connection requires the name to remain
-available.
+One D1 batch saves app changes, connection settings and the encrypted grant. For
+built-in and workspace-managed sign-ins, the batch also queues the credential
+creation or changed fields in the organization audit outbox. A token replacement
+has its own event. The
+[sign-in transaction](../../../packages/worker/src/integrations/repo.ts)
+compares the guarded snapshot with the fields it writes. A new connection and
+its audit share a host-generated UUID.
+[An enqueue failure](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
+rolls back the grant and any completion receipt. If delivery to the audit
+database fails, the scheduled drain retries the queued events.
+
+An existing connection must still match the snapshot's identity, grant version,
+app references, requested scopes, hosts, account label and description. The
+guard also checks member ownership where applicable. A new connection requires
+the name to remain available.
 
 A website sign-in authorized to reuse a workspace app keeps the approved app and
 connection snapshot through the provider check. It cannot create, edit or remove
@@ -454,10 +462,18 @@ code, stores token ciphertext and saves the connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- Browser sign-in captures the credential ID inside the save transaction.
-  Ordinary browser sign-ins attempt notification even if the account details are
-  unavailable. A later connection with the same name cannot receive the earlier
-  event or a member's creator grant.
+- Browser sign-in confirms the saved credential ID and returns the grant summary
+  from the approved sign-in. When creating a workspace connection, Kody saves
+  any eligible creator access and queues the audits in the same transaction.
+  Reconnecting never restores revoked creator access. If the database response
+  is lost, the host cannot confirm success even if the save committed. For a
+  built-in app, use **Check sign-in** before restarting.
+- After a confirmed save, Kody looks up optional notification details. A later
+  connection with the same name cannot receive the earlier event. When switching
+  apps, Kody also checks whether any connections still use the old workspace app
+  before removing it. A failed check or removal is logged and may leave the old
+  app in place. Neither cleanup nor the notification lookup can undo the
+  confirmed sign-in.
 - When a member connects their own account through an organization's app, the
   pinned connection must still match the saved ID. Kody checks live membership
   and the creator grant before notifying packages. A failed lookup or audit
