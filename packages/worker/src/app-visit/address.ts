@@ -1,10 +1,12 @@
 /**
  * Where an app lives, from the address a person or agent has in hand: an
- * `@org/app` name or the app's hosted URL. The address names the owning org,
+ * `@org/app` name (`@org/app@admin` for a named app of the package) or the
+ * app's hosted URL. The address names the owning org,
  * so a lookup never depends on the org the caller's connection is bound to.
  */
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { resolveVerifiedCustomHostnameIfEnabled } from '#app/package-app-origin.ts'
+import { parsePackageAppMountSegment } from '@kody-internal/shared/public-urls.ts'
 import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import {
@@ -15,6 +17,8 @@ import {
 export type AppAddress = {
 	ownerHandle: string
 	appSlug: string
+	/** The named app of the package; omitted or null is its primary app. */
+	appId?: string | null
 	/** Path and query after the app's mount, when the address carried one. */
 	path: string | null
 	/**
@@ -28,7 +32,7 @@ const appNamePattern = /^@([^/\s?#]+)\/([^/\s?#]+)([/?#].*)?$/
 
 function invalidAddress(address: string) {
 	return new McpCallerError(
-		`"${address}" is not an app address. Pass the app as @org/app or its hosted URL (appList returns both).`,
+		`"${address}" is not an app address. Pass the app as @org/app, @org/app@name for a named app of the package, or its hosted URL (appList returns both).`,
 	)
 }
 
@@ -46,10 +50,13 @@ export async function resolveAppAddress(input: {
 	const address = input.address.trim()
 	const named = appNamePattern.exec(address)
 	if (named) {
-		const [, ownerHandle = '', appSlug = '', rest = ''] = named
+		const [, ownerHandle = '', leaf = '', rest = ''] = named
+		const segment = parsePackageAppMountSegment(leaf)
+		if (!segment) throw invalidAddress(address)
 		return {
 			ownerHandle,
-			appSlug,
+			appSlug: segment.kodyId,
+			appId: segment.appId,
 			path: rest ? (rest.startsWith('/') ? rest : `/${rest}`) : null,
 		}
 	}
@@ -68,6 +75,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: host.username,
 			appSlug: host.kodyId,
+			appId: host.appId,
 			path: withSearch(url.pathname, url),
 		}
 	}
@@ -88,6 +96,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: parsed.username,
 			appSlug: parsed.kodyId,
+			appId: parsed.appId ?? null,
 			path: withSearch(parsed.restPath, url),
 		}
 	}
@@ -108,6 +117,7 @@ export async function resolveAppAddress(input: {
 			return {
 				ownerHandle: parsed.username,
 				appSlug: parsed.kodyId,
+				appId: parsed.appId ?? null,
 				path: withSearch(parsed.restPath, url),
 				customMount: {
 					baseUrl: `${url.origin}${mountPath.replace(/\/$/, '')}`,
@@ -119,6 +129,7 @@ export async function resolveAppAddress(input: {
 			return {
 				ownerHandle: custom.username,
 				appSlug: custom.kodyId,
+				appId: custom.appId,
 				path: withSearch(url.pathname, url),
 				customMount: { baseUrl: url.origin, mount: 'custom-hostname' },
 			}
@@ -132,12 +143,19 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: parsed.username,
 			appSlug: parsed.kodyId,
+			appId: parsed.appId ?? null,
 			path: withSearch(parsed.restPath, url),
 		}
 	}
 	const page = onKody ? appNamePattern.exec(url.pathname.slice(1)) : null
-	if (page) {
-		return { ownerHandle: page[1] ?? '', appSlug: page[2] ?? '', path: null }
+	const pageSegment = page ? parsePackageAppMountSegment(page[2] ?? '') : null
+	if (page && pageSegment) {
+		return {
+			ownerHandle: page[1] ?? '',
+			appSlug: pageSegment.kodyId,
+			appId: pageSegment.appId,
+			path: null,
+		}
 	}
 	throw invalidAddress(address)
 }
