@@ -55,9 +55,9 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 
 ## Provider-hosted tools in Integrations
 
-The public connection details in `platform_hosted_mcp` are independent of
-workspace settings, direct OAuth applications and onboarding recommendations.
-The migration seeds the ten existing listings. Subsequent updates are data
+The public connection details in `platform_hosted_mcp_choices` are independent
+of workspace settings, direct OAuth applications and onboarding recommendations.
+The first directory migration seeded ten listings. Subsequent updates are data
 changes. Both operator capabilities require a site admin. The shared admin audit
 helper attempts to log each operation. A failed audit write does not undo a
 directory change. Confirm publication by reading back the current revision.
@@ -76,33 +76,68 @@ A null name or revision requires a database repair.
    risks in the description. Keep credentials, signed URLs and
    workspace-specific data out of this table. For providers that report granted
    scopes, set the optional `oauthScopes` list and explain the requested actions
-   in the description.
+   in the description. Set `allowedTools` to limit what Kody can call through
+   this connection. One address can have multiple listings with different
+   permission or tool sets. Give each product or access level its own name and
+   label. Reordering names cannot create a new choice.
 2. Confirm distribution rights. In an isolated workspace, add the exact address
-   as a custom server with the same `oauthScopes` in `mcpServerAdd`. Restrict
-   **Usage** to the reviewed package. Check cancellation, consent, an actual
-   task with synthetic data, removal and provider revocation. A tool list alone
-   cannot verify access.
+   as a custom server with the same `oauthScopes` and `allowedTools` in
+   `mcpServerAdd`. Restrict **Usage** to the reviewed package. Check
+   cancellation, consent, an actual task with synthetic data, removal and
+   provider revocation. A tool list alone cannot verify access.
 3. Read back the draft. Send the same fields, including the exact permission
    list in the same order, with `visibility: "published"` and `expectedRevision`
    set to the draft revision. A stale revision or a change to the reviewed text
    or address fails. To withdraw or edit a listing, save a draft with the
    current revision. This leaves saved servers and grants intact.
 
-Integrations reads published entries when the service list opens. Setup checks
-the name, address and revision again on add. Reuse requires the same stored
-directory identity, endpoint and requested permissions. An editable provider
-label cannot identify a reviewed connection. A custom server or an older account
-without a stored listing stays separate, even at the same URL. Offer an unused
-local name when needed. The server checks the new name against workspace
-accounts before contacting a provider. A failed status read leaves the saved
-permissions unknown. Setup shows the requested permissions before the user adds
-the server. The host loads permissions from D1 and rejects a bearer token for a
-reviewed listing. Publishing never contacts a provider or grants access.
+Integrations reads published entries when the service list opens. Setup shows
+the requested permissions and allowed tools. The host rechecks the name, address
+and revision on add, takes the restrictions from D1 and rejects a bearer token.
+Publishing never contacts a provider or grants access.
+
+Reuse requires the same stored listing, address, permission set and tool set. A
+custom server or an older account without a stored listing stays separate, even
+at the same URL. Changing the label cannot change the stored listing. Setup
+offers an unused local name when needed. The server checks that name against
+workspace accounts before contacting a provider. If status is unavailable, setup
+cannot reuse a previous connection.
+
+The directory preserves the reviewed scope order and stores a sorted copy for
+uniqueness. An inconsistent row stays hidden until an administrator saves a
+corrected draft and publishes it again.
 
 Withdrawal blocks the next listing lookup. It does not cancel an add that passed
 its final check. Links from before the directory have no revision marker and can
 still open custom setup. A rollback to the compiled list can restore withdrawn
 choices. Check the target version before rolling back a withdrawal.
+
+### Tool limits on a connection
+
+Use the smallest set of exact tool names that covers the workflow. The list
+accepts 1–80 distinct, case-sensitive MCP names, up to 128 characters each and
+4,000 characters with separators. It is stored in sorted order in the directory.
+Copy the original names from the server’s `tools` in `mcpServerList`. The
+JavaScript accessor returned by search may have a different spelling. An omitted
+list allows every current and future tool. Test a blocked operation against a
+local fixture before publishing the listing.
+
+A new connection is required to change a limit. Tool names cannot constrain
+arguments, guarantee behavior or narrow a provider grant. Avoid general dispatch
+tools when they could run unrelated operations. Check provider consent
+separately and restrict **Usage** to reviewed code. Before publishing, confirm
+that every serving Worker can load and apply the tool list.
+
+The migration copies every directory row into `platform_hosted_mcp_choices`.
+Previous deployments can still read the original table. Triggers reject writes
+from the older application. Saving a replacement hides the original listing from
+those readers in the same transaction. Only the new directory can offer new or
+changed choices. During rollback, pause edits and keep the enforcing platform
+version. Hiding a listing leaves saved connections active. Follow
+[the rollback procedure](../rollback.md#saved-mcp-permissions) for interrupted
+sign-ins and transfers. Keep both tables until all serving and rollback versions
+use the new one. [Issue #7035](https://github.com/kody-hq/kody/issues/7035)
+tracks the checks required to retire the original table and its triggers.
 
 ### Optional permissions on hosted servers
 

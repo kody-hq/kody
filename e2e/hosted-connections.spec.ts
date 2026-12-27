@@ -117,6 +117,101 @@ test('a name conflict keeps the reviewed provider and leaves the custom server a
 	).toBeVisible()
 })
 
+test('one hosted address can offer independent products and permission levels', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const suffix = crypto.randomUUID().slice(0, 8)
+	const username = 'permissions-' + suffix
+	const user = await seedE2eUser({ username, email: username + '@example.org' })
+	await login({ ...user, mode: 'login' })
+	const org = '/@' + username + '/-'
+	const url = 'https://suite-' + suffix + '.example.com/mcp'
+	const name = 'suite-' + suffix
+	const read = name + '-read'
+	const id = crypto.randomUUID()
+	const customId = crypto.randomUUID()
+	const suiteSetup =
+		org +
+		'/mcp-servers/new?name=' +
+		name +
+		'&url=' +
+		encodeURIComponent(url) +
+		'&listing=1'
+	executeE2eD1Command(`INSERT INTO platform_hosted_mcp_choices(name,label,url,description,visibility,oauth_scopes,scope_set,tool_set) VALUES
+	('${name}', 'Suite ${suffix}', '${url}', 'Choose a workspace and check all permissions.', 'published', NULL, '', ''),
+	('${read}', 'Videos ${suffix}', '${url}', 'View your Library folders.', 'published', 'videos:read account', 'account videos:read', 'list_folders');
+	INSERT INTO mcp_server_settings(id,user_id,name,provider,url,enabled)
+	SELECT '${customId}',id,'${name}','${name}','${url}',0 FROM orgs WHERE slug='${username}';`)
+	try {
+		await page.setViewportSize({ width: 390, height: 844 })
+		await page.goto(org + '/credentials/new')
+		await waitForClientHydration(page)
+		const picker = page.getByRole('region', { name: 'Choose a service' })
+		await picker.getByRole('searchbox', { name: 'Find a service' }).fill(suffix)
+		const suite = picker.getByRole('link', {
+			name: new RegExp('Connect Suite ' + suffix),
+		})
+		const videos = picker.getByRole('link', {
+			name: new RegExp('Connect Videos ' + suffix),
+		})
+		await expect(suite).toHaveAttribute('href', suiteSetup)
+		await expect(videos).toHaveAttribute(
+			'href',
+			org +
+				'/mcp-servers/new?name=' +
+				read +
+				'&url=' +
+				encodeURIComponent(url) +
+				'&listing=1',
+		)
+		await videos.click()
+		await expect(
+			page.getByRole('button', { name: 'Add server', exact: true }),
+		).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
+		await page.getByText('Requested permissions', { exact: true }).click()
+		await expect(page.getByText('videos:read', { exact: true })).toBeVisible()
+		await expect(page.getByText('account', { exact: true })).toBeVisible()
+		await page.getByText('Tools allowed in Kody (1)', { exact: true }).click()
+		await expect(page.getByText('list_folders', { exact: true })).toBeVisible()
+		await expect(page.getByText(/provider may grant more access/)).toBeVisible()
+		await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+		await expect
+			.poll(() =>
+				page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+			)
+			.toBe(true)
+		// An identical custom name, provider, URL and permissions do not prove review.
+		await page.goto(suiteSetup)
+		await waitForClientHydration(page)
+		await expect(
+			page.getByText('Authorize ' + name + '-2', { exact: true }),
+		).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Add server', exact: true }),
+		).toBeVisible()
+		executeE2eD1Command(`INSERT INTO mcp_server_settings(id,user_id,name,provider,hosted_listing,url,enabled)
+		SELECT '${id}',id,'local-suite','${name}','${name}','${url}',0 FROM orgs WHERE slug='${username}';`)
+		await page.reload()
+		await waitForClientHydration(page)
+		// The listing identity alone does not supply a permission report.
+		await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
+		await expect(page.getByText(/Tools allowed in Kody/)).toHaveCount(0)
+		await expect(
+			page.getByText('Requested permissions', { exact: true }),
+		).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Add server', exact: true }),
+		).toBeEnabled()
+	} finally {
+		executeE2eD1Command(`DELETE FROM mcp_server_settings WHERE id IN ('${id}','${customId}');
+		DELETE FROM platform_hosted_mcp_choices WHERE name IN ('${name}','${read}');`)
+	}
+})
+
 test('hosted setup avoids OAuth aliases and never opens a server without a permission report', async ({
 	page,
 	seedE2eUser,
@@ -161,14 +256,14 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 	const notice =
 		'Selecting a workspace also grants changes to project deadlines.'
 	const setup = `${org}/mcp-servers/new?name=${name}&url=${encodeURIComponent(url)}`
-	executeE2eD1Command(`INSERT INTO platform_hosted_mcp (name, label, url, description)
+	executeE2eD1Command(`INSERT INTO platform_hosted_mcp_choices (name, label, url, description)
 		VALUES ('${name}', '${label}', '${url}', '${notice}')`)
 	try {
 		await page.goto(setup)
 		await waitForClientHydration(page)
 		await expect(page.getByLabel('Server URL')).toHaveValue(url)
 		executeE2eD1Command(
-			`UPDATE platform_hosted_mcp SET visibility='published', revision=revision+1 WHERE name='${name}'`,
+			`UPDATE platform_hosted_mcp_choices SET visibility='published', revision=revision+1 WHERE name='${name}'`,
 		)
 		await page.setViewportSize({ width: 390, height: 844 })
 		await page.goto(`${org}/integrations?q=${suffix}%20deadlines`)
@@ -186,7 +281,7 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 		await expect(page.getByText(notice, { exact: true })).toBeVisible()
 		await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
 		executeE2eD1Command(
-			`UPDATE platform_hosted_mcp SET visibility='draft', revision=revision+1 WHERE name='${name}'`,
+			`UPDATE platform_hosted_mcp_choices SET visibility='draft', revision=revision+1 WHERE name='${name}'`,
 		)
 		await page.getByRole('button', { name: 'Add server', exact: true }).click()
 		await expect(page.getByText(/This listing changed/)).toBeVisible()
@@ -217,7 +312,9 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 		await expect(page.getByLabel('Server URL')).toHaveValue(url)
 		await expect(page.getByText(/This is a custom connection/)).toBeVisible()
 	} finally {
-		executeE2eD1Command(`DELETE FROM platform_hosted_mcp WHERE name='${name}'`)
+		executeE2eD1Command(
+			`DELETE FROM platform_hosted_mcp_choices WHERE name='${name}'`,
+		)
 	}
 })
 
@@ -241,7 +338,7 @@ test('credential creation offers direct sign-in first, then hosted tools, withou
 	executeE2eD1Command(`INSERT INTO platform_oauth_apps(slug,provider,label,client_id,token_url,authorize_url,flow,visibility)
  VALUES ('${slug}-platform','${slug}','${label}','app-${suffix}','https://accounts.example.com/token','https://accounts.example.com/authorize','pkce','published')`)
 	try {
-		executeE2eD1Command(`INSERT INTO platform_hosted_mcp(name,label,url,description,visibility)
+		executeE2eD1Command(`INSERT INTO platform_hosted_mcp_choices(name,label,url,description,visibility)
  VALUES ('${slug}','${label}','${url}','View events and lists.','published')`)
 		await page.setViewportSize({ width: 390, height: 844 })
 		const picker = page.getByRole('region', { name: 'Choose a service' })
@@ -335,7 +432,9 @@ test('credential creation offers direct sign-in first, then hosted tools, withou
 			page.getByTestId('connect-credential-continue'),
 		).toHaveAttribute('href', /^\/connect\/oauth[?]/)
 	} finally {
-		executeE2eD1Command(`DELETE FROM platform_hosted_mcp WHERE name='${slug}'`)
+		executeE2eD1Command(
+			`DELETE FROM platform_hosted_mcp_choices WHERE name='${slug}'`,
+		)
 		executeE2eD1Command(
 			`DELETE FROM platform_oauth_apps WHERE slug='${slug}-platform'`,
 		)

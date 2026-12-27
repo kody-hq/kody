@@ -106,7 +106,9 @@ test('setup returns a free name without exposing other workspace credentials', a
 					label: 'Files',
 					description: 'Read files.',
 					url: 'https://files.example.com/mcp',
-					oauth_scopes: null,
+					oauth_scopes: 'read files',
+					scope_set: 'files read',
+					tool_set: 'get_file list_files',
 					revision: 3,
 					visibility: 'published',
 				}),
@@ -118,6 +120,8 @@ test('setup returns a free name without exposing other workspace credentials', a
 	expect(page.hostedPreset).toMatchObject({
 		name: 'files',
 		suggestedName: 'files-3',
+		oauthScopes: ['read', 'files'],
+		allowedTools: ['get_file', 'list_files'],
 		revision: 3,
 	})
 	expect(JSON.stringify(page)).not.toContain('private-credential')

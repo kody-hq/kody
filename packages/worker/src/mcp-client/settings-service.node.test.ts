@@ -251,6 +251,7 @@ test('a limited sign-in is exclusive with static credentials and failed setup re
 		baseUrl: 'https://kody.codes',
 		audit: null,
 		oauthScopes: ['lists:read'],
+		allowedTools: ['list_tasks'],
 	}
 	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
 	mockModule.hubClient.addServer.mockClear()
@@ -261,13 +262,19 @@ test('a limited sign-in is exclusive with static credentials and failed setup re
 	await expect(addMcpServer({ ...input, oauthScopes: [] })).rejects.toThrow(
 		McpCallerError,
 	)
+	await expect(addMcpServer({ ...input, allowedTools: ['*'] })).rejects.toThrow(
+		McpCallerError,
+	)
 	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
 	mockModule.hubClient.addServer.mockRejectedValueOnce(
 		new Error('registration failed'),
 	)
 	await expect(addMcpServer(input)).rejects.toThrow(/registration failed/)
 	expect(mockModule.hubClient.addServer).toHaveBeenCalledWith(
-		expect.objectContaining({ oauthScopes: input.oauthScopes }),
+		expect.objectContaining({
+			oauthScopes: input.oauthScopes,
+			allowedTools: input.allowedTools,
+		}),
 	)
 	const newId = mockModule.hubClient.addServer.mock.calls[0]![0].serverId
 	expect(mockModule.hubClient.removeServer).toHaveBeenCalledWith({

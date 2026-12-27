@@ -8,6 +8,16 @@ export type HostedMcpPreset = {
 	description: string
 	revision: number
 	oauthScopes?: Array<string>
+	/** Exact local tool names. The provider may grant broader access. */
+	allowedTools?: Array<string>
+}
+
+// Permission names are distinct, case-sensitive ASCII tokens. Keep displaying
+// the reviewed request in order, but match equivalent sets as one choice.
+export function hostedMcpPermissionKey(scopes?: ReadonlyArray<string>) {
+	return Array.from(scopes ?? [])
+		.sort()
+		.join(' ')
 }
 
 // An explicit null means no limits. A missing or unreadable report cannot
@@ -98,7 +108,7 @@ export function resolveHostedMcpSetup(
 			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
-			item.allowedTools === null &&
+			matchesPermissions(item.allowedTools, preset.allowedTools) &&
 			matchesPermissions(
 				item.oauthScopes && item.oauthScopes.requested,
 				preset.oauthScopes,

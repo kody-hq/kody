@@ -118,6 +118,7 @@ async function seed() {
 					serverUrl: 'https://mcp.acme-docs.example/mcp',
 					authorizationUrl: providerUrl,
 					oauthScopes: ['docs:read', 'docs:create'],
+					allowedTools: ['list-docs', 'create-doc'],
 					clientMode: 'cimd',
 				}
 			: null,
@@ -282,6 +283,7 @@ test('consent page shows the connection and only hands out the provider URL afte
 		pending: {
 			authorizationServerHost: 'auth.acme.example',
 			oauthScopes: ['docs:read', 'docs:create'],
+			allowedTools: ['list-docs', 'create-doc'],
 			clientMode: 'cimd',
 			csrfToken: expect.any(String),
 		},

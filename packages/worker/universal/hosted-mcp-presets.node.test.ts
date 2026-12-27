@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	hostedMcpPermissionKey,
 	hostedMcpSetupHref,
 	readAddServerPrefill,
 	resolveHostedMcpSetup,
@@ -25,6 +26,13 @@ const saved = {
 	url: preset.url,
 	hostedListing: preset.name,
 }
+
+test('comparing permission sets preserves the order shown at consent', () => {
+	const shown = Object.freeze(['visits:read', 'sites:read'])
+	expect(hostedMcpPermissionKey(shown)).toBe('sites:read visits:read')
+	expect(shown).toEqual(['visits:read', 'sites:read'])
+	expect(hostedMcpPermissionKey()).toBe('')
+})
 
 test('server setup reads only the name and exact trimmed URL from the link', () => {
 	const url = 'https://mcp.example.com/custom?view=1&mode=2'
@@ -99,6 +107,30 @@ test.each([preset])(
 	},
 )
 
+test('an exact tool choice never reuses a broader, narrower, corrupt or different connection', () => {
+	const choice = { ...preset, allowedTools: ['get_item', 'list_items'] }
+	for (const allowedTools of [
+		undefined,
+		[],
+		['list_items'],
+		['get_item', 'list_items', 'delete'],
+		['get_item', 'LIST_ITEMS'],
+	]) {
+		const item = { ...saved, allowedTools }
+		expect(resolveHostedMcpSetup(choice, choice, [item])?.existingId).toBeNull()
+	}
+	const match = { ...saved, allowedTools: choice.allowedTools.toReversed() }
+	expect(
+		resolveHostedMcpSetup(choice, choice, [saved, match])?.existingId,
+	).toBe(saved.id)
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			match,
+			{ ...saved, allowedTools: [] },
+		])?.existingId,
+	).toBeNull()
+})
+
 test('a limited listing never opens a broader connection or loses permissions to a name conflict', () => {
 	const request = { ...preset, oauthScopes: ['lists:read'] }
 	const broad = {
@@ -128,6 +160,65 @@ test('a limited listing never opens a broader connection or loses permissions to
 		resolveHostedMcpSetup(long, long, [{ ...broad, name: long.name }])
 			?.alternateName,
 	).toBe('a'.repeat(62) + '-2')
+})
+
+test('a combined choice requires both complete reports on the same connection', () => {
+	const choice = {
+		...preset,
+		allowedTools: ['get', 'list'],
+		oauthScopes: ['view', 'profile'],
+	}
+	const match = {
+		...saved,
+		allowedTools: ['list', 'get'],
+		oauthScopes: { requested: ['profile', 'view'] },
+	}
+	for (const unknown of [null, undefined, { requested: [] }]) {
+		const missingScopes = { ...match, oauthScopes: unknown }
+		const missingTools = { ...match, allowedTools: undefined }
+		expect(
+			resolveHostedMcpSetup(choice, choice, [missingScopes, missingTools])
+				?.existingId,
+		).toBeNull()
+	}
+	expect(resolveHostedMcpSetup(choice, choice, [match])?.existingId).toBe(
+		match.id,
+	)
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...saved, oauthScopes: { requested: [] } },
+		])?.existingId,
+	).toBeNull()
+})
+
+test('the same address can serve several products and permission sets', () => {
+	const tasks = { ...preset, oauthScopes: ['tasks:read', 'identity'] }
+	const limited = {
+		...saved,
+		hostedListing: tasks.name,
+		oauthScopes: { requested: ['identity', 'tasks:read'] },
+	}
+	const other = { ...limited, hostedListing: 'documents', id: 'docs' }
+	const defaults = { ...saved, id: 'default', hostedListing: preset.name }
+	expect(
+		resolveHostedMcpSetup(tasks, tasks, [other, defaults, limited])?.existingId,
+	).toBe(limited.id)
+	expect(
+		resolveHostedMcpSetup(tasks, tasks, [other, defaults])?.existingId,
+	).toBeNull()
+	expect(
+		resolveHostedMcpSetup(preset, preset, [limited, defaults])?.existingId,
+	).toBe(defaults.id)
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...defaults, hostedListing: 'other' },
+		])?.existingId,
+	).toBeNull()
+	expect(
+		resolveHostedMcpSetup(tasks, tasks, [
+			{ ...limited, oauthScopes: { requested: ['identity', 'TASKS:read'] } },
+		])?.existingId,
+	).toBeNull()
 })
 
 test('a custom server cannot stand in for a reviewed provider at the same address', () => {

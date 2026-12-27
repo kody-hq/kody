@@ -148,10 +148,12 @@ test('status views omit OAuth client ids and surface durable connection errors',
 		snapshot: snapshot({
 			oauthClientId: 'Iv1.github-app-client',
 			oauthScopes: { requested: ['read', 'write'], granted: ['read'] },
+			allowedTools: ['list_tasks'],
 		}),
 		authorizeLink,
 	})
 	expect(JSON.stringify(view)).not.toContain('Iv1.github-app-client')
+	expect(view.allowedTools).toEqual(['list_tasks'])
 	expect(view.oauthScopes).toEqual({
 		requested: ['read', 'write'],
 		granted: ['read'],

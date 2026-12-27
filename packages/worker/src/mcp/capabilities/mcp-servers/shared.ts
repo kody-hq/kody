@@ -38,6 +38,7 @@ export const mcpServerStatusSchema = z.object({
 		})
 		.optional(),
 	tools: z.array(z.string()),
+	allowedTools: z.array(z.string()).optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	usageMode: z.enum(['any', 'packages']),
@@ -123,6 +124,7 @@ export function buildMcpServerStatusView(input: {
 		error,
 		hasRefreshToken: snapshot?.hasRefreshToken ?? false,
 		...(snapshot?.oauthScopes ? { oauthScopes: snapshot.oauthScopes } : {}),
+		...(snapshot?.allowedTools ? { allowedTools: snapshot.allowedTools } : {}),
 		tools: hasDiscovery ? (snapshot?.tools.map((tool) => tool.name) ?? []) : [],
 		createdAt: setting.createdAt,
 		updatedAt: setting.updatedAt,

@@ -217,6 +217,15 @@ target lacks enforcement or compatibility is uncertain, choose
 [Path B](#4-path-b--forward-fix-via-main). Keep the compatible hub in service
 even when rolling back a caller.
 
+Pause directory edits during rollback. After migration 0535, keep both directory
+tables and all three transition triggers. Workers reading the original table can
+still offer unchanged listings. They cannot save edits or see new choices.
+Saving a replacement hides the old listing from those readers. Before resuming
+edits, verify the published list and individual setup links on every serving
+version. Follow
+[the cleanup checks](https://github.com/kody-hq/kody/issues/7035) before
+retiring the original table.
+
 Pause transfers during mixed versions. A current destination refuses an older
 export without an explicit declaration of both limits. Retry with compatible
 hubs after checking the [transfer journal](#staged-org-transfers). A legacy

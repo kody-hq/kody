@@ -162,6 +162,22 @@ const unregisteredServerRefreshMessage =
 const oauthRecoveryMessage =
 	'Authorization needed. Reconnect the MCP server and approve access once more.'
 
+function matchesApprovalLimits(
+	authUrl: string,
+	requested: ReadonlyArray<string> | null | undefined,
+	allowedToolCount: number | undefined,
+) {
+	if (
+		allowedToolCount === 0 ||
+		requested === undefined ||
+		!URL.canParse(authUrl)
+	)
+		return false
+	if (requested === null) return true
+	const scopes = new URL(authUrl).searchParams.getAll('scope')
+	return scopes.length === 1 && scopes[0] === requested.join(' ')
+}
+
 function clientIdFromStoredAuthUrl(authUrl: string | null) {
 	if (!authUrl) return null
 	try {
@@ -762,12 +778,12 @@ class McpClientHubBase extends DurableObject<Env> {
 				}
 				try {
 					if (limit || allowedTools) await this.ctx.storage.put(policies)
-					// The first token read can fail before we have any grant status.
-					if (limit)
-						this.savedRequests.set(
-							input.serverId,
-							mcpOAuthScopeSummary(limit, null),
-						)
+					// Record the immutable request even if the first token read fails.
+					// Null means SDK defaults. An unknown request has no entry.
+					this.savedRequests.set(
+						input.serverId,
+						limit ? mcpOAuthScopeSummary(limit, null) : null,
+					)
 					if (allowedTools)
 						this.toolLimits.set(input.serverId, new Set(allowedTools))
 					this.registrations.set(input.serverId, Symbol())
@@ -1050,16 +1066,12 @@ class McpClientHubBase extends DurableObject<Env> {
 		const row = this.manager
 			.listServers()
 			.find((server) => server.id === input.serverId)
-		if (!row?.auth_url || !URL.canParse(row.auth_url)) return null
+		if (!row?.auth_url) return null
 		if (this.connectionStateFor(row.id) !== 'authenticating') return null
 		const preRegistered = await this.readSealedPreRegisteredOAuthClient(row.id)
 		const limit = await readMcpOAuthScopeLimit(this.ctx.storage, row.id)
 		const tools = this.toolLimits.get(row.id)
-		if (tools?.size === 0) return null
-		if (limit) {
-			const scopes = new URL(row.auth_url).searchParams.getAll('scope')
-			if (scopes.length !== 1 || scopes[0] !== limit.join(' ')) return null
-		}
+		if (!matchesApprovalLimits(row.auth_url, limit, tools?.size)) return null
 		return {
 			serverId: row.id,
 			name: row.name,
@@ -2135,9 +2147,23 @@ class McpClientHubBase extends DurableObject<Env> {
 	}
 
 	private listServerCards(): Array<McpHubServerSnapshot> {
-		return this.manager
-			.listServers()
-			.map((row) => this.buildServerSnapshot(row))
+		return this.manager.listServers().map((row) => {
+			const card = this.buildServerSnapshot(row)
+			// A grant lookup can fail independently of the saved request.
+			// Keep the SDK URL for recovery. Continue rechecks storage.
+			const request = this.savedRequests.get(row.id)
+			if (
+				card.state === 'authenticating' &&
+				card.authUrl &&
+				!matchesApprovalLimits(
+					card.authUrl,
+					request && request.requested,
+					card.allowedTools?.length,
+				)
+			)
+				card.authUrl = null
+			return card
+		})
 	}
 
 	private async collectServerSnapshots(): Promise<Array<McpHubServerSnapshot>> {

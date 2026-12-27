@@ -13,6 +13,7 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { mcpOAuthScopesSchema } from '#worker/mcp-client/oauth-scopes.ts'
+import { mcpAllowedToolsSchema } from '#worker/mcp-client/tool-limit.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
 import {
@@ -70,7 +71,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 			hosted: hostedMcpSelectionSchema
 				.optional()
 				.describe(
-					'Select the exact published name and revision. The server URL and permission request come from the directory.',
+					'Select the exact published name and revision. The server URL, permission request and tool limits come from the directory.',
 				),
 			url: z
 				.string()
@@ -83,6 +84,11 @@ export const mcpServerAddCapability = defineDomainCapability(
 				.optional()
 				.describe(
 					'Request only these exact advertised permissions on this new server. Use only with providers that report scopes in their initial token response. Cannot combine with a static credential.',
+				),
+			allowedTools: mcpAllowedToolsSchema
+				.optional()
+				.describe(
+					'Exact names from the server tools in mcpServerList that Kody may call on a new custom connection. Provider consent can be broader. Omit for all tools, including future additions. Cannot override a hosted listing.',
 				),
 			bearerToken: z
 				.string()
@@ -100,6 +106,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 				hosted?: z.infer<typeof hostedMcpSelectionSchema>
 				bearerToken?: string
 				oauthScopes?: Array<string>
+				allowedTools?: Array<string>
 			},
 			ctx: CapabilityContext,
 		) {
@@ -116,6 +123,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 					'Choose a published service or provide an MCP server URL.',
 				)
 			const oauthScopes = preset ? preset.oauthScopes : args.oauthScopes
+			const allowedTools = preset ? preset.allowedTools : args.allowedTools
 			const oauth = resolveMcpServerOAuthClientUrls({
 				env: ctx.env,
 				requestUrl: ctx.callerContext.baseUrl,
@@ -130,6 +138,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 				baseUrl: oauth.clientOrigin,
 				bearerToken: args.bearerToken,
 				...(oauthScopes ? { oauthScopes } : {}),
+				...(allowedTools ? { allowedTools } : {}),
 				waitUntil: ctx.waitUntil,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})

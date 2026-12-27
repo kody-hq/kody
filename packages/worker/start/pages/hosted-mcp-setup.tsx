@@ -36,6 +36,24 @@ export function HostedMcpSetup(props: {
 			<Stack gap="lg">
 				<div css={insetCardCss}>
 					<p css={descriptionCss}>{preset.description}</p>
+					{preset.allowedTools ? (
+						<details>
+							<summary>
+								Tools allowed in Kody ({preset.allowedTools.length})
+							</summary>
+							<p css={descriptionCss}>
+								Kody only calls these tools on this connection. The provider may
+								grant more access. Check its consent screen before you continue.
+							</p>
+							<ul>
+								{preset.allowedTools.map((name) => (
+									<li key={name}>
+										<code css={mcpCodeCss}>{name}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 					{preset.oauthScopes ? (
 						<details>
 							<summary>Requested permissions</summary>
