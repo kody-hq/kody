@@ -8,6 +8,7 @@ import {
 	type StoredCredentials,
 	type StoredOidcExchange,
 } from './store.js'
+import { readRateLimit } from './rate-limit.js'
 
 const oidcTokenExchangeGrantType =
 	'urn:ietf:params:oauth:grant-type:token-exchange'
@@ -171,9 +172,12 @@ async function exchangeOidcToken(input: {
 			typeof error.message === 'string'
 				? error.message
 				: `HTTP ${String(response.status)}`
-		throw new OidcExchangeError(
-			`Kody refused the OIDC token exchange${reason ? ` (${reason})` : ''}: ${message}`,
-			{ status: response.status, code, reason },
+		throw Object.assign(
+			new OidcExchangeError(
+				`Kody refused the OIDC token exchange${reason ? ` (${reason})` : ''}: ${message}`,
+				{ status: response.status, code, reason },
+			),
+			{ rateLimit: readRateLimit(response, body) },
 		)
 	}
 	if (

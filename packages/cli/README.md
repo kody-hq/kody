@@ -87,7 +87,9 @@ for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
 
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
-`idempotencyKey` appear only if the API returned them.
+`idempotencyKey` appear only if the API returned them. A rate-limit error also
+carries `retry_after_seconds` and, when the server names it, the limit `scope`,
+`limit`, and `window_seconds`.
 
 ## Chat with people and agents
 

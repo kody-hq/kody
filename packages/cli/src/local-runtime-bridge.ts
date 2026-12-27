@@ -19,6 +19,7 @@ import {
 	gatewayFetchErrorHeaderName,
 } from './capability-proxy.js'
 import { redact } from './redact.js'
+import { rateLimitOf } from './rate-limit.js'
 import { runSecretHeader } from './local-runtime-source.js'
 import {
 	localBridgeLanAuthorizePath,
@@ -121,16 +122,24 @@ export async function startLocalRuntimeBridge(
 				)
 				const caller =
 					error instanceof CapabilityProxyError ? error.caller : undefined
+				const wire = caller
+					? { ...caller, message }
+					: error instanceof Error &&
+						  'code' in error &&
+						  typeof error.code === 'string' &&
+						  error.code &&
+						  error.code !== 'capability_error'
+						? { name: error.name, code: error.code, message }
+						: message
+				const rateLimit = rateLimitOf(error)
 				replyJson(200, {
-					error: caller
-						? { ...caller, message }
-						: error instanceof Error &&
-							  'code' in error &&
-							  typeof error.code === 'string' &&
-							  error.code &&
-							  error.code !== 'capability_error'
-							? { name: error.name, code: error.code, message }
-							: message,
+					error: rateLimit
+						? {
+								code: 'rate_limited',
+								...(typeof wire === 'string' ? { message: wire } : wire),
+								...rateLimit,
+							}
+						: wire,
 				})
 			}
 			return

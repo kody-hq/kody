@@ -14,6 +14,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { cliApiHeaders } from './client-telemetry.js'
+import { readRateLimit } from './rate-limit.js'
 import { parseRetryAfterMs } from './cpu-budget-retry.js'
 import { packageGitEnv } from './package-git-env.js'
 import {
@@ -715,8 +716,11 @@ export async function ticketFetch(
 			response.headers.get('x-request-id') ??
 			(typeof body?.request_id === 'string' ? body.request_id : undefined) ??
 			error?.details?.request_id
-		throw new Error(
-			`Publish build upload failed: ${message}${requestId ? ` (request id ${requestId})` : ''}`,
+		throw Object.assign(
+			new Error(
+				`Publish build upload failed: ${message}${requestId ? ` (request id ${requestId})` : ''}`,
+			),
+			{ rateLimit: readRateLimit(response, body) },
 		)
 	}
 }
