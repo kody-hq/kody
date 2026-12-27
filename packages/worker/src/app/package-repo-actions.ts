@@ -175,6 +175,8 @@ export async function resolvePackageAppLinks(input: {
 	env: Env
 	username: string
 	kodyId: string
+	/** Named app of the package; omitted is the `default` app. */
+	appId?: string | null
 	/**
 	 * Precomputed `app:execute`. When omitted and `viewer` is set, this
 	 * function checks. `false` means the caller already knows they cannot run it.
@@ -201,10 +203,12 @@ export async function resolvePackageAppLinks(input: {
 	const pathHref = buildPackageAppPath({
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 	})
 	const openHref = buildPackageAppOpenPath({
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 	})
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	if (!packageAppOrigin) {
@@ -232,6 +236,7 @@ export async function resolvePackageAppLinks(input: {
 				env: input.env,
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 			})
 		)?.hostedUrl ?? null
 	return { packageAppHref: canonical, packageAppOriginHref: null }

@@ -1058,3 +1058,51 @@ export async function listSavedPackagesPage(
 		.all<Record<string, unknown>>()
 	return (rows.results ?? []).map(mapSavedPackageRow)
 }
+
+/**
+ * Records the named apps a package serves. An empty list (only the `default`
+ * app, or no app) stores NULL.
+ */
+export async function setSavedPackageNamedAppIds(
+	db: D1Database,
+	input: { userId: OwnerId; packageId: string; appIds: Array<string> },
+) {
+	await db
+		.prepare(
+			`UPDATE saved_packages SET app_ids_json = ? WHERE id = ? AND user_id = ?`,
+		)
+		.bind(
+			input.appIds.length > 0 ? JSON.stringify(input.appIds) : null,
+			input.packageId,
+			input.userId,
+		)
+		.run()
+}
+
+/** Named apps per package id for one org; packages with none are absent. */
+export async function listSavedPackageNamedAppIds(
+	db: D1Database,
+	userId: OwnerId,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT id, app_ids_json FROM saved_packages
+			WHERE user_id = ? AND app_ids_json IS NOT NULL`,
+		)
+		.bind(userId)
+		.all<{ id: string; app_ids_json: string }>()
+	const byPackageId = new Map<string, Array<string>>()
+	for (const row of results) {
+		try {
+			const parsed: unknown = JSON.parse(row.app_ids_json)
+			if (!Array.isArray(parsed)) continue
+			byPackageId.set(
+				row.id,
+				parsed.filter((appId): appId is string => typeof appId === 'string'),
+			)
+		} catch {
+			// A malformed value lists only the default app.
+		}
+	}
+	return byPackageId
+}

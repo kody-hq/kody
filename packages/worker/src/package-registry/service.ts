@@ -27,12 +27,14 @@ import {
 } from '#worker/community/repo.ts'
 import { unpublishCommunityListing } from '#worker/community/service.ts'
 import { buildSavedPackageEmbedText } from './embed.ts'
+import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 import { buildPackageSearchProjection } from './manifest.ts'
 import { getPackageNameLeaf } from './package-name.ts'
 import {
 	deleteSavedPackage,
 	getSavedPackageById,
 	insertSavedPackage,
+	setSavedPackageNamedAppIds,
 	updateSavedPackage,
 } from './repo.ts'
 import {
@@ -522,6 +524,13 @@ export async function refreshSavedPackageProjection(input: {
 						slug: getPackageNameLeaf(row.name),
 					})
 				}
+				await setSavedPackageNamedAppIds(input.env.APP_DB, {
+					userId: input.userId,
+					packageId: input.packageId,
+					appIds: Object.keys(loaded.manifest.kody.apps ?? {}).filter(
+						(appId) => appId !== packageAppDefaultId,
+					),
+				})
 				const refreshedAt = new Date().toISOString()
 				pending.loaded = {
 					source: loaded.source,
