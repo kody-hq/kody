@@ -70,6 +70,15 @@ export async function loadAccountMcpServersData(input: {
 					loadMcpClientHubReadSnapshotOrNull({ env: input.env, userId }),
 				])
 			: [[], null]
+	// Only the separate status query requires a snapshot. Reject that refresh
+	// so the query retains matching details and setup can exclude stale data.
+	if (
+		input.includeStatus === true &&
+		settings.length > 0 &&
+		snapshot === null
+	) {
+		throw new Error('Could not load MCP server status.')
+	}
 	const snapshotsByServer = new Map(
 		snapshot?.servers.map((server) => [server.serverId, server]),
 	)

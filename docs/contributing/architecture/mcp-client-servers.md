@@ -143,8 +143,10 @@ use the new one.
 The directory reads `oauth_scopes` from the listing. An older directory hides
 entries that use this column. Custom setup can accept a list immediately, so
 deploy and verify the [enforcing hub](#saved-permission-limits) before enabling
-either path. Keep that platform version or a compatible successor even if setup
-rolls back. Withdrawing entries leaves existing grants active. Follow the
+either path. Before publishing a limited listing, verify that all serving
+Workers can show the listing and carry its exact request through setup. Keep the
+enforcing platform version or a compatible successor even if setup rolls back.
+Withdrawing entries leaves existing grants active. Follow the
 [rollback procedure](../rollback.md#saved-mcp-permissions) for pending
 authorizations and transfers.
 
