@@ -90,6 +90,17 @@ positioning code for editor tooltips to the existing ControlTooltip module saved
 original carousel restored, the homepage measured 582,711 gzip bytes and the
 server build measured 37_630_619 bytes. All budgets are unchanged.
 
+MCP 2026-07-28 support on remote servers
+([#7036](https://github.com/kody-hq/kody/pull/7036)) raises
+`originTotalServerBytes` to 38_200_000. Merged with main at `04e4284b4`, CI job
+161109806451 measured 38_150_227 bytes across 2,154 modules, 227 bytes over the
+old ceiling. The branch alone passed before that merge. The new code is the hub
+features for prompts, resources, input requests, tasks, events and change
+notices, plus the tasks and events extensions of `@modelcontextprotocol/client`
+2.6.0. It runs in the `McpClientHub` Durable Object, so it cannot move to a
+Worker Loader isolate. The new ceiling leaves about 50 KB of room. The startup
+entry budget stays the same.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
