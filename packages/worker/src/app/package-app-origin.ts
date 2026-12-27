@@ -15,6 +15,7 @@ import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
+	buildPackageAppAuthSlug,
 	buildPackagePagePath,
 	packageAppHostEntryQueryParam,
 	resolveHostedPackageAppUrl,
@@ -934,7 +935,7 @@ async function handleAppOriginPackageAppPath(input: {
 				resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
 					userId: hostOrg.userId,
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 				}),
 			)
 		: null
@@ -1457,7 +1458,10 @@ export async function resolvePackageAppIdentityOnlyVisitor(input: {
 		db: input.env.APP_DB,
 		personId: input.authorized.person.userId,
 		orgUsername: input.handle.toLowerCase(),
-		kodyId: input.kodyId ?? input.packagePath.kodyId,
+		kodyId: buildPackageAppAuthSlug({
+			kodyId: input.kodyId ?? input.packagePath.kodyId,
+			appId: input.packagePath.appId,
+		}),
 	})
 	if (!grant) return null
 	void deferWork('package-app-grant-last-used-failed', () =>
@@ -1543,7 +1547,7 @@ async function exchangePackageAppOpenLink(input: {
 					credential: claims.credential,
 					host: claims.host,
 				},
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				secure: isSecureRequest(request),
 				expiresAt: now + packageAppOpenLinkSessionTtlMs,
 				now,
@@ -1552,7 +1556,7 @@ async function exchangePackageAppOpenLink(input: {
 			// outlive the switch to the agent's.
 			await destroyPackageAppTicketCookie({
 				env,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				secure: isSecureRequest(request),
 			}),
 		],
@@ -1610,7 +1614,7 @@ async function servePackageAppForSession(input: {
 				(await resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
 					userId: hostOrg.userId,
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 				}))
 			const org =
 				hostOrg && (await currentPackageAppOwner(env, hostOrg, app || null))
@@ -1655,7 +1659,7 @@ async function servePackageAppForSession(input: {
 						stableUserId: claims.stableUserId,
 						username: claims.username,
 					},
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 					secure: isSecureRequest(request),
 					expiresAt: claims.sessionExpiresAt,
 					now,
@@ -1675,7 +1679,7 @@ async function servePackageAppForSession(input: {
 		readPackageAppSession({
 			request,
 			env,
-			slug: packagePath.kodyId,
+			slug: buildPackageAppAuthSlug(packagePath),
 		}),
 	)
 	const secure = isSecureRequest(request)
@@ -1688,7 +1692,7 @@ async function servePackageAppForSession(input: {
 				request,
 				env,
 				host: url.host,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				session: {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
@@ -1784,7 +1788,7 @@ async function servePackageAppForSession(input: {
 		const ticketCookie = await mintPackageAppTicketCookie({
 			env,
 			host: url.host,
-			slug: packagePath.kodyId,
+			slug: buildPackageAppAuthSlug(packagePath),
 			sessionIssuedAt: authorized.sessionIssuedAt,
 			grant: {
 				owner: authorized.owner,
@@ -2136,7 +2140,7 @@ async function handleOrgCustomHostnameRequest(input: {
 			resolveSavedPackageForPackageAppSlug({
 				db: env.APP_DB,
 				userId: mapping.orgId,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 			}),
 	)
 	// A package that moved to another org through an owner redirect is not

@@ -1,3 +1,9 @@
+import {
+	buildPackageAppAuthSlug,
+	buildPackageAppPath,
+	buildPackageAppSubdomainPath,
+	type PackageAppMount,
+} from '@kody-internal/shared/public-urls.ts'
 import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
@@ -131,11 +137,6 @@ import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
 import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
-import {
-	buildPackageAppPath,
-	buildPackageAppSubdomainPath,
-	type PackageAppMount,
-} from '@kody-internal/shared/public-urls.ts'
 import { listPackageAppOrigins } from '#worker/app-base-url.ts'
 import { normalizeResponseHostname } from '#worker/package-runtime/package-app-set-cookie.ts'
 import { packageAppCookiePrefix } from '#worker/package-runtime/package-app-cookie-prefix.ts'
@@ -1181,6 +1182,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			servingUsername?: string
 			hostedOrigin?: string
 			mount?: PackageAppMount
+			appId?: string | null
 		}
 		serverTiming?: Array<ServerTimingEntry>
 		buildRead?: PackageAppBuildRead
@@ -1384,7 +1386,13 @@ async function buildPackageAppWorkerOptionsUncached(
 		input.runtime.servingUsername,
 	)
 	const visitorGrantScope = visitorGrantOrgSlug
-		? { orgSlug: visitorGrantOrgSlug, kodyId: input.savedPackage.kodyId }
+		? {
+				orgSlug: visitorGrantOrgSlug,
+				kodyId: buildPackageAppAuthSlug({
+					kodyId: input.savedPackage.kodyId,
+					appId: input.runtime.appId,
+				}),
+			}
 		: null
 	const gatewayProps: FetchGatewayProps = {
 		baseUrl: input.baseUrl,
@@ -1726,7 +1734,10 @@ export async function resolvePackageAppWorkerPublicInput(
 						db: input.env.APP_DB,
 						personId: visitor.userId,
 						orgUsername: orgSlug.toLowerCase(),
-						kodyId: input.savedPackage.kodyId,
+						kodyId: buildPackageAppAuthSlug({
+							kodyId: input.savedPackage.kodyId,
+							appId: input.runtime.appId,
+						}),
 					}).catch((error: unknown) => {
 						console.warn('package-app-visitor-grant-lookup-failed', error)
 						return null

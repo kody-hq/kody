@@ -1,3 +1,12 @@
+import {
+	buildPackageAppAuthSlug,
+	buildPackageAppCustomHostnamePath,
+	buildPackageAppPath,
+	buildPackageAppSubdomainPath,
+	packageAppOpenPathSegment,
+	parsePackageAppMountSegment,
+	type PackageAppMount,
+} from '@kody-internal/shared/public-urls.ts'
 import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
@@ -22,14 +31,6 @@ import {
 import { isKodyDevStack } from '#worker/package-runtime/kody-dev-simulation.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
-import {
-	buildPackageAppCustomHostnamePath,
-	buildPackageAppPath,
-	buildPackageAppSubdomainPath,
-	packageAppOpenPathSegment,
-	parsePackageAppMountSegment,
-	type PackageAppMount,
-} from '@kody-internal/shared/public-urls.ts'
 import {
 	isPackageAppHostNonLeafFirstSegment,
 	isPackageAppHostProbeFirstSegment,
@@ -1543,6 +1544,11 @@ async function servePackageAppRequestWithId(input: {
 		)
 	}
 	const savedPackage = slugLookup.savedPackage
+	// Each app of a package holds its own connected-app grants.
+	const grantAuthSlug = buildPackageAppAuthSlug({
+		kodyId: savedPackage.kodyId,
+		appId: packagePath.appId,
+	})
 	if (slugLookup.retired) {
 		// Location must use the name leaf (Kent: slug = package name leaf), not
 		// savedPackage.kodyId — those can diverge until Phase 2's single writer,
@@ -2087,7 +2093,7 @@ async function servePackageAppRequestWithId(input: {
 							db: env.APP_DB,
 							personId: identity.userId,
 							orgUsername: packagePath.username.toLowerCase(),
-							kodyId: savedPackage.kodyId,
+							kodyId: grantAuthSlug,
 						}),
 					)
 				: null
@@ -2205,7 +2211,7 @@ async function servePackageAppRequestWithId(input: {
 						},
 						grantScope: {
 							orgSlug: packagePath.username,
-							kodyId: savedPackage.kodyId,
+							kodyId: grantAuthSlug,
 						},
 						visitorRequest: await createPackageAppVisitorPersonalRequest({
 							db: env.APP_DB,
@@ -2269,7 +2275,7 @@ async function servePackageAppRequestWithId(input: {
 				db: env.APP_DB,
 				personId: consentPerson.userId,
 				orgUsername: packagePath.username.toLowerCase(),
-				kodyId: savedPackage.kodyId,
+				kodyId: grantAuthSlug,
 			}))
 		) {
 			return consentRedirect()

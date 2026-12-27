@@ -1,5 +1,8 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { buildPackagePagePath } from '@kody-internal/shared/public-urls.ts'
+import {
+	buildPackageAppAuthSlug,
+	buildPackagePagePath,
+} from '@kody-internal/shared/public-urls.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	getAuthSessionExpiresAtMs,
@@ -100,7 +103,7 @@ async function handleTaggedPackageAppRequest(
 		? await resolveSavedPackageForPackageAppSlug({
 				db: env.APP_DB,
 				userId: org.userId,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 			})
 		: null
 	const approvedPublishedCommit = await resolveInternetVisibleApprovedCommit({
@@ -141,7 +144,7 @@ async function handleTaggedPackageAppRequest(
 	const packageAppSession = await readPackageAppSession({
 		request,
 		env,
-		slug: packagePath.kodyId,
+		slug: buildPackageAppAuthSlug(packagePath),
 	})
 	if (packageAppSession) {
 		const authorized = await authorizePackageAppVisitorForOrg({

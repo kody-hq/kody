@@ -56,6 +56,8 @@ export async function resolvePackageAppOauthClient(input: {
 		client: {
 			username,
 			kodyId,
+			packageKodyId: parsed.packageKodyId,
+			appId: parsed.appId,
 			clientId: formatPackageAppOauthClientId({ username, kodyId }),
 		},
 		org,

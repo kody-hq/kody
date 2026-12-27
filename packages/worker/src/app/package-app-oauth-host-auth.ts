@@ -64,6 +64,7 @@ import {
 } from '#worker/package-app-custom-hostnames/lookup.ts'
 import { lookupCachedPackageAppCustomHostname } from '#worker/package-app-custom-hostnames/lookup-cache.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
+import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
 import { resolveDisplayName } from '#worker/identity/username.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { parsePackageAppSubdomainPath } from '#worker/package-runtime/package-app-serve.ts'
@@ -167,10 +168,11 @@ function readAppSlugFromSameOriginReferer(
 		if (!input.packageAppHost) {
 			return readAppSlugFromReturnTo(refererUrl.pathname)
 		}
-		return parsePackageAppSubdomainPath({
+		const refererPath = parsePackageAppSubdomainPath({
 			pathname: refererUrl.pathname,
 			username: '',
-		})?.kodyId.toLowerCase()
+		})
+		return refererPath ? buildPackageAppAuthSlug(refererPath) : undefined
 	} catch {
 		return undefined
 	}
@@ -204,7 +206,9 @@ async function resolveLogoutAppSlug(input: {
 		input.url,
 		{ packageAppHost: !inlineServing },
 	)
-	if (requestHost?.kind === 'app-subdomain') return requestHost.kodyId
+	if (requestHost?.kind === 'app-subdomain') {
+		return buildPackageAppAuthSlug(requestHost)
+	}
 	if (requestHost?.kind === 'user-subdomain') {
 		if (
 			await hasProfilePackageApp({
@@ -235,7 +239,7 @@ async function resolveLogoutAppSlug(input: {
 			hostname,
 		})
 		if (mapping && isVerifiedAppCustomHostname(mapping)) {
-			return mapping.kodyId.toLowerCase()
+			return buildPackageAppAuthSlug(mapping)
 		}
 		if (mapping && isVerifiedOrgCustomHostname(mapping)) {
 			// Multi-app org custom host: same sibling rule as user subdomains.
@@ -263,7 +267,7 @@ async function resolveHostApp(input: {
 		const resolved = await resolveVerifiedHostApp({
 			env: input.env,
 			orgUsername: requestHost.username,
-			kodyId: requestHost.kodyId,
+			kodyId: buildPackageAppAuthSlug(requestHost),
 		})
 		return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
 	}
@@ -295,7 +299,7 @@ async function resolveHostApp(input: {
 				const resolved = await resolveVerifiedHostApp({
 					env: input.env,
 					orgUsername: mapping.username,
-					kodyId: mapping.kodyId.toLowerCase(),
+					kodyId: buildPackageAppAuthSlug(mapping),
 				})
 				return resolved ? { ...resolved, useConfiguredAppOrigin: true } : null
 			}

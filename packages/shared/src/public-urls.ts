@@ -1,4 +1,4 @@
-import { isPackageAppId } from './package-app-id.ts'
+import { isPackageAppId, packageAppStateId } from './package-app-id.ts'
 import {
 	buildPackageAppHostLabel,
 	isPackageAppHostLabelReservedPackageLeaf,
@@ -409,4 +409,29 @@ export function normalizePackageInvocationExportName(exportName: string) {
 		return '.'
 	}
 	return trimmed.startsWith('./') ? trimmed : `./${trimmed}`
+}
+
+/**
+ * The name an app signs people in under: `{leaf}` for a package's `default`
+ * app and `{leaf}@{app}` for a named one. Sessions, tickets and connected-app
+ * grants are keyed by it, so each app of a package has its own.
+ */
+export function buildPackageAppAuthSlug(input: {
+	kodyId: string
+	appId?: string | null
+}) {
+	return buildPackageAppMountSegment({
+		kodyId: input.kodyId.trim().toLowerCase(),
+		appId: packageAppStateId(input.appId) || null,
+	})
+}
+
+/** Splits an auth slug back into the package leaf and the named app. */
+export function parsePackageAppAuthSlug(slug: string) {
+	const parsed = parsePackageAppMountSegment(slug.trim().toLowerCase())
+	if (!parsed) return null
+	return {
+		kodyId: parsed.kodyId,
+		appId: packageAppStateId(parsed.appId) || null,
+	}
 }
