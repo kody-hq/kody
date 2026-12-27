@@ -154,6 +154,8 @@ async function createHarness(
 		toolLimit?: ReadonlySet<string>
 		watches?: Array<McpPackageWatch>
 		webhook?: boolean
+		/** Stands in for a 2025-era server: the call goes through the manager. */
+		legacyCallTool?: (features: McpHubFeatures) => Promise<unknown>
 	} = {},
 ) {
 	const remote = createRemote()
@@ -190,6 +192,7 @@ async function createHarness(
 		env: {},
 		manager: {
 			callTool: async () => {
+				if (options.legacyCallTool) return options.legacyCallTool(features)
 				throw new Error('unused')
 			},
 			getPrompt: async () => {
@@ -237,7 +240,8 @@ async function createHarness(
 		},
 		now: () => now,
 	}
-	const features = new McpHubFeatures(host)
+	if (options.legacyCallTool) delete connection.client
+	const features: McpHubFeatures = new McpHubFeatures(host)
 	features.rememberExtensions(serverId, {
 		tasks: tasks as unknown as McpRemoteTasks,
 		events: events as unknown as McpRemoteEvents,
@@ -577,4 +581,56 @@ test('a task handle answers only the caller that started it and dies with the re
 	await expect(
 		harness.operate({ type: 'tasks.get', taskId }, 'pkg-a'),
 	).rejects.toThrow()
+})
+
+test('a 2025-era server that asks for input mid-call gets the same form envelope and the answer', async () => {
+	const requestedSchema = {
+		type: 'object',
+		properties: { color: { type: 'string' } },
+	}
+	await using harness = await createHarness({
+		legacyCallTool: async (features) => {
+			// A real server asks after the request went out.
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			const answer = await features.handleLegacyElicitation(
+				{ message: 'Which color?', requestedSchema },
+				serverId,
+			)
+			return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
+		},
+	})
+
+	const asked = (await harness.features.callTool({
+		serverId,
+		toolName: 'echo',
+		args: {},
+	})) as {
+		__mcpCall: {
+			status: string
+			resume: string
+			requests: Record<string, unknown>
+		}
+	}
+
+	expect(asked.__mcpCall.status).toBe('input_required')
+	expect(asked.__mcpCall.requests).toEqual({
+		input: { mode: 'form', message: 'Which color?', requestedSchema },
+	})
+
+	const answered = await harness.features.callTool({
+		serverId,
+		toolName: 'echo',
+		args: {},
+		resume: asked.__mcpCall.resume,
+		responses: { input: { action: 'accept', content: { color: 'red' } } },
+	})
+
+	expect(answered).toEqual({
+		content: [
+			{
+				type: 'text',
+				text: JSON.stringify({ action: 'accept', content: { color: 'red' } }),
+			},
+		],
+	})
 })

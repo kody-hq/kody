@@ -299,6 +299,8 @@ export function pollMcpChanges(
 	},
 	now = Date.now(),
 ): McpChangePollResult {
+	// A quiet log is only trimmed here, so old rows age out without a new one.
+	trim(state, now)
 	const head = String(state.nextSeq - 1)
 	if (input.cursor === undefined || input.cursor === null) {
 		return { changes: [], cursor: `${state.registration}:${head}`, gap: false }

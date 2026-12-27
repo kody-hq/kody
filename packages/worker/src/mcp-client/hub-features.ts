@@ -702,7 +702,7 @@ export class McpHubFeatures {
 			{
 				input: {
 					method: 'elicitation/create',
-					...(next.pending.request as object),
+					params: next.pending.request,
 				},
 			},
 			{ kind: 'parked', parkId },
@@ -1097,9 +1097,6 @@ export class McpHubFeatures {
 		},
 	): Promise<{ rows: Array<McpChangeRow>; remoteCalls: number }> {
 		this.hook(serverId, connection)
-		const state = await this.changeState(serverId)
-		const before = canonical([state.lists, state.resources, state.watches])
-		const rows: Array<McpChangeRow> = []
 		let remoteCalls = 0
 		const lists: Record<McpChangeListKind, unknown> = {
 			tools: connection.tools ?? [],
@@ -1109,41 +1106,69 @@ export class McpHubFeatures {
 				connection.resourceTemplates ?? [],
 			],
 		}
+		const listPrints = {
+			tools: await fingerprintMcpValue(lists.tools),
+			prompts: await fingerprintMcpValue(lists.prompts),
+			resources: await fingerprintMcpValue(lists.resources),
+		}
+		// Remote reads come first and touch no state. A watch saved while
+		// they run is then still there when the state is read and written.
+		const reads = new Map<string, string | null>()
+		if (options.resources) {
+			const watched = watchedMcpResourceUris(
+				await this.changeState(serverId),
+				this.now(),
+			)
+			for (const uri of watched) {
+				remoteCalls += 1
+				try {
+					reads.set(
+						uri,
+						await fingerprintMcpValue(
+							await this.readForCompare(serverId, connection, uri),
+						),
+					)
+				} catch (error) {
+					console.warn('mcp-resource-compare-read-failed', error)
+					reads.set(uri, null)
+				}
+			}
+		}
+		const state = await this.changeState(serverId)
+		const before = canonical([state.lists, state.resources, state.watches])
+		const rows: Array<McpChangeRow> = []
 		for (const kind of ['tools', 'prompts', 'resources'] as const) {
 			const row = observeMcpListFingerprint(
 				state,
 				kind,
-				await fingerprintMcpValue(lists[kind]),
+				listPrints[kind],
 				options.source,
 				this.now(),
 			)
 			if (row) rows.push(row)
 		}
 		pruneMcpResourceWatches(state, this.now())
-		if (options.resources) {
-			for (const uri of watchedMcpResourceUris(state, this.now())) {
-				remoteCalls += 1
-				try {
-					const contents = await this.readForCompare(serverId, connection, uri)
-					const row = observeMcpResourceFingerprint(
-						state,
-						uri,
-						await fingerprintMcpValue(contents),
-						'compare',
-						this.now(),
-					)
-					if (row) rows.push(row)
-					for (const watch of state.watches) {
-						if (watch.uri === uri) delete watch.error
-					}
-				} catch (error) {
-					console.warn('mcp-resource-compare-read-failed', error)
-					for (const watch of state.watches) {
-						if (watch.uri === uri) {
-							watch.error = 'The resource could not be read for comparison.'
-						}
+		const stillWatched = new Set(watchedMcpResourceUris(state, this.now()))
+		for (const [uri, fingerprint] of reads) {
+			if (!stillWatched.has(uri)) continue
+			if (fingerprint === null) {
+				for (const watch of state.watches) {
+					if (watch.uri === uri) {
+						watch.error = 'The resource could not be read for comparison.'
 					}
 				}
+				continue
+			}
+			const row = observeMcpResourceFingerprint(
+				state,
+				uri,
+				fingerprint,
+				'compare',
+				this.now(),
+			)
+			if (row) rows.push(row)
+			for (const watch of state.watches) {
+				if (watch.uri === uri) delete watch.error
 			}
 		}
 		if (
@@ -1332,6 +1357,8 @@ export class McpHubFeatures {
 	) {
 		// Listen first, then compare, so nothing falls between the two.
 		await this.openListen(serverId, connection)
+		// A server that sends no notices only shows a new list when asked.
+		await this.host.manager.discoverIfConnected?.(serverId)
 		await this.compare(serverId, connection, {
 			source: 'compare',
 			resources: true,
@@ -1433,6 +1460,9 @@ export class McpHubFeatures {
 		)
 		const state = await this.changeState(serverId)
 		const before = canonical(state.watches)
+		// Rebuilding the package watches must not drop the baseline of a
+		// resource that stays watched.
+		const baselines = { ...state.resources }
 		state.watches = state.watches.filter((watch) => watch.origin !== 'package')
 		for (const watch of mine) {
 			if (watch.topic !== mcpPackageTopics.resource || !watch.uri) continue
@@ -1447,6 +1477,12 @@ export class McpHubFeatures {
 			}
 		}
 		pruneMcpResourceWatches(state, this.now())
+		for (const uri of watchedMcpResourceUris(state, this.now())) {
+			const baseline = baselines[uri]
+			if (baseline !== undefined && state.resources[uri] === undefined) {
+				state.resources[uri] = baseline
+			}
+		}
 		if (before !== canonical(state.watches)) {
 			await writeMcpChangeState(this.host.storage, serverId, state)
 		}
