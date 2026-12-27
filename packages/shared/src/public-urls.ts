@@ -1,3 +1,4 @@
+import { isPackageAppId } from './package-app-id.ts'
 import {
 	buildPackageAppHostLabel,
 	isPackageAppHostLabelReservedPackageLeaf,
@@ -32,13 +33,44 @@ export function buildPackagePagePath(input: {
 	)}`
 }
 
+/** Joins the package and app id in a path mount segment: `{kodyId}@{app}`. */
+export const packageAppMountAppSeparator = '@'
+
+/**
+ * The path segment that names one app on a path mount: `{kodyId}` for the
+ * primary app, `{kodyId}@{app}` for a named app. Package ids never contain
+ * `@`, so the segment splits at exactly one place.
+ */
+export function buildPackageAppMountSegment(input: {
+	kodyId: string
+	appId?: string | null
+}) {
+	const kodyId = input.kodyId.trim()
+	const appId = input.appId?.trim().toLowerCase()
+	return appId ? `${kodyId}${packageAppMountAppSeparator}${appId}` : kodyId
+}
+
+/** Split a decoded path mount segment. Null when the app id is malformed. */
+export function parsePackageAppMountSegment(segment: string) {
+	const separatorIndex = segment.indexOf(packageAppMountAppSeparator)
+	if (separatorIndex < 0) return { kodyId: segment, appId: null }
+	const kodyId = segment.slice(0, separatorIndex)
+	const appId = segment.slice(
+		separatorIndex + packageAppMountAppSeparator.length,
+	)
+	if (!kodyId || !isPackageAppId(appId)) return null
+	return { kodyId, appId }
+}
+
 export function buildPackageAppPath(input: {
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	return `${buildUsernamePathPrefix(input.username)}/packages/${encodeURIComponent(
-		input.kodyId.trim(),
+		buildPackageAppMountSegment(input),
 	)}${buildRestPathSuffix(input.restPath)}`
 }
 
@@ -65,12 +97,15 @@ export const packageAppHostEntryQueryParam = '__kody_app_host'
 export function buildPackageAppOpenPath(input: {
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	const afterOpen = buildRestPathSuffix(input.restPath)
 	return `${buildPackageAppPath({
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 	})}/${packageAppOpenPathSegment}${afterOpen}`
 }
 
@@ -78,6 +113,8 @@ export function buildPackageAppUrl(input: {
 	origin: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	return `${input.origin.trim().replace(/\/+$/, '')}${buildPackageAppPath(input)}`
@@ -143,9 +180,11 @@ export function isDnsSafeUsername(username: string) {
  */
 export function buildPackageAppSubdomainPath(input: {
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
-	const kodyId = input.kodyId.trim()
+	const kodyId = buildPackageAppMountSegment(input)
 	const encodedKodyId = encodeURIComponent(kodyId)
 	const mountPath = isPackageAppHostNonLeafFirstSegment(kodyId)
 		? `/${packageAppHostLegacyMountSegment}/${encodedKodyId}`
@@ -177,6 +216,8 @@ export function buildPackageAppSubdomainUrl(input: {
 	packageAppOrigin: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	return `${buildPackageAppSubdomainOrigin(input)}${buildPackageAppSubdomainPath(input)}`
@@ -191,16 +232,17 @@ const packageAppHostLabelLeafPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
  */
 export function parsePackageAppHostLabel(label: string) {
 	if (label.length > packageAppHostLabelMaxLength) return null
-	const separatorIndex = label.indexOf(packageAppHostLabelSeparator)
-	if (separatorIndex <= 0) return null
-	const leaf = label.slice(0, separatorIndex)
-	const handle = label.slice(
-		separatorIndex + packageAppHostLabelSeparator.length,
-	)
+	const parts = label.split(packageAppHostLabelSeparator)
+	if (parts.length !== 2 && parts.length !== 3) return null
+	const handle = parts.at(-1) ?? ''
+	const leaf = parts.at(-2) ?? ''
+	const appId = parts.length === 3 ? (parts[0] ?? '') : null
 	if (!packageAppHostLabelLeafPattern.test(leaf)) return null
-	if (isPackageAppHostLabelReservedPackageLeaf(leaf)) return null
+	if (appId === null) {
+		if (isPackageAppHostLabelReservedPackageLeaf(leaf)) return null
+	} else if (!isPackageAppId(appId)) return null
 	if (!dnsSafeUsernamePattern.test(handle)) return null
-	return { leaf, handle }
+	return { leaf, handle, appId }
 }
 
 /**
@@ -222,8 +264,11 @@ export function buildPackageAppRootOrigin(input: {
 	packageAppOrigin: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 }) {
-	if (!isProfilePackage(input)) return buildPackageAppHostOrigin(input)
+	if (input.appId || !isProfilePackage(input))
+		return buildPackageAppHostOrigin(input)
 	if (!isDnsSafeUsername(input.username.toLowerCase())) return null
 	return buildPackageAppSubdomainOrigin(input)
 }
@@ -240,8 +285,11 @@ export function buildPackageAppHostOrigin(input: {
 	packageAppOrigin: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 }) {
 	const label = buildPackageAppHostLabel({
+		appId: input.appId,
 		leaf: input.kodyId,
 		handle: input.username,
 	})
@@ -284,6 +332,8 @@ export function resolveHostedPackageAppUrl(input: {
 	appBaseUrl: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	return resolveHostedPackageAppLocation(input).hostedUrl
@@ -298,6 +348,8 @@ export function resolveHostedPackageAppLocation(input: {
 	appBaseUrl: string
 	username: string
 	kodyId: string
+	/** Omitted for the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 }) {
 	if (input.packageAppBaseUrl) {
@@ -305,6 +357,7 @@ export function resolveHostedPackageAppLocation(input: {
 			packageAppOrigin: input.packageAppBaseUrl,
 			username: input.username,
 			kodyId: input.kodyId,
+			appId: input.appId,
 		})
 		if (rootOrigin) {
 			return {
@@ -322,9 +375,13 @@ export function resolveHostedPackageAppLocation(input: {
 				packageAppOrigin: input.packageAppBaseUrl,
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 				restPath: input.restPath,
 			}),
-			appBasePath: buildPackageAppSubdomainPath({ kodyId: input.kodyId }),
+			appBasePath: buildPackageAppSubdomainPath({
+				kodyId: input.kodyId,
+				appId: input.appId,
+			}),
 		}
 	}
 	return {
@@ -332,11 +389,13 @@ export function resolveHostedPackageAppLocation(input: {
 			origin: input.appBaseUrl,
 			username: input.username,
 			kodyId: input.kodyId,
+			appId: input.appId,
 			restPath: input.restPath,
 		}),
 		appBasePath: buildPackageAppPath({
 			username: input.username,
 			kodyId: input.kodyId,
+			appId: input.appId,
 		}),
 	}
 }

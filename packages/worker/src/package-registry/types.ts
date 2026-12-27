@@ -10,6 +10,7 @@ import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
 import { fileIdSchema, fileNameSchema } from '#universal/files.ts'
 import { lazyInitializer } from '#worker/lazy-initializer.ts'
+import { getPackageAppIdError } from '@kody-internal/shared/package-app-id.ts'
 
 export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 
@@ -190,8 +191,55 @@ const getPackageAppAssetsPathSchema = lazyInitializer(() =>
 	}),
 )
 
+const getPackageAppIdSchema = lazyInitializer(() =>
+	z.string().superRefine((appId, ctx) => {
+		const message = getPackageAppIdError(appId)
+		if (message) ctx.addIssue({ code: 'custom', message })
+	}),
+)
+
+const getPackageAppClientSchema = lazyInitializer(() =>
+	z.union([z.string().trim().min(1), getPackageAppClientDefinitionSchema()]),
+)
+
+const getPackageAppAssetsSchema = lazyInitializer(() =>
+	z.union([
+		z.string().trim().min(1),
+		z.object({
+			directory: getPackageAppAssetsPathSchema(),
+			immutable: z.array(getPackageAppAssetsPathSchema()).min(1),
+		}),
+	]),
+)
+
+/**
+ * `type: "mcp"`: an app that renders inside an MCP host through Kody's one
+ * predeclared shell (`ui://kody/app-shell`). It is client only: there is no
+ * server entry, no hosted URL, and nothing is server rendered. Tool results
+ * carry its data and actions, and a click asks the host to call a Kody tool.
+ */
+export const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
+	z.strictObject({
+		type: z.literal('mcp'),
+		/** Browser entry bundled to one ESM module the shell imports. */
+		client: getPackageAppClientSchema(),
+		/** Static files the client may load from the app's asset path. */
+		assets: getPackageAppAssetsSchema().optional(),
+		title: z.string().trim().min(1).max(100).optional(),
+		description: z.string().trim().min(1).max(500).optional(),
+		/** Kody capabilities the app's actions may call, shown for approval. */
+		capabilities: getPackageCapabilityDeclarationsSchema().optional(),
+	}),
+)
+
+export type PackageMcpAppDefinition = z.infer<
+	ReturnType<typeof getPackageMcpAppDefinitionSchema>
+>
+
 export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 	z.object({
+		/** Omitted or `"web"`: a server app with a fetch handler. */
+		type: z.literal('web').optional(),
 		prewarm: z.boolean().optional(),
 		/**
 		 * Server entry bundled for the package-app isolate. The default export
@@ -1402,7 +1450,20 @@ const getAuthoredPackageKodySchema = lazyInitializer(() =>
 		emits: z
 			.record(z.string().min(1), getPackageEmittedEventDefinitionSchema())
 			.optional(),
+		/**
+		 * Authored as one app definition (the implicit `default` app) or a hash
+		 * of app id to definition. The parser rewrites both shapes: `app` is the
+		 * primary server app, `apps` every server app by id, and `mcpApps` every
+		 * `type: "mcp"` app by id.
+		 */
 		app: getPackageAppDefinitionSchema().optional(),
+		appId: getPackageAppIdSchema().optional(),
+		apps: z
+			.record(getPackageAppIdSchema(), getPackageAppDefinitionSchema())
+			.optional(),
+		mcpApps: z
+			.record(getPackageAppIdSchema(), getPackageMcpAppDefinitionSchema())
+			.optional(),
 		jobs: z
 			.record(z.string().min(1), getPackageJobDefinitionSchema())
 			.optional(),
