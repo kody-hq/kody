@@ -166,29 +166,39 @@ async function embedTextBatchForVectorize(
 		}
 	}
 
-	let response: WorkersAiEmbeddingResponse
 	try {
-		response = await runWorkersAiEmbeddingRequest(runtime, texts)
+		const response = await runWorkersAiEmbeddingRequest(runtime, texts)
+		return parseWorkersAiEmbeddingResponse(response, texts.length)
 	} catch (error) {
-		const reason = classifySearchAiFailure(error)
+		if (!gatewayFailure && error instanceof InvalidEmbeddingResponse)
+			throw error
+		const reason =
+			error instanceof InvalidEmbeddingResponse
+				? error.message
+				: classifySearchAiFailure(error)
 		throw new Error(
 			gatewayFailure
 				? `Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${gatewayFailure}. Direct error: ${reason}`
 				: `Workers AI embedding request failed: ${reason}`,
 		)
 	}
-	return parseWorkersAiEmbeddingResponse(response, texts.length)
 }
+
+// Only our parser builds these messages, using fixed labels and numeric
+// dimensions or positions. Never copy an upstream message or value into one.
+class InvalidEmbeddingResponse extends Error {}
 
 function parseWorkersAiEmbeddingResponse(
 	response: WorkersAiEmbeddingResponse,
 	expectedRows: number,
 ): Array<Array<number>> {
-	if (!Array.isArray(response.data)) {
-		throw new Error('Workers AI embedding response did not include data rows.')
+	if (!Array.isArray(response?.data)) {
+		throw new InvalidEmbeddingResponse(
+			'Workers AI embedding response did not include data rows.',
+		)
 	}
 	if (response.data.length !== expectedRows) {
-		throw new Error(
+		throw new InvalidEmbeddingResponse(
 			`Workers AI embedding response row count mismatch: expected ${expectedRows}, received ${response.data.length}.`,
 		)
 	}
@@ -198,7 +208,7 @@ function parseWorkersAiEmbeddingResponse(
 			rows !== expectedRows ||
 			dimensions !== CAPABILITY_EMBEDDING_DIMENSIONS
 		) {
-			throw new Error(
+			throw new InvalidEmbeddingResponse(
 				`Workers AI embedding response shape mismatch: expected [${expectedRows}, ${CAPABILITY_EMBEDDING_DIMENSIONS}].`,
 			)
 		}
@@ -206,16 +216,18 @@ function parseWorkersAiEmbeddingResponse(
 
 	return response.data.map((row, rowIndex) => {
 		if (!Array.isArray(row)) {
-			throw new Error(`Workers AI embedding row ${rowIndex} is not an array.`)
+			throw new InvalidEmbeddingResponse(
+				`Workers AI embedding row ${rowIndex} is not an array.`,
+			)
 		}
 		if (row.length !== CAPABILITY_EMBEDDING_DIMENSIONS) {
-			throw new Error(
+			throw new InvalidEmbeddingResponse(
 				`Workers AI embedding row ${rowIndex} dimension mismatch: expected ${CAPABILITY_EMBEDDING_DIMENSIONS}, received ${row.length}.`,
 			)
 		}
 		return row.map((value, columnIndex) => {
 			if (typeof value !== 'number' || !Number.isFinite(value)) {
-				throw new Error(
+				throw new InvalidEmbeddingResponse(
 					`Workers AI embedding value at row ${rowIndex}, column ${columnIndex} is not a finite number.`,
 				)
 			}

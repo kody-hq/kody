@@ -461,6 +461,30 @@ test('rerankSearchCandidatesWithJev keeps hybrid order and returns only diagnost
 			errorReason: 'ai-rate-limited',
 		},
 		{
+			name: 'Workers AI capacity',
+			run: throwing(
+				'3040: Capacity temporarily exceeded, please try again. private-sample-query',
+			),
+			errorReason: 'ai-rate-limited',
+		},
+		{
+			name: 'Workers AI account limit',
+			run: throwing(
+				'AiGatewayError: 3036: Daily allocation exhausted for private-sample-query',
+			),
+			errorReason: 'ai-rate-limited',
+		},
+		{
+			name: 'gateway billing rate limit',
+			run: throwing('AiGatewayError: 2018: private-sample-query'),
+			errorReason: 'ai-rate-limited',
+		},
+		{
+			name: 'unrelated error with a longer code',
+			run: throwing('30401: private-sample-query'),
+			errorReason: 'ai-request-failed',
+		},
+		{
 			name: 'blank error message',
 			run: throwing('   '),
 			errorReason: 'ai-request-failed',

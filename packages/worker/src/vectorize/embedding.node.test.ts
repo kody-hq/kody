@@ -203,6 +203,26 @@ test('embedding diagnostics keep upstream messages and malformed response data o
 	)
 })
 
+test('a malformed direct embedding preserves the gateway category and only local parser details', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-fallback-text'
+	const env = aiEnv(
+		async (...args) => {
+			if (args[2]) throw new Error('429: temporarily busy for ' + text)
+			return { data: [embeddingRow(1)], shape: [1, text] }
+		},
+		{ AI_GATEWAY_ID: 'search' },
+	)
+	await expect(embedTextsForVectorize(env, [text])).rejects.toThrow(
+		/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: ai-rate-limited\. Direct error: Workers AI embedding response shape mismatch: expected \[1, 384\]\.$/,
+	)
+	expect(warn).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('ai-rate-limited'),
+	)
+	expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	warn.mockRestore()
+})
+
 test('createTextEmbeddingCache embeds each distinct text once and shares the pending promise', async () => {
 	const texts: Array<Array<string>> = []
 	const env = aiEnv(async (...args) => {

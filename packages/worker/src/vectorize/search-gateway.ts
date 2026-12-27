@@ -22,6 +22,11 @@ export function classifySearchAiFailure(error: unknown) {
 			: typeof error === 'string'
 				? error
 				: ''
+	// Unified Billing, the daily allocation and temporary capacity can all
+	// produce a 429. The binding may expose only the internal error code.
+	if (/^(?:AiGatewayError:\s*)?(?:429|2018|3036|3040)\b/i.test(message)) {
+		return 'ai-rate-limited'
+	}
 	if (/^402\b|insufficient (?:balance|credits)/i.test(message)) {
 		return 'ai-insufficient-balance'
 	}
@@ -30,7 +35,7 @@ export function classifySearchAiFailure(error: unknown) {
 	) {
 		return 'ai-authentication-failed'
 	}
-	if (/^429\b|rate limit|too many requests/i.test(message)) {
+	if (/rate limit|too many requests/i.test(message)) {
 		return 'ai-rate-limited'
 	}
 	if (/^5\d\d\b|unavailable/i.test(message)) return 'ai-unavailable'
