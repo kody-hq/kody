@@ -1060,6 +1060,15 @@ export async function listSavedPackagesPage(
 }
 
 /**
+ * True when `app_ids_json` is not there yet. Permanent: the Worker and its D1
+ * migrations deploy separately, so a version can serve before its column
+ * exists, and a package with no column has only the `default` app.
+ */
+function isMissingAppIdsColumn(error: unknown) {
+	return /no such column: app_ids_json/i.test(String(error))
+}
+
+/**
  * Records the named apps a package serves. An empty list (only the `default`
  * app, or no app) stores NULL.
  */
@@ -1067,17 +1076,21 @@ export async function setSavedPackageNamedAppIds(
 	db: D1Database,
 	input: { userId: OwnerId; packageId: string; appIds: Array<string> },
 ) {
-	await db
-		.prepare(
-			`UPDATE saved_packages SET app_ids_json = ?
-			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(
-			input.appIds.length > 0 ? JSON.stringify(input.appIds) : null,
-			input.packageId,
-			input.userId,
-		)
-		.run()
+	try {
+		await db
+			.prepare(
+				`UPDATE saved_packages SET app_ids_json = ?
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(
+				input.appIds.length > 0 ? JSON.stringify(input.appIds) : null,
+				input.packageId,
+				input.userId,
+			)
+			.run()
+	} catch (error) {
+		if (input.appIds.length > 0 || !isMissingAppIdsColumn(error)) throw error
+	}
 }
 
 /** Named apps per package id for one org; packages with none are absent. */
@@ -1092,6 +1105,10 @@ export async function listSavedPackageNamedAppIds(
 		)
 		.bind(userId)
 		.all<{ id: string; app_ids_json: string }>()
+		.catch((error: unknown) => {
+			if (!isMissingAppIdsColumn(error)) throw error
+			return { results: [] }
+		})
 	const byPackageId = new Map<string, Array<string>>()
 	for (const row of results) {
 		try {
