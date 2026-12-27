@@ -7,6 +7,7 @@ import {
 } from './hub-connection.test-support.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
 import { expect, test, vi } from 'vitest'
+import { reconnectMcpServerOptions } from './reconnect.ts'
 import { mcpToolLimitKey } from './tool-limit.ts'
 import { ZodError } from 'zod'
 
@@ -211,4 +212,133 @@ test('a tool limit and a narrower OAuth request both apply to the same server', 
 	await hub.removeServer({ serverId })
 	expect(values.has(mcpOAuthScopeLimitKey(serverId))).toBe(false)
 	expect(values.has(mcpToolLimitKey(serverId))).toBe(false)
+})
+
+const limited = {
+	serverId: 'server-1',
+	name: 'tasks',
+	url: 'https://tasks.example/mcp',
+	callbackUrl,
+	allowedTools: ['list'],
+	oauthScopes: ['read', 'edit'],
+}
+
+test('a failed registration can retry each permission mode before any server row is written', async () => {
+	for (const mode of ['oauth', 'tools', 'both']) {
+		const { hub, manager, values } = createHub()
+		const register = () =>
+			mode === 'oauth'
+				? hub.addScopedServer(limited)
+				: hub.addToolLimitedServer({
+						...limited,
+						oauthScopes: mode === 'both' ? limited.oauthScopes : undefined,
+					})
+		manager.registerFailuresRemaining = 1
+		await expect(register()).rejects.toThrow('Replacement registration failed')
+		expect(values.has(mcpToolLimitKey(limited.serverId))).toBe(false)
+		expect(values.has(mcpOAuthScopeLimitKey(limited.serverId))).toBe(false)
+		expect(manager.rows).toHaveLength(0)
+		await register()
+		expect(manager.rows).toHaveLength(1)
+		expect(values.get(mcpToolLimitKey(limited.serverId))).toEqual(
+			mode === 'oauth' ? undefined : limited.allowedTools,
+		)
+		expect(values.get(mcpOAuthScopeLimitKey(limited.serverId))).toEqual(
+			mode === 'tools' ? undefined : limited.oauthScopes,
+		)
+	}
+})
+
+test('a failure after writing a server row keeps both saved limits and the active tool filter', async () => {
+	const { hub, manager, values } = createHub()
+	const register = manager.registerServer.bind(manager)
+	vi.spyOn(manager, 'registerServer').mockImplementationOnce(
+		async (...args) => {
+			await register(...args)
+			throw new Error('after registration')
+		},
+	)
+	await expect(hub.addToolLimitedServer(limited)).rejects.toThrow(
+		'after registration',
+	)
+	expect(values.get(mcpToolLimitKey(limited.serverId))).toEqual(
+		limited.allowedTools,
+	)
+	expect(values.get(mcpOAuthScopeLimitKey(limited.serverId))).toEqual(
+		limited.oauthScopes,
+	)
+	await expect(addServer(hub)).rejects.toThrow(/new server/)
+	await expect(
+		hub.callTool({ serverId: limited.serverId, toolName: 'edit', args: {} }),
+	).rejects.toThrow(/does not allow/)
+})
+
+test('reconnect rebinds the registration filter to the new redirect URI and keeps custom fetches', async () => {
+	const { hub, manager } = createHub()
+	await hub.addScopedServer({
+		...limited,
+		callbackUrl: 'https://old.example/callback',
+	})
+	const transport = () =>
+		manager.mcpConnections[limited.serverId]!.options.transport
+	const original = transport().fetch
+	expect(original).toBeTypeOf('function')
+	await reconnect(hub)
+	expect(transport().authProvider.redirectUrl).toBe(callbackUrl)
+	expect(transport().fetch).toBe(transport().authProvider.coalesceFetch)
+	expect(transport().fetch).not.toBe(original)
+	const custom = vi.fn<typeof fetch>()
+	const current = { ...transport(), fetch: custom }
+	expect(
+		reconnectMcpServerOptions({ transport: current }, 'legacy').transport.fetch,
+	).toBe(custom)
+	expect(
+		reconnectMcpServerOptions({ transport: transport() }, 'legacy').transport
+			.fetch,
+	).toBeUndefined()
+})
+
+test.each([true, false])(
+	'a tool-triggered renewal updates the visible grant even when the tool fails (success: %s)',
+	async (success) => {
+		const { hub, manager, values } = createHub()
+		const connection = seedServer(manager)
+		connection.connectionState = 'ready'
+		values.set(mcpOAuthScopeLimitKey(limited.serverId), limited.oauthScopes)
+		let scope = 'read edit'
+		connection.options.transport.authProvider.tokens = async () => ({
+			access_token: 'sample',
+			scope,
+		})
+		vi.mocked(manager.callTool).mockImplementationOnce(async () => {
+			scope = 'read'
+			if (!success) throw new Error('tool error')
+			return { content: [] }
+		})
+		const call = hub.callTool({
+			serverId: limited.serverId,
+			toolName: 'list',
+			args: {},
+		})
+		if (success) await expect(call).resolves.toEqual({ content: [] })
+		else await expect(call).rejects.toThrow('tool error')
+		expect(manager.callTool).toHaveBeenCalledTimes(1)
+		expect((await hub.readSnapshot()).servers[0]?.oauthScopes?.granted).toEqual(
+			['read'],
+		)
+	},
+)
+
+test('the SDK receives an unambiguous namespaced tool name when a limited tool contains the server ID', async () => {
+	const { hub, manager } = createHub()
+	manager.connectBehavior = 'ready'
+	const name = 'reports.server-1.list'
+	await hub.addToolLimitedServer({ ...limited, allowedTools: [name] })
+	vi.mocked(manager.callTool).mockImplementationOnce(async (call) => {
+		// The manager removes the first server namespace before calling MCP.
+		expect(call.name.replace(call.serverId + '.', '')).toBe(name)
+		return { content: [] }
+	})
+	await hub.callTool({ serverId: limited.serverId, toolName: name, args: {} })
+	expect(manager.callTool).toHaveBeenCalledTimes(1)
 })

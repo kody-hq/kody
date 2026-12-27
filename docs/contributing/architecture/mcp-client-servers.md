@@ -201,6 +201,13 @@ deployment before connecting a caller to either method. See the
   narrow the grant or omit the scope field to retain the previous grant. An
   invalid or broader response fails before the hub saves the token. Check the
   grant at the provider if an exchange fails.
+- Only an authorization code exchange with a verified attempt and matching actor
+  can replace a grant. A reconnect can renew a token but cannot use an earlier
+  callback to broaden access. If the provider asks for an additional permission,
+  the existing grant and the new offer must cover the selection. The sealed
+  refresh record keeps the client, issuer when supplied and the latest approved
+  scopes together. A missing SDK token row can recover that grant without
+  guessing scopes or borrowing another client’s token.
 - `addToolLimitedServer` records exact, case-sensitive tool names. It can also
   request an OAuth limit. The hub filters discovery and checks each call,
   including calls from packages. A corrupt tool list permits no tools. New
@@ -208,7 +215,9 @@ deployment before connecting a caller to either method. See the
   names cannot restrict the arguments or side effects of an allowed tool.
 - A reconnect can replace the SDK connection for the same registration. Pending
   calls recheck the registration and tool list before dispatch. Removing the
-  server and adding another under the same ID invalidates them.
+  server and adding another under the same ID invalidates them. Registration
+  cannot overwrite a staged transfer. A failed registration drops its new limits
+  only when the SDK did not save a server row.
 - A hub status field set to `null` confirms no corresponding limit. An absent
   field means the limit is unknown. Cold status cannot confirm a current grant.
   Approving a sign-in or looking at a tool list alone cannot establish the

@@ -201,6 +201,33 @@ test('staging refuses duplicate, malformed or leftover limits before writing any
 	})
 })
 
+test('direct registration cannot replace a staged server or inherit its credentials', async () => {
+	const userId = ownerIdFromStored('stage-add-' + crypto.randomUUID())
+	const serverId = 'stage-add'
+	const hub = hubFor(userId)
+	await hub.getSnapshot()
+	const transfer = stagedServer(serverId)
+	await expect(
+		mcpClientHubTransferStub({ env, userId }).importServerForTransfer(transfer),
+	).resolves.toEqual({ ok: true })
+	await runInDurableObject(hub, async (instance, state) => {
+		const input = {
+			serverId,
+			name: 'existing',
+			url: 'https://example.invalid/mcp',
+			callbackUrl: transfer.row.callback_url,
+		}
+		await expect(
+			instance.addToolLimitedServer({ ...input, allowedTools: ['list'] }),
+		).rejects.toThrow(/new server/)
+		await expect(instance.addServer(input)).rejects.toThrow(/new server/)
+		expect(await state.storage.get(mcpToolLimitKey(serverId))).toBeUndefined()
+		expect(
+			await state.storage.get(mcpTransferStagingStorageKey(serverId)),
+		).toMatchObject({ row: transfer.row })
+	})
+})
+
 test('activation verifies the stored limits and accepts an unscoped legacy stage', async () => {
 	const userId = ownerIdFromStored(`hub-activate-${crypto.randomUUID()}`)
 	const serverId = 'verify-stage'

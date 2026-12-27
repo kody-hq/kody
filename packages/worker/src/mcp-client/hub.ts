@@ -706,21 +706,14 @@ class McpClientHubBase extends DurableObject<Env> {
 					((limit || allowedTools) &&
 						this.manager.listServers().some((s) => s.id === input.serverId)) ||
 					this.toolLimits.has(input.serverId) ||
-					(await this.ctx.storage.get(scopeKey)) !== undefined
+					(await this.ctx.storage.get(scopeKey)) !== undefined ||
+					(await this.ctx.storage.get(
+						mcpTransferStagingStorageKey(input.serverId),
+					)) !== undefined
 				)
 					throw new Error(
 						'Use a new server to change OAuth permissions or allowed tools.',
 					)
-				if (limit || allowedTools) {
-					await this.ctx.storage.put({
-						...(limit ? { [scopeKey]: limit } : {}),
-						...(allowedTools
-							? { [mcpToolLimitKey(input.serverId)]: allowedTools }
-							: {}),
-					})
-					if (allowedTools)
-						this.toolLimits.set(input.serverId, new Set(allowedTools))
-				}
 				await this.forgetLegacyHandshakeFallback(input.serverId)
 				// A replacement endpoint cannot inherit the old provider’s warning.
 				this.lastDiscoverErrors.delete(input.serverId)
@@ -738,17 +731,46 @@ class McpClientHubBase extends DurableObject<Env> {
 				const authProvider = this.createAuthProvider(input.callbackUrl)
 				authProvider.serverId = input.serverId
 				await this.storeStaticTransportHeaders(input.serverId, input.headers)
-				this.registrations.set(input.serverId, Symbol())
-				await this.manager.registerServer(input.serverId, {
-					url: input.url,
-					name: input.name,
-					callbackUrl: input.callbackUrl,
-					client: outboundMcpClientOptions(),
-					transport: withMcpOAuthTransportFetch({
-						type: 'auto' as const,
-						authProvider,
-					}),
-				})
+				const policies = {
+					...(limit ? { [scopeKey]: limit } : {}),
+					...(allowedTools
+						? { [mcpToolLimitKey(input.serverId)]: allowedTools }
+						: {}),
+				}
+				try {
+					if (limit || allowedTools) await this.ctx.storage.put(policies)
+					if (allowedTools)
+						this.toolLimits.set(input.serverId, new Set(allowedTools))
+					this.registrations.set(input.serverId, Symbol())
+					await this.manager.registerServer(input.serverId, {
+						url: input.url,
+						name: input.name,
+						callbackUrl: input.callbackUrl,
+						client: outboundMcpClientOptions(),
+						transport: withMcpOAuthTransportFetch({
+							type: 'auto' as const,
+							authProvider,
+						}),
+					})
+				} catch (error) {
+					// The SDK can fail either side of its durable write. A surviving
+					// server must keep its restrictions, even on a lost response.
+					if (
+						(limit || allowedTools) &&
+						!this.manager.listServers().some((s) => s.id === input.serverId)
+					) {
+						if (this.manager.mcpConnections[input.serverId])
+							await this.manager.removeServer(input.serverId)
+						await this.ctx.storage.delete([
+							...Object.keys(policies),
+							mcpStaticTransportHeadersStorageKey(input.serverId),
+						])
+						this.staticTransportHeaders.delete(input.serverId)
+						this.toolLimits.delete(input.serverId)
+						this.registrations.delete(input.serverId)
+					}
+					throw error
+				}
 				this.clearSessionBeforeConnect(input.serverId)
 				const connected = await this.connectToServerWithHandshakeFallback(
 					input.serverId,
@@ -2209,7 +2231,9 @@ class McpClientHubBase extends DurableObject<Env> {
 		try {
 			return (await this.manager.callTool({
 				serverId: input.serverId,
-				name: input.toolName,
+				// The SDK removes the first "serverId." when dispatching.
+				// Give it the explicit namespace so the approved name stays literal.
+				name: limit ? input.serverId + '.' + input.toolName : input.toolName,
 				arguments: input.args,
 			})) as CallToolResult
 		} catch (error) {
@@ -2269,6 +2293,14 @@ class McpClientHubBase extends DurableObject<Env> {
 			throw error instanceof McpOAuthReauthorizationRequiredError
 				? error
 				: new McpOAuthReauthorizationRequiredError(row.name)
+		} finally {
+			// A tool request can renew a grant, even when the tool itself fails.
+			// Only refresh the snapshot for the connection that made this call.
+			if (
+				beforeTokens?.oauthScopes &&
+				this.manager.mcpConnections[input.serverId] === connection
+			)
+				await this.readTokenPresence(input.serverId)
 		}
 	}
 

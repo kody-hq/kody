@@ -28,6 +28,7 @@ export type FakeConnection = {
 		client: Record<string, unknown>
 		transport: {
 			type: string
+			fetch?: typeof fetch
 			headers?: Record<string, string>
 			sessionId?: string
 			protocolVersion?: string
@@ -36,6 +37,7 @@ export type FakeConnection = {
 				clientId?: string
 				authUrl?: string
 				redirectUrl: string
+				coalesceFetch?: typeof fetch
 				storedTokens?: StoredTokens
 				storedDiscovery?: unknown
 				tokens?: () => Promise<unknown>
@@ -65,6 +67,15 @@ export type FakeManager = {
 	connectBehavior: ConnectBehavior
 	connectBehaviors: Array<ConnectBehavior>
 	registerFailuresRemaining: number
+	registerServer: (
+		serverId: string,
+		options: {
+			url: string
+			name: string
+			callbackUrl: string
+			transport: FakeConnection['options']['transport']
+		},
+	) => Promise<void>
 	connectGate: Promise<void> | null
 	callbackMatches: boolean
 	callbackResult: {
