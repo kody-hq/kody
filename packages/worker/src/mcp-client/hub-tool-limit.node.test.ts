@@ -301,15 +301,18 @@ test.each([
 	{ tools: ['list'], scope: 'write', pending: false },
 	{ tools: ['list'], scope: 'read&scope=read', pending: false },
 	{ tools: ['list'], scope: 'read', pending: true },
+	{ tools: ['list'], scope: null, pending: true },
 ])(
 	'server cards and approval agree for $tools and $scope',
 	async ({ tools, scope, pending }) => {
 		const { hub, manager, values } = createHub()
 		const serverId = 'server-1'
-		const authUrl = 'https://tasks.example/authorize?scope=' + scope
+		const authUrl =
+			'https://tasks.example/authorize' +
+			(scope === null ? '' : '?scope=' + scope)
 		seedServer(manager, { authUrl })
 		values.set(mcpToolLimitKey(serverId), tools)
-		values.set(mcpOAuthScopeLimitKey(serverId), ['read'])
+		if (scope !== null) values.set(mcpOAuthScopeLimitKey(serverId), ['read'])
 		expect(Boolean(await hub.readPendingAuthorization({ serverId }))).toBe(
 			pending,
 		)
@@ -326,6 +329,63 @@ test.each([
 		expect(manager.connectCount).toBe(0)
 	},
 )
+
+test.each(['new', 'restored', 'scope read'])(
+	'keep a default request available when grant status is unknown (%s)',
+	async (path) => {
+		const { hub, manager, values } = createHub()
+		const serverId = 'server-1'
+		if (path === 'new') {
+			await hub.addToolLimitedServer({
+				serverId,
+				name: 'tasks',
+				url: 'https://tasks.example/mcp',
+				callbackUrl,
+				allowedTools: ['list'],
+			})
+		} else {
+			seedServer(manager)
+			await hub.readPendingAuthorization({ serverId: 'another-server' })
+		}
+		const failure = new Error('temporary status failure')
+		const get = values.get.bind(values)
+		const read = vi.spyOn(values, 'get').mockImplementation((key) => {
+			if (path === 'scope read' && key === mcpOAuthScopeLimitKey(serverId))
+				throw failure
+			return get(key)
+		})
+		if (path !== 'scope read') {
+			manager.mcpConnections[serverId]!.options.transport.authProvider.tokens =
+				vi.fn().mockRejectedValue(failure)
+		}
+		const { servers } = await hub.peekServers()
+		expect(servers[0]?.oauthScopes).toBeUndefined()
+		expect(servers[0]?.authUrl).toBe(manager.rows[0]?.auth_url)
+		expect((await hub.readSnapshot()).servers[0]?.authorizationPending).toBe(
+			true,
+		)
+		read.mockRestore()
+		expect(await hub.readPendingAuthorization({ serverId })).toMatchObject({
+			serverId,
+		})
+	},
+)
+
+test('a failed status read cannot turn an invalid saved request into a default request', async () => {
+	const { hub, manager, values } = createHub()
+	const serverId = 'server-1'
+	seedServer(manager)
+	values.set(mcpOAuthScopeLimitKey(serverId), [])
+	const { servers } = await hub.peekServers()
+	expect(servers[0]?.oauthScopes).toBeUndefined()
+	expect(servers[0]?.authUrl).toBeNull()
+	expect((await hub.readSnapshot()).servers[0]?.authorizationPending).toBe(
+		false,
+	)
+	await expect(hub.readPendingAuthorization({ serverId })).rejects.toThrow(
+		/permission list is invalid/,
+	)
+})
 
 test('a tool limit and a narrower OAuth request both apply to the same server', async () => {
 	const { hub, manager, values } = createHub()

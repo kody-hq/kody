@@ -778,12 +778,12 @@ class McpClientHubBase extends DurableObject<Env> {
 				}
 				try {
 					if (limit || allowedTools) await this.ctx.storage.put(policies)
-					// The first token read can fail before we have any grant status.
-					if (limit)
-						this.savedRequests.set(
-							input.serverId,
-							mcpOAuthScopeSummary(limit, null),
-						)
+					// Record the immutable request even if the first token read fails.
+					// Null means SDK defaults. An unknown request has no entry.
+					this.savedRequests.set(
+						input.serverId,
+						limit ? mcpOAuthScopeSummary(limit, null) : null,
+					)
 					if (allowedTools)
 						this.toolLimits.set(input.serverId, new Set(allowedTools))
 					this.registrations.set(input.serverId, Symbol())
@@ -2149,14 +2149,15 @@ class McpClientHubBase extends DurableObject<Env> {
 	private listServerCards(): Array<McpHubServerSnapshot> {
 		return this.manager.listServers().map((row) => {
 			const card = this.buildServerSnapshot(row)
-			// Only hide the link on this card. Recovery still needs the SDK's
-			// pending URL, and Continue rechecks the live request in storage.
+			// A grant lookup can fail independently of the saved request.
+			// Keep the SDK URL for recovery. Continue rechecks storage.
+			const request = this.savedRequests.get(row.id)
 			if (
 				card.state === 'authenticating' &&
 				card.authUrl &&
 				!matchesApprovalLimits(
 					card.authUrl,
-					card.oauthScopes && card.oauthScopes.requested,
+					request && request.requested,
 					card.allowedTools?.length,
 				)
 			)
