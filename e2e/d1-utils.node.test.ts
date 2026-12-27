@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { expect, onTestFinished, test } from 'vitest'
-import { hasCurrentE2eMigrations } from '../tools/apply-local-app-migrations.ts'
+import {
+	computeLocalMigrationsFingerprint,
+	hasCurrentE2eMigrations,
+	writeE2eMigrationsFingerprint,
+} from '../tools/apply-local-app-migrations.ts'
 import { listMigrationNames } from '../tools/check-stale-local-migrations.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 
@@ -74,6 +78,8 @@ test('only a complete set of matching E2E migration ledgers can skip Wrangler', 
 		const insert = db.prepare('INSERT INTO d1_migrations VALUES (?)')
 		await db.batch(listMigrationNames(dir).map((name) => insert.bind(name)))
 	}
+	expect(hasCurrentE2eMigrations(persist)).toBe(false)
+	writeE2eMigrationsFingerprint(persist, computeLocalMigrationsFingerprint())
 	expect(hasCurrentE2eMigrations(persist)).toBe(true)
 	for (const binding of Object.keys(directories)) {
 		const db = await runtime.getD1Database(binding)

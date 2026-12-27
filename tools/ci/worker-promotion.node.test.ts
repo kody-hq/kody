@@ -50,6 +50,7 @@ function fixture(overrides: Partial<PromotionOperations> = {}) {
 		async record() {
 			events.push('record')
 		},
+		summaryPath: '',
 		...overrides,
 	}
 	return { operations, events }

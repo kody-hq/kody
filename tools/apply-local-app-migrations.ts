@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -106,7 +106,7 @@ export function computeLocalMigrationsFingerprint(
 }
 
 export function e2eMigrationsFingerprintPath(persistTo: string) {
-	return path.join(persistTo, e2eMigrationsFingerprintFilename)
+	return path.join(persistTo, 'v3', 'd1', e2eMigrationsFingerprintFilename)
 }
 
 export function readE2eMigrationsFingerprint(persistTo: string) {
@@ -124,7 +124,9 @@ export function writeE2eMigrationsFingerprint(
 ) {
 	if (!isDisposableLocalPersistPath(persistTo)) return
 	if (!existsSync(persistTo)) return
-	writeFileSync(e2eMigrationsFingerprintPath(persistTo), `${fingerprint}\n`)
+	const targetPath = e2eMigrationsFingerprintPath(persistTo)
+	mkdirSync(path.dirname(targetPath), { recursive: true })
+	writeFileSync(targetPath, `${fingerprint}\n`)
 }
 
 /**
@@ -279,16 +281,17 @@ function runNode(arguments_: ReadonlyArray<string>) {
 }
 
 function extractPersistPath(persistArguments: ReadonlyArray<string>) {
+	let persistTo: string | null = null
 	for (let index = 0; index < persistArguments.length; index += 1) {
 		const argument = persistArguments[index]!
 		if (argument.startsWith('--persist-to=')) {
-			return argument.slice('--persist-to='.length)
-		}
-		if (argument === '--persist-to' && persistArguments[index + 1]) {
-			return persistArguments[index + 1]!
+			persistTo = argument.slice('--persist-to='.length)
+		} else if (argument === '--persist-to' && persistArguments[index + 1]) {
+			persistTo = persistArguments[index + 1]!
+			index += 1
 		}
 	}
-	return null
+	return persistTo
 }
 
 function main() {
@@ -310,6 +313,10 @@ function main() {
 			`Local disposable e2e migration SQL changed in ${persistTo}; reset that port's state to rebuild cleanly.`,
 		)
 	}
+	const fingerprintBefore =
+		persistTo && isDisposableLocalPersistPath(persistTo)
+			? computeLocalMigrationsFingerprint()
+			: null
 	for (const command of buildLocalMigrationCommands({ argv, env })) {
 		const result = runNode(command)
 		if (result.status !== 0) {
@@ -323,11 +330,12 @@ function main() {
 			return
 		}
 	}
-	if (persistTo && isDisposableLocalPersistPath(persistTo)) {
-		writeE2eMigrationsFingerprint(
-			persistTo,
-			computeLocalMigrationsFingerprint(),
-		)
+	if (
+		persistTo &&
+		fingerprintBefore &&
+		computeLocalMigrationsFingerprint() === fingerprintBefore
+	) {
+		writeE2eMigrationsFingerprint(persistTo, fingerprintBefore)
 	}
 }
 
