@@ -62,23 +62,16 @@ test('registerMcpAgentSession retries a transient D1 internal error with an unde
 	let attempts = 0
 	const db = {
 		prepare() {
-			return {
-				bind() {
-					return {
-						async run() {
-							attempts += 1
-							if (attempts === 1) {
-								throw new Error(
-									'D1_ERROR: internal error; reference = e_Gz3hrU_5c47162d21d24e238a5c25e98b89ee39',
-								)
-							}
-						},
-						async first() {
-							return { owned: 1 }
-						},
-					}
-				},
+			return { bind: () => ({}) }
+		},
+		async batch() {
+			attempts += 1
+			if (attempts === 1) {
+				throw new Error(
+					'D1_ERROR: internal error; reference = e_Gz3hrU_5c47162d21d24e238a5c25e98b89ee39',
+				)
 			}
+			return [{ results: [] }, { results: [{ owned: 1 }] }]
 		},
 	} as unknown as D1Database
 
