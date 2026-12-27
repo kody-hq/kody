@@ -34,6 +34,12 @@ cross-user surface (community forks) already pins by commit
 pinned old versions would escape fleet package codemods, which keep published
 trees healthy precisely because platform APIs evolve.
 
+Kody treats packages like deployed services, not npm libraries. Packages can own
+databases and emit or subscribe to events. Running two versions of one package
+side by side would mean supporting two database schemas and coordinating their
+event contracts. Even at large scale, publishers and dependents are expected to
+ship compatible changes and migrate the way services do.
+
 ## Consequences
 
 - Runtime resolution stays single-pointer (current published commit), and

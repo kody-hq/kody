@@ -61,6 +61,9 @@ by the
 [Files service tests](../../packages/worker/src/files/service.node.test.ts)).
 Items
 [inherit access from their folder, or you can restrict one](../../packages/worker/src/files/tree-access.node.test.ts)
-and invite the people who need it. Public share links also
+and invite the people who need it. Public share links and signed asset URLs also
 [need Files turned on for the whole workspace](../../packages/worker/src/files/feature.ts),
-so turning it on only for yourself does not allow them.
+so turning it on only for yourself does not allow them. Only Kody can turn Files
+on for a whole workspace; there is no workspace owner setting. To ask for it,
+[contact Kody support](https://kody.codes/support) or ask your agent to submit a
+request with `metaPlatformFeedbackSubmit`.
