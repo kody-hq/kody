@@ -648,6 +648,12 @@ export function AccountManagementMessage(props: AccountManagementMessageProps) {
 		if (dismissed && actedSinceDismiss.current) setDismissed(false)
 		// oxlint-disable-next-line react/exhaustive-deps -- props change on every render from the page, which is the signal
 	}, [dismissed, props])
+	// New content is always shown, even if the last message was closed.
+	const [shownContent, setShownContent] = useState(props.children)
+	if (shownContent !== props.children) {
+		setShownContent(props.children)
+		if (dismissed) setDismissed(false)
+	}
 	if (floats) {
 		if (dismissed) return null
 		return (

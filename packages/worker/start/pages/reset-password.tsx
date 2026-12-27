@@ -150,6 +150,7 @@ export function ResetPasswordRoute({
 				})
 				return
 			}
+			setFormBlockSize(bodyRef.current?.offsetHeight ?? null)
 			sendFormEvent({
 				type: 'RESPONSE_OK',
 				data: { message: 'Signing you in...' },
