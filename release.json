@@ -1,9 +1,9 @@
 {
-	"commit": "04e4284b4da073338e1df7354198bcf92f58cf79",
+	"commit": "2f6b608610e8fac23689744c144c598ee0d4e383",
 	"versions": {
 		"platform": "9ef3ea42-39c7-4c37-a459-b7a2c06df4e0",
 		"runtime": "20ede114-7334-466a-9f9b-c12a4e51c0d5",
-		"origin": "a41c3b41-6572-40ce-90fc-2185a7ed1208"
+		"origin": "8ade6f23-a1eb-468d-9b66-3b1451527ae7"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "545eafe6691fe8e6cd03231f7ce2e953d175deea:0535-hosted-permission-choices.sql",
