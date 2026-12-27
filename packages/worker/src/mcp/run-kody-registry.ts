@@ -159,7 +159,6 @@ import {
 	updateRunningRunRecordMetadata,
 } from '#worker/run-records/service.ts'
 import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
-import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { ecpLostAfterDeadlineMs } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
@@ -1600,8 +1599,7 @@ export async function runBundledModuleWithRegistry(
 		 */
 		executionRouting?: AutomationRouting | null
 		/**
-		 * Looks up a declared automation's setting, only once the run's actor
-		 * has the execution-contexts flag; with it off the run stays on cloud.
+		 * Looks up a declared automation's setting when the run has an actor.
 		 */
 		resolveExecutionRouting?: (() => Promise<AutomationRouting | null>) | null
 	},
@@ -1771,13 +1769,7 @@ export async function runBundledModuleWithRegistry(
 	const resolveExecutionRouting = options?.resolveExecutionRouting ?? null
 	const executionRouting =
 		options?.executionRouting ??
-		(resolveExecutionRouting &&
-		executionRoutingActorId &&
-		(await isExecutionContextsEnabledFor(
-			env.APP_DB,
-			executionRoutingActorId,
-			callerContext.request?.org?.id ?? null,
-		))
+		(resolveExecutionRouting && executionRoutingActorId
 			? await resolveExecutionRouting()
 			: null)
 	if (executionRouting) {

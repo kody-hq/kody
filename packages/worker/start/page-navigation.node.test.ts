@@ -42,7 +42,6 @@ test('every workspace page has a link or a parent in the visible navigation', ()
 			role: 'owner',
 			chat: true,
 			files: true,
-			executionContexts: true,
 		})
 			.flatMap((group) => group.items)
 			.flatMap((item) => [item, ...(item.tabs ?? [])]),

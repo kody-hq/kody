@@ -143,9 +143,7 @@ Usage:
   installs the verified new version, and relaunches once runs and background
   commands finish. \`kody daemon auto-update off\` turns it off on this machine.
 
-  kody context, chain, and daemon need execution contexts, an experiment.
-  Turn it on at https://kody.codes/account/experiments (guide:
-  https://kody.codes/docs/execution-contexts).
+  Execution contexts guide: https://kody.codes/docs/execution-contexts.
 
   Profiles (scoped identities for your agents and sub-agents) are an
   experiment too: turn it on at https://kody.codes/account/experiments, then
@@ -369,12 +367,12 @@ ${orgBlock}
              package stay unavailable locally (no package secret authority).
 
   --remote   Run via Kody using your default chain, or Kody cloud if no chain
-             is configured or execution contexts are disabled. Routing flags
+             is configured. Routing flags
              (--context, --chain, --fallback, --requires) also opt into remote
              execution. Mock runs cannot use --remote or routing flags.
   --context <id|name>
              Run on one execution context (no fallback unless
-             \`--fallback chain\`). Behind the execution-contexts flag.
+             \`--fallback chain\`).
   --requires fs,lan
              Skip targets that lack local files (fs) or the local network
              (lan); Kody cloud never satisfies either.

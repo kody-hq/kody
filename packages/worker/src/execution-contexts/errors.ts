@@ -1,7 +1,6 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 export const executionContextErrorCodes = [
-	'feature_disabled',
 	'invalid_request',
 	'not_found',
 	'not_granted',

@@ -28,18 +28,15 @@ test('help resolves nested commands without executing them', async () => {
 	}
 })
 
-test('dev check help lists --build local, and the limit advice says it needs no experiment', async () => {
+test('dev check help lists --build local, and the limit advice recommends it', async () => {
 	const help = await capture(['dev', 'check', '--help'])
 	assert.equal(help.code, 0)
 	assert.match(help.stdout, /kody dev check .*--build local/)
 	const { publishOutsideCloudAdvice } =
 		await import('../src/publish-limit-advice.ts')
+	assert.doesNotMatch(publishOutsideCloudAdvice, /experiment/)
 	assert.match(
 		publishOutsideCloudAdvice,
-		/Both of those publish commands need the Execution contexts experiment/,
-	)
-	assert.match(
-		publishOutsideCloudAdvice,
-		/`kody dev check --build local` [^.]* works without the experiment\./,
+		/`kody dev check --build local` [^.]* before you publish\./,
 	)
 })

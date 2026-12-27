@@ -40,11 +40,11 @@ management from an agent, see
   [memory](./memory.md), [mutation confirmations](./mutating-actions.md),
   [privacy](./privacy.md), [terms](https://kody.codes/terms),
   [pricing](https://kody.codes/pricing).
-- **Experiments:** [Execution contexts](./execution-contexts.md),
-  [profiles](./profiles.md), [package skills](./package-skills.md),
-  [MCP Events](./mcp-events.md), [Files](./files.md),
-  [MCP Tasks](./mcp-tasks.md). Toggle at `/account/experiments` or with
-  `experimentList` / `experimentSet`.
+- **Run on your own machines:** [Execution contexts](./execution-contexts.md).
+- **Experiments:** [profiles](./profiles.md),
+  [package skills](./package-skills.md), [MCP Events](./mcp-events.md),
+  [Files](./files.md), [MCP Tasks](./mcp-tasks.md). Toggle at
+  `/account/experiments` or with `experimentList` / `experimentSet`.
 - **Get help:** [Troubleshooting](./troubleshooting.md),
   [Discord](https://kody.codes/discord) (Kody account required),
   [Community Project mark](./community-project-mark.md).

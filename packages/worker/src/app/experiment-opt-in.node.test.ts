@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
 		async () =>
 			({
 				'mcp-events-extension': { enabled: true, source: 'override' },
-				'execution-contexts': { enabled: true, source: 'override' },
 				'mcp-tasks': { enabled: true, source: 'override' },
 			}) as Record<string, { enabled: boolean; source: string }>,
 	),
@@ -19,8 +18,7 @@ import { setWebsiteExperiment } from './experiment-opt-in.ts'
 
 test.each([
 	['mcp-events', 'mcp-events-extension', true],
-	['execution-contexts', 'execution-contexts', true],
-	['execution-contexts', 'execution-contexts', false],
+	['mcp-events', 'mcp-events-extension', false],
 ] as const)(
 	'setting %s (%s) to %s changes only the authenticated user override and records the audit',
 	async (experiment, key, enabled) => {

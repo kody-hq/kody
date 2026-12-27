@@ -35,7 +35,6 @@ import {
 	routeExecuteForCaller,
 	type ExecuteRoutingArgs,
 } from '#worker/execution-contexts/execute-routing.ts'
-import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
 import { ranOnFromMetadata } from '#worker/execution-contexts/routing.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
@@ -259,16 +258,8 @@ export const executeCapability = defineDomainCapability(
 			}
 
 			const actorUserId = callerContext.request?.actor?.userId ?? null
-			const executionContextsEnabled = actorUserId
-				? await isExecutionContextsEnabledFor(
-						ctx.env.APP_DB,
-						actorUserId,
-						callerContext.request?.org.id ?? null,
-					)
-				: false
 			const routingWarnings: Array<string> = []
 			if (
-				executionContextsEnabled &&
 				actorUserId &&
 				callerContext.request?.org.id &&
 				args.context?.trim() === 'cloud' &&
@@ -285,7 +276,7 @@ export const executeCapability = defineDomainCapability(
 			if (
 				!claimedRunHandle &&
 				userId &&
-				(executionContextsEnabled ||
+				(actorUserId ||
 					Boolean(
 						args.context?.trim() ||
 						args.fallback ||
@@ -313,7 +304,6 @@ export const executeCapability = defineDomainCapability(
 					env: ctx.env,
 					callerContext,
 					args,
-					enabled: executionContextsEnabled,
 					runRecord: claimedRunHandle,
 					code: args.code,
 					params: args.params,

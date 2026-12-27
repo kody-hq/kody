@@ -16,18 +16,6 @@ vi.mock(
 		routeExecuteForCaller: route,
 	}),
 )
-vi.mock(import('#mcp/capabilities/access-control.ts'), async (original) => {
-	const access = await original()
-	return {
-		...access,
-		async resolveCallerFeatureFlags(env, caller) {
-			return {
-				...(await access.resolveCallerFeatureFlags(env, caller)),
-				'execution-contexts': true,
-			}
-		},
-	}
-})
 vi.mock(import('#mcp/run-kody-registry.ts'), async (original) => ({
 	...(await original()),
 	runModuleWithRegistry: run,

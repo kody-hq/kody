@@ -196,23 +196,6 @@ export const featureFlagDefinitions = [
 			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Self-serve experiment that requires a user or org override; global disable overrides every opt-in.',
 	},
 	{
-		key: 'execution-contexts',
-		removeWhen:
-			'Execution contexts ship to everyone; delete the flag and gate sites.',
-		reviewBy: '2027-02-01',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			'Execution contexts: run execute on a machine the user registered (their laptop or a build server) instead of Kody cloud, with package-style sharing and a per-user chain. Off by default; enable with audience experiments_opt_in. Delete the flag and gate sites when the feature ships.',
-		successMetric: {
-			eventType: 'dynamic_worker_day',
-			measure: 'event_count',
-			goal: 'decrease',
-			hypothesis:
-				'Runs that go to a registered execution context do not start a cloud Dynamic Worker, so experiment users burn fewer unique worker-days.',
-		},
-	},
-	{
 		key: 'build-providers',
 		defaultEnabled: false,
 		reviewBy: '2027-03-01',
@@ -220,16 +203,6 @@ export const featureFlagDefinitions = [
 			'Remove after build providers and sandboxed team commands are generally available.',
 		description:
 			'Owner-approved build providers, static asset uploads and sandboxed host commands for non-personal execution context runs.',
-	},
-	{
-		key: 'publish-offload',
-		removeWhen:
-			'Publish offload ships to everyone; delete the flag and gate sites.',
-		reviewBy: '2027-02-01',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			"Publish offload: build a package on the CLI machine or an execution context the publisher runs, upload the bundles, and let the server verify them before it serves the commit. Off by default. Publishing on an execution context (by chain, a named context, or a package's kody.publish.execution.context binding) also needs execution-contexts; `--build local` needs only this flag. Product choices live in #worker/publish-offload/policy.ts.",
 	},
 	{
 		key: 'ci-oidc-exchange',
@@ -325,11 +298,7 @@ export const chatFlagKey = 'kody-chat' as const satisfies FeatureFlagKey
 export const mcpEventsExtensionFlagKey =
 	'mcp-events-extension' satisfies FeatureFlagKey
 
-export const executionContextsFlagKey =
-	'execution-contexts' satisfies FeatureFlagKey
-
 export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
-export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
 

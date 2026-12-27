@@ -161,7 +161,6 @@ test('Execution contexts is available to members but hidden from collaborators',
 		orgSlug: 'acme',
 		personal: false,
 		role: 'member',
-		executionContexts: true,
 	})
 	expect(
 		items(flagged).find((item) => item.id === 'execution-contexts'),
@@ -170,12 +169,11 @@ test('Execution contexts is available to members but hidden from collaborators',
 	})
 	expect(
 		items(flagged).find((item) => item.id === 'execution-contexts'),
-	).toMatchObject({ experiment: true })
+	).not.toHaveProperty('experiment')
 	const collaborator = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
 		role: null,
-		executionContexts: true,
 	})
 	expect(items(collaborator).map((item) => item.id)).not.toContain(
 		'execution-contexts',

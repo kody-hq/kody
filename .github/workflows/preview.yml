@@ -1410,12 +1410,12 @@ jobs:
   execution_context_e2e:
     # Real `kody daemon` on Ubuntu, macOS, and Windows against this preview
     # (docs/contributing/execution-context-e2e.md). Opt in per PR with the
-    # preview-flag:execution-contexts label.
+    # preview-test:execution-contexts label.
     needs: deploy
     if: >-
       github.event_name == 'pull_request' && needs.deploy.result == 'success' &&
       contains(github.event.pull_request.labels.*.name,
-      'preview-flag:execution-contexts')
+      'preview-test:execution-contexts')
     permissions:
       contents: read
     uses: ./.github/workflows/execution-context-e2e.yml

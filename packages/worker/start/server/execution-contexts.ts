@@ -543,7 +543,7 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 				contextId: data.contextId,
 				cursor: null,
 			})
-			if ('notFound' in page || !page.enabled || !page.personalOrg)
+			if ('notFound' in page || !page.personalOrg)
 				throw new Error('Set up this machine in your personal workspace.')
 			const context = page.selected
 			if (
@@ -562,7 +562,7 @@ export const putDesktopExecutionFirst = createServerFn({ method: 'POST' })
 					contextId: null,
 					cursor: null,
 				})
-				if ('notFound' in target || !target.enabled || target.personalOrg)
+				if ('notFound' in target || target.personalOrg)
 					throw new Error(
 						`Execution contexts are not available in @${data.targetOrgSlug}.`,
 					)
