@@ -130,11 +130,19 @@ test('one hosted address can offer independent products and permission levels', 
 	const name = 'suite-' + suffix
 	const read = name + '-read'
 	const id = crypto.randomUUID()
+	const customId = crypto.randomUUID()
+	const suiteSetup =
+		org +
+		'/mcp-servers/new?name=' +
+		name +
+		'&url=' +
+		encodeURIComponent(url) +
+		'&listing=1'
 	executeE2eD1Command(`INSERT INTO platform_hosted_mcp_choices(name,label,url,description,visibility,oauth_scopes,scope_set,tool_set) VALUES
 	('${name}', 'Suite ${suffix}', '${url}', 'Choose a workspace and check all permissions.', 'published', NULL, '', ''),
 	('${read}', 'Videos ${suffix}', '${url}', 'View your Library folders.', 'published', 'videos:read account', 'account videos:read', 'list_folders');
 	INSERT INTO mcp_server_settings(id,user_id,name,provider,url,enabled)
-	SELECT '${id}',id,'local-suite','${name}','${url}',0 FROM orgs WHERE slug='${username}';`)
+	SELECT '${customId}',id,'${name}','${name}','${url}',0 FROM orgs WHERE slug='${username}';`)
 	try {
 		await page.setViewportSize({ width: 390, height: 844 })
 		await page.goto(org + '/credentials/new')
@@ -147,15 +155,7 @@ test('one hosted address can offer independent products and permission levels', 
 		const videos = picker.getByRole('link', {
 			name: new RegExp('Connect Videos ' + suffix),
 		})
-		await expect(suite).toHaveAttribute(
-			'href',
-			org +
-				'/mcp-servers/new?name=' +
-				name +
-				'&url=' +
-				encodeURIComponent(url) +
-				'&listing=1',
-		)
+		await expect(suite).toHaveAttribute('href', suiteSetup)
 		await expect(videos).toHaveAttribute(
 			'href',
 			org +
@@ -182,14 +182,19 @@ test('one hosted address can offer independent products and permission levels', 
 				page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
 			)
 			.toBe(true)
-		await page.goto(
-			org +
-				'/mcp-servers/new?name=' +
-				name +
-				'&url=' +
-				encodeURIComponent(url) +
-				'&listing=1',
-		)
+		// An identical custom name, provider, URL and permissions do not prove review.
+		await page.goto(suiteSetup)
+		await waitForClientHydration(page)
+		await expect(
+			page.getByText('Authorize ' + name + '-2', { exact: true }),
+		).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Add server', exact: true }),
+		).toBeVisible()
+		executeE2eD1Command(`INSERT INTO mcp_server_settings(id,user_id,name,provider,hosted_listing,url,enabled)
+		SELECT '${id}',id,'local-suite','${name}','${name}','${url}',0 FROM orgs WHERE slug='${username}';`)
+		await page.reload()
 		await waitForClientHydration(page)
 		await expect(
 			page.getByRole('link', { name: 'Open server' }),
@@ -202,7 +207,7 @@ test('one hosted address can offer independent products and permission levels', 
 			page.getByRole('button', { name: 'Add server', exact: true }),
 		).toHaveCount(0)
 	} finally {
-		executeE2eD1Command(`DELETE FROM mcp_server_settings WHERE id='${id}';
+		executeE2eD1Command(`DELETE FROM mcp_server_settings WHERE id IN ('${id}','${customId}');
 		DELETE FROM platform_hosted_mcp_choices WHERE name IN ('${name}','${read}');`)
 	}
 })
