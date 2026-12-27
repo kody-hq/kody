@@ -21,6 +21,7 @@ import {
 	type AuthoredPackageJson,
 	isPackageCapabilityDeclarationName,
 } from '#worker/package-registry/types.ts'
+import { listAuthoredPackageAppViews } from '#worker/package-registry/manifest.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
@@ -74,6 +75,31 @@ function readManifestMetaFromFiles(sourceFiles: Record<string, string>): {
 }
 
 export async function findCapabilityDeclarationGaps(input: {
+	manifest: Pick<AuthoredPackageJson, 'kody'> & {
+		name?: string
+		exports?: AuthoredPackageJson['exports']
+	}
+	sourceFiles: Record<string, string>
+	importNodesCache?: ModuleImportNodesCache
+}): Promise<Array<CapabilityDeclarationFinding>> {
+	const views = listAuthoredPackageAppViews(input.manifest)
+	if (views.length <= 1) return await findAppCapabilityDeclarationGaps(input)
+	// Each app is held to its own declaration: one app declaring a capability
+	// does not cover another app's call.
+	const findings = new Map<string, CapabilityDeclarationFinding>()
+	for (const view of views) {
+		const appFindings = await findAppCapabilityDeclarationGaps({
+			...input,
+			manifest: { ...input.manifest, kody: view.manifest.kody },
+		})
+		for (const finding of appFindings) {
+			findings.set(JSON.stringify(finding), finding)
+		}
+	}
+	return [...findings.values()]
+}
+
+async function findAppCapabilityDeclarationGaps(input: {
 	manifest: Pick<AuthoredPackageJson, 'kody'> & {
 		name?: string
 		exports?: AuthoredPackageJson['exports']

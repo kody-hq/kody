@@ -45,7 +45,10 @@ import {
 	type AuthoredPackageJson,
 } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
-import { collectAppEntryReachableFiles } from './app-entry-import-graph.ts'
+import {
+	collectAppEntryReachableFiles,
+	collectPackageAppsReachableFiles,
+} from './app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -280,33 +283,6 @@ function unionPackageAppDeclarations(manifest: AuthoredPackageJson) {
 	}
 }
 
-/** Files any app's entry reaches; null when one app's entry cannot be read. */
-async function collectAllAppEntryReachableFiles(input: {
-	views: ReadonlyArray<{ manifest: AuthoredPackageJson }>
-	manifest: AuthoredPackageJson
-	files: Record<string, string>
-	importNodesCache: ModuleImportNodesCache
-}) {
-	if (input.views.length <= 1) {
-		return await collectAppEntryReachableFiles({
-			files: input.files,
-			manifest: input.manifest,
-			importNodesCache: input.importNodesCache,
-		})
-	}
-	const reachableFiles: Record<string, string> = {}
-	for (const view of input.views) {
-		const reachable = await collectAppEntryReachableFiles({
-			files: input.files,
-			manifest: view.manifest,
-			importNodesCache: input.importNodesCache,
-		})
-		if (!reachable) return null
-		Object.assign(reachableFiles, reachable.reachableFiles)
-	}
-	return { reachableFiles }
-}
-
 /** Scan a published app's reachable source without changing profile grants. */
 export async function scanPublishedPackageAppProfile(input: {
 	env: Env
@@ -388,8 +364,7 @@ export async function reconcilePackageAppProfile(input: {
 				: []
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from the app entry's reachable files.
-	const appReachable = await collectAllAppEntryReachableFiles({
-		views,
+	const appReachable = await collectPackageAppsReachableFiles({
 		files: own.files,
 		manifest,
 		importNodesCache,

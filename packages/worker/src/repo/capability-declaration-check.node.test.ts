@@ -464,3 +464,27 @@ test('a bundled module that reuses the renamed kody import for locals reports on
 		},
 	])
 })
+
+test('one app declaring a capability does not cover another app calling it', async () => {
+	const kody = {
+		app: {
+			default: { entry: 'src/portal.ts', capabilities: [] },
+			admin: { entry: 'src/admin.ts', capabilities: ['secretList'] },
+		},
+	}
+	const sourceFiles = {
+		'package.json': manifestFiles(kody),
+		'src/portal.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}) }\n",
+		'src/admin.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}) }\n",
+	}
+	expect(
+		await findCapabilityDeclarationGaps({
+			manifest: kodyManifest(kody),
+			sourceFiles,
+		}),
+	).toEqual([
+		{ kind: 'undeclared', path: 'src/portal.ts', names: ['secretList'] },
+	])
+})

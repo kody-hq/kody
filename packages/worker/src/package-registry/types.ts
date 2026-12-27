@@ -232,10 +232,6 @@ const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
 	}),
 )
 
-type PackageMcpAppDefinition = z.infer<
-	ReturnType<typeof getPackageMcpAppDefinitionSchema>
->
-
 export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 	z.object({
 		/** Omitted or `"web"`: a server app with a fetch handler. */
