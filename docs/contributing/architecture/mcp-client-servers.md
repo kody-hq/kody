@@ -58,8 +58,16 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 The public connection details in `platform_hosted_mcp` are independent of
 workspace settings, direct OAuth applications and onboarding recommendations.
 The migration seeds the ten existing listings. Subsequent updates are data
-changes. Both operator capabilities require a site admin and record an audit
-event.
+changes. Both operator capabilities require a site admin. The shared admin audit
+helper attempts to log each operation. A failed audit write does not undo a
+directory change. Confirm publication by reading back the current revision.
+
+An address must have a fully qualified DNS name. Use the canonical ASCII form
+for international names. Reserved hostnames and IP addresses are ineligible. The
+public directory skips malformed listings. The admin list separates them into
+`invalidEntries`, showing only the validated name and revision. To repair one,
+save a valid draft with that name and `expectedRevision`, then review it again.
+A null name or revision requires a database repair.
 
 1. Call `adminPlatformHostedMcpList` to check existing names and endpoints. Use
    `adminPlatformHostedMcpSave` with a stable `name`, unique `label`, canonical
@@ -88,6 +96,11 @@ without a stored listing stays separate, even at the same URL. Offer an unused
 local name when needed. The host loads permissions from D1 and rejects a bearer
 token for a reviewed listing. Publishing never contacts a provider or grants
 access.
+
+Withdrawal blocks the next listing lookup. It does not cancel an add that passed
+its final check. Links from before the directory have no revision marker and can
+still open custom setup. A rollback to the compiled list can restore withdrawn
+choices. Check the target version before rolling back a withdrawal.
 
 ### Enforcing stored tool permissions
 
