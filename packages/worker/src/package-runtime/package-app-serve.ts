@@ -1280,7 +1280,18 @@ async function servePreviewPackageApp(
 	const baseUrl = getAppBaseUrl({ env })
 	const relativePath = parsePackageAppAssetRequestPath(packagePath.restPath)
 	let response: Response
-	if (relativePath !== null) {
+	const { servePreviewAppShell } =
+		await import('#mcp/app-shell/preview-host.ts')
+	const shellResponse = await servePreviewAppShell({
+		env,
+		request,
+		restPath: packagePath.restPath,
+		manifest: preview.manifest,
+		sourceFiles,
+	})
+	if (shellResponse) {
+		response = shellResponse
+	} else if (relativePath !== null) {
 		response = await servePackageAppAssetRequest({
 			request,
 			env,

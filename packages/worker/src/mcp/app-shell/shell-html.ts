@@ -36,6 +36,7 @@ body{margin:0;padding:12px;background:transparent;color:CanvasText}
 .kody-actions button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);background:Canvas;color:CanvasText;cursor:pointer}
 .kody-actions button[data-variant="primary"]{background:CanvasText;color:Canvas}
 .kody-actions button:disabled{opacity:.55;cursor:progress}
+.kody-frame{display:block;width:100%;height:calc(100vh - 24px);border:0}
 .kody-status{margin:0;font-size:.9em;opacity:.75}
 .kody-status[data-error]{opacity:1;color:#c0392b}
 `
@@ -240,6 +241,21 @@ const shellScript = String.raw`
 		current = app
 		setStatus('')
 		for (const listener of dataListeners) listener(app.data, app)
+		// A preview frames a server-rendered app, which only Kody may ask for.
+		if (typeof app.frameUrl === 'string') {
+			unmount()
+			const frameUrl = new URL(app.frameUrl, kodyOrigin || undefined)
+			if (!kodyOrigin || frameUrl.origin !== kodyOrigin) {
+				setStatus('This app is not served by Kody.', true)
+				return
+			}
+			const frame = element('iframe', 'kody-frame')
+			frame.src = frameUrl.href
+			frame.title = (app.data && app.data.title) || 'App preview'
+			root.replaceChildren(frame)
+			reportSize()
+			return
+		}
 		const moduleUrl = typeof app.moduleUrl === 'string' ? app.moduleUrl : null
 		if (!moduleUrl) {
 			unmount()

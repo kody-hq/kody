@@ -55,6 +55,7 @@ import mcpTasks from '../../../../docs/guides/mcp-tasks.md'
 import executionContexts from '../../../../docs/guides/execution-contexts.md'
 import profiles from '../../../../docs/guides/profiles.md'
 import agentApps from '../../../../docs/guides/agent-apps.md'
+import mcpApps from '../../../../docs/guides/mcp-apps.md'
 import wakeYourAgent from '../../../../docs/guides/wake-your-agent.md'
 import textYourAgent from '../../../../docs/guides/text-your-agent.md'
 import openmuse from '../../../../docs/guides/openmuse.md'
@@ -142,6 +143,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'profiles', raw: profiles },
 	{ slug: 'ci-oidc', raw: ciOidc },
 	{ slug: 'agent-apps', raw: agentApps },
+	{ slug: 'mcp-apps', raw: mcpApps },
 	{ slug: 'wake-your-agent', raw: wakeYourAgent },
 	{ slug: 'heavy-work-offload', raw: heavyWorkOffload },
 	{ slug: 'publish-large-packages', raw: publishLargePackages },
