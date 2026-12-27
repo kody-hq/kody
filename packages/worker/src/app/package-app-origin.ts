@@ -292,6 +292,7 @@ async function buildHandoffHostedTarget(input: {
 				packageAppOrigin: input.packageAppOrigin,
 				username: input.packagePath.username,
 				kodyId: input.kodyId,
+				appId: input.packagePath.appId,
 			})
 		: null
 	if (appHostOrigin) {
@@ -307,6 +308,7 @@ async function buildHandoffHostedTarget(input: {
 		env: input.env,
 		username: input.packagePath.username,
 		kodyId: input.kodyId,
+		appId: input.packagePath.appId,
 		restPath,
 	})
 	const target = new URL(
@@ -316,6 +318,7 @@ async function buildHandoffHostedTarget(input: {
 				appBaseUrl: input.packageAppOrigin,
 				username: input.packagePath.username,
 				kodyId: input.kodyId,
+				appId: input.packagePath.appId,
 				restPath,
 			}),
 	)
@@ -340,6 +343,7 @@ function buildHostedTarget(input: {
 			appBaseUrl: input.packageAppOrigin,
 			username: input.packagePath.username,
 			kodyId: input.packagePath.kodyId,
+			appId: input.packagePath.appId,
 			restPath:
 				input.packagePath.restPath === '/' ? null : input.packagePath.restPath,
 		}),
@@ -362,6 +366,7 @@ function buildAppOriginEntryUrl(input: {
 		`${input.appBaseUrl.replace(/\/+$/, '')}${buildPackageAppOpenPath({
 			username: input.packagePath.username,
 			kodyId: input.packagePath.kodyId,
+			appId: input.packagePath.appId,
 			restPath:
 				input.packagePath.restPath === '/' ? null : input.packagePath.restPath,
 		})}`,
@@ -785,6 +790,7 @@ async function buildCustomHostnameHandoffTarget(input: {
 		db: input.env.APP_DB,
 		username: input.packagePath.username,
 		kodyId: input.packagePath.kodyId,
+		appId: input.packagePath.appId,
 	})
 	const mapping =
 		appMapping ??
@@ -2167,6 +2173,7 @@ async function handleCustomHostnameRequest(input: {
 		pathname: url.pathname,
 		username: mapping.username,
 		kodyId: mapping.kodyId,
+		appId: mapping.appId,
 	})
 
 	const crossOriginMutating = rejectCrossOriginMutatingPackageAppRequest({
@@ -2204,6 +2211,7 @@ async function handleAppSubdomainRequest(input: {
 	url: URL
 	username: string
 	kodyId: string
+	appId?: string | null
 	packageAppOrigin: string
 	useEdgeAdmission?: boolean
 }) {
@@ -2220,6 +2228,7 @@ async function handleAppSubdomainRequest(input: {
 		pathname: url.pathname,
 		username,
 		kodyId,
+		appId: input.appId,
 	})
 	const admission = routingAdmission({
 		env,
@@ -2243,6 +2252,7 @@ async function handleAppSubdomainRequest(input: {
 						packageAppOrigin,
 						username,
 						kodyId: currentSlug,
+						appId: input.appId,
 					})
 					return origin ? `${origin}${url.pathname}` : url.pathname
 				},
@@ -2487,8 +2497,9 @@ async function dispatchPackageAppOriginRequest(
 					requestHost,
 				})
 				if (legacyRedirect) return legacyRedirect
-				// A profile package has one origin: the owner's bare host.
-				if (isProfilePackage(requestHost)) {
+				// A profile package's primary app has one origin: the owner's bare
+				// host. Its named apps keep `{app}--{leaf}--{handle}`.
+				if (!requestHost.appId && isProfilePackage(requestHost)) {
 					const profileOrigin = buildPackageAppRootOrigin({
 						packageAppOrigin,
 						username: requestHost.username,
@@ -2506,6 +2517,7 @@ async function dispatchPackageAppOriginRequest(
 					url,
 					username: requestHost.username,
 					kodyId: requestHost.kodyId,
+					appId: requestHost.appId,
 					packageAppOrigin,
 					useEdgeAdmission,
 				})

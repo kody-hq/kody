@@ -1,3 +1,4 @@
+import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
 	captureReportedCallerSource,
@@ -72,6 +73,8 @@ import {
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	getPackageAppClientEntryPath,
+	getPackageAppArtifactName,
+	getPrimaryPackageAppId,
 	getPackageAppEntryPath,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
@@ -723,7 +726,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
 		kind: 'app',
-		artifactName: null,
+		artifactName: getPackageAppArtifactName(input.manifest),
 		entryPoint: appEntry,
 		commit: input.savedPackage.publishedCommit,
 	})
@@ -808,7 +811,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		userId: input.userId,
 		source: persistableSource,
 		kind: 'app',
-		artifactName: null,
+		artifactName: getPackageAppArtifactName(input.manifest),
 		entryPoint: rebuildAppEntry,
 		mainModule: compiled.mainModule,
 		modules: compiled.modules,
@@ -1417,6 +1420,7 @@ async function buildPackageAppWorkerOptionsUncached(
 					kodyId: input.savedPackage.kodyId,
 					sourceId: input.savedPackage.sourceId,
 					publishedCommit: input.savedPackage.publishedCommit,
+					appId: getPrimaryPackageAppId(manifest) ?? packageAppDefaultId,
 					...publicContext,
 					...assetContext,
 				},
@@ -1447,6 +1451,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			email: '',
 			displayName: `package:${input.savedPackage.id}`,
 			packageId: input.savedPackage.id,
+			appId: getPrimaryPackageAppId(manifest) ?? packageAppDefaultId,
 			kodyId: input.savedPackage.kodyId,
 			sourceId: input.savedPackage.sourceId,
 			publishedCommit: input.savedPackage.publishedCommit,
@@ -1578,6 +1583,8 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	const publishedCommit = input.savedPackage.publishedCommit
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	if (!publishedCommit || !appEntry) return null
+	// Publish writes the template for the primary app only.
+	if (getPackageAppArtifactName(input.manifest) !== null) return null
 	if (!hasPublishedRuntimeArtifacts(input.env)) return null
 	const templateInput = {
 		env: input.env,

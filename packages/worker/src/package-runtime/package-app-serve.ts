@@ -27,6 +27,7 @@ import {
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
 	packageAppOpenPathSegment,
+	parsePackageAppMountSegment,
 	type PackageAppMount,
 } from '@kody-internal/shared/public-urls.ts'
 import {
@@ -99,6 +100,7 @@ import {
 	getPackageAppAnonymousRealtimeMode,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppEntryPath,
+	selectPackageApp,
 } from '#worker/package-registry/manifest.ts'
 import {
 	loadPackageManifestForSource,
@@ -198,6 +200,11 @@ export type PackageAppServeOwner = {
 export type PackageAppPath = {
 	username: string
 	kodyId: string
+	/**
+	 * The named app this request addresses. Omitted or null is the package's
+	 * primary app. On a path mount it comes from an `{app}--{kodyId}` segment.
+	 */
+	appId?: string | null
 	restPath: string
 	mount: PackageAppMount
 	/**
@@ -233,12 +240,16 @@ export function parsePackageAppPath(pathname: string): PackageAppPath | null {
 		return null
 	}
 	if (getUsernameFormatValidationError(username)) return null
+	const segment = parsePackageAppMountSegment(kodyId)
+	if (!segment) return null
+	kodyId = segment.kodyId
 	const afterLeaf = parts.slice(3)
 	const openHandoff = afterLeaf[0] === packageAppOpenPathSegment
 	const restParts = openHandoff ? afterLeaf.slice(1) : afterLeaf
 	return {
 		username,
 		kodyId,
+		...(segment.appId && { appId: segment.appId }),
 		restPath: packageAppRestPath(restParts, pathname),
 		mount: 'username-path',
 		...(openHandoff ? { openHandoff: true } : {}),
@@ -272,9 +283,12 @@ export function parsePackageAppSubdomainPath(input: {
 		return null
 	}
 	if (!legacyMount && isPackageAppHostNonLeafFirstSegment(kodyId)) return null
+	const segment = parsePackageAppMountSegment(kodyId)
+	if (!segment) return null
 	return {
 		username: input.username,
-		kodyId,
+		kodyId: segment.kodyId,
+		...(segment.appId && { appId: segment.appId }),
 		restPath: packageAppRestPath(parts.slice(leafIndex + 1), input.pathname),
 		mount: 'user-subdomain',
 	}
@@ -289,12 +303,14 @@ export function parsePackageAppCustomHostnamePath(input: {
 	pathname: string
 	username: string
 	kodyId: string
+	appId?: string | null
 }): PackageAppPath {
 	const pathname = input.pathname.trim()
 	const parts = pathname.split('/').filter(Boolean)
 	return {
 		username: input.username,
 		kodyId: input.kodyId,
+		...(input.appId && { appId: input.appId }),
 		restPath: packageAppRestPath(parts, pathname),
 		mount: 'custom-hostname',
 	}
@@ -304,14 +320,19 @@ function packageAppBasePath(input: {
 	mount: PackageAppMount
 	username: string
 	kodyId: string
+	appId?: string | null
 }): string {
 	switch (input.mount) {
 		case 'user-subdomain':
-			return buildPackageAppSubdomainPath({ kodyId: input.kodyId })
+			return buildPackageAppSubdomainPath({
+				kodyId: input.kodyId,
+				appId: input.appId,
+			})
 		case 'username-path':
 			return buildPackageAppPath({
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 			})
 		case 'custom-hostname':
 			return ''
@@ -326,18 +347,21 @@ function packageAppLocationPath(input: {
 	mount: PackageAppMount
 	username: string
 	kodyId: string
+	appId?: string | null
 	restPath?: string | null
 }): string {
 	switch (input.mount) {
 		case 'user-subdomain':
 			return buildPackageAppSubdomainPath({
 				kodyId: input.kodyId,
+				appId: input.appId,
 				restPath: input.restPath,
 			})
 		case 'username-path':
 			return buildPackageAppPath({
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 				restPath: input.restPath,
 			})
 		case 'custom-hostname':
@@ -1924,12 +1948,27 @@ async function servePackageAppRequestWithId(input: {
 			commit: anonymousCommit,
 			resolvedSource: input.resolvedManifestSource,
 		})
-		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
-			loadPackageManifestForSource({
-				env,
-				userId: owner.userId,
-				source: await sourceRead,
-			}),
+		const manifestRead = pushServerTiming(
+			serverTiming,
+			'manifest',
+			async () => {
+				const loaded = await loadPackageManifestForSource({
+					env,
+					userId: owner.userId,
+					source: await sourceRead,
+				})
+				if (!packagePath.appId) return loaded
+				// A named app sees the manifest with `kody.app` set to itself.
+				// An id the package does not declare leaves no app, which 404s below.
+				const manifest = selectPackageApp(
+					loaded.manifest,
+					packagePath.appId,
+				) ?? {
+					...loaded.manifest,
+					kody: { ...loaded.manifest.kody, app: undefined },
+				}
+				return { ...loaded, manifest }
+			},
 		)
 		const startBuildRead = (publishedCommit: string | null) =>
 			publishedCommit
