@@ -30,6 +30,7 @@ type McpToolConfig = {
 	outputSchema?: Record<string, z.ZodType>
 	annotations?: ToolAnnotations
 	icons?: Array<McpToolIcon>
+	_meta?: Record<string, unknown>
 }
 
 type McpPromptConfig = {
@@ -74,7 +75,12 @@ type McpToolServer = {
 	registerResource(
 		name: string,
 		uriOrTemplate: unknown,
-		config: { title?: string; description?: string; mimeType?: string },
+		config: {
+			title?: string
+			description?: string
+			mimeType?: string
+			_meta?: Record<string, unknown>
+		},
 		cb: (uri: URL | string) => unknown,
 	): unknown
 }

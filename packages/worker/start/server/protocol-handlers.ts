@@ -15,6 +15,7 @@ import { createDesktopDownloadHandler } from '#app/handlers/desktop-download.ts'
 import { createHealthHandler } from '#app/handlers/health.ts'
 import { handleHealthComponentsRequest } from '#app/handlers/health-components.ts'
 import { createSentryTunnelHandler } from '#app/handlers/sentry-tunnel.ts'
+import { createMcpAppClientModuleHandler } from '#mcp/app-shell/client-module.ts'
 import { createOgPageImageHandler } from '#app/handlers/og-page-image.ts'
 import {
 	createBlogRssHandler,
@@ -133,6 +134,13 @@ export const sentryTunnelHttp = ({
 	request: Request
 	params: {}
 }) => createSentryTunnelHandler(getStartRequestEnv())({ request })
+
+export const mcpAppClientModuleHttp = ({
+	request,
+}: {
+	request: Request
+	params: {}
+}) => createMcpAppClientModuleHandler(getStartRequestEnv())({ request })
 
 export const ogPageImageHttp = ({
 	request,

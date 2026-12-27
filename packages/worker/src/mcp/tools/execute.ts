@@ -172,6 +172,11 @@ import {
 	recordExecuteFailure,
 	type ExecuteStartEvidence,
 } from '#mcp/execute-failure.ts'
+import { kodyAppShellToolMeta } from '#mcp/app-shell/register.ts'
+import {
+	resolveKodyAppPayload,
+	splitKodyAppMarker,
+} from '#mcp/app-shell/app-result.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -252,6 +257,12 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe("The module default export's return value (arbitrary JSON)."),
+	kodyApp: z
+		.unknown()
+		.optional()
+		.describe(
+			'App view for hosts that render MCP Apps: data, buttons, and actions for the Kody app shell. Present when the module returned __kodyApp.',
+		),
 	error: z
 		.string()
 		.optional()
@@ -367,6 +378,8 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 			title: executeTool.title,
 			description: executeTool.description,
 			outputSchema: { ...executeToolOutputSchema, org: mcpWorkspaceField },
+			// Predeclares the one app shell every Kody app renders through.
+			_meta: kodyAppShellToolMeta,
 			...(icons ? { icons } : {}),
 			inputSchema: z.object({
 				org: mcpWorkspaceField,
@@ -1900,8 +1913,26 @@ async function runExecuteToolCallUnobserved(input: {
 				}
 			}
 
+			// A module that returns `__kodyApp` asks for UI: the marker leaves
+			// the model-visible result and becomes the app shell's payload.
+			const kodyAppSplit = passthrough
+				? null
+				: splitKodyAppMarker(result.result)
+			const kodyApp = kodyAppSplit
+				? await resolveKodyAppPayload({
+						env,
+						callerContext,
+						marker: kodyAppSplit.marker,
+					})
+				: null
+			const kodyAppFields =
+				kodyApp && 'payload' in kodyApp
+					? { kodyApp: kodyApp.payload }
+					: kodyApp
+						? { warnings: [...rawFetchHostNudges, kodyApp.error] }
+						: {}
 			const limitedResult = limitExecutionResultValue(
-				result.result,
+				kodyAppSplit ? kodyAppSplit.rest : result.result,
 				responseLimitBytes,
 			)
 			const markerOnlyPassthrough =
@@ -1959,6 +1990,7 @@ async function runExecuteToolCallUnobserved(input: {
 					...(rawFetchHostNudges.length > 0
 						? { warnings: rawFetchHostNudges }
 						: {}),
+					...kodyAppFields,
 					...buildMemoryStructuredContent(surfacedMemories),
 				},
 				isError,
