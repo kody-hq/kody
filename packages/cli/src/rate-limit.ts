@@ -24,13 +24,17 @@ export function readRateLimit(
 		readRetryAfterSeconds(response.headers.get('retry-after')) ??
 		readSeconds(details.retry_after_seconds) ??
 		readSeconds(details.retryAfterSeconds)
+	const windowSeconds =
+		typeof details.window_seconds === 'number'
+			? details.window_seconds
+			: typeof details.windowSeconds === 'number'
+				? details.windowSeconds
+				: null
 	const rateLimit: RateLimit = {
 		...(retryAfter === null ? {} : { retry_after_seconds: retryAfter }),
 		...(typeof details.scope === 'string' ? { scope: details.scope } : {}),
 		...(typeof details.limit === 'number' ? { limit: details.limit } : {}),
-		...(typeof details.window_seconds === 'number'
-			? { window_seconds: details.window_seconds }
-			: {}),
+		...(windowSeconds === null ? {} : { window_seconds: windowSeconds }),
 	}
 	return Object.keys(rateLimit).length > 0 ? rateLimit : undefined
 }
