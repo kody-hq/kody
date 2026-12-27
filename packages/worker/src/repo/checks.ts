@@ -20,6 +20,7 @@ import {
 import {
 	getPackageAppAssetsDirectory,
 	listPackageAppManifests,
+	listPackageMcpApps,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
 	normalizePackageWorkspacePath,
@@ -1875,6 +1876,37 @@ async function loadCapabilityAllowanceCheck(input: {
 	}
 }
 
+/**
+ * A `type: "mcp"` app is one browser module with no server half, so its
+ * mistakes are cheap to name before any bundling starts.
+ */
+function validatePackageMcpAppClients(input: {
+	manifest: AuthoredPackageJson
+	sourceFiles: Record<string, string>
+}) {
+	return listPackageMcpApps(input.manifest).map(({ appId, definition }) => {
+		const entry = normalizePackageWorkspacePath(
+			typeof definition.client === 'string'
+				? definition.client
+				: definition.client.entry,
+		)
+		const source = input.sourceFiles[entry]
+		if (source === undefined) {
+			return {
+				ok: false,
+				message: `MCP app "${appId}" declares client "${entry}", which is not in the package. Add the file or fix kody.app.${appId}.client.`,
+			}
+		}
+		if (!/\bexport\s+default\b|\bas\s+default\b/.test(source)) {
+			return {
+				ok: false,
+				message: `MCP app "${appId}" client "${entry}" has no default export. Default-export the mount function the app shell calls.`,
+			}
+		}
+		return { ok: true, message: '' }
+	})
+}
+
 export async function runRepoChecks(input: {
 	workspace: {
 		readFile(path: string): Promise<string | null>
@@ -2084,53 +2116,54 @@ export async function runRepoChecks(input: {
 	const sourceFiles = sourceWalk.collected
 	await input.onStep?.('package-checks')
 	const packageImportNodesCache: ModuleImportNodesCache = new Map()
-	const credentialNeedsCheck = await buildCredentialNeedsCheck({
-		env: input.env,
-		userId: input.userId,
-		...(input.sourceId ? { sourceId: input.sourceId } : {}),
-		manifest,
-		sourceFiles,
-		importNodesCache: packageImportNodesCache,
-	})
-	if (credentialNeedsCheck) {
-		results.push(credentialNeedsCheck)
-		if (!credentialNeedsCheck.ok) {
-			return toRepoCheckRunResult({ results, manifest, sourceFiles })
-		}
-	}
-	const capabilityDeclarationCheck = await buildCapabilityDeclarationCheck({
-		manifest,
-		sourceFiles,
-		importNodesCache: packageImportNodesCache,
-		enforceAppCapabilities:
-			input.followCapabilityImports !== false &&
-			input.enforceAppCapabilities !== false,
-		...(input.followCapabilityImports !== false &&
-		input.env &&
-		input.baseUrl &&
-		input.userId
-			? {
-					loadPackage: createSavedPackageClosureLoader({
-						env: input.env,
-						baseUrl: input.baseUrl,
-						userId: input.userId,
-					}),
-				}
-			: {}),
-	})
-	if (capabilityDeclarationCheck) results.push(capabilityDeclarationCheck)
-	const capabilityAllowanceCheck = await loadCapabilityAllowanceCheck({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		manifest,
-	})
-	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
-	// Cheap static gates for the package-app browser surface run before the
-	// heavy phases so a misconfigured manifest fails fast with one message.
+	// The static gates are independent of each other and several wait on the
+	// database, so they run together. Results keep their fixed order below.
 	const appManifests = listPackageAppManifests(manifest)
-	const packageAppSurfaceChecks = (
-		await Promise.all(
+	const [
+		credentialNeedsCheck,
+		capabilityDeclarationCheck,
+		capabilityAllowanceCheck,
+		packageAppSurfaceCheckGroups,
+		skillsCheck,
+		lintCheck,
+	] = await Promise.all([
+		buildCredentialNeedsCheck({
+			env: input.env,
+			userId: input.userId,
+			...(input.sourceId ? { sourceId: input.sourceId } : {}),
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+		}),
+		buildCapabilityDeclarationCheck({
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+			enforceAppCapabilities:
+				input.followCapabilityImports !== false &&
+				input.enforceAppCapabilities !== false,
+			...(input.followCapabilityImports !== false &&
+			input.env &&
+			input.baseUrl &&
+			input.userId
+				? {
+						loadPackage: createSavedPackageClosureLoader({
+							env: input.env,
+							baseUrl: input.baseUrl,
+							userId: input.userId,
+						}),
+					}
+				: {}),
+		}),
+		loadCapabilityAllowanceCheck({
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			manifest,
+		}),
+		// Cheap static gates for the package-app browser surface run before the
+		// heavy phases so a misconfigured manifest fails fast with one message.
+		Promise.all(
 			(appManifests.length > 0
 				? appManifests.map((app) => app.manifest)
 				: [manifest]
@@ -2151,12 +2184,23 @@ export async function runRepoChecks(input: {
 					importNodesCache: packageImportNodesCache,
 				}),
 			]),
-		)
-	).flat()
+		),
+		validatePackageSkills({ files: sourceFiles, kodyId: manifest.name }),
+		buildLintCheck(sourceFiles),
+	])
 	packageImportNodesCache.clear()
-	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
-		(check) => !check.ok,
-	)
+	if (credentialNeedsCheck) {
+		results.push(credentialNeedsCheck)
+		if (!credentialNeedsCheck.ok) {
+			return toRepoCheckRunResult({ results, manifest, sourceFiles })
+		}
+	}
+	if (capabilityDeclarationCheck) results.push(capabilityDeclarationCheck)
+	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
+	const failedPackageAppSurfaceCheck = [
+		...packageAppSurfaceCheckGroups.flat(),
+		...validatePackageMcpAppClients({ manifest, sourceFiles }),
+	].find((check) => !check.ok)
 	if (failedPackageAppSurfaceCheck) {
 		results.push({
 			kind: 'bundle',
@@ -2184,10 +2228,6 @@ export async function runRepoChecks(input: {
 			})
 		}
 	}
-	const skillsCheck = await validatePackageSkills({
-		files: sourceFiles,
-		kodyId: manifest.name,
-	})
 	results.push({
 		kind: 'skills',
 		ok: skillsCheck.ok,
@@ -2201,7 +2241,6 @@ export async function runRepoChecks(input: {
 		})
 	}
 	await input.onStep?.('lint')
-	const lintCheck = await buildLintCheck(sourceFiles)
 	await input.onStep?.('bundle')
 	// These probes need only the exact-path reads of an in-memory snapshot.
 	const snapshot =
