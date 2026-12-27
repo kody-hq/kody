@@ -12,13 +12,17 @@ import {
 	pickPrimaryVerifiedAppCustomHostname,
 } from './lookup.ts'
 
-const migrationSql = readFileSync(
-	join(
-		dirname(fileURLToPath(import.meta.url)),
-		'../../migrations/0133-package-app-custom-hostnames.sql',
-	),
-	'utf8',
-)
+const migrationSql = [
+	'0133-package-app-custom-hostnames.sql',
+	'0543-package-app-ids.sql',
+]
+	.map((name) =>
+		readFileSync(
+			join(dirname(fileURLToPath(import.meta.url)), '../../migrations', name),
+			'utf8',
+		),
+	)
+	.join('\n')
 
 function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -146,6 +150,7 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		hostname: 'app.customer-test.example',
 		bindingKind: 'app',
 		packageId: 'pkg-demo',
+		appId: null,
 		orgId: null,
 		username: 'pkg-owner',
 		kodyId: 'demo',

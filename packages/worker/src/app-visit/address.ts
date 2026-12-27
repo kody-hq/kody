@@ -32,7 +32,7 @@ const appNamePattern = /^@([^/\s?#]+)\/([^/\s?#]+)([/?#].*)?$/
 
 function invalidAddress(address: string) {
 	return new McpCallerError(
-		`"${address}" is not an app address. Pass the app as @org/app, @org/app@name for a named app of the package, or its hosted URL (appList returns both).`,
+		`"${address}" is not an app address. Pass the app as @org/app or its hosted URL (appList returns both). A named app of a package is @org/app@name.`,
 	)
 }
 
@@ -56,7 +56,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle,
 			appSlug: segment.kodyId,
-			appId: segment.appId,
+			...(segment.appId && { appId: segment.appId }),
 			path: rest ? (rest.startsWith('/') ? rest : `/${rest}`) : null,
 		}
 	}
@@ -75,7 +75,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: host.username,
 			appSlug: host.kodyId,
-			appId: host.appId,
+			...(host.appId && { appId: host.appId }),
 			path: withSearch(url.pathname, url),
 		}
 	}
@@ -96,7 +96,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: parsed.username,
 			appSlug: parsed.kodyId,
-			appId: parsed.appId ?? null,
+			...(parsed.appId && { appId: parsed.appId }),
 			path: withSearch(parsed.restPath, url),
 		}
 	}
@@ -117,7 +117,7 @@ export async function resolveAppAddress(input: {
 			return {
 				ownerHandle: parsed.username,
 				appSlug: parsed.kodyId,
-				appId: parsed.appId ?? null,
+				...(parsed.appId && { appId: parsed.appId }),
 				path: withSearch(parsed.restPath, url),
 				customMount: {
 					baseUrl: `${url.origin}${mountPath.replace(/\/$/, '')}`,
@@ -129,7 +129,7 @@ export async function resolveAppAddress(input: {
 			return {
 				ownerHandle: custom.username,
 				appSlug: custom.kodyId,
-				appId: custom.appId,
+				...(custom.appId && { appId: custom.appId }),
 				path: withSearch(url.pathname, url),
 				customMount: { baseUrl: url.origin, mount: 'custom-hostname' },
 			}
@@ -143,7 +143,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: parsed.username,
 			appSlug: parsed.kodyId,
-			appId: parsed.appId ?? null,
+			...(parsed.appId && { appId: parsed.appId }),
 			path: withSearch(parsed.restPath, url),
 		}
 	}
@@ -153,7 +153,7 @@ export async function resolveAppAddress(input: {
 		return {
 			ownerHandle: page[1] ?? '',
 			appSlug: pageSegment.kodyId,
-			appId: pageSegment.appId,
+			...(pageSegment.appId && { appId: pageSegment.appId }),
 			path: null,
 		}
 	}
