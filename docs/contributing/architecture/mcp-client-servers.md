@@ -58,14 +58,22 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 The public connection details in `platform_hosted_mcp` are independent of
 workspace settings, direct OAuth applications and onboarding recommendations.
 The migration seeds the ten existing listings. Subsequent updates are data
-changes. Both operator capabilities require a site admin and record an audit
-event.
+changes. Both operator capabilities require a site admin. The shared admin audit
+helper attempts to log each operation. A failed audit write does not undo a
+directory change. Confirm publication by reading back the current revision.
 
 The directory migration also reserves `oauth_scopes` for the next release. This
 version can use only listings with a null value. On rollback it hides listings
 that require explicit scopes and refuses to edit or publish them. Hiding a
 listing leaves existing grants intact. Check saved connections at the provider
 before allowing users to reconnect on an older release.
+
+An address must have a fully qualified DNS name. Use the canonical ASCII form
+for international names. Reserved hostnames and IP addresses are ineligible. The
+public directory skips malformed listings. The admin list separates them into
+`invalidEntries`, showing only the validated name and revision. To repair one,
+save a valid draft with that name and `expectedRevision`, then review it again.
+A null name or revision requires a database repair.
 
 1. Call `adminPlatformHostedMcpList` to check existing names and endpoints. Use
    `adminPlatformHostedMcpSave` with a stable `name`, unique `label`, canonical
@@ -88,7 +96,11 @@ page looks up the requested name and checks the exact URL. It opens an existing
 server for the same address or warns about a conflicting name. Before adding a
 listed server, the website rechecks the address and revision and rejects a
 static bearer token. Custom setup remains available separately. Listing and
-publishing never contact a provider or grant access.
+publishing never contact a provider or grant access. Withdrawal blocks the next
+listing lookup. It does not cancel an add that passed its final check. Links
+from before the directory have no revision marker and can still open custom
+setup. A rollback to the compiled list can restore withdrawn choices. Check the
+target version before rolling back a withdrawal.
 
 ## OAuth flow
 
