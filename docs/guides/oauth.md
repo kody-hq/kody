@@ -106,9 +106,11 @@ You can use the connection in the team org. Other members and Owners
 [need an explicit Use grant from you](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L560).
 Org admins can
 [list and revoke member connections without seeing tokens in the list](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L728).
-Revoking, leaving the org, or deleting the app wipes the connection. GitHub and
-RFC 7009 providers also revoke it upstream; otherwise remove it from the
-provider's authorized-app list manually.
+Revoking, leaving the org, or deleting the app wipes the local connection and
+[attempts upstream revocation](../../packages/worker/src/integrations/upstream-revoke.ts#L184)
+for GitHub (when a client secret is present) and supported RFC 7009 providers.
+Upstream revocation is best-effort and may be unsupported or fail; remove the
+grant from the provider's authorized-app list manually if needed.
 
 ## Token refresh
 
