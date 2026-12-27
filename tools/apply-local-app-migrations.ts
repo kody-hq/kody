@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	isDisposableLocalPersistPath,
 	listMigrationNames,
+	resetDisposableE2ePersist,
 } from './check-stale-local-migrations.ts'
 import {
 	ensureWorkerEnvFile,
@@ -74,13 +78,97 @@ const localMigrationTargets = [
 	},
 ] as const
 
-// A restored browser database has already gone through Wrangler. Check all
-// three ledgers by filename, just as Wrangler does. Any discrepancy goes
-// through the normal stale-name checks, bookkeeping and migration commands.
-export function hasCurrentE2eMigrations(persistTo: string) {
+export type LocalMigrationTarget = {
+	readonly binding: string
+	readonly migrationsDir: string
+	readonly configArguments: ReadonlyArray<string>
+}
+
+const e2eMigrationsFingerprintFilename = 'e2e-migrations-fingerprint.sha256'
+
+export function computeLocalMigrationsFingerprint(
+	targets: ReadonlyArray<
+		Pick<LocalMigrationTarget, 'binding' | 'migrationsDir'>
+	> = localMigrationTargets,
+) {
+	const hash = createHash('sha256')
+	for (const { binding, migrationsDir } of targets) {
+		hash.update(`binding:${binding}\n`)
+		const files = listMigrationNames(migrationsDir).sort()
+		for (const file of files) {
+			const content = readFileSync(path.join(migrationsDir, file))
+			hash.update(`file:${file}:${content.byteLength}\n`)
+			hash.update(content)
+			hash.update('\n')
+		}
+	}
+	return hash.digest('hex')
+}
+
+export function e2eMigrationsFingerprintPath(persistTo: string) {
+	return path.join(persistTo, e2eMigrationsFingerprintFilename)
+}
+
+export function readE2eMigrationsFingerprint(persistTo: string) {
+	if (!isDisposableLocalPersistPath(persistTo)) return null
+	try {
+		return readFileSync(e2eMigrationsFingerprintPath(persistTo), 'utf8').trim()
+	} catch {
+		return null
+	}
+}
+
+export function writeE2eMigrationsFingerprint(
+	persistTo: string,
+	fingerprint: string,
+) {
+	if (!isDisposableLocalPersistPath(persistTo)) return
+	if (!existsSync(persistTo)) return
+	writeFileSync(e2eMigrationsFingerprintPath(persistTo), `${fingerprint}\n`)
+}
+
+/**
+ * Rebuild a disposable e2e persist directory when pending migration SQL
+ * changed under the same filename (or when an older e2e state predates the
+ * fingerprint file). Never touches non-disposable development state.
+ */
+export function resetDisposableE2ePersistIfMigrationSqlChanged(
+	persistTo: string,
+	targets: ReadonlyArray<
+		Pick<LocalMigrationTarget, 'binding' | 'migrationsDir'>
+	> = localMigrationTargets,
+) {
+	if (!isDisposableLocalPersistPath(persistTo)) return false
+	if (!existsSync(persistTo)) return false
+	const expected = computeLocalMigrationsFingerprint(targets)
+	const recorded = readE2eMigrationsFingerprint(persistTo)
+	if (recorded === expected) return false
+	const hasAnyDb = targets.some(({ binding }) =>
+		existsSync(e2eD1File(persistTo, binding)),
+	)
+	if (!recorded && !hasAnyDb) return false
+	resetDisposableE2ePersist(persistTo)
+	return true
+}
+
+// A restored browser database has already gone through Wrangler. Check both
+// the SQL content fingerprint and all three ledgers by filename. Any
+// discrepancy goes through the normal stale-name checks, reset, and apply.
+export function hasCurrentE2eMigrations(
+	persistTo: string,
+	targets: ReadonlyArray<
+		Pick<LocalMigrationTarget, 'binding' | 'migrationsDir'>
+	> = localMigrationTargets,
+) {
 	if (!isDisposableLocalPersistPath(persistTo)) return false
 	try {
-		return localMigrationTargets.every(({ binding, migrationsDir }) => {
+		if (
+			readE2eMigrationsFingerprint(persistTo) !==
+			computeLocalMigrationsFingerprint(targets)
+		) {
+			return false
+		}
+		return targets.every(({ binding, migrationsDir }) => {
 			using db = new DatabaseSync(e2eD1File(persistTo, binding), {
 				readOnly: true,
 			})
@@ -190,6 +278,19 @@ function runNode(arguments_: ReadonlyArray<string>) {
 	})
 }
 
+function extractPersistPath(persistArguments: ReadonlyArray<string>) {
+	for (let index = 0; index < persistArguments.length; index += 1) {
+		const argument = persistArguments[index]!
+		if (argument.startsWith('--persist-to=')) {
+			return argument.slice('--persist-to='.length)
+		}
+		if (argument === '--persist-to' && persistArguments[index + 1]) {
+			return persistArguments[index + 1]!
+		}
+	}
+	return null
+}
+
 function main() {
 	// `pnpm run dev` loads this file with `--env-file`. Create it here so a
 	// fresh `migrate:local` has the file before Wrangler starts.
@@ -199,10 +300,17 @@ function main() {
 			`Created ${workerEnvRelativePath} from ${workerEnvExampleRelativePath}`,
 		)
 	}
-	for (const command of buildLocalMigrationCommands({
-		argv: process.argv.slice(2),
-		env: localPersistEnv(process.env, envFile.path),
-	})) {
+	const env = localPersistEnv(process.env, envFile.path)
+	const argv = process.argv.slice(2)
+	const persistTo = extractPersistPath(
+		resolveLocalMigrationPersistArguments(argv, env),
+	)
+	if (persistTo && resetDisposableE2ePersistIfMigrationSqlChanged(persistTo)) {
+		console.error(
+			`Local disposable e2e migration SQL changed in ${persistTo}; reset that port's state to rebuild cleanly.`,
+		)
+	}
+	for (const command of buildLocalMigrationCommands({ argv, env })) {
 		const result = runNode(command)
 		if (result.status !== 0) {
 			console.error(
@@ -214,6 +322,12 @@ function main() {
 			process.exitCode = result.status ?? 1
 			return
 		}
+	}
+	if (persistTo && isDisposableLocalPersistPath(persistTo)) {
+		writeE2eMigrationsFingerprint(
+			persistTo,
+			computeLocalMigrationsFingerprint(),
+		)
 	}
 }
 

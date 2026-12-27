@@ -35,7 +35,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import { useQuery, type QueryKey } from '@tanstack/react-query'
-import { useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -124,18 +124,17 @@ export function OrgMembersInviteLinks({
 	const creating = creatingLink || createMutation.isPending
 	const pending = creating || revokeMutation.isPending
 
-	function focusInviteControl(
-		node: HTMLButtonElement | HTMLSelectElement | null,
-		target: 'role' | 'open-create',
-	) {
-		if (!node) return
-		if (pendingFocusRef.current !== target) return
-		const frame = requestAnimationFrame(() => {
-			pendingFocusRef.current = null
-			node.focus()
-		})
-		return () => cancelAnimationFrame(frame)
-	}
+	const roleSelectRef = useCallback((node: HTMLSelectElement | null) => {
+		if (!node || pendingFocusRef.current !== 'role') return
+		pendingFocusRef.current = null
+		node.focus()
+	}, [])
+
+	const openCreateButtonRef = useCallback((node: HTMLButtonElement | null) => {
+		if (!node || pendingFocusRef.current !== 'open-create') return
+		pendingFocusRef.current = null
+		node.focus()
+	}, [])
 
 	function resetFormFields() {
 		setRole('member')
@@ -243,7 +242,7 @@ export function OrgMembersInviteLinks({
 			actions={
 				activeTab === 'link' && !formOpen ? (
 					<Button
-						ref={(node) => focusInviteControl(node, 'open-create')}
+						ref={openCreateButtonRef}
 						type="button"
 						disabled={pending}
 						variant="primary"
@@ -380,7 +379,7 @@ export function OrgMembersInviteLinks({
 							<Inline gap="md" align="end">
 								<Field label="Role">
 									<Select
-										ref={(node) => focusInviteControl(node, 'role')}
+										ref={roleSelectRef}
 										value={role}
 										aria-label="Invite link role"
 										css={roleSelectCss}
