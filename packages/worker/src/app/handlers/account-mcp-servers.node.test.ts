@@ -400,6 +400,38 @@ test('the page preserves a blocked sign-in state and keeps discovered tools visi
 	})
 })
 
+test('a failed status refresh cannot replace the last known permissions', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const read = mockModule.getCachedMcpClientHubReadSnapshot
+	read.mockClear()
+	read.mockRejectedValueOnce(new Error('internal hub read failed'))
+
+	// The initial page and a workspace with no visible servers need no hub.
+	const initial = await loadAccountMcpServersData({
+		env,
+		user,
+		includeStatus: false,
+	})
+	expect(initial.servers).toHaveLength(1)
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([])
+	const refresh = () =>
+		loadAccountMcpServersData({ env, user, includeStatus: true })
+	expect((await refresh()).servers).toEqual([])
+	expect(read).not.toHaveBeenCalled()
+
+	await expect(refresh()).rejects.toThrow('Could not load MCP server status.')
+	// A valid but empty snapshot is different from a failed request.
+	read.mockResolvedValueOnce({ servers: [] })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'unknown' })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'ready' })
+})
+
 test('the MCP Servers page only reads the package named by an approval link', async () => {
 	const { loadAccountMcpServersData } =
 		await import('#app/account-mcp-servers-data.ts')
