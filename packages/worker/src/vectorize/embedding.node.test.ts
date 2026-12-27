@@ -223,6 +223,29 @@ test('a malformed direct embedding preserves the gateway category and only local
 	warn.mockRestore()
 })
 
+test('a malformed gateway embedding keeps safe row counts when the direct retry fails', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-gateway-text'
+	const env = aiEnv(
+		async (...args) => {
+			if (args[2]) return { data: [[text], [text]] }
+			throw new Error('503 unavailable for ' + text)
+		},
+		{ AI_GATEWAY_ID: 'search' },
+	)
+	try {
+		await expect(embedTextsForVectorize(env, [text])).rejects.toThrow(
+			/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: Workers AI embedding response row count mismatch: expected 1, received 2\. Direct error: ai-unavailable$/,
+		)
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining('row count mismatch: expected 1, received 2.'),
+		)
+		expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	} finally {
+		warn.mockRestore()
+	}
+})
+
 test('createTextEmbeddingCache embeds each distinct text once and shares the pending promise', async () => {
 	const texts: Array<Array<string>> = []
 	const env = aiEnv(async (...args) => {

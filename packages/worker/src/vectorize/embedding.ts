@@ -146,7 +146,7 @@ async function embedTextBatchForVectorize(
 	texts: ReadonlyArray<string>,
 ) {
 	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
-	let gatewayFailure: ReturnType<typeof classifySearchAiFailure> | undefined
+	let gatewayFailure: string | undefined
 	if (gatewayId) {
 		try {
 			const response = await runWorkersAiEmbeddingRequest(runtime, texts, {
@@ -154,7 +154,7 @@ async function embedTextBatchForVectorize(
 			})
 			return parseWorkersAiEmbeddingResponse(response, texts.length)
 		} catch (error) {
-			gatewayFailure = classifySearchAiFailure(error)
+			gatewayFailure = classifyEmbeddingFailure(error)
 			console.warn(
 				JSON.stringify({
 					message:
@@ -172,13 +172,10 @@ async function embedTextBatchForVectorize(
 	} catch (error) {
 		if (!gatewayFailure && error instanceof InvalidEmbeddingResponse)
 			throw error
-		const reason =
-			error instanceof InvalidEmbeddingResponse
-				? error.message
-				: classifySearchAiFailure(error)
+		const reason = classifyEmbeddingFailure(error)
 		throw new Error(
 			gatewayFailure
-				? `Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${gatewayFailure}. Direct error: ${reason}`
+				? `Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${gatewayFailure.replace(/\.$/, '')}. Direct error: ${reason}`
 				: `Workers AI embedding request failed: ${reason}`,
 		)
 	}
@@ -187,6 +184,12 @@ async function embedTextBatchForVectorize(
 // Only our parser builds these messages, using fixed labels and numeric
 // dimensions or positions. Never copy an upstream message or value into one.
 class InvalidEmbeddingResponse extends Error {}
+
+function classifyEmbeddingFailure(error: unknown) {
+	return error instanceof InvalidEmbeddingResponse
+		? error.message
+		: classifySearchAiFailure(error)
+}
 
 function parseWorkersAiEmbeddingResponse(
 	response: WorkersAiEmbeddingResponse,
