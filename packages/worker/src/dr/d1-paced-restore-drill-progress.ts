@@ -28,6 +28,8 @@ export type D1PacedRestoreDrillTableCursor = {
 	count: number
 	lastKey: Array<PacedD1EncodedCell> | null
 	hasDeltas: boolean
+	deltaMinKey?: Array<PacedD1EncodedCell> | null
+	deltaMaxKey?: Array<PacedD1EncodedCell> | null
 	hasExceptions: boolean
 	reconciled: boolean
 }
@@ -419,16 +421,20 @@ export async function readD1PacedRestoreDrillKeyMatches(
 	},
 ) {
 	const matches = new Set<string>()
-	for (const batch of input.batches) {
-		const result = await db
-			.prepare(
-				`SELECT k.key FROM json_each(?) AS candidate
-				CROSS JOIN dr_paced_restore_drill_keys AS k
-				WHERE k.day = ? AND k.database_id = ? AND k.table_name = ?
-				  AND k.key = candidate.value AND k.kind = ?`,
-			)
-			.bind(batch, input.day, input.databaseId, input.table, input.kind)
-			.all<{ key: string }>()
+	if (input.batches.length === 0) return matches
+	const results = await db.batch<{ key: string }>(
+		input.batches.map((batch) =>
+			db
+				.prepare(
+					`SELECT k.key FROM json_each(?) AS candidate
+					CROSS JOIN dr_paced_restore_drill_keys AS k
+					WHERE k.day = ? AND k.database_id = ? AND k.table_name = ?
+					  AND k.key = candidate.value AND k.kind = ?`,
+				)
+				.bind(batch, input.day, input.databaseId, input.table, input.kind),
+		),
+	)
+	for (const result of results) {
 		for (const { key } of result.results) matches.add(key)
 	}
 	return matches

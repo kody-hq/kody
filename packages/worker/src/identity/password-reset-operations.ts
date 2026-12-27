@@ -162,10 +162,8 @@ export async function requestWebsitePasswordReset({
 	// only land the person on a password that login then rejects.
 	if (userRecord && !userRecord.deleted_at) {
 		const userId = userRecord.id
-		// Token writes and the email send happen after the response so
-		// the reply latency does not depend on whether the address is
-		// registered; the uniform message body alone would still leak
-		// account existence through a timing side channel.
+		// Defer token creation and email so the common response does not wait
+		// for work that only happens for active accounts.
 		void deferWork('password-reset-request-error', async () => {
 			const emailConfig = getPasswordResetEmailConfig(env, url)
 			const resetToken = await createPasswordResetToken({

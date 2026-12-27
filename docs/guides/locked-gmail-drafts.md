@@ -18,34 +18,33 @@ ogImage: /images/kody-gmail-drafts-lock-og.jpg
 Google's Gmail API has a send-only scope and no drafts-only scope. Creating a
 draft requires
 [`gmail.compose`](https://developers.google.com/workspace/gmail/api/auth/scopes)
-("Manage drafts and send emails") or a wider write grant. The token can send. A
-locked Kody package is the grant that cannot.
+("Manage drafts and send emails") or a wider write grant. The token can send;
+the wrapper export below only creates drafts.
 
-This is the usual complaint: an assistant should prepare the reply to an invoice
-or a support thread and leave it in Drafts. The human opens Gmail, edits, and
-sends. OAuth cannot say that. The published export can. The publish lock keeps a
-later agent from changing what this package runs, and the integration usage lock
-keeps a later agent from handing the token to another package without the
-owner's approval
-([test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)).
+Use the wrapper to prepare a reply and leave it in Drafts. The human opens
+Gmail, edits, and sends.
 
 > [!WATCH] https://www.youtube.com/watch?v=_EJTrJFLa3g Watch: Make your agent
 > safe and autonomous
 
 ## What lock does
 
-**Publish lock** protects the default branch and freezes `published_commit`,
-including against the five-minute reconcile job. Set `changes: { locked: true }`
-with `packageUpdate` and `package:publish`. Owners merge requests or unlock on
-the website. This does not narrow Google's token.
+**Publish lock** blocks
+[direct pushes to the default branch](../../packages/worker/src/repo/package-push-ref-policy.node.test.ts)
+and keeps the
+[five-minute reconcile job from publishing a new commit](../../packages/worker/src/jobs/reconcile-artifacts-pushes.node.test.ts#L120).
+Set `changes: { locked: true }` with `packageUpdate` and `package:publish`. This
+does not narrow Google's token.
 
 **Integration usage lock:**
-`resourceLock({ kind: 'integration', name, package_id })` returns `locked` for
-the first allowlist; ad hoc and other packages lose use. Additional packages
-return `approval_required` and `approval_url` under
-`/@<slug>/-/integrations/approve`; wait for the owner. Revoke or unlock at
-`/@<slug>/-/integrations/:name`. See
-[enforcement](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts),
+`resourceLock({ kind: 'integration', name, package_id })` returns `locked` when
+it first restricts the connection to the named package.
+[Direct execute and unlisted packages cannot use the connection; execute can still call the approved export](../../packages/worker/src/integrations/integration-package-lock-execute.workers.test.ts#L342-L405).
+For an unlisted package,
+[`resourceLock` returns `approval_required` and `approval_url` without widening the allowlist](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts#L515).
+Send the link to someone with
+[`integration:write` on the connection](../../packages/worker/src/app/handlers/account-integrations.ts#L82)
+to approve it. Revoke or unlock at `/@<slug>/-/integrations/:name`. See
 [MCP locks](./locked-mcp-server.md), and
 [Key approval](./credentials.md#package-approval).
 
@@ -152,19 +151,17 @@ this export only. It does not grow a send path "for convenience."
 
 ## Later publishes
 
-Push changes to a topic branch, then open a merge request. The owner reviews and
-merges it on the website. Protected changes do not advance the default branch
-until the merge completes.
+Push changes to a topic branch, then open a merge request for the owner to
+[review and merge on the website](../../packages/worker/src/app/package-merge-requests.node.test.ts#L835).
 
 If an agent needs the lock off, it sends the owner to
 `/@{username}/{package-name}/settings`. It does not pass `locked: false`.
 
 ## Same pattern on other coarse tokens
 
-Use this guide whenever a provider token can do more than the published surface
-should. Slack workspace tokens, GitHub PATs with `repo`, and Drive-wide scopes
-have the same shape: grant the token you must, publish only the call you mean,
-lock so the creature cannot quietly grow.
+Use the same pattern for broad grants such as Slack workspace tokens, GitHub
+PATs with `repo`, and Drive-wide scopes: publish a wrapper for the intended
+call, lock publishing, and restrict the connection to the wrapper package.
 
 ## When to load this guide
 

@@ -130,8 +130,10 @@ async function countLiveTable(
 }
 
 const checksumMask = 0xffffffffffffffffn
-const defaultTickBytes = 64 * 1024 * 1024
-const defaultTickRows = 150_000
+// Wall-clock budget (4 min) is the primary per-tick bound; these ceilings keep
+// a single tick comfortably under the 30s Worker CPU limit on large tables.
+const defaultTickBytes = 1024 * 1024 * 1024
+const defaultTickRows = 1_500_000
 const keyBatchMaxChars = 250_000
 const keyBatchMaxEntries = 2_000
 
@@ -175,6 +177,7 @@ async function drillOneTable(input: {
 	startCursor: D1PacedRestoreDrillTableCursor | null
 	onPhase: (phase: D1PacedRestoreDrillPhase) => Promise<void>
 	renewLease: () => Promise<void>
+	clock: () => number
 	nowIso: () => string
 	hasBudget: (bytes?: number, rows?: number) => boolean
 }): Promise<D1PacedRestoreDrillTableResult | null> {
@@ -194,6 +197,13 @@ async function drillOneTable(input: {
 			}
 		}
 	const onPhase = trackProgress(input.onPhase)
+	let activePhase: D1PacedRestoreDrillPhase | null = null
+	let lastCheckpointMs = input.clock()
+	const setTablePhase = async (phase: D1PacedRestoreDrillPhase) => {
+		if (activePhase === phase) return
+		await onPhase(phase)
+		activePhase = phase
+	}
 	const checkpoint = trackProgress(
 		async (
 			cursor: D1PacedRestoreDrillTableCursor,
@@ -250,6 +260,8 @@ async function drillOneTable(input: {
 			count: 0,
 			lastKey: null,
 			hasDeltas: false,
+			deltaMinKey: null,
+			deltaMaxKey: null,
 			hasExceptions: false,
 			reconciled: false,
 		}
@@ -260,7 +272,7 @@ async function drillOneTable(input: {
 			const reconcile = cursor.night === nights.length
 			const night = reconcile ? base! : nights[cursor.night]!
 			const phase = reconcile ? 'reconcile' : night === base ? 'base' : 'deltas'
-			await onPhase(phase)
+			await setTablePhase(phase)
 			const manifest = night.manifest.tables[input.table]!
 			const primaryKey =
 				manifest.keyKind === 'primary' ? manifest.pk : undefined
@@ -297,17 +309,55 @@ async function drillOneTable(input: {
 					onPart: async (next, tail, done, bytes) => {
 						const writes = new Map<string, string | null>()
 						let { lastKey, count, hasDeltas, hasExceptions } = cursor
+						// Keep delta bounds unset if hasDeltas is already true without bounds
+						// (e.g. a cursor resumed from an older deploy), so base checks all keys.
+						// Permanent: cursors persisted in D1 may span worker deploys.
+						const trackDeltaBounds = !(
+							hasDeltas &&
+							(cursor.deltaMinKey == null || cursor.deltaMaxKey == null)
+						)
+						let deltaMinKey = trackDeltaBounds
+							? (cursor.deltaMinKey ?? null)
+							: null
+						let deltaMaxKey = trackDeltaBounds
+							? (cursor.deltaMaxKey ?? null)
+							: null
 						let sum = BigInt(`0x${cursor.sum}`)
 						if (phase === 'deltas') {
-							for (const { key, hash } of records) writes.set(key, hash)
+							for (const { key, hash, cells } of records) {
+								writes.set(key, hash)
+								if (!trackDeltaBounds) continue
+								if (
+									deltaMinKey === null ||
+									comparePacedD1Key(cells, deltaMinKey) < 0
+								) {
+									deltaMinKey = cells
+								}
+								if (
+									deltaMaxKey === null ||
+									comparePacedD1Key(cells, deltaMaxKey) > 0
+								) {
+									deltaMaxKey = cells
+								}
+							}
 							hasDeltas ||= writes.size > 0
 						} else {
+							const candidateKeys = reconcile
+								? records.map(({ key }) => key)
+								: hasDeltas
+									? records
+											.filter(
+												({ cells }) =>
+													!deltaMinKey ||
+													!deltaMaxKey ||
+													(comparePacedD1Key(cells, deltaMinKey) >= 0 &&
+														comparePacedD1Key(cells, deltaMaxKey) <= 0),
+											)
+											.map(({ key }) => key)
+									: []
 							const matches =
-								reconcile || hasDeltas
-									? await matchKeys(
-											reconcile ? 'base' : 'delta',
-											records.map(({ key }) => key),
-										)
+								candidateKeys.length > 0
+									? await matchKeys(reconcile ? 'base' : 'delta', candidateKeys)
 									: new Set<string>()
 							for (const { key, hash, cells } of records) {
 								const increasing =
@@ -340,21 +390,31 @@ async function drillOneTable(input: {
 							tail,
 							lastKey: done ? null : lastKey,
 							hasDeltas,
+							deltaMinKey,
+							deltaMaxKey,
 							hasExceptions,
 							reconciled: reconcile && done,
 							sum: (sum & checksumMask).toString(16),
 							count,
 						}
 						paused = !input.hasBudget(bytes, records.length)
-						await checkpoint(cursor, {
-							keys: {
-								kind: phase === 'deltas' ? 'delta' : 'base',
-								batches: keyBatches(
-									Array.from(writes, (entry) => JSON.stringify(entry)),
-								),
-							},
-							continuePhase: paused ? undefined : phase,
-						})
+						const shouldCheckpoint =
+							writes.size > 0 ||
+							paused ||
+							input.clock() - lastCheckpointMs >= leaseRenewEveryMs
+						if (shouldCheckpoint) {
+							await checkpoint(cursor, {
+								keys: {
+									kind: phase === 'deltas' ? 'delta' : 'base',
+									batches: keyBatches(
+										Array.from(writes, (entry) => JSON.stringify(entry)),
+									),
+								},
+								continuePhase: paused ? undefined : phase,
+							})
+							activePhase = paused ? null : phase
+							lastCheckpointMs = input.clock()
+						}
 						records = []
 						return !paused
 					},
@@ -365,30 +425,34 @@ async function drillOneTable(input: {
 				cursor = { ...cursor, night: nightIndex + 1 }
 		}
 
-		await onPhase('checksum')
 		let sum = BigInt(`0x${cursor.sum}`)
 		let restoredCount = cursor.count
-		while (cursor.hasDeltas || cursor.hasExceptions) {
-			const keys = await readPage()
-			if (keys.length === 0) break
-			for (const { hash } of keys) {
-				if (hash === null) continue
-				sum = (sum + BigInt(`0x${hash}`)) & checksumMask
-				restoredCount += 1
+		if (cursor.hasDeltas || cursor.hasExceptions) {
+			await setTablePhase('checksum')
+			while (true) {
+				const keys = await readPage()
+				if (keys.length === 0) break
+				for (const { hash } of keys) {
+					if (hash === null) continue
+					sum = (sum + BigInt(`0x${hash}`)) & checksumMask
+					restoredCount += 1
+				}
+				cursor = { ...cursor, sum: sum.toString(16), count: restoredCount }
+				const more = input.hasBudget(0, keys.length)
+				await checkpoint(cursor, {
+					drainPage: true,
+					continuePhase: more ? 'checksum' : undefined,
+				})
+				activePhase = more ? 'checksum' : null
+				lastCheckpointMs = input.clock()
+				if (!more) return null
 			}
-			cursor = { ...cursor, sum: sum.toString(16), count: restoredCount }
-			const more = input.hasBudget(0, keys.length)
-			await checkpoint(cursor, {
-				drainPage: true,
-				continuePhase: more ? 'checksum' : undefined,
-			})
-			if (!more) return null
 		}
 		const checksum = sum.toString(16).padStart(16, '0')
 		const tableOk =
 			restoredCount === tipManifest.count && checksum === tipManifest.checksum
 
-		await onPhase('live-count')
+		await setTablePhase('live-count')
 		const liveCount = await countLiveTable(
 			input.db,
 			input.table,
@@ -605,6 +669,7 @@ async function drillSourceSlice(input: {
 				input.row.tableCursor?.table === table ? input.row.tableCursor : null,
 			onPhase: (phase) => setPhase(table, phase),
 			renewLease: input.renewLease,
+			clock: input.clock,
 			nowIso,
 			hasBudget: input.hasBudget,
 		})
