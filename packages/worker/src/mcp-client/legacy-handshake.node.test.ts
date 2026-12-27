@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import {
 	readMcpVersionNegotiationMode,
-	shouldKeepPersistedLegacyHandshake,
 	shouldRetryLegacyHandshake,
 	shouldRetryLegacyHandshakeAfterProbe,
 } from './legacy-handshake.ts'
@@ -41,12 +40,6 @@ test('legacy handshake retry is only for auto catalog that never reaches ready',
 		shouldRetryLegacyHandshake({
 			state: 'connected',
 			client: { versionNegotiation: { mode: 'legacy' } },
-		}),
-	).toBe(false)
-	expect(
-		shouldKeepPersistedLegacyHandshake({
-			serverId: 'feeds',
-			keepLegacyHandshakeIds: new Set(['analytics']),
 		}),
 	).toBe(false)
 

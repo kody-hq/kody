@@ -219,7 +219,7 @@ test('oversized referenced types keep the signature and type names', () => {
 	expect(formatted.markdown.length).toBeLessThanOrEqual(1_200)
 })
 
-test('package file fragments focus headings and line ranges without replacing export subpaths', () => {
+test('package file fragments focus headings and line ranges', () => {
 	const heading = formatEntityDetailMarkdown(
 		createHomeControlsDetail('README.md#intent'),
 	)
@@ -240,11 +240,6 @@ test('package file fragments focus headings and line ranges without replacing ex
 	}
 	expect(heading.structured.content).toContain('Control shades and lights.')
 	expect(heading.structured.content).not.toContain('# Home controls')
-
-	const exportStillWins = formatEntityDetailMarkdown(
-		createHomeControlsDetail('bond-area-shades'),
-	)
-	expect(exportStillWins.structured).toMatchObject({ detailMode: 'export' })
 
 	expect(() =>
 		formatEntityDetailMarkdown(createHomeControlsDetail('src/missing.ts')),

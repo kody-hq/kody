@@ -1,14 +1,10 @@
 import type * as PackageAppAuthorityModule from './package-app-authority.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-import type * as FacetNames from '#mcp/app-runner-facet-names.ts'
 
 const mockModule = vi.hoisted(() => ({
 	buildPackageAppWorker: vi.fn(),
 	createMcpCallerContext: vi.fn(),
-	buildFacetName: vi.fn<typeof FacetNames.buildFacetName>(
-		(value) => value?.trim() || 'main',
-	),
 	getSavedPackageById: vi.fn(),
 	getEntitySourceById: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
@@ -40,11 +36,6 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 vi.mock('#mcp/context.ts', () => ({
 	createMcpCallerContext: (...args: Array<unknown>) =>
 		mockModule.createMcpCallerContext(...args),
-}))
-
-vi.mock('#mcp/app-runner-facet-names.ts', () => ({
-	buildFacetName: (...args: Parameters<typeof FacetNames.buildFacetName>) =>
-		mockModule.buildFacetName(...args),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({

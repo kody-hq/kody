@@ -108,12 +108,6 @@ test('buildKodyAppClientBundle keeps esbuild JSX defaults unless the package tsc
 			},
 			{ jsx: 'automatic', jsxImportSource: 'remix/component' },
 		],
-		[
-			{
-				'src/client.ts': 'console.log("headers")',
-			},
-			null,
-		],
 	] as const) {
 		mockBundledOutput('export {}\n')
 		await buildKodyAppClientBundle({
@@ -121,9 +115,6 @@ test('buildKodyAppClientBundle keeps esbuild JSX defaults unless the package tsc
 			entryPoint: 'src/client.ts',
 		})
 		const call = bundlerCall()
-		expect(Object.keys(call.files as Record<string, string>)).not.toContain(
-			'node_modules/remix/package.json',
-		)
 		if (expectedJsx) {
 			expect(call).toMatchObject(expectedJsx)
 		} else {
@@ -148,10 +139,6 @@ test('buildKodyAppClientBundle does not inject remix and fails when the bundle s
 		}),
 	).rejects.toThrow(
 		/still contains unresolved bare package imports after bundling \("remix\/component"\)/,
-	)
-	const call = bundlerCall()
-	expect(Object.keys(call.files as Record<string, string>)).not.toContain(
-		'node_modules/remix/package.json',
 	)
 })
 

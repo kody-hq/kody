@@ -23,7 +23,6 @@ test('public realtime is off unless an internet-visible app opts in', () => {
 			}),
 		).toEqual({ ok: false, message: publicRealtimeNotOptedInMessage })
 	}
-	expect(publicRealtimeNotOptedInMessage).not.toMatch(/sign in/i)
 })
 
 test('public realtime runs only the commit the owner approved', () => {

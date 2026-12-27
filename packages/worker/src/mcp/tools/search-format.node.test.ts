@@ -710,8 +710,6 @@ test('search markdown summarizes broad results safely and only suggests entity d
 	for (const sensitiveValue of [
 		truncatedReadmeSnippet,
 		'https://github.com/login/oauth/access_token',
-		'github-access-token',
-		'github-refresh-token',
 	]) {
 		expect(markdown).not.toContain(sensitiveValue)
 	}

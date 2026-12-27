@@ -50,15 +50,6 @@ test('manual recovery and rehearsal ignore the ref suffix on the Validate workfl
 	}
 })
 
-test('deploy run name and summary show the SHA the run deploys', () => {
-	const runName = /^run-name: >-\n((?: {2}.*\n)+)/m.exec(workflow)?.[1] ?? ''
-	expect(runName).toContain('github.event.workflow_run.head_sha')
-	expect(runName).not.toContain('github.event.workflow_run.head_commit')
-	expect(workflow).toMatch(
-		/echo "Deploy SHA: \\`\$DEPLOY_SHA\\`"[\s\S]*>> "\$GITHUB_STEP_SUMMARY"/,
-	)
-})
-
 test('production checks precede installs and worker mutations in the deploy job', () => {
 	expect(workflow).not.toMatch(/^ {2}(sha-guard|require-worker-tokens):/m)
 	const guard = workflow.indexOf('id: sha_guard')

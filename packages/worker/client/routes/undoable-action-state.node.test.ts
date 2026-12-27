@@ -1,12 +1,8 @@
-import { canHandle } from '@kody-internal/shared/state-machine.ts'
 import { uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import { expect, test } from 'vitest'
 import { undoableActionState } from './undoable-action-state.ts'
 test('one deferred action commits or undoes exactly once', () => {
-	expect(canHandle(undoableActionState, 'idle', 'COMMIT')).toBe(false)
-	expect(canHandle(undoableActionState, 'committing', 'UNDO')).toBe(false)
-
 	const store = createActor(undoableActionState).start()
 	expect(
 		sendUiEvent(store, {

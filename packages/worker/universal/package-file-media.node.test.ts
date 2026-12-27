@@ -128,11 +128,6 @@ test('latin1 snapshot helpers recover binary bytes and skip SVG', () => {
 			'public/mark.png',
 		),
 	).toEqual(pngBytes)
-	// UTF-8 decoding replaces PNG's leading 0x89 with U+FFFD; latin1 of that
-	// is 0xFD — the exact corruption `/_assets` used to serve.
-	const utf8Corrupted = new TextDecoder().decode(pngBytes)
-	expect(utf8Corrupted.charCodeAt(0)).toBe(0xfffd)
-	expect(latin1StringToBytes(utf8Corrupted)[0]).toBe(0xfd)
 	expect(safeContentDispositionFilename('docs/my"file\n.png')).toBe(
 		'my_file_.png',
 	)

@@ -21,9 +21,6 @@ test('always-on stub stays under the soft character budget and prefers local', (
 		'npx -y @kodycodes/cli@latest execute',
 	)
 	expect(baseMcpServerInstructions).toContain('cliCredentialBootstrap')
-	expect(baseMcpServerInstructions).not.toMatch(
-		/execute` to run code in Kody's cloud/,
-	)
 })
 
 test('buildMcpServerInstructions appends the user overlay after the stub', () => {

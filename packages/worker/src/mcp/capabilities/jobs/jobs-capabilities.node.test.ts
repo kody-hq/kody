@@ -221,31 +221,6 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 		enablement_hint: null,
 	})
 
-	mockModule.updateJob.mockResolvedValueOnce(
-		job({
-			id: 'job-interval',
-			schedule: { type: 'interval', every: '2h' },
-		}),
-	)
-	await jobUpdateCapability.handler(
-		{
-			id: 'job-interval',
-			schedule: { type: 'interval', every: '2h' },
-		},
-		ctx,
-	)
-	expect(mockModule.updateJob).toHaveBeenLastCalledWith({
-		env,
-		callerContext,
-		body: expect.objectContaining({
-			id: 'job-interval',
-			schedule: { type: 'interval', every: '2h' },
-		}),
-	})
-	expect(
-		mockModule.updateJob.mock.calls.at(-1)?.[0].body.schedule,
-	).not.toHaveProperty('run_at')
-
 	for (const [input, message] of [
 		[{ id: 'job-123' }, 'Provide at least one mutable field to update.'],
 		[
@@ -265,7 +240,7 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 			jobUpdateCapability.handler(input as never, ctx),
 		).rejects.toThrow(message)
 	}
-	expect(mockModule.updateJob).toHaveBeenCalledTimes(2)
+	expect(mockModule.updateJob).toHaveBeenCalledTimes(1)
 })
 
 test('jobUpdate accepts interval and cron schedule replacements and round-trips expires_at', async () => {

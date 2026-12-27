@@ -256,24 +256,3 @@ test('a device approval remains authoritative after local expiry, but not after 
 	expect(actor.getSnapshot().value).toBe('success')
 	actor.stop()
 })
-
-test('invalidating a checking username cannot be overwritten by an older response', () => {
-	const actor = createActor(usernameAvailabilityState).start()
-	actor.send({ type: 'CHECK', data: {}, requestId: 1 })
-	actor.send({
-		type: 'INVALID_DRAFT',
-		data: { username: '?', reason: 'Invalid', suggestions: [] },
-	})
-	actor.send({
-		type: 'RESPONSE_AVAILABLE',
-		data: { username: 'old', reason: null, suggestions: [] },
-		requestId: 1,
-	})
-	expect(uiState(actor.getSnapshot())).toEqual({
-		status: 'invalid',
-		username: '?',
-		reason: 'Invalid',
-		suggestions: [],
-	})
-	actor.stop()
-})

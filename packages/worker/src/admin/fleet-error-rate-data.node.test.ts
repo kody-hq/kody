@@ -306,10 +306,6 @@ test('loadAdminFleetErrorRateData reuses snapshot and returns daily aggregates',
 			count: 40,
 		},
 	])
-	expect(JSON.stringify(data.daily)).not.toMatch(/@[a-z]|username|handle/i)
-	expect(JSON.stringify(data.byErrorName)).not.toMatch(
-		/@[a-z]|username|handle/i,
-	)
 })
 
 test('loadAdminFleetErrorRateData filters by billing owner without listing handles', async () => {

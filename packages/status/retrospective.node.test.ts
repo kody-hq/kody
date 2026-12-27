@@ -1,7 +1,4 @@
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import {
 	addIncidentRetrospectiveColumnSql,
@@ -15,11 +12,6 @@ import {
 	stampIncidentRetrospective,
 	updateIncidentRetrospectiveSql,
 } from './retrospective.ts'
-
-const jobsRetrospectivePath = join(
-	dirname(fileURLToPath(import.meta.url)),
-	'retrospectives/jobs-2026-09-02.json',
-)
 
 function validInput() {
 	return {
@@ -130,11 +122,4 @@ test('retrospective parse, store mapping, and schema upgrade keep probe incident
 	expect(parseStoredIncidentRetrospective(loaded.retrospective)).toEqual(
 		stamped,
 	)
-
-	const jobsPayload = JSON.parse(
-		readFileSync(jobsRetrospectivePath, 'utf8'),
-	) as unknown
-	const jobsParsed = parseIncidentRetrospectiveInput(jobsPayload)
-	if (!jobsParsed.ok) throw new Error(jobsParsed.message)
-	expect(jobsParsed.retrospective.timeline.length).toBeGreaterThan(3)
 })

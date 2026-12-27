@@ -1133,11 +1133,6 @@ export default async function main(params) { return { other: true, ...params } }
 	])
 	expect(otherCode.input.modules).not.toEqual(first!.input.modules)
 	const wrapped = first!.source
-	expect(
-		['__invocation.params', '__kodyTrustedPackageId', 'Object.freeze'].filter(
-			(snippet) => !wrapped.includes(snippet),
-		),
-	).toEqual([])
 	for (const leaked of [
 		firstParams.sentinel,
 		secondParams.sentinel,

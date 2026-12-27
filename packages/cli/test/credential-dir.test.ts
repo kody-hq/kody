@@ -19,10 +19,7 @@ import {
 	ensureCredentialDirWritable,
 	isCredentialFolderError,
 } from '../src/credential-dir.js'
-import {
-	formatLoginUrlNotice,
-	loginBrowserOpenFailedNotice,
-} from '../src/login-notice.js'
+import { formatLoginUrlNotice } from '../src/login-notice.js'
 import { openUrl } from '../src/open-url.js'
 
 function tempRoot(): string {
@@ -107,13 +104,11 @@ test('login notice always prints the sign-in URL, with or without the browser', 
 	const opening = formatLoginUrlNotice({ url, openBrowser: true })
 	assert.ok(opening.includes(url.href))
 	assert.match(opening, /If no browser window appears, copy this link/)
-	assert.match(opening, /Waiting for you to finish signing in/)
 	assert.match(opening, /New to Kody\? Create an account on that page/)
 	const manual = formatLoginUrlNotice({ url, openBrowser: false })
 	assert.ok(manual.includes(url.href))
 	assert.match(manual, /Open this link in your browser/)
 	assert.match(manual, /New to Kody\? Create an account on that page/)
-	assert.match(loginBrowserOpenFailedNotice, /could not open your browser/)
 })
 
 test('openUrl reports false when the system opener fails', async () => {

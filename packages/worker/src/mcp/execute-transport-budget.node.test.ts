@@ -75,15 +75,10 @@ test('transport budget race resolves budget while the work promise stays pending
 	onTestFinished(() => {
 		vi.useRealTimers()
 	})
-	let resolveWork: (value: string) => void = () => {}
-	const work = new Promise<string>((resolve) => {
-		resolveWork = resolve
-	})
+	const work = new Promise<string>(() => {})
 	const raced = raceWithTransportBudget(work, 45_000)
 	await vi.advanceTimersByTimeAsync(45_000)
 	await expect(raced).resolves.toEqual({ kind: 'budget' })
-	resolveWork('late')
-	await expect(work).resolves.toBe('late')
 })
 
 test('watchExecuteTransport keeps a budget loss pending and records a later settlement', async () => {

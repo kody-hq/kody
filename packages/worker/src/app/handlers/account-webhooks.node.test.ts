@@ -10,15 +10,6 @@ import {
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 
-const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-}))
-
-vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: (...args: Array<unknown>) =>
-		mockModule.readAuthenticatedAppUser(...args),
-}))
-
 const savedPackages = [
 	{
 		id: 'pkg-1',
@@ -166,32 +157,8 @@ test('webhook index data includes every package declaration without revealing UR
 		'raycast/run',
 		'sentry-bridge/sentry',
 	])
+	expect(data.webhooks.every((webhook) => !webhook.minted)).toBe(true)
 	expect(JSON.stringify(data)).not.toContain('"url"')
-})
-
-test('account webhooks API lists across packages and is read-only: mutations belong to the package API', async () => {
-	const userId = testStableUserIdFromEmail(owner.email)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		...owner,
-		mcpUser: {
-			userId: ownerIdFromStored(userId),
-			email: owner.email,
-			username: owner.username,
-			displayName: owner.username,
-		},
-		request: sessionRequestContext(userId),
-	})
-	const body = await loadAccountWebhooksData({
-		env: createEnv(),
-		requestUrl: 'https://kody.example/account/webhooks',
-		user: await mockModule.readAuthenticatedAppUser(),
-	})
-	expect(body.webhooks.map((webhook) => webhook.packageKodyId)).toEqual([
-		'raycast',
-		'raycast',
-		'sentry-bridge',
-	])
-	expect(body.webhooks.every((webhook) => !webhook.minted)).toBe(true)
 })
 
 test('org-bound webhooks payload username is the team org slug, not the person handle', async () => {

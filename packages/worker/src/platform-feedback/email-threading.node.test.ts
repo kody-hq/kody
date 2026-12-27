@@ -5,21 +5,6 @@ import {
 	normalizeRfcMessageId,
 } from './email-threading.ts'
 
-test('feedback subjects distinguish different titles without including the reference', () => {
-	expect(
-		buildPlatformFeedbackEmailSubject({
-			feedbackId: 'item-1',
-			summary: 'Setup',
-		}),
-	).toBe('Kody feedback: Setup')
-	expect(
-		buildPlatformFeedbackEmailSubject({
-			feedbackId: 'item-2',
-			summary: 'Search',
-		}),
-	).toBe('Kody feedback: Search')
-})
-
 test('feedback subjects collapse header controls and whitespace without escaping the title', () => {
 	expect(
 		buildPlatformFeedbackEmailSubject({

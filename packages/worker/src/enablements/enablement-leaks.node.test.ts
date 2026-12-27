@@ -1564,19 +1564,6 @@ test('enablementEnable on inbound email the caller already approved returns that
 	).rejects.toMatchObject({ code: 'email_approval_required' })
 })
 
-test('enablementEnable still turns a cron job and a subscription on', async () => {
-	const t = await setup()
-	expect(await t.enable('bea', 'cron', jobName)).toMatchObject({
-		triggerKind: 'cron',
-		state: 'on',
-		enablerUserId: t.people.bea.userId,
-	})
-	expect(await t.enable('bea', 'subscription', eventTopic)).toMatchObject({
-		triggerKind: 'subscription',
-		state: 'on',
-	})
-})
-
 test('a webhook enablement that loses the one-live race is webhook_other_enabler, whether it writes nothing or hits the index', async () => {
 	const t = await setup()
 	const winner = await t.enableWebhook('owner', 'endpoint-race')

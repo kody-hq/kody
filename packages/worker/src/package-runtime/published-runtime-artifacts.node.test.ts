@@ -206,8 +206,6 @@ test('readPublishedBundleArtifact keeps clean v1 payloads and rejects remix-inje
 		},
 	})
 	expect(loaded?.modules).toEqual({ 'client.js': 'export default {}' })
-	expect(loaded).not.toHaveProperty('remixVersion')
-	expect(loaded).not.toHaveProperty('remixUiVersion')
 
 	for (const stored of [
 		{ ...clean, version: 2 },

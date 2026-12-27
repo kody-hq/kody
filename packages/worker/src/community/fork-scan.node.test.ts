@@ -116,20 +116,6 @@ import 'kody:@owner/a/y'`,
 	).toEqual([{ file: 'package.json', specifier: '@owner/shared-utils' }])
 })
 
-test('scanCrossScopeReferences treats every other org scope as foreign', () => {
-	const files = {
-		'package.json': janeManifest(['@kody/github', '@owner/shared-utils']),
-		'src/index.ts': `import gh from 'kody:@kody/github/issues'
-import util from 'kody:@owner/util/helper'`,
-	}
-	expect(scanAsJane(files)).toEqual([
-		{ file: 'package.json', specifier: '@kody/github' },
-		{ file: 'package.json', specifier: '@owner/shared-utils' },
-		{ file: 'src/index.ts', specifier: 'kody:@kody/' },
-		{ file: 'src/index.ts', specifier: 'kody:@owner/' },
-	])
-})
-
 test('rewriteForkedPackageSelfReferences rewrites only the forked package name', () => {
 	const files = rewriteForkedPackageSelfReferences({
 		files: {

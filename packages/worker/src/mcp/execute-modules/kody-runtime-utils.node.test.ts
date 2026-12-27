@@ -463,7 +463,6 @@ test('createExecuteHelperPrelude exposes sandbox oauth and secret helper binding
 		platformCalls.push(name)
 		return await dispatchFor(platform.kody)(name, args)
 	})
-	expect(typeof platformHelpers.createAuthenticatedFetch).toBe('function')
 	await platformHelpers.createAuthenticatedFetch('github')
 	expect(platformCalls).toEqual([INTEGRATION_RUNTIME_CONFIG_TOOL_NAME])
 

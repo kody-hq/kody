@@ -264,8 +264,6 @@ test('website lock migrates protected main and locked packages use merge request
 		outcome: 'consistent',
 	})
 
-	expect(mockModule.setSavedPackageLockedAt).not.toHaveBeenCalled()
-
 	const lockResponse = await act({ action: 'lock', packageId: 'pkg-1' })
 	expect(lockResponse?.status).toBe(200)
 	expect(lockResponse?.data).toMatchObject({

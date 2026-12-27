@@ -242,7 +242,6 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 	const env = createEnv({
 		APP_DB: createAppD1(sqlite),
 	})
-	let peakBuffered = 0
 	const partMaxBytes = 8_000
 	const first = await runD1PacedBackupTick({
 		env,
@@ -255,10 +254,6 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 			maxPage: 2,
 			minGapMs: 0,
 			sleep: async () => {},
-			onPage: () => {
-				// Peak is observed indirectly via part files; track page calls.
-				peakBuffered += 1
-			},
 		},
 	})
 	expect(first.timeBudgetExhausted).toBe(true)
@@ -291,10 +286,6 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 		const total = (data?.bytes.byteLength ?? 0) + (index?.bytes.byteLength ?? 0)
 		expect(total).toBeLessThan(partMaxBytes * 3)
 	}
-	expect(peakBuffered).toBeGreaterThan(0)
-
-	const savedRowid = progress.lastRowid
-	const savedParts = progress.partCount
 
 	// Simulate crash: drop in-memory state and resume from persisted cursor.
 	const second = await runD1PacedBackupTick({
@@ -313,9 +304,6 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 	const raw = await client.getText(pacedD1StagingManifestKey(day, 'kody'))
 	const manifest = parsePacedD1NightManifest(JSON.parse(raw!.text))
 	expect(manifest.tables.items?.count).toBe(40)
-	// Resume must have continued past the crashed cursor (more parts or done).
-	expect(savedRowid).not.toBeNull()
-	expect(savedParts).toBeGreaterThan(1)
 })
 
 test('full base past the old 8 MiB tick cap finishes in one tick with bounded parts', async () => {

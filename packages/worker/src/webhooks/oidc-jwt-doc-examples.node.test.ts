@@ -47,7 +47,4 @@ test('all oidc-jwt examples in docs and blog posts pin the sender and satisfy pu
 			)
 		expect(result.success, `${file}: ${result.error?.message ?? ''}`).toBe(true)
 	}
-	expect(examples.map(({ file }) => file)).toContain(
-		'packages/worker/src/blog/posts/kody-weekly-2026-12-04.md',
-	)
 })

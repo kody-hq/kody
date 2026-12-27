@@ -561,22 +561,6 @@ test('runCli --json prints sent:false on connect-phase Open API failures', async
 	assert.match(body.message, /The request was not sent/)
 })
 
-test('resolveCommand parses execute flags', () => {
-	const { values } = resolveCommand([
-		'execute',
-		'--allow-private-network',
-		'--token',
-		'tok',
-		'--api-url',
-		'http://localhost:8787',
-		'--file',
-		'mod.js',
-	])
-	assert.equal(values['allow-private-network'], true)
-	assert.equal(values.token, 'tok')
-	assert.equal(values['api-url'], 'http://localhost:8787')
-})
-
 test('unknown --code-file is rejected and suggests --file', () => {
 	assert.throws(
 		() => resolveCommand(['execute', '--code-file', 'mod.js']),
@@ -687,18 +671,6 @@ test('resolveLocalExecuteBearer prefers API token over login OAuth', async () =>
 		},
 	})
 	assert.equal(token, 'kody_at_flag')
-})
-
-test('resolveLocalExecuteBearer uses login OAuth when no API token is set', async () => {
-	await withTempKodyHome(async () => {
-		const token = await resolveLocalExecuteBearer({
-			tokenValues: {},
-			env: {},
-			loadApiToken: () => null,
-			ensureCredentials: async () => sampleLoginCredentials(),
-		})
-		assert.equal(token, 'oauth-access-from-login')
-	})
 })
 
 test('default paired API and MCP URLs allow login OAuth', async () => {

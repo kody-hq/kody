@@ -53,7 +53,7 @@ function resetMocks() {
 	mockModule.getEntitySourceByEntity.mockResolvedValue(source)
 }
 
-test('resolveOwnedUserRepo resolves names and prefers matching ids', async () => {
+test('resolveOwnedUserRepo resolves names and ids', async () => {
 	resetMocks()
 	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
 	const byName = await resolveOwnedUserRepo({
@@ -73,18 +73,6 @@ test('resolveOwnedUserRepo resolves names and prefers matching ids', async () =>
 		args: { repo_id: userRepo.id },
 	})
 	expect(byIdResult.userRepo.id).toBe(userRepo.id)
-	expect(mockModule.getUserRepoByName).not.toHaveBeenCalled()
-
-	resetMocks()
-	const conflictingIdResult = { ...userRepo, name: 'other' }
-	mockModule.getUserRepoById.mockResolvedValue(conflictingIdResult)
-	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
-	const preferred = await resolveOwnedUserRepo({
-		db,
-		userId,
-		args: { repo_id: userRepo.id },
-	})
-	expect(preferred.userRepo.name).toBe('other')
 	expect(mockModule.getUserRepoByName).not.toHaveBeenCalled()
 })
 

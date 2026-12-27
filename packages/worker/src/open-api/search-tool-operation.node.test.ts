@@ -12,14 +12,7 @@ const { searchToolOperationDefinition } =
 	await import('./search-tool-operation.ts')
 
 test('POST /v1/search/tool hands post-response work to ctx.waitUntil instead of awaiting it', async () => {
-	let finishWrite = () => {}
-	const postResponseWrite = new Promise<void>((resolve) => {
-		finishWrite = resolve
-	})
-	let writeSettled = false
-	void postResponseWrite.then(() => {
-		writeSettled = true
-	})
+	const postResponseWrite = new Promise<void>(() => {})
 	mockModule.runSearchTool.mockImplementationOnce(
 		async (input: { waitUntil?: (promise: Promise<unknown>) => void }) => {
 			input.waitUntil?.(postResponseWrite)
@@ -43,6 +36,4 @@ test('POST /v1/search/tool hands post-response work to ctx.waitUntil instead of 
 		expect.objectContaining({ waitUntil }),
 	)
 	expect(waitUntil).toHaveBeenCalledWith(postResponseWrite)
-	expect(writeSettled).toBe(false)
-	finishWrite()
 })

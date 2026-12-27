@@ -91,7 +91,7 @@ function getRollingWindowStart(now: string) {
  * Shared rolling-window quota math for submit enforcement and list reads so
  * remaining / next-slot cannot drift from the rate-limit error path.
  */
-export function buildPlatformFeedbackSubmissionQuota(
+function buildPlatformFeedbackSubmissionQuota(
 	counts: {
 		rollingCount: number
 		effectiveLimit: number

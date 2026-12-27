@@ -244,9 +244,6 @@ test('classifyRehearsalSeed requires the carol auto-refill write for complete', 
 	expect(classifyRehearsalSeed({ count: 5, carolAutoRefill: false })).toBe(
 		'partial',
 	)
-	expect(classifyRehearsalSeed({ count: 5, carolAutoRefill: false })).toBe(
-		'partial',
-	)
 	expect(classifyRehearsalSeed({ count: 5, carolAutoRefill: true })).toBe(
 		'complete',
 	)

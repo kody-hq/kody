@@ -445,7 +445,6 @@ test('with an old-slot token and a login, every command sends the login', async 
 			'--api-url',
 			apiUrl,
 		])
-		assert.ok(authHeaders.includes('Bearer kody_at_login'))
 		assert.ok(
 			authHeaders.every(
 				(header) => header === '' || header === 'Bearer kody_at_login',

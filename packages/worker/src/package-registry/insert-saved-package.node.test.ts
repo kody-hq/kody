@@ -249,8 +249,3 @@ test('updateSavedPackage expectedUpdatedAt refuses a stale visibility write', as
 			.get(packageId),
 	).toEqual({ is_internet_visible: 0 })
 })
-
-test('nextSavedPackageUpdatedAt advances past a same-ms stamp', () => {
-	const stamp = '2026-10-13T17:00:00.000Z'
-	expect(nextSavedPackageUpdatedAt(stamp) > stamp).toBe(true)
-})

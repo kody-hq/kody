@@ -1,9 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import {
 	createEvaluationSideEffectTracker,
-	createHostSideEffectProvider,
 	evaluationHasHostMediatedSideEffects,
-	hostSideEffectProviderName,
 	isPlatformOnlyHostSideEffectProvider,
 	noteSandboxFetchRecordFailures,
 } from './evaluation-side-effects.ts'
@@ -48,9 +46,6 @@ test('evaluation side-effect tracker counts attempts and treats a missing snapsh
 	expect(evaluationHasHostMediatedSideEffects(fetchOnly.snapshot())).toBe(true)
 
 	expect(isPlatformOnlyHostSideEffectProvider('kody')).toBe(false)
-
-	const provider = createHostSideEffectProvider(fetchOnly)
-	expect(provider.name).toBe(hostSideEffectProviderName)
 })
 
 test('host counts sandbox fetch-record failures as fetch attempts and reports once', () => {

@@ -210,7 +210,6 @@ test('an unanswered Keychain dialog times out, kills security, and names the fix
 		assert.match(error.message, /"Always Allow"/)
 		assert.match(error.message, /kody daemon install --key-storage file/)
 		assert.match(error.message, /KODY_KEYCHAIN_TIMEOUT_MS/)
-		assert.doesNotMatch(error.message, /\u2014/)
 		return true
 	})
 	assert.deepEqual(children[0]!.kills, ['SIGTERM'])

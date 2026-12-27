@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest'
 import {
-	agentSkills,
 	buildAgentSkillsIndex,
 	buildAuthMarkdown,
 	buildRobotsTxt,
@@ -95,7 +94,6 @@ test('agent-skills index includes kody-cli with a matching body digest', async (
 	expect(cli?.digest).toBe(`sha256:${await sha256Hex(skill!.body)}`)
 	expect(skill!.body).toMatch(/execute/)
 	expect(skill!.body).toMatch(/cliCredentialBootstrap/)
-	expect(agentSkills.some((entry) => entry.name === 'kody-cli')).toBe(true)
 
 	const indexHandler = createAgentSkillsIndexHandler(env)
 	const indexResponse = await call(

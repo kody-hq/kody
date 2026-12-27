@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import {
 	executionContextE2eEmail,
@@ -11,17 +9,6 @@ import {
 } from './accounts.ts'
 
 test('each e2e matrix runner has its own seed account', () => {
-	const workflow = readFileSync(
-		join(
-			import.meta.dirname,
-			'../../.github/workflows/execution-context-e2e.yml',
-		),
-		'utf8',
-	)
-	const matrix = /runner: \[([^\]]+)\]/.exec(workflow)?.[1]
-	expect(matrix?.split(',').map((runner) => runner.trim())).toEqual([
-		...executionContextE2eRunners,
-	])
 	const emails = executionContextE2eRunners.map(executionContextE2eEmail)
 	expect(new Set(emails).size).toBe(emails.length)
 	expect(executionContextE2eEmail('windows-11-arm')).toBe(

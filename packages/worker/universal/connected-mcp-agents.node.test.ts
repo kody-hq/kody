@@ -9,7 +9,6 @@ import {
 	labelInboundMcpClient,
 	latestConnectedAt,
 	oauthGrantCreatedAtIso,
-	truncateClientIdLabel,
 	uniqueOAuthClientIds,
 } from './connected-mcp-agents.ts'
 
@@ -247,9 +246,6 @@ test('inbound labels prefer a known kind, then clientName, then hostname, then a
 		names.map(([name, kind, label]) => [name, { kind, label }]),
 	)
 
-	expect(
-		truncateClientIdLabel('opaque-client-id-abcdefghijklmnopqrstuvwxyz'),
-	).toBe('opaque-c…')
 	const connectionLabels: Array<[string, string]> = [
 		['https://chatgpt.com/oauth/vG3/client.json', 'chatgpt.com · vG3'],
 		[

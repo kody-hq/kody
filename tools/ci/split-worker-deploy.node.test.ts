@@ -2,8 +2,6 @@ import { expect, test } from 'vitest'
 import {
 	deploymentServesVersionFully,
 	findVersionIdByTag,
-	isMissingWorkerUploadError,
-	isPendingDurableObjectMigrationUploadError,
 	parseUploadedVersionId,
 	readLiveWorkerVersion,
 	runSplitWorkerDeploy,
@@ -360,11 +358,5 @@ test.each([
 			['versions', 'list'],
 			['versions', 'upload'],
 		])
-		expect(isPendingDurableObjectMigrationUploadError('nope')).toBe(false)
-		expect(
-			isMissingWorkerUploadError(
-				'This Worker does not exist on your account. [code: 10007]',
-			),
-		).toBe(true)
 	},
 )

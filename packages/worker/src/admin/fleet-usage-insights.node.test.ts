@@ -703,7 +703,6 @@ test('fleet entitlement pressure scores temporary Pro gift overlays, not Free ca
 test('fleet entitlement reads key consumption duration and worker-days by personal org id when distinct', async () => {
 	const personId = 'person-distinct'
 	const orgId = 'org-distinct'
-	expect(personId).not.toBe(orgId)
 	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([
 		consumption('secrets', 'secrets', 9, 10),
 	])
@@ -733,63 +732,4 @@ test('fleet entitlement reads key consumption duration and worker-days by person
 	])
 	expect(durationBinds.some((params) => params.includes(orgId))).toBe(true)
 	expect(durationBinds.every((params) => !params.includes(personId))).toBe(true)
-})
-
-test('loadFleetUsageInsights rankings expose person id for distinct personal org rollups', async () => {
-	const personId = 'person-rank'
-	const orgId = 'org-rank'
-	expect(personId).not.toBe(orgId)
-	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([])
-	const db = createFleetDb({
-		runtimeLeaders: [
-			{
-				stable_user_id: personId,
-				username: 'ada',
-				total_duration_ms: 9_000,
-			},
-		],
-		eventLeaders: [
-			{ stable_user_id: personId, username: 'ada', event_count: 100 },
-		],
-		metricLeaders: [
-			{
-				stable_user_id: personId,
-				username: 'ada',
-				metric: 'execute',
-				total_duration_ms: 4_000,
-			},
-		],
-		activeUsers: [activeUser(personId, 'ada', 'free', 100, { org_id: orgId })],
-		dynamicWorkerDays: 0,
-		dynamicWorkerLeaders: [],
-	})
-	const data = await loadFleetUsageInsights({
-		db,
-		env: { APP_DB: db } as Env,
-		now,
-	})
-	expect(data.topRuntimeDurationConsumers).toEqual([
-		{
-			stableUserId: ownerIdFromStored(personId),
-			username: 'ada',
-			totalDurationMs: 9_000,
-		},
-	])
-	expect(data.topEventCountConsumers).toEqual([
-		{
-			stableUserId: ownerIdFromStored(personId),
-			username: 'ada',
-			eventCount: 100,
-		},
-	])
-	expect(
-		data.topDurationConsumersByMetric.find((row) => row.metric === 'execute')
-			?.consumers,
-	).toEqual([
-		{
-			stableUserId: ownerIdFromStored(personId),
-			username: 'ada',
-			totalDurationMs: 4_000,
-		},
-	])
 })

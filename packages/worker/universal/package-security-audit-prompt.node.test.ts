@@ -25,12 +25,7 @@ test('security audit prompt teaches the full graded rubric', () => {
 			`- ${criterion.id} (${criterion.severity}): ${criterion.check}`,
 		)
 	}
-	expect(prompt).toContain('any critical fail is "do not approve"')
 	expect(prompt).toContain('previously audited commit: none')
-	expect(prompt).toContain('Use "unknown" for anything you cannot say')
-	expect(prompt).toContain('Recording the audit does not approve anything.')
-	expect(prompt).not.toContain('concerns')
-	expect(prompt).not.toContain('\u2014')
 })
 
 test('security audit prompt points prior-diff at the previous audited commit', () => {

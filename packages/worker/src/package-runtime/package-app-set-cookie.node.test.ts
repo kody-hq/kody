@@ -197,9 +197,6 @@ test('package app cookie prefixes follow the saved package id', async () => {
 	const original = await packageAppCookiePrefix('package-one')
 	expect(await packageAppCookiePrefix('package-one')).toBe(original)
 	expect(await packageAppCookiePrefix('package-two')).not.toBe(original)
-	// A rename keeps the package id; name reuse is a different saved id.
-	expect(await packageAppCookiePrefix('package-one')).toBe(original)
-	expect(await packageAppCookiePrefix('package-two')).not.toBe(original)
 })
 
 test('filterPackageAppSetCookies keeps only package-prefixed cookies', () => {

@@ -13,9 +13,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
 import { readRepoSessionStorageBucketCursor } from './repo-session-storage-bucket-cursor.ts'
 import {
-	listPlatformStorageBuckets,
 	listUserStorageBucketEstimates,
-	listUserStorageBucketIds,
 	registerMissingRepoSessionStorageBuckets,
 	registerStorageBucket,
 	repoSessionStorageBucketId,
@@ -25,31 +23,11 @@ import {
 
 function createCountingDb(input?: { failRun?: boolean }) {
 	let insertCount = 0
-	const rows = new Map<string, { userId: string; storageId: string }>()
-
-	function listRows<T>(userFilter: string | null) {
-		const results = [...rows.values()]
-			.filter((row) => (userFilter ? row.userId === userFilter : true))
-			.sort((left, right) =>
-				`${left.userId}\0${left.storageId}`.localeCompare(
-					`${right.userId}\0${right.storageId}`,
-				),
-			)
-			.map((row) =>
-				userFilter
-					? ({ storageId: row.storageId } as T)
-					: ({
-							userId: row.userId,
-							storageId: row.storageId,
-						} as T),
-			)
-		return { results, meta: { changes: 0 } }
-	}
 
 	const db = {
 		prepare(sql: string) {
 			return {
-				bind(...params: Array<unknown>) {
+				bind() {
 					return {
 						async run() {
 							if (sql.includes('INSERT INTO user_storage_buckets')) {
@@ -57,44 +35,23 @@ function createCountingDb(input?: { failRun?: boolean }) {
 								if (input?.failRun) {
 									throw new Error('simulated upsert failure')
 								}
-								const userId = String(params[0])
-								const storageId = String(params[1])
-								rows.set(`${userId}\u0000${storageId}`, { userId, storageId })
 							}
 							return { meta: { changes: 1 } }
 						},
-						async all<T>() {
-							if (!sql.includes('FROM user_storage_buckets')) {
-								return { results: [] as Array<T>, meta: { changes: 0 } }
-							}
-							const userFilter =
-								sql.includes('WHERE user_id = ?') && params[0] != null
-									? String(params[0])
-									: null
-							return listRows<T>(userFilter)
-						},
 					}
-				},
-				async all<T>() {
-					if (!sql.includes('FROM user_storage_buckets')) {
-						return { results: [] as Array<T>, meta: { changes: 0 } }
-					}
-					return listRows<T>(null)
 				},
 			}
 		},
 	} as unknown as D1Database
 	return {
-		db,
 		env: { APP_DB: db } as Env,
 		get insertCount() {
 			return insertCount
 		},
-		rows,
 	}
 }
 
-test('storage bucket registration soft-fails, dedupes, and lists by user', async () => {
+test('storage bucket registration soft-fails and dedupes', async () => {
 	expect(
 		['job:abc', 'exec:abc', 'package:abc', 'adhoc-bucket'].map(
 			storageBucketKindFromStorageId,
@@ -141,25 +98,6 @@ test('storage bucket registration soft-fails, dedupes, and lists by user', async
 	await Promise.all(pending)
 
 	expect(counting.insertCount).toBe(3)
-	await expect(
-		listUserStorageBucketIds({
-			env: counting.env,
-			userId: ownerIdFromStored('user-a'),
-		}),
-	).resolves.toEqual(['bucket-a', 'exec:same'])
-	await expect(
-		listUserStorageBucketIds({
-			env: counting.env,
-			userId: ownerIdFromStored('user-b'),
-		}),
-	).resolves.toEqual(['bucket-b'])
-	await expect(
-		listPlatformStorageBuckets({ db: counting.db }),
-	).resolves.toEqual([
-		{ userId: ownerIdFromStored('user-a'), storageId: 'bucket-a' },
-		{ userId: ownerIdFromStored('user-a'), storageId: 'exec:same' },
-		{ userId: ownerIdFromStored('user-b'), storageId: 'bucket-b' },
-	])
 })
 
 function catalogSessionRow(

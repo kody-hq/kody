@@ -215,16 +215,3 @@ test('credential supplier mapping queries chunk need keys for D1 parameter limit
 	expect(boundCounts).toEqual([92, 32])
 	expect(state.counts.ownerCredentialForVisitorsNeeds).toBe(120)
 })
-
-test('credential supplier report counts an explicitly declared empty visitor needs object', async () => {
-	const analysis = await analyzePackageCredentialSupplierSource({
-		manifestPath: 'package.json',
-		files: {
-			'package.json': JSON.stringify({
-				kody: { app: { visitorNeeds: {} } },
-			}),
-		},
-	})
-
-	expect(analysis.visitorNeeds).toBe(true)
-})

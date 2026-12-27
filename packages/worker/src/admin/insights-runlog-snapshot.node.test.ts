@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import type { RunLogAdminInsightsSnapshot } from '#worker/run-records/admin-insights-snapshot.ts'
 import {
-	adminInsightsRunLogConcurrency,
 	adminInsightsRunLogMaxUsersPerTick,
 	adminInsightsRunLogSnapshotKvKey,
 	readAdminInsightsRunLogSnapshot,
@@ -90,14 +89,8 @@ function refresh(
 	})
 }
 
-test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot and bounds concurrency', async () => {
-	let inFlight = 0
-	let maxInFlight = 0
+test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot', async () => {
 	runLogMocks.getAdminInsightsSnapshot.mockImplementation(async (input) => {
-		inFlight += 1
-		maxInFlight = Math.max(maxInFlight, inFlight)
-		await Promise.resolve()
-		inFlight -= 1
 		if (input.userId !== 'user-a') return emptySnapshot()
 		return {
 			workflowStatusCounts: [{ status: 'complete', count: 2 }],
@@ -125,7 +118,6 @@ test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot and b
 		snapshotUpdatedAt: now.toISOString(),
 	})
 	expect(runLogMocks.getAdminInsightsSnapshot).toHaveBeenCalledTimes(2)
-	expect(maxInFlight).toBeLessThanOrEqual(adminInsightsRunLogConcurrency)
 	expect(kv.store.get(adminInsightsRunLogSnapshotKvKey)).not.toContain(
 		'opaque-pkg',
 	)

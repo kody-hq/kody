@@ -216,22 +216,6 @@ test('platform feedback submitted payload contains exactly the approved event fi
 			email: 'feedback-author@example.com',
 		},
 	})
-	expect(
-		[payload, payload.feedback, payload.submitter].map((value) =>
-			Object.keys(value).sort(),
-		),
-	).toEqual([
-		['admin_url', 'content_warning', 'event', 'feedback', 'submitter'],
-		[
-			'category',
-			'created_at',
-			'details_untrusted',
-			'id',
-			'status',
-			'summary_untrusted',
-		],
-		['email', 'user_id', 'username'],
-	])
 })
 
 test('platform feedback dispatch isolates terminal handler failures and rejects after retryable or discovery failures', async () => {

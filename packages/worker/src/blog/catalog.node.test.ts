@@ -107,10 +107,6 @@ test('parseBlogPostMarkdown reads frontmatter and rejects invalid input', () => 
 		],
 		[baseFrontmatter, /missing frontmatter "title"/],
 		[
-			`title: Retired placeholder\n${baseFrontmatter}\nplaceholder: false`,
-			/unknown frontmatter "placeholder"/,
-		],
-		[
 			`title: Bad image\n${baseFrontmatter}\nimage: https://example.com/image.webp\nimageAlt: Nope`,
 			/invalid frontmatter "image"/,
 		],

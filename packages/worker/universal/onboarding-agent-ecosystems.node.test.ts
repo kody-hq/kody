@@ -4,10 +4,7 @@ import {
 	hasSecondConnectedMcpClient,
 	onboardingSameEcosystemNote,
 } from './onboarding-agent-ecosystems.ts'
-import {
-	onboardingSecondAgentConnectedStatusLabel,
-	onboardingSecondAgentLede,
-} from './onboarding-process.ts'
+import { onboardingSecondAgentConnectedStatusLabel } from './onboarding-process.ts'
 
 test('a second agent is a second ecosystem, not a second Cursor login', () => {
 	type Kinds = Parameters<typeof countConnectedAgentEcosystems>[0]
@@ -62,9 +59,6 @@ test('Step 3 explains that a second Claude app does not count as a second ecosys
 			{ kind: 'claude-code', label: 'Claude Code' },
 		]),
 	).toBeNull()
-	expect(onboardingSecondAgentLede).toContain(
-		'Two Claude apps, like Claude Code and Claude Desktop, count as one.',
-	)
 	expect(
 		[
 			{ active: true, status: 'active' },

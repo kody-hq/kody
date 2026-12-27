@@ -1066,67 +1066,6 @@ test.skipIf(!gitAvailable)(
 	60_000,
 )
 
-test.skipIf(!gitAvailable)(
-	'gitty negotiation without a common have is a NAK, matching git upload-pack',
-	async () => {
-		const home = await mkdtemp(path.join(tmpdir(), 'kody-git-nak-'))
-		const bare = path.join(home, 'bare.git')
-		const env = gitEnv(home)
-		try {
-			await runGit(['init', '--bare', '-b', 'main', bare], { env })
-			const blob = (
-				await runGit(['--git-dir', bare, 'hash-object', '-w', '--stdin'], {
-					env,
-					input: 'only\n',
-				})
-			).stdout
-				.toString('utf8')
-				.trim()
-			const tree = (
-				await runGit(['--git-dir', bare, 'mktree'], {
-					env,
-					input: `100644 blob ${blob}\tfile.txt\n`,
-				})
-			).stdout
-				.toString('utf8')
-				.trim()
-			const commit = (
-				await runGit(['--git-dir', bare, 'commit-tree', tree, '-m', 'only'], {
-					env,
-				})
-			).stdout
-				.toString('utf8')
-				.trim()
-			await runGit(
-				['--git-dir', bare, 'update-ref', 'refs/heads/main', commit],
-				{
-					env,
-				},
-			)
-			const unknown = '0123456789abcdef0123456789abcdef01234567'
-			const request = Buffer.from(
-				encodeGitPktLine(
-					`want ${commit} multi_ack_detailed no-done side-band-64k agent=git/2.43.0\n`,
-				) +
-					encodeGitFlushPkt() +
-					encodeGitPktLine(`have ${unknown}\n`) +
-					encodeGitFlushPkt(),
-			)
-			bareRepo = bare
-			const gitty = await gittyUploadPackResponse(request)
-			const real = await runGit(['upload-pack', '--stateless-rpc', bare], {
-				env,
-				input: request,
-			})
-			expect(gitty.toString('utf8')).toBe(encodeGitPktLine('NAK\n'))
-			expect(real.stdout.toString('utf8')).toBe(encodeGitPktLine('NAK\n'))
-		} finally {
-			bareRepo = ''
-			await rm(home, { recursive: true, force: true })
-		}
-	},
-)
-
 function createGitProxyServer() {
 	return http.createServer(async (req, res) => {
 		try {

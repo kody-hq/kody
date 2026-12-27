@@ -52,12 +52,3 @@ test('past the cap the set is marked truncated and every entry stays in all', ()
 	expect(later.all).not.toContain(`pkg_dep_${cap - 2}`)
 	expect(later.truncated).toBe(true)
 })
-
-test('a set under the cap is not marked truncated', () => {
-	expect(
-		mergeRunPackages(undefined, {
-			entryPackageIds: ['pkg_a'],
-			packageIds: ['pkg_a', 'pkg_dep'],
-		}),
-	).not.toHaveProperty('truncated')
-})

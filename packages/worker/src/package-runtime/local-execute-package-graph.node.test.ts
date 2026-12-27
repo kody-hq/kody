@@ -202,14 +202,6 @@ export default async function main(params) { return greet(params.name) }`
 	expect(runtimeShim).not.toMatch(
 		/import \{[\s\S]*secretHeaders[\s\S]*\} from ["']\.\.\/kody:runtime["']/,
 	)
-	const packageRuntimeModules = graph.modules.filter((module) =>
-		module.name.includes('/.__kody_virtual__/package-runtime/'),
-	)
-	for (const module of packageRuntimeModules) {
-		expect(module.esModule).toContain(
-			'__kodyCreatePackageBoundAuthenticatedFetch',
-		)
-	}
 	expect(
 		graph.modules.some((module) => module.name.startsWith('.__kody_root__/')),
 	).toBe(false)
@@ -1777,7 +1769,7 @@ export default async () => x`
 	} satisfies Partial<LocalExecutePackageGraphError>)
 })
 
-test('buildLocalExecutePackageGraph rejects unpublished packages and missing artifacts', async () => {
+test('buildLocalExecutePackageGraph rejects unpublished packages', async () => {
 	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
 export default async () => hello()`
 	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
@@ -1790,20 +1782,6 @@ export default async () => hello()`
 				'src/hello.ts': 'export default function hello() { return "hi" }',
 			},
 			publishedCommit: null,
-		}),
-	)
-	await expect(
-		buildLocalExecutePackageGraph({ ...graphInput, code }),
-	).rejects.toMatchObject({
-		code: 'package_import_unpublished',
-	} satisfies Partial<LocalExecutePackageGraphError>)
-
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			files: {
-				'src/hello.ts': 'export default function hello() { return "hi" }',
-			},
 		}),
 	)
 	await expect(

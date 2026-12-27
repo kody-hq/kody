@@ -15,10 +15,8 @@ import {
 } from './dispatch-queue.ts'
 import {
 	createWebhookDispatchQueueMessage,
-	getWebhookDispatchQueueMessageBytes,
 	parseWebhookDispatchQueueMessage,
 	webhookDispatchPayloadKvKey,
-	webhookDispatchQueueMessageMaxBytes,
 	type WebhookDispatchQueueMessage,
 } from './dispatch-queue-producer.ts'
 import { parseWebhookJsonBody } from './params.ts'
@@ -831,9 +829,6 @@ test('webhook queue parser rejects malformed isolation and delivery fields', () 
 	]
 	expect(rejected.map(parseWebhookDispatchQueueMessage)).toEqual(
 		rejected.map(() => null),
-	)
-	expect(getWebhookDispatchQueueMessageBytes(message)).toBeLessThan(
-		webhookDispatchQueueMessageMaxBytes,
 	)
 })
 

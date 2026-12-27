@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest'
 import {
-	actionSchema,
 	loadPackageDiscoveryEval,
 	scorePackageDiscoveryTranscript,
 	transcriptSchema,
@@ -207,7 +206,6 @@ test('scorer rejects wrong targets, duplicates, payload drift, skips, and cardin
 			'missing required action author-package',
 		]),
 	)
-	expect(actionSchema.safeParse('explain-only').success).toBe(false)
 
 	const duplicateTranscript = freshTranscript()
 	const scheduleResult = requireCompletedResult(

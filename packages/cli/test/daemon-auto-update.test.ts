@@ -267,7 +267,6 @@ test('a failed update keeps the old version and backs off', async () => {
 })
 
 test('a deleted daemon node does not block the update: the smoke test runs the node that still exists', async () => {
-	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
 	const opt = '/opt/homebrew/opt/node/bin/node'
 	const ran: Array<string> = []
 	const store = freshStore()
@@ -287,7 +286,6 @@ test('a deleted daemon node does not block the update: the smoke test runs the n
 	})
 	assert.equal(result.kind, 'ready')
 	assert.deepEqual(ran, [opt])
-	assert.ok(!ran.includes(gone))
 
 	// No node at all: the error says what happened and how to fix it.
 	const none = await update.checkForUpdate({

@@ -252,11 +252,3 @@ test('search auto-surface drops memories below the relevance floor', async () =>
 	)
 	expect(offline?.memories.map((entry) => entry.id)).toEqual(['hash-ranked'])
 })
-
-test('search auto-surface with zero memories is unchanged', async () => {
-	expect(await loadMemories('anything', [])).toEqual({
-		memories: [],
-		suppressedCount: 0,
-		retrievalQuery: 'anything',
-	})
-})

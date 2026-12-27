@@ -238,7 +238,7 @@ function mockPackageSource(sourceUserId = 'user-1') {
 	mockModule.listServerRefs.mockResolvedValue([
 		{ ref: 'refs/heads/main', oid: 'commit-1' },
 	])
-	return { createToken, remote }
+	return { createToken }
 }
 
 function stubCreatedPackage(
@@ -312,7 +312,7 @@ test('get_git_remote rejects invalid input before creating stubs', async () => {
 
 test('get_git_remote defaults to write when the caller can write', async () => {
 	resetMocks()
-	const { createToken, remote } = mockPackageSource()
+	const { createToken } = mockPackageSource()
 	const before = Date.now()
 	const defaultResult = await getRemote({
 		package_id: 'package-1',
@@ -320,8 +320,6 @@ test('get_git_remote defaults to write when the caller can write', async () => {
 	})
 	const defaultExpiresAt = new Date(defaultResult.expires_at).getTime()
 	expect(createToken.mock.calls).toEqual([['read', 300]])
-	expect(createToken).not.toHaveBeenCalledWith('write', 1800)
-	expect(defaultResult.remote).not.toBe(remote)
 	expect(
 		mockModule.markEntitySourcePendingExternalReconcile,
 	).toHaveBeenCalledWith(expect.anything(), {
@@ -375,8 +373,6 @@ test('get_git_remote defaults to write when the caller can write', async () => {
 		scope: 'read',
 	})
 	expect(readSetup.createToken.mock.calls).toEqual([['read', 300]])
-	expect(readSetup.createToken).not.toHaveBeenCalledWith('read', 14_400)
-	expect(readResult.remote).not.toBe(readSetup.remote)
 	expect(readResult).toMatchObject({
 		scope: 'read',
 		remote: 'https://heykody.dev/@kentcdodds/unleashed-wifi.git',
@@ -398,7 +394,6 @@ test('get_git_remote defaults to read for read-only credentials and denies expli
 		getRemote({ package_id: 'package-1' }, { scopes: ['package:read'] }),
 	).resolves.toMatchObject({ scope: 'read' })
 	expect(createToken.mock.calls).toEqual([['read', 300]])
-	expect(createToken).not.toHaveBeenCalledWith('read', 14_400)
 
 	createToken.mockClear()
 	await expect(

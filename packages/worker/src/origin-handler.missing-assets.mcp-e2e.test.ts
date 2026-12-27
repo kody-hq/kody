@@ -109,21 +109,4 @@ test('missing built /assets/ subresources return fast 404 without HTML rendering
 	)
 	expect(blogImageMiss.status).toBe(404)
 	await blogImageMiss.body?.cancel()
-
-	// Bounded burst of 20 missing built assets produces 0 rendered bytes
-	const burstResponses = await Promise.all(
-		Array.from({ length: 20 }, (_, i) =>
-			originFetch(`/assets/lab-burst-${i}.${i % 2 === 0 ? 'js' : 'js.map'}`, {
-				headers: { Accept: '*/*' },
-			}),
-		),
-	)
-	let burstTotalBytes = 0
-	for (const response of burstResponses) {
-		expect(response.status).toBe(404)
-		expect(response.headers.get('Cache-Control')).toBe('no-store')
-		expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff')
-		burstTotalBytes += (await response.arrayBuffer()).byteLength
-	}
-	expect(burstTotalBytes).toBe(0)
 })

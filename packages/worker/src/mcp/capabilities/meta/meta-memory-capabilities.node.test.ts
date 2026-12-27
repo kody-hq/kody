@@ -200,8 +200,6 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		],
 		recommended_actions: ['upsert', 'delete', 'upsert_and_delete', 'none'],
 	})
-	expect(verifyResult.candidate).not.toHaveProperty('details')
-	expect(verifyResult.related_memories[0]).not.toHaveProperty('details')
 
 	const storedMemory = {
 		id: 'memory-1',

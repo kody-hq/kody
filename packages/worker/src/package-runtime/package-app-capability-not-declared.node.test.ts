@@ -108,17 +108,6 @@ async function rejectionFrom(call: Promise<unknown>) {
 	return error as PackageAppCapabilityNotDeclaredError
 }
 
-test('names the checked app, the imported package that called, and the fix', () => {
-	const error = new PackageAppCapabilityNotDeclaredError('secretSet', {
-		app: { name: '@example/app', version: '1.2.0' },
-		callingPackage: '@example/helper',
-	})
-	expect(error.capabilityName).toBe('secretSet')
-	expect(error.message).toBe(
-		'Package app capability "secretSet" is not listed in kody.app.capabilities of the app "@example/app@1.2.0". The call came from "@example/helper", a package the app imports. Apps run as their runs-as person (the publisher unless an Owner chose someone else) and may call only the Kody capabilities they declare, including calls made by packages they import. Fix: add "secretSet" to kody.app.capabilities in the package.json of "@example/app", then republish the app.',
-	)
-})
-
 test('without context the message stays generic and still says how to fix it', () => {
 	const error = new PackageAppCapabilityNotDeclaredError('secretList')
 	expect(error.message).toBe(

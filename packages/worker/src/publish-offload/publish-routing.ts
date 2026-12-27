@@ -85,7 +85,7 @@ export const publishContextFlagsOffMessage =
 const publishBindingConfigPath = 'kody.publish.execution.context'
 
 /** The error a bound package's publish fails with (no fallback). */
-export function publishBindingUnavailableMessage(input: {
+function publishBindingUnavailableMessage(input: {
 	packageRef: string
 	context: string
 	reason: string

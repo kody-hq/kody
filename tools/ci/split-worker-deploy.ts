@@ -56,14 +56,14 @@ const defaultBaseDelayMs = 10_000
 /** Flags that select the target Worker for read and deploy subcommands. */
 const targetFlagNames = new Set(['--config', '-c', '--name', '--env', '-e'])
 
-export function isPendingDurableObjectMigrationUploadError(output: string) {
+function isPendingDurableObjectMigrationUploadError(output: string) {
 	return /pending Durable Object migration, which cannot be applied by `?wrangler versions upload`?/i.test(
 		output.replace(ansiEscapePattern, ''),
 	)
 }
 
 /** First deploy of a brand-new Worker: there is nothing to add a version to. */
-export function isMissingWorkerUploadError(output: string) {
+function isMissingWorkerUploadError(output: string) {
 	const text = output.replace(ansiEscapePattern, '')
 	return /\[code:\s*10007\]/.test(text) && /does not exist/i.test(text)
 }

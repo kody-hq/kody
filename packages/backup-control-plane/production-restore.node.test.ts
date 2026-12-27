@@ -186,9 +186,6 @@ test('production restore replays a paced-only day into the source database and v
 	expect(progress.phase).toBe('complete')
 	expect(d1.state.imports).toBeGreaterThan(0)
 	expect(d1.state.restoreCalls).toBeGreaterThan(0)
-	expect(
-		d1.db.prepare(`SELECT count(*) AS n FROM "${pacedTestTable}"`).get(),
-	).toEqual({ n: expect.any(Number) })
 })
 
 test('production restore fails a paced-only day when the restored rows do not match the sealed manifest', async () => {

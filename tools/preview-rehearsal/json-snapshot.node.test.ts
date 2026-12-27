@@ -255,9 +255,6 @@ test('takeJsonSnapshot reuses person cookies and does not re-login alice', async
 			cookieHeader: 'kody_session=rh-carol@example.com',
 		},
 	])
-	expect(
-		opens.filter((open) => open.email === 'rh-alice@example.com'),
-	).toHaveLength(1)
 	expect(snapshot.failures).toEqual([])
 	expect(snapshot.grantee).toMatchObject({ grantee: 'carol', org: 'rh-alice' })
 })

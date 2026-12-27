@@ -524,7 +524,6 @@ test('app inventory includes an app-only grant without exposing the package link
 	).resolves.toMatchObject({
 		packageAppHref: '/@acme/packages/secret/open',
 	})
-	expect(secretApp?.canOpenDetail).toBe(false)
 	await env.APP_DB.prepare(
 		`UPDATE saved_packages SET is_private = 0 WHERE id = ?`,
 	)

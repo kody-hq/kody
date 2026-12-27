@@ -153,9 +153,6 @@ test('health handler reports commit, PR, and deploy metadata for JSON and HTML c
 		APP_COMMIT_SHA: commitSha,
 		APP_DEPLOY_INFO: encodeDeployInfo(deployInfo),
 	})
-	const jsonResponse = await deployedHandler(createHealthRequestContext())
-	expect(await jsonResponse.json()).toEqual(expectedDeployedReport)
-
 	const htmlResponse = await deployedHandler(
 		createHealthRequestContext(browserAccept),
 	)

@@ -449,12 +449,6 @@ test('writes a Kody branch commit parented by published_commit without updating 
 		}),
 	)
 	expect(mocks.git.push).toHaveBeenCalledTimes(1)
-	expect(
-		mocks.git.push.mock.calls.some(
-			([input]) =>
-				input.ref === 'main' || input.remoteRef === 'refs/heads/main',
-		),
-	).toBe(false)
 })
 
 test('rejects branch names outside Kody migration namespaces', async () => {

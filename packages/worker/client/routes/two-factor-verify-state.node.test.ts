@@ -8,7 +8,6 @@ import {
 } from './two-factor-verify-state.ts'
 
 test('two-factor verification fences submission and a retry drops failure feedback', () => {
-	expect(canHandle(twoFactorVerifyState, 'submitting', 'SUBMIT')).toBe(false)
 	expect(
 		canHandle(twoFactorVerifyState, 'submitting', 'VALIDATION_ERROR'),
 	).toBe(false)

@@ -4,7 +4,6 @@ import { expect, test, vi } from 'vitest'
 import {
 	decidePublishRoute,
 	parsePublishBinding,
-	publishBindingUnavailableMessage,
 	publishContextFlagsOffMessage,
 	publishRouteDeps,
 	type PublishRouteDeps,
@@ -222,16 +221,6 @@ test('parsePublishBinding reads kody.publish.execution.context only', () => {
 	).toBeNull()
 	expect(parsePublishBinding('not json')).toBeNull()
 	expect(parsePublishBinding(null)).toBeNull()
-})
-
-test('the binding message trims a trailing period from the reason', () => {
-	expect(
-		publishBindingUnavailableMessage({
-			packageRef: 'p',
-			context: 'c',
-			reason: 'offline.',
-		}),
-	).toContain('that context is not available: offline. Nothing')
 })
 
 function buildOnContextDeps(db: unknown) {

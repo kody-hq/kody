@@ -176,7 +176,7 @@ export const workflowRunListInputSchema = z
 	.strict()
 
 /** Exported for schema-level tests. */
-export const workflowRunListOutputSchema = z.object({
+const workflowRunListOutputSchema = z.object({
 	workflows: z.array(workflowRunSchema),
 	next_cursor: z
 		.string()

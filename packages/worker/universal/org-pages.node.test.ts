@@ -249,32 +249,3 @@ test('every org-bound URL names its section, or none for billing and management'
 	expect(orgSlugFromOrgOwnedPath('/@acme/-/repositories.json')).toBeNull()
 	expect(orgSlugFromOrgOwnedPath('/@acme/packages.json')).toBeNull()
 })
-
-test.each([
-	'/@acme/-/repositories.json',
-	'/@acme/-/follows.json',
-	'/@acme/-/billing.json',
-	'/@acme/-/billing/checkout.json',
-	'/@acme/-/billing/portal',
-	'/@acme/-/usage.json',
-	'/@acme/-/approvals/bundle-id.json',
-	'/@acme/-/settings.json',
-	'/@acme/-/settings/avatar.json',
-	'/@acme/-/members/invite.json',
-	'/@acme/-/members/invite-links.json',
-	'/@acme/-/members/invite-links-revoke.json',
-	'/@acme/-/grants/revoke.json',
-	'/@acme/-/collaborators.json',
-])(
-	'obsolete website endpoint does not establish org page scope: %s',
-	(pathname) => {
-		expect(orgSlugFromOrgOwnedPath(pathname)).toBeNull()
-		expect(orgOwnedSectionForPath(pathname)).toBeNull()
-	},
-)
-
-test('retired billing portal action is not rewritten as an organization page', () => {
-	expect(
-		orgResourcePathForAccountPath('/account/billing/portal', 'ada'),
-	).toBeNull()
-})

@@ -567,14 +567,6 @@ test('oversized text rows split into chunked restore SQL', async () => {
 	).toBe(true)
 })
 
-test('meta duration is accepted when present on query results', async () => {
-	const results: PacedD1QueryResult = {
-		results: [{ __rowid: 1, id: 'a', name: 'n', updated_at: 't' }],
-		meta: { duration: 12, rows_read: 1 },
-	}
-	expect(results.meta?.duration).toBe(12)
-})
-
 test('delta resume does not emit false deletes for already-scanned keys', async () => {
 	const sqlite = seedDb()
 	const db = asPacedDb(sqlite)

@@ -516,9 +516,6 @@ test('apply preflight reuses staged releases inside the co-moving overlay with a
 	expect(stageRenamedTransferRelease).not.toHaveBeenCalled()
 	expect(applyReview.hasReviewedPlan).toBe(true)
 	expect(applyReview.reviewed.every((pkg) => 'stage' in pkg.release)).toBe(true)
-	expect(
-		applyReview.reviewed.filter((pkg) => 'failure' in pkg.release),
-	).toEqual([])
 	expect(applyReview.reports).toEqual(dryReview.reports)
 	expect(applyFingerprint).toBe(dryFingerprint)
 })

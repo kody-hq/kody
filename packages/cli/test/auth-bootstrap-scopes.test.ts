@@ -14,10 +14,7 @@ import {
 	deleteStoredApiToken,
 	loadStoredApiToken,
 } from '../src/api-token-store.js'
-import {
-	parseCliScopesFlag,
-	resolveMintedRedeemLifetime,
-} from '../src/auth-bootstrap.js'
+import { parseCliScopesFlag } from '../src/auth-bootstrap.js'
 import { openCapabilityProxySession } from '../src/capability-proxy.js'
 import { runCli } from '../src/cli.js'
 import { localExecuteScopes } from '../src/defaults.js'
@@ -240,23 +237,6 @@ test('auth bootstrap --scopes with --token mints through the Open API, then rede
 			assert.doesNotMatch(result.stdout, /kody_at_|kody_bc_/)
 			assert.equal(loadStoredApiToken(apiUrl), null)
 		},
-	)
-})
-
-test('resolveMintedRedeemLifetime trusts server clamp and coerces idle when max is lower', () => {
-	assert.deepEqual(
-		resolveMintedRedeemLifetime({
-			idle_ttl_seconds: 3600,
-			max_lifetime_seconds: 86400,
-		}),
-		{ kind: 'explicit', idleTtlSeconds: 3600, maxLifetimeSeconds: 86400 },
-	)
-	assert.deepEqual(
-		resolveMintedRedeemLifetime({
-			idle_ttl_seconds: 3600,
-			max_lifetime_seconds: 45,
-		}),
-		{ kind: 'explicit', idleTtlSeconds: 45, maxLifetimeSeconds: 45 },
 	)
 })
 

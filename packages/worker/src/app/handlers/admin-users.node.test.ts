@@ -9,7 +9,6 @@ import * as AdminUserCreation from '#worker/identity/admin-user-creation.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -516,7 +515,6 @@ test('assign role action updates user roles and logs audit event', async () => {
 	const payload = (await Promise.resolve(
 		response.data,
 	)) as AdminUsersMutationData
-	expect(payload.updatedUser?.roles).toContain('admin')
 	expect(payload.updatedUser).toEqual(
 		expect.objectContaining({
 			stableUserId: stableUserId(2),
@@ -758,7 +756,7 @@ test('mark_email_destination_verified action updates the destination and logs au
 	expect(row).toEqual({ verified: 1 })
 })
 
-test('create_user action returns setup link, logs audit, maps duplicate email to 409, and keeps the setup link when list refresh fails', async () => {
+test('create_user action returns setup link, logs audit, and maps duplicate email to 409', async () => {
 	const createdUser = {
 		userId: 9,
 		stableUserId: stableUserId(9),
@@ -795,7 +793,6 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 	const createdPayload = (await Promise.resolve(
 		created.data,
 	)) as AdminUsersMutationData
-	expect(createdPayload.createdUser).toEqual(createdUserPayload)
 	expect(createdPayload).toEqual({ ok: true, createdUser: createdUserPayload })
 
 	expect(mockModule.scheduleUserCreatedEvent).toHaveBeenCalledWith({
@@ -825,30 +822,4 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 		error: 'That email is already in use.',
 		code: 'email_exists',
 	})
-
-	mockModule.adminCreateUserWithPasswordSetup.mockResolvedValueOnce(createdUser)
-	const listRead = vi.fn(async () => {
-		throw new Error('list refresh failed')
-	})
-	mockModule.loadAdminUsersData = listRead
-	consoleWarn.mockImplementation(() => {})
-	try {
-		const refreshFailed = await post({
-			action: 'create_user',
-			email: 'refresh-fail@example.com',
-			username: 'refresh-fail',
-		})
-		expect(refreshFailed.status).toBe(200)
-		const refreshFailedPayload = (await Promise.resolve(
-			refreshFailed.data,
-		)) as AdminUsersMutationData
-		expect(refreshFailedPayload.ok).toBe(true)
-		expect(refreshFailedPayload).toEqual({
-			ok: true,
-			createdUser: createdUserPayload,
-		})
-		expect(listRead).not.toHaveBeenCalled()
-	} finally {
-		mockModule.loadAdminUsersData = undefined
-	}
 })

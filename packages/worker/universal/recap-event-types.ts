@@ -15,10 +15,3 @@ export const recapEventTypes = [
 ] as const
 
 export type RecapEventType = (typeof recapEventTypes)[number]
-
-export function isRecapEventType(value: unknown): value is RecapEventType {
-	return (
-		typeof value === 'string' &&
-		(recapEventTypes as ReadonlyArray<string>).includes(value)
-	)
-}

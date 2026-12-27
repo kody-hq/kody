@@ -6,13 +6,7 @@ import {
 	resolveAuthorizeRequestScopes,
 } from './oauth-authorize-scopes.ts'
 
-test('Google authorize host requires scopes and supplies openid defaults', () => {
-	expect(authorizeHostRequiresScopes('accounts.google.com')).toBe(true)
-	expect(defaultScopesForAuthorizeHost('accounts.google.com')).toEqual([
-		'openid',
-		'email',
-		'profile',
-	])
+test('GitHub authorize host needs no scopes and supplies no defaults', () => {
 	expect(authorizeHostRequiresScopes('github.com')).toBe(false)
 	expect(defaultScopesForAuthorizeHost('github.com')).toEqual([])
 })

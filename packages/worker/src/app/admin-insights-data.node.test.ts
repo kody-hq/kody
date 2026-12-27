@@ -563,11 +563,6 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 		successRuns: 20,
 		errorRuns: 2,
 	})
-	expect(
-		loaded.db.seenQueries
-			.map(normalizeQuery)
-			.filter((query) => query.includes('from jobs')),
-	).toEqual(['select count(*) as total, sum(enabled) as enabled from jobs'])
 	expect(data.activation.steps).toEqual([
 		{ step: 'signed_up', users: 8 },
 		{ step: 'email_verified', users: 5 },

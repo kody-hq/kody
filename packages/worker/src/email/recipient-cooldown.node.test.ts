@@ -2,7 +2,6 @@ import { expect, test } from 'vitest'
 import {
 	assertEmailRecipientSendable,
 	classifyRecipientDeliveryFailure,
-	clearEmailRecipientCooldown,
 	recordEmailRecipientCooldown,
 } from './recipient-cooldown.ts'
 
@@ -44,9 +43,6 @@ function createCooldownDb() {
 										last_failure_at: String(binds[4]),
 										failure_count: existing ? existing.failure_count + 1 : 1,
 									})
-								}
-								if (sql.includes('DELETE FROM email_recipient_cooldowns')) {
-									rows.delete(String(binds[0]))
 								}
 								return { meta: { changes: 1 } }
 							},
@@ -117,9 +113,4 @@ test('recipient cooldown blocks sends until expiry', async () => {
 			now: later,
 		}),
 	).toEqual({ ok: true })
-
-	await clearEmailRecipientCooldown({
-		db,
-		recipient: 'accounts+kody@coderunr.net',
-	})
 })

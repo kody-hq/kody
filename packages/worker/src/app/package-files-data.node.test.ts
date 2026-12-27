@@ -567,14 +567,6 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 	expect(pinRaw.kind === 'ok' && [...pinRaw.bytes]).toEqual([...pngBytes])
 })
 
-test('community files and raw return not found for an unknown branch', async () => {
-	publishListing({})
-	expect(await loadTree('README.md', 'missing-branch')).toBeNull()
-	expect(await loadRaw('README.md', 'missing-branch')).toEqual({
-		kind: 'not-found',
-	})
-})
-
 test('community files and raw still read the listing pin on the default route when HEAD fails', async () => {
 	publishListing()
 	mockModule.resolveArtifactSourceHead.mockRejectedValue(

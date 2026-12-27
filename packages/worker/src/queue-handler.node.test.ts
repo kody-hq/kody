@@ -19,28 +19,10 @@ vi.mock('#worker/community/activity-dispatch-queue.ts', () => ({
 		mocks.handleCommunityActivityDispatchQueue,
 }))
 
-vi.mock(
-	import('#worker/community/activity-dispatch-queue-names.ts'),
-	async (importOriginal) => ({
-		...(await importOriginal()),
-		communityActivityDispatchQueueName:
-			'kody-community-activity-dispatch' as const,
-	}),
-)
-
 vi.mock('#worker/community/listing-published-dispatch-queue.ts', () => ({
 	handleCommunityListingPublishedDispatchQueue:
 		mocks.handleCommunityListingPublishedDispatchQueue,
 }))
-
-vi.mock(
-	import('#worker/community/listing-published-dispatch-queue-names.ts'),
-	async (importOriginal) => ({
-		...(await importOriginal()),
-		communityListingPublishedDispatchQueueName:
-			'kody-community-listing-published-dispatch' as const,
-	}),
-)
 
 vi.mock('#worker/dead-letter/consumer.ts', () => ({
 	handleDeadLetterQueueBatch: mocks.handleDeadLetterQueueBatch,
