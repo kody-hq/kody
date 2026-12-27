@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env, exports as workerExports } from 'cloudflare:workers'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	saveSecret,
@@ -1212,6 +1213,17 @@ test(
 	'a job stored as an older bundle keeps its own global-object fetch read, and a sibling it imports is refused',
 	{ timeout: 180_000 },
 	async () => {
+		const { TEST_MIGRATIONS } = env as Env & {
+			TEST_MIGRATIONS: Array<D1Migration>
+		}
+		await applyD1Migrations(
+			env.APP_DB,
+			TEST_MIGRATIONS.filter(
+				({ name }) =>
+					name === '0189-execution-contexts.sql' ||
+					name === '0200-automation-execution-settings.sql',
+			),
+		)
 		const { userId } = await setupLocked()
 
 		// A job with no imports: its older bundle is bound when it is read.
@@ -1223,10 +1235,13 @@ test(
 }`,
 		})
 		// The first run builds and stores the job bundle.
-		expect((await runJob(userId, alone.job)).execution).toMatchObject({
-			ok: true,
-			result: { own: 200 },
-		})
+		const { execution } = await runJob(userId, alone.job)
+		expect(execution, execution.ok ? undefined : execution.error).toMatchObject(
+			{
+				ok: true,
+				result: { own: 200 },
+			},
+		)
 		expect(
 			await storeAsOlderBundle(alone.sourceId, {
 				'/job-older/alone': 'globalThis.fetch',

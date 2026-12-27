@@ -1,9 +1,14 @@
-import { env, runInDurableObject } from 'cloudflare:test'
+import {
+	applyD1Migrations,
+	env,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -16,6 +21,13 @@ import {
 	walletGuardWindowMs,
 } from '#universal/wallet-guards.ts'
 import { executeCapability } from './execute.ts'
+
+beforeAll(async () => {
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(env.APP_DB, TEST_MIGRATIONS)
+})
 
 async function seedCaller() {
 	await ensureCreditWalletTestSchema(env.APP_DB)
