@@ -113,40 +113,22 @@ call. The list survives reconnect, restart and workspace transfer. Removing the
 server deletes it. Without a list the connection keeps its existing behavior.
 Tool names cannot restrict arguments or narrow the provider’s own OAuth grant.
 
-Before rolling back beyond the first hub that enforces tool limits, withdraw
-limited listings and disable affected connections. A withdrawn listing alone
-leaves already saved connections active.
+To roll back caller code, keep the platform version that enforces both limits or
+a verified compatible successor. Withdrawing a listing leaves saved connections
+active. If compatibility is uncertain, fix forward.
 
 ### Optional permissions on hosted servers
 
-The preceding directory release reserves `oauth_scopes` and hides any listing
-where it has a value. Wait for all Workers to support scope limits before
-publishing one. Before rolling back, withdraw those listings and pause
-reconnections. After an automatic rollback, check for pending authorizations and
-verify existing grants with the provider. A hidden listing leaves saved
-connections intact. Revoke unintended access before resuming.
+The directory reads `oauth_scopes` from the listing. An older directory hides
+entries using this column. Check the enforcing hub before allowing custom or
+listed setup. The consent page shows requested names. Compare those with the
+provider's consent screen and test an actual operation with the intended
+account. Limit package access and verify revocation separately.
 
-`addScopedServer` uses a distinct hub method so an older worker cannot silently
-ignore the request. The hub stores the public names with the server ID. They
-survive restarts, reconnects and workspace transfers. A different permission
-request needs a new server. Removing a server deletes its list. Existing
-listings and connections without a list continue to use SDK discovery.
-
-The MCP SDK can select every protected-resource scope or use a challenge, then
-add `offline_access`. The registration fetch wrapper narrows Kody's dynamic
-client registration at the discovered endpoint. The redirect hook checks the
-same selection for every client mode. Both require the SDK's offer to contain
-each requested permission. The consent page checks the pending URL and displays
-the requested names. A provider can still present additional choices on its own
-screen.
-
-The first token response must explicitly report a nonempty subset. A renewal can
-narrow that grant. An omitted renewal scope retains the last grant. An
-unexpected permission rejects the new response before persistence. The summary
-reports only known identifiers. These checks rely on the provider's report and
-do not constrain tool discovery or prove what individual tools can do. Check the
-real operation, limit package access, and verify revocation at the provider
-separately.
+An operational restart restores the saved request without reading tokens for the
+website. A new report can confirm the latest grant. Missing permission status
+cannot establish a match, including after a read failure. Setup checks names
+against the same workspace accounts again before contacting the provider.
 
 ## OAuth flow
 

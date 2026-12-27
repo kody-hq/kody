@@ -18,8 +18,10 @@ export const mcpOAuthScopesSchema = z
 		'Use distinct OAuth scopes up to 2,000 characters in total.',
 	)
 
+export const mcpOAuthScopeLimitPrefix = 'mcp-oauth-scope-limit/'
+
 export function mcpOAuthScopeLimitKey(serverId: string) {
-	return 'mcp-oauth-scope-limit/' + serverId
+	return mcpOAuthScopeLimitPrefix + serverId
 }
 
 type Storage = Pick<DurableObjectStorage, 'get'>

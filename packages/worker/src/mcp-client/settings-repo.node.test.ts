@@ -5,6 +5,7 @@ import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-su
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { updateCredentialFields } from '#worker/credentials/credential-fields.ts'
+import { addMcpServer } from './settings-service.ts'
 import { stringifyMcpServerLastError } from './oauth-settle-error.ts'
 import {
 	getMcpServerOwnerId,
@@ -224,6 +225,19 @@ test('hosted suggestions reserve OAuth and MCP names across the whole workspace 
 	oauth.run(userId, 'studio')
 	oauth.run(userId, 'STUDIO-2')
 	expect(await suggest()).toBe('studio-3')
+	// Another OAuth account can take the alias after the suggestion. No
+	// hub binding is available here, so a late rejection would fail the test.
+	await expect(
+		addMcpServer({
+			env: { APP_DB: db } as Env,
+			userId,
+			name: 'studio-2',
+			url: 'https://studio.example.com/mcp',
+			hostedProvider: 'studio',
+			baseUrl: 'https://kody.codes',
+			audit: null,
+		}),
+	).rejects.toThrow(/already in use/)
 	const add = (name: string, hostedProvider?: string) =>
 		insertMcpServerSettingRow({
 			db,
