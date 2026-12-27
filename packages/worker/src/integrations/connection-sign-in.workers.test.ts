@@ -37,12 +37,25 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 		APP_DB: db,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	}
+	await db
+		.prepare(
+			"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		)
+		.bind(userId)
+		.run()
+	await db
+		.prepare(
+			"INSERT INTO org_memberships(org_id,user_id,role,created_at) VALUES (?,'test-user','member',CURRENT_TIMESTAMP)",
+		)
+		.bind(userId)
+		.run()
 	const name = 'planner'
 	const target = {
 		userId,
 		name,
 		env: fixture,
 		audit: {
+			env,
 			appDb: db,
 			db: auditDb,
 			actorUserId: 'test-user',
@@ -174,7 +187,35 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 			resource_id: prior?.credentialId,
 			fields: '["value"]',
 		},
+		{
+			action: 'grant.created',
+			resource_id: prior?.credentialId,
+			fields: null,
+		},
 	])
+	expect(
+		(
+			await db
+				.prepare(
+					`SELECT resource_id, subject_id, preset FROM grants WHERE org_id=?
+		 AND resource_type='credential' AND deleted_at IS NULL`,
+				)
+				.bind(userId)
+				.all()
+		).results,
+	).toEqual([
+		{
+			resource_id: prior?.credentialId,
+			subject_id: 'test-user',
+			preset: 'manage',
+		},
+	])
+	expect(
+		await db
+			.prepare('SELECT access_epoch FROM orgs WHERE id=?')
+			.bind(userId)
+			.first('access_epoch'),
+	).toBe(1)
 	expect(
 		(
 			await db

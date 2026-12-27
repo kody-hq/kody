@@ -1,4 +1,5 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
@@ -643,11 +644,7 @@ export async function upsertIntegration(
 		existing.lane === 'user' &&
 		existing.app.slug !== appSlug
 	) {
-		await deleteOauthAppIfNoConnections({
-			env: input.env,
-			userId: input.userId,
-			appSlug: existing.app.slug,
-		})
+		await cleanupReplacedOauthApp(input, existing.app.slug)
 	}
 
 	if (existing && input.logoBase64 !== undefined)
@@ -932,11 +929,7 @@ export async function upsertPlatformIntegration(
 	// its old app row behind when it was the sole connection; clean it up the
 	// same way a user-lane app switch does.
 	if (existing?.lane === 'user') {
-		await deleteOauthAppIfNoConnections({
-			env: input.env,
-			userId: input.userId,
-			appSlug: existing.app.slug,
-		})
+		await cleanupReplacedOauthApp(input, existing.app.slug)
 	}
 
 	if (input.signIn) return { name }
@@ -1004,6 +997,24 @@ export async function getAvailablePlatformApp(input: {
 		slug: input.slug,
 		connectOrgId: input.connectOrgId,
 	})
+}
+
+async function cleanupReplacedOauthApp(
+	input: Pick<UpsertIntegrationInput, 'env' | 'userId' | 'signIn'>,
+	appSlug: string,
+) {
+	try {
+		await deleteOauthAppIfNoConnections({
+			env: input.env,
+			userId: input.userId,
+			appSlug,
+		})
+	} catch (error) {
+		// A sign-in has already committed the new connection, tokens and audits.
+		// Settings edits and explicit removals still report cleanup failures.
+		if (!input.signIn) throw error
+		reportHandledError('connect-oauth-cleanup-previous-app', error)
+	}
 }
 
 async function deleteOauthAppIfNoConnections(input: {

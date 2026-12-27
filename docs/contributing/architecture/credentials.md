@@ -10,10 +10,12 @@ setup and examples, see the [Credentials guide](../../guides/credentials.md).
 
 Every credential has one stable id. The database supplies an id on insert for
 secret entries, vault bindings and OAuth connections that omit one. An
-[OAuth sign-in](./integrations.md) reserves a UUID so the new connection and its
-audit share the same id in one transaction. An MCP server uses its row id.
-Renaming a credential keeps its id, grants and mappings. Recreating a deleted
-name starts with a fresh id.
+[OAuth sign-in](./integrations.md) reserves a UUID for a new connection. The
+workspace connection, any eligible creator grants and their audit records use
+that id in the same transaction. Pinned member connections have a separate
+[access flow](./integrations.md#connectoauth-and-authenticated-fetch). An MCP
+server uses its row id. Renaming a credential keeps its id, grants and mappings.
+Recreating a deleted name starts with a fresh id.
 
 The `credentials` table holds one identity row per credential: `id`, `org_id`,
 `kind` (`secret`, `integration`, `mcp-server`, or `vault`), `name`, `placement`,

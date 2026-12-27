@@ -11,10 +11,8 @@ import {
 	planOrgAuditOutbox,
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
-import {
-	credentialAuditEvent,
-	grantCreatedCredentialAccess,
-} from '#worker/credentials/credential-audit.ts'
+import { credentialAuditEvent } from '#worker/credentials/credential-audit.ts'
+import { planNewResourceCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	integrationAuditChange,
 	oauthAppAuditShape,
@@ -969,6 +967,24 @@ export async function upsertIntegrationConnection(input: {
 		const audits = replacementAudit ? [replacementAudit] : []
 		if (change && signInAudit)
 			audits.push({ audit: signInAudit, event: credentialAuditEvent(change) })
+		// Grant only on the original create. A reconnect cannot recover the
+		// original actor from the retry, and may follow an intentional revocation.
+		const creator =
+			newId && change && signInAudit?.env && signInAudit.actorUserId
+				? await planNewResourceCreatorAccess({
+						db: input.db,
+						orgId: row.user_id,
+						resource: {
+							resourceType: 'credential',
+							resourceId: newId,
+							family: 'integration',
+						},
+						creatorUserId: signInAudit.actorUserId,
+						creatorProfileId: signInAudit.actorProfileId,
+					})
+				: null
+		if (creator?.event && signInAudit)
+			audits.push({ audit: signInAudit, event: creator.event })
 		const plans = audits.map(({ audit, event }) => ({
 			audit,
 			plan: planOrgAuditOutbox(audit, event),
@@ -977,17 +993,29 @@ export async function upsertIntegrationConnection(input: {
 			statements.push(
 				orgAuditOutboxInsertStatement(input.db, plan, { onlyIfChanged: true }),
 			)
-		const results = await input.db.batch<{ id: string }>(statements)
+		const guardedIndex = statements.length - 1
+		if (creator) statements.push(...creator.statements)
+		const results = await input.db
+			.batch<{ id: string }>(statements)
+			.catch((error: unknown) => {
+				// As in invite acceptance, the guard aborts an otherwise unguarded
+				// series of access writes by evaluating invalid JSON on a stale save.
+				if (
+					creator &&
+					error instanceof Error &&
+					/malformed JSON/i.test(error.message)
+				)
+					throw new IntegrationConnectConflictError()
+				throw error
+			})
 		if (
-			!results.at(-1)?.meta.changes ||
+			!results[guardedIndex]?.meta.changes ||
 			results[grantIndex]?.results[0]?.id !== credentialId
 		)
 			throw new IntegrationConnectConflictError()
 		signIn.onCommitted?.(credentialId)
 		for (const { audit, plan } of plans)
 			await commitOrgAuditOutbox({ ...audit, appDb: input.db }, plan)
-		if (change && signInAudit)
-			await grantCreatedCredentialAccess(signInAudit, change)
 		return
 	}
 	const result = await connection.run()

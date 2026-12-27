@@ -89,8 +89,8 @@ export async function recordCredentialAudit(
 	for (const change of list) await grantCreatedCredentialAccess(writer, change)
 }
 
-/** Run after the creation audit commits, including when it shares the write batch. */
-export async function grantCreatedCredentialAccess(
+/** Transitional writes only. OAuth sign-in grants access in its creation batch. */
+async function grantCreatedCredentialAccess(
 	writer: OrgAuditWriter,
 	change: CredentialAuditChange,
 ) {

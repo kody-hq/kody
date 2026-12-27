@@ -462,12 +462,18 @@ code, stores token ciphertext and saves the connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- Browser sign-in confirms the credential ID inside the save transaction. The
-  grant summary comes from the approved sign-in. Only the optional notification
-  metadata needs a later lookup. A failed lookup leaves the saved grant and its
-  audit intact. Without confirmation the host cannot report success. For a
-  built-in app, use **Check sign-in** before restarting. A later connection with
-  the same name cannot receive the earlier event or a member's creator grant.
+- Browser sign-in confirms the saved credential ID and returns the grant summary
+  from the approved sign-in. When creating a workspace connection, Kody saves
+  any eligible creator access and queues the audits in the same transaction.
+  Reconnecting never restores revoked creator access. If the database response
+  is lost, the host cannot confirm success even if the save committed. For a
+  built-in app, use **Check sign-in** before restarting.
+- After a confirmed save, Kody looks up optional notification details. A later
+  connection with the same name cannot receive the earlier event. When switching
+  apps, Kody also checks whether any connections still use the old workspace app
+  before removing it. A failed check or removal is logged and may leave the old
+  app in place. Neither cleanup nor the notification lookup can undo the
+  confirmed sign-in.
 - When a member connects their own account through an organization's app, the
   pinned connection must still match the saved ID. Kody checks live membership
   and the creator grant before notifying packages. A failed lookup or audit

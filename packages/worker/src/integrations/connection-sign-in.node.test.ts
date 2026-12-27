@@ -1178,6 +1178,78 @@ test.each([
 	},
 )
 
+test.each(['browser', 'platform'] as const)(
+	'%s sign-in confirms an app switch when removing the old app fails',
+	async (kind) => {
+		const { input, sqlite, connection, snapshot, audits } =
+			await signInFixture(kind)
+		await persistConnectOauthTokens({
+			...input,
+			platformApp: null,
+			clientId: 'original-client',
+			tokenRecord: { access_token: 'original' },
+		})
+		const id = snapshot().connections[0]?.id
+		if (kind === 'browser') {
+			// An existing matching client makes this a switch, not an in-place edit.
+			await persistConnectOauthTokens({ ...input, provider: 'second-account' })
+			input.appSlug = 'second-account'
+		}
+		emit.mockClear()
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		if (kind === 'platform') {
+			vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+				new Error('cleanup lookup unavailable'),
+			)
+		} else {
+			sqlite.exec(`CREATE TRIGGER stop_cleanup BEFORE DELETE ON user_oauth_apps
+				BEGIN SELECT RAISE(ABORT,'cleanup unavailable'); END;`)
+		}
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+			integrationName: input.provider,
+		})
+		expect(info).toHaveBeenCalledWith(
+			expect.stringContaining('connect-oauth-cleanup-previous-app'),
+		)
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+			'current-access',
+		)
+		expect(snapshot().connections).toContainEqual(
+			expect.objectContaining({
+				id,
+				app_slug: kind === 'browser' ? 'second-account' : null,
+				platform_app_slug: kind === 'platform' ? 'mail' : null,
+				oauth_grant_version: 2,
+			}),
+		)
+		expect(
+			(await audits()).filter((row) => row.id === id).map((row) => row.action),
+		).toEqual([
+			'credential.created',
+			'credential.details_updated',
+			'credential.value_replaced',
+		])
+	},
+)
+
+test('a settings edit still reports an unsuccessful app cleanup', async () => {
+	const { input, connection } = await signInFixture('platform')
+	await persistConnectOauthTokens({ ...input, platformApp: null })
+	vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+		new Error('cleanup lookup unavailable'),
+	)
+	await expect(
+		service.upsertPlatformIntegration({
+			...connection,
+			platformAppSlug: 'mail',
+			scopes: input.scopes,
+			audit: null,
+		}),
+	).rejects.toThrow('cleanup lookup unavailable')
+})
+
 test.each([
 	['device', 'throws'],
 	['browser', 'throws'],
@@ -1236,9 +1308,9 @@ test.each([
 	},
 )
 
-test('creation grants access to the committed credential once, even without browser metadata', async () => {
-	const { input, sqlite, connection, snapshot, audits } =
-		await signInFixture('browser')
+async function memberSignInFixture() {
+	const fixture = await signInFixture('browser')
+	const { input, sqlite, connection } = fixture
 	sqlite
 		.prepare(
 			"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
@@ -1249,6 +1321,145 @@ test('creation grants access to the committed credential once, even without brow
 			"INSERT INTO org_memberships(org_id,user_id,role,created_at) VALUES (?,?,'member',CURRENT_TIMESTAMP)",
 		)
 		.run(connection.userId, input.mcpUser.userId)
+	return fixture
+}
+
+test('losing the database response preserves creator access and both audits', async () => {
+	const { input, db, sqlite, snapshot, audits } = await memberSignInFixture()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'batch response unavailable',
+	)
+	expect(emit).not.toHaveBeenCalled()
+	const id = snapshot().connections[0]?.id
+	const grants = () =>
+		sqlite
+			.prepare(
+				`SELECT resource_id, subject_id, preset FROM grants
+				 WHERE resource_type='credential' AND origin='created' AND deleted_at IS NULL`,
+			)
+			.all()
+	expect(grants()).toEqual([
+		{ resource_id: id, subject_id: input.mcpUser.userId, preset: 'manage' },
+	])
+	expect(await audits()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 2,
+		remaining: 0,
+	})
+	expect(await audits()).toEqual([
+		expect.objectContaining({ action: 'credential.created', id }),
+		expect.objectContaining({ action: 'grant.created', id }),
+	])
+	sqlite.exec(
+		"UPDATE grants SET deleted_at=CURRENT_TIMESTAMP WHERE resource_type='credential'",
+	)
+	await persistConnectOauthTokens(input)
+	expect(grants()).toEqual([])
+	expect(emit).toHaveBeenCalledTimes(1)
+})
+
+test.each(['member', 'owner'])(
+	'a change from %s before the creator grant rolls back the whole sign-in',
+	async (role) => {
+		const { input, db, sqlite, snapshot, audits } = await memberSignInFixture()
+		const update = sqlite.prepare('UPDATE org_memberships SET role = ?')
+		update.run(role)
+		const batch = db.batch.bind(db)
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			update.run(role === 'owner' ? 'member' : 'owner')
+			return batch(statements)
+		})
+		await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+			IntegrationConnectConflictError,
+		)
+		expect(snapshot()).toEqual({ apps: [], connections: [] })
+		expect(sqlite.prepare('SELECT id FROM grants').all()).toEqual([])
+		expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+		expect(await audits()).toEqual([])
+		expect(emit).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['member', 'owner'])(
+	'an active creator profile gets its own grant when acting as %s',
+	async (role) => {
+		const { input, sqlite, connection, snapshot } = await memberSignInFixture()
+		sqlite.prepare('UPDATE org_memberships SET role = ?').run(role)
+		const profileId = 'prf-review'
+		const actorId = input.mcpUser.userId
+		sqlite
+			.prepare(
+				`INSERT INTO profiles (id, org_id, acting_user_id, name, depth,
+				created_by_user_id, created_at, updated_at)
+			 VALUES (?, ?, ?, 'Review', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+			.run(profileId, connection.userId, actorId, actorId)
+		const request = {
+			...input.request,
+			credential: {
+				...input.request.credential,
+				profileId,
+				profileChain: [profileId],
+			},
+		}
+		await persistConnectOauthTokens({ ...input, request })
+		const id = snapshot().connections[0]?.id
+		const rows = sqlite
+			.prepare(
+				`SELECT subject_id FROM grants
+			 WHERE resource_type='credential' AND resource_id=? AND preset='manage'
+			   AND origin='created' AND deleted_at IS NULL ORDER BY subject_type`,
+			)
+			.all(String(id))
+		expect(rows).toEqual([
+			{ subject_id: profileId },
+			...(role === 'member' ? [{ subject_id: actorId }] : []),
+		])
+	},
+)
+
+test('a stale create cannot issue access to a credential it did not create', async () => {
+	const { input, sqlite, snapshot, audits } = await memberSignInFixture()
+	await persistConnectOauthTokens(input)
+	const before = snapshot()
+	const priorAudits = await audits()
+	emit.mockClear()
+	await expect(
+		persistConnectOauthTokens({ ...input, connectTarget: null }),
+	).rejects.toThrow(IntegrationConnectConflictError)
+	expect(snapshot()).toEqual(before)
+	expect(
+		sqlite
+			.prepare("SELECT id FROM grants WHERE resource_type='credential'")
+			.all(),
+	).toHaveLength(1)
+	expect(await audits()).toEqual(priorAudits)
+	expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+	expect(emit).not.toHaveBeenCalled()
+})
+
+test('a failed creator audit rolls back the entire member sign-in', async () => {
+	const { input, sqlite, snapshot, audits } = await memberSignInFixture()
+	sqlite.exec(`CREATE TRIGGER stop_creator_audit BEFORE INSERT ON org_audit_outbox
+		WHEN json_extract(NEW.payload_json,'$.action')='grant.created'
+		BEGIN SELECT RAISE(ABORT,'grant audit unavailable'); END;`)
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'grant audit unavailable',
+	)
+	expect(snapshot()).toEqual({ apps: [], connections: [] })
+	expect(sqlite.prepare('SELECT id FROM grants').all()).toEqual([])
+	expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+	expect(await audits()).toEqual([])
+	expect(emit).not.toHaveBeenCalled()
+})
+
+test('creation grants access to the committed credential once, even without browser metadata', async () => {
+	const { input, sqlite, snapshot, audits } = await memberSignInFixture()
 	vi.spyOn(service, 'getJoinedIntegration').mockRejectedValueOnce(
 		new Error('event details unavailable'),
 	)
