@@ -222,13 +222,18 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 			// `kody.mcp.<server>.$tools.<tool>()` names `mcp:<server>:<tool>`,
 			// the capability the runtime calls.
 			const tool = staticPropertyName(callee)
-			const namespace = staticPropertyName(callee?.object)
-			const server = staticPropertyName(callee?.object?.object)
-			const root = callee?.object?.object?.object
+			// The direct call kody.mcp.<server>.<tool>() names it too.
+			// Remove when: package codemod 0023-mcp-tools-namespace scans show
+			// no saved package calls a tool directly.
+			const viaTools = staticPropertyName(callee?.object) === '$tools'
+			const serverNode = viaTools ? callee?.object?.object : callee?.object
+			const server = staticPropertyName(serverNode)
+			const root = serverNode?.object
 			if (
 				tool != null &&
-				namespace === '$tools' &&
+				!tool.startsWith('$') &&
 				server != null &&
+				!server.startsWith('$') &&
 				root?.object != null &&
 				staticPropertyName(root) === 'mcp' &&
 				isKodyObject(root.object, aliases, ancestors, node)
