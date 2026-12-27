@@ -67,11 +67,13 @@ export function buildCapabilityRegistryFromIndex(
 			name: domain.name,
 			description: domain.description,
 			...(domain.keywords ? { keywords: domain.keywords } : {}),
+			...(domain.mcpServer ? { mcpServer: domain.mcpServer } : {}),
 		})),
 		...advertisedExtra.map((domain) => ({
 			name: domain.name,
 			description: domain.description,
 			...(domain.keywords ? { keywords: domain.keywords } : {}),
+			...(domain.mcpServer ? { mcpServer: domain.mcpServer } : {}),
 		})),
 	]
 
@@ -184,6 +186,7 @@ export function buildCapabilityRegistry(
 			name: domain.name,
 			description: domain.description,
 			...(domain.keywords ? { keywords: domain.keywords } : {}),
+			...(domain.mcpServer ? { mcpServer: domain.mcpServer } : {}),
 		}))
 
 	const capabilityDomainDescriptionsByName = Object.fromEntries(

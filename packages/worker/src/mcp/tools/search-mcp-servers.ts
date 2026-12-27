@@ -1,5 +1,8 @@
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
-import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
+import type {
+	CapabilityDomainMcpServer,
+	CapabilitySpec,
+} from '#mcp/capabilities/types.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
 
 import { buildEntityRef } from './search-format-helpers.ts'
@@ -19,6 +22,7 @@ export type SynthesizedMcpServer = {
 	identityFields: Array<string>
 	operationIdentityFields: Array<string>
 	usage: string
+	catalog: CapabilityDomainMcpServer | null
 }
 
 export type McpServerWrappingPackage = {
@@ -87,6 +91,30 @@ export function listSynthesizedMcpServers(
 				spec.mcpServer.toolName,
 			],
 			usage: mcpServerUsage(spec.mcpServer.kodyName),
+			catalog: domainMeta?.mcpServer ?? null,
+		})
+	}
+	// A server with only prompts or resources has no capability to find it by.
+	for (const domain of registry.capabilityDomains ?? []) {
+		const catalog = domain.mcpServer
+		if (!catalog) continue
+		const key = `mcp-server:${catalog.serverId}`
+		if (servers.has(key)) continue
+		const fallback = fallbackDomainDescription(catalog.serverName)
+		const description = domain.description.trim() || fallback
+		servers.set(key, {
+			key,
+			serverId: catalog.serverId,
+			serverName: catalog.serverName,
+			kodyName: catalog.kodyName,
+			domain: domain.name,
+			description,
+			instructions: description === fallback ? null : description,
+			specs: [],
+			identityFields: [catalog.serverName, catalog.kodyName],
+			operationIdentityFields: [],
+			usage: mcpServerUsage(catalog.kodyName),
+			catalog,
 		})
 	}
 	return [...servers.values()]
@@ -110,6 +138,43 @@ export function findSynthesizedMcpServer(
 	)
 }
 
+/** Prompt and resource names and descriptions, as ranking keywords. */
+function mcpServerCatalogKeywords(server: SynthesizedMcpServer) {
+	const catalog = server.catalog
+	if (!catalog) return []
+	return [
+		...catalog.prompts,
+		...catalog.resources,
+		...catalog.resourceTemplates,
+	].flatMap((entry) => [entry.name, entry.description ?? ''])
+}
+
+/** The prompts and resources sections of the server entity. */
+export function buildMcpServerCatalogIndex(server: SynthesizedMcpServer) {
+	const accessor = `kody.mcp[${JSON.stringify(server.kodyName)}]`
+	const catalog = server.catalog
+	return {
+		prompts: (catalog?.prompts ?? []).map((prompt) => ({
+			name: prompt.name,
+			description: prompt.description ?? '',
+			usage: `${accessor}.$prompts.get(${JSON.stringify(prompt.name)}, args)`,
+		})),
+		resources: (catalog?.resources ?? []).map((resource) => ({
+			uri: resource.uri,
+			name: resource.name,
+			description: resource.description ?? '',
+			usage: `${accessor}.$resources.read(${JSON.stringify(resource.uri)})`,
+		})),
+		resourcesTruncated: catalog?.resourcesTruncated === true,
+		resource_templates: (catalog?.resourceTemplates ?? []).map((template) => ({
+			uriTemplate: template.uriTemplate,
+			name: template.name,
+			description: template.description ?? '',
+			usage: `${accessor}.$resources.read(uri)`,
+		})),
+	}
+}
+
 export function buildMcpServerSearchDocument(server: SynthesizedMcpServer) {
 	return [
 		server.kodyName,
@@ -124,6 +189,7 @@ export function buildMcpServerSearchDocument(server: SynthesizedMcpServer) {
 			spec.mcpServer?.toolName ?? '',
 			...(spec.keywords ?? []),
 		]),
+		...mcpServerCatalogKeywords(server),
 	]
 		.filter((value) => value.trim().length > 0)
 		.join('\n')
@@ -143,6 +209,7 @@ export function buildMcpServerSearchFields(server: SynthesizedMcpServer) {
 			spec.mcpServer?.toolName ?? '',
 			...(spec.keywords ?? []),
 		]),
+		...mcpServerCatalogKeywords(server),
 	]
 }
 

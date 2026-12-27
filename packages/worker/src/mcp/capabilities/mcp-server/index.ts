@@ -263,7 +263,17 @@ export function synthesizeMcpServerToolDomain(input: {
 	snapshot: McpServerSnapshot | null
 }): SynthesizedMcpServerDomain | null {
 	const { ref, snapshot } = input
-	if (!snapshot || snapshot.state !== 'ready' || snapshot.tools.length === 0) {
+	if (!snapshot || snapshot.state !== 'ready') return null
+	const prompts = snapshot.prompts ?? []
+	const resources = snapshot.resources ?? []
+	const resourceTemplates = snapshot.resourceTemplates ?? []
+	// A server may offer only prompts or resources and still be worth finding.
+	if (
+		snapshot.tools.length === 0 &&
+		prompts.length === 0 &&
+		resources.length === 0 &&
+		resourceTemplates.length === 0
+	) {
 		return null
 	}
 
@@ -292,6 +302,28 @@ export function synthesizeMcpServerToolDomain(input: {
 			description: domainDescription,
 			keywords: ['mcp', 'integration'],
 			capabilities,
+			mcpServer: {
+				serverId: ref.serverId,
+				serverName: ref.name,
+				kodyName: mcpServerKodyName(ref),
+				prompts: prompts.map(({ name, description }) => ({
+					name,
+					...(description ? { description } : {}),
+				})),
+				resources: resources.map(({ uri, name, description }) => ({
+					uri,
+					name,
+					...(description ? { description } : {}),
+				})),
+				resourcesTruncated: snapshot.resourcesTruncated === true,
+				resourceTemplates: resourceTemplates.map(
+					({ uriTemplate, name, description }) => ({
+						uriTemplate,
+						name,
+						...(description ? { description } : {}),
+					}),
+				),
+			},
 		}),
 		bindings,
 	}
