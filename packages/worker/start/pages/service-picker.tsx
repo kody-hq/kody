@@ -37,13 +37,13 @@ export function ServicePicker({
 			{({ apps, hosted }) => {
 				const direct = mode === 'mcp' ? [] : apps
 				const tools = mode === 'oauth' ? [] : hosted
-				if (!direct.length && !tools.length) return null
 				const choices = renderIntegrationCatalogs(
 					direct,
 					tools,
 					filter,
 					orgSlug,
 				)
+				if (!direct.length && !tools?.length) return choices
 				return (
 					<section
 						aria-label="Choose a service"
@@ -67,7 +67,7 @@ export function ServicePicker({
 									onChange={(event) => setFilter(event.currentTarget.value)}
 								/>
 							</label>
-							{direct.length > 0 && tools.length > 0 ? (
+							{direct.length > 0 && tools && tools.length > 0 ? (
 								<p css={descriptionCss}>
 									Try direct sign-in first. For a package that uses a provider’s
 									tools, choose the hosted option.

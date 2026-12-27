@@ -1106,12 +1106,17 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 			section: 'mcp-servers',
 			returnTo: pathname + search,
 		})
-		const [{ loadAccountMcpServersData }, { loadDocumentHead }, { waitUntil }] =
-			await Promise.all([
-				import('../../src/app/account-mcp-servers-data.ts'),
-				import('./document-head.ts'),
-				import('cloudflare:workers'),
-			])
+		const [
+			{ loadAccountMcpServersData },
+			{ loadDocumentHead },
+			{ waitUntil },
+			{ supportingRead },
+		] = await Promise.all([
+			import('../../src/app/account-mcp-servers-data.ts'),
+			import('./document-head.ts'),
+			import('cloudflare:workers'),
+			import('./supporting-read.ts'),
+		])
 		const { hostedName } = data
 		const [payload, hostedPreset] = await Promise.all([
 			loadAccountMcpServersData({
@@ -1123,10 +1128,11 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 				waitUntil,
 			}),
 			hostedName && !data.includeStatus
-				? import('#worker/integrations/hosted-mcp-catalog.ts').then(
-						({ getPublishedHostedMcpPreset }) =>
-							getPublishedHostedMcpPreset(bindings.APP_DB, hostedName),
-					)
+				? supportingRead('load-hosted-mcp-preset', async () => {
+						const { getPublishedHostedMcpPreset } =
+							await import('#worker/integrations/hosted-mcp-catalog.ts')
+						return getPublishedHostedMcpPreset(bindings.APP_DB, hostedName)
+					})
 				: null,
 		])
 		return {
@@ -1220,11 +1226,11 @@ export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 		const [
 			{ loadScopedCollection },
 			{ loadPlatformIntegrationCatalog },
-			{ listPublishedHostedMcpPresets },
+			{ supportingRead },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/platform-integration-catalog.ts'),
-			import('#worker/integrations/hosted-mcp-catalog.ts'),
+			import('./supporting-read.ts'),
 		])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
@@ -1237,7 +1243,11 @@ export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 				userId: user.request.org.id,
 				orgSlug: data.orgSlug,
 			}),
-			listPublishedHostedMcpPresets(bindings.APP_DB),
+			supportingRead('load-hosted-mcp-catalog', async () => {
+				const { listPublishedHostedMcpPresets } =
+					await import('#worker/integrations/hosted-mcp-catalog.ts')
+				return listPublishedHostedMcpPresets(bindings.APP_DB)
+			}),
 		])
 		return { apps, hosted }
 	})
