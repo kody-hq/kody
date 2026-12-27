@@ -1,7 +1,50 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 import type { ComponentProps } from 'react'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
+
+const tableScrollerCss = {
+	width: '100%',
+	minWidth: 0,
+	maxWidth: '100%',
+	overflowX: 'auto',
+	WebkitOverflowScrolling: 'touch',
+	borderRadius: radius.sm,
+	'&:focus-visible': {
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '2px',
+	},
+} satisfies CSSObject
+
+export type TableScrollerProps = ComponentProps<'div'>
+
+/**
+ * Horizontal scroll wrapper for a `Table` that can exceed narrow viewports.
+ * Focusable by keyboard so arrow keys can scroll wide tables even when cells
+ * have no focusable controls.
+ */
+export function TableScroller({
+	tabIndex = 0,
+	role,
+	...props
+}: TableScrollerProps) {
+	const resolvedRole =
+		role ??
+		(props['aria-label'] || props['aria-labelledby'] ? 'region' : undefined)
+	return (
+		<div
+			tabIndex={tabIndex}
+			role={resolvedRole}
+			{...props}
+			css={tableScrollerCss}
+		/>
+	)
+}
 
 const tableCss = {
 	width: '100%',
