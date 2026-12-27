@@ -14,6 +14,7 @@ import type { McpOAuthAttemptActor } from './oauth-attempt.ts'
 import type { SealedMcpPreRegisteredOAuthClient } from './preregistered-oauth-client.ts'
 import type {
 	McpClientHubSnapshot,
+	McpHubAddServer,
 	McpHubConnectResult,
 	McpClientHubReadSnapshot,
 	McpHubServerSnapshot,
@@ -66,14 +67,12 @@ async function emitMcpServerConnectionEvents(input: {
 }
 
 export type McpClientHubClient = {
-	addServer(input: {
-		serverId: string
-		name: string
-		url: string
-		callbackUrl: string
-		actor?: McpOAuthAttemptActor | null
-		headers?: Record<string, string>
-	}): Promise<McpServerConnectResult>
+	addServer(
+		input: McpHubAddServer & {
+			oauthScopes?: Array<string>
+			allowedTools?: Array<string>
+		},
+	): Promise<McpServerConnectResult>
 	reconnectServer(input: {
 		serverId: string
 		callbackUrl: string
@@ -338,7 +337,20 @@ export function createMcpClientHubClient(
 						label: 'stub.add_server',
 						timeoutMs: outboundTimeoutMs.durableObject,
 					},
-					() => stub.addServer(addInput),
+					// An older platform worker must not silently ignore a limit.
+					() => {
+						if (addInput.allowedTools !== undefined)
+							return stub.addToolLimitedServer({
+								...addInput,
+								allowedTools: addInput.allowedTools,
+							})
+						return addInput.oauthScopes
+							? stub.addScopedServer({
+									...addInput,
+									oauthScopes: addInput.oauthScopes,
+								})
+							: stub.addServer(addInput)
+					},
 				),
 			)
 			await emitPendingConnectionEvents(input, stub)

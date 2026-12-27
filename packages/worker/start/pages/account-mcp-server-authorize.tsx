@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Section } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { continueMcpAuthorization } from '#start/server/account-mutations'
 import type { McpServerAuthorizeLoaderData } from '#universal/loader-data.ts'
@@ -105,7 +106,7 @@ export function AccountMcpServerAuthorizePage({
 			<AccountPageHeader
 				entity="mcp-servers"
 				title={`Authorize ${data.serverName}`}
-				description="Review where Kody is sending you before you approve access. Nothing is approved until you click Continue."
+				description="Check the provider and the access you want to share with this workspace."
 				currentHref={href}
 			/>
 			{data.error ? (
@@ -116,7 +117,7 @@ export function AccountMcpServerAuthorizePage({
 			{pending && mode ? (
 				<AccountManagementPanel
 					title="Review this connection"
-					description={`Continue opens ${pending.authorizationServerHost}. After you approve there, you come back to Kody and this server's tools become available to this organization.`}
+					description={`Continue opens ${pending.authorizationServerHost} to review access. If you leave before setup finishes, open this server under Credentials in Kody and choose Manage server, then Reconnect.`}
 				>
 					<MetadataGrid
 						items={[
@@ -151,6 +152,28 @@ export function AccountMcpServerAuthorizePage({
 						]}
 					/>
 					<p css={noteCss}>{mode.detail}</p>
+					{pending.allowedTools ? (
+						<Section
+							title="Tools allowed in Kody"
+							description="This connection can call only these tools. The provider may grant more access. Check the next screen before approving."
+						>
+							<code css={codeCss}>{pending.allowedTools.join(', ')}</code>
+						</Section>
+					) : null}
+					{pending.oauthScopes ? (
+						<Section
+							title="Requested permissions"
+							description="Compare these permissions with the next screen. Cancel if the provider asks for more."
+						>
+							<ul css={{ margin: 0 }} aria-label="Requested permissions">
+								{pending.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={codeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</Section>
+					) : null}
 					<form css={accountActionsCss} onSubmit={submitContinue}>
 						<Button
 							type="submit"

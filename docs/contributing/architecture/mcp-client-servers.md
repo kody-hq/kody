@@ -55,18 +55,12 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 
 ## Provider-hosted tools in Integrations
 
-The public connection details in `platform_hosted_mcp` are independent of
-workspace settings, direct OAuth applications and onboarding recommendations.
-The migration seeds the ten existing listings. Subsequent updates are data
+The public connection details in `platform_hosted_mcp_choices` are independent
+of workspace settings, direct OAuth applications and onboarding recommendations.
+The first directory migration seeded ten listings. Subsequent updates are data
 changes. Both operator capabilities require a site admin. The shared admin audit
 helper attempts to log each operation. A failed audit write does not undo a
 directory change. Confirm publication by reading back the current revision.
-
-The directory migration also reserves `oauth_scopes` for the next release. This
-version can use only listings with a null value. On rollback it hides listings
-that require explicit scopes and refuses to edit or publish them. Hiding a
-listing leaves existing grants intact. Check saved connections at the provider
-before allowing users to reconnect on an older release.
 
 An address must have a fully qualified DNS name. Use the canonical ASCII form
 for international names. Reserved hostnames and IP addresses are ineligible. The
@@ -80,27 +74,88 @@ A null name or revision requires a database repair.
    public HTTPS `url`, a plain language `description` and `visibility: "draft"`.
    Omit `expectedRevision` only for a new entry. Include the permission and cost
    risks in the description. Keep credentials, signed URLs and
-   workspace-specific data out of this table.
+   workspace-specific data out of this table. For providers that report granted
+   scopes, set the optional `oauthScopes` list and explain the requested actions
+   in the description. Set `allowedTools` to limit what Kody can call through
+   this connection. One address can have multiple listings with different
+   permission or tool sets. Give each product or access level its own name and
+   label. Reordering names cannot create a new choice.
 2. Confirm distribution rights. In an isolated workspace, add the exact address
-   as a custom server. Restrict **Usage** to the reviewed package. Check
+   as a custom server with the same `oauthScopes` and `allowedTools` in
+   `mcpServerAdd`. Restrict **Usage** to the reviewed package. Check
    cancellation, consent, an actual task with synthetic data, removal and
    provider revocation. A tool list alone cannot verify access.
-3. Read back the draft. Send those same four fields with
-   `visibility: "published"` and `expectedRevision` set to the draft revision. A
-   stale revision or a change to the reviewed text or address fails. To withdraw
-   or edit a listing, save a draft with the current revision. This leaves saved
-   servers and grants intact.
+3. Read back the draft. Send the same fields, including the exact permission
+   list in the same order, with `visibility: "published"` and `expectedRevision`
+   set to the draft revision. A stale revision or a change to the reviewed text
+   or address fails. To withdraw or edit a listing, save a draft with the
+   current revision. This leaves saved servers and grants intact.
 
-Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It opens an existing
-server for the same address or warns about a conflicting name. Before adding a
-listed server, the website rechecks the address and revision and rejects a
-static bearer token. Custom setup remains available separately. Listing and
-publishing never contact a provider or grant access. Withdrawal blocks the next
-listing lookup. It does not cancel an add that passed its final check. Links
-from before the directory have no revision marker and can still open custom
-setup. A rollback to the compiled list can restore withdrawn choices. Check the
-target version before rolling back a withdrawal.
+Integrations reads published entries when the service list opens. Setup shows
+the requested permissions and allowed tools. The host rechecks the name, address
+and revision on add, takes the restrictions from D1 and rejects a bearer token.
+Publishing never contacts a provider or grants access.
+
+Reuse requires the same stored listing, address, permission set and tool set. A
+custom server or an older account without a stored listing stays separate, even
+at the same URL. Changing the label cannot change the stored listing. Setup
+offers an unused local name when needed. The server checks that name against
+workspace accounts before contacting a provider. If status is unavailable, setup
+cannot reuse a previous connection.
+
+The directory preserves the reviewed scope order and stores a sorted copy for
+uniqueness. An inconsistent row stays hidden until an administrator saves a
+corrected draft and publishes it again.
+
+Withdrawal blocks the next listing lookup. It does not cancel an add that passed
+its final check. Links from before the directory have no revision marker and can
+still open custom setup. A rollback to the compiled list can restore withdrawn
+choices. Check the target version before rolling back a withdrawal.
+
+### Tool limits on a connection
+
+Use the smallest set of exact tool names that covers the workflow. The list
+accepts 1–80 distinct, case-sensitive MCP names, up to 128 characters each and
+4,000 characters with separators. It is stored in sorted order in the directory.
+Copy the original names from the server’s `tools` in `mcpServerList`. The
+JavaScript accessor returned by search may have a different spelling. An omitted
+list allows every current and future tool. Test a blocked operation against a
+local fixture before publishing the listing.
+
+A new connection is required to change a limit. Tool names cannot constrain
+arguments, guarantee behavior or narrow a provider grant. Avoid general dispatch
+tools when they could run unrelated operations. Check provider consent
+separately and restrict **Usage** to reviewed code. Before publishing, confirm
+that every serving Worker can load and apply the tool list.
+
+The migration copies every directory row into `platform_hosted_mcp_choices`.
+Previous deployments can still read the original table. Triggers reject writes
+from the older application. Saving a replacement hides the original listing from
+those readers in the same transaction. Only the new directory can offer new or
+changed choices. During rollback, pause edits and keep the enforcing platform
+version. Hiding a listing leaves saved connections active. Follow
+[the rollback procedure](../rollback.md#saved-mcp-permissions) for interrupted
+sign-ins and transfers. Keep both tables until all serving and rollback versions
+use the new one. [Issue #7035](https://github.com/kody-hq/kody/issues/7035)
+tracks the checks required to retire the original table and its triggers.
+
+### Optional permissions on hosted servers
+
+The directory reads `oauth_scopes` from the listing. An older directory hides
+entries that use this column. Custom setup can accept a list immediately, so
+deploy and verify the [enforcing hub](#saved-permission-limits) before enabling
+either path. Before publishing a limited listing, verify that all serving
+Workers can show the listing and carry its exact request through setup. Keep the
+enforcing platform version or a compatible successor even if setup rolls back.
+Withdrawing entries leaves existing grants active. Follow the
+[rollback procedure](../rollback.md#saved-mcp-permissions) for pending
+authorizations and transfers.
+
+The consent page checks the pending URL and shows the requested permissions. A
+provider can present additional choices. Review its consent screen and check the
+actual operation with the intended account. Permission names alone cannot
+restrict tool discovery or prove what a tool does. Limit package access and
+verify revocation separately.
 
 ## OAuth flow
 
@@ -219,9 +274,10 @@ deployment before connecting a caller to either method. See the
   cannot overwrite a staged transfer. A failed registration drops its new limits
   only when the SDK did not save a server row.
 - A hub status field set to `null` confirms no corresponding limit. An absent
-  field means the limit is unknown. Cold status cannot confirm a current grant.
-  Approving a sign-in or looking at a tool list alone cannot establish the
-  permissions the authorization server actually returned.
+  field means the limit is unknown. An operational restart restores the saved
+  request without reading tokens for the website. Cold status cannot confirm a
+  current grant. Approving a sign-in or looking at a tool list alone cannot
+  establish the permissions the authorization server actually returned.
 
 Transfers include an explicit declaration of both limits alongside the stored
 values. The receiving hub verifies them before staging, on a repeated stage and

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { recordCellClamp } from './record-table.tsx'
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -61,36 +62,9 @@ export function renderNamedServer(input: {
 	)
 }
 
-export type McpServerListItem = {
-	id: string
-	name: string
-	url: string
-	enabled: boolean
-	state: string
-	connected: boolean
-	toolCount: number
-	authUrl: string | null
-	error: string | null
-	hasRefreshToken: boolean
-	tools: Array<string>
-	createdAt: string
-	updatedAt: string
-	autoLogoPath: string | null
-	catalogLogoPath: string | null
-	usageMode: 'any' | 'packages'
-	allowedPackageIds: Array<string>
-	oauthClientId: string | null
-}
+export type McpServerListItem = AccountMcpServersLoaderData['servers'][number]
 
-export type AccountMcpServersPayload = {
-	ok: true
-	email: string
-	username: string
-	oauthClientOrigin: string
-	oauthCallbackUrl: string
-	oauthClientMetadataUrl: string | null
-	servers: Array<McpServerListItem>
-	savedPackages: Array<{ id: string; kodyId: string }>
+export type AccountMcpServersPayload = AccountMcpServersLoaderData & {
 	selectedServerId?: string
 }
 

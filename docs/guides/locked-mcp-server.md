@@ -25,8 +25,19 @@ The same check covers prompts, resources, watches, tasks and events, and the
 `mcp.server.resource.updated` subscriptions of a package that is not listed are
 not delivered.
 
-This is a runtime resource lock, not a publish lock. It restricts access by
-package, not by tool: expose only the tools callers need in your wrapper.
+The usage setting controls which packages can call the server at runtime. Choose
+a connection with **Tools allowed in Kody** to also
+[restrict the tools those packages can call](../../packages/worker/src/mcp-client/hub-tool-limit.node.test.ts).
+Limit the inputs in your wrapper as well.
+
+For a new custom connection, pass `allowedTools` to `mcpServerAdd`. For example,
+if the server provides `list_tasks` and `get_task`, use
+`allowedTools: ['list_tasks', 'get_task']`. Use the exact, case-sensitive names
+in the server’s `tools` from `mcpServerList`. Search may adapt names for
+JavaScript. Omitting the list allows all tools, including future ones. A
+directory listing sets its own limits. To change the tool list, make a separate
+connection. The provider’s permission grant may be broader than the allowed tool
+list. Check both before you authorize.
 
 ## Publish and lock
 

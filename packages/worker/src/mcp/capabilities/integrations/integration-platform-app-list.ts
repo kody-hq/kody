@@ -5,6 +5,12 @@ import {
 	emptyCapabilityInputSchema,
 	type CapabilityContext,
 } from '#mcp/capabilities/types.ts'
+import {
+	hostedMcpPublicSchema,
+	listPublishedHostedMcpPresets,
+} from '#worker/integrations/hosted-mcp-catalog.ts'
+import { hostedMcpSetupHref } from '#universal/hosted-mcp-presets.ts'
+import { isOrganizationSlug } from '#universal/org-pages.ts'
 import { listAvailablePlatformApps } from '#worker/integrations/service.ts'
 import {
 	platformOauthAppPublicSchema,
@@ -13,6 +19,16 @@ import {
 
 const outputSchema = z.object({
 	apps: z.array(platformOauthAppPublicSchema),
+	hostedMcp: z.array(
+		hostedMcpPublicSchema.extend({
+			connectHref: z
+				.string()
+				.nullable()
+				.describe(
+					'Setup path for this workspace. Resolve against the current Kody deployment. Null if the workspace handle is unavailable.',
+				),
+		}),
+	),
 })
 
 export const integrationPlatformAppListCapability = defineDomainCapability(
@@ -22,7 +38,7 @@ export const integrationPlatformAppListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'integration:read',
 		description:
-			'List published built-in OAuth apps. Connect at /connect/oauth?provider=<name>&platform=<slug> using the app slug for platform and an unused connection name for provider. Use the slug as the name if available. A saved name opens a reconnect. Append &org=<destination> for a team. If no app fits, use a custom OAuth app at /connect/oauth.',
+			'List published built-in OAuth apps and provider-hosted MCP tools. Prefer a matching direct app at /connect/oauth?provider=<unused-name>&platform=<slug>. A saved name opens a reconnect. Append &org=<destination> for a team. Otherwise use hostedMcp[].connectHref when tools fit the task. MCP is a separate callTool credential and cannot fill a fetch or OAuth requirement. Verify a real read after sign-in.',
 		keywords: [
 			'integration',
 			'oauth',
@@ -31,6 +47,8 @@ export const integrationPlatformAppListCapability = defineDomainCapability(
 			'connect',
 			'provider',
 			'managed',
+			'hosted',
+			'mcp',
 		],
 		readOnly: true,
 		idempotent: true,
@@ -38,8 +56,22 @@ export const integrationPlatformAppListCapability = defineDomainCapability(
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
 		async handler(_args, ctx: CapabilityContext) {
-			const apps = await listAvailablePlatformApps({ env: ctx.env })
-			return { apps: apps.map(toPlatformOauthAppPublic) }
+			const [apps, hosted] = await Promise.all([
+				listAvailablePlatformApps({ env: ctx.env }),
+				listPublishedHostedMcpPresets(ctx.env.APP_DB),
+			])
+			// Never change a team request into a personal setup link.
+			const org = ctx.callerContext.request?.org.slug
+			return {
+				apps: apps.map(toPlatformOauthAppPublic),
+				hostedMcp: hosted.map((preset) => ({
+					...preset,
+					connectHref:
+						org && isOrganizationSlug(org)
+							? hostedMcpSetupHref(org, preset)
+							: null,
+				})),
+			}
 		},
 	},
 )

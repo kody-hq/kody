@@ -344,8 +344,9 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 	} = props
 	const host = hostFromUrl(server.url)
 	const discoveredCount = discoveredToolCount(server)
+	const invalidToolList = server.allowedTools?.length === 0
 	const needsAuthorization = Boolean(
-		server.authUrl && server.state === 'authenticating',
+		server.authUrl && server.state === 'authenticating' && !invalidToolList,
 	)
 	// One solid button per view: an Authorize or Approve step outranks Reconnect.
 	const stepIsPrimary =
@@ -402,6 +403,43 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 									? `${discoveredCount} discovered`
 									: 'Available once connected',
 					},
+					...(server.allowedTools
+						? [
+								{
+									label: 'Tools allowed in Kody',
+									value:
+										server.allowedTools.length > 0 ? (
+											<code css={mcpCodeCss}>
+												{server.allowedTools.join(', ')}
+											</code>
+										) : (
+											'No tools allowed. The saved tool list is invalid. Add a new connection.'
+										),
+								},
+							]
+						: []),
+					...(server.oauthScopes
+						? [
+								{
+									label: 'Requested permissions',
+									value: (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.requested.join(', ')}
+										</code>
+									),
+								},
+								{
+									label: 'Granted permissions',
+									value: server.oauthScopes.granted ? (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.granted.join(', ')}
+										</code>
+									) : (
+										'No verified grant'
+									),
+								},
+							]
+						: []),
 				]}
 			/>
 
@@ -418,11 +456,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</div>
 			) : null}
 
-			{server.state === 'authenticating' && !server.authUrl ? (
+			{server.state === 'authenticating' &&
+			!server.authUrl &&
+			!invalidToolList ? (
 				<div css={getAccentCalloutCss()}>
 					<AccountManagementMessage tone="info">
-						Authorization needed. Click Reconnect to create a new authorization
-						link. You may need to approve access once more.
+						Kody couldn’t confirm a sign-in request for these permissions.
+						Choose Reconnect for a new link, then review the permissions again.
 					</AccountManagementMessage>
 				</div>
 			) : null}
@@ -430,8 +470,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			{server.authUrl && needsAuthorization ? (
 				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
 					<p css={{ margin: 0, color: colors.text }}>
-						Authorization needed. Approve access before this server&apos;s tools
-						become available.
+						Choose Authorize to review access. If you already tried signing in
+						and got stuck, choose Reconnect for a new link.
 					</p>
 					<div>
 						<Button

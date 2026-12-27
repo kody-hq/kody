@@ -145,10 +145,19 @@ test('a rejected tool sign-in is distinct from discovery, expired access and per
 test('status views omit OAuth client ids and surface durable connection errors', () => {
 	const view = buildMcpServerStatusView({
 		setting: setting(),
-		snapshot: snapshot({ oauthClientId: 'Iv1.github-app-client' }),
+		snapshot: snapshot({
+			oauthClientId: 'Iv1.github-app-client',
+			oauthScopes: { requested: ['read', 'write'], granted: ['read'] },
+			allowedTools: ['list_tasks'],
+		}),
 		authorizeLink,
 	})
 	expect(JSON.stringify(view)).not.toContain('Iv1.github-app-client')
+	expect(view.allowedTools).toEqual(['list_tasks'])
+	expect(view.oauthScopes).toEqual({
+		requested: ['read', 'write'],
+		granted: ['read'],
+	})
 
 	const lastError =
 		"Authorization completed at the identity provider, but tool discovery didn't finish (phase server/discover, id attempt-1)."
