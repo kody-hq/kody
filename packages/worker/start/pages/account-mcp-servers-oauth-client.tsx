@@ -170,12 +170,10 @@ export function McpServerOAuthClientSection({
 							mobileFullWidth
 							disabled={isMutating || !clientId.trim() || !clientSecret.trim()}
 							variant="secondary"
+							pending={saving}
+							pendingLabel="Saving…"
 						>
-							{saving
-								? 'Saving…'
-								: configured
-									? 'Replace OAuth client'
-									: 'Save OAuth client'}
+							{configured ? 'Replace OAuth client' : 'Save OAuth client'}
 						</Button>
 						{editing ? (
 							<Button

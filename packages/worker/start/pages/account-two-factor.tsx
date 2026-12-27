@@ -300,8 +300,14 @@ export function AccountTwoFactorPage({
 							/>
 						</Field>
 						<div>
-							<Button type="submit" disabled={isBusy} variant="danger">
-								{isBusy ? 'Working...' : 'Disable 2FA'}
+							<Button
+								type="submit"
+								disabled={isBusy}
+								variant="danger"
+								pending={isBusy}
+								pendingLabel="Working..."
+							>
+								Disable 2FA
 							</Button>
 						</div>
 					</form>
@@ -322,8 +328,10 @@ export function AccountTwoFactorPage({
 							disabled={isBusy}
 							variant="primary"
 							onClick={handleStartSetup}
+							pending={isBusy}
+							pendingLabel="Working..."
 						>
-							{isBusy ? 'Working...' : 'Enable 2FA'}
+							Enable 2FA
 						</Button>
 					</div>
 				</section>
@@ -381,8 +389,14 @@ export function AccountTwoFactorPage({
 							/>
 						</Field>
 						<div css={{ display: 'flex', gap: spacing.sm }}>
-							<Button type="submit" disabled={isBusy} variant="primary">
-								{isBusy ? 'Working...' : 'Confirm'}
+							<Button
+								type="submit"
+								disabled={isBusy}
+								variant="primary"
+								pending={isBusy}
+								pendingLabel="Working..."
+							>
+								Confirm
 							</Button>
 							<Button
 								type="button"

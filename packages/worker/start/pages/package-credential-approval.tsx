@@ -541,8 +541,10 @@ export function PackageCredentialApprovalRoute({
 							variant="primary"
 							size="md"
 							onClick={() => void approve(path, view)}
+							pending={approving}
+							pendingLabel="Approving…"
 						>
-							{approving ? 'Approving…' : approvalSummary(view)}
+							{approvalSummary(view)}
 						</Button>
 						<Button
 							href={credentialsHref}

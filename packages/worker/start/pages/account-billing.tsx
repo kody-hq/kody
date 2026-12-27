@@ -661,10 +661,10 @@ export function AccountBillingPage({
 											disabled={cancellationFeedbackPending}
 											onClick={() => void submitCancellationFeedback()}
 											variant="secondary"
+											pending={cancellationFeedbackPending}
+											pendingLabel="Sending…"
 										>
-											{cancellationFeedbackPending
-												? 'Sending…'
-												: 'Send feedback'}
+											Send feedback
 										</Button>
 									</div>
 								</div>

@@ -456,8 +456,10 @@ export function SessionInsightsPage({
 						disabled={mutation.isPending}
 						data-testid="session-insights-confirm-delete"
 						onClick={confirmDelete}
+						pending={mutation.isPending}
+						pendingLabel="Deleting…"
 					>
-						{mutation.isPending ? 'Deleting…' : 'Delete'}
+						Delete
 					</Button>
 				</DialogActions>
 			</Dialog>

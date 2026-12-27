@@ -36,6 +36,18 @@ export function HostedMcpSetup(props: {
 			<Stack gap="lg">
 				<div css={insetCardCss}>
 					<p css={descriptionCss}>{preset.description}</p>
+					{preset.oauthScopes ? (
+						<details>
+							<summary>Requested permissions</summary>
+							<ul>
+								{preset.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={mcpCodeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 					<code css={mcpCodeCss}>{preset.url}</code>
 				</div>
 				{props.checking ? (
@@ -79,8 +91,14 @@ export function HostedMcpSetup(props: {
 					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : (
-						<Button type="button" onClick={props.onAdd} disabled={props.busy}>
-							{props.busy ? 'Adding…' : 'Add server'}
+						<Button
+							type="button"
+							onClick={props.onAdd}
+							disabled={props.busy}
+							pending={props.busy}
+							pendingLabel="Adding…"
+						>
+							Add server
 						</Button>
 					)}
 					<Button

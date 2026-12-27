@@ -259,8 +259,10 @@ function SkillHistoryView({
 								type="button"
 								disabled={restoreDisabled}
 								onClick={() => void restore()}
+								pending={restoring}
+								pendingLabel="Restoring…"
 							>
-								{restoring ? 'Restoring…' : 'Restore and publish'}
+								Restore and publish
 							</Button>{' '}
 							<Button
 								variant="secondary"

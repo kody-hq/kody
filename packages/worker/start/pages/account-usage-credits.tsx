@@ -609,8 +609,14 @@ export function AccountUsageCreditsSection(
 						)}
 					</fieldset>
 					<div>
-						<Button type="submit" disabled={saving} variant="primary">
-							{saving ? 'Saving…' : 'Save'}
+						<Button
+							type="submit"
+							disabled={saving}
+							variant="primary"
+							pending={saving}
+							pendingLabel="Saving…"
+						>
+							Save
 						</Button>
 					</div>
 				</AccountManagementPanel>

@@ -169,9 +169,11 @@ export function OrgSettingsMemberCreation({
 							data-testid="org-settings-member-creation-save"
 							disabled={unchanged || mutation.isPending}
 							variant="primary"
+							pending={mutation.isPending}
+							pendingLabel="Saving…"
 						>
 							{renderIcon('check', { size: '1.05rem' })}
-							{mutation.isPending ? 'Saving…' : 'Save member permissions'}
+							Save member permissions
 						</Button>
 					</div>
 				</form>

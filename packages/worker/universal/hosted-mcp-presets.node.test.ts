@@ -192,6 +192,7 @@ test('unavailable permissions never prove a hosted server is unrestricted', () =
 		{ oauthScopes: undefined, allowedTools: null },
 		{ oauthScopes: null, allowedTools: undefined },
 		{ oauthScopes: null, allowedTools: ['list'] },
+		{ oauthScopes: { requested: ['lists:read'] }, allowedTools: null },
 		{ oauthScopes: undefined, allowedTools: undefined },
 	]) {
 		expect(

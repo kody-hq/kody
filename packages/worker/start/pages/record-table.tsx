@@ -979,7 +979,15 @@ export function RecordTable(props: RecordTableProps) {
 											}}
 										>
 											{column.label}{' '}
-											<span aria-hidden="true">
+											<span
+												aria-hidden="true"
+												css={{
+													// The three arrows differ in width.
+													display: 'inline-block',
+													inlineSize: '1em',
+													textAlign: 'center',
+												}}
+											>
 												{sorted === 'desc' ? '↓' : sorted === 'asc' ? '↑' : '↕'}
 											</span>
 										</button>

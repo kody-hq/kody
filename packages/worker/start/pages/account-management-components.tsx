@@ -12,6 +12,7 @@ import {
 	useContext,
 	useEffectEvent,
 	useId,
+	useRef,
 	useState,
 	type ReactNode,
 	type FormEvent,
@@ -19,6 +20,7 @@ import {
 } from 'react'
 import { listToasts, subscribeToasts, toast } from '#client/toast.ts'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
+import { isAfterPageAction, ToastPortal } from '../components/toaster.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	WorkspaceSwitcher,
@@ -553,6 +555,8 @@ export function AdminPageHeader(props: AdminPageHeaderProps) {
 type AccountManagementMessageProps = {
 	children: AccountManagementSlot
 	tone?: 'info' | 'error'
+	/** Keeps the message in the flow, for a view that replaces what was there. */
+	inline?: boolean
 }
 
 /**
@@ -615,7 +619,56 @@ export function useStatusMessage(
 	return { status, message: status?.text ?? null, setMessage, setErrorMessage }
 }
 
+/**
+ * A page message. One that arrives with the page stays in the flow. One that
+ * appears because of something the person just did floats as a toast, so it
+ * never pushes the content below it.
+ */
 export function AccountManagementMessage(props: AccountManagementMessageProps) {
+	const [floats] = useState(() => !props.inline && isAfterPageAction())
+	const [dismissed, setDismissed] = useState(false)
+	// A closed message comes back when the page reports a result again, so a
+	// repeated failure with the same text is still shown. The page reports a
+	// result by rendering this message again after the person acts.
+	const actedSinceDismiss = useRef(false)
+	useExternalInstanceSync(() => {
+		if (!dismissed) return
+		actedSinceDismiss.current = false
+		const mark = (event: Event) => {
+			const target = event.target
+			if (target instanceof Element && target.closest('[data-testid="toast"]'))
+				return
+			actedSinceDismiss.current = true
+		}
+		const events = ['click', 'change', 'submit'] as const
+		for (const type of events) document.addEventListener(type, mark, true)
+		return () => {
+			for (const type of events) document.removeEventListener(type, mark, true)
+		}
+	}, [dismissed])
+	useExternalInstanceSync(() => {
+		if (dismissed && actedSinceDismiss.current) setDismissed(false)
+		// oxlint-disable-next-line react/exhaustive-deps -- props change on every render from the page, which is the signal
+	}, [dismissed, props])
+	// New content is always shown, even if the last message was closed.
+	const [shownContent, setShownContent] = useState(props.children)
+	if (shownContent !== props.children) {
+		setShownContent(props.children)
+		if (dismissed) setDismissed(false)
+	}
+	if (floats) {
+		// Fields can point at this text as their description, so it stays in
+		// the page after the toast is closed.
+		if (dismissed) return <span hidden>{props.children}</span>
+		return (
+			<ToastPortal
+				tone={props.tone === 'error' ? 'error' : 'info'}
+				onDismiss={() => setDismissed(true)}
+			>
+				{props.children}
+			</ToastPortal>
+		)
+	}
 	return (
 		<p
 			role={props.tone === 'error' ? 'alert' : 'status'}

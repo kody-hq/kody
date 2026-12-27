@@ -434,6 +434,20 @@ const uiGallerySections: ReadonlyArray<{
 						Save
 					</Button>
 				</GalleryRow>
+				<GalleryRow label="pending width held">
+					<Button type="button" pendingLabel="Saving…">
+						Save
+					</Button>
+					<Button type="button" pending pendingLabel="Saving…">
+						Save
+					</Button>
+					<Button type="button" pendingLabel="Adding…">
+						Add to the organization
+					</Button>
+					<Button type="button" pending pendingLabel="Adding…">
+						Add to the organization
+					</Button>
+				</GalleryRow>
 			</>
 		),
 	},
