@@ -134,6 +134,12 @@ export const accountOperatorOwnedD1Surfaces = [
 			'Dedicated operator-owned system email delivery events are permanently stored in D1 and excluded from user account deletion/export.',
 	},
 	{
+		table: 'platform_hosted_mcp',
+		surface: 'platform_hosted_mcp',
+		reason:
+			'Platform-owned directory for older deployments. It contains public connection metadata and no workspace credentials.',
+	},
+	{
 		table: 'platform_hosted_mcp_choices',
 		surface: 'platform_hosted_mcp_choices',
 		reason:

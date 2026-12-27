@@ -132,14 +132,15 @@ names cannot constrain arguments, guarantee behavior or narrow a provider grant.
 Avoid general dispatch tools when they could run unrelated operations. Check the
 provider consent separately and restrict **Usage** to reviewed code.
 
-The read-only `platform_hosted_mcp` view hides tool-limited entries from older
-directory readers. During a rollback, leave directory edits paused until the
-current writer is back. Hiding a listing cannot disable a saved connection. Keep
-the platform version that enforces both limits or a compatible successor even if
-directory setup rolls back. An earlier hub can use a connection without its
-restrictions, including after transfer. When compatibility is uncertain, fix
-forward. After automatic recovery, verify the platform version and reconcile
-affected connections and transfers before restoring access.
+The migration copies every directory row into `platform_hosted_mcp_choices`.
+Previous deployments can still read the original table. Triggers reject writes
+from the older application. Saving a replacement hides the original listing from
+those readers in the same transaction. Only the new directory can offer new or
+changed choices. During rollback, pause edits and keep the enforcing platform
+version. Hiding a listing leaves saved connections active. Follow
+[the rollback procedure](../rollback.md#saved-mcp-permissions) for interrupted
+sign-ins and transfers. Keep both tables until all serving and rollback versions
+use the new one.
 
 ### Optional permissions on hosted servers
 

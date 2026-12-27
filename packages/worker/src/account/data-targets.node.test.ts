@@ -38,6 +38,7 @@ test('operator-owned tables are explicit deletion/export exclusions', () => {
 	using db = createMigratedDb()
 	const expectedTables = [
 		'data_backfill_progress',
+		'platform_hosted_mcp',
 		'platform_hosted_mcp_choices',
 		'platform_oauth_apps',
 		'platform_provider_marks',
@@ -73,6 +74,7 @@ test('operator-owned tables are explicit deletion/export exclusions', () => {
 									? 'Platform single-flight leases'
 									: table.startsWith('repo_session_') ||
 										  table === 'data_backfill_progress' ||
+										  table === 'platform_hosted_mcp' ||
 										  table === 'platform_hosted_mcp_choices'
 										? 'Platform-owned'
 										: 'operator-owned system email',

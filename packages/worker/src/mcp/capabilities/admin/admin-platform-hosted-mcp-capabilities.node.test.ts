@@ -170,7 +170,7 @@ test('only a reviewed draft can be published, and hiding it removes both discove
 
 test('upgrading the catalog preserves ordered requests, visibility and revision', () => {
 	using db = new DatabaseSync(':memory:')
-	applyRepositoryMigrations(db, migrationsDirectory, { before: '0529-' })
+	applyRepositoryMigrations(db, migrationsDirectory, { before: '0535-' })
 	db.prepare(
 		"UPDATE platform_hosted_mcp SET revision=7,oauth_scopes='tools:read a:use Tools' WHERE name='trello'",
 	).run()
@@ -186,7 +186,7 @@ test('upgrading the catalog preserves ordered requests, visibility and revision'
 	const expected = read()
 	db.exec(
 		readFileSync(
-			new URL('0529-hosted-permission-choices.sql', migrationsDirectory),
+			new URL('0535-hosted-permission-choices.sql', migrationsDirectory),
 			'utf8',
 		),
 	)
@@ -205,6 +205,59 @@ test('upgrading the catalog preserves ordered requests, visibility and revision'
 			)
 			.get(),
 	).toEqual({ n: 9 })
+})
+
+test('an older Worker can read unchanged listings but cannot undo a withdrawal', async () => {
+	const { sqlite, ctx, env } = createHarness()
+	const previous = () =>
+		sqlite
+			.prepare(
+				"SELECT name FROM platform_hosted_mcp WHERE visibility='published' ORDER BY name",
+			)
+			.all()
+	const before = previous()
+	const entry = await getPublishedHostedMcpPreset(env.APP_DB, 'trello')
+	if (!entry) throw new Error('Expected the original Trello listing.')
+	const { revision, ...details } = entry
+	const replacement = { ...details, allowedTools: ['list_cards'] }
+	const change = {
+		...replacement,
+		expectedRevision: revision,
+		visibility: 'draft' as const,
+	}
+	const oldEdit = sqlite.prepare(
+		"UPDATE OR IGNORE platform_hosted_mcp SET visibility='draft', revision=revision+1 WHERE name='trello' AND revision=? RETURNING name",
+	)
+	expect(oldEdit.get(revision)).toBeUndefined()
+	expect(previous()).toEqual(before)
+	// The old listing and its replacement change in one SQLite transaction.
+	sqlite.exec('BEGIN')
+	await save.handler(change, ctx)
+	expect(previous()).toHaveLength(before.length - 1)
+	sqlite.exec('ROLLBACK')
+	expect(previous()).toEqual(before)
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'trello')).toEqual(entry)
+
+	const updated = await save.handler(change, ctx)
+	await save.handler(
+		{
+			...replacement,
+			visibility: 'published',
+			expectedRevision: updated.entry.revision,
+		},
+		ctx,
+	)
+	expect(
+		sqlite
+			.prepare(
+				"UPDATE platform_hosted_mcp SET visibility='published', revision=revision+1 WHERE name='trello' AND revision=? RETURNING name",
+			)
+			.get(revision),
+	).toBeUndefined()
+	expect(previous()).toEqual(before.filter((row) => row.name !== 'trello'))
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'trello')).toMatchObject(
+		replacement,
+	)
 })
 
 test.each([{ oauthScopes: undefined }, { oauthScopes: ['tasks:read'] }])(
@@ -230,13 +283,14 @@ test.each([{ oauthScopes: undefined }, { oauthScopes: ['tasks:read'] }])(
 				)
 				.get(),
 		).toEqual({ n: 10 })
-		expect(() =>
+		expect(
 			sqlite
 				.prepare(
-					"UPDATE platform_hosted_mcp SET visibility='draft',revision=revision+1 WHERE name=? AND revision=2",
+					'INSERT OR IGNORE INTO platform_hosted_mcp (name, label, url, description) VALUES (?, ?, ?, ?) RETURNING name',
 				)
-				.run(next.name),
-		).toThrow(/view/i)
+				.get(next.name, next.label, next.url, next.description),
+		).toBeUndefined()
+		expect(previousListing()).toBeUndefined()
 		expect(
 			await getPublishedHostedMcpPreset(env.APP_DB, next.name),
 		).toMatchObject({ revision: 2, allowedTools: next.allowedTools })
