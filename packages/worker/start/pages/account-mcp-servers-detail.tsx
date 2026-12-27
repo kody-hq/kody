@@ -344,8 +344,9 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 	} = props
 	const host = hostFromUrl(server.url)
 	const discoveredCount = discoveredToolCount(server)
+	const invalidToolList = server.allowedTools?.length === 0
 	const needsAuthorization = Boolean(
-		server.authUrl && server.state === 'authenticating',
+		server.authUrl && server.state === 'authenticating' && !invalidToolList,
 	)
 	// One solid button per view: an Authorize or Approve step outranks Reconnect.
 	const stepIsPrimary =
@@ -455,11 +456,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</div>
 			) : null}
 
-			{server.state === 'authenticating' && !server.authUrl ? (
+			{server.state === 'authenticating' &&
+			!server.authUrl &&
+			!invalidToolList ? (
 				<div css={getAccentCalloutCss()}>
 					<AccountManagementMessage tone="info">
-						Sign-in is incomplete. Choose Reconnect for a new link, then review
-						the permissions again.
+						Kody couldn’t confirm a sign-in request for these permissions.
+						Choose Reconnect for a new link, then review the permissions again.
 					</AccountManagementMessage>
 				</div>
 			) : null}

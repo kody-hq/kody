@@ -21,8 +21,9 @@ category: platform
   ([access tests](../../packages/worker/src/mcp-client/package-access.node.test.ts)).
 
 The usage setting controls which packages can call the server at runtime. Choose
-a connection with **Tools allowed in Kody** to also restrict the tool names
-those packages can call. Limit the inputs in your wrapper as well.
+a connection with **Tools allowed in Kody** to also
+[restrict the tools those packages can call](../../packages/worker/src/mcp-client/hub-tool-limit.node.test.ts).
+Limit the inputs in your wrapper as well.
 
 For a new custom connection, pass `allowedTools` to `mcpServerAdd`. For example,
 if the server provides `list_tasks` and `get_task`, use

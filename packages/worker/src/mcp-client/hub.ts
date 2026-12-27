@@ -162,6 +162,22 @@ const unregisteredServerRefreshMessage =
 const oauthRecoveryMessage =
 	'Authorization needed. Reconnect the MCP server and approve access once more.'
 
+function matchesApprovalLimits(
+	authUrl: string,
+	requested: ReadonlyArray<string> | null | undefined,
+	allowedToolCount: number | undefined,
+) {
+	if (
+		allowedToolCount === 0 ||
+		requested === undefined ||
+		!URL.canParse(authUrl)
+	)
+		return false
+	if (requested === null) return true
+	const scopes = new URL(authUrl).searchParams.getAll('scope')
+	return scopes.length === 1 && scopes[0] === requested.join(' ')
+}
+
 function clientIdFromStoredAuthUrl(authUrl: string | null) {
 	if (!authUrl) return null
 	try {
@@ -1050,16 +1066,12 @@ class McpClientHubBase extends DurableObject<Env> {
 		const row = this.manager
 			.listServers()
 			.find((server) => server.id === input.serverId)
-		if (!row?.auth_url || !URL.canParse(row.auth_url)) return null
+		if (!row?.auth_url) return null
 		if (this.connectionStateFor(row.id) !== 'authenticating') return null
 		const preRegistered = await this.readSealedPreRegisteredOAuthClient(row.id)
 		const limit = await readMcpOAuthScopeLimit(this.ctx.storage, row.id)
 		const tools = this.toolLimits.get(row.id)
-		if (tools?.size === 0) return null
-		if (limit) {
-			const scopes = new URL(row.auth_url).searchParams.getAll('scope')
-			if (scopes.length !== 1 || scopes[0] !== limit.join(' ')) return null
-		}
+		if (!matchesApprovalLimits(row.auth_url, limit, tools?.size)) return null
 		return {
 			serverId: row.id,
 			name: row.name,
@@ -2135,9 +2147,22 @@ class McpClientHubBase extends DurableObject<Env> {
 	}
 
 	private listServerCards(): Array<McpHubServerSnapshot> {
-		return this.manager
-			.listServers()
-			.map((row) => this.buildServerSnapshot(row))
+		return this.manager.listServers().map((row) => {
+			const card = this.buildServerSnapshot(row)
+			// Only hide the link on this card. Recovery still needs the SDK's
+			// pending URL, and Continue rechecks the live request in storage.
+			if (
+				card.state === 'authenticating' &&
+				card.authUrl &&
+				!matchesApprovalLimits(
+					card.authUrl,
+					card.oauthScopes && card.oauthScopes.requested,
+					card.allowedTools?.length,
+				)
+			)
+				card.authUrl = null
+			return card
+		})
 	}
 
 	private async collectServerSnapshots(): Promise<Array<McpHubServerSnapshot>> {

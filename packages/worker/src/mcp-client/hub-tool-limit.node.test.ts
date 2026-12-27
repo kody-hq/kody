@@ -295,6 +295,38 @@ test('cold restore excludes newly advertised tools and fails closed on a corrupt
 	}
 })
 
+test.each([
+	{ tools: [], scope: 'read', pending: false },
+	{ tools: ['*'], scope: 'read', pending: false },
+	{ tools: ['list'], scope: 'write', pending: false },
+	{ tools: ['list'], scope: 'read&scope=read', pending: false },
+	{ tools: ['list'], scope: 'read', pending: true },
+])(
+	'server cards and approval agree for $tools and $scope',
+	async ({ tools, scope, pending }) => {
+		const { hub, manager, values } = createHub()
+		const serverId = 'server-1'
+		const authUrl = 'https://tasks.example/authorize?scope=' + scope
+		seedServer(manager, { authUrl })
+		values.set(mcpToolLimitKey(serverId), tools)
+		values.set(mcpOAuthScopeLimitKey(serverId), ['read'])
+		expect(Boolean(await hub.readPendingAuthorization({ serverId }))).toBe(
+			pending,
+		)
+		expect((await hub.readSnapshot()).servers[0]?.authorizationPending).toBe(
+			pending,
+		)
+		expect((await hub.peekServers()).servers[0]?.authUrl).toBe(
+			pending ? authUrl : null,
+		)
+		expect((await hub.getSnapshot()).servers[0]?.authUrl).toBe(
+			pending ? authUrl : null,
+		)
+		expect(manager.rows[0]?.auth_url).toBe(authUrl)
+		expect(manager.connectCount).toBe(0)
+	},
+)
+
 test('a tool limit and a narrower OAuth request both apply to the same server', async () => {
 	const { hub, manager, values } = createHub()
 	const serverId = 'server-1'
@@ -314,7 +346,11 @@ test('a tool limit and a narrower OAuth request both apply to the same server', 
 	).rejects.toThrow(/static credential/)
 	await hub.addToolLimitedServer(args)
 	expect(await hub.readPendingAuthorization({ serverId })).toBeNull()
+	expect((await hub.readSnapshot()).servers[0]?.authorizationPending).toBe(
+		false,
+	)
 	manager.rows[0]!.auth_url += '&scope=tasks:read'
+	expect((await hub.readSnapshot()).servers[0]?.authorizationPending).toBe(true)
 	expect(await hub.readPendingAuthorization({ serverId })).toMatchObject({
 		oauthScopes: args.oauthScopes,
 		allowedTools: args.allowedTools,

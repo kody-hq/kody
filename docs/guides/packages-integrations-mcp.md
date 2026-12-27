@@ -83,10 +83,11 @@ description and expand **Requested permissions** and **Tools allowed in Kody**
 when available. A choice for viewing information can have its own sign-in
 alongside a connection for edits.
 
-An allowed tool list limits which tools Kody can call on this connection. It
-also blocks any new tools the provider adds. A single tool may perform several
-actions. Check those actions and the provider’s consent screen. Cancel if the
-provider requests more access than you want.
+An allowed tool list
+[limits which tools Kody can call](../../packages/worker/src/mcp-client/hub-tool-limit.node.test.ts)
+on this connection. It also blocks new tools the provider adds. A single tool
+may perform several actions. Check those actions and the provider’s consent
+screen. Cancel if the provider requests more access than you want.
 
 If a connection was added from the same listing and still matches its address,
 requested permissions and allowed tools, choose **Open server** to manage it. A
