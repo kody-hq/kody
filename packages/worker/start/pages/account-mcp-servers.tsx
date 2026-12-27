@@ -129,11 +129,9 @@ export function AccountMcpServersPage({
 	})
 	const statusPending = statusQuery.isPending && Boolean(orgSlug)
 	const servers = useMemo(() => {
-		// React Query can keep the previous data after a failed refresh.
-		// Never offer a saved server on the strength of that stale result.
-		const details = statusQuery.isError
-			? undefined
-			: statusQuery.data?.payload.servers
+		// Keep the last matching status visible during a failed refresh.
+		// Setup checks freshness separately before offering a saved server.
+		const details = statusQuery.data?.payload.servers
 		if (!details) return payload.servers
 		const byId = new Map(details.map((server) => [server.id, server]))
 		return payload.servers.map((server) => {
@@ -167,7 +165,7 @@ export function AccountMcpServersPage({
 				oauthClientId,
 			}
 		})
-	}, [payload.servers, statusQuery.data, statusQuery.isError])
+	}, [payload.servers, statusQuery.data])
 	usePageCommands(
 		actionState === 'busy'
 			? []
@@ -412,7 +410,9 @@ export function AccountMcpServersPage({
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
 	const hosted = creating
-		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers, {
+				statusUnavailable: statusQuery.isError,
+			})
 		: undefined
 	if (
 		creating &&
@@ -522,6 +522,14 @@ export function AccountMcpServersPage({
 						oauthClientMetadataUrl,
 					})
 				: null}
+
+			{statusQuery.isError && !creating ? (
+				<AccountManagementMessage tone="error">
+					{statusQuery.data
+						? 'Could not refresh server status. The last known details may be out of date.'
+						: 'Could not load server status. Try refreshing the page.'}
+				</AccountManagementMessage>
+			) : null}
 
 			{message ? (
 				<AccountManagementMessage

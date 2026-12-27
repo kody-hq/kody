@@ -53,6 +53,7 @@ export function resolveHostedMcpSetup(
 		oauthScopes?: { requested: Array<string> } | null
 		allowedTools?: Array<string> | null
 	}>,
+	options?: { statusUnavailable: boolean },
 ) {
 	if (
 		!preset ||
@@ -64,6 +65,7 @@ export function resolveHostedMcpSetup(
 		return undefined
 	const existing = servers.find(
 		(item) =>
+			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			// Older hubs and unavailable status omit permission fields. Only
 			// explicit nulls establish an unrestricted saved connection.

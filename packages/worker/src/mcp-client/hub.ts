@@ -2592,35 +2592,46 @@ class McpClientHubBase extends DurableObject<Env> {
 	private async readTokenPresence(
 		serverId: string,
 	): Promise<McpOAuthTokenPresence> {
-		const authProvider =
-			this.manager.mcpConnections[serverId]?.options.transport.authProvider
+		const registration = this.registrations.get(serverId)
+		const connection = this.manager.mcpConnections[serverId]
+		const authProvider = connection?.options.transport.authProvider
 		const tokensFn = (
 			authProvider as { tokens?: () => Promise<unknown> } | undefined
 		)?.tokens
-		let presence: McpOAuthTokenPresence = {
-			hasAccessToken: false,
-			hasRefreshToken: false,
-		}
-		if (typeof tokensFn === 'function') {
-			try {
-				const tokens = await tokensFn.call(authProvider)
-				presence = readMcpOAuthTokenPresence(tokens)
-				const limit = await readMcpOAuthScopeLimit(
-					this.ctx.storage,
-					serverId,
-					authProvider,
-				)
-				presence.oauthScopes = limit
-					? mcpOAuthScopeSummary(limit, tokens)
-					: null
-			} catch (error) {
-				reportHandledError('read-token-presence-tokens', error)
-				presence = { hasAccessToken: false, hasRefreshToken: false }
+		const savedRequest =
+			this.tokenPresence.get(serverId)?.oauthScopes?.requested ??
+			this.restoredRequests.get(serverId)?.requested
+		let presence: McpOAuthTokenPresence
+		try {
+			// A saved request survives even when the SDK has no token reader.
+			// Only a current token can confirm a grant.
+			const tokens =
+				typeof tokensFn === 'function'
+					? await tokensFn.call(authProvider)
+					: undefined
+			const limit = await readMcpOAuthScopeLimit(
+				this.ctx.storage,
+				serverId,
+				authProvider,
+			)
+			presence = readMcpOAuthTokenPresence(tokens)
+			presence.oauthScopes = limit ? mcpOAuthScopeSummary(limit, tokens) : null
+		} catch (error) {
+			reportHandledError('read-token-presence-tokens', error)
+			// The registration's request is immutable. A failed lookup cannot
+			// verify a grant or establish that no limit was configured.
+			presence = {
+				hasAccessToken: false,
+				hasRefreshToken: false,
+				...(savedRequest
+					? { oauthScopes: { requested: savedRequest, granted: null } }
+					: {}),
 			}
 		}
 		if (
-			this.manager.mcpConnections[serverId]?.options.transport.authProvider ===
-			authProvider
+			this.registrations.get(serverId) === registration &&
+			this.manager.mcpConnections[serverId] === connection &&
+			connection?.options.transport.authProvider === authProvider
 		)
 			this.tokenPresence.set(serverId, presence)
 		return presence
