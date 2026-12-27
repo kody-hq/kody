@@ -128,6 +128,10 @@ export type DesktopShell = {
 		onChange: (callback: (state: DesktopNavigationState) => void) => () => void
 	}
 }
+export function desktopAlerts(): DesktopShell['alerts'] | undefined {
+	return typeof window === 'undefined' ? undefined : window.kodyDesktop?.alerts
+}
+
 declare global {
 	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Window {

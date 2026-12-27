@@ -1,7 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import {
+	lazy,
+	Suspense,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+} from 'react'
 import {
 	accountRailOrgSlug,
 	workspaceHomeHref,
@@ -10,11 +16,11 @@ import type { SessionInfo } from '#client/session.ts'
 import { orgResourcePath, orgSlugFromPathname } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+import { desktopAlerts } from '../desktop-shell.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { isInMobileApp, isPurchasePath } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { Stack } from './layout.tsx'
-import { useHydrated } from './use-hydrated.ts'
 
 const MobileAppTabBar = lazy(() =>
 	import('./mobile-app-tabs.tsx').then((module) => ({
@@ -22,29 +28,35 @@ const MobileAppTabBar = lazy(() =>
 	})),
 )
 
-type MobileAppTabsProps = {
+const subscribeClientOnly = () => () => {}
+
+function needsMobileAppTabBar() {
+	return isInMobileApp() || Boolean(desktopAlerts())
+}
+
+/** Bottom tabs for the phone app and Mac desktop alert hooks. Never SSR'd. */
+export function MobileAppTabs({
+	session,
+	preview = false,
+	...props
+}: {
 	session: SessionInfo
 	person: string | null
 	pathname: string
-}
-
-/** Wait for hydration so a quick navigation can't change the active tab
- * while React is still hydrating the lazy module. The Mac uses it for alerts. */
-export function MobileAppTabs({
-	preview = false,
-	...props
-}: MobileAppTabsProps & { preview?: boolean }) {
-	if (!useHydrated()) return null
-	if (!preview && !isInMobileApp() && !window.kodyDesktop?.alerts) return null
-	return <MountedMobileAppTabs {...props} />
-}
-
-function MountedMobileAppTabs({ session, ...props }: MobileAppTabsProps) {
+	/** Show the phone tabs in the UI gallery after hydration. */
+	preview?: boolean
+}) {
+	const active = useSyncExternalStore(
+		subscribeClientOnly,
+		() => preview || needsMobileAppTabBar(),
+		() => false,
+	)
+	const [recent, setRecent] = useState<string | null>(null)
+	if (!active) return null
 	const organizations = session.organizations ?? []
 	// Chats and You belong to no workspace. Keep the tabs on the last one used.
 	const pathOrg = orgSlugFromPathname(props.pathname)
 	const here = organizations.find((o) => o.slug === pathOrg)?.slug
-	const [recent, setRecent] = useState<string | null>(null)
 	if (here && here !== recent) setRecent(here)
 	const slug = accountRailOrgSlug({
 		orgSlug: here ?? recent,
