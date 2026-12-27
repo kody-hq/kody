@@ -655,7 +655,9 @@ export function AccountManagementMessage(props: AccountManagementMessageProps) {
 		if (dismissed) setDismissed(false)
 	}
 	if (floats) {
-		if (dismissed) return null
+		// Fields can point at this text as their description, so it stays in
+		// the page after the toast is closed.
+		if (dismissed) return <span hidden>{props.children}</span>
 		return (
 			<ToastPortal
 				tone={props.tone === 'error' ? 'error' : 'info'}

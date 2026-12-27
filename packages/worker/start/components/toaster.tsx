@@ -32,19 +32,22 @@ function serverSnapshot() {
 }
 let settledPathname: string | null = null
 let lastActionAt = 0
-const actionWindowMs = 10_000
+// Long enough for a slow request to report back.
+const actionWindowMs = 60_000
 
 /**
  * True when content mounting now is the result of something the person just
  * did on this page: the page had already rendered, and they pressed, typed,
- * or submitted within the last few seconds. Content that arrives with the
+ * or submitted within the last minute. Content that arrives with the
  * page or with a slow first load is not the result of an action.
  */
 export function isAfterPageAction() {
 	return (
 		typeof window !== 'undefined' &&
 		settledPathname === window.location.pathname &&
-		Date.now() - lastActionAt < actionWindowMs
+		Date.now() - lastActionAt < actionWindowMs &&
+		// A modal dialog covers the toast stack, so its messages stay inside it.
+		!document.querySelector('dialog:modal')
 	)
 }
 
