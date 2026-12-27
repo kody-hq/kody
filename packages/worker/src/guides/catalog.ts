@@ -41,6 +41,7 @@ import packageApps from '../../../../docs/guides/package-apps.md'
 import makingGreatApps from '../../../../docs/guides/making-great-apps.md'
 import packageAppCustomDomains from '../../../../docs/guides/package-app-custom-domains.md'
 import packageLifecycle from '../../../../docs/guides/package-lifecycle.md'
+import packageVersioning from '../../../../docs/guides/package-versioning.md'
 import creditsAndUsage from '../../../../docs/guides/credits-and-usage.md'
 import platformEfficiency from '../../../../docs/guides/platform-efficiency.md'
 import localExecute from '../../../../docs/guides/local-execute.md'
@@ -127,6 +128,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'agent-inbox', raw: agentInbox },
 	{ slug: 'purchase-thanks', raw: purchaseThanks },
 	{ slug: 'package-lifecycle', raw: packageLifecycle },
+	{ slug: 'package-versioning', raw: packageVersioning },
 	{ slug: 'package-authoring', raw: packageAuthoring },
 	{ slug: 'package-sharing', raw: packageSharing },
 	{ slug: 'shared-packages', raw: sharedPackages },

@@ -36,7 +36,8 @@ If a built-in capability or saved package already does the work, invoke it.
 - Built-in capabilities: call through `kody` in `execute`.
 - Saved package export with a known name: static `kody:@scope/package/export`
   import. Ad hoc `execute` bundles per call, so it always sees the current
-  published version.
+  published commit. See [Kody package versioning](./package-versioning.md) for
+  what runs and when dependencies update.
 - Name is data: `import(specifier)` from `execute` only (see
   [Saved package composition](#saved-package-composition)).
 - Exactly-once work: workflows.
