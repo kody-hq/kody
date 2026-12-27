@@ -3,7 +3,7 @@ import {
 	validateMcpServerUrl,
 } from '@kody-internal/shared/mcp-servers.ts'
 import { z } from 'zod'
-import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
+import { assertPublicHttpsUrl } from '#mcp/events/ssrf.ts'
 import type { HostedMcpPreset } from '#universal/hosted-mcp-presets.ts'
 import { mcpOAuthScopesSchema } from '#worker/mcp-client/oauth-scopes.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -12,20 +12,24 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 // tenant-specific setup and local development belong in the custom form.
 function isHostedEndpoint(value: string) {
 	const checked = validateMcpServerUrl(value)
-	if (!checked.ok || checked.url !== value) return false
-	const url = new URL(value)
+	if (!checked.ok || checked.url !== value || /[?#]/.test(value)) return false
+	let url: URL
+	try {
+		url = assertPublicHttpsUrl(value, 'url')
+	} catch {
+		return false
+	}
+	// Keep the directory to canonical DNS names, including IDN top-level
+	// domains. The shared HTTPS check also allows public IP literals.
+	const labels = url.hostname.split('.')
+	const tld = labels.at(-1) ?? ''
 	return (
-		url.protocol === 'https:' &&
-		!url.username &&
-		!url.password &&
 		!url.port &&
-		!/[?#]/.test(value) &&
-		isPublicFetchHostname(url.hostname) &&
-		/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
-			url.hostname,
+		url.hostname.length <= 253 &&
+		labels.every((label) =>
+			/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
 		) &&
-		!url.hostname.endsWith('.local') &&
-		!url.hostname.endsWith('.internal')
+		(/^[a-z]{2,}$/.test(tld) || tld.startsWith('xn--'))
 	)
 }
 
@@ -96,7 +100,23 @@ export async function listHostedMcpEntries(db: D1Database) {
 	const { results } = await db
 		.prepare(`SELECT ${columns} FROM platform_hosted_mcp ORDER BY label`)
 		.all<Row>()
-	return results.map((row) => hostedMcpEntrySchema.parse(entryFields(row)))
+	const entries: Array<Entry> = []
+	const invalidEntries = []
+	for (const row of results) {
+		const parsed = hostedMcpEntrySchema.safeParse(entryFields(row))
+		if (parsed.success) {
+			entries.push(parsed.data)
+		} else {
+			// Expose only validated names and revisions, never rejected URLs or text.
+			invalidEntries.push({
+				name: fields.shape.name.safeParse(row.name).data ?? null,
+				revision:
+					hostedMcpEntrySchema.shape.revision.safeParse(row.revision).data ??
+					null,
+			})
+		}
+	}
+	return { entries, invalidEntries }
 }
 
 /** A malformed row never becomes a trusted destination or hides other entries. */

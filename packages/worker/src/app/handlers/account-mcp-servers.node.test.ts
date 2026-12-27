@@ -470,7 +470,7 @@ test('listed server adds recheck the reviewed address and revision before contac
 		user,
 		request,
 		name: 'notion',
-		url: 'https://mcp.notion.example/mcp',
+		url: 'https://mcp.notion.example.com/mcp',
 		hostedRevision: 1,
 	}
 	sqlite
