@@ -332,7 +332,7 @@ export async function openApiRequest(
 				)
 			}
 			const parsedBody = await readJson(res)
-			const reqId = res.headers.get(apiRequestIdHeader)?.trim() || null
+			const reqId = readApiResponseRequestId(res.headers)
 			const failure = res.ok ? null : readErrorBody(parsedBody)
 			input.onHttpDebug?.({
 				...debugBase,
@@ -360,6 +360,15 @@ export async function openApiRequest(
 
 /** Response header naming one API request (set by the `api.kody.codes` edge). */
 const apiRequestIdHeader = 'x-kody-request-id'
+
+function readApiResponseRequestId(headers: Headers): string | null {
+	return (
+		headers.get(apiRequestIdHeader)?.trim() ||
+		headers.get('x-request-id')?.trim() ||
+		headers.get('cf-ray')?.trim() ||
+		null
+	)
+}
 
 /**
  * Call one Open API operation by `operationId` + flat `params`, matching the
@@ -580,7 +589,11 @@ export async function loadOpenApiOperations(input: {
 	if (!response.ok) {
 		throw new OpenApiError(
 			`Could not load OpenAPI from ${url.href} (${failure}).`,
-			{ status: response.status, retryAfterSeconds: retryAfter ?? undefined },
+			{
+				status: response.status,
+				retryAfterSeconds: retryAfter ?? undefined,
+				requestId: readApiResponseRequestId(response.headers),
+			},
 		)
 	}
 	const entry = {
