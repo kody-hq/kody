@@ -362,8 +362,14 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 									testId="org-settings-visibility"
 								/>
 								<div css={accountActionsCss}>
-									<Button type="submit" disabled={isPending} variant="primary">
-										{profile.isPending ? 'Saving…' : 'Save changes'}
+									<Button
+										type="submit"
+										disabled={isPending}
+										variant="primary"
+										pending={profile.isPending}
+										pendingLabel="Saving…"
+									>
+										Save changes
 									</Button>
 								</div>
 							</form>
@@ -471,8 +477,10 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 												isPending
 											}
 											variant="danger"
+											pending={isPending}
+											pendingLabel="Deleting…"
 										>
-											{isPending ? 'Deleting…' : 'Delete organization'}
+											Delete organization
 										</Button>
 										<Button
 											type="button"

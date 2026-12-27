@@ -26,8 +26,11 @@
  * Offline / deterministic embedding paths never call Jev.
  */
 
-import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import {
+	classifySearchAiFailure,
+	searchGatewayOptions,
+} from '#worker/vectorize/search-gateway.ts'
 
 import {
 	confidentMatchMinJevConfidence,
@@ -321,7 +324,7 @@ type JevResultAnswersPresence = 'object' | 'missing' | 'other'
 /** Binding/Gateway payload after known-envelope unwrap. */
 type JevNormalizedRunResponse = {
 	payload: JevRunResponse
-	rawTopLevelKeys: Array<string>
+	envelopeKeys: Array<string>
 	resultAnswers: JevResultAnswersPresence
 }
 
@@ -556,13 +559,27 @@ function unwrapJevPayload(
 	return raw
 }
 
+const jevEnvelopeKeys = new Set([
+	'answers',
+	'errors',
+	'messages',
+	'model',
+	'response',
+	'result',
+	'success',
+	'usage',
+])
+
 function normalizeJevRunResponse(raw: unknown): JevNormalizedRunResponse {
 	const parsedRaw =
 		typeof raw === 'string' ? parseJsonRecord(raw) : asPlainRecord(raw)
-	const rawTopLevelKeys = parsedRaw ? Object.keys(parsedRaw) : []
+	// Only recognized envelope fields can appear in diagnostic samples.
+	const envelopeKeys = parsedRaw
+		? Object.keys(parsedRaw).filter((key) => jevEnvelopeKeys.has(key))
+		: []
 	const resultAnswers = describeResultAnswers(parsedRaw)
 	if (!parsedRaw) {
-		return { payload: {}, rawTopLevelKeys, resultAnswers }
+		return { payload: {}, envelopeKeys, resultAnswers }
 	}
 	const unwrapped = unwrapJevPayload(parsedRaw)
 	const answers = asPlainRecord(unwrapped.answers)
@@ -577,7 +594,7 @@ function normalizeJevRunResponse(raw: unknown): JevNormalizedRunResponse {
 				: {}),
 			...(usage ? { usage: usage as JevRunUsage } : {}),
 		},
-		rawTopLevelKeys,
+		envelopeKeys,
 		resultAnswers,
 	}
 }
@@ -628,10 +645,13 @@ async function runJevScoreRequest(
 		state: Record<string, unknown>
 		questions: ReturnType<typeof buildJevQuestions>
 	},
-	options?: { gateway: { id: string }; signal?: AbortSignal },
-	tally?: { aiCallCount: number },
+	options: {
+		gateway: ReturnType<typeof searchGatewayOptions>
+		signal: AbortSignal
+	},
+	tally: { aiCallCount: number },
 ): Promise<JevNormalizedRunResponse> {
-	if (tally) tally.aiCallCount += 1
+	tally.aiCallCount += 1
 	// Model is not yet in the generated AiModels map; cast at the boundary.
 	const raw: unknown = await runtime.AI.run(
 		jevSearchModel as Parameters<Ai['run']>[0],
@@ -639,49 +659,6 @@ async function runJevScoreRequest(
 		options,
 	)
 	return normalizeJevRunResponse(raw)
-}
-
-function toJevErrorReason(error: unknown): string {
-	if (error instanceof Error && !error.message.trim()) {
-		return 'unknown-jev-error'
-	}
-	return oneLine(getErrorMessage(error), jevSearchErrorReasonMaxChars)
-}
-
-async function runJevViaGateway(
-	runtime: JevRuntimeEnv & { AI: Ai },
-	body: {
-		state: Record<string, unknown>
-		questions: ReturnType<typeof buildJevQuestions>
-	},
-	signal: AbortSignal,
-	tally?: { aiCallCount: number },
-): Promise<JevNormalizedRunResponse> {
-	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
-	if (!gatewayId) {
-		throw new Error(jevSearchGatewayRequiredReason)
-	}
-	try {
-		return await runJevScoreRequest(
-			runtime,
-			body,
-			{
-				gateway: { id: gatewayId },
-				signal,
-			},
-			tally,
-		)
-	} catch (error) {
-		if (signal.aborted) throw error
-		console.warn(
-			JSON.stringify({
-				message: 'Workers AI Gateway Jev request failed',
-				gatewayId,
-				error: getErrorMessage(error),
-			}),
-		)
-		throw error
-	}
 }
 
 function isCompleteScoreAnswer(
@@ -749,7 +726,7 @@ function formatSampledKeys(keys: ReadonlyArray<string>): string {
 function incompleteScoreAnswersReason(input: {
 	expected: number
 	received: number
-	rawTopLevelKeys: ReadonlyArray<string>
+	envelopeKeys: ReadonlyArray<string>
 	resultAnswers: JevResultAnswersPresence
 	answerKeys: ReadonlyArray<string>
 }): string {
@@ -758,7 +735,7 @@ function incompleteScoreAnswersReason(input: {
 			jevSearchIncompleteScoreAnswersReason,
 			`expected=${String(input.expected)}`,
 			`received=${String(input.received)}`,
-			`keys=${formatSampledKeys(input.rawTopLevelKeys)}`,
+			`keys=${formatSampledKeys(input.envelopeKeys)}`,
 			`result.answers=${input.resultAnswers}`,
 			`answerKeys=${formatSampledKeys(input.answerKeys)}`,
 		].join(' '),
@@ -912,6 +889,26 @@ async function rerankWithJev(input: {
 
 	const runtime = input.env as unknown as JevRuntimeEnv
 	if (!runtime.AI) return emptyResult('skipped-no-ai', attempted)
+	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
+	const rerankFailure = (
+		errorReason:
+			| ReturnType<typeof classifySearchAiFailure>
+			| typeof jevSearchGatewayRequiredReason,
+		aiCallCount: number,
+	) => {
+		console.warn(
+			JSON.stringify({
+				message: 'Jev search rerank failed; using hybrid order',
+				error: errorReason,
+			}),
+		)
+		return emptyResult('fallback-error', {
+			...attempted,
+			aiCallCount,
+			errorReason,
+		})
+	}
+	if (!gatewayId) return rerankFailure(jevSearchGatewayRequiredReason, 0)
 
 	const pool = hybridCandidates.slice(0, jevSearchCandidateCap)
 	const cards = pool.map((candidate, index) =>
@@ -957,13 +954,13 @@ async function rerankWithJev(input: {
 		const settled = await Promise.race([
 			Promise.all(
 				batches.map((indexes) =>
-					runJevViaGateway(
+					runJevScoreRequest(
 						runtime as JevRuntimeEnv & { AI: Ai },
 						{
 							state,
 							questions: buildJevQuestions(indexes),
 						},
-						budget.signal,
+						{ gateway: searchGatewayOptions(gatewayId), signal: budget.signal },
 						tally,
 					),
 				),
@@ -988,9 +985,11 @@ async function rerankWithJev(input: {
 			return emptyResult('fallback-error', {
 				errorReason: incompleteScoreAnswersReason({
 					...parsed,
-					rawTopLevelKeys: sample?.rawTopLevelKeys ?? [],
+					envelopeKeys: sample?.envelopeKeys ?? [],
 					resultAnswers: sample?.resultAnswers ?? 'missing',
-					answerKeys: Object.keys(mergedAnswers),
+					answerKeys: cards
+						.map((_, index) => questionKey(index))
+						.filter((key) => Object.hasOwn(mergedAnswers, key)),
 				}),
 				model: jevSearchModel,
 				aiCallCount: tally.aiCallCount,
@@ -1081,18 +1080,7 @@ async function rerankWithJev(input: {
 		}
 	} catch (error) {
 		if (budget.signal.aborted) return timedOutResult()
-		console.warn(
-			JSON.stringify({
-				message: 'Jev search rerank failed; using hybrid order',
-				error: getErrorMessage(error),
-			}),
-		)
-		return emptyResult('fallback-error', {
-			errorReason: toJevErrorReason(error),
-			model: jevSearchModel,
-			aiCallCount: tally.aiCallCount,
-			usage: { inputTokens: null, outputTokens: null },
-		})
+		return rerankFailure(classifySearchAiFailure(error), tally.aiCallCount)
 	} finally {
 		clearTimeout(budgetTimer)
 		if (onCallerAbort) input.signal?.removeEventListener('abort', onCallerAbort)

@@ -30,7 +30,7 @@ afterEach(() => {
  * An OAuth-protected MCP server. It accepts one access token at a time, so a
  * test can expire the token (forcing a refresh) or revoke the whole grant.
  */
-function stubOAuthMcpServer() {
+function stubOAuthMcpServer(scopes?: Array<string>) {
 	silenceExpectedConsoleWarns([
 		/\[mcp-sdk\]/,
 		/\[MCPClientManager\]/,
@@ -42,6 +42,7 @@ function stubOAuthMcpServer() {
 		accepted: null as string | null,
 		refreshable: null as string | null,
 		issued: 0,
+		grant: scopes?.join(' '),
 		requests: [] as Array<string>,
 	}
 	const issue = () => {
@@ -52,6 +53,7 @@ function stubOAuthMcpServer() {
 			access_token: server.accepted,
 			refresh_token: server.refreshable,
 			token_type: 'Bearer',
+			scope: server.grant,
 			expires_in: 3600,
 		})
 	}
@@ -64,6 +66,7 @@ function stubOAuthMcpServer() {
 				return Response.json({
 					resource: `${origin}/mcp`,
 					authorization_servers: [origin],
+					scopes_supported: scopes ? [...scopes, 'publish'] : undefined,
 				})
 			}
 			if (url.pathname.startsWith('/.well-known/')) {
@@ -388,6 +391,90 @@ async function runSignInLife(input: { abandonedAttempts: number }) {
 		transcript: normalize({ steps, requests: server.requests }, log),
 	}
 }
+
+test('scoped cold renewals keep the reduced grant after partial and complete SDK token loss', async () => {
+	const oauthScopes = ['read', 'edit']
+	const server = stubOAuthMcpServer(oauthScopes)
+	const { hub, name } = createHub()
+	const added = await hub.addScopedServer({
+		serverId,
+		name: 'docs',
+		url: origin + '/mcp',
+		callbackUrl,
+		actor,
+		oauthScopes,
+	})
+	const query = new URL(added.authUrl!).searchParams
+	expect(query.getAll('scope')).toEqual(['read edit'])
+	const outcome = await hub.handleOAuthCallback({
+		url: callbackUrl + '?code=good&state=' + query.get('state'),
+		callbackUrl,
+		actor,
+	})
+	expect(outcome.authSuccess).toBe(true)
+	const summary = async () => (await hub.getSnapshot()).servers[0]
+	expect(await summary()).toMatchObject({
+		state: 'ready',
+		oauthScopes: { requested: oauthScopes, granted: oauthScopes },
+	})
+	server.accepted = null
+	server.grant = 'read'
+	await evictDurableObject(hub)
+	expect(await summary()).toMatchObject({
+		state: 'ready',
+		oauthScopes: { granted: ['read'] },
+	})
+	const key = prefix + cimdClientId + '/token'
+	expect((await readServerRows(hub, name))[key]).toMatchObject({
+		scope: 'read',
+	})
+	await runInDurableObject(hub, async (_instance, state) => {
+		await state.storage.delete(key)
+	})
+	server.accepted = null
+	server.grant = undefined
+	await evictDurableObject(hub)
+	expect(await summary()).toMatchObject({
+		state: 'ready',
+		oauthScopes: { granted: ['read'] },
+		hasRefreshToken: true,
+	})
+	expect(server.requests).toEqual([
+		'token authorization_code',
+		'token refresh_token',
+		'token refresh_token',
+	])
+	expect((await readServerRows(hub, name))[key]).toMatchObject({
+		scope: 'read',
+		refresh_token: 'refresh-3',
+	})
+	// The SDK may retain only the access token and scope after a refresh.
+	const partial = (await readServerRows(hub, name))[key] as Record<
+		string,
+		unknown
+	>
+	delete partial.refresh_token
+	await runInDurableObject(hub, async (_instance, state) => {
+		const storage = createSealedMcpOAuthStorage({
+			storage: state.storage,
+			env,
+			resolveOwnerId: () => name,
+		})
+		await storage.put(key, partial)
+	})
+	server.accepted = null
+	await evictDurableObject(hub)
+	expect(await summary()).toMatchObject({
+		state: 'ready',
+		oauthScopes: { granted: ['read'] },
+		hasRefreshToken: true,
+	})
+	expect((await readServerRows(hub, name))[key]).toMatchObject({
+		scope: 'read',
+		refresh_token: 'refresh-4',
+	})
+	await hub.removeServer({ serverId })
+})
 
 test('a whole sign-in life touches only OAuth keys the hub knows', async () => {
 	const { log } = await runSignInLife({ abandonedAttempts: 0 })

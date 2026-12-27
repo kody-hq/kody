@@ -297,8 +297,10 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 						onClick={(event) => {
 							if (pending) event.preventDefault()
 						}}
+						pending={pending}
+						pendingLabel="Confirming..."
 					>
-						{pending ? 'Confirming...' : 'Yes, subscribe me'}
+						Yes, subscribe me
 					</Button>
 					<p css={descriptionCss}>
 						Did not ask for this? Close this page and nothing will be sent.

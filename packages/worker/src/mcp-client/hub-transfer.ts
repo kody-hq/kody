@@ -13,7 +13,8 @@ import {
 	mcpOAuthRefreshTokenStorageKey,
 	mcpOAuthTokenRecoveryStorageKey,
 } from './oauth-token-recovery.ts'
-import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpOAuthScopeLimitKey, mcpOAuthScopesSchema } from './oauth-scopes.ts'
+import { mcpToolLimitKey, mcpAllowedToolsSchema } from './tool-limit.ts'
 import { mcpPreRegisteredOAuthClientStorageKey } from './preregistered-oauth-client.ts'
 import { mcpStaticTransportHeadersStorageKey } from './sealed-oauth-storage.ts'
 import type { McpHubConnectResult } from './types.ts'
@@ -25,6 +26,8 @@ import type { McpHubConnectResult } from './types.ts'
  * Object: never returned, logged, or persisted elsewhere.
  */
 export type McpHubServerTransfer = {
+	/** Older exporters omit this field. A current sender explicitly reports absent limits. */
+	permissions?: McpTransferPermissions
 	row: {
 		id: string
 		name: string
@@ -35,6 +38,42 @@ export type McpHubServerTransfer = {
 		server_options: string | null
 	}
 	entries: Array<[key: string, value: unknown]>
+}
+
+type McpTransferPermissions = {
+	oauthScopes: Array<string> | null
+	allowedTools: Array<string> | null
+}
+
+export function mcpTransferPermissions(
+	serverId: string,
+	values: ReadonlyMap<string, unknown>,
+): McpTransferPermissions {
+	const scopes = values.get(mcpOAuthScopeLimitKey(serverId))
+	const tools = values.get(mcpToolLimitKey(serverId))
+	const oauthScopes =
+		scopes === undefined ? null : mcpOAuthScopesSchema.safeParse(scopes).data
+	const allowedTools =
+		tools === undefined ? null : mcpAllowedToolsSchema.safeParse(tools).data
+	if (oauthScopes === undefined || allowedTools === undefined)
+		throw new Error('Cannot transfer invalid MCP permissions.')
+	return { oauthScopes, allowedTools }
+}
+
+export function assertMcpTransferPermissions(
+	expected: McpTransferPermissions | undefined,
+	actual: McpTransferPermissions,
+) {
+	if (
+		!expected ||
+		JSON.stringify(expected.oauthScopes) !==
+			JSON.stringify(actual.oauthScopes) ||
+		JSON.stringify(expected.allowedTools) !==
+			JSON.stringify(actual.allowedTools)
+	)
+		throw new Error(
+			'Cannot verify MCP permissions. Retry with compatible hubs.',
+		)
 }
 
 export type McpHubServerImportResult =
@@ -72,6 +111,8 @@ export type McpClientHubTransferStub = {
  * dialing can rotate OAuth tokens the source still holds.
  */
 export type McpHubStagedServer = {
+	/** Only stages written before permission limits were supported omit this. */
+	permissions?: McpTransferPermissions
 	/** Absent on earlier imports and personal-org conversions. */
 	transferId?: string
 	stageId?: string
@@ -140,6 +181,7 @@ export function mcpServerSidecarStorageKeys(serverId: string) {
 		mcpOAuthRefreshGrantOmittedStorageKey(serverId),
 		mcpPreRegisteredOAuthClientStorageKey(serverId),
 		mcpOAuthScopeLimitKey(serverId),
+		mcpToolLimitKey(serverId),
 		mcpOAuthAttemptStorageKey(serverId),
 		mcpOAuthAttemptVerifiedStorageKey(serverId),
 		mcpStaticTransportHeadersStorageKey(serverId),

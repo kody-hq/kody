@@ -632,12 +632,12 @@ export function AccountMemoriesPage({
 																force: deleteMode === 'hard',
 															})
 														}}
+														pending={isMutating}
+														pendingLabel="Deleting..."
 													>
-														{isMutating
-															? 'Deleting...'
-															: deleteMode === 'soft'
-																? 'Soft delete'
-																: 'Delete permanently'}
+														{deleteMode === 'soft'
+															? 'Soft delete'
+															: 'Delete permanently'}
 													</Button>
 												</DialogActions>
 											</Dialog>

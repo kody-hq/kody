@@ -150,8 +150,10 @@ export function RestoreAccountPage(props: {
 							size="lg"
 							disabled={busy}
 							aria-busy={pending === 'restore'}
+							pending={pending === 'restore'}
+							pendingLabel="Restoring…"
 						>
-							{pending === 'restore' ? 'Restoring…' : 'Restore my account'}
+							Restore my account
 						</Button>
 						<Button
 							type="submit"

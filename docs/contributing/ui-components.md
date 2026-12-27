@@ -525,10 +525,12 @@ attributes.
 A native `table` with the shared cell padding, row rules, and muted column
 headers. Compose it from native table elements so screen readers keep row and
 column navigation. Name it with a `caption`, `aria-label`, or `aria-labelledby`,
-and give header cells a `scope`. Wrap a wide table in an `overflowX: 'auto'`
-box. The cell defaults have zero specificity, so a cell's own `css` (numeric
-alignment, a sticky first column) always wins. Use `Table` only for layout
-tables and edit forms; a list of records or a report of rows is a `RecordTable`.
+and give header cells a `scope`. Wrap a wide table in `TableScroller` (from the
+same module) inside a `Stack` / `minmax(0, 1fr)` track so narrow viewports
+scroll within the table instead of clipping. The cell defaults have zero
+specificity, so a cell's own `css` (numeric alignment, a sticky first column)
+always wins. Use `Table` only for layout tables and edit forms; a list of
+records or a report of rows is a `RecordTable`.
 
 ## RecordTable (datagrid)
 

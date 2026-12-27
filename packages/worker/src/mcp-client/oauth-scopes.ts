@@ -18,8 +18,10 @@ export const mcpOAuthScopesSchema = z
 		'Use distinct OAuth scopes up to 2,000 characters in total.',
 	)
 
+export const mcpOAuthScopeLimitPrefix = 'mcp-oauth-scope-limit/'
+
 export function mcpOAuthScopeLimitKey(serverId: string) {
-	return 'mcp-oauth-scope-limit/' + serverId
+	return mcpOAuthScopeLimitPrefix + serverId
 }
 
 type Storage = Pick<DurableObjectStorage, 'get'>
@@ -92,9 +94,22 @@ export function checkMcpOAuthGrant<T extends { scope?: string }>(input: {
 export function requestedMcpOAuthScope(
 	scopes: ReadonlyArray<string>,
 	offered: string | null | undefined,
+	priorScope?: string,
 ) {
 	const names = offered?.split(' ')
-	if (!names || !scopes.every((scope) => names.includes(scope))) {
+	const prior = reportedScopes(priorScope, scopes)
+	// The SDK can append offline_access automatically. Never send it
+	// unless selected. Partial challenges must address a selected scope.
+	const stepUp =
+		prior &&
+		names?.some((name) => scopes.includes(name)) &&
+		names.every((name) => name === 'offline_access' || scopes.includes(name))
+	if (
+		!names ||
+		!scopes.every(
+			(scope) => names.includes(scope) || (stepUp && prior.includes(scope)),
+		)
+	) {
 		throw new McpOAuthFailedError(
 			'This server did not offer all the selected permissions. Check its OAuth scopes before reconnecting.',
 		)

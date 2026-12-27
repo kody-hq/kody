@@ -89,48 +89,34 @@ A null name or revision requires a database repair.
    current revision. This leaves saved servers and grants intact.
 
 Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It opens an existing
-server for the same address. For a listing with a permission limit, it checks
-that the saved request matches before offering to open that server. A name
-collision can use a separate local name while keeping the reviewed listing.
-Before adding a listed server, the website rechecks the address and revision,
-loads the permission list from D1 and rejects static credentials. Listing and
-publishing never contact a provider or grant access. Withdrawal blocks the next
-listing lookup. It does not cancel an add that passed its final check. Links
-from before the directory have no revision marker and can still open custom
-setup. A rollback to the compiled list can restore withdrawn choices. Check the
-target version before rolling back a withdrawal.
+page looks up the requested name and checks the exact URL. It checks the saved
+request before offering a connection at that address. Missing permission
+information cannot establish a match. If a name is already in use, Kody can
+suggest another name for a listing with a permission request. The setup page
+shows the requested permissions before the user adds the server. Before adding a
+listed server, the website rechecks the address and revision, loads the
+permission list from D1 and rejects static credentials. Listing and publishing
+never contact a provider or grant access. Withdrawal blocks the next listing
+lookup. It does not cancel an add that passed its final check. Links from before
+the directory have no revision marker and can still open custom setup. A
+rollback to the compiled list can restore withdrawn choices. Check the target
+version before rolling back a withdrawal.
 
 ### Optional permissions on hosted servers
 
-The preceding directory release reserves `oauth_scopes` and hides any listing
-where it has a value. Wait for all Workers to support scope limits before
-publishing one. Before rolling back, withdraw those listings and pause
-reconnections. After an automatic rollback, check for pending authorizations and
-verify existing grants with the provider. A hidden listing leaves saved
-connections intact. Revoke unintended access before resuming.
+The directory reads `oauth_scopes` from the listing. An older directory hides
+entries that use this column. Custom setup can accept a list immediately, so
+deploy and verify the [enforcing hub](#saved-permission-limits) before enabling
+either path. Keep that platform version or a compatible successor even if setup
+rolls back. Withdrawing entries leaves existing grants active. Follow the
+[rollback procedure](../rollback.md#saved-mcp-permissions) for pending
+authorizations and transfers.
 
-`addScopedServer` uses a distinct hub method so an older worker cannot silently
-ignore the request. The hub stores the public names with the server ID. They
-survive restarts, reconnects and workspace transfers. A different permission
-request needs a new server. Removing a server deletes its list. Existing
-listings and connections without a list continue to use SDK discovery.
-
-The MCP SDK can select every protected-resource scope or use a challenge, then
-add `offline_access`. The registration fetch wrapper narrows Kody's dynamic
-client registration at the discovered endpoint. The redirect hook checks the
-same selection for every client mode. Both require the SDK's offer to contain
-each requested permission. The consent page checks the pending URL and displays
-the requested names. A provider can still present additional choices on its own
-screen.
-
-The first token response must explicitly report a nonempty subset. A renewal can
-narrow that grant. An omitted renewal scope retains the last grant. An
-unexpected permission rejects the new response before persistence. The summary
-reports only known identifiers. These checks rely on the provider's report and
-do not constrain tool discovery or prove what individual tools can do. Check the
-real operation, limit package access, and verify revocation at the provider
-separately.
+The consent page checks the pending URL and shows the requested permissions. A
+provider can present additional choices. Review its consent screen and check the
+actual operation with the intended account. Permission names alone cannot
+restrict tool discovery or prove what a tool does. Limit package access and
+verify revocation separately.
 
 ## OAuth flow
 
@@ -217,6 +203,47 @@ If a server's live identity lacks the owner org or authorizing person, the
 asks the user to reconnect instead of returning a new authorization URL. A
 [provider test](../../../packages/worker/src/mcp-client/client-id-metadata.node.test.ts)
 checks that this path leaves the stored grant intact.
+
+### Saved permission limits
+
+The workspace hub enforces two optional limits for the lifetime of a
+registration. The first deployment adds the hub methods alone. Confirm that
+deployment before connecting a caller to either method. See the
+[rollback procedure](../rollback.md#saved-mcp-permissions).
+
+- `addScopedServer` records the requested OAuth scopes. Where the provider
+  advertises them, the hub limits dynamic registration and the authorization URL
+  to that selection. A new grant must explicitly report a subset. A refresh can
+  narrow the grant or omit the scope field to retain the previous grant. An
+  invalid or broader response fails before the hub saves the token. Check the
+  grant at the provider if an exchange fails.
+- Only an authorization code exchange with a verified attempt and matching actor
+  can replace a grant. A reconnect can renew a token but cannot use an earlier
+  callback to broaden access. If the provider asks for an additional permission,
+  the existing grant and the new offer must cover the selection. The sealed
+  refresh record keeps the client, issuer when supplied and the latest approved
+  scopes together. A missing SDK token row can recover that grant without
+  guessing scopes or borrowing another client’s token.
+- `addToolLimitedServer` records exact, case-sensitive tool names. It can also
+  request an OAuth limit. The hub filters discovery and checks each call,
+  including calls from packages. A corrupt tool list permits no tools. New
+  provider tools stay hidden until explicitly selected on a new connection. Tool
+  names cannot restrict the arguments or side effects of an allowed tool.
+- A reconnect can replace the SDK connection for the same registration. Pending
+  calls recheck the registration and tool list before dispatch. Removing the
+  server and adding another under the same ID invalidates them. Registration
+  cannot overwrite a staged transfer. A failed registration drops its new limits
+  only when the SDK did not save a server row.
+- A hub status field set to `null` confirms no corresponding limit. An absent
+  field means the limit is unknown. Cold status cannot confirm a current grant.
+  Approving a sign-in or looking at a tool list alone cannot establish the
+  permissions the authorization server actually returned.
+
+Transfers include an explicit declaration of both limits alongside the stored
+values. The receiving hub verifies them before staging, on a repeated stage and
+before activation. An older export with no declaration requires a retry with a
+compatible sender. A transfer already staged before the first release can finish
+only if neither limit is present.
 
 ### Pre-registered OAuth clients
 

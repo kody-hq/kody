@@ -21,6 +21,7 @@ export function projectMcpReadSnapshot(
 			tools: server.tools,
 			oauthClientId: server.oauthClientId,
 			oauthScopes: server.oauthScopes,
+			allowedTools: server.allowedTools,
 		})),
 	}
 }
@@ -32,6 +33,10 @@ export function coldMcpReadSnapshot(
 	return {
 		servers: (snapshot?.servers ?? []).map((server) => ({
 			...server,
+			// A refresh may have narrowed the grant since the last observation.
+			...(server.oauthScopes
+				? { oauthScopes: { ...server.oauthScopes, granted: null } }
+				: {}),
 			state: 'unknown',
 			authorizationPending: false,
 		})),

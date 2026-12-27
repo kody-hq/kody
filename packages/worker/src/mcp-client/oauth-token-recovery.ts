@@ -12,7 +12,8 @@ const mcpOAuthRefreshGrantOmittedStoragePrefix =
 	'mcp-oauth-refresh-grant-omitted/'
 
 export type McpOAuthTokenPresence = {
-	oauthScopes?: McpOAuthScopeSummary
+	/** Undefined means unknown. Only null confirms no configured limit. */
+	oauthScopes?: McpOAuthScopeSummary | null
 	hasAccessToken: boolean
 	hasRefreshToken: boolean
 }

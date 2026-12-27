@@ -55,6 +55,24 @@ test('permission names are explicit, distinct, bounded and case sensitive', () =
 	}
 })
 
+test('a partial offer only completes a matching, previously approved selection', () => {
+	const limit = ['read', 'edit', 'create']
+	expect(
+		requestedMcpOAuthScope(limit, 'create offline_access', 'read edit'),
+	).toBe('read edit create')
+	for (const [offer, prior] of [
+		['edit create', undefined],
+		['edit', 'read'],
+		['edit publish', 'read create'],
+		['edit', 'read create publish'],
+		['', 'read edit create'],
+		['publish', 'read edit create'],
+	] as const)
+		expect(() => requestedMcpOAuthScope(limit, offer, prior)).toThrow(
+			McpOAuthFailedError,
+		)
+})
+
 test('summary contains only approved identifiers and never token fields or untrusted scope text', () => {
 	const requested = ['docs.read', 'docs.edit']
 	expect(

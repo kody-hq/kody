@@ -264,8 +264,10 @@ function PackageInviteLinksContent({
 						disabled={busy !== null}
 						variant="danger"
 						onClick={() => revoke(link.id)}
+						pending={busy === `revoke:${link.id}`}
+						pendingLabel="Revoking…"
 					>
-						{busy === `revoke:${link.id}` ? 'Revoking…' : 'Revoke'}
+						Revoke
 					</Button>
 				</span>
 			</li>
@@ -330,9 +332,11 @@ function PackageInviteLinksContent({
 						disabled={busy !== null}
 						data-testid="package-invite-link-create"
 						variant="primary"
+						pending={busy === 'create'}
+						pendingLabel="Creating…"
 					>
 						{renderIcon('link', { size: '1.05rem' })}
-						{busy === 'create' ? 'Creating…' : 'Create invite link'}
+						Create invite link
 					</Button>
 				</div>
 			</form>

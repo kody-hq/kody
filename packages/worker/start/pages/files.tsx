@@ -2898,12 +2898,10 @@ export function FilesPage({
 														onClick={() =>
 															void save(historical?.content ?? draft)
 														}
+														pending={saving}
+														pendingLabel="Saving…"
 													>
-														{saving
-															? 'Saving…'
-															: historical
-																? 'Restore version'
-																: 'Save'}
+														{historical ? 'Restore version' : 'Save'}
 													</Button>
 												)}
 										</WorkspaceHeader>

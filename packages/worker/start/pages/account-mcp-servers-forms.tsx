@@ -193,8 +193,10 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 					disabled={isMutating}
 					variant="primary"
 					mobileFullWidth
+					pending={isBusy}
+					pendingLabel="Adding..."
 				>
-					{isBusy ? 'Adding...' : 'Add server'}
+					Add server
 				</Button>
 			</div>
 		</form>

@@ -21,6 +21,7 @@ export function HostedMcpSetup(props: {
 	nameTaken: boolean
 	alternateName?: string
 	busy: boolean
+	checking?: boolean
 	error: string | null
 	onAdd: () => void
 }) {
@@ -36,9 +37,25 @@ export function HostedMcpSetup(props: {
 			<Stack gap="lg">
 				<div css={insetCardCss}>
 					<p css={descriptionCss}>{preset.description}</p>
+					{preset.oauthScopes ? (
+						<details>
+							<summary>Requested permissions</summary>
+							<ul>
+								{preset.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={mcpCodeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 					<code css={mcpCodeCss}>{preset.url}</code>
 				</div>
-				{existingHref ? (
+				{props.checking ? (
+					<p role="status" css={descriptionCss}>
+						Checking saved permissions…
+					</p>
+				) : existingHref ? (
 					<p css={descriptionCss}>
 						This server is already in your workspace. Open it to check access or
 						finish signing in.
@@ -75,7 +92,7 @@ export function HostedMcpSetup(props: {
 					</AccountManagementMessage>
 				) : null}
 				<Inline>
-					{existingHref ? (
+					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : props.nameTaken ? (
 						<Button
@@ -88,8 +105,14 @@ export function HostedMcpSetup(props: {
 							Choose another name
 						</Button>
 					) : (
-						<Button type="button" onClick={props.onAdd} disabled={props.busy}>
-							{props.busy ? 'Adding…' : 'Add server'}
+						<Button
+							type="button"
+							onClick={props.onAdd}
+							disabled={props.busy}
+							pending={props.busy}
+							pendingLabel="Adding…"
+						>
+							Add server
 						</Button>
 					)}
 					<Button

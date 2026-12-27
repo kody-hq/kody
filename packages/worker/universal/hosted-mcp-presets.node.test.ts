@@ -17,7 +17,13 @@ const custom = {
 	name: preset.name,
 	url: 'https://other.example/v1',
 }
-const saved = { id: 'saved', name: 'sales', url: preset.url }
+const saved = {
+	id: 'saved',
+	name: 'sales',
+	oauthScopes: null,
+	allowedTools: null,
+	url: preset.url,
+}
 
 test('server setup reads only the name and exact trimmed URL from the link', () => {
 	const url = 'https://mcp.example.com/custom?view=1&mode=2'
@@ -141,4 +147,27 @@ test('open an existing endpoint even under a different name and never replace a 
 		existingId: saved.id,
 		nameTaken: false,
 	})
+})
+
+test('unavailable permissions never prove a hosted server is unrestricted', () => {
+	const identified = { ...saved, name: preset.name }
+	for (const missing of [
+		{ oauthScopes: undefined, allowedTools: null },
+		{ oauthScopes: null, allowedTools: undefined },
+		{ oauthScopes: null, allowedTools: ['list'] },
+		{ oauthScopes: { requested: ['lists:read'] }, allowedTools: null },
+		{ oauthScopes: undefined, allowedTools: undefined },
+	]) {
+		expect(
+			resolveHostedMcpSetup(preset, preset, [{ ...identified, ...missing }]),
+		).toMatchObject({
+			existingId: null,
+			nameTaken: true,
+		})
+	}
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...identified, oauthScopes: null, allowedTools: null },
+		])?.existingId,
+	).toBe(saved.id)
 })

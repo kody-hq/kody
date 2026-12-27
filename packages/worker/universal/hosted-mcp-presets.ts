@@ -50,7 +50,8 @@ export function resolveHostedMcpSetup(
 		id: string
 		name: string
 		url: string
-		oauthScopes?: { requested: Array<string> }
+		oauthScopes?: { requested: Array<string> } | null
+		allowedTools?: Array<string> | null
 	}>,
 ) {
 	if (
@@ -61,13 +62,14 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	// An older connection at the same address might have a much wider grant.
-	// An unknown request must never count as a match for a limited listing.
 	const existing = servers.find(
 		(item) =>
 			item.url === preset.url &&
-			(!preset.oauthScopes ||
-				item.oauthScopes?.requested.join(' ') === preset.oauthScopes.join(' ')),
+			// Older hubs and unavailable status omit permission fields. Only
+			// explicit nulls establish an unrestricted saved connection.
+			item.allowedTools === null &&
+			item.oauthScopes !== undefined &&
+			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
 	)
 	const nameTaken =
 		!existing && servers.some((item) => item.name === preset.name)

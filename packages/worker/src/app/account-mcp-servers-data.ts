@@ -98,6 +98,10 @@ export async function loadAccountMcpServersData(input: {
 					}),
 					// A live view can report blocked sign-in even on a ready transport.
 					...(server ? {} : { state: 'unknown' }),
+					// Preserve explicit absence on website status. Public capability
+					// results keep their original optional fields.
+					oauthScopes: server?.oauthScopes,
+					allowedTools: server?.allowedTools,
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
 				},

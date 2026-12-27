@@ -201,8 +201,10 @@ export function OrgTeamInviteLinks({
 								disabled={busy !== null}
 								variant="danger"
 								onClick={() => void revokeLink(link.id)}
+								pending={busy === `revoke:${link.id}`}
+								pendingLabel="Revoking…"
 							>
-								{busy === `revoke:${link.id}` ? 'Revoking…' : 'Revoke'}
+								Revoke
 							</Button>
 						</li>
 					))}

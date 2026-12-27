@@ -112,8 +112,10 @@ function CheckSignIn({
 					size="sm"
 					disabled={status === 'checking'}
 					onClick={() => void confirm()}
+					pending={status === 'checking'}
+					pendingLabel="Checking…"
 				>
-					{status === 'checking' ? 'Checking…' : 'Check sign-in'}
+					Check sign-in
 				</Button>
 			) : null}
 			<Button

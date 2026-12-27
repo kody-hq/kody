@@ -439,8 +439,10 @@ function DeleteControls(props: {
 						size="sm"
 						disabled={busy}
 						onClick={() => void remove()}
+						pending={busy}
+						pendingLabel="Deleting…"
 					>
-						{busy ? 'Deleting…' : 'Delete permanently'}
+						Delete permanently
 					</Button>
 				</DialogActions>
 			</Dialog>

@@ -105,8 +105,10 @@ export function WorkspacePageTemplateDialog({
 						size="sm"
 						type="submit"
 						disabled={busy || !source || !name.trim()}
+						pending={busy}
+						pendingLabel="Creating…"
 					>
-						{busy ? 'Creating…' : 'Create page'}
+						Create page
 					</Button>
 				</div>
 			</form>

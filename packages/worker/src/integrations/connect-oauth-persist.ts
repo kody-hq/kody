@@ -297,7 +297,7 @@ export async function persistConnectOauthTokens(
 					})
 		},
 	}).finally(async () => {
-		// The grant can commit before the service reads back the saved config.
+		// Only a confirmed grant and its audit can publish success.
 		// Device sign-ins deliver from their durable receipt on either path.
 		if (!committedId || input.deviceCompletionKey) return
 		const connected = await getJoinedIntegration({

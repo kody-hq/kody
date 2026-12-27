@@ -218,8 +218,10 @@ export function AccountDeletePanel() {
 									disabled={!canSubmit}
 									data-testid="delete-account-confirm"
 									variant="danger"
+									pending={isDeleting}
+									pendingLabel="Deleting…"
 								>
-									{isDeleting ? 'Deleting…' : 'Delete account'}
+									Delete account
 								</Button>
 							</div>
 						</form>

@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { xyChartDefaults } from '../charts/xy-chart-defaults.ts'
-import { Table } from '../components/table.tsx'
+import { Table, TableScroller } from '../components/table.tsx'
 import { tooltipRows } from '../charts/tooltip-content.ts'
 import { useMemo } from 'react'
 import { useRouter } from '@tanstack/react-router'
@@ -92,26 +92,28 @@ export function ExecutionHistoryChart({
 			/>
 			<details css={detailsCss}>
 				<summary>Daily values</summary>
-				<Table>
-					<thead>
-						<tr>
-							<th scope="col">Date (UTC)</th>
-							<th scope="col">Success</th>
-							<th scope="col">Error</th>
-							<th scope="col">Running</th>
-						</tr>
-					</thead>
-					<tbody>
-						{days.map((day) => (
-							<tr key={day.day}>
-								<th scope="row">{day.day}</th>
-								<td>{day.success}</td>
-								<td>{day.error}</td>
-								<td>{day.running}</td>
+				<TableScroller aria-label="Daily values">
+					<Table aria-label="Daily values">
+						<thead>
+							<tr>
+								<th scope="col">Date (UTC)</th>
+								<th scope="col">Success</th>
+								<th scope="col">Error</th>
+								<th scope="col">Running</th>
 							</tr>
-						))}
-					</tbody>
-				</Table>
+						</thead>
+						<tbody>
+							{days.map((day) => (
+								<tr key={day.day}>
+									<th scope="row">{day.day}</th>
+									<td>{day.success}</td>
+									<td>{day.error}</td>
+									<td>{day.running}</td>
+								</tr>
+							))}
+						</tbody>
+					</Table>
+				</TableScroller>
 			</details>
 		</>
 	)

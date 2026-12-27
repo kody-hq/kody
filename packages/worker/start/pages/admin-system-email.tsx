@@ -545,12 +545,12 @@ export function AdminSystemEmailPage({
 														onClick={() =>
 															void deleteMessage(selectedMessage.id)
 														}
+														pending={mutation.isPending}
+														pendingLabel="Deleting…"
 													>
-														{mutation.isPending
-															? 'Deleting…'
-															: armedId === selectedMessage.id
-																? 'Confirm delete'
-																: 'Delete'}
+														{armedId === selectedMessage.id
+															? 'Confirm delete'
+															: 'Delete'}
 													</Button>
 												</div>
 											</div>
@@ -578,10 +578,10 @@ export function AdminSystemEmailPage({
 														variant="secondary"
 														disabled={pending}
 														onClick={() => void blockSender(selectedMessage.id)}
+														pending={blockMutation.isPending}
+														pendingLabel="Blocking…"
 													>
-														{blockMutation.isPending
-															? 'Blocking…'
-															: 'Block sender'}
+														Block sender
 													</Button>
 													<Button
 														type="button"

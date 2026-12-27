@@ -374,9 +374,11 @@ function OrgTeamsContent({
 								type="submit"
 								disabled={pending || createSlug.trim().length === 0}
 								variant="primary"
+								pending={createMutation.isPending}
+								pendingLabel="Creating…"
 							>
 								{renderIcon('plus', { size: '1.05rem' })}
-								{createMutation.isPending ? 'Creating…' : 'Create team'}
+								Create team
 							</Button>
 						</div>
 					</form>

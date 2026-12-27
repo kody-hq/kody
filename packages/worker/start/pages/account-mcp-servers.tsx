@@ -129,7 +129,11 @@ export function AccountMcpServersPage({
 	})
 	const statusPending = statusQuery.isPending && Boolean(orgSlug)
 	const servers = useMemo(() => {
-		const details = statusQuery.data?.payload.servers
+		// React Query can keep the previous data after a failed refresh.
+		// Never offer a saved server on the strength of that stale result.
+		const details = statusQuery.isError
+			? undefined
+			: statusQuery.data?.payload.servers
 		if (!details) return payload.servers
 		const byId = new Map(details.map((server) => [server.id, server]))
 		return payload.servers.map((server) => {
@@ -143,6 +147,7 @@ export function AccountMcpServersPage({
 				error,
 				hasRefreshToken,
 				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -156,12 +161,13 @@ export function AccountMcpServersPage({
 				error,
 				hasRefreshToken,
 				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
 			}
 		})
-	}, [payload.servers, statusQuery.data])
+	}, [payload.servers, statusQuery.data, statusQuery.isError])
 	usePageCommands(
 		actionState === 'busy'
 			? []
@@ -454,9 +460,9 @@ export function AccountMcpServersPage({
 					}
 					nameTaken={nameTaken}
 					alternateName={alternateName}
-					busy={
-						isMutating ||
-						Boolean(preset.oauthScopes && servers.length && statusPending)
+					busy={isMutating}
+					checking={
+						statusPending && servers.some((item) => item.url === preset.url)
 					}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>

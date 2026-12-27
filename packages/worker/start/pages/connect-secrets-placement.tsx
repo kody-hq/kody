@@ -461,13 +461,13 @@ export function ConnectSecretsPlacementApproval({
 								variant="primary"
 								size="md"
 								data-testid="connect-secrets-placement-approve"
+								pending={submitting}
+								pendingLabel="Allowing…"
 							>
-								{submitting
-									? 'Allowing…'
-									: approveLabel({
-											parts: pendingParts,
-											hostCount: pendingHosts.length,
-										})}
+								{approveLabel({
+									parts: pendingParts,
+									hostCount: pendingHosts.length,
+								})}
 							</Button>
 							<Button
 								type="button"

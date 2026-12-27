@@ -148,8 +148,10 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 							onTriage({ classification: 'accepted' })
 						}}
 						variant="secondary"
+						pending={classifyState === 'saving'}
+						pendingLabel="Updating…"
 					>
-						{classifyState === 'saving' ? 'Updating…' : 'Not spam'}
+						Not spam
 					</Button>
 				) : null}
 				{selectedMessage.direction === 'inbound' &&
@@ -161,8 +163,10 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 							onTriage({ classification: 'spam' })
 						}}
 						variant="danger"
+						pending={classifyState === 'saving'}
+						pendingLabel="Updating…"
 					>
-						{classifyState === 'saving' ? 'Updating…' : 'Mark as spam'}
+						Mark as spam
 					</Button>
 				) : null}
 				{selectedMessage.direction === 'inbound' ? (
@@ -196,12 +200,10 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						if (deleteArmed) onDelete()
 						else onDeleteArm()
 					}}
+					pending={deleteState === 'deleting'}
+					pendingLabel="Deleting…"
 				>
-					{deleteState === 'deleting'
-						? 'Deleting…'
-						: deleteArmed
-							? 'Confirm delete'
-							: 'Delete'}
+					{deleteArmed ? 'Confirm delete' : 'Delete'}
 				</Button>
 			</div>
 			{blockOffer &&
@@ -232,8 +234,10 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						disabled={isMutating}
 						onClick={onBlockSender}
 						variant="secondary"
+						pending={blockState === 'blocking'}
+						pendingLabel="Blocking…"
 					>
-						{blockState === 'blocking' ? 'Blocking…' : 'Block sender'}
+						Block sender
 					</Button>
 					<Button
 						type="button"
