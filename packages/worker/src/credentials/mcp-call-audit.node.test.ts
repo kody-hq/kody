@@ -212,7 +212,9 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 			(error: unknown) => error,
 		)
 
-	expect(result.content).toEqual([{ type: 'text', text: resultSentinel }])
+	expect((result as { content?: unknown }).content).toEqual([
+		{ type: 'text', text: resultSentinel },
+	])
 	expect(thrown).toBe(protocol)
 	expect(hub.calls.map((call) => call.args)).toEqual([args, args])
 	expect(scheduledAudits).toHaveLength(3)

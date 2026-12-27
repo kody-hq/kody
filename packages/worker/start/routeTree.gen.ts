@@ -346,6 +346,7 @@ import { Route as AppAtChar123usernameChar125KodyIdTreeRefSplatRouteImport } fro
 import { Route as AppAccountPackagesPackageIdFilesSplatRouteImport } from './routes/_app.account_.packages.$packageId.files.$'
 import { Route as AppAccountSecretsPackagePackageIdSecretNameRouteImport } from './routes/_app.account_.secrets_.package.$packageId.$secretName'
 import { Route as AppAccountSecretsSessionSessionIdSecretNameRouteImport } from './routes/_app.account_.secrets_.session.$sessionId.$secretName'
+import { Route as AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRouteImport } from './routes/_app.@{$orgSlug}_.-.mcp-servers_.$serverId_.input.$inputId'
 import { Route as AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.package.$packageId.$secretName'
 import { Route as AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.session.$sessionId.$secretName'
 
@@ -2204,6 +2205,12 @@ const AppAccountSecretsSessionSessionIdSecretNameRoute =
     path: '/account/secrets/session/$sessionId/$secretName',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute =
+  AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRouteImport.update({
+    id: '/@{$orgSlug}_/-/mcp-servers_/$serverId_/input/$inputId',
+    path: '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute =
   AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRouteImport.update(
     {
@@ -2558,6 +2565,7 @@ export interface FileRoutesByFullPath {
   '/account/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
   '/account/secrets/package/$packageId/$secretName': typeof AppAccountSecretsPackagePackageIdSecretNameRoute
   '/account/secrets/session/$sessionId/$secretName': typeof AppAccountSecretsSessionSessionIdSecretNameRoute
+  '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId': typeof AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute
   '/@{$orgSlug}/-/secrets/package/$packageId/$secretName': typeof AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute
   '/@{$orgSlug}/-/secrets/session/$sessionId/$secretName': typeof AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute
 }
@@ -2897,6 +2905,7 @@ export interface FileRoutesByTo {
   '/account/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
   '/account/secrets/package/$packageId/$secretName': typeof AppAccountSecretsPackagePackageIdSecretNameRoute
   '/account/secrets/session/$sessionId/$secretName': typeof AppAccountSecretsSessionSessionIdSecretNameRoute
+  '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId': typeof AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute
   '/@{$orgSlug}/-/secrets/package/$packageId/$secretName': typeof AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute
   '/@{$orgSlug}/-/secrets/session/$sessionId/$secretName': typeof AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute
 }
@@ -3239,6 +3248,7 @@ export interface FileRoutesById {
   '/_app/account_/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
   '/_app/account_/secrets_/package/$packageId/$secretName': typeof AppAccountSecretsPackagePackageIdSecretNameRoute
   '/_app/account_/secrets_/session/$sessionId/$secretName': typeof AppAccountSecretsSessionSessionIdSecretNameRoute
+  '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/input/$inputId': typeof AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute
   '/_app/@{$orgSlug}_/-/secrets_/package/$packageId/$secretName': typeof AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute
   '/_app/@{$orgSlug}_/-/secrets_/session/$sessionId/$secretName': typeof AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute
 }
@@ -3581,6 +3591,7 @@ export interface FileRouteTypes {
     | '/account/packages/$packageId/files/$'
     | '/account/secrets/package/$packageId/$secretName'
     | '/account/secrets/session/$sessionId/$secretName'
+    | '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId'
     | '/@{$orgSlug}/-/secrets/package/$packageId/$secretName'
     | '/@{$orgSlug}/-/secrets/session/$sessionId/$secretName'
   fileRoutesByTo: FileRoutesByTo
@@ -3920,6 +3931,7 @@ export interface FileRouteTypes {
     | '/account/packages/$packageId/files/$'
     | '/account/secrets/package/$packageId/$secretName'
     | '/account/secrets/session/$sessionId/$secretName'
+    | '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId'
     | '/@{$orgSlug}/-/secrets/package/$packageId/$secretName'
     | '/@{$orgSlug}/-/secrets/session/$sessionId/$secretName'
   id:
@@ -4261,6 +4273,7 @@ export interface FileRouteTypes {
     | '/_app/account_/packages/$packageId/files/$'
     | '/_app/account_/secrets_/package/$packageId/$secretName'
     | '/_app/account_/secrets_/session/$sessionId/$secretName'
+    | '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/input/$inputId'
     | '/_app/@{$orgSlug}_/-/secrets_/package/$packageId/$secretName'
     | '/_app/@{$orgSlug}_/-/secrets_/session/$sessionId/$secretName'
   fileRoutesById: FileRoutesById
@@ -6791,6 +6804,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccountSecretsSessionSessionIdSecretNameRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/input/$inputId': {
+      id: '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/input/$inputId'
+      path: '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId'
+      fullPath: '/@{$orgSlug}/-/mcp-servers/$serverId/input/$inputId'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$orgSlug}_/-/secrets_/package/$packageId/$secretName': {
       id: '/_app/@{$orgSlug}_/-/secrets_/package/$packageId/$secretName'
       path: '/@{$orgSlug}/-/secrets/package/$packageId/$secretName'
@@ -6990,6 +7010,7 @@ interface AppRouteChildren {
   AppAtChar123usernameChar125KodyIdTreeRefSplatRoute: typeof AppAtChar123usernameChar125KodyIdTreeRefSplatRoute
   AppAccountSecretsPackagePackageIdSecretNameRoute: typeof AppAccountSecretsPackagePackageIdSecretNameRoute
   AppAccountSecretsSessionSessionIdSecretNameRoute: typeof AppAccountSecretsSessionSessionIdSecretNameRoute
+  AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute: typeof AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute
   AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute: typeof AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute
   AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute: typeof AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute
 }
@@ -7240,6 +7261,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAccountSecretsPackagePackageIdSecretNameRoute,
   AppAccountSecretsSessionSessionIdSecretNameRoute:
     AppAccountSecretsSessionSessionIdSecretNameRoute,
+  AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute:
+    AppAtChar123orgSlugChar125McpServersServerIdInputInputIdRoute,
   AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute:
     AppAtChar123orgSlugChar125SecretsPackagePackageIdSecretNameRoute,
   AppAtChar123orgSlugChar125SecretsSessionSessionIdSecretNameRoute:

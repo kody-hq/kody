@@ -2452,6 +2452,17 @@ export type McpServerAuthorizeLoaderData = {
 	error: string | null
 }
 
+/** The page a remote MCP server sends a person to when it needs a URL visit. */
+export type McpServerInputLoaderData = {
+	ok: true
+	orgSlug: string
+	serverId: string
+	serverName: string
+	serverHref: string
+	/** Null when the request expired or was already answered. */
+	target: { url: string; host: string; message: string } | null
+}
+
 /**
  * Continue on the MCP server consent page. The CSP keeps `form-action` on
  * 'self', so the browser cannot follow a form redirect to the provider: the
