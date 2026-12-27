@@ -1,4 +1,11 @@
-import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	kodyMcpServerOperationDispatchName,
+	kodyMcpUnlistedToolDispatchName,
+} from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	kodyMcpServerNamespaceNames,
+	kodyMcpServerNamespacesSource,
+} from '#mcp/kody-mcp-server-namespaces.ts'
 
 // Static factory source for dynamic execute modules. Do not serialize bundled
 // functions with Function.prototype.toString() here — production wrangler/esbuild
@@ -59,10 +66,28 @@ export const kodyRemoteProxyFactorySource = [
 	'      },',
 	'    );',
 	'',
+	'  const createServerNamespaces = ' + kodyMcpServerNamespacesSource + ';',
+	'  const operate = (server) => async (operation) =>',
+	'    await input.callTool(' +
+		JSON.stringify(kodyMcpServerOperationDispatchName) +
+		', { server, operation });',
+	'',
 	'  const createCapabilityProxy = (entry, entryName) =>',
 	'    createReflectingProxy(',
 	'      entry.capabilities.map((capability) => capability.name),',
 	'      (capabilityName) => {',
+	'        if (capabilityName.startsWith("$")) {',
+	'          const namespace = createServerNamespaces(operate(entryName))[capabilityName];',
+	'          if (!namespace) {',
+	'            throw new Error(',
+	'              "Unknown " + entityLabel + " namespace \\"" + capabilityName + "\\". Available: " +',
+	'                formatNames(' +
+		JSON.stringify(kodyMcpServerNamespaceNames) +
+		') + ".",',
+	'            );',
+	'          }',
+	'          return namespace;',
+	'        }',
 	'        const capability = entry.capabilitiesByName.get(capabilityName);',
 	'        if (!capability) {',
 	'          if (!entry.status.connected) {',
@@ -79,9 +104,23 @@ export const kodyRemoteProxyFactorySource = [
 	'              args,',
 	'            });',
 	'        }',
-	'        return async (args) => {',
+	'        return async (args, options) => {',
 	'          if (!entry.status.connected || entry.status.toolCount === 0) {',
 	'            throw new Error(entry.status.unavailableMessage);',
+	'          }',
+	'          // Answering a request for input repeats the call with the',
+	'          // token Kody returned.',
+	'          if (',
+	'            typeof options === "object" && options !== null &&',
+	'            ("resume" in options || "responses" in options)',
+	'          ) {',
+	'            return await operate(entryName)({',
+	'              type: "tools.call",',
+	'              tool: capabilityName,',
+	'              args: args ?? {},',
+	'              resume: options.resume,',
+	'              responses: options.responses,',
+	'            });',
 	'          }',
 	'          return await input.callTool(capability.dispatchName, args);',
 	'        };',

@@ -744,6 +744,36 @@ export async function buildKodyToolContext(
 			if (!server) {
 				throw new McpCallerError(`Unknown MCP server "${call.server}".`)
 			}
+			let operation = call.operation
+			if (operation.type === 'tools.call') {
+				// The sandbox knows the tool by its slugged name only.
+				const slug = (operation as { tool?: unknown }).tool
+				const toolName =
+					typeof slug === 'string'
+						? capabilityMap[`mcp:${server.name}:${slug}`]?.mcpServer
+								?.mcpToolName
+						: undefined
+				if (!toolName) {
+					throw new McpCallerError(
+						formatUnknownMcpToolMessage({
+							server: server.name,
+							tool: String(slug),
+							available: server.capabilities.map((entry) => entry.name),
+						}),
+					)
+				}
+				const args = (operation as { args?: unknown }).args
+				operation = {
+					type: 'tools.call',
+					toolName,
+					args:
+						args && typeof args === 'object' && !Array.isArray(args)
+							? (args as Record<string, unknown>)
+							: {},
+					resume: operation.resume,
+					responses: operation.responses,
+				}
+			}
 			const { runMcpServerOperation } =
 				await import('#mcp/capabilities/mcp-server/index.ts')
 			return await runMcpServerOperation(
@@ -756,7 +786,7 @@ export async function buildKodyToolContext(
 						: {}),
 				},
 				{ serverId: server.serverId, name: server.name },
-				call.operation,
+				operation,
 			)
 		}
 	}

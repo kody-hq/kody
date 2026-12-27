@@ -1,4 +1,12 @@
-import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	kodyMcpServerOperationDispatchName,
+	kodyMcpUnlistedToolDispatchName,
+} from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	createKodyMcpServerNamespaces,
+	isMcpResumeOptions,
+	kodyMcpServerNamespaceNames,
+} from '#mcp/kody-mcp-server-namespaces.ts'
 import {
 	captureReportedCallerSource,
 	reportedCallerHeader,
@@ -700,6 +708,13 @@ export function createKodyRemoteProxy(input: {
 			},
 		)
 
+	const operate =
+		(server: string) => async (operation: Record<string, unknown>) =>
+			await input.callTool(kodyMcpServerOperationDispatchName, {
+				server,
+				operation,
+			})
+
 	const createCapabilityProxy = (
 		connector: ConnectorEntry,
 		connectorName: string,
@@ -707,6 +722,20 @@ export function createKodyRemoteProxy(input: {
 		createReflectingProxy(
 			connector.capabilities.map((capability) => capability.name),
 			(capabilityName) => {
+				if (capabilityName.startsWith('$')) {
+					const namespace = (
+						createKodyMcpServerNamespaces(operate(connectorName)) as Record<
+							string,
+							unknown
+						>
+					)[capabilityName]
+					if (!namespace) {
+						throw new Error(
+							`Unknown ${entityLabel} namespace "${capabilityName}". Available: ${formatNames([...kodyMcpServerNamespaceNames])}.`,
+						)
+					}
+					return namespace
+				}
 				const capability = connector.capabilitiesByName.get(capabilityName)
 				if (!capability) {
 					if (!connector.status.connected) {
@@ -721,9 +750,20 @@ export function createKodyRemoteProxy(input: {
 							args,
 						})
 				}
-				return async (args: unknown) => {
+				return async (args: unknown, options?: unknown) => {
 					if (!connector.status.connected || connector.status.toolCount === 0) {
 						throw new Error(connector.status.unavailableMessage)
+					}
+					// Answering a request for input repeats the call with the
+					// token Kody returned.
+					if (isMcpResumeOptions(options)) {
+						return await operate(connectorName)({
+							type: 'tools.call',
+							tool: capabilityName,
+							args: args ?? {},
+							resume: options.resume,
+							responses: options.responses,
+						})
 					}
 					return await input.callTool(capability.dispatchName, args)
 				}
