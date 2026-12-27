@@ -69,6 +69,7 @@ export function resolveHostedMcpSetup(
 		oauthScopes?: { requested: Array<string> } | null
 		allowedTools?: Array<string> | null
 	}>,
+	options?: { statusUnavailable: boolean },
 ) {
 	if (
 		!preset ||
@@ -82,6 +83,7 @@ export function resolveHostedMcpSetup(
 	// A custom server can have the same URL and editable provider label.
 	const existing = servers.find(
 		(item) =>
+			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
 			// Older hubs and unavailable status omit permission fields. Only
