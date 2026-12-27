@@ -126,14 +126,30 @@ export function OrgMembersInviteLinks({
 
 	const roleSelectRef = useCallback((node: HTMLSelectElement | null) => {
 		if (!node || pendingFocusRef.current !== 'role') return
-		pendingFocusRef.current = null
 		node.focus()
+		let cancelled = false
+		queueMicrotask(() => {
+			if (!cancelled && pendingFocusRef.current === 'role') {
+				pendingFocusRef.current = null
+			}
+		})
+		return () => {
+			cancelled = true
+		}
 	}, [])
 
 	const openCreateButtonRef = useCallback((node: HTMLButtonElement | null) => {
 		if (!node || pendingFocusRef.current !== 'open-create') return
-		pendingFocusRef.current = null
 		node.focus()
+		let cancelled = false
+		queueMicrotask(() => {
+			if (!cancelled && pendingFocusRef.current === 'open-create') {
+				pendingFocusRef.current = null
+			}
+		})
+		return () => {
+			cancelled = true
+		}
 	}, [])
 
 	function resetFormFields() {

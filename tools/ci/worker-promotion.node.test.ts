@@ -414,7 +414,45 @@ test('rollback before origin promotion omits the origin device notification reco
 		expect((failure as AggregateError).message).not.toContain(
 			oauthDeliveryRollbackRunbookUrl,
 		)
-		expect(() => readFileSync(summaryPath, 'utf8')).toThrow()
+		expect(() => readFileSync(summaryPath, 'utf8')).toThrow(/ENOENT/)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('failed origin rollback reports the failed restore instead of claiming origin was restored', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'worker-promotion-summary-'))
+	const summaryPath = join(dir, 'summary.md')
+	const timestamps = [
+		new Date('2026-12-27T12:00:00.000Z'),
+		new Date('2026-12-27T12:01:30.000Z'),
+	]
+	let index = 0
+	const { operations } = fixture({
+		async probe(phase) {
+			if (phase === 'after') throw new Error('broken package')
+		},
+		async promote(worker, version) {
+			if (worker === 'origin' && version === 'o1') {
+				throw new Error('origin restore failed')
+			}
+		},
+		now: () => timestamps[index++]!,
+		summaryPath,
+	})
+	try {
+		const failure = await runWorkerPromotion(operations).catch(
+			(error: unknown) => error,
+		)
+		expect(failure).toBeInstanceOf(AggregateError)
+		const message = (failure as AggregateError).message
+		expect(message).toContain('restore of origin version o1 failed')
+		expect(message).not.toContain('restored origin version')
+		expect(message).toContain(oauthDeliveryRollbackRunbookUrl)
+		const summary = readFileSync(summaryPath, 'utf8')
+		expect(summary).toContain('Origin restore attempt failed at')
+		expect(summary).not.toContain('Restored origin version')
+		expect(summary).toContain(oauthDeliveryRollbackRunbookUrl)
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}

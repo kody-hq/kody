@@ -24,9 +24,13 @@ function formatOriginRollbackRecoveryNotice(input: {
 	windowStart: Date
 	windowEnd: Date
 	restoredVersion: string
+	restored: boolean
 }) {
+	const status = input.restored
+		? `candidate window ${input.windowStart.toISOString()} to ${input.windowEnd.toISOString()}, restored origin version ${input.restoredVersion}.`
+		: `candidate origin promoted at ${input.windowStart.toISOString()}, restore of origin version ${input.restoredVersion} failed at ${input.windowEnd.toISOString()} (candidate origin may still be live).`
 	return [
-		`Origin rollback recovery check: candidate window ${input.windowStart.toISOString()} to ${input.windowEnd.toISOString()}, restored origin version ${input.restoredVersion}.`,
+		`Origin rollback recovery check: ${status}`,
 		`Older origin versions cannot resume pending device sign-in notifications; run the OAuth delivery checks in ${oauthDeliveryRollbackRunbookUrl}.`,
 	].join(' ')
 }
@@ -35,12 +39,21 @@ function formatOriginRollbackSummaryMarkdown(input: {
 	windowStart: Date
 	windowEnd: Date
 	restoredVersion: string
+	restored: boolean
 }) {
+	const statusLines = input.restored
+		? [
+				`- Candidate origin window: \`${input.windowStart.toISOString()}\` to \`${input.windowEnd.toISOString()}\``,
+				`- Restored origin version: \`${input.restoredVersion}\``,
+			]
+		: [
+				`- Candidate origin promoted at: \`${input.windowStart.toISOString()}\``,
+				`- Origin restore attempt failed at: \`${input.windowEnd.toISOString()}\` (target version \`${input.restoredVersion}\`; candidate origin may still be live)`,
+			]
 	return [
 		'### Automatic Worker rollback: check OAuth device notification delivery',
 		'',
-		`- Candidate origin window: \`${input.windowStart.toISOString()}\` to \`${input.windowEnd.toISOString()}\``,
-		`- Restored origin version: \`${input.restoredVersion}\``,
+		...statusLines,
 		`- Runbook: [OAuth delivery and scope reports](${oauthDeliveryRollbackRunbookUrl})`,
 		'',
 		'An older origin version cannot resume pending device sign-in notifications. Run the time-sensitive OAuth delivery checks from the rollback runbook.',
@@ -118,26 +131,29 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 			repairs.push(freezeError)
 		}
 		let restoring = false
-		let originRestoredAt: Date | null = null
+		let originRestoreAttemptedAt: Date | null = null
+		let originRestoreSucceeded = false
 		for (const worker of releaseWorkers) {
 			if (!attempted.includes(worker)) continue
 			try {
 				if (restoring) await pause(standardPauseMs)
 				restoring = true
 				await operations.promote(worker, starting[worker])
+				if (worker === 'origin') originRestoreSucceeded = true
 			} catch (rollbackError) {
 				repairs.push(rollbackError)
 			} finally {
-				if (worker === 'origin') originRestoredAt = now()
+				if (worker === 'origin') originRestoreAttemptedAt = now()
 			}
 		}
 		let message =
 			'Worker promotion did not pass; freeze and rollback attempted.'
-		if (originPromotedAt && originRestoredAt) {
+		if (originPromotedAt && originRestoreAttemptedAt) {
 			const recovery = {
 				windowStart: originPromotedAt,
-				windowEnd: originRestoredAt,
+				windowEnd: originRestoreAttemptedAt,
 				restoredVersion: starting.origin,
+				restored: originRestoreSucceeded,
 			}
 			const notice = formatOriginRollbackRecoveryNotice(recovery)
 			message = `${message} ${notice}`
@@ -147,8 +163,12 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 						summaryPath,
 						formatOriginRollbackSummaryMarkdown(recovery),
 					)
-				} catch {
-					// Never mask the rollback failure if step summary writing fails.
+				} catch (summaryError) {
+					// Never mask the rollback failure, but log the lost summary notice.
+					console.error(
+						`Failed to append OAuth rollback recovery summary to ${summaryPath}:`,
+						summaryError,
+					)
 				}
 			}
 		}
