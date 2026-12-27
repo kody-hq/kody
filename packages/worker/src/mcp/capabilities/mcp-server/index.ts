@@ -1,9 +1,9 @@
 import { isMcpCallEnvelope } from '#worker/mcp-client/call-envelope.ts'
 import type { McpServerOperation } from '#worker/mcp-client/hub-operations.ts'
-import {
-	type CapabilityContext,
-	type Capability,
-	type DomainSpec,
+import type {
+	CapabilityContext,
+	Capability,
+	DomainSpec,
 } from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
