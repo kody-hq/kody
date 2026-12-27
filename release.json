@@ -1,9 +1,9 @@
 {
-	"commit": "e601fc89d9d6e5b6f45daac5bfc439967726de7c",
+	"commit": "6d91c1b82eba234427d0051ee6ca56facca07a24",
 	"versions": {
-		"platform": "baa7f6c9-8bfb-49d7-b39a-b8fb5e50bb17",
-		"runtime": "d9e25269-6283-4447-8993-c580ae64376d",
-		"origin": "cdff10ea-0e09-4e7c-bcdc-cc1657e6d2e8"
+		"platform": "34bb56a1-413a-4713-8cf9-ec7bf49e84e3",
+		"runtime": "2e4083c2-193c-48e5-b786-5c423ed5f3c3",
+		"origin": "6252221c-ead3-4e50-8547-86e385acbaba"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "e4c7109a8a619378ba17996bf59e3be4cd8c7ebd:0542-mcp-server-exposure.sql",
