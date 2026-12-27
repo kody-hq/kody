@@ -900,6 +900,43 @@ test('scoped refresh recovery keeps the current grant when the SDK blob is missi
 	})
 })
 
+test('an access-only SDK row recovers only its own scoped refresh token on read and save', async () => {
+	const { storage, values } = createMemoryStorage()
+	values.set(mcpOAuthScopeLimitKey('server-home'), ['read', 'edit'])
+	const grant = {
+		...bearer('current'),
+		issuer: 'https://auth.example',
+		scope: 'read',
+	}
+	values.set(tokenKey, { ...grant, scope: 'read edit' })
+	const saved = { ...grant, refresh_token: 'rotation' }
+	await makeProvider(storage, 'client-1').saveTokens(saved)
+	const sidecar = values.get(refreshKey)
+	const restored = makeProvider(storage, 'client-1')
+	values.set(tokenKey, grant)
+	expect(await restored.tokens()).toEqual(saved)
+	for (const change of [
+		{ clientId: 'other-client' },
+		{ issuer: 'https://other.example' },
+		{ scope: 'read edit' },
+		{ scope: undefined },
+		{ accessTokenHash: undefined },
+	]) {
+		values.set(refreshKey, { ...(sidecar as object), ...change })
+		expect(await restored.tokens()).toEqual(grant)
+	}
+	values.set(refreshKey, sidecar)
+	// A new account can grant the very same permissions to the same client.
+	const other = { ...grant, access_token: 'different' }
+	values.set(tokenKey, other)
+	expect(await restored.tokens()).toEqual(other)
+	values.set(tokenKey, { ...grant, refresh_token: 'newer' })
+	expect(await restored.tokens()).toMatchObject({ refresh_token: 'newer' })
+	values.set(tokenKey, grant)
+	await restored.saveTokens({ ...bearer('renewed'), issuer: grant.issuer })
+	expect(values.get(tokenKey)).toEqual({ ...saved, access_token: 'renewed' })
+})
+
 test('scoped recovery uses a matching stored client even on a direct read failure, never an unrelated sibling', async () => {
 	const { storage, values } = createMemoryStorage()
 	values.set(mcpOAuthScopeLimitKey('server-home'), ['read', 'edit'])
