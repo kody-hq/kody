@@ -180,7 +180,8 @@ carries `id`, `kind`, `name`, `scope`, `provider`, `description`, `hosts`,
 `{ ok: true, credentials }`.
 
 - MCP servers list as `kind: 'mcp'`, `hosts: [<server hostname>]`, `mcp.url`;
-  `status` is stored state, not a live probe.
+  `status` reflects saved settings. For `ok`, the inventory shows **Enabled**.
+  Open **Manage server** to check live access and available tools.
 - Session-scoped Keys are hidden; `personal` rows are only the viewer's own
   grants to this org.
 - Org binding: a same-origin fetch from an `/@slug/-/…` page binds that org

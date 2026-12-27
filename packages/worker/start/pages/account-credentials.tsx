@@ -453,7 +453,7 @@ export function AccountCredentialsRoute({
 					owner: scopeLabel(credential),
 					site,
 					access,
-					status: credentialStatusLabel(credential.status),
+					status: credentialStatusLabel(credential),
 				},
 				cells: {
 					name: (

@@ -63,6 +63,7 @@ import {
 import {
 	renderApprovalCard,
 	renderIntegrationsPlatformCatalog,
+	renderIntegrationCatalogs,
 	renderIntegrationsSetupSections,
 	renderRecordNotFound,
 } from './account-integrations-sections.tsx'
@@ -601,7 +602,9 @@ export function AccountIntegrationsPage({
 						minBlockSize="1px"
 						placeholder={null}
 					>
-						{(items) => renderIntegrationsPlatformCatalog(items, search)}
+						{({ apps, hosted }) =>
+							renderIntegrationCatalogs(apps, hosted, search, orgSlug)
+						}
 					</PageSection>
 				) : (
 					renderIntegrationsPlatformCatalog(platformCatalog, search)
