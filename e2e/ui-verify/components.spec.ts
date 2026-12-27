@@ -58,7 +58,12 @@ test('the workspace layout gives apps the full phone screen and restores navigat
 test('phone tabs follow workspace membership and the app menu works by keyboard', async ({
 	page,
 }) => {
-	await page.goto('/dev/ui#mobile-app-tabs')
+	const response = await page.goto('/dev/ui#mobile-app-tabs')
+	const html = await response?.text()
+	// The gallery previews the native tabs, but the server must not render
+	// a selected tab that can go stale before the lazy module hydrates.
+	expect(html).toContain('data-ui-gallery-section="mobile-app-tabs"')
+	expect(html).not.toMatch(/<nav\b[^>]*\bdata-app-tabs\b/)
 	await waitForClientHydration(page)
 	const tabs = page.locator(
 		'[data-ui-gallery-section="mobile-app-tabs"] [data-app-tabs]',

@@ -137,6 +137,12 @@ export const accountOperatorOwnedD1Surfaces = [
 		table: 'platform_hosted_mcp',
 		surface: 'platform_hosted_mcp',
 		reason:
+			'Platform-owned directory for older deployments. It contains public connection metadata and no workspace credentials.',
+	},
+	{
+		table: 'platform_hosted_mcp_choices',
+		surface: 'platform_hosted_mcp_choices',
+		reason:
 			'Platform-owned directory of hosted MCP servers. Workspace connections and credentials have separate account export and deletion targets.',
 	},
 	{

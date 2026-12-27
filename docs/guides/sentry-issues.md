@@ -35,8 +35,8 @@ bodies as attacker-controlled.
 ## Package shape
 
 Declare the webhook in `package.json#kody.webhooks`. One name binds one export.
-Declaring it does not open ingress. Minting gives the URL; deliveries run only
-after you approve the webhook at the `approval_url` the mint returns.
+Follow the setup steps below to register the URL with Sentry and enable
+deliveries.
 
 ```json
 {
@@ -83,12 +83,14 @@ Setup, in order:
 1. Save the signing secret with `secretSet` under `sentryWebhookSecret`. The
    platform resolves it at delivery time. Do not paste the value into chat.
 2. Publish the package.
-3. Mint with `webhookUrlMint` (`kody_id` + `webhookName: "sentry"`). The tool
-   returns a `handle`, not the URL.
+3. Mint with `webhookUrlMint` (`kody_id` + `webhookName: "sentry"`). The
+   [mint response includes a `handle`, `url_host`, and `approval_url`, but not the URL or its secret](../../packages/worker/src/mcp/capabilities/webhooks/webhook-capabilities.node.test.ts#L269-L276).
 4. For Sentry, the owner copies the URL from the package settings page
    (`/@<username>/<packageKodyId>/settings#webhooks`) and pastes it into the
-   Sentry internal integration. MCP and execute never return the credential.
-5. Smoke-test before you trust production: send yourself one delivery, or invoke
+   Sentry internal integration.
+5. Open the `approval_url` and click **Approve** to enable deliveries. See
+   [Inbound webhooks](../use/webhooks.md) for registration and approval.
+6. Smoke-test before you trust production: send yourself one delivery, or invoke
    the export from `execute` with a `kodyDryRun` payload.
 
 The example handler acknowledges quickly, stages the full body in

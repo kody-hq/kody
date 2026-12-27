@@ -28,17 +28,18 @@ type MobileAppTabsProps = {
 	pathname: string
 }
 
-/** The Mac uses the same module for alerts. A browser needs neither.
- * Mount it on the client so a quick navigation cannot change the active
- * tab while the lazy module is still hydrating the previous page. */
-export function NativeAppControls(props: MobileAppTabsProps) {
-	const hydrated = useHydrated()
-	if (!hydrated || (!isInMobileApp() && !window.kodyDesktop?.alerts))
-		return null
-	return <MobileAppTabs {...props} />
+/** Wait for hydration so a quick navigation can't change the active tab
+ * while React is still hydrating the lazy module. The Mac uses it for alerts. */
+export function MobileAppTabs({
+	preview = false,
+	...props
+}: MobileAppTabsProps & { preview?: boolean }) {
+	if (!useHydrated()) return null
+	if (!preview && !isInMobileApp() && !window.kodyDesktop?.alerts) return null
+	return <MountedMobileAppTabs {...props} />
 }
 
-export function MobileAppTabs({ session, ...props }: MobileAppTabsProps) {
+function MountedMobileAppTabs({ session, ...props }: MobileAppTabsProps) {
 	const organizations = session.organizations ?? []
 	// Chats and You belong to no workspace. Keep the tabs on the last one used.
 	const pathOrg = orgSlugFromPathname(props.pathname)

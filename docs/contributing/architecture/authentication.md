@@ -659,11 +659,12 @@ and freshness policies.
 Password reset operations called by Start server functions are in
 `packages/worker/src/identity/password-reset-operations.ts`.
 
-- `POST /password-reset` creates a one-time token and stores only its hash
-- the response is uniform for registered and unregistered addresses in both body
-  and latency: after the user lookup the token writes and the email send are
-  deferred past the response (`packages/worker/src/deferred-work.ts`, kept alive
-  by `ctx.waitUntil`), so response time cannot be used to enumerate accounts
+- [`POST /password-reset`](../../../packages/worker/src/identity/password-reset-operations.ts#L115)
+  returns the same response for valid requests whether or not the address has an
+  account. It waits for the lookup, then defers token creation and email for
+  active accounts through
+  [deferred work](../../../packages/worker/src/deferred-work.ts) kept alive by
+  `ctx.waitUntil`. The token is one-time-use and only its hash is stored.
 - `POST /password-reset/confirm` verifies token hash and expiry, updates the
   password, revokes every MCP OAuth grant for that user, stamps
   `users.password_changed_at`, then revokes again so a grant created in that

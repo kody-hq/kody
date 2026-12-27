@@ -764,6 +764,7 @@ const uiGallerySections: ReadonlyArray<{
 							}}
 						>
 							<MobileAppTabs
+								preview
 								session={parseSessionInfo({
 									ok: true,
 									session: {

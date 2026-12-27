@@ -96,7 +96,7 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import {
 	AppPurchaseGate,
-	NativeAppControls,
+	MobileAppTabs,
 	useMobileApp,
 } from '../components/mobile-app.tsx'
 import 'tw-fade/dist/tw-fade.css'
@@ -437,7 +437,7 @@ function ActiveAppLayout() {
 						/>
 					)}
 					{showTabs ? (
-						<NativeAppControls
+						<MobileAppTabs
 							session={session}
 							person={actorKey}
 							pathname={pathname}

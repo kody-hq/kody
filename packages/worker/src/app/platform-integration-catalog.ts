@@ -5,6 +5,7 @@ import {
 	type ConnectablePlatformApp,
 	type PlatformIntegrationCatalogItem,
 } from '#universal/oauth-connect.ts'
+import { listReservedConnectionNames } from '#worker/mcp-client/settings-repo.ts'
 import { buildPlatformOauthAppLogoPath } from '#worker/integrations/platform-app-logo.ts'
 import {
 	listPlatformProviderMarks,
@@ -67,16 +68,23 @@ export async function loadPlatformIntegrationCatalog(input: {
 	}
 }): Promise<Array<PlatformIntegrationCatalogItem>> {
 	try {
-		const [platformApps, joined, marks] = await Promise.all([
+		const [platformApps, joined, marks, reservedNames] = await Promise.all([
 			listAvailablePlatformApps({ env: input.env }),
 			input.reads?.joined ??
 				(input.userId
 					? listJoinedIntegrations({ env: input.env, userId: input.userId })
 					: Promise.resolve([])),
 			input.reads?.marks ?? listPlatformProviderMarks({ db: input.env.APP_DB }),
+			input.userId
+				? listReservedConnectionNames({
+						db: input.env.APP_DB,
+						userId: input.userId,
+					})
+				: [],
 		])
 		const connectable = selectConnectablePlatformApps({
 			platformApps,
+			reservedNames,
 			connections: joined.map((entry) => ({
 				name: entry.connection.name,
 				platform: entry.lane === 'platform',
@@ -85,14 +93,18 @@ export async function loadPlatformIntegrationCatalog(input: {
 		})
 		const ordered = input.order
 			? input.order.flatMap((slug) => {
-					const app = connectable.find((entry) => entry.slug === slug)
+					const app = connectable.find((entry) => entry.app.slug === slug)
 					return app ? [app] : []
 				})
 			: connectable
-		return ordered.map((app) => ({
+		return ordered.map(({ app, connectionName }) => ({
 			...toConnectablePlatformApp(app, marks),
 			description: app.description,
-			connectHref: buildPlatformConnectOauthHref(app.slug, input.orgSlug),
+			connectHref: buildPlatformConnectOauthHref(
+				app.slug,
+				input.orgSlug,
+				connectionName,
+			),
 		}))
 	} catch (error) {
 		reportHandledError('load-platform-integration-catalog', error)

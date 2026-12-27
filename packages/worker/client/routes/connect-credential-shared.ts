@@ -14,6 +14,8 @@ import {
 	parseCredentialHostsInput,
 } from '#universal/credential-host-input.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
+import { nextSuggestedConnectionName } from '#universal/oauth-connect.ts'
 import { routes } from '#universal/routes.ts'
 
 /**
@@ -107,22 +109,58 @@ export function writeCredentialCreateKind(href: string, kind: CredentialKind) {
 	return `${url.pathname}${url.search}`
 }
 
-const mcpPrefillParams = ['name', 'url'] as const
+const mcpPrefillParams = ['name', 'url', 'listing'] as const
 
 /**
  * Where an OAuth or MCP link continues. OAuth keeps the whole query, which
  * `/connect/oauth` already reads (`provider` and its config params), and adds
  * `org` so the fixed redirect URI still binds the creation page's organization.
- * MCP keeps the `name` and `url` the add-server form prefills from.
+ * MCP keeps the name, URL and any reviewed listing revision together.
  */
 export function credentialCreateHandoffHref(input: {
 	kind: 'oauth' | 'mcp'
 	search: URLSearchParams
 	orgSlug: string
+	credentials?: ReadonlyArray<
+		Pick<CredentialListItem, 'kind' | 'name' | 'scope' | 'platformAppSlug'>
+	>
 }) {
 	switch (input.kind) {
 		case 'oauth': {
 			const params = new URLSearchParams(input.search)
+			// Only a new connection for a package need has an implicit name.
+			// An explicit reconnect must still open the named account.
+			const provider = params.get('provider')
+			const platform = params.get('platform')
+			if (
+				provider &&
+				platform &&
+				params.get('forPackage') &&
+				params.get('need')
+			) {
+				// An unknown list cannot establish that a suggested name is free.
+				if (!input.credentials) return null
+				const connections = input.credentials.filter(
+					(item) =>
+						item.scope === 'org' &&
+						(item.kind === 'oauth' || item.kind === 'mcp'),
+				)
+				const key = normalizeProviderKey(provider)
+				const matching = connections.find(
+					(item) =>
+						item.kind === 'oauth' &&
+						normalizeProviderKey(item.name) === key &&
+						item.platformAppSlug === platform,
+				)
+				params.set(
+					'provider',
+					matching?.name ??
+						nextSuggestedConnectionName(
+							provider,
+							connections.map((item) => item.name),
+						),
+				)
+			}
 			params.set('org', input.orgSlug)
 			const query = params.toString()
 			const path = routes.connectOauth.href()
@@ -131,9 +169,16 @@ export function credentialCreateHandoffHref(input: {
 		case 'mcp': {
 			const path = orgResourcePath(input.orgSlug, 'mcp-servers', 'new')
 			const params = new URLSearchParams()
+			// Preserve empty and duplicate fields on reviewed links. The setup
+			// screen must reject ambiguous input instead of treating it as custom.
 			for (const key of mcpPrefillParams) {
-				const value = input.search.get(key)?.trim()
-				if (value) params.set(key, value)
+				if (input.search.has('listing')) {
+					for (const value of input.search.getAll(key))
+						params.append(key, value)
+				} else {
+					const value = input.search.get(key)?.trim()
+					if (value) params.set(key, value)
+				}
 			}
 			const query = params.toString()
 			return query ? `${path}?${query}` : path
@@ -590,6 +635,22 @@ export function credentialCreateShowsAgentFirst(search: URLSearchParams) {
 	return !hasCredentialCreatePrefill(search) && !search.has(loginExchangeParam)
 }
 
+/**
+ * Offer the service directory only on an empty creation page. A link for a
+ * specific account, package need or destination must keep its own setup.
+ */
+export function credentialCatalogMode(search: URLSearchParams) {
+	for (const key of search.keys()) {
+		if (key !== 'kind' && key !== 'kindMode') return null
+	}
+	if (search.size === 0) return 'all'
+	const kind = search.get('kind')
+	return search.getAll('kind').length === 1 &&
+		(kind === 'oauth' || kind === 'mcp')
+		? kind
+		: null
+}
+
 /** The prompt a person pastes into their agent to get a prefilled creation link. */
 export function credentialCreateStartPrompt(input: {
 	orgSlug: string
@@ -598,6 +659,7 @@ export function credentialCreateStartPrompt(input: {
 	return [
 		`Help me add a credential to my Kody org "${input.orgSlug}" (${input.pageUrl}).`,
 		'If it is not obvious which service it is for, ask me.',
+		'Check integrationPlatformAppList for this org. Prefer a direct app, then consider hostedMcp tools if the task supports callTool. Only use manual setup when needed.',
 		'Use Kody: search for the service, then use the credential creation capability or a creation link for this org.',
 		'Pick the right kind (key, URL, login, signing, OAuth, or MCP) and the hosts it may be sent to.',
 		'Use the allowedHosts query parameter for comma-separated hosts on the creation link.',

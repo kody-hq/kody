@@ -625,7 +625,8 @@ The key is an unencrypted RSA PEM (`BEGIN PRIVATE KEY` or
 Kody signs it only if that host is one of the credential's hosts.
 
 `sign({ type: 'rsa-sha256', message })` uses `base64`, `base64url`, or `hex`.
-Off by default; only a signed-in owner can enable **Raw signing** in the web UI.
+Off by default;
+[only an owner signed in on the website can enable **Raw signing**](../../packages/worker/src/credentials/signing-resolver.node.test.ts#L562).
 It can sign outside approved hosts. The credential page audits attempts for 90
 days (actor, surface, package, message size; no key, message, or signature).
 Disabling stops new signatures immediately. See

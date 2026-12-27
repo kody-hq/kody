@@ -1,4 +1,4 @@
-import { getPublishedHostedMcpPreset } from '#worker/integrations/hosted-mcp-catalog.ts'
+import { HostedMcpListingChangedError } from '#worker/integrations/hosted-mcp-catalog.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
@@ -258,34 +258,25 @@ async function handleAddAction(input: {
 	url: string
 	bearerToken?: string
 	hostedRevision?: number
+	hostedName?: string
 	request: Request
 }) {
-	// An old tab can still show a retired URL or an earlier permission notice.
-	if (input.hostedRevision !== undefined) {
-		const current = await getPublishedHostedMcpPreset(
-			input.env.APP_DB,
-			input.name,
-		)
-		if (
-			!current ||
-			current.url !== input.url ||
-			current.revision !== input.hostedRevision ||
-			input.bearerToken !== undefined
-		) {
-			return operationResult(
-				{
-					ok: false,
-					error:
-						'This listing changed. Return to Integrations to review it again.',
-				},
-				409,
-			)
-		}
-	}
+	const reviewed =
+		input.hostedRevision !== undefined || input.hostedName !== undefined
+	if (reviewed && (!input.hostedRevision || input.bearerToken !== undefined))
+		throw new HostedMcpListingChangedError()
 	const bearerToken = input.bearerToken?.trim()
 	const added = await callCapabilityAsWebsite(input, mcpServerAddCapability, {
 		name: input.name.trim(),
-		url: input.url.trim(),
+		url: reviewed ? input.url : input.url.trim(),
+		...(reviewed
+			? {
+					hosted: {
+						name: input.hostedName ?? input.name,
+						revision: input.hostedRevision,
+					},
+				}
+			: {}),
 		...(bearerToken ? { bearerToken } : {}),
 	})
 	return operationResult({
@@ -500,6 +491,8 @@ async function mcpSettingsOperation<T>(run: () => Promise<T>) {
 	try {
 		return await run()
 	} catch (error) {
+		if (error instanceof HostedMcpListingChangedError)
+			return operationResult({ ok: false, error: error.message }, 409)
 		reportHandledError('mcp-settings-operation', error)
 		return operationResult(
 			{

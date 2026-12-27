@@ -368,8 +368,9 @@ changing its default. The viewer keeps **Open in browser** in the toolbar.
 
 `MobileAppTabs` shows Apps between Waiting and Workspace for members. Outside
 collaborators see four tabs. A full-screen app hides the tabs until you go back.
-The shell reserves space for the tabs on phones. `NativeAppControls` loads the
-module only on phones and on Macs that use it for alerts.
+The shell reserves space for the tabs on phones. After hydration, only phones
+and Macs that use alerts load the module. The gallery uses `preview` to show the
+tabs in a browser.
 
 ## Tabs
 
