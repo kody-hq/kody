@@ -348,7 +348,11 @@ export async function addMcpServer(input: {
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	// A package can already subscribe to this server by name.
-	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	await recordCredentialAudit(input.audit, {
 		orgId: input.userId,
 		credential: { id: row.id, kind: 'mcp-server', name },
@@ -413,7 +417,11 @@ export async function setMcpServerEnabled(input: {
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	// Package topics name a server, so they follow it when it changes.
-	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	if (Boolean(existing.enabled) !== input.enabled) {
 		await recordCredentialAudit(input.audit, {
 			orgId: input.userId,
@@ -487,7 +495,11 @@ export async function renameMcpServer(input: {
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	// Package topics name a server, so they follow it when it changes.
-	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	await hub.renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
 }
@@ -516,7 +528,11 @@ export async function deleteMcpServer(input: {
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	// Package topics name a server, so they follow it when it changes.
-	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	if (deleted) {
 		if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
 			await deleteMcpServerLogoAsset({

@@ -178,18 +178,26 @@ export async function operateMcpServer(
 
 /** Ask the hub to re-read which packages watch its servers. Best effort. */
 export async function reconcileMcpPackageWatches(
-	input: McpClientHubClientInput,
+	input: McpClientHubClientInput & {
+		/**
+		 * Set when a server itself changed. The hub is then asked even with
+		 * no enabled server left, so it drops the watches of the last one.
+		 */
+		serverChanged?: boolean
+	},
 ) {
 	if (!input.env.MCP_CLIENT_HUB || !input.env.APP_DB) return
 	try {
-		// An org with no MCP servers has no hub worth waking.
-		const { listEnabledMcpServerSettingRows } =
-			await import('./settings-repo.ts')
-		const servers = await listEnabledMcpServerSettingRows({
-			db: input.env.APP_DB,
-			userId: input.userId,
-		})
-		if (servers.length === 0) return
+		if (!input.serverChanged) {
+			// An org with no MCP servers has no hub worth waking.
+			const { listEnabledMcpServerSettingRows } =
+				await import('./settings-repo.ts')
+			const servers = await listEnabledMcpServerSettingRows({
+				db: input.env.APP_DB,
+				userId: input.userId,
+			})
+			if (servers.length === 0) return
+		}
 		await withDeadline(
 			{
 				label: 'stub.reconcile_package_watches',
