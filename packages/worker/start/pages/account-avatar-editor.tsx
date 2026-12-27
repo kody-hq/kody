@@ -517,8 +517,10 @@ export function AccountAvatarEditor({
 						variant="primary"
 						css={editorApplyButtonCss}
 						onClick={() => void apply()}
+						pending={status === 'applying'}
+						pendingLabel="Preparing…"
 					>
-						{status === 'applying' ? 'Preparing…' : 'Use photo'}
+						Use photo
 					</Button>
 				</div>
 			</div>

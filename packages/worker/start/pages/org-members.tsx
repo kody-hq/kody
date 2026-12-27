@@ -532,11 +532,13 @@ function OrgMembersContent({
 																'Invite revoked.',
 															)
 														}
+														pending={
+															revokeMutation.isPending &&
+															revokeMutation.variables?.inviteId === invite.id
+														}
+														pendingLabel="Revoking…"
 													>
-														{revokeMutation.isPending &&
-														revokeMutation.variables?.inviteId === invite.id
-															? 'Revoking…'
-															: 'Revoke'}
+														Revoke
 													</Button>
 												</Inline>
 											) : null}

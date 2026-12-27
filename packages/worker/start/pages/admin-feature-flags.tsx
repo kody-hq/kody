@@ -745,8 +745,14 @@ function FlagDetail(props: {
 								disabled={isMutating}
 							/>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-global' ? 'Saving...' : 'Save'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-global'}
+							pendingLabel="Saving..."
+						>
+							Save
 						</Button>
 					</div>
 					{flag.global ? (
@@ -831,10 +837,10 @@ function FlagDetail(props: {
 											onClick={() =>
 												props.onRemoveOrgOverride(orgOverrideRow.slug)
 											}
+											pending={actionState === 'clearing-org-override'}
+											pendingLabel="Removing..."
 										>
-											{actionState === 'clearing-org-override'
-												? 'Removing...'
-												: 'Remove'}
+											Remove
 										</Button>
 									)}
 								</div>
@@ -882,10 +888,14 @@ function FlagDetail(props: {
 								disabled={isMutating}
 							/>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-org-override'
-								? 'Adding...'
-								: 'Add org override'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-org-override'}
+							pendingLabel="Adding..."
+						>
+							Add org override
 						</Button>
 					</form>
 				)}
@@ -929,10 +939,10 @@ function FlagDetail(props: {
 													override.username,
 												)
 											}
+											pending={actionState === 'clearing-override'}
+											pendingLabel="Removing..."
 										>
-											{actionState === 'clearing-override'
-												? 'Removing...'
-												: 'Remove'}
+											Remove
 										</Button>
 									)}
 								</div>
@@ -970,8 +980,14 @@ function FlagDetail(props: {
 								<option value="false">Off</option>
 							</Select>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-override' ? 'Adding...' : 'Add override'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-override'}
+							pendingLabel="Adding..."
+						>
+							Add override
 						</Button>
 					</form>
 				)}
@@ -1020,8 +1036,10 @@ function FlagDetail(props: {
 							variant="danger"
 							disabled={isMutating}
 							onClick={props.onConfirmDelete}
+							pending={actionState === 'deleting-stale'}
+							pendingLabel="Deleting..."
 						>
-							{actionState === 'deleting-stale' ? 'Deleting...' : 'Delete flag'}
+							Delete flag
 						</Button>
 					</DialogActions>
 				</Dialog>

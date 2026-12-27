@@ -592,10 +592,10 @@ export function AccountEmailPage({
 								disabled={resumeMutation.isPending}
 								data-testid="resume-outbound-email"
 								onClick={() => void resumeOutbound()}
+								pending={resumeMutation.isPending}
+								pendingLabel="Resuming…"
 							>
-								{resumeMutation.isPending
-									? 'Resuming…'
-									: 'Resume outbound email'}
+								Resume outbound email
 							</Button>
 						</div>
 					) : null}

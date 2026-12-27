@@ -108,8 +108,10 @@ export function ReferredByPanel(props: {
 							type="submit"
 							disabled={pending || !referrer.trim()}
 							variant="primary"
+							pending={pending}
+							pendingLabel="Saving…"
 						>
-							{pending ? 'Saving…' : 'Save referrer'}
+							Save referrer
 						</Button>
 					</div>
 				</div>

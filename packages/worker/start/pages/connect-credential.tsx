@@ -629,8 +629,10 @@ export function ConnectCredentialRoute({
 						size="md"
 						mobileFullWidth
 						css={primaryButtonCss}
+						pending={saving}
+						pendingLabel="Saving…"
 					>
-						{saving ? 'Saving…' : isKey ? 'Save key' : 'Save credential'}
+						{isKey ? 'Save key' : 'Save credential'}
 					</Button>
 				</form>
 			</section>

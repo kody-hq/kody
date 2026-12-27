@@ -491,8 +491,10 @@ function TransferStatusPanel({
 					disabled={retry.isPending}
 					onClick={() => void run(retry)}
 					variant="primary"
+					pending={retry.isPending}
+					pendingLabel="Retrying…"
 				>
-					{retry.isPending ? 'Retrying…' : 'Retry now'}
+					Retry now
 				</Button>
 				{transfer.cancelable ? (
 					<Button

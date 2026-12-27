@@ -132,8 +132,14 @@ export function CredentialFillPlacementEditor(props: Props) {
 			/>
 			{error ? <p css={errorCss}>{error}</p> : null}
 			<div css={accountActionsCss}>
-				<Button type="submit" disabled={saving} variant="primary">
-					{saving ? 'Saving…' : 'Save'}
+				<Button
+					type="submit"
+					disabled={saving}
+					variant="primary"
+					pending={saving}
+					pendingLabel="Saving…"
+				>
+					Save
 				</Button>
 				<Button
 					type="button"

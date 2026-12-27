@@ -80,8 +80,14 @@ export function HostedMcpSetup(props: {
 							Choose another name
 						</Button>
 					) : (
-						<Button type="button" onClick={props.onAdd} disabled={props.busy}>
-							{props.busy ? 'Adding…' : 'Add server'}
+						<Button
+							type="button"
+							onClick={props.onAdd}
+							disabled={props.busy}
+							pending={props.busy}
+							pendingLabel="Adding…"
+						>
+							Add server
 						</Button>
 					)}
 					<Button

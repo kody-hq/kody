@@ -86,12 +86,10 @@ function DesktopLogin() {
 								setBusy(false)
 							}
 						}}
+						pending={busy}
+						pendingLabel="Connecting…"
 					>
-						{busy
-							? 'Connecting…'
-							: mobile
-								? 'Continue to the Kody app'
-								: 'Continue to Kody desktop'}
+						{mobile ? 'Continue to the Kody app' : 'Continue to Kody desktop'}
 					</Button>
 					{canChooseAccount && (
 						<Button

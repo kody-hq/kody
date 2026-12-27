@@ -107,8 +107,10 @@ export function AdminUserAccountModeration(props: {
 						disabled={pending}
 						onClick={() => props.onSubmitModerationAction('unsuspend_user')}
 						variant="primary"
+						pending={props.parentMutating}
+						pendingLabel="Working…"
 					>
-						{props.parentMutating ? 'Working…' : 'Clear suspension'}
+						Clear suspension
 					</Button>
 				) : (
 					<Button
@@ -117,8 +119,10 @@ export function AdminUserAccountModeration(props: {
 						data-testid="admin-suspend-account"
 						onClick={() => props.onSubmitModerationAction('suspend_user')}
 						variant="secondary"
+						pending={props.parentMutating}
+						pendingLabel="Working…"
 					>
-						{props.parentMutating ? 'Working…' : 'Suspend account'}
+						Suspend account
 					</Button>
 				)}
 				<Button
@@ -138,8 +142,10 @@ export function AdminUserAccountModeration(props: {
 							props.onSubmitModerationAction('resume_email_outbound')
 						}
 						variant="secondary"
+						pending={props.parentMutating}
+						pendingLabel="Working…"
 					>
-						{props.parentMutating ? 'Working…' : 'Resume outbound email'}
+						Resume outbound email
 					</Button>
 				) : null}
 			</div>
@@ -234,8 +240,10 @@ export function AdminUserAccountModeration(props: {
 								disabled={!canDelete}
 								data-testid="admin-delete-account-confirm"
 								variant="danger"
+								pending={deletion.isPending}
+								pendingLabel="Deleting…"
 							>
-								{deletion.isPending ? 'Deleting…' : 'Delete account'}
+								Delete account
 							</Button>
 						</div>
 					</form>

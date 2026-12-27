@@ -281,8 +281,10 @@ export function AdminOrgLimitsPanel({
 							type="submit"
 							disabled={saving || valueText.trim() === ''}
 							variant="primary"
+							pending={saving}
+							pendingLabel="Saving…"
 						>
-							{saving ? 'Saving…' : 'Save override'}
+							Save override
 						</Button>
 					</form>
 				</>

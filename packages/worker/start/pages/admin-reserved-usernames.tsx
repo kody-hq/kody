@@ -146,8 +146,10 @@ export function AdminReservedUsernamesPage(props: {
 					disabled={isMutating}
 					variant="primary"
 					css={{ justifySelf: 'start' }}
+					pending={actionState === 'adding'}
+					pendingLabel="Adding…"
 				>
-					{actionState === 'adding' ? 'Adding…' : 'Add'}
+					Add
 				</Button>
 			</AccountManagementPanel>
 			<section css={cardCss}>
@@ -240,8 +242,10 @@ export function AdminReservedUsernamesPage(props: {
 									)
 								}
 								variant="secondary"
+								pending={actionState === 'removing'}
+								pendingLabel="Removing…"
 							>
-								{actionState === 'removing' ? 'Removing…' : 'Remove'}
+								Remove
 							</Button>
 						</div>
 					))}

@@ -130,8 +130,10 @@ export function AccountPackageForkAdoption(props: {
 									communityForkAdoptionReviewNoteMinLength
 							}
 							variant="primary"
+							pending={submitting}
+							pendingLabel="Adopting…"
 						>
-							{submitting ? 'Adopting…' : 'Adopt fork'}
+							Adopt fork
 						</Button>
 					</div>
 				</form>

@@ -279,8 +279,10 @@ export function CredentialAccessPanel(props: {
 							}
 							data-testid="credential-access-save"
 							onClick={() => void handleSave()}
+							pending={mutation.isPending}
+							pendingLabel="Saving..."
 						>
-							{mutation.isPending ? 'Saving...' : 'Save access'}
+							Save access
 						</Button>
 						<Button
 							type="button"

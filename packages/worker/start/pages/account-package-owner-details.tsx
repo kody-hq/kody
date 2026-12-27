@@ -517,12 +517,12 @@ export function AccountPackageOwnerDetails(props: {
 													!packageDetail.isInternetVisible,
 												)
 											}
+											pending={internetVisibleState === 'submitting'}
+											pendingLabel="Saving…"
 										>
-											{internetVisibleState === 'submitting'
-												? 'Saving…'
-												: packageDetail.isInternetVisible
-													? 'Turn off internet-visible'
-													: 'Make internet-visible'}
+											{packageDetail.isInternetVisible
+												? 'Turn off internet-visible'
+												: 'Make internet-visible'}
 										</Button>
 										<Button
 											href={routes.communityPackageApproveCapabilities.href({
@@ -627,12 +627,12 @@ export function AccountPackageOwnerDetails(props: {
 													packageDetail.isPrivate ? 'public' : 'private',
 												)
 											}
+											pending={visibilityPending}
+											pendingLabel="Saving…"
 										>
-											{visibilityPending
-												? 'Saving…'
-												: packageDetail.isPrivate
-													? 'Make public on the community'
-													: 'Make private'}
+											{packageDetail.isPrivate
+												? 'Make public on the community'
+												: 'Make private'}
 										</Button>
 									</div>
 									{visibilityMessage ? (
@@ -664,12 +664,12 @@ export function AccountPackageOwnerDetails(props: {
 												onClick={() =>
 													void submitCodemodsOptOut(!codemodsOptedOut)
 												}
+												pending={codemodsPending}
+												pendingLabel="Saving…"
 											>
-												{codemodsPending
-													? 'Saving…'
-													: codemodsOptedOut
-														? 'Turn on Kody migrations'
-														: 'Turn off Kody migrations'}
+												{codemodsOptedOut
+													? 'Turn on Kody migrations'
+													: 'Turn off Kody migrations'}
 											</Button>
 										</div>
 										{codemodsMessage ? (
@@ -711,12 +711,12 @@ export function AccountPackageOwnerDetails(props: {
 												onClick={() =>
 													void submitRedirectToApp(!redirectPageToApp)
 												}
+												pending={redirectPending}
+												pendingLabel="Saving…"
 											>
-												{redirectPending
-													? 'Saving…'
-													: redirectPageToApp
-														? 'Show the package page'
-														: 'Send visitors to the app'}
+												{redirectPageToApp
+													? 'Show the package page'
+													: 'Send visitors to the app'}
 											</Button>
 										</div>
 										{redirectMessage ? (
