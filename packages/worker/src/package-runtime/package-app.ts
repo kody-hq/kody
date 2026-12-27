@@ -75,6 +75,7 @@ import {
 	getPackageAppClientEntryPath,
 	getPackageAppArtifactName,
 	getPrimaryPackageAppId,
+	selectPackageApp,
 	getPackageAppEntryPath,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
@@ -451,6 +452,8 @@ export function createPackageAppWorkerCacheKey(input: {
 	hostedUrl: string
 	preview?: PackagePreviewRuntimeIdentity
 	anonymousPreviewShare?: boolean
+	/** Named app; the primary app keeps the key it always had. */
+	appId?: string | null
 }) {
 	if (!input.publishedCommit) {
 		return null
@@ -467,6 +470,7 @@ export function createPackageAppWorkerCacheKey(input: {
 		input.hostedUrl,
 		...(input.preview ? [input.preview.id, input.preview.artifactDigest] : []),
 		...(input.anonymousPreviewShare ? ['anonymous-preview-share'] : []),
+		...(input.appId ? [`app:${input.appId}`] : []),
 	])
 }
 
@@ -527,10 +531,14 @@ function packageAppPublicBasePath(input: {
 	mount: PackageAppMount | undefined
 	username: string
 	kodyId: string
+	appId?: string | null
 }): string {
 	switch (input.mount) {
 		case 'user-subdomain':
-			return buildPackageAppSubdomainPath({ kodyId: input.kodyId })
+			return buildPackageAppSubdomainPath({
+				kodyId: input.kodyId,
+				appId: input.appId,
+			})
 		case 'custom-hostname':
 			// Customer hosts serve the app at `/`, so assets live at `/_assets`.
 			return ''
@@ -539,6 +547,7 @@ function packageAppPublicBasePath(input: {
 			return buildPackageAppPath({
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 			})
 		default: {
 			input.mount satisfies never
@@ -556,6 +565,8 @@ async function buildPackageAppPublicContext(input: {
 		servingUsername?: string
 		hostedOrigin?: string
 		mount?: PackageAppMount
+		/** Named app the request addresses; omitted is the primary app. */
+		appId?: string | null
 	}
 }) {
 	const cookiePrefix = await packageAppCookiePrefix(packageAppRuntimeId(input))
@@ -603,6 +614,8 @@ function hostedPackageAppPublicLocation(input: {
 		servingUsername?: string
 		hostedOrigin?: string
 		mount?: PackageAppMount
+		/** Named app the request addresses; omitted is the primary app. */
+		appId?: string | null
 	}
 }) {
 	const username =
@@ -620,6 +633,7 @@ function hostedPackageAppPublicLocation(input: {
 			mount: input.runtime.mount,
 			username,
 			kodyId: urlSlug,
+			appId: input.runtime.appId,
 		})
 		return {
 			appBasePath,
@@ -782,6 +796,7 @@ async function resolvePackageAppBundledArtifact(input: {
 	const rebuildAppEntry = resolvePackageAppEntryFromSourceFiles({
 		sourceFiles,
 		savedPackage: input.savedPackage,
+		appId: input.manifest.kody.appId,
 	})
 	const compiled = await buildKodyAppBundle({
 		env: input.env,
@@ -830,13 +845,14 @@ async function resolvePackageAppBundledArtifact(input: {
 function resolvePackageAppEntryFromSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	savedPackage: { kodyId: string; manifestPath: string }
+	appId?: string | null
 }) {
-	const appEntry = getPackageAppEntryPath(
-		resolvePackageAppManifest({
-			sourceFiles: input.sourceFiles,
-			savedPackage: input.savedPackage,
-		}),
-	)
+	const manifest = resolvePackageAppManifest({
+		sourceFiles: input.sourceFiles,
+		savedPackage: input.savedPackage,
+	})
+	const app = selectPackageApp(manifest, input.appId)
+	const appEntry = app ? getPackageAppEntryPath(app) : null
 	if (!appEntry) {
 		throw new Error(
 			`Saved package "${input.savedPackage.kodyId}" does not define kody.app.entry.`,
@@ -999,6 +1015,7 @@ export function prefetchPackageAppBuild(input: {
 		servingUsername: string
 		hostedOrigin: string
 		mount: PackageAppMount
+		appId?: string | null
 	}
 }): PackageAppBuildRead | undefined {
 	let hosted: ReturnType<typeof hostedPackageAppPublicLocation>
@@ -1017,6 +1034,7 @@ export function prefetchPackageAppBuild(input: {
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 		baseUrl: input.baseUrl,
+		appId: input.runtime.appId,
 	})
 	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
 	return startPrefetchPackageAppBuild(input, cacheKey)
@@ -1747,6 +1765,8 @@ export async function buildPackageAppWorker(input: {
 		servingUsername?: string
 		hostedOrigin?: string
 		mount?: PackageAppMount
+		/** Named app the request addresses; omitted is the primary app. */
+		appId?: string | null
 		/**
 		 * An outside-org visitor whose live grant covers this app's executor
 		 * needs. Gets an executor-only visit ticket; see
@@ -1909,6 +1929,7 @@ export async function buildPackageAppWorker(input: {
 			baseUrl: input.baseUrl,
 			preview: input.preview,
 			anonymousPreviewShare: input.anonymousPreviewShare,
+			appId: input.runtime.appId,
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'

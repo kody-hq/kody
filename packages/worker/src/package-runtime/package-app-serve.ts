@@ -202,7 +202,7 @@ export type PackageAppPath = {
 	kodyId: string
 	/**
 	 * The named app this request addresses. Omitted or null is the package's
-	 * primary app. On a path mount it comes from an `{app}--{kodyId}` segment.
+	 * primary app. On a path mount it comes from a `{kodyId}@{app}` segment.
 	 */
 	appId?: string | null
 	restPath: string
@@ -1552,6 +1552,7 @@ async function servePackageAppRequestWithId(input: {
 			mount: packagePath.mount,
 			username: packagePath.username,
 			kodyId: currentSlug,
+			appId: packagePath.appId,
 			restPath:
 				forwardedPackageRestPath === '/' ? null : forwardedPackageRestPath,
 		})
@@ -1804,6 +1805,7 @@ async function servePackageAppRequestWithId(input: {
 			mount: packagePath.mount,
 			username: packagePath.username,
 			kodyId: urlSlug,
+			appId: packagePath.appId,
 		})
 		try {
 			const refusal = refuseUnapprovedAnonymousServe({
@@ -1988,6 +1990,7 @@ async function servePackageAppRequestWithId(input: {
 							servingUsername: packagePath.username,
 							hostedOrigin: requestUrl.origin,
 							mount: packagePath.mount,
+							appId: packagePath.appId,
 						},
 					})
 				: undefined
@@ -2310,6 +2313,7 @@ async function servePackageAppRequestWithId(input: {
 					servingUsername: packagePath.username,
 					hostedOrigin: requestUrl.origin,
 					mount: packagePath.mount,
+					appId: packagePath.appId,
 					executorVisit,
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
@@ -2547,6 +2551,7 @@ async function servePackageAppRequestWithId(input: {
 				mount: packagePath.mount,
 				username: packagePath.username,
 				kodyId: appName,
+				appId: packagePath.appId,
 			})}/`,
 		})
 		// One pass for cookie scrub/filter/HttpOnly and timing; inside the
