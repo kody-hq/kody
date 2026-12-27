@@ -11,6 +11,7 @@ import * as registry from '#mcp/run-kody-registry.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { createMcpCallerContext } from '#worker/mcp/context.ts'
 import { planLimits } from '#universal/plans.ts'
+import { AccountWriteLeaseLostError } from '#worker/account/deletion-state.ts'
 import {
 	AccountSuspendedError,
 	accountSuspendedMessage,
@@ -1397,6 +1398,110 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 	expect(after?.callerContextJson).toBe(publishedCallerContextJson)
 	expect(after?.record.lastRunStatus).toBe('success')
 	expect(result.job.enabled).toBe(false)
+})
+
+async function runNowBookkeepingFixture() {
+	silenceIncidentalRuntimeWarnings()
+	const db = createDatabase()
+	const meter = createInMemoryUserMeterEnv()
+	const env = createJobServiceTestEnv(
+		{
+			APP_DB: db,
+			BUNDLE_ARTIFACTS_KV: createBundleArtifactsKv(),
+			LOADER: {} as WorkerLoader,
+			REPO_SESSION: {} as DurableObjectNamespace,
+			STORAGE_RUNNER: createStorageRunnerBinding(),
+		},
+		meter,
+	)
+	mockRepoPersistence()
+	const callerContext = createBaseCallerContext()
+	const userId = brandPersonKeyedOwner(callerContext.user.userId)
+	const { id: jobId } = await insertPackageJob({
+		env,
+		callerContext,
+		body: {
+			name: 'run-now-bookkeeping',
+			schedule: { type: 'interval', every: '15m' },
+			code: 'export default async () => ({ ok: true })',
+		},
+	})
+	const execute = vi
+		.spyOn(registry, 'runBundledModuleWithRegistry')
+		.mockResolvedValue({ result: { sent: 1 }, logs: ['sent'] })
+	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	/** Fails matching jobs statements once user code has run. */
+	const failAfterRun = (statement: RegExp) => {
+		const prepare = db.prepare.bind(db)
+		vi.spyOn(db, 'prepare').mockImplementation((query: string) => {
+			if (execute.mock.calls.length > 0 && statement.test(query)) {
+				throw new Error('jobs database unavailable')
+			}
+			return prepare(query)
+		})
+	}
+	const run = () => runJobNow({ env, userId, jobId, callerContext })
+	const readRow = () => getJobRowById(db, userId, jobId)
+	return { meter, userId, execute, info, failAfterRun, run, readRow }
+}
+
+test('runJobNow returns the run result when its outcome write fails', async () => {
+	const f = await runNowBookkeepingFixture()
+	const before = await f.readRow()
+	f.failAfterRun(/UPDATE jobs SET/)
+
+	for (const [reply, execution] of [
+		[
+			{ result: { sent: 1 }, logs: ['sent'] },
+			{ ok: true, result: { sent: 1 }, logs: ['sent'] },
+		],
+		[
+			{ result: null, error: 'user code failed', logs: [] },
+			{ ok: false, error: 'user code failed' },
+		],
+	] as const) {
+		f.execute.mockResolvedValueOnce({ ...reply, logs: [...reply.logs] })
+		const result = await f.run()
+		expect(result.execution).toMatchObject(execution)
+		expect(result.recordWarning).toContain('do not run the job again')
+		// The caller sees the stored row, not the values that failed to save.
+		expect(result.job.nextRunAt).toBe(before!.record.nextRunAt)
+		expect(result.job.lastRunAt).toBeUndefined()
+	}
+	expect(f.execute).toHaveBeenCalledTimes(2)
+	expect(f.info).toHaveBeenCalledWith(
+		expect.stringMatching(
+			/"label":"run-job-now-record-outcome".*jobs database unavailable/,
+		),
+	)
+	// Unclaimed and still due at its old time, so the scheduler picks it up.
+	expect(await f.readRow()).toEqual(before)
+})
+
+test('runJobNow returns the run result when only the re-read fails', async () => {
+	const f = await runNowBookkeepingFixture()
+	f.failAfterRun(/SELECT[^]*FROM jobs/)
+	const result = await f.run()
+	expect(result).toMatchObject({
+		execution: { ok: true, result: { sent: 1 } },
+		job: { lastRunStatus: 'success' },
+		recordWarning: expect.any(String),
+	})
+	vi.mocked(f.execute).mockClear()
+	expect((await f.readRow())?.record).toMatchObject({
+		lastRunStatus: 'success',
+		nextRunAt: result.job.nextRunAt,
+	})
+})
+
+test('runJobNow still fails when the run lost its account lease', async () => {
+	const f = await runNowBookkeepingFixture()
+	f.failAfterRun(/UPDATE jobs SET/)
+	f.execute.mockImplementationOnce(async () => {
+		f.meter.deletionByUser.get(f.userId)?.leases.clear()
+		return { result: { sent: 1 }, logs: [] }
+	})
+	await expect(f.run()).rejects.toThrow(AccountWriteLeaseLostError)
 })
 
 test('package job runs pass params set with jobUpdate to the entry', async () => {

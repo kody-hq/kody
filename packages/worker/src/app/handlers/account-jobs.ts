@@ -86,6 +86,7 @@ export async function runAccountJobNow(input: {
 			ok: result.execution.ok,
 			error: result.execution.ok ? null : result.execution.error,
 			...(contextRun ? { contextRun } : {}),
+			...(result.recordWarning ? { recordWarning: result.recordWarning } : {}),
 		},
 	})
 }

@@ -61,6 +61,8 @@ export type RunDueJobsResult = {
 export type RunJobNowResult = {
 	job: JobView
 	execution: JobExecutionResult
+	/** Set when `execution` is correct but `job` may be out of date. */
+	recordWarning?: string
 }
 
 export type RunJobNowFollowInput = {
@@ -72,12 +74,7 @@ export type RunJobNowFollowInput = {
 }
 
 export type RunJobNowFollowResult =
-	| {
-			status: 'completed'
-			run_id: string
-			job: JobView
-			execution: JobExecutionResult
-	  }
+	| ({ status: 'completed'; run_id: string } & RunJobNowResult)
 	| { status: 'in_progress'; run_id: string }
 
 /**

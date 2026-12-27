@@ -44,6 +44,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	authorizeSurface,
 	checkPermission,
@@ -372,6 +373,30 @@ export async function getFileAsset(
 		throw new McpCallerError('File not found.')
 	return { object, range, revision, etag, notModified: false, ...descriptor }
 }
+/**
+ * Tells the file room about a read or save that went straight to the store.
+ * Await it, so a reader right after a save finds the room up to date.
+ */
+async function noteRoomActivity(
+	s: Awaited<ReturnType<typeof scope>>,
+	fileId: string,
+	action: 'viewed' | 'edited',
+) {
+	if (!(await fileCollaborationEnabled(s.env, s.request))) return
+	await withDeadline(
+		{
+			label: 'file_room.note_activity',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			fileRoomRpc(s.env, s.request.org.id, fileId).noteActivity(
+				s.request,
+				fileId,
+				action,
+			),
+	)
+}
+
 export async function getFile(
 	ctx: CapabilityContext,
 	fileId: string,
@@ -421,23 +446,10 @@ export async function getFile(
 						),
 				)
 			const file = await s.store.read(s.request.org.id, fileId, revisionId)
-			if (
-				!revisionId &&
-				s.request.credential.kind !== 'session' &&
-				(await fileCollaborationEnabled(ctx.env, s.request))
-			)
-				await withDeadline(
-					{
-						label: 'file_room.note_activity',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						fileRoomRpc(ctx.env, s.request.org.id, fileId).noteActivity(
-							s.request,
-							fileId,
-							'viewed',
-						),
-				)
+			if (!revisionId && s.request.credential.kind !== 'session')
+				// Not best-effort: the room also checks access again with live
+				// membership, and a failed read is safe to retry.
+				await noteRoomActivity(s, fileId, 'viewed')
 			return file
 		}),
 		access: s.accessFor(fileId),
@@ -534,21 +546,12 @@ export async function writeFile(
 						neverRegrant: true,
 						resources: [{ resourceType: 'file', resourceId: input.file_id }],
 					})
-				if (
-					result.file.mediaType !== workspaceDirectoryMediaType &&
-					(await fileCollaborationEnabled(ctx.env, s.request))
-				)
-					await withDeadline(
-						{
-							label: 'file_room.note_activity',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							fileRoomRpc(
-								ctx.env,
-								s.request.org.id,
-								input.file_id,
-							).noteActivity(s.request, input.file_id, 'edited'),
+				// The save has committed, so a failed note must not report it as
+				// failed. The room syncs to the stored file on its next call.
+				if (result.file.mediaType !== workspaceDirectoryMediaType)
+					await noteRoomActivity(s, input.file_id, 'edited').catch(
+						(error: unknown) =>
+							reportHandledError('write-file-note-activity', error),
 					)
 				await recordCommittedOrgAuditEvent(
 					optionalOrgAuditWriter(ctx.env, s.request),

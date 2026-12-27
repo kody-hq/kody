@@ -370,6 +370,12 @@ export const jobRunNowOutputSchema = z.discriminatedUnion('status', [
 		run_id: z.string(),
 		job: jobViewOutputSchema,
 		execution: jobExecutionOutputSchema,
+		record_warning: z
+			.string()
+			.optional()
+			.describe(
+				'Set when execution is correct but job may be out of date. Do not run the job again to fix it.',
+			),
 	}),
 	z.object({
 		status: z.literal('in_progress'),
@@ -583,6 +589,7 @@ export function buildJobManagerDebugOutput(
 function buildJobRunNowOutput(input: {
 	job: JobView
 	execution: JobExecutionResult
+	recordWarning?: string
 	enablementHint?: string | null
 }) {
 	return {
@@ -590,6 +597,7 @@ function buildJobRunNowOutput(input: {
 			enablementHint: input.enablementHint,
 		}),
 		execution: input.execution,
+		...(input.recordWarning ? { record_warning: input.recordWarning } : {}),
 	}
 }
 
