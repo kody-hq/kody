@@ -1,4 +1,6 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
+import type { PlatformConnectionAccess } from './platform-connection-access.ts'
 import type { GrantedScopes } from './granted-scopes.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { IntegrationConnectTarget } from './repo.ts'
@@ -25,6 +27,8 @@ export type ConnectionSignIn = {
 	userId: string
 	name: string
 	target: IntegrationConnectTarget | null
+	platformAccess?: PlatformConnectionAccess
+	browserAttemptId?: string
 	reuseApp?: UserOauthApp
 	replacementAudit?: { audit: OrgAuditWriter; event: OrgAuditOutboxEvent }
 	/** Marks the durable write before optional follow-up reads. */
@@ -46,6 +50,35 @@ export function connectionSignInGuard(
 	signIn: ConnectionSignIn,
 	memberCreatorId?: string,
 ) {
+	const guard = targetGuard(signIn, memberCreatorId)
+	const access = signIn.platformAccess
+	if (!access) return guard
+	if (
+		access.orgId !== signIn.userId ||
+		access.name !== signIn.name ||
+		access.credentialId !== (signIn.target?.credentialId ?? null)
+	)
+		throw new IntegrationConnectConflictError()
+	return {
+		sql: `${guard.sql} AND EXISTS (
+			SELECT 1 FROM orgs o
+			LEFT JOIN org_memberships m ON m.org_id = o.id AND m.user_id = ? AND m.deleted_at IS NULL
+			WHERE o.id = ?${andActiveOrgSql('o')} AND o.access_epoch = ? AND m.role IS ?
+			  AND (? IS NULL OR ? > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		)`,
+		args: [
+			...guard.args,
+			access.actorId,
+			access.orgId,
+			access.epoch,
+			access.role,
+			access.validUntil,
+			access.validUntil,
+		],
+	}
+}
+
+function targetGuard(signIn: ConnectionSignIn, memberCreatorId?: string) {
 	const { userId, name, target } = signIn
 	// Even a deleted row owns its primary key until purged.
 	if (!target)

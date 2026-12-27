@@ -3,6 +3,7 @@ import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
+import { browserCompletionStatement } from './browser-completion.ts'
 import { deviceCompletionStatement } from './device-completion.ts'
 import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
@@ -25,7 +26,9 @@ import {
 	type IntegrationUsageMode,
 } from './usage-mode.ts'
 import {
+	devicePolicyMatchSql,
 	mapPlatformOauthAppRow,
+	type PlatformDeviceRegistration,
 	type PlatformOauthAppRow,
 } from './platform-apps.ts'
 import {
@@ -43,7 +46,10 @@ import {
 	readCredentialFillPlacement,
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
 	grantedScopesSourceValues,
@@ -739,18 +745,27 @@ export async function upsertIntegrationConnection(input: {
 		updated_at?: string
 	}
 	memberCreatorId?: string
+	/** Recheck the selected registration in the same transaction as the grant. */
+	platformGuard?: {
+		until: string | null
+		updatedAt: string
+		revision: string | null
+		devicePolicy?: PlatformDeviceRegistration['policy']
+	}
 	signIn?: ConnectionSignIn
 	signInApp?: SignInApp
 	resetRefreshToken?: boolean
 }): Promise<void> {
 	const now = new Date().toISOString()
 	const { signIn, signInApp } = input
+	const devicePolicy = input.platformGuard?.devicePolicy
 	const pendingApp = signInApp?.write
 	if (
 		(signInApp && (!signIn || !input.row.app_slug)) ||
 		(signIn &&
 			(signIn.userId !== input.row.user_id ||
 				signIn.name !== input.row.name ||
+				Boolean(input.row.platform_app_slug) !== Boolean(input.platformGuard) ||
 				Boolean(input.row.app_slug) !== Boolean(signInApp)))
 	) {
 		throw new IntegrationConnectConflictError()
@@ -778,7 +793,18 @@ export async function upsertIntegrationConnection(input: {
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
 				?14 IS NOT NULL, ?14
-			WHERE ${pendingApp ? 'changes() > 0' : (guard?.sql ?? '1')}
+			WHERE (?16 IS NULL OR EXISTS (
+				SELECT 1 FROM platform_oauth_apps
+				WHERE slug = ?4 AND enabled = 1
+					AND ${devicePolicy ? devicePolicyMatchSql : 'updated_at = ?16 AND registration_revision IS ?17'}
+					AND ((?15 IS NULL AND visibility = 'published') OR (
+						visibility = 'draft' AND flow = 'confidential' AND preview_org_id = ?1
+						AND preview_until = ?15
+						AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?1${andActiveOrgSql('o')})
+						AND preview_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+					))
+			))
+			AND ${pendingApp ? 'changes() > 0' : (guard?.sql ?? '1')}
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
 				app_owner_id = excluded.app_owner_id,
@@ -793,6 +819,11 @@ export async function upsertIntegrationConnection(input: {
 				token_refreshed_at = excluded.token_refreshed_at,
 				updated_at = excluded.updated_at
 			WHERE user_integrations.member_connection = excluded.member_connection
+				AND (?15 IS NULL OR (
+					user_integrations.platform_app_slug = excluded.platform_app_slug
+					AND user_integrations.app_slug IS NULL
+					AND user_integrations.deleted_at IS NULL
+				))
 				AND (
 					excluded.member_connection = 0 OR
 					(user_integrations.connected_by_user_id = excluded.connected_by_user_id
@@ -815,6 +846,9 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
+			input.platformGuard?.until ?? null,
+			input.platformGuard?.updatedAt ?? null,
+			...(devicePolicy ?? [input.platformGuard?.revision ?? null]),
 			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
 	if (signIn && guard) {
@@ -831,20 +865,37 @@ export async function upsertIntegrationConnection(input: {
 				resetRefreshToken: input.resetRefreshToken,
 				afterConnectionWrite: true,
 			}),
-			...(signIn.deviceCompletionKey
-				? [
-						await deviceCompletionStatement(
-							input.db,
-							signIn.deviceCompletionKey,
-							!!signIn.refreshTokenEncrypted,
-							{
-								...input.row,
-								oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
-							},
-						),
-					]
-				: []),
 		]
+		const grantIndex = statements.length - 1
+		if (signIn.browserAttemptId) {
+			if (
+				!signIn.platformAccess ||
+				!input.row.platform_app_slug ||
+				signIn.deviceCompletionKey
+			)
+				throw new IntegrationConnectConflictError()
+			statements.push(
+				await browserCompletionStatement(input.db, {
+					orgId: signIn.userId,
+					actorId: signIn.platformAccess.actorId,
+					name: signIn.name,
+					platformAppSlug: input.row.platform_app_slug,
+					attemptId: signIn.browserAttemptId,
+				}),
+			)
+		} else if (signIn.deviceCompletionKey) {
+			statements.push(
+				await deviceCompletionStatement(
+					input.db,
+					signIn.deviceCompletionKey,
+					!!signIn.refreshTokenEncrypted,
+					{
+						...input.row,
+						oauth_grant_version: (signIn.target?.grantVersion ?? 0) + 1,
+					},
+				),
+			)
+		}
 		// A committed replacement always has a durable audit record, even
 		// if this worker loses the response to the batch.
 		let committedId = signIn.target?.credentialId
@@ -863,14 +914,17 @@ export async function upsertIntegrationConnection(input: {
 				throw new IntegrationConnectConflictError()
 			// The preceding INSERT assigns the ID by trigger. Read it from the
 			// guarded UPDATE in this transaction, never by name after commit.
-			committedId ??= results.at(signIn.deviceCompletionKey ? -2 : -1)
-				?.results[0]?.id
+			committedId ??= results[grantIndex]?.results[0]?.id
 		}
 		if (committedId) signIn.onCommitted?.(committedId)
 		return
 	}
 	const result = await connection.run()
 	if (!result.meta.changes) {
+		if (input.platformGuard?.until)
+			throw new Error(
+				'The preview or connection changed. Check the name and reopen the preview.',
+			)
 		throw new Error('That OAuth connection name is already in use.')
 	}
 }

@@ -1089,6 +1089,7 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 			packageId: z.string().optional(),
 			packageName: z.string().optional(),
 			includeStatus: z.boolean().default(false),
+			hostedName: z.string().min(1).max(64).optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -1111,16 +1112,26 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 				import('./document-head.ts'),
 				import('cloudflare:workers'),
 			])
-		const payload = await loadAccountMcpServersData({
-			env: bindings,
-			user,
-			requestUrl: request.url,
-			includeStatus: data.includeStatus,
-			packageOptions: { approvalPackageId: data.packageId },
-			waitUntil,
-		})
+		const { hostedName } = data
+		const [payload, hostedPreset] = await Promise.all([
+			loadAccountMcpServersData({
+				env: bindings,
+				user,
+				requestUrl: request.url,
+				includeStatus: data.includeStatus,
+				packageOptions: { approvalPackageId: data.packageId },
+				waitUntil,
+			}),
+			hostedName && !data.includeStatus
+				? import('#worker/integrations/hosted-mcp-catalog.ts').then(
+						({ getPublishedHostedMcpPreset }) =>
+							getPublishedHostedMcpPreset(bindings.APP_DB, hostedName),
+					)
+				: null,
+		])
 		return {
 			payload,
+			hostedPreset,
 			head: loadDocumentHead('orgMcpServers', pathname, {
 				accountMcpServers: payload,
 			}),
@@ -1206,21 +1217,29 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
 	.handler(async ({ data }) => {
-		const [{ loadScopedCollection }, { loadPlatformIntegrationCatalog }] =
-			await Promise.all([
-				import('./collection-context.ts'),
-				import('../../src/app/platform-integration-catalog.ts'),
-			])
+		const [
+			{ loadScopedCollection },
+			{ loadPlatformIntegrationCatalog },
+			{ listPublishedHostedMcpPresets },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/platform-integration-catalog.ts'),
+			import('#worker/integrations/hosted-mcp-catalog.ts'),
+		])
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'integrations',
 			returnTo: routes.orgIntegrations.href({ orgSlug: data.orgSlug }),
 		})
-		return loadPlatformIntegrationCatalog({
-			env: bindings,
-			userId: user.request.org.id,
-			orgSlug: data.orgSlug,
-		})
+		const [apps, hosted] = await Promise.all([
+			loadPlatformIntegrationCatalog({
+				env: bindings,
+				userId: user.request.org.id,
+				orgSlug: data.orgSlug,
+			}),
+			listPublishedHostedMcpPresets(bindings.APP_DB),
+		])
+		return { apps, hosted }
 	})
 
 export const loadIntegrationUsagePackages = createServerFn({ method: 'GET' })

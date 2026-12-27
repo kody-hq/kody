@@ -546,25 +546,7 @@ export function ChartGrid(props: { children: ReactNode }) {
 	)
 }
 
-/**
- * Horizontal scroll wrapper for tables that are wider than a phone. Tables
- * inside keep `width: 100%` and use `nowrap` numeric cells, so they only
- * overflow (and scroll) when the content really cannot fit.
- */
-export function TableScroller(props: { children: ReactNode }) {
-	return (
-		<div
-			css={{
-				minWidth: 0,
-				maxWidth: '100%',
-				overflowX: 'auto',
-				WebkitOverflowScrolling: 'touch',
-			}}
-		>
-			{props.children}
-		</div>
-	)
-}
+export { TableScroller } from '../components/table.tsx'
 
 /** Header cell styles shared by the insight tables. */
 export const tableHeadCellCss = {

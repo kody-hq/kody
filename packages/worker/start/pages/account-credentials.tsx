@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
 import { renderBreakableName } from '../components/breakable-name.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
@@ -452,7 +453,7 @@ export function AccountCredentialsRoute({
 					owner: scopeLabel(credential),
 					site,
 					access,
-					status: credentialStatusLabel(credential.status),
+					status: credentialStatusLabel(credential),
 				},
 				cells: {
 					name: (
@@ -565,6 +566,7 @@ export function AccountCredentialsRoute({
 					) : null
 				}
 			/>
+			<PendingPlatformSignIns actorKey={actorKey} orgSlug={orgSlug} />
 			{selectedMissing
 				? renderCredentialsError({
 						orgSlug,
