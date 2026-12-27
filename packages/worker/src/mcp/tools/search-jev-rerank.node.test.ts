@@ -128,7 +128,7 @@ const pair = [
 	makeCandidate({ id: 'b', title: 'B' }),
 ]
 const gatewayOptions = {
-	gateway: { id: 'kody' },
+	gateway: { id: 'kody', collectLog: false, skipCache: true },
 	signal: expect.any(AbortSignal),
 }
 const packagesQuery = {
@@ -422,15 +422,14 @@ test('rerankSearchCandidatesWithJev skips offline or free plan and applies Score
 	expect(idsOf(midTier)).toEqual(['a', 'b'])
 })
 
-test('rerankSearchCandidatesWithJev falls back to hybrid order with a bounded error reason', async () => {
+test('rerankSearchCandidatesWithJev keeps hybrid order and returns only diagnostic categories for provider errors', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const incompletePool = makeNecessityRunPool(pair)
 	const throwing = (message: string) =>
 		vi.fn(async () => {
 			throw new Error(message)
 		})
-	const balanceMessage =
-		'Insufficient balance; add money to your gateway or use BYOK'
+	const balanceMessage = '3016: Insufficient balance for private-sample-query'
 	const cases = [
 		{
 			name: 'missing gateway',
@@ -449,12 +448,22 @@ test('rerankSearchCandidatesWithJev falls back to hybrid order with a bounded er
 		{
 			name: 'provider error message',
 			run: throwing(balanceMessage),
-			errorReason: balanceMessage,
+			errorReason: 'ai-insufficient-balance',
+		},
+		{
+			name: 'unknown upstream failure',
+			run: throwing('private-sample-query'),
+			errorReason: 'ai-request-failed',
+		},
+		{
+			name: 'rate limit',
+			run: throwing('429: too many requests for private-sample-query'),
+			errorReason: 'ai-rate-limited',
 		},
 		{
 			name: 'blank error message',
 			run: throwing('   '),
-			errorReason: 'unknown-jev-error',
+			errorReason: 'ai-request-failed',
 		},
 		{
 			name: 'incomplete answers',
@@ -488,13 +497,36 @@ test('rerankSearchCandidatesWithJev falls back to hybrid order with a bounded er
 
 	const longError = await rerank(
 		throwing(
-			`Gateway authentication is required to use unified billing. ${'x'.repeat(300)}`,
+			`Gateway authentication is required for private-sample-query. ${'x'.repeat(300)}`,
 		),
 		packagesQuery,
 	)
 	expect(longError.outcome).toBe('fallback-error')
-	expect(longError.errorReason?.length).toBeLessThanOrEqual(240)
-	expect(longError.errorReason?.endsWith('...')).toBe(true)
+	expect(longError.errorReason).toBe('ai-authentication-failed')
+	expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain(
+		'private-sample-query',
+	)
+})
+
+test('incomplete Score diagnostics include only known envelope fields and requested answer keys', async () => {
+	const pool = makeNecessityRunPool(pair)
+	const result = await rerank(
+		vi.fn(async () => ({
+			'private-sample-query': true,
+			result: {
+				answers: {
+					c0: { score: 2, confidence: 0.9 },
+					c999: { score: 0.1 },
+					'private-sample-summary': { score: 1 },
+				},
+			},
+		})),
+		{ candidates: pool },
+	)
+	expect(result.outcome).toBe('fallback-error')
+	expect(result.errorReason).toBe(
+		`incomplete-score-answers expected=${String(pool.length)} received=1 keys=result result.answers=object answerKeys=c0`,
+	)
 })
 
 test('rerankSearchCandidatesWithJev batches Score questions, sums usage, and fails on a partial batch', async () => {

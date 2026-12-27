@@ -50,7 +50,9 @@ test('embedding wrapper batches texts through AI Gateway and falls back to direc
 				[
 					CAPABILITY_EMBEDDING_MODEL,
 					request,
-					{ gateway: { id: 'gateway-123' } },
+					{
+						gateway: { id: 'gateway-123', collectLog: false, skipCache: true },
+					},
 				],
 			],
 		],
@@ -61,7 +63,13 @@ test('embedding wrapper batches texts through AI Gateway and falls back to direc
 				[
 					CAPABILITY_EMBEDDING_MODEL,
 					request,
-					{ gateway: { id: 'stale-gateway' } },
+					{
+						gateway: {
+							id: 'stale-gateway',
+							collectLog: false,
+							skipCache: true,
+						},
+					},
 				],
 				[CAPABILITY_EMBEDDING_MODEL, request, undefined],
 			],
@@ -138,7 +146,7 @@ test('embedding wrapper reports direct Workers AI failures and mismatched rows o
 				throw new Error('workers ai unavailable')
 			},
 			['alpha'],
-			/workers ai unavailable/,
+			/ai-unavailable/,
 		],
 		[
 			async () => ({
@@ -161,6 +169,38 @@ test('embedding wrapper reports direct Workers AI failures and mismatched rows o
 			embedTextsForVectorize(aiEnv(run), [...texts]),
 		).rejects.toThrow(error)
 	}
+})
+
+test('embedding diagnostics keep upstream messages and malformed response data out of warnings and errors', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const text = 'private-sample-text'
+	const fail = async (...args: Array<unknown>) => {
+		throw new Error(
+			args[2]
+				? 'Gateway authentication is required for ' + text
+				: 'Cannot embed ' + text,
+		)
+	}
+	await expect(
+		embedTextsForVectorize(aiEnv(fail, { AI_GATEWAY_ID: 'search' }), [text]),
+	).rejects.toThrow(
+		/^Workers AI embedding request failed after AI Gateway fallback\. Gateway error: ai-authentication-failed\. Direct error: ai-request-failed$/,
+	)
+	expect(warn).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('ai-authentication-failed'),
+	)
+	expect(JSON.stringify(warn.mock.calls)).not.toContain(text)
+	warn.mockRestore()
+	await expect(embedTextsForVectorize(aiEnv(fail), [text])).rejects.toThrow(
+		/^Workers AI embedding request failed: ai-request-failed$/,
+	)
+	const malformed = aiEnv(async () => ({
+		data: [embeddingRow(1)],
+		shape: [1, text],
+	}))
+	await expect(embedTextsForVectorize(malformed, [text])).rejects.toThrow(
+		/^Workers AI embedding response shape mismatch: expected \[1, 384\]\.$/,
+	)
 })
 
 test('createTextEmbeddingCache embeds each distinct text once and shares the pending promise', async () => {

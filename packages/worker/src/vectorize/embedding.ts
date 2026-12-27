@@ -1,5 +1,8 @@
-import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
+import {
+	classifySearchAiFailure,
+	searchGatewayOptions,
+} from './search-gateway.ts'
 import { hasVectorIndex } from './vector-index-resolver.ts'
 
 /**
@@ -126,7 +129,7 @@ export async function embedTextsForVectorize(
 async function runWorkersAiEmbeddingRequest(
 	runtime: VectorizeRuntimeEnv & { AI: Ai },
 	texts: ReadonlyArray<string>,
-	options?: { gateway: { id: string } },
+	options?: { gateway: ReturnType<typeof searchGatewayOptions> },
 ) {
 	return (await runtime.AI.run(
 		CAPABILITY_EMBEDDING_MODEL,
@@ -143,33 +146,37 @@ async function embedTextBatchForVectorize(
 	texts: ReadonlyArray<string>,
 ) {
 	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
+	let gatewayFailure: ReturnType<typeof classifySearchAiFailure> | undefined
 	if (gatewayId) {
 		try {
 			const response = await runWorkersAiEmbeddingRequest(runtime, texts, {
-				gateway: { id: gatewayId },
+				gateway: searchGatewayOptions(gatewayId),
 			})
 			return parseWorkersAiEmbeddingResponse(response, texts.length)
 		} catch (error) {
+			gatewayFailure = classifySearchAiFailure(error)
 			console.warn(
 				JSON.stringify({
 					message:
 						'Workers AI Gateway embedding request failed; retrying direct Workers AI',
 					gatewayId,
-					error: getErrorMessage(error),
+					error: gatewayFailure,
 				}),
 			)
-			try {
-				const response = await runWorkersAiEmbeddingRequest(runtime, texts)
-				return parseWorkersAiEmbeddingResponse(response, texts.length)
-			} catch (directError) {
-				throw new Error(
-					`Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${getErrorMessage(error)}. Direct error: ${getErrorMessage(directError)}`,
-				)
-			}
 		}
 	}
 
-	const response = await runWorkersAiEmbeddingRequest(runtime, texts)
+	let response: WorkersAiEmbeddingResponse
+	try {
+		response = await runWorkersAiEmbeddingRequest(runtime, texts)
+	} catch (error) {
+		const reason = classifySearchAiFailure(error)
+		throw new Error(
+			gatewayFailure
+				? `Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${gatewayFailure}. Direct error: ${reason}`
+				: `Workers AI embedding request failed: ${reason}`,
+		)
+	}
 	return parseWorkersAiEmbeddingResponse(response, texts.length)
 }
 
@@ -192,7 +199,7 @@ function parseWorkersAiEmbeddingResponse(
 			dimensions !== CAPABILITY_EMBEDDING_DIMENSIONS
 		) {
 			throw new Error(
-				`Workers AI embedding response shape mismatch: expected [${expectedRows}, ${CAPABILITY_EMBEDDING_DIMENSIONS}], received ${JSON.stringify(response.shape)}.`,
+				`Workers AI embedding response shape mismatch: expected [${expectedRows}, ${CAPABILITY_EMBEDDING_DIMENSIONS}].`,
 			)
 		}
 	}

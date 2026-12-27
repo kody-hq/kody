@@ -218,8 +218,16 @@ for saved secrets in D1. [Rotation](./secret-rotation.md).
   `vectorize/vector-index-resolver.ts`; split bindings are omitted while
   `single`. Runbook:
   [ADR 0047](./decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#addendum-2026-11-30-split-built-off-by-default).
-- `AI` and `AI_GATEWAY_ID`: embeddings work without a gateway; Jev Score does
-  not (gateway auth on and credits or BYOK; 403 auth off, 402 no credits).
+- Embeddings can use the `AI` binding directly. Jev Score requires
+  `AI_GATEWAY_ID`, gateway authentication and credits or BYOK. A disabled
+  authentication setting returns 403. Missing credits return 402. Search
+  queries, indexed text and result summaries can include private content. Both
+  gateway paths request `collectLog: false` and `skipCache: true`.
+  [Gateway billing metadata](https://developers.cloudflare.com/ai-gateway/observability/logging/)
+  can remain. These options leave Logpush exports, earlier logs, saved search
+  indexes and direct Workers AI calls unchanged. Search diagnostics use fixed
+  failure categories and recognized response fields because provider error
+  messages can include search text.
 - `CAPABILITY_REINDEX_SECRET`: bearer for
   `POST /__maintenance/reindex-capabilities` and other gated maintenance routes.
   Calls are time-budgeted and return `cursor` until `complete`. Phases and
