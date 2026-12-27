@@ -68,6 +68,21 @@ export function mcpInputUrlPlaceholder(serverId: string, id: string) {
 	return `${mcpInputUrlScheme}${serverId}/${id}`
 }
 
+export function parseMcpInputUrlPlaceholder(value: string) {
+	if (!value.startsWith(mcpInputUrlScheme)) return null
+	const [serverId, id] = value.slice(mcpInputUrlScheme.length).split('/')
+	return serverId && id ? { serverId, id } : null
+}
+
+/** What the server accessor sends: a hub operation, or a resumed tool call. */
+export type McpServerOperation =
+	| McpHubOperation
+	| ({
+			type: 'tools.call'
+			toolName: string
+			args: Record<string, unknown>
+	  } & McpHubResume)
+
 export class McpToolsOnlyConnectionError extends Error {
 	constructor() {
 		super(

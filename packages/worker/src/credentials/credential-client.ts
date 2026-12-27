@@ -12,6 +12,7 @@
  * No error carries a value, and option lists hold only credentials the actor
  * can Use.
  */
+import { isMcpCallEnvelope } from '#worker/mcp-client/call-envelope.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -1693,7 +1694,12 @@ export async function callToolWithCredentialClient(
 				waitUntil: ctx.waitUntil,
 			}),
 		)
-		return await connection.callTool({ toolName, args })
+		// A credential handle call takes no resume, so a request for input
+		// or a task handle is returned as the tool's structured answer.
+		const result = await connection.callTool({ toolName, args })
+		return isMcpCallEnvelope(result)
+			? { content: [], structuredContent: result }
+			: result
 	})
 }
 

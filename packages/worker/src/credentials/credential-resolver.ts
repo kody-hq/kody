@@ -6,6 +6,11 @@
  * `apply`, which is the one step that reads credential material. The door
  * writes the audit row for every outcome from the resolver's audit subject.
  */
+import type { McpCallEnvelope } from '#worker/mcp-client/call-envelope.ts'
+import type {
+	McpHubOperationResult,
+	McpServerOperation,
+} from '#worker/mcp-client/hub-operations.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -287,8 +292,17 @@ export type McpServerConnection = {
 		 * is the call's failure: one `mcp.call` failure row, then rethrow.
 		 * Callers use it to reject a payload they will not return.
 		 */
-		accept?: (result: CallToolResult) => void
-	}): Promise<CallToolResult>
+		accept?: (result: CallToolResult | McpCallEnvelope) => void
+	}): Promise<CallToolResult | McpCallEnvelope>
+	/**
+	 * Everything else the server accessor offers, and a resumed tool call.
+	 * Each call passes the same authorization as `callTool` and writes one
+	 * `mcp.call` row that names the protocol method.
+	 */
+	operate(input: {
+		operation: McpServerOperation
+		accept?: (result: McpHubOperationResult | CallToolResult) => void
+	}): Promise<McpHubOperationResult | CallToolResult>
 }
 
 export type ResolvedCredentialByUse = {

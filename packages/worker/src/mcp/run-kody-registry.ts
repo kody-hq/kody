@@ -1,7 +1,14 @@
 import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import { proxyOrgHost, type OrgHostClient } from '../org-host/loader.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
-import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	kodyMcpServerOperationDispatchName,
+	kodyMcpUnlistedToolDispatchName,
+} from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	isMcpHubOperationType,
+	type McpServerOperation,
+} from '#worker/mcp-client/hub-operations.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	createCloudCallTiming,
@@ -730,7 +737,50 @@ export async function buildKodyToolContext(
 			return await tool(call.args)
 		}
 	}
+	if (mcpServers.length > 0 && !(kodyMcpServerOperationDispatchName in tools)) {
+		tools[kodyMcpServerOperationDispatchName] = async (args: unknown) => {
+			const call = readMcpServerOperationCall(args)
+			const server = mcpServers.find((entry) => entry.name === call.server)
+			if (!server) {
+				throw new McpCallerError(`Unknown MCP server "${call.server}".`)
+			}
+			const { runMcpServerOperation } =
+				await import('#mcp/capabilities/mcp-server/index.ts')
+			return await runMcpServerOperation(
+				{
+					env,
+					callerContext,
+					...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+					...(options?.localPackageStamp
+						? { localPackageStamp: options.localPackageStamp }
+						: {}),
+				},
+				{ serverId: server.serverId, name: server.name },
+				call.operation,
+			)
+		}
+	}
 	return { tools, mcpServers }
+}
+
+function readMcpServerOperationCall(args: unknown) {
+	const record =
+		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+	const operation = record.operation as { type?: unknown } | null | undefined
+	if (
+		typeof record.server !== 'string' ||
+		!operation ||
+		typeof operation !== 'object' ||
+		(operation.type !== 'tools.call' && !isMcpHubOperationType(operation.type))
+	) {
+		throw new McpCallerError(
+			`${kodyMcpServerOperationDispatchName} needs { server, operation }. Use kody.mcp.SERVER.$prompts, $resources, $changes, $tasks or $events instead.`,
+		)
+	}
+	return {
+		server: record.server,
+		operation: operation as McpServerOperation,
+	}
 }
 
 function formatUnknownMcpToolMessage(input: {

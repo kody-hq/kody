@@ -1,3 +1,6 @@
+import { isMcpCallEnvelope } from '#worker/mcp-client/call-envelope.ts'
+import type { McpServerOperation } from '#worker/mcp-client/hub-operations.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -87,48 +90,11 @@ function createCapabilityFromTool(input: {
 		inputSchema: tool.inputSchema ?? { type: 'object', properties: {} },
 		...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
 		async handler(args, ctx) {
-			const orgUserId = requireMcpRequest(ctx.callerContext).org.id
-			if (!orgUserId) {
-				throw new McpCallerError(
-					`MCP server capability "${ref.name}:${tool.name}" requires an authenticated user.`,
-				)
-			}
-			// Package exports imported into execute run under the execute
-			// callerContext (no storageContext.packageId). The bundler stamp
-			// installs ALS secret authority for the callee package id; honor
-			// that so resourceLock grants still allow the approved package.
-			// A local `kody.mcp.*` hop acts as its verified package binding,
-			// claimed. Otherwise the stamp is attested from the host run.
-			const packageStamp =
-				ctx.localPackageStamp ??
-				attestedPackageStampFromCaller({
-					storageContext: ctx.callerContext.storageContext,
-				}).packageStamp
-			// Literal kody.mcp.SERVER names are stamp keys. The connection
-			// itself is not checked at the door: client callTool sets
-			// serverName to the credential display name, which can differ.
-			if (packageStamp?.packageId) {
-				await assertCredentialUsesDeclared({
-					env: ctx.env,
-					request: ctx.callerContext.request,
-					orgId: orgUserId,
-					packageId: packageStamp.packageId,
-					references: [{ use: 'key', key: ref.name }],
-				})
-			}
-			const connection = await resolveCredential({
-				env: ctx.env,
-				orgId: orgUserId,
-				actor: ctx.callerContext.request,
-				packageStamp,
-				baseUrl: ctx.callerContext.baseUrl,
-				credential: {
-					use: 'mcp-connection',
-					serverId: binding.serverId,
-					serverName: ref.name,
-					waitUntil: ctx.waitUntil,
-				},
-			})
+			const { connection, orgUserId } = await connectMcpServer(
+				ctx,
+				ref,
+				`"${ref.name}:${tool.name}"`,
+			)
 			let wrapped: Record<string, unknown> | undefined
 			try {
 				const { wrapDownstreamMcpToolResult } =
@@ -137,6 +103,12 @@ function createCapabilityFromTool(input: {
 					toolName: tool.name,
 					args: (args ?? {}) as Record<string, unknown>,
 					accept(raw) {
+						// A request for input or a task handle is Kody's own
+						// envelope, not server content.
+						if (isMcpCallEnvelope(raw)) {
+							wrapped = raw
+							return
+						}
 						wrapped = wrapDownstreamMcpToolResult(raw, {
 							kind: 'mcp-server',
 							label: `${ref.name}:${tool.name}`,
@@ -177,6 +149,113 @@ function createCapabilityFromTool(input: {
 	})
 
 	return { capability, binding }
+}
+
+/**
+ * The one way a capability reaches a connected server: the package stamp,
+ * the declared-use check and the credential door, in that order.
+ */
+async function connectMcpServer(
+	ctx: CapabilityContext,
+	ref: McpServerRef,
+	label: string,
+) {
+	const orgUserId = requireMcpRequest(ctx.callerContext).org.id
+	if (!orgUserId) {
+		throw new McpCallerError(
+			`MCP server capability ${label} requires an authenticated user.`,
+		)
+	}
+	// Package exports imported into execute run under the execute
+	// callerContext (no storageContext.packageId). The bundler stamp
+	// installs ALS secret authority for the callee package id; honor
+	// that so resourceLock grants still allow the approved package.
+	// A local `kody.mcp.*` hop acts as its verified package binding,
+	// claimed. Otherwise the stamp is attested from the host run.
+	const packageStamp =
+		ctx.localPackageStamp ??
+		attestedPackageStampFromCaller({
+			storageContext: ctx.callerContext.storageContext,
+		}).packageStamp
+	// Literal kody.mcp.SERVER names are stamp keys. The connection
+	// itself is not checked at the door: client callTool sets
+	// serverName to the credential display name, which can differ.
+	if (packageStamp?.packageId) {
+		await assertCredentialUsesDeclared({
+			env: ctx.env,
+			request: ctx.callerContext.request,
+			orgId: orgUserId,
+			packageId: packageStamp.packageId,
+			references: [{ use: 'key', key: ref.name }],
+		})
+	}
+	const connection = await resolveCredential({
+		env: ctx.env,
+		orgId: orgUserId,
+		actor: ctx.callerContext.request,
+		packageStamp,
+		baseUrl: ctx.callerContext.baseUrl,
+		credential: {
+			use: 'mcp-connection',
+			serverId: ref.serverId,
+			serverName: ref.name,
+			waitUntil: ctx.waitUntil,
+		},
+	})
+	return { connection, orgUserId }
+}
+
+/**
+ * Prompts, resources, watches, change polls, tasks, events and resumed
+ * tool calls from `kody.mcp["server"].$...`. Same door as a tool call.
+ */
+export async function runMcpServerOperation(
+	ctx: CapabilityContext,
+	ref: McpServerRef,
+	operation: McpServerOperation,
+): Promise<unknown> {
+	const label = `"${ref.name}" ${operation.type}`
+	const { connection } = await connectMcpServer(ctx, ref, label)
+	const {
+		maxUntrustedMcpTextPayloadBytes,
+		wrapDownstreamMcpToolResult: wrapToolResult,
+	} = await import('#mcp/downstream-mcp-result.ts')
+	let accepted: unknown
+	try {
+		await connection.operate({
+			operation,
+			accept(raw) {
+				if (isMcpCallEnvelope(raw)) {
+					accepted = raw
+					return
+				}
+				if (operation.type === 'tools.call') {
+					accepted = wrapToolResult(raw as never, {
+						kind: 'mcp-server',
+						label: `${ref.name}:${operation.toolName}`,
+					})
+					return
+				}
+				// Prompt messages and resource contents are server data. They
+				// get the same size ceiling as tool content and nothing else.
+				const bytes = new TextEncoder().encode(JSON.stringify(raw)).length
+				if (bytes > maxUntrustedMcpTextPayloadBytes) {
+					throw new McpCallerError(
+						`MCP server ${label} returned ${bytes.toLocaleString()} bytes, over the limit of ${maxUntrustedMcpTextPayloadBytes.toLocaleString()}.`,
+					)
+				}
+				accepted = raw
+			},
+		})
+	} catch (error) {
+		if (error instanceof McpCallerError) throw error
+		const message =
+			error instanceof Error ? error.message : 'Unknown MCP server error.'
+		throw new McpCallerError(`MCP server ${label} failed: ${message}`, {
+			cause: error,
+		})
+	}
+	return accepted
 }
 
 export function synthesizeMcpServerToolDomain(input: {
