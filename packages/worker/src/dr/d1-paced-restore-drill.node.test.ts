@@ -789,3 +789,49 @@ test('skips delta key matches outside the delta key range and checkpoints clean 
 	expect(cursorCheckpoints.length).toBeGreaterThanOrEqual(4)
 	expect(cursorCheckpoints.length).toBeLessThan(8)
 })
+
+test('falls back to full delta matching when resuming a legacy mid-delta cursor without bounds', async () => {
+	const appDb = createProgressDb()
+	const base = [`${upsertLine(1, 1)}\n${upsertLine(100, 1)}\n`]
+	const delta = [`D\t[1]\n`, `${upsertLine(100, 2)}\n`]
+	const expected = replayChecksum(base, delta)
+	const { client } = await createProceduralS3({ base, delta, expected })
+	const now = new Date(`${tipDay}T07:05:00.000Z`)
+
+	// Process delta part 0 (key 1), then strip deltaMinKey/deltaMaxKey to simulate
+	// a pre-upgrade cursor saved mid-delta before deploying range tracking.
+	expect(
+		await runD1PacedRestoreDrillTick({
+			env: drillEnv(appDb),
+			now,
+			s3: client,
+			day: tipDay,
+			budgetRows: 1,
+		}),
+	).toMatchObject({ complete: false })
+
+	const row = (await readD1PacedRestoreDrillSources(appDb, tipDay))[0]!
+	const legacyCursor = { ...row.tableCursor! }
+	delete legacyCursor.deltaMinKey
+	delete legacyCursor.deltaMaxKey
+	await appDb
+		.prepare(
+			`UPDATE dr_paced_restore_drill_sources SET table_cursor = ? WHERE day = ?`,
+		)
+		.bind(JSON.stringify(legacyCursor), tipDay)
+		.run()
+
+	const resumed = await runD1PacedRestoreDrillTick({
+		env: drillEnv(appDb),
+		now,
+		s3: client,
+		day: tipDay,
+	})
+	expect(resumed).toMatchObject({ complete: true, sourcesOk: 1 })
+	expect(resumed.sources[0]?.tables[0]).toMatchObject({
+		table,
+		manifestCount: expected.count,
+		restoredCount: expected.count,
+		ok: true,
+	})
+})

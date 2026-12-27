@@ -309,12 +309,24 @@ async function drillOneTable(input: {
 					onPart: async (next, tail, done, bytes) => {
 						const writes = new Map<string, string | null>()
 						let { lastKey, count, hasDeltas, hasExceptions } = cursor
-						let deltaMinKey = cursor.deltaMinKey ?? null
-						let deltaMaxKey = cursor.deltaMaxKey ?? null
+						// Keep delta bounds unset if hasDeltas is already true without bounds
+						// (e.g. a cursor resumed from an older deploy), so base checks all keys.
+						// Permanent: cursors persisted in D1 may span worker deploys.
+						const trackDeltaBounds = !(
+							hasDeltas &&
+							(cursor.deltaMinKey == null || cursor.deltaMaxKey == null)
+						)
+						let deltaMinKey = trackDeltaBounds
+							? (cursor.deltaMinKey ?? null)
+							: null
+						let deltaMaxKey = trackDeltaBounds
+							? (cursor.deltaMaxKey ?? null)
+							: null
 						let sum = BigInt(`0x${cursor.sum}`)
 						if (phase === 'deltas') {
 							for (const { key, hash, cells } of records) {
 								writes.set(key, hash)
+								if (!trackDeltaBounds) continue
 								if (
 									deltaMinKey === null ||
 									comparePacedD1Key(cells, deltaMinKey) < 0
