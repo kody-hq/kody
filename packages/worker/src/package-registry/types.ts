@@ -98,7 +98,7 @@ const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 const mcpToolCapabilitySegment = '[A-Za-z0-9_]{1,137}'
 
 /**
- * An MCP server tool as `kody.mcp[server][tool](...)` calls it:
+ * An MCP server tool as `kody.mcp[server].$tools[tool](...)` calls it:
  * `mcp:<server>:<tool>`, where `<server>` is the connected server's name
  * (`mcpServerNamePattern`).
  */

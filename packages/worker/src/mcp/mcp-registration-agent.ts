@@ -71,6 +71,12 @@ type McpToolServer = {
 			extra?: McpToolCallExtra,
 		) => GetPromptResult | Promise<GetPromptResult>,
 	): unknown
+	registerResource(
+		name: string,
+		uriOrTemplate: unknown,
+		config: { title?: string; description?: string; mimeType?: string },
+		cb: (uri: URL | string) => unknown,
+	): unknown
 }
 
 /**
@@ -90,6 +96,8 @@ export type McpRegistrationAgent = {
 	getCallerContext(): McpCallerContext
 	requireDomain(): string
 	getLoopbackExports(): Cloudflare.Exports
+	/** A resource template of the server generation this agent registers on. */
+	createResourceTemplate(uriTemplate: string): unknown
 	/**
 	 * Durable Object `ctx.waitUntil`, when the agent runs inside one. Tool
 	 * handlers hand observability writes (run records, usage) to it so those

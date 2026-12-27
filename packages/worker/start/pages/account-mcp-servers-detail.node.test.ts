@@ -35,6 +35,8 @@ async function render(allowedTools: Array<string>, authUrl: string | null) {
 			packageApproval: null,
 			onPackageApprove: noop,
 			usageSaving: false,
+			exposureSaving: false,
+			onExposureSave: noop,
 			isMutating: false,
 			closeHref: href,
 			deleteArmed: false,

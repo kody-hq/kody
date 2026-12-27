@@ -114,7 +114,7 @@ test('an app ignores unreachable calls and warns on computed calls even with dec
 		manifest: appManifest(['jobList']),
 		sourceFiles: {
 			'index.ts':
-				"import { kody } from 'kody:runtime'; export default (tool) => kody.mcp.notes[tool]({})",
+				"import { kody } from 'kody:runtime'; export default (tool) => kody.mcp.notes.$tools[tool]({})",
 			'unreached.ts':
 				"import { kody } from 'kody:runtime'; export default () => kody.secretList({})",
 		},
@@ -127,7 +127,7 @@ test('an app ignores unreachable calls and warns on computed calls even with dec
 test('an exact reachable MCP call blocks until declared', async () => {
 	const sourceFiles = {
 		'index.ts':
-			"import { kody } from 'kody:runtime'; export default () => kody.mcp.notes.list_notes({})",
+			"import { kody } from 'kody:runtime'; export default () => kody.mcp.notes.$tools.list_notes({})",
 	}
 	expect(
 		await buildCapabilityDeclarationCheck({
@@ -160,7 +160,7 @@ test('a flat MCP call warns about the supported call syntax even if declared', a
 			}),
 		).toMatchObject({
 			ok: true,
-			message: expect.stringContaining('kody.mcp.<server>.<tool>()'),
+			message: expect.stringContaining('kody.mcp.<server>.$tools.<tool>()'),
 		})
 	}
 })

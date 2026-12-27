@@ -118,17 +118,28 @@ export function createKodyProxy(
 				}
 			},
 		})
-	const mcp = createMcpServerNamespaceProxy((serverName) =>
-		createOpenNamespaceProxy(
-			(toolName): KodyCall =>
-				async (args = {}) =>
-					await runtimeBridge.callCapability({
-						name: `mcp:${serverName}:${toolName}`,
-						args,
-						visitTicket: await currentVisitTicket(),
-					}),
-		),
-	)
+	const mcp = createMcpServerNamespaceProxy((serverName) => {
+		const callTool =
+			(toolName: string): KodyCall =>
+			async (args = {}) =>
+				await runtimeBridge.callCapability({
+					name: `mcp:${serverName}:${toolName}`,
+					args,
+					visitTicket: await currentVisitTicket(),
+				})
+		return createOpenNamespaceProxy<unknown>((name) => {
+			if (name === '$tools') return createOpenNamespaceProxy(callTool)
+			if (name.startsWith('$')) {
+				throw new Error(
+					`kody.mcp[${JSON.stringify(serverName)}].${name} is not available in a package app. Apps can call tools through $tools.`,
+				)
+			}
+			// The direct call kody.mcp[server].tool(args) from before $tools.
+			// Remove when: package codemod 0023-mcp-tools-namespace scans
+			// show no saved package calls a tool directly.
+			return callTool(name)
+		})
+	})
 	const touchMcp = () => {
 		void ensureMcpServerNames()
 		return mcp
@@ -139,7 +150,7 @@ export function createKodyProxy(
 			if (property === 'mcp') return touchMcp()
 			if (property.startsWith('mcp:')) {
 				throw new Error(
-					`MCP server tool "${property}" is not available as a flat kody function. Use kody.mcp[serverName].toolName(input) instead.`,
+					`MCP server tool "${property}" is not available as a flat kody function. Use kody.mcp[serverName].$tools.toolName(input) instead.`,
 				)
 			}
 			if (property === 'appRateLimit') {

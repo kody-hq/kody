@@ -66,7 +66,7 @@ test('0017 flags capabilities missing from kody.app.capabilities', async () => {
 		'\tawait k.jobList({})',
 		'\tawait k.metaGetCurrentUser({})',
 		"\tawait k.visitorNeed({ need: 'calendar' })",
-		'\tawait k.mcp.github.listIssues({})',
+		'\tawait k.mcp.github.$tools.listIssues({})',
 		'\treturn await k[name]({})',
 		'}',
 	].join('\n')
@@ -78,7 +78,7 @@ test('0017 flags capabilities missing from kody.app.capabilities', async () => {
 		await patterns(
 			{ app: { ...app, capabilities: ['secretList', 'jobList'] } },
 			source
-				.replace('\tawait k.mcp.github.listIssues({})\n', '')
+				.replace('\tawait k.mcp.github.$tools.listIssues({})\n', '')
 				.replace(
 					'\treturn await k[name]({})',
 					"\treturn await k['jobList']({})",

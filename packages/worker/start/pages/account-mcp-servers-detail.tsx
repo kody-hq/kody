@@ -10,6 +10,8 @@ import {
 	McpServerOAuthClientSection,
 	type McpServerOAuthClientInput,
 } from './account-mcp-servers-oauth-client.tsx'
+import { McpServerExposureForm } from './account-mcp-servers-exposure.tsx'
+import type { McpServerExposure } from '#worker/mcp-client/exposure.ts'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import {
 	accountActionsCss,
@@ -256,6 +258,8 @@ export type McpServerDetailProps = {
 	onDeleteReset: () => void
 	onUsageDraftChange: (draft: McpServerUsageDraft) => void
 	onUsageSave: () => void
+	exposureSaving: boolean
+	onExposureSave: (exposure: McpServerExposure) => void
 	onReconnect: () => void
 	onRefresh: () => void
 	onToggleEnabled: () => void
@@ -335,6 +339,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onDeleteReset,
 		onUsageDraftChange,
 		onUsageSave,
+		exposureSaving,
+		onExposureSave,
 		onReconnect,
 		onRefresh,
 		onToggleEnabled,
@@ -538,6 +544,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				saving={usageSaving}
 				onDraftChange={onUsageDraftChange}
 				onSave={onUsageSave}
+			/>
+
+			<McpServerExposureForm
+				key={`exposure-${server.id}`}
+				server={server}
+				saving={exposureSaving}
+				onSave={onExposureSave}
 			/>
 
 			<McpServerOAuthClientSection

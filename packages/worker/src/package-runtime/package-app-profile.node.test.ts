@@ -526,7 +526,7 @@ test('literal kody.mcp server tool calls are declared names and keep the scan cl
 		})
 	expect(
 		await scan(
-			"export default async () => { await kody.mcp.obsidian.list_notes({}); await kody.mcp['obsidian']?.['get_note']({ path: 'a.md' }) }",
+			"export default async () => { await kody.mcp.obsidian.$tools.list_notes({}); await kody.mcp['obsidian'].$tools?.['get_note']({ path: 'a.md' }) }",
 		),
 	).toEqual({
 		status: 'clean',
@@ -534,7 +534,7 @@ test('literal kody.mcp server tool calls are declared names and keep the scan cl
 	})
 	expect(
 		await scan(
-			'export default async (server) => await kody.mcp[server].list_notes({})',
+			'export default async (server) => await kody.mcp[server].$tools.list_notes({})',
 		),
 	).toMatchObject({ status: 'uncertain' })
 	expect(
@@ -1335,7 +1335,7 @@ test('publishing a private app that calls a bound MCP server grants its connecti
 					appManifest(['mcp:obsidian:get_note', 'mcp:obsidian:list_notes']),
 				),
 				'src/index.ts':
-					"import { kody } from 'kody:runtime'\nexport default async () => [await kody.mcp.obsidian.list_notes({}), await kody.mcp.obsidian.get_note({ path: 'a.md' })]\n",
+					"import { kody } from 'kody:runtime'\nexport default async () => [await kody.mcp.obsidian.$tools.list_notes({}), await kody.mcp.obsidian.$tools.get_note({ path: 'a.md' })]\n",
 			},
 			baseUrl: 'https://example.com',
 		} as never),

@@ -14,6 +14,7 @@ import {
 	approvePackageSchema,
 } from '#universal/integration-mutations.ts'
 import { connectSecretsSchema } from '../connect-schemas.ts'
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import { emailClassificationValues } from '#universal/email-message-view.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -1058,6 +1059,36 @@ export const setMcpServerUsage = createServerFn({ method: 'POST' })
 			async (context) =>
 				requireOperationResult(
 					await setAccountMcpServerUsage({ ...context, ...data }),
+				),
+		)
+	})
+
+export const setMcpServerExposure = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z
+				.string()
+				.regex(/^[a-zA-Z0-9_-]+$/)
+				.optional(),
+			id: z.string(),
+			exposure: mcpServerExposureSchema,
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ setAccountMcpServerExposure },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/account-mcp-servers.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation(
+			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+			async (context) =>
+				requireOperationResult(
+					await setAccountMcpServerExposure({ ...context, ...data }),
 				),
 		)
 	})

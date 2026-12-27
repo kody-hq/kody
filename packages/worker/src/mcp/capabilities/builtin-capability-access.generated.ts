@@ -2337,6 +2337,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{ domain: 'mcpServers', readOnly: false, contextRuns: 'deny' },
 	],
 	[
+		'mcpServerSetExposure',
+		{ domain: 'mcpServers', readOnly: false, contextRuns: 'deny' },
+	],
+	[
 		'metaGetCurrentUser',
 		{ domain: 'meta', readOnly: true, contextRuns: 'allow' },
 	],

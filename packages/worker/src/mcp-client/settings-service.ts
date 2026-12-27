@@ -10,6 +10,10 @@ import {
 } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
+	normalizeMcpServerExposure,
+	type McpServerExposure,
+} from './exposure.ts'
+import {
 	normalizeAllowedPackages,
 	planPackageLock,
 	type PackageLockOutcome,
@@ -60,6 +64,7 @@ import {
 	listEnabledMcpServerSettingRows,
 	listMcpServerSettingRows,
 	updateMcpServerSettingLastErrorRow,
+	updateMcpServerExposureRow,
 	updateMcpServerSettingRow,
 	renameMcpServerSettingRow,
 	updateMcpServerSettingUsageRow,
@@ -126,6 +131,7 @@ function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 		lastError: mcpServerLastErrorDisplayMessage(
 			parseStoredMcpServerLastError(row.last_error),
 		),
+		exposure: row.exposure,
 	}
 }
 
@@ -153,6 +159,7 @@ async function listEnabledMcpServerRefs(input: {
 		name: row.name,
 		usageMode: row.usage_mode,
 		allowedPackageIds: [...row.allowedPackageIds],
+		exposure: row.exposure,
 	}))
 }
 
@@ -302,6 +309,7 @@ export async function addMcpServer(input: {
 		usage_mode: 'any',
 		allowedPackageIds: [],
 		last_error: null,
+		exposure: null,
 	} satisfies McpServerSettingRow
 
 	const hub = createMcpClientHubClient({
@@ -440,6 +448,43 @@ export async function setMcpServerEnabled(input: {
  * Renames a saved server in place. Its id stays, so grants, package
  * credential mappings, OAuth state, and history follow.
  */
+/**
+ * Choose what this server publishes on Kody's own /mcp endpoint. Null
+ * publishes nothing.
+ */
+export async function setMcpServerExposure(input: {
+	env: Pick<Env, 'APP_DB'>
+	userId: OwnerId
+	id: string
+	exposure: McpServerExposure | null
+	audit: OrgAuditWriter | null
+}): Promise<McpServerSettingMetadata> {
+	const existing = await getMcpServerSettingRowById({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (!existing) throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	const exposure = normalizeMcpServerExposure(input.exposure)
+	const updated = await updateMcpServerExposureRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+		exposure,
+	})
+	if (!updated) throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	if (JSON.stringify(existing.exposure ?? null) !== JSON.stringify(exposure)) {
+		await recordCredentialAudit(input.audit, {
+			orgId: input.userId,
+			credential: { id: existing.id, kind: 'mcp-server', name: existing.name },
+			action: credentialAuditActions.detailsUpdated,
+			details: { fields: ['exposure'] },
+		})
+	}
+	return toMetadata({ ...existing, exposure })
+}
+
 export async function renameMcpServer(input: {
 	env: Env
 	userId: OwnerId

@@ -128,8 +128,9 @@ test('a credential refusal on local or context runs keeps its code, message and 
 
 test('package-local kody.mcp calls send the signed package binding', async () => {
 	const { kody, calls } = await importRuntime('kpb1.test-binding.sig')
+	// The direct call from before $tools gets the binding too.
 	await kody.mcp.home.lights_on({ room: 'office' })
-	await kody.mcp['home'].lights_on(
+	await kody.mcp['home'].$tools.lights_on(
 		{ room: 'den' },
 		{ packageBinding: 'kpb1.forged' },
 	)
@@ -140,7 +141,7 @@ test('package-local kody.mcp calls send the signed package binding', async () =>
 			args: [{ room: 'office' }, { packageBinding: 'kpb1.test-binding.sig' }],
 		},
 		{
-			path: ['kody', 'mcp', 'home', 'lights_on'],
+			path: ['kody', 'mcp', 'home', '$tools', 'lights_on'],
 			args: [{ room: 'den' }, { packageBinding: 'kpb1.test-binding.sig' }],
 		},
 		{ path: ['kody', 'emailSend'], args: [{ to: 'a@example.com' }] },
@@ -149,9 +150,12 @@ test('package-local kody.mcp calls send the signed package binding', async () =>
 
 test('package-local kody.mcp calls without a binding are unchanged', async () => {
 	const { kody, calls } = await importRuntime()
-	await kody.mcp.home.lights_on({ room: 'office' })
+	await kody.mcp.home.$tools.lights_on({ room: 'office' })
 	assert.deepEqual(calls, [
-		{ path: ['kody', 'mcp', 'home', 'lights_on'], args: [{ room: 'office' }] },
+		{
+			path: ['kody', 'mcp', 'home', '$tools', 'lights_on'],
+			args: [{ room: 'office' }],
+		},
 	])
 })
 

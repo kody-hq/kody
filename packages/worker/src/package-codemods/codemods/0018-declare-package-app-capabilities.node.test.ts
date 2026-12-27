@@ -144,10 +144,10 @@ test('0018 adds capabilities called through an imported helper', async () => {
 
 test('0018 adds reachable exact MCP tools and leaves computed, observed-only and invalid names for review', async () => {
 	const files = appFiles(
-		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({}), await kody.mcp.notes['*']({})]\n",
+		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.$tools.list_notes({}), await kody.mcp.notes.$tools[tool]({}), await kody.mcp.notes.$tools['*']({})]\n",
 	)
 	files['unreached.ts'] =
-		"import { kody } from 'kody:runtime'\nexport const unused = () => kody.mcp.notes.unused({})"
+		"import { kody } from 'kody:runtime'\nexport const unused = () => kody.mcp.notes.$tools.unused({})"
 	const result = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context({
@@ -173,9 +173,9 @@ test('0018 adds only the exact tool in a reached imported export', async () => {
 			files: {
 				...helper.files,
 				'lib.ts':
-					"import { kody } from 'kody:runtime'\nexport const listSecrets = () => kody.mcp.notes.list_notes({})",
+					"import { kody } from 'kody:runtime'\nexport const listSecrets = () => kody.mcp.notes.$tools.list_notes({})",
 				'unreached.ts':
-					"import { kody } from 'kody:runtime'\nexport default () => kody.mcp.notes.unused({})",
+					"import { kody } from 'kody:runtime'\nexport default () => kody.mcp.notes.$tools.unused({})",
 			},
 		},
 	})

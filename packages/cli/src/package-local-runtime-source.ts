@@ -2,7 +2,7 @@
  * `kody:runtime` for unpublished package runs (`kody dev`, local export/job/
  * webhook/subscription). Same CapabilityProxy bridge as local-execute, plus a
  * real `packageContext` and mock-backed `packageStorage()` hops. Package-local
- * `kody.mcp.<server>.<tool>(args)` hops send the signed package binding as a
+ * `kody.mcp.<server>.$tools.<tool>(args)` hops send the signed package binding as a
  * second argument so origin acts as that package, claimed.
  */
 
@@ -61,7 +61,7 @@ const prodPackageSecretsUnsupportedMessage =
  * `packageBinding` must be a signed `kpb1.…` token from package-graph. Bare
  * package UUIDs are never accepted here — CapabilityProxy only trusts bindings
  * verified by `authorizeLocalExecutePackageBinding`. When a binding is set, CAF
- * and oauthClientCredentials send it as `packageId`; `kody.mcp.<server>.<tool>`
+ * and oauthClientCredentials send it as `packageId`; `kody.mcp.<server>.$tools.<tool>`
  * sends `{ packageBinding }` as a second argument so origin acts as that
  * package. Older hosts ignore that second argument.
  */
@@ -72,7 +72,7 @@ export function createPackageLocalRuntimeModuleSource(input: {
 	/**
 	 * Signed local-execute package binding (`kpb1.…`). When set, CAF and
 	 * oauthClientCredentials send it as `packageId` on CapabilityProxy hops;
-	 * `kody.mcp.<server>.<tool>` sends `{ packageBinding }` as a second
+	 * `kody.mcp.<server>.$tools.<tool>` sends `{ packageBinding }` as a second
 	 * argument.
 	 */
 	packageBinding?: string
@@ -166,11 +166,12 @@ function __kodyLocalMcpNamespace(path) {
 			return __kodyLocalMcpNamespace([...path, property]);
 		},
 		apply(_target, _thisArg, args) {
-			// kody.mcp.<server>.<tool>(args): the host acts as this package's
+			// kody.mcp.<server>.$tools.<tool>(args): the host acts as this package's
 			// signed binding. Older hosts ignore the second argument.
 			return __kodyCall(
 				path,
-				__kodyPackageBinding && path.length === 4
+				__kodyPackageBinding &&
+					(path.length === 4 || (path.length === 5 && path[3] === '$tools'))
 					? [args[0], { packageBinding: __kodyPackageBinding }]
 					: args,
 			);

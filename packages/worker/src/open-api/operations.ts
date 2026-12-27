@@ -674,6 +674,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/mcp-servers', 'mcpServerAdd'],
 		['DELETE', '/v1/mcp-servers/{server}', 'mcpServerRemove'],
 		['PUT', '/v1/mcp-servers/{server}/enabled', 'mcpServerSetEnabled'],
+		['PUT', '/v1/mcp-servers/{server}/exposure', 'mcpServerSetExposure'],
 		['POST', '/v1/mcp-servers/{server}/reconnect', 'mcpServerReconnect'],
 		['POST', '/v1/mcp-servers/{server}/refresh', 'mcpServerRefresh'],
 		[

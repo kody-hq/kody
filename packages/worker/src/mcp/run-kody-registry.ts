@@ -824,7 +824,7 @@ function readMcpServerOperationCall(args: unknown) {
 		(operation.type !== 'tools.call' && !isMcpHubOperationType(operation.type))
 	) {
 		throw new McpCallerError(
-			`${kodyMcpServerOperationDispatchName} needs { server, operation }. Use kody.mcp.SERVER.$prompts, $resources, $changes, $tasks or $events instead.`,
+			`${kodyMcpServerOperationDispatchName} needs { server, operation }. Use kody.mcp.SERVER.$tools, $prompts, $resources, $changes, $tasks or $events instead.`,
 		)
 	}
 	return {
@@ -850,7 +850,7 @@ function readUnlistedMcpToolCall(args: unknown) {
 		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
 	if (typeof record.server !== 'string' || typeof record.tool !== 'string') {
 		throw new McpCallerError(
-			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.TOOL(args) instead.`,
+			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.$tools.TOOL(args) instead.`,
 		)
 	}
 	return { server: record.server, tool: record.tool, args: record.args }

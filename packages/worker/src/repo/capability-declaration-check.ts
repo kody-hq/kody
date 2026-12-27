@@ -216,7 +216,7 @@ function formatFinding(
 ) {
 	const profile = isApp ? ` ${withheldProfileGrants}` : ''
 	const mcpSyntax = isApp
-		? ' For MCP tools, use `kody.mcp.<server>.<tool>()` with literal names instead of a flat `kody["mcp:…"]` call.'
+		? ' For MCP tools, use `kody.mcp.<server>.$tools.<tool>()` with literal names instead of a flat `kody["mcp:…"]` call.'
 		: ''
 	if (finding.kind === 'undeclared' || finding.kind === 'closure-undeclared') {
 		const subject =

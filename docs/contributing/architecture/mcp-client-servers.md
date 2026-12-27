@@ -2,7 +2,7 @@
 
 Kody as an **MCP client** of remote servers a user adds: discovered tools become
 synthesized capability domains callable as
-`kody.mcp["<server-name>"].<tool>(input)`. The inverse of `/mcp` (Kody as
+`kody.mcp["<server-name>"].$tools.<tool>(input)`. The inverse of `/mcp` (Kody as
 server); unlike dial-in MCP servers (WebSockets), these are **remote-only** and
 Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 [connect remote MCP servers](../../use/mcp-client-servers.md).
@@ -318,10 +318,13 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   an `mcp-server` entity; list tools via
   `search({ entity: "mcp-server:<name>" })` or
   `search({ domain: "mcp:<name>" })`.
-- **Execute:** only `kody.mcp["<server-name>"].<tool>(input)`, never flat
+- **Execute:** only `kody.mcp["<server-name>"].$tools.<tool>(input)`, never flat
   `kody.*`; search detail returns the accessor. A tool missing from the saved
   list triggers one re-read (connected servers only), then fails with the
-  refreshed list.
+  refreshed list. The older direct call
+  `kody.mcp["<server-name>"].<tool>(input)` is still accepted. Remove when:
+  codemod `0023-mcp-tools-namespace` scans report no saved package calling a
+  tool directly.
 - **Package-local CLI hops** send `{ packageBinding }` so the call acts as that
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →
@@ -341,8 +344,29 @@ with a connected server besides a plain tool call. Each call goes through the
 credential door's `operate`, so usage mode, package grants and the audit row
 (`method` such as `prompts/get`; no arguments, contents or URLs) match tools. A
 connection with a saved tool limit is tools-only, and task or resume follow-ups
-pass the limit of the tool that started them. Nothing here is re-exported
-through Kody's own `/mcp`.
+pass the limit of the tool that started them.
+
+### Publishing on Kody's own `/mcp`
+
+A server's settings row carries `exposure_json`: per kind (prompts, resources,
+resource templates), `all` or a list of exact names, URIs or URI templates.
+`NULL` publishes nothing, which is the default. `registerExposedMcpServers`
+(`mcp/register-exposed-mcp-servers.ts`) runs with Kody's own tools on both
+`/mcp` lanes and registers the chosen entries from the hub's read snapshot.
+Remote tools are never registered; Kody's tool list stays `search`, `execute`
+and `api`.
+
+- **Names:** `helpdesk/triage` for a prompt or resource name.
+- **URIs:** `kody+helpdesk+tickets://42`. Only the scheme changes, so a URI
+  template still expands and the original URI is recovered exactly.
+- **Reads:** `prompts/get` and `resources/read` call `runMcpServerOperation`,
+  the path `$prompts.get` and `$resources.read` use, so access checks and audit
+  rows match. An input request becomes an error that names the `execute` call
+  where the caller can answer it.
+- **Not published:** a disabled server, a server limited to packages, a
+  connection with a tool limit, and a server that is not connected.
+- **Setting it:** `mcpServerSetExposure` or the server's page; both need
+  `integration:write` and write a `credential.details_updated` audit row.
 
 - **Accessor namespaces** on `kody.mcp["<server-name>"]`: `$prompts`,
   `$resources`, `$changes`, `$tasks`, `$events`
@@ -390,11 +414,12 @@ through Kody's own `/mcp`.
 ## Management surfaces
 
 - **UI** `/@<slug>/-/mcp-servers`: add (optional bearer), authorize, reconnect,
-  refresh, enable/disable, package usage, pre-registered client, remove; live
-  state, tools and mark.
+  refresh, enable/disable, package usage, published prompts and resources,
+  pre-registered client, remove; live state, tools and mark.
 - **Capabilities** (`mcpServers`): `mcpServerAdd` (optional `bearerToken`),
   `mcpServerList`, `mcpServerReconnect` (explicit authorization restart),
-  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`.
+  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`,
+  `mcpServerSetExposure`.
   `resourceLock({ kind: 'mcp_server', server, package_id })` locks an
   any-context server to its first package; on a locked server it adds nothing
   and returns an owner `approval_url`. Unlock and extra grants are website-only

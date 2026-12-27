@@ -47,7 +47,7 @@ export function mcpServerEntityRef(kodyName: string) {
 }
 
 export function mcpServerUsage(kodyName: string) {
-	return `kody.mcp[${JSON.stringify(kodyName)}].tool_name(args)`
+	return `kody.mcp[${JSON.stringify(kodyName)}].$tools.tool_name(args)`
 }
 
 export function listSynthesizedMcpServers(

@@ -539,7 +539,7 @@ test('package export failures mark the run errored and classify user-code vs inf
 		body: { ok: false, error: code ? { code, message } : { message } },
 	})
 	const shadeToolMessage =
-		'Shade workflow event failed: Tool "kody.mcp[\\"home\\"].bond_shade_set_position" not found'
+		'Shade workflow event failed: Tool "kody.mcp[\\"home\\"].$tools.bond_shade_set_position" not found'
 	const cases: Array<
 		[PackageInvocationStoredResponse, string, 'user' | 'infrastructure' | null]
 	> = [

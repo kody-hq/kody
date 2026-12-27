@@ -116,6 +116,17 @@ export async function loadAccountMcpServersData(input: {
 					allowedTools: server?.allowedTools,
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
+					...(server
+						? {
+								exposable: {
+									prompts: (server.prompts ?? []).map((item) => item.name),
+									resources: (server.resources ?? []).map((item) => item.uri),
+									resourceTemplates: (server.resourceTemplates ?? []).map(
+										(item) => item.uriTemplate,
+									),
+								},
+							}
+						: {}),
 				},
 				marks,
 			)

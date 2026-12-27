@@ -1,8 +1,8 @@
 # Connect remote MCP servers to Kody
 
 Kody can act as an **MCP client**: you add a remote MCP server, and its tools
-become callable as `kody.mcp["server-name"].tool_name(...)`. That is connection
-wiring, not package runtime. See
+become callable as `kody.mcp["server-name"].$tools.tool_name(...)`. That is
+connection wiring, not package runtime. See
 [Packages, integrations, and MCP servers](../guides/packages-integrations-mcp.md)
 when those three look interchangeable.
 
@@ -35,9 +35,10 @@ clears stale token state and callback replay reuses the first result. Kody emits
 
 ## Prompts, resources, tasks and events
 
-Tools are called as `kody.mcp["name"].tool(input)`. The rest of what a server
-offers sits on the same accessor, and `search({ entity: "mcp-server:<name>" })`
-lists the prompts, resources and resource templates it found.
+Tools are called as `kody.mcp["name"].$tools.tool(input)`. The rest of what a
+server offers sits on the same accessor, and
+`search({ entity: "mcp-server:<name>" })` lists the prompts, resources and
+resource templates it found.
 
 ```js
 const s = kody.mcp['helpdesk']
@@ -79,6 +80,32 @@ can subscribe instead; see
 Servers still on the 2025 protocol support prompts, resources, input requests
 and change notices. Tasks and events need a 2026-07-28 server that declares
 them. A connection saved with a tool limit offers tools only.
+
+## Publish a server's prompts and resources on Kody MCP
+
+By default a connected server's prompts and resources are available only from
+`execute`. To make them appear as prompts and resources of your Kody MCP
+endpoint, open the server's page and choose them under **Publish on Kody MCP**,
+or call `mcpServerSetExposure`:
+
+```ts
+await kody.mcpServerSetExposure({
+	server: 'helpdesk',
+	exposure: { prompts: 'all', resources: ['tickets://open'] },
+})
+```
+
+Each kind (`prompts`, `resources`, `resourceTemplates`) is `'all'` or a list of
+exact names, URIs or URI templates. Pass `{}` to publish nothing again.
+
+A published prompt is named with the server, such as `helpdesk/triage`. A
+published resource URI is prefixed the same way, such as
+`kody+helpdesk+tickets://open`, so two servers never collide. Getting a prompt
+or reading a resource asks the connected server each time.
+
+Tools are never published this way; call them from `execute`. A server that is
+disabled, limited to packages, or saved with a tool limit publishes nothing. An
+MCP client that keeps a long session may need to reconnect to see a change.
 
 ## Check what a server can do
 
@@ -144,7 +171,7 @@ then add the HTTPS `/mcp` URL here as `home` (or another short name). The
 [home MCP guide](../guides/local-mcp-tunnels.md) and
 [home-mcp-starter](https://github.com/kody-bot/home-mcp-starter) cover CIMD
 OAuth, Docker, and the Access path split. After authorize, call
-`kody.mcp["home"].tool_name(...)`.
+`kody.mcp["home"].$tools.tool_name(...)`.
 
 ## Related
 

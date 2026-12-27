@@ -276,7 +276,7 @@ test('Open API token callers get bootstrap lifetime capped to the parent token l
 	expect(result.max_lifetime_seconds).toBeGreaterThan(3000)
 })
 
-test('dotted kody.mcp[server].tool looks up raw tools-map keys, not sanitizeToolName dispatchName', async () => {
+test('dotted kody.mcp[server].$tools.tool looks up raw tools-map keys, not sanitizeToolName dispatchName', async () => {
 	const rawCapabilityName = 'mcp:home:set_pin'
 	const sanitizedDispatchName = 'mcphomeset_pin'
 	const calls: Array<unknown> = []
@@ -314,7 +314,7 @@ test('dotted kody.mcp[server].tool looks up raw tools-map keys, not sanitizeTool
 	const dotted = await runCapabilityProxyCall({
 		ctx,
 		call: {
-			path: ['kody', 'mcp', 'home', 'set_pin'],
+			path: ['kody', 'mcp', 'home', '$tools', 'set_pin'],
 			args: [{ pin: '1234' }],
 		},
 	})

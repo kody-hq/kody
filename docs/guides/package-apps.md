@@ -317,9 +317,9 @@ an app acts as: publish again as that person. Contracts:
 [runs-as tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts),
 [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
 
-- A literal `kody.mcp.<server>.<tool>(input)` counts as `mcp:<server>:<tool>`.
-  In addition to the tool capability, the package needs a `kody.credentials`
-  slot keyed by the server name (for example, `home` for
+- A literal `kody.mcp.<server>.$tools.<tool>(input)` counts as
+  `mcp:<server>:<tool>`. In addition to the tool capability, the package needs a
+  `kody.credentials` slot keyed by the server name (for example, `home` for
   `mcp:home:court_get_status`). Run-time server or tool names, unresolved
   package imports and computed `import()` make the scan uncertain
   (`kody dev check` counts each). Internet-visible apps use the publish's
@@ -379,10 +379,11 @@ Otherwise the call throws `PackageAppCapabilityNotDeclaredError` naming the
 capability, app and importing package; add it and republish. For
 `credential.named`, declare the credential in `kody.credentials` and use
 `credential(key)`. MCP tools are declared per tool:
-`kody.mcp.home.court_get_status(input)` needs `"mcp:home:court_get_status"`
-(`<server>`: lowercase letters, digits, `-`; `<tool>`: as shown in `search`).
-There is no `mcp:<server>:*` wildcard, so new server tools never inherit
-authority without a publish. `createAuthenticatedFetch(name)` needs no entry.
+`kody.mcp.home.$tools.court_get_status(input)` needs
+`"mcp:home:court_get_status"` (`<server>`: lowercase letters, digits, `-`;
+`<tool>`: as shown in `search`). There is no `mcp:<server>:*` wildcard, so new
+server tools never inherit authority without a publish.
+`createAuthenticatedFetch(name)` needs no entry.
 
 ### Read a Kody Files folder
 

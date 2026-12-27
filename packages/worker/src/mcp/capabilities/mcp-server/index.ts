@@ -1,6 +1,10 @@
 import { isMcpCallEnvelope } from '#worker/mcp-client/call-envelope.ts'
 import type { McpServerOperation } from '#worker/mcp-client/hub-operations.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import {
+	type CapabilityContext,
+	type Capability,
+	type DomainSpec,
+} from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -10,7 +14,6 @@ import {
 	defineSynthesizedDomain,
 	tokenizeCapabilityKeywords,
 } from '#mcp/capabilities/synthesized-domain.ts'
-import type { Capability, DomainSpec } from '#mcp/capabilities/types.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
@@ -233,6 +236,19 @@ export async function runMcpServerOperation(
 					accepted = wrapToolResult(raw as never, {
 						kind: 'mcp-server',
 						label: `${ref.name}:${operation.toolName}`,
+					})
+					return
+				}
+				if (
+					operation.type === 'tasks.get' ||
+					operation.type === 'tasks.wait' ||
+					operation.type === 'tasks.cancel'
+				) {
+					// A finished task is the tool's result, so it reads the
+					// same as a tool that answered directly.
+					accepted = wrapToolResult(raw as never, {
+						kind: 'mcp-server',
+						label: `${ref.name}:task ${operation.taskId}`,
 					})
 					return
 				}

@@ -628,6 +628,7 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 				usageMode: 'any',
 				allowedPackageIds: [],
 				oauthClientId: null,
+				exposable: { prompts: [], resources: [], resourceTemplates: [] },
 			},
 		],
 		savedPackages: [{ id: 'pkg-drafts', kodyId: 'gmail-drafts' }],

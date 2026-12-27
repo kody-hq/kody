@@ -1,7 +1,7 @@
 /**
- * The `$` namespaces on `kody.mcp["server"]`: prompts, resources, change
- * polls, tasks and events. Tool names are slugged to word characters, so
- * a `$` name can never be a tool.
+ * The `$` namespaces on `kody.mcp["server"]`: tools, prompts, resources,
+ * change polls, tasks and events. `$tools` is built by the proxy from the
+ * server's tool list; the rest are built here.
  *
  * The builder runs in two places: in the worker for local execute, and as
  * source text inside the sandbox.
@@ -50,6 +50,7 @@ export const kodyMcpServerNamespacesSource = [
 ].join('\n')
 
 export const kodyMcpServerNamespaceNames = [
+	'$tools',
 	'$prompts',
 	'$resources',
 	'$changes',

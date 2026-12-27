@@ -2420,6 +2420,18 @@ type AccountMcpServerListItem = {
 	catalogLogoPath: string | null
 	usageMode: 'any' | 'packages'
 	allowedPackageIds: Array<string>
+	/** What this server publishes on Kody's own /mcp endpoint. */
+	exposure?: {
+		prompts?: 'all' | Array<string>
+		resources?: 'all' | Array<string>
+		resourceTemplates?: 'all' | Array<string>
+	}
+	/** Prompt names, resource URIs and URI templates the server lists. */
+	exposable?: {
+		prompts: Array<string>
+		resources: Array<string>
+		resourceTemplates: Array<string>
+	}
 	/**
 	 * Public id of the pre-registered OAuth client, or null. The client
 	 * secret is never sent to the browser.

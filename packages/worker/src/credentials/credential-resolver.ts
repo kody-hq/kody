@@ -193,7 +193,7 @@ export type CredentialTarget =
 			packageKodyId?: string | null
 			waitUntil?: (promise: Promise<unknown>) => void
 	  }
-	/** `kody.mcp.<server>.<tool>`: a tool call on the org's MCP hub. */
+	/** `kody.mcp.<server>.$tools.<tool>`: a tool call on the org's MCP hub. */
 	| {
 			use: 'mcp-connection'
 			serverId: string
