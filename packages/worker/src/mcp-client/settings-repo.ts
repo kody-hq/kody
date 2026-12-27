@@ -104,11 +104,10 @@ export async function getMcpServerSettingRowByName(input: {
 }
 
 // Match isIntegrationNameTaken. OAuth rows retain their primary key after
-// soft deletion. Return only the suggestion, never the hidden account names.
-export async function getHostedMcpSetupName(input: {
+// soft deletion. Only return the suggestion to clients, never this full list.
+export async function listReservedConnectionNames(input: {
 	db: D1Database
 	userId: string
-	name: string
 }) {
 	const { results } = await input.db
 		.prepare(
@@ -118,10 +117,15 @@ export async function getHostedMcpSetupName(input: {
 		)
 		.bind(input.userId, input.userId)
 		.all<{ name: string }>()
-	return nextHostedMcpName(
-		input.name,
-		results.map((row) => row.name),
-	)
+	return results.map((row) => row.name)
+}
+
+export async function getHostedMcpSetupName(input: {
+	db: D1Database
+	userId: string
+	name: string
+}) {
+	return nextHostedMcpName(input.name, await listReservedConnectionNames(input))
 }
 
 export async function insertMcpServerSettingRow(input: {

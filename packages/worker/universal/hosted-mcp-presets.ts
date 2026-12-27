@@ -20,6 +20,18 @@ export function hostedMcpPermissionKey(scopes?: ReadonlyArray<string>) {
 		.join(' ')
 }
 
+// An explicit null means no limits. A missing or unreadable report cannot
+// establish a match. Compare distinct names without changing consent order.
+function matchesPermissions(
+	saved: ReadonlyArray<string> | null | undefined,
+	requested?: ReadonlyArray<string>,
+) {
+	if (!requested) return saved === null
+	if (!saved?.length || saved.length !== requested.length) return false
+	const names = new Set(saved)
+	return requested.every((name) => names.has(name))
+}
+
 // The marker keeps an old catalog link out of the custom token form.
 // It is not proof of publication. Look up the listing again on add.
 export function hostedMcpSetupHref(
@@ -89,23 +101,18 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	// An endpoint can serve multiple products. Never reuse another product's
-	// connection or confuse a limited request with the provider's defaults.
-	const permissionKey = hostedMcpPermissionKey(preset.oauthScopes)
-	const toolKey = hostedMcpPermissionKey(preset.allowedTools)
+	// Only a stored directory identity proves this is a reviewed connection.
+	// A custom server can have the same URL and editable provider label.
 	const existing = servers.find(
 		(item) =>
 			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
-			// Only explicit nulls prove no limit. An absent status is unknown
-			// and an empty list is a policy that could not be read.
-			item.allowedTools !== undefined &&
-			item.allowedTools?.length !== 0 &&
-			item.oauthScopes !== undefined &&
-			item.oauthScopes?.requested.length !== 0 &&
-			hostedMcpPermissionKey(item.allowedTools ?? undefined) === toolKey &&
-			hostedMcpPermissionKey(item.oauthScopes?.requested) === permissionKey,
+			matchesPermissions(item.allowedTools, preset.allowedTools) &&
+			matchesPermissions(
+				item.oauthScopes && item.oauthScopes.requested,
+				preset.oauthScopes,
+			),
 	)
 	const suggested =
 		preset.suggestedName ??
