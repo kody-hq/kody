@@ -1087,7 +1087,27 @@ export class McpHubFeatures {
 	 * Compares the lists, and with `resources` each watched resource, with
 	 * the last fingerprints. Differences become change rows.
 	 */
-	private async compare(
+	private async compare(...args: Parameters<McpHubFeatures['compareNow']>) {
+		// One compare per server at a time, so two never log the same change.
+		const serverId = args[0]
+		const previous = this.compares.get(serverId)
+		let release = () => {}
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		this.compares.set(serverId, gate)
+		try {
+			await previous
+			return await this.compareNow(...args)
+		} finally {
+			release()
+			if (this.compares.get(serverId) === gate) this.compares.delete(serverId)
+		}
+	}
+
+	private readonly compares = new Map<string, Promise<void>>()
+
+	private async compareNow(
 		serverId: string,
 		connection: McpFeatureConnection,
 		options: {
@@ -1098,19 +1118,6 @@ export class McpHubFeatures {
 	): Promise<{ rows: Array<McpChangeRow>; remoteCalls: number }> {
 		this.hook(serverId, connection)
 		let remoteCalls = 0
-		const lists: Record<McpChangeListKind, unknown> = {
-			tools: connection.tools ?? [],
-			prompts: connection.prompts ?? [],
-			resources: [
-				connection.resources ?? [],
-				connection.resourceTemplates ?? [],
-			],
-		}
-		const listPrints = {
-			tools: await fingerprintMcpValue(lists.tools),
-			prompts: await fingerprintMcpValue(lists.prompts),
-			resources: await fingerprintMcpValue(lists.resources),
-		}
 		// Remote reads come first and touch no state. A watch saved while
 		// they run is then still there when the state is read and written.
 		const reads = new Map<string, string | null>()
@@ -1133,6 +1140,21 @@ export class McpHubFeatures {
 					reads.set(uri, null)
 				}
 			}
+		}
+		// The lists are taken after the reads. A newer catalog logged while
+		// they ran is then compared, not reported a second time.
+		const lists: Record<McpChangeListKind, unknown> = {
+			tools: connection.tools ?? [],
+			prompts: connection.prompts ?? [],
+			resources: [
+				connection.resources ?? [],
+				connection.resourceTemplates ?? [],
+			],
+		}
+		const listPrints = {
+			tools: await fingerprintMcpValue(lists.tools),
+			prompts: await fingerprintMcpValue(lists.prompts),
+			resources: await fingerprintMcpValue(lists.resources),
 		}
 		const state = await this.changeState(serverId)
 		const before = canonical([state.lists, state.resources, state.watches])
