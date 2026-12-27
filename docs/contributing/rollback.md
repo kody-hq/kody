@@ -8,7 +8,8 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
    restored service before rolling back manually. If it restored an origin
    without device notification recovery, check
    [OAuth delivery](#oauth-delivery-and-scope-reports) immediately, even if
-   health is green.
+   health is green. Check [saved MCP permissions](#saved-mcp-permissions) for a
+   platform rollback or automatic recovery.
 2. Use
    [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
    the live schema, bindings, and secrets are compatible with the rollback
@@ -139,7 +140,8 @@ gh run list --workflow=validate.yml --branch main --limit 5
    land after jobs or highlight go live or a D1 migration applies.
 5. Confirm nothing is queued or running before rolling back. Check
    [OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) before
-   switching to Workers without those capabilities.
+   switching to Workers without those capabilities. Verify the
+   [MCP permission checks](#saved-mcp-permissions) before rolling platform.
 
 ### Commands
 
@@ -196,6 +198,36 @@ Origin binds platform and runtime DOs (`script_name`) plus `RUNTIME_WORKER`,
 Cross-script RPC changes keep the previous shape for one deploy, so rolling the
 caller first leaves new callees serving the old caller. Re-check health after
 each script.
+
+### Saved MCP permissions
+
+Deploy the enforcing `McpClientHub` on `kody-platform` **before** enabling a
+setup path for limited servers. Record the successful production release and
+platform version ID from the deploy ledger. Verify the deployed source handles
+`addScopedServer` and `addToolLimitedServer`, including restoration, token
+renewal, tool calls and transfer. Check that the version automatic recovery
+would restore has these protections before enabling either caller.
+
+Once a caller can create a limited connection, keep that enforcing platform
+version or a verified compatible successor. An earlier hub ignores saved limits
+during use and can omit them from transfers. Removing setup options or hiding a
+directory entry leaves existing connections, pending approvals and staged
+transfers intact. A count of directory rows cannot establish safety. If the
+target lacks enforcement or compatibility is uncertain, choose
+[Path B](#4-path-b--forward-fix-via-main). Keep the compatible hub in service
+even when rolling back a caller.
+
+Pause transfers during mixed versions. A current destination refuses an older
+export without an explicit declaration of both limits. Retry with compatible
+hubs after checking the [transfer journal](#staged-org-transfers). A legacy
+stage may finish only with both limits absent.
+
+After unexpected recovery to an incompatible platform, stop new limited setup
+and transfers, restore an enforcing version immediately and account for calls,
+grants and ownership changes during the interval. Reconcile every affected
+connection against its original limits, including any in transit. Revoke
+uncertain grants at the provider and reconnect with the intended permissions
+before resuming use. Check an allowed and a denied tool with a test connection.
 
 ### Staged org transfers
 
@@ -613,8 +645,10 @@ If a retry cannot confirm recovery, Deploy attempts to freeze production merges
 and restore the starting Worker versions. Verify that those versions are live
 and healthy. Check
 [OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) if the
-restored Workers lack those capabilities. Roll back manually only if automatic
-recovery did not restore service or a further rollback is needed.
+restored Workers lack those capabilities. Check
+[saved MCP permissions](#saved-mcp-permissions) on the restored platform. Roll
+back manually only if automatic recovery did not restore service or a further
+rollback is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

@@ -2,6 +2,7 @@ import {
 	buildMcpServerLastError,
 	sanitizePublicUrl,
 } from './oauth-settle-error.ts'
+import type { McpOAuthScopeSummary } from '@kody-internal/shared/mcp-servers.ts'
 import type { McpServerLastError } from './types.ts'
 import { McpOAuthFailedError } from './oauth-issuer-endpoints.ts'
 
@@ -11,6 +12,8 @@ const mcpOAuthRefreshGrantOmittedStoragePrefix =
 	'mcp-oauth-refresh-grant-omitted/'
 
 export type McpOAuthTokenPresence = {
+	/** Undefined means unknown. Only null confirms no configured limit. */
+	oauthScopes?: McpOAuthScopeSummary | null
 	hasAccessToken: boolean
 	hasRefreshToken: boolean
 }

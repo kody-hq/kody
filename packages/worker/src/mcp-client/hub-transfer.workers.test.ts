@@ -11,8 +11,11 @@ import {
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
 	mcpClientHubTransferStub,
+	mcpTransferStagingStorageKey,
 	type McpHubServerTransfer,
 } from './hub-transfer.ts'
+import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpToolLimitKey } from './tool-limit.ts'
 import { mcpOAuthRefreshTokenStorageKey } from './oauth-token-recovery.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -49,6 +52,7 @@ function stagedServer(serverId: string): McpHubServerTransfer {
 			server_options: null,
 		},
 		entries: [],
+		permissions: { oauthScopes: null, allowedTools: null },
 	}
 }
 
@@ -138,10 +142,130 @@ test.each(['list', 'import'])(
 	},
 )
 
+test('a transfer needs the original permissions even when retried across hub versions', async () => {
+	const userId = ownerIdFromStored(`hub-limits-${crypto.randomUUID()}`)
+	const hub = mcpClientHubTransferStub({ env, userId })
+	const serverId = 'limited-server'
+	const transfer = stagedServer(serverId)
+	const { transferId } = await startHubTransfer(userId)
+	const stageId = crypto.randomUUID()
+	const stage = async () =>
+		hub.stageServerForTransfer({ transferId, stageId, transfer })
+	delete transfer.permissions
+	await expect(stage()).rejects.toThrow(/permissions/)
+	await expect(
+		Promise.resolve(hub.importServerForTransfer(transfer)),
+	).rejects.toThrow(/permissions/)
+	transfer.permissions = { oauthScopes: ['read'], allowedTools: ['read_task'] }
+	await expect(stage()).rejects.toThrow(/permissions/)
+	transfer.entries.push([mcpOAuthScopeLimitKey(serverId), ['read']])
+	await expect(stage()).rejects.toThrow(/permissions/)
+	expect(await hub.listServerIdsForTransfer()).toEqual([])
+	transfer.entries.push([mcpToolLimitKey(serverId), ['read_task']])
+	expect(await stage()).toEqual({ ok: true })
+	expect(await stage()).toEqual({ ok: true })
+	await runInDurableObject(hubFor(userId), async (_instance, state) => {
+		await state.storage.delete(mcpOAuthScopeLimitKey(serverId))
+	})
+	await expect(stage()).rejects.toThrow(/permissions/)
+	await hub.discardServerTransferStage({ serverId, stageId })
+	expect(await hub.listServerIdsForTransfer()).toEqual([])
+})
+
+test('staging refuses duplicate, malformed or leftover limits before writing any state', async () => {
+	const userId = ownerIdFromStored(`hub-verify-${crypto.randomUUID()}`)
+	const serverId = 'limited-import'
+	const transfer = stagedServer(serverId)
+	const key = mcpToolLimitKey(serverId)
+	await runInDurableObject(hubFor(userId), async (instance, state) => {
+		transfer.entries = [
+			[key, ['read']],
+			[key, ['read']],
+		]
+		await expect(instance.importServerForTransfer(transfer)).rejects.toThrow(
+			/Duplicate/,
+		)
+		transfer.entries = [[key, ['*']]]
+		await expect(instance.importServerForTransfer(transfer)).rejects.toThrow(
+			/invalid MCP permissions/,
+		)
+		transfer.entries = []
+		await state.storage.put(key, ['read'])
+		await expect(instance.importServerForTransfer(transfer)).rejects.toThrow(
+			/already exist/,
+		)
+		expect(
+			await state.storage.get(mcpTransferStagingStorageKey(serverId)),
+		).toBeUndefined()
+		expect(await state.storage.get(key)).toEqual(['read'])
+	})
+})
+
+test('direct registration cannot replace a staged server or inherit its credentials', async () => {
+	const userId = ownerIdFromStored('stage-add-' + crypto.randomUUID())
+	const serverId = 'stage-add'
+	const hub = hubFor(userId)
+	await hub.getSnapshot()
+	const transfer = stagedServer(serverId)
+	await expect(
+		mcpClientHubTransferStub({ env, userId }).importServerForTransfer(transfer),
+	).resolves.toEqual({ ok: true })
+	await runInDurableObject(hub, async (instance, state) => {
+		const input = {
+			serverId,
+			name: 'existing',
+			url: 'https://example.invalid/mcp',
+			callbackUrl: transfer.row.callback_url,
+		}
+		await expect(
+			instance.addToolLimitedServer({ ...input, allowedTools: ['list'] }),
+		).rejects.toThrow(/new server/)
+		await expect(instance.addServer(input)).rejects.toThrow(/new server/)
+		expect(await state.storage.get(mcpToolLimitKey(serverId))).toBeUndefined()
+		expect(
+			await state.storage.get(mcpTransferStagingStorageKey(serverId)),
+		).toMatchObject({ row: transfer.row })
+	})
+})
+
+test('activation verifies the stored limits and accepts an unscoped legacy stage', async () => {
+	const userId = ownerIdFromStored(`hub-activate-${crypto.randomUUID()}`)
+	const serverId = 'verify-stage'
+	const transfer = stagedServer(serverId)
+	const key = mcpToolLimitKey(serverId)
+	transfer.permissions = { oauthScopes: null, allowedTools: ['read'] }
+	transfer.entries = [[key, ['read']]]
+	const hub = mcpClientHubTransferStub({ env, userId })
+	expect(await hub.importServerForTransfer(transfer)).toEqual({ ok: true })
+	await runInDurableObject(hubFor(userId), async (instance, state) => {
+		await state.storage.put(key, ['write'])
+		await expect(
+			instance.connectTransferredServer({ serverId }),
+		).rejects.toThrow(/permissions/)
+		expect(
+			state.storage.sql.exec('SELECT id FROM cf_agents_mcp_servers').toArray(),
+		).toEqual([])
+		await state.storage.put(mcpTransferStagingStorageKey(serverId), {
+			row: transfer.row,
+			keys: [],
+		})
+		await expect(
+			instance.connectTransferredServer({ serverId }),
+		).rejects.toThrow(/permissions/)
+		await state.storage.delete(key)
+	})
+	await evictDurableObject(hubFor(userId))
+	await expect(
+		hub.connectTransferredServer({ serverId }),
+	).resolves.toMatchObject({ serverId, state: 'authenticating' })
+})
+
 test('a server moves between hubs with its stored OAuth state', async () => {
 	const fromUserId = ownerIdFromStored(`hub-from-${crypto.randomUUID()}`)
 	const toUserId = ownerIdFromStored(`hub-to-${crypto.randomUUID()}`)
 	const serverId = 'transfer-server'
+	const limitKey = mcpOAuthScopeLimitKey(serverId)
+	const toolKey = mcpToolLimitKey(serverId)
 	const tokenKey = `/Kody/${serverId}/client-1/token`
 	// Seed an authorization still pending (auth_url set) so the import does not
 	// dial a real MCP server.
@@ -160,7 +284,9 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 			JSON.stringify({ transport: { type: 'streamable-http' } }),
 		)
 		const seeded: Record<string, unknown> = {
-			[tokenKey]: { access_token: 'tok', token_type: 'Bearer' },
+			[tokenKey]: { access_token: 'tok', token_type: 'Bearer', scope: 'read' },
+			[limitKey]: ['read'],
+			[toolKey]: ['show_tasks'],
 			[mcpOAuthRefreshTokenStorageKey(serverId)]: { refresh_token: 'r' },
 			'/Kody/other-server/client-2/token': { access_token: 'other' },
 		}
@@ -179,8 +305,17 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 	const to = mcpClientHubTransferStub({ env, userId: toUserId })
 	const exported = await from.exportServerForTransfer({ serverId })
 	expect(exported?.row.id).toBe(serverId)
+	expect(exported?.permissions).toEqual({
+		oauthScopes: ['read'],
+		allowedTools: ['show_tasks'],
+	})
 	expect(exported?.entries.map(([key]) => key).sort()).toEqual(
-		[tokenKey, mcpOAuthRefreshTokenStorageKey(serverId)].sort(),
+		[
+			tokenKey,
+			limitKey,
+			toolKey,
+			mcpOAuthRefreshTokenStorageKey(serverId),
+		].sort(),
 	)
 
 	expect(await to.listServerIdsForTransfer()).toEqual([])
@@ -193,6 +328,8 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 		).toEqual([])
 		// Resealed for the destination owner: ciphertext at rest, never the
 		// source hub's ciphertext.
+		expect(await state.storage.get(limitKey)).toEqual(['read'])
+		expect(await state.storage.get(toolKey)).toEqual(['show_tasks'])
 		const raw = await state.storage.get(tokenKey)
 		expect(raw).toMatch(/^v2\./)
 		expect(JSON.stringify(raw)).not.toContain('tok')
@@ -203,7 +340,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 				key: tokenKey,
 				value: raw,
 			}),
-		).toEqual({ access_token: 'tok', token_type: 'Bearer' })
+		).toEqual({ access_token: 'tok', token_type: 'Bearer', scope: 'read' })
 		expect(
 			await state.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
 		).toMatch(/^v2\./)
@@ -228,7 +365,10 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 		to.connectTransferredServer({ serverId }),
 	).resolves.toMatchObject({ serverId, state: 'authenticating' })
 	expect(await to.listServerIdsForTransfer()).toEqual([serverId])
-	await runInDurableObject(hubFor(toUserId), async (_instance, state) => {
+	await runInDurableObject(hubFor(toUserId), async (instance, state) => {
+		await expect(
+			instance.callTool({ serverId, toolName: 'delete_task', args: {} }),
+		).rejects.toThrow(/does not allow/)
 		expect(
 			await openMcpOAuthStorageValue({
 				env,
@@ -236,7 +376,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 				key: tokenKey,
 				value: await state.storage.get(tokenKey),
 			}),
-		).toEqual({ access_token: 'tok', token_type: 'Bearer' })
+		).toEqual({ access_token: 'tok', token_type: 'Bearer', scope: 'read' })
 		expect(
 			state.storage.sql
 				.exec('SELECT id, client_id FROM cf_agents_mcp_servers')
@@ -263,6 +403,8 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 	expect(await from.exportServerForTransfer({ serverId })).toBeNull()
 	await runInDurableObject(hubFor(fromUserId), async (_instance, state) => {
 		expect(await state.storage.get(tokenKey)).toBeUndefined()
+		expect(await state.storage.get(limitKey)).toBeUndefined()
+		expect(await state.storage.get(toolKey)).toBeUndefined()
 		expect(
 			await state.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
 		).toBeUndefined()
