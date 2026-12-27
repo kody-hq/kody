@@ -4,3 +4,10 @@
  * mcpServerRefresh.
  */
 export const kodyMcpUnlistedToolDispatchName = 'mcpUnlistedToolCall'
+
+/**
+ * The sandbox sends everything on `kody.mcp["server"]` that is not a
+ * plain tool call here: `$prompts`, `$resources`, `$changes`, `$tasks`,
+ * `$events`, and a tool call that carries `{ resume, responses }`.
+ */
+export const kodyMcpServerOperationDispatchName = 'mcpServerOperation'

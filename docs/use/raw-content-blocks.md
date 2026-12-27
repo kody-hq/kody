@@ -39,3 +39,8 @@ Return the `kody.mcp[...]` call result directly to preserve valid `image`,
 `structuredContent.result`. Image/audio need base64 `data` and `mimeType`; Kody
 does not fetch third-party image URLs. Invalid blocks fail with the source
 named.
+
+`kody.mcp[...].$resources.read(uri)` returns the server's `contents` under the
+same size limits. A result with `__mcpCall` is not content: it means the call
+needs input or is still running
+([envelope](./mcp-client-servers.md#prompts-resources-tasks-and-events)).

@@ -1,4 +1,5 @@
 import { createCsrfMiddleware } from '@tanstack/react-start'
+import { mcpEventWebhookPathPattern } from '#worker/mcp-client/event-webhook-path.ts'
 
 /** Only externally invoked protocol POSTs bypass browser origin checks. */
 export const protocolCsrf = createCsrfMiddleware({
@@ -8,6 +9,7 @@ export const protocolCsrf = createCsrfMiddleware({
 		const pathname = new URL(request.url).pathname
 		return !(
 			pathname === '/webhooks/stripe' ||
+			mcpEventWebhookPathPattern.test(pathname) ||
 			/^\/@[^/]+\/webhooks\/[^/]+\/[^/]+\/[^/]+$/.test(pathname) ||
 			pathname === '/sentry-tunnel' ||
 			pathname === '/unsubscribe/tips'

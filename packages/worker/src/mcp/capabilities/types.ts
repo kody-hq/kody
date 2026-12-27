@@ -204,10 +204,29 @@ export type CapabilitySpec = {
 }
 
 /** Registry / MCP instruction row derived from a `DomainSpec`. */
+/**
+ * What a connected MCP server offers besides tools. Prompts and resources
+ * are not capabilities, so they ride on the server's domain for search.
+ */
+export type CapabilityDomainMcpServer = {
+	serverId: string
+	serverName: string
+	kodyName: string
+	prompts: Array<{ name: string; description?: string }>
+	resources: Array<{ uri: string; name: string; description?: string }>
+	resourcesTruncated: boolean
+	resourceTemplates: Array<{
+		uriTemplate: string
+		name: string
+		description?: string
+	}>
+}
+
 export type CapabilityDomainMetadata = {
 	name: CapabilityDomain
 	description: string
 	keywords?: Array<string>
+	mcpServer?: CapabilityDomainMcpServer
 }
 
 /**
@@ -223,5 +242,6 @@ export type DomainSpec = {
 	 * but are omitted from search, domain browse, and MCP domain instructions.
 	 */
 	unadvertised?: boolean
+	mcpServer?: CapabilityDomainMcpServer
 	capabilities: Array<Capability>
 }

@@ -31,7 +31,7 @@ const runtimeSource = createRuntimeModuleSource()
 
 type McpServers = Record<
 	string,
-	Record<string, (args: unknown) => Promise<unknown>>
+	Record<string, Record<string, (args: unknown) => Promise<unknown>>>
 >
 
 type RuntimeModule = {
@@ -506,8 +506,10 @@ test('preloaded kody.mcp survives bundler-style destructuring of server names', 
 									get(_mcpTarget, serverName) {
 										if (serverName !== 'home') return undefined
 										return {
-											async sonos_list_players() {
-												return { players: ['Kitchen'] }
+											$tools: {
+												async sonos_list_players() {
+													return { players: ['Kitchen'] }
+												},
 											},
 										}
 									},
@@ -519,7 +521,7 @@ test('preloaded kody.mcp survives bundler-style destructuring of server names', 
 			},
 			async () => {
 				const { home } = kodyMcp()
-				return await home!.sonos_list_players!({})
+				return await home!.$tools!.sonos_list_players!({})
 			},
 		)
 		expect(result).toEqual({ players: ['Kitchen'] })
@@ -558,15 +560,17 @@ test('bundler-style destructure of a missing kody.mcp server late-binds to the c
 				kody: {
 					mcp: {
 						home: {
-							async bond_shade_set_position(args: unknown) {
-								return { ok: true, args }
+							$tools: {
+								async bond_shade_set_position(args: unknown) {
+									return { ok: true, args }
+								},
 							},
 						},
 					},
 				},
 			},
 			async () =>
-				await captured.bond_shade_set_position!({
+				await captured.$tools!.bond_shade_set_position!({
 					deviceId: '8b1242b1616ed0f7',
 					position: 0,
 				}),
@@ -585,8 +589,10 @@ test('destructured kody.mcp tools resolve against the calling run', async () => 
 			kody: {
 				mcp: {
 					home: {
-						async sonos_list_players() {
-							return { run }
+						$tools: {
+							async sonos_list_players() {
+								return { run }
+							},
 						},
 					},
 				},
@@ -594,12 +600,12 @@ test('destructured kody.mcp tools resolve against the calling run', async () => 
 		})
 		const captured = storage.run(homeRuntime('first'), () => {
 			const { home } = kodyMcp()
-			const { sonos_list_players } = home!
+			const { sonos_list_players } = home!.$tools!
 			return { home: home!, sonos_list_players: sonos_list_players! }
 		})
 
 		const result = await storage.run(homeRuntime('second'), async () => ({
-			viaHome: await captured.home.sonos_list_players!({}),
+			viaHome: await captured.home.$tools!.sonos_list_players!({}),
 			viaTool: await captured.sonos_list_players({}),
 		}))
 		expect(result).toEqual({
@@ -644,15 +650,15 @@ test('kody.mcp tool calls stay callable when the current run throws on Get', asy
 			// TypeError "is not a function".
 			const mcp = kodyMcp()
 			expect(Object.keys(mcp)).toEqual(['home'])
-			expect(Object.keys(mcp.home!)).toEqual([])
+			expect(Object.keys(mcp.home!.$tools!)).toEqual([])
 			for (const tool of [
 				'venstar_get_thermostat_info',
 				'sonos_list_players',
 			]) {
-				expect(() => mcp.home![tool]!({})).toThrow(oauthWaitingMessage)
+				expect(() => mcp.home!.$tools![tool]!({})).toThrow(oauthWaitingMessage)
 			}
 			const { home } = mcp
-			const { venstar_get_thermostat_info } = home!
+			const { venstar_get_thermostat_info } = home!.$tools!
 			expect(typeof venstar_get_thermostat_info).toBe('function')
 			expect(() => venstar_get_thermostat_info!({})).toThrow(
 				oauthWaitingMessage,
@@ -668,8 +674,10 @@ test('kody.mcp tool calls stay callable when the current run throws on Get', asy
 				kody: {
 					mcp: {
 						home: {
-							async venstar_get_thermostat_info(args: unknown) {
-								return { ok: true, args }
+							$tools: {
+								async venstar_get_thermostat_info(args: unknown) {
+									return { ok: true, args }
+								},
 							},
 						},
 					},
@@ -677,8 +685,8 @@ test('kody.mcp tool calls stay callable when the current run throws on Get', asy
 			},
 			async () => ({
 				serverNames: Object.keys(kodyMcp()),
-				toolNames: Object.keys(kodyMcp().home!),
-				viaHome: await captured.home.venstar_get_thermostat_info!({
+				toolNames: Object.keys(kodyMcp().home!.$tools!),
+				viaHome: await captured.home.$tools!.venstar_get_thermostat_info!({
 					thermostat: 'office',
 				}),
 				viaTool: await captured.venstar_get_thermostat_info({

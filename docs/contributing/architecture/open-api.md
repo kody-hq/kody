@@ -207,7 +207,7 @@ Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
   `kody.gatewayFetch`); context runs use lease picks and a non-null
   `credentials` is rejected. Header equivalent:
   [streaming contract](../contracts/cli-streaming-gateway-fetch.md).
-- **Package-local MCP:** `kody.mcp.<server>.<tool>(args)` from
+- **Package-local MCP:** `kody.mcp.<server>.$tools.<tool>(args)` from
   `createPackageLocalRuntimeModuleSource`
   (`packages/cli/src/package-local-runtime-source.ts`) sends
   `{ packageBinding }` as a second argument;

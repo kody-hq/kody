@@ -547,10 +547,30 @@ export function filterCapabilityRegistryMcpServersForCaller(
 		}
 		return visibleServerIds.has(capability.mcpServer.serverId)
 	})
-	if (capabilityList.length === registry.capabilityList.length) {
+	// A server with only prompts or resources has a domain and no capability.
+	const hidesDomain = (registry.capabilityDomains ?? []).some(
+		(domain) =>
+			domain.mcpServer && !visibleServerIds.has(domain.mcpServer.serverId),
+	)
+	if (
+		capabilityList.length === registry.capabilityList.length &&
+		!hidesDomain
+	) {
 		return registry
 	}
-	return projectCapabilityRegistry(registry, capabilityList)
+	const visibleOnlyDomains = (registry.capabilityDomains ?? []).filter(
+		(domain) =>
+			domain.mcpServer && visibleServerIds.has(domain.mcpServer.serverId),
+	)
+	const projected = projectCapabilityRegistry(registry, capabilityList)
+	const kept = new Set(projected.capabilityDomains.map((domain) => domain.name))
+	return {
+		...projected,
+		capabilityDomains: [
+			...projected.capabilityDomains,
+			...visibleOnlyDomains.filter((domain) => !kept.has(domain.name)),
+		],
+	}
 }
 
 function projectCapabilityRegistry(

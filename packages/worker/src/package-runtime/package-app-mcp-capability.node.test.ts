@@ -185,7 +185,7 @@ test.each([
 	},
 )
 
-test('a declared MCP tool runs through kody.mcp[server][tool]', async () => {
+test('a declared MCP tool runs through kody.mcp[server].$tools[tool]', async () => {
 	const bridge = bridgeDeclaring(['mcp:home:court_get_status'])
 	await expect(
 		bridge.callCapability({

@@ -41,7 +41,7 @@ export const packageAppVisitorAuthorityPatternMessages: Record<
 	'computed capability':
 		'computed capability: the app picks a kody capability name at run time. List every capability it can call in kody.app.capabilities.',
 	'kody.mcp':
-		'kody.mcp: the app calls an undeclared MCP server tool, picks one at run time, or uses an unsupported flat MCP call. Call kody.mcp.<server>.<tool>() with literal names and declare each mcp:<server>:<tool>.',
+		'kody.mcp: the app calls an undeclared MCP server tool, picks one at run time, or uses an unsupported flat MCP call. Call kody.mcp.<server>.$tools.<tool>() with literal names and declare each mcp:<server>:<tool>.',
 	'visitor credential':
 		'visitor credential: the app uses credentials and declares no kody.app.visitorNeeds. Signed-in visitors get the publisher’s credentials; declare a kody.app.visitorNeeds entry and open it with credential.visitor(need) to keep using their own.',
 	'identity email':
@@ -136,7 +136,7 @@ function declaresTopLevelBinding(body: Array<AstNode>, name: string) {
 	})
 }
 
-function collectKodyAliases(body: Array<AstNode>) {
+export function collectKodyAliases(body: Array<AstNode>) {
 	const aliases = new Set<string>(
 		declaresTopLevelBinding(body, 'kody') ? [] : ['kody'],
 	)
@@ -165,7 +165,7 @@ function isMemberExpression(node: AstNode | undefined) {
  * (`import { kody as a }`) and reuses that short name for locals, so a name
  * an enclosing scope rebinds is not the bridge.
  */
-function isKodyObject(
+export function isKodyObject(
 	node: AstNode | undefined,
 	aliases: Set<string>,
 	ancestors: ReadonlyArray<AstNode>,
@@ -183,7 +183,7 @@ export type ModuleKodyCalls = {
 	names: Set<string>
 	/** Calls whose capability name is picked at run time. */
 	computedCalls: number
-	/** `kody.mcp` reads other than a literal `kody.mcp.<server>.<tool>()` call. */
+	/** `kody.mcp` reads other than a literal `kody.mcp.<server>.$tools.<tool>()` call. */
 	mcpCalls: number
 	readsEmail: boolean
 }
@@ -219,14 +219,21 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 			node.type === 'OptionalCallExpression'
 		) {
 			const callee = node.callee
-			// `kody.mcp.<server>.<tool>()` names `mcp:<server>:<tool>`, the
-			// capability the runtime calls.
+			// `kody.mcp.<server>.$tools.<tool>()` names `mcp:<server>:<tool>`,
+			// the capability the runtime calls.
 			const tool = staticPropertyName(callee)
-			const server = staticPropertyName(callee?.object)
-			const root = callee?.object?.object
+			// The direct call kody.mcp.<server>.<tool>() names it too.
+			// Remove when: package codemod 0023-mcp-tools-namespace scans show
+			// no saved package calls a tool directly.
+			const viaTools = staticPropertyName(callee?.object) === '$tools'
+			const serverNode = viaTools ? callee?.object?.object : callee?.object
+			const server = staticPropertyName(serverNode)
+			const root = serverNode?.object
 			if (
 				tool != null &&
+				!tool.startsWith('$') &&
 				server != null &&
+				!server.startsWith('$') &&
 				root?.object != null &&
 				staticPropertyName(root) === 'mcp' &&
 				isKodyObject(root.object, aliases, ancestors, node)

@@ -4,6 +4,7 @@ import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
 } from '#worker/secrets/allowed-packages.ts'
+import { parseMcpServerExposure, type McpServerExposure } from './exposure.ts'
 import type {
 	McpServerLogoSource,
 	McpServerSettingRow,
@@ -16,7 +17,7 @@ import {
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const selectColumns =
-	'id, user_id, name, url, hosted_listing, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
+	'id, user_id, name, url, hosted_listing, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error, exposure_json'
 
 export async function listMcpServerSettingRows(input: {
 	db: D1Database
@@ -196,6 +197,29 @@ export async function updateMcpServerSettingRow(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function updateMcpServerExposureRow(input: {
+	db: D1Database
+	userId: string
+	id: string
+	exposure: McpServerExposure | null
+}): Promise<boolean> {
+	const result = await input.db
+		.prepare(
+			`UPDATE mcp_server_settings
+			SET exposure_json = ?,
+				updated_at = ?
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.exposure ? JSON.stringify(input.exposure) : null,
+			new Date().toISOString(),
+			input.userId,
+			input.id,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
 /**
  * A rename writes only the name, so it never replays a stale enabled or url
  * value from the read that preceded it; the `fromName` guard refuses a
@@ -322,5 +346,6 @@ function mapMcpServerSettingRow(
 				: String(row['allowed_packages_json']),
 		),
 		last_error: row['last_error'] == null ? null : String(row['last_error']),
+		exposure: parseMcpServerExposure(row['exposure_json']),
 	}
 }

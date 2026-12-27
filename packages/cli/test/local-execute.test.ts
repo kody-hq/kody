@@ -646,7 +646,7 @@ export default async function main(params) {
 	console.log('hello', params.name)
 	console.warn('careful')
 	const sent = await kody.emailSend({ to: params.name })
-	const light = await kody.mcp.home.lights_on({ room: 'office' })
+	const light = await kody.mcp.home.$tools.lights_on({ room: 'office' })
 	const run = await workflows.create({ code: 'x' })
 	let failure = null
 	try {
@@ -668,7 +668,10 @@ export default async function main(params) {
 		const structured = result.structuredContent as Record<string, unknown>
 		assert.deepEqual(structured.result, {
 			sent: { echoed: 'kody.emailSend', args: [{ to: 'kent' }] },
-			light: { echoed: 'kody.mcp.home.lights_on', args: [{ room: 'office' }] },
+			light: {
+				echoed: 'kody.mcp.home.$tools.lights_on',
+				args: [{ room: 'office' }],
+			},
 			run: { echoed: 'workflows.create', args: [{ code: 'x' }] },
 			packages: null,
 			failure: 'explode is broken',

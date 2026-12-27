@@ -20,6 +20,11 @@ category: platform
   denies ad hoc execute and packages whose IDs are not listed
   ([access tests](../../packages/worker/src/mcp-client/package-access.node.test.ts)).
 
+The same check covers prompts, resources, watches, tasks and events, and the
+`mcp.server.event`, `mcp.server.catalog.changed` and
+`mcp.server.resource.updated` subscriptions of a package that is not listed are
+not delivered.
+
 The usage setting controls which packages can call the server at runtime. Choose
 a connection with **Tools allowed in Kody** to also
 [restrict the tools those packages can call](../../packages/worker/src/mcp-client/hub-tool-limit.node.test.ts).

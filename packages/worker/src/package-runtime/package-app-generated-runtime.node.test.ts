@@ -286,7 +286,7 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 	}
 	type McpNamespace = Record<
 		string,
-		{ set_pin: (args: unknown) => Promise<unknown> }
+		{ $tools: { set_pin: (args: unknown) => Promise<unknown> } }
 	>
 
 	// GHSA-5fv3: the run proxy never stamps package authority into args.
@@ -296,7 +296,7 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 
 	const withoutNames = createKodyProxyForTest(runtimeBridge)
 	await expect(
-		(withoutNames.mcp as McpNamespace)['home']?.set_pin({ pin: '1234' }),
+		(withoutNames.mcp as McpNamespace)['home']?.$tools.set_pin({ pin: '1234' }),
 	).resolves.toEqual({ ok: true })
 	expect(calls).toEqual([
 		{
@@ -314,9 +314,25 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 		undefined,
 	)
 	// Get stays open even when ownKeys is empty (Node destructure uses Get).
+	// The direct call still works until saved packages use $tools; the
+	// other namespaces are not available in an app.
+	await expect(
+		(
+			withoutNames.mcp as unknown as Record<
+				string,
+				Record<string, (args: unknown) => unknown>
+			>
+		)['home']?.set_pin?.({ pin: '1234' }),
+	).resolves.toEqual({ ok: true })
+	expect(
+		() =>
+			(withoutNames.mcp as unknown as Record<string, Record<string, unknown>>)[
+				'home'
+			]?.$prompts,
+	).toThrow('kody.mcp["home"].$prompts is not available in a package app.')
 	const { home: openGetHome } = withoutNames.mcp as McpNamespace
 	if (!openGetHome) throw new Error('Expected open Get for mcp.home.')
-	await expect(openGetHome.set_pin({ pin: '9' })).resolves.toEqual({
+	await expect(openGetHome.$tools.set_pin({ pin: '9' })).resolves.toEqual({
 		ok: true,
 	})
 
@@ -331,13 +347,13 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 			'home',
 		) as McpNamespace[string]
 		expect(advertisedHome).toBeTypeOf('object')
-		await expect(advertisedHome.set_pin({ pin })).resolves.toEqual({
+		await expect(advertisedHome.$tools.set_pin({ pin })).resolves.toEqual({
 			ok: true,
 		})
 	}
 
 	expect(calls).toEqual(
-		['1234', '9', '2', '3'].map((pin) => ({
+		['1234', '1234', '9', '2', '3'].map((pin) => ({
 			name: 'mcp:home:set_pin',
 			args: { pin },
 			visitTicket: null,
@@ -351,7 +367,7 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 		writable: true,
 	})
 	try {
-		await openGetHome.set_pin({
+		await openGetHome.$tools.set_pin({
 			pin: '4',
 			[secretAuthorityArgName]: 'pkg-forged',
 		})
@@ -424,9 +440,9 @@ test('package app kody.mcp loads server names lazily on first mcp touch', async 
 		(
 			proxy.mcp as Record<
 				string,
-				{ set_pin: (args: unknown) => Promise<unknown> }
+				{ $tools: { set_pin: (args: unknown) => Promise<unknown> } }
 			>
-		).home?.set_pin({ pin: '1' }),
+		).home?.$tools.set_pin({ pin: '1' }),
 	).resolves.toEqual({ ok: true })
 	expect(loadCount).toBe(1)
 
@@ -436,10 +452,12 @@ test('package app kody.mcp loads server names lazily on first mcp touch', async 
 	expect(loadCount).toBe(1)
 
 	const advertised = getViaOwnKeysThenGopd(proxy.mcp as object, 'home') as {
-		set_pin: (args: unknown) => Promise<unknown>
+		$tools: { set_pin: (args: unknown) => Promise<unknown> }
 	}
 	expect(advertised).toBeTypeOf('object')
-	await expect(advertised.set_pin({ pin: '2' })).resolves.toEqual({ ok: true })
+	await expect(advertised.$tools.set_pin({ pin: '2' })).resolves.toEqual({
+		ok: true,
+	})
 	expect(loadCount).toBe(1)
 })
 

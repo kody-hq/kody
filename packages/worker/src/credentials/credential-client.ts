@@ -12,6 +12,10 @@
  * No error carries a value, and option lists hold only credentials the actor
  * can Use.
  */
+import {
+	isMcpCallEnvelope,
+	type McpCallEnvelope,
+} from '#worker/mcp-client/call-envelope.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -1669,7 +1673,13 @@ export async function signWithCredentialClient(
 
 export async function callToolWithCredentialClient(
 	ctx: CredentialClientContext,
-	input: { handle?: unknown; tool?: unknown; args?: unknown },
+	input: {
+		handle?: unknown
+		tool?: unknown
+		args?: unknown
+		resume?: unknown
+		responses?: unknown
+	},
 ): Promise<CallToolResult> {
 	return await withClientErrors(ctx.callerContext, async () => {
 		const use = await readHandle(ctx, input.handle, ['mcp'], 'callTool()')
@@ -1693,7 +1703,30 @@ export async function callToolWithCredentialClient(
 				waitUntil: ctx.waitUntil,
 			}),
 		)
-		return await connection.callTool({ toolName, args })
+		const resume = typeof input.resume === 'string' ? input.resume : undefined
+		const responses =
+			input.responses &&
+			typeof input.responses === 'object' &&
+			!Array.isArray(input.responses)
+				? (input.responses as Record<string, unknown>)
+				: undefined
+		// A request for input or a task handle is returned as the tool's
+		// structured answer; the caller answers it with `resume`.
+		const result =
+			resume === undefined && responses === undefined
+				? await connection.callTool({ toolName, args })
+				: ((await connection.operate({
+						operation: {
+							type: 'tools.call',
+							toolName,
+							args,
+							resume,
+							responses,
+						},
+					})) as CallToolResult | McpCallEnvelope)
+		return isMcpCallEnvelope(result)
+			? { content: [], structuredContent: result }
+			: result
 	})
 }
 

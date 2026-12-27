@@ -1,4 +1,11 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { isMcpCallEnvelope, type McpCallEnvelope } from './call-envelope.ts'
+import {
+	parseMcpInputUrlPlaceholder,
+	type McpHubCaller,
+	type McpHubOperation,
+	type McpHubOperationResult,
+} from './hub-operations.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -106,8 +113,11 @@ export async function callMcpServerTool(
 		serverId: string
 		toolName: string
 		args: Record<string, unknown>
+		caller?: McpHubCaller
+		resume?: string
+		responses?: unknown
 	},
-): Promise<CallToolResult> {
+): Promise<CallToolResult | McpCallEnvelope> {
 	const stub = getMcpClientHubStub(input)
 	try {
 		const result = (await withDeadline(
@@ -120,17 +130,204 @@ export async function callMcpServerTool(
 					serverId: input.serverId,
 					toolName: input.toolName,
 					args: input.args,
+					...(input.caller ? { caller: input.caller } : {}),
+					...(input.resume !== undefined ? { resume: input.resume } : {}),
+					...(input.responses !== undefined
+						? { responses: input.responses }
+						: {}),
 				}),
-		)) as CallToolResult
+		)) as CallToolResult | McpCallEnvelope
 		await saveReadSnapshot(input, stub)
 		await emitPendingConnectionEvents(input, stub)
-		return result
+		return await withKodyInputUrls(input, result)
 	} catch (error) {
 		invalidateMcpClientHubSnapshotCache(input)
 		await saveReadSnapshot(input, stub)
 		await emitPendingConnectionEvents(input, stub)
 		throw error
 	}
+}
+
+/**
+ * Prompts, resources, watches, change polls, tasks and events on a
+ * connected server. Like `callMcpServerTool`, only `resolveCredential`
+ * may call this, and it audits nothing itself.
+ */
+export async function operateMcpServer(
+	input: McpClientHubClientInput & {
+		serverId: string
+		caller: McpHubCaller
+		operation: McpHubOperation
+	},
+): Promise<McpHubOperationResult> {
+	const stub = getMcpClientHubStub(input)
+	const result = (await withDeadline(
+		{
+			label: 'stub.operate',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			stub.operate({
+				serverId: input.serverId,
+				caller: input.caller,
+				operation: input.operation,
+			}),
+	)) as McpHubOperationResult
+	return await withKodyInputUrls(input, result)
+}
+
+/** Ask the hub to re-read which packages watch its servers. Best effort. */
+export async function reconcileMcpPackageWatches(
+	input: McpClientHubClientInput & {
+		/**
+		 * Set when a server itself changed. The hub is then asked even with
+		 * no enabled server left, so it drops the watches of the last one.
+		 */
+		serverChanged?: boolean
+	},
+) {
+	if (!input.env.MCP_CLIENT_HUB || !input.env.APP_DB) return
+	try {
+		if (!input.serverChanged) {
+			// An org with no MCP servers has no hub worth waking.
+			const { listEnabledMcpServerSettingRows } =
+				await import('./settings-repo.ts')
+			const servers = await listEnabledMcpServerSettingRows({
+				db: input.env.APP_DB,
+				userId: input.userId,
+			})
+			if (servers.length === 0) return
+		}
+		await withDeadline(
+			{
+				label: 'stub.reconcile_package_watches',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => getMcpClientHubStub(input).reconcilePackageWatches(),
+		)
+	} catch (error) {
+		console.warn('mcp-package-watch-reconcile-failed', error)
+	}
+}
+
+/** Reads a body, and stops as soon as it is larger than the limit. */
+async function readBodyUpTo(request: Request, maxBytes: number) {
+	const declared = Number(request.headers.get('content-length') ?? '0')
+	if (declared > maxBytes) return null
+	const reader = request.body?.getReader()
+	if (!reader) return new ArrayBuffer(0)
+	const chunks: Array<Uint8Array> = []
+	let size = 0
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		size += value.byteLength
+		if (size > maxBytes) {
+			await reader.cancel()
+			return null
+		}
+		chunks.push(value)
+	}
+	const body = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		body.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return body.buffer
+}
+
+/**
+ * Hands a remote server's event post to the hub that issued the secret.
+ * The body is limited before it crosses, and the hub checks the signature.
+ */
+export async function receiveMcpEventWebhook(input: {
+	env: Env
+	ownerId: string
+	serverId: string
+	request: Request
+}) {
+	const body = await readBodyUpTo(input.request, mcpEventWebhookMaxBytes)
+	if (!body) return new Response(null, { status: 413 })
+	const result = await withDeadline(
+		{
+			label: 'stub.receive_event_webhook',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			getMcpClientHubStub({
+				env: input.env,
+				userId: input.ownerId as OwnerId,
+			}).receiveEventWebhook({
+				serverId: input.serverId,
+				method: input.request.method,
+				headers: [...input.request.headers.entries()],
+				body,
+			}),
+	)
+	return new Response(result.body || null, {
+		status: result.status,
+		headers: result.headers as Array<[string, string]>,
+	})
+}
+
+const mcpEventWebhookMaxBytes = 256 * 1024
+
+/** The provider URL behind a URL-mode input request, for the Kody page. */
+export async function readMcpInputUrl(
+	input: McpClientHubClientInput & { serverId: string; id: string },
+) {
+	return await withDeadline(
+		{
+			label: 'stub.read_input_url',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			getMcpClientHubStub(input).readInputUrl({
+				serverId: input.serverId,
+				id: input.id,
+			}),
+	)
+}
+
+/**
+ * The hub names a URL-mode input page without knowing the org's address.
+ * This turns that name into the Kody page link the caller sees. The
+ * provider URL never leaves the hub on this path.
+ */
+async function withKodyInputUrls<T>(
+	input: McpClientHubClientInput,
+	result: T,
+): Promise<T> {
+	if (!isMcpCallEnvelope(result)) return result
+	const body = result.__mcpCall
+	if (body.status !== 'input_required') return result
+	const requests = Object.values(body.requests)
+	if (!requests.some((request) => request.mode === 'url')) return result
+	const [{ getAppBaseUrl }, { readSignupOrgSlug }, { orgSectionRestPath }] =
+		await Promise.all([
+			import('#worker/app-base-url.ts'),
+			import('#worker/orgs/signup-org-slug.ts'),
+			import('#universal/org-section-hrefs.ts'),
+		])
+	const slug = await readSignupOrgSlug(input.env.APP_DB, input.userId)
+	const baseUrl = getAppBaseUrl({ env: input.env })
+	for (const request of requests) {
+		if (request.mode !== 'url') continue
+		const placeholder = parseMcpInputUrlPlaceholder(request.url)
+		if (!placeholder || !slug) {
+			throw new Error('This input request has no Kody page.')
+		}
+		request.url = new URL(
+			orgSectionRestPath(
+				slug,
+				'mcp-servers',
+				`${placeholder.serverId}/input/${placeholder.id}`,
+			),
+			baseUrl,
+		).toString()
+	}
+	return result
 }
 
 async function saveReadSnapshot(

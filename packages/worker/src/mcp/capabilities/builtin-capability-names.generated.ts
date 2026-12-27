@@ -336,6 +336,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'mcpServerRefresh',
 	'mcpServerRemove',
 	'mcpServerSetEnabled',
+	'mcpServerSetExposure',
 	'metaGetCurrentUser',
 	'metaGetMcpServerInstructions',
 	'metaListCapabilities',

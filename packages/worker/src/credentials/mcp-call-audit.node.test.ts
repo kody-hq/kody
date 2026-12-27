@@ -212,7 +212,9 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 			(error: unknown) => error,
 		)
 
-	expect(result.content).toEqual([{ type: 'text', text: resultSentinel }])
+	expect((result as { content?: unknown }).content).toEqual([
+		{ type: 'text', text: resultSentinel },
+	])
 	expect(thrown).toBe(protocol)
 	expect(hub.calls.map((call) => call.args)).toEqual([args, args])
 	expect(scheduledAudits).toHaveLength(3)
@@ -253,6 +255,7 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 	}
 	expect(withoutDuration(details(rows[1]!))).toEqual({
 		use: 'mcp-connection',
+		method: 'tools/call',
 		toolName: 'search',
 		serverName: 'Notion',
 		serverId,
@@ -263,6 +266,7 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 	})
 	expect(withoutDuration(details(rows[2]!))).toEqual({
 		use: 'mcp-connection',
+		method: 'tools/call',
 		toolName: 'x'.repeat(128),
 		serverName: 'Notion',
 		serverId,

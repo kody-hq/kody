@@ -397,7 +397,7 @@ test('authenticatedFetch without a package binding acts as no package', async ()
 async function localMcpCall(db: D1Database, args: Array<unknown>) {
 	return await runCapabilityProxyCall({
 		ctx: createContext(db),
-		call: { path: ['kody', 'mcp', 'home', 'lights_on'], args },
+		call: { path: ['kody', 'mcp', 'home', '$tools', 'lights_on'], args },
 	})
 }
 
@@ -469,7 +469,10 @@ test('a tool the server added after a restart works without a manual refresh', a
 	await expect(
 		runCapabilityProxyCall({
 			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+			call: {
+				path: ['kody', 'mcp', 'home', 'play_video'],
+				args: [{}],
+			},
 		}),
 	).resolves.toEqual({ result: { playing: true } })
 	expect(homeServer.refreshes).toEqual(['home-server'])
@@ -481,7 +484,10 @@ test('a connected server with no saved tools is asked for its first tool', async
 	await expect(
 		runCapabilityProxyCall({
 			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'fresh', 'first_tool'], args: [{}] },
+			call: {
+				path: ['kody', 'mcp', 'fresh', '$tools', 'first_tool'],
+				args: [{}],
+			},
 		}),
 	).resolves.toEqual({ result: { first: true } })
 	expect(homeServer.refreshes).toEqual(['fresh-server'])
@@ -495,7 +501,10 @@ test('a known tool never refreshes, and a truly unknown tool refreshes once then
 	await expect(
 		runCapabilityProxyCall({
 			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'no_such_tool'], args: [{}] },
+			call: {
+				path: ['kody', 'mcp', 'home', '$tools', 'no_such_tool'],
+				args: [{}],
+			},
 		}),
 	).rejects.toThrow(
 		'Unknown tool "no_such_tool" for MCP server "home". Available tools: lights_on, play_video.',
@@ -509,7 +518,10 @@ test('an unknown tool keeps the saved list when the server cannot be asked', asy
 	await expect(
 		runCapabilityProxyCall({
 			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+			call: {
+				path: ['kody', 'mcp', 'home', '$tools', 'play_video'],
+				args: [{}],
+			},
 		}),
 	).rejects.toThrow(
 		'Unknown tool "play_video" for MCP server "home". Available tools: lights_on.',

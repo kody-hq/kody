@@ -6,11 +6,12 @@ import { mcpServerReconnectCapability } from './mcp-server-reconnect.ts'
 import { mcpServerRefreshCapability } from './mcp-server-refresh.ts'
 import { mcpServerRemoveCapability } from './mcp-server-remove.ts'
 import { mcpServerSetEnabledCapability } from './mcp-server-set-enabled.ts'
+import { mcpServerSetExposureCapability } from './mcp-server-set-exposure.ts'
 
 export const mcpServersDomain = defineDomain({
 	name: capabilityDomainNames.mcpServers,
 	description:
-		'User-added MCP servers callable as kody.mcp["server-name"].tool_name(...).',
+		'User-added MCP servers callable as kody.mcp["server-name"].$tools.tool_name(...).',
 	keywords: [
 		'mcp',
 		'server',
@@ -29,5 +30,6 @@ export const mcpServersDomain = defineDomain({
 		mcpServerRefreshCapability,
 		mcpServerRemoveCapability,
 		mcpServerSetEnabledCapability,
+		mcpServerSetExposureCapability,
 	],
 })

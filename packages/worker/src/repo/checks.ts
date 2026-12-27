@@ -569,10 +569,46 @@ function createExecuteTypecheckPrelude(input?: {
 type KodyCapabilityArgs = Record<string, unknown>;
 type KodyCapabilityResult = unknown;
 type KodyCapability = (args: KodyCapabilityArgs) => Promise<KodyCapabilityResult>;
-type KodyMcpServerTools = Record<
-  string,
-  (args?: KodyCapabilityArgs) => Promise<KodyCapabilityResult>
->;
+type KodyMcpResume = { resume?: string; responses?: Record<string, unknown> };
+type KodyMcpDirectTool = (
+  args?: KodyCapabilityArgs,
+  options?: KodyMcpResume,
+) => Promise<any>;
+// The index signature keeps the direct call kody.mcp[server].tool(args)
+// typechecking until saved packages use $tools.
+type KodyMcpServerTools = { readonly [tool: string]: KodyMcpDirectTool } & {
+  readonly $tools: Record<
+    string,
+    (args?: KodyCapabilityArgs, options?: KodyMcpResume) => Promise<any>
+  >;
+  readonly $prompts: {
+    list(): Promise<any>;
+    get(name: string, args?: Record<string, string>, options?: KodyMcpResume): Promise<any>;
+  };
+  readonly $resources: {
+    list(options?: { cursor?: string }): Promise<any>;
+    templates(): Promise<any>;
+    read(uri: string, options?: KodyMcpResume): Promise<any>;
+    watch(uri: string, options?: { ttlMs?: number }): Promise<any>;
+    unwatch(uri: string): Promise<any>;
+  };
+  readonly $changes: {
+    poll(options?: { cursor?: string; waitMs?: number }): Promise<any>;
+  };
+  readonly $tasks: {
+    get(taskId: string): Promise<any>;
+    wait(taskId: string, options?: { timeoutMs?: number }): Promise<any>;
+    cancel(taskId: string): Promise<any>;
+  };
+  readonly $events: {
+    list(): Promise<any>;
+    poll(options?: {
+      name?: string;
+      arguments?: Record<string, unknown>;
+      cursor?: string;
+    }): Promise<any>;
+  };
+};
 type KodyStorageRuntime = {
   id: string;
   get(key: string): Promise<unknown>;
@@ -757,7 +793,11 @@ declare module "kody:runtime" {
      * (default) or "dedupe".
      */
     sign?: (operation: Record<string, unknown>) => Promise<string>;
-    callTool?: (tool: string, args?: Record<string, unknown>) => Promise<unknown>;
+    callTool?: (
+      tool: string,
+      args?: Record<string, unknown>,
+      options?: { resume?: string; responses?: Record<string, unknown> },
+    ) => Promise<unknown>;
   };
   /**
    * Open the credential bound to a need declared in package.json

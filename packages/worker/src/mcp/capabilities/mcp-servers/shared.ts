@@ -1,3 +1,4 @@
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { normalizeMcpServerName } from '@kody-internal/shared/mcp-servers.ts'
@@ -42,6 +43,7 @@ export const mcpServerStatusSchema = z.object({
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	usageMode: z.enum(['any', 'packages']),
+	exposure: mcpServerExposureSchema.optional(),
 	allowedPackageIds: z.array(z.string()),
 })
 
@@ -129,6 +131,7 @@ export function buildMcpServerStatusView(input: {
 		createdAt: setting.createdAt,
 		updatedAt: setting.updatedAt,
 		usageMode: setting.usageMode === 'packages' ? 'packages' : 'any',
+		...(setting.exposure ? { exposure: setting.exposure } : {}),
 		allowedPackageIds: [...(setting.allowedPackageIds ?? [])],
 	}
 }

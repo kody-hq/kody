@@ -243,6 +243,32 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 			last_run_status TEXT,
 			next_run_at TEXT NOT NULL
 		)`,
+		// Publishing a package reads the owner's remote MCP servers.
+		`CREATE TABLE IF NOT EXISTS mcp_server_settings (
+			id TEXT PRIMARY KEY NOT NULL,
+			user_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			url TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+			created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+			updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+			logo_key TEXT,
+			logo_content_type TEXT,
+			logo_source TEXT,
+			favicon_source_host TEXT,
+			usage_mode TEXT NOT NULL DEFAULT 'any',
+			allowed_packages_json TEXT NOT NULL DEFAULT '[]',
+			last_error TEXT,
+			deleted_at TEXT,
+			deleting_at TEXT,
+			connected_by_user_id TEXT,
+			provider TEXT,
+			inject_json TEXT NOT NULL DEFAULT '{"kind":"header","name":"Authorization","format":"Bearer {value}"}',
+			source_json TEXT NOT NULL DEFAULT '"stored"',
+			hosted_listing TEXT,
+			exposure_json TEXT,
+			UNIQUE(user_id, name)
+		)`,
 		`CREATE TABLE IF NOT EXISTS webhook_endpoints (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL,

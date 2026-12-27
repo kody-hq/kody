@@ -218,7 +218,7 @@ but both look up a stored Key (`kind: "secret"`), not a signing credential.
 Slots that imports declare count too. `integrationTokenRefresh` may use only a
 declared integration name. A limited package cannot use `credential.named()`.
 
-A literal call like `kody.mcp.home.court_get_status(input)` needs a
+A literal call like `kody.mcp.home.$tools.court_get_status(input)` needs a
 `kody.credentials` slot keyed by the server name, `home`. The declaration check
 accepts any slot kind except `secret-provider`; use `kind: "mcp"` for a server.
 

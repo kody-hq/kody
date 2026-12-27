@@ -345,7 +345,7 @@ function __kodyApplyRuntimeNestedValue(exportName, path, args) {
 // resolve home.bond_shade_set_position against that run's kody.mcp.
 // The stand-in is callable: a same-run call re-reads the current mcp
 // proxy and surfaces its throw (OAuth waiting, unknown tool) instead of
-// TypeError "kody.mcp.home.tool is not a function".
+// TypeError "kody.mcp.home.$tools.tool is not a function".
 function __kodyLateBoundNestedPropertyDescriptor(exportName, path, property) {
 	return {
 		configurable: true,

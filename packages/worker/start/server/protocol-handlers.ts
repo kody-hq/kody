@@ -55,6 +55,7 @@ import { createProfileAvatarHandler } from '#app/handlers/profile-avatar.ts'
 import { createProfileOgImageHandler } from '#app/handlers/profile.ts'
 import { createWebhookIngressHandler } from '#app/handlers/webhook-ingress.ts'
 import { createStripeWebhookHandler } from '#app/handlers/stripe-webhook.ts'
+import { createMcpEventWebhookHandler } from '#app/handlers/mcp-event-webhook.ts'
 import { createAuthHandler } from '#app/handlers/auth.ts'
 import { createAuthProviderCallbackHandler } from '#app/handlers/auth-provider.ts'
 import { createSessionHandler } from '#app/handlers/session.ts'
@@ -491,6 +492,14 @@ export const webhookIngressHttp = ({
 		urlSecret: string
 	}
 }) => createWebhookIngressHandler(getStartRequestEnv())({ request })
+
+export const mcpEventWebhookHttp = ({
+	request,
+	params,
+}: {
+	request: Request
+	params: { ownerId: string; serverId: string }
+}) => createMcpEventWebhookHandler(getStartRequestEnv())({ request, params })
 
 export const stripeWebhookHttp = ({
 	request,
