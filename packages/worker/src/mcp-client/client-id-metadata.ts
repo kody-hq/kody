@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import {
 	buildMcpOAuthAttemptIdentity,
@@ -567,7 +568,7 @@ async function savePreservedMcpOAuthTokens(input: {
 	const limit = serverId ? await providerScopeLimit(input.provider) : null
 	const existing =
 		limit && !input.completingAuthorization
-			? scopedMcpOAuthTokens(blob, stored, limit)
+			? await scopedMcpOAuthTokens(blob, stored, limit)
 			: blob
 	const incoming = limit
 		? checkMcpOAuthGrant({
@@ -610,6 +611,7 @@ async function savePreservedMcpOAuthTokens(input: {
 			...(limit
 				? {
 						clientId: activeClientId,
+						accessTokenHash: await sha256Hex(incoming.access_token),
 						scope: incoming.scope,
 						issuer: incoming.issuer,
 					}
@@ -653,21 +655,36 @@ async function savePreservedMcpOAuthTokens(input: {
 
 /** Recover the grant and refresh token together. Mixing credentials from
  * different clients could associate a narrow token with a wider grant. */
-function scopedMcpOAuthTokens(
+async function scopedMcpOAuthTokens(
 	blob: McpOAuthStoredTokens | void,
 	stored: Awaited<ReturnType<typeof collectStoredMcpOAuthTokenSources>>,
 	limit: ReadonlyArray<string>,
-): McpOAuthStoredTokens {
+): Promise<McpOAuthStoredTokens> {
+	const refresh = stored.boundRefresh
 	const tokens = (blob ??
 		stored.matchingBlob ??
-		stored.boundRefresh) as McpOAuthStoredTokens
+		refresh) as McpOAuthStoredTokens
 	if (!tokens) return undefined
-	return checkMcpOAuthGrant({
+	const grant = checkMcpOAuthGrant({
 		limit,
 		incoming: tokens,
 		existing: undefined,
 		newAuthorization: true,
 	})
+	// A partial SDK row must belong to this exact grant. A new sign-in
+	// can use the same client, issuer and scopes for a different account.
+	if (
+		!readMcpOAuthTokenPresence(grant).hasRefreshToken &&
+		refresh &&
+		refresh.scope === grant.scope &&
+		refresh.issuer === grant.issuer &&
+		grant.access_token &&
+		stored.accessTokenHash &&
+		stored.accessTokenHash === (await sha256Hex(grant.access_token))
+	) {
+		return { ...grant, refresh_token: refresh.refresh_token }
+	}
+	return grant
 }
 
 async function collectStoredMcpOAuthTokenSources(
@@ -679,10 +696,12 @@ async function collectStoredMcpOAuthTokenSources(
 			sources: [] as Array<unknown>,
 			clientId: null,
 			matchingBlob: undefined,
+			accessTokenHash: undefined,
 			boundRefresh: undefined,
 		}
 	}
 	const saved = await provider.storage.get<{
+		accessTokenHash?: string
 		clientId?: string
 		scope?: string
 		issuer?: string
@@ -729,6 +748,7 @@ async function collectStoredMcpOAuthTokenSources(
 		inferredClientId
 	return {
 		matchingBlob: siblings.find((row) => row.clientId === clientId)?.value,
+		accessTokenHash: saved?.accessTokenHash,
 		boundRefresh:
 			sidecar && (!saved?.clientId || saved.clientId === clientId)
 				? {

@@ -6,6 +6,7 @@ import {
 	seedServer,
 } from './hub-connection.test-support.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { expect, test, vi } from 'vitest'
 import { reconnectMcpServerOptions } from './reconnect.ts'
 import { mcpToolLimitKey } from './tool-limit.ts'
@@ -158,6 +159,41 @@ test('a waiting call cannot cross a change of tool permissions', async () => {
 	await expect(hub.callTool(pending)).rejects.toThrow(/does not allow/)
 	expect(manager.callTool).not.toHaveBeenCalled()
 })
+
+test.each([
+	{ stored: undefined, expected: null },
+	{ stored: ['read'], expected: { requested: ['read'], granted: null } },
+	{ stored: [], expected: undefined },
+])(
+	'restoring the hub preserves the saved request $stored without reading tokens',
+	async ({ stored, expected }) => {
+		const { hub, manager, values } = createHub()
+		const connection = seedServer(manager)
+		const serverId = 'server-1'
+		if (stored) values.set(mcpOAuthScopeLimitKey(serverId), stored)
+		if (stored?.length) manager.rows[0]!.auth_url += '&scope=read'
+		const tokens = vi.spyOn(connection.options.transport.authProvider, 'tokens')
+		// An unrelated operational request restores the hub. The next website
+		// read and projection must not lose an immutable permission choice.
+		await hub.readPendingAuthorization({ serverId: 'a-different-server' })
+		const status = async () => (await hub.readSnapshot()).servers[0]
+		expect((await status())?.oauthScopes).toEqual(expected)
+		await hub.saveReadSnapshot()
+		const cold = createHub()
+		cold.values.set(
+			mcpReadSnapshotStorageKey,
+			values.get(mcpReadSnapshotStorageKey),
+		)
+		expect((await cold.hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(
+			expected,
+		)
+		expect(tokens).not.toHaveBeenCalled()
+		expect(manager.connectCount).toBe(0)
+		await hub.removeServer({ serverId })
+		await addServer(hub)
+		expect((await status())?.oauthScopes).toBeNull()
+	},
+)
 
 test('cold restore excludes newly advertised tools and fails closed on a corrupt local limit', async () => {
 	for (const allowed of [['read'], ['*'], [], null, 'read']) {

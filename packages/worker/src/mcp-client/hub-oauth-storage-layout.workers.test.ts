@@ -392,7 +392,7 @@ async function runSignInLife(input: { abandonedAttempts: number }) {
 	}
 }
 
-test('a scoped callback and two cold renewals keep the reduced grant after losing the SDK token row', async () => {
+test('scoped cold renewals keep the reduced grant after partial and complete SDK token loss', async () => {
 	const oauthScopes = ['read', 'edit']
 	const server = stubOAuthMcpServer(oauthScopes)
 	const { hub, name } = createHub()
@@ -447,6 +447,31 @@ test('a scoped callback and two cold renewals keep the reduced grant after losin
 	expect((await readServerRows(hub, name))[key]).toMatchObject({
 		scope: 'read',
 		refresh_token: 'refresh-3',
+	})
+	// The SDK may retain only the access token and scope after a refresh.
+	const partial = (await readServerRows(hub, name))[key] as Record<
+		string,
+		unknown
+	>
+	delete partial.refresh_token
+	await runInDurableObject(hub, async (_instance, state) => {
+		const storage = createSealedMcpOAuthStorage({
+			storage: state.storage,
+			env,
+			resolveOwnerId: () => name,
+		})
+		await storage.put(key, partial)
+	})
+	server.accepted = null
+	await evictDurableObject(hub)
+	expect(await summary()).toMatchObject({
+		state: 'ready',
+		oauthScopes: { granted: ['read'] },
+		hasRefreshToken: true,
+	})
+	expect((await readServerRows(hub, name))[key]).toMatchObject({
+		scope: 'read',
+		refresh_token: 'refresh-4',
 	})
 	await hub.removeServer({ serverId })
 })

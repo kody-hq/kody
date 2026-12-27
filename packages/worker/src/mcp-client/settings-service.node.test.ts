@@ -5,6 +5,7 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 
 const repo = vi.hoisted(() => ({
+	getHostedMcpSetupName: vi.fn(async ({ name }: { name: string }) => name),
 	listEnabledMcpServerSettingRows: vi.fn(),
 	getMcpServerSettingRowById: vi.fn(),
 	getMcpServerSettingRowByName: vi.fn(),
@@ -626,7 +627,7 @@ test('the reviewed name is used for provider matching and stays out of transport
 
 test('a hosted add refuses a newly occupied OAuth alias before registering a server', async () => {
 	mockModule.hubClient.addServer.mockClear()
-	mockModule.isIntegrationNameTaken.mockResolvedValueOnce(true)
+	repo.getHostedMcpSetupName.mockResolvedValueOnce('boards-2-2')
 	await expect(
 		addMcpServer({
 			env,

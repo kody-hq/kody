@@ -144,11 +144,15 @@ affected connections and transfers before restoring access.
 ### Optional permissions on hosted servers
 
 The directory reads `oauth_scopes` from the listing. An older directory hides
-entries that use this column. Custom setup can accept a list immediately, so
-deploy and verify enforcement before enabling either path. The consent page
-checks the pending URL and shows the requested names. Review the provider's
-consent screen for additional choices and check the actual operation with the
-intended account. Limit package access and verify revocation separately.
+entries using this column. Check the enforcing hub before allowing custom or
+listed setup. The consent page shows requested names. Compare those with the
+provider's consent screen and test an actual operation with the intended
+account. Limit package access and verify revocation separately.
+
+An operational restart restores the saved request without reading tokens for the
+website. A new report can confirm the latest grant. Missing permission status
+cannot establish a match, including after a read failure. Setup checks names
+against the same workspace accounts again before contacting the provider.
 
 ## OAuth flow
 

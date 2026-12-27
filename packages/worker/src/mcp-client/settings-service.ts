@@ -50,6 +50,7 @@ import {
 } from './package-access.ts'
 import {
 	deleteMcpServerSettingRow,
+	getHostedMcpSetupName,
 	getMcpServerSettingRowById,
 	getMcpServerSettingRowByName,
 	insertMcpServerSettingRow,
@@ -274,7 +275,7 @@ export async function addMcpServer(input: {
 	}
 	const lookup = { db: input.env.APP_DB, userId: input.userId, name }
 	if (input.hostedProvider) {
-		if (await isIntegrationNameTaken(lookup))
+		if ((await getHostedMcpSetupName(lookup)) !== name)
 			throw new McpCallerError(
 				'This connection name is already in use. Reload setup to choose another name.',
 			)
