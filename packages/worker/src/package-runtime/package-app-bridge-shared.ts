@@ -36,6 +36,8 @@ export type PackageAppRuntimeBridgeProps = {
 	email: string
 	displayName: string
 	packageId: string
+	/** The app of the package this worker serves (`default` when absent). */
+	appId?: string
 	kodyId: string
 	sourceId: string
 	publishedCommit: string | null

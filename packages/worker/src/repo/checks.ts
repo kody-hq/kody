@@ -730,7 +730,12 @@ declare module "kody:runtime" {
   } | null;
   /** Always null leftover so old if (packages) guards keep bundling. */
   export const packages: null;
-  export function packageStorage(): KodyStorageRuntime;
+  /**
+   * The package bucket every app, job, and export of the package shares.
+   * \`{ scope: 'app' }\` (package apps only) is the serving app's private
+   * bucket instead, which the package's other apps cannot reach.
+   */
+  export function packageStorage(options?: { scope?: 'package' | 'app' }): KodyStorageRuntime;
   /**
    * Read-only handle on this package's storage. When a package app's entry
    * graph only uses this form, the app's approval asks for package:read

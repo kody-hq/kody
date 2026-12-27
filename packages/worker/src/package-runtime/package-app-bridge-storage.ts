@@ -5,7 +5,11 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { packageAppAnonymousVisitTicketPrefix } from './package-app-visit-ticket.ts'
 import { tracePackageAppPhase } from './package-app-tracing.ts'
-import { buildPackageStorageId } from '#worker/storage-ids.ts'
+import {
+	buildPackageAppStorageId,
+	buildPackageStorageId,
+} from '#worker/storage-ids.ts'
+import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 import { registerActivePreviewStorage } from '#worker/package-previews/repo.ts'
 import {
 	previewRuntimeStorageId,
@@ -144,6 +148,30 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 			throw new Error(createPackageStorageOwnerOnlyMessage(packageId))
 		}
 		return packageId
+	}
+
+	/**
+	 * The bucket a `packageStorage*` call reaches. `app: true` is the serving
+	 * app's private bucket (`packageStorage({ scope: 'app' })`): only the app's
+	 * own package may ask, and the app id comes from the host-set props, so
+	 * one app cannot name another app's bucket. Otherwise it is the package
+	 * bucket every app, job, and export of the package shares.
+	 */
+	protected packageStorageBucketId(packageId: string, input: unknown) {
+		const wantsAppBucket =
+			input !== null &&
+			typeof input === 'object' &&
+			(input as { app?: unknown }).app === true
+		if (!wantsAppBucket) return buildPackageStorageId(packageId)
+		if (packageId !== this.ctx.props.packageId) {
+			throw new Error(
+				"packageStorage({ scope: 'app' }) is only available to the app's own package.",
+			)
+		}
+		return buildPackageAppStorageId(
+			packageId,
+			this.ctx.props.appId ?? packageAppDefaultId,
+		)
 	}
 
 	/**
@@ -529,7 +557,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		// Provenance-granted package: buckets intentionally bypass the app
 		// namespace lock on raw storage* (assertAppOwnedStorageId).
 		const storageId = await this.resolveRuntimeStorageId(
-			buildPackageStorageId(packageId),
+			this.packageStorageBucketId(packageId, input),
 		)
 		const measurement = packageAppStorageTiming.getStore()
 		const doStartedAt = measurement ? Date.now() : 0
@@ -568,7 +596,9 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 			boundPackageId,
 		)
 		return await this.getStorageRunner(
-			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
+			await this.resolveRuntimeStorageId(
+				this.packageStorageBucketId(packageId, input),
+			),
 			input.packageAppVisitorUserId,
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
@@ -600,7 +630,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		if (readOnly) assertPackageStorageReadOnlySql(input.query)
 		return await this.sqlQueryWithEntitlement({
 			storageId: await this.resolveRuntimeStorageId(
-				buildPackageStorageId(packageId),
+				this.packageStorageBucketId(packageId, input),
 			),
 			query: input.query,
 			params: input.params,
@@ -628,7 +658,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		const storageId = await this.resolveRuntimeStorageId(
-			buildPackageStorageId(packageId),
+			this.packageStorageBucketId(packageId, input),
 		)
 		return await writeStorageSqlBatchWithinEntitlement({
 			env: this.env,
@@ -665,7 +695,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.setValueWithEntitlement({
 			storageId: await this.resolveRuntimeStorageId(
-				buildPackageStorageId(packageId),
+				this.packageStorageBucketId(packageId, input),
 			),
 			key: input.key,
 			value: input.value,
@@ -685,7 +715,9 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
-			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
+			await this.resolveRuntimeStorageId(
+				this.packageStorageBucketId(packageId, input),
+			),
 		).deleteValue({
 			key: input.key,
 		})
@@ -701,7 +733,9 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
-			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
+			await this.resolveRuntimeStorageId(
+				this.packageStorageBucketId(packageId, input),
+			),
 		).clearStorage()
 	}
 }
