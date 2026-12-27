@@ -347,6 +347,8 @@ export async function addMcpServer(input: {
 		throw error
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// A package can already subscribe to this server by name.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	await recordCredentialAudit(input.audit, {
 		orgId: input.userId,
 		credential: { id: row.id, kind: 'mcp-server', name },

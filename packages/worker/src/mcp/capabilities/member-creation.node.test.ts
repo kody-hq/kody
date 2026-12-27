@@ -39,6 +39,7 @@ async function setup() {
 		MCP_CLIENT_HUB: {
 			idFromName: (name: string) => name,
 			get: () => ({
+				reconcilePackageWatches: async () => {},
 				addServer: async () => ({
 					state: 'ready',
 					authorizationPending: false,
