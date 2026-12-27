@@ -106,6 +106,7 @@ import {
 } from './hub-operations.ts'
 import { createMcpHubPackageDelivery } from './package-watch-delivery.ts'
 import type { McpRemoteTasks } from './remote-call.ts'
+import { mcpSnapshotResourceLimit } from './types.ts'
 import {
 	parsePersistedMcpServerOptions,
 	sanitizePersistedMcpServerOptions,
@@ -670,6 +671,22 @@ class McpClientHubBase extends DurableObject<Env> {
 						...(tool.annotations ? { annotations: tool.annotations } : {}),
 					}))
 				: []
+		// A tool-limited connection stays tools-only.
+		const lists = connection && state === 'ready' && !limit ? connection : null
+		const text = (value: unknown) =>
+			typeof value === 'string' && value ? value : undefined
+		const described = (item: {
+			title?: unknown
+			description?: unknown
+			mimeType?: unknown
+		}) => ({
+			...(text(item.title) ? { title: text(item.title) } : {}),
+			...(text(item.description)
+				? { description: text(item.description) }
+				: {}),
+			...(text(item.mimeType) ? { mimeType: text(item.mimeType) } : {}),
+		})
+		const allResources = lists?.resources ?? []
 		const lastError = this.lastDiscoverErrors.get(row.id) ?? null
 		const error =
 			connection?.connectionError ??
@@ -686,6 +703,25 @@ class McpClientHubBase extends DurableObject<Env> {
 			hasRefreshToken: this.tokenPresence.get(row.id)?.hasRefreshToken ?? false,
 			instructions: connection?.instructions ?? null,
 			tools,
+			prompts: (lists?.prompts ?? []).map((prompt) => ({
+				name: prompt.name,
+				...described(prompt),
+				...(prompt.arguments ? { arguments: prompt.arguments } : {}),
+			})),
+			resources: allResources
+				.slice(0, mcpSnapshotResourceLimit)
+				.map((resource) => ({
+					uri: resource.uri,
+					name: resource.name,
+					...described(resource),
+				})),
+			resourcesTruncated: allResources.length > mcpSnapshotResourceLimit,
+			resourceTemplates: (lists?.resourceTemplates ?? []).map((template) => ({
+				uriTemplate: template.uriTemplate,
+				name: template.name,
+				...described(template),
+			})),
+			listChangedAt: this.features.listChangedAt(row.id),
 			oauthClientId: this.preRegisteredClientIds.get(row.id) ?? null,
 			oauthScopes: this.tokenPresence.get(row.id)?.oauthScopes,
 			allowedTools: limit ? [...limit] : null,
@@ -2183,6 +2219,24 @@ class McpClientHubBase extends DurableObject<Env> {
 			})
 			await this.finishConnectResult(row.id, beforeTokens)
 		}
+		// Compare each ready server with what the hub last saw, so a change
+		// made while the hub slept is logged before the snapshot is read.
+		await this.features.onSnapshot(
+			this.manager
+				.listServers()
+				.filter((row) => this.connectionStateFor(row.id) === 'ready')
+				.flatMap((row) => {
+					const connection = this.manager.mcpConnections[row.id]
+					return connection
+						? [
+								{
+									serverId: row.id,
+									connection: connection as unknown as McpFeatureConnection,
+								},
+							]
+						: []
+				}),
+		)
 		return this.listServerCards()
 	}
 
@@ -3342,6 +3396,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	/** Close all connections and wipe stored servers, tokens, and OAuth state. */
 	async purgeForAccountDeletion(): Promise<void> {
 		try {
+			await this.features.closeAllListens()
 			await this.manager.closeAllConnections()
 		} catch (error) {
 			reportHandledError('purge-for-account-deletion-close-connections', error)

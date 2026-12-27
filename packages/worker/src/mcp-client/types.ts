@@ -72,6 +72,32 @@ export type McpServerToolDescriptor = {
  * `authorizationPending` and send people to the Kody consent page, which
  * reads the provider URL through `readPendingAuthorization`.
  */
+export type McpServerPromptDescriptor = {
+	name: string
+	title?: string
+	description?: string
+	arguments?: Array<{ name: string; description?: string; required?: boolean }>
+}
+
+export type McpServerResourceDescriptor = {
+	uri: string
+	name: string
+	title?: string
+	description?: string
+	mimeType?: string
+}
+
+export type McpServerResourceTemplateDescriptor = {
+	uriTemplate: string
+	name: string
+	title?: string
+	description?: string
+	mimeType?: string
+}
+
+/** How many resources a snapshot carries before it reports truncation. */
+export const mcpSnapshotResourceLimit = 200
+
 export type McpHubServerSnapshot = {
 	serverId: string
 	name: string
@@ -83,6 +109,14 @@ export type McpHubServerSnapshot = {
 	hasRefreshToken?: boolean
 	instructions: string | null
 	tools: Array<McpServerToolDescriptor>
+	/** Empty on a tool-limited connection, which stays tools-only. */
+	prompts?: Array<McpServerPromptDescriptor>
+	/** The first page only; `resourcesTruncated` says there are more. */
+	resources?: Array<McpServerResourceDescriptor>
+	resourcesTruncated?: boolean
+	resourceTemplates?: Array<McpServerResourceTemplateDescriptor>
+	/** When each list last changed, as the hub observed it. */
+	listChangedAt?: Partial<Record<'tools' | 'prompts' | 'resources', string>>
 	/** Public id of the admin's pre-registered OAuth client, when one is set. */
 	oauthClientId?: string | null
 	/** Undefined means unknown. Only null confirms no configured limit. */

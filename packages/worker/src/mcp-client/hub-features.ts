@@ -978,11 +978,23 @@ export class McpHubFeatures {
 	// ---- change notices --------------------------------------------------
 
 	private async changeState(serverId: string) {
-		return readMcpChangeState(
+		const state = await readMcpChangeState(
 			this.host.storage,
 			serverId,
 			await this.registration(serverId),
 		)
+		this.listChangeTimes.set(serverId, state.listChangedAt)
+		return state
+	}
+
+	private readonly listChangeTimes = new Map<
+		string,
+		McpChangeState['listChangedAt']
+	>()
+
+	/** When each list last changed, as far as this hub instance has read. */
+	listChangedAt(serverId: string) {
+		return this.listChangeTimes.get(serverId) ?? {}
 	}
 
 	/** Wires the connection's notices into the change log, once per connection. */
@@ -1288,14 +1300,6 @@ export class McpHubFeatures {
 			}
 			await this.sleep(Math.min(1000, Math.max(deadline - this.now(), 1)))
 		}
-	}
-
-	/** When each list last changed, for the server status page. */
-	async listChangedAt(serverId: string) {
-		const stored = await this.host.storage.get<McpChangeState>(
-			mcpChangeStateKey(serverId),
-		)
-		return stored?.listChangedAt ?? {}
 	}
 
 	// ---- package delivery and the alarm ----------------------------------
@@ -1626,13 +1630,16 @@ export class McpHubFeatures {
 		return delivered
 	}
 
-	/** Called when a snapshot is read: compare and, rarely, re-read watchers. */
+	/**
+	 * Called when a snapshot is read. Package watchers are not re-read
+	 * here: saving a package or changing a server's usage does that, so a
+	 * snapshot never loads the package runtime.
+	 */
 	async onSnapshot(
 		connections: Array<{ serverId: string; connection: McpFeatureConnection }>,
 	) {
 		for (const { serverId, connection } of connections) {
 			await this.compareOnWake(serverId, connection)
 		}
-		await this.reconcilePackageWatches({ ifStale: true })
 	}
 }
