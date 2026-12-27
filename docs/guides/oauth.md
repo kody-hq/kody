@@ -99,14 +99,18 @@ If there is no matching browser sign-in app, ask an Owner to set one up or send
 you the app's **Connect your own account** link. If you already connected
 through the app, use your existing credential, reconnect to sign in again, or
 disconnect from the team org. None of these actions changes the shared
-connection, the app settings, or its client secret. This credential does not
-appear in your personal workspace and cannot be granted to another org.
+connection, the app settings, or its client secret. Your connection
+[does not appear as a personal credential or accept a grant to another org](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L689).
 
-This credential belongs to you and works only in your own runs in that team org.
-Owners can list and revoke it, but never use it or read its tokens. Revoking,
-leaving the org, or deleting the app wipes the connection. GitHub and RFC 7009
-providers also revoke it upstream; otherwise remove it from the provider's
-authorized-app list manually.
+You can use the connection in the team org. Other members and Owners
+[need an explicit Use grant from you](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L560).
+Org admins can
+[list and revoke member connections without seeing tokens in the list](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L728).
+Revoking, leaving the org, or deleting the app wipes the local connection and
+[attempts upstream revocation](../../packages/worker/src/integrations/upstream-revoke.ts#L184)
+for GitHub (when a client secret is present) and supported RFC 7009 providers.
+Upstream revocation is best-effort and may be unsupported or fail; remove the
+grant from the provider's authorized-app list manually if needed.
 
 ## Token refresh
 

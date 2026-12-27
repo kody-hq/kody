@@ -4,9 +4,9 @@ title: Wake your agent
 summary:
   Recipe for waking a connected agent when something happens in Kody (a failed
   run, a package event, inbound mail). Lead with MCP Events when the MCP client
-  supports the events extension (behind the mcp-events-extension flag; ChatGPT
-  today). Otherwise use a package subscription or job that POSTs to the agent's
-  webhook URL, or the email-wake pattern. Pick by what the client supports.
+  supports the events extension. Otherwise use a package subscription or job
+  that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what
+  the client supports.
 category: platform
 audience: agents
 ---
@@ -21,17 +21,15 @@ check Activity on next start.
 
 | Your MCP client or host                                         | Use                                                  |
 | --------------------------------------------------------------- | ---------------------------------------------------- |
-| Advertises MCP Events (ChatGPT today)                           | [MCP Events](#mcp-events)                            |
+| Supports MCP Events                                             | [MCP Events](#mcp-events)                            |
 | Has a wake or webhook URL (cloud agent API, bot gateway, CI)    | [Package POST to the webhook](#post-to-the-webhook)  |
 | Reads mail, or a bridge turns mail into a message for the agent | [Email wake](#email-wake)                            |
 | None of these                                                   | No wake. Tell the user; check Activity on next start |
 
-Check before you choose. If `server/discover` on `/mcp` shows an `events`
-capability, the client can use MCP Events. Kody only advertises `events` while
-the `mcp-events-extension` flag is on, so if the capability is missing and the
-client supports events, ask the user to turn the flag on before you fall back.
-If you do not know whether the host has a wake URL, ask the user rather than
-guessing.
+Check for the `events` capability in `server/discover` on `/mcp`. If it is
+missing but the client supports MCP Events, ask the user to check the
+[setup requirements](./mcp-events.md) before falling back. If you do not know
+whether the host has a wake URL, ask the user.
 
 ## MCP Events
 
@@ -39,11 +37,8 @@ guessing.
 emit. Kody POSTs a signed event to the client's callback, and the client wakes
 the agent. Nothing to host and no URL to store.
 
-- The surface is behind the `mcp-events-extension` feature flag. The user turns
-  it on from the MCP Events guide page on the website, or joins experiments.
-- Supported clients: ChatGPT (Work chats on web, desktop Work + Cloud, dots) on
-  protocol `2026-07-28`. Other hosts work only if they implement webhook
-  subscribe and delivery. Cursor and Claude do not today.
+- See [clients that consume MCP Events](./mcp-events.md#clients-that-consume-it)
+  for compatibility.
 - Opt a topic in with `"mcp": true` on its `package.json#kody.emits` entry, and
   `events.dispatch` it from the package. To surface a Kody topic such as
   `run.error.recorded`, subscribe a small package to it and re-emit an opted-in
