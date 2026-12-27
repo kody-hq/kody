@@ -84,6 +84,7 @@ import {
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { rateLimitOf, type RateLimit } from './rate-limit.js'
 import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
@@ -561,7 +562,7 @@ export function argvIncludesJsonFlag(argv: Array<string>): boolean {
 	return argv.includes('--json')
 }
 
-type CliErrorJson = {
+type CliErrorJson = RateLimit & {
 	error: true
 	message: string
 	status?: number
@@ -601,7 +602,7 @@ export function formatCliErrorJson(error: Error): CliErrorJson {
 	if (typeof record.idempotencyKey === 'string') {
 		body.idempotencyKey = record.idempotencyKey
 	}
-	return body
+	return { ...body, ...rateLimitOf(error) }
 }
 
 async function dispatch(

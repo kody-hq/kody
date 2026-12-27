@@ -103,10 +103,18 @@ hosted). Older CLIs fail at import time; upgrade `@kodycodes/cli`.
 An uncaught error with a code is reported by `execute --json` as an object in
 `structuredContent.error`, for both `--file` and `--invoke`. For example, a
 CapabilityProxy rate limit appears as
-`{ "code": "rate_limited", "message": "Too many requests. Retry after a minute." }`.
-Check the code, not the message, to decide whether to back off. An error without
-a code still appears as a string. Human-readable output shows the message in
-both cases.
+`{ "code": "rate_limited", "message": "Too many requests. Retry after a minute.", "retry_after_seconds": 60 }`.
+Check the code, not the message, to decide whether to back off, and wait
+`retry_after_seconds` when it is present. An error without a code still appears
+as a string. Human-readable output shows the message in both cases.
+
+Every `--json` error for a rate limit (HTTP 429) carries the same fields, next
+to `code` (in `structuredContent.error` for `execute`, at the top level for
+other commands), when the server reports them: `retry_after_seconds` (from the
+`Retry-After` header, else the response body), `scope` (which limit was hit,
+such as `ip` or `token`), `limit`, and `window_seconds`. A `gatewayFetchStream`
+call that returns a 429 `Response` instead of throwing keeps the `Retry-After`
+header on that response.
 
 A `fetch` that carries a placeholder runs on origin with the same 5-minute
 overall deadline as cloud fetches. The deadline starts when origin sends the

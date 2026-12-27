@@ -11,6 +11,7 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { readRateLimit } from './rate-limit.js'
 import type { StoredApiToken } from './api-token-store.js'
 import { storedCredentialsFromApiToken } from './cli-credential.js'
 import {
@@ -303,7 +304,9 @@ export async function redeemBootstrapCode(input: {
 	}
 	const body = await readJson(response)
 	if (!response.ok) {
-		throw describeRedeemFailure(response.status, body, url)
+		throw Object.assign(describeRedeemFailure(response.status, body, url), {
+			rateLimit: readRateLimit(response, body),
+		})
 	}
 	return parseRedeemResponse(body)
 }

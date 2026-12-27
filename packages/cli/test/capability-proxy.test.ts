@@ -159,6 +159,7 @@ test('capability proxy session and call report edge 429 headers', async () => {
 		status: 429,
 		code: 'rate_limited',
 		message: `${message} (Retry-After: 60; RateLimit-Policy: ${policy})`,
+		rateLimit: { retry_after_seconds: 60 },
 	}
 	await assert.rejects(openCapabilityProxySession(input), expected)
 	await assert.rejects(

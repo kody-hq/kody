@@ -18,6 +18,7 @@ import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 } from '../network-error.js'
+import { parseJson, readRateLimit } from '../rate-limit.js'
 
 export const executionContextsPath = '/v1/execution-contexts'
 
@@ -104,7 +105,10 @@ async function readError(response: Response) {
 			}
 		}
 	} catch {}
-	return new ExecutionContextApiError(message, response.status, code, reason)
+	return Object.assign(
+		new ExecutionContextApiError(message, response.status, code, reason),
+		{ rateLimit: readRateLimit(response, parseJson(text)) },
+	)
 }
 
 /** Fetch with the context's Ed25519 HTTP signature (no bearer token). */
