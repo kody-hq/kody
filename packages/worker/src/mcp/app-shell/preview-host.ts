@@ -21,7 +21,7 @@ import {
 	kodyAppShellProtocolVersion,
 } from './shell-html.ts'
 
-export const mcpAppPreviewPath = '/-/mcp-app-preview'
+const mcpAppPreviewPath = '/-/mcp-app-preview'
 const clientPathPrefix = `${mcpAppPreviewPath}/client/`
 
 const hostScript = String.raw`

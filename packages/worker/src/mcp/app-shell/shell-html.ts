@@ -13,7 +13,7 @@ export const kodyAppShellResourceUri = 'ui://kody/app-shell'
 export const kodyAppShellMimeType = 'text/html;profile=mcp-app'
 export const kodyAppShellProtocolVersion = '2026-01-26'
 /** The `structuredContent` key (and execute return marker) the shell reads. */
-export const kodyAppResultKey = 'kodyApp'
+const kodyAppResultKey = 'kodyApp'
 export const kodyAppReturnMarker = '__kodyApp'
 /** `postMessage` type the preview page uses to feed the shell a result. */
 export const kodyAppShellPreviewMessage = 'kody-app-shell-preview'

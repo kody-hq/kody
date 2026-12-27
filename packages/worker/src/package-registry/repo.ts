@@ -1069,7 +1069,8 @@ export async function setSavedPackageNamedAppIds(
 ) {
 	await db
 		.prepare(
-			`UPDATE saved_packages SET app_ids_json = ? WHERE id = ? AND user_id = ?`,
+			`UPDATE saved_packages SET app_ids_json = ?
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
 		)
 		.bind(
 			input.appIds.length > 0 ? JSON.stringify(input.appIds) : null,
@@ -1087,7 +1088,7 @@ export async function listSavedPackageNamedAppIds(
 	const { results } = await db
 		.prepare(
 			`SELECT id, app_ids_json FROM saved_packages
-			WHERE user_id = ? AND app_ids_json IS NOT NULL`,
+			WHERE user_id = ? AND app_ids_json IS NOT NULL AND deleted_at IS NULL`,
 		)
 		.bind(userId)
 		.all<{ id: string; app_ids_json: string }>()

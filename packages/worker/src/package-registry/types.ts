@@ -218,7 +218,7 @@ const getPackageAppAssetsSchema = lazyInitializer(() =>
  * server entry, no hosted URL, and nothing is server rendered. Tool results
  * carry its data and actions, and a click asks the host to call a Kody tool.
  */
-export const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
+const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
 	z.strictObject({
 		type: z.literal('mcp'),
 		/** Browser entry bundled to one ESM module the shell imports. */
@@ -232,7 +232,7 @@ export const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
 	}),
 )
 
-export type PackageMcpAppDefinition = z.infer<
+type PackageMcpAppDefinition = z.infer<
 	ReturnType<typeof getPackageMcpAppDefinitionSchema>
 >
 

@@ -1606,3 +1606,43 @@ test('a published app profile denied file:read names its profile id and does not
 	expect(denied.error.message).not.toContain('/account/profiles')
 	expect(denied.error.message).not.toContain('accessGrant')
 })
+
+test('each app of a package is scanned against its own declarations', async () => {
+	const manifest = (portal: Array<string>, admin: Array<string>) =>
+		({
+			name: '@acme/board',
+			kody: {
+				description: 'Board.',
+				app: {
+					default: { entry: 'src/portal.ts', capabilities: portal },
+					admin: { entry: 'src/admin.ts', capabilities: admin },
+				},
+			},
+		}) as unknown as AuthoredPackageJson
+	const sourceFiles = {
+		'src/portal.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.packageList({}) }\n",
+		'src/admin.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}) }\n",
+	}
+	expect(
+		await scanPackageAppForProfile({
+			manifest: manifest(['packageList'], ['secretList']),
+			sourceFiles,
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({ status: 'clean', capabilities: ['packageList', 'secretList'] })
+	// The admin app's declaration does not cover the portal's call.
+	expect(
+		await scanPackageAppForProfile({
+			manifest: manifest([], ['secretList', 'packageList']),
+			sourceFiles,
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({
+		status: 'uncertain',
+		reasons: ['App "default": Calls `packageList` without declaring them.'],
+	})
+})

@@ -13,7 +13,7 @@ import {
 import { loadPublishedBundleArtifactByIdentity } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const mcpAppClientModulePathPrefix = '/mcp-app-client/'
+const mcpAppClientModulePathPrefix = '/mcp-app-client/'
 const tokenPurpose = 'kody-mcp-app-client:v1'
 
 export type McpAppClientClaims = {

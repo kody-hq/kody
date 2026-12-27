@@ -651,6 +651,20 @@ export function listPackageAppManifests<
 	})
 }
 
+/**
+ * Every server app of a manifest that may still be in its authored shape
+ * (read with `JSON.parse`, not `parseAuthoredPackageJson`), each as a view
+ * whose `kody.app` is that one app. Empty when the package has no app.
+ */
+export function listAuthoredPackageAppViews<
+	T extends Pick<AuthoredPackageJson, 'kody'>,
+>(manifest: T) {
+	if (!manifest.kody?.app) return []
+	const normalized = structuredClone(manifest)
+	normalizeAuthoredPackageApps(normalized, 'package.json')
+	return listPackageAppManifests(normalized)
+}
+
 export function listPackageMcpApps(
 	manifest: Pick<AuthoredPackageJson, 'kody'>,
 ) {

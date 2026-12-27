@@ -200,7 +200,7 @@ function normalizeExports(exportsField: unknown): Record<string, string> {
 }
 
 /** Environment variable naming the app `kody dev` and `kody app check` serve. */
-export const packageAppSelectionEnvName = 'KODY_APP'
+const packageAppSelectionEnvName = 'KODY_APP'
 
 /**
  * The one app local commands serve. `kody.app` is one app definition or a
