@@ -49,6 +49,7 @@ import {
 } from './package-access.ts'
 import {
 	deleteMcpServerSettingRow,
+	getHostedMcpSetupName,
 	getMcpServerSettingRowById,
 	getMcpServerSettingRowByName,
 	insertMcpServerSettingRow,
@@ -106,6 +107,7 @@ export function resolveMcpServerOAuthClientUrls(input: {
 function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 	return {
 		id: row.id,
+		...(row.hostedListing ? { hostedListing: row.hostedListing } : {}),
 		name: row.name,
 		url: row.url,
 		enabled: row.enabled,
@@ -232,6 +234,8 @@ export async function addMcpServer(input: {
 	 */
 	bearerToken?: string | null
 	oauthScopes?: Array<string>
+	/** Reviewed directory name for package matching. Never infer it from a local alias. */
+	hostedProvider?: string
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
 }): Promise<{
@@ -260,12 +264,13 @@ export async function addMcpServer(input: {
 				'Provide a non-empty list of distinct OAuth permission names.',
 			)
 	}
-	const existing = await getMcpServerSettingRowByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	if (existing) {
+	const lookup = { db: input.env.APP_DB, userId: input.userId, name }
+	if (input.hostedProvider) {
+		if ((await getHostedMcpSetupName(lookup)) !== name)
+			throw new McpCallerError(
+				'This connection name is already in use. Reload setup to choose another name.',
+			)
+	} else if (await getMcpServerSettingRowByName(lookup)) {
 		throw new McpCallerError(mcpServerDuplicateNameMessage)
 	}
 
@@ -316,7 +321,11 @@ export async function addMcpServer(input: {
 		throw new Error(`Unable to connect to MCP server: ${message}`)
 	}
 	try {
-		await insertMcpServerSettingRow({ db: input.env.APP_DB, row })
+		await insertMcpServerSettingRow({
+			db: input.env.APP_DB,
+			row,
+			hostedProvider: input.hostedProvider,
+		})
 	} catch (error) {
 		// Roll back the hub registration so a failed insert does not leave
 		// orphaned connection state (or OAuth data) with no D1 record to
@@ -352,6 +361,7 @@ export async function addMcpServer(input: {
 	return {
 		setting: toMetadata({
 			...row,
+			hostedListing: input.hostedProvider,
 			last_error: lastErrorJson,
 		}),
 		connection,

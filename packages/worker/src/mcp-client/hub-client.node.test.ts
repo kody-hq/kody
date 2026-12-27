@@ -124,6 +124,18 @@ test('a scoped connection cannot fall back to an older unscoped worker', async (
 			oauthScopes: ['read'],
 		}),
 	).rejects.toThrow(/addScopedServer/)
+	for (const oauthScopes of [undefined, ['read']]) {
+		await expect(
+			hub.addServer({
+				serverId: 'limited-id',
+				name: 'tasks',
+				url: 'https://example.com/mcp',
+				callbackUrl: 'https://kody.codes/callback',
+				oauthScopes,
+				allowedTools: ['show_tasks'],
+			}),
+		).rejects.toThrow(/addToolLimitedServer/)
+	}
 	expect(addServer).not.toHaveBeenCalled()
 })
 

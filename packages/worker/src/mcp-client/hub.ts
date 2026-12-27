@@ -222,7 +222,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	private operationallyRestored = false
 	private readonly lastDiscoverErrors = new Map<string, McpServerLastError>()
 	private readonly tokenPresence = new Map<string, McpOAuthTokenPresence>()
-	private readonly restoredRequests = new Map<
+	private readonly savedRequests = new Map<
 		string,
 		McpHubServerSnapshot['oauthScopes']
 	>()
@@ -486,14 +486,11 @@ class McpClientHubBase extends DurableObject<Env> {
 		})
 		for (const { id } of this.manager.listServers()) {
 			const saved = requests.get(mcpOAuthScopeLimitKey(id))
-			if (saved === undefined) this.restoredRequests.set(id, null)
+			if (saved === undefined) this.savedRequests.set(id, null)
 			else {
 				const scopes = mcpOAuthScopesSchema.safeParse(saved)
 				if (scopes.success)
-					this.restoredRequests.set(id, {
-						requested: scopes.data,
-						granted: null,
-					})
+					this.savedRequests.set(id, mcpOAuthScopeSummary(scopes.data, null))
 			}
 		}
 		await this.hydrateTokenRecoveryErrors()
@@ -650,7 +647,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			oauthClientId: this.preRegisteredClientIds.get(row.id) ?? null,
 			oauthScopes: this.tokenPresence.has(row.id)
 				? this.tokenPresence.get(row.id)?.oauthScopes
-				: this.restoredRequests.get(row.id),
+				: this.savedRequests.get(row.id),
 			allowedTools: limit ? [...limit] : null,
 		}
 	}
@@ -743,7 +740,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				// A replacement endpoint cannot inherit the old provider’s warning.
 				this.lastDiscoverErrors.delete(input.serverId)
 				this.tokenPresence.delete(input.serverId)
-				this.restoredRequests.delete(input.serverId)
+				this.savedRequests.delete(input.serverId)
 				await this.persistTokenRecoveryLastError(input.serverId, null)
 				const existing = this.manager.mcpConnections[input.serverId]
 				if (existing) {
@@ -765,6 +762,12 @@ class McpClientHubBase extends DurableObject<Env> {
 				}
 				try {
 					if (limit || allowedTools) await this.ctx.storage.put(policies)
+					// The first token read can fail before we have any grant status.
+					if (limit)
+						this.savedRequests.set(
+							input.serverId,
+							mcpOAuthScopeSummary(limit, null),
+						)
 					if (allowedTools)
 						this.toolLimits.set(input.serverId, new Set(allowedTools))
 					this.registrations.set(input.serverId, Symbol())
@@ -793,6 +796,7 @@ class McpClientHubBase extends DurableObject<Env> {
 						])
 						this.staticTransportHeaders.delete(input.serverId)
 						this.toolLimits.delete(input.serverId)
+						this.savedRequests.delete(input.serverId)
 						this.registrations.delete(input.serverId)
 					}
 					throw error
@@ -894,7 +898,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			await this.manager.removeServer(input.serverId)
 			this.lastDiscoverErrors.delete(input.serverId)
 			this.tokenPresence.delete(input.serverId)
-			this.restoredRequests.delete(input.serverId)
+			this.savedRequests.delete(input.serverId)
 			this.connectErrors.delete(input.serverId)
 			this.preRegisteredClients.delete(input.serverId)
 			this.preRegisteredClientIds.delete(input.serverId)
@@ -2600,7 +2604,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		)?.tokens
 		const savedRequest =
 			this.tokenPresence.get(serverId)?.oauthScopes?.requested ??
-			this.restoredRequests.get(serverId)?.requested
+			this.savedRequests.get(serverId)?.requested
 		let presence: McpOAuthTokenPresence
 		try {
 			// A saved request survives even when the SDK has no token reader.
@@ -3142,7 +3146,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				if (states.get(staged.transferId) !== 'committed')
 					throw new Error('The MCP transfer has not committed.')
 			}
-			const { allowedTools } = await this.verifyStagedPermissions(
+			const { allowedTools, oauthScopes } = await this.verifyStagedPermissions(
 				serverId,
 				staged,
 			)
@@ -3167,7 +3171,11 @@ class McpClientHubBase extends DurableObject<Env> {
 			const authProvider = this.createAuthProvider(staged.row.callback_url)
 			authProvider.serverId = serverId
 			if (staged.row.client_id) authProvider.clientId = staged.row.client_id
-			this.restoredRequests.delete(serverId)
+			this.tokenPresence.delete(serverId)
+			this.savedRequests.set(
+				serverId,
+				oauthScopes ? mcpOAuthScopeSummary(oauthScopes, null) : null,
+			)
 			this.registrations.set(serverId, Symbol())
 			await this.manager.registerServer(serverId, {
 				url: staged.row.server_url,
@@ -3235,7 +3243,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		this.preRegisteredClients.clear()
 		this.preRegisteredClientIds.clear()
 		this.registrations.clear()
-		this.restoredRequests.clear()
+		this.savedRequests.clear()
 		this.tokenPresence.clear()
 		this.toolLimits.clear()
 		this.staticTransportHeaders.clear()

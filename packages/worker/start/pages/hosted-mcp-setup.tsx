@@ -18,7 +18,6 @@ export function HostedMcpSetup(props: {
 	orgSlug: string
 	currentHref: string
 	existingHref: string | null
-	nameTaken: boolean
 	alternateName?: string
 	busy: boolean
 	checking?: boolean
@@ -60,18 +59,13 @@ export function HostedMcpSetup(props: {
 						This server is already in your workspace. Open it to check access or
 						finish signing in.
 					</p>
-				) : props.nameTaken ? (
-					<p css={descriptionCss}>
-						A different server already uses the name “{preset.name}”. Choose
-						another name in the custom form and use the address above.
-					</p>
 				) : (
 					<Stack gap="sm">
 						{props.alternateName ? (
 							<p css={descriptionCss}>
 								“{preset.name}” is already in use. Kody will add “
 								{props.alternateName}” with the reviewed permissions and leave
-								your existing server unchanged.
+								the existing connection unchanged.
 							</p>
 						) : null}
 						<p css={descriptionCss}>
@@ -80,9 +74,11 @@ export function HostedMcpSetup(props: {
 							sign in and review permissions.
 						</p>
 						<p css={descriptionCss}>
-							By default, authorized tools are available to every package and
-							agent execution in this workspace. To limit access, select
-							specific packages under <strong>Usage</strong> before authorizing.
+							Kody can match this connection to packages that ask for{' '}
+							{preset.label} tools. By default, authorized tools are available
+							to every package and agent execution in this workspace. To limit
+							access, select specific packages under <strong>Usage</strong>{' '}
+							before authorizing.
 						</p>
 					</Stack>
 				)}
@@ -94,16 +90,6 @@ export function HostedMcpSetup(props: {
 				<Inline>
 					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
-					) : props.nameTaken ? (
-						<Button
-							href={
-								orgResourcePath(orgSlug, 'mcp-servers', 'new') +
-								'?url=' +
-								encodeURIComponent(preset.url)
-							}
-						>
-							Choose another name
-						</Button>
 					) : (
 						<Button
 							type="button"

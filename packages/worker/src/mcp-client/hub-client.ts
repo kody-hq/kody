@@ -61,7 +61,10 @@ async function emitMcpServerConnectionEvents(input: {
 
 export type McpClientHubClient = {
 	addServer(
-		input: McpHubAddServer & { oauthScopes?: Array<string> },
+		input: McpHubAddServer & {
+			oauthScopes?: Array<string>
+			allowedTools?: Array<string>
+		},
 	): Promise<McpServerConnectResult>
 	reconnectServer(input: {
 		serverId: string
@@ -170,14 +173,20 @@ export function createMcpClientHubClient(
 						label: 'stub.add_server',
 						timeoutMs: outboundTimeoutMs.durableObject,
 					},
-					// An older platform worker must not silently ignore the new field.
-					() =>
-						addInput.oauthScopes
+					// An older platform worker must not silently ignore a limit.
+					() => {
+						if (addInput.allowedTools !== undefined)
+							return stub.addToolLimitedServer({
+								...addInput,
+								allowedTools: addInput.allowedTools,
+							})
+						return addInput.oauthScopes
 							? stub.addScopedServer({
 									...addInput,
 									oauthScopes: addInput.oauthScopes,
 								})
-							: stub.addServer(addInput),
+							: stub.addServer(addInput)
+					},
 				),
 			)
 			await emitPendingConnectionEvents(input, stub)

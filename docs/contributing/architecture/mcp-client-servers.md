@@ -88,19 +88,21 @@ A null name or revision requires a database repair.
    or address fails. To withdraw or edit a listing, save a draft with the
    current revision. This leaves saved servers and grants intact.
 
-Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It checks the saved
-request before offering a connection at that address. Missing permission
-information cannot establish a match. If a name is already in use, Kody can
-suggest another name for a listing with a permission request. The setup page
-shows the requested permissions before the user adds the server. Before adding a
-listed server, the website rechecks the address and revision, loads the
-permission list from D1 and rejects static credentials. Listing and publishing
-never contact a provider or grant access. Withdrawal blocks the next listing
-lookup. It does not cancel an add that passed its final check. Links from before
-the directory have no revision marker and can still open custom setup. A
-rollback to the compiled list can restore withdrawn choices. Check the target
-version before rolling back a withdrawal.
+Integrations reads published entries when the service list opens. Setup checks
+the name, address and revision again on add. Reuse requires the same stored
+directory identity, endpoint and requested permissions. An editable provider
+label cannot identify a reviewed connection. A custom server or an older account
+without a stored listing stays separate, even at the same URL. Offer an unused
+local name when needed. The server checks the new name against workspace
+accounts before contacting a provider. A failed status read leaves the saved
+permissions unknown. Setup shows the requested permissions before the user adds
+the server. The host loads permissions from D1 and rejects a bearer token for a
+reviewed listing. Publishing never contacts a provider or grants access.
+
+Withdrawal blocks the next listing lookup. It does not cancel an add that passed
+its final check. Links from before the directory have no revision marker and can
+still open custom setup. A rollback to the compiled list can restore withdrawn
+choices. Check the target version before rolling back a withdrawal.
 
 ### Optional permissions on hosted servers
 
@@ -237,9 +239,10 @@ deployment before connecting a caller to either method. See the
   cannot overwrite a staged transfer. A failed registration drops its new limits
   only when the SDK did not save a server row.
 - A hub status field set to `null` confirms no corresponding limit. An absent
-  field means the limit is unknown. Cold status cannot confirm a current grant.
-  Approving a sign-in or looking at a tool list alone cannot establish the
-  permissions the authorization server actually returned.
+  field means the limit is unknown. An operational restart restores the saved
+  request without reading tokens for the website. Cold status cannot confirm a
+  current grant. Approving a sign-in or looking at a tool list alone cannot
+  establish the permissions the authorization server actually returned.
 
 Transfers include an explicit declaration of both limits alongside the stored
 values. The receiving hub verifies them before staging, on a repeated stage and

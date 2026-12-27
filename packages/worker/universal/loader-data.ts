@@ -2398,6 +2398,7 @@ export type ConnectOauthLoaderData = {
 
 type AccountMcpServerListItem = {
 	id: string
+	hostedListing?: string
 	name: string
 	url: string
 	enabled: boolean

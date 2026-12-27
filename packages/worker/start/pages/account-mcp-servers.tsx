@@ -2,8 +2,9 @@
 import {
 	readAddServerPrefill,
 	resolveHostedMcpSetup,
-	type HostedMcpPreset,
+	type HostedMcpSetupPreset,
 } from '#universal/hosted-mcp-presets.ts'
+import { ServicePicker } from './service-picker.tsx'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { Button } from '../components/button.tsx'
@@ -94,7 +95,7 @@ export function AccountMcpServersPage({
 	selection,
 }: {
 	payload: AccountMcpServersPayload
-	hostedPreset?: HostedMcpPreset | null
+	hostedPreset?: HostedMcpSetupPreset | null
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
@@ -441,7 +442,7 @@ export function AccountMcpServersPage({
 		)
 	}
 	if (hosted && orgSlug) {
-		const { preset, existingId, nameTaken, alternateName } = hosted
+		const { preset, existingId, alternateName } = hosted
 		return (
 			<AccountManagementShell
 				ref={finishOAuthReturn}
@@ -458,11 +459,14 @@ export function AccountMcpServersPage({
 							? mcpServersRoute.buildDetailHref(existingId, '', currentHref)
 							: null
 					}
-					nameTaken={nameTaken}
 					alternateName={alternateName}
 					busy={isMutating}
 					checking={
-						statusPending && servers.some((item) => item.url === preset.url)
+						statusPending &&
+						servers.some(
+							(item) =>
+								item.hostedListing === preset.name && item.url === preset.url,
+						)
 					}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>
@@ -514,6 +518,17 @@ export function AccountMcpServersPage({
 					</Button>
 				}
 			/>
+
+			{creating && prefill.url ? (
+				<AccountManagementMessage tone="info">
+					This is a custom connection. Check the server address before you sign
+					in or enter a token.
+				</AccountManagementMessage>
+			) : null}
+
+			{creating && orgSlug && !prefill.name && !prefill.url ? (
+				<ServicePicker orgSlug={orgSlug} mode="mcp" />
+			) : null}
 
 			{oauthCallbackUrl
 				? renderOauthCallbackSection({

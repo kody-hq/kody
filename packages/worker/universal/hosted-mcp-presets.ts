@@ -10,6 +10,18 @@ export type HostedMcpPreset = {
 	oauthScopes?: Array<string>
 }
 
+// An explicit null means no limits. A missing or unreadable report cannot
+// establish a match. Compare distinct names without changing consent order.
+function matchesPermissions(
+	saved: ReadonlyArray<string> | null | undefined,
+	requested?: ReadonlyArray<string>,
+) {
+	if (!requested) return saved === null
+	if (!saved?.length || saved.length !== requested.length) return false
+	const names = new Set(saved)
+	return requested.every((name) => names.has(name))
+}
+
 // The marker keeps an old catalog link out of the custom token form.
 // It is not proof of publication. Look up the listing again on add.
 export function hostedMcpSetupHref(
@@ -42,14 +54,30 @@ export function readAddServerPrefill(href: string) {
 	}
 }
 
+export type HostedMcpSetupPreset = HostedMcpPreset & {
+	/** The server suggests one free local name without exposing other accounts. */
+	suggestedName?: string
+}
+
+export function nextHostedMcpName(name: string, names: ReadonlyArray<string>) {
+	const taken = new Set(names.map((item) => item.toLowerCase()))
+	if (!taken.has(name)) return name
+	for (let index = 2; ; index++) {
+		const suffix = '-' + index
+		const candidate = name.slice(0, 64 - suffix.length) + suffix
+		if (!taken.has(candidate)) return candidate
+	}
+}
+
 /** A name or a matching host alone must never identify a custom destination as official. */
 export function resolveHostedMcpSetup(
 	prefill: { name: string; url: string; listingRevision?: number },
-	preset: HostedMcpPreset | null,
+	preset: HostedMcpSetupPreset | null,
 	servers: ReadonlyArray<{
 		id: string
 		name: string
 		url: string
+		hostedListing?: string
 		oauthScopes?: { requested: Array<string> } | null
 		allowedTools?: Array<string> | null
 	}>,
@@ -63,28 +91,29 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
+	// Only a stored directory identity proves this is a reviewed connection.
+	// A custom server can have the same URL and editable provider label.
 	const existing = servers.find(
 		(item) =>
 			!options?.statusUnavailable &&
 			item.url === preset.url &&
-			// Older hubs and unavailable status omit permission fields. Only
-			// explicit nulls establish an unrestricted saved connection.
+			item.hostedListing === preset.name &&
 			item.allowedTools === null &&
-			item.oauthScopes !== undefined &&
-			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
+			matchesPermissions(
+				item.oauthScopes && item.oauthScopes.requested,
+				preset.oauthScopes,
+			),
 	)
-	const nameTaken =
-		!existing && servers.some((item) => item.name === preset.name)
-	if (nameTaken && preset.oauthScopes) {
-		// A custom form would lose the reviewed request. Keep the listing and
-		// choose an unused local name within the server's 64-character limit.
-		const taken = new Set(servers.map((item) => item.name))
-		for (let index = 2; ; index++) {
-			const suffix = '-' + index
-			const alternateName = preset.name.slice(0, 64 - suffix.length) + suffix
-			if (!taken.has(alternateName))
-				return { preset, existingId: null, nameTaken: false, alternateName }
-		}
+	const suggested =
+		preset.suggestedName ??
+		nextHostedMcpName(
+			preset.name,
+			servers.map((item) => item.name),
+		)
+	return {
+		preset,
+		existingId: existing?.id ?? null,
+		alternateName:
+			existing || suggested === preset.name ? undefined : suggested,
 	}
-	return { preset, existingId: existing?.id ?? null, nameTaken }
 }

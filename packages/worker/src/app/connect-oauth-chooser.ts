@@ -2,6 +2,7 @@ import {
 	buildConnectOauthChooserOptions,
 	type ConnectOauthChooserOption,
 } from '#universal/oauth-connect.ts'
+import { listReservedConnectionNames } from '#worker/mcp-client/settings-repo.ts'
 import { buildPlatformOauthAppLogoPath } from '#worker/integrations/platform-app-logo.ts'
 import { isPlatformOauthAppDiscoverable } from '#worker/integrations/platform-apps.ts'
 import {
@@ -35,12 +36,18 @@ export async function loadConnectOauthChooser(input: {
 	/** The caller's `integration:read` list scope; omit to list every connection. */
 	listScope?: ResourceListScope
 }): Promise<{ options: Array<ConnectOauthChooserOption> }> {
-	const [saved, platformApps, marks] = await Promise.all([
+	const [saved, platformApps, marks, reservedNames] = await Promise.all([
 		input.pinnedOnly
 			? []
 			: listJoinedIntegrations({ env: input.env, userId: input.userId }),
 		input.pinnedOnly ? [] : listAvailablePlatformApps({ env: input.env }),
 		listPlatformProviderMarks({ db: input.env.APP_DB }),
+		input.pinnedOnly
+			? []
+			: listReservedConnectionNames({
+					db: input.env.APP_DB,
+					userId: input.userId,
+				}),
 	])
 	const listScope = input.listScope
 	const joined = listScope
@@ -51,6 +58,7 @@ export async function loadConnectOauthChooser(input: {
 	return {
 		options: buildConnectOauthChooserOptions({
 			orgSlug: input.orgSlug,
+			reservedNames,
 			orgApps: (input.orgApps ?? []).map((app) => ({
 				slug: app.slug,
 				label: app.label?.trim() || app.slug,

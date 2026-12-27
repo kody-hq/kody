@@ -1,3 +1,8 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	hostedMcpSelectionSchema,
+	resolveHostedMcpSelection,
+} from '#worker/integrations/hosted-mcp-catalog.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -37,7 +42,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'integration:create',
 		description:
-			'Add a remote MCP server for the signed-in user and connect to it. Servers that require OAuth return an authUrl: a signed-in Kody consent page the user opens and confirms before Kody sends them to the provider; other servers connect immediately. Pass bearerToken for servers that authenticate with a static Authorization header instead of (or in addition to) OAuth. Connected server tools become kody.mcp["server-name"].tool_name(...) capabilities. When OAuth fails with origin or redirect URI errors, the remote authorization server must allow Kody\'s oauthClientOrigin, oauthCallbackUrl, and oauthClientMetadataUrl (CIMD client_id) when present.',
+			'Add a remote MCP server. For a published service use hosted with the name and revision from integrationPlatformAppList.hostedMcp. Omit the URL, bearer token and scope overrides. For a custom server supply url. Servers that require OAuth return an authUrl: a signed-in Kody consent page the user opens and confirms before Kody sends them to the provider; other servers connect immediately. Pass bearerToken for servers that authenticate with a static Authorization header instead of (or in addition to) OAuth. Connected server tools become kody.mcp["server-name"].tool_name(...) capabilities. When OAuth fails with origin or redirect URI errors, the remote authorization server must allow Kody\'s oauthClientOrigin, oauthCallbackUrl, and oauthClientMetadataUrl (CIMD client_id) when present.',
 		keywords: [
 			'mcp',
 			'server',
@@ -62,9 +67,15 @@ export const mcpServerAddCapability = defineDomainCapability(
 				.describe(
 					'Short kebab-case name for the server (lowercase letters, numbers, dashes). Used as kody.mcp["name"] in execute code.',
 				),
+			hosted: hostedMcpSelectionSchema
+				.optional()
+				.describe(
+					'Select the exact published name and revision. The server URL and permission request come from the directory.',
+				),
 			url: z
 				.string()
 				.min(1)
+				.optional()
 				.describe(
 					'The remote MCP server endpoint URL. Must be https (http is only allowed for localhost during development).',
 				),
@@ -85,13 +96,26 @@ export const mcpServerAddCapability = defineDomainCapability(
 		async handler(
 			args: {
 				name: string
-				url: string
+				url?: string
+				hosted?: z.infer<typeof hostedMcpSelectionSchema>
 				bearerToken?: string
 				oauthScopes?: Array<string>
 			},
 			ctx: CapabilityContext,
 		) {
 			requireMcpUser(ctx.callerContext)
+			const preset = args.hosted
+				? await resolveHostedMcpSelection(ctx.env.APP_DB, {
+						...args,
+						hosted: args.hosted,
+					})
+				: null
+			const url = preset?.url ?? args.url
+			if (!url)
+				throw new McpCallerError(
+					'Choose a published service or provide an MCP server URL.',
+				)
+			const oauthScopes = preset ? preset.oauthScopes : args.oauthScopes
 			const oauth = resolveMcpServerOAuthClientUrls({
 				env: ctx.env,
 				requestUrl: ctx.callerContext.baseUrl,
@@ -101,10 +125,11 @@ export const mcpServerAddCapability = defineDomainCapability(
 				userId: requireMcpRequest(ctx.callerContext).org.id,
 				personId: ctx.callerContext.user?.userId,
 				name: args.name,
-				url: args.url,
+				url,
+				...(preset ? { hostedProvider: preset.name } : {}),
 				baseUrl: oauth.clientOrigin,
 				bearerToken: args.bearerToken,
-				...(args.oauthScopes ? { oauthScopes: args.oauthScopes } : {}),
+				...(oauthScopes ? { oauthScopes } : {}),
 				waitUntil: ctx.waitUntil,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})
@@ -121,7 +146,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 			const nextStep = authUrl
 				? `The server requires OAuth authorization. Ask the user to open ${authUrl}, review the server and authorization server shown there, and click Continue to authorize Kody. If the provider rejects Kody's origin, redirect URI, or CIMD client_id, they must allow ${oauth.clientOrigin}, ${oauth.callbackUrl}${oauth.clientMetadataUrl ? `, and ${oauth.clientMetadataUrl}` : ''}, then reconnect the server. After authorizing, check mcpServerList.`
 				: connection.state === 'ready'
-					? `Connected with ${connection.toolCount} tool(s). Use search or metaListCapabilities to discover kody.mcp["${setting.name}"] capabilities.`
+					? `Found ${connection.toolCount} tool(s). Verify access with a small read before relying on them. Use search or metaListCapabilities to discover kody.mcp["${setting.name}"] capabilities.`
 					: error
 						? `Connection state is "${connection.state}": ${error}`
 						: `Connection state is "${connection.state}". Check mcpServerList and use mcpServerReconnect if it does not become ready.`
