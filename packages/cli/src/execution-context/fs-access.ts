@@ -73,7 +73,8 @@ export const emptyEffectiveFs: EffectiveFs = {
  * as a command's cwd, even inside a mounted folder: the Kody CLI config dir
  * (login tokens, context keys and wrapping keys, this policy), SSH, GPG, git,
  * cloud CLI and package-manager credentials, and OS keyring files. Defense in
- * depth only: host commands run as the same OS user and can still read them.
+ * depth only: unsandboxed host commands run as the same OS user and can still
+ * read them.
  */
 export function credentialDenylist(
 	home: string = homedir(),

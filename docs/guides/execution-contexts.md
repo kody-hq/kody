@@ -551,11 +551,9 @@ for every rule.
 ## Sharing a context
 
 You can share a context with people or teams in your org. Their runs use the
-grant you set (egress, limits), but never your host folders or host commands:
-those are only for your own runs, because they act as your machine. Someone you
-share with can use the context only after they opt in to it: the "Opt into
-<name>?" dialog on the context's page, `executionContextOptIn`
-(`executionContextOptOut` to leave), or
+grant you set (egress, limits). Someone you share with can use the context only
+after they opt in to it: the "Opt into <name>?" dialog on the context's page,
+`executionContextOptIn` (`executionContextOptOut` to leave), or
 `POST /v1/execution-contexts/{id}/opt-in` (from the CLI,
 `kody api executionContextOptIn`). Until then the context is skipped for their
 runs (`not_opted_in`) and the run moves down their chain; a run that names the
@@ -570,19 +568,20 @@ the credential values stay in Kody cloud and never reach the machine. Their runs
 cannot start workflows there, and Kody APIs kept for Kody cloud refuse them
 (`context_run_denied`). The context's runtime allowlist narrows their runs too.
 
-Shares never include host commands or host folders. Granting `fs` paths still
-only mounts them for the operator's own runs: shared runs get `fs_operator_only`
-if they `requires: ["fs"]`, and the sharing UI labels those paths as
-operator-only. A share with `commands: true` fails with
-`commands_operator_only`, and legacy command shares stay listed but confer
-nothing. If you leave the org, your context stops taking other people's runs
+Host folders and host commands are operator-only. A shared run that requests
+`requires: ["fs"]`
+[gets `fs_operator_only`](../../packages/worker/src/execution-contexts/routing.node.test.ts#L381);
+the sharing UI labels these paths operator-only. A share with `commands: true`
+[fails with `commands_operator_only`, and legacy command shares confer no access](../../packages/worker/src/execution-contexts/commands.node.test.ts#L323).
+If you leave the org, your context stops taking other people's runs
 (`operator_left`).
 
-Host folders never expose credential stores, even inside a folder you allow: the
-Kody CLI config folder (your login and context keys), `~/.ssh`, `~/.gnupg`, git
-credential files, cloud CLI logins (`~/.aws`, `~/.azure`, gcloud, `gh`,
-`~/.kube`, Docker), package-manager tokens (`.npmrc`, `.pypirc`, Cargo), and OS
-keyring files.
+The
+[host-folder denylist blocks configured credential-store paths even inside an allowed folder](../../packages/cli/test/fs-access.test.ts#L450-L507).
+It covers the Kody CLI config folder (login and context keys), `~/.ssh`,
+`~/.gnupg`, Git credential files, cloud CLI logins (`~/.aws`, `~/.azure`,
+gcloud, `gh`, `~/.kube`, Docker), package-manager tokens (`.npmrc`, `.pypirc`,
+Cargo), and OS keyring files.
 
 ### Shared-box best practices
 
