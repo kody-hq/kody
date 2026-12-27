@@ -31,6 +31,8 @@ type InstallState = 'idle' | 'installing' | 'installed' | 'error'
 export function PackageAppInstallControl(props: {
 	install: PackageAppInstallTarget
 	openHref: string
+	/** Button text; a package's named apps say which app they install. */
+	label?: string
 	css?: unknown
 }) {
 	const apps = useSyncExternalStore(
@@ -65,7 +67,7 @@ export function PackageAppInstallControl(props: {
 				onClick={() => setChoice(true)}
 			>
 				{renderIcon('monitor', { size: '1.1em' })}
-				<span>Install</span>
+				<span>{props.label ?? 'Install'}</span>
 			</Button>
 			{open ? (
 				apps === 'browser' ? (

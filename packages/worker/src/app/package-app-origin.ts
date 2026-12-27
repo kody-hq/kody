@@ -16,6 +16,7 @@ import {
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
 	buildPackageAppAuthSlug,
+	buildPackageAppMountSegment,
 	buildPackagePagePath,
 	packageAppHostEntryQueryParam,
 	resolveHostedPackageAppUrl,
@@ -1058,7 +1059,11 @@ async function handleAppOriginPackageAppPath(input: {
 				// Visitor person; the org handle lives in `username`.
 				stableUserId: user.mcpUser.userId,
 				username: packagePath.username,
-				kodyId: handoffKodyId,
+				// Bound to one app: a named app's token is `leaf@app`.
+				kodyId: buildPackageAppMountSegment({
+					kodyId: handoffKodyId,
+					appId: packagePath.appId,
+				}),
 			},
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
 				rememberMe: parsedSession.session.rememberMe,
@@ -1602,7 +1607,7 @@ async function servePackageAppForSession(input: {
 				token: handoffToken,
 				expected: {
 					username: packagePath.username,
-					kodyId: packagePath.kodyId,
+					kodyId: buildPackageAppMountSegment(packagePath),
 				},
 				now,
 			}),
