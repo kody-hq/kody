@@ -30,10 +30,7 @@ import {
 	upsertPlatformOauthApp,
 	getPlatformOauthAppClientSecret,
 } from './platform-apps.ts'
-import {
-	getJoinedIntegrationByName,
-	readIntegrationConnectTarget,
-} from './repo.ts'
+import * as repo from './repo.ts'
 import * as service from './service.ts'
 import {
 	deviceCompletionKey,
@@ -606,7 +603,7 @@ test.each([
 			{ oauth_grant_version: reconnect ? 2 : 1 },
 		])
 		await expect(
-			getJoinedIntegrationByName({
+			repo.getJoinedIntegrationByName({
 				db,
 				userId: connection.userId,
 				name: connection.name,
@@ -879,7 +876,7 @@ test.each([
 test('a stale device approval is terminal even if the old KV entry is observed again', async () => {
 	const { db, input, connection, snapshot } = harness()
 	await persistConnectOauthTokens(input)
-	const before = await readIntegrationConnectTarget({
+	const before = await repo.readIntegrationConnectTarget({
 		db,
 		userId: connection.userId,
 		name: connection.name,
@@ -1061,10 +1058,32 @@ test('a failed replacement audit rolls back the grant and receipt together', asy
 	expect(emit).toHaveBeenCalledTimes(1)
 })
 
-test.each(['device', 'browser'])(
-	'%s approval still publishes success if the first post-commit connection read fails',
-	async (kind) => {
-		const { input, db } = harness()
+test.each([
+	['device', 'throws'],
+	['browser', 'throws'],
+	['browser', 'returns null'],
+	['platform', 'throws'],
+	['platform', 'returns null'],
+] as const)(
+	'%s approval returns its receipt and publishes success when the first post-commit connection read %s',
+	async (kind, failure) => {
+		const { input, db, snapshot } = harness()
+		if (kind === 'platform') {
+			input.platformApp = await upsertPlatformOauthApp({
+				db,
+				env: input.env,
+				app: {
+					slug: 'mail',
+					clientId: input.clientId,
+					clientSecret: 'fixture',
+					tokenUrl: input.tokenUrl,
+					authorizeUrl: 'https://account.example.org/authorize',
+					flow: 'confidential',
+					allowedScopes: input.scopes,
+					visibility: 'published',
+				},
+			})
+		}
 		const device = kind === 'device' ? await prepareDevice(input) : null
 		if (device)
 			await storeDevicePendingSession({
@@ -1072,32 +1091,48 @@ test.each(['device', 'browser'])(
 				session: device.approved,
 			})
 		const batch = db.batch.bind(db)
-		const prepare = db.prepare.bind(db)
-		let unavailable = false
+		const failRead = vi.fn(async () => {
+			if (failure === 'throws')
+				throw new Error('post-commit lookup unavailable')
+			return null
+		})
 		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
 			const results = await batch(statements)
-			unavailable = true
+			vi.spyOn(repo, 'getJoinedIntegrationByName').mockImplementationOnce(
+				failRead,
+			)
 			return results
-		})
-		vi.spyOn(db, 'prepare').mockImplementation((query) => {
-			if (unavailable && query.includes('i.id AS connection_id')) {
-				unavailable = false
-				throw new Error('post-commit lookup unavailable')
-			}
-			return prepare(query)
 		})
 		if (device) {
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 		} else {
-			await expect(persistConnectOauthTokens(input)).rejects.toThrow(
-				'post-commit lookup unavailable',
-			)
+			await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+				ok: true,
+				integrationName: input.provider,
+				refreshTokenSaved: true,
+				scopeGrant: { requested: input.scopes, granted: input.scopes },
+			})
 		}
-		expect(unavailable).toBe(false)
+		expect(failRead).toHaveBeenCalledTimes(1)
+		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 1 }])
 		expect(emit).toHaveBeenCalledTimes(1)
 	},
 )
+
+test('a browser write with no commit acknowledgement cannot claim success', async () => {
+	const { input, db, snapshot } = harness()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'batch response unavailable',
+	)
+	expect(snapshot().connections).toHaveLength(1)
+	expect(emit).not.toHaveBeenCalled()
+})
 
 test('a retry of a pending success reuses the event ID and timestamp without another grant', async () => {
 	const { input, db, snapshot } = harness()

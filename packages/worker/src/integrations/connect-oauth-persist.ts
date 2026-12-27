@@ -253,7 +253,7 @@ export async function persistConnectOauthTokens(
 					input.onDeviceCommitted?.(!!grant.refreshTokenEncrypted)
 				},
 			}
-			return input.platformApp
+			const save = input.platformApp
 				? upsertPlatformIntegration({
 						env: input.env,
 						userId: ownerId,
@@ -295,6 +295,12 @@ export async function persistConnectOauthTokens(
 						liveConnectionGuard: input.liveConnectionGuard,
 						signIn,
 					})
+			return save.catch((error: unknown) => {
+				// Only the guarded batch can confirm this grant. A follow-up
+				// read cannot undo it. Device polls recover from their receipt.
+				if (!committedId || input.deviceCompletionKey) throw error
+				reportHandledError('connect-oauth-browser-after-commit', error)
+			})
 		},
 	}).finally(async () => {
 		// The grant can commit before the service reads back the saved config.

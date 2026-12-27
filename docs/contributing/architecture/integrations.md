@@ -454,10 +454,12 @@ code, stores token ciphertext and saves the connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- Browser sign-in captures the credential ID inside the save transaction.
-  Ordinary browser sign-ins attempt notification even if the account details are
-  unavailable. A later connection with the same name cannot receive the earlier
-  event or a member's creator grant.
+- Browser sign-in captures the credential ID inside the save transaction. Once
+  the database confirms that write, an ordinary browser sign-in returns the
+  grant summary and attempts notification even if a later lookup fails. Without
+  confirmation the host cannot report success. For a built-in app, use **Check
+  sign-in** before restarting. A later connection with the same name cannot
+  receive the earlier event or a member's creator grant.
 - When a member connects their own account through an organization's app, the
   pinned connection must still match the saved ID. Kody checks live membership
   and the creator grant before notifying packages. A failed lookup or audit
