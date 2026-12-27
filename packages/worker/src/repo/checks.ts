@@ -570,13 +570,7 @@ type KodyCapabilityArgs = Record<string, unknown>;
 type KodyCapabilityResult = unknown;
 type KodyCapability = (args: KodyCapabilityArgs) => Promise<KodyCapabilityResult>;
 type KodyMcpResume = { resume?: string; responses?: Record<string, unknown> };
-type KodyMcpDirectTool = (
-  args?: KodyCapabilityArgs,
-  options?: KodyMcpResume,
-) => Promise<any>;
-// The index signature keeps the direct call kody.mcp[server].tool(args)
-// typechecking until saved packages use $tools.
-type KodyMcpServerTools = { readonly [tool: string]: KodyMcpDirectTool } & {
+type KodyMcpServerTools = {
   readonly $tools: Record<
     string,
     (args?: KodyCapabilityArgs, options?: KodyMcpResume) => Promise<any>

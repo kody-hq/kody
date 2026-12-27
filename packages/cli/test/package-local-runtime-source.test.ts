@@ -128,8 +128,7 @@ test('a credential refusal on local or context runs keeps its code, message and 
 
 test('package-local kody.mcp calls send the signed package binding', async () => {
 	const { kody, calls } = await importRuntime('kpb1.test-binding.sig')
-	// The direct call from before $tools gets the binding too.
-	await kody.mcp.home.lights_on({ room: 'office' })
+	await kody.mcp.home.$tools.lights_on({ room: 'office' })
 	await kody.mcp['home'].$tools.lights_on(
 		{ room: 'den' },
 		{ packageBinding: 'kpb1.forged', resume: 'r1' },
@@ -137,7 +136,7 @@ test('package-local kody.mcp calls send the signed package binding', async () =>
 	await kody.emailSend({ to: 'a@example.com' })
 	assert.deepEqual(calls, [
 		{
-			path: ['kody', 'mcp', 'home', 'lights_on'],
+			path: ['kody', 'mcp', 'home', '$tools', 'lights_on'],
 			args: [{ room: 'office' }, { packageBinding: 'kpb1.test-binding.sig' }],
 		},
 		{

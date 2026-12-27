@@ -225,7 +225,6 @@ returns it, or stores it in an object gets a manual finding, and the calls it
 could follow are still rewritten
 ([transform tests](../../packages/worker/src/package-codemods/codemods/0023-mcp-tools-namespace.node.test.ts)).
 
-The direct call still works beside `$tools` so saved packages keep running
-between the deploy and the apply run. Run `adminPackageCodemodDryRun`, then
-apply with this codemod ID. Remove the direct call in a follow-up once the scan
-reports no remaining direct calls.
+The direct call no longer works: it throws an error naming the `$tools` form. A
+package the apply run could not rewrite needs this codemod applied, or a manual
+edit, before it can call a tool again.

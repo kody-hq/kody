@@ -171,7 +171,7 @@ function __kodyLocalMcpNamespace(path) {
 			return __kodyCall(
 				path,
 				__kodyPackageBinding &&
-					(path.length === 4 || (path.length === 5 && path[3] === '$tools'))
+					path.length === 5 && path[3] === '$tools'
 					? [args[0], { ...(args[1] && typeof args[1] === 'object' ? args[1] : {}), packageBinding: __kodyPackageBinding }]
 					: args,
 			);

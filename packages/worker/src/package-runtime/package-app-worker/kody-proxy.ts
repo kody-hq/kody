@@ -134,10 +134,9 @@ export function createKodyProxy(
 					`kody.mcp[${JSON.stringify(serverName)}].${name} is not available in a package app. Apps can call tools through $tools.`,
 				)
 			}
-			// The direct call kody.mcp[server].tool(args) from before $tools.
-			// Remove when: package codemod 0023-mcp-tools-namespace scans
-			// show no saved package calls a tool directly.
-			return callTool(name)
+			throw new Error(
+				`Call MCP server tools through $tools: kody.mcp[${JSON.stringify(serverName)}].$tools[${JSON.stringify(name)}](args).`,
+			)
 		})
 	})
 	const touchMcp = () => {

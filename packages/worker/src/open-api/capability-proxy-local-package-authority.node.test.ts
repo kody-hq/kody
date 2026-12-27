@@ -470,7 +470,7 @@ test('a tool the server added after a restart works without a manual refresh', a
 		runCapabilityProxyCall({
 			ctx: createContext(db),
 			call: {
-				path: ['kody', 'mcp', 'home', 'play_video'],
+				path: ['kody', 'mcp', 'home', '$tools', 'play_video'],
 				args: [{}],
 			},
 		}),

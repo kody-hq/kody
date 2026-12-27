@@ -507,16 +507,9 @@ async function callKodyPath(input: {
 		)
 	const { tools, mcpServers } = await loadToolContext()
 	if (path[1] === 'mcp') {
-		// path[3] is the tool for the direct call from before $tools.
-		// Remove when: package codemod 0023-mcp-tools-namespace scans show no
-		// saved package calls a tool directly.
 		const serverName = path[2]
 		const toolName =
-			path.length === 5 && path[3] === '$tools'
-				? path[4]
-				: path.length === 4 && !path[3]?.startsWith('$')
-					? path[3]
-					: undefined
+			path.length === 5 && path[3] === '$tools' ? path[4] : undefined
 		if (!serverName || !toolName) {
 			throw notFound(
 				`kody.mcp calls must look like kody.mcp.<server>.$tools.<tool>(args); got ${describePath(path)}.`,
