@@ -85,8 +85,9 @@ export type McpHubServerSnapshot = {
 	tools: Array<McpServerToolDescriptor>
 	/** Public id of the admin's pre-registered OAuth client, when one is set. */
 	oauthClientId?: string | null
-	oauthScopes?: McpOAuthScopeSummary
-	allowedTools?: Array<string>
+	/** Undefined means unknown. Only null confirms no configured limit. */
+	oauthScopes?: McpOAuthScopeSummary | null
+	allowedTools?: Array<string> | null
 }
 
 export type McpHubSnapshot = {

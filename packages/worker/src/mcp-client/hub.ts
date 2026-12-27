@@ -77,7 +77,9 @@ import {
 	type SealedMcpPreRegisteredOAuthClient,
 } from './preregistered-oauth-client.ts'
 import {
+	assertMcpTransferPermissions,
 	hasForeignTransferStorageKey,
+	mcpTransferPermissions,
 	type McpHubServerImportResult,
 	type McpHubServerTransfer,
 	type McpHubStagedServer,
@@ -228,6 +230,9 @@ class McpClientHubBase extends DurableObject<Env> {
 	>()
 	/** Public ids of stored pre-registered clients, for snapshots. */
 	private readonly preRegisteredClientIds = new Map<string, string>()
+	// A reconnect replaces the SDK connection but keeps this registration.
+	// Calls cannot survive eviction, so the identity only needs to live in this hub.
+	private readonly registrations = new Map<string, symbol>()
 	private readonly toolLimits = new Map<string, ReadonlySet<string>>()
 	private readonly serverOperationLocks = new Map<string, Promise<void>>()
 
@@ -621,7 +626,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			tools,
 			oauthClientId: this.preRegisteredClientIds.get(row.id) ?? null,
 			oauthScopes: this.tokenPresence.get(row.id)?.oauthScopes,
-			...(limit ? { allowedTools: [...limit] } : {}),
+			allowedTools: limit ? [...limit] : null,
 		}
 	}
 
@@ -701,19 +706,14 @@ class McpClientHubBase extends DurableObject<Env> {
 					((limit || allowedTools) &&
 						this.manager.listServers().some((s) => s.id === input.serverId)) ||
 					this.toolLimits.has(input.serverId) ||
-					(await this.ctx.storage.get(scopeKey)) !== undefined
+					(await this.ctx.storage.get(scopeKey)) !== undefined ||
+					(await this.ctx.storage.get(
+						mcpTransferStagingStorageKey(input.serverId),
+					)) !== undefined
 				)
 					throw new Error(
 						'Use a new server to change OAuth permissions or allowed tools.',
 					)
-				if (allowedTools) {
-					await this.ctx.storage.put(
-						mcpToolLimitKey(input.serverId),
-						allowedTools,
-					)
-					this.toolLimits.set(input.serverId, new Set(allowedTools))
-				}
-				if (limit) await this.ctx.storage.put(scopeKey, limit)
 				await this.forgetLegacyHandshakeFallback(input.serverId)
 				// A replacement endpoint cannot inherit the old provider’s warning.
 				this.lastDiscoverErrors.delete(input.serverId)
@@ -731,16 +731,46 @@ class McpClientHubBase extends DurableObject<Env> {
 				const authProvider = this.createAuthProvider(input.callbackUrl)
 				authProvider.serverId = input.serverId
 				await this.storeStaticTransportHeaders(input.serverId, input.headers)
-				await this.manager.registerServer(input.serverId, {
-					url: input.url,
-					name: input.name,
-					callbackUrl: input.callbackUrl,
-					client: outboundMcpClientOptions(),
-					transport: withMcpOAuthTransportFetch({
-						type: 'auto' as const,
-						authProvider,
-					}),
-				})
+				const policies = {
+					...(limit ? { [scopeKey]: limit } : {}),
+					...(allowedTools
+						? { [mcpToolLimitKey(input.serverId)]: allowedTools }
+						: {}),
+				}
+				try {
+					if (limit || allowedTools) await this.ctx.storage.put(policies)
+					if (allowedTools)
+						this.toolLimits.set(input.serverId, new Set(allowedTools))
+					this.registrations.set(input.serverId, Symbol())
+					await this.manager.registerServer(input.serverId, {
+						url: input.url,
+						name: input.name,
+						callbackUrl: input.callbackUrl,
+						client: outboundMcpClientOptions(),
+						transport: withMcpOAuthTransportFetch({
+							type: 'auto' as const,
+							authProvider,
+						}),
+					})
+				} catch (error) {
+					// The SDK can fail either side of its durable write. A surviving
+					// server must keep its restrictions, even on a lost response.
+					if (
+						(limit || allowedTools) &&
+						!this.manager.listServers().some((s) => s.id === input.serverId)
+					) {
+						if (this.manager.mcpConnections[input.serverId])
+							await this.manager.removeServer(input.serverId)
+						await this.ctx.storage.delete([
+							...Object.keys(policies),
+							mcpStaticTransportHeadersStorageKey(input.serverId),
+						])
+						this.staticTransportHeaders.delete(input.serverId)
+						this.toolLimits.delete(input.serverId)
+						this.registrations.delete(input.serverId)
+					}
+					throw error
+				}
 				this.clearSessionBeforeConnect(input.serverId)
 				const connected = await this.connectToServerWithHandshakeFallback(
 					input.serverId,
@@ -841,6 +871,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			this.connectErrors.delete(input.serverId)
 			this.preRegisteredClients.delete(input.serverId)
 			this.preRegisteredClientIds.delete(input.serverId)
+			this.registrations.delete(input.serverId)
 			this.toolLimits.delete(input.serverId)
 			this.staticTransportHeaders.delete(input.serverId)
 			await this.ctx.storage.delete([
@@ -2146,11 +2177,13 @@ class McpClientHubBase extends DurableObject<Env> {
 		toolName: string
 		args: Record<string, unknown>
 	}): Promise<CallToolResult> {
+		// Capture identity before even the restore wait. Restore and reconnect
+		// preserve a registration. Adding a server under a reused ID replaces it.
+		const registration = this.registrations.get(input.serverId)
 		await this.ensureRestored()
 		// Discovery and callers can be stale. Every invocation, including a
 		// package credential, passes this check before reaching the provider.
 		const limit = this.toolLimits.get(input.serverId)
-		const initialConnection = this.manager.mcpConnections[input.serverId]
 		if (limit && !limit.has(input.toolName)) {
 			throw new Error(
 				'This connection does not allow that tool. Review the allowed tools in MCP server settings.',
@@ -2189,7 +2222,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		// A transfer or replacement can finish during the asynchronous reads.
 		// Never let a waiting call cross a change of connection or tool limit.
 		if (
-			(initialConnection && initialConnection !== connection) ||
+			this.registrations.get(input.serverId) !== registration ||
 			this.toolLimits.get(input.serverId) !== limit
 		)
 			throw new Error(
@@ -2198,7 +2231,9 @@ class McpClientHubBase extends DurableObject<Env> {
 		try {
 			return (await this.manager.callTool({
 				serverId: input.serverId,
-				name: input.toolName,
+				// The SDK removes the first "serverId." when dispatching.
+				// Give it the explicit namespace so the approved name stays literal.
+				name: limit ? input.serverId + '.' + input.toolName : input.toolName,
 				arguments: input.args,
 			})) as CallToolResult
 		} catch (error) {
@@ -2258,6 +2293,14 @@ class McpClientHubBase extends DurableObject<Env> {
 			throw error instanceof McpOAuthReauthorizationRequiredError
 				? error
 				: new McpOAuthReauthorizationRequiredError(row.name)
+		} finally {
+			// A tool request can renew a grant, even when the tool itself fails.
+			// Only refresh the snapshot for the connection that made this call.
+			if (
+				beforeTokens?.oauthScopes &&
+				this.manager.mcpConnections[input.serverId] === connection
+			)
+				await this.readTokenPresence(input.serverId)
 		}
 	}
 
@@ -2540,13 +2583,19 @@ class McpClientHubBase extends DurableObject<Env> {
 					serverId,
 					authProvider,
 				)
-				if (limit) presence.oauthScopes = mcpOAuthScopeSummary(limit, tokens)
+				presence.oauthScopes = limit
+					? mcpOAuthScopeSummary(limit, tokens)
+					: null
 			} catch (error) {
 				reportHandledError('read-token-presence-tokens', error)
 				presence = { hasAccessToken: false, hasRefreshToken: false }
 			}
 		}
-		this.tokenPresence.set(serverId, presence)
+		if (
+			this.manager.mcpConnections[serverId]?.options.transport.authProvider ===
+			authProvider
+		)
+			this.tokenPresence.set(serverId, presence)
 		return presence
 	}
 
@@ -2872,6 +2921,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		}
 		return {
 			row: { ...row, server_options: split.serverOptions },
+			permissions: mcpTransferPermissions(input.serverId, sidecars),
 			entries: [...entries, ...sidecars],
 		}
 	}
@@ -2912,6 +2962,13 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (this.readRegisteredServerIds().includes(serverId)) {
 			return { ok: false, reason: 'already_registered' }
 		}
+		if (hasForeignTransferStorageKey(input))
+			return { ok: false, reason: 'foreign_storage_key' }
+		const values = new Map(input.entries)
+		if (values.size !== input.entries.length)
+			throw new Error('Duplicate MCP transfer entries.')
+		const permissions = mcpTransferPermissions(serverId, values)
+		assertMcpTransferPermissions(input.permissions, permissions)
 		const existing = await this.readStagedServer(serverId)
 		const states = await mcpServerTransferStates(
 			this.env.APP_DB,
@@ -2931,15 +2988,23 @@ class McpClientHubBase extends DurableObject<Env> {
 				stage &&
 				existing.stageId === stage.stageId &&
 				existing.transferId === stage.transferId
-			)
+			) {
+				assertMcpTransferPermissions(existing.permissions, permissions)
+				await this.verifyStagedPermissions(serverId, existing)
 				return { ok: true }
+			}
 			return { ok: false, reason: 'already_registered' }
 		}
-		if (hasForeignTransferStorageKey(input)) {
-			return { ok: false, reason: 'foreign_storage_key' }
-		}
+		// Never let an import inherit orphaned restrictions. Check before the
+		// atomic write so a failed read cannot strand an unacknowledged stage.
+		const leftovers = await this.ctx.storage.get([
+			mcpOAuthScopeLimitKey(serverId),
+			mcpToolLimitKey(serverId),
+		])
+		if (leftovers.size) throw new Error('MCP permissions already exist.')
 		const staged: McpHubStagedServer = {
 			...stage,
+			permissions,
 			row: { ...input.row },
 			keys: input.entries.map(([key]) => key),
 		}
@@ -2948,6 +3013,23 @@ class McpClientHubBase extends DurableObject<Env> {
 			[mcpTransferStagingStorageKey(serverId)]: staged,
 		})
 		return { ok: true }
+	}
+
+	private async verifyStagedPermissions(
+		serverId: string,
+		staged: McpHubStagedServer,
+	) {
+		const values = await this.ctx.storage.get([
+			mcpOAuthScopeLimitKey(serverId),
+			mcpToolLimitKey(serverId),
+		])
+		const current = mcpTransferPermissions(serverId, values)
+		// An import already staged by a pre-limit release can only be unscoped.
+		assertMcpTransferPermissions(
+			staged.permissions ?? { oauthScopes: null, allowedTools: null },
+			current,
+		)
+		return current
 	}
 
 	/** Org resource transfer rollback: drop a staged server and its keys. */
@@ -3022,11 +3104,14 @@ class McpClientHubBase extends DurableObject<Env> {
 				if (states.get(staged.transferId) !== 'committed')
 					throw new Error('The MCP transfer has not committed.')
 			}
+			const { allowedTools } = await this.verifyStagedPermissions(
+				serverId,
+				staged,
+			)
 			const sealed = await this.readSealedPreRegisteredOAuthClient(serverId)
 			if (sealed) this.preRegisteredClientIds.set(serverId, sealed.clientId)
-			const tools = await this.ctx.storage.get(mcpToolLimitKey(serverId))
-			if (tools === undefined) this.toolLimits.delete(serverId)
-			else this.toolLimits.set(serverId, restoredMcpToolLimit(tools))
+			if (allowedTools) this.toolLimits.set(serverId, new Set(allowedTools))
+			else this.toolLimits.delete(serverId)
 			await this.loadStaticTransportHeaders(serverId)
 			await this.hydrateTokenRecoveryErrors()
 			this.operationallyRestored = true
@@ -3044,6 +3129,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			const authProvider = this.createAuthProvider(staged.row.callback_url)
 			authProvider.serverId = serverId
 			if (staged.row.client_id) authProvider.clientId = staged.row.client_id
+			this.registrations.set(serverId, Symbol())
 			await this.manager.registerServer(serverId, {
 				url: staged.row.server_url,
 				name: staged.row.name,
@@ -3109,6 +3195,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		this.operationallyRestored = false
 		this.preRegisteredClients.clear()
 		this.preRegisteredClientIds.clear()
+		this.registrations.clear()
 		this.toolLimits.clear()
 		this.staticTransportHeaders.clear()
 		await this.ctx.storage.deleteAll()
