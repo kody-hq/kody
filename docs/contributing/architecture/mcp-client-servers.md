@@ -136,7 +136,8 @@ changed choices. During rollback, pause edits and keep the enforcing platform
 version. Hiding a listing leaves saved connections active. Follow
 [the rollback procedure](../rollback.md#saved-mcp-permissions) for interrupted
 sign-ins and transfers. Keep both tables until all serving and rollback versions
-use the new one.
+use the new one. [Issue #7035](https://github.com/kody-hq/kody/issues/7035)
+tracks the checks required to retire the original table and its triggers.
 
 ### Optional permissions on hosted servers
 
