@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import {
 	buildMcpOAuthAttemptIdentity,
@@ -307,15 +308,32 @@ function installMcpOAuthAttemptBinding(
 			}
 			// Do not wipe the live grant here. The SDK can call redirect after a
 			// transient refresh failure; deleting first would drop a recoverable
-			// token. consumeVerifiedAttempt clears sibling blobs when the new
+			// token. The verified callback clears sibling blobs when the new
 			// authorization-code grant is saved.
 			const limit = await providerScopeLimit(provider)
 			if (limit) {
 				// This is the last SDK hook before the URL is stored. Also applies
 				// on reauthorization and a resource's insufficient_scope challenge.
+				const offered = authUrl.searchParams.get('scope')
+				const names = offered?.split(' ')
+				// A step-up can name just the missing permission. Only credit a
+				// verified grant for this same client, never the configured ceiling.
+				const prior =
+					names &&
+					!limit.every((name) => names.includes(name)) &&
+					clientId === readProviderString(provider, 'clientId')
+						? await provider.tokens()
+						: undefined
 				authUrl.searchParams.set(
 					'scope',
-					requestedMcpOAuthScope(limit, authUrl.searchParams.get('scope')),
+					requestedMcpOAuthScope(
+						limit,
+						offered,
+						prior?.issuer &&
+							prior.issuer !== discovery?.authorizationServerMetadata?.issuer
+							? undefined
+							: prior?.scope,
+					),
 				)
 			}
 			if (clientId) provider.clientId = clientId
@@ -376,6 +394,11 @@ function installMcpOAuthAttemptBinding(
 	}
 }
 
+// The SDK wraps finishAuth in this provider's verifier context. Reconnects
+// can have the same actor and a verified marker after a failed exchange, but
+// never run here. Keep concurrent refreshes out of the code grant.
+const codeExchange = new AsyncLocalStorage<DurableObjectOAuthClientProvider>()
+
 function installMcpOAuthTokenPreservation(
 	provider: DurableObjectOAuthClientProvider,
 	options?: {
@@ -399,6 +422,11 @@ function installMcpOAuthTokenPreservation(
 			? provider.invalidateCredentials.bind(provider)
 			: null
 	const resolveLive = options?.resolveLiveServerIdentity
+	if (resolveLive) {
+		const runWithVerifier = provider.runWithCodeVerifierState.bind(provider)
+		provider.runWithCodeVerifierState = (state, run) =>
+			runWithVerifier(state, () => codeExchange.run(provider, run))
+	}
 	let saveQueue = Promise.resolve()
 	let tokenWriteGeneration = 0
 	provider.tokens = async (context) => {
@@ -409,27 +437,21 @@ function installMcpOAuthTokenPreservation(
 		const blob = await readTokens(context).catch((error) =>
 			reportHandledError('mcp-oauth-tokens-read-blob', error),
 		)
-		const tokens = restoreReadableMcpOAuthTokens({
+		const limit = await providerScopeLimit(provider)
+		if (limit) return scopedMcpOAuthTokens(blob, stored, limit)
+		return restoreReadableMcpOAuthTokens({
 			blob,
 			sources: stored.sources,
 		}) as McpOAuthStoredTokens
-		if (!tokens) return tokens
-		const limit = await providerScopeLimit(provider)
-		return limit
-			? checkMcpOAuthGrant({
-					limit,
-					incoming: tokens,
-					existing: undefined,
-					newAuthorization: true,
-				})
-			: tokens
 	}
 	provider.saveTokens = async (incoming, context) => {
+		const completingAuthorization = codeExchange.getStore() === provider
 		const run = saveQueue.then(async () => {
 			const result = await savePreservedMcpOAuthTokens({
 				provider,
 				incoming,
 				context,
+				completingAuthorization,
 				saveTokens,
 				readTokens,
 				readDiscovery,
@@ -491,6 +513,7 @@ async function savePreservedMcpOAuthTokens(input: {
 	provider: DurableObjectOAuthClientProvider
 	incoming: McpOAuthSaveTokens
 	context: McpOAuthTokenContext
+	completingAuthorization: boolean
 	saveTokens: DurableObjectOAuthClientProvider['saveTokens']
 	readTokens: DurableObjectOAuthClientProvider['tokens']
 	readDiscovery: DurableObjectOAuthClientProvider['discoveryState']
@@ -502,14 +525,11 @@ async function savePreservedMcpOAuthTokens(input: {
 		input.provider.clientId = stored.clientId
 	}
 	const serverId = readProviderString(input.provider, 'serverId')
-	const pending = serverId
-		? await readMcpOAuthAttemptIdentity(input.provider.storage, serverId)
-		: null
-	const completingAuthorization =
-		Boolean(pending) &&
-		Boolean(serverId) &&
-		(await isMcpOAuthAttemptVerified(input.provider.storage, serverId!))
-	const [existing, discovery] = await Promise.all([
+	const pending =
+		serverId && input.completingAuthorization
+			? await readMcpOAuthAttemptIdentity(input.provider.storage, serverId)
+			: null
+	const [blob, discovery] = await Promise.all([
 		input
 			.readTokens(input.context)
 			.catch((error) =>
@@ -520,62 +540,50 @@ async function savePreservedMcpOAuthTokens(input: {
 			),
 		input.readDiscovery(),
 	])
-	// Authorization-code completion after checkState re-checks identity
-	// immediately before the grant write (kody-celld #57 / #65). Refresh has
-	// no OAuth actor, so live.ownerOrgId/personId are null. Treat that as a
-	// normal refresh: save tokens and leave the verified attempt alone so a
-	// concurrent grant (or a later reconnect) can still finish. Throwing here
-	// would wedge every later refresh if the code exchange never persisted a
-	// grant. Only actor-bearing saves consume the pending row.
-	let consumeVerifiedAttempt = false
-	if (completingAuthorization && pending) {
-		if (!serverId || !input.resolveLiveServerIdentity) {
-			await clearMcpOAuthAttemptIdentity(
-				input.provider.storage,
-				pending.serverId,
-			)
+	if (input.completingAuthorization) {
+		if (
+			!serverId ||
+			!pending ||
+			!input.resolveLiveServerIdentity ||
+			!(await isMcpOAuthAttemptVerified(input.provider.storage, serverId))
+		) {
 			throw new McpOAuthAttemptIdentityError()
 		}
 		const live = await input.resolveLiveServerIdentity(serverId)
-		if (!live) {
+		if (!oauthAttemptMatchesLiveServer({ pending, live, discovery })) {
 			await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
-			throw new McpOAuthAttemptIdentityError()
-		}
-		if (live.ownerOrgId && live.personId) {
-			if (
-				!oauthAttemptMatchesLiveServer({
-					pending,
-					live,
-					discovery,
-				})
-			) {
-				await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
-				throw new McpOAuthAttemptIdentityError(
-					mcpOAuthAttemptIdentityInvalidMessage(live.name),
-				)
-			}
-			consumeVerifiedAttempt = true
+			throw new McpOAuthAttemptIdentityError(
+				mcpOAuthAttemptIdentityInvalidMessage(live?.name),
+			)
 		}
 	}
 	const activeClientId =
-		(consumeVerifiedAttempt && pending?.clientId ? pending.clientId : null) ||
+		pending?.clientId ||
 		readProviderString(input.provider, 'clientId') ||
 		stored.clientId
 	if (activeClientId) {
 		input.provider.clientId = activeClientId
 	}
 	const limit = serverId ? await providerScopeLimit(input.provider) : null
+	const existing =
+		limit && !input.completingAuthorization
+			? scopedMcpOAuthTokens(blob, stored, limit)
+			: blob
 	const incoming = limit
 		? checkMcpOAuthGrant({
 				limit,
 				incoming: input.incoming,
 				existing: existing ?? undefined,
-				newAuthorization: consumeVerifiedAttempt,
+				newAuthorization: input.completingAuthorization,
 			})
 		: input.incoming
 	const merged = withPreservedMcpOAuthRefreshToken({
 		incoming,
-		sources: consumeVerifiedAttempt ? [] : [existing, ...stored.sources],
+		sources: input.completingAuthorization
+			? []
+			: limit
+				? [existing]
+				: [existing, ...stored.sources],
 	})
 	// Save the replacement first. Deleting sibling blobs before saveTokens
 	// would drop a recoverable grant if the write failed mid-exchange.
@@ -585,11 +593,10 @@ async function savePreservedMcpOAuthTokens(input: {
 			: incoming,
 		input.context,
 	)
-	if (consumeVerifiedAttempt && serverId) {
+	if (input.completingAuthorization && serverId) {
 		// Authorization-code completion succeeded: drop leftover DCR/CIMD
 		// sibling `/token` blobs so they cannot shadow the new active client.
-		// Keep the just-saved active-client key. Actor-less refresh during a
-		// verified window must not wipe the seed (consumeVerifiedAttempt false).
+		// Keep the just-saved active-client key.
 		await deleteSiblingMcpOAuthTokenBlobs(
 			input.provider,
 			serverId,
@@ -600,12 +607,19 @@ async function savePreservedMcpOAuthTokens(input: {
 	if (serverId && refreshToken) {
 		await input.provider.storage.put(mcpOAuthRefreshTokenStorageKey(serverId), {
 			refresh_token: refreshToken,
+			...(limit
+				? {
+						clientId: activeClientId,
+						scope: incoming.scope,
+						issuer: incoming.issuer,
+					}
+				: {}),
 		})
 		await input.provider.storage.delete(
 			mcpOAuthRefreshGrantOmittedStorageKey(serverId),
 		)
 	} else if (serverId && !readMcpOAuthTokenPresence(merged).hasRefreshToken) {
-		if (consumeVerifiedAttempt) {
+		if (input.completingAuthorization) {
 			// New authorization-code grant without a refresh token: drop the
 			// prior sidecar so tokens() cannot resurrect the old rotating RT.
 			await input.provider.storage.delete(
@@ -632,9 +646,28 @@ async function savePreservedMcpOAuthTokens(input: {
 	if (discovery !== undefined) {
 		await input.writeDiscovery(discovery)
 	}
-	if (consumeVerifiedAttempt && serverId) {
+	if (input.completingAuthorization && serverId) {
 		await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
 	}
+}
+
+/** Recover the grant and refresh token together. Mixing credentials from
+ * different clients could associate a narrow token with a wider grant. */
+function scopedMcpOAuthTokens(
+	blob: McpOAuthStoredTokens | void,
+	stored: Awaited<ReturnType<typeof collectStoredMcpOAuthTokenSources>>,
+	limit: ReadonlyArray<string>,
+): McpOAuthStoredTokens {
+	const tokens = (blob ??
+		stored.matchingBlob ??
+		stored.boundRefresh) as McpOAuthStoredTokens
+	if (!tokens) return undefined
+	return checkMcpOAuthGrant({
+		limit,
+		incoming: tokens,
+		existing: undefined,
+		newAuthorization: true,
+	})
 }
 
 async function collectStoredMcpOAuthTokenSources(
@@ -642,11 +675,19 @@ async function collectStoredMcpOAuthTokenSources(
 ) {
 	const serverId = readProviderString(provider, 'serverId')
 	if (!serverId) {
-		return { sources: [] as Array<unknown>, clientId: null as string | null }
+		return {
+			sources: [] as Array<unknown>,
+			clientId: null,
+			matchingBlob: undefined,
+			boundRefresh: undefined,
+		}
 	}
-	const sidecar = parseStoredMcpOAuthRefreshToken(
-		await provider.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
-	)
+	const saved = await provider.storage.get<{
+		clientId?: string
+		scope?: string
+		issuer?: string
+	}>(mcpOAuthRefreshTokenStorageKey(serverId))
+	const sidecar = parseStoredMcpOAuthRefreshToken(saved)
 	const prefix = mcpOAuthServerStoragePrefix({
 		clientName: mcpClientName,
 		serverId,
@@ -682,12 +723,25 @@ async function collectStoredMcpOAuthTokenSources(
 		preferredClientId,
 		siblings,
 	})
+	const clientId =
+		readProviderString(provider, 'clientId') ||
+		(sidecar && saved?.clientId) ||
+		inferredClientId
 	return {
+		matchingBlob: siblings.find((row) => row.clientId === clientId)?.value,
+		boundRefresh:
+			sidecar && (!saved?.clientId || saved.clientId === clientId)
+				? {
+						refresh_token: sidecar,
+						scope: saved?.clientId ? saved.scope : undefined,
+						issuer: saved?.issuer,
+					}
+				: undefined,
 		sources: [
 			sidecar ? { refresh_token: sidecar } : null,
 			...siblings.map((sibling) => sibling.value),
 		].filter((source) => source != null),
-		clientId: inferredClientId,
+		clientId,
 	}
 }
 

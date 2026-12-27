@@ -134,42 +134,21 @@ provider consent separately and restrict **Usage** to reviewed code.
 
 The read-only `platform_hosted_mcp` view hides tool-limited entries from older
 directory readers. During a rollback, leave directory edits paused until the
-current writer is back. Hiding a listing cannot disable a saved connection.
-Deploy hub enforcement before enabling setup and verify every running Worker
-supports it. Before rolling back beyond that hub, disable affected connections
-and withdraw their listings. After automatic recovery, check which hub handles
-calls before resuming access.
+current writer is back. Hiding a listing cannot disable a saved connection. Keep
+the platform version that enforces both limits or a compatible successor even if
+directory setup rolls back. An earlier hub can use a connection without its
+restrictions, including after transfer. When compatibility is uncertain, fix
+forward. After automatic recovery, verify the platform version and reconcile
+affected connections and transfers before restoring access.
 
 ### Optional permissions on hosted servers
 
-The preceding directory release reserves `oauth_scopes` and hides any listing
-where it has a value. Wait for all Workers to support scope limits before
-publishing one. Before rolling back, withdraw those listings and pause
-reconnections. After an automatic rollback, check for pending authorizations and
-verify existing grants with the provider. A hidden listing leaves saved
-connections intact. Revoke unintended access before resuming.
-
-`addScopedServer` uses a distinct hub method so an older worker cannot silently
-ignore the request. The hub stores the public names with the server ID. They
-survive restarts, reconnects and workspace transfers. A different permission
-request needs a new server. Removing a server deletes its list. Existing
-listings and connections without a list continue to use SDK discovery.
-
-The MCP SDK can select every protected-resource scope or use a challenge, then
-add `offline_access`. The registration fetch wrapper narrows Kody's dynamic
-client registration at the discovered endpoint. The redirect hook checks the
-same selection for every client mode. Both require the SDK's offer to contain
-each requested permission. The consent page checks the pending URL and displays
-the requested names. A provider can still present additional choices on its own
-screen.
-
-The first token response must explicitly report a nonempty subset. A renewal can
-narrow that grant. An omitted renewal scope retains the last grant. An
-unexpected permission rejects the new response before persistence. The summary
-reports only known identifiers. These checks rely on the provider's report and
-do not constrain tool discovery or prove what individual tools can do. Check the
-real operation, limit package access, and verify revocation at the provider
-separately.
+The directory reads `oauth_scopes` from the listing. An older directory hides
+entries that use this column. Custom setup can accept a list immediately, so
+deploy and verify enforcement before enabling either path. The consent page
+checks the pending URL and shows the requested names. Review the provider's
+consent screen for additional choices and check the actual operation with the
+intended account. Limit package access and verify revocation separately.
 
 ## OAuth flow
 

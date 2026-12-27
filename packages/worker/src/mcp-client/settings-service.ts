@@ -272,12 +272,13 @@ export async function addMcpServer(input: {
 				'Provide a non-empty list of distinct OAuth permission names.',
 			)
 	}
-	const existing = await getMcpServerSettingRowByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	if (existing) {
+	const lookup = { db: input.env.APP_DB, userId: input.userId, name }
+	if (input.hostedProvider) {
+		if (await isIntegrationNameTaken(lookup))
+			throw new McpCallerError(
+				'This connection name is already in use. Reload setup to choose another name.',
+			)
+	} else if (await getMcpServerSettingRowByName(lookup)) {
 		throw new McpCallerError(mcpServerDuplicateNameMessage)
 	}
 

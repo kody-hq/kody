@@ -8,6 +8,7 @@ import { updateCredentialFields } from '#worker/credentials/credential-fields.ts
 import { stringifyMcpServerLastError } from './oauth-settle-error.ts'
 import {
 	getMcpServerOwnerId,
+	getHostedMcpSetupName,
 	getMcpServerSettingRowById,
 	insertMcpServerSettingRow,
 	updateMcpServerSettingRow,
@@ -205,4 +206,54 @@ test('only reviewed additions retain their directory identity across provider ed
 		url: 'https://studio.example.com/mcp',
 		enabled: 0,
 	})
+})
+
+test('hosted suggestions reserve OAuth and MCP names across the whole workspace and recheck before insert', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyRepositoryMigrations(sqlite, migrationsDirectory)
+	const db = createD1FromSqlite(sqlite)
+	const userId = ownerIdFromStored('workshop')
+	const suggest = () => getHostedMcpSetupName({ db, userId, name: 'studio' })
+	sqlite.exec(`INSERT INTO platform_oauth_apps (slug, provider, client_id, token_url, authorize_url, flow)
+		VALUES ('studio','studio','client','https://studio.example/token','https://studio.example/auth','confidential')`)
+	const oauth = sqlite.prepare(
+		`INSERT INTO user_integrations (user_id, name, app_slug, platform_app_slug) VALUES (?, ?, NULL, 'studio')`,
+	)
+	oauth.run('other-org', 'studio')
+	expect(await suggest()).toBe('studio')
+	oauth.run(userId, 'studio')
+	oauth.run(userId, 'STUDIO-2')
+	expect(await suggest()).toBe('studio-3')
+	const add = (name: string, hostedProvider?: string) =>
+		insertMcpServerSettingRow({
+			db,
+			hostedProvider,
+			row: {
+				id: name,
+				user_id: ownerIdFromStored('workshop'),
+				name,
+				url: 'https://studio.example.com/mcp',
+				enabled: true,
+				logo_key: null,
+				logo_content_type: null,
+				logo_source: null,
+				favicon_source_host: null,
+				usage_mode: 'any',
+				allowedPackageIds: [],
+				last_error: null,
+			},
+		})
+	await add('studio-3')
+	expect(await suggest()).toBe('studio-4')
+	oauth.run(userId, 'studio-4')
+	await expect(add('studio-4', 'studio')).rejects.toThrow(/name/)
+	expect(
+		await getMcpServerSettingRowById({ db, userId, id: 'studio-4' }),
+	).toBeNull()
+	expect(await suggest()).toBe('studio-5')
+	await add('studio-5', 'studio')
+	expect(
+		(await getMcpServerSettingRowById({ db, userId, id: 'studio-5' }))
+			?.hostedListing,
+	).toBe('studio')
 })

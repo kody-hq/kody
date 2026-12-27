@@ -21,6 +21,8 @@ const custom = {
 const saved = {
 	id: 'saved',
 	name: 'sales',
+	oauthScopes: null,
+	allowedTools: null,
 	url: preset.url,
 	hostedListing: preset.name,
 }
@@ -160,6 +162,35 @@ test('a limited listing never opens a broader connection or loses permissions to
 	).toBe('a'.repeat(62) + '-2')
 })
 
+test('a combined choice requires both complete reports on the same connection', () => {
+	const choice = {
+		...preset,
+		allowedTools: ['get', 'list'],
+		oauthScopes: ['view', 'profile'],
+	}
+	const match = {
+		...saved,
+		allowedTools: ['list', 'get'],
+		oauthScopes: { requested: ['profile', 'view'] },
+	}
+	for (const unknown of [null, undefined, { requested: [] }]) {
+		const missingScopes = { ...match, oauthScopes: unknown }
+		const missingTools = { ...match, allowedTools: undefined }
+		expect(
+			resolveHostedMcpSetup(choice, choice, [missingScopes, missingTools])
+				?.existingId,
+		).toBeNull()
+	}
+	expect(resolveHostedMcpSetup(choice, choice, [match])?.existingId).toBe(
+		match.id,
+	)
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...saved, oauthScopes: { requested: [] } },
+		])?.existingId,
+	).toBeNull()
+})
+
 test('the same address can serve several products and permission sets', () => {
 	const tasks = { ...preset, oauthScopes: ['tasks:read', 'identity'] }
 	const limited = {
@@ -196,6 +227,7 @@ test('a custom server cannot stand in for a reviewed provider at the same addres
 		name: preset.name,
 		url: preset.url,
 		provider: preset.name,
+		allowedTools: null,
 	}
 	const request = { ...preset, oauthScopes: ['lists:read'] }
 	const matching = {
@@ -240,6 +272,44 @@ test('open an existing endpoint even under a different name and never replace a 
 		resolveHostedMcpSetup(preset, preset, [{ ...saved, name: preset.name }]),
 	).toEqual({
 		preset,
+		existingId: saved.id,
+		alternateName: undefined,
+	})
+})
+
+test('unavailable permissions never prove a hosted server is unrestricted', () => {
+	const identified = { ...saved, name: preset.name }
+	for (const missing of [
+		{ oauthScopes: undefined, allowedTools: null },
+		{ oauthScopes: null, allowedTools: undefined },
+		{ oauthScopes: null, allowedTools: ['list'] },
+		{ oauthScopes: undefined, allowedTools: undefined },
+	]) {
+		expect(
+			resolveHostedMcpSetup(preset, preset, [{ ...identified, ...missing }]),
+		).toMatchObject({
+			existingId: null,
+			alternateName: 'checklists-2',
+		})
+	}
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...identified, oauthScopes: null, allowedTools: null },
+		])?.existingId,
+	).toBe(saved.id)
+})
+
+test('the workspace suggestion reserves OAuth names and hidden aliases without revealing them', () => {
+	const suggested = { ...preset, suggestedName: 'checklists-4' }
+	expect(resolveHostedMcpSetup(preset, suggested, [])).toMatchObject({
+		existingId: null,
+		alternateName: 'checklists-4',
+	})
+	expect(
+		resolveHostedMcpSetup(preset, suggested, [
+			{ ...saved, oauthScopes: null, allowedTools: null },
+		]),
+	).toMatchObject({
 		existingId: saved.id,
 		alternateName: undefined,
 	})

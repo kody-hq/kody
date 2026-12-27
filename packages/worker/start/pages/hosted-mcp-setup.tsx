@@ -19,8 +19,8 @@ export function HostedMcpSetup(props: {
 	currentHref: string
 	existingHref: string | null
 	alternateName?: string
-	checkingExisting: boolean
 	busy: boolean
+	checking?: boolean
 	error: string | null
 	onAdd: () => void
 }) {
@@ -68,9 +68,9 @@ export function HostedMcpSetup(props: {
 					) : null}
 					<code css={mcpCodeCss}>{preset.url}</code>
 				</div>
-				{props.checkingExisting ? (
+				{props.checking ? (
 					<p role="status" css={descriptionCss}>
-						Checking saved connections…
+						Checking saved permissions…
 					</p>
 				) : existingHref ? (
 					<p css={descriptionCss}>
@@ -83,7 +83,7 @@ export function HostedMcpSetup(props: {
 							<p css={descriptionCss}>
 								“{preset.name}” is already in use. Kody will add “
 								{props.alternateName}” with the reviewed permissions and leave
-								your existing server unchanged.
+								the existing connection unchanged.
 							</p>
 						) : null}
 						<p css={descriptionCss}>
@@ -106,7 +106,7 @@ export function HostedMcpSetup(props: {
 					</AccountManagementMessage>
 				) : null}
 				<Inline>
-					{props.checkingExisting ? null : existingHref ? (
+					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : (
 						<Button type="button" onClick={props.onAdd} disabled={props.busy}>

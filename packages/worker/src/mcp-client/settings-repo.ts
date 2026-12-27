@@ -1,3 +1,5 @@
+import { nextHostedMcpName } from '#universal/hosted-mcp-presets.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
@@ -101,6 +103,27 @@ export async function getMcpServerSettingRowByName(input: {
 	return row ? mapMcpServerSettingRow(row) : null
 }
 
+// Match isIntegrationNameTaken. OAuth rows retain their primary key after
+// soft deletion. Return only the suggestion, never the hidden account names.
+export async function getHostedMcpSetupName(input: {
+	db: D1Database
+	userId: string
+	name: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT name FROM user_integrations WHERE user_id = ?
+		UNION ALL
+		SELECT name FROM mcp_server_settings WHERE user_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.userId)
+		.all<{ name: string }>()
+	return nextHostedMcpName(
+		input.name,
+		results.map((row) => row.name),
+	)
+}
+
 export async function insertMcpServerSettingRow(input: {
 	hostedProvider?: string
 	db: D1Database
@@ -110,12 +133,16 @@ export async function insertMcpServerSettingRow(input: {
 	}
 }): Promise<void> {
 	const now = new Date().toISOString()
-	await input.db
+	// A new OAuth account can claim the suggested alias while the hub connects.
+	const available = input.hostedProvider
+		? `WHERE NOT EXISTS (SELECT 1 FROM user_integrations WHERE user_id = ? AND name = ? COLLATE NOCASE)`
+		: ''
+	const result = await input.db
 		.prepare(
 			`INSERT INTO mcp_server_settings (
 				id, user_id, name, url, enabled, created_at, updated_at,
 				usage_mode, allowed_packages_json, provider, hosted_listing
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${available}`,
 		)
 		.bind(
 			input.row.id,
@@ -131,8 +158,13 @@ export async function insertMcpServerSettingRow(input: {
 			// set the identity that permits reuse from the service picker.
 			input.hostedProvider ?? null,
 			input.hostedProvider ?? null,
+			...(input.hostedProvider ? [input.row.user_id, input.row.name] : []),
 		)
 		.run()
+	if (input.hostedProvider && !result.meta.changes)
+		throw new McpCallerError(
+			'This connection name is already in use. Reload setup to choose another name.',
+		)
 }
 
 // Enabling or disabling must never replay a stale URL under a reviewed provider.

@@ -84,6 +84,16 @@ test('the hub keeps a scoped registration through reconnect and refuses a differ
 		requested: input.oauthScopes,
 		granted: null,
 	})
+	const cold = createHub()
+	const saved = values.get(mcpReadSnapshotStorageKey) as {
+		servers: Array<{ oauthScopes: { granted: Array<string> | null } }>
+	}
+	saved.servers[0]!.oauthScopes.granted = ['lists:read']
+	cold.values.set(mcpReadSnapshotStorageKey, saved)
+	expect((await cold.hub.readSnapshot()).servers[0]?.oauthScopes).toEqual({
+		requested: input.oauthScopes,
+		granted: null,
+	})
 	await reconnect(hub)
 	expect(values.get(key)).toEqual(input.oauthScopes)
 	await hub.removeServer({ serverId: input.serverId })

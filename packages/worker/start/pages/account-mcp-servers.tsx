@@ -2,7 +2,7 @@
 import {
 	readAddServerPrefill,
 	resolveHostedMcpSetup,
-	type HostedMcpPreset,
+	type HostedMcpSetupPreset,
 } from '#universal/hosted-mcp-presets.ts'
 import { ServicePicker } from './service-picker.tsx'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
@@ -95,7 +95,7 @@ export function AccountMcpServersPage({
 	selection,
 }: {
 	payload: AccountMcpServersPayload
-	hostedPreset?: HostedMcpPreset | null
+	hostedPreset?: HostedMcpSetupPreset | null
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
@@ -130,7 +130,11 @@ export function AccountMcpServersPage({
 	})
 	const statusPending = statusQuery.isPending && Boolean(orgSlug)
 	const servers = useMemo(() => {
-		const details = statusQuery.data?.payload.servers
+		// React Query can keep the previous data after a failed refresh.
+		// Never offer a saved server on the strength of that stale result.
+		const details = statusQuery.isError
+			? undefined
+			: statusQuery.data?.payload.servers
 		if (!details) return payload.servers
 		const byId = new Map(details.map((server) => [server.id, server]))
 		return payload.servers.map((server) => {
@@ -164,7 +168,7 @@ export function AccountMcpServersPage({
 				oauthClientId,
 			}
 		})
-	}, [payload.servers, statusQuery.data])
+	}, [payload.servers, statusQuery.data, statusQuery.isError])
 	usePageCommands(
 		actionState === 'busy'
 			? []
@@ -408,14 +412,8 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
-	const checkingExisting =
-		statusPending && servers.some((item) => item.url === hostedPreset?.url)
 	const hosted = creating
-		? resolveHostedMcpSetup(
-				prefill,
-				hostedPreset,
-				checkingExisting ? [] : servers,
-			)
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
 		: undefined
 	if (
 		creating &&
@@ -463,7 +461,13 @@ export function AccountMcpServersPage({
 					}
 					alternateName={alternateName}
 					busy={isMutating}
-					checkingExisting={checkingExisting}
+					checking={
+						statusPending &&
+						servers.some(
+							(item) =>
+								item.hostedListing === preset.name && item.url === preset.url,
+						)
+					}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>
 						void submitServer({

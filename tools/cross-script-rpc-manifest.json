@@ -3201,7 +3201,10 @@
 			"export type McpHubServerImportResult = {\n    ok: true;\n} | {\n    ok: false;\n    reason: 'already_registered' | 'foreign_storage_key';\n};"
 		],
 		"packages/worker/src/mcp-client/hub-transfer.ts:McpHubServerTransfer": [
-			"export type McpHubServerTransfer = {\n    row: {\n        id: string;\n        name: string;\n        server_url: string;\n        client_id: string | null;\n        auth_url: string | null;\n        callback_url: string;\n        server_options: string | null;\n    };\n    entries: Array<[\n        key: string,\n        value: unknown\n    ]>;\n};"
+			"export type McpHubServerTransfer = {\n    permissions?: McpTransferPermissions;\n    row: {\n        id: string;\n        name: string;\n        server_url: string;\n        client_id: string | null;\n        auth_url: string | null;\n        callback_url: string;\n        server_options: string | null;\n    };\n    entries: Array<[\n        key: string,\n        value: unknown\n    ]>;\n}; /* resolves: packages/worker/src/mcp-client/hub-transfer.ts:McpTransferPermissions */"
+		],
+		"packages/worker/src/mcp-client/hub-transfer.ts:McpTransferPermissions": [
+			"type McpTransferPermissions = {\n    oauthScopes: Array<string> | null;\n    allowedTools: Array<string> | null;\n};"
 		],
 		"packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor": [
 			"export type McpOAuthAttemptActor = {\n    ownerOrgId: string;\n    personId: string;\n};"
@@ -3225,7 +3228,7 @@
 			"export type McpHubOAuthClientChange = {\n    changed: boolean;\n    previousClientId: string | null;\n    connection: McpHubConnectResult;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpHubServerSnapshot": [
-			"export type McpHubServerSnapshot = {\n    serverId: string;\n    name: string;\n    url: string;\n    state: McpServerConnectionState;\n    authUrl: string | null;\n    error: string | null;\n    lastError?: McpServerLastError | null;\n    hasRefreshToken?: boolean;\n    instructions: string | null;\n    tools: Array<McpServerToolDescriptor>;\n    oauthClientId?: string | null;\n    oauthScopes?: McpOAuthScopeSummary;\n    allowedTools?: Array<string>;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerLastError, packages/worker/src/mcp-client/types.ts:McpServerToolDescriptor, packages/shared/src/mcp-servers.ts:McpOAuthScopeSummary */"
+			"export type McpHubServerSnapshot = {\n    serverId: string;\n    name: string;\n    url: string;\n    state: McpServerConnectionState;\n    authUrl: string | null;\n    error: string | null;\n    lastError?: McpServerLastError | null;\n    hasRefreshToken?: boolean;\n    instructions: string | null;\n    tools: Array<McpServerToolDescriptor>;\n    oauthClientId?: string | null;\n    oauthScopes?: McpOAuthScopeSummary | null;\n    allowedTools?: Array<string> | null;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerLastError, packages/worker/src/mcp-client/types.ts:McpServerToolDescriptor, packages/shared/src/mcp-servers.ts:McpOAuthScopeSummary */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpHubSnapshot": [
 			"export type McpHubSnapshot = {\n    servers: Array<McpHubServerSnapshot>;\n    connectionEvents?: Array<McpServerConnectionEvent>;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpHubServerSnapshot, packages/worker/src/mcp-client/connection-episodes.ts:McpServerConnectionEvent */"
