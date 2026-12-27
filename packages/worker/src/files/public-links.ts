@@ -33,6 +33,9 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
+export const fileSharingWorkspaceRequiredMessage =
+	'Sharing links requires Files to be enabled for the whole workspace. Only Kody can turn this on for a workspace; there is no workspace owner setting. Ask through Kody support (/support) or metaPlatformFeedbackSubmit.'
+
 export async function changeFilePublicLink(
 	ctx: CapabilityContext,
 	fileId: string,
@@ -43,9 +46,7 @@ export async function changeFilePublicLink(
 	if (!access.manage || !(await fileCollaborationEnabled(ctx.env, request)))
 		throw new McpCallerError('File access management is required.')
 	if (enabled && !(await fileLinkEnabled(ctx.env, request.org.id)))
-		throw new McpCallerError(
-			'Sharing links requires Files to be enabled for the organization.',
-		)
+		throw new McpCallerError(fileSharingWorkspaceRequiredMessage)
 	if (
 		enabled &&
 		!filePublicParentAllows(
@@ -420,9 +421,7 @@ export async function mintFileAssetUrl(
 ) {
 	const { ownerId, slug, revisionId } = await managedAsset(ctx, fileId)
 	if (!(await fileLinkEnabled(ctx.env, ownerId)))
-		throw new McpCallerError(
-			'Sharing links requires Files to be enabled for the organization.',
-		)
+		throw new McpCallerError(fileSharingWorkspaceRequiredMessage)
 	const expiresAt = Date.now() + minutes * 60_000
 	const signature = await sealSignedAsset(
 		ctx.env,
