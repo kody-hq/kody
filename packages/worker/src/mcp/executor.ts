@@ -743,12 +743,22 @@ export function createKodyRemoteProxy(input: {
 					}
 					// The saved tool list can be older than the server. Kody asks
 					// the server once and calls the tool, or says it is unknown.
-					return async (args: unknown) =>
-						await input.callTool(kodyMcpUnlistedToolDispatchName, {
+					return async (args: unknown, options?: unknown) => {
+						if (isMcpResumeOptions(options)) {
+							return await operate(connectorName)({
+								type: 'tools.call',
+								tool: capabilityName,
+								args: args ?? {},
+								resume: options.resume,
+								responses: options.responses,
+							})
+						}
+						return await input.callTool(kodyMcpUnlistedToolDispatchName, {
 							server: connectorName,
 							tool: capabilityName,
 							args,
 						})
+					}
 				}
 				return async (args: unknown, options?: unknown) => {
 					if (!connector.status.connected || connector.status.toolCount === 0) {

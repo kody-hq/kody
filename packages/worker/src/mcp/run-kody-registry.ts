@@ -540,6 +540,8 @@ export async function buildKodyToolContext(
 ): Promise<{
 	tools: AdditionalKodyTools
 	mcpServers: Array<KodyMcpServerMetadata>
+	/** The remote tool name behind each `mcp:server:tool` capability. */
+	mcpToolNames?: Record<string, string>
 }> {
 	let capabilityMap: Record<string, Capability>
 	let mcpServers: Array<KodyMcpServerMetadata>
@@ -687,11 +689,40 @@ export async function buildKodyToolContext(
 		...runtimeHelperKodyTools,
 		...additionalTools,
 	}
-	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
-		type ToolContext = {
-			tools: AdditionalKodyTools
-			mcpServers: typeof mcpServers
+	type ToolContext = {
+		tools: AdditionalKodyTools
+		mcpServers: typeof mcpServers
+		mcpToolNames?: Record<string, string>
+	}
+	const readMcpToolNames = () =>
+		Object.fromEntries(
+			Object.entries(capabilityMap).flatMap(([name, capability]) =>
+				capability.mcpServer?.mcpToolName
+					? [[name, capability.mcpServer.mcpToolName]]
+					: [],
+			),
+		)
+	// The sandbox keeps the list the run started with, so later calls to
+	// a tool found by a refresh arrive here too. They reuse what it found.
+	let latest: ToolContext = {
+		tools,
+		mcpServers,
+		mcpToolNames: readMcpToolNames(),
+	}
+	// The saved tool list can be older than the server (it restarted
+	// with new tools). Ask the server once before calling a tool unknown.
+	const refreshLatest = async (serverName: string) => {
+		const known = latest.mcpServers.find((entry) => entry.name === serverName)
+		if (!known || !(await refreshMcpServerTools(env, callerContext, known))) {
+			return false
 		}
+		latest = await buildKodyToolContext(env, callerContext, {
+			...options,
+			capabilityRegistry: undefined,
+		})
+		return true
+	}
+	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
 		// The tools map is keyed by capability name (`mcp:server:tool`), not
 		// by the sanitized name the sandbox dispatches listed tools with.
 		const findTool = (context: ToolContext, server: string, tool: string) =>
@@ -700,26 +731,10 @@ export async function buildKodyToolContext(
 				?.capabilities.some((entry) => entry.name === tool)
 				? context.tools[`mcp:${server}:${tool}`]
 				: undefined
-		// The sandbox keeps the list the run started with, so later calls to
-		// a tool found by a refresh arrive here too. They reuse what it found.
-		let latest: ToolContext = { tools, mcpServers }
 		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
 			const call = readUnlistedMcpToolCall(args)
 			let tool = findTool(latest, call.server, call.tool)
-			const known = latest.mcpServers.find(
-				(server) => server.name === call.server,
-			)
-			// The saved tool list can be older than the server (it restarted
-			// with new tools). Ask the server once before calling it unknown.
-			if (
-				!tool &&
-				known &&
-				(await refreshMcpServerTools(env, callerContext, known))
-			) {
-				latest = await buildKodyToolContext(env, callerContext, {
-					...options,
-					capabilityRegistry: undefined,
-				})
+			if (!tool && (await refreshLatest(call.server))) {
 				tool = findTool(latest, call.server, call.tool)
 			}
 			if (!tool) {
@@ -748,11 +763,16 @@ export async function buildKodyToolContext(
 			if (operation.type === 'tools.call') {
 				// The sandbox knows the tool by its slugged name only.
 				const slug = (operation as { tool?: unknown }).tool
-				const toolName =
-					typeof slug === 'string'
-						? capabilityMap[`mcp:${server.name}:${slug}`]?.mcpServer
-								?.mcpToolName
-						: undefined
+				const key = `mcp:${server.name}:${String(slug)}`
+				let toolName =
+					typeof slug === 'string' ? latest.mcpToolNames?.[key] : undefined
+				// An answer to a tool found mid-run names a tool this run's
+				// first list did not have.
+				if (!toolName && typeof slug === 'string') {
+					if (await refreshLatest(server.name)) {
+						toolName = latest.mcpToolNames?.[key]
+					}
+				}
 				if (!toolName) {
 					throw new McpCallerError(
 						formatUnknownMcpToolMessage({
@@ -790,7 +810,7 @@ export async function buildKodyToolContext(
 			)
 		}
 	}
-	return { tools, mcpServers }
+	return { tools, mcpServers, mcpToolNames: readMcpToolNames() }
 }
 
 function readMcpServerOperationCall(args: unknown) {
