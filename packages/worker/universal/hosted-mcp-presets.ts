@@ -10,6 +10,18 @@ export type HostedMcpPreset = {
 	oauthScopes?: Array<string>
 }
 
+// An explicit null means no limits. A missing or unreadable report cannot
+// establish a match. Compare distinct names without changing consent order.
+function matchesPermissions(
+	saved: ReadonlyArray<string> | null | undefined,
+	requested?: ReadonlyArray<string>,
+) {
+	if (!requested) return saved === null
+	if (!saved?.length || saved.length !== requested.length) return false
+	const names = new Set(saved)
+	return requested.every((name) => names.has(name))
+}
+
 // The marker keeps an old catalog link out of the custom token form.
 // It is not proof of publication. Look up the listing again on add.
 export function hostedMcpSetupHref(
@@ -86,11 +98,11 @@ export function resolveHostedMcpSetup(
 			!options?.statusUnavailable &&
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
-			// Older hubs and unavailable status omit permission fields. Only
-			// explicit nulls establish an unrestricted saved connection.
 			item.allowedTools === null &&
-			item.oauthScopes !== undefined &&
-			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
+			matchesPermissions(
+				item.oauthScopes && item.oauthScopes.requested,
+				preset.oauthScopes,
+			),
 	)
 	const suggested =
 		preset.suggestedName ??

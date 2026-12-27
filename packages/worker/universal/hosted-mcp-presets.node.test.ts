@@ -209,6 +209,28 @@ test('unavailable permissions never prove a hosted server is unrestricted', () =
 	).toBe(saved.id)
 })
 
+test('reuse compares the exact set of scopes without changing the reviewed order', () => {
+	const request = { ...preset, oauthScopes: ['profile:read', 'lists:read'] }
+	const existingId = (requested: Array<string>) =>
+		resolveHostedMcpSetup(request, request, [
+			{ ...saved, oauthScopes: { requested } },
+		])?.existingId
+	const reordered = ['lists:read', 'profile:read']
+	expect(existingId(reordered)).toBe(saved.id)
+	expect(reordered).toEqual(['lists:read', 'profile:read'])
+	expect(request.oauthScopes).toEqual(['profile:read', 'lists:read'])
+	for (const change of [
+		[],
+		['lists:read'],
+		['lists:read', 'PROFILE:READ'],
+		['lists:read', 'lists:read'],
+		['lists:read profile:read'],
+		[...reordered, 'write'],
+	]) {
+		expect(existingId(change)).toBeNull()
+	}
+})
+
 test('the workspace suggestion reserves OAuth names and hidden aliases without revealing them', () => {
 	const suggested = { ...preset, suggestedName: 'checklists-4' }
 	expect(resolveHostedMcpSetup(preset, suggested, [])).toMatchObject({

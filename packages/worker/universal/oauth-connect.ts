@@ -126,6 +126,7 @@ export function selectConnectablePlatformApps<
 	TApp extends { slug: string },
 >(input: {
 	platformApps: ReadonlyArray<TApp>
+	reservedNames?: ReadonlyArray<string>
 	connections: ReadonlyArray<{
 		name: string
 		platform: boolean
@@ -133,9 +134,10 @@ export function selectConnectablePlatformApps<
 	}>
 }) {
 	const takenNames = new Set(
-		input.connections.map((connection) =>
-			normalizeProviderKey(connection.name),
-		),
+		[
+			...input.connections.map((connection) => connection.name),
+			...(input.reservedNames ?? []),
+		].map(normalizeProviderKey),
 	)
 	const connectedPlatformSlugs = new Set(
 		input.connections
@@ -177,6 +179,7 @@ export function buildConnectOauthChooserOptions(input: {
 		canDrive: boolean
 	}>
 	platformApps: ReadonlyArray<ConnectablePlatformApp>
+	reservedNames?: ReadonlyArray<string>
 	/** The org's OAuth apps a member may connect their own account through. */
 	orgApps?: ReadonlyArray<{
 		slug: string
@@ -241,6 +244,7 @@ export function buildConnectOauthChooserOptions(input: {
 		})
 	const platformOptions = selectConnectablePlatformApps({
 		platformApps: input.platformApps,
+		reservedNames: input.reservedNames,
 		connections: input.connections,
 	}).map(({ app, connectionName }) => ({
 		id: `platform:${app.slug}`,

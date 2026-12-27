@@ -69,7 +69,15 @@ export function createHub() {
 					}
 				},
 			),
-			get: vi.fn(async (key: string) => values.get(key)),
+			get: vi.fn(async (key: string | Array<string>) =>
+				Array.isArray(key)
+					? new Map(
+							key
+								.filter((item) => values.has(item))
+								.map((item) => [item, values.get(item)]),
+						)
+					: values.get(key),
+			),
 			list: vi.fn(async (options?: DurableObjectListOptions) =>
 				listMemoryDurableObjectStorage(values, options),
 			),

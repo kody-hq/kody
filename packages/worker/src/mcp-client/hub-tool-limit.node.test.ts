@@ -3,8 +3,13 @@ import {
 	callbackUrl,
 	createHub,
 	reconnect,
+	seal,
 	seedServer,
 } from './hub-connection.test-support.ts'
+import {
+	mcpTransferStagingStorageKey,
+	type McpHubStagedServer,
+} from './hub-transfer.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { expect, test, vi } from 'vitest'
@@ -327,6 +332,52 @@ const limited = {
 	allowedTools: ['list'],
 	oauthScopes: ['read', 'edit'],
 }
+
+test.each(['registration', 'transfer'])(
+	'%s keeps a saved OAuth request when the very first token read fails',
+	async (path) => {
+		const { hub, manager, values } = createHub()
+		const { serverId, oauthScopes } = limited
+		const register = manager.registerServer.bind(manager)
+		const tokens = vi
+			.fn()
+			.mockRejectedValue(new Error('temporary read failure'))
+		vi.spyOn(manager, 'registerServer').mockImplementationOnce(
+			async (...args) => {
+				await register(...args)
+				manager.mcpConnections[
+					serverId
+				]!.options.transport.authProvider.tokens = tokens
+			},
+		)
+		if (path === 'transfer') {
+			const key = mcpOAuthScopeLimitKey(serverId)
+			values.set(key, oauthScopes)
+			await seal(values, mcpTransferStagingStorageKey(serverId), {
+				row: {
+					id: serverId,
+					name: limited.name,
+					server_url: limited.url,
+					callback_url: callbackUrl,
+					client_id: null,
+					auth_url: 'https://tasks.example/authorize?scope=read+edit',
+					server_options: null,
+				},
+				keys: [key],
+				permissions: { oauthScopes, allowedTools: null },
+			} satisfies McpHubStagedServer)
+			await hub.connectTransferredServer({ serverId })
+		} else {
+			await hub.addScopedServer(limited)
+		}
+		const expected = { requested: oauthScopes, granted: null }
+		const snapshot = await hub.peekServers()
+		expect(tokens).toHaveBeenCalled()
+		expect(snapshot.servers[0]?.oauthScopes).toEqual(expected)
+		await hub.saveReadSnapshot()
+		expect((await hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(expected)
+	},
+)
 
 test('a failed registration can retry each permission mode before any server row is written', async () => {
 	for (const mode of ['oauth', 'tools', 'both']) {

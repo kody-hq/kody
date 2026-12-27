@@ -13,6 +13,8 @@ import {
 	upsertOauthAppWithoutConnection,
 } from '#worker/integrations/service.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { insertMcpServerSettingRow } from '#worker/mcp-client/settings-repo.ts'
+import { loadConnectOauthChooser } from './connect-oauth-chooser.ts'
 import { buildNeedCreateUrl } from '#worker/credentials/need-create-url.ts'
 import { credentialCreateHandoffHref } from '../../client/routes/connect-credential-shared.ts'
 import {
@@ -236,50 +238,85 @@ test('published apps connect in the current workspace and onboarding leaves the 
 	}
 })
 
-test('a built-in stays available when another app owns its preferred connection name', async () => {
-	const orgId = ownerIdFromStored('catalog-conflict')
-	const { env, platformEnv, lookup } = createEnv(orgId)
-	for (const slug of ['mail', 'calendar']) {
-		await upsertPlatformOauthApp({
-			db: env.APP_DB,
-			env: platformEnv,
-			app: {
-				slug,
-				provider: slug,
-				clientId: slug + '-web',
-				tokenUrl: 'https://api.example.com/token',
-				authorizeUrl: 'https://api.example.com/authorize',
-				flow: 'pkce',
-				visibility: 'published',
-			},
-		})
-	}
-	for (const name of ['calendar', 'calendar-2']) {
-		await upsertPlatformIntegration({
-			env: platformEnv,
+test.each(['oauth', 'mcp', 'free'])(
+	'a built-in skips a claimed name and checks both account types for its alias (%s)',
+	async (alias) => {
+		const orgId = ownerIdFromStored('catalog-conflict')
+		const { env, platformEnv, lookup } = createEnv(orgId)
+		for (const slug of ['mail', 'calendar']) {
+			await upsertPlatformOauthApp({
+				db: env.APP_DB,
+				env: platformEnv,
+				app: {
+					slug,
+					provider: slug,
+					clientId: slug + '-web',
+					tokenUrl: 'https://api.example.com/token',
+					authorizeUrl: 'https://api.example.com/authorize',
+					flow: 'pkce',
+					visibility: 'published',
+				},
+			})
+		}
+		for (const name of alias === 'oauth'
+			? ['calendar', 'calendar-2']
+			: ['calendar']) {
+			await upsertPlatformIntegration({
+				env: platformEnv,
+				userId: orgId,
+				platformAppSlug: 'mail',
+				scopes: [],
+				name,
+				audit: null,
+			})
+		}
+		if (alias === 'mcp') {
+			await insertMcpServerSettingRow({
+				db: env.APP_DB,
+				row: {
+					id: 'other-server',
+					user_id: orgId,
+					name: 'calendar-2',
+					url: 'https://tools.example.com/mcp',
+					enabled: true,
+					logo_key: null,
+					logo_content_type: null,
+					logo_source: null,
+					favicon_source_host: null,
+					usage_mode: 'any',
+					allowedPackageIds: [],
+					last_error: null,
+				},
+			})
+		}
+		const expected = alias === 'free' ? 'calendar-2' : 'calendar-3'
+		const href = `/connect/oauth?provider=${expected}&platform=calendar&org=team`
+		const apps = await loadPlatformIntegrationCatalog({
+			env,
 			userId: orgId,
-			platformAppSlug: 'mail',
-			scopes: [],
-			name,
-			audit: null,
+			orgSlug: 'team',
 		})
-	}
-	const apps = await loadPlatformIntegrationCatalog({
-		env,
-		userId: orgId,
-		orgSlug: 'team',
-	})
-	expect(apps).toHaveLength(1)
-	expect(apps[0]).toMatchObject({
-		slug: 'calendar',
-		connectHref:
-			'/connect/oauth?provider=calendar-3&platform=calendar&org=team',
-	})
-	expect(
-		await lookup('calendar-3', { platformSlug: 'calendar' }),
-	).toMatchObject({ clientId: 'calendar-web' })
-	expect(await lookup('calendar')).toMatchObject({ clientId: 'mail-web' })
-})
+		expect(apps).toHaveLength(1)
+		expect(apps[0]).toMatchObject({
+			slug: 'calendar',
+			connectHref: href,
+		})
+		const { options } = await loadConnectOauthChooser({
+			env,
+			userId: orgId,
+			orgSlug: 'team',
+			listScope: { kind: 'granted', ids: new Set() },
+		})
+		expect(
+			options.find((option) => option.id === 'platform:calendar')?.href,
+		).toBe(href)
+		expect(options.some((option) => option.kind === 'connection')).toBe(false)
+		expect(await lookup(expected, { platformSlug: 'calendar' })).toMatchObject({
+			clientId: 'calendar-web',
+		})
+		expect(await lookup('calendar')).toMatchObject({ clientId: 'mail-web' })
+	},
+)
 
 test('a package need opens the published OAuth app for its provider through the credential handoff', async () => {
 	const { env, platformEnv, lookup } = createEnv(ownerIdFromStored('user-need'))
