@@ -202,6 +202,33 @@ export async function reconcileMcpPackageWatches(
 	}
 }
 
+/** Reads a body, and stops as soon as it is larger than the limit. */
+async function readBodyUpTo(request: Request, maxBytes: number) {
+	const declared = Number(request.headers.get('content-length') ?? '0')
+	if (declared > maxBytes) return null
+	const reader = request.body?.getReader()
+	if (!reader) return new ArrayBuffer(0)
+	const chunks: Array<Uint8Array> = []
+	let size = 0
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		size += value.byteLength
+		if (size > maxBytes) {
+			await reader.cancel()
+			return null
+		}
+		chunks.push(value)
+	}
+	const body = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		body.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return body.buffer
+}
+
 /**
  * Hands a remote server's event post to the hub that issued the secret.
  * The body is limited before it crosses, and the hub checks the signature.
@@ -212,10 +239,8 @@ export async function receiveMcpEventWebhook(input: {
 	serverId: string
 	request: Request
 }) {
-	const body = await input.request.arrayBuffer()
-	if (body.byteLength > mcpEventWebhookMaxBytes) {
-		return new Response(null, { status: 413 })
-	}
+	const body = await readBodyUpTo(input.request, mcpEventWebhookMaxBytes)
+	if (!body) return new Response(null, { status: 413 })
 	const result = await withDeadline(
 		{
 			label: 'stub.receive_event_webhook',
