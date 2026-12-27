@@ -69,9 +69,9 @@ function createRemote() {
 				headers: send.headers,
 				body: send.body,
 			})
-			sent.push(request.clone())
+			sent.push(request.clone() as unknown as Request)
 			if (!receiver) return { error: 'connection_refused' }
-			const response = await receiver(request)
+			const response = await receiver(request as unknown as Request)
 			return { status: response.status, body: await response.text() }
 		},
 	})

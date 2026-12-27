@@ -64,13 +64,13 @@ import {
 } from '@modelcontextprotocol/client/ext/events'
 import { recordMcpClientEvent } from './telemetry.ts'
 
-export const mcpInlineTaskWaitMs = 20_000
-export const mcpTaskHandleMaxAgeMs = 24 * 60 * 60 * 1000
-export const mcpParkedInputMaxAgeMs = 5 * 60 * 1000
-export const mcpInputUrlMaxAgeMs = 30 * 60 * 1000
-export const mcpResourceListPageSize = 200
-export const mcpChangeAlarmFloorMs = 60_000
-export const mcpChangeAlarmCeilingMs = 5 * 60_000
+const mcpInlineTaskWaitMs = 20_000
+const mcpTaskHandleMaxAgeMs = 24 * 60 * 60 * 1000
+const mcpParkedInputMaxAgeMs = 5 * 60 * 1000
+const mcpInputUrlMaxAgeMs = 30 * 60 * 1000
+const mcpResourceListPageSize = 200
+const mcpChangeAlarmFloorMs = 60_000
+const mcpChangeAlarmCeilingMs = 5 * 60_000
 const maxChangeWaitMs = 25_000
 const maxTaskWaitMs = 60_000
 const maxEventsPerPoll = 100

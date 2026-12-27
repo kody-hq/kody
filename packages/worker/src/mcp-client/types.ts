@@ -72,14 +72,14 @@ export type McpServerToolDescriptor = {
  * `authorizationPending` and send people to the Kody consent page, which
  * reads the provider URL through `readPendingAuthorization`.
  */
-export type McpServerPromptDescriptor = {
+type McpServerPromptDescriptor = {
 	name: string
 	title?: string
 	description?: string
 	arguments?: Array<{ name: string; description?: string; required?: boolean }>
 }
 
-export type McpServerResourceDescriptor = {
+type McpServerResourceDescriptor = {
 	uri: string
 	name: string
 	title?: string
@@ -87,7 +87,7 @@ export type McpServerResourceDescriptor = {
 	mimeType?: string
 }
 
-export type McpServerResourceTemplateDescriptor = {
+type McpServerResourceTemplateDescriptor = {
 	uriTemplate: string
 	name: string
 	title?: string

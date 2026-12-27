@@ -121,7 +121,7 @@ export function decodeMcpResumeToken(value: unknown): McpResumeToken {
  * Sampling and roots are not offered. A server that embeds one in an
  * `input_required` answer gets a clear caller error instead of a hang.
  */
-export class McpUnsupportedInputRequestError extends Error {
+class McpUnsupportedInputRequestError extends Error {
 	constructor(method: string) {
 		super(
 			`The MCP server asked for "${method}", which Kody does not offer. Only elicitation is supported.`,

@@ -18,7 +18,7 @@ type DeliveryEnv = Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 const listKinds = ['tools', 'prompts', 'resources'] as const
 
 /** Reads one manifest subscription's filters. Null when it names no server. */
-export function toMcpPackageWatch(input: {
+function toMcpPackageWatch(input: {
 	packageId: string
 	topic: McpPackageTopic
 	filters: Record<string, unknown> | null

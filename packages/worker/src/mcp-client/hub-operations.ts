@@ -62,7 +62,7 @@ export function isMcpHubOperationType(
 export type McpHubOperationResult = McpCallEnvelope | Record<string, unknown>
 
 /** URL-mode input pages are named, never linked, inside the hub. */
-export const mcpInputUrlScheme = 'kody-mcp-input:'
+const mcpInputUrlScheme = 'kody-mcp-input:'
 
 export function mcpInputUrlPlaceholder(serverId: string, id: string) {
 	return `${mcpInputUrlScheme}${serverId}/${id}`

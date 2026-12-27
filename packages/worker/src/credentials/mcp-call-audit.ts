@@ -56,7 +56,7 @@ const mcpCallAuditMethods = new Set<string>([
 ])
 
 /** Only a method Kody itself sends is stored; anything else is `redacted`. */
-export function mcpCallAuditMethod(method: string | undefined) {
+function mcpCallAuditMethod(method: string | undefined) {
 	if (method === undefined) return 'tools/call'
 	return mcpCallAuditMethods.has(method) ? method : 'redacted'
 }

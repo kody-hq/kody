@@ -45,10 +45,10 @@ export type McpChangeStorage = Pick<
 	'get' | 'put' | 'delete'
 >
 
-export const mcpChangeLogMaxRows = 500
-export const mcpChangeLogMaxAgeMs = 7 * 24 * 60 * 60 * 1000
-export const mcpResourceWatchMaxPerServer = 50
-export const mcpResourceWatchMaxTtlMs = 24 * 60 * 60 * 1000
+const mcpChangeLogMaxRows = 500
+const mcpChangeLogMaxAgeMs = 7 * 24 * 60 * 60 * 1000
+const mcpResourceWatchMaxPerServer = 50
+const mcpResourceWatchMaxTtlMs = 24 * 60 * 60 * 1000
 
 const changeStateKeyPrefix = 'mcp-changes:'
 
@@ -88,13 +88,6 @@ export async function writeMcpChangeState(
 	state: McpChangeState,
 ) {
 	await storage.put(mcpChangeStateKey(serverId), state)
-}
-
-export async function deleteMcpChangeState(
-	storage: McpChangeStorage,
-	serverId: string,
-) {
-	await storage.delete(mcpChangeStateKey(serverId))
 }
 
 export async function fingerprintMcpValue(value: unknown): Promise<string> {
@@ -199,7 +192,7 @@ export function pruneMcpResourceWatches(
 	return before !== state.watches.length
 }
 
-export class McpResourceWatchLimitError extends Error {
+class McpResourceWatchLimitError extends Error {
 	constructor() {
 		super(
 			`This connection already watches ${mcpResourceWatchMaxPerServer} resources. Remove a watch before adding another.`,
