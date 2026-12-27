@@ -265,6 +265,7 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 			provider TEXT,
 			inject_json TEXT NOT NULL DEFAULT '{"kind":"header","name":"Authorization","format":"Bearer {value}"}',
 			source_json TEXT NOT NULL DEFAULT '"stored"',
+			hosted_listing TEXT,
 			UNIQUE(user_id, name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS webhook_endpoints (
