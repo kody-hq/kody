@@ -132,7 +132,7 @@ test('package-local kody.mcp calls send the signed package binding', async () =>
 	await kody.mcp.home.lights_on({ room: 'office' })
 	await kody.mcp['home'].$tools.lights_on(
 		{ room: 'den' },
-		{ packageBinding: 'kpb1.forged' },
+		{ packageBinding: 'kpb1.forged', resume: 'r1' },
 	)
 	await kody.emailSend({ to: 'a@example.com' })
 	assert.deepEqual(calls, [
@@ -142,7 +142,10 @@ test('package-local kody.mcp calls send the signed package binding', async () =>
 		},
 		{
 			path: ['kody', 'mcp', 'home', '$tools', 'lights_on'],
-			args: [{ room: 'den' }, { packageBinding: 'kpb1.test-binding.sig' }],
+			args: [
+				{ room: 'den' },
+				{ resume: 'r1', packageBinding: 'kpb1.test-binding.sig' },
+			],
 		},
 		{ path: ['kody', 'emailSend'], args: [{ to: 'a@example.com' }] },
 	])

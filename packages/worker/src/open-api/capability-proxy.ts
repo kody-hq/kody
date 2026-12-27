@@ -31,6 +31,8 @@ import {
 	verifyLocalExecutePackageBindingClaims,
 } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { isMcpResumeOptions } from '#mcp/kody-mcp-server-namespaces.ts'
+import { kodyMcpServerOperationDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import {
 	toCapabilityOpenApiPrincipal,
@@ -530,6 +532,28 @@ async function callKodyPath(input: {
 		}
 		if (!server.status.connected) {
 			throw invalidRequest(server.status.unavailableMessage)
+		}
+		// Answering a request for input repeats the call with the token Kody
+		// returned, as the execute sandbox does.
+		const operate = Object.hasOwn(tools, kodyMcpServerOperationDispatchName)
+			? tools[kodyMcpServerOperationDispatchName]
+			: undefined
+		const options = args[1]
+		if (operate && isMcpResumeOptions(options)) {
+			return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+				invokeCapability(() =>
+					operate({
+						server: serverName,
+						operation: {
+							type: 'tools.call',
+							tool: toolName,
+							args: args[0] ?? {},
+							resume: options.resume,
+							responses: options.responses,
+						},
+					}),
+				),
+			)
 		}
 		// tools map is keyed by raw capability.name (`mcp:server:tool`). Cloud
 		// ToolDispatcher indexes by sanitizeToolName (dispatchName); looking up

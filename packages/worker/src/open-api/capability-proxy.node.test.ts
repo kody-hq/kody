@@ -320,6 +320,50 @@ test('dotted kody.mcp[server].$tools.tool looks up raw tools-map keys, not sanit
 	})
 	expect(dotted.result).toEqual({ ok: true })
 
+	// Answering an input request goes to the server operation, not a new call.
+	const operations: Array<unknown> = []
+	mockFns.buildKodyToolContext.mockResolvedValue({
+		...(await mockFns.buildKodyToolContext()),
+		tools: {
+			[rawCapabilityName]: async () => {
+				throw new Error('a resumed call must not start a new one')
+			},
+			mcpServerOperation: async (args: unknown) => {
+				operations.push(args)
+				return { ok: 'resumed' }
+			},
+		},
+	})
+	const resumed = await runCapabilityProxyCall({
+		ctx,
+		call: {
+			path: ['kody', 'mcp', 'home', '$tools', 'set_pin'],
+			args: [{ pin: '1234' }, { resume: 'r1', responses: { a: 1 } }],
+		},
+	})
+	expect(resumed.result).toEqual({ ok: 'resumed' })
+	expect(operations).toEqual([
+		{
+			server: 'home',
+			operation: {
+				type: 'tools.call',
+				tool: 'set_pin',
+				args: { pin: '1234' },
+				resume: 'r1',
+				responses: { a: 1 },
+			},
+		},
+	])
+	mockFns.buildKodyToolContext.mockResolvedValue({
+		...(await mockFns.buildKodyToolContext()),
+		tools: {
+			[rawCapabilityName]: async (args: unknown) => {
+				calls.push(args)
+				return { ok: true }
+			},
+		},
+	})
+
 	const flat = await runCapabilityProxyCall({
 		ctx,
 		call: {
