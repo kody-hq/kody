@@ -18,10 +18,14 @@ const repo = vi.hoisted(() => ({
 }))
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
+	isIntegrationNameTaken: vi.fn(async () => false),
 	hubClient: { addServer: vi.fn(), removeServer: vi.fn() },
 }))
 
 vi.mock('./settings-repo.ts', () => repo)
+vi.mock('#worker/integrations/repo.ts', () => ({
+	isIntegrationNameTaken: mockModule.isIntegrationNameTaken,
+}))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: mockModule.getSavedPackageById,
@@ -611,4 +615,21 @@ test('the reviewed name is used for provider matching and stays out of transport
 	expect(mockModule.hubClient.addServer.mock.lastCall?.[0]).not.toHaveProperty(
 		'hostedProvider',
 	)
+})
+
+test('a hosted add refuses a newly occupied OAuth alias before registering a server', async () => {
+	mockModule.hubClient.addServer.mockClear()
+	mockModule.isIntegrationNameTaken.mockResolvedValueOnce(true)
+	await expect(
+		addMcpServer({
+			env,
+			userId: ownerIdFromStored('studio'),
+			name: 'boards-2',
+			url: 'https://tools.example.org/mcp',
+			hostedProvider: 'boards',
+			baseUrl: 'https://kody.codes',
+			audit: null,
+		}),
+	).rejects.toThrow(/already in use/)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
 })

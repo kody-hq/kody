@@ -42,16 +42,32 @@ export function readAddServerPrefill(href: string) {
 	}
 }
 
+export type HostedMcpSetupPreset = HostedMcpPreset & {
+	/** The server suggests one free local name without exposing other accounts. */
+	suggestedName?: string
+}
+
+export function nextHostedMcpName(name: string, names: ReadonlyArray<string>) {
+	const taken = new Set(names.map((item) => item.toLowerCase()))
+	if (!taken.has(name)) return name
+	for (let index = 2; ; index++) {
+		const suffix = '-' + index
+		const candidate = name.slice(0, 64 - suffix.length) + suffix
+		if (!taken.has(candidate)) return candidate
+	}
+}
+
 /** A name or a matching host alone must never identify a custom destination as official. */
 export function resolveHostedMcpSetup(
 	prefill: { name: string; url: string; listingRevision?: number },
-	preset: HostedMcpPreset | null,
+	preset: HostedMcpSetupPreset | null,
 	servers: ReadonlyArray<{
 		id: string
 		name: string
 		url: string
 		hostedListing?: string
-		oauthScopes?: { requested: Array<string> }
+		oauthScopes?: { requested: Array<string> } | null
+		allowedTools?: Array<string> | null
 	}>,
 ) {
 	if (
@@ -68,20 +84,22 @@ export function resolveHostedMcpSetup(
 		(item) =>
 			item.url === preset.url &&
 			item.hostedListing === preset.name &&
+			// Older hubs and unavailable status omit permission fields. Only
+			// explicit nulls establish an unrestricted saved connection.
+			item.allowedTools === null &&
+			item.oauthScopes !== undefined &&
 			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
 	)
-	const nameTaken =
-		!existing && servers.some((item) => item.name === preset.name)
-	if (nameTaken) {
-		// Keep the reviewed provider and permissions for package matching and
-		// choose an unused local name within the server's 64-character limit.
-		const taken = new Set(servers.map((item) => item.name))
-		for (let index = 2; ; index++) {
-			const suffix = '-' + index
-			const alternateName = preset.name.slice(0, 64 - suffix.length) + suffix
-			if (!taken.has(alternateName))
-				return { preset, existingId: null, alternateName }
-		}
+	const suggested =
+		preset.suggestedName ??
+		nextHostedMcpName(
+			preset.name,
+			servers.map((item) => item.name),
+		)
+	return {
+		preset,
+		existingId: existing?.id ?? null,
+		alternateName:
+			existing || suggested === preset.name ? undefined : suggested,
 	}
-	return { preset, existingId: existing?.id ?? null, alternateName: undefined }
 }

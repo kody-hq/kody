@@ -1131,7 +1131,19 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 				? supportingRead('load-hosted-mcp-preset', async () => {
 						const { getPublishedHostedMcpPreset } =
 							await import('#worker/integrations/hosted-mcp-catalog.ts')
-						return getPublishedHostedMcpPreset(bindings.APP_DB, hostedName)
+						const preset = await getPublishedHostedMcpPreset(
+							bindings.APP_DB,
+							hostedName,
+						)
+						if (!preset) return null
+						const { getHostedMcpSetupName } =
+							await import('#worker/mcp-client/settings-repo.ts')
+						const suggestedName = await getHostedMcpSetupName({
+							db: bindings.APP_DB,
+							userId: user.request.org.id,
+							name: preset.name,
+						})
+						return { ...preset, suggestedName }
 					})
 				: null,
 		])

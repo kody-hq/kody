@@ -2409,7 +2409,8 @@ type AccountMcpServerListItem = {
 	authUrl: string | null
 	error: string | null
 	hasRefreshToken: boolean
-	oauthScopes?: McpOAuthScopeSummary
+	oauthScopes?: McpOAuthScopeSummary | null
+	allowedTools?: Array<string> | null
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string

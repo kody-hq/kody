@@ -87,3 +87,38 @@ test('blank setup and status reads never depend on a listing', async () => {
 	await loadMcpServersPage({ data: { ...setup.data, includeStatus: true } })
 	expect(state.prepare).not.toHaveBeenCalled()
 })
+
+test('setup returns a free name without exposing other workspace credentials', async () => {
+	const bind = vi.fn(() => ({
+		all: async () => ({
+			results: [
+				{ name: 'files' },
+				{ name: 'files-2' },
+				{ name: 'private-credential' },
+			],
+		}),
+	}))
+	state.prepare
+		.mockReturnValueOnce({
+			bind: () => ({
+				first: async () => ({
+					name: 'files',
+					label: 'Files',
+					description: 'Read files.',
+					url: 'https://files.example.com/mcp',
+					oauth_scopes: null,
+					revision: 3,
+					visibility: 'published',
+				}),
+			}),
+		})
+		.mockReturnValueOnce({ bind })
+	const page = await loadMcpServersPage(setup)
+	expect(bind).toHaveBeenCalledWith('org-1', 'org-1')
+	expect(page.hostedPreset).toMatchObject({
+		name: 'files',
+		suggestedName: 'files-3',
+		revision: 3,
+	})
+	expect(JSON.stringify(page)).not.toContain('private-credential')
+})

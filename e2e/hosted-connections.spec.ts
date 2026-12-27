@@ -1,3 +1,4 @@
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { addMcpServerThroughUi } from './account-fixtures.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
@@ -114,6 +115,34 @@ test('a name conflict keeps the reviewed provider and leaves the custom server a
 	await expect(
 		page.getByText('http://127.0.0.1:9/mcp', { exact: true }).first(),
 	).toBeVisible()
+})
+
+test('hosted setup avoids OAuth aliases and never opens a server without a permission report', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'alias-' + crypto.randomUUID().slice(0, 8)
+	const user = await seedE2eUser({ username, email: username + '@example.com' })
+	const orgId = seedStableUserIdFromEmail(user.email)
+	const serverId = crypto.randomUUID()
+	executeE2eD1Command(`
+		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, authorize_url, flow)
+		VALUES ('${orgId}', 'boards', 'boards', 'client', 'https://provider.example/token', 'https://provider.example/authorize', 'pkce');
+		INSERT INTO user_integrations (user_id, name, app_slug) VALUES
+			('${orgId}', 'trello', 'boards'), ('${orgId}', 'trello-2', 'boards');
+		INSERT INTO mcp_server_settings (id, user_id, name, url, enabled, hosted_listing)
+		VALUES ('${serverId}', '${orgId}', 'trello-3', 'https://mcp.trello.com/v1', 1, 'trello');
+	`)
+	await login({ ...user, mode: 'login' })
+	await page.goto('/@' + username + '/-/integrations')
+	await waitForClientHydration(page)
+	await page.getByRole('link', { name: /Connect Trello/ }).click()
+	await expect(
+		page.getByRole('button', { name: 'Add server', exact: true }),
+	).toBeEnabled()
+	await expect(page.getByText(/Kody will add .trello-4./)).toBeVisible()
+	await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
 })
 
 test('published tools are searchable and stale setup cannot add a withdrawn listing', async ({

@@ -101,6 +101,10 @@ export async function loadAccountMcpServersData(input: {
 					...(setting.hostedListing
 						? { hostedListing: setting.hostedListing }
 						: {}),
+					// Preserve explicit absence on website status. Public capability
+					// results keep their original optional fields.
+					oauthScopes: server?.oauthScopes,
+					allowedTools: server?.allowedTools,
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
 				},
