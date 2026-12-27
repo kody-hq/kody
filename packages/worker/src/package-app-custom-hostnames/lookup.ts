@@ -1,3 +1,4 @@
+import { normalizePackageAppId } from '@kody-internal/shared/package-app-id.ts'
 import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import {
 	getPackageNameLeaf,
@@ -104,6 +105,7 @@ type HostnameLookupSqlRow = {
 	hostname: string
 	binding_kind: string
 	package_id: string | null
+	app_id?: string | null
 	org_id: string | null
 	hostname_status: string
 	ssl_status: string
@@ -148,6 +150,7 @@ function lookupFromRow(
 				hostname: row.hostname,
 				bindingKind,
 				packageId: row.package_id,
+				appId: row.app_id ?? null,
 				orgId: null,
 				username,
 				// Lowercase to match lookupVerifiedAppCustomHostnameForPackage
@@ -166,6 +169,7 @@ function lookupFromRow(
 				hostname: row.hostname,
 				bindingKind,
 				packageId: null,
+				appId: null,
 				orgId: row.org_id,
 				username,
 				kodyId: null,
@@ -185,6 +189,7 @@ const hostnameLookupSql = `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
 	ch.package_id AS package_id,
+	ch.app_id AS app_id,
 	ch.org_id AS org_id,
 	ch.hostname_status AS hostname_status,
 	ch.ssl_status AS ssl_status,
@@ -227,11 +232,14 @@ function verifiedPackageLookupSql(
 	username: string,
 	kodyId: string,
 	scoped = false,
+	/** SQL for the app id; `''` is the package's primary app. */
+	appId = "''",
 ) {
 	return `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
 	ch.package_id AS package_id,
+	ch.app_id AS app_id,
 	ch.org_id AS org_id,
 	ch.hostname_status AS hostname_status,
 	ch.ssl_status AS ssl_status,
@@ -249,6 +257,7 @@ WHERE ch.binding_kind = 'app'
 	AND ch.hostname_status = 'active'
 	AND ch.ssl_status = 'active'
 	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ${kodyId}
+	AND COALESCE(ch.app_id, '') = ${appId}
 	${scoped ? 'AND sp.id = ? AND sp.user_id = ?' : ''}
 ORDER BY ch.hostname ASC`
 }
@@ -291,6 +300,8 @@ type PackageHostnameLookupInput = {
 	db: D1Database
 	username: string
 	kodyId: string
+	/** Named app the hostname must be bound to; omitted is the primary app. */
+	appId?: string | null
 }
 
 type PackageHostnameScope = { packageId: string; ownerId: string }
@@ -300,6 +311,8 @@ function prepareVerifiedHostnameLookup(
 	sql: string,
 	primary: boolean,
 	scope?: PackageHostnameScope,
+	/** Bound after the package: only the app-binding SQL has the placeholder. */
+	appId?: string,
 ) {
 	const username = normalizeUsername(input.username)
 	const kodyId = input.kodyId.trim().toLowerCase()
@@ -308,7 +321,12 @@ function prepareVerifiedHostnameLookup(
 	}
 	return input.db
 		.prepare(primary ? `${sql} LIMIT 1` : sql)
-		.bind(username, kodyId, ...(scope ? [scope.packageId, scope.ownerId] : []))
+		.bind(
+			username,
+			kodyId,
+			...(appId === undefined ? [] : [appId]),
+			...(scope ? [scope.packageId, scope.ownerId] : []),
+		)
 }
 
 /**
@@ -321,9 +339,10 @@ export async function lookupVerifiedAppCustomHostnameForPackage(
 ): Promise<VerifiedAppCustomHostname | null> {
 	const statement = prepareVerifiedHostnameLookup(
 		input,
-		verifiedPackageLookupSql('?', '?', input.scope !== undefined),
+		verifiedPackageLookupSql('?', '?', input.scope !== undefined, '?'),
 		true,
 		input.scope,
+		normalizePackageAppId(input.appId) ?? '',
 	)
 	const row = await statement?.first<HostnameLookupSqlRow>()
 	if (!row) return null
@@ -337,8 +356,10 @@ export async function listVerifiedAppCustomHostnamesForPackage(
 ): Promise<Array<VerifiedAppCustomHostname>> {
 	const statement = prepareVerifiedHostnameLookup(
 		input,
-		verifiedPackageLookupSql('?', '?'),
+		verifiedPackageLookupSql('?', '?', false, '?'),
 		false,
+		undefined,
+		normalizePackageAppId(input.appId) ?? '',
 	)
 	const rows = await statement?.all<HostnameLookupSqlRow>()
 	return (rows?.results ?? [])
@@ -353,6 +374,7 @@ const verifiedOrgLookupSql = `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
 	ch.package_id AS package_id,
+	ch.app_id AS app_id,
 	ch.org_id AS org_id,
 	ch.hostname_status AS hostname_status,
 	ch.ssl_status AS ssl_status,

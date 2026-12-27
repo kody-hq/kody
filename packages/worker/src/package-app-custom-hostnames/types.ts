@@ -16,6 +16,8 @@ export type PackageAppCustomHostnameRow = {
 	hostname: string
 	bindingKind: PackageAppCustomHostnameBindingKind
 	packageId: string | null
+	/** Named app an app binding serves; null is the package's primary app. */
+	appId: string | null
 	orgId: string | null
 	cloudflareHostnameId: string | null
 	cloudflareZoneId: string | null
@@ -45,6 +47,7 @@ export type PackageAppCustomHostnameLookup = {
 	hostname: string
 	bindingKind: PackageAppCustomHostnameBindingKind
 	packageId: string | null
+	appId: string | null
 	orgId: string | null
 	username: string | null
 	kodyId: string | null

@@ -53,6 +53,7 @@ export const packageAppCustomHostnameRowSchema = z.object({
 	hostname: z.string(),
 	binding_kind: z.enum(packageAppCustomHostnameBindingKinds),
 	package_id: z.string().nullable(),
+	app_id: z.string().nullable(),
 	org_id: z.string().nullable(),
 	hostname_status: z.string(),
 	ssl_status: z.string(),
