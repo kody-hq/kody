@@ -353,10 +353,11 @@ Current state cannot reconstruct past rollouts, so measured flags record
 `(stable user id, flag key, on/off, assignment source, timestamp)`:
 
 - Write sites: the app session cache (**once per HTTP request**) and the MCP
-  caller resolver (on load, at most **once per 15 s TTL per isolate**; stateless
-  `/mcp` requests in that window share one write). Lower counts are expected and
-  more accurate. Kill switches and overrides can lag by the TTL.
-  `mcp-events-clients` flags write only on `events/*` calls.
+  caller resolver (on load, at most **once per 15 s TTL per isolate and cache
+  partition**; queue batches and package app calls share one window, and
+  replica-routed stateless `/mcp` requests share a separate one). Lower counts
+  are expected and more accurate. Kill switches and overrides can lag by the
+  TTL. `mcp-events-clients` flags write only on `events/*` calls.
 - Evaluation failures are not cached, fail closed without a write, and execute
   refuses before loading a worker with `Error('Feature flag evaluation failed')`
   (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.

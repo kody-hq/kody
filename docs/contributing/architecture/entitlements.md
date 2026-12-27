@@ -568,8 +568,9 @@ the job row before running. Inbound email resolves its owner by username
 (`findPublicUserIdentityByUsername`).
 
 **Cache:** `getCachedUserEntitlement` is a 60 s per-isolate TTL keyed by D1
-binding, stable id and normalized email; failures are not cached. Only the limit
-can be stale; usage is always fresh. Display surfaces call `getUserEntitlement`
+binding, stable id and normalized email; failures are not cached. Queue batches
+and package app calls share it (`wrapped-database.ts`). Only the limit can be
+stale; usage is always fresh. Display surfaces call `getUserEntitlement`
 directly.
 
 ## The error shape

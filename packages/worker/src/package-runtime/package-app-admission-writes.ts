@@ -1,4 +1,5 @@
 import { deferWork, runWithDeferredWork } from '#worker/deferred-work.ts'
+import { recordWrappedDatabase } from '#worker/wrapped-database.ts'
 import { flushPackageAppAdmissionInvalidations } from './package-app-admission-invalidation.ts'
 
 const admissionTables =
@@ -102,6 +103,7 @@ export function withPackageAppAdmissionWrites(
 		},
 	}
 	installedWrappers.add(wrapped)
+	recordWrappedDatabase(wrapped, db)
 	if (!waitUntil) {
 		if (!byKv) wrappers.set(db, (byKv = new WeakMap()))
 		byKv.set(kv, wrapped)

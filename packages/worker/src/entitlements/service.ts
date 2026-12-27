@@ -29,6 +29,7 @@ import { laterIsoTimestamp } from '#universal/referral-program.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import { countInternalUserEmailMessages } from '#worker/email/mailbox-internal-read.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
+import { wrappedDatabase } from '#worker/wrapped-database.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import type { RepoSessionIndexEnv } from '#worker/repo/repo-session-index-client.ts'
 import { countActiveRepoSessions } from '#worker/repo/repo-sessions.ts'
@@ -495,6 +496,8 @@ export type StableUserAccount = {
  * resolution tolerates staleness, so a plan change takes effect for quota
  * checks within {@link entitlementLookupCacheTtlMs} instead of immediately.
  * Keyed by the `D1Database` binding so test databases never share entries.
+ * Entitlement entries look through one admission wrapper, so queue batches and
+ * package app calls share them ({@link wrappedDatabase}).
  */
 const entitlementLookupCacheTtlMs = 60_000
 const entitlementLookupCacheMaxEntries = 1_000
@@ -530,7 +533,7 @@ export async function getCachedUserEntitlement(
 	if (!input.userId) return publicFreeEntitlement
 	if (!stableUserIdPattern.test(input.userId)) return publicFreeEntitlement
 	return await cachedUserEntitlements.getOrCreate(
-		db,
+		wrappedDatabase(db),
 		`${input.userId}\n${email ?? ''}`,
 		async () => await getUserEntitlement(db, input),
 	)
@@ -545,7 +548,7 @@ export function invalidateCachedUserEntitlement(
 	db: D1Database,
 	orgId: string,
 ): void {
-	cachedUserEntitlements.deleteByKeyPrefix(db, `${orgId}\n`)
+	cachedUserEntitlements.deleteByKeyPrefix(wrappedDatabase(db), `${orgId}\n`)
 }
 
 /**

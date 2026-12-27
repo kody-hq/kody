@@ -47,6 +47,7 @@ import {
 } from '#worker/d1-retry.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import { wrappedDatabase } from '#worker/wrapped-database.ts'
 
 type CapabilityAccessRequirement = Pick<
 	Capability | CapabilitySpec,
@@ -126,7 +127,8 @@ const callerFeatureFlagEvaluationCaches = new WeakMap<
 	PromiseLruCache<CallerFeatureFlagResolution>
 >()
 
-function callerFeatureFlagEvaluationCache(db: D1Database) {
+function callerFeatureFlagEvaluationCache(callerDb: D1Database) {
+	const db = wrappedDatabase(callerDb)
 	let cache = callerFeatureFlagEvaluationCaches.get(db)
 	if (!cache) {
 		cache = new PromiseLruCache<CallerFeatureFlagResolution>({
