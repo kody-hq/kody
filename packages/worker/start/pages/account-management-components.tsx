@@ -555,6 +555,8 @@ export function AdminPageHeader(props: AdminPageHeaderProps) {
 type AccountManagementMessageProps = {
 	children: AccountManagementSlot
 	tone?: 'info' | 'error'
+	/** Keeps the message in the flow, for a view that replaces what was there. */
+	inline?: boolean
 }
 
 /**
@@ -623,7 +625,7 @@ export function useStatusMessage(
  * never pushes the content below it.
  */
 export function AccountManagementMessage(props: AccountManagementMessageProps) {
-	const [floats] = useState(isAfterPageAction)
+	const [floats] = useState(() => !props.inline && isAfterPageAction())
 	const [dismissed, setDismissed] = useState(false)
 	// A closed message comes back when the page reports a result again, so a
 	// repeated failure with the same text is still shown. The page reports a

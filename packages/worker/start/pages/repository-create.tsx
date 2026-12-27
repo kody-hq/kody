@@ -273,7 +273,7 @@ function RepositoryCreatedView(props: {
 	const { created } = props
 	return (
 		<>
-			<AccountManagementMessage>
+			<AccountManagementMessage inline>
 				Created @{created.owner}/{created.name}. It is private and empty.
 			</AccountManagementMessage>
 			<AccountManagementPanel
