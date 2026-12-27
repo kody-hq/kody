@@ -971,7 +971,7 @@ test('a device-only settings edit keeps the requested scopes unless explicitly c
 	expect(snapshot().connections[0]?.scopes_json).toBe('[]')
 })
 
-test('a lost reconnect response leaves one replacement audit and one success notification', async () => {
+test('a lost device reconnect response preserves the app edit, replacement audit and one notification', async () => {
 	const { input, db, sqlite, snapshot } = harness()
 	await persistConnectOauthTokens(input)
 	const previous = snapshot().connections[0]
@@ -995,31 +995,41 @@ test('a lost reconnect response leaves one replacement audit and one success not
 			}),
 		}),
 	)
-	const rows = sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all()
-	expect(rows).toHaveLength(1)
-	const audit = JSON.parse(String(rows[0]?.payload_json)) as {
-		detailsJson: string
+	const pendingAudits = () =>
+		sqlite
+			.prepare(
+				"SELECT payload_json FROM org_audit_outbox ORDER BY json_extract(payload_json, '$.action')",
+			)
+			.all()
+	const rows = pendingAudits()
+	expect(rows).toHaveLength(2)
+	// This reconnect also adds a device authorization URL to the browser app.
+	for (const [index, action, field] of [
+		[0, 'credential.details_updated', 'config'],
+		[1, 'credential.value_replaced', 'value'],
+	] as const) {
+		const audit = JSON.parse(String(rows[index]?.payload_json)) as {
+			detailsJson: string
+		}
+		expect(audit).toMatchObject({
+			action,
+			orgId: handle.userId,
+			resourceId: previous?.id,
+		})
+		expect(JSON.parse(audit.detailsJson)).toEqual({
+			fields: [field],
+			credentialKind: 'integration',
+			name: input.provider,
+		})
 	}
-	expect(audit).toMatchObject({
-		action: 'credential.value_replaced',
-		orgId: handle.userId,
-		resourceId: previous?.id,
-	})
-	expect(JSON.parse(audit.detailsJson)).toEqual({
-		fields: ['value'],
-		credentialKind: 'integration',
-		name: input.provider,
-	})
 	expect(JSON.stringify(rows)).not.toContain('late-token')
 	await storeDevicePendingSession({ ...handle, session: approved })
 	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 	expect(emit).toHaveBeenCalledTimes(1)
-	expect(
-		sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all(),
-	).toEqual(rows)
+	expect(pendingAudits()).toEqual(rows)
 	expect(snapshot().connections[0]?.oauth_grant_version).toBe(2)
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
-		delivered: 1,
+		delivered: 2,
 		remaining: 0,
 	})
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
@@ -1058,6 +1068,116 @@ test('a failed replacement audit rolls back the grant and receipt together', asy
 	expect(emit).toHaveBeenCalledTimes(1)
 })
 
+async function signInFixture(kind: 'browser' | 'platform' | 'device') {
+	const fixture = harness()
+	const { input, db } = fixture
+	if (kind === 'platform') {
+		input.platformApp = await upsertPlatformOauthApp({
+			db,
+			env: input.env,
+			app: {
+				slug: 'mail',
+				clientId: input.clientId,
+				clientSecret: 'fixture',
+				tokenUrl: input.tokenUrl,
+				authorizeUrl: 'https://account.example.org/authorize',
+				flow: 'confidential',
+				allowedScopes: ['mail.read', 'mail.write'],
+				visibility: 'published',
+			},
+		})
+	}
+	const audits = async () => {
+		const result = await input.env.AUDIT_DB.prepare(
+			`SELECT action, resource_id, details_json FROM org_audit_events
+			WHERE org_id=? AND resource_type='credential' ORDER BY action`,
+		)
+			.bind(input.request.org.id)
+			.all<{
+				action: string
+				resource_id: string
+				details_json: string
+			}>()
+		return result.results.map(({ action, resource_id, details_json }) => ({
+			action,
+			id: resource_id,
+			details: JSON.parse(details_json) as unknown,
+		}))
+	}
+	return { ...fixture, audits }
+}
+
+test.each([
+	['browser', 'created'],
+	['platform', 'created'],
+	['browser', 'details_updated'],
+	['platform', 'details_updated'],
+] as const)(
+	'%s sign-in rolls back a failed credential.%s enqueue with the grant and receipt',
+	async (kind, action) => {
+		const { input, sqlite, snapshot, audits, connection } =
+			await signInFixture(kind)
+		if (action === 'details_updated') {
+			await persistConnectOauthTokens(input)
+			input.scopes = ['mail.write']
+			input.tokenRecord = { access_token: 'changed', scope: 'mail.write' }
+		}
+		const before = snapshot()
+		const priorAudits = await audits()
+		if (kind === 'platform') {
+			sqlite
+				.prepare(
+					"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+				)
+				.run(connection.userId)
+			input.browserAttemptId = 'save-attempt'
+			input.platformAccess = {
+				orgId: connection.userId,
+				actorId: input.mcpUser.userId,
+				name: input.provider,
+				credentialId: before.connections[0]
+					? String(before.connections[0].id)
+					: null,
+				role: null,
+				epoch: 0,
+				validUntil: null,
+			}
+		}
+		emit.mockClear()
+		sqlite.exec(`CREATE TRIGGER stop_audit BEFORE INSERT ON org_audit_outbox
+			WHEN json_extract(NEW.payload_json,'$.action')='credential.${action}'
+			BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;`)
+		await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+			'audit unavailable',
+		)
+		expect(snapshot()).toEqual(before)
+		expect(await audits()).toEqual(priorAudits)
+		expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+		expect(
+			sqlite
+				.prepare(
+					"SELECT code_hash FROM oauth_authorization_code_claims WHERE claim_id='browser-saved'",
+				)
+				.all(),
+		).toEqual([])
+		expect(emit).not.toHaveBeenCalled()
+		sqlite.exec('DROP TRIGGER stop_audit')
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+		})
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await audits()).map(({ action }) => action)).toEqual(
+			action === 'created'
+				? ['credential.created']
+				: [
+						'credential.created',
+						'credential.details_updated',
+						'credential.value_replaced',
+					],
+		)
+	},
+)
+
 test.each([
 	['device', 'throws'],
 	['browser', 'throws'],
@@ -1065,25 +1185,9 @@ test.each([
 	['platform', 'throws'],
 	['platform', 'returns null'],
 ] as const)(
-	'%s approval returns its receipt and publishes success when the first post-commit connection read %s',
+	'%s approval and audit survive when the optional connection lookup %s',
 	async (kind, failure) => {
-		const { input, db, snapshot } = harness()
-		if (kind === 'platform') {
-			input.platformApp = await upsertPlatformOauthApp({
-				db,
-				env: input.env,
-				app: {
-					slug: 'mail',
-					clientId: input.clientId,
-					clientSecret: 'fixture',
-					tokenUrl: input.tokenUrl,
-					authorizeUrl: 'https://account.example.org/authorize',
-					flow: 'confidential',
-					allowedScopes: input.scopes,
-					visibility: 'published',
-				},
-			})
-		}
+		const { input, db, snapshot, audits } = await signInFixture(kind)
 		const device = kind === 'device' ? await prepareDevice(input) : null
 		if (device)
 			await storeDevicePendingSession({
@@ -1114,14 +1218,68 @@ test.each([
 				scopeGrant: { requested: input.scopes, granted: input.scopes },
 			})
 		}
-		expect(failRead).toHaveBeenCalledTimes(1)
+		// Device delivery uses its receipt directly. Only browsers look up event metadata.
+		expect(failRead).toHaveBeenCalledTimes(device ? 0 : 1)
 		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 1 }])
 		expect(emit).toHaveBeenCalledTimes(1)
+		expect(await audits()).toEqual([
+			{
+				action: 'credential.created',
+				id: snapshot().connections[0]?.id,
+				details: {
+					fields: [],
+					credentialKind: 'integration',
+					name: input.provider,
+				},
+			},
+		])
 	},
 )
 
+test('creation grants access to the committed credential once, even without browser metadata', async () => {
+	const { input, sqlite, connection, snapshot, audits } =
+		await signInFixture('browser')
+	sqlite
+		.prepare(
+			"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		)
+		.run(connection.userId)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships(org_id,user_id,role,created_at) VALUES (?,?,'member',CURRENT_TIMESTAMP)",
+		)
+		.run(connection.userId, input.mcpUser.userId)
+	vi.spyOn(service, 'getJoinedIntegration').mockRejectedValueOnce(
+		new Error('event details unavailable'),
+	)
+	await persistConnectOauthTokens(input)
+	const id = snapshot().connections[0]?.id
+	expect(
+		sqlite.prepare("SELECT id FROM credentials WHERE kind='integration'").all(),
+	).toEqual([{ id }])
+	const grants = () =>
+		sqlite
+			.prepare(
+				"SELECT resource_id, subject_id, preset FROM grants WHERE resource_type='credential' AND deleted_at IS NULL",
+			)
+			.all()
+	expect(grants()).toEqual([
+		{ resource_id: id, subject_id: input.mcpUser.userId, preset: 'manage' },
+	])
+	sqlite.exec(
+		"UPDATE grants SET deleted_at=CURRENT_TIMESTAMP WHERE resource_type='credential'",
+	)
+	await persistConnectOauthTokens(input)
+	expect(grants()).toEqual([])
+	expect((await audits()).map(({ action }) => action)).toEqual([
+		'credential.created',
+		'credential.value_replaced',
+		'grant.created',
+	])
+})
+
 test('a browser write with no commit acknowledgement cannot claim success', async () => {
-	const { input, db, snapshot } = harness()
+	const { input, db, snapshot, audits } = await signInFixture('browser')
 	const batch = db.batch.bind(db)
 	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
 		await batch(statements)
@@ -1132,6 +1290,17 @@ test('a browser write with no commit acknowledgement cannot claim success', asyn
 	)
 	expect(snapshot().connections).toHaveLength(1)
 	expect(emit).not.toHaveBeenCalled()
+	expect(await audits()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	expect(await audits()).toEqual([
+		expect.objectContaining({
+			action: 'credential.created',
+			id: snapshot().connections[0]?.id,
+		}),
+	])
 })
 
 test('a retry of a pending success reuses the event ID and timestamp without another grant', async () => {

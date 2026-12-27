@@ -5,7 +5,20 @@ import {
 } from './connection-sign-in.ts'
 import { browserCompletionStatement } from './browser-completion.ts'
 import { deviceCompletionStatement } from './device-completion.ts'
-import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
+import {
+	commitOrgAuditOutbox,
+	orgAuditOutboxInsertStatement,
+	planOrgAuditOutbox,
+	type OrgAuditWriter,
+} from '#worker/orgs/org-audit.ts'
+import {
+	credentialAuditEvent,
+	grantCreatedCredentialAccess,
+} from '#worker/credentials/credential-audit.ts'
+import {
+	integrationAuditChange,
+	oauthAppAuditShape,
+} from './connection-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -738,6 +751,27 @@ function guardSignInApp(
 	}
 }
 
+/** An app write preserves its artwork and any secret that wasn't replaced. */
+function signInChangesApp(app: SignInApp | undefined) {
+	if (!app?.write) return false
+	const { previous, write } = app
+	if (!previous) return true
+	const next = mapOauthAppRow({
+		...write.row,
+		has_client_secret: Number(
+			Boolean(write.clientSecretEncrypted || previous.hasClientSecret),
+		),
+		auth_failure_detection_json: write.row.auth_failure_detection_json ?? null,
+		created_at: previous.createdAt,
+		updated_at: previous.updatedAt,
+		logo_key: previous.logoKey ?? null,
+		logo_content_type: previous.logoContentType ?? null,
+		logo_source: previous.logoSource ?? null,
+		favicon_source_host: previous.faviconSourceHost ?? null,
+	})
+	return oauthAppAuditShape(previous) !== oauthAppAuditShape(next)
+}
+
 export async function upsertIntegrationConnection(input: {
 	db: D1Database
 	row: Omit<UserIntegrationRow, 'id' | 'created_at' | 'updated_at'> & {
@@ -753,6 +787,8 @@ export async function upsertIntegrationConnection(input: {
 		devicePolicy?: PlatformDeviceRegistration['policy']
 	}
 	signIn?: ConnectionSignIn
+	/** Pinned member connections have a separate creation and access flow. */
+	signInAudit?: OrgAuditWriter | null
 	signInApp?: SignInApp
 	resetRefreshToken?: boolean
 }): Promise<void> {
@@ -776,13 +812,16 @@ export async function upsertIntegrationConnection(input: {
 	if (signIn && guard && signInApp && input.row.app_slug) {
 		guard = guardSignInApp(guard, signIn, input.row.app_slug, signInApp)
 	}
+	// Reserve the same UUID for the guarded insert and its creation audit.
+	// Reconnects keep the existing ID. Other writes use the database default.
+	const newId = signIn && !signIn.target ? crypto.randomUUID() : null
 	const connection = input.db
 		.prepare(
 			`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
 				created_at, updated_at, provider, placement_json, app_owner_id,
-				member_connection, connected_by_user_id
+				member_connection, connected_by_user_id, id
 			)
 			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
@@ -792,14 +831,14 @@ export async function upsertIntegrationConnection(input: {
 				),
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
-				?14 IS NOT NULL, ?14
-			WHERE (?16 IS NULL OR EXISTS (
+				?14 IS NOT NULL, ?14, ?15
+			WHERE (?17 IS NULL OR EXISTS (
 				SELECT 1 FROM platform_oauth_apps
 				WHERE slug = ?4 AND enabled = 1
-					AND ${devicePolicy ? devicePolicyMatchSql : 'updated_at = ?16 AND registration_revision IS ?17'}
-					AND ((?15 IS NULL AND visibility = 'published') OR (
+					AND ${devicePolicy ? devicePolicyMatchSql : 'updated_at = ?17 AND registration_revision IS ?18'}
+					AND ((?16 IS NULL AND visibility = 'published') OR (
 						visibility = 'draft' AND flow = 'confidential' AND preview_org_id = ?1
-						AND preview_until = ?15
+						AND preview_until = ?16
 						AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?1${andActiveOrgSql('o')})
 						AND preview_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 					))
@@ -819,7 +858,7 @@ export async function upsertIntegrationConnection(input: {
 				token_refreshed_at = excluded.token_refreshed_at,
 				updated_at = excluded.updated_at
 			WHERE user_integrations.member_connection = excluded.member_connection
-				AND (?15 IS NULL OR (
+				AND (?16 IS NULL OR (
 					user_integrations.platform_app_slug = excluded.platform_app_slug
 					AND user_integrations.app_slug IS NULL
 					AND user_integrations.deleted_at IS NULL
@@ -846,6 +885,7 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
+			newId,
 			input.platformGuard?.until ?? null,
 			input.platformGuard?.updatedAt ?? null,
 			...(devicePolicy ?? [input.platformGuard?.revision ?? null]),
@@ -896,27 +936,58 @@ export async function upsertIntegrationConnection(input: {
 				),
 			)
 		}
-		// A committed replacement always has a durable audit record, even
-		// if this worker loses the response to the batch.
-		let committedId = signIn.target?.credentialId
-		if (signIn.replacementAudit) {
-			if (!committedId) throw new IntegrationConnectConflictError()
-			const { changed } = await runAppDbBatchWithOrgAudit({
-				appDb: input.db,
-				statements,
-				...signIn.replacementAudit,
-				onlyIfChanged: true,
+		const { target, replacementAudit } = signIn
+		const credentialId = target?.credentialId ?? newId
+		if (!credentialId || (replacementAudit && !target))
+			throw new IntegrationConnectConflictError()
+		const { row, signInAudit } = input
+		// Compare the guarded snapshot with the actual write. A read by name
+		// after commit can fail or already refer to a successor connection.
+		const change =
+			signInAudit &&
+			integrationAuditChange({
+				orgId: row.user_id,
+				before: target && {
+					description: target.description,
+					accountLabel: target.accountLabel,
+					scopes: parseJsonStringArray(target.scopesJson),
+					requiredHosts: parseJsonStringArray(target.requiredHostsJson),
+				},
+				after: {
+					credentialId,
+					name: row.name,
+					description: row.description,
+					accountLabel: row.account_label,
+					scopes: parseJsonStringArray(row.scopes_json),
+					requiredHosts: parseJsonStringArray(row.required_hosts_json),
+				},
+				configChanged:
+					target?.appSlug !== row.app_slug ||
+					target?.platformAppSlug !== row.platform_app_slug ||
+					signInChangesApp(signInApp),
 			})
-			if (!changed) throw new IntegrationConnectConflictError()
-		} else {
-			const results = await input.db.batch<{ id: string }>(statements)
-			if (!results.at(-1)?.meta.changes)
-				throw new IntegrationConnectConflictError()
-			// The preceding INSERT assigns the ID by trigger. Read it from the
-			// guarded UPDATE in this transaction, never by name after commit.
-			committedId ??= results[grantIndex]?.results[0]?.id
-		}
-		if (committedId) signIn.onCommitted?.(committedId)
+		const audits = replacementAudit ? [replacementAudit] : []
+		if (change && signInAudit)
+			audits.push({ audit: signInAudit, event: credentialAuditEvent(change) })
+		const plans = audits.map(({ audit, event }) => ({
+			audit,
+			plan: planOrgAuditOutbox(audit, event),
+		}))
+		for (const { plan } of plans)
+			statements.push(
+				orgAuditOutboxInsertStatement(input.db, plan, { onlyIfChanged: true }),
+			)
+		const results = await input.db.batch<{ id: string }>(statements)
+		if (
+			!results.at(-1)?.meta.changes ||
+			results[grantIndex]?.results[0]?.id !== credentialId
+		)
+			throw new IntegrationConnectConflictError()
+		signIn.onCommitted?.(credentialId)
+		for (const { audit, plan } of plans)
+			await commitOrgAuditOutbox({ ...audit, appDb: input.db }, plan)
+		if (change && signInAudit)
+			await grantCreatedCredentialAccess(signInAudit, change)
 		return
 	}
 	const result = await connection.run()

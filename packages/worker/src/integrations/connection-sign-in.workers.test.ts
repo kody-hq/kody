@@ -38,7 +38,19 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	}
 	const name = 'planner'
-	const target = { userId, name, env: fixture, audit: null }
+	const target = {
+		userId,
+		name,
+		env: fixture,
+		audit: {
+			appDb: db,
+			db: auditDb,
+			actorUserId: 'test-user',
+			actorUsername: null,
+			credentialId: null,
+			credentialKind: null,
+		},
+	}
 	const snapshot = () => readIntegrationConnectTarget({ db, name, userId })
 	const first = await snapshot()
 	const committedIds: Array<string> = []
@@ -74,14 +86,6 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 			})
 		return persistConnectedGrant({
 			...target,
-			audit: {
-				appDb: db,
-				db: auditDb,
-				actorUserId: 'test-user',
-				actorUsername: null,
-				credentialId: null,
-				credentialKind: null,
-			},
 			connectTarget,
 			app: { provider: name, tokenUrl },
 			writeConnection,
@@ -149,11 +153,28 @@ test('D1 fences the client settings, connection and encrypted grant in a single 
 	expect((await snapshot())?.grantVersion).toBe(2)
 	const audits = await auditDb
 		.prepare(
-			"SELECT resource_id FROM org_audit_events WHERE org_id=? AND action='credential.value_replaced'",
+			`SELECT action, resource_id, json_extract(details_json, '$.fields') AS fields
+			FROM org_audit_events WHERE org_id=? AND resource_type='credential' ORDER BY action`,
 		)
 		.bind(userId)
 		.all()
-	expect(audits.results).toEqual([{ resource_id: prior?.credentialId }])
+	expect(audits.results).toEqual([
+		{
+			action: 'credential.created',
+			resource_id: prior?.credentialId,
+			fields: '[]',
+		},
+		{
+			action: 'credential.details_updated',
+			resource_id: prior?.credentialId,
+			fields: '["scopes","config"]',
+		},
+		{
+			action: 'credential.value_replaced',
+			resource_id: prior?.credentialId,
+			fields: '["value"]',
+		},
+	])
 	expect(
 		(
 			await db

@@ -86,34 +86,37 @@ export async function recordCredentialAudit(
 	for (const change of list) {
 		await recordOrgAuditEvent(writer, credentialAuditEvent(change))
 	}
-	// Every credential create is audited here, so this is where its creator
-	// gets access. Vault bindings are org-wide configuration, never granted.
-	for (const change of list) {
-		if (change.action !== credentialAuditActions.created) continue
-		if (change.credential.kind === 'vault' || !writer.env) continue
-		// The credential is stored; adminCreatorAccessBackfill repairs a
-		// missed grant, so it must not fail the create.
-		await grantCreatorAccess({
-			env: writer.env,
-			orgId: change.orgId,
-			creatorUserId: writer.actorUserId,
-			creatorProfileId: writer.actorProfileId ?? null,
-			audit: writer,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: change.credential.id,
-					family: credentialPermissionFamily(change.credential.kind),
-				},
-			],
-		}).catch((error: unknown) => {
-			Sentry.captureException(error, {
-				tags: { context: 'credential-creator-grant' },
-			})
-		})
-	}
+	for (const change of list) await grantCreatedCredentialAccess(writer, change)
 }
 
+/** Run after the creation audit commits, including when it shares the write batch. */
+export async function grantCreatedCredentialAccess(
+	writer: OrgAuditWriter,
+	change: CredentialAuditChange,
+) {
+	if (change.action !== credentialAuditActions.created) return
+	if (change.credential.kind === 'vault' || !writer.env) return
+	// The credential is stored; adminCreatorAccessBackfill repairs a
+	// missed grant, so it must not fail the create.
+	await grantCreatorAccess({
+		env: writer.env,
+		orgId: change.orgId,
+		creatorUserId: writer.actorUserId,
+		creatorProfileId: writer.actorProfileId ?? null,
+		audit: writer,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: change.credential.id,
+				family: credentialPermissionFamily(change.credential.kind),
+			},
+		],
+	}).catch((error: unknown) => {
+		Sentry.captureException(error, {
+			tags: { context: 'credential-creator-grant' },
+		})
+	})
+}
 /** Sorted, de-duplicated list comparison for allowed package and host lists. */
 export function sameStringSet(
 	left: ReadonlyArray<string>,

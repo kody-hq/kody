@@ -31,9 +31,11 @@ import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
 	recordCredentialAudit,
-	sameStringSet,
-	type CredentialDetailField,
 } from '#worker/credentials/credential-audit.ts'
+import {
+	integrationAuditChange,
+	oauthAppAuditShape,
+} from './connection-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	getConnectablePlatformOauthApp,
@@ -381,20 +383,6 @@ async function refreshPlatformIntegrationRequiredHosts(
 	}
 }
 
-/** Comparable OAuth app settings, without timestamps or connection counts. */
-function oauthAppAuditShape(app: JoinedIntegration['app'] | null) {
-	if (!app) return null
-	const settings: Record<string, unknown> = { ...app }
-	delete settings['createdAt']
-	delete settings['updatedAt']
-	delete settings['connectionCount']
-	return JSON.stringify(
-		Object.keys(settings)
-			.sort()
-			.map((key) => [key, settings[key]]),
-	)
-}
-
 /**
  * Audits an OAuth connection save: created for a new connection, otherwise
  * a detail edit naming the fields that changed. Token writes audit
@@ -417,64 +405,45 @@ async function auditIntegrationUpsert(input: {
 	})
 	const after = joined?.connection
 	if (!joined || !after) return
-	const credential = {
-		id: after.credentialId,
-		kind: 'integration' as const,
-		name: after.name,
-	}
-	if (!input.before) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.orgId,
-			credential,
-			action: credentialAuditActions.created,
-			details: { fields: [] },
-		})
-		return
-	}
-	const fields: Array<CredentialDetailField> = []
-	if (input.before.description !== after.description) fields.push('description')
-	if (input.before.accountLabel !== after.accountLabel) {
-		fields.push('account_label')
-	}
-	if (!sameStringSet(input.before.scopes, after.scopes)) fields.push('scopes')
-	if (!sameStringSet(input.before.requiredHosts, after.requiredHosts)) {
-		fields.push('hosts')
-	}
-	if (
-		input.beforeApp !== undefined &&
-		oauthAppAuditShape(input.beforeApp) !== oauthAppAuditShape(joined.app)
-	) {
-		// Names the field only. App settings never go into audit details.
-		fields.push('config')
-	}
-	if (fields.length === 0) return
-	await recordCredentialAudit(input.audit, {
+	const change = integrationAuditChange({
 		orgId: input.orgId,
-		credential,
-		action: credentialAuditActions.detailsUpdated,
-		details: { fields },
+		before: input.before,
+		after,
+		configChanged:
+			input.beforeApp !== undefined &&
+			oauthAppAuditShape(input.beforeApp) !== oauthAppAuditShape(joined.app),
 	})
+	if (change) await recordCredentialAudit(input.audit, change)
 }
 
+type UpsertIntegrationInput = {
+	env: IntegrationWriteEnv
+	userId: string
+	config: IntegrationConfig
+	appSlug?: string | null
+	connecting?: boolean
+	signIn?: ConnectionSignIn
+	/** A device-only client can request scopes without an authorize URL. */
+	deviceScopes?: Array<string>
+	clientSecret?: string | null
+	description?: string | null
+	accountLabel?: string | null
+	audit: OrgAuditWriter | null
+	/** Website saves: refuse to swap a live connection's app unconfirmed. */
+	liveConnectionGuard?: LiveConnectionGuard
+	authorizeAppWrite?: () => Promise<void>
+} & LogoWriteInput
+
+// Sign-ins only need the confirmed name. Settings editors need the saved configuration.
+export function upsertIntegration(
+	input: UpsertIntegrationInput & { signIn: ConnectionSignIn },
+): Promise<Pick<IntegrationConfig, 'name'>>
+export function upsertIntegration(
+	input: UpsertIntegrationInput & { signIn?: undefined },
+): Promise<IntegrationConfig>
 export async function upsertIntegration(
-	input: {
-		env: IntegrationWriteEnv
-		userId: string
-		config: IntegrationConfig
-		appSlug?: string | null
-		connecting?: boolean
-		signIn?: ConnectionSignIn
-		/** A device-only client can request scopes without an authorize URL. */
-		deviceScopes?: Array<string>
-		clientSecret?: string | null
-		description?: string | null
-		accountLabel?: string | null
-		audit: OrgAuditWriter | null
-		/** Website saves: refuse to swap a live connection's app unconfirmed. */
-		liveConnectionGuard?: LiveConnectionGuard
-		authorizeAppWrite?: () => Promise<void>
-	} & LogoWriteInput,
-): Promise<IntegrationConfig> {
+	input: UpsertIntegrationInput,
+): Promise<Pick<IntegrationConfig, 'name'>> {
 	const parsed = integrationConfigSchema.parse(input.config)
 	const config = normalizeIntegrationConfig(parsed)
 	const now = new Date().toISOString()
@@ -528,6 +497,7 @@ export async function upsertIntegration(
 		}
 		if (
 			!input.authorizeAppWrite ||
+			input.signIn ||
 			input.appSlug ||
 			input.connecting ||
 			input.clientSecret ||
@@ -625,6 +595,7 @@ export async function upsertIntegration(
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		signIn: input.signIn,
+		signInAudit: input.audit,
 		signInApp,
 		resetRefreshToken,
 		row: {
@@ -690,6 +661,7 @@ export async function upsertIntegration(
 			waitUntil: input.waitUntil,
 		})
 
+	if (input.signIn) return { name: config.name }
 	const saved = await getIntegration({
 		env: input.env,
 		userId: input.userId,
@@ -817,7 +789,7 @@ export async function deleteIntegration(input: {
  * user's own; only the app registration (client id + endpoints + shared
  * secret) is operator-owned.
  */
-export async function upsertPlatformIntegration(input: {
+type UpsertPlatformIntegrationInput = {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
@@ -830,7 +802,17 @@ export async function upsertPlatformIntegration(input: {
 	accountLabel?: string | null
 	description?: string | null
 	audit: OrgAuditWriter | null
-}): Promise<IntegrationConfig> {
+}
+
+export function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput & { signIn: ConnectionSignIn },
+): Promise<Pick<IntegrationConfig, 'name'>>
+export function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput & { signIn?: undefined },
+): Promise<IntegrationConfig>
+export async function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput,
+): Promise<Pick<IntegrationConfig, 'name'>> {
 	const selected = input.browserApp
 	const device = input.deviceRegistration
 	if (
@@ -907,6 +889,7 @@ export async function upsertPlatformIntegration(input: {
 			devicePolicy: device?.policy,
 		},
 		signIn: input.signIn,
+		signInAudit: input.audit,
 		resetRefreshToken,
 		row: {
 			user_id: input.userId,
@@ -956,6 +939,7 @@ export async function upsertPlatformIntegration(input: {
 		})
 	}
 
+	if (input.signIn) return { name }
 	const saved = await getIntegration({
 		env: input.env,
 		userId: input.userId,
