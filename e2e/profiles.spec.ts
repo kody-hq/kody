@@ -94,3 +94,115 @@ test('Agent profiles: create a profile and a sub-profile, see the tree', async (
 	await page.keyboard.press('ArrowRight')
 	await expect(child).toBeVisible()
 })
+
+test('Agent profiles: 390px viewport scrolls wide tables inside the card without clipping', async ({
+	page,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 120_000 : 90_000)
+	await page.setViewportSize({ width: 390, height: 844 })
+	const runId = Date.now()
+	const user = await login({
+		email: `profiles-mobile-${runId}@example.com`,
+		username: `profiles-mobile-${runId}`,
+		password: 'profiles-e2e-password',
+	})
+	await page.goto('/account/profiles')
+	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/profiles$`))
+	await waitForClientHydration(page)
+
+	await page.getByRole('button', { name: 'Create your first profile' }).click()
+	const form = page.getByTestId('profile-create')
+	await form.locator('input[name="name"]').fill('release-automation-bot')
+	await form.getByRole('checkbox', { name: 'org:read', exact: true }).check()
+	await form.getByRole('checkbox', { name: 'org:execute', exact: true }).check()
+	await form.getByRole('button', { name: 'Create profile' }).click()
+
+	const detail = page.getByTestId('profile-detail')
+	await expect(
+		detail.getByRole('heading', { name: 'release-automation-bot' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('No tokens act as this profile yet.'),
+	).toBeVisible()
+
+	await page.getByRole('button', { name: 'Create profile token' }).click()
+	await expect(page.getByTestId('profile-tokens')).toBeVisible()
+	await page.getByRole('button', { name: 'Done' }).click()
+
+	const grantsScroller = page.getByRole('region', {
+		name: 'What it can reach',
+	})
+	const tokensScroller = page.getByRole('region', {
+		name: 'Tokens',
+		exact: true,
+	})
+	await expect(grantsScroller).toBeVisible()
+	await expect(tokensScroller).toBeVisible()
+
+	const initial = await page.evaluate(() => {
+		const vw = window.innerWidth
+		const detailEl = document.querySelector('[data-testid="profile-detail"]')
+		const grantsEl = document.querySelector(
+			'section[aria-label="Grants"] [role="region"]',
+		)
+		const tokensEl = document.querySelector(
+			'section[aria-label="Profile tokens"] [role="region"]',
+		)
+		return {
+			vw,
+			docScrollWidth: document.documentElement.scrollWidth,
+			detailClientWidth: detailEl?.clientWidth ?? 0,
+			detailScrollWidth: detailEl?.scrollWidth ?? 0,
+			grantsRight: grantsEl?.getBoundingClientRect().right ?? 0,
+			grantsClientWidth: grantsEl?.clientWidth ?? 0,
+			grantsScrollWidth: grantsEl?.scrollWidth ?? 0,
+			grantsOverflowX: grantsEl ? getComputedStyle(grantsEl).overflowX : '',
+			tokensRight: tokensEl?.getBoundingClientRect().right ?? 0,
+			tokensOverflowX: tokensEl ? getComputedStyle(tokensEl).overflowX : '',
+		}
+	})
+
+	expect(initial.docScrollWidth).toBeLessThanOrEqual(initial.vw)
+	expect(initial.detailScrollWidth).toBeLessThanOrEqual(
+		initial.detailClientWidth,
+	)
+	expect(initial.grantsOverflowX).toBe('auto')
+	expect(initial.grantsRight).toBeLessThanOrEqual(initial.vw)
+	expect(initial.grantsScrollWidth).toBeGreaterThan(initial.grantsClientWidth)
+	expect(initial.tokensOverflowX).toBe('auto')
+	expect(initial.tokensRight).toBeLessThanOrEqual(initial.vw)
+
+	// Keyboard users can focus the scroller and reach the trailing Remove button.
+	await grantsScroller.focus()
+	await expect
+		.poll(async () => {
+			await page.keyboard.press('ArrowRight')
+			return grantsScroller.evaluate((el) => {
+				const scrollerRect = el.getBoundingClientRect()
+				const removeBtn = el.querySelector('button')
+				const btnRect = removeBtn?.getBoundingClientRect()
+				return (
+					el.scrollLeft > 0 &&
+					btnRect !== undefined &&
+					btnRect.left >= scrollerRect.left &&
+					btnRect.right <= scrollerRect.right + 1
+				)
+			})
+		})
+		.toBe(true)
+
+	await page.getByTestId('profiles-agent-hints').locator('summary').click()
+	const hintsOverflow = await page
+		.getByTestId('profiles-agent-hints')
+		.evaluate((el) => ({
+			right: el.getBoundingClientRect().right,
+			clientWidth: el.clientWidth,
+			scrollWidth: el.scrollWidth,
+			vw: window.innerWidth,
+		}))
+	expect(hintsOverflow.right).toBeLessThanOrEqual(hintsOverflow.vw)
+	expect(hintsOverflow.scrollWidth).toBeLessThanOrEqual(
+		hintsOverflow.clientWidth,
+	)
+})

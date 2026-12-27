@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { formatTimestamp } from '../components/local-timestamp.tsx'
-import { Table } from '../components/table.tsx'
+import { Table, TableScroller } from '../components/table.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
 import { recordStampCss } from './record-table.tsx'
 import type { PackageAppCpuSummary } from '#universal/package-app-cpu-samples.ts'
@@ -54,9 +55,9 @@ export function AccountActivityAppPerformance({
 					No sampled app requests in the last {performance.retentionDays} days.
 				</p>
 			) : (
-				<div css={{ display: 'grid', gap: spacing.md }}>
-					<div css={{ overflowX: 'auto' }}>
-						<Table>
+				<div css={stackCss('md')}>
+					<TableScroller aria-label="App performance">
+						<Table aria-label="App performance">
 							<thead>
 								<tr>
 									<th css={{ ...headCellCss, textAlign: 'left' }}>App</th>
@@ -91,7 +92,7 @@ export function AccountActivityAppPerformance({
 								))}
 							</tbody>
 						</Table>
-					</div>
+					</TableScroller>
 					<div css={{ display: 'grid', gap: spacing.xs }}>
 						<h3
 							css={{
