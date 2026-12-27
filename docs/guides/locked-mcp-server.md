@@ -20,6 +20,11 @@ category: platform
   denies ad hoc execute and packages whose IDs are not listed
   ([access tests](../../packages/worker/src/mcp-client/package-access.node.test.ts)).
 
+The same check covers prompts, resources, watches, tasks and events, and the
+`mcp.server.event`, `mcp.server.catalog.changed` and
+`mcp.server.resource.updated` subscriptions of a package that is not listed are
+not delivered.
+
 This is a runtime resource lock, not a publish lock. It restricts access by
 package, not by tool: expose only the tools callers need in your wrapper.
 

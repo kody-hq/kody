@@ -33,6 +33,53 @@ rotation shares one exchange. Reconnect tries refresh first. Reauthorization
 clears stale token state and callback replay reuses the first result. Kody emits
 `mcp.server.disconnected` when it parks a connection that was ready.
 
+## Prompts, resources, tasks and events
+
+Tools are called as `kody.mcp["name"].tool(input)`. The rest of what a server
+offers sits on the same accessor, and `search({ entity: "mcp-server:<name>" })`
+lists the prompts, resources and resource templates it found.
+
+```js
+const s = kody.mcp['helpdesk']
+await s.$prompts.list()
+await s.$prompts.get('triage', { ticket: '42' })
+await s.$resources.list({ cursor })
+await s.$resources.templates()
+await s.$resources.read('tickets://42')
+await s.$resources.watch('tickets://42', { ttlMs })
+await s.$changes.poll({ cursor, waitMs })
+await s.$tasks.get(taskId) // also wait(taskId, { timeoutMs }), cancel(taskId)
+await s.$events.list()
+await s.$events.poll({ name: 'ticket.created', cursor })
+```
+
+A call that cannot finish yet returns an envelope instead of a result:
+
+| `__mcpCall.status` | Meaning                                  | Next step                                                         |
+| ------------------ | ---------------------------------------- | ----------------------------------------------------------------- |
+| `input_required`   | The server asked a question              | Repeat the call with `{ resume, responses }` as the last argument |
+| `working`          | A long-running tool returned a task      | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                   |
+| `expired`          | The resume token or pending call is gone | Start the call again                                              |
+| `cancelled`        | The task was cancelled                   | None                                                              |
+| `failed`           | The task failed                          | Read `message`                                                    |
+
+`requests` is keyed by request name. A `form` request has a `message` and a
+`requestedSchema`; answer it yourself in `responses`, as
+`{ [name]: { action: 'accept', content } }`. A `url` request has a Kody page
+link for a signed-in person; send them the link, then resume. Kody never gives
+the caller the provider's own URL.
+
+`$resources.watch` lasts up to 24 hours (50 per server). `$changes.poll` returns
+`{ changes, cursor, gap }`: list changes for the server and updates to resources
+you watch. A change names the list or the URI, never the content. Changes made
+while nobody was connected arrive as one notice after the next check. Packages
+can subscribe instead; see
+[package subscriptions](../guides/package-subscriptions.md#mcpserverevent).
+
+Servers still on the 2025 protocol support prompts, resources, input requests
+and change notices. Tasks and events need a 2026-07-28 server that declares
+them. A connection saved with a tool limit offers tools only.
+
 ## Lock a server to a package
 
 See [Lock an MCP server to a package](../guides/locked-mcp-server.md) for

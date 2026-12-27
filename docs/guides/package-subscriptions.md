@@ -7,10 +7,12 @@ summary:
   interactive MCP with packageSubscriptionDispatch; follow metadata-first email,
   run.error.recorded activity notifiers, integration.auth.failed /
   integration.auth.succeeded reconnect notifiers, mcp.server.disconnected /
-  mcp.server.reconnected connection episodes, follow.published / follow.pushed
-  follow notifiers, community.fork.upstream_updated fork notifiers, resource
-  change events (credentials, packages, jobs, triggers, membership, memories),
-  and repo / package lifecycle topics.
+  mcp.server.reconnected connection episodes, mcp.server.event,
+  mcp.server.catalog.changed and mcp.server.resource.updated remote server
+  topics, follow.published / follow.pushed follow notifiers,
+  community.fork.upstream_updated fork notifiers, resource change events
+  (credentials, packages, jobs, triggers, membership, memories), and repo /
+  package lifecycle topics.
 category: platform
 ---
 
@@ -572,6 +574,68 @@ type McpServerConnectionEvent = {
 headers, auth URLs or tool lists (`mcpServerList` for live status). Keys include
 topic, episode id and subscriber, so one invoke each per episode. Use for
 connection-health notifiers rather than parsing run errors.
+
+## `mcp.server.event`
+
+A remote MCP server's own event, for servers that declare the events extension
+(2026-07-28). `filters.server` (saved id or name) and `filters.event` are
+required; `filters.arguments` is passed to the server.
+
+```json
+"mcp.server.event": {
+	"handler": "./src/on-ticket.ts",
+	"filters": { "server": "helpdesk", "event": "ticket.created" }
+}
+```
+
+```ts
+type McpServerEvent = {
+	event: 'mcp.server.event'
+	event_id: string
+	server: { id: string; name: string }
+	name: string
+	data: unknown
+	cursor: string | null
+	gap: boolean
+	observed_at: string
+}
+```
+
+- Kody asks the server to post events to a signed webhook and otherwise polls
+  every 1 to 5 minutes. `gap: true` means the server could not replay everything
+  since the last delivery.
+- One invoke per server, remote event id and package. Each is an ordinary
+  subscription invoke with the usual metering and limits.
+- The package must be allowed to use the server, and the connection must not
+  have a saved tool limit. Subscriptions pause while the server is disconnected
+  and resume from the stored cursor.
+
+## `mcp.server.catalog.changed` / `mcp.server.resource.updated`
+
+`mcp.server.catalog.changed` fires when a server's tool, prompt or resource list
+changes: `filters: { server, kinds? }` with `kinds` from `tools`, `prompts`,
+`resources`. `mcp.server.resource.updated` fires when one resource changes:
+`filters: { server, uri }`. Both work with 2025 and 2026-07-28 servers.
+
+```ts
+type McpServerChange = {
+	event: 'mcp.server.catalog.changed' | 'mcp.server.resource.updated'
+	event_id: string
+	server: { id: string; name: string }
+	kind?: 'tools' | 'prompts' | 'resources'
+	uri?: string
+	observed_at: string
+	gap: boolean
+}
+```
+
+- The payload never holds contents. Read the resource with
+  `kody.mcp[name].$resources.read(uri)`.
+- Kody hears the server's notices while connected and compares on a 1 to 5
+  minute schedule otherwise, so several changes can arrive as one notice and a
+  change reverted before the next check is not reported.
+- A connection with a saved tool limit reports only `kind: 'tools'` and no
+  resource updates.
 
 ## `repo.pushed`
 

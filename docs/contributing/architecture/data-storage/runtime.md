@@ -29,7 +29,13 @@ via `durableObjectNameFromParts`); domain helpers such as
   email-metadata DO per user (untrimmed stable id, same as `RunLog`). See
   [Mailbox](services.md#durable-objects-mailbox).
 - `McpClientHub` — `mcpClientHubDurableObjectName(userId)` →
-  `idFromName(userId.trim())`.
+  `idFromName(userId.trim())`. Besides registrations and sealed OAuth state it
+  holds, per server: task handle rows, pending URL requests, event subscriptions
+  with cursors and sealed webhook secrets, and the change log with hash-only
+  fingerprints and watches. No arguments, results or resource contents. Server
+  removal and account deletion delete them; one alarm runs only while a watcher
+  exists
+  ([MCP client servers](../mcp-client-servers.md#beyond-tool-calls-2026-07-28)).
 - `StorageRunner` — `storageRunnerDurableObjectName(userId, storageId)` →
   `idFromName(JSON.stringify([userId, storageId]))`.
 - `PackageRealtimeSession` —
