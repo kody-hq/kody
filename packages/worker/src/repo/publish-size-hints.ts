@@ -1,7 +1,7 @@
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import {
 	isPackageAppAssetPath,
-	readPackageAppAssetsDirectory,
+	readPackageAppAssetsDirectories,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { requiredPackageDocNames } from './required-package-docs.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
@@ -190,7 +190,7 @@ function scanPackageFiles(input: {
 		reachable,
 		sized,
 		dependencies,
-		assetsDirectory: readPackageAppAssetsDirectory(
+		assetsDirectory: readPackageAppAssetsDirectories(
 			packageFiles['package.json'],
 		),
 	}

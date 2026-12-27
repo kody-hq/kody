@@ -32,13 +32,13 @@ test('a single kody.app object is the implicit default app', () => {
 	expect(resolvePackageAppId(manifest, 'admin')).toBeNull()
 })
 
-test('a named hash declares one app per id, the first being primary', () => {
+test('a named hash declares one app per id, with default at the package URL', () => {
 	const manifest = parse({
-		store: { entry: './src/store.ts' },
+		default: { entry: './src/store.ts' },
 		admin: { entry: './src/admin.ts', client: './src/admin-client.ts' },
 	})
-	expect(listPackageAppIds(manifest)).toEqual(['store', 'admin'])
-	expect(getPrimaryPackageAppId(manifest)).toBe('store')
+	expect(listPackageAppIds(manifest)).toEqual(['default', 'admin'])
+	expect(getPrimaryPackageAppId(manifest)).toBe('default')
 	expect(getPackageAppArtifactName(manifest)).toBeNull()
 
 	const admin = selectPackageApp(manifest, 'admin')
@@ -51,7 +51,7 @@ test('a named hash declares one app per id, the first being primary', () => {
 			getPackageAppEntryPath(app),
 		]),
 	).toEqual([
-		['store', 'src/store.ts'],
+		['default', 'src/store.ts'],
 		['admin', 'src/admin.ts'],
 	])
 })
@@ -67,10 +67,10 @@ test('an app named default is primary wherever it is declared', () => {
 
 test('mcp apps are client-only and separate from server apps', () => {
 	const manifest = parse({
-		store: { entry: './src/store.ts' },
+		default: { entry: './src/store.ts' },
 		board: { type: 'mcp', client: './src/board.ts' },
 	})
-	expect(listPackageAppIds(manifest)).toEqual(['store'])
+	expect(listPackageAppIds(manifest)).toEqual(['default'])
 	expect(listPackageMcpApps(manifest).map(({ appId }) => appId)).toEqual([
 		'board',
 	])
@@ -78,6 +78,12 @@ test('mcp apps are client-only and separate from server apps', () => {
 	expect(() =>
 		parse({ board: { type: 'mcp', entry: './src/board-server.ts' } }),
 	).toThrow()
+})
+
+test('a named hash of server apps must name one default', () => {
+	expect(() => parse({ admin: { entry: './src/admin.ts' } })).toThrow(
+		/no "default" app/,
+	)
 })
 
 test('a package of only mcp apps has no server app', () => {
@@ -89,20 +95,23 @@ test('a package of only mcp apps has no server app', () => {
 test.each([['Admin'], ['my--app'], ['-x'], ['a'.repeat(33)]])(
 	'app id %s is rejected',
 	(appId) => {
-		expect(() => parse({ [appId]: { entry: './src/a.ts' } })).toThrow(
-			/app id|reserved/i,
-		)
+		expect(() =>
+			parse({
+				default: { entry: './src/b.ts' },
+				[appId]: { entry: './src/a.ts' },
+			}),
+		).toThrow(/app id|reserved/i)
 	},
 )
 
 test('a reparsed manifest keeps its apps', () => {
 	const manifest = parse({
-		store: { entry: './src/store.ts' },
+		default: { entry: './src/store.ts' },
 		admin: { entry: './src/admin.ts' },
 	})
 	const again = parseAuthoredPackageJson({
 		content: JSON.stringify(manifest),
 		manifestPath: 'package.json',
 	})
-	expect(listPackageAppIds(again)).toEqual(['store', 'admin'])
+	expect(listPackageAppIds(again)).toEqual(['default', 'admin'])
 })

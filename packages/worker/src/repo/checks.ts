@@ -19,6 +19,7 @@ import {
 } from '#worker/package-runtime/package-wasm-externals.ts'
 import {
 	getPackageAppAssetsDirectory,
+	listPackageAppManifests,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
 	normalizePackageWorkspacePath,
@@ -2127,22 +2128,31 @@ export async function runRepoChecks(input: {
 	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
 	// Cheap static gates for the package-app browser surface run before the
 	// heavy phases so a misconfigured manifest fails fast with one message.
-	const packageAppSurfaceChecks = [
-		validatePackageAppAssetsDirectory({
-			generated: generatesAssets,
-			assetsDirectory:
-				getPackageAppAssetsDirectory(manifest) === input.externalAssetDirectory
-					? null
-					: getPackageAppAssetsDirectory(manifest),
-			sourceFiles,
-			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
-		}),
-		await validatePackageAppGraphSeparation({
-			manifest,
-			sourceFiles,
-			importNodesCache: packageImportNodesCache,
-		}),
-	]
+	const appManifests = listPackageAppManifests(manifest)
+	const packageAppSurfaceChecks = (
+		await Promise.all(
+			(appManifests.length > 0
+				? appManifests.map((app) => app.manifest)
+				: [manifest]
+			).map(async (appManifest) => [
+				validatePackageAppAssetsDirectory({
+					generated: generatesAssets,
+					assetsDirectory:
+						getPackageAppAssetsDirectory(appManifest) ===
+						input.externalAssetDirectory
+							? null
+							: getPackageAppAssetsDirectory(appManifest),
+					sourceFiles,
+					clientDeclared: getPackageAppClientEntryPath(appManifest) !== null,
+				}),
+				await validatePackageAppGraphSeparation({
+					manifest: appManifest,
+					sourceFiles,
+					importNodesCache: packageImportNodesCache,
+				}),
+			]),
+		)
+	).flat()
 	packageImportNodesCache.clear()
 	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
 		(check) => !check.ok,

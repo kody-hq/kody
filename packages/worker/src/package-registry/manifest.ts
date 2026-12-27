@@ -565,13 +565,17 @@ function normalizeAuthoredPackageApps(parsed: unknown, manifestPath: string) {
 		else apps[appId] = definition
 	}
 	const appIds = Object.keys(apps)
-	const primaryAppId = Object.hasOwn(apps, packageAppDefaultId)
-		? packageAppDefaultId
-		: appIds[0]
-	if (primaryAppId === undefined) delete kody.app
+	if (appIds.length === 0) delete kody.app
 	else {
-		kody.app = apps[primaryAppId]
-		kody.appId = primaryAppId
+		// The bare package URL and every row written before named apps belong
+		// to `default`, so an address never needs the manifest to name its app.
+		if (!Object.hasOwn(apps, packageAppDefaultId)) {
+			throw new Error(
+				`Invalid ${manifestPath}:\nkody.app declares ${appIds.map((id) => `"${id}"`).join(', ')} but no "${packageAppDefaultId}" app. Name one app "${packageAppDefaultId}": it is served at the package URL without an app name.`,
+			)
+		}
+		kody.app = apps[packageAppDefaultId]
+		kody.appId = packageAppDefaultId
 		kody.apps = apps
 	}
 	if (Object.keys(mcpApps).length > 0) kody.mcpApps = mcpApps

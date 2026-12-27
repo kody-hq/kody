@@ -4,6 +4,10 @@
 
 import { readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import {
+	listAuthoredPackageAppDefinitions,
+	packageAppDefaultId,
+} from '@kody-internal/shared/package-app-id.ts'
 import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	formatPackageJobScheduleSummary,
@@ -116,7 +120,8 @@ export async function loadPackageManifest(
 				: name || 'local-package'
 
 	const exportsField = normalizeExports(pkg.exports)
-	const app = parseApp(kody.app, packageJsonPath)
+	const selectedApp = selectAuthoredApp(kody.app, packageJsonPath)
+	const app = parseApp(selectedApp?.definition, packageJsonPath)
 	const dev = parseDev(kody.dev, packageJsonPath)
 	const jobs = parseJobs(kody.jobs, packageJsonPath)
 	const webhooks = parseWebhooks(kody.webhooks, packageJsonPath)
@@ -131,6 +136,9 @@ export async function loadPackageManifest(
 			typeof kody.description === 'string' ? kody.description : undefined,
 		exports: exportsField,
 		app,
+		...(selectedApp
+			? { appId: selectedApp.appId, appIds: selectedApp.appIds }
+			: {}),
 		dev,
 		jobs,
 		webhooks,
@@ -189,6 +197,38 @@ function normalizeExports(exportsField: unknown): Record<string, string> {
 		}
 	}
 	return out
+}
+
+/** Environment variable naming the app `kody dev` and `kody app check` serve. */
+export const packageAppSelectionEnvName = 'KODY_APP'
+
+/**
+ * The one app local commands serve. `kody.app` is one app definition or a
+ * hash of app id to definition; with a hash, `KODY_APP` picks the app; the default is the `default` app.
+ */
+function selectAuthoredApp(raw: unknown, where: string) {
+	const serverApps = listAuthoredPackageAppDefinitions(raw).filter(
+		({ definition }) => definition.type !== 'mcp',
+	)
+	if (serverApps.length === 0) return null
+	const appIds = serverApps.map(({ appId }) => appId)
+	const requested = process.env[packageAppSelectionEnvName]?.trim()
+	const selected = requested
+		? serverApps.find(({ appId }) => appId === requested)
+		: serverApps.find(({ appId }) => appId === packageAppDefaultId)
+	if (!selected) {
+		throw new StructuredCliError({
+			code: 'package_manifest_invalid',
+			message: requested
+				? `${packageAppSelectionEnvName}=${requested} is not an app of this package.`
+				: 'kody.app declares no "default" app.',
+			where,
+			fix: requested
+				? `Set ${packageAppSelectionEnvName} to one of: ${appIds.join(', ')}.`
+				: 'Name one app "default": it is served at the package URL without an app name.',
+		})
+	}
+	return { appId: selected.appId, appIds, definition: selected.definition }
 }
 
 function parseApp(raw: unknown, where: string): PackageAppManifest | undefined {

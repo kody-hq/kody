@@ -69,3 +69,34 @@ export function packageAppScopedKey(packageKey: string, appId: string | null) {
 		? packageKey
 		: `${packageKey}:app:${appId}`
 }
+
+function isAppRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Every app definition in an authored `kody.app` value, for readers of the
+ * raw package.json. The single-object shape is one app with the id `default`.
+ */
+export function listAuthoredPackageAppDefinitions(authored: unknown) {
+	if (!isAppRecord(authored)) return []
+	const keys = Object.keys(authored)
+	const isSingle =
+		keys.length === 0 ||
+		keys.some((key) => packageAppDefinitionFieldNames.has(key))
+	const entries: Array<[string, unknown]> = isSingle
+		? [[packageAppDefaultId, authored]]
+		: Object.entries(authored)
+	return entries.flatMap(([appId, definition]) =>
+		isAppRecord(definition) ? [{ appId, definition }] : [],
+	)
+}
+
+/**
+ * Column value for per-app rows (consent, sign-in grants): `''` for the
+ * `default` app so rows written before named apps keep applying to it.
+ */
+export function packageAppStateId(appId: string | null | undefined) {
+	const normalized = normalizePackageAppId(appId)
+	return !normalized || normalized === packageAppDefaultId ? '' : normalized
+}
