@@ -184,3 +184,18 @@ test('a hub failure does not break registration', async () => {
 	await expect(registerExposedMcpServers(agent)).resolves.toBeUndefined()
 	expect(prompts.size).toBe(0)
 })
+
+test('a prompt with no arguments sends none, whatever the lane passes first', async () => {
+	mocks.snapshot.mockResolvedValue({
+		servers: [server({ prompts: [{ name: 'summary' }] })],
+	})
+	const { agent, prompts } = createAgent()
+	await registerExposedMcpServers(agent)
+	mocks.operate.mockResolvedValueOnce({ messages: [] })
+	await prompts.get('helpdesk/summary')!.handler({ signal: {}, requestId: 1 })
+	expect(mocks.operate.mock.calls[0]![2]).toEqual({
+		type: 'prompts.get',
+		name: 'summary',
+		args: {},
+	})
+})

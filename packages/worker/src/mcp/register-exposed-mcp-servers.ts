@@ -101,18 +101,21 @@ export async function registerExposedMcpServers(agent: McpRegistrationAgent) {
 						return [argument.name, argument.required ? text : text.optional()]
 					}),
 				)
+				const hasArgs = Object.keys(argsSchema).length > 0
 				agent.server.registerPrompt(
 					exposedMcpName(ref.name, prompt.name),
 					{
 						...(prompt.title ? { title: prompt.title } : {}),
 						...(prompt.description ? { description: prompt.description } : {}),
-						...(Object.keys(argsSchema).length > 0 ? { argsSchema } : {}),
+						...(hasArgs ? { argsSchema } : {}),
 					},
 					(async (args: Record<string, unknown> | undefined) =>
 						await run({
 							type: 'prompts.get',
 							name: prompt.name,
-							args: args ?? {},
+							// Without a schema the first argument is the request
+							// context, not prompt arguments.
+							args: hasArgs ? (args ?? {}) : {},
 						})) as never,
 				)
 			}
