@@ -203,6 +203,44 @@ export async function reconcileMcpPackageWatches(
 	}
 }
 
+/**
+ * Hands a remote server's event post to the hub that issued the secret.
+ * The body is limited before it crosses, and the hub checks the signature.
+ */
+export async function receiveMcpEventWebhook(input: {
+	env: Env
+	ownerId: string
+	serverId: string
+	request: Request
+}) {
+	const body = await input.request.arrayBuffer()
+	if (body.byteLength > mcpEventWebhookMaxBytes) {
+		return new Response(null, { status: 413 })
+	}
+	const result = await withDeadline(
+		{
+			label: 'stub.receive_event_webhook',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			getMcpClientHubStub({
+				env: input.env,
+				userId: input.ownerId as OwnerId,
+			}).receiveEventWebhook({
+				serverId: input.serverId,
+				method: input.request.method,
+				headers: [...input.request.headers.entries()],
+				body,
+			}),
+	)
+	return new Response(result.body || null, {
+		status: result.status,
+		headers: result.headers as Array<[string, string]>,
+	})
+}
+
+const mcpEventWebhookMaxBytes = 256 * 1024
+
 /** The provider URL behind a URL-mode input request, for the Kody page. */
 export async function readMcpInputUrl(
 	input: McpClientHubClientInput & { serverId: string; id: string },

@@ -58,6 +58,10 @@ import {
 	type McpRemoteTask,
 	type McpRemoteTasks,
 } from './remote-call.ts'
+import {
+	generateWebhookSecret,
+	verifyWebhookRequest,
+} from '@modelcontextprotocol/client/ext/events'
 import { recordMcpClientEvent } from './telemetry.ts'
 
 export const mcpInlineTaskWaitMs = 20_000
@@ -136,6 +140,10 @@ export type McpFeatureClient = Omit<
 	'getServerCapabilities'
 > & {
 	listen?: (filter: Record<string, unknown>) => Promise<ListenHandle>
+	request?: (
+		request: { method: string; params?: Record<string, unknown> },
+		resultSchema: unknown,
+	) => Promise<unknown>
 	subscribeResource?: (params: { uri: string }) => Promise<unknown>
 	unsubscribeResource?: (params: { uri: string }) => Promise<unknown>
 	setNotificationHandler?: (
@@ -196,6 +204,12 @@ export type McpHubFeatureHost = {
 	rearmAlarm(): Promise<void> | void
 	onCatalogChanged?(): Promise<void> | void
 	delivery?: McpHubPackageDelivery
+	/** Where a remote server may post events, and how its secrets rest. */
+	webhook?: {
+		url(serverId: string): string | null
+		seal(serverId: string, secret: string): Promise<string>
+		open(serverId: string, sealed: string): Promise<string>
+	}
 	sleep?: (ms: number) => Promise<void>
 	now?: () => number
 }
@@ -239,6 +253,18 @@ type EventSubRow = {
 	arguments?: Record<string, unknown>
 	cursor: string | null
 	gap: boolean
+	/**
+	 * Set once the server accepted webhook delivery for this row. `refused`
+	 * means it did not, so the row is polled until the next reconcile.
+	 */
+	webhook?:
+		| 'refused'
+		| {
+				subscriptionId: string
+				/** Sealed. The server signs each delivery with it. */
+				secret: string
+				refreshBefore: number | null
+		  }
 }
 
 type StoredPackageWatches = {
@@ -252,6 +278,22 @@ const registrationKey = (serverId: string) => `mcp-registration:${serverId}`
 const taskKeyPrefix = (serverId: string) => `mcp-task:${serverId}:`
 const inputUrlKeyPrefix = (serverId: string) => `mcp-input-url:${serverId}:`
 const eventSubsKey = (serverId: string) => `mcp-event-subs:${serverId}`
+const eventWebhookPendingPrefix = (serverId: string) =>
+	`mcp-event-webhook-pending:${serverId}:`
+const eventWebhookPendingKey = (
+	serverId: string,
+	row: { packageId: string; name: string },
+) => `${eventWebhookPendingPrefix(serverId)}${row.packageId}:${row.name}`
+/** Renew a webhook grant this long before the server would drop it. */
+const eventWebhookRefreshLeadMs = 10 * 60 * 1000
+/** Extension results are read by shape here, not by an SDK schema. */
+const anyResultSchema = {
+	'~standard': {
+		version: 1 as const,
+		vendor: 'kody',
+		validate: (value: unknown) => ({ value }),
+	},
+}
 const packageWatchesKey = 'mcp-package-watches'
 const alarmKey = 'mcp-feature-alarm'
 
@@ -623,6 +665,7 @@ export class McpHubFeatures {
 			),
 		}
 		calls.add(call)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- settled never rejects and its owner awaits it; this observer only clears the bookkeeping.
 		void call.settled.then(() => {
 			calls.delete(call)
 			for (const pending of call.queued) pending.resolve({ action: 'cancel' })
@@ -954,14 +997,16 @@ export class McpHubFeatures {
 					new Promise<null>((resolve) => setTimeout(() => resolve(null), 50)),
 				])
 				if (!settled) {
-					next.catch(() => undefined)
+					// The abandoned read ends when the subscription is cancelled below.
+					next.catch(() => {})
 					break
 				}
 				if (settled.done) break
 				taken.push(settled.value)
 			}
 		} finally {
-			await subscription.cancel().catch(() => undefined)
+			// Best effort: an uncancelled poll subscription lapses on the server.
+			await subscription.cancel().catch(() => {})
 		}
 		recordMcpClientEvent(this.host.env, {
 			kind: 'event_poll',
@@ -1003,7 +1048,8 @@ export class McpHubFeatures {
 		this.hooked.add(connection)
 		connection.onListChanged?.(() => {
 			void this.compare(serverId, connection, { source: 'notice' }).catch(
-				() => undefined,
+				// Best effort: the compare on the next wake covers a failure here.
+				() => {},
 			)
 		})
 		try {
@@ -1012,7 +1058,8 @@ export class McpHubFeatures {
 				(notification) => {
 					const uri = notification.params?.uri
 					if (typeof uri !== 'string') return
-					void this.noteResourceUpdated(serverId, uri).catch(() => undefined)
+					// Best effort: the compare on the next wake covers a failure here.
+					void this.noteResourceUpdated(serverId, uri).catch(() => {})
 				},
 			)
 		} catch {
@@ -1089,7 +1136,8 @@ export class McpHubFeatures {
 					for (const watch of state.watches) {
 						if (watch.uri === uri) delete watch.error
 					}
-				} catch {
+				} catch (error) {
+					console.warn('mcp-resource-compare-read-failed', error)
 					for (const watch of state.watches) {
 						if (watch.uri === uri) {
 							watch.error = 'The resource could not be read for comparison.'
@@ -1160,7 +1208,8 @@ export class McpHubFeatures {
 				await client
 					.subscribeResource({ uri })
 					.then(() => subscribed.add(uri))
-					.catch(() => undefined)
+					// Best effort: the compare on the next wake covers a failure here.
+					.catch(() => {})
 			}
 			return
 		}
@@ -1182,8 +1231,9 @@ export class McpHubFeatures {
 		try {
 			this.listens.set(serverId, await client.listen(filter))
 			recordMcpClientEvent(this.host.env, { kind: 'listen_open' })
-		} catch {
+		} catch (error) {
 			// Compare on wake still finds what a refused stream would have said.
+			console.warn('mcp-listen-open-failed', error)
 		}
 	}
 
@@ -1191,7 +1241,8 @@ export class McpHubFeatures {
 		const listen = this.listens.get(serverId)
 		if (!listen) return
 		this.listens.delete(serverId)
-		await listen.close().catch(() => undefined)
+		// Best effort: the compare on the next wake covers a failure here.
+		await listen.close().catch(() => {})
 		recordMcpClientEvent(this.host.env, { kind: 'listen_close' })
 	}
 
@@ -1200,7 +1251,9 @@ export class McpHubFeatures {
 		if (this.idleTimer) clearTimeout(this.idleTimer)
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null
-			void this.closeAllListens()
+			void this.closeAllListens().catch((error: unknown) => {
+				console.warn('mcp-listen-close-failed', error)
+			})
 		}, 30_000)
 	}
 
@@ -1262,7 +1315,8 @@ export class McpHubFeatures {
 				if (!isModernMcpClient(connection.client)) {
 					await connection.client
 						?.unsubscribeResource?.({ uri })
-						.catch(() => undefined)
+						// Best effort: the compare on the next wake covers a failure here.
+						.catch(() => {})
 				}
 			}
 			await this.scheduleAlarm()
@@ -1560,7 +1614,10 @@ export class McpHubFeatures {
 							gap,
 						},
 					})
-					.catch(() => false)
+					.catch((error: unknown) => {
+						console.warn('mcp-package-delivery-failed', error)
+						return false
+					})
 				if (!ok) complete = false
 			}
 		}
@@ -1583,6 +1640,8 @@ export class McpHubFeatures {
 			serverId
 		let delivered = false
 		for (const row of rows) {
+			// A row the server posts to needs only its grant kept alive.
+			if (await this.keepEventWebhook(serverId, connection, row)) continue
 			let polled: Awaited<ReturnType<McpHubFeatures['pollEvents']>>
 			try {
 				polled = await this.pollEvents(serverId, connection, row)
@@ -1610,7 +1669,10 @@ export class McpHubFeatures {
 								event.timestamp ?? new Date(this.now()).toISOString(),
 						},
 					})
-					.catch(() => false)
+					.catch((error: unknown) => {
+						console.warn('mcp-package-delivery-failed', error)
+						return false
+					})
 				if (!ok) {
 					complete = false
 					break
@@ -1628,6 +1690,180 @@ export class McpHubFeatures {
 		}
 		await this.host.storage.put(key, rows)
 		return delivered
+	}
+
+	/**
+	 * Asks the server to post this row's events to Kody, or renews that
+	 * grant when it is close to lapsing. False means the row is polled.
+	 */
+	private async keepEventWebhook(
+		serverId: string,
+		connection: McpFeatureConnection,
+		row: EventSubRow,
+	) {
+		const webhook = this.host.webhook
+		const url = webhook?.url(serverId)
+		const request = connection.client?.request
+		if (!webhook || !url || !request || row.webhook === 'refused') return false
+		this.requireEvents(serverId, connection)
+		const held = row.webhook
+		if (
+			held &&
+			(held.refreshBefore === null ||
+				held.refreshBefore - this.now() > eventWebhookRefreshLeadMs)
+		) {
+			return true
+		}
+		try {
+			const secret = held
+				? await webhook.open(serverId, held.secret)
+				: generateWebhookSecret()
+			const sealed = held ? held.secret : await webhook.seal(serverId, secret)
+			if (!held) {
+				// The server may challenge the URL before it answers, so the
+				// secret must be readable by the receiver first.
+				await this.host.storage.put(
+					eventWebhookPendingKey(serverId, row),
+					sealed,
+				)
+			}
+			const result = (await request.call(
+				connection.client,
+				{
+					method: 'events/subscribe',
+					params: {
+						name: row.name,
+						...(row.arguments ? { arguments: row.arguments } : {}),
+						delivery: { mode: 'webhook', url, secret },
+						cursor: row.cursor,
+					},
+				},
+				anyResultSchema,
+			)) as { id?: unknown; refreshBefore?: unknown }
+			if (typeof result.id !== 'string') throw new Error('No subscription id.')
+			const refreshBefore =
+				typeof result.refreshBefore === 'string'
+					? Date.parse(result.refreshBefore)
+					: Number.NaN
+			row.webhook = {
+				subscriptionId: result.id,
+				secret: sealed,
+				refreshBefore: Number.isNaN(refreshBefore) ? null : refreshBefore,
+			}
+			recordMcpClientEvent(this.host.env, { kind: 'event_webhook_subscribed' })
+			return true
+		} catch (error) {
+			console.warn('mcp-event-webhook-subscribe-failed', error)
+			row.webhook = 'refused'
+			return false
+		} finally {
+			await this.host.storage.delete(eventWebhookPendingKey(serverId, row))
+		}
+	}
+
+	/**
+	 * A remote server posted to the events webhook. Nothing is trusted
+	 * until the signature checks out against a secret this hub issued, and
+	 * the answer is 2xx only once the package handler has run.
+	 */
+	async receiveEventWebhook(input: { serverId: string; request: Request }) {
+		const { serverId } = input
+		const webhook = this.host.webhook
+		const key = eventSubsKey(serverId)
+		const rows = (await this.host.storage.get<Array<EventSubRow>>(key)) ?? []
+		if (!webhook) return new Response(null, { status: 404 })
+		const held = (row: EventSubRow) =>
+			typeof row.webhook === 'object' ? row.webhook : null
+		let verified: Awaited<ReturnType<typeof verifyWebhookRequest>>
+		try {
+			verified = await verifyWebhookRequest(input.request, {
+				forSubscription: async (id) => {
+					const secrets = await Promise.all(
+						rows
+							.filter((row) => held(row)?.subscriptionId === id)
+							.map((row) => webhook.open(serverId, held(row)!.secret)),
+					)
+					return secrets.length > 0 ? secrets : undefined
+				},
+				pending: async () => {
+					const pending = await this.host.storage.list<string>({
+						prefix: eventWebhookPendingPrefix(serverId),
+					})
+					return await Promise.all(
+						[...pending.values()].map((sealed) =>
+							webhook.open(serverId, sealed),
+						),
+					)
+				},
+			})
+		} catch (error) {
+			console.warn('mcp-event-webhook-verify-failed', error)
+			return new Response(null, { status: 400 })
+		}
+		if (verified.kind === 'rejected') {
+			if (verified.response.status === 401) {
+				recordMcpClientEvent(this.host.env, {
+					kind: 'event_webhook_signature_failed',
+				})
+			}
+			return verified.response
+		}
+		if (verified.kind === 'verification') return verified.response
+		const matching = rows.filter(
+			(row) => held(row)?.subscriptionId === verified.subscriptionId,
+		)
+		if (verified.kind === 'terminated') {
+			// The server dropped the subscription; polling takes over.
+			for (const row of matching) row.webhook = 'refused'
+			await this.host.storage.put(key, rows)
+			await this.host.rearmAlarm()
+			return new Response(null, { status: 204 })
+		}
+		if (verified.kind === 'gap') {
+			for (const row of matching) {
+				row.gap = true
+				if (verified.cursor !== null) row.cursor = verified.cursor
+			}
+			recordMcpClientEvent(this.host.env, { kind: 'event_gap' })
+			await this.host.storage.put(key, rows)
+			return new Response(null, { status: 204 })
+		}
+		const delivery = this.host.delivery
+		if (!delivery) return new Response(null, { status: 503 })
+		const event = verified.event
+		const name =
+			this.host.servers().find((server) => server.id === serverId)?.name ??
+			serverId
+		for (const row of matching) {
+			const cursor = event.cursor ?? row.cursor
+			const ok = await delivery
+				.invoke({
+					packageId: row.packageId,
+					topic: mcpPackageTopics.event,
+					idempotencyKey: `mcp-server:${mcpPackageTopics.event}:${serverId}:${event.eventId}:${row.packageId}`,
+					payload: {
+						event: mcpPackageTopics.event,
+						event_id: event.eventId,
+						server: { id: serverId, name },
+						name: event.name,
+						data: event.data ?? null,
+						cursor,
+						gap: row.gap,
+						observed_at: event.timestamp ?? new Date(this.now()).toISOString(),
+					},
+				})
+				.catch((error: unknown) => {
+					console.warn('mcp-package-delivery-failed', error)
+					return false
+				})
+			// Not delivered: the server retries, and the key drops repeats.
+			if (!ok) return new Response(null, { status: 503 })
+			row.cursor = cursor
+			row.gap = false
+			recordMcpClientEvent(this.host.env, { kind: 'event_delivery' })
+		}
+		await this.host.storage.put(key, rows)
+		return new Response(null, { status: 204 })
 	}
 
 	/**

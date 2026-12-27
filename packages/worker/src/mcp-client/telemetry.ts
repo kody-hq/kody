@@ -24,6 +24,8 @@ export type McpClientEventKind =
 	| 'event_delivery'
 	| 'event_gap'
 	| 'event_webhook_rejected'
+	| 'event_webhook_subscribed'
+	| 'event_webhook_signature_failed'
 	| 'listen_open'
 	| 'listen_close'
 	| 'change'

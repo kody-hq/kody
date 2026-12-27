@@ -14,6 +14,8 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
 	decryptMcpServerOAuthClientSecret,
 	mcpServerOAuthClientSecretContext,
+	openPlatformSecret,
+	sealPlatformSecret,
 } from '#worker/secrets/crypto.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
@@ -91,6 +93,8 @@ import {
 } from './hub-transfer.ts'
 import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks'
 import { EventsClientExtension } from '@modelcontextprotocol/client/ext/events'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { mcpEventWebhookPath } from './event-webhook-path.ts'
 import type { McpCallEnvelope } from './call-envelope.ts'
 import {
 	McpHubFeatures,
@@ -106,7 +110,20 @@ import {
 } from './hub-operations.ts'
 import { createMcpHubPackageDelivery } from './package-watch-delivery.ts'
 import type { McpRemoteTasks } from './remote-call.ts'
-import { mcpSnapshotResourceLimit } from './types.ts'
+import {
+	mcpSnapshotResourceLimit,
+	type McpHubAddServer,
+	type McpHubConnectResult,
+	type McpHubOAuthClientChange,
+	type McpClientHubReadSnapshot,
+	type McpHubServerSnapshot,
+	type McpHubSnapshot,
+	type McpServerConnectionState,
+	type McpServerLastError,
+	type McpServerOAuthCallbackOutcome,
+	type McpServerPendingAuthorization,
+	type McpServerToolDescriptor,
+} from './types.ts'
 import {
 	parsePersistedMcpServerOptions,
 	sanitizePersistedMcpServerOptions,
@@ -156,19 +173,6 @@ import {
 	type McpConnectionEpisodeRecord,
 	type McpServerConnectionEvent,
 } from './connection-episodes.ts'
-import type {
-	McpHubAddServer,
-	McpHubConnectResult,
-	McpHubOAuthClientChange,
-	McpClientHubReadSnapshot,
-	McpHubServerSnapshot,
-	McpHubSnapshot,
-	McpServerConnectionState,
-	McpServerLastError,
-	McpServerOAuthCallbackOutcome,
-	McpServerPendingAuthorization,
-	McpServerToolDescriptor,
-} from './types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const mcpClientVersion = '1.0.0'
@@ -301,6 +305,31 @@ class McpClientHubBase extends DurableObject<Env> {
 				env: this.env,
 				ownerId: () => this.ctx.id.name ?? '',
 			}),
+			webhook: {
+				url: (serverId) => {
+					const ownerId = this.ctx.id.name
+					if (!ownerId) return null
+					try {
+						return `${getAppBaseUrl({ env: this.env })}${mcpEventWebhookPath({ ownerId, serverId })}`
+					} catch {
+						return null
+					}
+				},
+				seal: (serverId, secret) =>
+					sealPlatformSecret(
+						this.env,
+						'mcp-client-event-webhook',
+						`mcp-hub:${this.ctx.id.name ?? ''}|server:${serverId}`,
+						secret,
+					),
+				open: (serverId, sealed) =>
+					openPlatformSecret(
+						this.env,
+						'mcp-client-event-webhook',
+						`mcp-hub:${this.ctx.id.name ?? ''}|server:${serverId}`,
+						sealed,
+					),
+			},
 		})
 		// Restore rebuilds the auth provider but not transport.fetch (functions
 		// cannot persist in server_options). Wire coalesceFetch on every
@@ -2314,6 +2343,29 @@ class McpClientHubBase extends DurableObject<Env> {
 		operation: McpHubOperation
 	}): Promise<McpHubOperationResult> {
 		return this.features.operate(input)
+	}
+
+	/** A remote server posted an event to this hub's webhook. */
+	async receiveEventWebhook(input: {
+		serverId: string
+		method: string
+		headers: Array<[string, string]>
+		body: ArrayBuffer
+	}) {
+		await this.ensureRestored()
+		const response = await this.features.receiveEventWebhook({
+			serverId: input.serverId,
+			request: new Request('https://kody.invalid/mcp-event-webhook', {
+				method: input.method,
+				headers: input.headers,
+				...(input.method === 'POST' ? { body: input.body } : {}),
+			}),
+		})
+		return {
+			status: response.status,
+			headers: [...response.headers.entries()],
+			body: await response.text(),
+		}
 	}
 
 	/** The provider URL behind a URL-mode input request, for the Kody page. */

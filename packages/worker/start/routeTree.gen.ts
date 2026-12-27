@@ -296,6 +296,7 @@ import { Route as ImagesBlogSlugFileRouteImport } from './routes/images_.blog_.$
 import { Route as OrgsOrgSlugAvatarFileRouteImport } from './routes/orgs_.$orgSlug_.avatar_.$file'
 import { Route as ProfilesUsernameAvatarFileRouteImport } from './routes/profiles_.$username_.avatar_.$file'
 import { Route as SharedFilesOrgSlugRootIdTokenRouteImport } from './routes/shared-files.$orgSlug.$rootId.$token'
+import { Route as WebhooksMcpEventsOwnerIdServerIdRouteImport } from './routes/webhooks_.mcp-events_.$ownerId_.$serverId'
 import { Route as AtChar123usernameChar125KodyIdRawRefSplatRouteImport } from './routes/@{$username}_.$kodyId_.raw_.$ref_.$'
 import { Route as AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRouteImport } from './routes/@{$username}_.webhooks_.$packageKodyId_.$webhookName_.$urlSecret'
 import { Route as AppAtChar123orgSlugChar125ActivityRunIdRouteImport } from './routes/_app.@{$orgSlug}_.-.activity_.$runId'
@@ -1899,6 +1900,12 @@ const SharedFilesOrgSlugRootIdTokenRoute =
     path: '/shared-files/$orgSlug/$rootId/$token',
     getParentRoute: () => rootRouteImport,
   } as any)
+const WebhooksMcpEventsOwnerIdServerIdRoute =
+  WebhooksMcpEventsOwnerIdServerIdRouteImport.update({
+    id: '/webhooks_/mcp-events_/$ownerId_/$serverId',
+    path: '/webhooks/mcp-events/$ownerId/$serverId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AtChar123usernameChar125KodyIdRawRefSplatRoute =
   AtChar123usernameChar125KodyIdRawRefSplatRouteImport.update({
     id: '/@{$username}_/$kodyId_/raw_/$ref_/$',
@@ -2514,6 +2521,7 @@ export interface FileRoutesByFullPath {
   '/orgs/$orgSlug/avatar/$file': typeof OrgsOrgSlugAvatarFileRoute
   '/profiles/$username/avatar/$file': typeof ProfilesUsernameAvatarFileRoute
   '/shared-files/$orgSlug/$rootId/$token': typeof SharedFilesOrgSlugRootIdTokenRoute
+  '/webhooks/mcp-events/$ownerId/$serverId': typeof WebhooksMcpEventsOwnerIdServerIdRoute
   '/account/packages/': typeof AppAccountPackagesIndexRoute
   '/@{$username}/$kodyId/raw/$ref/$': typeof AtChar123usernameChar125KodyIdRawRefSplatRoute
   '/@{$username}/webhooks/$packageKodyId/$webhookName/$urlSecret': typeof AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute
@@ -2854,6 +2862,7 @@ export interface FileRoutesByTo {
   '/orgs/$orgSlug/avatar/$file': typeof OrgsOrgSlugAvatarFileRoute
   '/profiles/$username/avatar/$file': typeof ProfilesUsernameAvatarFileRoute
   '/shared-files/$orgSlug/$rootId/$token': typeof SharedFilesOrgSlugRootIdTokenRoute
+  '/webhooks/mcp-events/$ownerId/$serverId': typeof WebhooksMcpEventsOwnerIdServerIdRoute
   '/account/packages': typeof AppAccountPackagesIndexRoute
   '/@{$username}/$kodyId/raw/$ref/$': typeof AtChar123usernameChar125KodyIdRawRefSplatRoute
   '/@{$username}/webhooks/$packageKodyId/$webhookName/$urlSecret': typeof AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute
@@ -3197,6 +3206,7 @@ export interface FileRoutesById {
   '/orgs_/$orgSlug_/avatar_/$file': typeof OrgsOrgSlugAvatarFileRoute
   '/profiles_/$username_/avatar_/$file': typeof ProfilesUsernameAvatarFileRoute
   '/shared-files/$orgSlug/$rootId/$token': typeof SharedFilesOrgSlugRootIdTokenRoute
+  '/webhooks_/mcp-events_/$ownerId_/$serverId': typeof WebhooksMcpEventsOwnerIdServerIdRoute
   '/_app/account_/packages/': typeof AppAccountPackagesIndexRoute
   '/@{$username}_/$kodyId_/raw_/$ref_/$': typeof AtChar123usernameChar125KodyIdRawRefSplatRoute
   '/@{$username}_/webhooks_/$packageKodyId_/$webhookName_/$urlSecret': typeof AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute
@@ -3540,6 +3550,7 @@ export interface FileRouteTypes {
     | '/orgs/$orgSlug/avatar/$file'
     | '/profiles/$username/avatar/$file'
     | '/shared-files/$orgSlug/$rootId/$token'
+    | '/webhooks/mcp-events/$ownerId/$serverId'
     | '/account/packages/'
     | '/@{$username}/$kodyId/raw/$ref/$'
     | '/@{$username}/webhooks/$packageKodyId/$webhookName/$urlSecret'
@@ -3880,6 +3891,7 @@ export interface FileRouteTypes {
     | '/orgs/$orgSlug/avatar/$file'
     | '/profiles/$username/avatar/$file'
     | '/shared-files/$orgSlug/$rootId/$token'
+    | '/webhooks/mcp-events/$ownerId/$serverId'
     | '/account/packages'
     | '/@{$username}/$kodyId/raw/$ref/$'
     | '/@{$username}/webhooks/$packageKodyId/$webhookName/$urlSecret'
@@ -4222,6 +4234,7 @@ export interface FileRouteTypes {
     | '/orgs_/$orgSlug_/avatar_/$file'
     | '/profiles_/$username_/avatar_/$file'
     | '/shared-files/$orgSlug/$rootId/$token'
+    | '/webhooks_/mcp-events_/$ownerId_/$serverId'
     | '/_app/account_/packages/'
     | '/@{$username}_/$kodyId_/raw_/$ref_/$'
     | '/@{$username}_/webhooks_/$packageKodyId_/$webhookName_/$urlSecret'
@@ -4437,6 +4450,7 @@ export interface RootRouteChildren {
   OrgsOrgSlugAvatarFileRoute: typeof OrgsOrgSlugAvatarFileRoute
   ProfilesUsernameAvatarFileRoute: typeof ProfilesUsernameAvatarFileRoute
   SharedFilesOrgSlugRootIdTokenRoute: typeof SharedFilesOrgSlugRootIdTokenRoute
+  WebhooksMcpEventsOwnerIdServerIdRoute: typeof WebhooksMcpEventsOwnerIdServerIdRoute
   AtChar123usernameChar125KodyIdRawRefSplatRoute: typeof AtChar123usernameChar125KodyIdRawRefSplatRoute
   AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute: typeof AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute
   AccountReposRepoIdIconIconCommitRoute: typeof AccountReposRepoIdIconIconCommitRoute
@@ -6454,6 +6468,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SharedFilesOrgSlugRootIdTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/webhooks_/mcp-events_/$ownerId_/$serverId': {
+      id: '/webhooks_/mcp-events_/$ownerId_/$serverId'
+      path: '/webhooks/mcp-events/$ownerId/$serverId'
+      fullPath: '/webhooks/mcp-events/$ownerId/$serverId'
+      preLoaderRoute: typeof WebhooksMcpEventsOwnerIdServerIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/@{$username}_/$kodyId_/raw_/$ref_/$': {
       id: '/@{$username}_/$kodyId_/raw_/$ref_/$'
       path: '/@{$username}/$kodyId/raw/$ref/$'
@@ -7475,6 +7496,7 @@ const rootRouteChildren: RootRouteChildren = {
   OrgsOrgSlugAvatarFileRoute: OrgsOrgSlugAvatarFileRoute,
   ProfilesUsernameAvatarFileRoute: ProfilesUsernameAvatarFileRoute,
   SharedFilesOrgSlugRootIdTokenRoute: SharedFilesOrgSlugRootIdTokenRoute,
+  WebhooksMcpEventsOwnerIdServerIdRoute: WebhooksMcpEventsOwnerIdServerIdRoute,
   AtChar123usernameChar125KodyIdRawRefSplatRoute:
     AtChar123usernameChar125KodyIdRawRefSplatRoute,
   AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute:
