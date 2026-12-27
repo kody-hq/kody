@@ -357,6 +357,22 @@ test.each([
 	{ url: 'https://[::1]/mcp' },
 	{ url: 'https://localtest.localhost/mcp' },
 	{ url: 'https://example.local/mcp' },
+	{ url: 'https://tools.example.invalid/mcp' },
+	{ url: 'https://example.internal/mcp' },
+	{ url: 'https://tools.home.arpa/mcp' },
+	{ url: 'https://tools.arpa/mcp' },
+	{ url: 'https://tools.lan/mcp' },
+	{ url: 'https://tools.localdomain/mcp' },
+	{ url: 'https://tools.test/mcp' },
+	{ url: 'https://tools.example/mcp' },
+	{ url: 'https://tools.onion/mcp' },
+	{ url: 'https://tools.рф/mcp' },
+	{ url: 'https://tools.xn--invalid-/mcp' },
+	{ url: 'https://tools.example.com./mcp' },
+	{ url: 'https://1.1.1.1/mcp' },
+	{ url: 'https://example.c/mcp' },
+	{ url: 'https://' + 'a'.repeat(64) + '.com/mcp' },
+	{ url: 'https://' + ('a'.repeat(63) + '.').repeat(4) + 'com/mcp' },
 	{ url: 'https://10.0.0.4/mcp' },
 	{ url: 'https://mcp.example.com:8765/mcp' },
 	{ url: 'https://mcp.example.com/mcp?key=example' },
@@ -425,6 +441,9 @@ test('tool choices share an endpoint but keep their limits independent of the pr
 			.run(malformed, draft.name)
 		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
 		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+		expect((await list.handler({}, ctx)).invalidEntries).toEqual([
+			{ name: draft.name, revision: 4 },
+		])
 	}
 })
 
@@ -495,7 +514,73 @@ test('a publication must match the draft’s exact permission list, including or
 			.run(invalid, draft.name)
 		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
 		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+		expect((await list.handler({}, ctx)).invalidEntries).toEqual([
+			{ name: draft.name, revision: 2 },
+		])
 	}
+})
+
+test('a public international address can be saved and published in canonical form', async () => {
+	const { ctx, env } = createHarness()
+	const url = 'https://tools.xn--p1ai/mcp'
+	const { entry } = await save.handler({ ...draft, url }, ctx)
+	await save.handler(
+		{
+			...draft,
+			url,
+			visibility: 'published',
+			expectedRevision: entry.revision,
+		},
+		ctx,
+	)
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, draft.name),
+	).toMatchObject({ url })
+})
+
+test('reserved addresses stay hidden and admins can repair the exact stored revision', async () => {
+	const { sqlite, ctx, env } = createHarness()
+	const { entry } = await save.handler(draft, ctx)
+	const url = 'https://tools.example.invalid/mcp'
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp_choices SET url = ? WHERE name = 'wix'",
+		)
+		.run(url)
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
+	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(9)
+	const directory = await list.handler({}, ctx)
+	expect(directory.entries).toHaveLength(10)
+	expect(directory.entries).toContainEqual(entry)
+	expect(directory.invalidEntries).toEqual([{ name: 'wix', revision: 1 }])
+	expect(JSON.stringify(directory)).not.toContain(url)
+	const repair = {
+		...draft,
+		name: 'wix',
+		label: 'Wix',
+		url: 'https://mcp.wix.com/mcp',
+	}
+	await expect(
+		save.handler({ ...repair, expectedRevision: 2 }, ctx),
+	).rejects.toThrow(McpCallerError)
+	const fixed = await save.handler({ ...repair, expectedRevision: 1 }, ctx)
+	expect(fixed.entry).toEqual({ ...repair, revision: 2 })
+	expect((await list.handler({}, ctx)).invalidEntries).toEqual([])
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
+})
+
+test('a malformed draft cannot hide valid listings or return unsafe fields', async () => {
+	const { sqlite, ctx } = createHarness()
+	await save.handler(draft, ctx)
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp_choices SET url = 'https://localhost/', name = 'Not a valid name' WHERE name = ?",
+		)
+		.run(draft.name)
+	const directory = await list.handler({}, ctx)
+	expect(directory.entries).toHaveLength(10)
+	expect(directory.invalidEntries).toEqual([{ name: null, revision: 1 }])
+	expect(JSON.stringify(directory)).not.toContain('localhost')
 })
 
 test('an invalid stored address cannot be presented as trusted', async () => {

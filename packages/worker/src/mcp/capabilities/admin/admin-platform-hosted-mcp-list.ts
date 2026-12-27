@@ -17,7 +17,7 @@ export const adminPlatformHostedMcpListCapability = defineDomainCapability(
 		name: 'adminPlatformHostedMcpList',
 		contextRuns: 'deny',
 		description:
-			'List draft and published listings for provider-hosted tools in Integrations, including the revision needed to edit or publish a listing. Admin-only.',
+			'List draft and published listings for provider-hosted tools in Integrations, including the revision needed to edit or publish a listing. Invalid listings return only their valid name and revision for repair, with null for an invalid field. Admin-only.',
 		keywords: [
 			'admin',
 			'platform',
@@ -28,12 +28,20 @@ export const adminPlatformHostedMcpListCapability = defineDomainCapability(
 			'list',
 		],
 		inputSchema: z.object({}).strict(),
-		outputSchema: z.object({ entries: z.array(hostedMcpEntrySchema) }),
+		outputSchema: z.object({
+			entries: z.array(hostedMcpEntrySchema),
+			invalidEntries: z.array(
+				z.object({
+					name: hostedMcpEntrySchema.shape.name.nullable(),
+					revision: hostedMcpEntrySchema.shape.revision.nullable(),
+				}),
+			),
+		}),
 		async handler(_args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
 				'adminPlatformHostedMcpList',
-				async () => ({ entries: await listHostedMcpEntries(ctx.env.APP_DB) }),
+				() => listHostedMcpEntries(ctx.env.APP_DB),
 			)
 		},
 	},

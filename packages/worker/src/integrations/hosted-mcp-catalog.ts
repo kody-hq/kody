@@ -3,7 +3,7 @@ import {
 	validateMcpServerUrl,
 } from '@kody-internal/shared/mcp-servers.ts'
 import { z } from 'zod'
-import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
+import { assertPublicHttpsUrl } from '#mcp/events/ssrf.ts'
 import {
 	hostedMcpPermissionKey,
 	type HostedMcpPreset,
@@ -16,20 +16,24 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 // tenant-specific setup and local development belong in the custom form.
 function isHostedEndpoint(value: string) {
 	const checked = validateMcpServerUrl(value)
-	if (!checked.ok || checked.url !== value) return false
-	const url = new URL(value)
+	if (!checked.ok || checked.url !== value || /[?#]/.test(value)) return false
+	let url: URL
+	try {
+		url = assertPublicHttpsUrl(value, 'url')
+	} catch {
+		return false
+	}
+	// Keep the directory to canonical DNS names, including IDN top-level
+	// domains. The shared HTTPS check also allows public IP literals.
+	const labels = url.hostname.split('.')
+	const tld = labels.at(-1) ?? ''
 	return (
-		url.protocol === 'https:' &&
-		!url.username &&
-		!url.password &&
 		!url.port &&
-		!/[?#]/.test(value) &&
-		isPublicFetchHostname(url.hostname) &&
-		/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
-			url.hostname,
+		url.hostname.length <= 253 &&
+		labels.every((label) =>
+			/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
 		) &&
-		!url.hostname.endsWith('.local') &&
-		!url.hostname.endsWith('.internal')
+		(/^[a-z]{2,}$/.test(tld) || tld.startsWith('xn--'))
 	)
 }
 
@@ -126,28 +130,49 @@ function entryFields({
 	}
 }
 
+/** A stored permission set must match the listing an administrator reviewed. */
+function readEntry(row: Row): Entry | null {
+	const parsed = hostedMcpEntrySchema.safeParse(entryFields(row))
+	if (
+		!parsed.success ||
+		row.scope_set !== hostedMcpPermissionKey(parsed.data.oauthScopes) ||
+		row.tool_set !== hostedMcpPermissionKey(parsed.data.allowedTools)
+	)
+		return null
+	return parsed.data
+}
+
 export async function listHostedMcpEntries(db: D1Database) {
 	const { results } = await db
 		.prepare(
 			`SELECT ${columns} FROM platform_hosted_mcp_choices ORDER BY label`,
 		)
 		.all<Row>()
-	return results.map((row) => hostedMcpEntrySchema.parse(entryFields(row)))
+	const entries: Array<Entry> = []
+	const invalidEntries = []
+	for (const row of results) {
+		const entry = readEntry(row)
+		if (entry) {
+			entries.push(entry)
+		} else {
+			// Expose only validated names and revisions, never rejected URLs or text.
+			invalidEntries.push({
+				name: fields.shape.name.safeParse(row.name).data ?? null,
+				revision:
+					hostedMcpEntrySchema.shape.revision.safeParse(row.revision).data ??
+					null,
+			})
+		}
+	}
+	return { entries, invalidEntries }
 }
 
 /** A malformed row never becomes a trusted destination or hides other entries. */
 function publishedPreset(row: Row | null): HostedMcpPreset | null {
-	if (!row) return null
-	const parsed = hostedMcpEntrySchema.safeParse(entryFields(row))
-	if (!parsed.success || parsed.data.visibility !== 'published') return null
-	// An older writer can change scopes during a rolling deployment. Hide a
-	// mismatched row until an administrator reviews and saves its draft again.
-	if (
-		row.scope_set !== hostedMcpPermissionKey(parsed.data.oauthScopes) ||
-		row.tool_set !== hostedMcpPermissionKey(parsed.data.allowedTools)
-	)
-		return null
-	return hostedMcpPublicSchema.parse(parsed.data)
+	const entry = row && readEntry(row)
+	return entry?.visibility === 'published'
+		? hostedMcpPublicSchema.parse(entry)
+		: null
 }
 
 export async function listPublishedHostedMcpPresets(db: D1Database) {
