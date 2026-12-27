@@ -218,6 +218,28 @@ function classifyModule(
 		})
 	}
 
+	// A name assigned again may no longer hold kody.mcp or a server.
+	const reassigned = new Set<string>()
+	walkAst(program, (node) => {
+		const target =
+			node.type === 'AssignmentExpression'
+				? node.left
+				: node.type === 'UpdateExpression'
+					? node.argument
+					: node.type === 'ForInStatement' || node.type === 'ForOfStatement'
+						? node.left
+						: undefined
+		const name = target?.type === 'Identifier' ? getNodeName(target) : null
+		if (name && (mcpNames.has(name) || serverNames.has(name))) {
+			reassigned.add(name)
+		}
+	})
+	for (const name of reassigned) {
+		mcpNames.delete(name)
+		serverNames.delete(name)
+		manual = true
+	}
+
 	const inserts = new Set<number>()
 	const passesValue = (
 		node: AstNode,

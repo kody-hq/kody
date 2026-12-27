@@ -129,3 +129,23 @@ test('0023 findings never repeat package source', async () => {
 	expect(findings).toHaveLength(1)
 	expect(JSON.stringify(findings)).not.toMatch(/secret-server|secret_tool/)
 })
+
+test('0023 leaves a server name alone once it is assigned again', async () => {
+	const source = `
+import { kody } from 'kody:runtime'
+export default async function run(other: { triage(input: unknown): unknown }) {
+	let server = kody.mcp.helpdesk
+	await kody.mcp.helpdesk.triage({ id: 1 })
+	server = other
+	return await server.triage({ id: 2 })
+}
+`
+	const { text, manual } = await rewrite(source)
+	expect(manual).toBe(true)
+	expect(text).toBe(
+		source.replace(
+			'await kody.mcp.helpdesk.triage',
+			'await kody.mcp.helpdesk.$tools.triage',
+		),
+	)
+})
