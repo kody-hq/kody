@@ -515,6 +515,13 @@ export function AccountMcpServersPage({
 				}
 			/>
 
+			{creating && prefill.url ? (
+				<AccountManagementMessage tone="info">
+					This is a custom connection. Check the server address before you sign
+					in or enter a token.
+				</AccountManagementMessage>
+			) : null}
+
 			{creating && orgSlug && !prefill.name && !prefill.url ? (
 				<ServicePicker orgSlug={orgSlug} mode="mcp" />
 			) : null}

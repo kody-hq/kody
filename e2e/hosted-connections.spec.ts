@@ -269,6 +269,7 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 				page.getByRole('link', { name: 'Back to Integrations' }),
 			).toHaveAttribute('href', org + '/integrations')
 			await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+			await expect(page.getByText(/This is a custom connection/)).toHaveCount(0)
 			await expect(
 				page.getByRole('button', { name: 'Add server', exact: true }),
 			).toHaveCount(0)
@@ -276,6 +277,7 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 		await page.goto(setup)
 		await waitForClientHydration(page)
 		await expect(page.getByLabel('Server URL')).toHaveValue(url)
+		await expect(page.getByText(/This is a custom connection/)).toBeVisible()
 	} finally {
 		executeE2eD1Command(
 			`DELETE FROM platform_hosted_mcp_choices WHERE name='${name}'`,

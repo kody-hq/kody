@@ -135,10 +135,21 @@ function ConnectionLinks(input: {
 
 export function renderIntegrationCatalogs(
 	apps: ReadonlyArray<PlatformIntegrationCatalogItem>,
-	hosted: ReadonlyArray<HostedMcpPreset>,
+	hosted: ReadonlyArray<HostedMcpPreset> | null,
 	search: string,
 	orgSlug: string,
 ) {
+	const platform = renderIntegrationsPlatformCatalog(apps, search)
+	if (hosted === null) {
+		return (
+			<div css={{ display: 'grid', gap: spacing.xl, minWidth: 0 }}>
+				{platform}
+				<p css={descriptionCss} role="status">
+					Hosted tools couldn’t load. Refresh the page to try again.
+				</p>
+			</div>
+		)
+	}
 	const tools = hosted.filter((preset) =>
 		matchesSearchQuery(search, [
 			preset.name,
@@ -147,7 +158,6 @@ export function renderIntegrationCatalogs(
 			preset.url,
 		]),
 	)
-	const platform = renderIntegrationsPlatformCatalog(apps, search)
 	if (!tools.length) return platform
 	return (
 		<div css={{ display: 'grid', gap: spacing.xl, minWidth: 0 }}>
