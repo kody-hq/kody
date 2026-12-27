@@ -12,6 +12,7 @@ import {
 	useContext,
 	useEffectEvent,
 	useId,
+	useRef,
 	useState,
 	type ReactNode,
 	type FormEvent,
@@ -624,29 +625,29 @@ export function useStatusMessage(
 export function AccountManagementMessage(props: AccountManagementMessageProps) {
 	const [floats] = useState(isAfterPageAction)
 	const [dismissed, setDismissed] = useState(false)
-	// A closed message comes back on the next press, so a repeated failure
-	// with the same text is still shown.
+	// A closed message comes back when the page reports a result again, so a
+	// repeated failure with the same text is still shown. The page reports a
+	// result by rendering this message again after the person acts.
+	const actedSinceDismiss = useRef(false)
 	useExternalInstanceSync(() => {
 		if (!dismissed) return
-		const show = (event: Event) => {
-			if (event.type === 'click') {
-				const target = event.target
-				if (!(target instanceof Element)) return
-				if (
-					!target.closest('button') ||
-					target.closest('[data-testid="toast"]')
-				)
-					return
-			}
-			setDismissed(false)
+		actedSinceDismiss.current = false
+		const mark = (event: Event) => {
+			const target = event.target
+			if (target instanceof Element && target.closest('[data-testid="toast"]'))
+				return
+			actedSinceDismiss.current = true
 		}
-		document.addEventListener('submit', show, true)
-		document.addEventListener('click', show, true)
+		const events = ['click', 'change', 'submit'] as const
+		for (const type of events) document.addEventListener(type, mark, true)
 		return () => {
-			document.removeEventListener('submit', show, true)
-			document.removeEventListener('click', show, true)
+			for (const type of events) document.removeEventListener(type, mark, true)
 		}
 	}, [dismissed])
+	useExternalInstanceSync(() => {
+		if (dismissed && actedSinceDismiss.current) setDismissed(false)
+		// oxlint-disable-next-line react/exhaustive-deps -- props change on every render from the page, which is the signal
+	}, [dismissed, props])
 	if (floats) {
 		if (dismissed) return null
 		return (
