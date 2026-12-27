@@ -97,9 +97,12 @@ test('publishes only what the server settings turn on, named by server', async (
 	await registerExposedMcpServers(agent)
 
 	expect([...prompts.keys()]).toEqual(['helpdesk/triage'])
-	const args = prompts.get('helpdesk/triage')!.config.argsSchema
-	expect(args.ticket.safeParse(undefined).success).toBe(false)
-	expect(args.tone.safeParse(undefined).success).toBe(true)
+	const args = prompts.get('helpdesk/triage')!.config.argsSchema as Record<
+		string,
+		{ safeParse: (value: unknown) => { success: boolean } }
+	>
+	expect(args.ticket?.safeParse(undefined).success).toBe(false)
+	expect(args.tone?.safeParse(undefined).success).toBe(true)
 	expect(
 		[...resources].map(([name, resource]) => [name, resource.uri]),
 	).toEqual([
