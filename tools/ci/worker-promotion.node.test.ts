@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import {
 	d1OverloadHeaderValue,
@@ -9,6 +12,7 @@ import {
 } from './deploy-package-probe.ts'
 import type { runRegionalHealthCheck } from './regional-health-check.ts'
 import {
+	oauthDeliveryRollbackRunbookUrl,
 	runWorkerPromotion,
 	type PromotionOperations,
 } from './worker-promotion.ts'
@@ -46,6 +50,7 @@ function fixture(overrides: Partial<PromotionOperations> = {}) {
 		async record() {
 			events.push('record')
 		},
+		summaryPath: '',
 		...overrides,
 	}
 	return { operations, events }
@@ -357,3 +362,99 @@ test.each([
 		}
 	},
 )
+
+test('origin rollback surfaces the candidate window, restored version, and OAuth delivery runbook link', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'worker-promotion-summary-'))
+	const summaryPath = join(dir, 'summary.md')
+	const timestamps = [
+		new Date('2026-12-27T12:00:00.000Z'),
+		new Date('2026-12-27T12:01:30.000Z'),
+	]
+	let index = 0
+	const { operations } = fixture({
+		async probe(phase) {
+			if (phase === 'after') throw new Error('broken package')
+		},
+		now: () => timestamps[index++]!,
+		summaryPath,
+	})
+	try {
+		const failure = await runWorkerPromotion(operations).catch(
+			(error: unknown) => error,
+		)
+		expect(failure).toBeInstanceOf(AggregateError)
+		const message = (failure as AggregateError).message
+		expect(message).toContain('2026-12-27T12:00:00.000Z')
+		expect(message).toContain('2026-12-27T12:01:30.000Z')
+		expect(message).toContain('o1')
+		expect(message).toContain(oauthDeliveryRollbackRunbookUrl)
+		const summary = readFileSync(summaryPath, 'utf8')
+		expect(summary).toContain('2026-12-27T12:00:00.000Z')
+		expect(summary).toContain('2026-12-27T12:01:30.000Z')
+		expect(summary).toContain('`o1`')
+		expect(summary).toContain(oauthDeliveryRollbackRunbookUrl)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('rollback before origin promotion omits the origin device notification recovery notice', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'worker-promotion-summary-'))
+	const summaryPath = join(dir, 'summary.md')
+	const { operations } = fixture({
+		async promote(worker) {
+			if (worker === 'platform') throw new Error('platform promote failed')
+		},
+		summaryPath,
+	})
+	try {
+		const failure = await runWorkerPromotion(operations).catch(
+			(error: unknown) => error,
+		)
+		expect(failure).toBeInstanceOf(AggregateError)
+		expect((failure as AggregateError).message).not.toContain(
+			oauthDeliveryRollbackRunbookUrl,
+		)
+		expect(() => readFileSync(summaryPath, 'utf8')).toThrow(/ENOENT/)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('failed origin rollback reports the failed restore instead of claiming origin was restored', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'worker-promotion-summary-'))
+	const summaryPath = join(dir, 'summary.md')
+	const timestamps = [
+		new Date('2026-12-27T12:00:00.000Z'),
+		new Date('2026-12-27T12:01:30.000Z'),
+	]
+	let index = 0
+	const { operations } = fixture({
+		async probe(phase) {
+			if (phase === 'after') throw new Error('broken package')
+		},
+		async promote(worker, version) {
+			if (worker === 'origin' && version === 'o1') {
+				throw new Error('origin restore failed')
+			}
+		},
+		now: () => timestamps[index++]!,
+		summaryPath,
+	})
+	try {
+		const failure = await runWorkerPromotion(operations).catch(
+			(error: unknown) => error,
+		)
+		expect(failure).toBeInstanceOf(AggregateError)
+		const message = (failure as AggregateError).message
+		expect(message).toContain('restore of origin version o1 failed')
+		expect(message).not.toContain('restored origin version')
+		expect(message).toContain(oauthDeliveryRollbackRunbookUrl)
+		const summary = readFileSync(summaryPath, 'utf8')
+		expect(summary).toContain('Origin restore attempt failed at')
+		expect(summary).not.toContain('Restored origin version')
+		expect(summary).toContain(oauthDeliveryRollbackRunbookUrl)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})

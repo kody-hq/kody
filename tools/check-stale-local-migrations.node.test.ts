@@ -3,7 +3,14 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import {
+	computeLocalMigrationsFingerprint,
+	hasCurrentE2eMigrations,
+	resetDisposableE2ePersistIfMigrationSqlChanged,
+	writeE2eMigrationsFingerprint,
+} from './apply-local-app-migrations.ts'
 import {
 	disposableE2ePersistPath,
 	e2ePersistPathForPort,
@@ -12,6 +19,7 @@ import {
 	resetDisposableE2ePersist,
 	resolveStaleLocalMigrationsAction,
 } from './check-stale-local-migrations.ts'
+import { e2eD1File } from './local-d1-persist.ts'
 
 const repoRoot = path.resolve(import.meta.dirname, '..')
 const wranglerEnv = { ...process.env, CLOUDFLARE_ENV: 'test' }
@@ -220,3 +228,64 @@ test('a renamed migration in disposable e2e persist is reset before apply', asyn
 	expect(existsSync(persistTo)).toBe(false)
 	expect(applyMigrations(e2eFixture)).toMatchObject({ status: 0 })
 }, 120_000)
+
+test('disposable e2e persist rebuilds only that port when migration SQL changes under the same filename', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'kody-e2e-sql-hash-'))
+	try {
+		const migrationsDir = path.join(root, 'migrations')
+		await mkdir(migrationsDir, { recursive: true })
+		const migrationFile = path.join(
+			migrationsDir,
+			'0516-platform-oauth-preview.sql',
+		)
+		await writeFile(
+			migrationFile,
+			'CREATE TABLE preview_apps (id TEXT PRIMARY KEY);\n',
+		)
+		const targets = [{ binding: 'APP_DB', migrationsDir }] as const
+
+		const portA = path.join(root, e2ePersistPathForPort('3847'))
+		const portB = path.join(root, e2ePersistPathForPort('3848'))
+		const devPersist = path.join(root, '.wrangler/state')
+		for (const dir of [portA, portB, devPersist]) {
+			const dbPath = e2eD1File(dir, 'APP_DB')
+			await mkdir(path.dirname(dbPath), { recursive: true })
+			using db = new DatabaseSync(dbPath)
+			db.exec('CREATE TABLE d1_migrations (name TEXT PRIMARY KEY);')
+			db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(
+				'0516-platform-oauth-preview.sql',
+			)
+		}
+
+		const initialFingerprint = computeLocalMigrationsFingerprint(targets)
+		writeE2eMigrationsFingerprint(portA, initialFingerprint)
+		writeE2eMigrationsFingerprint(portB, initialFingerprint)
+		writeE2eMigrationsFingerprint(devPersist, initialFingerprint)
+
+		expect(hasCurrentE2eMigrations(portA, targets)).toBe(true)
+		expect(hasCurrentE2eMigrations(devPersist, targets)).toBe(false)
+		expect(resetDisposableE2ePersistIfMigrationSqlChanged(portA, targets)).toBe(
+			false,
+		)
+
+		// Edit SQL content under the exact same filename.
+		await writeFile(
+			migrationFile,
+			'CREATE TABLE preview_apps (id TEXT PRIMARY KEY, registration_revision INTEGER);\n',
+		)
+
+		expect(hasCurrentE2eMigrations(portA, targets)).toBe(false)
+		expect(resetDisposableE2ePersistIfMigrationSqlChanged(portA, targets)).toBe(
+			true,
+		)
+		expect(existsSync(portA)).toBe(false)
+		expect(existsSync(portB)).toBe(true)
+		expect(existsSync(devPersist)).toBe(true)
+		expect(
+			resetDisposableE2ePersistIfMigrationSqlChanged(devPersist, targets),
+		).toBe(false)
+		expect(existsSync(devPersist)).toBe(true)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})

@@ -1,7 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import {
+	lazy,
+	Suspense,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+} from 'react'
 import {
 	accountRailOrgSlug,
 	workspaceHomeHref,
@@ -21,7 +27,9 @@ const MobileAppTabBar = lazy(() =>
 	})),
 )
 
-/** Bottom tabs for the phone app. The website never shows them. */
+const subscribeClientOnly = () => () => {}
+
+/** Bottom tabs for the phone app and Mac desktop alert hooks. Never SSR'd. */
 export function MobileAppTabs({
 	session,
 	...props
@@ -30,12 +38,18 @@ export function MobileAppTabs({
 	person: string | null
 	pathname: string
 }) {
+	const mounted = useSyncExternalStore(
+		subscribeClientOnly,
+		() => true,
+		() => false,
+	)
 	const organizations = session.organizations ?? []
 	// Chats and You belong to no workspace. Keep the tabs on the last one used.
 	const pathOrg = orgSlugFromPathname(props.pathname)
 	const here = organizations.find((o) => o.slug === pathOrg)?.slug
 	const [recent, setRecent] = useState<string | null>(null)
 	if (here && here !== recent) setRecent(here)
+	if (!mounted) return null
 	const slug = accountRailOrgSlug({
 		// The server renders once, so `recent` alone would not match on hydration.
 		orgSlug: here ?? recent,

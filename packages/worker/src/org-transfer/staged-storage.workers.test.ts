@@ -406,15 +406,9 @@ test('stages and verifies 26 representative storage buckets inside the freeze wi
 test('expired storage holds abort without exposing staged target data', async () => {
 	const { input, source, target, hold } = await fixture()
 	const { transferId } = input
-	const expiresAt = Date.now() + 1_000
-	await env.APP_DB.prepare(
-		'UPDATE org_transfer_staging SET expires_at_ms = ? WHERE transfer_id = ?',
-	)
-		.bind(expiresAt, transferId)
-		.run()
 	await source.setValue({ key: 'original', value: 5 })
-	await source.holdForOrgTransfer(hold('source', expiresAt))
-	await target.holdForOrgTransfer(hold('target', expiresAt))
+	await source.holdForOrgTransfer(hold('source'))
+	await target.holdForOrgTransfer(hold('target'))
 	await target.writeOrgTransferPage({
 		transferId,
 		page: 0,
@@ -422,9 +416,20 @@ test('expired storage holds abort without exposing staged target data', async ()
 		payload: { kind: 'kv', entries: [{ key: 'staged', value: 5 }] },
 	})
 	await markOrgTransferStagingVerified(env.APP_DB, input)
-	await new Promise<void>((resolve) =>
-		setTimeout(resolve, Math.max(0, expiresAt - Date.now()) + 10),
+	const expiredAt = Date.now() - 1
+	await env.APP_DB.prepare(
+		'UPDATE org_transfer_staging SET expires_at_ms = ? WHERE transfer_id = ?',
 	)
+		.bind(expiredAt, transferId)
+		.run()
+	const holdKey = '\norg-transfer-hold\n'
+	for (const runner of [source, target]) {
+		await runInDurableObject(runner, async (_object, state) => {
+			const current = await state.storage.get<Record<string, unknown>>(holdKey)
+			expect(current).toBeDefined()
+			await state.storage.put(holdKey, { ...current, expiresAt: expiredAt })
+		})
+	}
 	await expect(
 		env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input)),
 	).rejects.toThrow(/malformed JSON/)
