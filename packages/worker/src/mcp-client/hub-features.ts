@@ -1096,13 +1096,22 @@ export class McpHubFeatures {
 			release = resolve
 		})
 		this.compares.set(serverId, gate)
+		let result: Awaited<ReturnType<McpHubFeatures['compareNow']>>
 		try {
 			await previous
-			return await this.compareNow(...args)
+			result = await this.compareNow(...args)
 		} finally {
 			release()
 			if (this.compares.get(serverId) === gate) this.compares.delete(serverId)
 		}
+		// Handlers run after the gate opens: one may poll this same server.
+		if (result.rows.some((row) => row.kind !== 'resource')) {
+			await this.host.onCatalogChanged?.()
+		}
+		if (result.rows.length > 0 && args[2].deliver !== false) {
+			await this.deliverChanges(serverId)
+		}
+		return result
 	}
 
 	private readonly compares = new Map<string, Promise<void>>()
@@ -1205,12 +1214,6 @@ export class McpHubFeatures {
 				detail: row.kind,
 				outcome: row.source,
 			})
-		}
-		if (rows.some((row) => row.kind !== 'resource')) {
-			await this.host.onCatalogChanged?.()
-		}
-		if (rows.length > 0 && options.deliver !== false) {
-			await this.deliverChanges(serverId)
 		}
 		return { rows, remoteCalls }
 	}
