@@ -188,6 +188,38 @@ asks the user to reconnect instead of returning a new authorization URL. A
 [provider test](../../../packages/worker/src/mcp-client/client-id-metadata.node.test.ts)
 checks that this path leaves the stored grant intact.
 
+### Saved permission limits
+
+The workspace hub enforces two optional limits for the lifetime of a
+registration. The first deployment adds the hub methods alone. Confirm that
+deployment before connecting a caller to either method. See the
+[rollback procedure](../rollback.md#saved-mcp-permissions).
+
+- `addScopedServer` records the requested OAuth scopes. Where the provider
+  advertises them, the hub limits dynamic registration and the authorization URL
+  to that selection. A new grant must explicitly report a subset. A refresh can
+  narrow the grant or omit the scope field to retain the previous grant. An
+  invalid or broader response fails before the hub saves the token. Check the
+  grant at the provider if an exchange fails.
+- `addToolLimitedServer` records exact, case-sensitive tool names. It can also
+  request an OAuth limit. The hub filters discovery and checks each call,
+  including calls from packages. A corrupt tool list permits no tools. New
+  provider tools stay hidden until explicitly selected on a new connection. Tool
+  names cannot restrict the arguments or side effects of an allowed tool.
+- A reconnect can replace the SDK connection for the same registration. Pending
+  calls recheck the registration and tool list before dispatch. Removing the
+  server and adding another under the same ID invalidates them.
+- A hub status field set to `null` confirms no corresponding limit. An absent
+  field means the limit is unknown. Cold status cannot confirm a current grant.
+  Approving a sign-in or looking at a tool list alone cannot establish the
+  permissions the authorization server actually returned.
+
+Transfers include an explicit declaration of both limits alongside the stored
+values. The receiving hub verifies them before staging, on a repeated stage and
+before activation. An older export with no declaration requires a retry with a
+compatible sender. A transfer already staged before the first release can finish
+only if neither limit is present.
+
 ### Pre-registered OAuth clients
 
 An owner can set one server's OAuth client ID and secret, only from its settings
