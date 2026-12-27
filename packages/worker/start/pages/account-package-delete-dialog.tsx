@@ -203,8 +203,10 @@ export function AccountPackageDeleteDialog(props: {
 								disabled={!canSubmit}
 								data-testid="package-delete-confirm"
 								variant="danger"
+								pending={isDeleting}
+								pendingLabel="Deleting…"
 							>
-								{isDeleting ? 'Deleting…' : 'Delete package'}
+								Delete package
 							</Button>
 						</DialogActions>
 					</form>

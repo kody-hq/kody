@@ -282,8 +282,10 @@ export function ConnectionUsageForm(props: {
 				disabled={saving}
 				onClick={onSave}
 				variant="primary"
+				pending={saving}
+				pendingLabel="Saving…"
 			>
-				{saving ? 'Saving…' : 'Save usage'}
+				Save usage
 			</Button>
 		</section>
 	)
@@ -488,8 +490,10 @@ export function RotateCredentialsForm(props: {
 						type="submit"
 						disabled={status === 'saving' || !confirmed}
 						variant="danger"
+						pending={status === 'saving'}
+						pendingLabel="Rotating..."
 					>
-						{status === 'saving' ? 'Rotating...' : 'Rotate credentials'}
+						Rotate credentials
 					</Button>
 				</div>
 			</form>

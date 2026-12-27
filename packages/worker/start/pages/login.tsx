@@ -650,7 +650,7 @@ export function LoginPage({
 				status={restartError || formErrorMessage ? 'error' : status}
 				message={restartError ?? message ?? formErrorMessage}
 				reserveMessageLines={
-					isAdding || turnstileSiteKey ? 3 : isSignup ? 1 : 0
+					isAdding || turnstileSiteKey ? 3 : isSignup ? 1 : 2
 				}
 				isSubmitting={isSubmitting}
 				requiresRestart={requiresRestart}

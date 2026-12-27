@@ -19,7 +19,7 @@ import { renderIcon } from '../components/icon.tsx'
 import { orgSettingsMutationOptions } from '../org-settings-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	accountActionsCss,
 } from './account-management-components.tsx'
@@ -131,11 +131,12 @@ export function OrgSettingsUsageWarnings({
 						Current usage is always on {usageLink}. Agents can change this with{' '}
 						<code>orgUpdate</code> (<code>usage_warnings</code>).
 					</p>
-					{message ? (
-						<AccountManagementMessage tone={message.tone}>
-							{message.text}
-						</AccountManagementMessage>
-					) : null}
+					<AccountManagementStatusToast
+						tone={message?.tone}
+						onDismiss={() => setMessage(null)}
+					>
+						{message?.text}
+					</AccountManagementStatusToast>
 					<div css={accountActionsCss}>
 						<Button
 							type="submit"

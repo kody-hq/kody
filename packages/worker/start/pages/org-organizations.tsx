@@ -149,11 +149,13 @@ export function OrganizationsPage({
 										disabled={restore.isPending}
 										variant="primary"
 										onClick={() => restore.submit(org.slug)}
+										pending={
+											restore.isPending &&
+											restore.variables?.orgSlug === org.slug
+										}
+										pendingLabel="Restoring…"
 									>
-										{restore.isPending &&
-										restore.variables?.orgSlug === org.slug
-											? 'Restoring…'
-											: 'Restore'}
+										Restore
 									</Button>
 								),
 							}),
@@ -295,8 +297,10 @@ function CreateOrganizationForm() {
 						disabled={pending}
 						variant="primary"
 						onClick={() => restore.submit(restorableSlug)}
+						pending={restore.isPending}
+						pendingLabel="Restoring…"
 					>
-						{restore.isPending ? 'Restoring…' : `Restore @${restorableSlug}`}
+						{`Restore @${restorableSlug}`}
 					</Button>
 				</div>
 			) : null}
@@ -432,12 +436,14 @@ function CreateOrganizationForm() {
 						</p>
 					) : null}
 					<div css={accountActionsCss}>
-						<Button type="submit" disabled={pending} variant="primary">
-							{mutation.isPending
-								? 'Creating…'
-								: confirming
-									? 'Yes, create organization'
-									: 'Create organization'}
+						<Button
+							type="submit"
+							disabled={pending}
+							variant="primary"
+							pending={mutation.isPending}
+							pendingLabel="Creating…"
+						>
+							{confirming ? 'Yes, create organization' : 'Create organization'}
 						</Button>
 						<Button href="/account/organizations" variant="secondary">
 							Cancel

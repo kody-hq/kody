@@ -196,7 +196,7 @@ export async function ensureUsersTestSchema(input: {
 }
 
 /**
- * Mirrors migrations 0396, 0519 and 0520.
+ * Mirrors migrations 0396, 0528 and 0529.
  * Every website session resolution reads it, so it is created with `users`.
  */
 async function ensureRevokedAuthSessionsTestTable(db: D1Database) {

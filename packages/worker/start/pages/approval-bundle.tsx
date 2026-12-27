@@ -416,8 +416,10 @@ export function ApprovalBundleRoute({
 						variant="primary"
 						size="sm"
 						onClick={() => void decide(path, item, 'approve')}
+						pending={isBusy}
+						pendingLabel="Working…"
 					>
-						{isBusy ? 'Working…' : 'Approve'}
+						Approve
 					</Button>
 				) : null}
 				{item.canDeny ? (

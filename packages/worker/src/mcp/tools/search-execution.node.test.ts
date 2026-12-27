@@ -268,7 +268,7 @@ test('executeSearchList does not leak an unhandled rejection when the ranking em
 		)
 		const env = aiEnv(async () => {
 			embedStarted.release()
-			throw new Error('Workers AI unavailable')
+			throw new Error('Workers AI unavailable for private-sample-query')
 		})
 
 		const searchPromise = search(env, { memoryQuery: 'skills' })
@@ -277,7 +277,9 @@ test('executeSearchList does not leak an unhandled rejection when the ranking em
 		await Promise.resolve()
 		expect(unhandled).toEqual([])
 		rows.release()
-		await expect(searchPromise).rejects.toThrow('Workers AI unavailable')
+		await expect(searchPromise).rejects.toThrow(
+			/^Workers AI embedding request failed: ai-unavailable$/,
+		)
 		await Promise.resolve()
 		await Promise.resolve()
 		expect(unhandled).toEqual([])

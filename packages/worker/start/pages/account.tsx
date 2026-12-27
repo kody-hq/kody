@@ -458,6 +458,7 @@ export function AccountPage({
 							label="Get started with Kody"
 							minBlockSize={1}
 							placeholder={null}
+							reserveSpace={false}
 							loadWhenVisible
 						>
 							{(data) =>

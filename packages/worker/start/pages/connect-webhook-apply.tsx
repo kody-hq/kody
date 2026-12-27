@@ -232,8 +232,10 @@ export function ConnectWebhookApplyRoute({
 								}}
 								variant="primary"
 								size="md"
+								pending={submitting === 'approve'}
+								pendingLabel="Approving…"
 							>
-								{submitting === 'approve' ? 'Approving…' : 'Allow destination'}
+								Allow destination
 							</Button>
 							<Button
 								type="button"
@@ -244,8 +246,10 @@ export function ConnectWebhookApplyRoute({
 								}}
 								variant="secondary"
 								size="md"
+								pending={submitting === 'reject'}
+								pendingLabel="Rejecting…"
 							>
-								{submitting === 'reject' ? 'Rejecting…' : 'Reject'}
+								Reject
 							</Button>
 						</div>
 					)}

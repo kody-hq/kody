@@ -68,24 +68,30 @@ export function Button(props: ButtonProps) {
 				<span
 					css={{ display: 'inline-grid', placeItems: 'center', gap: 'inherit' }}
 				>
-					<span
-						aria-hidden={pending || undefined}
-						css={{
-							...buttonLabelCss,
-							visibility: pending ? 'hidden' : undefined,
-						}}
-					>
-						{children}
-					</span>
-					<span
-						aria-hidden={!pending || undefined}
-						css={{
-							...buttonLabelCss,
-							visibility: pending ? undefined : 'hidden',
-						}}
-					>
-						{pendingLabel}
-					</span>
+					{/* The label not in use only holds the width. It is drawn from an
+					    attribute where possible, so the button's text is one label. */}
+					{pending && typeof children === 'string' ? (
+						<span aria-hidden data-label={children} css={reservedLabelCss} />
+					) : (
+						<span
+							aria-hidden={pending || undefined}
+							css={{
+								...buttonLabelCss,
+								visibility: pending ? 'hidden' : undefined,
+							}}
+						>
+							{children}
+						</span>
+					)}
+					{pending ? (
+						<span css={buttonLabelCss}>{pendingLabel}</span>
+					) : (
+						<span
+							aria-hidden
+							data-label={pendingLabel}
+							css={reservedLabelCss}
+						/>
+					)}
 				</span>
 			)}
 		</button>
@@ -97,4 +103,10 @@ const buttonLabelCss = {
 	display: 'inline-flex',
 	gap: 'inherit',
 	alignItems: 'center',
+}
+
+const reservedLabelCss = {
+	...buttonLabelCss,
+	visibility: 'hidden' as const,
+	'&::after': { content: 'attr(data-label)' },
 }

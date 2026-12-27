@@ -180,6 +180,10 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 							type="button"
 							disabled={mutation.isPending || mutation.isSuccess}
 							data-testid="org-invite-join-confirm"
+							pending={
+								mutation.isPending && mutation.variables.action === 'accept'
+							}
+							pendingLabel="Accepting…"
 							variant="primary"
 							size="md"
 							css={iconButtonCss}
@@ -203,9 +207,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 							}}
 						>
 							{renderIcon('plus', { size: '1.05rem' })}
-							{mutation.isPending && mutation.variables.action === 'accept'
-								? 'Accepting…'
-								: copy.acceptLabel}
+							{copy.acceptLabel}
 						</Button>
 						<Button
 							type="button"
@@ -225,10 +227,12 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 									},
 								)
 							}}
+							pending={
+								mutation.isPending && mutation.variables.action === 'decline'
+							}
+							pendingLabel="Declining…"
 						>
-							{mutation.isPending && mutation.variables.action === 'decline'
-								? 'Declining…'
-								: 'Decline'}
+							Decline
 						</Button>
 					</div>
 				) : (

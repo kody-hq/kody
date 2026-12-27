@@ -268,8 +268,10 @@ function PendingBranchRequestForm(props: {
 					data-testid="package-open-merge-request"
 					variant="secondary"
 					disabled={busy}
+					pending={busy}
+					pendingLabel="Opening…"
 				>
-					{busy ? 'Opening…' : 'Open merge request'}
+					Open merge request
 				</Button>
 			</form>
 		</details>

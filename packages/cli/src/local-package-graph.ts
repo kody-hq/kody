@@ -29,6 +29,7 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 import {
 	loadPackageGraphWasm,
 	type PackageGraphWasmRef,
@@ -1031,7 +1032,7 @@ export async function fetchLocalPackageGraph(
 	}
 	if (!response.ok) {
 		throw describePackageGraphFailure(
-			response.status,
+			response,
 			body,
 			url,
 			required,
@@ -1195,16 +1196,28 @@ function parseStringRecord(value: unknown): Record<string, string> {
 }
 
 function describePackageGraphFailure(
-	status: number,
+	response: Response,
 	body: unknown,
 	url: URL,
 	imports: Array<string>,
 	token: string,
 ): LocalPackageGraphError {
+	const { status } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
 	const importList = imports.join(', ')
+
+	if (status === 429) {
+		return new LocalPackageGraphError(
+			appendEdgeRateLimitHeaders(
+				failure?.message ||
+					`Kody package-graph request failed with HTTP ${status} (${url.pathname}).`,
+				response.headers,
+			),
+			{ status, code },
+		)
+	}
 
 	if (status === 404) {
 		return new LocalPackageGraphError(

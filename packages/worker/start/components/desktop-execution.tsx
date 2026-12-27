@@ -525,6 +525,18 @@ export function DesktopExecutionProvider({
 					: step === 'register'
 						? 'Register this device personally'
 						: 'Run Kody on this machine'
+	const registerLabel = existingContext
+		? 'Use this machine’s existing registration'
+		: machine.data?.contextId
+			? target
+				? 'Continue'
+				: 'Enable this machine'
+			: 'Register this device'
+	// The machine data updates before the operation ends. Holding the label
+	// while busy keeps the button's reserved width from changing mid-run.
+	const [heldRegisterLabel, setHeldRegisterLabel] = useState(registerLabel)
+	if (!busy && heldRegisterLabel !== registerLabel)
+		setHeldRegisterLabel(registerLabel)
 	return (
 		<DesktopMachineContext value={value}>
 			{children}
@@ -684,16 +696,10 @@ export function DesktopExecutionProvider({
 									(!target && !!needsReplacement && !replace)
 								}
 								onClick={() => void registerMachine()}
+								pending={busy}
+								pendingLabel="Registering…"
 							>
-								{busy
-									? 'Registering…'
-									: existingContext
-										? 'Use this machine’s existing registration'
-										: machine.data?.contextId
-											? target
-												? 'Continue'
-												: 'Enable this machine'
-											: 'Register this device'}
+								{heldRegisterLabel}
 							</Button>
 						</>
 					) : step === 'attach' && target ? (
@@ -729,8 +735,10 @@ export function DesktopExecutionProvider({
 								variant="primary"
 								disabled={busy || (!!needsReplacement && !replace)}
 								onClick={() => void attachMachine()}
+								pending={busy}
+								pendingLabel="Adding…"
 							>
-								{busy ? 'Adding…' : `Make available to @${target}`}
+								{`Make available to @${target}`}
 							</Button>
 						</>
 					) : (

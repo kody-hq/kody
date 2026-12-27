@@ -183,6 +183,23 @@ test('token exchange builds basic-json and form request shapes and the failure p
 	expect(oauthTokenExchangeFailureHttpStatus()).toBe(502)
 })
 
+test('a failed exchange never echoes issued credentials in its reason or log fields', () => {
+	const failure = buildOAuthTokenExchangeFailurePayload({
+		providerStatus: 200,
+		sentCredentials: ['sample-code'],
+		payload: {
+			ok: false,
+			error: 'invalid sample-access',
+			error_description: 'sample-refresh sample-identity sample-code',
+			access_token: 'sample-access',
+			refresh_token: 'sample-refresh',
+			id_token: 'sample-identity',
+		},
+	})
+	expect(failure.error).toContain('invalid [redacted]')
+	expect(JSON.stringify(failure)).not.toContain('sample-')
+})
+
 test('basic-form keeps PKCE code_verifier alongside Basic client auth and requires a confidential client', () => {
 	const canvaRequest = build(
 		{

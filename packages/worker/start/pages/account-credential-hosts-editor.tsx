@@ -234,8 +234,10 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					disabled={saving}
 					variant="primary"
 					onClick={() => void save()}
+					pending={saving}
+					pendingLabel="Saving…"
 				>
-					{saving ? 'Saving…' : 'Save sites'}
+					Save sites
 				</Button>
 				<Button
 					type="button"

@@ -178,8 +178,10 @@ export function SyncedPageBlock({
 							size="sm"
 							disabled={saving || conflict || draft.content === draft.original}
 							onClick={() => void save()}
+							pending={saving}
+							pendingLabel="Saving…"
 						>
-							{saving ? 'Saving…' : 'Save to source'}
+							Save to source
 						</Button>
 					</div>
 				</ModalDialog>

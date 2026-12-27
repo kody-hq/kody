@@ -23,7 +23,7 @@ import { secretMutationOptions } from '../secret-mutation.ts'
 import { secretsSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -140,7 +140,9 @@ export function AccountSecretsPage({
 		savedEditorState,
 		setSavedEditorState,
 		message,
+		messageStatus,
 		setMessage,
+		setErrorMessage,
 		hideSecretValue,
 		setDeleteArmed,
 		setDisconnectArmed,
@@ -253,9 +255,13 @@ export function AccountSecretsPage({
 			setEditorState(freshEditor)
 			setSavedEditorState(freshEditor)
 		}
-		setMessage(
-			readAccountSecretsSaveWarning(payload) ??
-				nextMessage ??
+		const warning = readAccountSecretsSaveWarning(payload)
+		if (!warning && nextMessage) {
+			setMessage(nextMessage)
+			return
+		}
+		setErrorMessage(
+			warning ??
 				payload.approvalError ??
 				(selection.selectedId && !payload.selectedSecret && !payload.approval
 					? 'Secret not found.'
@@ -343,7 +349,7 @@ export function AccountSecretsPage({
 					approve.reset()
 					reject.reset()
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to process approval.',
@@ -485,11 +491,12 @@ export function AccountSecretsPage({
 				? renderAlreadyAddedNotice(alreadyAddedNotice.items)
 				: null}
 
-			{message ? (
-				<AccountManagementMessage tone={'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={messageStatus?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 
 			<RecordTable
 				mode="expand"

@@ -66,8 +66,22 @@ export function reconnectMcpServerOptions<
 		  }
 	transport: T['transport'] & object
 } {
+	const transport = withoutPersistedMcpSession(
+		existing?.transport,
+	) as T['transport'] & {
+		fetch?: typeof fetch
+		authProvider?: { coalesceFetch?: typeof fetch }
+	}
+	// The managed wrapper captures the old redirect URI and discovery. Let
+	// the replacement provider bind its own, preserving custom transports.
+	if (
+		transport.fetch &&
+		transport.fetch === transport.authProvider?.coalesceFetch
+	) {
+		delete transport.fetch
+	}
 	return {
 		client: outboundMcpClientOptions(existing?.client, mode),
-		transport: withoutPersistedMcpSession(existing?.transport),
+		transport,
 	}
 }

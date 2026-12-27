@@ -1,13 +1,12 @@
+// Load the subscription double before the sign-in service.
+import {
+	emit,
+	harness,
+	signInFixture,
+} from '#worker/test-support/connection-sign-in.ts'
 import { drainDeviceNotifications } from './device-notifications.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, test, vi } from 'vitest'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { expect, test, vi } from 'vitest'
 import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
 	persistConnectOauthTokens,
 	type PersistConnectOauthTokensInput,
@@ -26,77 +25,191 @@ import {
 	loadDevicePendingSession,
 	storeDevicePendingSession,
 } from './device-flow.ts'
-import { upsertPlatformOauthApp } from './platform-apps.ts'
-import { readIntegrationConnectTarget } from './repo.ts'
+import {
+	upsertPlatformOauthApp,
+	getPlatformOauthAppClientSecret,
+} from './platform-apps.ts'
+import * as repo from './repo.ts'
 import * as service from './service.ts'
 import {
 	deviceCompletionKey,
 	readDeviceCompletion,
 } from './device-completion.ts'
-import type * as Subscriptions from './package-subscriptions.ts'
+test.each([
+	['draft', 'lookup'],
+	['published', 'lookup'],
+	['draft', 'batch'],
+	['published', 'batch'],
+] as const)(
+	'a same-millisecond %s edit at %s preserves the existing grant',
+	async (visibility, stage) => {
+		const { db, sqlite, input, connection, snapshot } = harness()
+		const { env } = input
+		sqlite
+			.prepare(
+				"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+			)
+			.run(connection.userId)
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			const app = {
+				slug: 'mail',
+				clientId: input.clientId,
+				tokenUrl: input.tokenUrl,
+				authorizeUrl: 'https://account.example.org/authorize',
+				flow: 'confidential' as const,
+				allowedScopes: ['mail.read', 'mail.write'],
+				visibility,
+				preview:
+					visibility === 'draft'
+						? {
+								orgId: connection.userId,
+								expiresAt: new Date(Date.now() + 600_000).toISOString(),
+							}
+						: null,
+			}
+			const platformApp = await upsertPlatformOauthApp({
+				db,
+				env,
+				app: { ...app, clientSecret: 'fixture' },
+			})
+			await expect(
+				persistConnectOauthTokens({ ...input, platformApp }),
+			).resolves.toMatchObject({ ok: true })
+			const current = snapshot()
+			const edit = async () => {
+				const saved = await upsertPlatformOauthApp({
+					db,
+					env,
+					app: {
+						...app,
+						...(visibility === 'draft'
+							? { tokenUrl: 'https://account.example.org/new-token' }
+							: { provider: 'other' }),
+					},
+				})
+				expect(saved.updatedAt).toBe(platformApp.updatedAt)
+				expect(saved.registrationRevision).not.toBe(
+					platformApp.registrationRevision,
+				)
+			}
+			if (stage === 'lookup') await edit()
+			else {
+				const batch = db.batch.bind(db)
+				vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+					await edit()
+					return batch(statements)
+				})
+			}
+			await expect(
+				persistConnectOauthTokens({
+					...input,
+					platformApp,
+					scopes: ['mail.write'],
+					tokenRecord: { access_token: 'late-token', scope: 'mail.write' },
+				}),
+			).rejects.toThrow(IntegrationConnectConflictError)
+			expect(snapshot()).toEqual(current)
+			expect(emit).toHaveBeenCalledTimes(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
 
-const emit = vi.hoisted(() => vi.fn(async () => []))
-vi.mock('./package-subscriptions.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof Subscriptions>()),
-	dispatchIntegrationAuthSucceededSubscriptionEvents: emit,
-}))
-afterEach(() => {
-	vi.unstubAllGlobals()
-	vi.restoreAllMocks()
-	emit.mockClear()
+test('browser exchange rejects a same-millisecond secret rotation and accepts a fresh selection', async () => {
+	const { db, input, connection } = harness()
+	const { env } = input
+	const app = {
+		slug: 'mail',
+		clientId: input.clientId,
+		clientSecret: 'fixture',
+		tokenUrl: input.tokenUrl,
+		authorizeUrl: 'https://account.example.org/authorize',
+		flow: 'confidential' as const,
+		visibility: 'published' as const,
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const selected = await upsertPlatformOauthApp({ db, env, app })
+		const saved = await upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, clientSecret: 'replacement' },
+		})
+		expect(saved.updatedAt).toBe(selected.updatedAt)
+		const lookup = { db, env, slug: app.slug, expectedApp: selected }
+		expect(
+			await getPlatformOauthAppClientSecret({
+				...lookup,
+				connectOrgId: connection.userId,
+			}),
+		).toBeNull()
+		expect(
+			await getPlatformOauthAppClientSecret({
+				...lookup,
+				expectedApp: saved,
+				connectOrgId: connection.userId,
+			}),
+		).toBe('replacement')
+		expect(
+			await getPlatformOauthAppClientSecret({ db, env, slug: app.slug }),
+		).toBe('replacement')
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
-function harness() {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
-	const env = {
-		APP_DB: db,
-		OAUTH_KV: createMemoryKvNamespace().kv,
-		AUDIT_DB: createAuditTestDb(),
-		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-	} as unknown as Env
-	const request = sessionRequestContext('test-person')
-	const mcpUser = {
-		userId: personIdFromStored('test-person'),
-		email: 'test@example.org',
-		displayName: 'Tester',
-	}
-	const name = 'test-mail'
-	const connection = { env, userId: request.org.id, name }
-	const input: PersistConnectOauthTokensInput = {
-		env,
-		request,
-		mcpUser,
-		provider: name,
-		platformApp: null,
-		tokenUrl: 'https://account.example.org/token',
-		apiBaseUrl: 'https://api.example.org',
-		authorizeUrl: 'https://account.example.org/authorize',
-		deviceAuthorizationUrl: null,
-		flow: 'confidential',
-		usePkce: true,
-		clientId: 'current-client',
-		clientSecret: 'test-current-secret',
-		tokenExchangeStyle: null,
-		allowedHosts: ['api.example.org', 'account.example.org'],
-		scopes: ['mail.read'],
-		scopeSeparator: ' ',
-		extraAuthorizeParams: {},
-		tokenRecord: {
-			access_token: 'current-access',
-			refresh_token: 'current-refresh',
-			scope: 'mail.read',
+test('closing a preview at the write boundary leaves its existing connection and grant intact', async () => {
+	const { db, sqlite, input, connection, snapshot } = harness()
+	sqlite
+		.prepare(
+			"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'trial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		)
+		.run(connection.userId)
+	const platformApp = await upsertPlatformOauthApp({
+		db,
+		env: input.env,
+		app: {
+			slug: 'preview-mail',
+			clientId: input.clientId,
+			clientSecret: 'test-secret',
+			authorizeUrl: 'https://account.example.org/authorize',
+			tokenUrl: input.tokenUrl,
+			flow: 'confidential',
+			allowedScopes: ['mail.read', 'mail.write'],
+			visibility: 'draft',
+			preview: {
+				orgId: connection.userId,
+				expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			},
 		},
-	}
-	const snapshot = () => ({
-		apps: sqlite.prepare('SELECT * FROM user_oauth_apps ORDER BY slug').all(),
-		connections: sqlite
-			.prepare('SELECT * FROM user_integrations ORDER BY name')
-			.all(),
 	})
-	return { sqlite, db, input, connection, snapshot }
-}
+	await expect(
+		persistConnectOauthTokens({ ...input, platformApp }),
+	).resolves.toMatchObject({ ok: true })
+	const current = snapshot()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce((statements) => {
+		sqlite.exec(
+			'UPDATE platform_oauth_apps SET preview_org_id=NULL,preview_until=NULL',
+		)
+		return batch(statements)
+	})
+	await expect(
+		persistConnectOauthTokens({
+			...input,
+			platformApp,
+			scopes: ['mail.write'],
+			tokenRecord: { access_token: 'late-token', scope: 'mail.write' },
+		}),
+	).rejects.toThrow(IntegrationConnectConflictError)
+	expect(snapshot()).toEqual(current)
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+		'current-access',
+	)
+})
 
 test.each(['create', 'reconnect', 'change app'])(
 	'a delayed %s cannot change the winning settings, requested scopes or tokens',
@@ -295,10 +408,14 @@ test('a failed token write rolls back the whole sign-in, including the new app',
 	expect(snapshot().connections).toHaveLength(1)
 })
 
-async function prepareDevice(input: PersistConnectOauthTokensInput) {
+async function prepareDevice(
+	input: PersistConnectOauthTokensInput,
+	platformAppSlug?: string,
+) {
 	const { env, request, mcpUser } = input
 	const started = await startIntegrationDeviceConnect({
 		...input,
+		platformAppSlug,
 		deviceAuthorizationUrl: 'https://account.example.org/device',
 		fetchImpl: async () =>
 			Response.json({
@@ -334,10 +451,366 @@ async function prepareDevice(input: PersistConnectOauthTokensInput) {
 	return { poll, approved, handle, fetchImpl }
 }
 
+async function approvedPlatformDevice(reconnect = false) {
+	const h = harness()
+	const { db, input } = h
+	const { env } = input
+	const app = {
+		slug: 'device-mail',
+		provider: 'mail',
+		extraAuthorizeParams: { prompt: 'login', access_type: 'offline' },
+		authFailureDetection: { json: { equals: { ok: false, code: 401 } } },
+		clientId: input.clientId,
+		flow: 'device' as const,
+		visibility: 'published' as const,
+		tokenUrl: input.tokenUrl,
+		authorizeUrl: 'https://account.example.org/authorize',
+		apiBaseUrl: input.apiBaseUrl,
+		deviceAuthorizationUrl: 'https://account.example.org/device',
+		allowedScopes: ['mail.read', 'mail.write'],
+		requiredHosts: ['api.example.org'],
+	}
+	const save = async (
+		fields: Partial<Parameters<typeof upsertPlatformOauthApp>[0]['app']>,
+	) => upsertPlatformOauthApp({ db, env, app: { ...app, ...fields } })
+	const platformApp = await save({ clientSecret: 'device-fixture' })
+	if (reconnect) {
+		await persistConnectOauthTokens({ ...input, platformApp })
+		emit.mockClear()
+	}
+	const device = await prepareDevice(input, app.slug)
+	device.approved.approvedTokenPayload.scope = 'mail.read'
+	await storeDevicePendingSession({
+		...device.handle,
+		session: device.approved,
+	})
+	const batch = db.batch.bind(db)
+	const changeAtCommit = (
+		fields: Parameters<typeof save>[0],
+		afterEdit?: () => void,
+	) => {
+		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+			await save(fields)
+			afterEdit?.()
+			return batch(statements)
+		})
+	}
+	return { ...h, ...device, save, changeAtCommit }
+}
+
+test.each([false, true])(
+	'reordering authorization parameters during commit preserves device approval (reconnect %s)',
+	async (reconnect) => {
+		const { poll, changeAtCommit, snapshot, fetchImpl } =
+			await approvedPlatformDevice(reconnect)
+		changeAtCommit({
+			extraAuthorizeParams: { access_type: 'offline', prompt: 'login' },
+			authFailureDetection: { json: { equals: { code: 401, ok: false } } },
+		})
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([
+	['before poll', false],
+	['before poll', true],
+	['at commit', false],
+	['at commit', true],
+] as const)(
+	'device approval survives a new response failure rule %s (reconnect %s)',
+	async (timing, reconnect) => {
+		const { poll, save, changeAtCommit, snapshot, fetchImpl, db, connection } =
+			await approvedPlatformDevice(reconnect)
+		const edit = {
+			authFailureDetection: { json: { equals: { code: 403, ok: false } } },
+		}
+		if (timing === 'before poll') await save(edit)
+		else changeAtCommit(edit)
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		await expect(
+			repo.getJoinedIntegrationByName({
+				db,
+				userId: connection.userId,
+				name: connection.name,
+			}),
+		).resolves.toMatchObject({ lane: 'platform', app: edit })
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
+	'a disabled or unpublished app blocks the poll even if session cleanup fails (disabled %s)',
+	async (disable) => {
+		const { poll, input, save, snapshot, handle, fetchImpl } =
+			await approvedPlatformDevice()
+		const before = snapshot()
+		await save(disable ? { enabled: false } : { visibility: 'draft' })
+		vi.spyOn(input.env.OAUTH_KV, 'delete').mockRejectedValueOnce(
+			new Error('Session cleanup unavailable'),
+		)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 409,
+		})
+		expect(snapshot()).toEqual(before)
+		expect(emit).not.toHaveBeenCalled()
+		expect(
+			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+		).toBeTruthy()
+		await save({ enabled: true, visibility: 'published' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
+	're-entering the same client secret at commit keeps a device approval (reconnect %s)',
+	async (reconnect) => {
+		const { poll, snapshot, fetchImpl, changeAtCommit } =
+			await approvedPlatformDevice(reconnect)
+		changeAtCommit({ clientSecret: '  device-fixture  ' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['lookup', 'decryption'])(
+	'a failed registration %s preserves the approved device session for another poll',
+	async (failure) => {
+		const { poll, db, sqlite, handle, save, snapshot, fetchImpl } =
+			await approvedPlatformDevice(true)
+		const before = snapshot()
+		if (failure === 'decryption') {
+			sqlite.exec(
+				"UPDATE platform_oauth_apps SET client_secret_encrypted='unreadable'",
+			)
+		} else {
+			const prepare = db.prepare.bind(db)
+			const read = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+				if (sql.includes('FROM platform_oauth_apps')) {
+					read.mockRestore()
+					throw new Error('Registration store unavailable')
+				}
+				return prepare(sql)
+			})
+		}
+		await expect(poll()).resolves.toEqual({
+			ok: false,
+			status: 'persist_failed',
+			httpStatus: 503,
+			error: 'Unable to confirm the sign-in. Please retry.',
+		})
+		expect(snapshot()).toEqual(before)
+		expect(
+			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+		).toBeTruthy()
+		expect(emit).not.toHaveBeenCalled()
+		if (failure === 'decryption') await save({ clientSecret: 'device-fixture' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 2 }])
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
+	'repeated display edits through device expiry allow the original batch to commit once (reconnect %s)',
+	async (reconnect) => {
+		const { poll, approved, handle, fetchImpl, snapshot, db, save, sqlite } =
+			await approvedPlatformDevice(reconnect)
+		const batch = db.batch.bind(db)
+		let attempts = 0
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			vi.spyOn(db, 'batch').mockImplementation(async (statements) => {
+				if (++attempts <= 2) {
+					await save({ label: 'Team inbox', description: 'Updated help' })
+					await save({ label: 'Team mail' })
+					sqlite.exec(
+						"UPDATE platform_oauth_apps SET logo_key='new-logo', logo_content_type='image/png'",
+					)
+					vi.setSystemTime(approved.expiresAtMs + 1000)
+				}
+				return batch(statements)
+			})
+			await expect(poll()).resolves.toMatchObject({
+				ok: true,
+				status: 'approved',
+			})
+			expect(attempts).toBe(1)
+			const after = snapshot()
+			expect(after.connections).toMatchObject([
+				{ oauth_grant_version: reconnect ? 2 : 1 },
+			])
+			expect(
+				(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+			).toBeNull()
+			await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+			expect(snapshot()).toEqual(after)
+			expect(emit).toHaveBeenCalledTimes(1)
+			expect(fetchImpl).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
+test.each([
+	{ clientId: 'different-client' },
+	{ tokenUrl: 'https://another.example.org/token' },
+	{ clientSecret: 'rotated-fixture' },
+	{ provider: 'different-provider' },
+	{ requiredHosts: ['another.example.org'] },
+	{ enabled: false },
+	{ visibility: 'draft' as const },
+])(
+	'an approved device grant cannot move to a changed registration %j',
+	async (fields) => {
+		const { poll, save, snapshot, fetchImpl, handle } =
+			await approvedPlatformDevice(true)
+		const [original] = snapshot().connections
+		await save(fields)
+		// Host changes stamp the credential's policy independently of sign-in.
+		const before = snapshot()
+		expect(before.connections).toEqual([
+			{
+				...original,
+				policy_changed_at:
+					'requiredHosts' in fields
+						? expect.any(String)
+						: original?.policy_changed_at,
+			},
+		])
+		await expect(poll()).resolves.toMatchObject({
+			ok: false,
+			status: 'invalid_session',
+			httpStatus: 409,
+			error: expect.stringMatching(/provider/i),
+		})
+		expect(snapshot()).toEqual(before)
+		expect(await loadDevicePendingSession(handle)).toBeNull()
+		expect(emit).not.toHaveBeenCalled()
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([{ enabled: false }, { visibility: 'draft' as const }])(
+	'restoring an app cannot resume an approval rejected by a poll while unavailable %j',
+	async (change) => {
+		const { poll, save, snapshot, fetchImpl } = await approvedPlatformDevice()
+		await save(change)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			error: expect.stringMatching(/provider/i),
+		})
+		await save({ enabled: true, visibility: 'published' })
+		await expect(poll()).resolves.toMatchObject({
+			ok: false,
+			status: 'invalid_session',
+		})
+		expect(snapshot().connections).toEqual([])
+		expect(emit).not.toHaveBeenCalled()
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
+	'a device session from the previous release checks its original endpoints (changed %s)',
+	async (changed) => {
+		const { poll, handle, approved, save, snapshot, fetchImpl } =
+			await approvedPlatformDevice(true)
+		const { platformGrantPolicy: _digest, ...previous } = approved
+		await storeDevicePendingSession({ ...handle, session: previous })
+		await save(
+			changed
+				? { tokenUrl: 'https://accounts.example.org/other-token' }
+				: { label: 'New name' },
+		)
+		const before = snapshot()
+		if (changed) {
+			await expect(poll()).resolves.toMatchObject({
+				status: 'invalid_session',
+				httpStatus: 409,
+			})
+			expect(snapshot()).toEqual(before)
+			expect(await loadDevicePendingSession(handle)).toBeNull()
+		} else {
+			await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+			expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 2 }])
+		}
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test('a display edit cannot revive a device approval for a replaced grant', async () => {
+	const { poll, handle, changeAtCommit, sqlite, snapshot, fetchImpl } =
+		await approvedPlatformDevice(true)
+	let winner: ReturnType<typeof snapshot> | undefined
+	changeAtCommit({ label: 'Updated label' }, () => {
+		sqlite.exec(
+			'UPDATE user_integrations SET oauth_grant_version = oauth_grant_version + 1',
+		)
+		winner = snapshot()
+	})
+	await expect(poll()).resolves.toMatchObject({
+		status: 'invalid_session',
+		httpStatus: 409,
+	})
+	expect(snapshot()).toEqual(winner)
+	expect(await loadDevicePendingSession(handle)).toBeNull()
+	expect(emit).not.toHaveBeenCalled()
+	expect(fetchImpl).not.toHaveBeenCalled()
+})
+
+test.each([
+	{ clientId: 'new-client' },
+	{ extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' } },
+	{ authFailureDetection: null, requiredHosts: ['new.example.org'] },
+	{ clientSecret: 'different-secret' },
+	{ provider: 'changed' },
+	{ tokenUrl: 'https://other.example.org/token' },
+	{ allowedScopes: ['mail.read'] },
+	{ enabled: false },
+	{ visibility: 'draft' as const },
+])(
+	'changing grant settings at commit rejects the device approval %j',
+	async (fields) => {
+		const { poll, snapshot, fetchImpl, handle, changeAtCommit } =
+			await approvedPlatformDevice()
+		const before = snapshot()
+		changeAtCommit(fields)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 409,
+			error: expect.stringMatching(/provider/i),
+		})
+		expect(snapshot()).toEqual(before)
+		expect(await loadDevicePendingSession(handle)).toBeNull()
+		expect(emit).not.toHaveBeenCalled()
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
 test('a stale device approval is terminal even if the old KV entry is observed again', async () => {
 	const { db, input, connection, snapshot } = harness()
 	await persistConnectOauthTokens(input)
-	const before = await readIntegrationConnectTarget({
+	const before = await repo.readIntegrationConnectTarget({
 		db,
 		userId: connection.userId,
 		name: connection.name,
@@ -432,7 +905,7 @@ test('a device-only settings edit keeps the requested scopes unless explicitly c
 	expect(snapshot().connections[0]?.scopes_json).toBe('[]')
 })
 
-test('a lost reconnect response leaves one replacement audit and one success notification', async () => {
+test('a lost device reconnect response preserves the app edit, replacement audit and one notification', async () => {
 	const { input, db, sqlite, snapshot } = harness()
 	await persistConnectOauthTokens(input)
 	const previous = snapshot().connections[0]
@@ -456,31 +929,41 @@ test('a lost reconnect response leaves one replacement audit and one success not
 			}),
 		}),
 	)
-	const rows = sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all()
-	expect(rows).toHaveLength(1)
-	const audit = JSON.parse(String(rows[0]?.payload_json)) as {
-		detailsJson: string
+	const pendingAudits = () =>
+		sqlite
+			.prepare(
+				"SELECT payload_json FROM org_audit_outbox ORDER BY json_extract(payload_json, '$.action')",
+			)
+			.all()
+	const rows = pendingAudits()
+	expect(rows).toHaveLength(2)
+	// This reconnect also adds a device authorization URL to the browser app.
+	for (const [index, action, field] of [
+		[0, 'credential.details_updated', 'config'],
+		[1, 'credential.value_replaced', 'value'],
+	] as const) {
+		const audit = JSON.parse(String(rows[index]?.payload_json)) as {
+			detailsJson: string
+		}
+		expect(audit).toMatchObject({
+			action,
+			orgId: handle.userId,
+			resourceId: previous?.id,
+		})
+		expect(JSON.parse(audit.detailsJson)).toEqual({
+			fields: [field],
+			credentialKind: 'integration',
+			name: input.provider,
+		})
 	}
-	expect(audit).toMatchObject({
-		action: 'credential.value_replaced',
-		orgId: handle.userId,
-		resourceId: previous?.id,
-	})
-	expect(JSON.parse(audit.detailsJson)).toEqual({
-		fields: ['value'],
-		credentialKind: 'integration',
-		name: input.provider,
-	})
 	expect(JSON.stringify(rows)).not.toContain('late-token')
 	await storeDevicePendingSession({ ...handle, session: approved })
 	await expect(poll()).resolves.toMatchObject({ status: 'approved' })
 	expect(emit).toHaveBeenCalledTimes(1)
-	expect(
-		sqlite.prepare('SELECT payload_json FROM org_audit_outbox').all(),
-	).toEqual(rows)
+	expect(pendingAudits()).toEqual(rows)
 	expect(snapshot().connections[0]?.oauth_grant_version).toBe(2)
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
-		delivered: 1,
+		delivered: 2,
 		remaining: 0,
 	})
 	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
@@ -519,10 +1002,159 @@ test('a failed replacement audit rolls back the grant and receipt together', asy
 	expect(emit).toHaveBeenCalledTimes(1)
 })
 
-test.each(['device', 'browser'])(
-	'%s approval still publishes success if the first post-commit connection read fails',
+test.each([
+	['browser', 'created'],
+	['platform', 'created'],
+	['browser', 'details_updated'],
+	['platform', 'details_updated'],
+] as const)(
+	'%s sign-in rolls back a failed credential.%s enqueue with the grant and receipt',
+	async (kind, action) => {
+		const { input, sqlite, snapshot, audits, connection } =
+			await signInFixture(kind)
+		if (action === 'details_updated') {
+			await persistConnectOauthTokens(input)
+			input.scopes = ['mail.write']
+			input.tokenRecord = { access_token: 'changed', scope: 'mail.write' }
+		}
+		const before = snapshot()
+		const priorAudits = await audits()
+		if (kind === 'platform') {
+			sqlite
+				.prepare(
+					"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+				)
+				.run(connection.userId)
+			input.browserAttemptId = 'save-attempt'
+			input.platformAccess = {
+				orgId: connection.userId,
+				actorId: input.mcpUser.userId,
+				name: input.provider,
+				credentialId: before.connections[0]
+					? String(before.connections[0].id)
+					: null,
+				role: null,
+				epoch: 0,
+				validUntil: null,
+			}
+		}
+		emit.mockClear()
+		sqlite.exec(`CREATE TRIGGER stop_audit BEFORE INSERT ON org_audit_outbox
+			WHEN json_extract(NEW.payload_json,'$.action')='credential.${action}'
+			BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;`)
+		await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+			'audit unavailable',
+		)
+		expect(snapshot()).toEqual(before)
+		expect(await audits()).toEqual(priorAudits)
+		expect(sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+		expect(
+			sqlite
+				.prepare(
+					"SELECT code_hash FROM oauth_authorization_code_claims WHERE claim_id='browser-saved'",
+				)
+				.all(),
+		).toEqual([])
+		expect(emit).not.toHaveBeenCalled()
+		sqlite.exec('DROP TRIGGER stop_audit')
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+		})
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await audits()).map(({ action }) => action)).toEqual(
+			action === 'created'
+				? ['credential.created']
+				: [
+						'credential.created',
+						'credential.details_updated',
+						'credential.value_replaced',
+					],
+		)
+	},
+)
+
+test.each(['browser', 'platform'] as const)(
+	'%s sign-in confirms an app switch when removing the old app fails',
 	async (kind) => {
-		const { input, db } = harness()
+		const { input, sqlite, connection, snapshot, audits } =
+			await signInFixture(kind)
+		await persistConnectOauthTokens({
+			...input,
+			platformApp: null,
+			clientId: 'original-client',
+			tokenRecord: { access_token: 'original' },
+		})
+		const id = snapshot().connections[0]?.id
+		if (kind === 'browser') {
+			// An existing matching client makes this a switch, not an in-place edit.
+			await persistConnectOauthTokens({ ...input, provider: 'second-account' })
+			input.appSlug = 'second-account'
+		}
+		emit.mockClear()
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		if (kind === 'platform') {
+			vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+				new Error('cleanup lookup unavailable'),
+			)
+		} else {
+			sqlite.exec(`CREATE TRIGGER stop_cleanup BEFORE DELETE ON user_oauth_apps
+				BEGIN SELECT RAISE(ABORT,'cleanup unavailable'); END;`)
+		}
+		await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+			ok: true,
+			integrationName: input.provider,
+		})
+		expect(info).toHaveBeenCalledWith(
+			expect.stringContaining('connect-oauth-cleanup-previous-app'),
+		)
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+			'current-access',
+		)
+		expect(snapshot().connections).toContainEqual(
+			expect.objectContaining({
+				id,
+				app_slug: kind === 'browser' ? 'second-account' : null,
+				platform_app_slug: kind === 'platform' ? 'mail' : null,
+				oauth_grant_version: 2,
+			}),
+		)
+		expect(
+			(await audits()).filter((row) => row.id === id).map((row) => row.action),
+		).toEqual([
+			'credential.created',
+			'credential.details_updated',
+			'credential.value_replaced',
+		])
+	},
+)
+
+test('a settings edit still reports an unsuccessful app cleanup', async () => {
+	const { input, connection } = await signInFixture('platform')
+	await persistConnectOauthTokens({ ...input, platformApp: null })
+	vi.spyOn(repo, 'countConnectionsForApp').mockRejectedValueOnce(
+		new Error('cleanup lookup unavailable'),
+	)
+	await expect(
+		service.upsertPlatformIntegration({
+			...connection,
+			platformAppSlug: 'mail',
+			scopes: input.scopes,
+			audit: null,
+		}),
+	).rejects.toThrow('cleanup lookup unavailable')
+})
+
+test.each([
+	['device', 'throws'],
+	['browser', 'throws'],
+	['browser', 'returns null'],
+	['platform', 'throws'],
+	['platform', 'returns null'],
+] as const)(
+	'%s approval and audit survive when the optional connection lookup %s',
+	async (kind, failure) => {
+		const { input, db, snapshot, audits } = await signInFixture(kind)
 		const device = kind === 'device' ? await prepareDevice(input) : null
 		if (device)
 			await storeDevicePendingSession({
@@ -530,32 +1162,71 @@ test.each(['device', 'browser'])(
 				session: device.approved,
 			})
 		const batch = db.batch.bind(db)
-		const prepare = db.prepare.bind(db)
-		let unavailable = false
+		const failRead = vi.fn(async () => {
+			if (failure === 'throws')
+				throw new Error('post-commit lookup unavailable')
+			return null
+		})
 		vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
 			const results = await batch(statements)
-			unavailable = true
+			vi.spyOn(repo, 'getJoinedIntegrationByName').mockImplementationOnce(
+				failRead,
+			)
 			return results
-		})
-		vi.spyOn(db, 'prepare').mockImplementation((query) => {
-			if (unavailable && query.includes('i.id AS connection_id')) {
-				unavailable = false
-				throw new Error('post-commit lookup unavailable')
-			}
-			return prepare(query)
 		})
 		if (device) {
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 			await expect(device.poll()).resolves.toMatchObject({ status: 'approved' })
 		} else {
-			await expect(persistConnectOauthTokens(input)).rejects.toThrow(
-				'post-commit lookup unavailable',
-			)
+			await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+				ok: true,
+				integrationName: input.provider,
+				refreshTokenSaved: true,
+				scopeGrant: { requested: input.scopes, granted: input.scopes },
+			})
 		}
-		expect(unavailable).toBe(false)
+		// Device delivery uses its receipt directly. Only browsers look up event metadata.
+		expect(failRead).toHaveBeenCalledTimes(device ? 0 : 1)
+		expect(snapshot().connections).toMatchObject([{ oauth_grant_version: 1 }])
 		expect(emit).toHaveBeenCalledTimes(1)
+		expect(await audits()).toEqual([
+			{
+				action: 'credential.created',
+				id: snapshot().connections[0]?.id,
+				details: {
+					fields: [],
+					credentialKind: 'integration',
+					name: input.provider,
+				},
+			},
+		])
 	},
 )
+
+test('a browser write with no commit acknowledgement cannot claim success', async () => {
+	const { input, db, snapshot, audits } = await signInFixture('browser')
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'batch response unavailable',
+	)
+	expect(snapshot().connections).toHaveLength(1)
+	expect(emit).not.toHaveBeenCalled()
+	expect(await audits()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: input.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	expect(await audits()).toEqual([
+		expect.objectContaining({
+			action: 'credential.created',
+			id: snapshot().connections[0]?.id,
+		}),
+	])
+})
 
 test('a retry of a pending success reuses the event ID and timestamp without another grant', async () => {
 	const { input, db, snapshot } = harness()

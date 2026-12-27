@@ -183,8 +183,10 @@ function McpServerUsageForm(props: {
 					onClick={onSave}
 					variant="secondary"
 					mobileFullWidth
+					pending={saving}
+					pendingLabel="Saving…"
 				>
-					{saving ? 'Saving…' : 'Save usage'}
+					Save usage
 				</Button>
 			</div>
 		</section>
@@ -225,8 +227,10 @@ function McpServerPackageApprovalCard(props: {
 						onClick={onApprove}
 						variant="primary"
 						mobileFullWidth
+						pending={saving}
+						pendingLabel="Approving…"
 					>
-						{saving ? 'Approving…' : 'Approve'}
+						Approve
 					</Button>
 				</div>
 			)}
@@ -548,8 +552,10 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						if (deleteArmed) onDelete()
 						else onDeleteArm()
 					}}
+					pending={deleting}
+					pendingLabel="Removing…"
 				>
-					{deleting ? 'Removing…' : deleteArmed ? 'Confirm remove' : 'Remove'}
+					{deleteArmed ? 'Confirm remove' : 'Remove'}
 				</Button>
 				<RecordCloseAction href={closeHref} />
 			</div>
