@@ -25,7 +25,10 @@ import {
 	mcpServerOAuthCallbackPath,
 	resolveMcpClientMetadataUrl,
 } from './client-id-metadata.ts'
-import { createMcpClientHubClient } from './hub-client.ts'
+import {
+	createMcpClientHubClient,
+	reconcileMcpPackageWatches,
+} from './hub-client.ts'
 import { isIntegrationNameTaken } from '#worker/integrations/repo.ts'
 import {
 	allowedPackagesAuditChange,
@@ -368,6 +371,8 @@ export async function setMcpServerEnabled(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	if (Boolean(existing.enabled) !== input.enabled) {
 		await recordCredentialAudit(input.audit, {
 			orgId: input.userId,
@@ -440,6 +445,8 @@ export async function renameMcpServer(input: {
 		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	await hub.renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
 }
@@ -467,6 +474,8 @@ export async function deleteMcpServer(input: {
 		id: input.id,
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	if (deleted) {
 		if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
 			await deleteMcpServerLogoAsset({
@@ -618,6 +627,13 @@ export async function setMcpServerUsage(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// A package that lost its approval loses its watches and event deliveries.
+	if ('MCP_CLIENT_HUB' in input.env) {
+		await reconcileMcpPackageWatches({
+			env: input.env as Env,
+			userId: input.userId,
+		})
+	}
 	const usageChange = allowedPackagesAuditChange({
 		orgId: input.userId,
 		credential: { id: existing.id, kind: 'mcp-server', name: existing.name },

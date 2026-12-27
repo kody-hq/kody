@@ -181,7 +181,16 @@ export async function operateMcpServer(
 export async function reconcileMcpPackageWatches(
 	input: McpClientHubClientInput,
 ) {
+	if (!input.env.MCP_CLIENT_HUB || !input.env.APP_DB) return
 	try {
+		// An org with no MCP servers has no hub worth waking.
+		const { listEnabledMcpServerSettingRows } =
+			await import('./settings-repo.ts')
+		const servers = await listEnabledMcpServerSettingRows({
+			db: input.env.APP_DB,
+			userId: input.userId,
+		})
+		if (servers.length === 0) return
 		await withDeadline(
 			{
 				label: 'stub.reconcile_package_watches',

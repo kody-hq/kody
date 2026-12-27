@@ -29,6 +29,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 
 vi.mock('./hub-client.ts', () => ({
 	createMcpClientHubClient: () => mockModule.hubClient,
+	reconcileMcpPackageWatches: async () => {},
 }))
 
 const {
