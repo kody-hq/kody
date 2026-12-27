@@ -89,6 +89,23 @@ import {
 	mcpTransferStagingStorageKey,
 	mcpTransferStagingStoragePrefix,
 } from './hub-transfer.ts'
+import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks'
+import { EventsClientExtension } from '@modelcontextprotocol/client/ext/events'
+import type { McpCallEnvelope } from './call-envelope.ts'
+import {
+	McpHubFeatures,
+	type McpFeatureConnection,
+	type McpHubFeatureHost,
+	type McpRemoteEvents,
+} from './hub-features.ts'
+import {
+	McpToolsOnlyConnectionError,
+	type McpHubCaller,
+	type McpHubOperation,
+	type McpHubOperationResult,
+} from './hub-operations.ts'
+import { createMcpHubPackageDelivery } from './package-watch-delivery.ts'
+import type { McpRemoteTasks } from './remote-call.ts'
 import {
 	parsePersistedMcpServerOptions,
 	sanitizePersistedMcpServerOptions,
@@ -217,6 +234,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	>()
 	private readonly manager: MCPClientManager
 	private readonly lifecycle: Lifecycle<Env>
+	private readonly features: McpHubFeatures
 	private restored: Promise<void> | null = null
 	private operationallyRestored = false
 	private readonly lastDiscoverErrors = new Map<string, McpServerLastError>()
@@ -262,6 +280,27 @@ class McpClientHubBase extends DurableObject<Env> {
 		this.manager = new MCPClientManager(mcpClientName, mcpClientVersion, {
 			createAuthProvider: (callbackUrl) => this.createAuthProvider(callbackUrl),
 		})
+		this.features = new McpHubFeatures({
+			storage: this.ctx.storage,
+			env: this.env,
+			manager: this.manager as unknown as McpHubFeatureHost['manager'],
+			run: (serverId, gate, fn) =>
+				this.runOnReadyConnection({ serverId, ...gate }, fn),
+			toolLimit: (serverId) => this.toolLimits.get(serverId),
+			servers: () =>
+				this.restored
+					? this.manager
+							.listServers()
+							.map((server) => ({ id: server.id, name: server.name }))
+					: [],
+			isReady: (serverId) => this.connectionStateFor(serverId) === 'ready',
+			rearmAlarm: () => this.lifecycle.rearmAlarm?.(),
+			onCatalogChanged: () => this.saveReadSnapshot(),
+			delivery: createMcpHubPackageDelivery({
+				env: this.env,
+				ownerId: () => this.ctx.id.name ?? '',
+			}),
+		})
 		// Restore rebuilds the auth provider but not transport.fetch (functions
 		// cannot persist in server_options). Wire coalesceFetch on every
 		// createConnection — including hibernation restore — before the
@@ -284,17 +323,25 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (typeof createConnection === 'function') {
 			const boundCreateConnection = createConnection.bind(managerWithCreate)
 			managerWithCreate.createConnection = (id, url, options) => {
+				const isNew = !this.manager.mcpConnections[id]
 				const transport = options.transport
-				if (!transport) return boundCreateConnection(id, url, options)
 				const headers = this.staticTransportHeaders.get(id)
-				return boundCreateConnection(id, url, {
-					...options,
-					transport: withMcpOAuthTransportFetch(
-						withStaticTransportHeaders(
-							headers ? { ...transport, headers } : transport,
-						),
-					),
-				})
+				const connection = boundCreateConnection(
+					id,
+					url,
+					transport
+						? {
+								...options,
+								transport: withMcpOAuthTransportFetch(
+									withStaticTransportHeaders(
+										headers ? { ...transport, headers } : transport,
+									),
+								),
+							}
+						: options,
+				)
+				if (isNew) this.attachClientExtensions(id, connection)
+				return connection
 			}
 		}
 		// Static headers carry user bearer tokens. Every SDK write of a server
@@ -321,6 +368,21 @@ class McpClientHubBase extends DurableObject<Env> {
 		// The manager is a lifecycle capability: it receives DO storage from the
 		// lifecycle and restores persisted connections in its `onStart`.
 		this.lifecycle = Lifecycle.install(this).use(this.manager)
+		// Handlers advertise form and URL elicitation in both handshakes. A
+		// 2026-07-28 server never calls them: its requests come back inside
+		// the call result. A 2025-era server calls them while a call is open.
+		this.manager.configureElicitationHandlers?.({
+			form: (request, serverId) =>
+				this.features.handleLegacyElicitation(
+					request.params,
+					serverId,
+				) as never,
+			url: (request, serverId) =>
+				this.features.handleLegacyElicitation(
+					request.params,
+					serverId,
+				) as never,
+		})
 	}
 
 	private createAuthProvider(callbackUrl: string) {
@@ -742,6 +804,7 @@ class McpClientHubBase extends DurableObject<Env> {
 					if (allowedTools)
 						this.toolLimits.set(input.serverId, new Set(allowedTools))
 					this.registrations.set(input.serverId, Symbol())
+					await this.features.resetRegistration(input.serverId)
 					await this.manager.registerServer(input.serverId, {
 						url: input.url,
 						name: input.name,
@@ -874,6 +937,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			this.registrations.delete(input.serverId)
 			this.toolLimits.delete(input.serverId)
 			this.staticTransportHeaders.delete(input.serverId)
+			await this.features.forgetServer(input.serverId)
 			await this.ctx.storage.delete([
 				mcpStaticTransportHeadersStorageKey(input.serverId),
 				mcpConnectionEpisodeStorageKey(input.serverId),
@@ -2172,11 +2236,105 @@ class McpClientHubBase extends DurableObject<Env> {
 		}
 	}
 
+	/**
+	 * Call a tool. The answer is the tool result, or a `__mcpCall` envelope
+	 * when the server needs input or turned the work into a task.
+	 */
 	async callTool(input: {
 		serverId: string
 		toolName: string
 		args: Record<string, unknown>
-	}): Promise<CallToolResult> {
+		caller?: McpHubCaller
+		resume?: string
+		responses?: unknown
+	}): Promise<CallToolResult | McpCallEnvelope> {
+		return (await this.features.callTool(input)) as
+			| CallToolResult
+			| McpCallEnvelope
+	}
+
+	/** Prompts, resources, watches, change polls, tasks and events. */
+	async operate(input: {
+		serverId: string
+		caller: McpHubCaller
+		operation: McpHubOperation
+	}): Promise<McpHubOperationResult> {
+		return this.features.operate(input)
+	}
+
+	/** The provider URL behind a URL-mode input request, for the Kody page. */
+	async readInputUrl(input: { serverId: string; id: string }) {
+		await this.ensureRestored()
+		return this.features.readInputUrl(input)
+	}
+
+	/** Re-read which packages subscribe to this hub's remote-server topics. */
+	async reconcilePackageWatches(): Promise<void> {
+		await this.ensureRestored()
+		await this.features.reconcilePackageWatches()
+	}
+
+	/** Lifecycle host hook: the next time the feature alarm should run. */
+	async getNextAlarm() {
+		return this.features.nextAlarm()
+	}
+
+	/** Lifecycle host hook: compare, poll and deliver for watched servers. */
+	async onAlarm() {
+		await this.ensureRestored()
+		await this.manager.waitForConnections({
+			timeout: connectionSettleTimeoutMs,
+		})
+		await this.features.onAlarm()
+	}
+
+	/**
+	 * Give a connection the tasks and events extensions. The Agents SDK
+	 * builds a new client from the same options after sign-in and on
+	 * reconnect, and an extension object works with one client only, so
+	 * each new client gets its own.
+	 */
+	private attachClientExtensions(serverId: string, connection: unknown) {
+		const target = connection as {
+			options?: { client?: object }
+			client?: unknown
+			createClient?: () => unknown
+		}
+		if (!target.options || typeof target.createClient !== 'function') return
+		const options = target.options
+		const createClient = target.createClient.bind(target)
+		// Input requests go back to the caller instead of a handler.
+		const base = { ...options.client, inputRequired: { autoFulfill: false } }
+		options.client = base
+		target.createClient = () => {
+			const tasks = new TasksClientExtension()
+			const events = new EventsClientExtension()
+			options.client = { ...base, extensions: [tasks, events] }
+			try {
+				const client = createClient()
+				this.features.rememberExtensions(serverId, {
+					tasks: tasks as unknown as McpRemoteTasks,
+					events: events as unknown as McpRemoteEvents,
+				})
+				return client
+			} finally {
+				// Other readers copy these options into stored server rows.
+				options.client = base
+			}
+		}
+		// The first client was built before the extensions existed.
+		target.client = target.createClient()
+	}
+
+	/**
+	 * The gate every remote request passes: restore, tool limit, ready
+	 * state, and an unchanged registration. Without `toolName` the request
+	 * is not a tool call, which a tool-limited connection refuses.
+	 */
+	private async runOnReadyConnection<T>(
+		input: { serverId: string; toolName?: string; internal?: boolean },
+		run: (connection: McpFeatureConnection) => Promise<T>,
+	): Promise<T> {
 		// Capture identity before even the restore wait. Restore and reconnect
 		// preserve a registration. Adding a server under a reused ID replaces it.
 		const registration = this.registrations.get(input.serverId)
@@ -2184,7 +2342,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		// Discovery and callers can be stale. Every invocation, including a
 		// package credential, passes this check before reaching the provider.
 		const limit = this.toolLimits.get(input.serverId)
-		if (limit && !limit.has(input.toolName)) {
+		if (limit && input.toolName === undefined && !input.internal) {
+			throw new McpToolsOnlyConnectionError()
+		}
+		if (limit && input.toolName !== undefined && !limit.has(input.toolName)) {
 			throw new Error(
 				'This connection does not allow that tool. Review the allowed tools in MCP server settings.',
 			)
@@ -2229,13 +2390,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				'The connection changed. Review its allowed tools before retrying.',
 			)
 		try {
-			return (await this.manager.callTool({
-				serverId: input.serverId,
-				// The SDK removes the first "serverId." when dispatching.
-				// Give it the explicit namespace so the approved name stays literal.
-				name: limit ? input.serverId + '.' + input.toolName : input.toolName,
-				arguments: input.args,
-			})) as CallToolResult
+			return await run(connection as unknown as McpFeatureConnection)
 		} catch (error) {
 			const blocked = blockedMcpToolSignIn(
 				error,
@@ -3130,6 +3285,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			authProvider.serverId = serverId
 			if (staged.row.client_id) authProvider.clientId = staged.row.client_id
 			this.registrations.set(serverId, Symbol())
+			await this.features.resetRegistration(serverId)
 			await this.manager.registerServer(serverId, {
 				url: staged.row.server_url,
 				name: staged.row.name,
