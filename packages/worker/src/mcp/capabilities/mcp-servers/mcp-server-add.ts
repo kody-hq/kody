@@ -7,6 +7,7 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import { mcpOAuthScopesSchema } from '#worker/mcp-client/oauth-scopes.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
 import {
@@ -67,6 +68,11 @@ export const mcpServerAddCapability = defineDomainCapability(
 				.describe(
 					'The remote MCP server endpoint URL. Must be https (http is only allowed for localhost during development).',
 				),
+			oauthScopes: mcpOAuthScopesSchema
+				.optional()
+				.describe(
+					'Request only these exact advertised permissions on this new server. Use only with providers that report scopes in their initial token response. Cannot combine with a static credential.',
+				),
 			bearerToken: z
 				.string()
 				.min(1)
@@ -77,7 +83,12 @@ export const mcpServerAddCapability = defineDomainCapability(
 		}),
 		outputSchema,
 		async handler(
-			args: { name: string; url: string; bearerToken?: string },
+			args: {
+				name: string
+				url: string
+				bearerToken?: string
+				oauthScopes?: Array<string>
+			},
 			ctx: CapabilityContext,
 		) {
 			requireMcpUser(ctx.callerContext)
@@ -93,6 +104,7 @@ export const mcpServerAddCapability = defineDomainCapability(
 				url: args.url,
 				baseUrl: oauth.clientOrigin,
 				bearerToken: args.bearerToken,
+				...(args.oauthScopes ? { oauthScopes: args.oauthScopes } : {}),
 				waitUntil: ctx.waitUntil,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})

@@ -19,7 +19,9 @@ export function HostedMcpSetup(props: {
 	currentHref: string
 	existingHref: string | null
 	nameTaken: boolean
+	alternateName?: string
 	busy: boolean
+	checking?: boolean
 	error: string | null
 	onAdd: () => void
 }) {
@@ -35,9 +37,25 @@ export function HostedMcpSetup(props: {
 			<Stack gap="lg">
 				<div css={insetCardCss}>
 					<p css={descriptionCss}>{preset.description}</p>
+					{preset.oauthScopes ? (
+						<details>
+							<summary>Requested permissions</summary>
+							<ul>
+								{preset.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={mcpCodeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 					<code css={mcpCodeCss}>{preset.url}</code>
 				</div>
-				{existingHref ? (
+				{props.checking ? (
+					<p role="status" css={descriptionCss}>
+						Checking saved permissions…
+					</p>
+				) : existingHref ? (
 					<p css={descriptionCss}>
 						This server is already in your workspace. Open it to check access or
 						finish signing in.
@@ -49,10 +67,17 @@ export function HostedMcpSetup(props: {
 					</p>
 				) : (
 					<Stack gap="sm">
+						{props.alternateName ? (
+							<p css={descriptionCss}>
+								“{preset.name}” is already in use. Kody will add “
+								{props.alternateName}” with the reviewed permissions and leave
+								your existing server unchanged.
+							</p>
+						) : null}
 						<p css={descriptionCss}>
 							After adding the server, choose{' '}
-							<strong>Authorize {preset.name}</strong> to sign in and review
-							permissions.
+							<strong>Authorize {props.alternateName ?? preset.name}</strong> to
+							sign in and review permissions.
 						</p>
 						<p css={descriptionCss}>
 							By default, authorized tools are available to every package and
@@ -67,7 +92,7 @@ export function HostedMcpSetup(props: {
 					</AccountManagementMessage>
 				) : null}
 				<Inline>
-					{existingHref ? (
+					{props.checking ? null : existingHref ? (
 						<Button href={existingHref}>Open server</Button>
 					) : props.nameTaken ? (
 						<Button

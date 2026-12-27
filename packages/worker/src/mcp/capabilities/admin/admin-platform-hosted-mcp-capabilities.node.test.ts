@@ -236,6 +236,52 @@ test.each([
 	)
 })
 
+test('a publication must match the draft’s exact permission list, including order and omissions', async () => {
+	const { ctx, env, sqlite } = createHarness()
+	const oauthScopes = ['tasks:read', 'tasks:create']
+	const result = await save.handler({ ...draft, oauthScopes }, ctx)
+	expect((await list.handler({}, ctx)).entries).toContainEqual({
+		...draft,
+		oauthScopes,
+		revision: 1,
+	})
+	const publish = {
+		...draft,
+		visibility: 'published' as const,
+		expectedRevision: result.entry.revision,
+	}
+	for (const changed of [
+		undefined,
+		['tasks:read'],
+		[...oauthScopes, 'tasks:publish'],
+		oauthScopes.toReversed(),
+	]) {
+		await expect(
+			save.handler({ ...publish, oauthScopes: changed }, ctx),
+		).rejects.toThrow(McpCallerError)
+	}
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+	await save.handler({ ...publish, oauthScopes }, ctx)
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, draft.name),
+	).toMatchObject({ oauthScopes, revision: 2 })
+	for (const invalid of [
+		'read  write',
+		'read read',
+		'read*',
+		new Uint8Array([1]),
+	]) {
+		sqlite
+			.prepare('UPDATE platform_hosted_mcp SET oauth_scopes=? WHERE name=?')
+			.run(invalid, draft.name)
+		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+		expect((await list.handler({}, ctx)).invalidEntries).toEqual([
+			{ name: draft.name, revision: 2 },
+		])
+	}
+})
+
 test('a public international address can be saved and published in canonical form', async () => {
 	const { ctx, env } = createHarness()
 	const url = 'https://tools.xn--p1ai/mcp'
@@ -306,43 +352,4 @@ test('an invalid stored address cannot be presented as trusted', async () => {
 		.run()
 	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
 	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(9)
-})
-
-test('a Worker without scope support cannot offer, edit or publish a limited listing', async () => {
-	const { ctx, env, sqlite } = createHarness()
-	const { entry } = await save.handler(draft, ctx)
-	sqlite
-		.prepare(
-			"UPDATE platform_hosted_mcp SET oauth_scopes = 'tasks:read' WHERE name = ?",
-		)
-		.run(draft.name)
-	const edit = { ...draft, expectedRevision: entry.revision }
-	expect(
-		(await list.handler({}, ctx)).entries.map((item) => item.name),
-	).not.toContain(draft.name)
-	await expect(save.handler(edit, ctx)).rejects.toThrow(McpCallerError)
-	await expect(
-		save.handler({ ...edit, visibility: 'published' }, ctx),
-	).rejects.toThrow(McpCallerError)
-	sqlite
-		.prepare(
-			"UPDATE platform_hosted_mcp SET visibility = 'published' WHERE name = ?",
-		)
-		.run(draft.name)
-	expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
-	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
-	await expect(
-		save.handler({ ...edit, label: 'Changed' }, ctx),
-	).rejects.toThrow(McpCallerError)
-	expect(
-		sqlite
-			.prepare(
-				'SELECT visibility, revision, oauth_scopes FROM platform_hosted_mcp WHERE name = ?',
-			)
-			.get(draft.name),
-	).toEqual({
-		visibility: 'published',
-		revision: entry.revision,
-		oauth_scopes: 'tasks:read',
-	})
 })

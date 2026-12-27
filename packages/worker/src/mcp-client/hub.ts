@@ -104,6 +104,7 @@ import {
 } from './oauth-attempt.ts'
 import {
 	mcpOAuthScopeLimitKey,
+	mcpOAuthScopeLimitPrefix,
 	mcpOAuthScopeSummary,
 	mcpOAuthScopesSchema,
 	readMcpOAuthScopeLimit,
@@ -221,6 +222,10 @@ class McpClientHubBase extends DurableObject<Env> {
 	private operationallyRestored = false
 	private readonly lastDiscoverErrors = new Map<string, McpServerLastError>()
 	private readonly tokenPresence = new Map<string, McpOAuthTokenPresence>()
+	private readonly restoredRequests = new Map<
+		string,
+		McpHubServerSnapshot['oauthScopes']
+	>()
 	private readonly connectLocks = new Map<string, Promise<void>>()
 	/** Why the last connect attempt failed; the SDK returns it but keeps none. */
 	private readonly connectErrors = new Map<string, string>()
@@ -473,6 +478,24 @@ class McpClientHubBase extends DurableObject<Env> {
 			)
 		}
 		await this.lifecycle.start()
+		// Restoring the SDK can precede an operational token read. Read only the
+		// saved requests here. A website snapshot must never refresh a token or
+		// present an old grant as the current one.
+		const requests = await this.ctx.storage.list({
+			prefix: mcpOAuthScopeLimitPrefix,
+		})
+		for (const { id } of this.manager.listServers()) {
+			const saved = requests.get(mcpOAuthScopeLimitKey(id))
+			if (saved === undefined) this.restoredRequests.set(id, null)
+			else {
+				const scopes = mcpOAuthScopesSchema.safeParse(saved)
+				if (scopes.success)
+					this.restoredRequests.set(id, {
+						requested: scopes.data,
+						granted: null,
+					})
+			}
+		}
 		await this.hydrateTokenRecoveryErrors()
 		this.operationallyRestored = true
 	}
@@ -625,7 +648,9 @@ class McpClientHubBase extends DurableObject<Env> {
 			instructions: connection?.instructions ?? null,
 			tools,
 			oauthClientId: this.preRegisteredClientIds.get(row.id) ?? null,
-			oauthScopes: this.tokenPresence.get(row.id)?.oauthScopes,
+			oauthScopes: this.tokenPresence.has(row.id)
+				? this.tokenPresence.get(row.id)?.oauthScopes
+				: this.restoredRequests.get(row.id),
 			allowedTools: limit ? [...limit] : null,
 		}
 	}
@@ -718,6 +743,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				// A replacement endpoint cannot inherit the old provider’s warning.
 				this.lastDiscoverErrors.delete(input.serverId)
 				this.tokenPresence.delete(input.serverId)
+				this.restoredRequests.delete(input.serverId)
 				await this.persistTokenRecoveryLastError(input.serverId, null)
 				const existing = this.manager.mcpConnections[input.serverId]
 				if (existing) {
@@ -868,6 +894,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			await this.manager.removeServer(input.serverId)
 			this.lastDiscoverErrors.delete(input.serverId)
 			this.tokenPresence.delete(input.serverId)
+			this.restoredRequests.delete(input.serverId)
 			this.connectErrors.delete(input.serverId)
 			this.preRegisteredClients.delete(input.serverId)
 			this.preRegisteredClientIds.delete(input.serverId)
@@ -2565,35 +2592,46 @@ class McpClientHubBase extends DurableObject<Env> {
 	private async readTokenPresence(
 		serverId: string,
 	): Promise<McpOAuthTokenPresence> {
-		const authProvider =
-			this.manager.mcpConnections[serverId]?.options.transport.authProvider
+		const registration = this.registrations.get(serverId)
+		const connection = this.manager.mcpConnections[serverId]
+		const authProvider = connection?.options.transport.authProvider
 		const tokensFn = (
 			authProvider as { tokens?: () => Promise<unknown> } | undefined
 		)?.tokens
-		let presence: McpOAuthTokenPresence = {
-			hasAccessToken: false,
-			hasRefreshToken: false,
-		}
-		if (typeof tokensFn === 'function') {
-			try {
-				const tokens = await tokensFn.call(authProvider)
-				presence = readMcpOAuthTokenPresence(tokens)
-				const limit = await readMcpOAuthScopeLimit(
-					this.ctx.storage,
-					serverId,
-					authProvider,
-				)
-				presence.oauthScopes = limit
-					? mcpOAuthScopeSummary(limit, tokens)
-					: null
-			} catch (error) {
-				reportHandledError('read-token-presence-tokens', error)
-				presence = { hasAccessToken: false, hasRefreshToken: false }
+		const savedRequest =
+			this.tokenPresence.get(serverId)?.oauthScopes?.requested ??
+			this.restoredRequests.get(serverId)?.requested
+		let presence: McpOAuthTokenPresence
+		try {
+			// A saved request survives even when the SDK has no token reader.
+			// Only a current token can confirm a grant.
+			const tokens =
+				typeof tokensFn === 'function'
+					? await tokensFn.call(authProvider)
+					: undefined
+			const limit = await readMcpOAuthScopeLimit(
+				this.ctx.storage,
+				serverId,
+				authProvider,
+			)
+			presence = readMcpOAuthTokenPresence(tokens)
+			presence.oauthScopes = limit ? mcpOAuthScopeSummary(limit, tokens) : null
+		} catch (error) {
+			reportHandledError('read-token-presence-tokens', error)
+			// The registration's request is immutable. A failed lookup cannot
+			// verify a grant or establish that no limit was configured.
+			presence = {
+				hasAccessToken: false,
+				hasRefreshToken: false,
+				...(savedRequest
+					? { oauthScopes: { requested: savedRequest, granted: null } }
+					: {}),
 			}
 		}
 		if (
-			this.manager.mcpConnections[serverId]?.options.transport.authProvider ===
-			authProvider
+			this.registrations.get(serverId) === registration &&
+			this.manager.mcpConnections[serverId] === connection &&
+			connection?.options.transport.authProvider === authProvider
 		)
 			this.tokenPresence.set(serverId, presence)
 		return presence
@@ -3129,6 +3167,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			const authProvider = this.createAuthProvider(staged.row.callback_url)
 			authProvider.serverId = serverId
 			if (staged.row.client_id) authProvider.clientId = staged.row.client_id
+			this.restoredRequests.delete(serverId)
 			this.registrations.set(serverId, Symbol())
 			await this.manager.registerServer(serverId, {
 				url: staged.row.server_url,
@@ -3196,6 +3235,8 @@ class McpClientHubBase extends DurableObject<Env> {
 		this.preRegisteredClients.clear()
 		this.preRegisteredClientIds.clear()
 		this.registrations.clear()
+		this.restoredRequests.clear()
+		this.tokenPresence.clear()
 		this.toolLimits.clear()
 		this.staticTransportHeaders.clear()
 		await this.ctx.storage.deleteAll()

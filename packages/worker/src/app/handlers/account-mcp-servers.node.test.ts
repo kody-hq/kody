@@ -400,6 +400,38 @@ test('the page preserves a blocked sign-in state and keeps discovered tools visi
 	})
 })
 
+test('a failed status refresh cannot replace the last known permissions', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const read = mockModule.getCachedMcpClientHubReadSnapshot
+	read.mockClear()
+	read.mockRejectedValueOnce(new Error('internal hub read failed'))
+
+	// The initial page and a workspace with no visible servers need no hub.
+	const initial = await loadAccountMcpServersData({
+		env,
+		user,
+		includeStatus: false,
+	})
+	expect(initial.servers).toHaveLength(1)
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([])
+	const refresh = () =>
+		loadAccountMcpServersData({ env, user, includeStatus: true })
+	expect((await refresh()).servers).toEqual([])
+	expect(read).not.toHaveBeenCalled()
+
+	await expect(refresh()).rejects.toThrow('Could not load MCP server status.')
+	// A valid but empty snapshot is different from a failed request.
+	read.mockResolvedValueOnce({ servers: [] })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'unknown' })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'ready' })
+})
+
 test('the MCP Servers page only reads the package named by an approval link', async () => {
 	const { loadAccountMcpServersData } =
 		await import('#app/account-mcp-servers-data.ts')
@@ -474,8 +506,8 @@ test('listed server adds recheck the reviewed address and revision before contac
 		hostedRevision: 1,
 	}
 	sqlite
-		.prepare(`INSERT INTO platform_hosted_mcp (name,label,url,description,visibility)
-	VALUES (?, 'Test planner', ?, 'Check write access.', 'published')`)
+		.prepare(`INSERT INTO platform_hosted_mcp (name,label,url,description,visibility,oauth_scopes)
+	VALUES (?, 'Test planner', ?, 'Check write access.', 'published', 'tasks:read tasks:write')`)
 		.run(params.name, params.url)
 	mockModule.addMcpServer.mockClear()
 	for (const change of [
@@ -489,18 +521,35 @@ test('listed server adds recheck the reviewed address and revision before contac
 		)
 	}
 	expect(mockModule.addMcpServer).not.toHaveBeenCalled()
-	const added = await addAccountMcpServer(params)
+	// Stale or untrusted form fields cannot override the reviewed list.
+	const form = { ...params, oauthScopes: ['publish'] }
+	const added = await addAccountMcpServer(form)
 	expect(added.status).toBe(200)
 	expect(added.data).toMatchObject({ ok: true, selectedServerId: 'server-2' })
 	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
 	expect(mockModule.addMcpServer.mock.calls[0]?.[0].bearerToken).toBeUndefined()
+	expect(mockModule.addMcpServer).toHaveBeenCalledWith(
+		expect.objectContaining({ oauthScopes: ['tasks:read', 'tasks:write'] }),
+	)
 	sqlite
 		.prepare(
-			"UPDATE platform_hosted_mcp SET description = 'Check editing and deletion.', revision = revision + 1 WHERE name = ?",
+			"UPDATE platform_hosted_mcp SET oauth_scopes = 'tasks:read', revision = revision + 1 WHERE name = ?",
 		)
 		.run(params.name)
 	expect((await addAccountMcpServer(params)).status).toBe(409)
 	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
+	const alternate = { ...params, name: 'notion-2', hostedName: params.name }
+	expect((await addAccountMcpServer(alternate)).status).toBe(409)
+	expect(
+		(await addAccountMcpServer({ ...alternate, hostedRevision: undefined }))
+			.status,
+	).toBe(409)
+	expect(
+		(await addAccountMcpServer({ ...alternate, hostedRevision: 2 })).status,
+	).toBe(200)
+	expect(mockModule.addMcpServer).toHaveBeenLastCalledWith(
+		expect.objectContaining({ name: 'notion-2', oauthScopes: ['tasks:read'] }),
+	)
 })
 
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {

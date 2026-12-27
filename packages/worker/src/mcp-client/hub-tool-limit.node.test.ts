@@ -6,6 +6,7 @@ import {
 	seedServer,
 } from './hub-connection.test-support.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { expect, test, vi } from 'vitest'
 import { reconnectMcpServerOptions } from './reconnect.ts'
 import { mcpToolLimitKey } from './tool-limit.ts'
@@ -100,6 +101,75 @@ test('only a successful current lookup confirms that permission limits are absen
 	expect((await hub.getSnapshot()).servers[0]?.oauthScopes).toBeUndefined()
 })
 
+test.each([
+	{ stored: undefined, expected: null },
+	{ stored: ['read'], expected: { requested: ['read'], granted: null } },
+	{ stored: [], expected: undefined },
+])(
+	'a connection without a token reader preserves the request $stored and cannot confirm a grant',
+	async ({ stored, expected }) => {
+		const { hub, manager, values } = createHub()
+		const connection = seedServer(manager)
+		connection.connectionState = 'ready'
+		const provider = connection.options.transport.authProvider
+		const serverId = 'server-1'
+		if (stored) values.set(mcpOAuthScopeLimitKey(serverId), stored)
+		await hub.readPendingAuthorization({ serverId: 'another-server' })
+		expect((await hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(expected)
+		if (stored?.length) {
+			provider.tokens = async () => ({ access_token: 'test', scope: 'read' })
+			expect(
+				(await hub.getSnapshot()).servers[0]?.oauthScopes?.granted,
+			).toEqual(stored)
+		}
+		delete provider.tokens
+		expect((await hub.peekServers()).servers[0]?.oauthScopes).toEqual(expected)
+		delete manager.mcpConnections[serverId]
+		// Peek without triggering the full snapshot's reconnect behavior.
+		expect((await hub.peekServers()).servers[0]?.oauthScopes).toEqual(expected)
+		expect((await hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(expected)
+		expect(manager.connectCount).toBe(0)
+	},
+)
+
+test.each(['token', 'scope'])(
+	'a failed %s read keeps the restored request but drops the previous grant',
+	async (failure) => {
+		const { hub, manager, values } = createHub()
+		const connection = seedServer(manager)
+		connection.connectionState = 'ready'
+		const serverId = 'server-1'
+		const key = mcpOAuthScopeLimitKey(serverId)
+		const requested = ['read', 'write']
+		values.set(key, requested)
+		await hub.readPendingAuthorization({ serverId: 'another-server' })
+		const transport = connection.options.transport
+		const tokens = async () => ({ access_token: 'sample', scope: 'read' })
+		transport.authProvider.tokens = tokens
+		expect((await hub.peekServers()).servers[0]?.oauthScopes).toEqual({
+			requested,
+			granted: ['read'],
+		})
+		const failureError = new Error('temporary read failure')
+		if (failure === 'token') {
+			transport.authProvider.tokens = vi.fn().mockRejectedValue(failureError)
+		} else {
+			// A new SDK provider starts without the per-provider scope cache.
+			transport.authProvider = { ...transport.authProvider }
+			const get = values.get.bind(values)
+			vi.spyOn(values, 'get').mockImplementation((name) => {
+				if (name === key) throw failureError
+				return get(name)
+			})
+		}
+		const expected = { requested, granted: null }
+		expect((await hub.peekServers()).servers[0]?.oauthScopes).toEqual(expected)
+		await hub.saveReadSnapshot()
+		expect((await hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(expected)
+		expect(manager.connectCount).toBe(0)
+	},
+)
+
 test('a waiting call survives a reconnect of the same saved server', async () => {
 	const { hub, manager } = createHub()
 	const serverId = 'server-1'
@@ -158,6 +228,41 @@ test('a waiting call cannot cross a change of tool permissions', async () => {
 	await expect(hub.callTool(pending)).rejects.toThrow(/does not allow/)
 	expect(manager.callTool).not.toHaveBeenCalled()
 })
+
+test.each([
+	{ stored: undefined, expected: null },
+	{ stored: ['read'], expected: { requested: ['read'], granted: null } },
+	{ stored: [], expected: undefined },
+])(
+	'restoring the hub preserves the saved request $stored without reading tokens',
+	async ({ stored, expected }) => {
+		const { hub, manager, values } = createHub()
+		const connection = seedServer(manager)
+		const serverId = 'server-1'
+		if (stored) values.set(mcpOAuthScopeLimitKey(serverId), stored)
+		if (stored?.length) manager.rows[0]!.auth_url += '&scope=read'
+		const tokens = vi.spyOn(connection.options.transport.authProvider, 'tokens')
+		// An unrelated operational request restores the hub. The next website
+		// read and projection must not lose an immutable permission choice.
+		await hub.readPendingAuthorization({ serverId: 'a-different-server' })
+		const status = async () => (await hub.readSnapshot()).servers[0]
+		expect((await status())?.oauthScopes).toEqual(expected)
+		await hub.saveReadSnapshot()
+		const cold = createHub()
+		cold.values.set(
+			mcpReadSnapshotStorageKey,
+			values.get(mcpReadSnapshotStorageKey),
+		)
+		expect((await cold.hub.readSnapshot()).servers[0]?.oauthScopes).toEqual(
+			expected,
+		)
+		expect(tokens).not.toHaveBeenCalled()
+		expect(manager.connectCount).toBe(0)
+		await hub.removeServer({ serverId })
+		await addServer(hub)
+		expect((await status())?.oauthScopes).toBeNull()
+	},
+)
 
 test('cold restore excludes newly advertised tools and fails closed on a corrupt local limit', async () => {
 	for (const allowed of [['read'], ['*'], [], null, 'read']) {

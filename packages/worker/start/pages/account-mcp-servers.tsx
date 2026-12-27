@@ -129,6 +129,8 @@ export function AccountMcpServersPage({
 	})
 	const statusPending = statusQuery.isPending && Boolean(orgSlug)
 	const servers = useMemo(() => {
+		// Keep the last matching status visible during a failed refresh.
+		// Setup checks freshness separately before offering a saved server.
 		const details = statusQuery.data?.payload.servers
 		if (!details) return payload.servers
 		const byId = new Map(details.map((server) => [server.id, server]))
@@ -142,6 +144,8 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -154,6 +158,8 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -323,11 +329,13 @@ export function AccountMcpServersPage({
 		url,
 		bearerToken,
 		hostedRevision,
+		hostedName,
 	}: {
 		name: string
 		url: string
 		bearerToken?: string
 		hostedRevision?: number
+		hostedName?: string
 	}) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
@@ -345,6 +353,7 @@ export function AccountMcpServersPage({
 					url,
 					...(bearerToken ? { bearerToken } : {}),
 					...(hostedRevision !== undefined ? { hostedRevision } : {}),
+					...(hostedName ? { hostedName } : {}),
 				}),
 			successMessage: (payload) => {
 				setAddName('')
@@ -401,7 +410,9 @@ export function AccountMcpServersPage({
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
 	const hosted = creating
-		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers, {
+				statusUnavailable: statusQuery.isError,
+			})
 		: undefined
 	if (
 		creating &&
@@ -430,7 +441,7 @@ export function AccountMcpServersPage({
 		)
 	}
 	if (hosted && orgSlug) {
-		const { preset, existingId, nameTaken } = hosted
+		const { preset, existingId, nameTaken, alternateName } = hosted
 		return (
 			<AccountManagementShell
 				ref={finishOAuthReturn}
@@ -448,11 +459,16 @@ export function AccountMcpServersPage({
 							: null
 					}
 					nameTaken={nameTaken}
+					alternateName={alternateName}
 					busy={isMutating}
+					checking={
+						statusPending && servers.some((item) => item.url === preset.url)
+					}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>
 						void submitServer({
-							name: preset.name,
+							name: alternateName ?? preset.name,
+							...(alternateName ? { hostedName: preset.name } : {}),
 							url: preset.url,
 							hostedRevision: preset.revision,
 						})
@@ -506,6 +522,14 @@ export function AccountMcpServersPage({
 						oauthClientMetadataUrl,
 					})
 				: null}
+
+			{statusQuery.isError && !creating ? (
+				<AccountManagementMessage tone="error">
+					{statusQuery.data
+						? 'Could not refresh server status. The last known details may be out of date.'
+						: 'Could not load server status. Try refreshing the page.'}
+				</AccountManagementMessage>
+			) : null}
 
 			{message ? (
 				<AccountManagementMessage

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Section } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { continueMcpAuthorization } from '#start/server/account-mutations'
 import type { McpServerAuthorizeLoaderData } from '#universal/loader-data.ts'
@@ -151,6 +152,20 @@ export function AccountMcpServerAuthorizePage({
 						]}
 					/>
 					<p css={noteCss}>{mode.detail}</p>
+					{pending.oauthScopes ? (
+						<Section
+							title="Requested permissions"
+							description="Compare these permissions with the next screen. Cancel if the provider asks for more."
+						>
+							<ul css={{ margin: 0 }} aria-label="Requested permissions">
+								{pending.oauthScopes.map((scope) => (
+									<li key={scope}>
+										<code css={codeCss}>{scope}</code>
+									</li>
+								))}
+							</ul>
+						</Section>
+					) : null}
 					<form css={accountActionsCss} onSubmit={submitContinue}>
 						<Button
 							type="submit"

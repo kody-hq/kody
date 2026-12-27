@@ -17,7 +17,13 @@ const custom = {
 	name: preset.name,
 	url: 'https://other.example/v1',
 }
-const saved = { id: 'saved', name: 'sales', url: preset.url }
+const saved = {
+	id: 'saved',
+	name: 'sales',
+	oauthScopes: null,
+	allowedTools: null,
+	url: preset.url,
+}
 
 test('server setup reads only the name and exact trimmed URL from the link', () => {
 	const url = 'https://mcp.example.com/custom?view=1&mode=2'
@@ -92,6 +98,37 @@ test.each([preset])(
 	},
 )
 
+test('a limited listing never opens a broader connection or loses permissions to a name conflict', () => {
+	const request = { ...preset, oauthScopes: ['lists:read'] }
+	const broad = {
+		...saved,
+		name: request.name,
+		oauthScopes: { requested: ['lists:read', 'publish'] },
+	}
+	const taken = { ...custom, name: request.name + '-2' }
+	expect(resolveHostedMcpSetup(request, request, [broad, taken])).toMatchObject(
+		{ alternateName: 'checklists-3', existingId: null, nameTaken: false },
+	)
+	expect(resolveHostedMcpSetup(request, request, [saved])).toMatchObject({
+		existingId: null,
+		nameTaken: false,
+	})
+	const limited = {
+		...saved,
+		id: 'precise',
+		oauthScopes: { requested: ['lists:read'] },
+	}
+	expect(
+		resolveHostedMcpSetup(request, request, [broad, taken, limited])
+			?.existingId,
+	).toBe('precise')
+	const long = { ...request, name: 'a'.repeat(64) }
+	expect(
+		resolveHostedMcpSetup(long, long, [{ ...broad, name: long.name }])
+			?.alternateName,
+	).toBe('a'.repeat(62) + '-2')
+})
+
 test('open an existing endpoint even under a different name and never replace a custom server', () => {
 	expect(resolveHostedMcpSetup(preset, preset, [custom, saved])).toEqual({
 		preset,
@@ -110,4 +147,48 @@ test('open an existing endpoint even under a different name and never replace a 
 		existingId: saved.id,
 		nameTaken: false,
 	})
+})
+
+test('unavailable permissions never prove a hosted server is unrestricted', () => {
+	const identified = { ...saved, name: preset.name }
+	for (const missing of [
+		{ oauthScopes: undefined, allowedTools: null },
+		{ oauthScopes: null, allowedTools: undefined },
+		{ oauthScopes: null, allowedTools: ['list'] },
+		{ oauthScopes: { requested: ['lists:read'] }, allowedTools: null },
+		{ oauthScopes: undefined, allowedTools: undefined },
+	]) {
+		expect(
+			resolveHostedMcpSetup(preset, preset, [{ ...identified, ...missing }]),
+		).toMatchObject({
+			existingId: null,
+			nameTaken: true,
+		})
+	}
+	expect(
+		resolveHostedMcpSetup(preset, preset, [
+			{ ...identified, oauthScopes: null, allowedTools: null },
+		])?.existingId,
+	).toBe(saved.id)
+})
+
+test('a failed status refresh cannot reuse a previously matching server', () => {
+	const request = { ...preset, oauthScopes: ['lists:read'] }
+	const current = {
+		...saved,
+		name: preset.name,
+		oauthScopes: { requested: request.oauthScopes },
+	}
+	expect(resolveHostedMcpSetup(request, request, [current])?.existingId).toBe(
+		saved.id,
+	)
+	expect(
+		resolveHostedMcpSetup(request, request, [current], {
+			statusUnavailable: true,
+		}),
+	).toMatchObject({ existingId: null, alternateName: 'checklists-2' })
+	expect(
+		resolveHostedMcpSetup(preset, preset, [saved], { statusUnavailable: true })
+			?.existingId,
+	).toBeNull()
 })

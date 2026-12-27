@@ -7,6 +7,7 @@ export type HostedMcpPreset = {
 	url: string
 	description: string
 	revision: number
+	oauthScopes?: Array<string>
 }
 
 // The marker keeps an old catalog link out of the custom token form.
@@ -45,7 +46,14 @@ export function readAddServerPrefill(href: string) {
 export function resolveHostedMcpSetup(
 	prefill: { name: string; url: string; listingRevision?: number },
 	preset: HostedMcpPreset | null,
-	servers: ReadonlyArray<{ id: string; name: string; url: string }>,
+	servers: ReadonlyArray<{
+		id: string
+		name: string
+		url: string
+		oauthScopes?: { requested: Array<string> } | null
+		allowedTools?: Array<string> | null
+	}>,
+	options?: { statusUnavailable: boolean },
 ) {
 	if (
 		!preset ||
@@ -55,10 +63,28 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	const existing = servers.find((item) => item.url === preset.url)
-	return {
-		preset,
-		existingId: existing?.id ?? null,
-		nameTaken: !existing && servers.some((item) => item.name === preset.name),
+	const existing = servers.find(
+		(item) =>
+			!options?.statusUnavailable &&
+			item.url === preset.url &&
+			// Older hubs and unavailable status omit permission fields. Only
+			// explicit nulls establish an unrestricted saved connection.
+			item.allowedTools === null &&
+			item.oauthScopes !== undefined &&
+			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
+	)
+	const nameTaken =
+		!existing && servers.some((item) => item.name === preset.name)
+	if (nameTaken && preset.oauthScopes) {
+		// A custom form would lose the reviewed request. Keep the listing and
+		// choose an unused local name within the server's 64-character limit.
+		const taken = new Set(servers.map((item) => item.name))
+		for (let index = 2; ; index++) {
+			const suffix = '-' + index
+			const alternateName = preset.name.slice(0, 64 - suffix.length) + suffix
+			if (!taken.has(alternateName))
+				return { preset, existingId: null, nameTaken: false, alternateName }
+		}
 	}
+	return { preset, existingId: existing?.id ?? null, nameTaken }
 }

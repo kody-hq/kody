@@ -62,12 +62,6 @@ changes. Both operator capabilities require a site admin. The shared admin audit
 helper attempts to log each operation. A failed audit write does not undo a
 directory change. Confirm publication by reading back the current revision.
 
-The directory migration also reserves `oauth_scopes` for the next release. This
-version can use only listings with a null value. On rollback it hides listings
-that require explicit scopes and refuses to edit or publish them. Hiding a
-listing leaves existing grants intact. Check saved connections at the provider
-before allowing users to reconnect on an older release.
-
 An address must have a fully qualified DNS name. Use the canonical ASCII form
 for international names. Reserved hostnames and IP addresses are ineligible. The
 public directory skips malformed listings. The admin list separates them into
@@ -80,27 +74,51 @@ A null name or revision requires a database repair.
    public HTTPS `url`, a plain language `description` and `visibility: "draft"`.
    Omit `expectedRevision` only for a new entry. Include the permission and cost
    risks in the description. Keep credentials, signed URLs and
-   workspace-specific data out of this table.
+   workspace-specific data out of this table. For providers that report granted
+   scopes, set the optional `oauthScopes` list and explain the requested actions
+   in the description.
 2. Confirm distribution rights. In an isolated workspace, add the exact address
-   as a custom server. Restrict **Usage** to the reviewed package. Check
-   cancellation, consent, an actual task with synthetic data, removal and
-   provider revocation. A tool list alone cannot verify access.
-3. Read back the draft. Send those same four fields with
-   `visibility: "published"` and `expectedRevision` set to the draft revision. A
-   stale revision or a change to the reviewed text or address fails. To withdraw
-   or edit a listing, save a draft with the current revision. This leaves saved
-   servers and grants intact.
+   as a custom server with the same `oauthScopes` in `mcpServerAdd`. Restrict
+   **Usage** to the reviewed package. Check cancellation, consent, an actual
+   task with synthetic data, removal and provider revocation. A tool list alone
+   cannot verify access.
+3. Read back the draft. Send the same fields, including the exact permission
+   list in the same order, with `visibility: "published"` and `expectedRevision`
+   set to the draft revision. A stale revision or a change to the reviewed text
+   or address fails. To withdraw or edit a listing, save a draft with the
+   current revision. This leaves saved servers and grants intact.
 
 Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It opens an existing
-server for the same address or warns about a conflicting name. Before adding a
-listed server, the website rechecks the address and revision and rejects a
-static bearer token. Custom setup remains available separately. Listing and
-publishing never contact a provider or grant access. Withdrawal blocks the next
-listing lookup. It does not cancel an add that passed its final check. Links
-from before the directory have no revision marker and can still open custom
-setup. A rollback to the compiled list can restore withdrawn choices. Check the
-target version before rolling back a withdrawal.
+page looks up the requested name and checks the exact URL. It checks the saved
+request before offering a connection at that address. Missing permission
+information cannot establish a match. If a name is already in use, Kody can
+suggest another name for a listing with a permission request. The setup page
+shows the requested permissions before the user adds the server. Before adding a
+listed server, the website rechecks the address and revision, loads the
+permission list from D1 and rejects static credentials. Listing and publishing
+never contact a provider or grant access. Withdrawal blocks the next listing
+lookup. It does not cancel an add that passed its final check. Links from before
+the directory have no revision marker and can still open custom setup. A
+rollback to the compiled list can restore withdrawn choices. Check the target
+version before rolling back a withdrawal.
+
+### Optional permissions on hosted servers
+
+The directory reads `oauth_scopes` from the listing. An older directory hides
+entries that use this column. Custom setup can accept a list immediately, so
+deploy and verify the [enforcing hub](#saved-permission-limits) before enabling
+either path. Before publishing a limited listing, verify that all serving
+Workers can show the listing and carry its exact request through setup. Keep the
+enforcing platform version or a compatible successor even if setup rolls back.
+Withdrawing entries leaves existing grants active. Follow the
+[rollback procedure](../rollback.md#saved-mcp-permissions) for pending
+authorizations and transfers.
+
+The consent page checks the pending URL and shows the requested permissions. A
+provider can present additional choices. Review its consent screen and check the
+actual operation with the intended account. Permission names alone cannot
+restrict tool discovery or prove what a tool does. Limit package access and
+verify revocation separately.
 
 ## OAuth flow
 
