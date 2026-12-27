@@ -106,6 +106,7 @@ function createCapabilityRegistryCacheKey(input: {
 				snapshot.prompts ?? [],
 				snapshot.resources ?? [],
 				snapshot.resourceTemplates ?? [],
+				snapshot.resourcesTruncated ?? false,
 			])
 			return `${refKey}:ready:${toolNames}:${catalog}`
 		})
