@@ -66,7 +66,7 @@ export async function seedPackageAppAccessFixture() {
 		TEST_MIGRATIONS.filter(
 			({ name }) =>
 				name.endsWith('-package-app-run-consents.sql') ||
-				name.endsWith('-package-app-run-consents-per-app.sql') ||
+				name.endsWith('-package-named-app-run-consents.sql') ||
 				name.includes('-package-preview'),
 		),
 	)

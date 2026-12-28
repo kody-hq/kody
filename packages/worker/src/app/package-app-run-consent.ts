@@ -24,13 +24,21 @@ export async function needsPackageAppRunConsent(input: {
 	if (!visitor || visitor.role !== null) return false
 	// Read from D1 on each outside visit, including visits with a cached access
 	// ticket. Removing approval takes effect on the next request.
+	const appId = packageAppStateId(input.appId)
 	const approved = await retryAuthorizationRead(() =>
-		db
-			.prepare(
-				'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
-			)
-			.bind(visitor.userId, packageId, packageAppStateId(input.appId))
-			.first(),
+		appId
+			? db
+					.prepare(
+						'SELECT 1 FROM package_named_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
+					)
+					.bind(visitor.userId, packageId, appId)
+					.first()
+			: db
+					.prepare(
+						'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+					)
+					.bind(visitor.userId, packageId)
+					.first(),
 	)
 	return approved === null
 }
@@ -59,18 +67,24 @@ export function approvePackageAppRun(
 	packageId: string,
 	appId?: string | null,
 ) {
-	return db
-		.prepare(
-			`INSERT INTO package_app_run_consents (person_id, package_id, app_id, approved_at)
-			 VALUES (?, ?, ?, ?) ON CONFLICT (person_id, package_id, app_id) DO NOTHING`,
-		)
-		.bind(
-			personId,
-			packageId,
-			packageAppStateId(appId),
-			new Date().toISOString(),
-		)
-		.run()
+	const namedAppId = packageAppStateId(appId)
+	const approvedAt = new Date().toISOString()
+	// The `default` app keeps the table it always had; named apps have their own.
+	return namedAppId
+		? db
+				.prepare(
+					`INSERT INTO package_named_app_run_consents (person_id, package_id, app_id, approved_at)
+					 VALUES (?, ?, ?, ?) ON CONFLICT (person_id, package_id, app_id) DO NOTHING`,
+				)
+				.bind(personId, packageId, namedAppId, approvedAt)
+				.run()
+		: db
+				.prepare(
+					`INSERT INTO package_app_run_consents (person_id, package_id, approved_at)
+					 VALUES (?, ?, ?) ON CONFLICT (person_id, package_id) DO NOTHING`,
+				)
+				.bind(personId, packageId, approvedAt)
+				.run()
 }
 
 export function removePackageAppRunApproval(
@@ -79,12 +93,20 @@ export function removePackageAppRunApproval(
 	packageId: string,
 	appId?: string | null,
 ) {
-	return db
-		.prepare(
-			'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
-		)
-		.bind(personId, packageId, packageAppStateId(appId))
-		.run()
+	const namedAppId = packageAppStateId(appId)
+	return namedAppId
+		? db
+				.prepare(
+					'DELETE FROM package_named_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
+				)
+				.bind(personId, packageId, namedAppId)
+				.run()
+		: db
+				.prepare(
+					'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+				)
+				.bind(personId, packageId)
+				.run()
 }
 
 export async function listPackageAppRunApprovals(
@@ -95,7 +117,13 @@ export async function listPackageAppRunApprovals(
 		.prepare(
 			`SELECT p.id AS packageId, c.app_id AS appId, p.name AS name, o.slug AS publisher,
 			        COALESCE(NULLIF(trim(o.display_name), ''), o.slug) AS publisherName
-			 FROM package_app_run_consents c
+			 FROM (
+			   SELECT person_id, package_id, '' AS app_id, approved_at
+			   FROM package_app_run_consents
+			   UNION ALL
+			   SELECT person_id, package_id, app_id, approved_at
+			   FROM package_named_app_run_consents
+			 ) c
 			 JOIN saved_packages p ON p.id = c.package_id${andLiveDeletedAtSql('p')}
 			 JOIN orgs o ON o.id = p.user_id${andLiveDeletedAtSql('o')}
 			 WHERE c.person_id = ?
