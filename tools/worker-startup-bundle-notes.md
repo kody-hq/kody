@@ -110,6 +110,17 @@ addressing spread over the package app OAuth, consent, hostname and Apps library
 modules. The origin worker serves the shell to MCP hosts and preview frames. The
 same dry run puts the platform and runtime entries about 37 KB above main each.
 
+Temporary credential changes raise `originTotalServerBytes` to 38_320_000.
+Measured on one machine, main `b174dcddc` is 38_270_159 bytes across 2,162
+modules and the branch is 38_311_095 across 2,164, about 41 KB more. About 20 KB
+is the temporary grant module: grant writes in the same batch as the list or
+placement write, expiry on read, the scheduled sweep, and the copy filters. The
+rest is the shared expiration control and its use on the credential editors,
+approval pages and integrations forms for Keys and connected accounts. All of it
+runs on the origin worker, which serves those pages and every credential read.
+Moving the copy filters into SQL saved about 700 bytes. The new ceiling leaves
+about 9 KB of room.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
