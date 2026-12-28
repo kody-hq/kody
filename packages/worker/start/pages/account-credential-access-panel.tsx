@@ -1,4 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+	type TemporaryGrantView,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+	TemporaryGrantsNote,
+} from './temporary-change-field.tsx'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from '#client/toast.ts'
@@ -22,12 +32,6 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 const summaryCss = {
 	margin: 0,
 	color: colors.text,
-	fontSize: typography.fontSize.sm,
-}
-
-const errorCss = {
-	margin: 0,
-	color: colors.error,
 	fontSize: typography.fontSize.sm,
 }
 
@@ -80,6 +84,7 @@ export function CredentialAccessPanel(props: {
 	packages: ReadonlyArray<CredentialAccessPackageOption>
 	packagesById: ReadonlyMap<string, { kodyId: string }>
 	editPinnedOAuth?: boolean
+	temporaryGrants?: ReadonlyArray<TemporaryGrantView>
 	children: ReactNode
 }) {
 	const { credential, editOrgSlug, packages, packagesById } = props
@@ -108,6 +113,7 @@ export function CredentialAccessPanel(props: {
 	const [restricted, setRestricted] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [status, setStatus] = useState<string | null>(null)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
 
 	const options = useMemo<Array<ComboboxOption>>(
 		() =>
@@ -120,8 +126,11 @@ export function CredentialAccessPanel(props: {
 	)
 
 	const mutation = useMutation({
-		mutationFn: async (allowedPackages: Array<string>) => {
-			const sorted = [...allowedPackages].sort((left, right) =>
+		mutationFn: async (next: {
+			allowedPackages: Array<string>
+			expiresAt: string | null
+		}) => {
+			const sorted = [...next.allowedPackages].sort((left, right) =>
 				left.localeCompare(right),
 			)
 			if (props.editPinnedOAuth) {
@@ -133,6 +142,7 @@ export function CredentialAccessPanel(props: {
 							pinnedCredentialId: credential.id,
 							usageMode: sorted.length === 0 ? 'any' : 'packages',
 							allowedPackageIds: sorted,
+							expiresAt: next.expiresAt,
 						},
 					},
 				})
@@ -144,6 +154,7 @@ export function CredentialAccessPanel(props: {
 					credentialId: credential.id,
 					name: credential.name,
 					allowedPackages: sorted,
+					expiresAt: next.expiresAt,
 				},
 			})
 			return sorted
@@ -200,7 +211,10 @@ export function CredentialAccessPanel(props: {
 		setError(null)
 		setStatus(null)
 		try {
-			const saved = await mutation.mutateAsync(draft)
+			const saved = await mutation.mutateAsync({
+				allowedPackages: draft,
+				expiresAt: temporaryChangeExpiresAt(expiration),
+			})
 			setSavedOverride({ from: credential.lockedToPackageIds, value: saved })
 			setDraftOverride(null)
 			setEditing(false)
@@ -232,6 +246,7 @@ export function CredentialAccessPanel(props: {
 							type="button"
 							onClick={() => {
 								setRestricted(committed.length > 0)
+								setExpiration(noTemporaryChange)
 								setEditing(true)
 								setStatus(null)
 							}}
@@ -240,6 +255,17 @@ export function CredentialAccessPanel(props: {
 						</Button>
 					) : null}
 				</Inline>
+			) : null}
+			{!editing ? (
+				<TemporaryGrantsNote
+					grants={props.temporaryGrants}
+					dimension="package"
+					labels={
+						new Map(
+							[...packagesById].map(([id, pkg]) => [id, pkg.kodyId] as const),
+						)
+					}
+				/>
 			) : null}
 			{status ? (
 				<p role="status" css={statusCss}>
@@ -269,6 +295,12 @@ export function CredentialAccessPanel(props: {
 						onChange={handleDraftChange}
 					/>
 
+					<TemporaryChangeField
+						draft={expiration}
+						onChange={setExpiration}
+						disabled={mutation.isPending}
+						subject="packages"
+					/>
 					<Inline gap="sm">
 						<Button
 							type="button"
@@ -294,11 +326,7 @@ export function CredentialAccessPanel(props: {
 							Cancel
 						</Button>
 					</Inline>
-					{error ? (
-						<p role="alert" css={errorCss}>
-							{error}
-						</p>
-					) : null}
+					<ReservedMessage error={error} />
 				</>
 			) : !canEdit && draft.length > 0 ? (
 				<AllowedPackagesPicker

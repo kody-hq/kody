@@ -798,8 +798,16 @@ test('bulk package approval view and approve grant the package on every listed s
 		expect.objectContaining({
 			scope: 'user',
 			updates: [
-				{ name: 'discordBotToken', allowedPackages: ['pkg-release'] },
-				{ name: 'xAccessToken', allowedPackages: ['pkg-release'] },
+				{
+					name: 'discordBotToken',
+					allowedPackages: ['pkg-release'],
+					previousPackages: [],
+				},
+				{
+					name: 'xAccessToken',
+					allowedPackages: ['pkg-release'],
+					previousPackages: [],
+				},
 			],
 		}),
 	)

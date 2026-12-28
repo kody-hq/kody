@@ -28,6 +28,8 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import { loadIntegrationUsagePackages } from '#start/server/account-collections'
 import { createPageQuery } from '../page-query.ts'
+import { noTemporaryChange } from '#universal/temporary-change.ts'
+import { TemporaryChangeField } from './temporary-change-field.tsx'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -199,6 +201,7 @@ export function ConnectionUsageForm(props: {
 						onDraftChange({
 							usageMode: 'any',
 							allowedPackageIds: [],
+							expiration: draft.expiration,
 						})
 					}
 				/>
@@ -221,6 +224,7 @@ export function ConnectionUsageForm(props: {
 						onDraftChange({
 							usageMode: 'packages',
 							allowedPackageIds: draft.allowedPackageIds,
+							expiration: draft.expiration,
 						})
 					}
 				/>
@@ -268,6 +272,7 @@ export function ConnectionUsageForm(props: {
 															(id) => id !== savedPackage.id,
 														)
 													: [...draft.allowedPackageIds, savedPackage.id],
+												expiration: draft.expiration,
 											})
 										}
 									/>
@@ -278,6 +283,12 @@ export function ConnectionUsageForm(props: {
 					</div>
 				)
 			) : null}
+			<TemporaryChangeField
+				draft={draft.expiration ?? noTemporaryChange}
+				onChange={(expiration) => onDraftChange({ ...draft, expiration })}
+				disabled={saving}
+				subject="packages"
+			/>
 			<Button
 				type="button"
 				data-testid="save-integration-usage"

@@ -3,6 +3,7 @@
  * fills it, the team orgs a personal credential is granted to, and which of
  * the org's package needs it can fill. Reads no value.
  */
+import { listTemporaryGrants } from './temporary-grants.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
@@ -270,48 +271,64 @@ export async function loadCredentialDetail(input: {
 	const checked = input.credential.packageId
 		? reachable.filter((pkg) => pkg.id === input.credential.packageId)
 		: reachable.slice(0, maxUsagePackages)
-	const [grants, usage, hostSettings, fillPlacementObservation] =
-		await Promise.all([
-			input.ownedByViewer
-				? listGrants(input.env.APP_DB, input.credential.id)
-				: [],
-			checked.length > 0
-				? listUsage({
-						env: input.env,
-						request: input.request,
-						orgId: input.orgId,
-						credentialId: input.credential.id,
-						packages: checked,
-					})
-				: { usage: [], unreadable: 0 },
-			(input.pinned && !input.pinned.canWrite
-				? Promise.resolve(null)
-				: readEditableHostSettings({
-						db: input.env.APP_DB,
-						orgId: input.orgId,
-						credential: input.credential,
-						pinnedOwnerOrgId: input.pinned?.ownerOrgId,
-					})
-			).catch((error: unknown) => {
-				Sentry.captureException(error, {
-					tags: { scope: 'credentials.detail.hosts' },
-					extra: { credentialId: input.credential.id },
+	const [
+		grants,
+		usage,
+		hostSettings,
+		fillPlacementObservation,
+		temporaryGrants,
+	] = await Promise.all([
+		input.ownedByViewer
+			? listGrants(input.env.APP_DB, input.credential.id)
+			: [],
+		checked.length > 0
+			? listUsage({
+					env: input.env,
+					request: input.request,
+					orgId: input.orgId,
+					credentialId: input.credential.id,
+					packages: checked,
 				})
-				return null
-			}),
-			showsFillPlacementObservation(input.credential.kind)
-				? readFillPlacementObservation(
-						input.env.APP_DB,
-						input.credential.id,
-					).catch((error: unknown) => {
+			: { usage: [], unreadable: 0 },
+		(input.pinned && !input.pinned.canWrite
+			? Promise.resolve(null)
+			: readEditableHostSettings({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					credential: input.credential,
+					pinnedOwnerOrgId: input.pinned?.ownerOrgId,
+				})
+		).catch((error: unknown) => {
+			Sentry.captureException(error, {
+				tags: { scope: 'credentials.detail.hosts' },
+				extra: { credentialId: input.credential.id },
+			})
+			return null
+		}),
+		showsFillPlacementObservation(input.credential.kind)
+			? readFillPlacementObservation(
+					input.env.APP_DB,
+					input.credential.id,
+				).catch((error: unknown) => {
+					Sentry.captureException(error, {
+						tags: { scope: 'credentials.detail.fill_placement' },
+						extra: { credentialId: input.credential.id },
+					})
+					return null
+				})
+			: null,
+		input.credential.kind === 'secret' || input.credential.kind === 'oauth'
+			? listTemporaryGrants(input.env.APP_DB, [input.credential.id])
+					.then((grants) => grants.get(input.credential.id) ?? [])
+					.catch((error: unknown) => {
 						Sentry.captureException(error, {
-							tags: { scope: 'credentials.detail.fill_placement' },
+							tags: { scope: 'credentials.detail.temporary_grants' },
 							extra: { credentialId: input.credential.id },
 						})
-						return null
+						return []
 					})
-				: null,
-		])
+			: [],
+	])
 	return {
 		id: input.credential.id,
 		placeholder: credentialPlaceholder(input.credential),
@@ -322,6 +339,7 @@ export async function loadCredentialDetail(input: {
 			!input.credential.packageId && reachable.length > checked.length,
 		usageUnreadable: usage.unreadable,
 		hostSettings,
+		...(temporaryGrants.length > 0 ? { temporaryGrants } : {}),
 		...(input.pinned
 			? {
 					pinned: {

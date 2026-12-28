@@ -1,4 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
 import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
@@ -126,6 +134,23 @@ export function AccountIntegrationsPage({
 		new Map<string, IntegrationUsageDraft>(),
 	)
 	const [usageSavingName, setUsageSavingName] = useState<string | null>(null)
+	// The draft belongs to one approval: a new target starts without one.
+	const approvalTarget = approval
+		? `${approval.name}\n${approval.packageId}`
+		: null
+	const [approvalDraft, setApprovalDraft] = useState({
+		target: approvalTarget,
+		draft: noTemporaryChange,
+	})
+	const approvalExpiration =
+		approvalDraft.target === approvalTarget
+			? approvalDraft.draft
+			: noTemporaryChange
+	const setApprovalExpiration = (draft: typeof noTemporaryChange) =>
+		setApprovalDraft({ target: approvalTarget, draft })
+	const [approvalExpirationError, setApprovalExpirationError] = useState<
+		string | null
+	>(null)
 	const [approvalSubmitting, setApprovalSubmitting] = useState(false)
 	const { status, setMessage, setErrorMessage } = useStatusMessage()
 
@@ -211,6 +236,17 @@ export function AccountIntegrationsPage({
 		const isCurrent = capture()
 		setMessage(null)
 		const draft = usageDraftFor(connection)
+		let expiresAt: string | null
+		try {
+			expiresAt = temporaryChangeExpiresAt(
+				draft.expiration ?? noTemporaryChange,
+			)
+		} catch (error) {
+			setErrorMessage(
+				error instanceof Error ? error.message : 'Pick an expiration.',
+			)
+			return
+		}
 		setUsageSavingName(connection.name)
 		try {
 			await mutation.mutateAsync({
@@ -225,6 +261,7 @@ export function AccountIntegrationsPage({
 								usageMode: draft.usageMode,
 								allowedPackageIds:
 									draft.usageMode === 'packages' ? draft.allowedPackageIds : [],
+								expiresAt,
 							},
 						},
 					}),
@@ -252,6 +289,16 @@ export function AccountIntegrationsPage({
 		if (!approval || approvalSubmitting) return
 		const isCurrent = capture()
 		setMessage(null)
+		let expiresAt: string | null
+		try {
+			expiresAt = temporaryChangeExpiresAt(approvalExpiration)
+			setApprovalExpirationError(null)
+		} catch (error) {
+			setApprovalExpirationError(
+				error instanceof Error ? error.message : 'Pick an expiration.',
+			)
+			return
+		}
 		setApprovalSubmitting(true)
 		try {
 			await mutation.mutateAsync({
@@ -264,6 +311,7 @@ export function AccountIntegrationsPage({
 							input: {
 								name: approval.name,
 								packageId: approval.packageId,
+								expiresAt,
 							},
 						},
 					}),
@@ -493,6 +541,20 @@ export function AccountIntegrationsPage({
 						approval,
 						submitting: approvalSubmitting,
 						onApprove: () => void submitApproval(),
+						expiration: (
+							<>
+								<TemporaryChangeField
+									draft={approvalExpiration}
+									onChange={(next) => {
+										setApprovalExpiration(next)
+										setApprovalExpirationError(null)
+									}}
+									disabled={approvalSubmitting}
+									subject="packages"
+								/>
+								<ReservedMessage error={approvalExpirationError} />
+							</>
+						),
 					})
 				: null}
 
