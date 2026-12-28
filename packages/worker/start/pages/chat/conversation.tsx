@@ -174,7 +174,7 @@ function NotificationPicker({
 					</MenuContent>
 				) : null}
 			</Menu>
-			{open ? (
+			{!import.meta.env.SSR && open ? (
 				<Dialog
 					title="Device notifications"
 					open

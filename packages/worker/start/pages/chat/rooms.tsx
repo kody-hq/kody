@@ -398,7 +398,7 @@ export function ConversationList({
 										}}
 									>
 										{row}
-										{editing ? (
+										{!import.meta.env.SSR && editing ? (
 											<MoveButtons order={order} index={index} />
 										) : null}
 									</div>
