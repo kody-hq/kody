@@ -820,6 +820,7 @@ jobs:
           PREVIEW_COOKIE_SECRET="$(openssl rand -hex 32)"
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
+          extra_args+=(--generate-oidc-signing-key)
 
           # One VAPID key per preview for browser web push: browser
           # subscriptions outlive a redeploy and accept only pushes signed

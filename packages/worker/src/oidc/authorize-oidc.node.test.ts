@@ -14,6 +14,7 @@ import {
 const authorizeUrl = 'https://heykody.dev/oauth/authorize'
 
 const oidcTestEnv = {
+	SENTRY_ENVIRONMENT: 'test',
 	OIDC_SIGNING_KEY_ID: TEST_OIDC_SIGNING_KEY_ID,
 	OIDC_SIGNING_PRIVATE_KEY_PEM: TEST_OIDC_SIGNING_PRIVATE_KEY_PEM,
 } as unknown as Env
@@ -126,6 +127,7 @@ test('authorize-oidc gate handles prompt and max_age combinations', async () => 
 			},
 			request: new Request(authorizeUrl),
 			env: {
+				SENTRY_ENVIRONMENT: 'test',
 				OIDC_SIGNING_KEY_ID: TEST_OIDC_SIGNING_KEY_ID,
 				OIDC_SIGNING_PRIVATE_KEY_PEM: TEST_OIDC_SIGNING_PRIVATE_KEY_PEM,
 			} as unknown as Env,
