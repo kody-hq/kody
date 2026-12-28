@@ -1170,6 +1170,7 @@ async function collectManifestInventoryCounts(input: {
 			const summary = await summarizeRunRecords({
 				env: input.env,
 				userId: input.userId,
+				includeChildRuns: true,
 			})
 			return summary.total
 		}),

@@ -42,6 +42,11 @@ errors for that same `job_id` resolved. Their execution status remains `error`,
 their error details and logs remain inspectable, and errors you explicitly
 ignored are not overwritten.
 
+A run that uses an execution context also keeps a child record. Lists and error
+counts in Activity, Overview, Waiting, `runList`, and `runSummary` count that
+fire once, and the automatic resolve covers the child record too. Open the child
+with `runGet` if you have its id.
+
 Search for “runs”, “failures”, “ignore this error”, or “why did my job stop
 working” if your host does not surface those names yet.
 
