@@ -36,17 +36,33 @@ async function smoke() {
 				true,
 			)
 		await page.screenshot({ path: 'artifacts/desktop-login.png' })
+		await app.evaluate(({ app, shell }) => {
+			app.getApplicationInfoForProtocol = async () => null
+			shell.openExternal = async (value) => {
+				globalThis.smokeBrowserAddress = value
+			}
+		})
+		const browserAddress = () =>
+			app.evaluate(() => globalThis.smokeBrowserAddress)
 		await page.getByRole('link', { name: 'Back to Kody' }).click()
-		await expect(
-			page.getByRole('button', { name: 'Back', exact: true }),
-		).toBeEnabled()
-		await page.getByRole('button', { name: 'Back', exact: true }).click()
-		await page.waitForURL(/\/login/)
-		await expect(
-			page.getByRole('button', { name: 'Forward', exact: true }),
-		).toBeEnabled()
-		await page.getByRole('button', { name: 'Forward', exact: true }).click()
-		await page.waitForURL(`${origin}/`)
+		if (process.platform === 'darwin') {
+			await expect.poll(browserAddress).toBe(origin + '/')
+			await expect(page).toHaveURL(/\/login/)
+			await expect(
+				page.getByRole('button', { name: 'Back', exact: true }),
+			).toBeDisabled()
+		} else {
+			await expect(
+				page.getByRole('button', { name: 'Back', exact: true }),
+			).toBeEnabled()
+			await page.getByRole('button', { name: 'Back', exact: true }).click()
+			await page.waitForURL(/\/login/)
+			await expect(
+				page.getByRole('button', { name: 'Forward', exact: true }),
+			).toBeEnabled()
+			await page.getByRole('button', { name: 'Forward', exact: true }).click()
+			await page.waitForURL(`${origin}/`)
+		}
 		const { readCookieFile } = await import('../../../tools/control-kody.ts')
 		const cookieHeader = readCookieFile(
 			join(__dirname, '../../../.tmp/control-kody-cookie'),
@@ -70,16 +86,25 @@ async function smoke() {
 			},
 			{ origin, cookieHeader },
 		)
-		await page.goto(`${origin}/`)
-		const workspaceHref = await page
-			.getByRole('link', { name: 'Workspace', exact: true })
-			.first()
-			.getAttribute('href')
-		await expect(
-			page.getByRole('link', { name: 'Home', exact: true }),
-		).toHaveAttribute('href', workspaceHref)
-		await page.getByRole('link', { name: 'Home', exact: true }).click()
+		await page.goto(origin + '/account')
+		const home = page
+			.getByRole('navigation', { name: 'App navigation', exact: true })
+			.getByRole('link', { name: 'Home', exact: true })
+		const workspaceHref = await home.getAttribute('href')
+		assert.match(workspaceHref, /^\/@[^/]+\/-\/home$/)
+		if (process.platform === 'darwin')
+			await page.getByRole('link', { name: 'Kody home', exact: true }).click()
+		else await home.click()
 		await page.waitForURL(new URL(workspaceHref, origin).href)
+		await expect(page).toHaveTitle(/Home/)
+		if (process.platform === 'darwin') {
+			await expect(
+				page.getByRole('link', { name: 'Kody home', exact: true }),
+			).toHaveAttribute('href', workspaceHref)
+			await page.locator('a[href="/docs"]:visible').first().click()
+			await expect.poll(browserAddress).toBe(origin + '/docs')
+			await expect(page).toHaveURL(new URL(workspaceHref, origin).href)
+		}
 		await page
 			.getByRole('complementary', { name: 'Workspace navigation', exact: true })
 			.waitFor()
@@ -93,10 +118,11 @@ async function smoke() {
 			const panel = document
 				.querySelector('[data-workspace-panel]')
 				.getBoundingClientRect()
-			const sidebar = document.querySelector(
-				'aside[aria-label="Workspace navigation"]',
+			const brand = Array.from(
+				document.querySelectorAll('a[aria-label="Kody home"]'),
 			)
-			const brand = sidebar.querySelector('a[href="/"]').getBoundingClientRect()
+				.find((link) => link.checkVisibility())
+				.getBoundingClientRect()
 			return {
 				dragRegion: getComputedStyle(
 					document.querySelector('[data-desktop-navigation]'),
@@ -129,11 +155,6 @@ async function smoke() {
 			await app.evaluate(() => globalThis.smokeCopiedAddress),
 			page.url(),
 		)
-		await app.evaluate(({ shell }) => {
-			shell.openExternal = async (value) => {
-				globalThis.smokeBrowserAddress = value
-			}
-		})
 		await page
 			.getByRole('button', { name: 'Page address', exact: true })
 			.click()
@@ -152,10 +173,11 @@ async function smoke() {
 			const corner = document
 				.querySelector('[data-desktop-navigation]')
 				.getBoundingClientRect()
-			const sidebar = document.querySelector(
-				'aside[aria-label="Workspace navigation"]',
+			const brand = Array.from(
+				document.querySelectorAll('a[aria-label="Kody home"]'),
 			)
-			const brand = sidebar.querySelector('a[href="/"]').getBoundingClientRect()
+				.find((link) => link.checkVisibility())
+				.getBoundingClientRect()
 			return { cornerBottom: corner.bottom, brandTop: brand.top }
 		})
 		assert.ok(narrow.brandTop >= narrow.cornerBottom)

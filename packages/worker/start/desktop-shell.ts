@@ -116,7 +116,9 @@ export type DesktopShell = {
 		supportsCliLogin?: boolean
 	}
 	navigation: {
-		initialState?: DesktopNavigationState | null
+		initialState?:
+			| (DesktopNavigationState & { browserSections?: Array<string> })
+			| null
 		getState: () => Promise<DesktopNavigationState>
 		back: () => Promise<DesktopNavigationState>
 		forward: () => Promise<DesktopNavigationState>

@@ -15,6 +15,7 @@ function fixture(
 ) {
 	const windows = []
 	const errors = []
+	const opened = []
 	let ready
 	let capabilities
 	let quitting = 0
@@ -35,6 +36,7 @@ function fixture(
 		capabilities = resolve
 	})
 	const app = Object.assign(new EventEmitter(), {
+		getApplicationInfoForProtocol: async () => null,
 		setAsDefaultProtocolClient: () => true,
 		setName() {},
 		isPackaged: Boolean(nativeHost),
@@ -162,7 +164,7 @@ function fixture(
 					mocks.copiedAddress = value
 				},
 			},
-			shell: { openExternal: async () => {} },
+			shell: { openExternal: async (url) => opened.push(url) },
 			dialog: { showErrorBox: (...args) => errors.push(args) },
 			ipcMain: {
 				on(name, handler) {
@@ -276,6 +278,7 @@ function fixture(
 		app,
 		windows,
 		errors,
+		opened,
 		savedPackageApps,
 		checkPermission: (...args) => checkPermission(...args),
 		signOut: () => {
@@ -573,6 +576,53 @@ test('failed loads and completion events remain scoped to their owning window', 
 	await f.show(undefined, first)
 	assert.equal(first.loads.at(-1), 'https://kody.codes/retry-first')
 	assert.equal(first.loads.length, 2)
+})
+
+test('Mac site links leave the workspace intact across loads, redirects and new windows', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	const first = f.windows[0]
+	function navigate(path, event = 'will-navigate', isMainFrame = true) {
+		let canceled = false
+		first.webContents.emit(
+			event,
+			{
+				isMainFrame,
+				preventDefault() {
+					canceled = true
+				},
+			},
+			'https://kody.codes' + path,
+		)
+		return canceled
+	}
+	assert.equal(navigate('/'), true)
+	assert.equal(navigate('/features/apps', 'will-redirect'), true)
+	assert.equal(navigate('/docs', 'will-redirect', false), false)
+	for (const path of [
+		'/account',
+		'/@kent/-/home',
+		'/login',
+		'/oauth/authorize',
+		'/onboarding',
+		'/docs-extra',
+	])
+		assert.equal(navigate(path), false, path)
+	assert.equal(
+		first.openHandler({ url: 'https://kody.codes/docs/connect?q=a#b' }).action,
+		'deny',
+	)
+	assert.equal(openLink(f.app, 'https://kody.codes/pricing'), true)
+	await new Promise(setImmediate)
+	assert.deepEqual(f.opened, [
+		'https://kody.codes/',
+		'https://kody.codes/features/apps',
+		'https://kody.codes/docs/connect?q=a#b',
+		'https://kody.codes/pricing',
+	])
+	assert.equal(f.windows.length, 1)
+	assert.deepEqual(first.loads, ['https://kody.codes/account'])
 })
 
 test('new-window links open separately and concurrent new windows stay independent', async () => {
