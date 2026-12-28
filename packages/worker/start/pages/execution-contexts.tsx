@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { Stack } from '../components/layout.tsx'
 import { useDesktopMachine } from '../components/desktop-execution.tsx'
 import { DesktopMachinePanel } from '../components/desktop-machine-panel.tsx'
 import { css } from '@emotion/react'

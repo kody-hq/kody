@@ -21,7 +21,6 @@ import {
 	importEd25519PublicKey,
 	parseEcpSignatureHeader,
 	parseEnvelope,
-	signFrame,
 	verifyEcpHttpSignature,
 	type EcpFramePayload,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
