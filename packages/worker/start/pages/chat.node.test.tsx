@@ -1087,7 +1087,9 @@ test('the room distinguishes agent provenance, human approval, and final recordi
 test('agent invites link the setup playbook and keep private delegation in one paragraph', () => {
 	const initial = snapshot({ trustedActorIds: ['private-id'] })
 	vi.stubGlobal('location', new URL('https://kody.codes'))
-	onTestFinished(() => vi.unstubAllGlobals())
+	onTestFinished(() => {
+		vi.unstubAllGlobals()
+	})
 
 	const own = botPrompt(initial)
 	expect(own).toContain(new URL(initial.room.href, location.origin).href)
@@ -1116,7 +1118,9 @@ test('agent invites link the setup playbook and keep private delegation in one p
 test('agent invites on previews preserve the preview room and warning', () => {
 	const origin = 'https://kody-pr-1.example.workers.dev'
 	vi.stubGlobal('location', new URL(origin))
-	onTestFinished(() => vi.unstubAllGlobals())
+	onTestFinished(() => {
+		vi.unstubAllGlobals()
+	})
 	const initial = snapshot()
 	const prompt = botPrompt(initial)
 	expect(prompt).toContain(new URL(initial.room.href, origin).href)
