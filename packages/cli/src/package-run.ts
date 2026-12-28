@@ -125,7 +125,7 @@ async function sleep(ms: number, signal: AbortSignal | undefined) {
 
 const maxTransientPollFailures = 6
 
-export function isTransientPollError(error: unknown): boolean {
+function isTransientPollError(error: unknown): boolean {
 	if (error instanceof OpenApiError) {
 		if (
 			error.status === 408 ||
