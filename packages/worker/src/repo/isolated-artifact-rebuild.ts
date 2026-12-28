@@ -7,7 +7,7 @@ import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/packag
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
-import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
+import { throwawayIsolateResourceLimitKind } from '#worker/sentry-options.ts'
 import {
 	deleteStagedValue,
 	putStagedJson,
@@ -15,6 +15,8 @@ import {
 } from './chunked-kv-staging.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
+	isolatedRebuildRunnerLimitMessage,
+	isolatedReuseScanLimitMessage,
 	isolatedRunnerResourceLimitAdvice,
 	publishOutsideCloudAdvice,
 } from './isolated-runner-limit-message.ts'
@@ -267,13 +269,13 @@ export function createIsolatedArtifactRebuildRunner(
 		try {
 			return await call(stub)
 		} catch (error) {
-			if (isThrowawayIsolateResourceLimitError(error)) {
+			const limitKind = throwawayIsolateResourceLimitKind(error)
+			if (limitKind !== null) {
 				// Several builds shared the isolate: the caller retries them in
 				// smaller batches, so only a lone build reports the limit.
 				const message =
 					limitMessage ??
-					"The build exceeded the isolated rebuild runner's memory or CPU " +
-						`limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+					`${isolatedRebuildRunnerLimitMessage(limitKind)} ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
 					message,
@@ -370,13 +372,13 @@ export function createIsolatedArtifactRebuildRunner(
 							}),
 					)
 				} catch (error) {
-					if (!isThrowawayIsolateResourceLimitError(error)) throw error
+					const limitKind = throwawayIsolateResourceLimitKind(error)
+					if (limitKind === null) throw error
 					if (chunk.length === 1) {
 						return {
 							ok: false,
 							message:
-								`Comparing ${chunk[0]!.target.entryPoint} with the published commit ` +
-								"exceeded the isolated runner's memory or CPU limits even on its own. " +
+								`${isolatedReuseScanLimitMessage(chunk[0]!.target.entryPoint, limitKind)} ` +
 								`${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
 						}
 					}

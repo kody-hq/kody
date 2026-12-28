@@ -132,8 +132,10 @@ kody package publish @you/big-package --build context
 - A terminal publish offers `--build local` when cloud runs out; agents and CI
   get the commands instead.
 - Try first with `kody dev check --build local`: it builds the working tree
-  locally and sends the source for online checks. Add `--offline` for local
-  checks alone.
+  locally with the publish-offload builder and runs Kody's online publish checks
+  (manifest, docs, dependencies, types, lint, credentials, notices) while
+  skipping the cloud artifact rebuild, matching `package publish --build local`.
+  Add `--offline` for local checks alone.
 
 ## Where a publish builds
 

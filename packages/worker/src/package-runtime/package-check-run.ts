@@ -57,6 +57,7 @@ export type PackageCheckRunParams = {
 	upload_id: string
 	owner_scope: string
 	base_url: string
+	skip_artifact_build?: boolean
 }
 
 export function readPackageCheckRunParams(
@@ -73,6 +74,9 @@ export function readPackageCheckRunParams(
 		upload_id: read('upload_id'),
 		owner_scope: read('owner_scope'),
 		base_url: read('base_url'),
+		...(params?.skip_artifact_build === true
+			? { skip_artifact_build: true }
+			: {}),
 	}
 }
 
@@ -140,7 +144,8 @@ export async function runPackageCheckWorkflow(input: {
 	const { env, userId, params, step } = input
 	const bucket = env.REPO_SESSION_BLOBS
 	const uploadKey = packageCheckUploadKey(userId, params.upload_id)
-	const workRunner = createIsolatedPublishWorkRunner(env)
+	const skipArtifactBuild = params.skip_artifact_build === true
+	const workRunner = createIsolatedPublishWorkRunner(env, skipArtifactBuild)
 	if (!workRunner) {
 		throw new Error(
 			'packageCheck needs the REPO_SESSION and BUNDLE_ARTIFACTS_KV bindings.',
@@ -231,7 +236,7 @@ export async function runPackageCheckWorkflow(input: {
 					? { externalAssetDirectory: prepared.externalAssetDirectory }
 					: {}),
 				...(existing ? { sourceId: existing.source.id } : {}),
-				...(prepared.artifactStagingKey
+				...(prepared.artifactStagingKey || skipArtifactBuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
 			})
@@ -244,7 +249,14 @@ export async function runPackageCheckWorkflow(input: {
 				result.kind === 'bundle' &&
 				result.message === deferredBundleCheckMessage,
 		)
-		if (
+		if (deferredIndex !== -1 && skipArtifactBuild) {
+			results[deferredIndex] = {
+				kind: 'bundle',
+				ok: true,
+				message:
+					'Skipped cloud artifact rebuild (offloaded build). Publishing with `--build local` or `--build context` uploads the built artifacts and Kody serves them without rebuilding in cloud.',
+			}
+		} else if (
 			ok &&
 			deferredIndex !== -1 &&
 			artifactRunner &&

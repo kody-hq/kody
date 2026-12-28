@@ -3,7 +3,10 @@ import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
-import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import {
+	isDurableObjectIsolateResourceLimitResetMessage,
+	throwawayIsolateResourceLimitKind,
+} from '#worker/sentry-options.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	diffCredentialNeedsForPublish,
@@ -1068,13 +1071,19 @@ export function createIsolatedPublishWorkRunner(
 						? null
 						: await stagedPublishSizeHints({ kv, request })
 				if (request.op === 'checks') {
+					const resourceKind = throwawayIsolateResourceLimitKind(error)
 					return {
 						ok: false,
 						results: [
 							{
 								kind: repoCheckKindForStep(step),
 								ok: false,
-								message: authoringChecksResourceLimitMessage(step, sizeHints),
+								message: authoringChecksResourceLimitMessage(
+									step,
+									sizeHints,
+									offloadedBuild,
+									resourceKind,
+								),
 							},
 						],
 						manifest: null,
