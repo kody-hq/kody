@@ -26,7 +26,7 @@ const temporaryGrantDimensions = ['placement', 'host', 'package'] as const
 
 export type TemporaryGrantDimension = (typeof temporaryGrantDimensions)[number]
 
-export const temporaryGrantPlacementParts = [
+const temporaryGrantPlacementParts = [
 	'headers',
 	'query',
 	'path',
@@ -340,77 +340,41 @@ export async function listTemporaryGrants(
 	return byCredential
 }
 
+/** The values of one kind with a live grant on the credential `id` names. */
+export const liveGrantValuesSql = (
+	id: string,
+	dimension: TemporaryGrantDimension,
+) =>
+	`SELECT g.value FROM credential_temporary_grants g
+	WHERE g.credential_id = ${id} AND g.dimension = '${dimension}' AND g.ended_at IS NULL`
+
 /**
- * A secret row as a copy should carry it: without its temporary hosts,
- * packages, and placement parts, so a copy never turns them permanent. A
- * placement part stays when it is the only part left. Grants are read before
- * and after the row, so a grant that starts or expires in between still counts.
+ * A stored host or package list as a copy carries it: without its temporary
+ * items, so a copy never turns them permanent.
  */
-export async function withoutTemporaryItems<
-	Row extends {
-		allowed_hosts: string
-		allowed_packages: string
-		placement_json: string | null
-	},
->(
-	db: D1Database,
-	credentialId: string,
-	read: () => Promise<Row | null>,
-): Promise<Row | null> {
-	const live = async () =>
-		(
-			await db
-				.prepare(
-					`SELECT dimension, value FROM credential_temporary_grants
-					WHERE credential_id = ? AND ended_at IS NULL`,
-				)
-				.bind(credentialId)
-				.all<{ dimension: TemporaryGrantDimension; value: string }>()
-		).results ?? []
-	const before = await live()
-	const row = await read()
-	if (!row) return row
-	const grants = [...before, ...(await live())]
-	if (grants.length === 0) return row
-	const valuesOf = (dimension: TemporaryGrantDimension) =>
-		new Set(
-			grants
-				.filter((grant) => grant.dimension === dimension)
-				.map((grant) => grant.value),
-		)
-	const withoutList = (json: string, temporary: Set<string>) => {
-		if (temporary.size === 0) return json
-		try {
-			const parsed: unknown = JSON.parse(json)
-			if (!Array.isArray(parsed)) return json
-			return JSON.stringify(
-				parsed.filter(
-					(item) => typeof item !== 'string' || !temporary.has(item),
-				),
-			)
-		} catch {
-			return json
-		}
-	}
-	let placementJson = row.placement_json
-	const parts = valuesOf('placement')
-	if (placementJson && parts.size > 0) {
-		try {
-			const placement = JSON.parse(placementJson) as Record<string, unknown>
-			const kept = Object.fromEntries(
-				Object.entries(placement).filter(([part]) => !parts.has(part)),
-			)
-			if (Object.keys(kept).length > 0) placementJson = JSON.stringify(kept)
-		} catch {
-			// An unreadable placement is left as stored.
-		}
-	}
-	return {
-		...row,
-		allowed_hosts: withoutList(row.allowed_hosts, valuesOf('host')),
-		allowed_packages: withoutList(row.allowed_packages, valuesOf('package')),
-		placement_json: placementJson,
-	}
+export const withoutTemporaryListSql = (
+	list: string,
+	id: string,
+	dimension: 'host' | 'package',
+) =>
+	`CASE WHEN json_valid(${list}) THEN (
+		SELECT json_group_array(v.value) FROM json_each(${list}) v
+		WHERE v.value NOT IN (${liveGrantValuesSql(id, dimension)})
+	) ELSE ${list} END`
+
+/**
+ * A stored placement as a copy carries it: without its temporary parts. A
+ * part stays when it is the only one left.
+ */
+export function withoutTemporaryPlacementSql(placement: string, id: string) {
+	// A merge patch with a null member removes that part.
+	const kept = `json_patch(${placement}, (
+		SELECT json_group_object(g.value, NULL) FROM credential_temporary_grants g
+		WHERE g.credential_id = ${id} AND g.dimension = 'placement' AND g.ended_at IS NULL
+	))`
+	return `CASE
+		WHEN ${placement} IS NULL OR NOT json_valid(${placement}) OR ${kept} = '{}' THEN ${placement}
+		ELSE ${kept} END`
 }
 
 /**

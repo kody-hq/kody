@@ -597,6 +597,34 @@ async function seedOAuthCopy(
 	}
 }
 
+test('an OAuth copy leaves temporary sites and packages out', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	t.sqlite
+		.prepare(`UPDATE user_integrations SET usage_mode = 'packages',
+		required_hosts_json = '["example.com","temp.example.com"]',
+		allowed_packages_json = '["pkg-temp"]' WHERE id = ?`)
+		.run(oauth.id)
+	for (const [dimension, value, mode] of [
+		['host', 'temp.example.com', null],
+		['package', 'pkg-temp', 'any'],
+	] as const) {
+		t.sqlite
+			.prepare(`INSERT INTO credential_temporary_grants
+			(id, credential_id, dimension, value, expires_at, created_at, previous_usage_mode)
+			VALUES (?, ?, ?, ?, '2999-01-01T00:00:00.000Z', '2026-12-01', ?)`)
+			.run(`grant-${dimension}`, oauth.id, dimension, value, mode)
+	}
+	const plan = await oauth.dryRun()
+	expect(plan.findings).toEqual([])
+	expect((await oauth.apply(plan.fingerprint)).outcome).toBe('applied')
+	expect(oauth.row(t.target)).toMatchObject({
+		required_hosts_json: '["example.com"]',
+		usage_mode: 'any',
+		allowed_packages_json: '[]',
+	})
+})
+
 test.each(['platform', 'byo'] as const)(
 	'%s OAuth copy preserves grant metadata and app configuration without exposing values',
 	async (kind) => {

@@ -1,6 +1,11 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import { userOauthAppCredentialContext } from '#worker/secrets/crypto.ts'
+import {
+	liveGrantValuesSql,
+	withoutTemporaryListSql,
+	withoutTemporaryPlacementSql,
+} from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from '#worker/integrations/oauth-token-exchange.ts'
 import {
 	type OAuthTransferTokens,
@@ -135,7 +140,11 @@ export async function readOAuthCopySource(
 ) {
 	return db
 		.prepare(
-			`SELECT rowid AS __rowid, * FROM user_integrations
+			// The copy is planned without temporary packages. The later columns
+			// replace the stored ones of the same name.
+			`SELECT rowid AS __rowid, *, ${copiedUsageModeSql} AS usage_mode,
+			${withoutTemporaryListSql('allowed_packages_json', connectionId, 'package')} AS allowed_packages_json
+		FROM user_integrations
 		WHERE user_id = ? AND id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
 		)
 		.bind(owner, id)
@@ -335,9 +344,9 @@ export async function prepareOAuthCopy(input: {
 		SELECT ?, ?, name, app_slug, platform_app_slug,
 			CASE WHEN app_slug IS NOT NULL THEN ? END, account_label, description,
 			scopes_json, granted_scopes_json, granted_scopes_source, granted_scopes_checked_at,
-			${copiedHostsSql}, connected_at, token_refreshed_at, ?, ${copiedUsageModeSql},
+			${withoutTemporaryListSql('required_hosts_json', connectionId, 'host')}, connected_at, token_refreshed_at, ?, ${copiedUsageModeSql},
 			${withoutTemporaryPackagesSql('?')},
-			refresh_policy, provider, inject_json, source_json, ${copiedPlacementSql}, ?, ?, user_id, id,
+			refresh_policy, provider, inject_json, source_json, ${withoutTemporaryPlacementSql('placement_json', connectionId)}, ?, ?, user_id, id,
 			oauth_grant_version, ?
 		FROM user_integrations
 		WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
@@ -358,41 +367,17 @@ export async function prepareOAuthCopy(input: {
 	return statements
 }
 
-const liveGrantSql = (dimension: string) =>
-	`SELECT g.value FROM credential_temporary_grants g
-	WHERE g.credential_id = user_integrations.id AND g.dimension = '${dimension}'
-		AND g.ended_at IS NULL`
-
-/** A copy never carries a temporary site, so it cannot turn permanent. */
-const copiedHostsSql = `CASE WHEN json_valid(required_hosts_json) THEN (
-	SELECT json_group_array(h.value) FROM json_each(required_hosts_json) h
-	WHERE h.value NOT IN (${liveGrantSql('host')})
-) ELSE required_hosts_json END`
+const connectionId = 'user_integrations.id'
 
 const withoutTemporaryPackagesSql = (packages: string) =>
 	`(SELECT json_group_array(p.value) FROM json_each(${packages}) p
-	WHERE p.value NOT IN (${liveGrantSql('package')}))`
+	WHERE p.value NOT IN (${liveGrantValuesSql(connectionId, 'package')}))`
 
 /** A list that only a temporary package turned on copies as any package. */
 const copiedUsageModeSql = `CASE WHEN usage_mode = 'packages'
-	AND ${withoutTemporaryPackagesSql(
-		`CASE WHEN json_valid(allowed_packages_json) THEN allowed_packages_json ELSE '[]' END`,
-	)} = '[]'
-	AND EXISTS (${liveGrantSql('package')} AND g.previous_usage_mode = 'any')
+	AND ${withoutTemporaryListSql('allowed_packages_json', connectionId, 'package')} = '[]'
+	AND EXISTS (${liveGrantValuesSql(connectionId, 'package')} AND g.previous_usage_mode = 'any')
 	THEN 'any' ELSE usage_mode END`
-
-// A merge patch with a null member removes that part.
-const withoutTemporaryPartsSql = `json_patch(placement_json, (
-	SELECT json_group_object(g.value, NULL) FROM credential_temporary_grants g
-	WHERE g.credential_id = user_integrations.id AND g.dimension = 'placement'
-		AND g.ended_at IS NULL
-))`
-
-/** Drops temporary placement parts; a part stays when it is the only one left. */
-const copiedPlacementSql = `CASE
-	WHEN placement_json IS NULL OR NOT json_valid(placement_json) THEN placement_json
-	WHEN ${withoutTemporaryPartsSql} = '{}' THEN placement_json
-	ELSE ${withoutTemporaryPartsSql} END`
 
 export async function prepareOAuthFinalize(
 	env: Env,
