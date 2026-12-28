@@ -8,10 +8,9 @@ For setup, routing, and sharing, see the
 
 `kody execute` runs locally and does not consult your chain by default. Use
 `kody execute --remote` to send the run to Kody, which uses your default chain
-or runs on Kody cloud if no chain is set or execution contexts are disabled.
-Passing `--context`, `--chain`, `--fallback`, or `--requires` also requests
-remote execution. `--target mock` and `--allow-private-network` work only with
-local execution.
+or runs on Kody cloud if no chain is set. Passing `--context`, `--chain`,
+`--fallback`, or `--requires` also requests remote execution. `--target mock`
+and `--allow-private-network` work only with local execution.
 
 ## Realtime from automations
 

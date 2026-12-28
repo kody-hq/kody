@@ -61,14 +61,12 @@ function asksForRouting(args: ExecuteRoutingArgs) {
 
 /**
  * Execute routing for one call. Null keeps today's hosted path untouched:
- * the flag is off (and no routing field was sent), or there is no person
- * or run record to route for.
+ * there is no person or run record to route for and no routing field was sent.
  */
 export async function routeExecuteForCaller(input: {
 	env: Env
 	callerContext: McpCallerContext
 	args: ExecuteRoutingArgs
-	enabled: boolean
 	runRecord: RunRecordHandle | null
 	code: string | null
 	params: unknown
@@ -78,17 +76,6 @@ export async function routeExecuteForCaller(input: {
 	waitMs: number
 	signal?: AbortSignal
 }) {
-	if (!input.enabled) {
-		if (asksForRouting(input.args)) {
-			throw new ExecutionContextError({
-				status: 403,
-				code: 'feature_disabled',
-				message:
-					'context, chain, fallback and requires need the execution-contexts feature flag, which is off for this account. Remove them to run on Kody cloud.',
-			})
-		}
-		return null
-	}
 	const request = input.callerContext.request
 	if (!request?.actor || !input.runRecord) {
 		if (asksForRouting(input.args)) {

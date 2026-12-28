@@ -444,14 +444,14 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 			updatedBy: 7,
 		},
 		{
-			key: 'execution-contexts',
+			key: 'files-workspace',
 			userId: 7,
 			enabled: true,
 			updatedBy: 7,
 		},
 	])
 	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
+	expect(await enabledFor(db, [7], 'files-workspace')).toEqual([true])
 
 	const originalPrepare = db.prepare.bind(db)
 	let overrideRuns = 0
@@ -494,7 +494,7 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 	expect(db.overrides.has('demo-indicator:7')).toBe(false)
 	expect(db.overrides.has('mcp-events-extension:7')).toBe(true)
 	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
+	expect(await enabledFor(db, [7], 'files-workspace')).toEqual([true])
 })
 
 test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => {
@@ -579,13 +579,13 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 	const byKey = (key: string) => listed.find((flag) => flag.key === key)
 	const registryExpectations: Array<[string, Record<string, unknown>]> = [
 		[
-			'execution-contexts',
+			'mcp-events-extension',
 			{
 				defaultAudience: 'experiments_opt_in',
 				successMetric: {
-					eventType: 'dynamic_worker_day',
+					eventType: 'execute',
 					measure: 'event_count',
-					goal: 'decrease',
+					goal: 'increase',
 				},
 			},
 		],
@@ -751,7 +751,7 @@ test('experiments_opt_in audience requires users.experiments_opt_in; overrides s
 	).rejects.toThrow(/audience must be one of/)
 })
 
-test('execution-contexts first insert without audience uses registry defaultAudience', async () => {
+test('mcp-events-extension first insert without audience uses registry defaultAudience', async () => {
 	const db = createFeatureFlagsTestDb({
 		users: [
 			{ id: 7, username: 'opted', experiments_opt_in: 1 },
@@ -759,11 +759,11 @@ test('execution-contexts first insert without audience uses registry defaultAudi
 		],
 	})
 
-	await setGlobal(db, true, { key: 'execution-contexts' })
-	expect(db.globals.get('execution-contexts')?.audience).toBe(
+	await setGlobal(db, true, { key: 'mcp-events-extension' })
+	expect(db.globals.get('mcp-events-extension')?.audience).toBe(
 		'experiments_opt_in',
 	)
-	expect(await enabledFor(db, [7, 8], 'execution-contexts')).toEqual([
+	expect(await enabledFor(db, [7, 8], 'mcp-events-extension')).toEqual([
 		true,
 		false,
 	])
@@ -784,7 +784,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: true, source: 'global' },
 			globals: [
 				{
-					key: 'execution-contexts',
+					key: 'mcp-events-extension',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'everyone',
@@ -799,7 +799,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: false, source: 'global' },
 			globals: [
 				{
-					key: 'execution-contexts',
+					key: 'mcp-events-extension',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'experiments_opt_in',
@@ -815,7 +815,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			optIn: 1,
 			globals: [
 				{
-					key: 'execution-contexts',
+					key: 'mcp-events-extension',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'experiments_opt_in',
@@ -830,7 +830,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: true, source: 'override' },
 			globals: [
 				{
-					key: 'execution-contexts',
+					key: 'mcp-events-extension',
 					enabled: 0,
 					rollout_percent: null,
 					audience: 'everyone',
@@ -841,7 +841,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			],
 			overrides: [
 				{
-					flag_key: 'execution-contexts',
+					flag_key: 'mcp-events-extension',
 					user_id: 3,
 					enabled: 1,
 					updated_by: null,
@@ -878,7 +878,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			},
 		}) as D1Database
 		await expect(
-			evaluateFeatureFlag(counted, 'execution-contexts', 3),
+			evaluateFeatureFlag(counted, 'mcp-events-extension', 3),
 		).resolves.toEqual(scenario.expected)
 		expect({ scenario: scenario.name, batches, prepares }).toEqual({
 			scenario: scenario.name,

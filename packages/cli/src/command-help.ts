@@ -476,7 +476,7 @@ const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			[
 				'--remote',
-				'Run via Kody using your default chain, or Kody cloud if none is configured or execution contexts are off',
+				'Run via Kody using your default chain, or Kody cloud if none is configured',
 			],
 			[
 				'--context <id|name>',
@@ -888,9 +888,6 @@ const commandHelpTree: Array<CommandHelpNode> = [
 		summary:
 			'Register and manage execution contexts (machines that run your code)',
 		usage: ['kody context <command> [flags]'],
-		notes: [
-			'Execution contexts are an experiment. Turn it on at https://kody.codes/account/experiments.',
-		],
 		subcommands: [
 			{
 				name: 'register',

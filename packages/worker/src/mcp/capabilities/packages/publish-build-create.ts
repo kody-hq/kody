@@ -19,8 +19,6 @@ import {
 	dispatchContextPublishBuild,
 	mapContextDispatchFailure,
 } from '#worker/publish-offload/context-dispatch.ts'
-import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import {
 	assertNever,
 	catchDeadline,
@@ -30,8 +28,6 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { isPublishOffloadEnabledFor } from '#worker/publish-offload/flag.ts'
-import { publishContextFlagsOffMessage } from '#worker/publish-offload/publish-routing.ts'
 import {
 	publishLargePackagesDocsUrl,
 	publishOffloadLimits,
@@ -73,8 +69,6 @@ const inputSchema = z.object({
 
 /** Why `packagePublishBuildCreate` refuses; mapped once by the handler. */
 type PublishBuildCreateFailure =
-	| { kind: 'offload_flag_off' }
-	| { kind: 'context_flags_off' }
 	| { kind: 'no_pushed_commit'; packageName: string }
 	| {
 			kind: 'head_mismatch'
@@ -90,16 +84,6 @@ function mapPublishBuildCreateFailure(
 	failure: PublishBuildCreateFailure,
 ): McpCallerError {
 	switch (failure.kind) {
-		case 'offload_flag_off':
-			return new McpCallerError(
-				'Publishing a build made outside Kody cloud needs the publish-offload feature flag, which is off for this account.',
-			)
-		case 'context_flags_off':
-			return new ExecutionContextError({
-				status: 403,
-				code: 'feature_disabled',
-				message: publishContextFlagsOffMessage,
-			})
 		case 'no_pushed_commit':
 			return new McpCallerError(
 				`Package "${failure.packageName}" has no pushed commit to build. Push first.`,
@@ -173,7 +157,7 @@ export const publishBuildCreateCapability = defineDomainCapability(
 		walletGuard: 'publish',
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
-		description: `Prepare an off-cloud build of the package's pushed Artifacts HEAD. Prefer \`kody package publish --build local|context\`. Bundle uploads require the publish-offload flag. The CLI uses assets_only to prepare app assets independently. \`origin: cli\` returns a ticket for uploading and sealing the build. \`origin: context\` waits for a context you operate to build and seal it. Pass \`package_id\` and the sealed \`publish_build_id\` to \`packagePublishExternalPush\` to verify and publish the build. Details: ${publishLargePackagesDocsUrl}`,
+		description: `Prepare an off-cloud build of the package's pushed Artifacts HEAD. Prefer \`kody package publish --build local|context\`. The CLI uses assets_only to prepare app assets independently. \`origin: cli\` returns a ticket for uploading and sealing the build. \`origin: context\` waits for a context you operate to build and seal it. Pass \`package_id\` and the sealed \`publish_build_id\` to \`packagePublishExternalPush\` to verify and publish the build. Details: ${publishLargePackagesDocsUrl}`,
 		keywords: [
 			'package',
 			'publish',
@@ -205,33 +189,6 @@ async function createBuild(
 ) {
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
-	if (
-		!(args.assets_only && args.origin === 'cli') &&
-		!(await isPublishOffloadEnabledFor(
-			ctx.env.APP_DB,
-			user.userId,
-			request.org.id,
-		))
-	) {
-		return failed({ kind: 'offload_flag_off' })
-	}
-	if (
-		args.origin === 'context' &&
-		!(await withDeadline(
-			{
-				label: 'feature_flags.execution_contexts',
-				timeoutMs: outboundTimeoutMs.d1,
-			},
-			() =>
-				isExecutionContextsEnabledFor(
-					ctx.env.APP_DB,
-					user.userId,
-					request.org.id,
-				),
-		))
-	) {
-		return failed({ kind: 'context_flags_off' })
-	}
 	const owner = await withDeadline(
 		{ label: 'package_owner.resolve', timeoutMs: outboundTimeoutMs.d1 },
 		() => resolvePackageOwnerContext(ctx.env, { user, request }),

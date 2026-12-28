@@ -6,13 +6,13 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	page,
 	login,
 	seedE2eUser,
-}) => {
+}, testInfo) => {
 	const user = await seedE2eUser()
 	const personId = seedStableUserIdFromEmail(user.email)
 	const contextId = `ec_audit_${Date.now()}`
 	executeE2eD1Command(`
 		INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-		SELECT 'execution-contexts', id, 1 FROM users WHERE stable_user_id = '${personId}';
+		SELECT 'execution-contexts', id, 0 FROM users WHERE stable_user_id = '${personId}';
 		INSERT INTO execution_contexts
 			(id, org_id, operator_user_id, name, public_key_jwk, thumbprint, created_at)
 		SELECT '${contextId}', COALESCE(NULLIF(personal_org_id, ''), stable_user_id),
@@ -42,27 +42,24 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	await waitForClientHydration(page)
 	const railLink = page
 		.locator('[data-account-nav]')
-		.getByRole('link', { name: 'Execution contexts Experiment', exact: true })
+		.getByRole('link', { name: 'Execution contexts', exact: true })
 	await expect(railLink).toBeVisible()
-	const { labelRight, labelMiddle, badgeLeft, badgeMiddle, badgeHeight } =
-		await railLink.evaluate((link) => {
-			const label = document.createRange()
-			label.selectNode(link.querySelector('[data-rail-label]')!.firstChild!)
-			const labelBox = label.getBoundingClientRect()
-			const badgeBox = link
-				.querySelector('[data-experiment-badge]')!
-				.getBoundingClientRect()
-			return {
-				labelRight: labelBox.right,
-				labelMiddle: labelBox.top + labelBox.height / 2,
-				badgeLeft: badgeBox.left,
-				badgeMiddle: badgeBox.top + badgeBox.height / 2,
-				badgeHeight: badgeBox.height,
-			}
+	await expect(railLink.locator('[data-experiment-badge]')).toHaveCount(0)
+	const railLinks = page
+		.locator('[data-account-nav] details')
+		.filter({
+			has: page.getByRole('link', { name: 'Execution contexts', exact: true }),
 		})
-	expect(badgeLeft).toBeGreaterThan(labelRight)
-	expect(badgeMiddle).toBeLessThan(labelMiddle - 2)
-	expect(badgeHeight).toBeLessThan(14)
+		.locator('a')
+	const railBounds = () =>
+		railLinks.evaluateAll((links) =>
+			links.map((link) => {
+				const { x, y, width, height } = link.getBoundingClientRect()
+				return { x, y, width, height }
+			}),
+		)
+	const listRailBounds = await railBounds()
+	expect(listRailBounds.length).toBeGreaterThan(1)
 	const question = 'What is an execution context?'
 	await page.getByRole('button', { name: question }).click()
 	const explainer = page.getByRole('dialog', { name: question })
@@ -75,6 +72,7 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	await expect(
 		page.getByRole('heading', { name: 'Audit machine' }),
 	).toBeVisible()
+	expect(await railBounds()).toEqual(listRailBounds)
 	await expect(page.getByTestId('context-open-shell')).toContainText(
 		"every saved package it loads belongs to the context's org. This applies to ad hoc code and includes transitive dependencies.",
 	)
@@ -92,4 +90,7 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	await page.getByText('Audit log', { exact: true }).click()
 	await expect.poll(() => auditReads).toBe(1)
 	await expect(page.getByTestId('context-audit')).toBeVisible()
+	await railLink.screenshot({
+		path: testInfo.outputPath('execution-contexts-rail.png'),
+	})
 })

@@ -14,8 +14,7 @@ audience: agents
 
 Run `kody connect` on a laptop or server to run code there instead of in Kody
 cloud. Use a machine when work needs local files, LAN access, or tools installed
-on that host. [Enable the experiment](#how-to-turn-it-on), then
-[add the machine](#set-up-a-machine) and
+on that host. [Add the machine](#set-up-a-machine) and
 [choose fallback](#the-chain-and-cloud-fallback).
 
 ## What changes on a machine
@@ -46,8 +45,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
 
 ## Set up a machine
 
-1. Turn the experiment on ([How to turn it on](#how-to-turn-it-on)).
-2. Install the CLI and sign in on the machine:
+1. Install the CLI and sign in on the machine:
 
    ```sh
    npm install -g @kodycodes/cli
@@ -59,7 +57,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    approve**). Closing the window cancels. Otherwise the CLI opens the system
    browser, or use `kody login --device` / `--no-browser` on a remote machine.
 
-3. Register the machine, give it a name, and install the daemon as a background
+2. Register the machine, give it a name, and install the daemon as a background
    service so it keeps running after reboots and crashes:
 
    ```sh
@@ -70,7 +68,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    `--no-install` to skip the service and run `kody daemon` in a terminal
    instead, or `--yes` to accept the defaults without prompts.
 
-4. Optional: allow folders runs may use (read-only unless you pass `rw`). A
+3. Optional: allow folders runs may use (read-only unless you pass `rw`). A
    folder needs both layers, so run both commands:
 
    ```sh
@@ -97,7 +95,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    same paths (`C:\...` or `C:/...`, and UNC shares like `\\server\share`);
    matching ignores case.
 
-5. Add it to your chain so runs go there first:
+4. Add it to your chain so runs go there first:
 
    ```sh
    kody chain add my-laptop
@@ -632,24 +630,7 @@ If no target can take an explicitly routed run, it fails by default. With
 `whenOffline: "queue"`, Kody can queue the run on an offline or busy machine,
 even when it is the only target. A reachable later target, including Kody cloud,
 takes the run instead. The queue waits for up to `queueMinutes` (default 60, max
-1440). Before a queued run starts, Kody checks access, the grant, and the flag
-again.
-
-## How to turn it on
-
-Pick one:
-
-- **Experiments page.** Go to
-  [kody.codes/account/experiments](https://kody.codes/account/experiments) and
-  turn on **Execution contexts**. The **Execution contexts** link in your
-  workspace navigation, marked _Experiment_, leads to the same switch.
-- **Ask your agent.** Over Kody MCP, `experimentList` shows every experiment and
-  whether it is on; `experimentSet` with
-  `{ "experiment": "execution-contexts", "enabled": true }` turns it on for you.
-- **CLI.** When it is off, `kody context`, `kody chain`, and `kody daemon` print
-  the link above and stop.
-
-Turn it off the same way. It is only for your account.
+1440). Before a queued run starts, Kody rechecks access and the grant.
 
 ## Related
 
@@ -668,8 +649,7 @@ the existing expiry. See
 
 ## Try publishing from a context
 
-After [enabling the experiment](#how-to-turn-it-on) and running `kody connect`
-on the build machine:
+After running `kody connect` on the build machine:
 
 ```sh
 kody package publish @you/pkg --context my-box
@@ -683,16 +663,15 @@ the package to a machine, set this in `package.json`:
 ```
 
 A bound publish fails if the machine is unavailable or its build fails. Without
-a name or binding, publish follows the operator's chain. With the experiment
-off, builds run on cloud. For a local build of pushed HEAD, use
-`kody package publish @you/pkg --build local`. See
-[Publish large packages](./publish-large-packages.md).
+a name or binding, publish follows the publisher's chain. If there is no usable
+context and the chain allows cloud fallback, the build runs on Kody cloud. For a
+local build of pushed HEAD, use `kody package publish @you/pkg --build local`.
+See [Publish large packages](./publish-large-packages.md).
 
 ## Publish builds
 
-With `publish-offload` enabled, `kody package publish <package> --build context`
-uses an execution context to bundle the pushed commit. Kody verifies the upload
-and handles publication.
+`kody package publish <package> --build context` uses an execution context to
+bundle the pushed commit. Kody verifies the upload and handles publication.
 
 See [Where a publish builds](./publish-large-packages.md#where-a-publish-builds)
 for context selection and cloud fallback, and

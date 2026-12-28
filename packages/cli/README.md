@@ -526,10 +526,9 @@ hosted compute; calls to Kody capabilities still go through CapabilityProxy and
 can be metered. Local failures never fall back to hosted execution.
 
 Use `--remote` to run through Kody using your default execution chain, or Kody
-cloud when no chain is set or execution contexts are disabled. Passing
-`--context`, `--chain`, `--fallback`, or `--requires` also opts into remote
-execution. Neither `--target mock` (including `KODY_TARGET=mock`) nor
-`--allow-private-network` works with remote execution.
+cloud when no chain is set. Passing `--context`, `--chain`, `--fallback`, or
+`--requires` also opts into remote execution. Neither `--target mock` (including
+`KODY_TARGET=mock`) nor `--allow-private-network` works with remote execution.
 
 When upgrading from an older CLI, remove `--local` from local commands and add
 `--remote` to commands that relied on the previous remote default.

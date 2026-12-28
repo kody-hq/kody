@@ -167,6 +167,12 @@ vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
 	...(await original<typeof ReconciledPushPublishModule>()),
 	publishReconciledPush: overlapMocks.publishReconciled,
 }))
+vi.mock('#worker/repo/artifact-file.ts', () => ({
+	readArtifactFileAtCommit: async () =>
+		new TextEncoder().encode(
+			'{"kody":{"publish":{"execution":{"context":"cloud"}}}}',
+		),
+}))
 
 const inlineCode =
 	'export default async function main() { return { ok: true } }'

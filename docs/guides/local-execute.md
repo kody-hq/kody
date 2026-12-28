@@ -20,8 +20,8 @@ by default. Update any project-installed CLI before running them. If you stay on
 an older CLI, add `--local` to those `execute` commands.
 
 Pass `--remote` to use Kody's routing instead. With no routing flags, it uses
-your default chain, or Kody cloud if you have no chain or execution contexts are
-disabled. Local failures do not retry remotely.
+your default chain, or Kody cloud if you have no chain. Local failures do not
+retry remotely.
 
 The CPU on your machine and Kody’s proxy CPU use no credits. Calls that start
 hosted work or read package storage can still count toward your

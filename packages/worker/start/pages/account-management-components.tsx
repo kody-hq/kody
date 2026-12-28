@@ -496,7 +496,6 @@ export function pageRail(input: {
 			personal,
 			role,
 			profileUsername: session?.username,
-			executionContexts: isFeatureFlagEnabled(session, 'execution-contexts'),
 			files: isFeatureFlagEnabled(session, 'files-workspace'),
 			chat: isFeatureFlagEnabled(session, 'kody-chat'),
 		}),
