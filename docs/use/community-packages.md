@@ -289,16 +289,20 @@ names the current stage.
 
 ### Choosing an org
 
-With only your personal workspace to fork into, **Fork** forks straight into it.
-When you can create packages in more than one org, **Fork** opens a **Fork
-into** dialog instead: it lists only orgs where you hold `package:create`,
-defaults to your personal workspace, and forks when you confirm (Escape or
-**Cancel** closes it). The org rides in the page URL as `?org=<slug>` (personal
-drops it), so the **Installed**, **Forked**, **Fork outdated**, and **Fork
-ahead** badges and the open-fork link show that org; a fork into another org
-switches the URL to it. `/community` shows a **Fork into** picker and keeps
-`?org=` on catalog card, category, and sort links. Each org's **Repositories**
-page has a **Fork a community package** button that opens
+If a link names a workspace you can’t fork into with your current account,
+**Fork** asks you to confirm another destination, even if only one is available.
+You can also cancel and switch accounts.
+
+Otherwise, with only your personal workspace available, **Fork** forks straight
+into it. When you can create packages in more than one org, **Fork** opens a
+**Fork into** dialog instead: it lists only orgs where you hold
+`package:create`, defaults to your personal workspace, and forks when you
+confirm (Escape or **Cancel** closes it). The org rides in the page URL as
+`?org=<slug>` (personal drops it), so the **Installed**, **Forked**, **Fork
+outdated**, and **Fork ahead** badges and the open-fork link show that org; a
+fork into another org switches the URL to it. `/community` shows a **Fork into**
+picker and keeps `?org=` on catalog card, category, and sort links. Each org's
+**Repositories** page has a **Fork a community package** button that opens
 `/community?org=<slug>` with that org preselected.
 
 The install endpoint takes the same choice as an optional body field:
