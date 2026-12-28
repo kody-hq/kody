@@ -12,6 +12,8 @@ import {
 import { getCachedUserEntitlement } from '#worker/entitlements/service.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { resolveEntitlementLimit } from '#universal/plans.ts'
 
@@ -82,9 +84,9 @@ async function seedThreeSeatPro(label: string) {
 	return { org, members }
 }
 
-async function admit(org: SeededOrg) {
+async function admit(org: SeededOrg, db: D1Database = env.APP_DB) {
 	await admitHostedExecuteCall({
-		env,
+		env: { ...env, APP_DB: db },
 		ownerId: ownerIdFromStored(org.stableUserId),
 		email: org.email,
 		actorUserId: null,
@@ -228,3 +230,38 @@ test('an admin override raises the execute runaway brake above seats × 300', as
 	await fillBrake(org, 1_200)
 	await expect(admit(org)).rejects.toBeInstanceOf(ExecuteRateLimitedError)
 }, 120_000)
+
+test('admission overlaps its live reads, fails closed on its own, and admits when only the wallet guard fails', async () => {
+	const org = await seedOrg({ label: 'rate-brake-reads' })
+	const counting = createCountingD1(env.APP_DB)
+	let failing: { table: string; read: number } | null = null
+	const db = {
+		...counting.db,
+		prepare(sql: string) {
+			if (failing && sql.includes(`FROM ${failing.table}`)) {
+				failing.read -= 1
+				if (failing.read === 0) throw new Error('D1 unavailable')
+			}
+			return counting.db.prepare(sql)
+		},
+	} as D1Database
+
+	// Fill the entitlement cache so only the live reads are left.
+	await admit(org, db)
+	counting.reset()
+	await admit(org, db)
+	expect([counting.roundTrips, counting.waits]).toEqual([3, 1])
+
+	failing = { table: 'org_memberships', read: 1 }
+	await expect(admit(org, db)).rejects.toThrow('D1 unavailable')
+	failing = { table: 'org_limit_overrides', read: 1 }
+	await expect(admit(org, db)).rejects.toThrow('D1 unavailable')
+
+	// The second override read belongs to the wallet guard.
+	consoleWarn.mockImplementation(() => {})
+	failing = { table: 'org_limit_overrides', read: 2 }
+	await expect(admit(org, db)).resolves.toBeUndefined()
+	expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('wallet_guard_unavailable'),
+	)
+})

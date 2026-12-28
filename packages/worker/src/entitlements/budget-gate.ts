@@ -22,7 +22,7 @@ import type { TransactionalEmailEnv } from '#worker/email/sender-config.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { sendBudgetHitEmail } from '#worker/billing/org-budget-hit-emails.ts'
 import {
-	readOrgBudgetSettings,
+	findOrgBudgetSettings,
 	readUserBudgetMicroUsd,
 	resolveEffectiveUserBudgetMicroUsd,
 } from '#worker/orgs/billing.ts'
@@ -70,6 +70,7 @@ async function orgBudgetEnforcementAvailable(
 	return row != null
 }
 
+/** Null when the org row is missing or deleted: the gate does not apply. */
 async function loadBudgetLimits(input: {
 	db: D1Database
 	orgId: OwnerId
@@ -77,15 +78,19 @@ async function loadBudgetLimits(input: {
 }): Promise<{
 	userBudgetMicroUsd: number | null
 	automationBudgetMicroUsd: number | null
-}> {
-	const settings = await readOrgBudgetSettings(input.db, input.orgId)
-	const individual =
+} | null> {
+	const individualRead =
 		input.actorUserId == null
 			? null
-			: await readUserBudgetMicroUsd(input.db, input.orgId, input.actorUserId)
+			: readUserBudgetMicroUsd(input.db, input.orgId, input.actorUserId)
+	// Awaited below once the org is known to exist, so its failure still
+	// refuses there but cannot turn a missing org's skip into a throw.
+	void individualRead?.catch(() => {})
+	const settings = await findOrgBudgetSettings(input.db, input.orgId)
+	if (!settings) return null
 	return {
 		userBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
-			individualBudget: individual,
+			individualBudget: await individualRead,
 			orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
 		}),
 		automationBudgetMicroUsd: settings.automationBudgetMicroUsd,
@@ -134,9 +139,6 @@ export async function assertWithinOrgBudget(input: {
 	estimatedDeltaMicroUsd: number
 	now?: Date
 }): Promise<void> {
-	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
-		return
-	}
 	const actorUserId = input.actorUserId
 	const isAutomation = actorUserId == null && input.automationSource != null
 	const limits = await loadBudgetLimits({
@@ -144,6 +146,7 @@ export async function assertWithinOrgBudget(input: {
 		orgId: input.orgId,
 		actorUserId: isAutomation ? null : actorUserId,
 	})
+	if (!limits) return
 	const userBudget = isAutomation ? null : limits.userBudgetMicroUsd
 	const automationBudget = isAutomation ? limits.automationBudgetMicroUsd : null
 	if (userBudget == null && automationBudget == null) {

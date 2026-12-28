@@ -340,19 +340,29 @@ export async function resolveLiveEntitlementForResource(input: {
 	now?: Date
 }): Promise<UserEntitlement> {
 	const now = input.now ?? new Date()
+	const entitlementRead = withLiveLimitOverrides({
+		db: input.db,
+		orgId: input.userId,
+		entitlement: getCachedUserEntitlement(input.db, {
+			userId: input.userId,
+			email: input.email,
+		}),
+		resource: input.resource,
+		now,
+	})
+	if (input.resource === 'execute_calls_per_minute') {
+		// Always pooled by seats, so the seat read need not wait for the
+		// entitlement as it does in withLiveSeats.
+		const [entitlement, seats] = await Promise.all([
+			entitlementRead,
+			readPaidSeats(input.db, input.userId),
+		])
+		return { ...entitlement, seats }
+	}
 	return await withLiveSeats({
 		db: input.db,
 		orgId: input.userId,
-		entitlement: await withLiveLimitOverrides({
-			db: input.db,
-			orgId: input.userId,
-			entitlement: getCachedUserEntitlement(input.db, {
-				userId: input.userId,
-				email: input.email,
-			}),
-			resource: input.resource,
-			now,
-		}),
+		entitlement: await entitlementRead,
 		resource: input.resource,
 	})
 }

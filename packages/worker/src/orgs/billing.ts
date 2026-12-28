@@ -273,13 +273,16 @@ export function resolveEffectiveUserBudgetMicroUsd(input: {
 	return null
 }
 
-export async function readOrgBudgetSettings(
-	db: D1Database,
-	orgId: string,
-): Promise<{
+type OrgBudgetSettings = {
 	defaultUserBudgetMicroUsd: number | null
 	automationBudgetMicroUsd: number | null
-}> {
+}
+
+/** Budget settings of a live org; null when the org is missing or deleted. */
+export async function findOrgBudgetSettings(
+	db: D1Database,
+	orgId: string,
+): Promise<OrgBudgetSettings | null> {
 	const row = await db
 		.prepare(
 			`SELECT default_user_budget_micro_usd, automation_budget_micro_usd
@@ -291,10 +294,25 @@ export async function readOrgBudgetSettings(
 			default_user_budget_micro_usd: number | null
 			automation_budget_micro_usd: number | null
 		}>()
-	return {
-		defaultUserBudgetMicroUsd: row?.default_user_budget_micro_usd ?? null,
-		automationBudgetMicroUsd: row?.automation_budget_micro_usd ?? null,
-	}
+	return row
+		? {
+				defaultUserBudgetMicroUsd: row.default_user_budget_micro_usd,
+				automationBudgetMicroUsd: row.automation_budget_micro_usd,
+			}
+		: null
+}
+
+/** {@link findOrgBudgetSettings}, with no budgets for a missing org. */
+export async function readOrgBudgetSettings(
+	db: D1Database,
+	orgId: string,
+): Promise<OrgBudgetSettings> {
+	return (
+		(await findOrgBudgetSettings(db, orgId)) ?? {
+			defaultUserBudgetMicroUsd: null,
+			automationBudgetMicroUsd: null,
+		}
+	)
 }
 
 export async function readUserBudgetMicroUsd(

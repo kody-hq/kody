@@ -151,26 +151,30 @@ export async function admitHostedExecuteCall(input: {
 	now?: Date
 }): Promise<void> {
 	const now = input.now ?? new Date()
-	const entitlement = await resolveLiveEntitlementForResource({
-		db: input.env.APP_DB,
-		userId: input.ownerId,
-		email: input.email,
-		resource: 'execute_calls_per_minute',
-		now,
-	})
+	// Independent live reads. A failed entitlement read refuses the call;
+	// prepareWalletGuard handles its own failures and admits.
+	const [entitlement, walletGuard] = await Promise.all([
+		resolveLiveEntitlementForResource({
+			db: input.env.APP_DB,
+			userId: input.ownerId,
+			email: input.email,
+			resource: 'execute_calls_per_minute',
+			now,
+		}),
+		prepareWalletGuard({
+			env: input.env,
+			ownerId: input.ownerId,
+			email: input.email,
+			actorUserId: input.actorUserId,
+			guard: 'execute',
+			now,
+		}),
+	])
 	const limitPerMinute = resolveEntitlementLimit(
 		entitlement,
 		'execute_calls_per_minute',
 		now,
 	)
-	const walletGuard = await prepareWalletGuard({
-		env: input.env,
-		ownerId: input.ownerId,
-		email: input.email,
-		actorUserId: input.actorUserId,
-		guard: 'execute',
-		now,
-	})
 	const admission = await withDeadline(
 		{
 			label: 'user_meter.admit_execute_call',
