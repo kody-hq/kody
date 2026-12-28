@@ -50,6 +50,17 @@ export function ChatLink({
 					event.altKey
 				)
 					return
+				// A fragment jump keeps this document alive. A URL without a
+				// fragment can reload it, even when the rest of the URL matches.
+				const destination = new URL(event.currentTarget.href)
+				const current = new URL(window.location.href)
+				destination.hash = ''
+				current.hash = ''
+				if (
+					destination.href !== event.currentTarget.href &&
+					destination.href === current.href
+				)
+					return
 				if (
 					drafts?.hasUnsentWork() &&
 					!window.confirm(

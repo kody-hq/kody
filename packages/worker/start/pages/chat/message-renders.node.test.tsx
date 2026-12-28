@@ -551,6 +551,44 @@ test('desktop chat keeps local links in the current window', async () => {
 	expect(confirm).toHaveBeenCalledTimes(3)
 })
 
+test('a message jump skips the leave prompt only within the current chat document', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+	vi.stubGlobal('kodyDesktop', { version: 1 })
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const container = document.createElement('div')
+	const root = createRoot(container)
+	const original = window.location.href
+	onTestFinished(() => {
+		act(() => root.unmount())
+		window.history.replaceState(null, '', original)
+		vi.unstubAllGlobals()
+	})
+	const chat = window.location.origin + '/@studio/-/chat?room=1'
+	window.history.replaceState(null, '', chat + '#chat-message-1')
+	const drafts = new ChatDrafts()
+	const finish = drafts.trackChange()
+	await act(async () =>
+		root.render(
+			<ChatLinkDrafts value={drafts}>
+				{messageText(
+					[chat + '#chat-message-2', chat + '2#chat-message-2', chat].join(' '),
+				)}
+			</ChatLinkDrafts>,
+		),
+	)
+	// Observe React's decision before suppressing the browser's default action.
+	const prevented: Array<boolean> = []
+	container.addEventListener('click', (event) => {
+		prevented.push(event.defaultPrevented)
+		event.preventDefault()
+	})
+	for (const link of container.querySelectorAll('a')) link.click()
+	expect(prevented).toEqual([false, true, true])
+	expect(confirm).toHaveBeenCalledTimes(2)
+	finish()
+})
+
 test('canceling a desktop file link preserves thread drafts and retry identity', async () => {
 	vi.stubGlobal('kodyDesktop', { version: 1 })
 	const confirm = vi.fn(() => false)
