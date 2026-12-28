@@ -239,6 +239,7 @@ export async function runPackageCheckWorkflow(input: {
 				...(prepared.artifactStagingKey || skipArtifactBuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
+				...(skipArtifactBuild ? { typecheckRanOffWorker: true } : {}),
 			})
 			return { ok: result.ok, results: result.results }
 		})

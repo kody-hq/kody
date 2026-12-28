@@ -481,6 +481,13 @@ test('skip_artifact_build runs online publish checks and skips the cloud artifac
 			message: expect.stringContaining('Skipped cloud artifact rebuild'),
 		}),
 	)
+	expect(outcome.result?.checks).toContainEqual(
+		expect.objectContaining({
+			kind: 'typecheck',
+			ok: true,
+			message: 'Typecheck ran on the publish builder for this exact tree.',
+		}),
+	)
 	expect(mockModule.runPackageCheckArtifactBuild).not.toHaveBeenCalled()
 	expect(outcome.steps).toContain('run publish checks')
 })
