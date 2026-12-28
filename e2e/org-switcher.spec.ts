@@ -122,9 +122,9 @@ test('organization tiles sit beside the sidebar at every width', async ({
 				document.querySelector(selector)?.getBoundingClientRect().width
 			return {
 				tiles: width('nav[aria-label="Organizations"]'),
-				// The page's own width: a scrollbar may take some of the window's.
+				// What the strip takes from the page, whatever a scrollbar takes.
 				left:
-					document.documentElement.clientWidth -
+					(width('[data-workspace-layout]') ?? 0) -
 					(width('[data-workspace-layout] > main') ?? 0),
 			}
 		})
