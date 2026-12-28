@@ -1,9 +1,7 @@
 import { commandTextScore } from '#universal/command-search.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	chunkArray,
-	maxD1BoundParameters,
-} from '@kody-internal/shared/chunk.ts'
+import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import type {
 	McpMemoryConversationSuppressionRow,
@@ -273,26 +271,25 @@ export async function listMemoriesByIds(
 	// per-statement parameter cap, so the IN list must be chunked.
 	const fixedBindings = 2 + (statuses?.length ?? 0)
 	const includeDeleted = options.includeDeleted === true ? 1 : 0
-	const rows: Array<McpMemoryRow> = []
-	for (const chunk of chunkArray(
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
 		options.ids,
 		maxD1BoundParameters - fixedBindings,
-	)) {
-		const idPlaceholders = chunk.map(() => '?').join(', ')
-		const { results } = await db
-			.prepare(
-				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
-					source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
-				FROM mcp_memories
-				WHERE user_id = ? AND (deleted_at IS NULL OR ? = 1)
-					AND id IN (${idPlaceholders})
-					${statusClause}`,
-			)
-			.bind(userId, includeDeleted, ...chunk, ...(statuses ?? []))
-			.all<Record<string, unknown>>()
-		rows.push(...(results ?? []).map(mapMemoryRow))
-	}
-	return rows
+		(chunk) => {
+			const idPlaceholders = chunk.map(() => '?').join(', ')
+			return db
+				.prepare(
+					`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+						source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
+					FROM mcp_memories
+					WHERE user_id = ? AND (deleted_at IS NULL OR ? = 1)
+						AND id IN (${idPlaceholders})
+						${statusClause}`,
+				)
+				.bind(userId, includeDeleted, ...chunk, ...(statuses ?? []))
+		},
+	)
+	return rows.map(mapMemoryRow)
 }
 
 // Keyset-paged listing across all users, used by maintenance reindex so a
