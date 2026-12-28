@@ -11,6 +11,12 @@ const endpointPath = z
 	)
 
 export const platformTokenOptionsSchema = z.strictObject({
+	requireExactScopes: z
+		.boolean()
+		.optional()
+		.describe(
+			'Only accept a built-in authorization code grant if the provider reports exactly the selected scope names. Use on a dedicated registration before connecting any accounts.',
+		),
 	jsonBody: z
 		.boolean()
 		.optional()

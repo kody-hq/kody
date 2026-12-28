@@ -29,6 +29,7 @@ import {
 	type PlatformTokenOptions,
 } from './platform-token-options.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
+import { isPlatformScopeName } from './platform-scope-check.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
 	authFailureDetectionRuleSchema,
@@ -288,7 +289,18 @@ export async function getPlatformOauthAppBySlug(input: {
 		)
 		.bind(slug)
 		.first<PlatformOauthAppRow>()
-	return row ? mapPlatformOauthAppRow(row) : null
+	if (!row || (!input.includeDisabled && hasUnknownTokenOptions(row)))
+		return null
+	return mapPlatformOauthAppRow(row)
+}
+
+// An older Worker must not treat newer options as an unrestricted client.
+// Admins can still inspect and repair the registration.
+function hasUnknownTokenOptions(row: PlatformOauthAppRow) {
+	return (
+		row.token_options_json != null &&
+		!parsePlatformTokenOptions(row.token_options_json)
+	)
 }
 
 /**
@@ -567,6 +579,43 @@ async function savePlatformRegistration(
 				: input.app.usePkce
 					? 1
 					: 0
+	if (tokenOptions?.requireExactScopes) {
+		if (
+			!allowedScopes.length ||
+			allowedScopes.some((scope) => !isPlatformScopeName(scope))
+		) {
+			throw new PlatformOauthAppValidationError(
+				'Exact scope checks require individual, unambiguous permission names.',
+			)
+		}
+		if (!usePkce)
+			throw new PlatformOauthAppValidationError(
+				'Enable PKCE for an exact scope check.',
+			)
+	}
+	const wasExact = parsePlatformTokenOptions(
+		existing?.token_options_json,
+	)?.requireExactScopes
+	const changeGrantPolicy =
+		existing !== null &&
+		(hasUnknownTokenOptions(existing) ||
+			Boolean(wasExact) !== Boolean(tokenOptions?.requireExactScopes) ||
+			(Boolean(wasExact) &&
+				(existing.client_id !== clientId ||
+					existing.token_url !== tokenUrl ||
+					existing.authorize_url !== authorizeUrl)))
+	if (
+		changeGrantPolicy &&
+		existing &&
+		(await countConnectionsForPlatformApp({
+			db: input.db,
+			slug: existing.slug,
+		})) > 0
+	) {
+		throw new PlatformOauthAppValidationError(
+			'Use a separate registration for exact scope checks. Existing accounts need fresh consent.',
+		)
+	}
 	// Finish validation and fallible storage work before changing the preview.
 	const logo = await input.prepareLogo?.(slug, existing?.logo_key ?? null)
 	// The upload may outlast the preview or an active workspace.
@@ -576,10 +625,15 @@ async function savePlatformRegistration(
 	const previous = [
 		previousSlug,
 		...platformAppColumns.map((column) => existing?.[column] ?? null),
+		...(changeGrantPolicy ? [previousSlug] : []),
 	]
 	// Compare the complete snapshot. Concurrent edits can share a timestamp.
-	const unchanged = `(SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
-		IS (${snapshotPlaceholders})`
+	const unchanged =
+		`(SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
+		IS (${snapshotPlaceholders})` +
+		(changeGrantPolicy
+			? ` AND NOT EXISTS (SELECT 1 FROM user_integrations WHERE platform_app_slug = ?${andLiveDeletedAtSql()})`
+			: '')
 	// A rename uses a plain INSERT. A concurrent collision must abort the batch.
 	const update = renaming
 		? ''
@@ -783,6 +837,8 @@ export async function getPlatformOauthAppClientSecret(input: {
 	slug: string
 	/** Browser exchanges recheck enrollment on the same row as the secret. */
 	connectOrgId?: string
+	/** Recheck exact renewal against the current registration before sending a token. */
+	renewalScopes?: ReadonlyArray<string>
 	/** Refuse a replaced app if the caller already selected a destination. */
 	expectedApp?: Pick<
 		PlatformOauthApp,
@@ -799,8 +855,16 @@ export async function getPlatformOauthAppClientSecret(input: {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
-	if (!row?.client_secret_encrypted) return null
+	if (!row?.client_secret_encrypted || hasUnknownTokenOptions(row)) return null
 	const expected = input.expectedApp
+	if (input.renewalScopes && expected?.tokenOptions?.requireExactScopes) {
+		const allowed = new Set(parseJsonStringArray(row.allowed_scopes_json))
+		if (
+			!row.enabled ||
+			!input.renewalScopes.every((scope) => allowed.has(scope))
+		)
+			return null
+	}
 	if (input.connectOrgId !== undefined) {
 		const current = mapPlatformOauthAppRow(row)
 		if (
@@ -857,6 +921,7 @@ export async function getPublishedDeviceRegistration(input: {
 	if (
 		!row ||
 		!row.enabled ||
+		hasUnknownTokenOptions(row) ||
 		row.visibility !== 'published' ||
 		(await readRegistrationSecret(input.env, row)) !== input.clientSecret
 	)

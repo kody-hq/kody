@@ -110,17 +110,26 @@ addressing spread over the package app OAuth, consent, hostname and Apps library
 modules. The origin worker serves the shell to MCP hosts and preview frames. The
 same dry run puts the platform and runtime entries about 37 KB above main each.
 
-Temporary credential changes raise `originTotalServerBytes` to 38_370_000.
-Measured on one machine, main `78bf30114` is 38_306_208 bytes across 2,163
-modules, already about 6 KB over the earlier 38_300_000 ceiling, and the branch
-is 38_349_383 across 2,165, about 43 KB more. About 22 KB is the temporary grant
-module: grant writes in the same batch as the list or placement write, expiry on
-read, the scheduled sweep, the copy filters, and the guards against stale
-writes. The rest is the shared expiration control and its use on the credential
-editors, approval pages and integrations forms for Keys and connected accounts.
-All of it runs on the origin worker, which serves those pages and every
-credential read. Moving the copy filters into SQL saved about 700 bytes. The new
-ceiling leaves about 20 KB of room.
+With main at `d498aa09d`, the origin build measured 38_299_541 bytes. The exact
+OAuth permission checks and guide updates brought the combined build to
+38_313_393 bytes, 13_393 over the limit. The deferred guide catalog now reuses
+the index metadata and checks that both files came from the same revision before
+pairing each body with its visibility settings. The same build measured
+38_274_806 bytes across 2,163 modules, a saving of 38_587 bytes. Lower
+`originTotalServerBytes` to 38_290_000. Startup entry and CPU budgets stay
+unchanged.
+
+Temporary credential changes raise `originTotalServerBytes` to 38_335_000.
+Measured on one machine after the change above, main `317e089f9` is 38_270_089
+bytes across 2,164 modules and the branch is 38_315_217 across 2,166, about 45
+KB more. About half is the temporary grant module: grant writes in the same
+batch as the list or placement write, expiry on read, the scheduled sweep, the
+copy filters, and the guards against stale writes. The rest is the shared
+expiration control and its use on the credential editors, approval pages and
+integrations forms for Keys and connected accounts. All of it runs on the origin
+worker, which serves those pages and every credential read. Moving the copy
+filters into SQL saved about 700 bytes. The new ceiling leaves about 20 KB of
+room, the same margin main had.
 
 ## platform
 

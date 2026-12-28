@@ -465,6 +465,11 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	if (
+		existing?.lane === 'platform' &&
+		existing.app.tokenOptions?.requireExactScopes
+	)
+		throw new OauthConnectionNameTakenError(config.name)
 	const appConfig = oauthAppWriteConfigFromIntegration(config)
 	// A device-only app has no authorization URL to carry scopes through
 	// integrationGet / integrationSave. Preserve them for the same client.
@@ -869,8 +874,14 @@ export async function upsertPlatformIntegration(
 		existing &&
 		(existing.lane !== 'platform' || existing.app.slug !== app.slug),
 	)
-	// A preview may refresh its own connection, never replace another app.
-	if (resetRefreshToken && app.visibility === 'draft')
+	// Previews and exact grants may reconnect only their own registration.
+	if (
+		resetRefreshToken &&
+		(app.visibility === 'draft' ||
+			app.tokenOptions?.requireExactScopes ||
+			(existing?.lane === 'platform' &&
+				existing.app.tokenOptions?.requireExactScopes))
+	)
 		throw new OauthConnectionNameTakenError(name)
 	if (!input.signIn && resetRefreshToken) {
 		await clearIntegrationRefreshToken({
@@ -888,6 +899,7 @@ export async function upsertPlatformIntegration(
 			updatedAt: app.updatedAt,
 			revision: app.registrationRevision ?? null,
 			devicePolicy: device?.policy,
+			requireExactScopes: app.tokenOptions?.requireExactScopes,
 		},
 		signIn: input.signIn,
 		signInAudit: input.audit,
