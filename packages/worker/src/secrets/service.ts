@@ -2579,7 +2579,12 @@ export async function setSecretsAllowedPackages(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	scope: SecretScope
-	updates: Array<{ name: string; allowedPackages: Array<string> }>
+	updates: Array<{
+		name: string
+		allowedPackages: Array<string>
+		/** The list the caller built `allowedPackages` from, when it read one. */
+		previousPackages?: Array<string>
+	}>
 	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
@@ -2598,6 +2603,7 @@ export async function setSecretsAllowedPackages(input: {
 	const namedUpdates: Array<{
 		name: string
 		allowedPackages: Array<string>
+		previousPackages?: Array<string>
 	}> = []
 	for (const update of input.updates) {
 		const name = update.name.trim()
@@ -2605,7 +2611,7 @@ export async function setSecretsAllowedPackages(input: {
 			throw new McpCallerError('Secret name is required.')
 		}
 		assertSecretNameAllowed(name)
-		namedUpdates.push({ name, allowedPackages: update.allowedPackages })
+		namedUpdates.push({ ...update, name })
 	}
 
 	const bucket = await getExistingBucketForScope({
@@ -2634,6 +2640,16 @@ export async function setSecretsAllowedPackages(input: {
 		const existingEntry = entries[index]
 		if (!existingEntry) {
 			throw secretNotFoundError({ name: update.name, scope: input.scope })
+		}
+		// A list built from an older read could bring back an expired package.
+		if (
+			update.previousPackages &&
+			!sameStringSet(
+				update.previousPackages,
+				parseAllowedPackages(existingEntry.allowed_packages),
+			)
+		) {
+			throw new McpCallerError('Credential changed. Reload and try again.')
 		}
 		return { ...update, existingEntry }
 	})

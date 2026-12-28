@@ -24,13 +24,13 @@ import {
 	fillPlacementOptInFromPlacement,
 	ownerFillPlacementOptInStatement,
 	readFillPlacementOptIn,
-	recordOwnerFillPlacementOptIn,
 } from '#worker/credentials/fill-placement-opt-ins.ts'
 import {
 	addedPlacementParts,
 	parseTemporaryExpiresAt,
 	settleExpiredTemporaryGrants,
 	assertPermanentPlacementPart,
+	endUnknownPlacementGrantsStatement,
 	temporaryPlacementGrantStatement,
 } from '#worker/credentials/temporary-grants.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
@@ -235,34 +235,36 @@ export async function setCredentialPlacement(input: {
 						afterOptIn,
 					})
 				: []
-			if (temporary && temporaryParts.length > 0) {
-				await assertPermanentPlacementPart({
+			const known = await assertPermanentPlacementPart({
+				db: input.env.APP_DB,
+				credentialId: credential.id,
+				placement: before.placement,
+				adding: temporaryParts,
+				optIn: () => afterOptIn,
+			})
+			await input.env.APP_DB.batch([
+				// A grant started after the read must not expire this save.
+				endUnknownPlacementGrantsStatement({
 					db: input.env.APP_DB,
 					credentialId: credential.id,
-					placement: before.placement,
-					adding: temporaryParts,
-					optIn: () => afterOptIn,
-				})
-				await input.env.APP_DB.batch([
-					temporaryPlacementGrantStatement({
-						db: input.env.APP_DB,
-						credentialId: credential.id,
-						values: temporaryParts,
-						temporary,
-					}),
-					ownerFillPlacementOptInStatement({
-						db: input.env.APP_DB,
-						credentialId: credential.id,
-						optIn: afterOptIn,
-					}),
-				])
-			} else {
-				await recordOwnerFillPlacementOptIn({
+					known,
+				}),
+				...(temporary && temporaryParts.length > 0
+					? [
+							temporaryPlacementGrantStatement({
+								db: input.env.APP_DB,
+								credentialId: credential.id,
+								values: temporaryParts,
+								temporary,
+							}),
+						]
+					: []),
+				ownerFillPlacementOptInStatement({
 					db: input.env.APP_DB,
 					credentialId: credential.id,
-					placement: before.placement,
-				})
-			}
+					optIn: afterOptIn,
+				}),
+			])
 			return operationResult({
 				ok: true,
 				placement: before.placement,

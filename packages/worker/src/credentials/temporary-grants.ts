@@ -717,15 +717,22 @@ export function dropCachesPastTemporaryGrantExpiry(db: D1Database) {
 async function anyTemporaryGrantDue(db: D1Database) {
 	const row = await db
 		.prepare(
-			`SELECT MIN(expires_at) <= ${dbNowSql} AS due,
-				MIN(CASE WHEN expires_at > ${dbNowSql} THEN expires_at END) AS next
-			FROM credential_temporary_grants WHERE ended_at IS NULL`,
+			// Two seeks on the due index instead of a scan of every live grant.
+			`SELECT EXISTS (
+					SELECT 1 FROM credential_temporary_grants
+					WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
+				) AS due,
+				(
+					SELECT expires_at FROM credential_temporary_grants
+					WHERE ended_at IS NULL AND expires_at > ${dbNowSql}
+					ORDER BY expires_at LIMIT 1
+				) AS next`,
 		)
 		.first<{ due: number | null; next: string | null }>()
 	// A deadline that already passed must reach the caches before it is replaced.
 	dropCachesPastTemporaryGrantExpiry(db)
-	if (row?.next) nextTemporaryGrantExpiry.set(db, Date.parse(row.next))
-	else nextTemporaryGrantExpiry.delete(db)
+	// Keeps an earlier deadline noted while this query was pending.
+	if (row?.next) noteTemporaryGrantExpiry(db, row.next)
 	return row?.due === 1
 }
 
@@ -795,7 +802,10 @@ export function settleExpiredTemporaryGrantsInBucket(
  * Settles an org's due grants. For reads that do not go through the secret
  * repo, such as credential lists and copies.
  */
-function settleExpiredTemporaryGrantsForOrg(db: D1Database, orgId: string) {
+export function settleExpiredTemporaryGrantsForOrg(
+	db: D1Database,
+	orgId: string,
+) {
 	return settleEveryDueGrant(
 		db,
 		`SELECT e.id FROM secret_entries e
@@ -840,10 +850,18 @@ export async function readWithOrgGrantsSettled<Value>(
 	orgId: string,
 	read: () => Promise<Value>,
 ) {
-	const [due, value] = await Promise.all([anyTemporaryGrantDue(db), read()])
-	if (!due) return value
-	await settleExpiredTemporaryGrantsForOrg(db, orgId)
-	return await read()
+	// The read can finish after a deadline the due check ran ahead of.
+	const pastDeadline = () =>
+		Date.now() >= (nextTemporaryGrantExpiry.get(db) ?? Infinity)
+	let [due, value] = await Promise.all([anyTemporaryGrantDue(db), read()])
+	if (!due && !pastDeadline()) return value
+	for (let attempt = 0; attempt < 3; attempt += 1) {
+		await settleExpiredTemporaryGrantsForOrg(db, orgId)
+		// Another org's due grant is not this read's to wait for.
+		;[, value] = await Promise.all([anyTemporaryGrantDue(db), read()])
+		if (!pastDeadline()) return value
+	}
+	throw new Error('Temporary access is still expiring. Try again.')
 }
 
 /** The scheduled sweep: settles due grants across every org, oldest first. */

@@ -29,6 +29,7 @@ import {
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { settleExpiredTemporaryGrantsForOrg } from '#worker/credentials/temporary-grants.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
 import type { SaveSecretCredential } from '#worker/secrets/service.ts'
 import type { secretScopeValues } from '#worker/secrets/types.ts'
@@ -126,6 +127,10 @@ export async function planOptInCredentialFields(
 	const orgId = requireMcpRequest(ctx.callerContext).org.id
 	const { inject, placement } = input.input
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
+	// An expired part must not count as already allowed.
+	if (touchesSecurityFields) {
+		await settleExpiredTemporaryGrantsForOrg(ctx.env.APP_DB, orgId)
+	}
 	const existing = touchesSecurityFields
 		? await readStoredCredentialPlacement({
 				db: ctx.env.APP_DB,

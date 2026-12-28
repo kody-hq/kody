@@ -1398,6 +1398,7 @@ async function handleApprovalAction(input: {
 				const updates: Array<{
 					name: string
 					allowedPackages: Array<string>
+					previousPackages: Array<string>
 				}> = []
 				for (const name of approval.names) {
 					const secret = byName.get(name)
@@ -1411,6 +1412,7 @@ async function handleApprovalAction(input: {
 						allowedPackages: Array.from(
 							new Set([...secret.allowedPackages, approval.packageId]),
 						),
+						previousPackages: secret.allowedPackages,
 					})
 				}
 				if (missingNames.length === approval.names.length) {

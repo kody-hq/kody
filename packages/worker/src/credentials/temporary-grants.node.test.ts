@@ -30,7 +30,9 @@ import {
 	findSecret,
 	setSecretAllowedHosts,
 	setSecretAllowedPackages,
+	setSecretsAllowedPackages,
 } from '#worker/secrets/service.ts'
+import { updateCredentialFields } from './credential-fields.ts'
 import { resolveEffectiveFillPlacement } from './fill-placement-enforcement.ts'
 import { readFillPlacementOptIn } from './fill-placement-opt-ins.ts'
 import {
@@ -683,4 +685,53 @@ test('overlapping temporary packages on a connected account still expire back to
 		usageMode: 'any',
 		allowedPackageIds: [],
 	})
+})
+
+test('an approval built from a list read before expiry does not bring the package back', async () => {
+	const t = await setup()
+	await setSecretAllowedPackages({
+		env: t.env,
+		userId: t.orgId,
+		name: 'apiKey',
+		scope: 'user',
+		allowedPackages: ['pkg-temp'],
+		audit: null,
+		temporary: { expiresAt: inOneHour() },
+	})
+	const read = (await t.find()).allowedPackages
+	await t.expireAll()
+	await expect(
+		setSecretsAllowedPackages({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			audit: null,
+			updates: [
+				{
+					name: 'apiKey',
+					allowedPackages: [...read, 'pkg-new'],
+					previousPackages: read,
+				},
+			],
+		}),
+	).rejects.toThrow('Credential changed')
+	expect((await t.find()).allowedPackages).toEqual([])
+})
+
+test('an update checked against a placement that has since expired is refused', async () => {
+	const t = await setup()
+	await t.placement({ headers: true, body: true }, inOneHour())
+	const checked = (await t.find()).placement
+	await t.expireAll()
+	await expect(
+		updateCredentialFields({
+			db: t.db,
+			orgId: t.orgId,
+			credentialId: t.credentialId,
+			update: { placement: checked },
+			audit: null,
+			expectedPlacement: checked,
+		}),
+	).rejects.toThrow('Credential changed')
+	expect((await t.find()).placement).toEqual({ headers: true })
 })

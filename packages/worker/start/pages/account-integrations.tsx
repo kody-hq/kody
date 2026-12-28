@@ -134,8 +134,20 @@ export function AccountIntegrationsPage({
 		new Map<string, IntegrationUsageDraft>(),
 	)
 	const [usageSavingName, setUsageSavingName] = useState<string | null>(null)
-	const [approvalExpiration, setApprovalExpiration] =
-		useState(noTemporaryChange)
+	// The draft belongs to one approval: a new target starts without one.
+	const approvalTarget = approval
+		? `${approval.name}\n${approval.packageId}`
+		: null
+	const [approvalDraft, setApprovalDraft] = useState({
+		target: approvalTarget,
+		draft: noTemporaryChange,
+	})
+	const approvalExpiration =
+		approvalDraft.target === approvalTarget
+			? approvalDraft.draft
+			: noTemporaryChange
+	const setApprovalExpiration = (draft: typeof noTemporaryChange) =>
+		setApprovalDraft({ target: approvalTarget, draft })
 	const [approvalExpirationError, setApprovalExpirationError] = useState<
 		string | null
 	>(null)

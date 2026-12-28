@@ -331,6 +331,11 @@ export async function updateCredentialFields(input: {
 	 * for a secret's placement.
 	 */
 	temporary?: TemporaryChange | null
+	/**
+	 * The placement the caller's widening check ran against. The update is
+	 * refused when the stored placement no longer matches it.
+	 */
+	expectedPlacement?: CredentialFillPlacement | null
 }): Promise<CredentialFields> {
 	const credential = await getOrgCredential(
 		input.db,
@@ -372,6 +377,12 @@ export async function updateCredentialFields(input: {
 		await settleExpiredTemporaryGrants(input.db, [credential.id])
 	}
 	const before = await readFields(input.db, credential)
+	if (
+		input.expectedPlacement !== undefined &&
+		JSON.stringify(before.placement) !== JSON.stringify(input.expectedPlacement)
+	) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
 	const provider =
 		input.update.provider === undefined
 			? before.provider
