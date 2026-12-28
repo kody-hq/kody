@@ -1,4 +1,8 @@
 import { loadBuiltinCapabilityDetail } from './builtin-domains.ts'
+import {
+	capabilityIdentityText,
+	scoreIndexedCapabilities,
+} from './capability-token-index.ts'
 import type { CapabilitySpec } from './types.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
@@ -49,10 +53,6 @@ export function buildCapabilityEmbedText(spec: CapabilitySpec): string {
 		.slice(0, 8_000)
 }
 
-function capabilityIdentityText(spec: CapabilitySpec) {
-	return `${spec.name}\n${spec.domain}`
-}
-
 function capabilityLexicalScore(
 	query: string,
 	identityQuery: string,
@@ -70,6 +70,7 @@ function capabilityLexicalScore(
 	return Math.min(1, documentScore + identityScore)
 }
 
+/** Per-document scoring for registries the public token index cannot cover. */
 function scoreEachCapability(
 	query: string,
 	specs: ReadonlyArray<CapabilitySpec>,
@@ -181,7 +182,12 @@ export async function searchCapabilities(input: {
 	const specs = input.specs
 	const ids = Object.keys(specs)
 	const specList = ids.map((id) => specs[id]!)
-	const lexicalScores = scoreEachCapability(q, specList)
+	const lexicalScores =
+		scoreIndexedCapabilities({
+			query: q,
+			specs: specList,
+			documentText: buildCapabilityEmbedText,
+		}) ?? scoreEachCapability(q, specList)
 	const lexicalScoreById = Object.fromEntries(
 		ids.map((id, index) => [id, lexicalScores[index]!] as const),
 	)
