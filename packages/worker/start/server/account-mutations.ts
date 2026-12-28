@@ -1,3 +1,4 @@
+import { temporaryExpiresAtSchema } from '#universal/temporary-change.ts'
 import {
 	saveSecretSchema,
 	deleteSecretSchema,
@@ -62,6 +63,7 @@ export const saveSecretAccess = createServerFn({ method: 'POST' })
 			credentialId: z.string().min(1),
 			name: z.string().trim().min(1),
 			allowedPackages: z.array(z.string().trim().min(1)),
+			expiresAt: temporaryExpiresAtSchema,
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -168,7 +170,9 @@ export const disconnectSecret = createServerFn({ method: 'POST' })
 	})
 
 export const approveSecretAccess = createServerFn({ method: 'POST' })
-	.validator(secretMutationScope)
+	.validator(
+		secretMutationScope.extend({ expiresAt: temporaryExpiresAtSchema }),
+	)
 	.handler(async ({ data }) => {
 		const [
 			{ withWebsiteMutation },

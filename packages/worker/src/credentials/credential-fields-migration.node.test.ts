@@ -129,6 +129,12 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 	]) {
 		sqlite.exec(readFileSync(new URL(migration, migrationsDirectory), 'utf8'))
 	}
+	// Reading a connection settles its expired temporary grants first.
+	sqlite.exec(
+		`CREATE TABLE credential_temporary_grants (
+			credential_id TEXT NOT NULL, expires_at TEXT NOT NULL, ended_at TEXT
+		)`,
+	)
 	const db = createD1FromSqlite(sqlite)
 	const row: Parameters<typeof upsertIntegrationConnection>[0]['row'] = {
 		user_id: 'org-a',
