@@ -133,7 +133,7 @@ async function loadMappedDepManifest(
 	if (!depRoot) return undefined
 	try {
 		await access(join(depRoot, 'package.json'))
-		return await loadPackageManifest(depRoot)
+		return await loadPackageManifest(depRoot, { ignoreAppSelection: true })
 	} catch {
 		throw new LocalPackageGraphError(
 			`Local dep ${JSON.stringify(packageName)} points at ${JSON.stringify(depRoot)} but no package.json was found.`,

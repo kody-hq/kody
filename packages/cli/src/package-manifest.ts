@@ -87,6 +87,8 @@ export type KodyPackageManifest = {
 
 export async function loadPackageManifest(
 	cwd: string = process.cwd(),
+	/** `KODY_APP` names an app of the package being served, not of its deps. */
+	options: { ignoreAppSelection?: boolean } = {},
 ): Promise<KodyPackageManifest> {
 	const foundPackageJsonPath = await findPackageJson(cwd)
 	// Match bundler and watcher paths when the working directory is a symlink.
@@ -124,7 +126,13 @@ export async function loadPackageManifest(
 				: name || 'local-package'
 
 	const exportsField = normalizeExports(pkg.exports)
-	const selectedApp = selectAuthoredApp(kody.app, packageJsonPath)
+	const selectedApp = selectAuthoredApp(
+		kody.app,
+		packageJsonPath,
+		options.ignoreAppSelection
+			? undefined
+			: process.env[packageAppSelectionEnvName]?.trim(),
+	)
 	const app = parseApp(selectedApp?.definition, packageJsonPath)
 	const dev = parseDev(kody.dev, packageJsonPath)
 	const jobs = parseJobs(kody.jobs, packageJsonPath)
@@ -210,13 +218,16 @@ const packageAppSelectionEnvName = 'KODY_APP'
  * The one app local commands serve. `kody.app` is one app definition or a
  * hash of app id to definition; with a hash, `KODY_APP` picks the app; the default is the `default` app.
  */
-function selectAuthoredApp(raw: unknown, where: string) {
+function selectAuthoredApp(
+	raw: unknown,
+	where: string,
+	requested: string | undefined,
+) {
 	const serverApps = listAuthoredPackageAppDefinitions(raw).filter(
 		({ definition }) => definition.type !== 'mcp',
 	)
 	if (serverApps.length === 0) return null
 	const appIds = serverApps.map(({ appId }) => appId)
-	const requested = process.env[packageAppSelectionEnvName]?.trim()
 	const selected = requested
 		? serverApps.find(({ appId }) => appId === requested)
 		: serverApps.find(({ appId }) => appId === packageAppDefaultId)
