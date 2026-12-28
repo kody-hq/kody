@@ -322,9 +322,8 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   `kody.*`; search detail returns the accessor. A tool missing from the saved
   list triggers one re-read (connected servers only), then fails with the
   refreshed list. The older direct call
-  `kody.mcp["<server-name>"].<tool>(input)` is still accepted. Remove when:
-  codemod `0023-mcp-tools-namespace` scans report no saved package calling a
-  tool directly.
+  `kody.mcp["<server-name>"].<tool>(input)` throws an error naming the `$tools`
+  form.
 - **Package-local CLI hops** send `{ packageBinding }` so the call acts as that
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →

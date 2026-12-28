@@ -316,11 +316,10 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 		'$changes',
 		'$tasks',
 		'$events',
-		'set_pin',
 	])
-	// The direct call still works until saved packages use $tools.
-	const direct = home as unknown as Record<string, (args?: unknown) => unknown>
-	await expect(direct.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
+	expect(() => (home as unknown as Record<string, unknown>).set_pin).toThrow(
+		'Call MCP server tools through $tools: kody.mcp["home"].$tools["set_pin"](args).',
+	)
 
 	// Disconnected servers still enumerate advertised tools but never dispatch.
 	const disconnected = createMcpProxy(

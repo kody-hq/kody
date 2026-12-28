@@ -774,33 +774,26 @@ export function createKodyRemoteProxy(input: {
 		connector: ConnectorEntry,
 		connectorName: string,
 	) =>
-		createReflectingProxy(
-			[
-				...kodyMcpServerNamespaceNames,
-				...connector.capabilities.map((capability) => capability.name),
-			],
-			(name): unknown => {
-				if (name === '$tools') return createToolsProxy(connector, connectorName)
-				// The direct call kody.mcp[server].tool(args) from before $tools.
-				// Remove when: package codemod 0023-mcp-tools-namespace scans show
-				// no saved package calls a tool directly.
-				if (!name.startsWith('$')) {
-					return getRemoteTool(connector, connectorName, name)
-				}
-				const namespace = (
-					createKodyMcpServerNamespaces(operate(connectorName)) as Record<
-						string,
-						unknown
-					>
-				)[name]
-				if (!namespace) {
-					throw new Error(
-						`Unknown ${entityLabel} namespace "${name}". Available: ${formatNames([...kodyMcpServerNamespaceNames])}.`,
-					)
-				}
-				return namespace
-			},
-		)
+		createReflectingProxy([...kodyMcpServerNamespaceNames], (name): unknown => {
+			if (name === '$tools') return createToolsProxy(connector, connectorName)
+			if (!name.startsWith('$')) {
+				throw new Error(
+					`Call ${entityLabel} tools through $tools: kody.mcp[${JSON.stringify(connectorName)}].$tools[${JSON.stringify(name)}](args).`,
+				)
+			}
+			const namespace = (
+				createKodyMcpServerNamespaces(operate(connectorName)) as Record<
+					string,
+					unknown
+				>
+			)[name]
+			if (!namespace) {
+				throw new Error(
+					`Unknown ${entityLabel} namespace "${name}". Available: ${formatNames([...kodyMcpServerNamespaceNames])}.`,
+				)
+			}
+			return namespace
+		})
 
 	return createReflectingProxy([...connectors.keys()], (connectorName) => {
 		const connector = connectors.get(connectorName)

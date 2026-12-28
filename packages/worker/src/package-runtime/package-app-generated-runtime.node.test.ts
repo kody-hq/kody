@@ -314,16 +314,15 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 		undefined,
 	)
 	// Get stays open even when ownKeys is empty (Node destructure uses Get).
-	// The direct call still works until saved packages use $tools; the
-	// other namespaces are not available in an app.
-	await expect(
-		(
-			withoutNames.mcp as unknown as Record<
-				string,
-				Record<string, (args: unknown) => unknown>
-			>
-		)['home']?.set_pin?.({ pin: '1234' }),
-	).resolves.toEqual({ ok: true })
+	// Only $tools is available in an app.
+	expect(
+		() =>
+			(withoutNames.mcp as unknown as Record<string, Record<string, unknown>>)[
+				'home'
+			]?.set_pin,
+	).toThrow(
+		'Call MCP server tools through $tools: kody.mcp["home"].$tools["set_pin"](args).',
+	)
 	expect(
 		() =>
 			(withoutNames.mcp as unknown as Record<string, Record<string, unknown>>)[
@@ -353,7 +352,7 @@ test('package app kody.mcp supports calls, advertises connected servers, and ded
 	}
 
 	expect(calls).toEqual(
-		['1234', '1234', '9', '2', '3'].map((pin) => ({
+		['1234', '9', '2', '3'].map((pin) => ({
 			name: 'mcp:home:set_pin',
 			args: { pin },
 			visitTicket: null,

@@ -173,20 +173,3 @@ test('0017 findings never carry names from the package', async () => {
 		).changed,
 	).toBe(false)
 })
-
-test('0017 reads the direct MCP tool call the same as $tools', async () => {
-	const source = (call: string) =>
-		[
-			"import { kody } from 'kody:runtime'",
-			'export default async function fetch() {',
-			`\treturn await ${call}({})`,
-			'}',
-		].join('\n')
-	const declared = { app: { ...app, capabilities: ['mcp:github:listIssues'] } }
-	expect(
-		await patterns(declared, source('kody.mcp.github.$tools.listIssues')),
-	).toEqual([])
-	expect(
-		await patterns(declared, source('kody.mcp.github.listIssues')),
-	).toEqual([])
-})
