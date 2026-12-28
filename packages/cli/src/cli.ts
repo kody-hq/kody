@@ -2693,9 +2693,14 @@ async function dispatch(
 				abortOnInterrupt,
 				followPackageRun,
 				formatPackageRunProgress,
-				PackageRunFailedError,
 				readDispatchedWorkflowId,
+				reconcilePublishRunFailure,
 			} = await import('./package-run.js')
+			let trackedPackageId =
+				typeof publishTarget.package_id === 'string' && publishTarget.package_id
+					? publishTarget.package_id
+					: null
+			let trackedCommit: string | null = null
 			// Publish always runs as a durable workflow: a publish call is
 			// followed to the run's end, so its answer is the final result
 			// (the build-here offer after a compute limit reads it too).
@@ -2705,7 +2710,31 @@ async function dispatch(
 				operationParams,
 			) => {
 				const dispatched = await call(operationId, operationParams)
+				if (
+					operationId === 'packagePublishBuildCreate' &&
+					dispatched &&
+					typeof dispatched === 'object'
+				) {
+					const created = dispatched as {
+						package_id?: unknown
+						commit?: unknown
+					}
+					if (typeof created.package_id === 'string' && created.package_id) {
+						trackedPackageId = created.package_id
+					}
+					if (typeof created.commit === 'string' && created.commit) {
+						trackedCommit = created.commit
+					}
+					return dispatched
+				}
 				if (operationId !== 'packagePublishExternalPush') return dispatched
+				if (
+					!trackedPackageId &&
+					typeof operationParams.package_id === 'string' &&
+					operationParams.package_id
+				) {
+					trackedPackageId = operationParams.package_id
+				}
 				const publishWorkflowId = readDispatchedWorkflowId(dispatched)
 				if (!publishWorkflowId) return dispatched
 				writeErr(
@@ -2725,17 +2754,37 @@ async function dispatch(
 							),
 					})
 				} catch (error) {
-					if (!(error instanceof PackageRunFailedError)) throw error
-					// A run Kody itself failed stores no result: report its
-					// last error.
-					return {
-						status: 'failed',
-						workflow_id: error.workflowId,
-						run_status: error.runStatus,
-						message: error.reason,
-						retryable: error.retryHint !== null,
-						retry_hint: error.retryHint,
-					}
+					const hasAssetChanges = Boolean(
+						operationParams.assets_build_id ||
+						operationParams.assets_manifest_digest,
+					)
+					const reconciled = await reconcilePublishRunFailure({
+						error,
+						workflowId: publishWorkflowId,
+						packageId: trackedPackageId,
+						intendedCommit: trackedCommit,
+						hasAssetChanges,
+						readPackageState: async (packageId) => {
+							const pkg = await call('packageGet', { package_id: packageId })
+							if (!pkg || typeof pkg !== 'object') return null
+							const record = pkg as {
+								published_commit?: unknown
+								serving_commit?: unknown
+							}
+							return {
+								published_commit:
+									typeof record.published_commit === 'string'
+										? record.published_commit
+										: null,
+								serving_commit:
+									typeof record.serving_commit === 'string'
+										? record.serving_commit
+										: null,
+							}
+						},
+					})
+					if (reconciled) return reconciled
+					throw error
 				} finally {
 					interrupt.dispose()
 				}
@@ -2762,6 +2811,17 @@ async function dispatch(
 					: null
 			if (typeof unmappableNotice === 'string' && unmappableNotice) {
 				writeErr(`Notice: ${unmappableNotice}\n`)
+			}
+			const partialFollowUpNotice =
+				result &&
+				typeof result === 'object' &&
+				(result as { partial_follow_up?: unknown }).partial_follow_up ===
+					true &&
+				typeof (result as { message?: unknown }).message === 'string'
+					? (result as { message: string }).message
+					: null
+			if (partialFollowUpNotice) {
+				writeErr(`Notice: ${partialFollowUpNotice}\n`)
 			}
 			const code = publishCliExitCode(result)
 			const deduplication = publishDeduplicationMessage(result)
