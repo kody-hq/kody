@@ -11,6 +11,7 @@ type CapabilityTokenIndex = {
 
 type PublicCatalog = {
 	specs: ReadonlyArray<CapabilitySpec>
+	documentText: (spec: CapabilitySpec) => string
 	index: CapabilityTokenIndex | null
 }
 
@@ -33,10 +34,11 @@ const publicSpecs = new WeakMap<
  */
 export function registerPublicCapabilitySpecs(
 	specsByName: Readonly<Record<string, CapabilitySpec>>,
+	documentText: (spec: CapabilitySpec) => string,
 ) {
 	const specs = Object.values(specsByName)
 	if (specs.length > maxCatalogSpecs) return
-	const catalog: PublicCatalog = { specs, index: null }
+	const catalog: PublicCatalog = { specs, documentText, index: null }
 	for (const [id, spec] of specs.entries()) {
 		Object.freeze(spec.keywords)
 		Object.freeze(spec.inputFields)
@@ -49,10 +51,10 @@ export function capabilityIdentityText(spec: CapabilitySpec) {
 	return `${spec.name}\n${spec.domain}`
 }
 
-function buildIndex(
-	specs: ReadonlyArray<CapabilitySpec>,
-	documentText: (spec: CapabilitySpec) => string,
-): CapabilityTokenIndex {
+function buildIndex({
+	specs,
+	documentText,
+}: PublicCatalog): CapabilityTokenIndex {
 	const postingsByToken = new Map<string, Array<number>>()
 	let size = 0
 	const add = (text: string, posting: number) => {
@@ -87,7 +89,6 @@ function buildIndex(
 export function scoreIndexedCapabilities(input: {
 	query: string
 	specs: ReadonlyArray<CapabilitySpec>
-	documentText: (spec: CapabilitySpec) => string
 }): Array<number> | null {
 	const { specs } = input
 	const catalog = specs[0] && publicSpecs.get(specs[0])?.catalog
@@ -98,7 +99,7 @@ export function scoreIndexedCapabilities(input: {
 		if (entry?.catalog !== catalog || slotById[entry.id] !== -1) return null
 		slotById[entry.id] = slot
 	}
-	catalog.index ??= buildIndex(catalog.specs, input.documentText)
+	catalog.index ??= buildIndex(catalog)
 	const { dictionary, postings } = catalog.index
 
 	const queryTokens = tokenizeSearchText(input.query)

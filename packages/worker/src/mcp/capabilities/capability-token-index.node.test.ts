@@ -28,7 +28,6 @@ function indexedScores(query: string, specs: Specs) {
 	return scoreIndexedCapabilities({
 		query,
 		specs: Object.values(specs),
-		documentText: buildCapabilityEmbedText,
 	})
 }
 
@@ -104,7 +103,7 @@ test('a hidden capability does not change identity normalization or scores', () 
 		alphaRead: spec('alphaRead'),
 		betaWrite: spec('betaWrite'),
 	}
-	registerPublicCapabilitySpecs(specs)
+	registerPublicCapabilitySpecs(specs, buildCapabilityEmbedText)
 
 	// 'alpha' and 'write' are both identity terms when both are visible.
 	expect(indexedScores('alpha write', specs)).toEqual([1, 1])
@@ -123,7 +122,7 @@ test('anything other than distinct records of one public registry is not indexed
 	const admin = await getStaticCapabilityIndexRegistry({ includeAdmin: true })
 	const [name, first] = Object.entries(capabilitySpecs)[0]!
 	const other = { gammaList: spec('gammaList') }
-	registerPublicCapabilitySpecs(other)
+	registerPublicCapabilitySpecs(other, buildCapabilityEmbedText)
 
 	const unindexed: Record<string, Specs> = {
 		empty: {},

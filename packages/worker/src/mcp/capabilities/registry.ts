@@ -22,6 +22,7 @@ import {
 	loadBuiltinDomainIndex,
 	loadBuiltinDomains,
 } from './builtin-domains.ts'
+import { buildCapabilityEmbedText } from './capability-search.ts'
 import { registerPublicCapabilitySpecs } from './capability-token-index.ts'
 import { synthesizeMcpServerToolDomain } from './mcp-server/index.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -50,7 +51,10 @@ const getNonAdminStaticIndexRegistry: () => Promise<BuiltCapabilityRegistry> =
 	isolateMemo(() =>
 		loadBuiltinDomainIndex({ includeAdmin: false }).then((domains) => {
 			const registry = buildCapabilityRegistryFromIndex(domains)
-			registerPublicCapabilitySpecs(registry.capabilitySpecs)
+			registerPublicCapabilitySpecs(
+				registry.capabilitySpecs,
+				buildCapabilityEmbedText,
+			)
 			return registry
 		}),
 	)

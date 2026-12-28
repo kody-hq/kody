@@ -186,7 +186,6 @@ export async function searchCapabilities(input: {
 		scoreIndexedCapabilities({
 			query: q,
 			specs: specList,
-			documentText: buildCapabilityEmbedText,
 		}) ?? scoreEachCapability(q, specList)
 	const lexicalScoreById = Object.fromEntries(
 		ids.map((id, index) => [id, lexicalScores[index]!] as const),
