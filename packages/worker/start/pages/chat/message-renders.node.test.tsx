@@ -13,6 +13,8 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from '../chat.tsx'
+import { messageText } from './mentions.tsx'
+import { PreviewCard } from './link-card.tsx'
 import { useSameEntries } from './shared.tsx'
 import {
 	chatChangeFields,
@@ -477,4 +479,42 @@ test('a lookup with the same entries is kept, and any other lookup is passed on 
 		expect([...lookup].toSorted()).toStrictEqual([...next].toSorted())
 		previous = lookup
 	}
+})
+
+test('desktop chat keeps local links in the current window', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+	const container = document.createElement('div')
+	const root = createRoot(container)
+	onTestFinished(() => {
+		act(() => root.unmount())
+		vi.unstubAllGlobals()
+	})
+	const file = window.location.origin + '/@team/-/files?file=123#details'
+	const external = 'https://example.org/docs'
+	const page = window.location.origin + '/docs'
+	async function targets() {
+		await act(async () =>
+			root.render(
+				<>
+					{messageText(file + ' ' + external)}
+					<PreviewCard href={page} target={{ kind: 'web', url: page }} />
+				</>,
+			),
+		)
+		return Array.from(container.querySelectorAll('a'), (a) => [
+			a.href,
+			a.target,
+		])
+	}
+	expect(await targets()).toEqual([
+		[file, '_blank'],
+		[external, '_blank'],
+		[page, '_blank'],
+	])
+	vi.stubGlobal('kodyDesktop', { version: 1 })
+	expect(await targets()).toEqual([
+		[file, '_self'],
+		[external, '_blank'],
+		[page, '_self'],
+	])
 })
