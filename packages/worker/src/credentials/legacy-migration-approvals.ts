@@ -6,6 +6,7 @@ import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
 } from '#worker/orgs/org-audit-outbox.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
 	findExactServingRollback,
@@ -277,14 +278,22 @@ export async function planServingLegacyMigrationApprovals(input: {
 		nextCommit: commit,
 		files: next.files,
 	})
-	if (rollback.kind === 'unavailable') {
+	if (rollback.kind === 'unavailable' || rollback.kind === 'unverifiable') {
 		const { files } = packageSourceFiles({
 			source: nextSource,
 			files: next.files,
 		})
 		const scan = await scanLegacyPlaceholderSites(files)
-		if (!scan.complete || scan.sites.size > 0)
-			throw new Error('Could not verify legacy credential rollback history.')
+		if (!scan.complete || scan.sites.size > 0) {
+			if (rollback.kind === 'unavailable')
+				throw new Error(
+					'Could not verify legacy credential rollback history.',
+					{ cause: rollback.error },
+				)
+			throw new UserCodeError(
+				'This publish restores the previously serving source, but the current serving source could not be compared for legacy credential use, so the current version keeps serving. Replace legacy {{secret:...}} placeholders with credential(key), fix any module that does not parse, and publish again. Run adminPackageCodemodDryRun to review a migration.',
+			)
+		}
 	}
 	const db = env.APP_DB
 	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
