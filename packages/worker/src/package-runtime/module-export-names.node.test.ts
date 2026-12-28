@@ -165,7 +165,8 @@ test('streams plain JS export discovery for declarations, re-exports, and >= 2 M
 	parts.push(
 		'export async function run() {}\n',
 		'export class Room {}\n',
-		'export const { a, b: [c, ...rest] } = { a: 1, b: [2, 3] }\n',
+		'const computedKey = "k", otherKey = "o";\n',
+		'export const { a, [computedKey]: fromComputed, [otherKey]: { nested }, b: [c, ...rest] } = { a: 1, k: 2, o: { nested: 3 }, b: [4, 5] }\n',
 		'export * as ns from "./ns.js"\n',
 		'export * from "./extra.js"\n',
 		'const hidden = 1; export { hidden as renamed, hidden as default }\n',
@@ -183,5 +184,16 @@ test('streams plain JS export discovery for declarations, re-exports, and >= 2 M
 			},
 			modulePath: 'artifact/index.js',
 		}),
-	).toEqual(['Room', 'a', 'c', 'fromExtra', 'ns', 'renamed', 'rest', 'run'])
+	).toEqual([
+		'Room',
+		'a',
+		'c',
+		'fromComputed',
+		'fromExtra',
+		'nested',
+		'ns',
+		'renamed',
+		'rest',
+		'run',
+	])
 })

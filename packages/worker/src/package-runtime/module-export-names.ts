@@ -221,6 +221,17 @@ async function collectPlainJavaScriptOwnExports(source: string): Promise<{
 			while (tok.type.label !== '}' && tok.type.label !== 'eof') {
 				if (tok.type.label === '...') {
 					consumePatternNames(next())
+				} else if (tok.type.label === '[') {
+					skipExpressionUntil(']')
+					if (peek(0).type.label === ']') next()
+					if (peek(0).type.label === ':') {
+						next()
+						consumePatternNames(next())
+					}
+					if (peek(0).type.label === '=') {
+						next()
+						skipExpressionUntil(',', '}')
+					}
 				} else {
 					const afterKey = peek(0)
 					if (afterKey.type.label === ':') {
