@@ -121,6 +121,8 @@ console. Apps that share nothing belong in separate packages.
 - **Per app**: `entry`, `client`, `assets`, `capabilities`, and every other
   `kody.app` field. Each app is built to its own bundle and can call only what
   its own `capabilities` list.
+- **Shared client entry**: apps may point `client` at the same file. It is built
+  once, so those apps must declare the same `client.externals`.
 - **URLs**: `https://{app}--{package}--{username}.kody.run/` for a named app.
   The `default` app keeps `https://{package}--{username}.kody.run/`.
 - **Address** a named app as `@org/package@app` in `appFetch`, `appOpenLink`,
