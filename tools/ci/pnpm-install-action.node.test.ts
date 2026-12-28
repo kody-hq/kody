@@ -32,6 +32,9 @@ test('CI provisions Corepack outside the workspace and resolves pnpm from the wo
 		'cd "$GITHUB_WORKSPACE" && "$bin_dir/pnpm" --version',
 	)
 	expect(setup?.run).toContain('>> "$GITHUB_PATH"')
+	expect(setup?.run).toContain(
+		'echo "PNPM_HOME=$(node -p \'require("node:path").join(require("node:os").homedir(), "setup-pnpm", "node_modules", ".bin")\')" >> "$GITHUB_ENV"',
+	)
 	expect(
 		steps.some((step) => step.uses?.startsWith('pnpm/action-setup@')),
 	).toBe(false)
@@ -49,11 +52,15 @@ test('CI gates only the store cache and always installs the frozen lockfile', ()
 	const save = steps.at(-1)
 	expect(mode?.run).toContain('[ "${VALIDATE_NO_CACHE:-false}" != true ]')
 	expect(store?.run).toContain('pnpm store path --silent')
+	expect(store?.run).toContain("arch=$(node -p 'process.arch')")
 	expect(store?.if).toBe("steps.mode.outputs.cache == 'true'")
 	expect(cache?.if).toBe(store?.if)
 	expect(cache?.id).toBe('restore')
 	expect(cache?.with?.path).toBe('${{ steps.store.outputs.path }}')
 	expect(cache?.with?.key).toContain("hashFiles('pnpm-lock.yaml')")
+	const prefix = 'pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-'
+	expect(cache?.with?.key).toBe(prefix + "${{ hashFiles('pnpm-lock.yaml') }}")
+	expect(cache?.with?.['restore-keys']?.trim()).toBe(prefix)
 	expect(install?.if).toBeUndefined()
 	expect(install?.run).toContain('pnpm install --frozen-lockfile')
 	expect(install?.run).toContain('node tools/ci/pnpm-install-with-retry.ts')

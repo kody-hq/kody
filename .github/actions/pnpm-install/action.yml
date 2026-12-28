@@ -47,12 +47,16 @@ runs:
         bin_dir="$PWD/pnpm-bootstrap/node_modules/.bin"
         (cd "$GITHUB_WORKSPACE" && "$bin_dir/pnpm" --version)
         node -p 'require("node:path").resolve("pnpm-bootstrap", "node_modules", ".bin")' >> "$GITHUB_PATH"
+        # The cache version includes the store path used by pnpm/action-setup.
+        echo "PNPM_HOME=$(node -p 'require("node:path").join(require("node:os").homedir(), "setup-pnpm", "node_modules", ".bin")')" >> "$GITHUB_ENV"
 
     - name: Locate pnpm store
       if: steps.mode.outputs.cache == 'true'
       id: store
       shell: bash
-      run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
 
     - name: Restore pnpm store
       if: steps.mode.outputs.cache == 'true'
@@ -61,10 +65,10 @@ runs:
       with:
         path: ${{ steps.store.outputs.path }}
         key:
-          pnpm-cache-${{ runner.os }}-${{ runner.arch }}-${{
+          pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{
           hashFiles('pnpm-lock.yaml') }}
         restore-keys: |
-          pnpm-cache-${{ runner.os }}-${{ runner.arch }}-
+          pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-
 
     - name: 📥 pnpm install
       shell: bash
