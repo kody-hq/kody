@@ -81,6 +81,16 @@ declare module '@tanstack/router-core' {
 		}
 	}
 }
+/**
+ * Whether a path is a section's own page (`/@acme/-/jobs`, `/account/billing`)
+ * and not a screen opened from one (`/@acme/-/jobs/123`).
+ */
+export function isSectionRoot(pathname: string) {
+	const segments = pathname.split('/').filter(Boolean)
+	if (!segments[0]?.startsWith('@')) return segments.length <= 2
+	// `/@acme` is the profile; `/@acme/package` and below are one package.
+	return segments[1] === '-' ? segments.length <= 3 : segments.length === 1
+}
 export function pageNavigationForMatches(
 	matches: ReadonlyArray<{
 		staticData: {

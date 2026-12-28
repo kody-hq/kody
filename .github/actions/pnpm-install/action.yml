@@ -14,6 +14,10 @@ inputs:
       when VALIDATE_NO_CACHE is true.
     required: false
     default: 'true'
+  production:
+    description: Keep the production store separate from validation jobs.
+    required: false
+    default: 'false'
   retry:
     description: >-
       Run pnpm install through tools/ci/pnpm-install-with-retry.ts so registry
@@ -61,7 +65,7 @@ runs:
         echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
 
     - name: Restore pnpm store
-      if: steps.mode.outputs.cache == 'true'
+      if: steps.mode.outputs.cache == 'true' && inputs.production != 'true'
       id: restore
       uses: actions/cache/restore@v5.0.3
       with:
@@ -71,6 +75,18 @@ runs:
           hashFiles('pnpm-lock.yaml') }}
         restore-keys: |
           pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+
+    # Deploys use a separate key and never fall back to a validation store.
+    - name: Restore production pnpm store
+      if: steps.mode.outputs.cache == 'true' && inputs.production == 'true'
+      id: restore-production
+      uses: actions/cache/restore@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key:
+          production-v1-pnpm-${{ runner.os }}-${{ runner.arch }}-${{
+          hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+          'patches/**') }}
 
     - name: 📥 pnpm install
       shell: bash
@@ -89,9 +105,18 @@ runs:
 
     - name: Save pnpm store
       if:
-        steps.mode.outputs.cache == 'true' && steps.restore.outputs.cache-hit !=
-        'true'
+        steps.restore.outputs.cache-primary-key != '' &&
+        steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v5.0.3
       with:
         path: ${{ steps.store.outputs.path }}
         key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    - name: Save production pnpm store
+      if:
+        steps.restore-production.outputs.cache-primary-key != '' &&
+        steps.restore-production.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ steps.restore-production.outputs.cache-primary-key }}

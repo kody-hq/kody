@@ -163,6 +163,7 @@ test('inbox rows can be triaged from the keyboard alone', async ({
 	// The menu opens on the focused row, and its row stays current afterwards.
 	await page.keyboard.press('.')
 	await expect(menu).toBeVisible()
+	await expect(menu).toBeFocused()
 	await page.keyboard.press('Escape')
 	await expect(menu).toBeHidden()
 	await expect(

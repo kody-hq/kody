@@ -24,12 +24,22 @@ export function createR2CacheStore(bucket: R2Bucket): NxCacheStore {
 				size: object.size,
 			} satisfies NxCacheObject
 		},
-		async putIfAbsent(hash, body) {
+		async putIfAbsent(hash, body, sha256) {
 			const key = cacheObjectKey(hash)
-			const result = await bucket.put(key, body, {
-				onlyIf: { etagDoesNotMatch: '*' },
-				httpMetadata: { contentType: 'application/octet-stream' },
-			})
+			let result
+			try {
+				// R2 checks the signed digest as part of the conditional write.
+				// Never buffer a 100 MB artifact in the Worker to check it.
+				result = await bucket.put(key, body, {
+					onlyIf: { etagDoesNotMatch: '*' },
+					httpMetadata: { contentType: 'application/octet-stream' },
+					...(sha256 && { sha256 }),
+				})
+			} catch (error) {
+				if (sha256 && error instanceof Error && /\b10037\b/.test(error.message))
+					return 'mismatch'
+				throw error
+			}
 			if (result === null || isOnlyIfFailed(result)) return 'exists'
 			return 'created'
 		},

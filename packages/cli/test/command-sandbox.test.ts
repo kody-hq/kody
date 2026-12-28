@@ -42,6 +42,54 @@ const onMac = process.platform === 'darwin'
 const posixOnly = { skip: process.platform === 'win32' && 'POSIX only' }
 const macOnly = { skip: !onMac && 'Seatbelt is macOS only' }
 
+test(
+	'the CI shadow command has a private Linux loopback and a read-only source checkout',
+	posixOnly,
+	async () => {
+		const spec = parseMachineCommandDefinition(
+			JSON.parse(
+				readFileSync(
+					new URL('../../../tools/ci/kody-ci-shadow.json', import.meta.url),
+					'utf8',
+				),
+			),
+		)
+		assert.ok(spec.sandbox && spec.cwd && spec.background)
+		assert.deepEqual(spec.exec, [
+			'node',
+			'/srv/kody/tools/ci/check-provider.ts',
+			'run',
+		])
+		const sandbox = await planSandbox({
+			kind: 'bubblewrap',
+			declaration: spec.sandbox,
+			cwd: spec.cwd,
+			programPaths: spec.exec,
+			tmp: '/work/temp/test',
+			tmpRoot: '/work/temp',
+			home: '/home/ci',
+			platform: 'linux',
+		})
+		assert.deepEqual(sandbox.writable, ['/work/temp/test', '/srv/kody-ci'])
+		assert.equal(sandbox.network.mode, 'none')
+		assert.ok(
+			bubblewrapArgs(sandbox, { cwd: spec.cwd, exists: () => null }).includes(
+				'--unshare-net',
+			),
+		)
+		const env = sandboxEnv({
+			plan: sandbox,
+			base: {
+				GITHUB_TOKEN: 'github',
+				NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'writer',
+			},
+		})
+		assert.equal(env.KODY_SANDBOX, 'bubblewrap')
+		assert.equal(env.GITHUB_TOKEN, undefined)
+		assert.equal(env.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, undefined)
+	},
+)
+
 function scratch(prefix: string) {
 	return realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 }

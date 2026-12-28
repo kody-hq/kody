@@ -1,5 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -18,6 +24,7 @@ const run = workflow
 if (!run) throw new Error('Missing Worker bundle skew step.')
 
 function checkSkew(input: {
+	verifiedBase?: string
 	broken?: string
 	diagnostic?: 'unloadable' | 'vite-unresolved' | 'wrangler-unresolved'
 	installFailure?: boolean
@@ -30,6 +37,7 @@ function checkSkew(input: {
 	const output = join(tmp, 'output')
 	try {
 		writeFileSync(output, '')
+		if (input.verifiedBase) mkdirSync(join(tmp, 'bundle'))
 		const result = spawnSync('bash', [], {
 			env: {
 				...process.env,
@@ -38,6 +46,8 @@ function checkSkew(input: {
 				GITHUB_RUN_ATTEMPT: '1',
 				GITHUB_OUTPUT: output,
 				MIGRATION_VALIDATION_BASE: base,
+				VERIFIED_BASE: input.verifiedBase ?? '',
+				PREVIOUS_BUNDLE: join(tmp, 'bundle'),
 				BROKEN: input.broken ?? '',
 				DIAGNOSTIC: input.diagnostic ?? 'unloadable',
 				INSTALL_FAILURE: String(input.installFailure ?? false),
@@ -114,6 +124,17 @@ ${run}
 		rmSync(tmp, { recursive: true, force: true })
 	}
 }
+
+test('a verified base skips the old install and build but still runs skew', () => {
+	const result = checkSkew({ verifiedBase: base, installFailure: true })
+	expect(result.status).toBe(0)
+	expect(result.stdout).not.toContain('build ')
+	expect(result.stdout).toContain('compare against ' + base)
+	expect(result.outputs).toBe('checked_base=true\n')
+	expect(
+		checkSkew({ verifiedBase: live, installFailure: true }).status,
+	).not.toBe(0)
+})
 
 test('compares against a buildable base without checking live production', () => {
 	const result = checkSkew({})

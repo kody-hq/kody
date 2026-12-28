@@ -11,7 +11,9 @@ import { Inline, Stack, stackCss } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { workspaceBadgeLimit } from '#universal/chat-order.ts'
 import { listChat } from '#start/server/chat'
+import { MoveButtons, ReorderButton, type useRoomOrder } from './room-order.tsx'
 import { performChatAction } from './session.ts'
 import {
 	ChatError,
@@ -27,6 +29,7 @@ import {
 type Kind = ChatRoomSummary['kind']
 
 export function ConversationList({
+	order,
 	orgSlug,
 	rooms,
 	hasDraft,
@@ -38,6 +41,7 @@ export function ConversationList({
 	onSelect,
 	onClose,
 }: {
+	order: ReturnType<typeof useRoomOrder>
 	orgSlug: string
 	rooms: Array<ChatRoomSummary>
 	hasDraft: (room: ChatRoomSummary) => boolean
@@ -49,6 +53,7 @@ export function ConversationList({
 	onSelect: (id: string) => void
 	onClose?: () => void
 }) {
+	const [editing, setEditing] = useState(false)
 	const [onlyUnread, setOnlyUnread] = useState(false)
 	const unread = rooms.filter((room) => room.unreadCount)
 	const [filter, setFilter] = useState('')
@@ -102,7 +107,18 @@ export function ConversationList({
 						pending={task.pending}
 						onClick={() =>
 							void task.run(async () =>
-								onRefresh((await listChat({ data: { orgSlug } })).rooms),
+								onRefresh(
+									(
+										await listChat({
+											data: {
+												orgSlug,
+												order: order.rooms
+													.slice(0, workspaceBadgeLimit)
+													.map((room) => room.id),
+											},
+										})
+									).rooms,
+								),
 							)
 						}
 					>
@@ -204,6 +220,7 @@ export function ConversationList({
 						) : null
 					const collapsible = !query && group.length > 1
 					const folded = collapsible && collapsed[kind]
+					const reorderable = !direct && collapsible && !folded && !onlyUnread
 					const visible = folded
 						? group.filter(
 								(item) =>
@@ -252,20 +269,29 @@ export function ConversationList({
 										title
 									)}
 								</h3>
-								{canAdd ? (
-									<Button
-										variant="ghost"
-										size="xs"
-										iconOnly
-										aria-label={label}
-										title={label}
-										onClick={() => onCreate(kind)}
-									>
-										{renderIcon('plus', { size: '14px' })}
-									</Button>
-								) : null}
+								<Inline gap="xs" wrap={false}>
+									{reorderable ? (
+										<ReorderButton
+											label="Reorder rooms"
+											active={editing}
+											toggle={() => setEditing(!editing)}
+										/>
+									) : null}
+									{canAdd ? (
+										<Button
+											variant="ghost"
+											size="xs"
+											iconOnly
+											aria-label={label}
+											title={label}
+											onClick={() => onCreate(kind)}
+										>
+											{renderIcon('plus', { size: '14px' })}
+										</Button>
+									) : null}
+								</Inline>
 							</Inline>
-							{visible.map((room) => {
+							{visible.map((room, index) => {
 								const external = room.orgSlug !== orgSlug
 								const selected = !external && room.id === roomId
 								const draft = !external && hasDraft(room)
@@ -332,7 +358,7 @@ export function ConversationList({
 										color: colors.primaryText,
 									},
 								}
-								return external ? (
+								const row = external ? (
 									<Button
 										data-conversation=""
 										key={room.id}
@@ -359,6 +385,23 @@ export function ConversationList({
 									>
 										{content}
 									</Button>
+								)
+								if (!reorderable) return row
+								return (
+									<div
+										key={room.id}
+										{...order.dragProps(index)}
+										css={{
+											display: 'grid',
+											gridTemplateColumns: 'minmax(0,1fr) auto',
+											alignItems: 'center',
+										}}
+									>
+										{row}
+										{editing ? (
+											<MoveButtons order={order} index={index} />
+										) : null}
+									</div>
 								)
 							})}
 						</Stack>
