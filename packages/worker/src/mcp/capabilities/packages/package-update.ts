@@ -68,7 +68,7 @@ const securityAuditNextStepSchema = z.object({
 			fingerprint: z.string(),
 		})
 		.describe(
-			`Exact values for ${packageSecurityAuditRecordOperation}. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict.`,
+			`Exact values for ${packageSecurityAuditRecordOperation}. Add summary, criteria (one grade per criterion in the rubric linked from audit_prompt), and optional metadata; the server computes the verdict.`,
 		),
 	audit_prompt: z
 		.string()

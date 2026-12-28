@@ -7,12 +7,7 @@ import { orgScopedAgentPrompt } from './org-copy.ts'
 export function workspaceAppsAgentPrompt(orgSlug: string) {
 	const slug = orgSlug.trim().replace(/^@/, '')
 	return orgScopedAgentPrompt(
-		[
-			`Build a hosted app for my Kody workspace @${slug}.`,
-			'Open search({ entity: ["guide:package_apps", "guide:package_authoring"] }) first.',
-			`Start with a simple dashboard, such as a status board. Set package.json#kody.app so it appears on /@${slug}/-/apps.`,
-			'Create or update the package in this workspace, save or publish it, then show me where to open the app. Explain what you will change and get my approval before publishing or deleting anything.',
-		].join('\n\n'),
+		`Build a simple dashboard for my Kody workspace @${slug} using https://kody.codes/docs/package-apps.md. Show me how to open it from /@${slug}/-/apps, and ask before publishing or deleting anything.`,
 		slug,
 	)
 }

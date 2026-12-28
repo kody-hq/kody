@@ -14,6 +14,7 @@ test('copyable instructions address the org and use the actual MCP and CLI selec
 	expect(prompt).toContain('`?org=example-team`')
 	expect(prompt).toContain('`--org example-team`')
 	expect(prompt).toContain('Review the recent runs.')
+	expect(prompt).not.toContain('\n')
 	expect(orgScopedKodyCommand('kody login', 'example-team')).toBe(
 		'kody login --org example-team',
 	)
