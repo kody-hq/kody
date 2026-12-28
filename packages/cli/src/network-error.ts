@@ -53,7 +53,7 @@ export type ConnectAddressAttempt = {
 	family: 4 | 6
 }
 
-export function formatConnectTimeoutMessage(
+function formatConnectTimeoutMessage(
 	timeoutMs: number,
 	pathname: string,
 	attemptedAddresses: ReadonlyArray<ConnectAddressAttempt> = [],
