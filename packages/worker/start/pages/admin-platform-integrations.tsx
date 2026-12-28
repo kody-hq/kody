@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -20,7 +21,7 @@ import type {
 	AdminPlatformIntegrationApp,
 	AdminPlatformIntegrationsLoaderData,
 } from '#universal/loader-data.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { typography } from '#universal/styles/tokens.ts'
 import { css } from '@emotion/react'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { useRouter } from '@tanstack/react-router'
@@ -86,6 +87,7 @@ export function AdminPlatformIntegrationsPage(props: {
 			},
 		})
 	}
+	const returnToList = useReturnToList()
 	const replaceLocation = (href: string) =>
 		router.navigate({ href, replace: true })
 	const lifetime = useRef<AbortController | null>(null)
@@ -367,20 +369,22 @@ export function AdminPlatformIntegrationsPage(props: {
 			const search = pageLocation.searchStr
 			resetFormState()
 			if (selection.selectedId === app.slug || selection.isCreating) {
-				replaceLocation(platformIntegrationsRoute.buildListHref(search))
+				void returnToList(platformIntegrationsRoute.buildListHref(search))
 			}
 		})
 	}
 	function cancelEditor() {
 		const search = pageLocation.searchStr
 		resetSelectionState()
-		replaceLocation(platformIntegrationsRoute.buildListHref(search))
+		void returnToList(platformIntegrationsRoute.buildListHref(search))
 	}
 	function startCreateIntegration() {
 		if (actionState !== 'idle') return
 		const search = pageLocation.searchStr
 		resetSelectionState()
-		replaceLocation(platformIntegrationsRoute.buildNewHref(search))
+		void router.navigate({
+			href: platformIntegrationsRoute.buildNewHref(search),
+		})
 	}
 	const currentHref = props.currentHref
 	const pending = false
@@ -399,18 +403,28 @@ export function AdminPlatformIntegrationsPage(props: {
 		!selection.isCreating &&
 		editingApp == null &&
 		status === 'ready'
+	const isDetail = selection.isCreating || selection.selectedId != null
+
 	return (
 		<AccountManagementShell
 			ref={trackLifetime}
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={pending}
 		>
-			<AdminPageHeader
-				title="Admin platform integrations"
-				description="Manage operator-provisioned OAuth apps stored in the platform_oauth_apps table. Users only discover and newly connect apps that are both enabled and published; drafts keep serving existing connections."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink
+					href={platformIntegrationsRoute.buildListHref(pageLocation.searchStr)}
+				>
+					Back to platform integrations
+				</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Admin platform integrations"
+					description="Manage operator-provisioned OAuth apps stored in the platform_oauth_apps table. Users only discover and newly connect apps that are both enabled and published; drafts keep serving existing connections."
+					currentHref={currentHref}
+				/>
+			)}
 			{status === 'loading' ? (
 				<LoadingIndicator label="Loading platform integrations…" />
 			) : null}
@@ -419,24 +433,37 @@ export function AdminPlatformIntegrationsPage(props: {
 					{message}
 				</AccountManagementMessage>
 			) : null}
-			{status === 'ready' ? (
+
+			{isDetail ? (
+				showEditor ? (
+					<IntegrationForm
+						{...{
+							editingApp,
+							formRevision,
+							actionState,
+							pendingSlug,
+							removeLogoChecked,
+							onSubmit: handleSaveFormSubmit,
+							onLogoFileChange: handleLogoFileChange,
+							onRemoveLogoChange: (checked) => {
+								setRemoveLogoChecked(checked)
+								if (removeLogoChecked) {
+									setPendingLogoBase64(undefined)
+								}
+							},
+							onToggleEnabled: handleToggleEnabled,
+							onToggleVisibility: handleToggleVisibility,
+							onDelete: handleDelete,
+							onCancel: cancelEditor,
+						}}
+					/>
+				) : showNotFound ? (
+					<h1>Platform integration not found</h1>
+				) : null
+			) : status === 'ready' ? (
 				<RecordTable
-					mode="expand"
 					busy={pending}
 					ariaLabel="Platform integrations"
-					selectedId={selection.selectedId}
-					createRow={
-						selection.isCreating
-							? {
-									href: isMutating
-										? undefined
-										: platformIntegrationsRoute.buildNewHref(
-												pageLocation.searchStr,
-											),
-									label: 'New integration',
-								}
-							: undefined
-					}
 					onNavigate={() => {
 						resetSelectionState()
 					}}
@@ -534,40 +561,10 @@ export function AdminPlatformIntegrationsPage(props: {
 						},
 					}))}
 					dataControls={{
-						// Expand mode: paging could hide the selected integration.
 						pageSize: false,
 						visibilityKey: 'admin-platform-integrations',
 						exportName: 'platform-integrations',
 					}}
-					record={
-						showEditor ? (
-							<IntegrationForm
-								{...{
-									editingApp,
-									formRevision,
-									actionState,
-									pendingSlug,
-									removeLogoChecked,
-									onSubmit: handleSaveFormSubmit,
-									onLogoFileChange: handleLogoFileChange,
-									onRemoveLogoChange: (checked) => {
-										setRemoveLogoChecked(checked)
-										if (removeLogoChecked) {
-											setPendingLogoBase64(undefined)
-										}
-									},
-									onToggleEnabled: handleToggleEnabled,
-									onToggleVisibility: handleToggleVisibility,
-									onDelete: handleDelete,
-									onCancel: cancelEditor,
-								}}
-							/>
-						) : showNotFound ? (
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								Platform integration not found.
-							</p>
-						) : null
-					}
 				/>
 			) : null}
 		</AccountManagementShell>

@@ -343,11 +343,9 @@ function recordTableCsv(
 	)
 	return recordTableCsvText(
 		exported.map((column) => column.label),
-		rows
-			.filter((row) => row.id !== '__new__')
-			.map((row) =>
-				exported.map((column) => recordTableCellValue(row, column.key)),
-			),
+		rows.map((row) =>
+			exported.map((column) => recordTableCellValue(row, column.key)),
+		),
 	)
 }
 

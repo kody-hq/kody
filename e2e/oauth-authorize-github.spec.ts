@@ -278,8 +278,13 @@ VALUES
 		const group = page.getByTestId('connected-agent-group').filter({
 			has: page.getByText(label, { exact: true }),
 		})
-		await group.locator('summary').click()
-		const connection = group.getByTestId('connected-agent-connection')
+		const host = group.getByRole('link', { name: new RegExp(label) })
+		await host.click()
+		await expect(
+			page.getByRole('heading', { name: label, exact: true }),
+		).toBeVisible()
+		await expect(group).toHaveCount(0)
+		const connection = page.getByTestId('connected-agent-connection')
 		await expect(connection.getByText(scope, { exact: true })).toBeVisible()
 		await expect(connection.getByText(/^Profile:/)).toHaveText(
 			profile ? [profile] : [],
@@ -304,8 +309,21 @@ VALUES
 			`Confirm revoke${revokeScope}`,
 		)
 		await confirm.blur()
+		await page.getByRole('link', { name: 'Back to agents' }).click()
+		await expect(host).toBeFocused()
 	}
 	await captureWorkspaceConsent(page, 'connected-agents')
+
+	// Revoking the last connection for a host returns to the other hosts.
+	const selected = page.getByTestId('connected-agent-group').filter({
+		hasText: 'Demo Selected',
+	})
+	await selected.getByRole('link', { name: /Demo Selected/ }).click()
+	const connection = page.getByTestId('connected-agent-connection')
+	await connection.getByRole('button', { name: /^Revoke/ }).click()
+	await connection.getByRole('button', { name: /^Confirm revoke/ }).click()
+	await expect(page.getByTestId('connected-agent-group').first()).toBeVisible()
+	await expect(selected).toHaveCount(0)
 })
 
 test('GitHub sign-in from authorize returns with OAuth params intact', async ({

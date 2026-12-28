@@ -1,13 +1,15 @@
 /** @jsxImportSource @emotion/react */
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { readAdminCodemodItems } from '#start/server/admin-controls'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { recordHref } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { formatFindings } from '#client/routes/admin-codemods-shared.ts'
 import type {
 	AdminCodemodListItem,
-	AdminCodemodRunItemListItem,
 	AdminCodemodRunListItem,
 } from '#universal/loader-data.ts'
-import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { css } from '@emotion/react'
 import type { ButtonHTMLAttributes } from 'react'
@@ -15,6 +17,8 @@ import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
+	MetadataGrid,
+	TimestampValue,
 } from './account-management-components.tsx'
 import {
 	RecordTable,
@@ -66,7 +70,6 @@ export function renderCodemodItemsTable(input: {
 }) {
 	return (
 		<RecordTable
-			mode="none"
 			ariaLabel={input.ariaLabel}
 			scrollHeight="28rem"
 			emptyLabel={input.emptyLabel ?? 'No items.'}
@@ -120,7 +123,6 @@ export function renderRegisteredCodemodsPanel(
 				</p>
 			) : (
 				<RecordTable
-					mode="none"
 					ariaLabel="Registered codemods"
 					columns={[
 						{ key: 'id', label: 'Codemod', primary: true },
@@ -151,29 +153,13 @@ export function renderRegisteredCodemodsPanel(
 export function RunHistoryPanel(input: {
 	refreshFailed?: boolean
 	runs: Array<AdminCodemodRunListItem>
-	selectedHistoryRunId: string | null
-	historyRun: AdminCodemodRunListItem | null
-	historyItems: Array<AdminCodemodRunItemListItem>
-	historyLoading: boolean
-	historyError: string | null
-	historyNextAfterId: string | null
+	currentHref: string
 	canMutate: boolean
 	isRevertConfirmActive: (runId: string) => boolean
 	getDestructiveButtonProps: DestructiveButtonProps
-	onShowDetails: (runId: string) => void
-	onLoadMore: () => void
 	onRevert: (run: AdminCodemodRunListItem) => void
 }) {
-	const {
-		runs,
-		selectedHistoryRunId,
-		historyRun,
-		historyItems,
-		historyLoading,
-		historyError,
-		historyNextAfterId,
-		canMutate,
-	} = input
+	const { runs, canMutate } = input
 	return (
 		<AccountManagementPanel
 			title="Run history"
@@ -192,9 +178,7 @@ export function RunHistoryPanel(input: {
 				)
 			) : (
 				<RecordTable
-					mode="expand"
 					ariaLabel="Codemod run history"
-					selectedId={selectedHistoryRunId}
 					columns={[
 						{ key: 'run', label: 'Run ID', primary: true },
 						{ key: 'created', label: 'Created' },
@@ -212,7 +196,6 @@ export function RunHistoryPanel(input: {
 					]}
 					dataControls={{
 						search: { label: 'Search runs' },
-						// Paging could hide the expanded run.
 						pageSize: false,
 						// The server sends the newest 50 runs; sorting part of the
 						// history would mislead.
@@ -230,6 +213,7 @@ export function RunHistoryPanel(input: {
 							run.status !== 'running'
 						return {
 							id: run.id,
+							href: recordHref(input.currentHref, 'runId', run.id),
 							values: {
 								run: run.id,
 								created: run.createdAt,
@@ -272,20 +256,6 @@ export function RunHistoryPanel(input: {
 											flexWrap: 'wrap',
 										}}
 									>
-										<Button
-											type="button"
-											disabled={historyLoading}
-											onClick={() => {
-												input.onShowDetails(run.id)
-											}}
-											variant="secondary"
-										>
-											{selectedHistoryRunId === run.id && historyLoading ? (
-												<LoadingIndicator inline label="Loading details" />
-											) : (
-												'Details'
-											)}
-										</Button>
 										{canRevert ? (
 											<Button
 												type="button"
@@ -307,59 +277,75 @@ export function RunHistoryPanel(input: {
 							},
 						}
 					})}
-					record={
-						selectedHistoryRunId ? (
-							<div css={recordBodyCss}>
-								<p css={descriptionCss}>
-									Details for <code>{selectedHistoryRunId}</code>
-									{historyRun
-										? ` · ${historyRun.mode} · ${historyRun.status}`
-										: ''}
-								</p>
-								{historyLoading && historyItems.length === 0 ? (
-									<LoadingIndicator label="Loading items…" />
-								) : null}
-								{historyError ? (
-									<AccountManagementMessage tone="error">
-										{historyError}
-									</AccountManagementMessage>
-								) : null}
-								{historyItems.length > 0 ? (
-									renderCodemodItemsTable({
-										ariaLabel: 'Run items',
-										items: historyItems,
-									})
-								) : !historyLoading && !historyError ? (
-									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-										}}
-									>
-										No items for this run.
-									</p>
-								) : null}
-								{historyNextAfterId ? (
-									<Button
-										type="button"
-										disabled={historyLoading}
-										onClick={() => {
-											input.onLoadMore()
-										}}
-										variant="secondary"
-									>
-										{historyLoading ? (
-											<LoadingIndicator inline label="Loading…" />
-										) : (
-											'Load more'
-										)}
-									</Button>
-								) : null}
-							</div>
-						) : null
-					}
 				/>
 			)}
 		</AccountManagementPanel>
+	)
+}
+
+export function CodemodRunDetail({ runId }: { runId: string }) {
+	const { actorKey } = useMatchedPageScope()
+	const query = useInfiniteQuery({
+		queryKey: ['admin-codemod-items', actorKey, runId],
+		retryOnMount: false,
+		initialPageParam: null as string | null,
+		queryFn: ({ pageParam, signal }) =>
+			readAdminCodemodItems({ data: { runId, afterId: pageParam }, signal }),
+		getNextPageParam: (last) => last.nextAfterId,
+	})
+	const run = query.data?.pages[0]?.run
+	const items = query.data?.pages.flatMap((page) => page.items) ?? []
+	return (
+		<div css={recordBodyCss}>
+			<h1>Codemod run {runId}</h1>
+			{run ? (
+				<MetadataGrid
+					items={[
+						{ label: 'Codemod', value: run.codemodId },
+						{ label: 'Mode', value: run.mode },
+						{ label: 'Status', value: run.status },
+						{ label: 'Scope', value: run.scopeUserId ?? 'Fleet' },
+						{ label: 'Started by', value: run.initiatedByUserId },
+						{
+							label: 'Started',
+							value: <TimestampValue value={run.createdAt} />,
+						},
+					]}
+				/>
+			) : null}
+			{query.isPending ? <LoadingIndicator label="Loading items…" /> : null}
+			{query.isError ? (
+				<AccountManagementMessage tone="error" inline>
+					{query.error.message}
+					<Button
+						type="button"
+						variant="secondary"
+						disabled={query.isFetching}
+						onClick={() => void query.refetch()}
+					>
+						Retry
+					</Button>
+				</AccountManagementMessage>
+			) : null}
+			{items.length ? (
+				renderCodemodItemsTable({ ariaLabel: 'Run items', items })
+			) : query.isSuccess ? (
+				<p>{run ? 'No items for this run.' : 'Run not found.'}</p>
+			) : null}
+			{query.hasNextPage ? (
+				<Button
+					type="button"
+					disabled={query.isFetching}
+					onClick={() => void query.fetchNextPage()}
+					variant="secondary"
+				>
+					{query.isFetchingNextPage ? (
+						<LoadingIndicator inline label="Loading…" />
+					) : (
+						'Load more'
+					)}
+				</Button>
+			) : null}
+		</div>
 	)
 }

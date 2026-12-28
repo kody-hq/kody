@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { EmailMessageBody } from '../components/email-message-body.tsx'
 import {
@@ -13,7 +18,6 @@ import {
 	type EmailMessageView,
 } from '#universal/email-message-view.ts'
 import type { AdminSystemEmailLoaderData } from '#universal/loader-data.ts'
-import { cardCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -88,11 +92,13 @@ function formatByteCount(value: number) {
 }
 function systemEmailHref(input: {
 	view: EmailMessageView
-	messageId?: string | null
+	page?: number
+	pageSize: number
 }) {
 	const search = new URLSearchParams()
 	if (input.view !== defaultEmailMessageView) search.set('view', input.view)
-	if (input.messageId) search.set('messageId', input.messageId)
+	if (input.pageSize !== 25) search.set('pageSize', String(input.pageSize))
+	if (input.page && input.page > 1) search.set('page', String(input.page))
 	const query = search.toString()
 	return query ? `/admin/system-email?${query}` : '/admin/system-email'
 }
@@ -109,6 +115,8 @@ export function AdminSystemEmailPage({
 	currentHref: string
 }) {
 	const router = useRouter()
+	const listHref = recordHref(currentHref, 'messageId', null)
+	const returnToList = useReturnToList()
 	const { actorKey } = useMatchedPageScope()
 	const captureSubmitter = useSubmitterScope()
 	const invalidate = usePageInvalidation(['loadAdminSystemEmail'])
@@ -233,10 +241,7 @@ export function AdminSystemEmailPage({
 			await mutation.mutateAsync({ messageId: id })
 			if (!isCurrent()) return
 			setArmedId(null)
-			await router.navigate({
-				href: systemEmailHref({ view }),
-				resetScroll: false,
-			})
+			await returnToList(listHref)
 		} catch (error) {
 			if (!isCurrent()) return
 			setArmedId(null)
@@ -281,10 +286,7 @@ export function AdminSystemEmailPage({
 			await mutation.mutateAsync({ messageId })
 			toast.success('Message deleted.')
 			if (messageId === selectedMessage?.id && isCurrent())
-				await router.navigate({
-					href: systemEmailHref({ view }),
-					resetScroll: false,
-				})
+				await returnToList(listHref)
 		} catch (error) {
 			toast.error(getErrorMessage(error))
 		}
@@ -303,22 +305,27 @@ export function AdminSystemEmailPage({
 				}),
 		})
 	}
-	const totalPages = data
-		? Math.max(1, Math.ceil(data.total / data.pageSize))
-		: 1
 	const selectedMessage = data?.selectedMessage ?? null
+	const isDetail = new URL(currentHref, 'https://kody.local').searchParams.has(
+		'messageId',
+	)
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
 			busy={pending}
 		>
-			<AdminPageHeader
-				title="Admin system email"
-				description="Operator-owned inboxes for reserved platform addresses. These messages are not user account data."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref}>Back to system inbox</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Admin system email"
+					description="Operator-owned inboxes for reserved platform addresses. These messages are not user account data."
+					currentHref={currentHref}
+				/>
+			)}
 
 			<AccountManagementStatusToast
 				tone={message?.tone}
@@ -326,7 +333,234 @@ export function AdminSystemEmailPage({
 			>
 				{message?.text}
 			</AccountManagementStatusToast>
-			{data ? (
+
+			{isDetail ? (
+				selectedMessage ? (
+					<div css={recordBodyCss}>
+						<div css={{ display: 'grid', gap: spacing.xs }}>
+							<div
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									gap: spacing.sm,
+									alignItems: 'center',
+									justifyContent: 'space-between',
+								}}
+							>
+								<h1
+									css={{
+										margin: 0,
+										fontSize: typography.fontSize.lg,
+										fontWeight: typography.fontWeight.semibold,
+										color: colors.text,
+									}}
+								>
+									{selectedMessage.subject || '(no subject)'}
+								</h1>
+								<div css={actionRowCss}>
+									<EmailTriageBadges
+										classification={selectedMessage.classification}
+										classificationReason={selectedMessage.classification_reason}
+										archivedAt={selectedMessage.archived_at}
+									/>
+									{selectedMessage.direction === 'inbound' ? (
+										<>
+											{selectedMessage.classification === 'accepted' ? (
+												<Button
+													type="button"
+													variant="secondary"
+													disabled={pending}
+													onClick={() =>
+														void triageMessage({
+															messageId: selectedMessage.id,
+															classification: 'spam',
+														})
+													}
+												>
+													Mark as spam
+												</Button>
+											) : (
+												<Button
+													type="button"
+													variant="secondary"
+													disabled={pending}
+													onClick={() =>
+														void triageMessage({
+															messageId: selectedMessage.id,
+															classification: 'accepted',
+														})
+													}
+												>
+													Not spam
+												</Button>
+											)}
+											<Button
+												type="button"
+												variant="secondary"
+												disabled={pending}
+												onClick={() =>
+													void triageMessage({
+														messageId: selectedMessage.id,
+														archived: !selectedMessage.archived_at,
+													})
+												}
+											>
+												{selectedMessage.archived_at ? 'Unarchive' : 'Archive'}
+											</Button>
+										</>
+									) : null}
+									<Button
+										type="button"
+										variant="danger"
+										disabled={pending}
+										aria-label={`${armedId === selectedMessage.id ? 'Confirm delete' : 'Delete'} message "${selectedMessage.subject || '(no subject)'}"`}
+										title={
+											armedId === selectedMessage.id
+												? 'Click again to permanently delete this system email message'
+												: 'Delete this system email message and its attachments'
+										}
+										onBlur={() => setArmedId(null)}
+										onClick={() => void deleteMessage(selectedMessage.id)}
+										pending={mutation.isPending}
+										pendingLabel="Deleting…"
+									>
+										{armedId === selectedMessage.id
+											? 'Confirm delete'
+											: 'Delete'}
+									</Button>
+								</div>
+							</div>
+							<p
+								css={{
+									margin: 0,
+									color: colors.textMuted,
+								}}
+							>
+								Admin reads, spam and archive changes, and deletes of message
+								content are audit logged. Spam and archive never delete mail.
+							</p>
+							{selectedMessage.direction === 'inbound' &&
+							blockOfferId === selectedMessage.id &&
+							selectedMessage.classification === 'spam' &&
+							selectedMessage.from_address ? (
+								<div css={blockOfferCss} role="status">
+									<span>
+										Also block future mail from{' '}
+										<code>{selectedMessage.from_address}</code>?
+									</span>
+									<Button
+										type="button"
+										variant="secondary"
+										disabled={pending}
+										onClick={() => void blockSender(selectedMessage.id)}
+										pending={blockMutation.isPending}
+										pendingLabel="Blocking…"
+									>
+										Block sender
+									</Button>
+									<Button
+										type="button"
+										variant="secondary"
+										disabled={pending}
+										onClick={() => setBlockOfferId(null)}
+									>
+										No thanks
+									</Button>
+								</div>
+							) : null}
+						</div>
+						<MetadataGrid
+							items={[
+								{
+									label: 'From',
+									value:
+										selectedMessage.from_address ??
+										selectedMessage.envelope_from ??
+										'Unknown',
+								},
+								{
+									label: 'Received',
+									value: (
+										<TimestampValue
+											value={
+												selectedMessage.received_at ??
+												selectedMessage.created_at
+											}
+											fallback="Unknown"
+										/>
+									),
+								},
+								{
+									label: 'To',
+									value: selectedMessage.to_addresses.join(', ') || 'None',
+								},
+								...(selectedMessage.reply_to_addresses.length
+									? [
+											{
+												label: 'Reply-To',
+												value: selectedMessage.reply_to_addresses.join(', '),
+											},
+										]
+									: []),
+							]}
+						/>
+						<EmailMessageBody
+							key={selectedMessage.id}
+							html={selectedMessage.html_body}
+							textQuery={{
+								queryKey: [
+									'page',
+									actorKey,
+									'loadAdminSystemEmail',
+									'text',
+									selectedMessage.id,
+								],
+								queryFn: ({ signal }) =>
+									loadAdminSystemEmailText({
+										data: { messageId: selectedMessage.id },
+										signal,
+									}),
+								meta: { actorKey },
+								gcTime: 0,
+							}}
+						/>
+						<MetadataGrid
+							items={[
+								{
+									label: 'Inbox',
+									value: selectedMessage.inbox_local_part,
+								},
+								{
+									label: 'Classification',
+									value: selectedMessage.classification_reason
+										? `${selectedMessage.classification} (${selectedMessage.classification_reason})`
+										: selectedMessage.classification,
+								},
+								...(selectedMessage.attachment_count
+									? [
+											{
+												label: 'Attachments',
+												value: String(selectedMessage.attachment_count),
+											},
+										]
+									: []),
+								...(selectedMessage.archived_at
+									? [
+											{
+												label: 'Archived',
+												value: (
+													<TimestampValue value={selectedMessage.archived_at} />
+												),
+											},
+										]
+									: []),
+							]}
+						/>
+					</div>
+				) : (
+					<h1>Message not found</h1>
+				)
+			) : data ? (
 				<>
 					<AccountManagementPanel
 						title="System inbox messages"
@@ -337,10 +571,8 @@ export function AdminSystemEmailPage({
 							)}. Retention keeps ${data.limits.retentionDays} days and at most ${data.limits.maxStoredMessages} stored messages.`}
 					>
 						<RecordTable
-							mode="expand"
 							busy={pending}
 							ariaLabel="System inbox messages"
-							selectedId={selectedMessage?.id ?? null}
 							countLabel={`${data.total} stored`}
 							emptyLabel={
 								view === defaultEmailMessageView
@@ -356,6 +588,7 @@ export function AdminSystemEmailPage({
 										void router.navigate({
 											resetScroll: false,
 											href: systemEmailHref({
+												pageSize: data.pageSize,
 												view: isEmailMessageView(value)
 													? value
 													: defaultEmailMessageView,
@@ -377,7 +610,7 @@ export function AdminSystemEmailPage({
 							rowActions={(row) => listedMessageActions(row.id)}
 							rows={data.messages.map((systemMessage) => ({
 								id: systemMessage.id,
-								href: systemEmailHref({ view, messageId: systemMessage.id }),
+								href: recordHref(currentHref, 'messageId', systemMessage.id),
 								cells: {
 									subject: (
 										<span css={subjectCellCss}>
@@ -431,261 +664,29 @@ export function AdminSystemEmailPage({
 								},
 							}))}
 							dataControls={{
-								// Server-paged: sorting or paging here would only reorder
-								// the current page.
-								pageSize: false,
+								manual: true,
+								rowCount: data.total,
+								state: {
+									pagination: {
+										pageIndex: data.page - 1,
+										pageSize: data.pageSize,
+									},
+								},
+								onStateChange: ({ pagination }) => {
+									if (!pagination) return
+									void router.navigate({
+										resetScroll: false,
+										href: systemEmailHref({
+											view,
+											page: pagination.pageIndex + 1,
+											pageSize: pagination.pageSize,
+										}),
+									})
+								},
 								sorting: false,
 								visibilityKey: 'admin-system-email',
 								exportName: 'system-email',
 							}}
-							footer={
-								totalPages > 1 ? (
-									<p
-										css={{
-											margin: 0,
-											textAlign: 'center',
-											color: colors.textMuted,
-											fontSize: typography.fontSize.xs,
-										}}
-									>
-										Page {data.page} of {totalPages}
-									</p>
-								) : null
-							}
-							record={
-								selectedMessage ? (
-									<div css={recordBodyCss}>
-										<div css={{ display: 'grid', gap: spacing.xs }}>
-											<div
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													gap: spacing.sm,
-													alignItems: 'center',
-													justifyContent: 'space-between',
-												}}
-											>
-												<h2
-													css={{
-														margin: 0,
-														fontSize: typography.fontSize.lg,
-														fontWeight: typography.fontWeight.semibold,
-														color: colors.text,
-													}}
-												>
-													{selectedMessage.subject || '(no subject)'}
-												</h2>
-												<div css={actionRowCss}>
-													<EmailTriageBadges
-														classification={selectedMessage.classification}
-														classificationReason={
-															selectedMessage.classification_reason
-														}
-														archivedAt={selectedMessage.archived_at}
-													/>
-													{selectedMessage.direction === 'inbound' ? (
-														<>
-															{selectedMessage.classification === 'accepted' ? (
-																<Button
-																	type="button"
-																	variant="secondary"
-																	disabled={pending}
-																	onClick={() =>
-																		void triageMessage({
-																			messageId: selectedMessage.id,
-																			classification: 'spam',
-																		})
-																	}
-																>
-																	Mark as spam
-																</Button>
-															) : (
-																<Button
-																	type="button"
-																	variant="secondary"
-																	disabled={pending}
-																	onClick={() =>
-																		void triageMessage({
-																			messageId: selectedMessage.id,
-																			classification: 'accepted',
-																		})
-																	}
-																>
-																	Not spam
-																</Button>
-															)}
-															<Button
-																type="button"
-																variant="secondary"
-																disabled={pending}
-																onClick={() =>
-																	void triageMessage({
-																		messageId: selectedMessage.id,
-																		archived: !selectedMessage.archived_at,
-																	})
-																}
-															>
-																{selectedMessage.archived_at
-																	? 'Unarchive'
-																	: 'Archive'}
-															</Button>
-														</>
-													) : null}
-													<Button
-														type="button"
-														variant="danger"
-														disabled={pending}
-														aria-label={`${armedId === selectedMessage.id ? 'Confirm delete' : 'Delete'} message "${selectedMessage.subject || '(no subject)'}"`}
-														title={
-															armedId === selectedMessage.id
-																? 'Click again to permanently delete this system email message'
-																: 'Delete this system email message and its attachments'
-														}
-														onBlur={() => setArmedId(null)}
-														onClick={() =>
-															void deleteMessage(selectedMessage.id)
-														}
-														pending={mutation.isPending}
-														pendingLabel="Deleting…"
-													>
-														{armedId === selectedMessage.id
-															? 'Confirm delete'
-															: 'Delete'}
-													</Button>
-												</div>
-											</div>
-											<p
-												css={{
-													margin: 0,
-													color: colors.textMuted,
-												}}
-											>
-												Admin reads, spam and archive changes, and deletes of
-												message content are audit logged. Spam and archive never
-												delete mail.
-											</p>
-											{selectedMessage.direction === 'inbound' &&
-											blockOfferId === selectedMessage.id &&
-											selectedMessage.classification === 'spam' &&
-											selectedMessage.from_address ? (
-												<div css={blockOfferCss} role="status">
-													<span>
-														Also block future mail from{' '}
-														<code>{selectedMessage.from_address}</code>?
-													</span>
-													<Button
-														type="button"
-														variant="secondary"
-														disabled={pending}
-														onClick={() => void blockSender(selectedMessage.id)}
-														pending={blockMutation.isPending}
-														pendingLabel="Blocking…"
-													>
-														Block sender
-													</Button>
-													<Button
-														type="button"
-														variant="secondary"
-														disabled={pending}
-														onClick={() => setBlockOfferId(null)}
-													>
-														No thanks
-													</Button>
-												</div>
-											) : null}
-										</div>
-										<MetadataGrid
-											items={[
-												{
-													label: 'Inbox',
-													value: selectedMessage.inbox_local_part,
-												},
-												{
-													label: 'From',
-													value:
-														selectedMessage.from_address ??
-														selectedMessage.envelope_from ??
-														'Unknown',
-												},
-												{
-													label: 'Received',
-													value: (
-														<TimestampValue
-															value={
-																selectedMessage.received_at ??
-																selectedMessage.created_at
-															}
-															fallback="Unknown"
-														/>
-													),
-												},
-												{
-													label: 'To',
-													value:
-														selectedMessage.to_addresses.join(', ') || 'None',
-												},
-												{
-													label: 'Reply-To',
-													value:
-														selectedMessage.reply_to_addresses.join(', ') ||
-														'None',
-												},
-												{
-													label: 'Attachments',
-													value: String(selectedMessage.attachment_count),
-												},
-												{
-													label: 'Classification',
-													value: selectedMessage.classification_reason
-														? `${selectedMessage.classification} (${selectedMessage.classification_reason})`
-														: selectedMessage.classification,
-												},
-												{
-													label: 'Archived',
-													value: selectedMessage.archived_at ? (
-														<TimestampValue
-															value={selectedMessage.archived_at}
-															fallback="No"
-														/>
-													) : (
-														'No'
-													),
-												},
-											]}
-										/>
-										<section css={cardCss}>
-											<h3
-												css={{
-													margin: 0,
-													fontSize: typography.fontSize.base,
-												}}
-											>
-												Message body
-											</h3>
-											<EmailMessageBody
-												key={selectedMessage.id}
-												html={selectedMessage.html_body}
-												textQuery={{
-													queryKey: [
-														'page',
-														actorKey,
-														'loadAdminSystemEmail',
-														'text',
-														selectedMessage.id,
-													],
-													queryFn: ({ signal }) =>
-														loadAdminSystemEmailText({
-															data: { messageId: selectedMessage.id },
-															signal,
-														}),
-													meta: { actorKey },
-													gcTime: 0,
-												}}
-											/>
-										</section>
-									</div>
-								) : null
-							}
 						/>
 					</AccountManagementPanel>
 					<EmailDeleteDialog

@@ -566,3 +566,67 @@ test.each([
 		expect(result.ok).toBe(!resolved.startsWith('dist/'))
 	},
 )
+
+test('finalizes a >= 2 MiB single app worker uploaded build', async () => {
+	const { sha256Hex } = await import('./module-hashes.ts')
+	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+	const header =
+		'import { __kodyCreatePackageBoundStorage } from "./.__kody_virtual__/runtime.js";\n' +
+		'const store = __kodyCreatePackageBoundStorage("pkg_1");\n'
+	const unit =
+		'function step_N(x) { const s = "bundled-app-worker-room-state-data"; return x + s.length; }\n'
+	const chunks = [header]
+	let size = header.length
+	let i = 0
+	while (size < 2_200_000) {
+		const line = unit.replace('step_N', `step_${i++}`)
+		chunks.push(line)
+		size += line.length
+	}
+	chunks.push(
+		'export default { async fetch() { return new Response(String(store)); } };\n',
+	)
+	const source = chunks.join('')
+	const tagged = new TextEncoder().encode(`js\0${source}`)
+	expect(tagged.byteLength).toBeGreaterThan(2 * 1024 * 1024)
+	const sha = await sha256Hex(tagged)
+
+	state.document = documentWith({
+		kind: 'app',
+		bundleKind: 'app',
+		artifactName: null,
+		entryPoint: 'kody/worker.ts',
+		mainModule: 'index.js',
+		modules: {
+			'index.js': {
+				sha256: sha,
+				size: tagged.byteLength,
+				chunks: [sha],
+			},
+		},
+	})
+	persistTargets.mockClear()
+	vi.mocked(linkUploadedPackageImports).mockResolvedValueOnce({
+		modules: { 'index.js': source },
+		publishedArtifactDependencies: [],
+		credentialImports: [],
+		linkedBytes: 0,
+	})
+	const bucket = {
+		get: async (key: string) =>
+			key === `publish-builds/pb_1/blobs/${sha}`
+				? { arrayBuffer: async () => tagged.slice().buffer }
+				: null,
+	}
+	const result = await persist(bucket, {
+		targets: [
+			{
+				kind: 'app',
+				bundleKind: 'app',
+				entryPoint: 'kody/worker.ts',
+			} as never,
+		],
+	})
+	expect(result).toMatchObject({ ok: true })
+	expect(persistTargets).toHaveBeenCalledTimes(1)
+})

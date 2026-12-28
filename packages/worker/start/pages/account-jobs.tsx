@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink } from './record-navigation.tsx'
 import { routes } from '#universal/routes.ts'
 import { jobsSearch, type JobDetailForPage } from '../jobs-query.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -265,34 +266,46 @@ export function AccountJobsPage({
 		selectedJob && selectedJob.id === selectedId ? selectedJob : null
 	const showJobNotFound = selectedId != null && !detail
 
+	const isDetail = selectedId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="jobs"
-				title={filters.work ? 'Jobs for ' + filters.work : 'Jobs'}
-				actions={
-					filters.work && orgSlug ? (
-						<TextLink href={routes.orgJobs.href({ orgSlug }) + '?view=all'}>
-							View all jobs
-						</TextLink>
-					) : null
-				}
-				description="Inspect scheduled package jobs, toggle the kill switch, and run jobs now. To change or remove a job, edit its package and publish."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink
+					href={jobsRoute.buildListHref(getCurrentSearch(), currentHref)}
+				>
+					Back to jobs
+				</RecordBackLink>
+			) : (
+				<>
+					<AccountPageHeader
+						entity="jobs"
+						title={filters.work ? 'Jobs for ' + filters.work : 'Jobs'}
+						actions={
+							filters.work && orgSlug ? (
+								<TextLink href={routes.orgJobs.href({ orgSlug }) + '?view=all'}>
+									View all jobs
+								</TextLink>
+							) : null
+						}
+						description="Inspect scheduled package jobs, toggle the kill switch, and run jobs now. To change or remove a job, edit its package and publish."
+						currentHref={currentHref}
+					/>
 
-			{orgSlug ? (
-				<WorkspaceScopeNotice
-					action="Running as"
-					slug={orgSlug}
-					personal={!teamOrg}
-					detail="Jobs here run as this workspace, whether they compute in the cloud or on your machine."
-				/>
-			) : null}
+					{orgSlug ? (
+						<WorkspaceScopeNotice
+							action="Running as"
+							slug={orgSlug}
+							personal={!teamOrg}
+							detail="Jobs here run as this workspace, whether they compute in the cloud or on your machine."
+						/>
+					) : null}
+				</>
+			)}
 
 			{message ? (
 				<AccountManagementMessage
@@ -302,160 +315,166 @@ export function AccountJobsPage({
 				</AccountManagementMessage>
 			) : null}
 
-			<RecordTable
-				mode="expand"
-				ariaLabel="Scheduled jobs"
-				selectedId={selectedId}
-				onNavigate={() => {
-					showMessage(null)
-				}}
-				countLabel={`${filteredJobs.length} of ${jobs.length} shown`}
-				// A package filter or a later page can be empty while jobs exist.
-				// A search or view in the address keeps its control, to clear it.
-				collectionEmpty={
-					jobs.length === 0 &&
-					!filters.work &&
-					!search &&
-					view === 'active' &&
-					payload.page === 1
-				}
-				emptyLabel={listEmptyMessage ?? 'No jobs match the current filters.'}
-				toolbar={
-					<>
-						<RecordTableSearch
-							label="Search jobs"
-							placeholder="Search jobs"
-							value={filters.q ?? ''}
-							onInput={(value) => {
-								return updateFilters({ search: value })
-							}}
-						/>
-						<RecordTableSelect
-							label="Jobs view filter"
-							value={view}
-							onChange={(value) => {
-								if (
-									value !== 'active' &&
-									value !== 'history' &&
-									value !== 'all'
-								) {
-									return
-								}
-								updateFilters({ view: value })
-							}}
-						>
-							{viewFilterOptions.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</RecordTableSelect>
-					</>
-				}
-				columns={[
-					{ key: 'name', label: 'Job', primary: true },
-					{ key: 'status', label: 'Status' },
-					{ key: 'schedule', label: 'Schedule' },
-					{ key: 'package', label: 'Package' },
-					{ key: 'flags', label: 'Flags' },
-					{ key: 'runs', label: 'Runs', align: 'end', sortType: 'number' },
-				]}
-				dataControls={{
-					// The expanded record must stay on screen, so the list never pages.
-					pageSize: false,
-					// Sorting one page of many would mislead.
-					sorting: payload.page === 1 && !payload.hasNextPage,
-					visibilityKey: 'jobs',
-					exportName: 'jobs',
-				}}
-				rows={filteredJobs.map((item) => ({
-					id: item.id,
-					// A save, toggle, or delete is in flight; the expanded
-					// editor owns the selection until it settles.
-					href: isMutating
-						? undefined
-						: jobsRoute.buildDetailHref(
-								item.id,
-								getCurrentSearch(),
-								currentHref,
-							),
-					cells: {
-						name: <span css={clampedCellCss}>{item.name}</span>,
-						status: (
-							<span
-								css={{ color: statusColor(item) }}
-								title={
-									item.enabled ? undefined : (item.disabledReason ?? undefined)
-								}
-							>
-								{statusLabel(item)}
-							</span>
-						),
-						schedule: <span css={clampedCellCss}>{item.scheduleSummary}</span>,
-						package: <span css={clampedCellCss}>{packageLabel(item)}</span>,
-						flags: (
-							<RecordChips items={item.expired ? ['Expired'] : []} empty="—" />
-						),
-						runs: String(item.runCount),
-					},
-					values: {
-						name: item.name,
-						status: statusLabel(item),
-						schedule: item.scheduleSummary,
-						package: packageLabel(item),
-						flags: item.expired ? 'Expired' : '',
-						runs: item.runCount,
-					},
-				}))}
-				record={
-					detail
-						? renderAccountJobDetail({
-								work: filters.work,
-								actorKey,
-								username,
-								orgSlug,
-								currentHref,
-								detail,
-								isMutating,
-								runJobAction: (input) =>
-									postAction({
-										...input,
-										write: () =>
-											runMutation.mutateAsync({ id: input.id, orgSlug }),
+			{isDetail ? (
+				detail ? (
+					renderAccountJobDetail({
+						work: filters.work,
+						actorKey,
+						username,
+						orgSlug,
+						currentHref,
+						detail,
+						isMutating,
+						runJobAction: (input) =>
+							postAction({
+								...input,
+								write: () => runMutation.mutateAsync({ id: input.id, orgSlug }),
+							}),
+						setKillSwitchAction: (input) =>
+							postAction({
+								...input,
+								write: () =>
+									killMutation.mutateAsync({
+										id: input.id,
+										killSwitchEnabled: input.killSwitchEnabled,
+										orgSlug,
 									}),
-								setKillSwitchAction: (input) =>
-									postAction({
-										...input,
-										write: () =>
-											killMutation.mutateAsync({
-												id: input.id,
-												killSwitchEnabled: input.killSwitchEnabled,
-												orgSlug,
-											}),
-									}),
-							})
-						: showJobNotFound
-							? renderJobDetailPlaceholder(
-									'Job not found',
-									'This job does not exist for this account or is unavailable.',
-								)
-							: null
-				}
-			/>
-			{payload.page > 1 || payload.hasNextPage ? (
-				<nav aria-label="Jobs pages" css={inlineCss('md')}>
-					{payload.page > 1 ? (
-						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
-							Previous {payload.pageSize} jobs
-						</SiteLink>
+							}),
+					})
+				) : showJobNotFound ? (
+					renderJobDetailPlaceholder(
+						'Job not found',
+						'This job does not exist for this account or is unavailable.',
+					)
+				) : null
+			) : (
+				<>
+					<RecordTable
+						ariaLabel="Scheduled jobs"
+						onNavigate={() => {
+							showMessage(null)
+						}}
+						countLabel={`${filteredJobs.length} of ${jobs.length} shown`}
+						// A package filter or a later page can be empty while jobs exist.
+						// A search or view in the address keeps its control, to clear it.
+						collectionEmpty={
+							jobs.length === 0 &&
+							!filters.work &&
+							!search &&
+							view === 'active' &&
+							payload.page === 1
+						}
+						emptyLabel={
+							listEmptyMessage ?? 'No jobs match the current filters.'
+						}
+						toolbar={
+							<>
+								<RecordTableSearch
+									label="Search jobs"
+									placeholder="Search jobs"
+									value={filters.q ?? ''}
+									onInput={(value) => {
+										return updateFilters({ search: value })
+									}}
+								/>
+								<RecordTableSelect
+									label="Jobs view filter"
+									value={view}
+									onChange={(value) => {
+										if (
+											value !== 'active' &&
+											value !== 'history' &&
+											value !== 'all'
+										) {
+											return
+										}
+										updateFilters({ view: value })
+									}}
+								>
+									{viewFilterOptions.map((option) => (
+										<option key={option.value} value={option.value}>
+											{option.label}
+										</option>
+									))}
+								</RecordTableSelect>
+							</>
+						}
+						columns={[
+							{ key: 'name', label: 'Job', primary: true },
+							{ key: 'status', label: 'Status' },
+							{ key: 'schedule', label: 'Schedule' },
+							{ key: 'package', label: 'Package' },
+							{ key: 'flags', label: 'Flags' },
+							{ key: 'runs', label: 'Runs', align: 'end', sortType: 'number' },
+						]}
+						dataControls={{
+							pageSize: false,
+							// Sorting one page of many would mislead.
+							sorting: payload.page === 1 && !payload.hasNextPage,
+							visibilityKey: 'jobs',
+							exportName: 'jobs',
+						}}
+						rows={filteredJobs.map((item) => ({
+							id: item.id,
+							href: isMutating
+								? undefined
+								: jobsRoute.buildDetailHref(
+										item.id,
+										getCurrentSearch(),
+										currentHref,
+									),
+							cells: {
+								name: <span css={clampedCellCss}>{item.name}</span>,
+								status: (
+									<span
+										css={{ color: statusColor(item) }}
+										title={
+											item.enabled
+												? undefined
+												: (item.disabledReason ?? undefined)
+										}
+									>
+										{statusLabel(item)}
+									</span>
+								),
+								schedule: (
+									<span css={clampedCellCss}>{item.scheduleSummary}</span>
+								),
+								package: <span css={clampedCellCss}>{packageLabel(item)}</span>,
+								flags: (
+									<RecordChips
+										items={item.expired ? ['Expired'] : []}
+										empty="—"
+									/>
+								),
+								runs: String(item.runCount),
+							},
+							values: {
+								name: item.name,
+								status: statusLabel(item),
+								schedule: item.scheduleSummary,
+								package: packageLabel(item),
+								flags: item.expired ? 'Expired' : '',
+								runs: item.runCount,
+							},
+						}))}
+					/>
+					{payload.page > 1 || payload.hasNextPage ? (
+						<nav aria-label="Jobs pages" css={inlineCss('md')}>
+							{payload.page > 1 ? (
+								<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
+									Previous {payload.pageSize} jobs
+								</SiteLink>
+							) : null}
+							{payload.hasNextPage ? (
+								<SiteLink href={jobsPageHref(currentHref, payload.page + 1)}>
+									Next {payload.pageSize} jobs
+								</SiteLink>
+							) : null}
+						</nav>
 					) : null}
-					{payload.hasNextPage ? (
-						<SiteLink href={jobsPageHref(currentHref, payload.page + 1)}>
-							Next {payload.pageSize} jobs
-						</SiteLink>
-					) : null}
-				</nav>
-			) : null}
+				</>
+			)}
 		</AccountManagementShell>
 	)
 }

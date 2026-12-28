@@ -189,7 +189,6 @@ export function ExecutionContextsRoute(props: {
 				</AccountManagementMessage>
 			) : null}
 			<RecordTable
-				mode="none"
 				ariaLabel="Execution contexts"
 				countLabel={`${filtered.length} of ${contexts.length} shown`}
 				collectionEmpty={contexts.length === 0 && !q && !status}

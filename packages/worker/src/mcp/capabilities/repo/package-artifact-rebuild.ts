@@ -862,13 +862,15 @@ async function persistUploadedBuildInBatches(input: {
 						baseUrl: input.baseUrl,
 						targets,
 					},
-					uploadedBuildPersistLimitMessage({
-						distinctBuilds: groupArtifactTargetsByBuild(targets).size,
-						batch: targets.map((target) => ({
-							path: `${target.entryPoint} (${target.bundleKind})`,
-							bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
-						})),
-					}),
+					(kind) =>
+						uploadedBuildPersistLimitMessage({
+							kind,
+							distinctBuilds: groupArtifactTargetsByBuild(targets).size,
+							batch: targets.map((target) => ({
+								path: `${target.entryPoint} (${target.bundleKind})`,
+								bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
+							})),
+						}),
 				),
 			refreshStaging,
 		)

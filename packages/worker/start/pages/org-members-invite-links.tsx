@@ -12,7 +12,6 @@ import {
 	createOrganizationInviteLink,
 	revokeOrganizationInviteLink,
 } from '#start/server/org-mutations'
-import type { OrgInviteLinkView } from '#universal/loader-data.ts'
 import {
 	loadOrgInviteTeamOptions,
 	loadOrgMemberInviteLinks,
@@ -63,20 +62,52 @@ const memberInviteLinksQuery = createPageQuery(
 	loadOrgMemberInviteLinks,
 )
 
+// The one-time URL belongs to this Members page, including visits to a pending invite.
+export function useMemberInviteLinks(slug: string, canManage: boolean) {
+	const { actorKey } = useMatchedPageScope()
+	const [activeTab, setActiveTab] = useState<'link' | 'email'>('email')
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const inviteLinks = useQuery({
+		...memberInviteLinksQuery(actorKey, { slug }),
+		enabled: canManage && activeTab === 'link' && shouldLoad,
+	})
+	const links = inviteLinks.data
+	const [copiedLink, setCopiedLink] = useInviteHandoff<{
+		id: string
+		url: string
+		copied: boolean
+	}>(links)
+
+	return {
+		activeTab,
+		setActiveTab,
+		observeSection,
+		links,
+		isError: inviteLinks.isError,
+		copiedLink,
+		setCopiedLink,
+	}
+}
+
 export function OrgMembersInviteLinks({
-	links: initialLinks,
-	roles = ['member', 'billing'],
+	inviteLinks,
 	slug,
 	queryKey,
 	emailTabContent,
 }: {
-	links?: ReadonlyArray<OrgInviteLinkView>
-	roles?: ReadonlyArray<'member' | 'billing'>
+	inviteLinks: ReturnType<typeof useMemberInviteLinks>
 	slug: string
 	queryKey: QueryKey
 	emailTabContent: ReactNode
 }) {
-	const [activeTab, setActiveTab] = useState<'link' | 'email'>('email')
+	const {
+		activeTab,
+		setActiveTab,
+		observeSection,
+		links,
+		copiedLink,
+		setCopiedLink,
+	} = inviteLinks
 	const [message, setMessage] = useState<{
 		text: string
 		tone: 'info' | 'error'
@@ -87,12 +118,6 @@ export function OrgMembersInviteLinks({
 	const [formOpen, setFormOpen] = useState(false)
 	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const { actorKey } = useMatchedPageScope()
-	const { observeSection, shouldLoad } = usePageSectionVisibility()
-	const inviteLinks = useQuery({
-		...memberInviteLinksQuery(actorKey, { slug }),
-		enabled: initialLinks === undefined && activeTab === 'link' && shouldLoad,
-	})
-	const links = initialLinks ?? inviteLinks.data
 	const teamOptions = useQuery({
 		...inviteTeamOptionsQuery(actorKey, { slug }),
 		enabled: activeTab === 'link' && formOpen && advancedOpen,
@@ -105,11 +130,6 @@ export function OrgMembersInviteLinks({
 	const [domains, setDomains] = useState('')
 	const [maxUses, setMaxUses] = useState('')
 	const [days, setDays] = useState('7')
-	const [copiedLink, setCopiedLink] = useInviteHandoff<{
-		id: string
-		url: string
-		copied: boolean
-	}>(links)
 	const createMutation = useOrgPeopleMutation(
 		queryKey,
 		createOrganizationInviteLink,

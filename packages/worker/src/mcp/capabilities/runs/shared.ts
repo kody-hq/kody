@@ -24,6 +24,12 @@ export const runSurfaceSchema = z.enum(runSurfaceValues)
 
 export const runStatusSchema = z.enum(runStatusValues)
 
+export const isoTimestampFilterSchema = z.iso.datetime({
+	offset: true,
+	error:
+		'Expected an ISO 8601 timestamp with timezone (for example 2026-07-01T00:00:00.000Z or 2026-07-01T00:00:00-06:00).',
+})
+
 const runErrorTriageSchema = z.enum(runErrorTriageValues)
 
 export const runErrorTriageFilterSchema = z.enum(runErrorTriageFilterValues)

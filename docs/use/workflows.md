@@ -88,11 +88,12 @@ A per-user concurrent workflow cap comes from the plan
 error.
 
 **Listing.** `workflowRunList` takes `workflow_id`, or `status`, `package_id`
-and `since`; newest first, paginate with `next_cursor` as `cursor`; unknown
-fields are rejected. `package_id` matches export runs and inline runs launched
-for a package, including durable publishes (which also set `source_id` and
-`enqueued_commit`). Treat `idempotency_key` as opaque; a failed run's key is
-replaced when released.
+and `since` (an ISO 8601 timestamp with timezone, for example
+`2026-07-01T00:00:00.000Z`); newest first, paginate with `next_cursor` as
+`cursor`; unknown fields are rejected. `package_id` matches export runs and
+inline runs launched for a package, including durable publishes (which also set
+`source_id` and `enqueued_commit`). Treat `idempotency_key` as opaque; a failed
+run's key is replaced when released.
 
 ## Source revision across queue waits and retries
 

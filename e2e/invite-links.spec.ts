@@ -319,8 +319,9 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		.getByTestId('org-invite')
 		.filter({ hasText: recipient.email })
 	await expect(recipientRow).toContainText('Writers')
-	await recipientRow.getByRole('button', { name: 'Teams & access' }).click()
-	const access = recipientRow.getByRole('form', { name: 'Teams & access' })
+	await recipientRow.getByRole('link', { name: 'Teams & access' }).click()
+	await expect(recipientRow).toHaveCount(0)
+	const access = page.getByRole('form', { name: 'Teams & access' })
 	await expect(access.getByRole('checkbox', { name: 'Writers' })).toBeChecked()
 	await access.getByText('Organization permissions', { exact: true }).click()
 	await access.getByRole('checkbox', { name: 'org:read', exact: true }).check()
@@ -403,4 +404,53 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await page.goto(`/@${recipient.username}/-/waiting`)
 	await waitForClientHydration(page)
 	await expect(page.getByTestId('waiting-invite')).toHaveCount(0)
+})
+
+test('opening inherited permissions preserves both grant tables', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const runId = Date.now()
+	const owner = await seedE2eUser({ username: `grant-owner-${runId}` })
+	const ownerId = seedStableUserIdFromEmail(owner.email)
+	const packageName = `grant-pkg-${runId}`
+	const { orgSlug } = seedTeamOrg({ runId, ownerId, packageName })
+	const orgId = `org-links-${runId}`
+	const teamId = `team-links-${runId}`
+	executeE2eD1Command(`
+		INSERT INTO grants
+			(id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at)
+		VALUES
+			('direct-${runId}', '${orgId}', 'package', 'pkg-links-${runId}', 'team', '${teamId}', 'use', '${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+			('inherited-${runId}', '${orgId}', 'package', 'pkg-links-${runId}', 'org', '${orgId}', NULL, '${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('direct-${runId}', 'package:read'),
+			('direct-${runId}', 'package:execute'),
+			('inherited-${runId}', 'package:read');
+	`)
+	await login({ ...owner, mode: 'login' })
+	const path = `/@${orgSlug}/-/grants/team/${teamId}`
+	await page.goto(path)
+	await waitForClientHydration(page)
+	const direct = page.getByTestId('access-direct')
+	const selected = direct.getByRole('checkbox', {
+		name: new RegExp(packageName),
+	})
+	await selected.check()
+	const inherited = page.getByTestId('access-inherited')
+	const search = inherited.getByRole('searchbox', { name: 'Search grants' })
+	await search.fill('grant-pkg')
+	const permissions = inherited.getByTestId('access-grant-permissions')
+	await permissions.click()
+	await expect(inherited).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { level: 1, name: new RegExp(packageName) }),
+	).toBeVisible()
+	await expect(page.getByText('package:read', { exact: true })).toBeVisible()
+	await page.getByRole('link', { name: 'Access for Writers' }).click()
+	await expect(page).toHaveURL(path)
+	await expect(permissions).toBeFocused()
+	await expect(selected).toBeChecked()
+	await expect(search).toHaveValue('grant-pkg')
 })

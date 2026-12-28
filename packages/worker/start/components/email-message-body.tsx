@@ -6,7 +6,7 @@ import {
 	buildAdminEmailHtmlPreviewDocument,
 	emailHtmlPreviewSandbox,
 } from '#client/email-html-preview.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { PageSection } from './page-section.tsx'
 import { Tab, TabList, TabPanel, Tabs } from './tabs.tsx'
 
@@ -38,54 +38,63 @@ export function EmailMessageBody<TKey extends QueryKey>({
 	textQuery: UseQueryOptions<string | null, Error, string | null, TKey>
 }) {
 	const [tab, setTab] = useState('html')
+	const textBody = (
+		<PageSection
+			query={textQuery}
+			label="Message text"
+			minBlockSize="2rem"
+			placeholder={null}
+		>
+			{(text) =>
+				text ? (
+					<pre
+						css={{ ...emailBodyPreCss, fontFamily: 'inherit', lineHeight: 1.6 }}
+					>
+						{text}
+					</pre>
+				) : (
+					<p css={emailBodyEmptyCss}>
+						{html ? 'No plain text version.' : 'This message has no body.'}
+					</p>
+				)
+			}
+		</PageSection>
+	)
+	if (!html) {
+		return (
+			<section
+				aria-label="Message body"
+				css={{
+					minWidth: 0,
+					background: colors.surface,
+					border: `1px solid ${colors.border}`,
+					borderRadius: radius.md,
+					padding: spacing.lg,
+				}}
+			>
+				{textBody}
+			</section>
+		)
+	}
 	return (
 		<Tabs activeTab={tab} onActiveTabChange={setTab}>
 			<TabList aria-label="Email body">
 				<Tab name="html">HTML</Tab>
 				<Tab name="text">Text</Tab>
-				<Tab name="source">HTML Source</Tab>
+				<Tab name="source">HTML source</Tab>
 			</TabList>
 			<TabPanel name="html">
-				{html ? (
-					<iframe
-						title="Email HTML preview"
-						sandbox={emailHtmlPreviewSandbox}
-						referrerPolicy="no-referrer"
-						srcDoc={buildAdminEmailHtmlPreviewDocument(html)}
-						css={emailHtmlPreviewIframeCss}
-					/>
-				) : (
-					<p css={emailBodyEmptyCss}>No HTML body exists for this message.</p>
-				)}
+				<iframe
+					title="Email HTML preview"
+					sandbox={emailHtmlPreviewSandbox}
+					referrerPolicy="no-referrer"
+					srcDoc={buildAdminEmailHtmlPreviewDocument(html)}
+					css={emailHtmlPreviewIframeCss}
+				/>
 			</TabPanel>
-			<TabPanel name="text">
-				{tab === 'text' ? (
-					<PageSection
-						query={textQuery}
-						label="Message text"
-						minBlockSize="2rem"
-						placeholder={null}
-					>
-						{(text) =>
-							text ? (
-								<pre css={emailBodyPreCss}>{text}</pre>
-							) : (
-								<p css={emailBodyEmptyCss}>
-									No text body exists for this message.
-								</p>
-							)
-						}
-					</PageSection>
-				) : null}
-			</TabPanel>
+			<TabPanel name="text">{tab === 'text' ? textBody : null}</TabPanel>
 			<TabPanel name="source">
-				{tab === 'source' ? (
-					html ? (
-						<pre css={emailBodyPreCss}>{html}</pre>
-					) : (
-						<p css={emailBodyEmptyCss}>No HTML body exists for this message.</p>
-					)
-				) : null}
+				{tab === 'source' ? <pre css={emailBodyPreCss}>{html}</pre> : null}
 			</TabPanel>
 		</Tabs>
 	)

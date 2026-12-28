@@ -2,7 +2,8 @@
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { whereItWentSectionId } from '#universal/org-pages.ts'
-import { useState } from 'react'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { recordHref, useListState } from './record-navigation.tsx'
 import { AreaChart } from '../charts/area-chart.tsx'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { AccountManagementPanel } from './account-management-components.tsx'
@@ -19,12 +20,6 @@ import { formatLedgerMicroUsd } from '#universal/credits.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { Inline, Section } from '../components/layout.tsx'
-
-/**
- * "Where it went" on `/account/usage`: ranked packages + Ad hoc for this
- * period's usage and past-include credits. Details expand closed by default. No chart
- * in the default view; no UWD jargon.
- */
 
 function formatShare(share: number) {
 	if (!Number.isFinite(share) || share <= 0) return '0%'
@@ -97,7 +92,8 @@ export function WhereItWentPanel({
 	anchored?: boolean
 	breakdown: CreditAttributionBreakdown
 }) {
-	const [showAll, setShowAll] = useState(false)
+	const { pageLocation } = useMatchedPageScope()
+	const [showAll, setShowAll] = useListState('usage:show-all', false)
 	const packageRows = breakdown.rows.filter((row) => !row.isAdHoc)
 	const adHocRow = breakdown.rows.find((row) => row.isAdHoc) ?? null
 	const visiblePackages = showAll
@@ -125,56 +121,24 @@ export function WhereItWentPanel({
 							data-where-it-went-row={row.isAdHoc ? 'adhoc' : row.packageId}
 							css={rowCss}
 						>
-							<details css={detailsCss}>
-								<summary css={summaryCss}>
-									<span css={nameCss}>{row.name}</span>
-									<span css={metaCss}>
-										<span data-where-it-went-credits>
-											{formatOnCreditsMicroUsd(row.creditsMicroUsd)}
-										</span>
-										<span data-where-it-went-share>
-											{formatShare(row.share)}
-										</span>
+							<TextLink
+								href={recordHref(
+									pageLocation.href,
+									'usageItem',
+									usageItemId(row),
+								)}
+								data-record-link
+								resetScroll
+								css={summaryCss}
+							>
+								<span css={nameCss}>{row.name}</span>
+								<span css={metaCss}>
+									<span data-where-it-went-credits>
+										{formatOnCreditsMicroUsd(row.creditsMicroUsd)}
 									</span>
-								</summary>
-								<div css={expandCss}>
-									{renderMeterSplit(row)}
-									{row.isAdHoc ? (
-										<>
-											<p css={descriptionCss}>
-												Direct execute and any usage we cannot tie to a package.
-											</p>
-											{breakdown.adHocConnections &&
-											breakdown.adHocConnections.rows.length > 0 ? (
-												<AdHocConnectionList
-													connections={breakdown.adHocConnections}
-												/>
-											) : null}
-											{renderCumulativeGraph({
-												id: `where-adhoc-${breakdown.month}`,
-												row,
-												ariaLabel:
-													'Cumulative Ad hoc credits across the period',
-											})}
-										</>
-									) : (
-										<>
-											{row.visitors ? (
-												<PackageVisitorsTable
-													rows={row.visitors}
-													total={row.visitorCount ?? row.visitors.length}
-													truncated={row.visitorsTruncated ?? false}
-												/>
-											) : null}
-											{row.href ? (
-												<p css={{ margin: 0 }}>
-													<TextLink href={row.href}>Open package</TextLink>
-												</p>
-											) : null}
-										</>
-									)}
-								</div>
-							</details>
+									<span data-where-it-went-share>{formatShare(row.share)}</span>
+								</span>
+							</TextLink>
 						</li>
 					))}
 				</ul>
@@ -192,6 +156,62 @@ export function WhereItWentPanel({
 				</Inline>
 			) : null}
 		</AccountManagementPanel>
+	)
+}
+
+function usageItemId(row: CreditAttributionRow) {
+	return row.isAdHoc ? 'adhoc' : `package:${row.packageId}`
+}
+
+export function UsageItemDetail({
+	breakdown,
+	itemId,
+}: {
+	breakdown: CreditAttributionBreakdown
+	itemId: string
+}) {
+	const row = breakdown.rows.find((item) => usageItemId(item) === itemId)
+	if (!row) return <h1>Usage not found</h1>
+	return (
+		<div css={detailCss}>
+			<h1 css={{ margin: 0, overflowWrap: 'anywhere' }}>{row.name}</h1>
+			<p css={descriptionCss}>
+				{breakdown.month} · {formatOnCreditsMicroUsd(row.creditsMicroUsd)} on
+				credits · {formatShare(row.share)} of usage
+			</p>
+			{renderMeterSplit(row)}
+			{row.isAdHoc ? (
+				<>
+					<p css={descriptionCss}>
+						Direct execute and any usage we cannot tie to a package.
+					</p>
+					{breakdown.adHocConnections &&
+					breakdown.adHocConnections.rows.length > 0 ? (
+						<AdHocConnectionList connections={breakdown.adHocConnections} />
+					) : null}
+					{renderCumulativeGraph({
+						id: `where-adhoc-${breakdown.month}`,
+						row,
+						ariaLabel: 'Cumulative Ad hoc credits across the period',
+					})}
+				</>
+			) : (
+				<>
+					{row.visitors ? (
+						<PackageVisitorsTable
+							rows={row.visitors}
+							total={row.visitorCount ?? row.visitors.length}
+							truncated={row.visitorsTruncated ?? false}
+						/>
+					) : null}
+					{row.href ? (
+						<p css={{ margin: 0 }}>
+							<TextLink href={row.href}>Open package</TextLink>
+						</p>
+					) : null}
+				</>
+			)}
+		</div>
 	)
 }
 
@@ -247,7 +267,6 @@ function PackageVisitorsTable({
 				</p>
 			) : null}
 			<RecordTable
-				mode="none"
 				ariaLabel="Visitors"
 				scrollHeight="none"
 				emptyLabel="No visitors yet."
@@ -353,19 +372,13 @@ const rowCss = {
 	'&:first-of-type': { borderTop: 'none', paddingTop: 0 },
 }
 
-const detailsCss = {
-	margin: 0,
-}
-
 const summaryCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	justifyContent: 'space-between',
 	alignItems: 'baseline',
 	gap: spacing.sm,
-	cursor: 'pointer',
-	listStyle: 'none',
-	'&::-webkit-details-marker': { display: 'none' },
+	overflowWrap: 'anywhere' as const,
 }
 
 const nameCss = {
@@ -381,7 +394,7 @@ const metaCss = {
 	color: colors.textMuted,
 }
 
-const expandCss = {
+const detailCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.sm,

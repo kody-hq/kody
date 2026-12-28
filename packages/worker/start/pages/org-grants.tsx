@@ -233,7 +233,6 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 			ariaLabel="Who has access"
 		>
 			<RecordTable
-				mode="none"
 				dense
 				stackWhenNarrow
 				ariaLabel="Who has access"

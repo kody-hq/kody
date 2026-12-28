@@ -1,3 +1,4 @@
+import { useListState } from './record-navigation.tsx'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -132,20 +133,23 @@ export function useRecordTableModel(
 	}
 	const enabled = Boolean(options)
 	const paged = options?.pageSize !== false
-	const [owned, setOwned] = useState<RecordTableState>(() => ({
-		sorting: [],
-		columnFilters: [],
-		globalFilter: '',
-		...options?.initialState,
-		pagination: {
-			pageIndex: 0,
-			pageSize:
-				typeof options?.pageSize === 'number'
-					? options.pageSize
-					: recordTableDefaultPageSize,
-			...options?.initialState?.pagination,
-		},
-	}))
+	const [owned, setOwned] = useListState<RecordTableState>(
+		options?.visibilityKey && `grid:${options.visibilityKey}`,
+		() => ({
+			sorting: [],
+			columnFilters: [],
+			globalFilter: '',
+			...options?.initialState,
+			pagination: {
+				pageIndex: 0,
+				pageSize:
+					typeof options?.pageSize === 'number'
+						? options.pageSize
+						: recordTableDefaultPageSize,
+				...options?.initialState?.pagination,
+			},
+		}),
+	)
 	const controlled = options?.state ?? emptyState
 	const state: RecordTableState = {
 		sorting: controlled.sorting ?? owned.sorting,
@@ -159,7 +163,7 @@ export function useRecordTableModel(
 			setOwned((current) => ({ ...current, ...patch }))
 			onStateChange?.(patch)
 		},
-		[onStateChange],
+		[onStateChange, setOwned],
 	)
 	const defs = useMemo<
 		Array<ColumnDef<typeof recordTableFeatures, RecordTableRow>>
@@ -196,9 +200,7 @@ export function useRecordTableModel(
 		autoResetPageIndex: false,
 		enableSortingRemoval: false,
 		enableRowSelection: options?.selection
-			? (row) =>
-					row.original.id !== '__new__' &&
-					(options.selection?.canSelect?.(row.original) ?? true)
+			? (row) => options.selection?.canSelect?.(row.original) ?? true
 			: false,
 		state: {
 			...(options ? state : null),

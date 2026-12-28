@@ -197,7 +197,7 @@ export function followUnhandledEvents(
 }
 
 export type OrgFollowRow = FollowSummary & {
-	/** Opaque follow id. The UI only shows it inside a Details disclosure. */
+	/** Opaque follow id. The follow page uses this id in its URL. */
 	id: string
 	name: string
 	kind: FollowTargetKindName

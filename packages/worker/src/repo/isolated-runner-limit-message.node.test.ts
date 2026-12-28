@@ -4,6 +4,7 @@ import {
 	externalPublishResourceLimitMessage,
 	isolatedCheckRunnerLimitMessage,
 	isolatedRebuildRunnerLimitMessage,
+	isPublishComputeLimitMessage,
 	isPublishUserComputeLimitFailure,
 	isRepoCheckResourceLimitMessage,
 	publishComputeLimitMessage,
@@ -258,4 +259,43 @@ test('isolated runner limit messages distinguish memory vs CPU time, note missin
 	)
 	expect(offloadedCheckLimit).not.toContain('--build local')
 	expect(isRepoCheckResourceLimitMessage(offloadedCheckLimit)).toBe(true)
+})
+
+test('uploadedBuildPersistLimitMessage distinguishes memory vs CPU time and remains classified as a user compute limit', () => {
+	const base = {
+		distinctBuilds: 1,
+		batch: [{ path: 'kody/worker.ts (app)', bytes: 2_175_868 }],
+	}
+	const memoryMsg = uploadedBuildPersistLimitMessage({
+		...base,
+		kind: 'memory',
+	})
+	expect(memoryMsg).toContain(
+		'Kody ran out of memory while storing this uploaded build',
+	)
+	expect(memoryMsg).toContain(
+		'without reporting peak memory usage or the numeric limit',
+	)
+	expect(isPublishComputeLimitMessage(memoryMsg)).toBe(true)
+	expect(isPublishUserComputeLimitFailure(new Error(memoryMsg))).toBe(true)
+
+	const cpuMsg = uploadedBuildPersistLimitMessage({ ...base, kind: 'cpu' })
+	expect(cpuMsg).toContain(
+		'Kody ran out of CPU time while storing this uploaded build',
+	)
+	expect(cpuMsg).toContain(
+		'without reporting CPU time used or the numeric limit',
+	)
+	expect(isPublishComputeLimitMessage(cpuMsg)).toBe(true)
+	expect(isPublishUserComputeLimitFailure(new Error(cpuMsg))).toBe(true)
+
+	const unknownMsg = uploadedBuildPersistLimitMessage(base)
+	expect(unknownMsg).toContain(
+		'Kody ran out of CPU time or memory while storing this uploaded build',
+	)
+	expect(unknownMsg).toContain(
+		'without reporting resource usage or the numeric limit',
+	)
+	expect(isPublishComputeLimitMessage(unknownMsg)).toBe(true)
+	expect(isPublishUserComputeLimitFailure(new Error(unknownMsg))).toBe(true)
 })
