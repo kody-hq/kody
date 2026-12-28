@@ -129,6 +129,8 @@ export async function startLocalNxCacheServer(options?: {
 				{ CACHE_ACCESS_TOKEN: token, BUILD_COMMIT: 'smoke' },
 				store,
 			)
+			// A failed read must not leave the artifact length on the error response.
+			const bytes = Buffer.from(await response.arrayBuffer())
 			requests.push({
 				method,
 				pathname: url.pathname,
@@ -138,7 +140,7 @@ export async function startLocalNxCacheServer(options?: {
 			response.headers.forEach((value, name) => {
 				outgoing.setHeader(name, value)
 			})
-			outgoing.end(Buffer.from(await response.arrayBuffer()))
+			outgoing.end(bytes)
 		} catch (error) {
 			const status = error instanceof PayloadTooLargeError ? 413 : 500
 			requests.push({ method, pathname: url.pathname, status })
@@ -149,8 +151,12 @@ export async function startLocalNxCacheServer(options?: {
 		}
 	}
 
-	await new Promise<void>((resolve) => {
-		server.listen(0, '127.0.0.1', resolve)
+	await new Promise<void>((resolve, reject) => {
+		server.once('error', reject)
+		server.listen(0, '127.0.0.1', () => {
+			server.off('error', reject)
+			resolve()
+		})
 	})
 	const address = server.address()
 	if (!address || typeof address === 'string') {

@@ -376,9 +376,9 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					host={host}
 				/>
 				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={{ ...cardTitleCss, overflowWrap: 'anywhere' }}>
+					<h1 css={{ ...cardTitleCss, overflowWrap: 'anywhere' }}>
 						{server.name}
-					</h2>
+					</h1>
 					<p css={{ ...descriptionCss, overflowWrap: 'anywhere' }}>
 						{host ?? 'MCP server'}
 					</p>

@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { matchQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { toast } from '#client/toast.ts'
 import { workspaceSwitchHref } from '#client/routes/account-rail.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
@@ -29,16 +29,21 @@ import { useReorderGesture } from '../lib/reorder-gesture.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { updateOrganizationOrder } from '#start/server/account-mutations'
 import { invalidateShellQueries, shellQueriesKey } from '../shell-query.ts'
+import { accountManagementNarrowMq } from '../pages/account-management-link-nav.tsx'
 import {
 	switcherOrganizations,
 	useWorkspaceMenu,
 	type WorkspaceSwitcherData,
 } from './workspace-switcher.tsx'
 
-export const organizationRailMq = '@media (min-width: 1280px)'
 export const organizationRailWidth = 60
+/** Phones get a slimmer strip with smaller tiles. */
+export const organizationRailNarrowWidth = 48
 const tileSize = 38
+const narrowTileSize = 32
 const tileInset = (organizationRailWidth - tileSize) / 2
+const narrowTileInset = (organizationRailNarrowWidth - narrowTileSize) / 2
+const slide = '240ms cubic-bezier(.22,1,.36,1)'
 
 export function OrganizationTitle({ data }: { data: WorkspaceSwitcherData }) {
 	const { current } = switcherOrganizations(data)
@@ -48,8 +53,6 @@ export function OrganizationTitle({ data }: { data: WorkspaceSwitcherData }) {
 			data-org-title
 			title={identity.handle}
 			css={{
-				display: 'none',
-				[organizationRailMq]: { display: 'block' },
 				minWidth: 0,
 				paddingInlineStart: spacing.sm,
 				overflow: 'hidden',
@@ -185,8 +188,8 @@ function OrganizationActions({ inviteCount }: { inviteCount: number }) {
 						title="Add organization"
 						css={{
 							flexShrink: 0,
-							width: tileSize,
-							height: tileSize,
+							width: 'var(--org-tile)',
+							height: 'var(--org-tile)',
 							border: `1px dashed ${colors.border}`,
 							borderRadius: radius.xl,
 							marginBlock: `${spacing.sm} ${spacing.md}`,
@@ -309,9 +312,15 @@ function rank(slugs: Array<string>, slug: string) {
 export function OrganizationRail({
 	data,
 	homeHref,
+	tucked,
+	tools,
 }: {
 	data: WorkspaceSwitcherData
 	homeHref: string
+	/** Search and the account menu, shown at the foot of the strip. */
+	tools?: ReactNode
+	/** On phones, slide the strip out of view: the page is a detail screen. */
+	tucked?: boolean
 }) {
 	// Grant-only orgs are omitted from the tiles but remain in the dropdown.
 	const organizations = orderOrganizations(
@@ -328,9 +337,9 @@ export function OrganizationRail({
 	return (
 		<nav
 			aria-label="Organizations"
+			data-tucked={tucked || undefined}
 			css={{
-				display: 'none',
-				[organizationRailMq]: { display: 'flex' },
+				display: 'flex',
 				flexDirection: 'column',
 				alignItems: 'center',
 				position: 'sticky',
@@ -344,6 +353,28 @@ export function OrganizationRail({
 				},
 				boxShadow: `inset -1px 0 ${colors.borderSubtle}`,
 				zIndex: 10,
+				'--org-tile': `${tileSize}px`,
+				'--org-tile-inset': `${tileInset}px`,
+				[accountManagementNarrowMq]: {
+					'--org-tile': `${narrowTileSize}px`,
+					'--org-tile-inset': `${narrowTileInset}px`,
+					width: organizationRailNarrowWidth,
+					// Clear of the phone app's tab bar, which covers the screen's foot.
+					height:
+						'calc(100dvh - var(--desktop-toolbar-height, 0px) - var(--app-tabs-height, 0px))',
+					// Beside both the navigation bar and the page.
+					gridRow: '1 / -1',
+					transition: `transform ${slide}, visibility 0s`,
+					'&[data-tucked]': {
+						transform: 'translateX(-100%)',
+						// Out of the tab order once it has left.
+						visibility: 'hidden',
+						transition: `transform ${slide}, visibility 0s 240ms`,
+					},
+					'@media (prefers-reduced-motion: reduce)': {
+						'&, &[data-tucked]': { transition: 'none' },
+					},
+				},
 			}}
 		>
 			<BrandContextMenu>
@@ -354,8 +385,8 @@ export function OrganizationRail({
 						display: 'grid',
 						placeItems: 'center',
 						flexShrink: 0,
-						width: tileSize,
-						height: `calc(${tileSize}px + 2 * ${spacing.md})`,
+						width: 'var(--org-tile)',
+						height: `calc(var(--org-tile) + 2 * ${spacing.md})`,
 						color: colors.text,
 					}}
 				>
@@ -411,6 +442,25 @@ export function OrganizationRail({
 				</div>
 			</div>
 			<OrganizationActions inviteCount={data.inviteCount} />
+			{tools ? (
+				<div
+					data-org-rail-tools
+					css={{
+						flexShrink: 0,
+						// The foot of the strip, however few tiles sit above.
+						marginTop: 'auto',
+						display: 'flex',
+						flexDirection: 'column',
+						alignItems: 'center',
+						gap: spacing.xs,
+						width: '100%',
+						paddingBlock: spacing.sm,
+						borderTop: `1px solid ${colors.borderSubtle}`,
+					}}
+				>
+					{tools}
+				</div>
+			) : null}
 		</nav>
 	)
 }
@@ -459,8 +509,11 @@ const tileCss = {
 	placeItems: 'center',
 	flexShrink: 0,
 	position: 'relative',
-	width: tileSize,
-	height: tileSize,
+	width: 'var(--org-tile)',
+	height: 'var(--org-tile)',
+	[accountManagementNarrowMq]: {
+		'& > :is(img, span)': { width: '100%', height: '100%', fontSize: 13 },
+	},
 	scrollMarginBlock: spacing.sm,
 	borderRadius: radius.xl,
 	textDecoration: 'none',
@@ -476,7 +529,7 @@ const tileCss = {
 		'&::before': {
 			content: '""',
 			position: 'absolute',
-			left: -tileInset,
+			left: 'calc(-1 * var(--org-tile-inset))',
 			width: 3,
 			height: 20,
 			background: colors.primary,

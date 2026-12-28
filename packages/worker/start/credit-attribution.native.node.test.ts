@@ -1,6 +1,9 @@
 import { createElement } from 'react'
 import { expect, test } from 'vitest'
-import { WhereItWentPanel } from './pages/account-usage-where-it-went.tsx'
+import {
+	UsageItemDetail,
+	WhereItWentPanel,
+} from './pages/account-usage-where-it-went.tsx'
 import { renderStartPage } from './test-support/render-start-page.ts'
 import type {
 	CreditAttributionRow,
@@ -36,16 +39,18 @@ test('usage attribution preserves package share and ad hoc credits', async () =>
 			},
 		}),
 	)
-	expect(html).toContain('Unique worker-days:')
+	expect(html).not.toContain('Unique worker-days:')
 	expect(html).toContain('compute usage by package')
 	expect(html).toContain('50%')
-	expect(html).toContain('href="/@ada/report"')
+	expect(html).toContain('usageItem=package%3Apkg')
+	expect(html).toContain('usageItem=adhoc')
 	expect(html).toContain('data-where-it-went-row="adhoc"')
 })
 
 test('included usage shows meter units even when no credits were spent', async () => {
 	const html = await renderStartPage(
-		createElement(WhereItWentPanel, {
+		createElement(UsageItemDetail, {
+			itemId: 'package:pkg',
 			breakdown: {
 				month: '2026-10',
 				totalCreditsMicroUsd: 0,
@@ -80,7 +85,8 @@ test('included usage shows meter units even when no credits were spent', async (
 		}),
 	)
 	// The workspace can have attachment charges even when compute is included.
-	expect(html).toContain('No credits used for compute yet.')
+	expect(html).toContain('href="/@ada/report"')
+	expect(html).toContain('Daily report')
 	expect(html).toContain('Unique worker-days: 20')
 	expect(html).toContain('Rows read: 15,000')
 	expect(html).toContain('CPU time (ms): 1,500')
@@ -88,7 +94,8 @@ test('included usage shows meter units even when no credits were spent', async (
 
 test('the ad hoc CPU split and cumulative chart show currency even for small debits', async () => {
 	const html = await renderStartPage(
-		createElement(WhereItWentPanel, {
+		createElement(UsageItemDetail, {
+			itemId: 'adhoc',
 			breakdown: {
 				month: '2026-10',
 				totalCreditsMicroUsd: 40_000,
@@ -137,7 +144,8 @@ test('visitor usage reuses the account search, sort, and record table styles', a
 		],
 	}
 	const html = await renderStartPage(
-		createElement(WhereItWentPanel, {
+		createElement(UsageItemDetail, {
+			itemId: 'package:pkg',
 			breakdown: {
 				month: '2026-10',
 				totalCreditsMicroUsd: 1_000_000,
@@ -179,7 +187,8 @@ test('visitors from another org are marked as paid by their own org', async () =
 		],
 	}
 	const html = await renderStartPage(
-		createElement(WhereItWentPanel, {
+		createElement(UsageItemDetail, {
+			itemId: 'package:pkg',
 			breakdown: {
 				month: '2026-10',
 				totalCreditsMicroUsd: 2_000_000,

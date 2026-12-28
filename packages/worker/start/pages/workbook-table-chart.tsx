@@ -66,7 +66,6 @@ export function WorkbookTableChart({
 	return (
 		<RecordTable
 			ariaLabel={ariaLabel}
-			mode="none"
 			surface="plain"
 			dense
 			columns={columns}

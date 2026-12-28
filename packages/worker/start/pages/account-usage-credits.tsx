@@ -706,7 +706,6 @@ export function AccountUsageCreditsSection(
 						the second column, and stops when credits run out.
 					</p>
 					<RecordTable
-						mode="none"
 						ariaLabel="Included limits and how far credits go"
 						scrollHeight="none"
 						stackWhenNarrow

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import axe from 'axe-core'
 import { chromium } from 'playwright'
 import { runAppCheck, runAxe } from '../src/app-check/run-app-check.js'
 import { writeDevRegistration } from '../src/dev/dev-registry.js'
 import { StructuredCliError } from '../src/structured-error.js'
-import { waitFor, withDevServer } from './dev-server-harness.js'
+import { withDevServer } from './dev-server-harness.js'
 
 test('axe runs on a page whose nonce CSP blocks injected script tags', async () => {
 	const server: Server = createServer((_req, res) => {
@@ -44,38 +46,50 @@ test('axe runs on a page whose nonce CSP blocks injected script tags', async () 
 })
 
 test('app check stops with the build error instead of auditing the kody dev build-error page', async () => {
-	await withDevServer(async ({ server, root, writeMessage }) => {
-		await writeMessage(`export const message = = 'broken'\n`)
-		await waitFor(async () => {
-			const response = await server.fetchPath('/')
-			return response.status === 500 ? true : undefined
-		}, 'build error page')
-		await writeDevRegistration({
-			pid: process.pid,
-			origin: server.localUrl,
-			port: server.port,
-			basePath: server.appBasePath,
-			target: 'mock',
-			root,
-		})
-		const stderr: Array<string> = []
-		await assert.rejects(
-			runAppCheck({
-				packageDir: root,
-				target: 'mock',
-				io: { stdout: () => {}, stderr: (text) => stderr.push(text) },
-			}),
-			(error: unknown) => {
-				assert.ok(error instanceof StructuredCliError)
-				assert.equal(error.code, 'app_check_build_error')
-				assert.match(error.message, /serves its build-error page/)
-				assert.match(error.message, /did not audit it/)
-				assert.match(error.message, /app[\\/]message\.ts:1:24: Unexpected "="/)
-				assert.match(error.where ?? '', /app[\\/]message\.ts$/)
-				return true
-			},
+	// Start with a failed build. Editing a running preview can trigger another
+	// rebuild while app check reads the status of the first failure.
+	const prepare = (root: string) =>
+		writeFile(
+			join(root, 'app', 'message.ts'),
+			`export const message = = 'broken'\n`,
 		)
-		assert.match(stderr.join(''), /using the running kody dev preview/)
-		assert.doesNotMatch(stderr.join(''), /rendering|Lighthouse/)
-	})
+	await withDevServer(
+		async ({ server, root }) => {
+			assert.equal(server.status().state, 'build_error')
+			const response = await server.fetchPath('/')
+			assert.equal(response.status, 500)
+			assert.equal(response.headers['x-kody-dev-error'], 'build')
+			await writeDevRegistration({
+				pid: process.pid,
+				origin: server.localUrl,
+				port: server.port,
+				basePath: server.appBasePath,
+				target: 'mock',
+				root,
+			})
+			const stderr: Array<string> = []
+			await assert.rejects(
+				runAppCheck({
+					packageDir: root,
+					target: 'mock',
+					io: { stdout: () => {}, stderr: (text) => stderr.push(text) },
+				}),
+				(error: unknown) => {
+					assert.ok(error instanceof StructuredCliError)
+					assert.equal(error.code, 'app_check_build_error')
+					assert.match(error.message, /serves its build-error page/)
+					assert.match(error.message, /did not audit it/)
+					assert.match(
+						error.message,
+						/app[\\/]message\.ts:1:24: Unexpected "="/,
+					)
+					assert.match(error.where ?? '', /app[\\/]message\.ts$/)
+					return true
+				},
+			)
+			assert.match(stderr.join(''), /using the running kody dev preview/)
+			assert.doesNotMatch(stderr.join(''), /rendering|Lighthouse/)
+		},
+		{ prepare },
+	)
 })

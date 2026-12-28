@@ -4,6 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { measureRelease } from './release-timing.ts'
 import { seedCandidateProbe } from './candidate-package-fixture.ts'
 import { runPackageProbes } from './deploy-package-probe.ts'
 import { packageAppRehearsalPaths } from './pr-deploy-rehearsal-filter.ts'
@@ -212,10 +213,16 @@ async function cleanupPrRehearsalStacks(
 }
 
 async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
-	const stack = await prepareCandidateStack(input)
-	const versions = await uploadWorkerVersions(stack.upload)
+	const stack = await measureRelease('stack', () =>
+		prepareCandidateStack(input),
+	)
+	const versions = await measureRelease('upload', () =>
+		uploadWorkerVersions(stack.upload),
+	)
 	for (const worker of releaseWorkers)
-		await stack.promote(worker, versions[worker])
+		await measureRelease(`promote-${worker}`, () =>
+			stack.promote(worker, versions[worker]),
+		)
 	return stack
 }
 
@@ -284,6 +291,7 @@ async function run(mode: string, root: string) {
 					approvedPlatformTag:
 						process.env.APPROVED_CANDIDATE_PLATFORM_TAG || undefined,
 				})),
+				expectedCommit: commit,
 				broken: false,
 			}),
 		)
@@ -339,7 +347,12 @@ async function run(mode: string, root: string) {
 		}
 		assertTuple(await target.readLive(), expected)
 		await runPackageProbes(
-			await seedCandidateProbe({ ...target, broken: false }),
+			// This rollback restores a recorded version tuple from a different build.
+			await seedCandidateProbe({
+				...target,
+				expectedCommit: null,
+				broken: false,
+			}),
 		)
 		console.log(
 			`Approved rehearsal rollback restored the exact recorded tuple: ${JSON.stringify(expected)}`,
@@ -398,10 +411,11 @@ async function rehearse({
 		async () => {
 			const gateTarget = await deployGate({ ...release, stack: stacks.gate })
 			const started = performance.now()
-			const probe = await seedCandidateProbe({ ...gateTarget, broken: false })
+			const gate = { ...gateTarget, expectedCommit: commit }
+			const probe = await seedCandidateProbe({ ...gate, broken: false })
 			if (mode === 'broken-package') {
 				await runPackageProbes(probe)
-				return seedCandidateProbe({ ...gateTarget, broken: true })
+				return seedCandidateProbe({ ...gate, broken: true })
 			}
 			if (isNormalDeploy) {
 				await runPackageProbes(probe)
@@ -441,6 +455,7 @@ async function rehearse({
 							? gate
 							: (live ??= await seedCandidateProbe({
 									...target,
+									expectedCommit: commit,
 									broken: false,
 								}))
 					await runPackageProbes(probe)

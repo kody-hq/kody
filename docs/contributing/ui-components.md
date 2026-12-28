@@ -335,13 +335,15 @@ it stays visible at the edge. The hint opens below the control by default. Use
 ## Workspace switcher
 
 `WorkspaceSwitcher` and `OrganizationRail` share the current workspace,
-destinations and invite count. At 1,280px and wider, people who belong to at
-least three organizations get a column of tiles beside the sidebar. The personal
-workspace counts toward three. Guest access does not. Keep the drawer switcher
-available on mobile. When the tile rail is visible, it replaces the sidebar
-switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
-organization tiles show up to two initials from letters or numbers, and the
-personal tile uses one.
+destinations and invite count. People who belong to at least three organizations
+get a column of tiles beside the sidebar at every width. The personal workspace
+counts toward three. Guest access does not. The tiles replace the sidebar
+switcher. At 600px and narrower the column is slimmer, and it slides away on a
+screen opened from a section (`isSectionRoot` in `start/page-navigation.ts`) so
+the page gets the full width. Keep the drawer switcher available on mobile. The
+tiles use `UserAvatar` with the `tile` variant: without a photo, organization
+tiles show up to two initials from letters or numbers, and the personal tile
+uses one.
 
 The workspace header uses
 [`CommandTrigger`](../../packages/worker/start/commands/provider.tsx) with
@@ -538,7 +540,6 @@ records or a report of rows is a `RecordTable`.
 
 ```tsx
 <RecordTable
-	mode="none"
 	ariaLabel="Organization members"
 	columns={[
 		{ key: 'username', label: 'Username', primary: true },
@@ -563,9 +564,19 @@ records or a report of rows is a `RecordTable`.
 />
 ```
 
-Every admin table and account record list uses it. `mode` picks where a selected
-record renders (`expand`, `pane`, `none`). `dataControls` turns the table into a
-datagrid: sortable headers, a Columns menu, paging, and the options below.
+Give each record its own page. Point the row's `href` at that page and mark its
+link column `primary`. Render the list and the detail page separately, including
+create and edit forms. Keep list search parameters in the links so a copied URL
+can return to the same filters.
+
+Use `RecordBackLink` from `start/pages/record-navigation.tsx` with the list URL.
+It returns to the matching browser history entry when available. Router restores
+scroll and the table restores its controls and row focus. Give each table a
+stable `visibilityKey`. Use `useListState` for other list controls that unmount
+during navigation. Keep records, form drafts and credentials out of that state.
+
+`dataControls` adds sortable headers, a Columns menu, paging, and the options
+below.
 
 Columns share the width evenly. Give a column with long text a `width` (for
 example `'32%'`), and the rest split what is left.
@@ -580,8 +591,7 @@ example `'32%'`), and the rest split what is left.
   `sortType: 'number'` on numeric columns.
 - `search`: a built-in search box, for screens without their own.
 - `pageSize`: rows per page, default 25. When the table owns its paging, the
-  pager hides at ten rows or fewer. Pass `false` for load-more lists and
-  `expand` lists, so paging never hides the selected record.
+  pager hides at ten rows or fewer. Pass `false` for load-more lists.
 - `sorting: false`: for partial server lists, where sorting only the loaded rows
   misleads, and for grouped rows (`rowGroup`).
 - `exportName`: an Export CSV button for the loaded rows that match, across

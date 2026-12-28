@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink, useListDisclosure } from './record-navigation.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -134,6 +135,8 @@ export function AccountActivityPage({
 	pageQueryInput: Parameters<typeof activityQuery>[1]
 	currentHref: string
 }) {
+	const promptDisclosure = useListDisclosure('activity:prompt')
+	const retentionDisclosure = useListDisclosure('activity:retention')
 	const filterScope = hashKey([actorKey, pageQueryInput.orgSlug])
 	const query = useInfiniteQuery({
 		...activityQuery(actorKey, pageQueryInput),
@@ -185,8 +188,6 @@ export function AccountActivityPage({
 	const nextCursor = query.hasNextPage && !query.isPlaceholderData
 	const loadingMore = query.isFetchingNextPage
 	const message = query.error?.message ?? null
-	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
 	const replaceLocation = (href: string) =>
 		void router.navigate({ to: href, replace: true, resetScroll: false })
 
@@ -224,10 +225,6 @@ export function AccountActivityPage({
 					: readTriageFilter(href)),
 			ranOn: input.ranOn ?? readRanOnFilter(href),
 		})
-		if (selectedId) {
-			navigate(activityRoute.buildDetailHref(selectedId, search, currentHref))
-			return
-		}
 		replaceLocation(activityRoute.buildListHref(search, currentHref))
 	}
 
@@ -236,16 +233,9 @@ export function AccountActivityPage({
 	const surfaceFilter = readSurfaceFilter(currentHref)
 	const triageFilter = readTriageFilter(currentHref)
 	const ranOnFilter = readRanOnFilter(currentHref)
-	const filterSearch = buildActivitySearch({
-		view: viewFilter,
-		status: statusFilter,
-		surface: surfaceFilter,
-		triage: triageFilter,
-		ranOn: ranOnFilter,
-	})
+	const filterSearch = new URL(currentHref, 'https://kody.local').search
 	const detail =
 		selectedRun && selectedRun.id === selectedId ? selectedRun : null
-	const showRunNotFound = selectedId != null && !detail
 	const emptyLabel = activityEmptyLabel({
 		view: viewFilter,
 		status: statusFilter,
@@ -259,363 +249,373 @@ export function AccountActivityPage({
 		activityErrorReviewPrompt,
 		pageQueryInput.orgSlug,
 	)
+	const isDetail = selectedId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={query.isFetching && !query.isFetchingNextPage}
 		>
-			<AccountPageHeader
-				entity="activity"
-				title="Activity"
-				description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
-				currentHref={currentHref}
-			/>
-			{/* The prompt is for the agent; people need the button, not the text. */}
-			<div css={{ display: 'grid', gap: spacing.xs, maxWidth: '46rem' }}>
-				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						alignItems: 'center',
-						gap: spacing.sm,
-					}}
+			{isDetail ? (
+				<RecordBackLink
+					href={activityRoute.buildListHref(filterSearch, currentHref)}
 				>
-					<p css={{ margin: 0, color: colors.textMuted }}>
-						Ask your agent to triage open errors.
-					</p>
-					<CopyTextButton
-						value={reviewPrompt}
-						idleLabel="Copy prompt"
-						variant="ghost"
-						size="sm"
-					/>
-				</div>
-				<details css={accountDisclosureCss}>
-					<summary>Show prompt</summary>
-					<blockquote
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							lineHeight: 1.5,
-						}}
-					>
-						{reviewPrompt}
-					</blockquote>
-				</details>
-			</div>
+					Back to activity
+				</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="activity"
+					title="Activity"
+					description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
+					currentHref={currentHref}
+				/>
+			)}
 
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
-
-			{summary ? (
+			{isDetail ? (
+				detail ? (
+					renderActivityRunDetail(detail)
+				) : (
+					<h1>Run not found or no longer retained</h1>
+				)
+			) : (
 				<>
-					<div
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-							gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
-						}}
-					>
-						{[
-							{ label: 'Runs (7 days)', value: String(summary.total) },
-							{ label: 'Open errors', value: String(summary.errors) },
-							{
-								label: 'Ignored / resolved',
-								value: String(summary.ignored + summary.resolved),
-							},
-							{ label: 'Running now', value: String(summary.running) },
-						].map((item) => (
-							<div
-								key={item.label}
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									padding: spacing.md,
-									...surfaceCardCss,
-								}}
-							>
-								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
-								>
-									{item.label}
-								</span>
-								<strong
-									css={{
-										fontSize: typography.fontSize.xl,
-										fontWeight: typography.fontWeight.semibold,
-										color:
-											item.label === 'Open errors' && summary.errors > 0
-												? colors.error
-												: colors.text,
-									}}
-								>
-									{item.value}
-								</strong>
-							</div>
-						))}
-					</div>
-
-					<details css={accountDisclosureCss}>
-						<summary>What is listed and for how long</summary>
-						<p
+					{/* The prompt is for the agent; people need the button, not the text. */}
+					<div css={{ display: 'grid', gap: spacing.xs, maxWidth: '46rem' }}>
+						<div
 							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-								maxWidth: '46rem',
+								display: 'flex',
+								flexWrap: 'wrap',
+								alignItems: 'center',
+								gap: spacing.sm,
 							}}
 						>
-							Ad-hoc execute runs are kept on success and on failure, the same
-							as jobs and webhooks. Run records are kept for about{' '}
-							{retentionDays} days. Open errors is the default view. Recent runs
-							lists the last 7 days across successes, running work, and errors.
-							Ignored and resolved errors stay hidden from Open errors until you
-							change the triage filter.
-						</p>
-					</details>
+							<p css={{ margin: 0, color: colors.textMuted }}>
+								Ask your agent to triage open errors.
+							</p>
+							<CopyTextButton
+								value={reviewPrompt}
+								idleLabel="Copy prompt"
+								variant="ghost"
+								size="sm"
+							/>
+						</div>
+						<details {...promptDisclosure} css={accountDisclosureCss}>
+							<summary>Show prompt</summary>
+							<blockquote
+								css={{
+									margin: 0,
+									color: colors.textMuted,
+									fontSize: typography.fontSize.sm,
+									lineHeight: 1.5,
+								}}
+							>
+								{reviewPrompt}
+							</blockquote>
+						</details>
+					</div>
 
-					{showRunNotFound ? (
+					{message ? (
 						<AccountManagementMessage tone="error">
-							This run does not exist for this account, or it has aged out of
-							the retention window.
+							{message}
 						</AccountManagementMessage>
 					) : null}
 
-					<RecordTable
-						mode="expand"
-						ariaLabel="Activity runs"
-						selectedId={selectedId}
-						onNavigate={() => {}}
-						emptyLabel={emptyLabel}
-						toolbar={
-							<>
-								<RecordTableSelect
-									label="Activity view"
-									value={viewFilter}
-									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityViewFilter
-										if (
-											!viewFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ view: value })
-									}}
-								>
-									{viewFilterOptions.map((option) => (
-										<option key={option.value} value={option.value}>
-											{option.label}
-										</option>
-									))}
-								</RecordTableSelect>
-								<RecordTableSelect
-									label="Status filter"
-									value={statusFilter}
-									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityStatusFilter
-										if (
-											!statusFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ status: value })
-									}}
-								>
-									{statusFilterOptions.map((option) => (
-										<option key={option.value} value={option.value}>
-											{option.label}
-										</option>
-									))}
-								</RecordTableSelect>
-								<RecordTableSelect
-									label="Surface filter"
-									value={surfaceFilter}
-									onChange={(rawValue) => {
-										const value = rawValue as AccountActivitySurfaceFilter
-										if (
-											!surfaceFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ surface: value })
-									}}
-								>
-									{surfaceFilterOptions.map((option) => (
-										<option key={option.value} value={option.value}>
-											{option.label}
-										</option>
-									))}
-								</RecordTableSelect>
-								<ActivityRanOnFilter
-									actorKey={actorKey}
-									orgSlug={pageQueryInput.orgSlug}
-									value={ranOnFilter}
-									currentContexts={first.ranOnContexts}
-									onChange={(value) => updateFilters({ ranOn: value })}
-								/>
-								<RecordTableSelect
-									label="Triage filter"
-									value={triageFilter}
-									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityTriageFilter
-										if (
-											!triageFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ triage: value })
-									}}
-								>
-									{triageFilterOptions.map((option) => (
-										<option key={option.value} value={option.value}>
-											{option.label}
-										</option>
-									))}
-								</RecordTableSelect>
-							</>
-						}
-						columns={[
-							{ key: 'name', label: 'Run', primary: true },
-							// Short values get short columns, so all seven fit beside
-							// the sidebar and the run and its error keep the room.
-							{ key: 'surface', label: 'Surface', width: '7rem' },
-							{ key: 'status', label: 'Status', width: '6rem' },
-							{ key: 'ranOn', label: 'Ran on', width: '8rem' },
-							{ key: 'error', label: 'Error' },
-							{ key: 'started', label: 'Started', width: '11.5rem' },
-							{
-								key: 'duration',
-								label: 'Duration',
-								align: 'end',
-								width: '6rem',
-							},
-						]}
-						dataControls={{
-							// The server pages this list, so sorting would only
-							// reorder the loaded rows.
-							sorting: false,
-							pageSize: false,
-							visibilityKey: 'activity',
-							exportName: 'activity',
-						}}
-						rows={runs.map((item) => {
-							const attribution = runAttributionSubtitle(item)
-							return {
-								id: item.id,
-								href: activityRoute.buildDetailHref(
-									item.id,
-									filterSearch,
-									currentHref,
-								),
-								cells: {
-									name: (
+					{summary ? (
+						<>
+							<div
+								css={{
+									display: 'grid',
+									gap: spacing.md,
+									gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
+								}}
+							>
+								{[
+									{ label: 'Runs (7 days)', value: String(summary.total) },
+									{ label: 'Open errors', value: String(summary.errors) },
+									{
+										label: 'Ignored / resolved',
+										value: String(summary.ignored + summary.resolved),
+									},
+									{ label: 'Running now', value: String(summary.running) },
+								].map((item) => (
+									<div
+										key={item.label}
+										css={{
+											display: 'grid',
+											gap: spacing.xs,
+											padding: spacing.md,
+											...surfaceCardCss,
+										}}
+									>
 										<span
 											css={{
-												display: 'grid',
-												gap: '0.125rem',
-												minWidth: 0,
+												color: colors.textMuted,
+												fontSize: typography.fontSize.sm,
 											}}
 										>
-											{renderWorkflowNameCell({
-												name: runDisplayName(item),
-												idempotencyKey: item.idempotencyKey,
-											})}
-											{attribution ? (
-												<span css={recordStampCss}>{attribution}</span>
-											) : null}
+											{item.label}
 										</span>
-									),
-									surface: surfaceLabel(item.surface),
-									status: (
-										<span css={{ color: statusColor(item.status) }}>
-											{statusLabel(item.status)}
-										</span>
-									),
-									ranOn: item.ranOn.name,
-									error: item.errorMessage ? (
-										<span css={[clampedCellCss, { color: colors.error }]}>
-											{item.errorMessage}
-										</span>
-									) : null,
-									started: (
-										<span css={recordStampCss}>
-											{formatTimestamp(item.startedAt)}
-										</span>
-									),
-									duration: (
-										<span css={recordStampCss}>
-											{formatDurationMs(item.durationMs)}
-										</span>
-									),
-								},
-								values: {
-									name: runDisplayName(item),
-									status: statusLabel(item.status),
-									error: item.errorMessage ?? '',
-									started: item.startedAt,
-									duration: formatDurationMs(item.durationMs),
-								},
-							}
-						})}
-						footer={
-							nextCursor ? (
-								<Button
-									type="button"
-									disabled={loadingMore}
-									onClick={() => void loadMoreRuns()}
-									variant="secondary"
-									css={{ width: '100%' }}
-								>
-									{loadingMore ? (
-										<LoadingIndicator inline label="Loading more…" />
-									) : (
-										'Load more'
-									)}
-								</Button>
-							) : null
-						}
-						record={detail ? renderActivityRunDetail(detail) : null}
-					/>
-					<PageSection
-						query={activitySupplementQuery(actorKey, {
-							orgSlug: pageQueryInput.orgSlug,
-						})}
-						label="Activity reports"
-						minBlockSize={1}
-						placeholder={null}
-						loadWhenVisible
-					>
-						{({ packageAppPerformance, toggleChanges }) => (
-							<div css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}>
-								{packageAppPerformance ? (
-									<AccountActivityAppPerformance
-										performance={packageAppPerformance}
-									/>
-								) : null}
-								{toggleChanges ? (
-									<AccountActivityToggleChanges changes={toggleChanges} />
-								) : null}
+										<strong
+											css={{
+												fontSize: typography.fontSize.xl,
+												fontWeight: typography.fontWeight.semibold,
+												color:
+													item.label === 'Open errors' && summary.errors > 0
+														? colors.error
+														: colors.text,
+											}}
+										>
+											{item.value}
+										</strong>
+									</div>
+								))}
 							</div>
-						)}
-					</PageSection>
+
+							<details {...retentionDisclosure} css={accountDisclosureCss}>
+								<summary>What is listed and for how long</summary>
+								<p
+									css={{
+										margin: 0,
+										color: colors.textMuted,
+										fontSize: typography.fontSize.sm,
+										maxWidth: '46rem',
+									}}
+								>
+									Ad-hoc execute runs are kept on success and on failure, the
+									same as jobs and webhooks. Run records are kept for about{' '}
+									{retentionDays} days. Open errors is the default view. Recent
+									runs lists the last 7 days across successes, running work, and
+									errors. Ignored and resolved errors stay hidden from Open
+									errors until you change the triage filter.
+								</p>
+							</details>
+
+							<RecordTable
+								ariaLabel="Activity runs"
+								emptyLabel={emptyLabel}
+								toolbar={
+									<>
+										<RecordTableSelect
+											label="Activity view"
+											value={viewFilter}
+											onChange={(rawValue) => {
+												const value = rawValue as AccountActivityViewFilter
+												if (
+													!viewFilterOptions.some(
+														(option) => option.value === value,
+													)
+												) {
+													return
+												}
+												updateFilters({ view: value })
+											}}
+										>
+											{viewFilterOptions.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</RecordTableSelect>
+										<RecordTableSelect
+											label="Status filter"
+											value={statusFilter}
+											onChange={(rawValue) => {
+												const value = rawValue as AccountActivityStatusFilter
+												if (
+													!statusFilterOptions.some(
+														(option) => option.value === value,
+													)
+												) {
+													return
+												}
+												updateFilters({ status: value })
+											}}
+										>
+											{statusFilterOptions.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</RecordTableSelect>
+										<RecordTableSelect
+											label="Surface filter"
+											value={surfaceFilter}
+											onChange={(rawValue) => {
+												const value = rawValue as AccountActivitySurfaceFilter
+												if (
+													!surfaceFilterOptions.some(
+														(option) => option.value === value,
+													)
+												) {
+													return
+												}
+												updateFilters({ surface: value })
+											}}
+										>
+											{surfaceFilterOptions.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</RecordTableSelect>
+										<ActivityRanOnFilter
+											actorKey={actorKey}
+											orgSlug={pageQueryInput.orgSlug}
+											value={ranOnFilter}
+											currentContexts={first.ranOnContexts}
+											onChange={(value) => updateFilters({ ranOn: value })}
+										/>
+										<RecordTableSelect
+											label="Triage filter"
+											value={triageFilter}
+											onChange={(rawValue) => {
+												const value = rawValue as AccountActivityTriageFilter
+												if (
+													!triageFilterOptions.some(
+														(option) => option.value === value,
+													)
+												) {
+													return
+												}
+												updateFilters({ triage: value })
+											}}
+										>
+											{triageFilterOptions.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</RecordTableSelect>
+									</>
+								}
+								columns={[
+									{ key: 'name', label: 'Run', primary: true },
+									// Short values get short columns, so all seven fit beside
+									// the sidebar and the run and its error keep the room.
+									{ key: 'surface', label: 'Surface', width: '7rem' },
+									{ key: 'status', label: 'Status', width: '6rem' },
+									{ key: 'ranOn', label: 'Ran on', width: '8rem' },
+									{ key: 'error', label: 'Error' },
+									{ key: 'started', label: 'Started', width: '11.5rem' },
+									{
+										key: 'duration',
+										label: 'Duration',
+										align: 'end',
+										width: '6rem',
+									},
+								]}
+								dataControls={{
+									// The server pages this list, so sorting would only
+									// reorder the loaded rows.
+									sorting: false,
+									pageSize: false,
+									visibilityKey: 'activity',
+									exportName: 'activity',
+								}}
+								rows={runs.map((item) => {
+									const attribution = runAttributionSubtitle(item)
+									return {
+										id: item.id,
+										href: activityRoute.buildDetailHref(
+											item.id,
+											filterSearch,
+											currentHref,
+										),
+										cells: {
+											name: (
+												<span
+													css={{
+														display: 'grid',
+														gap: '0.125rem',
+														minWidth: 0,
+													}}
+												>
+													{renderWorkflowNameCell({
+														name: runDisplayName(item),
+														idempotencyKey: item.idempotencyKey,
+													})}
+													{attribution ? (
+														<span css={recordStampCss}>{attribution}</span>
+													) : null}
+												</span>
+											),
+											surface: surfaceLabel(item.surface),
+											status: (
+												<span css={{ color: statusColor(item.status) }}>
+													{statusLabel(item.status)}
+												</span>
+											),
+											ranOn: item.ranOn.name,
+											error: item.errorMessage ? (
+												<span css={[clampedCellCss, { color: colors.error }]}>
+													{item.errorMessage}
+												</span>
+											) : null,
+											started: (
+												<span css={recordStampCss}>
+													{formatTimestamp(item.startedAt)}
+												</span>
+											),
+											duration: (
+												<span css={recordStampCss}>
+													{formatDurationMs(item.durationMs)}
+												</span>
+											),
+										},
+										values: {
+											name: runDisplayName(item),
+											status: statusLabel(item.status),
+											error: item.errorMessage ?? '',
+											started: item.startedAt,
+											duration: formatDurationMs(item.durationMs),
+										},
+									}
+								})}
+								footer={
+									nextCursor ? (
+										<Button
+											type="button"
+											disabled={loadingMore}
+											onClick={() => void loadMoreRuns()}
+											variant="secondary"
+											css={{ width: '100%' }}
+										>
+											{loadingMore ? (
+												<LoadingIndicator inline label="Loading more…" />
+											) : (
+												'Load more'
+											)}
+										</Button>
+									) : null
+								}
+							/>
+							<PageSection
+								query={activitySupplementQuery(actorKey, {
+									orgSlug: pageQueryInput.orgSlug,
+								})}
+								label="Activity reports"
+								minBlockSize={1}
+								placeholder={null}
+								loadWhenVisible
+							>
+								{({ packageAppPerformance, toggleChanges }) => (
+									<div css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}>
+										{packageAppPerformance ? (
+											<AccountActivityAppPerformance
+												performance={packageAppPerformance}
+											/>
+										) : null}
+										{toggleChanges ? (
+											<AccountActivityToggleChanges changes={toggleChanges} />
+										) : null}
+									</div>
+								)}
+							</PageSection>
+						</>
+					) : null}
 				</>
-			) : null}
+			)}
 		</AccountManagementShell>
 	)
 }

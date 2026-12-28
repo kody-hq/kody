@@ -19,7 +19,7 @@ export function filterMarks(marks: Array<AdminProviderMark>, search: string) {
 	)
 }
 
-export function markGroupKey(slug: string) {
+function markGroupKey(slug: string) {
 	const first = slug.trim().charAt(0).toLowerCase()
 	return /[a-z]/.test(first) ? first.toUpperCase() : '#'
 }

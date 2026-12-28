@@ -247,8 +247,8 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run:
           node packages/desktop/scripts/release-retry.cjs --mac-packaging pnpm
-          --filter @kodycodes/desktop run dist:release -- --mac --${{
-          matrix.arch }} --prepackaged "$KODY_MAC_APP"
+          --filter @kodycodes/desktop run dist:release --mac --${{ matrix.arch
+          }} --prepackaged "$KODY_MAC_APP"
       - name: Build signed installers
         if: runner.os != 'macOS'
         env:

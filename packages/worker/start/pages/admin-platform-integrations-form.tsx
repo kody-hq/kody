@@ -66,9 +66,9 @@ export function IntegrationForm(input: {
 				}}
 			>
 				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={cardTitleCss}>
+					<h1 css={cardTitleCss}>
 						{isEditing ? 'Edit integration' : 'Create integration'}
-					</h2>
+					</h1>
 					<p css={descriptionCss}>
 						Save creates or updates a platform OAuth app. Omitted write-only
 						fields retain stored values.

@@ -293,7 +293,6 @@ export function renderDashboard(
 							<details css={{ minWidth: 0 }}>
 								<summary>Monthly row reads and CPU usage</summary>
 								<RecordTable
-									mode="none"
 									dense
 									surface="plain"
 									ariaLabel="Monthly row reads and CPU usage"

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -11,7 +12,6 @@ import type {
 	AccountMemoryListItem,
 } from '#universal/loader-data.ts'
 import { buildMemoriesExportFilename } from '#universal/memory-export.ts'
-import { relocateAccountHref } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	cardTitleCss,
@@ -176,11 +176,7 @@ export function AccountMemoriesPage({
 	const actionState = deleteMutation.isPending ? 'busy' : 'idle'
 	const router = useRouter()
 	const [returningToList, setReturningToList] = useState(false)
-	const navigate = (href: string) =>
-		router.navigate({
-			to: relocateAccountHref(href, currentHref),
-			resetScroll: false,
-		})
+	const returnToList = useReturnToList()
 
 	function getCurrentHref() {
 		return currentHref
@@ -245,7 +241,9 @@ export function AccountMemoriesPage({
 			toast.success(
 				input.force ? 'Memory permanently deleted.' : 'Memory soft-deleted.',
 			)
-			await navigate(memoriesRoute.buildListHref(getCurrentSearch()))
+			await returnToList(
+				memoriesRoute.buildListHref(getCurrentSearch(), currentHref),
+			)
 		} catch (error) {
 			if (!isCurrentSubmitter()) return
 			setDeleteMode(null)
@@ -277,22 +275,32 @@ export function AccountMemoriesPage({
 	const detailMemory = selectedMemory?.id === selectedId ? selectedMemory : null
 	const showMemoryNotFound = selectedId !== null && !detailMemory
 
+	const isDetail = !legacyReadOnly && selectedId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="memories"
-				title="Memories"
-				description={
-					legacyReadOnly
-						? 'Memory is personal-only. Team workspaces no longer keep a memory list, open your personal account Memories page.'
-						: 'Personal long-term memories for your account. Agents create and update them; you can browse, filter, and delete here.'
-				}
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink
+					href={memoriesRoute.buildListHref(getCurrentSearch(), currentHref)}
+				>
+					Back to memories
+				</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="memories"
+					title="Memories"
+					description={
+						legacyReadOnly
+							? 'Memory is personal-only. Team workspaces no longer keep a memory list, open your personal account Memories page.'
+							: 'Personal long-term memories for your account. Agents create and update them; you can browse, filter, and delete here.'
+					}
+					currentHref={currentHref}
+				/>
+			)}
 
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>
@@ -308,364 +316,361 @@ export function AccountMemoriesPage({
 					your personal org&apos;s Memories page to browse what agents recall.
 				</AccountManagementMessage>
 			) : null}
-			{!legacyReadOnly ? (
-				<>
-					{memories.length >= 100 ? (
-						<p
-							css={{
-								margin: 0,
-								color: colors.textMuted,
-								fontSize: typography.fontSize.sm,
-							}}
-						>
-							Showing the 100 most recent personal memories.
-						</p>
-					) : null}
-					<RecordTable
-						mode="expand"
-						stackWhenNarrow
-						ariaLabel="Saved memories"
-						selectedId={selectedId}
-						onNavigate={() => {
-							setDeleteMode(null)
-							showMessage(null)
-						}}
-						countLabel={`${filteredMemories.length} of ${memories.length} shown`}
-						collectionEmpty={memoriesEmpty}
-						emptyLabel={
-							memories.length === 0
-								? 'No memories yet. Your agents save them as they work.'
-								: 'No memories match the current filters.'
-						}
-						emptyAction={
-							// The toolbar is gone with nothing to list, and deleted
-							// memories would have no way back without it.
-							memoriesEmpty ? (
+
+			{isDetail ? (
+				detailMemory ? (
+					<section css={recordBodyCss}>
+						<div css={{ display: 'grid', gap: spacing.xs }}>
+							<h1 css={cardTitleCss}>{detailMemory.subject}</h1>
+							<p css={descriptionCss}>{detailMemory.summary}</p>
+						</div>
+
+						<MetadataGrid
+							items={[
+								{
+									label: 'Status',
+									value: (
+										<span
+											css={{
+												color: statusColor(detailMemory.status),
+											}}
+										>
+											{statusLabel(detailMemory.status)}
+										</span>
+									),
+								},
+								{
+									label: 'Category',
+									value: formatOptional(detailMemory.category),
+								},
+								{
+									label: 'Tags',
+									value:
+										detailMemory.tags.length > 0
+											? detailMemory.tags.join(', ')
+											: '—',
+								},
+								{
+									label: 'Dedupe key',
+									value: formatOptional(detailMemory.dedupeKey),
+								},
+								{
+									label: 'Created',
+									value: <TimestampValue value={detailMemory.createdAt} />,
+								},
+								{
+									label: 'Updated',
+									value: <TimestampValue value={detailMemory.updatedAt} />,
+								},
+								{
+									label: 'Last accessed',
+									value: <TimestampValue value={detailMemory.lastAccessedAt} />,
+								},
+								{
+									label: 'Deleted',
+									value: <TimestampValue value={detailMemory.deletedAt} />,
+								},
+							]}
+						/>
+
+						<div css={fieldCss}>
+							<span css={fieldLabelCss}>Details</span>
+							<p
+								css={{
+									margin: 0,
+									padding: spacing.sm,
+									borderRadius: radius.md,
+									border: `1px solid ${colors.border}`,
+									backgroundColor: colors.background,
+									color: colors.text,
+									whiteSpace: 'pre-wrap',
+									overflowWrap: 'anywhere',
+								}}
+							>
+								{detailMemory.details.trim() ? detailMemory.details : '—'}
+							</p>
+						</div>
+
+						<div css={fieldCss}>
+							<span css={fieldLabelCss}>Source URIs</span>
+							{detailMemory.sourceUris.length === 0 ? (
+								<p css={{ margin: 0, color: colors.textMuted }}>—</p>
+							) : (
+								<ul
+									css={{
+										margin: 0,
+										paddingLeft: spacing.lg,
+										display: 'grid',
+										gap: spacing.xs,
+									}}
+								>
+									{detailMemory.sourceUris.map((uri) => (
+										<li key={uri}>
+											<SiteLink
+												href={uri}
+												target="_blank"
+												rel="noreferrer"
+												css={{
+													color: colors.primary,
+													overflowWrap: 'anywhere',
+												}}
+											>
+												{uri}
+											</SiteLink>
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+
+						{legacyReadOnly ? (
+							<p css={{ margin: 0, color: colors.textMuted }}>
+								Read-only legacy row. Manage personal memories on your personal
+								org.
+							</p>
+						) : (
+							<div
+								css={{
+									display: 'flex',
+									gap: spacing.sm,
+									flexWrap: 'wrap',
+									alignItems: 'center',
+								}}
+							>
 								<Button
 									type="button"
-									variant="secondary"
-									size="sm"
-									disabled={isMutating}
-									onClick={() => {
-										updateFilters({ includeDeleted: true })
-									}}
+									disabled={isMutating || detailMemory.status === 'deleted'}
+									onClick={() => setDeleteMode('soft')}
+									variant="danger"
 								>
-									Show deleted memories
+									Soft delete
 								</Button>
-							) : undefined
-						}
-						toolbar={
-							<>
-								<RecordTableSearch
-									label="Search memories"
-									placeholder="Search subject, category, tags, summary"
-									value={filters.q ?? ''}
+								<Button
+									type="button"
 									disabled={isMutating}
-									onInput={(value) => {
-										return updateFilters({ search: value })
+									onClick={() => setDeleteMode('hard')}
+									variant="danger"
+								>
+									Delete permanently
+								</Button>
+								<Dialog
+									open={deleteMode !== null}
+									onClose={() => {
+										if (!isMutating) setDeleteMode(null)
 									}}
-								/>
-								<label
+									role="alertdialog"
+									title={
+										deleteMode === 'soft'
+											? 'Soft delete this memory?'
+											: 'Delete this memory permanently?'
+									}
+									data-testid="memory-delete-dialog"
+								>
+									<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
+										{deleteMode === 'soft'
+											? `Agents stop using "${detailMemory.subject}". It stays in this list under Include deleted until you delete it permanently.`
+											: `This removes "${detailMemory.subject}" for good. You cannot undo this.`}
+									</p>
+									<DialogActions>
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											disabled={isMutating}
+											onClick={() => setDeleteMode(null)}
+										>
+											Cancel
+										</Button>
+										<Button
+											type="button"
+											variant="danger"
+											size="sm"
+											disabled={isMutating}
+											data-testid="memory-delete-confirm"
+											onClick={() => {
+												void postDelete({
+													memoryId: detailMemory.id,
+													force: deleteMode === 'hard',
+												})
+											}}
+											pending={isMutating}
+											pendingLabel="Deleting..."
+										>
+											{deleteMode === 'soft'
+												? 'Soft delete'
+												: 'Delete permanently'}
+										</Button>
+									</DialogActions>
+								</Dialog>
+							</div>
+						)}
+					</section>
+				) : showMemoryNotFound ? (
+					<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+						<h1
+							css={{
+								margin: 0,
+								fontSize: typography.fontSize.lg,
+								fontWeight: typography.fontWeight.semibold,
+								color: colors.text,
+							}}
+						>
+							Memory not found
+						</h1>
+						<p css={{ margin: 0, color: colors.textMuted }}>
+							This memory does not exist for this account or is unavailable.
+						</p>
+					</div>
+				) : null
+			) : (
+				<>
+					{!legacyReadOnly ? (
+						<>
+							{memories.length >= 100 ? (
+								<p
 									css={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.xs,
-										flex: 'none',
+										margin: 0,
 										color: colors.textMuted,
 										fontSize: typography.fontSize.sm,
-										whiteSpace: 'nowrap',
 									}}
 								>
-									<Checkbox
-										checked={includeDeleted}
-										disabled={isMutating}
-										onChange={(event) => {
-											updateFilters({
-												includeDeleted: event.currentTarget.checked,
-											})
-										}}
-									/>
-									Include deleted
-								</label>
-								<Button
-									href={buildMemoriesExportHref(includeDeleted, orgSlug)}
-									download={buildMemoriesExportFilename()}
-									variant="secondary"
-									size="sm"
-								>
-									Export
-								</Button>
-							</>
-						}
-						columns={[
-							// One-word columns stay narrow; the subject and summary,
-							// which are sentences, take what is left.
-							{ key: 'subject', label: 'Subject', primary: true, width: '26%' },
-							{ key: 'status', label: 'Status', width: '7rem' },
-							{ key: 'category', label: 'Category', width: '8rem' },
-							{ key: 'tags', label: 'Tags', width: '18%' },
-							{ key: 'summary', label: 'Summary' },
-						]}
-						dataControls={{
-							// The expanded record must stay on screen, so the list never pages.
-							// The toolbar's Export already covers every memory in full.
-							pageSize: false,
-							// The server sends the newest 100; sorting part of them misleads.
-							sorting: payload.complete,
-							visibilityKey: 'memories',
-						}}
-						rows={filteredMemories.map((item) => ({
-							id: item.id,
-							// A delete or restore is in flight; navigating away from
-							// the row being mutated would strand the confirmation.
-							href: isMutating
-								? undefined
-								: memoriesRoute.buildDetailHref(
-										item.id,
-										getCurrentSearch(),
-										currentHref,
-									),
-							cells: {
-								subject: <span css={twoLineCardCellCss}>{item.subject}</span>,
-								status: (
-									<span css={{ color: statusColor(item.status) }}>
-										{statusLabel(item.status)}
-									</span>
-								),
-								category: item.category ?? '—',
-								tags: <RecordChips items={item.tags} empty="—" />,
-								summary: (
-									<span css={twoLineSummaryCellCss}>{item.summary}</span>
-								),
-							},
-							values: {
-								subject: item.subject,
-								status: statusLabel(item.status),
-								category: item.category ?? '',
-								tags: item.tags.join(', '),
-								summary: item.summary,
-							},
-						}))}
-						record={
-							detailMemory ? (
-								<section css={recordBodyCss}>
-									<div css={{ display: 'grid', gap: spacing.xs }}>
-										<h2 css={cardTitleCss}>{detailMemory.subject}</h2>
-										<p css={descriptionCss}>{detailMemory.summary}</p>
-									</div>
-
-									<MetadataGrid
-										items={[
-											{
-												label: 'Status',
-												value: (
-													<span
-														css={{
-															color: statusColor(detailMemory.status),
-														}}
-													>
-														{statusLabel(detailMemory.status)}
-													</span>
-												),
-											},
-											{
-												label: 'Category',
-												value: formatOptional(detailMemory.category),
-											},
-											{
-												label: 'Tags',
-												value:
-													detailMemory.tags.length > 0
-														? detailMemory.tags.join(', ')
-														: '—',
-											},
-											{
-												label: 'Dedupe key',
-												value: formatOptional(detailMemory.dedupeKey),
-											},
-											{
-												label: 'Created',
-												value: (
-													<TimestampValue value={detailMemory.createdAt} />
-												),
-											},
-											{
-												label: 'Updated',
-												value: (
-													<TimestampValue value={detailMemory.updatedAt} />
-												),
-											},
-											{
-												label: 'Last accessed',
-												value: (
-													<TimestampValue value={detailMemory.lastAccessedAt} />
-												),
-											},
-											{
-												label: 'Deleted',
-												value: (
-													<TimestampValue value={detailMemory.deletedAt} />
-												),
-											},
-										]}
-									/>
-
-									<div css={fieldCss}>
-										<span css={fieldLabelCss}>Details</span>
-										<p
-											css={{
-												margin: 0,
-												padding: spacing.sm,
-												borderRadius: radius.md,
-												border: `1px solid ${colors.border}`,
-												backgroundColor: colors.background,
-												color: colors.text,
-												whiteSpace: 'pre-wrap',
-												overflowWrap: 'anywhere',
+									Showing the 100 most recent personal memories.
+								</p>
+							) : null}
+							<RecordTable
+								stackWhenNarrow
+								ariaLabel="Saved memories"
+								onNavigate={() => {
+									setDeleteMode(null)
+									showMessage(null)
+								}}
+								countLabel={`${filteredMemories.length} of ${memories.length} shown`}
+								collectionEmpty={memoriesEmpty}
+								emptyLabel={
+									memories.length === 0
+										? 'No memories yet. Your agents save them as they work.'
+										: 'No memories match the current filters.'
+								}
+								emptyAction={
+									// The toolbar is gone with nothing to list, and deleted
+									// memories would have no way back without it.
+									memoriesEmpty ? (
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											disabled={isMutating}
+											onClick={() => {
+												updateFilters({ includeDeleted: true })
 											}}
 										>
-											{detailMemory.details.trim() ? detailMemory.details : '—'}
-										</p>
-									</div>
-
-									<div css={fieldCss}>
-										<span css={fieldLabelCss}>Source URIs</span>
-										{detailMemory.sourceUris.length === 0 ? (
-											<p css={{ margin: 0, color: colors.textMuted }}>—</p>
-										) : (
-											<ul
-												css={{
-													margin: 0,
-													paddingLeft: spacing.lg,
-													display: 'grid',
-													gap: spacing.xs,
-												}}
-											>
-												{detailMemory.sourceUris.map((uri) => (
-													<li key={uri}>
-														<SiteLink
-															href={uri}
-															target="_blank"
-															rel="noreferrer"
-															css={{
-																color: colors.primary,
-																overflowWrap: 'anywhere',
-															}}
-														>
-															{uri}
-														</SiteLink>
-													</li>
-												))}
-											</ul>
-										)}
-									</div>
-
-									{legacyReadOnly ? (
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											Read-only legacy row. Manage personal memories on your
-											personal org.
-										</p>
-									) : (
-										<div
+											Show deleted memories
+										</Button>
+									) : undefined
+								}
+								toolbar={
+									<>
+										<RecordTableSearch
+											label="Search memories"
+											placeholder="Search subject, category, tags, summary"
+											value={filters.q ?? ''}
+											disabled={isMutating}
+											onInput={(value) => {
+												return updateFilters({ search: value })
+											}}
+										/>
+										<label
 											css={{
 												display: 'flex',
-												gap: spacing.sm,
-												flexWrap: 'wrap',
 												alignItems: 'center',
+												gap: spacing.xs,
+												flex: 'none',
+												color: colors.textMuted,
+												fontSize: typography.fontSize.sm,
+												whiteSpace: 'nowrap',
 											}}
 										>
-											<Button
-												type="button"
-												disabled={
-													isMutating || detailMemory.status === 'deleted'
-												}
-												onClick={() => setDeleteMode('soft')}
-												variant="danger"
-											>
-												Soft delete
-											</Button>
-											<Button
-												type="button"
+											<Checkbox
+												checked={includeDeleted}
 												disabled={isMutating}
-												onClick={() => setDeleteMode('hard')}
-												variant="danger"
-											>
-												Delete permanently
-											</Button>
-											<Dialog
-												open={deleteMode !== null}
-												onClose={() => {
-													if (!isMutating) setDeleteMode(null)
+												onChange={(event) => {
+													updateFilters({
+														includeDeleted: event.currentTarget.checked,
+													})
 												}}
-												role="alertdialog"
-												title={
-													deleteMode === 'soft'
-														? 'Soft delete this memory?'
-														: 'Delete this memory permanently?'
-												}
-												data-testid="memory-delete-dialog"
-											>
-												<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
-													{deleteMode === 'soft'
-														? `Agents stop using "${detailMemory.subject}". It stays in this list under Include deleted until you delete it permanently.`
-														: `This removes "${detailMemory.subject}" for good. You cannot undo this.`}
-												</p>
-												<DialogActions>
-													<Button
-														type="button"
-														variant="secondary"
-														size="sm"
-														disabled={isMutating}
-														onClick={() => setDeleteMode(null)}
-													>
-														Cancel
-													</Button>
-													<Button
-														type="button"
-														variant="danger"
-														size="sm"
-														disabled={isMutating}
-														data-testid="memory-delete-confirm"
-														onClick={() => {
-															void postDelete({
-																memoryId: detailMemory.id,
-																force: deleteMode === 'hard',
-															})
-														}}
-														pending={isMutating}
-														pendingLabel="Deleting..."
-													>
-														{deleteMode === 'soft'
-															? 'Soft delete'
-															: 'Delete permanently'}
-													</Button>
-												</DialogActions>
-											</Dialog>
-										</div>
-									)}
-								</section>
-							) : showMemoryNotFound ? (
-								<div css={{ ...recordBodyCss, gap: spacing.sm }}>
-									<h2
-										css={{
-											margin: 0,
-											fontSize: typography.fontSize.lg,
-											fontWeight: typography.fontWeight.semibold,
-											color: colors.text,
-										}}
-									>
-										Memory not found
-									</h2>
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										This memory does not exist for this account or is
-										unavailable.
-									</p>
-								</div>
-							) : null
-						}
-					/>
+											/>
+											Include deleted
+										</label>
+										<Button
+											href={buildMemoriesExportHref(includeDeleted, orgSlug)}
+											download={buildMemoriesExportFilename()}
+											variant="secondary"
+											size="sm"
+										>
+											Export
+										</Button>
+									</>
+								}
+								columns={[
+									// One-word columns stay narrow; the subject and summary,
+									// which are sentences, take what is left.
+									{
+										key: 'subject',
+										label: 'Subject',
+										primary: true,
+										width: '26%',
+									},
+									{ key: 'status', label: 'Status', width: '7rem' },
+									{ key: 'category', label: 'Category', width: '8rem' },
+									{ key: 'tags', label: 'Tags', width: '18%' },
+									{ key: 'summary', label: 'Summary' },
+								]}
+								dataControls={{
+									// The toolbar's Export already covers every memory in full.
+									pageSize: false,
+									// The server sends the newest 100; sorting part of them misleads.
+									sorting: payload.complete,
+									visibilityKey: 'memories',
+								}}
+								rows={filteredMemories.map((item) => ({
+									id: item.id,
+									// A delete or restore is in flight; navigating away from
+									// the row being mutated would strand the confirmation.
+									href: isMutating
+										? undefined
+										: memoriesRoute.buildDetailHref(
+												item.id,
+												getCurrentSearch(),
+												currentHref,
+											),
+									cells: {
+										subject: (
+											<span css={twoLineCardCellCss}>{item.subject}</span>
+										),
+										status: (
+											<span css={{ color: statusColor(item.status) }}>
+												{statusLabel(item.status)}
+											</span>
+										),
+										category: item.category ?? '—',
+										tags: <RecordChips items={item.tags} empty="—" />,
+										summary: (
+											<span css={twoLineSummaryCellCss}>{item.summary}</span>
+										),
+									},
+									values: {
+										subject: item.subject,
+										status: statusLabel(item.status),
+										category: item.category ?? '',
+										tags: item.tags.join(', '),
+										summary: item.summary,
+									},
+								}))}
+							/>
+						</>
+					) : null}
 				</>
-			) : null}
+			)}
 		</AccountManagementShell>
 	)
 }

@@ -4636,7 +4636,6 @@ function WorkspaceHome({
 						surface="plain"
 						toolbarContainer={tableToolbar}
 						compactToolbar
-						mode="none"
 						dense
 						ariaLabel="Workspace items"
 						scrollHeight="100%"

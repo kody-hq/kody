@@ -1,0 +1,80 @@
+{
+	"name": "kody-ci-shadow",
+	"description": "Compare one pinned Node or browser test shard with GitHub on an isolated Ubuntu 24.04 worker.",
+	"cwd": "/srv/kody-ci",
+	"exec": ["node", "/srv/kody/tools/ci/check-provider.ts", "run"],
+	"args": [
+		[
+			{
+				"pattern": "[a-f0-9]{64}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "26\\.\\d+\\.\\d+"
+			},
+			"node",
+			{
+				"pattern": "[12]/2"
+			},
+			{
+				"pattern": "[a-f0-9]{64}"
+			},
+			{
+				"pattern": "[0-9]{13}"
+			}
+		],
+		[
+			{
+				"pattern": "[a-f0-9]{64}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "[a-f0-9]{40}"
+			},
+			{
+				"pattern": "26\\.\\d+\\.\\d+"
+			},
+			"e2e",
+			{
+				"pattern": "[1-4]/4"
+			},
+			{
+				"pattern": "[a-f0-9]{64}"
+			},
+			{
+				"pattern": "[0-9]{13}"
+			}
+		]
+	],
+	"background": true,
+	"timeoutMs": 1800000,
+	"sandbox": {
+		"network": "none",
+		"writeGit": true
+	}
+}

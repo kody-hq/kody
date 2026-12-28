@@ -326,7 +326,6 @@ export function SkillsPage({
 					]}
 				/>
 				<RecordTable
-					mode="none"
 					dense
 					ariaLabel="Skills"
 					columns={skillColumns}

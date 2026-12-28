@@ -8,6 +8,7 @@ export default {
 			request,
 			env,
 			createR2CacheStore(env.CACHE_BUCKET),
+			env.CACHE_GRANT_RATE_LIMITER,
 		)
 	},
 } satisfies ExportedHandler<NxCacheEnv>
