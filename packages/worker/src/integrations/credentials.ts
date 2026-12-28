@@ -46,6 +46,7 @@ import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import { readIntegrationAccessGrant } from './access-grant.ts'
 import type { JoinedIntegration } from './types.ts'
 import {
 	revokePlatformToken,
@@ -307,7 +308,7 @@ export async function resolveIntegrationAccessToken(input: {
 	userId: OwnerId
 	name: string
 }): Promise<IntegrationAccessToken | null> {
-	const ciphertexts = await getIntegrationCredentialCiphertexts({
+	const ciphertexts = await readIntegrationAccessGrant({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -435,6 +436,7 @@ export async function disconnectIntegrationConnection(input: {
 		credentialId,
 		platformAppSlug: app.slug,
 		grantVersion: existing.grantVersion,
+		requireExactScopes: !!app.tokenOptions?.requireExactScopes,
 	})
 	if (!removed) return { deleted: false }
 
@@ -476,13 +478,15 @@ export async function disconnectIntegrationConnection(input: {
 				? 'refresh_token'
 				: 'access_token',
 		})
-		// RFC 7009 also returns 200 for an obsolete token. With an unfinished
-		// refresh the provider may have already issued a live successor.
+		// RFC 7009 also returns 200 for an obsolete token. A rejected or
+		// unfinished rotation can leave a live successor at the provider.
 		if (upstream.outcome === 'revoked') {
 			return {
 				deleted: true,
 				upstream: {
-					outcome: removed.refreshPending ? 'unconfirmed' : 'token_invalidated',
+					outcome: removed.revocationUncertain
+						? 'unconfirmed'
+						: 'token_invalidated',
 					status: upstream.status,
 				},
 			}

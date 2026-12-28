@@ -131,10 +131,12 @@ deadline. The grant transaction inserts a
 [receipt](../../../packages/worker/src/integrations/browser-completion.ts) in
 `oauth_authorization_code_claims` under a separate `browser-connect:` prefix.
 Its key binds the attempt, workspace, person, name and slug by digest. The
-authenticated check reads the primary database and returns only whether that
-submission committed. An absent receipt can mean the save is still pending or
-the record expired. A receipt cannot establish current access, trigger another
-exchange or restore a removed connection.
+authenticated check reads the primary database and returns whether the save
+committed and whether to review a previous authorization. The receipt records
+this reminder with a fixed label. It contains no account details or audit ID. An
+absent receipt can mean the save is still pending or the record expired. A
+receipt cannot establish current access, trigger another exchange or restore a
+removed connection.
 
 Every registration save or rename assigns a fresh `registration_revision`, even
 within a single millisecond. Existing registrations start with a null revision.
@@ -153,8 +155,9 @@ the same credential ID and grant version or requires the name to remain unused
 for a new connection.
 
 Older browser tabs can use separate exchange and save requests only for
-published apps. Both requests check workspace permission. A preview requires the
-combined callback. Reload the page and restart sign-in if prompted.
+published apps without exact scope checks. Both requests check workspace
+permission. Previews and exact scope checks require the combined callback.
+Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -165,6 +168,25 @@ them. A supplied object replaces all options. If a concurrent edit changes the
 registration during a save, reload its settings before retrying. The following
 settings are independent.
 
+- `requireExactScopes: true` requires PKCE, a nonempty list of individual
+  allowed scope names and a registration with no existing connections when
+  turning the check on or off or replacing the client ID or OAuth endpoints on
+  an exact registration. Kody rechecks the source registration at the write,
+  including during a rename. Use a dedicated client whose token endpoint reports
+  a top-level access token and a space-delimited `scope` field for that token.
+  At sign-in and renewal, Kody
+  [rejects repeated top-level JSON field names](../../../packages/worker/src/app/handlers/platform-sign-in.node.test.ts)
+  in the token response. At sign-in, the provider must report each requested
+  permission exactly once and no others. Order may differ. The device flow is
+  unavailable on this client. A reconnect cannot inherit a previous refresh
+  token on this path. Before using the access token, Kody reads the saved grant
+  and current registration with its ciphertext. A change to the requested
+  permissions or removal of an allowed permission requires fresh consent. A
+  renewal can omit `scope` only when its stored token-response grant still
+  matches the requested and allowed permissions. A reported change stops renewal
+  before token replacement. Kody does not revoke the provider's grant on
+  rejection. This checks the grant at sign-in and renewal. Packages still need
+  appropriate host and operation limits.
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
   selects body authentication. For HTTP Basic with JSON use `basic-json`.
@@ -193,10 +215,25 @@ submitting the removed token.
 
 The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
 the submitted token is invalid (`token_invalidated`). Other tokens may still be
-valid. If a refresh lease remains at deletion, a 200 is `unconfirmed` because a
-successor token may exist. For that outcome or a failed request, remove Kody in
-the provider's connected apps settings to ensure the grant has ended. Moving a
-connection between organizations does not revoke it.
+valid. Kody records `unconfirmed` for a 200 if a refresh lease remains at
+deletion. For exact grants, this also applies while a transfer depends on its
+source or a renewal may have issued a successor that Kody could not save.
+
+For example, the provider can rotate a refresh token and return different
+permissions. Kody discards the response and records the uncertainty when it
+releases the lease. Taking over an abandoned lease preserves the warning too.
+The flag follows the grant through retries and transfer. Moving a connection
+between organizations does not revoke it.
+
+A reconnect starts a separate grant. Before clearing the previous grant's state,
+the
+[replacement audit](../../../packages/worker/src/integrations/connection-sign-in.ts)
+checks for an uncertain rotation, a refresh lease or a pending transfer in the
+same transaction. If any applies, the `credential.value_replaced` event records
+`previousGrantVersion` and `previousGrantRevocation: "unconfirmed"`. The success
+screen and **Check sign-in** both direct the owner to review the previous
+account's connected apps. Disconnect can revoke only the saved replacement. A
+later successful revocation says nothing about the previous grant.
 
 Keep these options unset until all Workers support them and deployment health
 checks pass. Once configured, follow the

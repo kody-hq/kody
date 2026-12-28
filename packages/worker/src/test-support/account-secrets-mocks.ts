@@ -172,7 +172,7 @@ export const mockModule = {
 	),
 	upsertIntegration: vi.fn<typeof IntegrationsService.upsertIntegration>(
 		async (input) => {
-			input.signIn?.onCommitted?.('cred-integration')
+			input.signIn?.onCommitted?.('cred-integration', false)
 			return {
 				...input.config,
 				name: String(input.config.name).toLowerCase(),
@@ -210,7 +210,7 @@ export const mockModule = {
 	upsertPlatformIntegration: vi.fn<
 		typeof IntegrationsService.upsertPlatformIntegration
 	>(async (input) => {
-		input.signIn?.onCommitted?.('cred-integration')
+		input.signIn?.onCommitted?.('cred-integration', false)
 		return {
 			name: String(input.name ?? input.platformAppSlug).toLowerCase(),
 			tokenUrl: 'https://example.com/oauth/token',

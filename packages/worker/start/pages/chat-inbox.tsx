@@ -162,9 +162,10 @@ export function ChatInboxPage({
 							}}
 						>
 							<RoomRow room={room} showWorkspace={manyWorkspaces} />
-							{editing && reorderable ? (
+							{!import.meta.env.SSR && editing && reorderable ? (
 								<MoveButtons order={order} index={index} />
-							) : native &&
+							) : !import.meta.env.SSR &&
+							  native &&
 							  room.notificationMode &&
 							  room.actions.includes('subscribe') ? (
 								<RoomActions room={room} refresh={refresh} />
@@ -186,7 +187,7 @@ export function ChatInboxPage({
 					</ChatEmpty>
 				</div>
 			)}
-			{creating ? (
+			{!import.meta.env.SSR && creating ? (
 				<RoomDialog
 					{...creating}
 					onClose={() => setCreating(null)}
