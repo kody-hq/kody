@@ -22,8 +22,10 @@ review open errors and recommend whether to ignore, resolve, or fix them.
 The MCP **`runs`** domain reads and triages the same data:
 
 - **`runSummary`** - “is anything broken?” open-error totals (plus ignored /
-  resolved counts) and per-surface breakdown
-- **`runList`** - filtered history (by surface, status, job, package, time,
+  resolved counts) and per-surface breakdown. Optional `since` accepts an ISO
+  8601 timestamp with timezone (for example `2026-07-01T00:00:00.000Z`).
+- **`runList`** - filtered history (by surface, status, job, package, `since`
+  ISO 8601 timestamp with timezone such as `2026-07-01T00:00:00.000Z`,
   `error_triage`, and optional `started_by` person id; defaults to **open**,
   hiding ignored/resolved). Pass `status` `success` (or omit `status` with
   `error_triage` `all`) to inspect what ran. Each run includes `started_by`
