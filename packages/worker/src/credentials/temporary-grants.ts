@@ -22,11 +22,7 @@ import {
 	optInFillPlacementParts,
 } from './fill-placement-opt-ins.ts'
 
-export const temporaryGrantDimensions = [
-	'placement',
-	'host',
-	'package',
-] as const
+const temporaryGrantDimensions = ['placement', 'host', 'package'] as const
 
 export type TemporaryGrantDimension = (typeof temporaryGrantDimensions)[number]
 
@@ -321,21 +317,6 @@ export async function withoutTemporaryItems<
 		allowed_packages: withoutList(row.allowed_packages, valuesOf('package')),
 		placement_json: placementJson,
 	}
-}
-
-/** The earliest expiration among a secret's live placement grants, or null. */
-export async function nextTemporaryPlacementExpiry(
-	db: D1Database,
-	credentialId: string,
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT MIN(expires_at) AS expires_at FROM credential_temporary_grants
-			WHERE credential_id = ? AND dimension = 'placement' AND ended_at IS NULL`,
-		)
-		.bind(credentialId)
-		.first<{ expires_at: string | null }>()
-	return row?.expires_at ?? null
 }
 
 /**
