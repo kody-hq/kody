@@ -76,6 +76,7 @@ export type IntegrationTokenRefreshCallerReason =
 
 export type IntegrationAuthFailedSnapshot = {
 	credentialId: string
+	grantVersion?: number
 	name: string
 	lane: 'user' | 'platform'
 	accountLabel: string | null
@@ -153,6 +154,7 @@ function snapshotJoinedIntegration(
 ): IntegrationAuthFailedSnapshot {
 	return {
 		credentialId: joined.connection.credentialId,
+		grantVersion: joined.lane === 'platform' ? joined.grantVersion : undefined,
 		name: joined.connection.name,
 		lane: joined.lane,
 		accountLabel: joined.connection.accountLabel,
@@ -561,7 +563,7 @@ async function refreshIntegrationTokensOrThrow(
 			fail,
 			clientId,
 			reconnectPath,
-			leaseId: lease.leaseId,
+			lease,
 			observedAccessTokenEncrypted: observedGrant?.accessTokenEncrypted ?? null,
 		})
 	} finally {
@@ -570,6 +572,7 @@ async function refreshIntegrationTokensOrThrow(
 			userId: input.userId,
 			name: connection.name,
 			leaseId: lease.leaseId,
+			rotationUncertain: lease.rotationUncertain,
 		})
 	}
 }
@@ -656,7 +659,7 @@ async function acquireTokenRefreshLease(input: {
 	credentialId: string
 	observedTokenRefreshedAt: string | null
 }): Promise<
-	| { status: 'claimed'; leaseId: string }
+	| ({ status: 'claimed' } & HeldRefreshLease)
 	| { status: 'refreshed'; tokenRefreshedAt: string }
 	| { status: 'stale' }
 > {
@@ -675,7 +678,7 @@ async function acquireTokenRefreshLease(input: {
 		})
 		switch (claim.status) {
 			case 'claimed':
-				return { status: 'claimed', leaseId }
+				return { status: 'claimed', leaseId, rotationUncertain: false }
 			case 'refreshed':
 			case 'stale':
 				return claim
@@ -701,6 +704,11 @@ async function acquireTokenRefreshLease(input: {
 	}
 }
 
+type HeldRefreshLease = {
+	leaseId: string
+	rotationUncertain: boolean
+}
+
 async function exchangeRefreshTokenWithLease({
 	input,
 	joined,
@@ -708,7 +716,7 @@ async function exchangeRefreshTokenWithLease({
 	fail,
 	clientId,
 	reconnectPath,
-	leaseId,
+	lease,
 	observedAccessTokenEncrypted,
 }: {
 	input: {
@@ -730,10 +738,11 @@ async function exchangeRefreshTokenWithLease({
 	) => IntegrationTokenRefreshCallerError
 	clientId: string
 	reconnectPath: string
-	leaseId: string
+	lease: HeldRefreshLease
 	observedAccessTokenEncrypted: string | null
 }): Promise<IntegrationTokenRefreshResult> {
 	const { app, connection } = joined
+	const { leaseId } = lease
 	const leased = await resolveIntegrationRefreshTokenForLease({
 		env: input.env,
 		userId: input.userId,
@@ -814,6 +823,10 @@ async function exchangeRefreshTokenWithLease({
 	// (including createAuthenticatedFetch's automatic 401 retry) inherits this
 	// latency, so a stalled token endpoint must not hold the invocation open.
 	let response: Response
+	// Once sent, an exact renewal may rotate even if we cannot accept its
+	// result. Release records this under the same lease as the token write.
+	lease.rotationUncertain =
+		joined.lane === 'platform' && !!joined.app.tokenOptions?.requireExactScopes
 	try {
 		response = await fetch(exchangeRequest.url, {
 			method: 'POST',
@@ -864,6 +877,7 @@ async function exchangeRefreshTokenWithLease({
 		// defect worth a Sentry issue. 5xx / timeout persist
 		// `provider_unavailable` for Integrations without emitting failed.
 		if (response.status >= 400 && response.status < 500) {
+			lease.rotationUncertain = false
 			const reconnectHint =
 				response.status === 429
 					? 'Wait and retry; reconnecting usually does not help.'
@@ -936,6 +950,7 @@ async function exchangeRefreshTokenWithLease({
 			: undefined,
 		audit: null,
 	})
+	lease.rotationUncertain = false
 
 	const refreshedAt = new Date().toISOString()
 	const updated = await input.env.APP_DB.prepare(
@@ -1002,6 +1017,7 @@ async function persistAuthFailureSnapshot(input: {
 		userId: input.userId,
 		name: snapshot.name,
 		credentialId: snapshot.credentialId,
+		grantVersion: snapshot.grantVersion,
 		lane: snapshot.lane,
 		accountLabel: snapshot.accountLabel,
 		reason,
@@ -1026,6 +1042,8 @@ async function persistProviderUnavailableSnapshot(input: {
 		userId: input.userId,
 		name: input.joined.connection.name,
 		credentialId: input.joined.connection.credentialId,
+		grantVersion:
+			input.joined.lane === 'platform' ? input.joined.grantVersion : undefined,
 		lane: input.joined.lane,
 		accountLabel: input.joined.connection.accountLabel,
 		reason: 'provider_unavailable',
@@ -1042,6 +1060,7 @@ async function persistAuthFailureRow(input: {
 	userId: OwnerId
 	name: string
 	credentialId: string
+	grantVersion?: number
 	lane: 'user' | 'platform'
 	accountLabel: string | null
 	reason: IntegrationAuthFailureReason
@@ -1065,6 +1084,7 @@ async function persistAuthFailureRow(input: {
 			userId: input.userId,
 			name: input.name,
 			expectedCredentialId: input.credentialId,
+			expectedGrantVersion: input.grantVersion,
 			reason: input.reason,
 			providerError: input.providerError,
 			providerErrorDescription: input.providerErrorDescription,

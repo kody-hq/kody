@@ -40,8 +40,9 @@ To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
 disconnect**. Some built-in apps also
 [request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
-To end the grant at the provider, remove Kody in the provider's connected apps
-settings.
+If a renewal failed, the provider may have issued a newer token that Kody
+couldn't save. To end the grant, remove Kody in the provider's connected apps
+settings even if the disconnect succeeded.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an

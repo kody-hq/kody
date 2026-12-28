@@ -315,14 +315,18 @@ are in the dashboard **Deployments** tab. Check a candidate with
 Before rolling back any Worker to a version without exact scope checks, inspect
 all registrations with `adminPlatformOauthAppList`, including disabled apps and
 drafts. If any registration uses `tokenOptions.requireExactScopes`, keep a
-version that enforces it and use [Path B](#4-path-b--forward-fix-via-main).
-Older code can ignore the setting and use a saved grant without checking it.
-Disabling sign-in alone leaves existing credentials in place.
+version that enforces it and preserves `refresh_rotation_uncertain` on renewal
+and disconnect. Use [Path B](#4-path-b--forward-fix-via-main). Older code can
+ignore the setting and use a saved grant without checking it. Disabling sign-in
+alone leaves existing credentials in place.
 
 To retire the feature, disable the affected registrations, stop in-flight
 sign-ins and renewals, and coordinate revocation and removal of every affected
-connection with its owner. Confirm there are no remaining grants or pending
-callbacks before removing the setting. Check again before rollback.
+connection with its owner. If a renewal may have rotated the token, confirm
+removal in the provider's connected apps settings even after a successful
+revocation request. Confirm there are no remaining grants or pending callbacks
+before removing the setting. Check again before rollback. Leave the additive
+column from `0552-oauth-refresh-uncertainty.sql` in place.
 
 ### OAuth delivery and scope reports
 

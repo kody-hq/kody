@@ -211,9 +211,16 @@ submitting the removed token.
 
 The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
 the submitted token is invalid (`token_invalidated`). Other tokens may still be
-valid. If a refresh lease remains at deletion, a 200 is `unconfirmed` because a
-successor token may exist. For that outcome or a failed request, remove Kody in
-the provider's connected apps settings to ensure the grant has ended. Moving a
+valid. Kody records `unconfirmed` for a 200 if a refresh lease remains at
+deletion. For exact grants, this also applies while a transfer depends on its
+source or a renewal may have issued a successor that Kody could not save.
+
+For example, the provider can rotate a refresh token and return different
+permissions. Kody discards the response and records the uncertainty when it
+releases the lease. Taking over an abandoned lease preserves the warning too.
+The flag follows the grant through retries and transfer. A new sign-in starts a
+separate grant. For an `unconfirmed` audit or failed request, remove Kody in the
+provider's connected apps settings to ensure the grant has ended. Moving a
 connection between organizations does not revoke it.
 
 Keep these options unset until all Workers support them and deployment health

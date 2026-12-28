@@ -1150,6 +1150,7 @@ export async function deletePlatformConnectionForRevoke(input: {
 	credentialId: string
 	platformAppSlug: string
 	grantVersion: number
+	requireExactScopes: boolean
 }) {
 	const grant = `FROM user_integrations
 		WHERE user_id = ? AND name = ? AND id = ? AND platform_app_slug = ?
@@ -1179,7 +1180,7 @@ export async function deletePlatformConnectionForRevoke(input: {
 		const results = await input.db.batch<{
 			access_token_encrypted: string | null
 			refresh_token_encrypted: string | null
-			refresh_pending: number
+			revocation_uncertain: number
 		}>([
 			...credentialGrantCleanupStatements(input.db, {
 				ownerId: input.userId,
@@ -1189,16 +1190,17 @@ export async function deletePlatformConnectionForRevoke(input: {
 			input.db
 				.prepare(
 					`DELETE ${row} RETURNING access_token_encrypted, refresh_token_encrypted,
-						token_refresh_lease_id IS NOT NULL AS refresh_pending`,
+						token_refresh_lease_id IS NOT NULL OR
+						(? AND (refresh_rotation_uncertain OR pending_source_id IS NOT NULL)) AS revocation_uncertain`,
 				)
-				.bind(...bindings),
+				.bind(...bindings, Number(input.requireExactScopes)),
 		])
 		const removed = results.at(-1)?.results[0]
 		if (removed)
 			return {
 				accessTokenEncrypted: removed.access_token_encrypted,
 				refreshTokenEncrypted: removed.refresh_token_encrypted,
-				refreshPending: removed.refresh_pending === 1,
+				revocationUncertain: removed.revocation_uncertain === 1,
 			}
 		if (force) return null
 		// Poll only the lease while it is held. Reconnects change the grant
@@ -1515,6 +1517,7 @@ function integrationCredentialStatement(
 			? `,
 				token_refresh_lease_id = NULL,
 				token_refresh_lease_expires_at = NULL,
+				refresh_rotation_uncertain = 0,
 				oauth_grant_version = oauth_grant_version + 1,
 				pending_source_org_id = NULL,
 				pending_source_id = NULL,
@@ -1874,6 +1877,8 @@ export async function writeIntegrationAuthFailure(input: {
 	userId: string
 	name: string
 	expectedCredentialId?: string
+	/** A reconnect can reuse both the credential id and a null refresh time. */
+	expectedGrantVersion?: number
 	reason: IntegrationAuthFailureReason
 	providerError?: string | null
 	providerErrorDescription?: string | null
@@ -1899,7 +1904,8 @@ export async function writeIntegrationAuthFailure(input: {
 				auth_failed_reconnectable = ?,
 				updated_at = ?
 			WHERE user_id = ? AND name = ? AND token_refreshed_at IS ?
-				AND (? IS NULL OR id = ?)${andLiveDeletedAtSql()}`,
+				AND (? IS NULL OR id = ?)
+				AND (? IS NULL OR oauth_grant_version = ?)${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			now,
@@ -1914,6 +1920,8 @@ export async function writeIntegrationAuthFailure(input: {
 			input.expectedTokenRefreshedAt,
 			input.expectedCredentialId ?? null,
 			input.expectedCredentialId ?? null,
+			input.expectedGrantVersion ?? null,
+			input.expectedGrantVersion ?? null,
 		)
 		.run()
 	return result.meta.changes === 1
@@ -1946,11 +1954,14 @@ export async function claimIntegrationTokenRefreshLease(input: {
 }): Promise<IntegrationTokenRefreshLeaseClaim> {
 	const nowIso = input.now.toISOString()
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
+	// A crashed holder may have rotated at the provider before saving. Carry
+	// that uncertainty through takeover, even if the retry later succeeds.
 	const claim = await input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET token_refresh_lease_id = ?,
-				token_refresh_lease_expires_at = ?
+				token_refresh_lease_expires_at = ?,
+				refresh_rotation_uncertain = refresh_rotation_uncertain OR token_refresh_lease_id IS NOT NULL
 			WHERE user_id = ? AND name = ?
 				AND (? IS NULL OR id = ?)
 				AND token_refreshed_at IS ?
@@ -1998,15 +2009,22 @@ export async function releaseIntegrationTokenRefreshLease(input: {
 	userId: string
 	name: string
 	leaseId: string
+	rotationUncertain?: boolean
 }): Promise<void> {
 	await input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET token_refresh_lease_id = NULL,
-				token_refresh_lease_expires_at = NULL
+				token_refresh_lease_expires_at = NULL,
+				refresh_rotation_uncertain = refresh_rotation_uncertain OR ?
 			WHERE user_id = ? AND name = ? AND token_refresh_lease_id = ?${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.userId, input.name, input.leaseId)
+		.bind(
+			Number(!!input.rotationUncertain),
+			input.userId,
+			input.name,
+			input.leaseId,
+		)
 		.run()
 }
 

@@ -436,6 +436,7 @@ export async function disconnectIntegrationConnection(input: {
 		credentialId,
 		platformAppSlug: app.slug,
 		grantVersion: existing.grantVersion,
+		requireExactScopes: !!app.tokenOptions?.requireExactScopes,
 	})
 	if (!removed) return { deleted: false }
 
@@ -477,13 +478,15 @@ export async function disconnectIntegrationConnection(input: {
 				? 'refresh_token'
 				: 'access_token',
 		})
-		// RFC 7009 also returns 200 for an obsolete token. With an unfinished
-		// refresh the provider may have already issued a live successor.
+		// RFC 7009 also returns 200 for an obsolete token. A rejected or
+		// unfinished rotation can leave a live successor at the provider.
 		if (upstream.outcome === 'revoked') {
 			return {
 				deleted: true,
 				upstream: {
-					outcome: removed.refreshPending ? 'unconfirmed' : 'token_invalidated',
+					outcome: removed.revocationUncertain
+						? 'unconfirmed'
+						: 'token_invalidated',
 					status: upstream.status,
 				},
 			}
