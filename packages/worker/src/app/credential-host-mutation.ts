@@ -6,6 +6,7 @@ import {
 	authorize,
 } from '#worker/authorization/authorize.ts'
 import { parseCredentialHostsInput } from '#universal/credential-host-input.ts'
+import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import { updateCredentialHosts } from '#worker/credentials/credential-hosts.ts'
 import {
 	credentialPermissionFamily,
@@ -67,6 +68,12 @@ export async function setCredentialHosts(input: {
 			`${credentialPermissionFamily(credential.kind)}:write`,
 			credentialResource(request.org.id, credential),
 		)
+		const expiresAt = parseTemporaryExpiresAt(
+			(input.body as Record<string, unknown>)['expiresAt'] as
+				| string
+				| null
+				| undefined,
+		)
 		const updated = await updateCredentialHosts({
 			db: input.env.APP_DB,
 			orgId: pinned?.orgId ?? orgId,
@@ -74,6 +81,9 @@ export async function setCredentialHosts(input: {
 			credentialId: credential.id,
 			hosts: parsed.hosts,
 			audit: orgAuditWriterFromRequest(input.env, request),
+			temporary: expiresAt
+				? { expiresAt, createdByUserId: request.actor?.userId ?? null }
+				: null,
 		})
 		return operationResult({
 			ok: true,

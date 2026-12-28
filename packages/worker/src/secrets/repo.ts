@@ -19,6 +19,11 @@ import {
 	disconnectedSecretEncryptedValue,
 	isDisconnectedSecretEncryptedValue,
 } from '#worker/secrets/disconnected.ts'
+import {
+	settleExpiredTemporaryGrants,
+	settleExpiredTemporaryGrantsInBucket,
+	temporaryGrantDueSql,
+} from '#worker/credentials/temporary-grants.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
@@ -39,6 +44,29 @@ const listPackageScopeSecretFixedBindings = 2
 
 const secretEntryColumns =
 	'id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, expires_at, created_at, updated_at, placement_json, placement_origin, inject_json'
+
+/** Read-only: marks a row with a temporary grant that is due to be settled. */
+const temporaryGrantDueColumn = `${temporaryGrantDueSql('secret_entries.id')} AS temporary_grant_due`
+const aliasedTemporaryGrantDueColumn = `${temporaryGrantDueSql('e.id')} AS temporary_grant_due`
+
+/**
+ * Runs a secret read, and when a returned row holds an expired temporary
+ * grant, settles it and reads again. Every secret read goes through here, so
+ * an expired host, package, or placement part is gone before a caller sees
+ * the row, whether or not the scheduled sweep has run.
+ */
+async function readSettledRows(
+	db: D1Database,
+	read: () => Promise<Array<Record<string, unknown>>>,
+) {
+	const rows = await read()
+	const due = rows
+		.filter((row) => Number(row['temporary_grant_due'] ?? 0) === 1)
+		.map((row) => String(row['id']))
+	if (due.length === 0) return rows
+	await settleExpiredTemporaryGrants(db, due)
+	return await read()
+}
 
 type SecretMetadataRow = {
 	id: string
@@ -204,15 +232,18 @@ async function loadSecretEntry(input: {
 	bucketId: string
 	name: string
 }): Promise<SecretEntryLookup | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
-			WHERE bucket_id = ? AND name = ?
-			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.bucketId, input.name)
-		.first<Record<string, unknown>>()
-	return mapSecretEntryLookup(row)
+	const [row] = await readSettledRows(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT ${secretEntryColumns}, kind, config_json, ${temporaryGrantDueColumn} FROM secret_entries
+				WHERE bucket_id = ? AND name = ?
+				${andLiveDeletedAtSql()} LIMIT 1`,
+			)
+			.bind(input.bucketId, input.name)
+			.first<Record<string, unknown>>()
+		return found ? [found] : []
+	})
+	return mapSecretEntryLookup(row ?? null)
 }
 
 export async function updateSecretAccessById(input: {
@@ -248,15 +279,18 @@ export async function getSecretEntryById(input: {
 	bucketId: string
 	credentialId: string
 }): Promise<SecretEntryLookup | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
-			WHERE bucket_id = ? AND id = ?
-			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.bucketId, input.credentialId)
-		.first<Record<string, unknown>>()
-	return mapSecretEntryLookup(row)
+	const [row] = await readSettledRows(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT ${secretEntryColumns}, kind, config_json, ${temporaryGrantDueColumn} FROM secret_entries
+				WHERE bucket_id = ? AND id = ?
+				${andLiveDeletedAtSql()} LIMIT 1`,
+			)
+			.bind(input.bucketId, input.credentialId)
+			.first<Record<string, unknown>>()
+		return found ? [found] : []
+	})
+	return mapSecretEntryLookup(row ?? null)
 }
 
 function mapSecretEntryLookup(
@@ -347,15 +381,18 @@ async function loadSecretEntriesByNames(input: {
 	const nameChunks = chunkArray([...input.names], maxD1BoundParameters - 1)
 	for (const names of nameChunks) {
 		const placeholders = names.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
-				WHERE bucket_id = ? AND name IN (${placeholders})
-				${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.bucketId, ...names)
-			.all<Record<string, unknown>>()
-		for (const row of results ?? []) {
+		const results = await readSettledRows(input.db, async () => {
+			const { results } = await input.db
+				.prepare(
+					`SELECT ${secretEntryColumns}, kind, config_json, ${temporaryGrantDueColumn} FROM secret_entries
+					WHERE bucket_id = ? AND name IN (${placeholders})
+					${andLiveDeletedAtSql()}`,
+				)
+				.bind(input.bucketId, ...names)
+				.all<Record<string, unknown>>()
+			return results ?? []
+		})
+		for (const row of results) {
 			const entry = mapSecretEntryLookup(row)
 			if (entry) byName.set(entry.name, entry)
 		}
@@ -395,13 +432,15 @@ export async function getStoredCredentialEntry(input: {
 	now?: string
 }): Promise<StoredCredentialRow | null> {
 	const now = input.now ?? new Date().toISOString()
-	const row = await input.db
-		.prepare(
-			`SELECT e.id AS id, e.name AS name, e.kind AS kind,
+	const [row] = await readSettledRows(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT e.id AS id, e.name AS name, e.kind AS kind,
 				CASE WHEN b.scope = 'package' THEN b.binding_key END AS package_id,
 				e.encrypted_value AS encrypted_value, e.allowed_hosts AS allowed_hosts,
 				e.inject_json AS inject_json, e.config_json AS config_json,
-				e.placement_json AS placement_json
+				e.placement_json AS placement_json,
+				${aliasedTemporaryGrantDueColumn}
 			FROM secret_entries e
 			JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND e.id = ?
@@ -413,9 +452,11 @@ export async function getStoredCredentialEntry(input: {
 				AND (e.expires_at IS NULL OR e.expires_at > ?)
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 			LIMIT 1`,
-		)
-		.bind(input.ownerId, input.credentialId, now, now)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.ownerId, input.credentialId, now, now)
+			.first<Record<string, unknown>>()
+		return found ? [found] : []
+	})
 	if (!row) return null
 	return {
 		id: String(row['id']),
@@ -699,6 +740,7 @@ export async function updateSecretHostLists(input: {
 	updates: Array<{ name: string; hostsJson: string; removedHostsJson?: string }>
 	updatedAt: string
 }) {
+	await settleExpiredTemporaryGrantsInBucket(input.db, input.bucketId)
 	const names = JSON.stringify(input.updates.map((entry) => entry.name))
 	const results = await input.db.batch<Record<string, unknown>>(
 		input.updates.flatMap(({ name, hostsJson, removedHostsJson }) => [
@@ -982,21 +1024,24 @@ export async function listSecretMetadataForBucket(input: {
 	db: D1Database
 	bucket: SecretBucketRow
 }): Promise<Array<SecretMetadataRow & { kind: StoredCredentialKind }>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, kind, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value
-			FROM secret_entries
-			WHERE bucket_id = ?${andLiveDeletedAtSql()}
-			ORDER BY name ASC`,
-		)
-		.bind(
-			input.bucket.scope,
-			input.bucket.binding_key,
-			input.bucket.expires_at,
-			input.bucket.id,
-		)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map((row) => ({
+	const results = await readSettledRows(input.db, async () => {
+		const { results } = await input.db
+			.prepare(
+				`SELECT id, kind, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value, ${temporaryGrantDueColumn}
+				FROM secret_entries
+				WHERE bucket_id = ?${andLiveDeletedAtSql()}
+				ORDER BY name ASC`,
+			)
+			.bind(
+				input.bucket.scope,
+				input.bucket.binding_key,
+				input.bucket.expires_at,
+				input.bucket.id,
+			)
+			.all<Record<string, unknown>>()
+		return results ?? []
+	})
+	return results.map((row) => ({
 		...mapSecretMetadataRow(row),
 		kind: readStoredCredentialKind(row['kind']),
 	}))
@@ -1008,18 +1053,21 @@ export async function listUserScopeSecretMetadata(input: {
 	now?: string
 }): Promise<Array<SecretMetadataRow>> {
 	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
-			FROM secret_buckets b
-			JOIN secret_entries e ON e.bucket_id = b.id
-			WHERE b.user_id = ? AND b.scope = 'user'
-				AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
-			ORDER BY e.name ASC`,
-		)
-		.bind(input.userId, now)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map(mapSecretMetadataRow)
+	const results = await readSettledRows(input.db, async () => {
+		const { results } = await input.db
+			.prepare(
+				`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value, ${aliasedTemporaryGrantDueColumn}
+				FROM secret_buckets b
+				JOIN secret_entries e ON e.bucket_id = b.id
+				WHERE b.user_id = ? AND b.scope = 'user'
+					AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
+				ORDER BY e.name ASC`,
+			)
+			.bind(input.userId, now)
+			.all<Record<string, unknown>>()
+		return results ?? []
+	})
+	return results.map(mapSecretMetadataRow)
 }
 
 export type SecretLocationRow = {
@@ -1081,24 +1129,26 @@ export async function listPackageScopeSecretMetadata(input: {
 	const now = input.now ?? new Date().toISOString()
 	const uniquePackageIds = [...new Set(input.packageIds)]
 	// Leave room for userId and now in each statement's D1 binding limit.
-	const rows = await allInChunks<Record<string, unknown>, string>(
-		input.db,
-		uniquePackageIds,
-		maxD1BoundParameters - listPackageScopeSecretFixedBindings,
-		(idChunk) => {
-			const placeholders = idChunk.map(() => '?').join(', ')
-			return input.db
-				.prepare(
-					`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
+	const rows = await readSettledRows(input.db, () =>
+		allInChunks<Record<string, unknown>, string>(
+			input.db,
+			uniquePackageIds,
+			maxD1BoundParameters - listPackageScopeSecretFixedBindings,
+			(idChunk) => {
+				const placeholders = idChunk.map(() => '?').join(', ')
+				return input.db
+					.prepare(
+						`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value, ${aliasedTemporaryGrantDueColumn}
 				FROM secret_buckets b
 				JOIN secret_entries e ON e.bucket_id = b.id
 				WHERE b.user_id = ? AND b.scope = 'package'
 					AND b.binding_key IN (${placeholders})
 					AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 				ORDER BY e.name ASC`,
-				)
-				.bind(input.userId, ...idChunk, now)
-		},
+					)
+					.bind(input.userId, ...idChunk, now)
+			},
+		),
 	)
 	return rows
 		.map(mapSecretMetadataRow)

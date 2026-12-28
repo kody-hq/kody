@@ -1,11 +1,13 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { temporaryExpiresAtSchema } from '#universal/temporary-change.ts'
 export const saveCredentialHosts = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			credentialId: z.string().min(1),
 			hosts: z.array(z.string()),
+			expiresAt: temporaryExpiresAtSchema,
 		}),
 	)
 	.handler(async ({ data }) => {

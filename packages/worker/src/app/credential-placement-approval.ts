@@ -4,6 +4,7 @@
  * update widens placement and records opt-in for the requested parts, preserving
  * existing opt-ins.
  */
+import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -252,6 +253,8 @@ export async function approveCredentialPlacement(input: {
 	/** The exact credential the link was made for, when pinned. */
 	credentialId?: string | null
 	target?: PlacementApprovalTarget
+	/** When set, the parts this approval adds expire then. */
+	expiresAt?: string | null
 }) {
 	const parts = normalizePlacementApprovalParts(input.parts)
 	const names = requestedNames(input.names)
@@ -281,6 +284,10 @@ export async function approveCredentialPlacement(input: {
 	const orgId = request.org.id
 	const db = input.env.APP_DB
 	try {
+		const expiresAt = parseTemporaryExpiresAt(input.expiresAt)
+		const temporary = expiresAt
+			? { expiresAt, createdByUserId: request.actor?.userId ?? null }
+			: null
 		const plans: Array<{
 			name: string
 			credentialId: string
@@ -338,6 +345,7 @@ export async function approveCredentialPlacement(input: {
 				update: { placement: entry.plan.placement },
 				audit: orgAuditWriterFromRequest(input.env, request),
 				ownerOptIn: entry.plan.optIn,
+				temporary,
 			})
 			approved.push(entry.name)
 		}

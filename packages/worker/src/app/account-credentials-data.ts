@@ -1,3 +1,4 @@
+import { settleExpiredTemporaryGrantsForOrg } from '#worker/credentials/temporary-grants.ts'
 import {
 	canWritePinnedCredential,
 	loadPinnedCredentialEditTarget,
@@ -78,6 +79,12 @@ export async function loadAccountCredentialsData(input: {
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
 	const creation = input.creationPackageLabelIds !== undefined
+	// The list reads secrets directly, so drop expired temporary items first.
+	await Promise.all(
+		[...new Set([orgId, personalId])].map((ownerId) =>
+			settleExpiredTemporaryGrantsForOrg(input.env.APP_DB, ownerId),
+		),
+	)
 	const [personalBinding, listed, providers, allPackages] = await Promise.all([
 		teamOrg && !creation
 			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId)

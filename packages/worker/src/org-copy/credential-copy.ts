@@ -1,3 +1,4 @@
+import { withoutTemporaryItems } from '#worker/credentials/temporary-grants.ts'
 import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import {
 	ownerIdFromStored,
@@ -187,7 +188,7 @@ async function readCopyableSecret(
 	id: string,
 ) {
 	const now = new Date().toISOString()
-	return await db
+	const row = await db
 		.prepare(
 			`SELECT e.id, e.name, e.description, e.kind, e.provider, e.config_json,
 		        e.inject_json, e.encrypted_value, e.expires_at, e.placement_json,
@@ -203,6 +204,8 @@ async function readCopyableSecret(
 		)
 		.bind(ownerId, id, now, now)
 		.first<StoredRow>()
+	// A copy never carries a temporary host, package, or placement part.
+	return row ? await withoutTemporaryItems(db, row) : row
 }
 
 async function planCredentialCopy(

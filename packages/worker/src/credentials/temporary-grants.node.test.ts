@@ -1,0 +1,414 @@
+/**
+ * Temporary hosts, packages, and placement parts on a Key: only the item a
+ * change added expires, later edits stay, and a read never returns an expired
+ * item even when the scheduled sweep has not run.
+ */
+import { DatabaseSync } from 'node:sqlite'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
+import { setCredentialHosts } from '#app/credential-host-mutation.ts'
+import { approveCredentialPlacement } from '#app/credential-placement-approval.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
+import { credentialUpdateCapability } from '#mcp/capabilities/secrets/credential-update.ts'
+import {
+	findSecret,
+	setSecretAllowedHosts,
+	setSecretAllowedPackages,
+} from '#worker/secrets/service.ts'
+import { resolveEffectiveFillPlacement } from './fill-placement-enforcement.ts'
+import { readFillPlacementOptIn } from './fill-placement-opt-ins.ts'
+import {
+	listTemporaryGrants,
+	parseTemporaryExpiresAt,
+	settleExpiredTemporaryGrants,
+	sweepExpiredTemporaryGrants,
+} from './temporary-grants.ts'
+
+const now = '2026-10-12T00:00:00.000Z'
+const inOneHour = () => new Date(Date.now() + 60 * 60 * 1000).toISOString()
+
+async function setup() {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const ownerId = testStableUserIdFromEmail('owner@example.com')
+	await db
+		.prepare(
+			`INSERT INTO users (id, username, email, password_hash, created_at, updated_at, stable_user_id)
+			 VALUES (1, 'owneruser', 'owneruser@example.com', 'h', ?, ?, ?)`,
+		)
+		.bind(now, now, ownerId)
+		.run()
+	await provisionPersonalOrg(db, {
+		stableUserId: ownerId,
+		username: 'owneruser',
+		createdAt: now,
+	})
+	const env = {
+		APP_DB: db,
+		AUDIT_DB: createAuditTestDb(),
+		...createInMemoryUserMeterEnv().env,
+		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+	} as unknown as Env
+	const owner = {
+		env,
+		openApiPrincipal: { kind: 'mcp' } as const,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://heykody.dev',
+			user: {
+				userId: personIdFromStored(ownerId),
+				email: 'owneruser@example.com',
+				displayName: 'owneruser',
+				username: 'owneruser',
+			},
+			orgBinding: {
+				org: { id: ownerIdFromStored(ownerId), slug: 'owneruser' },
+				role: 'owner',
+			},
+		}),
+	}
+	const user = {
+		request: owner.callerContext.request,
+		mcpUser: owner.callerContext.user,
+	} as never
+	await secretSetCapability.handler(
+		{
+			scope: 'user',
+			name: 'apiKey',
+			value: 'sk_value',
+		} as never,
+		owner,
+	)
+	const orgId = ownerIdFromStored(ownerId)
+	await setSecretAllowedHosts({
+		env,
+		userId: orgId,
+		name: 'apiKey',
+		scope: 'user',
+		allowedHosts: ['api.example.com'],
+		removedHosts: [],
+		audit: null,
+	})
+	const find = () =>
+		findSecret({ env, userId: orgId, name: 'apiKey', scope: 'user' })
+	const credentialId = (await find()).credentialId!
+	/** Moves every live grant into the past, as if its time had come. */
+	const expireAll = () =>
+		db
+			.prepare(
+				`UPDATE credential_temporary_grants SET expires_at = '2000-01-01T00:00:00.000Z'
+				 WHERE ended_at IS NULL`,
+			)
+			.run()
+	const grants = async () =>
+		(
+			await db
+				.prepare(
+					`SELECT dimension, value, end_reason FROM credential_temporary_grants
+					 ORDER BY created_at, dimension, value`,
+				)
+				.all<{ dimension: string; value: string; end_reason: string | null }>()
+		).results
+	const stored = () =>
+		db
+			.prepare(
+				`SELECT allowed_hosts, allowed_packages, placement_json, placement_origin
+				 FROM secret_entries WHERE id = ?`,
+			)
+			.bind(credentialId)
+			.first<{
+				allowed_hosts: string
+				allowed_packages: string
+				placement_json: string | null
+				placement_origin: string | null
+			}>()
+	const expiryAudits = async () =>
+		(
+			await db
+				.prepare(`SELECT payload_json FROM org_audit_outbox`)
+				.all<{ payload_json: string }>()
+		).results
+			.map((row) => JSON.parse(row.payload_json) as { action: string })
+			.filter((row) => row.action === 'credential.temporary_grant_expired')
+	const placement = (value: object, expiresAt?: string) =>
+		setCredentialPlacement({
+			env,
+			user,
+			body: {
+				credentialId,
+				placement: value,
+				...(expiresAt ? { expiresAt } : {}),
+			},
+		})
+	const hosts = (value: Array<string>, expiresAt?: string) =>
+		setCredentialHosts({
+			env,
+			user,
+			body: { credentialId, hosts: value, ...(expiresAt ? { expiresAt } : {}) },
+		})
+	return {
+		db,
+		env,
+		owner,
+		user,
+		orgId,
+		credentialId,
+		find,
+		expireAll,
+		grants,
+		stored,
+		expiryAudits,
+		placement,
+		hosts,
+	}
+}
+
+test('a temporary body placement stops at its expiration without the sweep', async () => {
+	const t = await setup()
+	const before = await t.stored()
+	expect(
+		await t.placement({ headers: true, body: true }, inOneHour()),
+	).toMatchObject({
+		data: { ok: true, changed: true },
+	})
+	expect(await t.grants()).toEqual([
+		{ dimension: 'placement', value: 'body', end_reason: null },
+	])
+	expect(
+		(await listTemporaryGrants(t.db, [t.credentialId])).get(t.credentialId),
+	).toMatchObject([{ dimension: 'placement', value: 'body' }])
+	const allowed = async () => {
+		const found = await t.find()
+		return await resolveEffectiveFillPlacement({
+			db: t.db,
+			credentialId: found.credentialId,
+			stored: found.placement,
+		})
+	}
+	expect(await allowed()).toEqual({ headers: true, body: true })
+
+	await t.expireAll()
+	// No sweep ran: the read itself drops the expired part.
+	expect(await allowed()).toEqual({ headers: true })
+	expect(await readFillPlacementOptIn(t.db, t.credentialId)).toEqual({
+		query: false,
+		path: false,
+		body: false,
+	})
+	expect(await t.stored()).toEqual(before)
+	expect(await t.grants()).toEqual([
+		{ dimension: 'placement', value: 'body', end_reason: 'expired' },
+	])
+	expect(await t.expiryAudits()).toHaveLength(1)
+
+	// Settling again changes nothing and audits nothing.
+	expect(await settleExpiredTemporaryGrants(t.db, [t.credentialId])).toBe(0)
+	expect(await sweepExpiredTemporaryGrants(t.db)).toBe(0)
+	expect(await t.expiryAudits()).toHaveLength(1)
+})
+
+test('expiry removes only the temporary part and keeps later placement edits', async () => {
+	const t = await setup()
+	await t.placement({ headers: true, body: true }, inOneHour())
+	await t.placement({ headers: true, body: true, query: true })
+	expect(await t.grants()).toEqual([
+		{ dimension: 'placement', value: 'body', end_reason: null },
+	])
+	await t.expireAll()
+	const found = await t.find()
+	expect(found.placement).toEqual({ headers: true, query: true })
+	expect(found.placementOrigin).toBe('owner')
+	expect(await readFillPlacementOptIn(t.db, t.credentialId)).toEqual({
+		query: true,
+		path: false,
+		body: false,
+	})
+})
+
+test('removing a temporary part ends its grant, so adding it again stays', async () => {
+	const t = await setup()
+	await t.placement({ headers: true, body: true }, inOneHour())
+	await t.placement({ headers: true })
+	expect(await t.grants()).toEqual([
+		{ dimension: 'placement', value: 'body', end_reason: 'removed' },
+	])
+	await t.placement({ headers: true, body: true })
+	await t.expireAll()
+	expect((await t.find()).placement).toEqual({ headers: true, body: true })
+	expect(await sweepExpiredTemporaryGrants(t.db)).toBe(0)
+})
+
+test('an approval link can grant a part that expires', async () => {
+	const t = await setup()
+	expect(
+		await approveCredentialPlacement({
+			env: t.env,
+			user: t.user,
+			names: ['apiKey'],
+			parts: ['body'],
+			expiresAt: inOneHour(),
+		}),
+	).toMatchObject({ data: { ok: true, approved: ['apiKey'] } })
+	expect((await t.find()).placement).toEqual({ headers: true, body: true })
+	await t.expireAll()
+	expect((await t.find()).placement).toEqual({ headers: true })
+})
+
+test('a part that code already listed expires through the opt-in alone', async () => {
+	const t = await setup()
+	await credentialUpdateCapability.handler(
+		{
+			credential_id: t.credentialId,
+			placement: { headers: true, query: true },
+		},
+		t.owner,
+	)
+	const before = await t.stored()
+	// Saving the same placement is the owner opt-in, here with an expiration.
+	expect(
+		await t.placement({ headers: true, query: true }, inOneHour()),
+	).toMatchObject({ data: { ok: true, changed: false } })
+	expect(await readFillPlacementOptIn(t.db, t.credentialId)).toMatchObject({
+		query: true,
+	})
+	await t.expireAll()
+	await t.find()
+	expect(await readFillPlacementOptIn(t.db, t.credentialId)).toMatchObject({
+		query: false,
+	})
+	expect(await t.stored()).toMatchObject({
+		placement_json: before!.placement_json,
+		placement_origin: before!.placement_origin,
+	})
+})
+
+test('a placement cannot be left with temporary parts only', async () => {
+	const t = await setup()
+	expect(await t.placement({ body: true }, inOneHour())).toMatchObject({
+		status: 400,
+	})
+	await t.placement({ headers: true, body: true }, inOneHour())
+	expect(await t.placement({ body: true })).toMatchObject({ status: 400 })
+	expect((await t.find()).placement).toEqual({ headers: true, body: true })
+})
+
+test('a temporary host expires and hosts added later stay', async () => {
+	const t = await setup()
+	expect(
+		await t.hosts(['api.example.com', 'temp.example.com'], inOneHour()),
+	).toMatchObject({ data: { ok: true, changed: true } })
+	// The host that was already allowed is not temporary.
+	expect(await t.grants()).toEqual([
+		{ dimension: 'host', value: 'temp.example.com', end_reason: null },
+	])
+	await t.hosts(['api.example.com', 'temp.example.com', 'later.example.com'])
+	expect((await t.find()).allowedHosts).toContain('temp.example.com')
+	await t.expireAll()
+	expect((await t.find()).allowedHosts.sort()).toEqual([
+		'api.example.com',
+		'later.example.com',
+	])
+	expect(await t.expiryAudits()).toHaveLength(1)
+})
+
+test('a host approval can expire, and removing the host first ends the grant', async () => {
+	const t = await setup()
+	const temporary = { expiresAt: inOneHour(), createdByUserId: null }
+	await setSecretAllowedHosts({
+		env: t.env,
+		userId: t.orgId,
+		name: 'apiKey',
+		scope: 'user',
+		allowedHosts: ['hooks.example.com'],
+		removedHosts: [],
+		audit: null,
+		temporary,
+	})
+	expect(await t.grants()).toEqual([
+		{ dimension: 'host', value: 'hooks.example.com', end_reason: null },
+	])
+	await t.hosts(['api.example.com'])
+	await t.hosts(['api.example.com', 'hooks.example.com'])
+	await t.expireAll()
+	expect((await t.find()).allowedHosts.sort()).toEqual([
+		'api.example.com',
+		'hooks.example.com',
+	])
+	expect(await t.grants()).toEqual([
+		{ dimension: 'host', value: 'hooks.example.com', end_reason: 'removed' },
+	])
+})
+
+test('a temporary first package expires back to the empty list', async () => {
+	const t = await setup()
+	const temporary = { expiresAt: inOneHour(), createdByUserId: null }
+	const packages = (allowedPackages: Array<string>, withExpiry = false) =>
+		setSecretAllowedPackages({
+			env: t.env,
+			userId: t.orgId,
+			name: 'apiKey',
+			scope: 'user',
+			allowedPackages,
+			audit: null,
+			temporary: withExpiry ? temporary : null,
+		})
+	await packages(['pkg-temp'], true)
+	expect((await t.find()).allowedPackages).toEqual(['pkg-temp'])
+	await t.expireAll()
+	// Empty again, so self-authored and adopted packages are allowed as before.
+	expect((await t.find()).allowedPackages).toEqual([])
+	expect((await t.stored())!.allowed_packages).toBe('[]')
+
+	await packages(['pkg-temp'], true)
+	await packages(['pkg-temp', 'pkg-later'])
+	await t.expireAll()
+	expect((await t.find()).allowedPackages).toEqual(['pkg-later'])
+})
+
+test('a change without an expiration records no grant', async () => {
+	const t = await setup()
+	await t.placement({ headers: true, body: true })
+	await t.hosts(['api.example.com', 'more.example.com'])
+	expect(await t.grants()).toEqual([])
+	expect(await sweepExpiredTemporaryGrants(t.db)).toBe(0)
+})
+
+test('the scheduled sweep settles due grants across secrets', async () => {
+	const t = await setup()
+	await t.hosts(['api.example.com', 'temp.example.com'], inOneHour())
+	await t.placement({ headers: true, body: true }, inOneHour())
+	await t.expireAll()
+	expect(await sweepExpiredTemporaryGrants(t.db)).toBe(2)
+	expect(await t.stored()).toMatchObject({
+		allowed_hosts: '["api.example.com"]',
+		placement_json: '{"headers":true}',
+	})
+})
+
+test('an expiration must be a future time within a year', () => {
+	const at = Date.parse('2026-12-28T00:00:00.000Z')
+	expect(parseTemporaryExpiresAt(null, at)).toBeNull()
+	expect(parseTemporaryExpiresAt('', at)).toBeNull()
+	expect(parseTemporaryExpiresAt('2026-12-28T01:00:00Z', at)).toBe(
+		'2026-12-28T01:00:00.000Z',
+	)
+	expect(() => parseTemporaryExpiresAt('soon', at)).toThrow('valid time')
+	expect(() => parseTemporaryExpiresAt('2026-12-27T00:00:00Z', at)).toThrow(
+		'in the future',
+	)
+	expect(() => parseTemporaryExpiresAt('2028-06-01T00:00:00Z', at)).toThrow(
+		'one year',
+	)
+})

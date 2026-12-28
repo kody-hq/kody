@@ -1,6 +1,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
+	addedListItems,
+	recordTemporaryListGrants,
+	type TemporaryChange,
+	temporaryAuditDetails,
+} from '#worker/credentials/temporary-grants.ts'
+import {
 	earliestSecretExpiresAt,
 	isSecretExpired,
 	nextSecretExpiresAt,
@@ -2404,6 +2410,8 @@ export async function setSecretsAllowedHosts(input: {
 	}>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	/** The hosts this change adds expire then. */
+	temporary?: TemporaryChange | null
 }): Promise<Array<SecretMetadata>> {
 	if (input.updates.length === 0) return []
 
@@ -2462,6 +2470,25 @@ export async function setSecretsAllowedHosts(input: {
 		}
 	})
 
+	const temporaryHostsByCredential = new Map<string, Array<string>>()
+	if (input.temporary) {
+		for (const entry of prepared) {
+			const added = addedListItems(
+				parseAllowedHosts(entry.existingEntry.allowed_hosts),
+				parseAllowedHosts(entry.updatedEntry.allowed_hosts),
+			)
+			if (added.length === 0) continue
+			temporaryHostsByCredential.set(entry.existingEntry.id, added)
+			await recordTemporaryListGrants({
+				db: input.env.APP_DB,
+				credentialId: entry.existingEntry.id,
+				dimension: 'host',
+				values: added,
+				temporary: input.temporary,
+			})
+		}
+	}
+
 	const auditChanges: Array<CredentialAuditChange> = []
 	if (input.scope === 'user') {
 		for (const entry of prepared) {
@@ -2479,6 +2506,11 @@ export async function setSecretsAllowedHosts(input: {
 				details: {
 					hosts: { before: hostsBefore, after: hostsAfter },
 					fields: ['hosts'],
+					...temporaryAuditDetails(
+						input.temporary,
+						'hosts',
+						temporaryHostsByCredential.get(entry.existingEntry.id),
+					),
 				},
 			})
 		}
@@ -2520,6 +2552,7 @@ export async function setSecretAllowedHosts(input: {
 	removedHosts?: Array<string>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	temporary?: TemporaryChange | null
 }) {
 	const [updated] = await setSecretsAllowedHosts({
 		env: input.env,
@@ -2534,6 +2567,7 @@ export async function setSecretAllowedHosts(input: {
 		],
 		storageContext: input.storageContext,
 		audit: input.audit,
+		temporary: input.temporary,
 	})
 	if (!updated) {
 		throw new Error('Batch secret update returned no row for its one update.')
@@ -2555,6 +2589,8 @@ export async function setSecretsAllowedPackages(input: {
 	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	/** The packages this change adds expire then. */
+	temporary?: TemporaryChange | null
 }): Promise<Array<ListedSecret>> {
 	if (input.updates.length === 0) return []
 	if (input.scope !== 'user') {
@@ -2641,6 +2677,25 @@ export async function setSecretsAllowedPackages(input: {
 		})
 	}
 
+	const temporaryPackagesByCredential = new Map<string, Array<string>>()
+	if (input.temporary) {
+		for (const entry of prepared) {
+			const added = addedListItems(
+				parseAllowedPackages(entry.existingEntry.allowed_packages),
+				parseAllowedPackages(stringifyAllowedPackages(entry.allowedPackages)),
+			)
+			if (added.length === 0) continue
+			temporaryPackagesByCredential.set(entry.existingEntry.id, added)
+			await recordTemporaryListGrants({
+				db: input.env.APP_DB,
+				credentialId: entry.existingEntry.id,
+				dimension: 'package',
+				values: added,
+				temporary: input.temporary,
+			})
+		}
+	}
+
 	const auditChanges: Array<CredentialAuditChange> = []
 	if (input.scope === 'user') {
 		for (const entry of prepared) {
@@ -2662,6 +2717,11 @@ export async function setSecretsAllowedPackages(input: {
 				details: {
 					packages: listDelta(packagesBefore, packagesAfter),
 					fields: ['allowed_packages'],
+					...temporaryAuditDetails(
+						input.temporary,
+						'packages',
+						temporaryPackagesByCredential.get(entry.existingEntry.id),
+					),
 				},
 			})
 		}
@@ -2699,16 +2759,22 @@ export async function setSecretAllowedPackages(input: {
 	name: string
 	scope: SecretScope
 	allowedPackages: Array<string>
+	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	temporary?: TemporaryChange | null
 }) {
 	const [updated] = await setSecretsAllowedPackages({
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
 		updates: [{ name: input.name, allowedPackages: input.allowedPackages }],
+		...(input.expectedCredentialId !== undefined
+			? { expectedCredentialId: input.expectedCredentialId }
+			: {}),
 		storageContext: input.storageContext,
 		audit: input.audit,
+		temporary: input.temporary,
 	})
 	if (!updated) {
 		throw new Error('Batch secret update returned no row for its one update.')

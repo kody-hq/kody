@@ -36,7 +36,17 @@ import {
 	type FillPlacementOptIn,
 	fillPlacementOptInFromPlacement,
 	ownerFillPlacementOptInStatement,
+	readFillPlacementOptIn,
 } from './fill-placement-opt-ins.ts'
+import {
+	addedPlacementParts,
+	liveTemporaryPlacementParts,
+	settleExpiredTemporaryGrants,
+	type TemporaryChange,
+	type TemporaryGrantPlacementPart,
+	temporaryGrantInsertStatement,
+	temporaryGrantPlacementParts,
+} from './temporary-grants.ts'
 import { loginExchangeSchema } from './login-resolver.ts'
 import {
 	assertOptInCredentialValue,
@@ -315,6 +325,11 @@ export async function updateCredentialFields(input: {
 	 * website handlers set it.
 	 */
 	ownerOptIn?: true | FillPlacementOptIn
+	/**
+	 * The parts this change newly allows expire then. Website handlers only,
+	 * for a secret's placement.
+	 */
+	temporary?: TemporaryChange | null
 }): Promise<CredentialFields> {
 	const credential = await getOrgCredential(
 		input.db,
@@ -349,6 +364,9 @@ export async function updateCredentialFields(input: {
 		throw new McpCallerError(
 			'MCP servers have no placeholder fill placement; only provider can change.',
 		)
+	}
+	if (credential.kind === 'secret') {
+		await settleExpiredTemporaryGrants(input.db, [credential.id])
 	}
 	const before = await readFields(input.db, credential)
 	const provider =
@@ -398,6 +416,42 @@ export async function updateCredentialFields(input: {
 			WHERE id = ? AND deleted_at IS NULL`,
 		)
 		.bind(...values, credential.id)
+	const ownerOptIn =
+		setsPlacement && input.ownerOptIn
+			? input.ownerOptIn === true
+				? fillPlacementOptInFromPlacement(placement)
+				: input.ownerOptIn
+			: null
+	let temporaryParts: Array<TemporaryGrantPlacementPart> = []
+	if (setsSecretPlacementOrigin) {
+		if (input.temporary) {
+			const beforeOptIn = await readFillPlacementOptIn(input.db, credential.id)
+			temporaryParts = addedPlacementParts({
+				before: before.placement,
+				beforeOptIn,
+				after: placement,
+				afterOptIn: ownerOptIn ?? beforeOptIn,
+			})
+		}
+		if (placement !== null) {
+			const expiring = new Set([
+				...(await liveTemporaryPlacementParts(input.db, credential.id)),
+				...temporaryParts,
+			])
+			const kept = temporaryGrantPlacementParts.filter(
+				(part) => placement[part] !== undefined && !expiring.has(part),
+			)
+			if (expiring.size > 0 && kept.length === 0) {
+				throw new McpCallerError(
+					'Keep at least one request part that does not expire. A temporary part is removed when it expires, and a credential needs one part left.',
+				)
+			}
+		}
+	} else if (input.temporary) {
+		throw new McpCallerError(
+			'Only a Key can take a temporary placement change.',
+		)
+	}
 	const details: Record<string, unknown> = {
 		credentialKind: credential.kind,
 	}
@@ -411,20 +465,35 @@ export async function updateCredentialFields(input: {
 	if (setsPlacement) {
 		details.placement = { before: before.placement, after: placement }
 	}
+	if (input.temporary && temporaryParts.length > 0) {
+		details.temporary = {
+			expiresAt: input.temporary.expiresAt,
+			placement: temporaryParts,
+		}
+	}
 	await runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
 		statements: [
+			// First, so the grant records the placement stored before the change.
+			...(input.temporary && temporaryParts.length > 0
+				? [
+						temporaryGrantInsertStatement({
+							db: input.db,
+							credentialId: credential.id,
+							dimension: 'placement',
+							values: temporaryParts,
+							temporary: input.temporary,
+						}),
+					]
+				: []),
 			statement,
-			...(setsPlacement && input.ownerOptIn
+			...(ownerOptIn
 				? [
 						ownerFillPlacementOptInStatement({
 							db: input.db,
 							credentialId: credential.id,
-							optIn:
-								input.ownerOptIn === true
-									? fillPlacementOptInFromPlacement(placement)
-									: input.ownerOptIn,
+							optIn: ownerOptIn,
 						}),
 					]
 				: []),

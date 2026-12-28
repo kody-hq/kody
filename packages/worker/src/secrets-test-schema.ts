@@ -100,6 +100,23 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS credential_temporary_grants (
+				id TEXT PRIMARY KEY NOT NULL,
+				credential_id TEXT NOT NULL,
+				dimension TEXT NOT NULL,
+				value TEXT NOT NULL,
+				expires_at TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				created_by_user_id TEXT,
+				previous_placement_json TEXT,
+				previous_placement_origin TEXT,
+				ended_at TEXT,
+				end_reason TEXT
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS credential_allowed_packages_would_block (
 				day TEXT NOT NULL,
 				owner_id TEXT NOT NULL,
