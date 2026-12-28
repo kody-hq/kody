@@ -1117,3 +1117,130 @@ test('preview assets require a live member session scoped to the separate previe
 	).toMatchObject({ failures: 0 })
 	expect(await stored()).toBe(0)
 })
+
+test('a preview renders its app and its MCP app through the generic shell', async () => {
+	silenceExpectedConsoleWarns([
+		/\[worker-bundler\] createWorker\(\): This package is experimental/,
+	])
+	const db = env.APP_DB
+	const { TEST_MIGRATIONS } = env as typeof env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, TEST_MIGRATIONS)
+	const config = {
+		...env,
+		APP_BASE_URL: 'https://app.kody.test',
+		PACKAGE_APP_BASE_URL: 'https://packages.isolated.test',
+		SENTRY_ENVIRONMENT: 'preview',
+		WRANGLER_IS_LOCAL_DEV: 'false',
+	} as unknown as Env
+	const email = 'shell-preview-owner@example.com'
+	const orgId = testStableUserIdFromEmail(email)
+	const packageId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	await seedAccount({ db, email, username: 'shell-preview-owner' })
+	await db
+		.prepare(
+			'INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id) VALUES (?, ?, ?, ?, ?, ?)',
+		)
+		.bind(packageId, orgId, '@shell-preview-owner/demo', 'demo', '', sourceId)
+		.run()
+	const id = crypto.randomUUID().replaceAll('-', '')
+	const build = { id, orgId, creatorUserId: orgId, sourceCommit: 'commit' }
+	expect(
+		await reservePackagePreview({
+			db,
+			...build,
+			sourcePackageId: packageId,
+			sourceId,
+		}),
+	).not.toBeNull()
+	const sourceFiles = {
+		'app.js': `export default { fetch: () => new Response('portal') }`,
+		'board.js': `export default function mount({ root, data }) {
+			root.textContent = 'board ' + JSON.stringify(data)
+		}`,
+	}
+	const manifest = parseAuthoredPackageJson({
+		content: JSON.stringify({
+			name: '@shell-preview-owner/demo',
+			exports: {},
+			kody: {
+				id: 'demo',
+				description: 'Preview',
+				app: {
+					default: { entry: 'app.js' },
+					board: { type: 'mcp', client: 'board.js' },
+				},
+			},
+		}),
+	})
+	const bundle = await buildKodyAppBundle({
+		env: config,
+		baseUrl: config.APP_BASE_URL,
+		userId: orgId,
+		rootPackageId: packageId,
+		rootManifest: manifest,
+		sourceFiles,
+		entryPoint: 'app.js',
+	})
+	await persistPackagePreviewArtifact({
+		env: config,
+		...build,
+		artifact: {
+			manifest,
+			bundle: {
+				...bundle,
+				hydrated: await hydrateKodyRuntimeModules({
+					env: config,
+					baseUrl: config.APP_BASE_URL,
+					userId: orgId,
+					modules: bundle.modules,
+				}),
+			},
+			client: null,
+			mocks: null,
+			sourceFiles,
+			mockIntegrationApiBaseUrls: [],
+		},
+	})
+	const origin = `https://preview---${id}.packages.isolated.test`
+	const cookie = (
+		await createPackageAppSessionCookie({
+			env: config,
+			session: { stableUserId: orgId, username: orgId },
+			slug: `preview---${id}`,
+			secure: true,
+			expiresAt: Date.now() + 60_000,
+		})
+	)[0]!.split(';')[0]!
+	const get = async (path: string) =>
+		(await handlePackagePreviewOrigin(
+			new Request(`${origin}${path}`, { headers: { Cookie: cookie } }),
+			config,
+		))!
+
+	const serverApp = await get('/-/mcp-app-preview')
+	expect(serverApp.status).toBe(200)
+	const serverHost = await serverApp.text()
+	expect(serverHost).toContain('<iframe id="shell"')
+	expect(serverHost).toContain('"frameUrl":"/"')
+	expect(await (await get('/')).text()).toBe('portal')
+
+	const mcpApp = await get(
+		`/-/mcp-app-preview?app=board&data=${encodeURIComponent('{"n":1}')}`,
+	)
+	expect(mcpApp.status).toBe(200)
+	const mcpHost = await mcpApp.text()
+	const moduleUrl = /"moduleUrl":"([^"]+)"/.exec(mcpHost)?.[1]
+	expect(moduleUrl).toMatch(
+		new RegExp(`^${origin}/-/mcp-app-preview/client/board/`),
+	)
+	expect(mcpHost).toContain('"data":{"n":1}')
+	const module = await get(new URL(moduleUrl!).pathname)
+	expect(module.status).toBe(200)
+	expect(module.headers.get('Content-Type')).toContain('text/javascript')
+	expect(await module.text()).toContain('board ')
+
+	expect((await get('/-/mcp-app-preview?app=missing')).status).toBe(404)
+})
