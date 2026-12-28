@@ -2104,50 +2104,56 @@ export async function grantIntegrationPackage(input: {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
 	if (!name || !packageId) return null
-	const existing = await getJoinedIntegrationByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	if (!existing || !isLocallyManagedIntegration(existing)) return null
-	if (existing.connection.usageMode === 'any') return existing.connection
-	if (existing.connection.allowedPackageIds.includes(packageId)) {
-		return existing.connection
+	// The list is built from a read, so it is written only over that same
+	// list. When it changed in between, for example because a temporary
+	// package expired, read again instead of bringing the old list back.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const existing = await getJoinedIntegrationByName({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+		if (!existing || !isLocallyManagedIntegration(existing)) return null
+		if (existing.connection.usageMode === 'any') return existing.connection
+		if (existing.connection.allowedPackageIds.includes(packageId)) {
+			return existing.connection
+		}
+		const updated = await updateIntegrationUsage({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+			usageMode: 'packages',
+			allowedPackageIds: normalizeAllowedPackages([
+				...existing.connection.allowedPackageIds,
+				packageId,
+			]),
+			previousPackageIds: existing.connection.allowedPackageIds,
+			around: input.temporary
+				? temporaryListGrantStatements({
+						db: input.env.APP_DB,
+						kind: 'integration',
+						credential: existing.connection.credentialId,
+						dimension: 'package',
+						values: [packageId],
+						temporary: input.temporary,
+					})
+				: null,
+		})
+		if (!updated) continue
+		const saved = await getJoinedIntegrationByName({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+		await auditIntegrationUsage({
+			audit: input.audit,
+			orgId: input.userId,
+			before: existing.connection,
+			after: saved?.connection ?? null,
+		})
+		return saved?.connection ?? null
 	}
-	const allowedPackageIds = normalizeAllowedPackages([
-		...existing.connection.allowedPackageIds,
-		packageId,
-	])
-	const updated = await updateIntegrationUsage({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-		usageMode: 'packages',
-		allowedPackageIds,
-		around: input.temporary
-			? temporaryListGrantStatements({
-					db: input.env.APP_DB,
-					kind: 'integration',
-					credential: existing.connection.credentialId,
-					dimension: 'package',
-					values: [packageId],
-					temporary: input.temporary,
-				})
-			: null,
-	})
-	if (!updated) return null
-	const saved = await getJoinedIntegrationByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	await auditIntegrationUsage({
-		audit: input.audit,
-		orgId: input.userId,
-		before: existing.connection,
-		after: saved?.connection ?? null,
-	})
-	return saved?.connection ?? null
+	return null
 }
 
 /**

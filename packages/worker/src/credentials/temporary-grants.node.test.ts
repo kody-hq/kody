@@ -349,6 +349,25 @@ test('opting in to a part code listed cannot leave temporary parts only', async 
 	expect(await t.grants()).toEqual([])
 })
 
+test('a part without its owner opt-in does not count as the part that stays', async () => {
+	const t = await setup()
+	// Code lists query, but the owner never opted in, so a fill cannot use it.
+	await credentialUpdateCapability.handler(
+		{ credential_id: t.credentialId, placement: { query: true } },
+		t.owner,
+	)
+	expect(
+		await approveCredentialPlacement({
+			env: t.env,
+			user: t.user,
+			names: ['apiKey'],
+			parts: ['body'],
+			expiresAt: inOneHour(),
+		}),
+	).not.toMatchObject({ data: { approved: ['apiKey'] } })
+	expect(await t.grants()).toEqual([])
+})
+
 test('a grant covers only what the stored list lacks when the write commits', async () => {
 	const t = await setup()
 	const { before, after } = temporaryListGrantStatements({

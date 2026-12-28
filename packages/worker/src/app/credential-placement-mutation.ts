@@ -241,6 +241,7 @@ export async function setCredentialPlacement(input: {
 					credentialId: credential.id,
 					placement: before.placement,
 					adding: temporaryParts,
+					optIn: () => afterOptIn,
 				})
 				await input.env.APP_DB.batch([
 					temporaryPlacementGrantStatement({

@@ -20,7 +20,7 @@ import {
 	isDisconnectedSecretEncryptedValue,
 } from '#worker/secrets/disconnected.ts'
 import {
-	settleExpiredTemporaryGrants,
+	readRowsSettled,
 	settleExpiredTemporaryGrantsInBucket,
 	type TemporaryChange,
 	temporaryGrantDueSql,
@@ -58,17 +58,13 @@ const aliasedTemporaryGrantDueColumn = `${temporaryGrantDueSql('e.id')} AS tempo
  * an expired host, package, or placement part is gone before a caller sees
  * the row, whether or not the scheduled sweep has run.
  */
-async function readSettledRows(
+function readSettledRows(
 	db: D1Database,
 	read: () => Promise<Array<Record<string, unknown>>>,
 ) {
-	const rows = await read()
-	const due = rows
-		.filter((row) => Number(row['temporary_grant_due'] ?? 0) === 1)
-		.map((row) => String(row['id']))
-	if (due.length === 0) return rows
-	await settleExpiredTemporaryGrants(db, due)
-	return await read()
+	return readRowsSettled(db, read, (row) =>
+		Number(row['temporary_grant_due'] ?? 0) === 1 ? String(row['id']) : null,
+	)
 }
 
 type SecretMetadataRow = {
@@ -249,41 +245,47 @@ async function loadSecretEntry(input: {
 	return mapSecretEntryLookup(row ?? null)
 }
 
-export async function updateSecretAccessById(input: {
-	previousPackages: string
+/**
+ * Replaces the allowed packages of secrets in one bucket. Every secret must
+ * still hold the list the caller read (`previous`), or none is written, so a
+ * list read before a package expired cannot bring that package back.
+ */
+export async function updateSecretPackageLists(input: {
 	db: D1Database
 	bucketId: string
-	credentialId: string
-	name: string
-	allowedPackages: string
+	updates: Array<{ id: string; name: string; previous: string; next: string }>
 	updatedAt: string
-	/** Statements committed in the same D1 batch, around the update. */
-	around?: TemporaryGrantStatements | null
+	/** Grant statements committed in the same D1 batch, around the update. */
+	around?: Array<TemporaryGrantStatements>
 }) {
-	// D1 can count trigger writes in meta.changes. Check the matched row itself.
-	const update = input.db
-		.prepare(
-			`UPDATE secret_entries SET allowed_packages = ?, updated_at = ?
-			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}
-			RETURNING id`,
-		)
-		.bind(
-			input.allowedPackages,
-			input.updatedAt,
-			input.bucketId,
-			input.credentialId,
-			input.name,
-			input.previousPackages,
-		)
-	if (!input.around) {
-		return (await update.first<{ id: string }>())?.id === input.credentialId
-	}
+	const around = input.around ?? []
+	const requested = `json_each(?1) AS r`
+	const field = (name: string) => `json_extract(r.value, '$.${name}')`
+	// D1 can count trigger writes in meta.changes. Check the matched rows.
 	const results = await input.db.batch<{ id: string }>([
-		input.around.before,
-		update,
-		input.around.after,
+		...around.map((grant) => grant.before),
+		input.db
+			.prepare(
+				`UPDATE secret_entries SET allowed_packages = (
+					SELECT ${field('next')} FROM ${requested}
+					WHERE ${field('id')} = secret_entries.id
+				), updated_at = ?2
+				WHERE bucket_id = ?3${andLiveDeletedAtSql()}
+					AND id IN (SELECT ${field('id')} FROM ${requested})
+					AND NOT EXISTS (
+						SELECT 1 FROM ${requested} WHERE NOT EXISTS (
+							SELECT 1 FROM secret_entries AS existing
+							WHERE existing.bucket_id = ?3 AND existing.id = ${field('id')}
+								AND existing.name = ${field('name')}
+								AND existing.allowed_packages = ${field('previous')}${andLiveDeletedAtSql('existing')}
+						)
+					)
+				RETURNING id`,
+			)
+			.bind(JSON.stringify(input.updates), input.updatedAt, input.bucketId),
+		...around.map((grant) => grant.after),
 	])
-	return results[1]?.results[0]?.id === input.credentialId
+	return results[around.length]?.results.length === input.updates.length
 }
 
 export async function getSecretEntryById(input: {
@@ -722,12 +724,9 @@ export async function upsertSecretEntriesAtomically(input: {
 	>
 	/** Statements committed in the same D1 batch, after every upsert. */
 	alsoRun?: Array<D1PreparedStatement>
-	/** Statements committed in the same D1 batch, before every upsert. */
-	runFirst?: Array<D1PreparedStatement>
 }): Promise<void> {
 	if (input.rows.length === 0) return
 	await input.db.batch([
-		...(input.runFirst ?? []),
 		...input.rows.map((row) => {
 			const { placementOnInsert, placementOriginOnInsert, ...entry } = row
 			return prepareUpsertSecretEntryStatement({

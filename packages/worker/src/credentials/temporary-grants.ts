@@ -386,6 +386,8 @@ export async function assertPermanentPlacementPart(input: {
 	credentialId: string
 	placement: CredentialFillPlacement | null
 	adding: ReadonlyArray<TemporaryGrantPlacementPart>
+	/** The owner opt-ins once the change is saved. Read only when needed. */
+	optIn: () => FillPlacementOptIn | Promise<FillPlacementOptIn>
 }): Promise<Array<string>> {
 	const { results } = await input.db
 		.prepare(
@@ -398,11 +400,18 @@ export async function assertPermanentPlacementPart(input: {
 		...(results ?? []).map((row) => row.value),
 		...input.adding,
 	])
+	if (expiring.size === 0) return []
 	const placement = input.placement ?? everyFillPlacementPart
+	const optIn = await input.optIn()
+	// A part counts only when a fill may use it: query, path, and body also
+	// need the owner opt-in.
 	if (
-		expiring.size > 0 &&
 		!temporaryGrantPlacementParts.some(
-			(part) => placement[part] !== undefined && !expiring.has(part),
+			(part) =>
+				!expiring.has(part) &&
+				(part === 'headers'
+					? placement.headers !== undefined
+					: placement[part] === true && optIn[part]),
 		)
 	) {
 		throw new McpCallerError(
@@ -713,6 +722,8 @@ async function anyTemporaryGrantDue(db: D1Database) {
 			FROM credential_temporary_grants WHERE ended_at IS NULL`,
 		)
 		.first<{ due: number | null; next: string | null }>()
+	// A deadline that already passed must reach the caches before it is replaced.
+	dropCachesPastTemporaryGrantExpiry(db)
 	if (row?.next) nextTemporaryGrantExpiry.set(db, Date.parse(row.next))
 	else nextTemporaryGrantExpiry.delete(db)
 	return row?.due === 1
@@ -795,6 +806,28 @@ function settleExpiredTemporaryGrantsForOrg(db: D1Database, orgId: string) {
 		WHERE i.user_id = ?1 AND i.deleted_at IS NULL`,
 		orgId,
 	)
+}
+
+/**
+ * Runs a read, and while a returned row holds a due grant, settles it and
+ * reads again. `dueId` names the credential of a row marked due. A grant can
+ * come due between the two reads, so the second read is checked as well, and
+ * a row that stays due is never returned.
+ */
+export async function readRowsSettled<Row>(
+	db: D1Database,
+	read: () => Promise<Array<Row>>,
+	dueId: (row: Row) => string | null,
+) {
+	for (let attempt = 0; ; attempt++) {
+		const rows = await read()
+		const due = rows.flatMap((row) => dueId(row) ?? [])
+		if (due.length === 0) return rows
+		if (attempt === 2) {
+			throw new Error('Temporary grants stayed due after settling.')
+		}
+		await settleExpiredTemporaryGrants(db, due)
+	}
 }
 
 /**

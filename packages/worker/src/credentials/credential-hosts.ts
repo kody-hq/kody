@@ -245,14 +245,16 @@ export async function updateCredentialHosts(input: {
 		statements: [
 			// Before the write, so a host someone else added in between gets no
 			// grant and stays.
-			...(input.temporary && temporaryHosts.length > 0
+			...(input.temporary && editable.length > 0
 				? [
 						temporaryListGrantStatements({
 							db: input.db,
 							kind: read.kind,
 							credential: credential.id,
 							dimension: 'host',
-							values: temporaryHosts,
+							// Every saved host: one that was removed since the read above
+							// comes back with this write, so it must expire too.
+							values: editable,
 							temporary: input.temporary,
 						}).before,
 					]

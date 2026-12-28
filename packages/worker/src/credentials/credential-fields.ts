@@ -445,6 +445,8 @@ export async function updateCredentialFields(input: {
 			credentialId: credential.id,
 			placement,
 			adding: temporaryParts,
+			optIn: () =>
+				ownerOptIn ?? readFillPlacementOptIn(input.db, credential.id),
 		})
 	} else if (input.temporary) {
 		throw new McpCallerError(

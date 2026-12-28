@@ -56,7 +56,7 @@ import {
 	getSecretBucket,
 	getSecretEntry,
 	getSecretEntryById,
-	updateSecretAccessById,
+	updateSecretPackageLists,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
 	listSecretBucketsByScope,
@@ -2662,39 +2662,31 @@ export async function setSecretsAllowedPackages(input: {
 				]
 			})
 		: []
-	// Detail edits target one stable credential. Never replay the encrypted
-	// value or other metadata read before a concurrent rotation.
-	if (input.expectedCredentialId !== undefined) {
-		const entry = prepared[0]
-		if (
-			prepared.length !== 1 ||
-			!entry ||
-			entry.existingEntry.id !== input.expectedCredentialId ||
-			!(await updateSecretAccessById({
-				db: input.env.APP_DB,
-				bucketId: bucket.id,
-				credentialId: input.expectedCredentialId,
-				previousPackages: entry.existingEntry.allowed_packages,
-				name: entry.name,
-				allowedPackages: stringifyAllowedPackages(entry.allowedPackages),
-				updatedAt: now,
-				around: grants[0],
-			}))
-		) {
-			throw new McpCallerError('Credential changed. Reload and try again.')
-		}
-	} else {
-		await upsertSecretEntriesAtomically({
+	// Detail edits target one stable credential.
+	if (
+		input.expectedCredentialId !== undefined &&
+		(prepared.length !== 1 ||
+			prepared[0]?.existingEntry.id !== input.expectedCredentialId)
+	) {
+		throw new McpCallerError('Credential changed. Reload and try again.')
+	}
+	// Only the list is written, and only over the list read above. A stale
+	// list could otherwise bring back a package that just expired.
+	if (
+		!(await updateSecretPackageLists({
 			db: input.env.APP_DB,
-			preserveAllowedHosts: true,
-			rows: prepared.map((entry) => ({
-				...entry.existingEntry,
-				allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
-				updated_at: now,
+			bucketId: bucket.id,
+			updates: prepared.map((entry) => ({
+				id: entry.existingEntry.id,
+				name: entry.name,
+				previous: entry.existingEntry.allowed_packages,
+				next: stringifyAllowedPackages(entry.allowedPackages),
 			})),
-			runFirst: grants.map((grant) => grant.before),
-			alsoRun: grants.map((grant) => grant.after),
-		})
+			updatedAt: now,
+			around: grants,
+		}))
+	) {
+		throw new McpCallerError('Credential changed. Reload and try again.')
 	}
 
 	const auditChanges: Array<CredentialAuditChange> = []

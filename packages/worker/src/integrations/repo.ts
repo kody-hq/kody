@@ -19,7 +19,7 @@ import {
 } from './connection-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import {
-	settleExpiredTemporaryGrants,
+	readRowsSettled,
 	temporaryGrantDueSql,
 	type TemporaryGrantStatements,
 } from '#worker/credentials/temporary-grants.ts'
@@ -232,23 +232,19 @@ const joinedFromClause = `
  * grant, settles it and reads again, so an expired host, package, or
  * placement part is gone before a caller sees the row.
  */
-async function readSettledConnections<Row extends object>(
+function readSettledConnections<Row extends object>(
 	db: D1Database,
 	read: () => Promise<Array<Row>>,
 ) {
-	const rows = await read()
-	const due = rows.flatMap((row) => {
+	return readRowsSettled(db, read, (row) => {
 		const fields = row as {
 			temporary_grant_due?: number
 			connection_id?: string
 		}
-		return Number(fields.temporary_grant_due ?? 0) === 1 && fields.connection_id
-			? [fields.connection_id]
-			: []
+		return Number(fields.temporary_grant_due ?? 0) === 1
+			? (fields.connection_id ?? null)
+			: null
 	})
-	if (due.length === 0) return rows
-	await settleExpiredTemporaryGrants(db, due)
-	return await read()
 }
 
 export async function listJoinedIntegrationsForUser(input: {
@@ -1767,6 +1763,8 @@ export async function updateIntegrationUsage(input: {
 	pinned?: { id: string; appOwnerId: string }
 	/** Statements committed in the same D1 batch, around the update. */
 	around?: TemporaryGrantStatements | null
+	/** Write only over this stored list, for a list built from an earlier read. */
+	previousPackageIds?: Array<string>
 }): Promise<boolean> {
 	const now = new Date().toISOString()
 	// D1 can count trigger writes in meta.changes. Check the matched row itself.
@@ -1778,6 +1776,12 @@ export async function updateIntegrationUsage(input: {
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}
+			${
+				input.previousPackageIds
+					? `AND CASE WHEN json_valid(allowed_packages_json)
+						THEN json(allowed_packages_json) ELSE allowed_packages_json END = json(?)`
+					: ''
+			}
 			RETURNING id`,
 		)
 		.bind(
@@ -1787,6 +1791,9 @@ export async function updateIntegrationUsage(input: {
 			input.userId,
 			input.name,
 			...(input.pinned ? [input.pinned.id, input.pinned.appOwnerId] : []),
+			...(input.previousPackageIds
+				? [stringifyAllowedPackages(input.previousPackageIds)]
+				: []),
 		)
 	if (!input.around) return (await update.first()) !== null
 	const results = await input.db.batch([
