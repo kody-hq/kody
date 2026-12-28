@@ -181,7 +181,10 @@ export async function resolveKodyAppPayload(input: {
 		data: marker.data ?? null,
 		actions: marker.actions ?? [],
 	}
-	if (JSON.stringify(payload).length > kodyAppMaxBytes) {
+	if (
+		new TextEncoder().encode(JSON.stringify(payload)).byteLength >
+		kodyAppMaxBytes
+	) {
 		return {
 			error: `${kodyAppReturnMarker} data and actions are limited to ${kodyAppMaxBytes} bytes. Return less and let an action load more.`,
 		}

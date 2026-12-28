@@ -538,7 +538,22 @@ export function resolvePackageExportPath(input: {
 function normalizeAuthoredPackageApps(parsed: unknown, manifestPath: string) {
 	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.kody)) return
 	const kody = parsed.kody
-	if (kody.apps !== undefined || kody.mcpApps !== undefined) return
+	if (kody.apps !== undefined || kody.mcpApps !== undefined) {
+		// Already parsed. `apps` and `mcpApps` are not authored fields, so hold
+		// a hand-written one to the same rule: server apps include `default`.
+		if (isPlainRecord(kody.apps)) {
+			const parsedIds = Object.keys(kody.apps)
+			if (
+				parsedIds.length > 0 &&
+				!Object.hasOwn(kody.apps, packageAppDefaultId)
+			) {
+				throw new Error(
+					`Invalid ${manifestPath}:\nkody.apps declares ${parsedIds.map((id) => `"${id}"`).join(', ')} but no "${packageAppDefaultId}" app. Declare apps in kody.app and name one "${packageAppDefaultId}".`,
+				)
+			}
+		}
+		return
+	}
 	delete kody.appId
 	const authored = kody.app
 	if (!isPlainRecord(authored)) return
@@ -724,6 +739,34 @@ export function getPackageAppClientExternals(manifest: AuthoredPackageJson) {
 				.filter((specifier) => specifier.length > 0),
 		),
 	].sort((left, right) => left.localeCompare(right))
+}
+
+/**
+ * Externals for the client bundle built from `entryPoint`: those of the app
+ * (server or MCP) whose client is that file. An MCP app's shell has no import
+ * map, so it never inherits the web app's externals. Falls back to the
+ * primary app's when no app declares the entry.
+ */
+export function getPackageClientExternalsForEntry(
+	manifest: AuthoredPackageJson,
+	entryPoint: string,
+) {
+	const normalized = structuredClone(manifest)
+	normalizeAuthoredPackageApps(normalized, 'package.json')
+	const entry = normalizePackageWorkspacePath(entryPoint)
+	for (const { definition } of listPackageMcpApps(normalized)) {
+		const client = definition.client
+		const clientEntry = typeof client === 'string' ? client : client?.entry
+		if (clientEntry && normalizePackageWorkspacePath(clientEntry) === entry) {
+			return []
+		}
+	}
+	for (const view of listPackageAppManifests(normalized)) {
+		if (getPackageAppClientEntryPath(view.manifest) === entry) {
+			return getPackageAppClientExternals(view.manifest)
+		}
+	}
+	return getPackageAppClientExternals(manifest)
 }
 
 /**

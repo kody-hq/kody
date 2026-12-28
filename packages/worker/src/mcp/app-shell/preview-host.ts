@@ -14,6 +14,7 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { buildKodyAppClientBundle } from '#worker/package-runtime/module-graph-client-bundle.ts'
+import { readMcpAppClientWasm } from './client-wasm.ts'
 import { isPackageAppId } from '@kody-internal/shared/package-app-id.ts'
 import {
 	buildKodyAppShellHtml,
@@ -170,6 +171,20 @@ export async function servePreviewAppShell(input: {
 		if (!isPackageAppId(appId) || !modulePath) return notFound('Not found')
 		const client = await buildClient(appId)
 		const modules = client?.modules as Record<string, unknown> | undefined
+		const wasm = await readMcpAppClientWasm({
+			env: input.env,
+			modules,
+			modulePath,
+		})
+		if (wasm) {
+			return new Response(wasm, {
+				status: 200,
+				headers: {
+					'Content-Type': 'application/wasm',
+					'X-Content-Type-Options': 'nosniff',
+				},
+			})
+		}
 		const source = modules
 			? readModuleSource(modules[modulePath] ?? modules[`./${modulePath}`])
 			: null

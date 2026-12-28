@@ -1232,6 +1232,21 @@ async function runExecuteToolCallUnobserved(input: {
 				routed.result,
 				responseLimit ?? defaultExecutionResponseLimitBytes,
 			)
+			// Same app view as a hosted run: `__kodyApp` in the module's return
+			// value becomes the app shell's payload.
+			const contextStructured = boundedResult.structuredContent as
+				| Record<string, unknown>
+				| undefined
+			const contextAppSplit = boundedResult.isError
+				? null
+				: splitKodyAppMarker(contextStructured?.result)
+			const contextApp = contextAppSplit
+				? await resolveKodyAppPayload({
+						env,
+						callerContext,
+						marker: contextAppSplit.marker,
+					})
+				: null
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
 					...(boundedResult.content as Array<ContentBlock>),
@@ -1239,6 +1254,11 @@ async function runExecuteToolCallUnobserved(input: {
 				]),
 				structuredContent: {
 					...boundedResult.structuredContent,
+					...(contextAppSplit && { result: contextAppSplit.rest }),
+					...(contextApp &&
+						('payload' in contextApp
+							? { kodyApp: contextApp.payload }
+							: { warnings: [contextApp.error] })),
 					conversationId: resolvedConversationId,
 					timing,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),

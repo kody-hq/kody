@@ -174,8 +174,11 @@ runs. The client holds only presentation.
 
 A package preview renders an MCP app through the same shell at
 `/-/mcp-app-preview` on the preview, so what you check there is what the host
-shows. Publish builds the client with the package's other apps in one commit.
-The client module URL in a result is signed and pinned to that commit.
+shows. Name the app with `app` and pass its data as URL-encoded JSON in `data`,
+for example `/-/mcp-app-preview?app=board&data=%7B%22invoices%22%3A%5B%5D%7D`.
+Without `app` the page shows the package's default web app. Publish builds the
+client with the package's other apps in one commit. The client module URL in a
+result is signed and pinned to that commit.
 
 ## Checklist
 

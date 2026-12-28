@@ -11,6 +11,7 @@ import {
 	utf8ToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { loadPublishedBundleArtifactByIdentity } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { readMcpAppClientWasm } from './client-wasm.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const mcpAppClientModulePathPrefix = '/mcp-app-client/'
@@ -205,6 +206,21 @@ export function createMcpAppClientModuleHandler(env: Env) {
 		const modules = loaded?.artifact?.modules as
 			| Record<string, unknown>
 			| undefined
+		const wasm = await readMcpAppClientWasm({
+			env,
+			modules,
+			modulePath: parsed.modulePath,
+		})
+		if (wasm) {
+			return new Response(request.method === 'HEAD' ? null : wasm, {
+				status: 200,
+				headers: {
+					...corsHeaders,
+					'Content-Type': 'application/wasm',
+					'Cache-Control': 'public, max-age=31536000, immutable',
+				},
+			})
+		}
 		const source = modules
 			? readModuleSource(
 					modules[parsed.modulePath] ?? modules[`./${parsed.modulePath}`],

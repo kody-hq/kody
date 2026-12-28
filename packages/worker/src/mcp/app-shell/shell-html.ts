@@ -289,6 +289,12 @@ const shellScript = String.raw`
 			unmount()
 			root.replaceChildren()
 			const handle = await mount({ root, data: app.data, actions: app.actions || [], app, kody })
+			if (seq !== renderSeq) {
+				// A newer render owns the root now: drop this stale mount.
+				const stale = typeof handle === 'function' ? handle : handle && handle.unmount
+				if (typeof stale === 'function') stale()
+				return
+			}
 			mounted = {
 				moduleUrl,
 				cleanup: typeof handle === 'function' ? handle : handle && handle.unmount,
@@ -296,6 +302,7 @@ const shellScript = String.raw`
 			}
 		} catch (error) {
 			console.error(error)
+			if (seq !== renderSeq) return
 			unmount()
 			renderGeneric(app)
 			setStatus('Showing the basic view: ' + (error && error.message ? error.message : String(error)), true)

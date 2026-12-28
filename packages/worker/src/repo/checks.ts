@@ -74,6 +74,7 @@ import {
 	isTypeDeclarationFilePath,
 } from '#worker/package-runtime/static-kody-imports.ts'
 import {
+	hasTopLevelDefaultExport,
 	parseModuleSourceForImports,
 	type ModuleAstNode,
 } from '#worker/module-source.ts'
@@ -744,7 +745,7 @@ declare module "kody:runtime" {
    * only, and every write from the app is rejected. Jobs, webhooks, exports,
    * and ad hoc execute keep read and write through packageStorage().
    */
-  export function readOnlyPackageStorage(): KodyReadOnlyStorageRuntime;
+  export function readOnlyPackageStorage(options?: { scope?: 'package' | 'app' }): KodyReadOnlyStorageRuntime;
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
@@ -1880,31 +1881,33 @@ async function loadCapabilityAllowanceCheck(input: {
  * A `type: "mcp"` app is one browser module with no server half, so its
  * mistakes are cheap to name before any bundling starts.
  */
-function validatePackageMcpAppClients(input: {
+async function validatePackageMcpAppClients(input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 }) {
-	return listPackageMcpApps(input.manifest).map(({ appId, definition }) => {
-		const entry = normalizePackageWorkspacePath(
-			typeof definition.client === 'string'
-				? definition.client
-				: definition.client.entry,
-		)
-		const source = input.sourceFiles[entry]
-		if (source === undefined) {
-			return {
-				ok: false,
-				message: `MCP app "${appId}" declares client "${entry}", which is not in the package. Add the file or fix kody.app.${appId}.client.`,
+	return await Promise.all(
+		listPackageMcpApps(input.manifest).map(async ({ appId, definition }) => {
+			const entry = normalizePackageWorkspacePath(
+				typeof definition.client === 'string'
+					? definition.client
+					: definition.client.entry,
+			)
+			const source = input.sourceFiles[entry]
+			if (source === undefined) {
+				return {
+					ok: false,
+					message: `MCP app "${appId}" declares client "${entry}", which is not in the package. Add the file or fix kody.app.${appId}.client.`,
+				}
 			}
-		}
-		if (!/\bexport\s+default\b|\bas\s+default\b/.test(source)) {
-			return {
-				ok: false,
-				message: `MCP app "${appId}" client "${entry}" has no default export. Default-export the mount function the app shell calls.`,
+			if (!(await hasTopLevelDefaultExport(source))) {
+				return {
+					ok: false,
+					message: `MCP app "${appId}" client "${entry}" has no default export. Default-export the mount function the app shell calls.`,
+				}
 			}
-		}
-		return { ok: true, message: '' }
-	})
+			return { ok: true, message: '' }
+		}),
+	)
 }
 
 export async function runRepoChecks(input: {
@@ -2199,7 +2202,7 @@ export async function runRepoChecks(input: {
 	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
 	const failedPackageAppSurfaceCheck = [
 		...packageAppSurfaceCheckGroups.flat(),
-		...validatePackageMcpAppClients({ manifest, sourceFiles }),
+		...(await validatePackageMcpAppClients({ manifest, sourceFiles })),
 	].find((check) => !check.ok)
 	if (failedPackageAppSurfaceCheck) {
 		results.push({
