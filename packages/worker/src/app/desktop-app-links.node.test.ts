@@ -6,8 +6,11 @@ import {
 
 // Mirrors Apple's component matching: `*` is any run of characters and the
 // first matching component decides.
-function opensInApp(path: string) {
-	const { components } = buildAppleAppSiteAssociation().applinks.details[0]!
+function opensInApp(path: string, platform: 'desktop' | 'mobile' = 'desktop') {
+	const { components } =
+		buildAppleAppSiteAssociation().applinks.details[
+			platform === 'desktop' ? 0 : 1
+		]!
 	for (const component of components) {
 		const pattern = component['/']
 			.split('*')
@@ -32,10 +35,10 @@ test('the apps open app pages and leaves marketing, files, and auth flows to the
 		'/onboarding/step-2/gmail',
 		'/admin',
 		'/admin/users',
-		'/community',
-		'/community/listing_1',
 	]
 	const browser = [
+		'/community',
+		'/community/listing_1',
 		'/',
 		'/docs',
 		'/docs/getting-started',
@@ -80,7 +83,13 @@ test('the apps open app pages and leaves marketing, files, and auth flows to the
 		'/community/listing_1/og.png',
 	]
 	expect(app.filter((path) => !opensInApp(path))).toEqual([])
-	expect(browser.filter(opensInApp)).toEqual([])
+	expect(browser.filter((path) => opensInApp(path))).toEqual([])
+})
+
+test('iOS still opens Community listings but leaves files in the browser', () => {
+	expect(opensInApp('/community', 'mobile')).toBe(true)
+	expect(opensInApp('/community/listing_1', 'mobile')).toBe(true)
+	expect(opensInApp('/community/listing_1/og.png', 'mobile')).toBe(false)
 })
 
 test('apple-app-site-association is plain JSON for the signed app ids', async () => {
@@ -91,7 +100,7 @@ test('apple-app-site-association is plain JSON for the signed app ids', async ()
 	const body = (await response.json()) as ReturnType<
 		typeof buildAppleAppSiteAssociation
 	>
-	expect(body.applinks.details[0]?.appIDs).toEqual([
+	expect(body.applinks.details.flatMap((detail) => detail.appIDs)).toEqual([
 		'7A84LHNSXV.codes.kody.desktop',
 		'7A84LHNSXV.codes.kody.mobile.beta',
 	])

@@ -9,6 +9,15 @@ const mocks = vi.hoisted(() => ({
 	finishRun: vi.fn(async () => ({ ok: true, wrote: true })),
 	startRun: vi.fn(async () => ({ ok: true })),
 	listRuns: vi.fn(async () => ({ runs: [], nextCursor: null })),
+	summarize: vi.fn(async ({ since }: { since: string }) => ({
+		since,
+		total: 0,
+		errors: 0,
+		ignored: 0,
+		resolved: 0,
+		running: 0,
+		bySurface: [],
+	})),
 	listPackageRunSuccesses: vi.fn(async () => []),
 	listActivationMilestones: vi.fn(async () => []),
 	getAdminInsightsSnapshot: vi.fn(async () => ({
@@ -58,6 +67,7 @@ const {
 	listPackageRunSuccesses,
 	listRunRecords,
 	recordRunRecord,
+	summarizeRunRecords,
 } = await import('./service.ts')
 
 function createEnv(overrides: Partial<Env> = {}) {
@@ -69,6 +79,7 @@ function createEnv(overrides: Partial<Env> = {}) {
 				finishRun: mocks.finishRun,
 				getRun: mocks.getRun,
 				listRuns: mocks.listRuns,
+				summarize: mocks.summarize,
 				listPackageRunSuccesses: mocks.listPackageRunSuccesses,
 				listActivationMilestones: mocks.listActivationMilestones,
 				getAdminInsightsSnapshot: mocks.getAdminInsightsSnapshot,
@@ -568,6 +579,27 @@ test('listRunRecords normalizes since/until to UTC ISO before lexical RunLog com
 			env: createEnv(),
 			userId: ownerIdFromStored('user-1'),
 			filter: { until: 'not-a-timestamp' },
+		}),
+	).rejects.toThrow(/Invalid ISO timestamp filter/)
+})
+
+test('summarizeRunRecords normalizes since to UTC ISO and rejects invalid timestamps', async () => {
+	mocks.summarize.mockClear()
+	await summarizeRunRecords({
+		env: createEnv(),
+		userId: ownerIdFromStored('user-1'),
+		since: '2026-10-11T00:56:00-06:00',
+	})
+	expect(mocks.summarize).toHaveBeenCalledWith(
+		expect.objectContaining({
+			since: '2026-10-11T06:56:00.000Z',
+		}),
+	)
+	await expect(
+		summarizeRunRecords({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			since: 'not-a-date',
 		}),
 	).rejects.toThrow(/Invalid ISO timestamp filter/)
 })

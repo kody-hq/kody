@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useHomeHref } from '../components/use-home-href.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -50,6 +51,7 @@ function inviteErrorPrompt(error: string, slug?: string) {
 	})
 }
 export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
+	const homeHref = useHomeHref()
 	const router = useRouter(),
 		client = useQueryClient(),
 		capture = useSubmitterScope()
@@ -98,7 +100,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					</p>
 					<ErrorAgentPromptButton prompt={inviteErrorPrompt(data.error)} />
 					<p css={footerCss}>
-						<TextLink tone="muted" href="/">
+						<TextLink tone="muted" href={homeHref}>
 							Go home
 						</TextLink>
 					</p>

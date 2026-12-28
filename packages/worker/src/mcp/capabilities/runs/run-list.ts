@@ -13,6 +13,7 @@ import {
 import { listRunRecords } from '#worker/run-records/service.ts'
 import {
 	formatRunRecord,
+	isoTimestampFilterSchema,
 	runErrorTriageFilterSchema,
 	runListLimitSchema,
 	runRecordSchema,
@@ -77,12 +78,10 @@ export const runListInputSchema = z
 				.describe(
 					"Optional workflow run id (dynwf-… or pkgwf-…) from workflows.create. Returns that workflow's run, whose metadata.result holds the return value once it succeeds.",
 				),
-			since: z
-				.string()
-				.min(1)
+			since: isoTimestampFilterSchema
 				.optional()
 				.describe(
-					'Optional ISO 8601 lower bound on started_at (inclusive), for example 2026-07-01T00:00:00.000Z.',
+					'Optional ISO 8601 timestamp with timezone lower bound on started_at (inclusive), for example 2026-07-01T00:00:00.000Z.',
 				),
 			error_triage: runErrorTriageFilterSchema
 				.optional()
