@@ -390,7 +390,8 @@ function removeListItemsStatement(input: {
 						AND ended_at IS NULL AND id IN (SELECT value FROM json_each(?1))
 				)
 			), updated_at = ?3
-			WHERE id IN (${dueGrantsOf('?1')} AND dimension = ?2)`,
+			WHERE deleted_at IS NULL
+				AND id IN (${dueGrantsOf('?1')} AND dimension = ?2)`,
 		)
 		.bind(input.grantIds, input.dimension, input.at)
 }
@@ -425,7 +426,8 @@ function removePlacementPartStatement(input: {
 					ELSE placement_origin
 				END,
 				updated_at = ?3
-			WHERE json_valid(placement_json)
+			WHERE deleted_at IS NULL
+				AND json_valid(placement_json)
 				AND json_type(placement_json, '${path}') IS NOT NULL
 				AND json_remove(placement_json, '${path}') != '{}'
 				AND EXISTS (
@@ -606,7 +608,7 @@ export async function settleExpiredTemporaryGrantsInBucket(
 		.prepare(
 			`SELECT ${dueGrantColumns} FROM credential_temporary_grants
 			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
-				AND credential_id IN (SELECT id FROM secret_entries WHERE bucket_id = ?)
+				AND credential_id IN (SELECT id FROM secret_entries WHERE bucket_id = ? AND deleted_at IS NULL)
 			LIMIT 200`,
 		)
 		.bind(bucketId)
@@ -628,7 +630,8 @@ export async function settleExpiredTemporaryGrantsForOrg(
 			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
 				AND credential_id IN (
 					SELECT e.id FROM secret_entries e
-					JOIN secret_buckets b ON b.id = e.bucket_id WHERE b.user_id = ?
+					JOIN secret_buckets b ON b.id = e.bucket_id
+					WHERE b.user_id = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 				)
 			LIMIT 200`,
 		)
