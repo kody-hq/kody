@@ -48,7 +48,7 @@ type Lease = {
 	remaining: number
 }
 
-/** Tokens this isolate holds per bucket for the current window. */
+/** Tokens this isolate holds per bucket for the newest window it has seen. */
 const leases = new Map<string, Lease>()
 
 function rememberLease(name: string, lease: Lease) {
@@ -67,25 +67,28 @@ function rememberLease(name: string, lease: Lease) {
  * left, at least one) and counts the whole lease, so the window can never go
  * over its limit while isolates spend leased tokens without a remote hop. The
  * count is stored, so eviction does not reset a window, and an alarm at the
- * window end deletes it.
+ * window end deletes it. A request stamped before the stored window counts
+ * against the stored window, so a window never moves backwards.
  */
 export class PackageAppRateLimitBucket extends DurableObject {
 	async take(input: { limit: number; windowStart: number; resetAtMs: number }) {
 		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
-		const current = stored?.windowStart === input.windowStart ? stored : null
+		const current =
+			stored && stored.windowStart >= input.windowStart ? stored : null
+		const { windowStart, resetAtMs } = current ?? input
 		const count = current?.count ?? 0
-		if (count >= input.limit) return { granted: 0, count }
+		if (count >= input.limit) return { granted: 0, count, windowStart }
 		const granted = Math.max(
 			1,
 			Math.floor((input.limit - count) / leaseDivisor),
 		)
 		this.ctx.storage.kv.put(windowStorageKey, {
-			windowStart: input.windowStart,
-			resetAtMs: input.resetAtMs,
+			windowStart,
+			resetAtMs,
 			count: count + granted,
 		} satisfies StoredWindow)
-		if (!current) await this.ctx.storage.setAlarm(input.resetAtMs)
-		return { granted, count: count + granted }
+		if (!current) await this.ctx.storage.setAlarm(resetAtMs)
+		return { granted, count: count + granted, windowStart }
 	}
 
 	async alarm() {
@@ -148,44 +151,61 @@ export async function checkPackageAppRateLimit(input: {
 		input.key,
 		windowSeconds,
 	)
-	const result = (allowed: boolean, remaining: number) => ({
+	const result = (
+		allowed: boolean,
+		remaining: number,
+		countedWindowStart: number,
+	) => ({
 		allowed,
 		remaining: allowed ? remaining : 0,
-		resetAt: new Date(resetAtMs).toISOString(),
+		resetAt: new Date(
+			(countedWindowStart + windowSeconds) * 1000,
+		).toISOString(),
 		retryAfterSeconds: allowed
 			? null
-			: Math.max(1, windowStart + windowSeconds - now),
+			: Math.max(1, countedWindowStart + windowSeconds - now),
 	})
 	const lease = leases.get(name)
 	const current =
-		lease?.windowStart === windowStart && lease.limit === limit ? lease : null
+		lease && lease.windowStart >= windowStart && lease.limit === limit
+			? lease
+			: null
 	if (current && current.tokens > 0) {
 		input.onLease?.('hit')
 		current.tokens -= 1
 		current.remaining = Math.max(current.tokens, current.remaining - 1)
-		return result(true, current.remaining)
+		return result(true, current.remaining, current.windowStart)
 	}
 	if (current?.remaining === 0) {
 		input.onLease?.('hit')
-		return result(false, 0)
+		return result(false, 0, current.windowStart)
 	}
 	input.onLease?.('miss')
-	const { granted, count } = await input.buckets
+	const taken = await input.buckets
 		.getByName(name)
 		.take({ limit, windowStart, resetAtMs })
+	const { granted, count } = taken
+	// The private limiter Worker deploys on its own, so its bucket may not
+	// report the window it counted against.
+	const countedWindowStart = taken.windowStart ?? windowStart
 	// Overlapping checks in this isolate can each take a lease; keep every
 	// leased token, since the bucket already counted them all.
 	const settled = leases.get(name)
 	const held =
-		settled?.windowStart === windowStart && settled.limit === limit
+		settled?.windowStart === countedWindowStart && settled.limit === limit
 			? settled.tokens
 			: 0
 	const tokens = held + granted
-	if (tokens === 0) {
-		rememberLease(name, { windowStart, limit, tokens: 0, remaining: 0 })
-		return result(false, 0)
+	const remaining =
+		tokens === 0 ? 0 : Math.max(tokens - 1, limit - count + tokens - 1)
+	// A slow response for an older window must not drop a newer window's lease.
+	if (!settled || settled.windowStart <= countedWindowStart) {
+		rememberLease(name, {
+			windowStart: countedWindowStart,
+			limit,
+			tokens: Math.max(0, tokens - 1),
+			remaining,
+		})
 	}
-	const remaining = Math.max(tokens - 1, limit - count + tokens - 1)
-	rememberLease(name, { windowStart, limit, tokens: tokens - 1, remaining })
-	return result(true, remaining)
+	return result(tokens > 0, remaining, countedWindowStart)
 }
