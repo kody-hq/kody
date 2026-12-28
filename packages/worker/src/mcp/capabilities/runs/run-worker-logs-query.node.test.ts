@@ -155,7 +155,19 @@ test('returns only the safe projection of authentic diagnostics for the exact ru
 	) {
 		await emitHopDiagnostic(
 			ctx.env,
-			{ owner, leaseRejection: 'lease_ended' },
+			{
+				owner,
+				leaseRejection: 'lease_ended',
+				leaseRun: {
+					rowMissing: false,
+					outcome: 'committed',
+					cancelReason: null,
+					failureReason: null,
+					endedAt: null,
+					deadline: '2026-01-01T00:00:00.000Z',
+					msSinceEndedAt: null,
+				},
+			},
 			hopId,
 			401,
 		)
