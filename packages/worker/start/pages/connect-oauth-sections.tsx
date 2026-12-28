@@ -275,8 +275,9 @@ export function renderReplaceConfirmation(input: {
 				{existingLabel}.
 			</p>
 			<p css={descriptionCss}>
-				Continuing replaces its tokens and scopes. You can also keep it and
-				connect under a different name.
+				Replacing this connection may leave the old approval active at the
+				provider. If renewal failed, review that approval before continuing. To
+				keep both connections, use a different name.
 			</p>
 			<div
 				css={{

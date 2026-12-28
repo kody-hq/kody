@@ -351,6 +351,28 @@ is the Deploy **run id** plus the version ids it uploaded.
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
 
+### Exact OAuth permissions
+
+Before rolling back any Worker to a version without exact scope checks, inspect
+all registrations with `adminPlatformOauthAppList`, including disabled apps and
+drafts. If any registration uses `tokenOptions.requireExactScopes`, keep a
+version that enforces it and preserves `refresh_rotation_uncertain` on renewal
+and disconnect. Reconnects must also preserve the previous grant's warning in
+the replacement audit. Use [Path B](#4-path-b--forward-fix-via-main). Older code
+can ignore the setting and use a saved grant without checking it. Disabling
+sign-in alone leaves existing credentials in place.
+
+To retire the feature, disable the affected registrations, stop in-flight
+sign-ins and renewals, and coordinate revocation and removal of every affected
+connection with its owner. If a renewal may have rotated the token, confirm
+removal in the provider's connected apps settings even after a successful
+revocation request. Check previous approvals when a `credential.value_replaced`
+event shows `previousGrantRevocation` as `unconfirmed`. Check with owners even
+if audit delivery is pending or history has expired. Confirm there are no
+remaining grants or pending callbacks before removing the setting. Check again
+before rollback. Leave the additive column from
+`0552-oauth-refresh-uncertainty.sql` in place.
+
 ### OAuth delivery and scope reports
 
 An approved device poll confirms the save. Package delivery can still be
@@ -589,7 +611,7 @@ for Path B.
 
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
-Keep the columns and records from migrations 0546 through 0551, including
+Keep the columns and records from migrations 0554 through 0559, including
 `requires_visit_check = 1`, the desktop grant's `source_activation_id` and the
 device request's `account_browser_id`. Preserve
 `revoked_account_device_browsers`, `account_device_session_links`,

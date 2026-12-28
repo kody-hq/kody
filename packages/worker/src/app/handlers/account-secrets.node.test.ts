@@ -111,6 +111,18 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 	}
 })
 
+vi.mock('#worker/integrations/platform-connection-access.ts', () => ({
+	recheckPlatformConnectionAccess: vi.fn(async ({ name, target }) => ({
+		orgId: 'stable-user-1',
+		actorId: 'person-1',
+		role: 'owner',
+		epoch: 1,
+		validUntil: null,
+		name,
+		credentialId: target?.credentialId ?? null,
+	})),
+}))
+
 vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
 	getJoinedIntegrationByName: async () => null,
@@ -119,8 +131,8 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 		credentialId: 'fixture-id',
 		grantVersion: 0,
 		provider: name,
-		appSlug: name,
-		platformAppSlug: null,
+		appSlug: name === 'my-tasks' ? null : name,
+		platformAppSlug: name === 'my-tasks' ? 'tasks' : null,
 		appOwnerId: 'stable-user-1',
 		scopesJson: '[]',
 		requiredHostsJson: '[]',
@@ -134,6 +146,8 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: mockModule.listSavedPackagesByUserId,
 }))
 
+const { readIntegrationConnectTarget } =
+	await import('#worker/integrations/repo.ts')
 const { testAccountSecretsApiHandler } =
 	await import('./account-secrets.test-support.ts')
 
@@ -1387,6 +1401,200 @@ const publishedGithubPlatformApp = {
 	updatedAt: epoch,
 }
 
+const exactApp = {
+	...publishedGithubPlatformApp,
+	slug: 'tasks',
+	provider: 'tasks',
+	label: 'Tasks',
+	tokenUrl: 'https://api.tasks.example/token',
+	authorizeUrl: 'https://tasks.example/authorize',
+	apiBaseUrl: 'https://api.tasks.example',
+	requiredHosts: ['api.tasks.example'],
+	allowedScopes: ['tasks:read', 'drafts:create'],
+	defaultScopes: ['tasks:read'],
+	tokenOptions: { requireExactScopes: true },
+}
+const codeGrant = {
+	action: 'connect_oauth',
+	provider: 'my-tasks',
+	platformAppSlug: exactApp.slug,
+	clientId: exactApp.clientId,
+	scopes: exactApp.allowedScopes,
+	platformCode: {
+		code: 'example-code',
+		redirectUri: 'https://example.com/connect/oauth',
+		verifier: 'v'.repeat(64),
+	},
+}
+
+function preparePlatformCode() {
+	vi.mocked(readIntegrationConnectTarget).mockClear()
+	const fetchMock = vi.fn()
+	vi.stubGlobal('fetch', fetchMock)
+	mockModule.getAvailablePlatformApp.mockResolvedValue(exactApp)
+	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(
+		'built-in-secret',
+	)
+	mockModule.upsertPlatformIntegration.mockClear()
+	mockModule.persistIntegrationTokens.mockClear()
+	const call = createHandler()
+	return {
+		fetchMock,
+		connect: (fields: Record<string, unknown>) => call(postRequest(fields)),
+		reset() {
+			mockModule.getAvailablePlatformApp.mockResolvedValue(null)
+			mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
+			vi.unstubAllGlobals()
+		},
+	}
+}
+
+test('built-in code completion uses only registered endpoints and returns a summary without provider credentials', async () => {
+	const { fetchMock, connect, reset } = preparePlatformCode()
+	try {
+		fetchMock.mockResolvedValueOnce(
+			Response.json({
+				access_token: 'private-access',
+				refresh_token: 'private-refresh',
+				id_token: 'private-identity',
+				scope: 'drafts:create tasks:read',
+				expires_in: 3600,
+			}),
+		)
+		const response = await connect({
+			...codeGrant,
+			tokenUrl: 'https://ignored.example/token',
+			allowedHosts: ['ignored.example'],
+		})
+		expect(response.status).toBe(200)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		const [endpoint, init] = fetchMock.mock.calls[0]!
+		expect(readIntegrationConnectTarget).toHaveBeenCalledTimes(1)
+		expect(readIntegrationConnectTarget).toHaveBeenCalledBefore(fetchMock)
+		expect(endpoint).toBe(exactApp.tokenUrl)
+		expect(init.redirect).toBe('manual')
+		expect(Object.fromEntries(new URLSearchParams(init.body))).toEqual({
+			grant_type: 'authorization_code',
+			client_id: exactApp.clientId,
+			client_secret: 'built-in-secret',
+			code: codeGrant.platformCode.code,
+			redirect_uri: codeGrant.platformCode.redirectUri,
+			code_verifier: codeGrant.platformCode.verifier,
+		})
+		expect(mockModule.persistIntegrationTokens).toHaveBeenCalledTimes(1)
+		expect(mockModule.persistIntegrationTokens).toHaveBeenCalledWith(
+			expect.objectContaining({
+				name: 'my-tasks',
+				connectTarget: expect.objectContaining({
+					credentialId: 'fixture-id',
+					grantVersion: 0,
+				}),
+				accessToken: 'private-access',
+				refreshToken: 'private-refresh',
+			}),
+		)
+		expect(response.data).toMatchObject({
+			ok: true,
+			accessTokenSaved: true,
+			refreshTokenSaved: true,
+			allowedHosts: exactApp.requiredHosts,
+			scopeGrant: {
+				source: 'token-response',
+				granted: ['drafts:create', 'tasks:read'],
+			},
+		})
+		expect(JSON.stringify(response.data)).not.toMatch(
+			/private-|example-code|built-in-secret|vvvvvvvv|ignored\.example/,
+		)
+	} finally {
+		reset()
+	}
+})
+
+test('server-confirmed permissions reject mismatched, nested and absent grants before changing a connection', async () => {
+	const { fetchMock, connect, reset } = preparePlatformCode()
+	try {
+		for (const fields of [
+			{},
+			{ scope: 'tasks:read' },
+			{ scope: 'tasks:read drafts:create delete' },
+			{ scope: ['tasks:read', 'drafts:create'] },
+			{
+				scope: 'tasks:read drafts:create',
+				access_token: undefined,
+				authed_user: { access_token: 'private-nested' },
+			},
+		]) {
+			fetchMock.mockResolvedValueOnce(
+				Response.json({
+					access_token: 'private-access',
+					refresh_token: 'private-refresh',
+					...fields,
+				}),
+			)
+			const response = await connect(codeGrant)
+			expect(response.status).toBe(400)
+			expect(JSON.stringify(response.data)).not.toMatch(
+				/private-|example-code|built-in-secret|vvvvvvvv/,
+			)
+		}
+		expect(fetchMock).toHaveBeenCalledTimes(5)
+		expect(mockModule.upsertPlatformIntegration).not.toHaveBeenCalled()
+		expect(mockModule.persistIntegrationTokens).not.toHaveBeenCalled()
+	} finally {
+		reset()
+	}
+})
+
+test('exact registrations require a fresh code, the current client, approved scopes, PKCE and the same callback origin', async () => {
+	const { fetchMock, connect, reset } = preparePlatformCode()
+	try {
+		const code = codeGrant.platformCode
+		for (const override of [
+			{ clientId: 'stale-client' },
+			{ clientSecret: 'user-secret' },
+			{ scopes: ['not-allowed'] },
+			{ scopes: [] },
+			{ scopes: ['tasks:read', 'tasks:read'] },
+			{ scopes: [' tasks:read'] },
+			{ platformCode: { ...code, verifier: undefined } },
+			{
+				platformCode: {
+					...code,
+					redirectUri: 'https://other.example/connect/oauth',
+				},
+			},
+			{
+				platformCode: {
+					...code,
+					redirectUri: 'https://example.com/connect/oauth?workspace=other',
+				},
+			},
+			{ pinnedAppSlug: 'other' },
+			{ tokenPayload: { access_token: 'user-token' } },
+			{
+				platformCode: undefined,
+				tokenPayload: {
+					access_token: 'user-token',
+					scope: 'tasks:read drafts:create',
+				},
+			},
+			{
+				action: 'oauth_exchange',
+				platformCode: undefined,
+				params: 'grant_type=authorization_code&code=example-code',
+			},
+		]) {
+			expect((await connect({ ...codeGrant, ...override })).status).toBe(400)
+		}
+		expect(fetchMock).not.toHaveBeenCalled()
+		expect(mockModule.upsertPlatformIntegration).not.toHaveBeenCalled()
+		expect(mockModule.persistIntegrationTokens).not.toHaveBeenCalled()
+	} finally {
+		reset()
+	}
+})
+
 test('platform oauth exchange reports the reason the provider gave and logs it without the secret', async () => {
 	const fetchMock = vi.fn()
 	vi.stubGlobal('fetch', fetchMock)
@@ -1548,8 +1756,6 @@ test.each([
 				hasClientSecret,
 			}
 			mockModule.getAvailablePlatformApp.mockResolvedValueOnce(app)
-			const { readIntegrationConnectTarget } =
-				await import('#worker/integrations/repo.ts')
 			vi.mocked(readIntegrationConnectTarget).mockResolvedValueOnce(null)
 			mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
 			const result = await createHandler()(

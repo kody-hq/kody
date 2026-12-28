@@ -271,6 +271,7 @@ async function saveConnectOauthConnection(input: {
 			refreshTokenSaved: boolean
 			nextSteps: unknown
 			scopeGrant: ConnectOauthScopeGrantView | null
+			reviewPreviousGrant?: true
 	  }
 	| { ok: false; error: string }
 > {
@@ -319,6 +320,9 @@ function readSavedConnection(payload: Record<string, unknown>) {
 		refreshTokenSaved: payload.refreshTokenSaved === true,
 		nextSteps: payload.nextSteps,
 		scopeGrant: parseScopeGrant(payload.scopeGrant),
+		...(payload.reviewPreviousGrant === true
+			? { reviewPreviousGrant: true as const }
+			: {}),
 	}
 }
 
