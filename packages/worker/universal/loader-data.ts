@@ -1202,13 +1202,13 @@ export type AdminInsightsEntitlementPressureUser = {
 	pressuredResources: Array<AdminInsightsEntitlementPressureResource>
 }
 
-export type AdminInsightsPackageErrorRateCounts = {
+type AdminInsightsPackageErrorRateCounts = {
 	events: number
 	errors: number
 	rate: number | null
 }
 
-export type AdminInsightsPackageErrorRateMetricRow =
+type AdminInsightsPackageErrorRateMetricRow =
 	AdminInsightsPackageErrorRateCounts & {
 		metric:
 			| 'package_export'

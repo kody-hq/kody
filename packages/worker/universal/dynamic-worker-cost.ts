@@ -129,8 +129,5 @@ export function formatDynamicWorkerUsd(amount: number): string {
 	return usdFormatter.format(amount)
 }
 
-export const dynamicWorkerCostFootnote =
-	'Gross estimate at $0.002 per unique worker-day plus $0.02 per million customer CPU-ms. Cloudflare includes 1,000 unique worker-days per account per month, so this is not a net bill share.'
-
 export const costVsPayFootnote =
 	'Gross cost uses Cloudflare list rates for unique worker-days and customer code CPU. The account-wide 1,000 unique days (~$2) included bucket is not subtracted per user. Paid is catalog list MRR from stored stripe_price_id. Gift, referral, max, and manual-only access count as $0. Risk is paid accounts over that list pay, unpaid accounts at ≥$1 (50% of the $2 included-bucket alert), and Standard/Pro stripe_plan rows whose stripe_price_id is missing or not in the catalog — not every free user with pennies of usage. Not invoice-perfect: no tax, coupons, overage invoices, email, or storage.'
