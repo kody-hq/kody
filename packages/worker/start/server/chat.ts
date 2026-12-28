@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
+import { workspaceBadgeLimit } from '#universal/chat-order.ts'
 import { maxChatPreviews } from '#universal/chat-links.ts'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import {
@@ -169,7 +170,12 @@ export const readChatStreamPart = createServerFn({ method: 'GET' })
 	})
 
 export const listChat = createServerFn({ method: 'GET' })
-	.validator(z.object({ orgSlug }))
+	.validator(
+		z.object({
+			orgSlug,
+			order: z.array(z.string().max(64)).max(workspaceBadgeLimit).default([]),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const [{ withWebsiteRead }, { websiteCapabilityContext }, chat] =
 			await Promise.all([
@@ -179,7 +185,8 @@ export const listChat = createServerFn({ method: 'GET' })
 			])
 		return withWebsiteRead(
 			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
-			(context) => chat.listChat(websiteCapabilityContext(context), true),
+			(context) =>
+				chat.listChat(websiteCapabilityContext(context), true, data.order),
 		)
 	})
 

@@ -3,7 +3,7 @@ import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { ChatExperiment } from '../pages/chat.tsx'
-import { roomOrderKey } from '../pages/chat/room-order.tsx'
+import { roomOrderKey } from '../chat-order.ts'
 import { ChatInboxPage } from '../pages/chat-inbox.tsx'
 
 export const Route = createFileRoute('/_app/account_/chat')({

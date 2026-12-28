@@ -12,19 +12,31 @@ import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
-import {
-	orderedRooms,
-	readRoomOrder,
-	roomOrderKey,
-} from '../pages/chat/room-order.tsx'
+import { orderedRooms, workspaceBadgeLimit } from '#universal/chat-order.ts'
+import { preferredRoomIds, readRoomOrder, roomOrderKey } from '../chat-order.ts'
 import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
-const badgeQuery = createPageQuery('listChat', listChat, {
-	staleTime: 0,
-	freshAuthorization: true,
-	restartPendingReads: true,
-})
+const badgeQuery = createPageQuery(
+	'listChat',
+	(
+		{ data, signal }: { data: { orgSlug: string }; signal: AbortSignal },
+		cache,
+	) => {
+		return listChat({
+			signal,
+			data: {
+				...data,
+				order: preferredRoomIds(cache, workspaceBadgeLimit, data.orgSlug),
+			},
+		})
+	},
+	{
+		staleTime: 0,
+		freshAuthorization: true,
+		restartPendingReads: true,
+	},
+)
 const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
 	freshAuthorization: true,
 	restartPendingReads: true,

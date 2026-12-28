@@ -11,6 +11,7 @@ import { Inline, Stack, stackCss } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { workspaceBadgeLimit } from '#universal/chat-order.ts'
 import { listChat } from '#start/server/chat'
 import { MoveButtons, ReorderButton, type useRoomOrder } from './room-order.tsx'
 import { performChatAction } from './session.ts'
@@ -106,7 +107,18 @@ export function ConversationList({
 						pending={task.pending}
 						onClick={() =>
 							void task.run(async () =>
-								onRefresh((await listChat({ data: { orgSlug } })).rooms),
+								onRefresh(
+									(
+										await listChat({
+											data: {
+												orgSlug,
+												order: order.rooms
+													.slice(0, workspaceBadgeLimit)
+													.map((room) => room.id),
+											},
+										})
+									).rooms,
+								),
 							)
 						}
 					>

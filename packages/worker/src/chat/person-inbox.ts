@@ -9,6 +9,7 @@ import {
 	type ChatInboxData,
 	type ChatInboxRoom,
 } from '#universal/chat-inbox.ts'
+import { compareRooms, inboxPreviewLimit } from '#universal/chat-order.ts'
 import { compileAccessForRequests } from '#worker/authorization/access-compile.ts'
 import {
 	checkPermission,
@@ -28,8 +29,6 @@ import {
 import { chatEnabledOrgs } from './feature.ts'
 import { chatRoomRpc } from './room-client.ts'
 
-// Rooms past this still appear, newest first, without a preview or a badge.
-const maxGlances = 60
 /** Bound each room's glance request. */
 const glanceTimeoutMs = 4_000
 
@@ -40,7 +39,9 @@ const glanceTimeoutMs = 4_000
  */
 export async function loadChatInbox(
 	caller: Omit<WebsiteCapabilityCaller, 'orgBinding'>,
+	order: Array<string> = [],
 ): Promise<ChatInboxData> {
+	const compare = compareRooms(order)
 	const { env, user } = caller
 	const personId = user.mcpUser.userId
 	const orgs = await listOrgsForPerson(env.APP_DB, personId)
@@ -99,8 +100,8 @@ export async function loadChatInbox(
 				workspace,
 			})),
 		)
-		.sort((a, b) => b.room.createdAt.localeCompare(a.room.createdAt))
-		.map((entry, index) => ({ ...entry, glanced: index < maxGlances }))
+		.sort((a, b) => compare(a.room, b.room))
+		.map((entry, index) => ({ ...entry, glanced: index < inboxPreviewLimit }))
 	const rooms = await mapWithConcurrency(
 		listed,
 		8,

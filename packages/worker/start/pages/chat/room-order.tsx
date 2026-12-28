@@ -6,34 +6,13 @@ import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline } from '../../components/layout.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
-
-export function roomOrderKey(actor: string | null, workspace?: string) {
-	return actor ? 'kody.chat.order.' + JSON.stringify([actor, workspace]) : null
-}
-
-export function readRoomOrder(key: string | null) {
-	try {
-		const ids: unknown = key && JSON.parse(localStorage.getItem(key) ?? '[]')
-		if (Array.isArray(ids) && ids.every((id) => typeof id === 'string'))
-			return ids as Array<string>
-	} catch {
-		// Storage may be blocked or contain a malformed preference.
-	}
-	return []
-}
-
-export function orderedRooms<T extends ChatRoomSummary>(
-	rooms: Array<T>,
-	ids: Array<string>,
-) {
-	const rank = new Map(ids.map((id, index) => [id, index]))
-	return rooms.toSorted(
-		(a, b) =>
-			(rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length) ||
-			a.createdAt.localeCompare(b.createdAt) ||
-			a.id.localeCompare(b.id),
-	)
-}
+import {
+	mergeRoomOrder,
+	readRoomOrder,
+	saveRoomOrder,
+} from '../../chat-order.ts'
+import { orderedRooms } from '#universal/chat-order.ts'
+import { useResourceLifetime } from '../../lib/primitives.ts'
 
 export function useRoomOrder<T extends ChatRoomSummary>(
 	key: string | null,
@@ -41,19 +20,27 @@ export function useRoomOrder<T extends ChatRoomSummary>(
 ) {
 	const hydrated = useHydrated()
 	const [saved, setSaved] = useState(() => readRoomOrder(key))
+	useResourceLifetime(() => {
+		function sync(event: StorageEvent) {
+			if (event.key === key || event.key === null) setSaved(readRoomOrder(key))
+		}
+		window.addEventListener('storage', sync)
+		return () => window.removeEventListener('storage', sync)
+	}, [key])
 	const rooms = orderedRooms(items, hydrated ? saved : [])
 	const [dropTarget, setDropTarget] = useState<number | null>(null)
 	const [dragged, setDragged] = useState<string | null>(null)
 	function move(from: number, to: number) {
 		if (from < 0 || from === to || to < 0 || to >= rooms.length) return
-		const ids = rooms.map((room) => room.id)
-		ids.splice(to, 0, ...ids.splice(from, 1))
-		setSaved(ids)
-		try {
-			if (key) localStorage.setItem(key, JSON.stringify(ids))
-		} catch {
-			// Keep the order for this visit.
-		}
+		// Reapply the move by identity if another tab saved before its event arrived.
+		const latest = key ? readRoomOrder(key) : saved
+		const ids = orderedRooms(items, latest).map((room) => room.id)
+		const source = ids.indexOf(rooms[from]!.id)
+		const target = ids.indexOf(rooms[to]!.id)
+		ids.splice(target, 0, ...ids.splice(source, 1))
+		const next = mergeRoomOrder(latest, ids)
+		setSaved(next)
+		if (key) saveRoomOrder(key, next)
 	}
 	function dragProps(index: number) {
 		const from =

@@ -1578,6 +1578,25 @@ test('Chat keeps manual room order and appends new rooms', async ({
 	await waitForClientHydration(page)
 	await expect(rows).toHaveText(['Copper', 'Amber', 'Slate'])
 	await expect(nav.locator('[aria-current="page"] bdi')).toHaveText('Amber')
+	const other = await page.context().newPage()
+	await other.goto(page.url())
+	await waitForClientHydration(other)
+	await other.getByRole('button', { name: 'Reorder rooms' }).click()
+	await other.getByRole('button', { name: 'Move Amber up' }).click()
+	await expect(rows).toHaveText(['Amber', 'Copper', 'Slate'])
+	await other.close()
+	await page.evaluate(() => {
+		const write = Storage.prototype.setItem
+		Storage.prototype.setItem = function (key, value) {
+			if (key.startsWith('kody.chat.order.'))
+				throw new DOMException('Storage full', 'QuotaExceededError')
+			write.call(this, key, value)
+		}
+	})
+	await rows.last().dragTo(rows.first())
+	await expect(rows).toHaveText(['Slate', 'Amber', 'Copper'])
+	await nav.getByRole('button', { name: 'Refresh conversations' }).click()
+	await expect(rows).toHaveText(['Slate', 'Amber', 'Copper'])
 	await page.setViewportSize({ width: 390, height: 780 })
 	await page.goto('/account/chat')
 	await waitForClientHydration(page)

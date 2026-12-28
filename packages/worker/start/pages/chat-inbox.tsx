@@ -284,7 +284,7 @@ function RoomRow({
 							) : null}
 							<bdi>{latest.text}</bdi>
 						</>
-					) : (
+					) : room.unreadCount === undefined ? null : (
 						'No messages yet'
 					)}
 				</span>
