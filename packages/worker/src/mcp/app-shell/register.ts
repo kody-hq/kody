@@ -33,8 +33,9 @@ export function registerKodyAppShell(agent: McpRegistrationAgent) {
 	const domains = kodyOrigin ? [kodyOrigin] : []
 	const uiMeta = {
 		ui: {
-			// Advertise Kody as the resource origin and no connection domains.
-			csp: { resourceDomains: domains, connectDomains: [] },
+			// Advertise Kody as the resource and connection origin so client
+			// modules can import scripts and fetch bundled .wasm assets from it.
+			csp: { resourceDomains: domains, connectDomains: domains },
 			prefersBorder: true,
 		},
 	}
