@@ -1,13 +1,13 @@
 {
-	"commit": "9dbb0f158e21ac00d9cfd2c6ee7df57ab7378be3",
+	"commit": "98316150b83e213c439808882c4a1bb6dffc3b94",
 	"versions": {
-		"platform": "002fdbb9-e6e3-49d9-830d-9fe9edf174d6",
-		"runtime": "79334fd6-1d77-4f63-bd59-43194c41fd31",
-		"origin": "b560fd92-3254-4087-b812-588ecf5ec29e"
+		"platform": "406a7d9b-a35f-45d6-91c3-98bfa0c83119",
+		"runtime": "e20c5d0d-ef37-49fd-894e-7b08bd017bf9",
+		"origin": "93d5b09a-3ca5-470a-a9a3-716fc71c5e89"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "a8ab3e3d106307b2824f6c54f06e31e20fede8a0:0545-saved-package-app-ids.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
-		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
+		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
 }
