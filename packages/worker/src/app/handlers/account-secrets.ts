@@ -1,5 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { isPlatformScopeSelection } from '#worker/integrations/platform-scope-check.ts'
+import {
+	isPlatformScopeSelection,
+	scopeGrantRefusal,
+} from '#worker/integrations/platform-scope-check.ts'
 import type { IntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { IntegrationConnectConflictError } from '#worker/integrations/credentials.ts'
 import {
@@ -90,6 +93,7 @@ import {
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
+	parseOAuthTokenPayload,
 	resolveTokenExchangeStyle,
 	type TokenExchangeStyle,
 } from '#worker/integrations/oauth-token-exchange.ts'
@@ -1206,17 +1210,13 @@ async function exchangeOAuthToken(input: {
 			oauthTokenExchangeFailureHttpStatus(),
 		)
 	}
-	const text = await response.text()
-	let payload: unknown = null
-	try {
-		payload = JSON.parse(text)
-	} catch {
-		payload = null
+	const payloadRecord = parseOAuthTokenPayload(
+		await response.text(),
+		input.requireTopLevelGrant,
+	)
+	if (response.ok && input.requireTopLevelGrant && !payloadRecord) {
+		return operationResult({ ok: false, error: scopeGrantRefusal }, 400)
 	}
-	const payloadRecord =
-		payload && typeof payload === 'object' && !Array.isArray(payload)
-			? (payload as Record<string, unknown>)
-			: null
 	if (
 		!response.ok ||
 		!payloadRecord ||

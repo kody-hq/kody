@@ -21,7 +21,10 @@ import {
 	getIntegrationCredentialCiphertexts,
 } from './repo.ts'
 import { resolveDeviceClientAuthFlow } from './device-flow.ts'
-import { buildOAuthRefreshRequest } from './oauth-token-exchange.ts'
+import {
+	buildOAuthRefreshRequest,
+	parseOAuthTokenPayload,
+} from './oauth-token-exchange.ts'
 import { tokenResponseGrant } from './granted-scopes.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
@@ -825,8 +828,9 @@ async function exchangeRefreshTokenWithLease({
 	let response: Response
 	// Once sent, an exact renewal may rotate even if we cannot accept its
 	// result. Release records this under the same lease as the token write.
-	lease.rotationUncertain =
+	const requireExactScopes =
 		joined.lane === 'platform' && !!joined.app.tokenOptions?.requireExactScopes
+	lease.rotationUncertain = requireExactScopes
 	try {
 		response = await fetch(exchangeRequest.url, {
 			method: 'POST',
@@ -864,7 +868,10 @@ async function exchangeRefreshTokenWithLease({
 			`Token refresh for integration "${connection.name}" got HTTP ${response.status} redirect from the token endpoint; credential-bearing requests do not follow redirects.`,
 		)
 	}
-	const payload = (await response.json().catch((error) => {
+	const readPayload = requireExactScopes
+		? response.text().then((text) => parseOAuthTokenPayload(text, true))
+		: response.json()
+	const payload = (await readPayload.catch((error) => {
 		reportHandledError('exchange-refresh-token-parse-json', error)
 		return null
 	})) as Record<string, unknown> | null
@@ -905,6 +912,17 @@ async function exchangeRefreshTokenWithLease({
 		)
 	}
 	if (
+		requireExactScopes &&
+		(!payload ||
+			!platformScopeGrantMatches({
+				requested: connection.scopes,
+				payload,
+				renewal: connection.grantedScopes ?? null,
+			}))
+	) {
+		throw fail(scopeGrantRefusal, { reason: 'provider_rejected' })
+	}
+	if (
 		!payload ||
 		typeof payload.access_token !== 'string' ||
 		payload.access_token.length === 0
@@ -913,18 +931,6 @@ async function exchangeRefreshTokenWithLease({
 			`Token refresh for integration "${connection.name}" did not return an access_token. Reconnect at ${reconnectPath}.`,
 			{ reason: 'provider_rejected' },
 		)
-	}
-
-	if (
-		joined.lane === 'platform' &&
-		joined.app.tokenOptions?.requireExactScopes &&
-		!platformScopeGrantMatches({
-			requested: connection.scopes,
-			payload,
-			renewal: connection.grantedScopes ?? null,
-		})
-	) {
-		throw fail(scopeGrantRefusal, { reason: 'provider_rejected' })
 	}
 
 	// Refresh-token-before-access-token stays load-bearing for rotating

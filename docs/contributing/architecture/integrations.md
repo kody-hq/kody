@@ -174,17 +174,19 @@ settings are independent.
   an exact registration. Kody rechecks the source registration at the write,
   including during a rename. Use a dedicated client whose token endpoint reports
   a top-level access token and a space-delimited `scope` field for that token.
-  Kody rejects duplicate, omitted, ambiguous, missing or additional permissions
-  on sign-in. Order may differ. The device flow is unavailable on this client. A
-  reconnect cannot inherit a previous refresh token on this path. Before using
-  the access token, Kody reads the saved grant and current registration with its
-  ciphertext. A change to the requested permissions or removal of an allowed
-  permission requires fresh consent. A renewal can omit `scope` only when its
-  stored token-response grant still matches the requested and allowed
-  permissions. A reported change stops renewal before token replacement. Kody
-  does not revoke the provider's grant on rejection. This checks the grant at
-  sign-in and renewal. Packages still need appropriate host and operation
-  limits.
+  At sign-in and renewal, Kody
+  [rejects repeated top-level JSON field names](../../../packages/worker/src/app/handlers/platform-sign-in.node.test.ts)
+  in the token response. At sign-in, the provider must report each requested
+  permission exactly once and no others. Order may differ. The device flow is
+  unavailable on this client. A reconnect cannot inherit a previous refresh
+  token on this path. Before using the access token, Kody reads the saved grant
+  and current registration with its ciphertext. A change to the requested
+  permissions or removal of an allowed permission requires fresh consent. A
+  renewal can omit `scope` only when its stored token-response grant still
+  matches the requested and allowed permissions. A reported change stops renewal
+  before token replacement. Kody does not revoke the provider's grant on
+  rejection. This checks the grant at sign-in and renewal. Packages still need
+  appropriate host and operation limits.
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
   selects body authentication. For HTTP Basic with JSON use `basic-json`.

@@ -451,6 +451,81 @@ async function exactReconnect() {
 	return { ...t, reconnect, check, replacements }
 }
 
+const repeatedGrantFields = [
+	['scope', '"scope":"events.read events.write"'],
+	['escaped scope', '"sc\\u006fpe":"events.write"'],
+	['identical scope', '"scope":"events.read"'],
+	['access token', '"access_token":"another-access"'],
+	['refresh token', '"refresh_token":"another-refresh"'],
+] as const
+
+// Use the wire representation. Serializing an object would erase the duplicate.
+function repeatedGrant(field: string) {
+	return new Response(
+		`{${field},"access_token":"private-access","refresh_token":"private-refresh","scope":"events.read"}`,
+		{ headers: { 'Content-Type': 'application/json' } },
+	)
+}
+
+test.each(repeatedGrantFields)(
+	'an exact callback refuses a repeated %s field',
+	async (_, field) => {
+		const t = await exactReconnect()
+		const before = t.snapshot()
+		t.fetchMock.mockResolvedValueOnce(repeatedGrant(field))
+		const saved = await t.reconnect()
+		expect(saved.status).toBe(400)
+		expect(saved.data).toMatchObject({
+			error: expect.stringContaining('exactly'),
+		})
+		expect(JSON.stringify(saved.data)).not.toMatch(/private-|another-/)
+		expect(t.snapshot()).toEqual(before)
+		expect(await t.check()).toEqual({
+			saved: false,
+			reviewPreviousGrant: false,
+		})
+		expect(await t.replacements()).toEqual([])
+	},
+)
+
+async function expectRefusedRenewal(response: Response) {
+	const t = await exactReconnect()
+	const before = t.snapshot()[0]!
+	t.fetchMock.mockResolvedValueOnce(response)
+	await expect(
+		refreshIntegrationTokens({
+			env: t.env,
+			userId: t.teamOwner.request.org.id,
+			name: t.selected.provider,
+		}),
+	).rejects.toThrow(/exactly/)
+	expect(t.snapshot()[0]).toMatchObject({
+		access_token_encrypted: before.access_token_encrypted,
+		refresh_token_encrypted: before.refresh_token_encrypted,
+		granted_scopes_json: before.granted_scopes_json,
+		granted_scopes_checked_at: before.granted_scopes_checked_at,
+		oauth_grant_version: before.oauth_grant_version,
+		token_refresh_lease_id: null,
+		refresh_rotation_uncertain: 1,
+		auth_failed_reason: 'provider_rejected',
+	})
+	expect(JSON.stringify(t.snapshot())).not.toMatch(/private-|another-/)
+}
+
+test.each(repeatedGrantFields)(
+	'an exact renewal refuses a repeated %s field',
+	async (_, field) => expectRefusedRenewal(repeatedGrant(field)),
+)
+
+test('an interrupted exact renewal response keeps the previous grant and records uncertainty', async () => {
+	const interrupted = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.error(new Error('Interrupted token response'))
+		},
+	})
+	await expectRefusedRenewal(new Response(interrupted))
+})
+
 test('a reconnect without a new refresh token hands off cleanup of a refused rotation', async () => {
 	const t = await exactReconnect()
 	const previous = await t.target()
