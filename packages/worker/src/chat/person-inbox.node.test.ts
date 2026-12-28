@@ -159,22 +159,28 @@ async function setupInboxFixture() {
 		CHAT_ROOM: chatRoomStub,
 	} as unknown as Env
 
-	function runInbox(user: Awaited<ReturnType<typeof insertUser>>) {
+	function runInbox(
+		user: Awaited<ReturnType<typeof insertUser>>,
+		order: Array<string> = [],
+	) {
 		const request = new Request('https://kody.test/account/chat')
 		return runWithRequestContext(request, () =>
-			loadChatInbox({
-				env,
-				request,
-				user: {
-					mcpUser: {
-						userId: user.userId,
-						personalOrgId: user.personalOrgId,
-						username: user.username,
-						email: user.email,
-						displayName: user.username,
-					},
-				} as unknown as Parameters<typeof loadChatInbox>[0]['user'],
-			}),
+			loadChatInbox(
+				{
+					env,
+					request,
+					user: {
+						mcpUser: {
+							userId: user.userId,
+							personalOrgId: user.personalOrgId,
+							username: user.username,
+							email: user.email,
+							displayName: user.username,
+						},
+					} as unknown as Parameters<typeof loadChatInbox>[0]['user'],
+				},
+				order,
+			),
 		)
 	}
 
@@ -360,4 +366,23 @@ test('loadChatInbox skips room queries when chat is disabled in every workspace'
 	expect(result).toEqual({ enabled: false, rooms: [], workspaces: [] })
 	expect(countMatchingQueries(fixture.queries, isFlagQuery)).toBe(1)
 	expect(countMatchingQueries(fixture.queries, isChatRoomsQuery)).toBe(0)
+})
+
+test('the preview budget follows manual order over authorized rooms', async () => {
+	const fixture = await setupInboxFixture()
+	const alice = await fixture.insertUser('alice', true)
+	for (let i = 0; i < 61; i++)
+		fixture.insertRoom({
+			orgId: alice.personalOrgId,
+			id: 'room-' + i,
+			name: 'Room ' + i,
+			createdBy: alice.userId,
+			roomCreatedAt: new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString(),
+		})
+	const first = await fixture.runInbox(alice)
+	expect(first.rooms.filter((room) => room.latest)).toHaveLength(60)
+	expect(first.rooms.find((room) => room.id === 'room-60')?.latest).toBeNull()
+	const moved = await fixture.runInbox(alice, ['missing', 'room-60'])
+	expect(moved.rooms.find((room) => room.id === 'room-60')?.latest).toBeTruthy()
+	expect(moved.rooms.find((room) => room.id === 'room-59')?.latest).toBeNull()
 })

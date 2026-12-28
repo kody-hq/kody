@@ -8,6 +8,10 @@ import type { ChatRoomPermission } from '@kody-internal/shared/org-permissions.t
 import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import {
+	workspaceBadgeRooms,
+	workspaceBadgeLimit,
+} from '#universal/chat-order.ts'
 import { chatChunkBytes } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
@@ -51,7 +55,11 @@ import { chatRoomRpc } from './room-client.ts'
 import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
-export async function listChat(ctx: CapabilityContext, includeUnread = false) {
+export async function listChat(
+	ctx: CapabilityContext,
+	includeUnread = false,
+	order?: Array<string>,
+) {
 	const { env, callerContext } = ctx
 	const request = requireMcpRequest(callerContext)
 	const [access] = await Promise.all([
@@ -65,7 +73,10 @@ export async function listChat(ctx: CapabilityContext, includeUnread = false) {
 		const cause = chatCause(ctx)
 		// Only the visible part of a large directory needs live badges. Opening
 		// any room always returns its full current count and preference.
-		await mapWithConcurrency(rooms.slice(0, 32), 6, async (room) => {
+		const targets = order
+			? workspaceBadgeRooms(rooms, order)
+			: rooms.slice(0, workspaceBadgeLimit)
+		await mapWithConcurrency(targets, 6, async (room) => {
 			const actor = await chatActor(request, access, room.id, cause?.packageId)
 			try {
 				room.unreadCount = await withDeadline(
