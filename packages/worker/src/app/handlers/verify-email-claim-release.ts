@@ -80,6 +80,17 @@ export async function executeVerifyEmailClaimRelease({
 			: 'released',
 	})
 	if (result.supersededDeletedAccount) {
+		if (result.forEmailChange) {
+			return {
+				title: 'Email released',
+				ok: true,
+				kind: 'email_claim_release',
+				message:
+					'The deleted account no longer holds this address. Go back to your account settings and try changing your email again.',
+				ctaHref: '/account',
+				ctaLabel: 'Go to account',
+			}
+		}
 		return {
 			title: 'Email released',
 			ok: true,
