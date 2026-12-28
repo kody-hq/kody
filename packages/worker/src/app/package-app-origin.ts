@@ -16,7 +16,6 @@ import {
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
 	buildPackageAppAuthSlug,
-	buildPackageAppMountSegment,
 	buildPackagePagePath,
 	packageAppHostEntryQueryParam,
 	resolveHostedPackageAppUrl,
@@ -1061,7 +1060,7 @@ async function handleAppOriginPackageAppPath(input: {
 				stableUserId: user.mcpUser.userId,
 				username: packagePath.username,
 				// Bound to one app: a named app's token is `leaf@app`.
-				kodyId: buildPackageAppMountSegment({
+				kodyId: buildPackageAppAuthSlug({
 					kodyId: handoffKodyId,
 					appId: packagePath.appId,
 				}),

@@ -957,6 +957,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		(await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: validated.savedPackage.id,
+			appId: validated.client.appId,
 			ownerId: validated.org.userId,
 			personId: user.mcpUser.userId,
 		})) &&
