@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest'
-import { splitKodyAppMarker, resolveKodyAppPayload } from './app-result.ts'
+import {
+	splitKodyAppMarker,
+	resolveKodyAppPayload,
+	withoutKodyAppMarker,
+} from './app-result.ts'
 import {
 	buildMcpAppClientModuleUrl,
 	createMcpAppClientToken,
@@ -62,6 +66,32 @@ test('the marker leaves the model-visible result', () => {
 		marker: {},
 		rest: null,
 	})
+})
+
+test('removing the marker rebuilds the generated result text', () => {
+	const value = { __kodyApp: { data: { title: 'Done' } }, count: 1 }
+	const generated = withoutKodyAppMarker(
+		{
+			content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+			structuredContent: { result: value, logs: [] },
+		},
+		{ count: 1 },
+	)
+	expect(generated.content).toEqual([
+		{ type: 'text', text: JSON.stringify({ count: 1 }, null, 2) },
+	])
+	expect(generated.structuredContent).toEqual({
+		result: { count: 1 },
+		logs: [],
+	})
+	const authored = withoutKodyAppMarker(
+		{
+			content: [{ type: 'text', text: 'custom' }],
+			structuredContent: { result: value },
+		},
+		{ count: 1 },
+	)
+	expect(authored.content).toEqual([{ type: 'text', text: 'custom' }])
 })
 
 test('a marker without a package renders through the generic view', async () => {

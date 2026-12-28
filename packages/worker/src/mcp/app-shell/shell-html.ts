@@ -353,6 +353,8 @@ const shellScript = String.raw`
 				for (const listener of contextListeners) listener(hostContext)
 				break
 			case 'ui/resource-teardown':
+				// Also retires a render whose import or mount is still pending.
+				renderSeq++
 				unmount()
 				if (message.id != null) post({ jsonrpc: '2.0', id: message.id, result: {} })
 				break

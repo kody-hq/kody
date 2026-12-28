@@ -175,6 +175,7 @@ import { kodyAppShellToolMeta } from '#mcp/app-shell/register.ts'
 import {
 	resolveKodyAppPayload,
 	splitKodyAppMarker,
+	withoutKodyAppMarker,
 } from '#mcp/app-shell/app-result.ts'
 import {
 	outboundTimeoutMs,
@@ -1228,18 +1229,25 @@ async function runExecuteToolCallUnobserved(input: {
 				callerContext,
 				ranOnContext.ranOnFields.ranOn,
 			)
-			const boundedResult = limitExecutionContextRunResult(
-				routed.result,
-				responseLimit ?? defaultExecutionResponseLimitBytes,
-			)
 			// Same app view as a hosted run: `__kodyApp` in the module's return
-			// value becomes the app shell's payload.
-			const contextStructured = boundedResult.structuredContent as
+			// value becomes the app shell's payload. It is split before the
+			// result is limited, so a large view does not truncate the result,
+			// and never from a downstream MCP passthrough result.
+			const contextRaw = routed.result.structuredContent as
 				| Record<string, unknown>
 				| undefined
-			const contextAppSplit = boundedResult.isError
-				? null
-				: splitKodyAppMarker(contextStructured?.result)
+			const { extractMcpPassthrough } =
+				await import('#worker/mcp/downstream-mcp-result.ts')
+			const contextAppSplit =
+				routed.result.isError || extractMcpPassthrough(contextRaw?.result)
+					? null
+					: splitKodyAppMarker(contextRaw?.result)
+			const boundedResult = limitExecutionContextRunResult(
+				contextAppSplit
+					? withoutKodyAppMarker(routed.result, contextAppSplit.rest)
+					: routed.result,
+				responseLimit ?? defaultExecutionResponseLimitBytes,
+			)
 			const contextApp = contextAppSplit
 				? await resolveKodyAppPayload({
 						env,
@@ -1254,7 +1262,6 @@ async function runExecuteToolCallUnobserved(input: {
 				]),
 				structuredContent: {
 					...boundedResult.structuredContent,
-					...(contextAppSplit && { result: contextAppSplit.rest }),
 					...(contextApp &&
 						('payload' in contextApp
 							? { kodyApp: contextApp.payload }

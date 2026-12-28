@@ -7,6 +7,7 @@
  * the data and buttons.
  */
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { stringifyExecutionValueForOutput } from '@kody-internal/shared/execution-result-limit.ts'
 import { z } from 'zod'
 import { authorizeAppVisit } from '#worker/app-visit/authorize.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -71,6 +72,36 @@ export function splitKodyAppMarker(value: unknown): {
 		unknown
 	>
 	return { marker, rest: Object.keys(rest).length > 0 ? rest : null }
+}
+
+/**
+ * A run result with the app marker taken out of `structuredContent.result`.
+ * The generated text block is rebuilt from what remains, so the marker does
+ * not stay in model-visible text; any other text is left alone.
+ */
+export function withoutKodyAppMarker<
+	T extends {
+		content: Array<unknown>
+		structuredContent?: Record<string, unknown>
+	},
+>(result: T, rest: unknown): T {
+	const original = result.structuredContent?.result
+	const first = result.content[0] as
+		| { type?: unknown; text?: unknown }
+		| undefined
+	const generated =
+		first?.type === 'text' &&
+		first.text === stringifyExecutionValueForOutput(original)
+	return {
+		...result,
+		content: generated
+			? [
+					{ ...first, text: stringifyExecutionValueForOutput(rest) },
+					...result.content.slice(1),
+				]
+			: result.content,
+		structuredContent: { ...result.structuredContent, result: rest },
+	}
 }
 
 async function resolveClientModuleUrl(input: {
