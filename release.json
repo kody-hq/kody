@@ -1,12 +1,12 @@
 {
-	"commit": "b381a86700330be6e9e4a6e490f6c0ebdd1ec120",
+	"commit": "09a7f5699e531b8b26aac9476235efa8f9e915ee",
 	"versions": {
-		"platform": "2554a1d8-c6ad-4ee8-8aa0-99f82ab4fc75",
-		"runtime": "8613ad7e-c29f-439f-a002-e5b9f14ab2ab",
-		"origin": "b349bad3-bd75-4d91-9c0d-e794fa7a897c"
+		"platform": "4d69b844-17ac-4d0a-898e-2b6e949f3652",
+		"runtime": "60e1feaf-0da0-4641-8290-6d92b04ac744",
+		"origin": "7a515f60-ba86-4768-ac7e-00484350c99a"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "e4c7109a8a619378ba17996bf59e3be4cd8c7ebd:0542-mcp-server-exposure.sql",
+		"packages/worker/migrations": "a8ab3e3d106307b2824f6c54f06e31e20fede8a0:0545-saved-package-app-ids.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
