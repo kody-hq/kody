@@ -10,7 +10,7 @@ import {
 	verifyMcpAppClientToken,
 } from './client-module.ts'
 import { buildKodyAppShellHtml, kodyAppShellResourceUri } from './shell-html.ts'
-import { kodyAppShellToolMeta } from './register.ts'
+import { kodyAppShellToolMeta, registerKodyAppShell } from './register.ts'
 
 const env = { COOKIE_SECRET: 'x'.repeat(40) } as Env
 const claims = {
@@ -24,6 +24,41 @@ const claims = {
 test('the execute tool predeclares the one shell in both meta keys', () => {
 	expect(kodyAppShellToolMeta.ui.resourceUri).toBe(kodyAppShellResourceUri)
 	expect(kodyAppShellToolMeta['ui/resourceUri']).toBe(kodyAppShellResourceUri)
+})
+
+test('registerKodyAppShell advertises the Kody origin in both resourceDomains and connectDomains', () => {
+	const register = (baseUrl: string) => {
+		let meta: unknown
+		let handler: (() => { contents: Array<{ _meta: unknown }> }) | undefined
+		registerKodyAppShell({
+			getCallerContext: () => ({ baseUrl }),
+			server: {
+				registerResource: (
+					_name: string,
+					_uri: string,
+					metadata: unknown,
+					read: () => { contents: Array<{ _meta: unknown }> },
+				) => {
+					meta = metadata
+					handler = read
+				},
+			},
+		} as never)
+		return { meta, contentsMeta: handler?.().contents[0]?._meta }
+	}
+
+	const valid = register('https://kody.codes/mcp')
+	const expectedCsp = {
+		resourceDomains: ['https://kody.codes'],
+		connectDomains: ['https://kody.codes'],
+	}
+	expect(valid.meta).toMatchObject({ _meta: { ui: { csp: expectedCsp } } })
+	expect(valid.contentsMeta).toMatchObject({ ui: { csp: expectedCsp } })
+
+	const invalid = register('not-a-url')
+	const emptyCsp = { resourceDomains: [], connectDomains: [] }
+	expect(invalid.meta).toMatchObject({ _meta: { ui: { csp: emptyCsp } } })
+	expect(invalid.contentsMeta).toMatchObject({ ui: { csp: emptyCsp } })
 })
 
 test('the shell only imports client modules from the Kody origin', () => {
