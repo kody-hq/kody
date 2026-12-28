@@ -56,13 +56,13 @@ await s.$events.poll({ name: 'ticket.created', cursor })
 
 A call that cannot finish yet returns an envelope instead of a result:
 
-| `__mcpCall.status` | Meaning                                  | Next step                                                         |
-| ------------------ | ---------------------------------------- | ----------------------------------------------------------------- |
-| `input_required`   | The server asked a question              | Repeat the call with `{ resume, responses }` as the last argument |
-| `working`          | A long-running tool returned a task      | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                   |
-| `expired`          | The resume token or pending call is gone | Start the call again                                              |
-| `cancelled`        | The task was cancelled                   | None                                                              |
-| `failed`           | The task failed                          | Read `message`                                                    |
+| `__mcpCall.status` | Meaning                                | Next step                                                         |
+| ------------------ | -------------------------------------- | ----------------------------------------------------------------- |
+| `input_required`   | The server asked a question            | Repeat the call with `{ resume, responses }` as the last argument |
+| `working`          | A long-running tool returned a task    | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                   |
+| `expired`          | A 2025 server's question is now closed | Start the call again                                              |
+| `cancelled`        | The task was cancelled                 | None                                                              |
+| `failed`           | The task failed                        | Read `message`                                                    |
 
 `requests` is keyed by request name. A `form` request has a `message` and a
 `requestedSchema`; answer it yourself in `responses`, as

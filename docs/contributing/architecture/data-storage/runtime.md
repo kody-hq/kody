@@ -153,7 +153,9 @@ script owns no Durable Object classes.
   [protocol metrics](../../../../packages/worker/src/mcp/protocol-metrics.ts),
   blob9 is `declared` when that request advertises MCP Events in its client
   capabilities, otherwise empty. An empty blob alone does not mean the client
-  lacks support.
+  lacks support. The McpClientHub Durable Object also writes remote MCP server
+  events to this dataset under lane `outbound`
+  ([client telemetry](../../../../packages/worker/src/mcp-client/telemetry.ts)).
 - `EXECUTE_INTERPRETABLE_EVENTS` (Analytics Engine dataset, production/preview
   only; one point per MCP execute-tool module classifying whether it is
   interpretable pure glue for fleet `q`; see

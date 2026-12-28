@@ -15,7 +15,8 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
   OAuth client registrations and tokens in DO SQLite. RPCs: `addServer`,
   `reconnectServer`, `refreshServer`, `removeServer`,
   `setPreRegisteredOAuthClient`, `readPendingAuthorization`,
-  `handleOAuthCallback`, `getSnapshot`, `callTool`, `purgeForAccountDeletion`.
+  `handleOAuthCallback`, `getSnapshot`, `callTool`, `operate`, `readInputUrl`,
+  `receiveEventWebhook`, `reconcilePackageWatches`, `purgeForAccountDeletion`.
   Add, reconnect, refresh, remove, OAuth client changes, callbacks and
   transferred-server connects serialize per server (each can replace the SDK
   connection). Refreshing an unknown server returns `disconnected` with
@@ -327,8 +328,9 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 - **Package-local CLI hops** send `{ packageBinding }` so the call acts as that
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →
-  `MCPClientManager.callTool` → remote. The door writes one `mcp.call` org audit
-  row (method, tool, server, outcome, error class, duration);
+  `McpHubFeatures` → the connection's SDK client on 2026-07-28, or
+  `MCPClientManager.callTool` on 2025 → remote. The door writes one `mcp.call`
+  org audit row (method, tool, server, outcome, error class, duration);
   `credential.resolve` stays the connection decision. Results needing protocol
   content upstream (non-text blocks) use `__mcpContent` / companion markers;
   structured content and `isError` are kept
@@ -382,8 +384,9 @@ and `api`.
   2026-07-28 server the token wraps the server's `requestState` without storing
   that state in the hub. On a 2025 server the hub answers `elicitation/create`
   by parking the open call in memory for five minutes; a late resume returns
-  `expired`. Form requests are answered by the caller. URL requests point at
-  `/@<slug>/-/mcp-servers/:serverId/input/:id`, whose
+  `expired`. Form requests are answered by the caller. The
+  [URL-mode `url` field](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)
+  points at `/@<slug>/-/mcp-servers/:serverId/input/:id`, whose
   [loader](../../../packages/worker/src/app/handlers/org-mcp-server-input.ts)
   requires sign-in and `integration:use` on the saved server and returns only
   HTTP(S) targets. The hub stores the provider URL for up to 30 minutes and
@@ -392,7 +395,8 @@ and `api`.
 - **Tasks:** when a tool returns a task, the hub polls for 20 seconds, then
   returns `status: 'working'` with a handle. The hub stores one row per task
   (id, tool, caller scope, registration, expiry) and no results. A handle
-  answers only the caller scope that started it.
+  answers only the caller scope that started it
+  ([test](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)).
 - **Events:** `$events.poll` is a one-shot poll. Packages subscribe with
   `mcp.server.event`; the hub asks the server for webhook delivery and falls
   back to polling on the alarm. `POST /webhooks/mcp-events/:ownerId/:serverId`
@@ -400,21 +404,22 @@ and `api`.
   for a missing or disabled saved server. Otherwise it forwards the POST to the
   hub, which
   [verifies the Standard Webhooks signature](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)
-  with a hub-issued secret before dispatching the event.
-- **Change notices:** while awake, the hub opens `subscriptions/listen` (2025
-  servers: list-changed handlers and `resources/subscribe`). A listen stream has
-  no replay, so the hub also compares hash-only fingerprints of each list and
-  each watched resource on every wake and writes differences to a durable
-  per-server change log (500 rows, 7 days). The stream closes after 30 idle
-  seconds and is never used to keep the hub alive.
+  with a hub-issued secret, sealed at rest, before dispatching the event.
+- **Change notices:** on a resource watch, `$changes.poll` or alarm wake, the
+  hub opens `subscriptions/listen` (2025 servers: list-changed handlers and
+  `resources/subscribe`). A listen stream has no replay, so the hub also
+  compares hash-only fingerprints of each list on snapshot reads,
+  `$changes.poll` and alarm wakes (watched resources on the last two) and writes
+  differences to a durable per-server change log (500 rows, 7 days). The stream
+  closes after 30 idle seconds and is never used to keep the hub alive.
 - **Alarm:** set only while a package subscription or an unexpired watch exists,
   from 60 seconds backing off to 5 minutes. It re-lists, compares, polls event
   subscriptions and delivers through the package subscription invoke path, with
   its metering and limits.
-- **Telemetry:** `recordMcpClientEvent` counts negotiated era, calls by method
-  and outcome, input rounds and expiries, task lifecycle, event polls,
-  deliveries, gaps and signature failures, listen opens and closes, change
-  notices by kind and source, alarm wakes and remote calls per wake.
+- **Telemetry:** `recordMcpClientEvent` counts input rounds, URL page opens and
+  expiries, task lifecycle, event polls, deliveries, gaps, webhook subscriptions
+  and signature failures, listen opens and closes, change notices by kind and
+  source, alarm wakes and remote calls per wake.
 - **Lifecycle:** re-adding a server changes its registration id, which
   invalidates resume tokens, task handles, watches and the change log. Removal
   and account deletion delete all of it. None of it is transferred.

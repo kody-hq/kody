@@ -66,12 +66,6 @@ export type McpServerToolDescriptor = {
 	annotations?: Tool['annotations']
 }
 
-/**
- * Server card inside the hub Durable Object. `authUrl` is the provider's
- * authorization URL. It never crosses the hub client: callers get
- * `authorizationPending` and send people to the Kody consent page, which
- * reads the provider URL through `readPendingAuthorization`.
- */
 type McpServerPromptDescriptor = {
 	name: string
 	title?: string
@@ -98,6 +92,12 @@ type McpServerResourceTemplateDescriptor = {
 /** How many resources a snapshot carries before it reports truncation. */
 export const mcpSnapshotResourceLimit = 200
 
+/**
+ * Server card inside the hub Durable Object. `authUrl` is the provider's
+ * authorization URL. It never crosses the hub client: callers get
+ * `authorizationPending` and send people to the Kody consent page, which
+ * reads the provider URL through `readPendingAuthorization`.
+ */
 export type McpHubServerSnapshot = {
 	serverId: string
 	name: string
