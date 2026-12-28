@@ -18,15 +18,19 @@ import {
  */
 export const defaultAutoSelectFamilyAttemptTimeoutMs = 2_500
 
+const explicitAutoSelectFamilyTimeoutPattern =
+	/^--network[-_]family[-_]autoselection[-_]attempt[-_]timeout(?:=|$)/
+
 export function hasExplicitAutoSelectFamilyTimeoutFlag(
 	env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+	// Check NODE_OPTIONS (not process.execArgv, which Node's own test runner
+	// populates with the runtime default `--network-family-autoselection-attempt-timeout=500`).
 	const tokens = (env.NODE_OPTIONS ?? '').trim().split(/\s+/).filter(Boolean)
-	return tokens.some(
-		(token) =>
-			token === '--network-family-autoselection-attempt-timeout' ||
-			token.startsWith('--network-family-autoselection-attempt-timeout='),
-	)
+	return tokens.some((rawToken) => {
+		const token = rawToken.replace(/^['"]+|['"]+$/g, '')
+		return explicitAutoSelectFamilyTimeoutPattern.test(token)
+	})
 }
 
 /**

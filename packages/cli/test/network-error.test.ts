@@ -112,6 +112,12 @@ test('configureDefaultAutoSelectFamilyAttemptTimeout raises the default floor an
 		}),
 		400,
 	)
+	assert.equal(
+		configureDefaultAutoSelectFamilyAttemptTimeout({
+			NODE_OPTIONS: '"--network_family_autoselection_attempt_timeout=400"',
+		}),
+		400,
+	)
 })
 
 test('ConnectTimeoutError names tried addresses and triggers IPv6/IPv4 guidance when both families were tried', () => {
