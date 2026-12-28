@@ -238,10 +238,12 @@ uploaded chunks; rerunning the command makes a new build.
 
 ## Limits
 
-- Source stays capped at 32 MiB and each uploaded target at about 20 MiB. A
-  single oversized target gets its own isolate but can still exceed CPU or
-  memory during finalization; the error lists what was stored and pre-link
-  sizes. Off-cloud build time is not metered.
+- Source stays capped at 32 MiB and each uploaded target at about 20 MiB.
+  Finalization streams uploaded JavaScript verification without allocating a
+  full AST. A single oversized target gets its own isolate, and if it still hits
+  a limit during finalization the error names memory vs CPU time when Cloudflare
+  distinguishes them (Cloudflare does not report numeric usage or limits) along
+  with pre-link sizes. Off-cloud build time is not metered.
 - A passing `kody dev check` does not exercise all publish steps. Kody prepares
   notices about compatibility and credential access, then records a stamp from
   manifest declarations and dependency pins, even for a package with no

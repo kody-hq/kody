@@ -944,7 +944,7 @@ test('an uploaded build is stored in bounded batches and serves only after every
 	const persistUploaded = vi.fn(
 		async (
 			input: { targets: Array<ManyExportTarget> },
-			_limitMessage: string,
+			_limitMessage: string | ((kind: 'memory' | 'cpu') => string),
 		) => {
 			// Nothing serves and the build stays sealed while batches run.
 			expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
@@ -979,9 +979,16 @@ test('an uploaded build is stored in bounded batches and serves only after every
 		buildId: uploadedBuild.buildId,
 		publishedCommit: 'commit-1',
 	})
-	expect(persistUploaded.mock.calls[0]?.[1]).toContain(
-		'Kody ran out of CPU time or memory while storing this uploaded build',
-	)
+	const limitMessage = persistUploaded.mock.calls[0]?.[1]
+	expect(typeof limitMessage).toBe('function')
+	if (typeof limitMessage === 'function') {
+		expect(limitMessage('memory')).toContain(
+			'Kody ran out of memory while storing this uploaded build',
+		)
+		expect(limitMessage('cpu')).toContain(
+			'Kody ran out of CPU time while storing this uploaded build',
+		)
+	}
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
 		expect.objectContaining({
 			buildId: uploadedBuild.buildId,

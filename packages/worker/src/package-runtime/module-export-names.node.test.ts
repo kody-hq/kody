@@ -150,3 +150,38 @@ test('detects runtime default exports and leaves unparseable sources to the bund
 		await moduleSourceDeclaresDefaultExport('export const = not parseable {{{'),
 	).toBeNull()
 })
+
+test('streams plain JS export discovery for declarations, re-exports, and >= 2 MiB artifacts', async () => {
+	const fillerUnit =
+		'function helper_N(v) { const text = "export const notAnExport = 1;"; return v + text.length; }\n'
+	const parts: Array<string> = []
+	let len = 0
+	let i = 0
+	while (len < 2_100_000) {
+		const line = fillerUnit.replace('helper_N', `helper_${i++}`)
+		parts.push(line)
+		len += line.length
+	}
+	parts.push(
+		'export async function run() {}\n',
+		'export class Room {}\n',
+		'export const { a, b: [c, ...rest] } = { a: 1, b: [2, 3] }\n',
+		'export * as ns from "./ns.js"\n',
+		'export * from "./extra.js"\n',
+		'const hidden = 1; export { hidden as renamed, hidden as default }\n',
+	)
+	const largeJs = parts.join('')
+	expect(new TextEncoder().encode(largeJs).byteLength).toBeGreaterThan(
+		2 * 1024 * 1024,
+	)
+	expect(
+		await collectModuleExportNames({
+			files: {
+				'artifact/index.js': largeJs,
+				'artifact/extra.js': 'export const fromExtra = 1\n',
+				'artifact/ns.js': 'export const insideNs = 2\n',
+			},
+			modulePath: 'artifact/index.js',
+		}),
+	).toEqual(['Room', 'a', 'c', 'fromExtra', 'ns', 'renamed', 'rest', 'run'])
+})

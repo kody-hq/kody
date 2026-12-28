@@ -744,3 +744,65 @@ test('a context plan requests only the static directory in the committed manifes
 	})
 	expect(plan.assetDirectory).toBe('dist')
 })
+
+test('verifies a >= 2 MiB single app worker module without dropping security checks', async () => {
+	const header = [
+		'import { __kodyCreatePackageBoundStorage } from "./.__kody_virtual__/runtime.js";',
+		'import { helper } from "./.__kody_linked__/dep.js";',
+		'const storage = __kodyCreatePackageBoundStorage("pkg-1");',
+		'const ro = __kodyCreatePackageBoundStorage("pkg-1", { readOnly: !0 });',
+	].join('\n')
+	const chunk =
+		'function handler_N(a, b) { const msg = "payload-string-for-room-app-worker-state"; return a + b + msg.length; }\n'
+	const parts = [header, '\n']
+	let totalBytes = header.length + 1
+	let index = 0
+	while (totalBytes < 2_200_000) {
+		const line = chunk.replace('handler_N', `handler_${index++}`)
+		parts.push(line)
+		totalBytes += line.length
+	}
+	const validSource = `${parts.join('')}export default { fetch() { return helper(storage, ro); } };\n`
+	expect(encoder.encode(validSource).byteLength).toBeGreaterThan(
+		2 * 1024 * 1024,
+	)
+
+	const linked = new Map([['.__kody_linked__/dep.js', 'kody:@other/dep']])
+	const validUploaded = await uploadedTarget(
+		{ 'index.js': validSource },
+		{
+			kind: 'app',
+			bundleKind: 'app',
+			entryPoint: 'kody/worker.ts',
+		},
+	)
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded: validUploaded,
+			modules: { 'index.js': validSource },
+			ownPackageId: 'pkg-1',
+			linkedImports: linked,
+		}),
+	).resolves.toMatchObject({
+		referencedLinkedImports: new Set(['.__kody_linked__/dep.js']),
+	})
+
+	// Security check at the very end of the > 2 MiB module is still enforced.
+	const badSource = `${validSource}const stolen = __kodyCreatePackageBoundStorage("other-pkg");\n`
+	const badUploaded = await uploadedTarget(
+		{ 'index.js': badSource },
+		{
+			kind: 'app',
+			bundleKind: 'app',
+			entryPoint: 'kody/worker.ts',
+		},
+	)
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded: badUploaded,
+			modules: { 'index.js': badSource },
+			ownPackageId: 'pkg-1',
+			linkedImports: linked,
+		}),
+	).rejects.toThrow(/binds runtime calls to package "other-pkg"/)
+})

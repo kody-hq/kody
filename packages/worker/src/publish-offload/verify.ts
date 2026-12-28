@@ -20,7 +20,7 @@ import {
 	isKodyRuntimeModulePath,
 } from '#worker/package-runtime/runtime-source-modules.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
+import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { sha256Hex, workerLoaderModuleBytes } from './module-hashes.ts'
 import { publishOffloadLimits } from './policy.ts'
@@ -185,76 +185,100 @@ const kodyModuleMarkerPattern = /__kody_(?:virtual|linked)__/i
 const platformModuleMarkerPattern = /__kody_virtual__/i
 const boundCreatorPrefix = '__kodyCreatePackageBound'
 
-/**
- * `readOnlyPackageStorage` is the storage creator with `{ readOnly: true }`
- * (minifiers write `!0`). Only that exact literal may follow the id.
- */
-function isReadOnlyStorageOptions(node: AstNode | undefined) {
-	if (node?.type !== 'ObjectExpression') return false
-	const properties = node.properties as Array<AstNode>
-	if (properties.length !== 1) return false
-	const [property] = properties
-	if (property?.type !== 'ObjectProperty' || property.computed) return false
-	const key = property.key as AstNode
-	const keyName =
-		key.type === 'Identifier'
-			? key.name
-			: key.type === 'StringLiteral'
-				? key.value
-				: null
-	if (keyName !== 'readOnly') return false
-	const value = property.value as AstNode
-	if (value.type === 'BooleanLiteral') return value.value === true
-	return (
-		value.type === 'UnaryExpression' &&
-		value.operator === '!' &&
-		(value.argument as AstNode).type === 'NumericLiteral' &&
-		(value.argument as AstNode).value === 0
-	)
-}
 const preBindingRepairNames = [
 	'__kodyPreBindingBoundFetch',
 	'__kodyPreBindingBoundKody',
 	'__kodyMeterStaticPackageExport',
 ]
 
-type AstNode = ModuleAstNode & { start?: number | null; end?: number | null }
-
-function isAstNode(value: unknown): value is AstNode {
-	return (
-		value != null &&
-		typeof value === 'object' &&
-		typeof (value as { type?: unknown }).type === 'string'
-	)
-}
+type JsToken = ReturnType<
+	ReturnType<
+		Awaited<ReturnType<typeof loadModuleSourceParser>>['tokenizeJavaScript']
+	>['getToken']
+> & { value?: unknown }
 
 function isBoundCreatorName(name: unknown): name is string {
 	return typeof name === 'string' && name.startsWith(boundCreatorPrefix)
+}
+
+function isNameToken(token: JsToken, name?: string) {
+	return (
+		token.type.label === 'name' && (name === undefined || token.value === name)
+	)
+}
+
+function isIdentifierLikeToken(token: JsToken) {
+	return token.type.label === 'name' || token.type.keyword != null
 }
 
 /**
  * A string or substitution-free template written without escapes, so the
  * specifier the loader resolves is the text the checks read.
  */
-function readPlainLiteral(node: unknown) {
-	if (!isAstNode(node)) return null
-	if (node.type === 'StringLiteral') {
-		const raw = (node.extra as { raw?: unknown } | undefined)?.raw
-		const value = node.value
-		if (typeof raw !== 'string' || typeof value !== 'string') return null
-		return { value, escaped: raw.slice(1, -1) !== value }
+function readPlainTokenLiteral(
+	token: JsToken,
+	next: () => JsToken,
+	peek: (offset: number) => JsToken,
+	source: string,
+) {
+	if (token.type.label === 'string' && typeof token.value === 'string') {
+		const raw = source.slice(token.start + 1, token.end - 1)
+		return { value: token.value, escaped: raw !== token.value }
 	}
-	if (node.type === 'TemplateLiteral') {
-		const expressions = node.expressions as Array<unknown>
-		const quasis = node.quasis as Array<{
-			value: { raw: string; cooked?: string | null }
-		}>
-		if (expressions.length !== 0 || quasis.length !== 1) return null
-		const { raw, cooked } = quasis[0]!.value
-		if (typeof cooked !== 'string') return null
-		return { value: cooked, escaped: raw !== cooked }
+	if (token.type.label === '`') {
+		const quasi = peek(0)
+		const close = peek(1)
+		if (
+			quasi.type.label === 'template' &&
+			typeof quasi.value === 'string' &&
+			close.type.label === '`'
+		) {
+			next()
+			next()
+			const raw = source.slice(quasi.start, quasi.end)
+			return { value: quasi.value, escaped: raw !== quasi.value }
+		}
 	}
 	return null
+}
+
+/**
+ * `readOnlyPackageStorage` is the storage creator with `{ readOnly: true }`
+ * (minifiers write `!0`). Only that exact literal may follow the id.
+ */
+function consumeReadOnlyStorageOptions(
+	next: () => JsToken,
+	peek: (offset: number) => JsToken,
+) {
+	if (peek(0).type.label !== '{') return false
+	const key = peek(1)
+	const isReadOnlyKey =
+		(key.type.label === 'name' && key.value === 'readOnly') ||
+		(key.type.label === 'string' && key.value === 'readOnly')
+	if (!isReadOnlyKey || peek(2).type.label !== ':') return false
+	let afterValue = 4
+	const value = peek(3)
+	if (value.type.label === 'true') {
+		// `{ readOnly: true }`
+	} else if (
+		value.type.label === '!/~' &&
+		value.value === '!' &&
+		peek(4).type.label === 'num' &&
+		peek(4).value === 0
+	) {
+		afterValue = 5
+	} else {
+		return false
+	}
+	if (peek(afterValue).type.label === ',') afterValue += 1
+	if (
+		peek(afterValue).type.label !== '}' ||
+		peek(afterValue + 1).type.label !== ')'
+	) {
+		return false
+	}
+	for (let i = 0; i <= afterValue + 1; i += 1) next()
+	return true
 }
 
 function matchesMarker(pattern: RegExp, specifier: string) {
@@ -283,33 +307,27 @@ function namesPlatformModule(specifier: string) {
 }
 
 /**
- * Parses an uploaded module and checks how it reaches Kody modules and the
- * package-bound runtime creators. The identity check reads
- * `creator("<id>")` calls, so a creator may only be imported by its plain
- * name from a Kody module (kept, or aliased to another creator name) and
- * then called directly with a string literal. Platform modules may only be
- * imported with plain named or default imports: no namespace imports,
- * re-exports, string import names, `import()` or `require()`. Specifiers
- * may not use escapes, and computed `import()` / `require()` are refused.
- * Returns every static specifier and every creator call's package id.
+ * Scans an uploaded JS module with Acorn's streaming tokenizer (constant heap,
+ * no full AST) and checks how it reaches Kody modules and the package-bound
+ * runtime creators. The identity check reads `creator("<id>")` calls, so a
+ * creator may only be imported by its plain name from a Kody module (kept, or
+ * aliased to another creator name) and then called directly with a string
+ * literal. Platform modules may only be imported with plain named or default
+ * imports: no namespace imports, re-exports, string import names, `import()`
+ * or `require()`. Specifiers may not use escapes, and computed `import()` /
+ * `require()` are refused. Returns every static specifier and every creator
+ * call's package id.
  */
 async function inspectUploadedModule(input: { source: string; label: string }) {
 	const { source, label } = input
-	let program: unknown
-	try {
-		program = await parseModuleSource(source)
-	} catch (error) {
-		throw new PublishBuildVerificationError(
-			`${label} does not parse as a module.`,
-			{ cause: error },
-		)
-	}
+	const { tokenizeJavaScript } = await loadModuleSourceParser()
 	const specifiers: Array<string> = []
 	const boundIds: Array<string | null> = []
-	const allowedCreatorNodes = new Set<unknown>()
 
-	function readSpecifier(node: unknown, what: string) {
-		const literal = readPlainLiteral(node)
+	function readSpecifier(
+		literal: { value: string; escaped: boolean } | null,
+		what: string,
+	) {
 		if (literal === null) {
 			fail(
 				`${label} ${what} a computed module path, which a build made outside Kody cloud may not do.`,
@@ -332,124 +350,311 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 		return specifier
 	}
 
-	function checkImportDeclaration(node: AstNode) {
-		const specifier = readSpecifier(node.source, 'imports')
+	const lexer = tokenizeJavaScript(source, {
+		ecmaVersion: 'latest',
+		sourceType: 'module',
+		locations: false,
+	})
+	const pending: Array<JsToken> = []
+	const next = (): JsToken => pending.shift() ?? (lexer.getToken() as JsToken)
+	const peek = (offset: number): JsToken => {
+		while (pending.length <= offset) {
+			pending.push(lexer.getToken() as JsToken)
+		}
+		return pending[offset]!
+	}
+
+	function isMethodHeader() {
+		const firstArg = peek(1)
+		if (firstArg.type.label === 'string' || firstArg.type.label === '`') {
+			return false
+		}
+		let depth = 1
+		let offset = 1
+		while (depth > 0) {
+			const tok = peek(offset)
+			const lbl = tok.type.label
+			if (lbl === 'eof') return false
+			if (lbl === '(') depth += 1
+			else if (lbl === ')') depth -= 1
+			offset += 1
+		}
+		return peek(offset).type.label === '{'
+	}
+
+	function isFunctionHeader(
+		previous: JsToken | undefined,
+		prevPrev: JsToken | undefined,
+	) {
+		if (!previous) return false
+		if (previous.type.label === 'function') return true
+		return previous.type.label === '*' && prevPrev?.type.label === 'function'
+	}
+
+	function checkImportDeclaration() {
+		if (peek(0).type.label === 'string') {
+			const specToken = next()
+			readSpecifier(
+				readPlainTokenLiteral(specToken, next, peek, source),
+				'imports',
+			)
+			return
+		}
+		let defaultLocal: string | null = null
+		let hasNamespace = false
+		const named: Array<{
+			importedIsString: boolean
+			importedName: string
+			localName: string
+		}> = []
+		let current = next()
+		if (current.type.label === 'name' && typeof current.value === 'string') {
+			defaultLocal = current.value
+			current = next()
+			if (current.type.label === ',') current = next()
+		}
+		if (current.type.label === '*') {
+			hasNamespace = true
+			current = next()
+			if (!isNameToken(current, 'as')) {
+				fail(`${label} does not parse as a module.`)
+			}
+			const nsToken = next()
+			if (nsToken.type.label !== 'name' || typeof nsToken.value !== 'string') {
+				fail(`${label} does not parse as a module.`)
+			}
+			if (isBoundCreatorName(nsToken.value)) {
+				fail(`${label} renames an import to ${nsToken.value}.`)
+			}
+			current = next()
+		} else if (current.type.label === '{') {
+			current = next()
+			while (current.type.label !== '}' && current.type.label !== 'eof') {
+				const importedIsString = current.type.label === 'string'
+				const importedName = importedIsString
+					? String(current.value)
+					: isIdentifierLikeToken(current)
+						? String(current.value ?? current.type.label)
+						: null
+				if (importedName === null) {
+					fail(`${label} does not parse as a module.`)
+				}
+				let localName = importedName
+				current = next()
+				if (isNameToken(current, 'as')) {
+					const localToken = next()
+					if (
+						localToken.type.label !== 'name' ||
+						typeof localToken.value !== 'string'
+					) {
+						fail(`${label} does not parse as a module.`)
+					}
+					localName = localToken.value
+					current = next()
+				} else if (importedIsString) {
+					fail(`${label} does not parse as a module.`)
+				}
+				named.push({ importedIsString, importedName, localName })
+				if (current.type.label === ',') current = next()
+			}
+			if (current.type.label !== '}') {
+				fail(`${label} does not parse as a module.`)
+			}
+			current = next()
+		}
+		if (!isNameToken(current, 'from')) {
+			fail(`${label} does not parse as a module.`)
+		}
+		const specToken = next()
+		const specifier = readSpecifier(
+			readPlainTokenLiteral(specToken, next, peek, source),
+			'imports',
+		)
 		const platform = namesPlatformModule(specifier)
-		for (const entry of (node.specifiers as Array<AstNode>) ?? []) {
-			const local = (entry.local as AstNode | undefined)?.name
-			if (entry.type === 'ImportNamespaceSpecifier') {
-				if (platform) {
-					fail(`${label} imports a Kody platform module as a namespace.`)
-				}
-				continue
-			}
-			if (entry.type === 'ImportDefaultSpecifier') {
-				if (isBoundCreatorName(local)) {
-					fail(`${label} renames a default import to ${local}.`)
-				}
-				continue
-			}
-			const imported = entry.imported as AstNode
-			if (imported.type !== 'Identifier') {
+		if (hasNamespace && platform) {
+			fail(`${label} imports a Kody platform module as a namespace.`)
+		}
+		if (defaultLocal !== null && isBoundCreatorName(defaultLocal)) {
+			fail(`${label} renames a default import to ${defaultLocal}.`)
+		}
+		for (const entry of named) {
+			if (entry.importedIsString) {
 				if (platform) {
 					fail(`${label} imports a Kody platform export by a string name.`)
 				}
-				if (isBoundCreatorName(local)) {
-					fail(`${label} renames an import to ${local}.`)
+				if (isBoundCreatorName(entry.localName)) {
+					fail(`${label} renames an import to ${entry.localName}.`)
 				}
-				continue
-			}
-			const importedName = imported.name as string
-			if (isBoundCreatorName(importedName) !== isBoundCreatorName(local)) {
-				fail(`${label} renames the runtime helper ${importedName}.`)
-			}
-			allowedCreatorNodes.add(imported)
-			allowedCreatorNodes.add(entry.local)
-		}
-	}
-
-	function checkCreatorCall(node: AstNode) {
-		const callee = node.callee as AstNode
-		if (callee.type !== 'Identifier' || !isBoundCreatorName(callee.name)) {
-			return
-		}
-		allowedCreatorNodes.add(callee)
-		const args = node.arguments as Array<AstNode>
-		const literal =
-			args.length === 1 ||
-			(args.length === 2 && isReadOnlyStorageOptions(args[1]))
-				? readPlainLiteral(args[0])
-				: null
-		boundIds.push(literal?.value ?? null)
-	}
-
-	function visit(node: unknown): void {
-		if (Array.isArray(node)) {
-			for (const item of node) visit(item)
-			return
-		}
-		if (!isAstNode(node)) return
-		switch (node.type) {
-			case 'ImportDeclaration':
-				checkImportDeclaration(node)
-				break
-			case 'ExportAllDeclaration':
-			case 'ExportNamedDeclaration':
-				if (node.source != null) {
-					const specifier = readSpecifier(node.source, 'exports')
-					if (namesPlatformModule(specifier)) {
-						fail(`${label} re-exports a Kody platform module.`)
-					}
-				}
-				break
-			case 'ImportExpression': {
-				const specifier = readSpecifier(node.source, 'imports')
-				if (namesPlatformModule(specifier)) {
-					fail(`${label} imports a Kody platform module dynamically.`)
-				}
-				break
-			}
-			case 'CallExpression': {
-				const callee = node.callee as AstNode
-				if (
-					callee.type === 'Import' ||
-					(callee.type === 'Identifier' && callee.name === 'require')
-				) {
-					const specifier = readSpecifier(
-						(node.arguments as Array<unknown>)[0],
-						callee.type === 'Import' ? 'imports' : 'requires',
-					)
-					if (namesPlatformModule(specifier)) {
-						fail(`${label} imports a Kody platform module dynamically.`)
-					}
-				}
-				checkCreatorCall(node)
-				break
-			}
-			case 'Identifier':
-				if (isBoundCreatorName(node.name) && !allowedCreatorNodes.has(node)) {
-					fail(
-						`${label} refers to the runtime helper ${node.name} outside a direct call.`,
-					)
-				}
-				break
-			default:
-				break
-		}
-		for (const [key, value] of Object.entries(node)) {
-			if (
-				key === 'loc' ||
-				key === 'extra' ||
-				key === 'leadingComments' ||
-				key === 'trailingComments' ||
-				key === 'innerComments'
+			} else if (
+				isBoundCreatorName(entry.importedName) !==
+				isBoundCreatorName(entry.localName)
 			) {
-				continue
+				fail(`${label} renames the runtime helper ${entry.importedName}.`)
 			}
-			if (value != null && typeof value === 'object') visit(value)
 		}
 	}
-	visit(program)
+
+	function checkExportDeclaration() {
+		const first = peek(0)
+		if (first.type.label === '*') {
+			next()
+			if (isNameToken(peek(0), 'as')) {
+				next()
+				const exported = next()
+				if (
+					exported.type.label === 'name' &&
+					isBoundCreatorName(exported.value)
+				) {
+					fail(
+						`${label} refers to the runtime helper ${exported.value} outside a direct call.`,
+					)
+				}
+			}
+			if (!isNameToken(peek(0), 'from')) {
+				fail(`${label} does not parse as a module.`)
+			}
+			next()
+			const specToken = next()
+			const specifier = readSpecifier(
+				readPlainTokenLiteral(specToken, next, peek, source),
+				'exports',
+			)
+			if (namesPlatformModule(specifier)) {
+				fail(`${label} re-exports a Kody platform module.`)
+			}
+			return
+		}
+		if (first.type.label === '{') {
+			next()
+			let tok = next()
+			while (tok.type.label !== '}' && tok.type.label !== 'eof') {
+				if (tok.type.label === 'name' && isBoundCreatorName(tok.value)) {
+					fail(
+						`${label} refers to the runtime helper ${tok.value} outside a direct call.`,
+					)
+				}
+				tok = next()
+			}
+			if (isNameToken(peek(0), 'from')) {
+				next()
+				const specToken = next()
+				const specifier = readSpecifier(
+					readPlainTokenLiteral(specToken, next, peek, source),
+					'exports',
+				)
+				if (namesPlatformModule(specifier)) {
+					fail(`${label} re-exports a Kody platform module.`)
+				}
+			}
+		}
+	}
+
+	function checkDynamicImportOrRequire(what: 'imports' | 'requires') {
+		next() // consume '('
+		const first = next()
+		const literal = readPlainTokenLiteral(first, next, peek, source)
+		const after = peek(0)
+		const isSingleArgLiteral =
+			literal !== null && (after.type.label === ')' || after.type.label === ',')
+		const specifier = readSpecifier(isSingleArgLiteral ? literal : null, what)
+		if (namesPlatformModule(specifier)) {
+			fail(`${label} imports a Kody platform module dynamically.`)
+		}
+	}
+
+	function checkCreatorCall(
+		creatorName: string,
+		isProperty: boolean,
+		previous: JsToken | undefined,
+		prevPrev: JsToken | undefined,
+	) {
+		if (
+			isProperty ||
+			isFunctionHeader(previous, prevPrev) ||
+			previous?.type.label === 'new' ||
+			previous?.type.label === 'class' ||
+			peek(0).type.label !== '('
+		) {
+			fail(
+				`${label} refers to the runtime helper ${creatorName} outside a direct call.`,
+			)
+		}
+		next() // consume '('
+		const arg0 = next()
+		const literal = readPlainTokenLiteral(arg0, next, peek, source)
+		if (literal !== null && !literal.escaped) {
+			const sep = peek(0).type.label
+			if (sep === ')') {
+				next()
+				boundIds.push(literal.value)
+				return
+			}
+			if (sep === ',') {
+				next()
+				if (consumeReadOnlyStorageOptions(next, peek)) {
+					boundIds.push(literal.value)
+					return
+				}
+			}
+		}
+		boundIds.push(null)
+	}
+
+	try {
+		let prevPrev: JsToken | undefined
+		let previous: JsToken | undefined
+		let token = next()
+		while (token.type.label !== 'eof') {
+			const lbl = token.type.label
+			const isProperty =
+				previous != null &&
+				(previous.type.label === '.' || previous.type.label === '?.')
+			if (!isProperty && lbl === 'import') {
+				const afterLabel = peek(0).type.label
+				if (afterLabel === '(') {
+					if (!isMethodHeader()) {
+						checkDynamicImportOrRequire('imports')
+					}
+				} else if (
+					afterLabel !== '.' &&
+					afterLabel !== ':' &&
+					afterLabel !== ',' &&
+					afterLabel !== '}' &&
+					afterLabel !== ';' &&
+					afterLabel !== ')' &&
+					afterLabel !== '='
+				) {
+					checkImportDeclaration()
+				}
+			} else if (!isProperty && lbl === 'export') {
+				const afterLabel = peek(0).type.label
+				if (afterLabel === '*' || afterLabel === '{') {
+					checkExportDeclaration()
+				}
+			} else if (
+				!isProperty &&
+				lbl === 'name' &&
+				token.value === 'require' &&
+				peek(0).type.label === '(' &&
+				!isFunctionHeader(previous, prevPrev) &&
+				!isMethodHeader()
+			) {
+				checkDynamicImportOrRequire('requires')
+			} else if (lbl === 'name' && isBoundCreatorName(token.value)) {
+				checkCreatorCall(token.value, isProperty, previous, prevPrev)
+			}
+			prevPrev = previous
+			previous = token
+			token = next()
+		}
+	} catch (error) {
+		if (error instanceof PublishBuildVerificationError) throw error
+		throw new PublishBuildVerificationError(
+			`${label} does not parse as a module.`,
+			{ cause: error },
+		)
+	}
+
 	return { specifiers, boundIds }
 }
 
