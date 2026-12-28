@@ -1017,6 +1017,12 @@ export async function touchApiToken(input: {
 
 export async function recordApiTokenUse(input: {
 	db: D1Database
+	/**
+	 * The database for a write the caller does not wait for, when `db` is one
+	 * made for the request's checks. A write the caller waits for, and the
+	 * read after it, always use `db`.
+	 */
+	deferredDb?: D1Database
 	record: ApiTokenRecord
 	waitUntil?: (promise: Promise<unknown>) => void
 	deferredErrorLabel: string
@@ -1029,9 +1035,14 @@ export async function recordApiTokenUse(input: {
 		Date.parse(record.last_used_at ?? record.created_at),
 		Date.parse(record.rotated_at ?? record.created_at),
 	)
-	const touch = touchApiToken({ db, record: slid })
 	// Only activity already recorded inside the protection window can defer.
-	if (activityAt > now.getTime() - apiTokenPolicy.reclaimIdleSeconds * 1000) {
+	const defers =
+		activityAt > now.getTime() - apiTokenPolicy.reclaimIdleSeconds * 1000
+	const touch = touchApiToken({
+		db: defers ? (input.deferredDb ?? db) : db,
+		record: slid,
+	})
+	if (defers) {
 		const deferred = touch.catch((error: unknown) =>
 			reportHandledError(input.deferredErrorLabel, error),
 		)
