@@ -18,7 +18,6 @@ import {
 	ensureNetworkCapability,
 	listMachineCapabilityGrantOrgIds,
 } from './machine-capabilities.ts'
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
 	checkOrgWide,
@@ -42,7 +41,6 @@ import {
 	ExecutionContextError,
 	type ExecutionContextErrorCode,
 } from './errors.ts'
-import { isExecutionContextsEnabledFor } from './flag.ts'
 import {
 	ChainConflictError,
 	canManageContext,
@@ -113,19 +111,6 @@ export async function requireExecutionContextsCaller(input: {
 			status: 401,
 			code: 'insufficient_scope',
 			message: 'Execution contexts need a signed-in person.',
-		})
-	}
-	if (
-		!(await isExecutionContextsEnabledFor(
-			input.env.APP_DB,
-			request.actor.userId,
-			request.org.id,
-		))
-	) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'feature_disabled',
-			message: experimentOffMessage('execution-contexts'),
 		})
 	}
 	return {

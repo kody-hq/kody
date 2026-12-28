@@ -71,13 +71,11 @@ test('Files and MCP Tasks are in the self-serve catalog', () => {
 	)
 })
 
-test('the execution contexts toggle also turns publish-offload on and off', () => {
-	const experiment = selfServeExperiments.find(
-		(entry) => entry.id === 'execution-contexts',
-	)
-	expect(
-		experiment && 'linkedFlagKeys' in experiment
-			? experiment.linkedFlagKeys
-			: [],
-	).toEqual(['publish-offload'])
+test('promoted flags are not registered or listed as experiments', () => {
+	for (const key of ['execution-contexts', 'publish-offload']) {
+		expect(featureFlagDefinitions.some((flag) => flag.key === key)).toBe(false)
+		expect(
+			selfServeExperiments.some((experiment) => experiment.id === key),
+		).toBe(false)
+	}
 })

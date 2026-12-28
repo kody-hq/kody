@@ -1,4 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { env } from 'cloudflare:workers'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -62,6 +64,17 @@ export async function ensureRbacTestSchema(db: D1Database) {
 }
 
 export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		db,
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name === '0189-execution-contexts.sql' ||
+				name === '0200-automation-execution-settings.sql',
+		),
+	)
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY,

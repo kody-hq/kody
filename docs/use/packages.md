@@ -1186,9 +1186,8 @@ current published package, so they need no republish.
 
 Too large for an isolate: `kody package publish --build local` or
 `--build context`
-([Publish large packages](../guides/publish-large-packages.md); needs
-`publish-offload`). Uploaded builds report `build_origin.origin` `cli` or
-`context`.
+([Publish large packages](../guides/publish-large-packages.md)). Uploaded builds
+report `build_origin.origin` `cli` or `context`.
 
 ### Submit an off-cloud publish build
 
@@ -1207,8 +1206,6 @@ Prefer the CLI flags above. The underlying API:
    checks the manifest against the commit, validates targets and module
    metadata, and links dependencies
    ([What runs where](../guides/publish-large-packages.md#what-runs-where)).
-
-Both need `publish-offload`; context also needs execution contexts.
 
 ## Search and discovery
 

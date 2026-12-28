@@ -28,7 +28,6 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 	authorize: mocks.allowed,
 	packageResource: () => ({}),
 }))
-vi.mock('./flag.ts', () => ({ isPublishOffloadEnabledFor: async () => true }))
 let db: DatabaseSync
 let env: Env
 function run(assetDirectory: string | null = 'dist') {

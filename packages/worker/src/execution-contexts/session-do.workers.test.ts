@@ -47,7 +47,6 @@ import {
 	runRecordStaleRunningTtlMsShortLived,
 } from '#worker/run-records/types.ts'
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
-import { executionContextsFlagKey } from './flag.ts'
 import { insertExecutionContext, setOptIn } from './store.ts'
 import { hopRecordingKey } from './hop-recording.ts'
 import {
@@ -191,7 +190,7 @@ function lease(ecid: string, runId: string): ExecutionContextLease {
 /**
  * Seed the APP_DB rows a queue drain checks before it redispatches: the
  * context row, live org memberships for the requester and operator, the
- * requester's opt-in under all-members access, and the feature flag.
+ * requester's opt-in under all-members access.
  */
 async function seedRunnableContext(ecid: string, contextName?: string) {
 	const { orgId, operatorUserId, name, publicKeyJwk, grant, grantVersion } =
@@ -243,10 +242,6 @@ async function seedRunnableContext(ecid: string, contextName?: string) {
 		env.APP_DB.prepare(
 			`INSERT OR IGNORE INTO users (username,email,password_hash,stable_user_id) VALUES (?,?,'test-password-hash',?)`,
 		).bind(operatorUserId, `${operatorUserId}@example.com`, operatorUserId),
-		env.APP_DB.prepare(
-			`INSERT OR IGNORE INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-			 SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`,
-		).bind(executionContextsFlagKey, requester),
 	])
 	await setOptIn(env.APP_DB, {
 		contextId: ecid,

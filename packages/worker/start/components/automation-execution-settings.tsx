@@ -59,10 +59,6 @@ const rowCss = css({
 	alignItems: 'center',
 })
 
-/**
- * Where an automation runs. Renders nothing when the execution-contexts flag
- * is off for the viewer, so the surface stays unchanged for everyone else.
- */
 export function AutomationExecutionSettings(props: {
 	orgSlug: string
 	target: AutomationExecutionTarget

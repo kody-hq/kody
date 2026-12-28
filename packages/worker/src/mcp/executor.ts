@@ -53,7 +53,6 @@ import {
 	isExecuteBundleTooLargeMessage,
 } from '#mcp/execute-bundle-limit-messages.ts'
 import {
-	executionContextsExperimentUrl,
 	hasPublishOutsideCloudAdvice,
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
@@ -2150,15 +2149,11 @@ export function getExecutionErrorDetails(
 		return {
 			kind: 'package_build_limit',
 			message,
-			nextStep: `Retrying the same build on Kody cloud is likely to hit the same limit. Build and publish from the package's checkout on this machine, naming the package, with \`${publishLocalBuildCommand}\`, which needs the Execution contexts experiment (${executionContextsExperimentUrl}). To stay on Kody cloud, shrink what the package's entry points import.`,
+			nextStep: `Retrying the same build on Kody cloud is likely to hit the same limit. Build and publish from the package's checkout on this machine, naming the package, with \`${publishLocalBuildCommand}\`. To stay on Kody cloud, shrink what the package's entry points import.`,
 			suggestedAction: {
 				type: 'publish_local_build',
 				command: publishLocalBuildCommand,
-				requires: [
-					'node>=22.19',
-					'kody_cli_signed_in',
-					'execution_contexts_experiment',
-				],
+				requires: ['node>=22.19', 'kody_cli_signed_in'],
 			},
 		}
 	}

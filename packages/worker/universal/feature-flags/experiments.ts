@@ -1,9 +1,7 @@
 import {
 	chatFlagKey,
-	executionContextsFlagKey,
 	featureFlagDefinitions,
 	mcpEventsExtensionFlagKey,
-	publishOffloadFlagKey,
 	type FeatureFlagKey,
 } from './registry.ts'
 
@@ -32,11 +30,6 @@ export type SelfServeExperiment = {
 	 * when it has a page of its own.
 	 */
 	orgSection?: string
-	/**
-	 * Flags the same toggle turns on and off with it, so one opt-in covers a
-	 * feature split across flags.
-	 */
-	linkedFlagKeys?: ReadonlyArray<FeatureFlagKey>
 }
 
 export const selfServeExperiments = [
@@ -50,18 +43,6 @@ export const selfServeExperiments = [
 		stage:
 			'Experimental. Room access and notifications are separate. Turning Chat off stops access and delivery. Stored files still count toward the hosting workspace’s usage.',
 		orgSection: 'chat',
-	},
-	{
-		id: 'execution-contexts',
-		flagKey: executionContextsFlagKey,
-		title: 'Execution contexts',
-		summary:
-			'Run execute and automations on your own machine or a build server instead of Kody cloud, with access to the folders and local network you allow. Credentials stay in Kody cloud.',
-		docsSlug: 'execution-contexts',
-		stage:
-			'Early access: register a machine, set a chain, and fall back to Kody cloud.',
-		orgSection: 'execution-contexts',
-		linkedFlagKeys: [publishOffloadFlagKey],
 	},
 	{
 		id: 'mcp-events',
@@ -133,8 +114,6 @@ export const notSelfServeExperimentFlags: Partial<
 > = {
 	'ci-oidc-exchange':
 		'Gates a credential authority boundary (CI tokens become profile tokens), so orgs are enrolled deliberately rather than self-serve.',
-	'publish-offload':
-		'Turned on and off with the execution-contexts experiment (its linkedFlagKeys), so publishing from a context needs no second opt-in.',
 }
 
 export function getSelfServeExperimentForDoc(

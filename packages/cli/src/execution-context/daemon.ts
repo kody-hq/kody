@@ -52,8 +52,6 @@ import {
 	isPermanentContextRefusal,
 	requestConnectTicket,
 	signedFetch,
-	experimentOffError,
-	isExperimentOffError,
 } from './client.js'
 
 export type ContextRunExecutor = (input: {
@@ -1658,8 +1656,6 @@ async function reconnectLoop(
 			}
 		} catch (error) {
 			if (stopping()) return 'shutdown'
-			// Retrying cannot help until the person turns the experiment on.
-			if (isExperimentOffError(error)) throw experimentOffError(input.apiUrl)
 			if (isPermanentContextRefusal(error)) {
 				input.log(
 					`Kody refused this context: ${error instanceof Error ? error.message : String(error)} Stopping for good.`,

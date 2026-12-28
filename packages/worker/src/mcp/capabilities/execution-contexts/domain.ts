@@ -41,7 +41,7 @@ import {
 export const executionContextsDomain = defineDomain({
 	name: capabilityDomainNames.executionContexts,
 	description:
-		'Run on your machine with approved folders and LAN access. Enable via experimentSet or /account/experiments. `kody connect` registers and installs the daemon; `kody daemon install` uses systemd, launchd or a per-user Windows logon task. Run with `kody daemon`; use native Windows paths. Manage sharing and per-org fallback. Guide: guide:execution_contexts.',
+		'Run on your machine with approved folders and LAN access. `kody connect` registers and installs the daemon; `kody daemon install` uses systemd, launchd or a per-user Windows logon task. Run with `kody daemon`; use native Windows paths. Manage sharing and per-org fallback. Guide: guide:execution_contexts.',
 	keywords: [
 		'execution context',
 		'machine',
@@ -59,7 +59,6 @@ export const executionContextsDomain = defineDomain({
 		'build server',
 		'self-hosted',
 		'runner',
-		'experiment',
 	],
 	capabilities: [
 		executionContextListCapability,

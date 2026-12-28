@@ -1852,16 +1852,14 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 		),
 	).toMatchObject({
 		kind: 'package_build_limit',
-		nextStep: expect.stringContaining('https://kody.codes/account/experiments'),
+		nextStep: expect.stringContaining(
+			'package publish <package> --build local',
+		),
 		suggestedAction: {
 			type: 'publish_local_build',
 			command:
 				'npx -y @kodycodes/cli@latest package publish <package> --build local',
-			requires: [
-				'node>=22.19',
-				'kody_cli_signed_in',
-				'execution_contexts_experiment',
-			],
+			requires: ['node>=22.19', 'kody_cli_signed_in'],
 		},
 	})
 	const timeoutCases: Array<[string | Error, number | null]> = [

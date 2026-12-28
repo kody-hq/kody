@@ -27,7 +27,6 @@ import {
 	formatComputeIncludeHeadsUp,
 } from '#mcp/compute-include-heads-up.ts'
 import { orgResourcePath, orgUsagePath } from '#universal/org-pages.ts'
-import { executionContextsFlagKey } from '#worker/execution-contexts/flag.ts'
 import {
 	type ExecuteRoutingArgs,
 	executeRoutingInputFields,
@@ -362,12 +361,6 @@ const executeCodeFieldDescription =
 
 export async function registerExecuteTool(agent: McpRegistrationAgent) {
 	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-	const featureFlags = await resolveCallerFeatureFlags(
-		agent.getEnv(),
-		agent.getCallerContext(),
-	)
-	const executionContextsEnabled =
-		featureFlags[executionContextsFlagKey] === true
 	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
 		agent.getEnv(),
 		agent.getCallerContext(),
@@ -411,7 +404,7 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 						'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
 					),
 				credentials: credentialCallMapSchema.optional(),
-				...(executionContextsEnabled ? executeRoutingInputFields : {}),
+				...executeRoutingInputFields,
 			}),
 			annotations: executeTool.annotations,
 		},
@@ -861,9 +854,8 @@ async function runExecuteToolCallUnobserved(input: {
 		}
 
 		// Re-read caller flags per call so a kill-switch applies on the
-		// next call even when the tool was registered earlier. Plan lookup overlaps that read. The daily counter is spent
-		// only after the read succeeds — an evaluation failure is
-		// fail-closed and must not consume quota.
+		// next call even when the tool was registered earlier. Plan lookup overlaps
+		// that read. An evaluation failure must not consume quota.
 		const liveFlagsPromise = resolveCallerFeatureFlags(env, callerContext)
 		const entitlementPrefetch =
 			callerContext.user?.userId && storageOwnerId
@@ -876,7 +868,7 @@ async function runExecuteToolCallUnobserved(input: {
 						() => {},
 					)
 				: null
-		const liveFlags = await liveFlagsPromise
+		await liveFlagsPromise
 		const flagFailure = await callerFeatureFlagEvaluationFailure(
 			env,
 			callerContext,
@@ -936,7 +928,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// Runs on an execution context never count toward hosted quota, so
 		// when routing is possible admission waits until routing picks cloud.
 		const deferAdmission =
-			Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
+			Boolean(claimWorkerDay) && Boolean(callerContext.request?.actor)
 		const startAdmission = async () => {
 			if (!claimWorkerDay || !storageOwnerId) return null
 			input.executeTrace?.phase('admission')
@@ -1150,10 +1142,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 		}
 		const mayDispatchToContext =
-			!taskDispatch &&
-			liveFlags[executionContextsFlagKey] === true &&
-			callerContext.request?.actor &&
-			claimedRunHandle
+			!taskDispatch && callerContext.request?.actor && claimedRunHandle
 		if (mayDispatchToContext) startEvidence.started = null
 		input.executeTrace?.phase('route')
 		const routed = taskDispatch
@@ -1162,7 +1151,6 @@ async function runExecuteToolCallUnobserved(input: {
 					env,
 					callerContext,
 					args: input.args,
-					enabled: liveFlags[executionContextsFlagKey] === true,
 					runRecord: claimedRunHandle,
 					code: moduleCode,
 					params,
@@ -1643,7 +1631,6 @@ async function runExecuteToolCallUnobserved(input: {
 			const durationMs = timing.durationMs
 			const cloudPinNotices: Array<string> = []
 			if (
-				liveFlags[executionContextsFlagKey] === true &&
 				input.args.context?.trim() === 'cloud' &&
 				!input.args.requires?.length &&
 				callerContext.request?.actor &&

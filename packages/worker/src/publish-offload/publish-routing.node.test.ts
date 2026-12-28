@@ -5,7 +5,6 @@ import {
 	decidePublishRoute,
 	parsePublishBinding,
 	publishBindingUnavailableMessage,
-	publishContextFlagsOffMessage,
 	publishRouteDeps,
 	type PublishRouteDeps,
 } from './publish-routing.ts'
@@ -35,7 +34,6 @@ function deps(overrides: Partial<PublishRouteDeps> = {}) {
 	)
 	const readBoundContext = vi.fn(async () => null as string | null)
 	return {
-		flagsEnabled: vi.fn(async () => true),
 		readBoundContext,
 		chainMayUseContexts: vi.fn(async () => true),
 		buildOnContext,
@@ -43,21 +41,8 @@ function deps(overrides: Partial<PublishRouteDeps> = {}) {
 	} satisfies PublishRouteDeps
 }
 
-test('flags off: cloud, no manifest read, and a named context is refused', async () => {
-	const d = deps({ flagsEnabled: async () => false })
-	await expect(
-		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
-	).resolves.toEqual({
-		kind: 'cloud',
-		via: 'flags_off',
-		fellBackToCloud: false,
-		reason: 'flags_off',
-		attempts: [],
-	})
-	expect(d.readBoundContext).not.toHaveBeenCalled()
-	await expect(
-		decidePublishRoute({ requestedContext: 'nas', packageRef: 'pkg', deps: d }),
-	).rejects.toThrow(publishContextFlagsOffMessage)
+test('an explicit cloud override skips the binding and execution chain', async () => {
+	const d = deps()
 	await expect(
 		decidePublishRoute({
 			requestedContext: 'cloud',
@@ -71,6 +56,9 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 		reason: 'requested_cloud',
 		attempts: [],
 	})
+	expect(d.readBoundContext).not.toHaveBeenCalled()
+	expect(d.chainMayUseContexts).not.toHaveBeenCalled()
+	expect(d.buildOnContext).not.toHaveBeenCalled()
 })
 
 test('a named context overrides the binding and never falls back', async () => {

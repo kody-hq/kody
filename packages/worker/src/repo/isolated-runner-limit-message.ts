@@ -19,17 +19,8 @@ export const publishSourceSizeLimitBuildAdvice =
 	'For private apps, keep generated kody.app.assets output in a Git-ignored directory and run `kody package publish` on the machine with the files. ' +
 	`Neither --build local nor an execution context bypasses source limits. See ${publishLargePackagesDocsUrl}.`
 
-/**
- * How to publish when Kody cloud runs out of room: build on this machine or
- * on an execution context you operate. Not flag-gated: the docs page says
- * when those builds are available.
- */
 const executionContextPublishDocsUrl =
 	'https://kody.codes/docs/execution-contexts#try-publishing-from-a-context'
-
-/** `--build local` and `--context` publishes need this experiment on; `dev check --build local` does not. */
-export const executionContextsExperimentUrl =
-	'https://kody.codes/account/experiments'
 
 /**
  * The long-term path for packages that hit Kody cloud's compute limits:
@@ -53,12 +44,10 @@ export function publishOutsideCloudAdvice() {
 		`${publishOutsideCloudAdviceLead} Build it on your machine with ` +
 		`\`${publishLocalBuildCommand}\`, or on an execution context with ` +
 		'`kody package publish --build context --context <name>`. Kody serves that build as is and ' +
-		'does not build it again. Finalization still runs on Kody under its own compute limits. Both of ' +
-		'those publish commands need the Execution contexts experiment: turn it ' +
-		`on at ${executionContextsExperimentUrl} ` +
-		`(docs: ${executionContextPublishDocsUrl}). ` +
+		'does not build it again. Finalization still runs on Kody under its own compute limits. ' +
+		`Guide: ${executionContextPublishDocsUrl}. ` +
 		'`kody dev check --build local` runs the same build on your machine ' +
-		'before you publish, and works without the experiment. ' +
+		'before you publish. ' +
 		`More: ${publishLargePackagesDocsUrl}`
 	)
 }

@@ -478,17 +478,10 @@ function jobsRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	}
 }
 
-/**
- * Shown whether or not the flag is on, so people can find the feature. Off,
- * it is marked as an experiment and the page explains it and offers the
- * opt-in.
- */
 function executionContextsRailItem(
 	orgSlug: string | null | undefined,
-	_enabled: boolean,
 ): AccountRailItem {
 	return {
-		experiment: true,
 		href: orgSectionHref(orgSlug, 'execution-contexts'),
 		id: 'execution-contexts',
 		label: 'Execution contexts',
@@ -672,7 +665,6 @@ function libraryRailItem(slug: string): AccountRailItem {
 function workspaceResourceGroups(
 	orgSlug: string | null | undefined,
 	personal: boolean,
-	executionContexts = false,
 	files = false,
 	chat = false,
 ): Array<AccountRailGroup> {
@@ -733,7 +725,7 @@ function workspaceResourceGroups(
 			disclosureIcon: 'code',
 			items: [
 				repositoriesRailItem(orgSlug),
-				executionContextsRailItem(orgSlug, executionContexts),
+				executionContextsRailItem(orgSlug),
 				{
 					href: orgSectionHref(orgSlug, 'webhooks'),
 					id: 'webhooks',
@@ -766,8 +758,6 @@ export function workspaceRailGroups(input: {
 	 * Permanent: a renamed account keeps its immutable org slug.
 	 */
 	profileUsername?: string | null
-	/** The `execution-contexts` flag is on for the viewer. */
-	executionContexts?: boolean
 	files?: boolean
 	chat?: boolean
 }): Array<AccountRailGroup> {
@@ -857,13 +847,7 @@ export function workspaceRailGroups(input: {
 					},
 				]
 			: []),
-		...workspaceResourceGroups(
-			orgSlug,
-			personal,
-			input.executionContexts,
-			input.files,
-			input.chat,
-		),
+		...workspaceResourceGroups(orgSlug, personal, input.files, input.chat),
 		{
 			label: 'Workspace',
 			disclosureIcon: 'settings',
