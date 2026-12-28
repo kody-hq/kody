@@ -2040,33 +2040,45 @@ async function resolveDailyEntitlementWindow(input: {
 	// Cached plan resolution: this runs on every new execute worker and every
 	// sandbox outbound fetch; the UserMeter call after it is the only
 	// counter state that must be fresh. Overrides are read live in parallel.
-	const cachedEntitlement = await withLiveLimitOverrides({
+	const cachedRead = getCachedUserEntitlement(input.db, {
+		userId: input.userId,
+		email: input.email,
+	})
+	const readSeats = (entitlement: UserEntitlement) =>
+		withLiveSeats({
+			db: input.db,
+			orgId: input.userId,
+			entitlement,
+			resource,
+		})
+	// Overrides never change whether seats are read, so the two live reads
+	// overlap unless the budget gate below can replace the entitlement.
+	const seatedRead = isPastIncludeStopResource(resource)
+		? null
+		: cachedRead.then(readSeats)
+	// Awaited after the overrides, so when both reads fail the override error
+	// surfaces. Until then a failed seat read must not count as unhandled.
+	seatedRead?.catch(() => {})
+	const overriddenEntitlement = await withLiveLimitOverrides({
 		db: input.db,
 		orgId: input.userId,
-		entitlement: getCachedUserEntitlement(input.db, {
-			userId: input.userId,
-			email: input.email,
-		}),
+		entitlement: cachedRead,
 		resource,
 		now,
 	})
-	// Before the counter so a stopped attempt does not spend daily quota.
-	const checkedEntitlement = isPastIncludeStopResource(resource)
-		? await assertWithinPastIncludeCredits({
-				db: input.db,
-				env: input.env,
-				userId: input.userId,
-				entitlement: cachedEntitlement,
-				now,
-				orgBudget: input.orgBudget,
-			})
-		: cachedEntitlement
-	const entitlement = await withLiveSeats({
-		db: input.db,
-		orgId: input.userId,
-		entitlement: checkedEntitlement,
-		resource,
-	})
+	const entitlement = seatedRead
+		? { ...overriddenEntitlement, seats: (await seatedRead).seats }
+		: await readSeats(
+				// Before the counter so a stopped attempt does not spend daily quota.
+				await assertWithinPastIncludeCredits({
+					db: input.db,
+					env: input.env,
+					userId: input.userId,
+					entitlement: overriddenEntitlement,
+					now,
+					orgBudget: input.orgBudget,
+				}),
+			)
 	const limit = resolveEntitlementLimit(entitlement, resource, now)
 	const weekLimit = resolveWeeklyEntitlementLimit(entitlement, resource, now)
 	return {
