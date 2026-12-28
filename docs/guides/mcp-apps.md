@@ -77,7 +77,7 @@ Each entry of `actions` is a button:
 | `arguments`    | Arguments for that tool call.                                  |
 | `type`         | `tool` (default), `link` with `url`, or `message` with `text`. |
 | `variant`      | `primary` or `secondary`.                                      |
-| `pendingLabel` | Status shown while the call runs.                              |
+| `pendingLabel` | Button text while the call runs.                               |
 
 A click asks the host to call the Kody tool. The host decides whether to ask the
 person first. When the call's result carries `__kodyApp`, the shell renders it

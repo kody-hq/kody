@@ -185,13 +185,20 @@ const shellScript = String.raw`
 			button.addEventListener('click', async () => {
 				const buttons = bar.querySelectorAll('button')
 				buttons.forEach((each) => (each.disabled = true))
-				setStatus(action.pendingLabel || 'Working...')
+				setStatus('')
+				// The pending label replaces the button's own text at a held
+				// width, so a click never moves the content around it.
+				button.style.minWidth = button.getBoundingClientRect().width + 'px'
+				button.textContent = action.pendingLabel || 'Working...'
+				button.setAttribute('aria-busy', 'true')
 				try {
 					await runAction(action)
-					setStatus('')
 				} catch (error) {
 					setStatus(error && error.message ? error.message : String(error), true)
 				} finally {
+					button.textContent = action.label
+					button.style.minWidth = ''
+					button.removeAttribute('aria-busy')
 					buttons.forEach((each) => (each.disabled = false))
 				}
 			})
@@ -301,9 +308,16 @@ const shellScript = String.raw`
 		const app = content && content[resultKey]
 		if (app && typeof app === 'object') void render(app)
 	}
+	let reportedSize = ''
+	/** Silent until an app has rendered, so the host never sizes an empty frame. */
 	function reportSize() {
+		if (!current) return
 		const rect = document.documentElement.getBoundingClientRect()
-		notify('ui/notifications/size-changed', { width: Math.ceil(rect.width), height: Math.ceil(rect.height) })
+		const size = { width: Math.ceil(rect.width), height: Math.ceil(rect.height) }
+		const key = size.width + 'x' + size.height
+		if (key === reportedSize) return
+		reportedSize = key
+		notify('ui/notifications/size-changed', size)
 	}
 
 	window.addEventListener('message', (event) => {
