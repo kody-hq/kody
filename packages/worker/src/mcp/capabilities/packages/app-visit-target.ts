@@ -8,7 +8,10 @@ import {
 	buildPackageAppMountSegment,
 	resolveHostedPackageAppLocation,
 } from '@kody-internal/shared/public-urls.ts'
-import { isPackageAppId } from '@kody-internal/shared/package-app-id.ts'
+import {
+	isPackageAppId,
+	packageAppStateId,
+} from '@kody-internal/shared/package-app-id.ts'
 import {
 	resolveAppAddress,
 	type AppAddress,
@@ -51,9 +54,15 @@ async function resolveRequestedApp(
 			address: args.app,
 			appBaseUrl: ctx.callerContext.baseUrl,
 		})
+		const appId = args.app_id ?? address.appId ?? null
 		return {
 			...address,
-			appId: args.app_id ?? address.appId ?? null,
+			// A custom address belongs to the app it was resolved for. When
+			// `app_id` picks another app, that app's own hosted URL is used.
+			...(packageAppStateId(appId) !== packageAppStateId(address.appId) && {
+				customMount: undefined,
+			}),
+			appId,
 			label: `at "${args.app}"`,
 		}
 	}

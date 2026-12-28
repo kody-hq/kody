@@ -1,4 +1,7 @@
-import { normalizePackageAppId } from '@kody-internal/shared/package-app-id.ts'
+import {
+	normalizePackageAppId,
+	packageAppStateId,
+} from '@kody-internal/shared/package-app-id.ts'
 import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import {
 	getPackageNameLeaf,
@@ -342,7 +345,7 @@ export async function lookupVerifiedAppCustomHostnameForPackage(
 		verifiedPackageLookupSql('?', '?', input.scope !== undefined, '?'),
 		true,
 		input.scope,
-		normalizePackageAppId(input.appId) ?? '',
+		packageAppStateId(normalizePackageAppId(input.appId)),
 	)
 	const row = await statement?.first<HostnameLookupSqlRow>()
 	if (!row) return null
@@ -359,7 +362,7 @@ export async function listVerifiedAppCustomHostnamesForPackage(
 		verifiedPackageLookupSql('?', '?', false, '?'),
 		false,
 		undefined,
-		normalizePackageAppId(input.appId) ?? '',
+		packageAppStateId(normalizePackageAppId(input.appId)),
 	)
 	const rows = await statement?.all<HostnameLookupSqlRow>()
 	return (rows?.results ?? [])

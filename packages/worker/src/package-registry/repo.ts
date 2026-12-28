@@ -1074,18 +1074,36 @@ function isMissingAppIdsColumn(error: unknown) {
  */
 export async function setSavedPackageNamedAppIds(
 	db: D1Database,
-	input: { userId: OwnerId; packageId: string; appIds: Array<string> },
+	input: {
+		userId: OwnerId
+		packageId: string
+		appIds: Array<string>
+		/** Skips the write when the source no longer serves this commit. */
+		expectedServingCommit?: { sourceId: string; commit: string }
+	},
 ) {
+	const servingCommit = input.expectedServingCommit
 	try {
 		await db
 			.prepare(
 				`UPDATE saved_packages SET app_ids_json = ?
-				WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL${
+					servingCommit
+						? ` AND EXISTS (
+					SELECT 1 FROM entity_sources s WHERE s.id = saved_packages.source_id
+						AND s.id = ? AND s.user_id = saved_packages.user_id
+						AND s.serving_commit = ?${andLiveDeletedAtSql('s')}
+				)`
+						: ''
+				}`,
 			)
 			.bind(
 				input.appIds.length > 0 ? JSON.stringify(input.appIds) : null,
 				input.packageId,
 				input.userId,
+				...(servingCommit
+					? [servingCommit.sourceId, servingCommit.commit]
+					: []),
 			)
 			.run()
 	} catch (error) {

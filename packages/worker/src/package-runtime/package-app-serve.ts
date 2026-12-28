@@ -1845,7 +1845,12 @@ async function servePackageAppRequestWithId(input: {
 						}),
 					}),
 			)
-			if (!getPackageAppEntryPath(packageManifest.manifest)) {
+			// Each app has its own client bundle and assets directory.
+			const appManifest = selectPackageApp(
+				packageManifest.manifest,
+				packagePath.appId,
+			)
+			if (!appManifest || !getPackageAppEntryPath(appManifest)) {
 				return attachPackageAppServerTiming(
 					new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 					serverTiming,
@@ -1857,7 +1862,7 @@ async function servePackageAppRequestWithId(input: {
 						request,
 						env,
 						userId: owner.userId,
-						manifest: packageManifest.manifest,
+						manifest: appManifest,
 						savedPackage: {
 							id: savedPackage.id,
 							kodyId: savedPackage.kodyId,
@@ -2134,7 +2139,11 @@ async function servePackageAppRequestWithId(input: {
 		const consentUrl = () => {
 			const loginUrl = buildPackageAppLoginUrl({
 				requestUrl: request.url,
-				appLeaf: getPackageNameLeaf(savedPackage.name),
+				// `leaf@app` for a named app, so consent grants that app.
+				appLeaf: buildPackageAppAuthSlug({
+					kodyId: getPackageNameLeaf(savedPackage.name),
+					appId: packagePath.appId,
+				}),
 			})
 			loginUrl.searchParams.set(
 				'scope',

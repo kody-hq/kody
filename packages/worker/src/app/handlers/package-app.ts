@@ -290,6 +290,7 @@ async function handleTaggedPackageAppRequest(
 						}),
 						handle: packagePath.username,
 						kodyId: packagePath.kodyId,
+						...(packagePath.appId ? { packageAppId: packagePath.appId } : {}),
 					}
 				: null,
 	})

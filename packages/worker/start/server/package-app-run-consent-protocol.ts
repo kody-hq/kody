@@ -1,4 +1,6 @@
 import { getStartRequestEnv } from './request-env.ts'
+import { packageAppStateId } from '@kody-internal/shared/package-app-id.ts'
+import { buildPackageAppMountSegment } from '@kody-internal/shared/public-urls.ts'
 import {
 	isSameOriginFormPost,
 	readUrlEncodedForm,
@@ -111,7 +113,11 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		appId: target.appId ?? null,
 		publisherId: org.userId,
 		personId,
-		appName: getPackageNameLeaf(app.savedPackage.name),
+		// A named app reads as `package@app`, the form its address uses.
+		appName: buildPackageAppMountSegment({
+			kodyId: getPackageNameLeaf(app.savedPackage.name),
+			appId: packageAppStateId(target.appId) || null,
+		}),
 		publisherName: org.displayName,
 		publisherUsername: org.username,
 		viewerName: user.displayName || user.username,

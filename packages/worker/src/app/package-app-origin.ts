@@ -816,6 +816,7 @@ async function buildCustomHostnameHandoffTarget(input: {
 			: new URL(
 					buildPackageAppSubdomainPath({
 						kodyId: input.packagePath.kodyId,
+						appId: input.packagePath.appId,
 						restPath:
 							input.packagePath.restPath === '/'
 								? null
@@ -1500,7 +1501,8 @@ async function exchangePackageAppOpenLink(input: {
 					token: input.token,
 					expected: {
 						username: packagePath.username,
-						kodyId: packagePath.kodyId,
+						// Bound to one app: a named app's link is `leaf@app`.
+						kodyId: buildPackageAppAuthSlug(packagePath),
 						host: url.host,
 					},
 					now,
@@ -1607,7 +1609,7 @@ async function servePackageAppForSession(input: {
 				token: handoffToken,
 				expected: {
 					username: packagePath.username,
-					kodyId: buildPackageAppMountSegment(packagePath),
+					kodyId: buildPackageAppAuthSlug(packagePath),
 				},
 				now,
 			}),

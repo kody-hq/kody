@@ -530,6 +530,12 @@ export async function refreshSavedPackageProjection(input: {
 					appIds: Object.keys(loaded.manifest.kody.apps ?? {}).filter(
 						(appId) => appId !== packageAppDefaultId,
 					),
+					...(input.expectedServingCommit && {
+						expectedServingCommit: {
+							sourceId: input.sourceId,
+							commit: input.expectedServingCommit,
+						},
+					}),
 				})
 				const refreshedAt = new Date().toISOString()
 				pending.loaded = {
