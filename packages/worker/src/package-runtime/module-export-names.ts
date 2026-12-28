@@ -176,12 +176,37 @@ async function collectPlainJavaScriptOwnExports(source: string): Promise<{
 		ecmaVersion: 'latest',
 		sourceType: 'module',
 		locations: false,
-	})
+	}) as ReturnType<typeof tokenizeJavaScript> & { exprAllowed?: boolean }
+	let forAwaitStage: 0 | 1 | 2 = 0
+	let forAwaitParenDepth = 0
+	const readRawToken = (): JsToken => {
+		const tok = lexer.getToken() as JsToken
+		const lbl = tok.type.label
+		if (forAwaitParenDepth > 0) {
+			if (lbl === '(') forAwaitParenDepth += 1
+			else if (lbl === ')') {
+				forAwaitParenDepth -= 1
+				if (forAwaitParenDepth === 0) {
+					lexer.exprAllowed = true
+				}
+			}
+		} else if (lbl === 'for') {
+			forAwaitStage = 1
+		} else if (forAwaitStage === 1 && lbl === 'name' && tok.value === 'await') {
+			forAwaitStage = 2
+		} else if (forAwaitStage === 2 && lbl === '(') {
+			forAwaitStage = 0
+			forAwaitParenDepth = 1
+		} else {
+			forAwaitStage = 0
+		}
+		return tok
+	}
 	const pending: Array<JsToken> = []
-	const next = (): JsToken => pending.shift() ?? (lexer.getToken() as JsToken)
+	const next = (): JsToken => pending.shift() ?? readRawToken()
 	const peek = (offset: number): JsToken => {
 		while (pending.length <= offset) {
-			pending.push(lexer.getToken() as JsToken)
+			pending.push(readRawToken())
 		}
 		return pending[offset]!
 	}

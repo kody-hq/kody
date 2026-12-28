@@ -835,3 +835,17 @@ test('rejects ASI dynamic import or require followed by a block statement', asyn
 		}),
 	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
 })
+
+test('accepts regex literals starting an unbraced for-await-of body', async () => {
+	const source =
+		'export default async function f(y) { for await (const x of fn(y)) /\\d+/.test(x); }\n'
+	const uploaded = await uploadedTarget({ 'index.js': source })
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded,
+			modules: { 'index.js': source },
+			ownPackageId: 'pkg-1',
+			linkedImports: new Map(),
+		}),
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+})
