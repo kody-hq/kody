@@ -51,7 +51,10 @@ import {
 	bumpUsableCredentialsGeneration,
 	usableCredentialsGenerationOf,
 } from './credential-read-generation.ts'
-import { settleExpiredTemporaryGrantsForOrg } from './temporary-grants.ts'
+import {
+	dropCachesPastTemporaryGrantExpiry,
+	settleExpiredTemporaryGrantsForOrg,
+} from './temporary-grants.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
 
@@ -543,6 +546,8 @@ export async function listUsableCredentials(input: {
 	const orgId = input.request.org.id
 	const explicitNow = input.now ? input.now.toISOString() : null
 	const now = explicitNow ?? new Date().toISOString()
+	// A cached list must not outlive a temporary host or package in it.
+	dropCachesPastTemporaryGrantExpiry(input.env.APP_DB)
 	const cacheKey = usableCredentialsCacheKey({
 		orgId,
 		actorUserId: input.request.actor?.userId,

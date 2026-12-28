@@ -2,7 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	addedListItems,
-	recordTemporaryListGrants,
+	temporaryListGrantStatements,
 	type TemporaryChange,
 	temporaryAuditDetails,
 } from '#worker/credentials/temporary-grants.ts'
@@ -2450,6 +2450,7 @@ export async function setSecretsAllowedHosts(input: {
 				removedHostsJson: stringifyAllowedHosts(update.removedHosts),
 			}),
 		})),
+		temporary: input.temporary,
 	})
 	const missingIndex = entries.findIndex((entry) => !entry.before)
 	if (missingIndex !== -1) {
@@ -2479,13 +2480,6 @@ export async function setSecretsAllowedHosts(input: {
 			)
 			if (added.length === 0) continue
 			temporaryHostsByCredential.set(entry.existingEntry.id, added)
-			await recordTemporaryListGrants({
-				db: input.env.APP_DB,
-				credentialId: entry.existingEntry.id,
-				dimension: 'host',
-				values: added,
-				temporary: input.temporary,
-			})
 		}
 	}
 
@@ -2645,6 +2639,29 @@ export async function setSecretsAllowedPackages(input: {
 	})
 
 	const now = new Date().toISOString()
+	// The packages each update adds, recorded as temporary in the same batch
+	// as the write when the person gave them an expiration.
+	const temporaryPackagesByCredential = new Map<string, Array<string>>()
+	const { temporary } = input
+	const grants = temporary
+		? prepared.flatMap((entry) => {
+				const added = addedListItems(
+					parseAllowedPackages(entry.existingEntry.allowed_packages),
+					parseAllowedPackages(stringifyAllowedPackages(entry.allowedPackages)),
+				)
+				if (added.length === 0) return []
+				temporaryPackagesByCredential.set(entry.existingEntry.id, added)
+				return [
+					temporaryListGrantStatements({
+						db: input.env.APP_DB,
+						credential: entry.existingEntry.id,
+						dimension: 'package',
+						values: added,
+						temporary,
+					}),
+				]
+			})
+		: []
 	// Detail edits target one stable credential. Never replay the encrypted
 	// value or other metadata read before a concurrent rotation.
 	if (input.expectedCredentialId !== undefined) {
@@ -2661,6 +2678,7 @@ export async function setSecretsAllowedPackages(input: {
 				name: entry.name,
 				allowedPackages: stringifyAllowedPackages(entry.allowedPackages),
 				updatedAt: now,
+				around: grants[0],
 			}))
 		) {
 			throw new McpCallerError('Credential changed. Reload and try again.')
@@ -2674,26 +2692,9 @@ export async function setSecretsAllowedPackages(input: {
 				allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
 				updated_at: now,
 			})),
+			runFirst: grants.map((grant) => grant.before),
+			alsoRun: grants.map((grant) => grant.after),
 		})
-	}
-
-	const temporaryPackagesByCredential = new Map<string, Array<string>>()
-	if (input.temporary) {
-		for (const entry of prepared) {
-			const added = addedListItems(
-				parseAllowedPackages(entry.existingEntry.allowed_packages),
-				parseAllowedPackages(stringifyAllowedPackages(entry.allowedPackages)),
-			)
-			if (added.length === 0) continue
-			temporaryPackagesByCredential.set(entry.existingEntry.id, added)
-			await recordTemporaryListGrants({
-				db: input.env.APP_DB,
-				credentialId: entry.existingEntry.id,
-				dimension: 'package',
-				values: added,
-				temporary: input.temporary,
-			})
-		}
 	}
 
 	const auditChanges: Array<CredentialAuditChange> = []

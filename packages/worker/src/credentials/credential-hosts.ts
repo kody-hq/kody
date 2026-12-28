@@ -20,7 +20,7 @@ import {
 	addedListItems,
 	settleExpiredTemporaryGrants,
 	type TemporaryChange,
-	temporaryGrantInsertStatement,
+	temporaryListGrantStatements,
 } from './temporary-grants.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
@@ -243,20 +243,21 @@ export async function updateCredentialHosts(input: {
 		appDb: input.db,
 		audit: input.audit,
 		statements: [
-			statement,
+			// Before the write, so a host someone else added in between gets no
+			// grant and stays.
 			...(input.temporary && temporaryHosts.length > 0
 				? [
-						temporaryGrantInsertStatement({
+						temporaryListGrantStatements({
 							db: input.db,
-							credentialId: credential.id,
+							kind: read.kind,
+							credential: credential.id,
 							dimension: 'host',
 							values: temporaryHosts,
 							temporary: input.temporary,
-							onlyIfChanged: true,
-							at: now,
-						}),
+						}).before,
 					]
 				: []),
+			statement,
 		],
 		onlyIfChanged: true,
 		event: {

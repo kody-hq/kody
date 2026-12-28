@@ -21,6 +21,7 @@ import { integrationAppOwnerSql } from './connected.ts'
 import {
 	settleExpiredTemporaryGrants,
 	temporaryGrantDueSql,
+	type TemporaryGrantStatements,
 } from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -1764,16 +1765,20 @@ export async function updateIntegrationUsage(input: {
 	usageMode: IntegrationUsageMode
 	allowedPackageIds: Array<string>
 	pinned?: { id: string; appOwnerId: string }
+	/** Statements committed in the same D1 batch, around the update. */
+	around?: TemporaryGrantStatements | null
 }): Promise<boolean> {
 	const now = new Date().toISOString()
-	const result = await input.db
+	// D1 can count trigger writes in meta.changes. Check the matched row itself.
+	const update = input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET usage_mode = ?,
 				allowed_packages_json = ?,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
-			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}`,
+			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}
+			RETURNING id`,
 		)
 		.bind(
 			input.usageMode,
@@ -1783,8 +1788,13 @@ export async function updateIntegrationUsage(input: {
 			input.name,
 			...(input.pinned ? [input.pinned.id, input.pinned.appOwnerId] : []),
 		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
+	if (!input.around) return (await update.first()) !== null
+	const results = await input.db.batch([
+		input.around.before,
+		update,
+		input.around.after,
+	])
+	return (results[1]?.results.length ?? 0) > 0
 }
 
 function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {

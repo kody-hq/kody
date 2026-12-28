@@ -335,7 +335,8 @@ export async function prepareOAuthCopy(input: {
 		SELECT ?, ?, name, app_slug, platform_app_slug,
 			CASE WHEN app_slug IS NOT NULL THEN ? END, account_label, description,
 			scopes_json, granted_scopes_json, granted_scopes_source, granted_scopes_checked_at,
-			${copiedHostsSql}, connected_at, token_refreshed_at, ?, usage_mode, ?,
+			${copiedHostsSql}, connected_at, token_refreshed_at, ?, ${copiedUsageModeSql},
+			${withoutTemporaryPackagesSql('?')},
 			refresh_policy, provider, inject_json, source_json, ${copiedPlacementSql}, ?, ?, user_id, id,
 			oauth_grant_version, ?
 		FROM user_integrations
@@ -367,6 +368,18 @@ const copiedHostsSql = `CASE WHEN json_valid(required_hosts_json) THEN (
 	SELECT json_group_array(h.value) FROM json_each(required_hosts_json) h
 	WHERE h.value NOT IN (${liveGrantSql('host')})
 ) ELSE required_hosts_json END`
+
+const withoutTemporaryPackagesSql = (packages: string) =>
+	`(SELECT json_group_array(p.value) FROM json_each(${packages}) p
+	WHERE p.value NOT IN (${liveGrantSql('package')}))`
+
+/** A list that only a temporary package turned on copies as any package. */
+const copiedUsageModeSql = `CASE WHEN usage_mode = 'packages'
+	AND ${withoutTemporaryPackagesSql(
+		`CASE WHEN json_valid(allowed_packages_json) THEN allowed_packages_json ELSE '[]' END`,
+	)} = '[]'
+	AND EXISTS (${liveGrantSql('package')} AND g.previous_usage_mode = 'any')
+	THEN 'any' ELSE usage_mode END`
 
 // A merge patch with a null member removes that part.
 const withoutTemporaryPartsSql = `json_patch(placement_json, (

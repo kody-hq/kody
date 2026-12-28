@@ -22,7 +22,10 @@ import {
 import {
 	settleExpiredTemporaryGrants,
 	settleExpiredTemporaryGrantsInBucket,
+	type TemporaryChange,
 	temporaryGrantDueSql,
+	type TemporaryGrantStatements,
+	temporaryListGrantStatements,
 } from '#worker/credentials/temporary-grants.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -254,9 +257,11 @@ export async function updateSecretAccessById(input: {
 	name: string
 	allowedPackages: string
 	updatedAt: string
+	/** Statements committed in the same D1 batch, around the update. */
+	around?: TemporaryGrantStatements | null
 }) {
 	// D1 can count trigger writes in meta.changes. Check the matched row itself.
-	const result = await input.db
+	const update = input.db
 		.prepare(
 			`UPDATE secret_entries SET allowed_packages = ?, updated_at = ?
 			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}
@@ -270,8 +275,15 @@ export async function updateSecretAccessById(input: {
 			input.name,
 			input.previousPackages,
 		)
-		.first<{ id: string }>()
-	return result?.id === input.credentialId
+	if (!input.around) {
+		return (await update.first<{ id: string }>())?.id === input.credentialId
+	}
+	const results = await input.db.batch<{ id: string }>([
+		input.around.before,
+		update,
+		input.around.after,
+	])
+	return results[1]?.results[0]?.id === input.credentialId
 }
 
 export async function getSecretEntryById(input: {
@@ -710,9 +722,12 @@ export async function upsertSecretEntriesAtomically(input: {
 	>
 	/** Statements committed in the same D1 batch, after every upsert. */
 	alsoRun?: Array<D1PreparedStatement>
+	/** Statements committed in the same D1 batch, before every upsert. */
+	runFirst?: Array<D1PreparedStatement>
 }): Promise<void> {
 	if (input.rows.length === 0) return
 	await input.db.batch([
+		...(input.runFirst ?? []),
 		...input.rows.map((row) => {
 			const { placementOnInsert, placementOriginOnInsert, ...entry } = row
 			return prepareUpsertSecretEntryStatement({
@@ -739,11 +754,27 @@ export async function updateSecretHostLists(input: {
 	bucketId: string
 	updates: Array<{ name: string; hostsJson: string; removedHostsJson?: string }>
 	updatedAt: string
+	/** The hosts this adds expire then, recorded in the same batch. */
+	temporary?: TemporaryChange | null
 }) {
 	await settleExpiredTemporaryGrantsInBucket(input.db, input.bucketId)
 	const names = JSON.stringify(input.updates.map((entry) => entry.name))
-	const results = await input.db.batch<Record<string, unknown>>(
-		input.updates.flatMap(({ name, hostsJson, removedHostsJson }) => [
+	const { temporary } = input
+	const grants = temporary
+		? input.updates.map(({ name, hostsJson }) =>
+				temporaryListGrantStatements({
+					db: input.db,
+					credential: { bucketId: input.bucketId, name },
+					dimension: 'host',
+					values: JSON.parse(hostsJson) as Array<string>,
+					temporary,
+				}),
+			)
+		: []
+	const first = grants.length
+	const results = await input.db.batch<Record<string, unknown>>([
+		...grants.map((grant) => grant.before),
+		...input.updates.flatMap(({ name, hostsJson, removedHostsJson }) => [
 			input.db
 				.prepare(`SELECT ${secretEntryColumns}, kind, config_json
 				FROM secret_entries WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`)
@@ -783,10 +814,15 @@ export async function updateSecretHostLists(input: {
 					names,
 				),
 		]),
-	)
+		...grants.map((grant) => grant.after),
+	])
 	return input.updates.map((_, index) => ({
-		before: mapSecretEntryLookup(results[index * 2]?.results[0] ?? null),
-		after: mapSecretEntryLookup(results[index * 2 + 1]?.results[0] ?? null),
+		before: mapSecretEntryLookup(
+			results[first + index * 2]?.results[0] ?? null,
+		),
+		after: mapSecretEntryLookup(
+			results[first + index * 2 + 1]?.results[0] ?? null,
+		),
 	}))
 }
 

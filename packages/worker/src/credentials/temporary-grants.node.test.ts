@@ -38,6 +38,7 @@ import {
 	parseTemporaryExpiresAt,
 	settleExpiredTemporaryGrants,
 	sweepExpiredTemporaryGrants,
+	temporaryListGrantStatements,
 } from './temporary-grants.ts'
 
 const now = '2026-10-12T00:00:00.000Z'
@@ -309,6 +310,100 @@ test('a placement cannot be left with temporary parts only', async () => {
 	expect((await t.find()).placement).toEqual({ headers: true, body: true })
 })
 
+test('choosing every request part with an expiration still expires the added parts', async () => {
+	const t = await setup()
+	const before = await t.stored()
+	// The editor sends null when all four parts are ticked.
+	expect(await t.placement(null as never, inOneHour())).toMatchObject({
+		data: { ok: true, changed: true },
+	})
+	expect((await t.grants()).map((grant) => grant.value).sort()).toEqual([
+		'body',
+		'path',
+		'query',
+	])
+	await t.expireAll()
+	expect((await t.find()).placement).toEqual({ headers: true })
+	expect(await t.stored()).toEqual(before)
+})
+
+test('parts added by separate temporary changes restore the origin once all expire', async () => {
+	const t = await setup()
+	const before = await t.stored()
+	await t.placement({ headers: true, body: true }, inOneHour())
+	await t.placement({ headers: true, body: true, query: true }, inOneHour())
+	await t.expireAll()
+	await t.find()
+	expect(await t.stored()).toEqual(before)
+})
+
+test('opting in to a part code listed cannot leave temporary parts only', async () => {
+	const t = await setup()
+	await credentialUpdateCapability.handler(
+		{ credential_id: t.credentialId, placement: { body: true } },
+		t.owner,
+	)
+	expect(await t.placement({ body: true }, inOneHour())).toMatchObject({
+		status: 400,
+	})
+	expect(await t.grants()).toEqual([])
+})
+
+test('a grant covers only what the stored list lacks when the write commits', async () => {
+	const t = await setup()
+	const { before, after } = temporaryListGrantStatements({
+		db: t.db,
+		credential: t.credentialId,
+		dimension: 'host',
+		// Someone else already saved api.example.com for good.
+		values: ['api.example.com', 'new.example.com'],
+		temporary: { expiresAt: inOneHour() },
+	})
+	await before.run()
+	expect(await t.grants()).toEqual([
+		{ dimension: 'host', value: 'new.example.com', end_reason: null },
+	])
+	// The write matched no row, so the grant goes too.
+	await after.run()
+	expect(await t.grants()).toEqual([])
+})
+
+test('a write settles every due grant, past one page', async () => {
+	const t = await setup()
+	const extra = Array.from(
+		{ length: 201 },
+		(_, index) => `h${index}.example.com`,
+	)
+	await t.db
+		.prepare(`UPDATE secret_entries SET allowed_hosts = ? WHERE id = ?`)
+		.bind(JSON.stringify(['api.example.com', ...extra]), t.credentialId)
+		.run()
+	await t.db.batch(
+		extra.map((host, index) =>
+			t.db
+				.prepare(
+					`INSERT INTO credential_temporary_grants (id, credential_id, dimension, value, expires_at, created_at)
+					 VALUES (?, ?, 'host', ?, '2000-01-01T00:00:00.000Z', ?)`,
+				)
+				.bind(`g${index}`, t.credentialId, host, now),
+		),
+	)
+	await setSecretAllowedHosts({
+		env: t.env,
+		userId: t.orgId,
+		name: 'apiKey',
+		scope: 'user',
+		allowedHosts: ['kept.example.com'],
+		removedHosts: [],
+		audit: null,
+	})
+	expect(JSON.parse((await t.stored())!.allowed_hosts)).toEqual([
+		'api.example.com',
+		'kept.example.com',
+	])
+	expect((await t.grants()).every((grant) => grant.end_reason)).toBe(true)
+})
+
 test('a temporary host expires and hosts added later stay', async () => {
 	const t = await setup()
 	expect(
@@ -547,5 +642,26 @@ test('a temporary package on a connected account leaves the packages kept and ad
 	expect(await t.connection()).toMatchObject({
 		usageMode: 'packages',
 		allowedPackageIds: ['pkg-kept', 'pkg-later'],
+	})
+})
+
+test('overlapping temporary packages on a connected account still expire back to any package', async () => {
+	const t = await setupConnection()
+	await t.usage(['pkg-a'], inOneHour())
+	await t.usage(['pkg-a', 'pkg-b'], inOneHour())
+	await t.db
+		.prepare(
+			`UPDATE credential_temporary_grants SET expires_at = '2000-01-01T00:00:00.000Z'
+			 WHERE value = 'pkg-a'`,
+		)
+		.run()
+	expect(await t.connection()).toMatchObject({
+		usageMode: 'packages',
+		allowedPackageIds: ['pkg-b'],
+	})
+	await t.expireAll()
+	expect(await t.connection()).toMatchObject({
+		usageMode: 'any',
+		allowedPackageIds: [],
 	})
 })

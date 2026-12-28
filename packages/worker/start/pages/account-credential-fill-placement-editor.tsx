@@ -56,10 +56,13 @@ export function CredentialFillPlacementEditor(props: Props) {
 		placement: CredentialFillPlacementView | null
 		from: CredentialFillPlacementView | null
 	} | null>(null)
-	const placement =
-		saved && JSON.stringify(saved.from) === JSON.stringify(props.placement)
-			? saved.placement
-			: props.placement
+	// The saved value only covers the gap until fresh data arrives. Once it
+	// does, drop it, so a placement that later expires back is shown as stored.
+	const stale =
+		saved !== null &&
+		JSON.stringify(saved.from) !== JSON.stringify(props.placement)
+	if (stale) setSaved(null)
+	const placement = saved && !stale ? saved.placement : props.placement
 	const editing = editingState ?? anchored
 	const draft =
 		draftState ??

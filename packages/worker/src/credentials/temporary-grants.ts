@@ -4,7 +4,7 @@
  * that item is removed, so later edits stay. Secret reads settle due grants
  * before they return a row, so an expired item stops working at `expires_at`
  * even when the scheduled sweep has not run. Triggers end a grant when a
- * later edit removes its item (migration 0546).
+ * later edit removes its item (migration 0553).
  */
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
@@ -120,10 +120,18 @@ export function addedListItems(
 	return [...new Set(after)].filter((item) => !had.has(item))
 }
 
+/** What a null placement allows, spelled out so its parts can expire. */
+export const everyFillPlacementPart: CredentialFillPlacement = {
+	headers: true,
+	query: true,
+	path: true,
+	body: true,
+}
+
 /**
  * Placement parts a change newly allows. Query, path, and body count once the
- * stored placement lists them and the owner opted in. A null placement
- * already allowed every listed part.
+ * stored placement lists them and the owner opted in. A null placement lists
+ * every part.
  */
 export function addedPlacementParts(input: {
 	before: CredentialFillPlacement | null
@@ -131,10 +139,10 @@ export function addedPlacementParts(input: {
 	after: CredentialFillPlacement | null
 	afterOptIn: FillPlacementOptIn
 }): Array<TemporaryGrantPlacementPart> {
-	if (input.after === null) return []
+	const after = input.after ?? everyFillPlacementPart
 	const added: Array<TemporaryGrantPlacementPart> = []
 	if (
-		input.after.headers !== undefined &&
+		after.headers !== undefined &&
 		input.before !== null &&
 		input.before.headers === undefined
 	) {
@@ -144,100 +152,154 @@ export function addedPlacementParts(input: {
 		const allowedBefore =
 			(input.before === null || input.before[part] === true) &&
 			input.beforeOptIn[part]
-		const allowedAfter = input.after[part] === true && input.afterOptIn[part]
+		const allowedAfter = after[part] === true && input.afterOptIn[part]
 		if (allowedAfter && !allowedBefore) added.push(part)
 	}
 	return added
 }
 
+const liveGrantConflictSql = `ON CONFLICT (credential_id, dimension, value) WHERE ended_at IS NULL
+	DO UPDATE SET expires_at = excluded.expires_at`
+
 /**
- * One statement that records `values` as temporary on a secret. With
- * `onlyIfChanged` it writes only when the statement just before it in the
- * batch changed a row. Granting an item that is already temporary moves its
- * expiration.
+ * Records placement parts as temporary. Runs before the placement write in
+ * the same batch, so it sees the stored placement: a part someone else
+ * already allowed gets no grant, and the grant keeps the placement and origin
+ * from before the first temporary part still running.
  */
-export function temporaryGrantInsertStatement(input: {
+export function temporaryPlacementGrantStatement(input: {
 	db: D1Database
 	credentialId: string
-	dimension: TemporaryGrantDimension
-	values: ReadonlyArray<string>
+	values: ReadonlyArray<TemporaryGrantPlacementPart>
 	temporary: TemporaryChange
-	onlyIfChanged?: boolean
-	at?: string
 }) {
-	const previous =
-		input.dimension === 'placement'
-			? `COALESCE(
-					(SELECT placement_json FROM secret_entries WHERE id = ?2),
-					(SELECT placement_json FROM user_integrations WHERE id = ?2)
-				),
-				(SELECT placement_origin FROM secret_entries WHERE id = ?2)`
-			: 'NULL, NULL'
+	noteTemporaryGrantExpiry(input.db, input.temporary.expiresAt)
 	return input.db
 		.prepare(
 			`INSERT INTO credential_temporary_grants (
 				id, credential_id, dimension, value, expires_at, created_at,
 				previous_placement_json, previous_placement_origin
 			)
-			SELECT lower(hex(randomblob(16))), ?2, ?3, item.value, ?4, ?5,
-				${previous}
+			SELECT lower(hex(randomblob(16))), ?2, 'placement', item.value, ?3, ?4,
+				CASE WHEN base.id IS NULL THEN cur.placement_json ELSE base.previous_placement_json END,
+				CASE WHEN base.id IS NULL THEN cur.placement_origin ELSE base.previous_placement_origin END
 			FROM json_each(?1) AS item
-			WHERE ${input.onlyIfChanged ? 'changes() > 0' : 'true'}
-			ON CONFLICT (credential_id, dimension, value) WHERE ended_at IS NULL
-			DO UPDATE SET expires_at = excluded.expires_at`,
+			JOIN (
+				SELECT placement_json, placement_origin FROM secret_entries
+				WHERE id = ?2 AND deleted_at IS NULL
+				UNION ALL
+				SELECT placement_json, NULL FROM user_integrations
+				WHERE id = ?2 AND deleted_at IS NULL
+			) AS cur
+			LEFT JOIN (
+				SELECT id, previous_placement_json, previous_placement_origin
+				FROM credential_temporary_grants
+				WHERE credential_id = ?2 AND dimension = 'placement'
+					AND ended_at IS NULL AND expires_at > ${dbNowSql}
+				ORDER BY created_at LIMIT 1
+			) AS base ON 1
+			WHERE NOT (
+				(
+					cur.placement_json IS NULL
+					OR (
+						json_valid(cur.placement_json)
+						AND json_type(cur.placement_json, '$.' || item.value) IS NOT NULL
+					)
+				)
+				AND (
+					item.value = 'headers'
+					OR EXISTS (
+						SELECT 1 FROM credential_fill_placement_opt_ins o
+						WHERE o.credential_id = ?2 AND CASE item.value
+							WHEN 'query' THEN o.query WHEN 'path' THEN o.path ELSE o.body
+						END = 1
+					)
+				)
+			)
+			${liveGrantConflictSql}`,
 		)
 		.bind(
 			JSON.stringify([...new Set(input.values)]),
 			input.credentialId,
-			input.dimension,
 			input.temporary.expiresAt,
-			input.at ?? new Date().toISOString(),
+			new Date().toISOString(),
 		)
 }
 
 /**
- * Records temporary hosts or packages after the write that added them. Only
- * values the secret holds now are recorded, so a lost race records nothing.
+ * Records the hosts or packages a list write adds as temporary, in the same
+ * batch as that write. `before` runs first and grants only the values the
+ * stored list does not hold yet, so an item someone else already added stays
+ * permanent. `after` drops those grants again when the write matched no row.
  */
-export async function recordTemporaryListGrants(input: {
+export function temporaryListGrantStatements(input: {
 	db: D1Database
-	credentialId: string
+	kind?: TemporaryGrantCredentialKind
+	credential: string | { bucketId: string; name: string }
 	dimension: 'host' | 'package'
 	values: ReadonlyArray<string>
 	temporary: TemporaryChange
-	kind?: TemporaryGrantCredentialKind
-	/** A connected account's usage mode before the change. */
-	previousUsageMode?: string
 }) {
-	if (input.values.length === 0) return
-	const tables = grantTables[input.kind ?? 'secret']
-	const column = tables[input.dimension]
-	await input.db
-		.prepare(
-			`INSERT INTO credential_temporary_grants (
-				id, credential_id, dimension, value, expires_at, created_at,
-				previous_usage_mode
+	noteTemporaryGrantExpiry(input.db, input.temporary.expiresAt)
+	const kind = input.kind ?? 'secret'
+	const { table } = grantTables[kind]
+	const column = grantTables[kind][input.dimension]
+	const { credential } = input
+	const byName = typeof credential !== 'string'
+	const id = byName
+		? `(SELECT id FROM secret_entries WHERE bucket_id = ?2 AND name = ?6 AND deleted_at IS NULL)`
+		: '?2'
+	const stored = `SELECT s.value FROM ${table} e, json_each(
+			CASE WHEN json_valid(e.${column}) THEN e.${column} ELSE '[]' END
+		) AS s WHERE e.id = ${id} AND e.deleted_at IS NULL`
+	const modes = kind === 'integration' && input.dimension === 'package'
+	const binds = [
+		JSON.stringify([...new Set(input.values)]),
+		typeof credential === 'string' ? credential : credential.bucketId,
+		input.dimension,
+		input.temporary.expiresAt,
+		new Date().toISOString(),
+		...(typeof credential === 'string' ? [] : [credential.name]),
+	]
+	return {
+		before: input.db
+			.prepare(
+				`INSERT INTO credential_temporary_grants (
+					id, credential_id, dimension, value, expires_at, created_at,
+					previous_usage_mode
+				)
+				SELECT lower(hex(randomblob(16))), c.id, ?3, item.value, ?4, ?5, ${
+					// The first temporary package turns the list on, so later ones
+					// carry "any" forward until the last of them expires.
+					modes
+						? `CASE WHEN c.usage_mode = 'any' OR EXISTS (
+							SELECT 1 FROM credential_temporary_grants g
+							WHERE g.credential_id = c.id AND g.dimension = 'package'
+								AND g.ended_at IS NULL AND g.previous_usage_mode = 'any'
+						) THEN 'any' ELSE c.usage_mode END`
+						: 'NULL'
+				}
+				FROM json_each(?1) AS item
+				JOIN ${table} c ON c.id = ${id} AND c.deleted_at IS NULL
+				WHERE ${modes ? `c.usage_mode = 'any' OR ` : ''}item.value NOT IN (${stored})
+				${liveGrantConflictSql}`,
 			)
-			SELECT lower(hex(randomblob(16))), ?2, ?3, item.value, ?4, ?5, ?6
-			FROM json_each(?1) AS item
-			WHERE item.value IN (
-				SELECT stored.value FROM ${tables.table} e,
-					json_each(CASE WHEN json_valid(e.${column}) THEN e.${column} ELSE '[]' END) AS stored
-				WHERE e.id = ?2 AND e.deleted_at IS NULL
+			.bind(...binds),
+		after: input.db
+			.prepare(
+				`DELETE FROM credential_temporary_grants
+				WHERE credential_id = ${id} AND dimension = ?3 AND ended_at IS NULL
+					AND expires_at = ?4 AND created_at = ?5
+					AND value IN (SELECT value FROM json_each(?1))
+					AND value NOT IN (${stored})`,
 			)
-			ON CONFLICT (credential_id, dimension, value) WHERE ended_at IS NULL
-			DO UPDATE SET expires_at = excluded.expires_at`,
-		)
-		.bind(
-			JSON.stringify([...new Set(input.values)]),
-			input.credentialId,
-			input.dimension,
-			input.temporary.expiresAt,
-			new Date().toISOString(),
-			input.previousUsageMode ?? null,
-		)
-		.run()
+			.bind(...binds),
+	}
 }
+
+export type TemporaryGrantStatements = ReturnType<
+	typeof temporaryListGrantStatements
+>
 
 /** Live grants of the given secrets that have not expired, soonest first. */
 export async function listTemporaryGrants(
@@ -281,24 +343,34 @@ export async function listTemporaryGrants(
 /**
  * A secret row as a copy should carry it: without its temporary hosts,
  * packages, and placement parts, so a copy never turns them permanent. A
- * placement part stays when it is the only part left.
+ * placement part stays when it is the only part left. Grants are read before
+ * and after the row, so a grant that starts or expires in between still counts.
  */
 export async function withoutTemporaryItems<
 	Row extends {
-		id: string
 		allowed_hosts: string
 		allowed_packages: string
 		placement_json: string | null
 	},
->(db: D1Database, row: Row): Promise<Row> {
-	const { results } = await db
-		.prepare(
-			`SELECT dimension, value FROM credential_temporary_grants
-			WHERE credential_id = ? AND ended_at IS NULL`,
-		)
-		.bind(row.id)
-		.all<{ dimension: TemporaryGrantDimension; value: string }>()
-	const grants = results ?? []
+>(
+	db: D1Database,
+	credentialId: string,
+	read: () => Promise<Row | null>,
+): Promise<Row | null> {
+	const live = async () =>
+		(
+			await db
+				.prepare(
+					`SELECT dimension, value FROM credential_temporary_grants
+					WHERE credential_id = ? AND ended_at IS NULL`,
+				)
+				.bind(credentialId)
+				.all<{ dimension: TemporaryGrantDimension; value: string }>()
+		).results ?? []
+	const before = await live()
+	const row = await read()
+	if (!row) return row
+	const grants = [...before, ...(await live())]
 	if (grants.length === 0) return row
 	const valuesOf = (dimension: TemporaryGrantDimension) =>
 		new Set(
@@ -342,21 +414,58 @@ export async function withoutTemporaryItems<
 }
 
 /**
- * Placement parts with a live grant, for refusing an edit that would leave a
- * secret with temporary parts only (the expiry could then leave no part).
+ * Refuses a placement that would hold temporary parts only, since their expiry
+ * could leave no part. Returns the parts that expire once `adding` is saved.
  */
-export async function liveTemporaryPlacementParts(
-	db: D1Database,
-	credentialId: string,
-): Promise<Array<string>> {
-	const { results } = await db
+export async function assertPermanentPlacementPart(input: {
+	db: D1Database
+	credentialId: string
+	placement: CredentialFillPlacement | null
+	adding: ReadonlyArray<TemporaryGrantPlacementPart>
+}): Promise<Array<string>> {
+	const { results } = await input.db
 		.prepare(
 			`SELECT value FROM credential_temporary_grants
 			WHERE credential_id = ? AND dimension = 'placement' AND ended_at IS NULL`,
 		)
-		.bind(credentialId)
+		.bind(input.credentialId)
 		.all<{ value: string }>()
-	return (results ?? []).map((row) => row.value)
+	const expiring = new Set([
+		...(results ?? []).map((row) => row.value),
+		...input.adding,
+	])
+	const placement = input.placement ?? everyFillPlacementPart
+	if (
+		expiring.size > 0 &&
+		!temporaryGrantPlacementParts.some(
+			(part) => placement[part] !== undefined && !expiring.has(part),
+		)
+	) {
+		throw new McpCallerError(
+			'Keep at least one request part that does not expire. A temporary part is removed when it expires, and a credential needs one part left.',
+		)
+	}
+	return [...expiring]
+}
+
+/**
+ * Ends placement grants the saver did not know about, in the same batch as
+ * their placement write. A grant that started after they read the credential
+ * must not expire a part they are saving for good.
+ */
+export function endUnknownPlacementGrantsStatement(input: {
+	db: D1Database
+	credentialId: string
+	known: ReadonlyArray<string>
+}) {
+	return input.db
+		.prepare(
+			`UPDATE credential_temporary_grants
+			SET ended_at = ${dbNowSql}, end_reason = 'removed'
+			WHERE credential_id = ?1 AND dimension = 'placement' AND ended_at IS NULL
+				AND value NOT IN (SELECT value FROM json_each(?2))`,
+		)
+		.bind(input.credentialId, JSON.stringify(input.known))
 }
 
 type DueGrantRow = {
@@ -605,18 +714,44 @@ const dueGrantColumns = `id, credential_id, dimension, value, expires_at, COALES
 	WHERE i.id = credential_temporary_grants.credential_id
 ) AS is_integration`
 
+/** The next expiration this isolate knows of, per database. */
+const nextTemporaryGrantExpiry = new WeakMap<D1Database, number>()
+
+function noteTemporaryGrantExpiry(db: D1Database, expiresAt: string) {
+	nextTemporaryGrantExpiry.set(
+		db,
+		Math.min(
+			nextTemporaryGrantExpiry.get(db) ?? Infinity,
+			Date.parse(expiresAt),
+		),
+	)
+}
+
+/**
+ * Makes request-scoped credential caches re-read once a known expiration has
+ * passed. Costs no query: the time comes from the last settlement check.
+ */
+export function dropCachesPastTemporaryGrantExpiry(db: D1Database) {
+	if (Date.now() < (nextTemporaryGrantExpiry.get(db) ?? Infinity)) return
+	nextTemporaryGrantExpiry.delete(db)
+	bumpUsableCredentialsGeneration(db)
+}
+
 /**
  * Whether any grant is due, anywhere. Most reads have nothing due, so this one
  * indexed lookup comes before joining the credential tables.
  */
 async function anyTemporaryGrantDue(db: D1Database) {
-	const due = await db
+	const row = await db
 		.prepare(
-			`SELECT 1 AS due FROM credential_temporary_grants
-			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql} LIMIT 1`,
+			`SELECT MIN(expires_at) <= ${dbNowSql} AS due,
+				MIN(CASE WHEN expires_at > ${dbNowSql} THEN expires_at END) AS next
+			FROM credential_temporary_grants WHERE ended_at IS NULL`,
 		)
-		.first<{ due: number }>()
-	return due !== null
+		.first<{ due: number | null; next: string | null }>()
+	if (row?.next) nextTemporaryGrantExpiry.set(db, Date.parse(row.next))
+	else nextTemporaryGrantExpiry.delete(db)
+	return row?.due === 1
 }
 
 /** Settles the due grants of the given secrets. Returns how many were due. */
@@ -645,50 +780,60 @@ export async function settleExpiredTemporaryGrants(
 	return settled
 }
 
+/** Settles every due grant `where` selects, a page at a time. */
+async function settleEveryDueGrant(
+	db: D1Database,
+	where: string,
+	bind: string,
+) {
+	if (!(await anyTemporaryGrantDue(db))) return 0
+	let settled = 0
+	for (;;) {
+		const { results } = await db
+			.prepare(
+				`SELECT ${dueGrantColumns} FROM credential_temporary_grants
+				WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
+					AND credential_id IN (${where})
+				LIMIT 200`,
+			)
+			.bind(bind)
+			.all<DueGrantRow>()
+		const due = results ?? []
+		settled += await settleDueGrants(db, due)
+		if (due.length < 200) return settled
+	}
+}
+
 /** Settles the due grants of every secret in one bucket, before a list write. */
-export async function settleExpiredTemporaryGrantsInBucket(
+export function settleExpiredTemporaryGrantsInBucket(
 	db: D1Database,
 	bucketId: string,
 ) {
-	if (!(await anyTemporaryGrantDue(db))) return 0
-	const { results } = await db
-		.prepare(
-			`SELECT ${dueGrantColumns} FROM credential_temporary_grants
-			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
-				AND credential_id IN (SELECT id FROM secret_entries WHERE bucket_id = ? AND deleted_at IS NULL)
-			LIMIT 200`,
-		)
-		.bind(bucketId)
-		.all<DueGrantRow>()
-	return await settleDueGrants(db, results ?? [])
+	return settleEveryDueGrant(
+		db,
+		`SELECT id FROM secret_entries WHERE bucket_id = ?1 AND deleted_at IS NULL`,
+		bucketId,
+	)
 }
 
 /**
  * Settles an org's due grants. For reads that do not go through the secret
  * repo, such as credential lists and copies.
  */
-export async function settleExpiredTemporaryGrantsForOrg(
+export function settleExpiredTemporaryGrantsForOrg(
 	db: D1Database,
 	orgId: string,
 ) {
-	if (!(await anyTemporaryGrantDue(db))) return 0
-	const { results } = await db
-		.prepare(
-			`SELECT ${dueGrantColumns} FROM credential_temporary_grants
-			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql}
-				AND credential_id IN (
-					SELECT e.id FROM secret_entries e
-					JOIN secret_buckets b ON b.id = e.bucket_id
-					WHERE b.user_id = ?1 AND e.deleted_at IS NULL AND b.deleted_at IS NULL
-					UNION ALL
-					SELECT i.id FROM user_integrations i
-					WHERE i.user_id = ?1 AND i.deleted_at IS NULL
-				)
-			LIMIT 200`,
-		)
-		.bind(orgId)
-		.all<DueGrantRow>()
-	return await settleDueGrants(db, results ?? [])
+	return settleEveryDueGrant(
+		db,
+		`SELECT e.id FROM secret_entries e
+		JOIN secret_buckets b ON b.id = e.bucket_id
+		WHERE b.user_id = ?1 AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+		UNION ALL
+		SELECT i.id FROM user_integrations i
+		WHERE i.user_id = ?1 AND i.deleted_at IS NULL`,
+		orgId,
+	)
 }
 
 /** The scheduled sweep: settles due grants across every org, oldest first. */

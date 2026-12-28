@@ -30,7 +30,8 @@ import {
 	addedPlacementParts,
 	parseTemporaryExpiresAt,
 	settleExpiredTemporaryGrants,
-	temporaryGrantInsertStatement,
+	assertPermanentPlacementPart,
+	temporaryPlacementGrantStatement,
 } from '#worker/credentials/temporary-grants.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
@@ -235,11 +236,16 @@ export async function setCredentialPlacement(input: {
 					})
 				: []
 			if (temporary && temporaryParts.length > 0) {
+				await assertPermanentPlacementPart({
+					db: input.env.APP_DB,
+					credentialId: credential.id,
+					placement: before.placement,
+					adding: temporaryParts,
+				})
 				await input.env.APP_DB.batch([
-					temporaryGrantInsertStatement({
+					temporaryPlacementGrantStatement({
 						db: input.env.APP_DB,
 						credentialId: credential.id,
-						dimension: 'placement',
 						values: temporaryParts,
 						temporary,
 					}),

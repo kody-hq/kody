@@ -188,9 +188,11 @@ async function readCopyableSecret(
 	id: string,
 ) {
 	const now = new Date().toISOString()
-	const row = await db
-		.prepare(
-			`SELECT e.id, e.name, e.description, e.kind, e.provider, e.config_json,
+	// A copy never carries a temporary host, package, or placement part.
+	return await withoutTemporaryItems(db, id, () =>
+		db
+			.prepare(
+				`SELECT e.id, e.name, e.description, e.kind, e.provider, e.config_json,
 		        e.inject_json, e.encrypted_value, e.expires_at, e.placement_json,
 		        e.allowed_hosts, e.allowed_packages, b.scope, b.binding_key,
 		        CASE WHEN e.kind = 'login' AND json_valid(e.config_json)
@@ -201,11 +203,10 @@ async function readCopyableSecret(
 		   AND b.deleted_at IS NULL AND e.deleted_at IS NULL
 		   AND (e.expires_at IS NULL OR e.expires_at > ?)
 		   AND (b.expires_at IS NULL OR b.expires_at > ?)`,
-		)
-		.bind(ownerId, id, now, now)
-		.first<StoredRow>()
-	// A copy never carries a temporary host, package, or placement part.
-	return row ? await withoutTemporaryItems(db, row) : row
+			)
+			.bind(ownerId, id, now, now)
+			.first<StoredRow>(),
+	)
 }
 
 async function planCredentialCopy(

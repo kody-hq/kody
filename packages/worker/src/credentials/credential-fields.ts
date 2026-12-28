@@ -40,12 +40,13 @@ import {
 } from './fill-placement-opt-ins.ts'
 import {
 	addedPlacementParts,
-	liveTemporaryPlacementParts,
+	assertPermanentPlacementPart,
+	endUnknownPlacementGrantsStatement,
+	everyFillPlacementPart,
 	settleExpiredTemporaryGrants,
 	type TemporaryChange,
 	type TemporaryGrantPlacementPart,
-	temporaryGrantInsertStatement,
-	temporaryGrantPlacementParts,
+	temporaryPlacementGrantStatement,
 } from './temporary-grants.ts'
 import { loginExchangeSchema } from './login-resolver.ts'
 import {
@@ -379,7 +380,10 @@ export async function updateCredentialFields(input: {
 	const placement =
 		input.update.placement === undefined
 			? before.placement
-			: input.update.placement
+			: // Null means every part. Spell them out so the added ones can expire.
+				input.temporary && input.update.placement === null
+				? everyFillPlacementPart
+				: input.update.placement
 	if (
 		credential.kind !== 'secret' &&
 		credential.kind !== 'vault' &&
@@ -425,6 +429,7 @@ export async function updateCredentialFields(input: {
 				: input.ownerOptIn
 			: null
 	let temporaryParts: Array<TemporaryGrantPlacementPart> = []
+	let knownTemporaryParts: Array<string> | null = null
 	if (setsPlacement && takesTemporary) {
 		if (input.temporary) {
 			const beforeOptIn = await readFillPlacementOptIn(input.db, credential.id)
@@ -435,20 +440,12 @@ export async function updateCredentialFields(input: {
 				afterOptIn: ownerOptIn ?? beforeOptIn,
 			})
 		}
-		if (placement !== null) {
-			const expiring = new Set([
-				...(await liveTemporaryPlacementParts(input.db, credential.id)),
-				...temporaryParts,
-			])
-			const kept = temporaryGrantPlacementParts.filter(
-				(part) => placement[part] !== undefined && !expiring.has(part),
-			)
-			if (expiring.size > 0 && kept.length === 0) {
-				throw new McpCallerError(
-					'Keep at least one request part that does not expire. A temporary part is removed when it expires, and a credential needs one part left.',
-				)
-			}
-		}
+		knownTemporaryParts = await assertPermanentPlacementPart({
+			db: input.db,
+			credentialId: credential.id,
+			placement,
+			adding: temporaryParts,
+		})
 	} else if (input.temporary) {
 		throw new McpCallerError(
 			'Only a Key or a connected account can take a temporary placement change.',
@@ -477,13 +474,21 @@ export async function updateCredentialFields(input: {
 		appDb: input.db,
 		audit: input.audit,
 		statements: [
-			// First, so the grant records the placement stored before the change.
-			...(input.temporary && temporaryParts.length > 0
+			...(knownTemporaryParts
 				? [
-						temporaryGrantInsertStatement({
+						endUnknownPlacementGrantsStatement({
 							db: input.db,
 							credentialId: credential.id,
-							dimension: 'placement',
+							known: knownTemporaryParts,
+						}),
+					]
+				: []),
+			// Before the write, so the grant records the placement it changes.
+			...(input.temporary && temporaryParts.length > 0
+				? [
+						temporaryPlacementGrantStatement({
+							db: input.db,
+							credentialId: credential.id,
 							values: temporaryParts,
 							temporary: input.temporary,
 						}),
