@@ -9,7 +9,11 @@ import {
 	currentInputs,
 	trustedOrigin,
 } from './prepare.ts'
-import { findQueuePrStamp, treeStampDescription } from './tested-tree.ts'
+import {
+	findQueuePrStamp,
+	stampContext,
+	treeStampDescription,
+} from './tested-tree.ts'
 
 export const repository = 'kody-hq/kody'
 const run = promisify(execFile)
@@ -31,6 +35,7 @@ type Pull = {
 	baseRefName: string
 	headRefOid: string
 	mergeStateStatus: string
+	mergeable?: string
 	reviewDecision: string
 	reviews: Array<{
 		author: { login: string } | null
@@ -39,13 +44,17 @@ type Pull = {
 	}>
 	statusCheckRollup: Array<{
 		name?: string
+		workflowName?: string
+		detailsUrl?: string
+		context?: string
+		targetUrl?: string
 		status?: string
 		state?: string
 		conclusion?: string
 	}>
 }
 const fields =
-	'state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeStateStatus,reviewDecision,reviews,statusCheckRollup'
+	'state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeStateStatus,mergeable,reviewDecision,reviews,statusCheckRollup'
 async function pull(pr: number) {
 	// The PR's baseRefOid can stay on an earlier commit even after GitHub
 	// rebuilds the test merge. Compare the projection to the live main ref.
@@ -132,10 +141,42 @@ export async function productionActivity(read = readProductionDeployments) {
 	return JSON.stringify([totalCount, statuses])
 }
 
+// Validate only runs the fallback when the primary never got a runner.
+// GitHub still reports CANCELLED on the primary and UNSTABLE on the PR.
+function coveredByMacFallback(
+	pr: Pull,
+	primary: Pull['statusCheckRollup'][number],
+	run: string,
+) {
+	function inRun(job: typeof primary) {
+		const url = URL.parse(job.detailsUrl ?? '')
+		const id = url?.pathname.match(/\/job\/(\d+)$/)?.[1]
+		return (
+			job.workflowName === '✅ Validate' &&
+			job.status === 'COMPLETED' &&
+			id !== undefined &&
+			job.detailsUrl === `${run}/job/${id}`
+		)
+	}
+	const passed = (name: string) =>
+		pr.statusCheckRollup.some(
+			(job) => job.name === name && job.conclusion === 'SUCCESS' && inRun(job),
+		)
+	return (
+		pr.mergeable === 'MERGEABLE' &&
+		primary.name === '🖥️ Host commands (macOS)' &&
+		primary.conclusion === 'CANCELLED' &&
+		inRun(primary) &&
+		passed('🖥️ Host commands (macOS fallback)') &&
+		passed('✅ Validate')
+	)
+}
+
 export function reviewState(
 	pr: Pull & { mainSha: string },
 	expected: { head: string; base: string },
 	highRisk: boolean,
+	stampedRun?: string,
 ) {
 	if (
 		pr.state !== 'OPEN' ||
@@ -160,17 +201,22 @@ export function reviewState(
 		if (kent?.state !== 'APPROVED' || kent.commit?.oid !== expected.head)
 			return 'Kent needs to approve this head.'
 	}
+	const outstanding = pr.statusCheckRollup.filter((check) =>
+		check.status
+			? check.status !== 'COMPLETED' ||
+				!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(check.conclusion ?? '')
+			: check.state !== 'SUCCESS',
+	)
+	if (
+		(pr.mergeStateStatus === 'CLEAN' || pr.mergeStateStatus === 'UNSTABLE') &&
+		outstanding.length === 1 &&
+		stampedRun &&
+		coveredByMacFallback(pr, outstanding[0]!, stampedRun)
+	)
+		return null
 	if (pr.mergeStateStatus !== 'CLEAN')
 		return 'GitHub merge state is ' + pr.mergeStateStatus + '.'
-	if (
-		!pr.statusCheckRollup.length ||
-		pr.statusCheckRollup.some((check) =>
-			check.status
-				? check.status !== 'COMPLETED' ||
-					!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(check.conclusion ?? '')
-				: check.state !== 'SUCCESS',
-		)
-	)
+	if (!pr.statusCheckRollup.length || outstanding.length)
 		return 'GitHub checks are pending or failed.'
 	return null
 }
@@ -189,7 +235,12 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		...inputs,
 	})
 	const before = await pull(pr)
-	const reason = reviewState(before, inputs, highRisk)
+	// The advertised run is only a candidate. Recheck against the trusted
+	// exact-tree stamp, passing gate and release archive before returning ready.
+	const candidate = before.statusCheckRollup.find(
+		(check) => check.context === stampContext && check.state === 'SUCCESS',
+	)?.targetUrl
+	const reason = reviewState(before, inputs, highRisk, candidate)
 	if (reason) return blocked(reason)
 	using temporary = mkdtempDisposableSync(join(tmpdir(), 'kody-readiness-'))
 	const directory = join(temporary.path, 'source')
@@ -236,7 +287,7 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	const [after, freeze] = await Promise.all([pull(pr), frozen()])
 	assertCurrent(cwd, inputs)
 	if (freeze) return blocked('Production merges are frozen.')
-	const changed = reviewState(after, inputs, highRisk)
+	const changed = reviewState(after, inputs, highRisk, stamp.runUrl)
 	if (changed) return blocked(changed)
 	return {
 		state: 'Ready to ship' as const,

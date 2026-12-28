@@ -321,8 +321,8 @@ test('production activity distinguishes completed attempts and rejects incomplet
 	).rejects.toThrow('deployment history')
 })
 
-test('readiness uses the live main ref and requires approval on the exact PR head', () => {
-	const pr = {
+function approvedPull() {
+	return {
 		state: 'OPEN',
 		isDraft: false,
 		isCrossRepository: false,
@@ -342,6 +342,10 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 		],
 		statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
 	}
+}
+
+test('readiness uses the live main ref and requires approval on the exact PR head', () => {
+	const pr = approvedPull()
 	expect(reviewState(pr, { head, base }, true)).toBeNull()
 	expect(reviewState({ ...pr, reviews: [] }, { head, base }, false)).toBeNull()
 	expect(reviewState({ ...pr, reviews: [] }, { head, base }, true)).toContain(
@@ -359,6 +363,67 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 		expect(
 			reviewState({ ...pr, ...override }, { head, base }, false),
 		).toBeTruthy()
+})
+
+test('only a successful Mac fallback and gate on the stamped run cover an abandoned job', () => {
+	const run = `https://github.com/${repository}/actions/runs/42`
+	const job = (name: string, id: number, conclusion = 'SUCCESS') => ({
+		workflowName: '✅ Validate',
+		name,
+		detailsUrl: `${run}/job/${id}`,
+		status: 'COMPLETED',
+		conclusion,
+	})
+	const primary = job('🖥️ Host commands (macOS)', 1, 'CANCELLED')
+	const fallback = job('🖥️ Host commands (macOS fallback)', 2)
+	const gate = job('✅ Validate', 3)
+	const pr = {
+		...approvedPull(),
+		mergeStateStatus: 'UNSTABLE',
+		mergeable: 'MERGEABLE',
+		statusCheckRollup: [primary, fallback, gate],
+	}
+	const expected = { head, base }
+	expect(reviewState(pr, expected, true, run)).toBeNull()
+	expect(
+		reviewState({ ...pr, mergeStateStatus: 'CLEAN' }, expected, true, run),
+	).toBeNull()
+	expect(reviewState(pr, expected, true)).toBeTruthy()
+	expect(reviewState(pr, expected, true, run + '1')).toBeTruthy()
+	for (const override of [
+		{ reviews: [] },
+		{ mergeable: 'UNKNOWN' },
+		{ mergeStateStatus: 'BLOCKED' },
+		{ mergeStateStatus: 'DIRTY' },
+		{ statusCheckRollup: [primary, gate] },
+		{ statusCheckRollup: [primary, fallback] },
+		{ statusCheckRollup: [fallback, gate] },
+		{ statusCheckRollup: [...pr.statusCheckRollup, { state: 'FAILURE' }] },
+		{ statusCheckRollup: [...pr.statusCheckRollup, { status: 'QUEUED' }] },
+		{ statusCheckRollup: [...pr.statusCheckRollup, primary] },
+	]) {
+		expect(
+			reviewState({ ...pr, ...override }, expected, true, run),
+		).toBeTruthy()
+	}
+	for (const check of pr.statusCheckRollup) {
+		for (const change of [
+			{ detailsUrl: `${run}1/job/4` },
+			{ detailsUrl: `${run}/job/4/logs` },
+			{ workflowName: 'Desktop binaries' },
+			{ conclusion: 'FAILURE' },
+			{ conclusion: 'SKIPPED' },
+			{ status: 'IN_PROGRESS' },
+			{ name: 'mac arm64' },
+		]) {
+			const statusCheckRollup = pr.statusCheckRollup.map((entry) =>
+				entry === check ? { ...entry, ...change } : entry,
+			)
+			expect(
+				reviewState({ ...pr, statusCheckRollup }, expected, true, run),
+			).toBeTruthy()
+		}
+	}
 })
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString()

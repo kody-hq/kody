@@ -87,11 +87,17 @@ event time after a restart. Record failures too.
 On each GitHub update, sync and continue the existing run. A ready result
 requires the exact projected tree, trusted CI run and archive, current reviews,
 migration prefixes and no freeze. For high risk the fast path requires Kent's
-approval of the exact head. Right before an authorized merge, fetch main and use
-`reserve` with the same arguments as `ready`. The reservation covers the final
-check and merge for up to 45 seconds on this machine. GitHub remains
-authoritative. Save the returned `reservedUntil` as `reserved_until`. Release
-that reservation in a finally block with
+approval of the exact head.
+
+If GitHub never assigns a Mac runner, it marks the host commands job cancelled.
+The Mac fallback and Validate must both pass on the same run that stamped the
+tree. Other cancelled or pending checks still block the merge.
+
+Right before an authorized merge, fetch main and use `reserve` with the same
+arguments as `ready`. The reservation covers the final check and merge for up to
+45 seconds on this machine. GitHub remains authoritative. Save the returned
+`reservedUntil` as `reserved_until`. Release that reservation in a finally block
+with
 `pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
 a different agent merged, refresh the combination.
 
