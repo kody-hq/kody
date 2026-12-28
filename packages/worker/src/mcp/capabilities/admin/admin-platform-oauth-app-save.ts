@@ -74,7 +74,7 @@ const inputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				'Confidential built-ins only. Optional JSON body credentials, same-origin refresh and RFC 7009 revocation. Omit to retain, null to clear.',
+				'Confidential built-ins only. Optional exact scope checks with PKCE, JSON body credentials, same-origin refresh and RFC 7009 revocation. Omit to retain, null to clear.',
 			),
 		scopeSeparator: z.string().min(1).nullable().optional(),
 		extraAuthorizeParams: z.record(z.string(), z.string()).optional(),
