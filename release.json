@@ -1,15 +1,15 @@
 {
-	"commit": "7051ed50d3efb35525b7030c7547090168902281",
-	"tree": "f4a9101a92e2af6dee8a3f80d7df44bbb1ec1d7f",
-	"recordedAt": "2026-12-28T22:26:06.491Z",
-	"runId": "52396980693",
+	"commit": "317e089f9efb439f98879ba3a9d23a589c3b99b3",
+	"tree": "99ad1d81954992965f2c5792cfbe0600b6f6769d",
+	"recordedAt": "2026-12-28T23:40:23.615Z",
+	"runId": "52408322968",
 	"versions": {
-		"platform": "e8d5991f-97cb-49eb-89b5-43dcef88ac68",
-		"runtime": "31749f41-9f41-433e-9877-afc0309c197c",
-		"origin": "16b16a27-3412-41a5-8ce3-7badb77b8bc2"
+		"platform": "ad7b5237-2227-46d3-abe0-14200c8cf836",
+		"runtime": "fccfb0a7-29a7-43ad-9425-81de9469a29f",
+		"origin": "66d8834c-339d-435f-87c3-378af49f9188"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "a8ab3e3d106307b2824f6c54f06e31e20fede8a0:0545-saved-package-app-ids.sql",
+		"packages/worker/migrations": "9ed87a8fa0934c6dda6fd595e04e5de94f67db5a:0552-oauth-refresh-uncertainty.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
