@@ -849,3 +849,22 @@ test('accepts regex literals starting an unbraced for-await-of body', async () =
 		}),
 	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
 })
+
+test('rejects modules with unbalanced braces, parentheses, or brackets', async () => {
+	for (const source of [
+		'export default function f() {\n',
+		'export default (1 + 2;\n',
+		'export default [1, 2;\n',
+		'export default 1; }\n',
+	]) {
+		const uploaded = await uploadedTarget({ 'index.js': source })
+		await expect(
+			verifyUploadedTargetModules({
+				uploaded,
+				modules: { 'index.js': source },
+				ownPackageId: 'pkg-1',
+				linkedImports: new Map(),
+			}),
+		).rejects.toThrow(/does not parse as a module/)
+	}
+})

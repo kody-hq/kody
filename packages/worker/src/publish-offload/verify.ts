@@ -357,9 +357,30 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 	}) as ReturnType<typeof tokenizeJavaScript> & { exprAllowed?: boolean }
 	let forAwaitStage: 0 | 1 | 2 = 0
 	let forAwaitParenDepth = 0
+	let braceDepth = 0
+	let parenDepth = 0
+	let bracketDepth = 0
 	const readRawToken = (): JsToken => {
 		const tok = lexer.getToken() as JsToken
 		const lbl = tok.type.label
+		if (lbl === '{' || lbl === '${') braceDepth += 1
+		else if (lbl === '}') {
+			braceDepth -= 1
+			if (braceDepth < 0) fail(`${label} does not parse as a module.`)
+		} else if (lbl === '(') parenDepth += 1
+		else if (lbl === ')') {
+			parenDepth -= 1
+			if (parenDepth < 0) fail(`${label} does not parse as a module.`)
+		} else if (lbl === '[') bracketDepth += 1
+		else if (lbl === ']') {
+			bracketDepth -= 1
+			if (bracketDepth < 0) fail(`${label} does not parse as a module.`)
+		} else if (
+			lbl === 'eof' &&
+			(braceDepth !== 0 || parenDepth !== 0 || bracketDepth !== 0)
+		) {
+			fail(`${label} does not parse as a module.`)
+		}
 		if (forAwaitParenDepth > 0) {
 			if (lbl === '(') forAwaitParenDepth += 1
 			else if (lbl === ')') {
