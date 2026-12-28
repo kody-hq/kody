@@ -2125,7 +2125,7 @@
 				"(input: { runId: string; parentRunRecord: RunRecordHandle; }): Promise<{ attached: boolean; }> /* resolves: packages/worker/src/run-records/types.ts:RunRecordHandle */"
 			],
 			"authorizeRunCall": [
-				"(input: { runId: string; signature: EcpHttpSignature; method: string; pathAndQuery: string; bodySha256: string; }): Promise<{ ok: true; lease: ExecutionContextLease; sessionMs: number; } | { ok: false; code: \"revoked\" | \"bad_signature\" | \"clock_skew\" | \"replay\"; } | { ok: false; code: \"lease_ended\"; normalCompletion: boolean; owner?: HopDiagnosticOwner; }> /* resolves: packages/worker/src/execution-contexts/session-do.ts:ExecutionContextLease, packages/worker/src/execution-contexts/hop-diagnostic.ts:HopDiagnosticOwner, packages/shared/src/execution-context-protocol/http-signature.ts:EcpHttpSignature */"
+				"(input: { runId: string; signature: EcpHttpSignature; method: string; pathAndQuery: string; bodySha256: string; }): Promise<{ ok: true; lease: ExecutionContextLease; sessionMs: number; } | { ok: false; code: \"revoked\" | \"bad_signature\" | \"clock_skew\" | \"replay\"; } | { ok: false; code: \"lease_ended\"; normalCompletion: boolean; leaseRun: LeaseRunDiagnostic; owner?: HopDiagnosticOwner; }> /* resolves: packages/worker/src/execution-contexts/session-do.ts:ExecutionContextLease, packages/worker/src/execution-contexts/hop-diagnostic.ts:LeaseRunDiagnostic, packages/worker/src/execution-contexts/hop-diagnostic.ts:HopDiagnosticOwner, packages/shared/src/execution-context-protocol/http-signature.ts:EcpHttpSignature */"
 			],
 			"awaitResult": [
 				"(input: { runId: string; waitMs: number; }): Promise<{ state: \"pending\"; } | { state: \"succeeded\" | \"failed\"; result: ExecutionContextRunResult; } | { state: \"cancelled\"; reason: string | null; timing?: ExecutionContextRunTiming; } | { state: \"lost\"; mayHaveStarted: boolean; } | { state: \"unknown\"; }> /* resolves: packages/worker/src/execution-contexts/session-do.ts:ExecutionContextRunResult, packages/worker/src/execution-contexts/run-timing.ts:ExecutionContextRunTiming */"
@@ -3136,6 +3136,9 @@
 		],
 		"packages/worker/src/execution-contexts/hop-diagnostic.ts:HopDiagnosticOwner": [
 			"export type HopDiagnosticOwner = {\n    runId: string;\n    orgId: string;\n    requesterId: string;\n};"
+		],
+		"packages/worker/src/execution-contexts/hop-diagnostic.ts:LeaseRunDiagnostic": [
+			"export type LeaseRunDiagnostic = {\n    rowMissing: boolean;\n    outcome: string | null;\n    cancelReason: string | null;\n    failureReason: string | null;\n    endedAt: string | null;\n    deadline: string | null;\n    msSinceEndedAt: number | null;\n};"
 		],
 		"packages/worker/src/execution-contexts/routing.ts:ExecuteRoutingArgs": [
 			"export type ExecuteRoutingArgs = {\n    context?: string;\n    fallback?: 'chain';\n    requires?: Array<ExecuteRequirement>;\n    chain?: Array<string>;\n}; /* resolves: packages/worker/src/execution-contexts/chain-rules.ts:ExecuteRequirement */"

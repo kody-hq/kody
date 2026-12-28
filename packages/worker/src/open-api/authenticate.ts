@@ -68,7 +68,10 @@ import {
 	sha256Base64Url,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
-import type { HopDiagnosticBinding } from '#worker/execution-contexts/hop-diagnostic.ts'
+import type {
+	HopDiagnosticBinding,
+	LeaseRunDiagnostic,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
 import { isOperatorContextRun } from '#worker/execution-contexts/credential-grant.ts'
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
@@ -711,6 +714,9 @@ function classifyLeaseValidationError(
 	}
 }
 
+const reportedEndedRunLimit = 512
+const reportedEndedRuns = new Set<string>()
+
 function reportExecutionContextHopLeaseRejection(input: {
 	reason: string
 	message: string
@@ -718,7 +724,16 @@ function reportExecutionContextHopLeaseRejection(input: {
 	ecid?: string
 	path: string
 	cause?: unknown
+	leaseRun?: LeaseRunDiagnostic
 }) {
+	if (input.reason === 'lease_ended') {
+		if (reportedEndedRuns.has(input.runId)) return
+		reportedEndedRuns.add(input.runId)
+		if (reportedEndedRuns.size > reportedEndedRunLimit) {
+			const oldest = reportedEndedRuns.values().next().value
+			if (oldest !== undefined) reportedEndedRuns.delete(oldest)
+		}
+	}
 	const rawCause =
 		input.cause instanceof Error
 			? input.cause.message
@@ -733,12 +748,25 @@ function reportExecutionContextHopLeaseRejection(input: {
 	Sentry.withScope((scope) => {
 		scope.setTag('execution_context_hop_rejection', input.reason)
 		if (input.ecid) scope.setTag('execution_context_id', input.ecid)
+		if (input.leaseRun) {
+			scope.setTag('execution_context_run_missing', input.leaseRun.rowMissing)
+			if (input.leaseRun.outcome) {
+				scope.setTag('execution_context_run_outcome', input.leaseRun.outcome)
+			}
+			if (input.leaseRun.failureReason) {
+				scope.setTag(
+					'execution_context_run_failure_reason',
+					input.leaseRun.failureReason,
+				)
+			}
+		}
 		scope.setContext('execution_context_hop', {
 			ecid: input.ecid ?? null,
 			runId: input.runId,
 			path: input.path,
 			reason: input.reason,
 			rawCause,
+			...input.leaseRun,
 		})
 		Sentry.captureException(sentryError)
 	})
@@ -840,14 +868,21 @@ async function authenticateWithExecutionContextLease(input: {
 		})
 	}
 	if (!verdict.ok) {
-		if (
-			verdict.code === 'lease_ended' &&
-			verdict.owner?.runId === input.runId
-		) {
-			input.onHopDiagnostic?.({
-				owner: verdict.owner,
-				leaseRejection: verdict.code,
-			})
+		if (verdict.code === 'lease_ended') {
+			if (verdict.owner?.runId === input.runId && input.onHopDiagnostic) {
+				input.onHopDiagnostic({
+					owner: verdict.owner,
+					leaseRejection: verdict.code,
+					leaseRun: verdict.leaseRun,
+				})
+			} else {
+				console.info({
+					event: 'execution_context_hop_lease_ended',
+					runId: input.runId,
+					executionContextId: signature.ec,
+					leaseRun: verdict.leaseRun,
+				})
+			}
 		}
 		const message = leaseRejectionMessage(verdict.code)
 		if (verdict.code === 'clock_skew') {
@@ -865,6 +900,7 @@ async function authenticateWithExecutionContextLease(input: {
 				runId: input.runId,
 				ecid: signature.ec,
 				path: url.pathname,
+				...(verdict.code === 'lease_ended' && { leaseRun: verdict.leaseRun }),
 			})
 		}
 		throw leaseDenied(message)
