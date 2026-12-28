@@ -118,6 +118,20 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 			!normalizedStorageId.startsWith(previewStoragePrefix) &&
 			normalizedStorageId.startsWith(`${packageId}:`)
 		) {
+			// `${packageId}:app:…` is an app's private bucket. Only the serving
+			// app's own bucket is in reach, so a sibling app cannot name it here.
+			if (
+				normalizedStorageId.startsWith(`${packageId}:app:`) &&
+				normalizedStorageId !==
+					buildPackageAppStorageId(
+						packageId,
+						this.ctx.props.appId ?? packageAppDefaultId,
+					)
+			) {
+				throw new Error(
+					`Package app storage id "${normalizedStorageId}" is another app's private bucket.`,
+				)
+			}
 			return normalizedStorageId
 		}
 		throw new Error(

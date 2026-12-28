@@ -488,3 +488,25 @@ test('one app declaring a capability does not cover another app calling it', asy
 		{ kind: 'undeclared', path: 'src/portal.ts', names: ['secretList'] },
 	])
 })
+
+test('one app declaring a capability does not cover another app calling it', async () => {
+	const call =
+		"import { kody } from 'kody:runtime'\nexport default { fetch: async () => { await kody.secretList({}); return new Response('ok') } }\n"
+	const kody = {
+		app: {
+			default: { entry: 'src/default.ts', capabilities: ['secretList'] },
+			admin: { entry: 'src/admin.ts' },
+		},
+	}
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: { ...kodyManifest(kody), name: '@example/helper' },
+		sourceFiles: {
+			'package.json': manifestFiles(kody),
+			'src/default.ts': call,
+			'src/admin.ts': call,
+		},
+	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: false })
+	expect(check?.message).toContain('`src/admin.ts` calls `secretList`')
+	expect(check?.message).not.toContain('src/default.ts')
+})

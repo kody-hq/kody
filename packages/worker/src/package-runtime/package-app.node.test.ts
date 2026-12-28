@@ -8,7 +8,10 @@ import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
 import * as packageAppPublicUrl from '#worker/package-app-public-url.ts'
-import { buildPackageStorageId } from '#worker/storage-ids.ts'
+import {
+	buildPackageAppStorageId,
+	buildPackageStorageId,
+} from '#worker/storage-ids.ts'
 import {
 	createPackageStorageAccessDeniedMessage,
 	createPackageStorageOwnerOnlyMessage,
@@ -261,6 +264,7 @@ test('the package app RPC entrypoint exposes only the allowlisted dispatcher and
 function createPackageAppRuntimeBridgeForTest(input?: {
 	packageStorageGrantIds?: Array<string>
 	credentialClientBinding?: string
+	appId?: string
 }) {
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const bridge = new PackageAppRuntimeBridge(
@@ -274,6 +278,7 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 				displayName: 'User',
 				packageId: 'package-1',
 				kodyId: 'example',
+				...(input?.appId ? { appId: input.appId } : {}),
 				sourceId: 'source-1',
 				publishedCommit: 'commit-1',
 				packageStorageGrantIds: input?.packageStorageGrantIds ?? ['package-1'],
@@ -1374,6 +1379,35 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 		bridge.storageGet({ storageId: '   ', key: 'x' }),
 	).rejects.toThrow('Package app storage requires a non-empty storage id.')
 	expect(getStorageRunner).toHaveBeenCalledTimes(2)
+})
+
+test('raw storage reaches the serving app private bucket but never a sibling app bucket', async () => {
+	const { bridge } = createPackageAppRuntimeBridgeForTest({ appId: 'admin' })
+	const getValue = vi.fn(async () => ({ value: 'own' }))
+	const getStorageRunner = vi
+		.spyOn(
+			bridge as unknown as {
+				getStorageRunner: (storageId: string) => unknown
+			},
+			'getStorageRunner',
+		)
+		.mockImplementation((storageId: string) => ({ storageId, getValue }))
+
+	await expect(
+		bridge.storageGet({
+			storageId: buildPackageAppStorageId('package-1', 'admin'),
+			key: 'x',
+		}),
+	).resolves.toEqual({ value: 'own' })
+	for (const sibling of ['default', 'board']) {
+		await expect(
+			bridge.storageGet({
+				storageId: buildPackageAppStorageId('package-1', sibling),
+				key: 'x',
+			}),
+		).rejects.toThrow("another app's private bucket")
+	}
+	expect(getStorageRunner).toHaveBeenCalledTimes(1)
 })
 
 test('buildPackageAppWorker mints request-bound loopback bindings on every loader callback, never from the cached build', async () => {

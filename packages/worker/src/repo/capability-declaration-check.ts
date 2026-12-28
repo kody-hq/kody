@@ -283,7 +283,7 @@ function formatFinding(
 	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time or uses unsupported MCP call syntax, so these calls were not verified.${mcpSyntax}`
 }
 
-export async function buildCapabilityDeclarationCheck(input: {
+type CapabilityDeclarationCheckInput = {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	/** Without one (offline checks) only the package's own modules are read. */
@@ -292,7 +292,12 @@ export async function buildCapabilityDeclarationCheck(input: {
 	enforceAppCapabilities?: boolean
 	closureBudgetMs?: number
 	importNodesCache?: ModuleImportNodesCache
-}) {
+}
+
+/** One app's findings, judged against that app's own declaration. */
+async function collectAppCapabilityDeclarationFindings(
+	input: CapabilityDeclarationCheckInput,
+) {
 	const importNodesCache = input.importNodesCache ?? new Map()
 	let findings = await findCapabilityDeclarationGaps({
 		...input,
@@ -370,6 +375,43 @@ export async function buildCapabilityDeclarationCheck(input: {
 			clearTimeout(timer)
 		}
 	}
+	return { findings, complete, isApp, enforceAppCapabilities }
+}
+
+export async function buildCapabilityDeclarationCheck(
+	input: CapabilityDeclarationCheckInput,
+) {
+	const importNodesCache = input.importNodesCache ?? new Map()
+	const views = listAuthoredPackageAppViews(input.manifest)
+	// Each app is checked on its own, closure included, so one app's
+	// declaration never covers another app's call.
+	const results = await Promise.all(
+		(views.length > 1
+			? views.map((view) => ({
+					...input.manifest,
+					kody: view.manifest.kody,
+				}))
+			: [input.manifest]
+		).map((manifest) =>
+			collectAppCapabilityDeclarationFindings({
+				...input,
+				manifest,
+				importNodesCache,
+			}),
+		),
+	)
+	const findings = [
+		...new Map(
+			results
+				.flatMap((result) => result.findings)
+				.map((finding) => [JSON.stringify(finding), finding]),
+		).values(),
+	]
+	const complete = results.every((result) => result.complete)
+	const isApp = results.some((result) => result.isApp)
+	const enforceAppCapabilities = results.some(
+		(result) => result.enforceAppCapabilities,
+	)
 	if (findings.length === 0) return null
 	const failed =
 		enforceAppCapabilities &&
