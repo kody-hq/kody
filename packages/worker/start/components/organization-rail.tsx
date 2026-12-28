@@ -308,10 +308,10 @@ function rank(slugs: Array<string>, slug: string) {
 
 export function OrganizationRail({
 	data,
-	homeHref = '/',
+	homeHref,
 }: {
 	data: WorkspaceSwitcherData
-	homeHref?: string
+	homeHref: string
 }) {
 	// Grant-only orgs are omitted from the tiles but remain in the dropdown.
 	const organizations = orderOrganizations(
