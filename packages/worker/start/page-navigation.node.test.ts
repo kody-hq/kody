@@ -18,7 +18,7 @@ import {
 	workspaceRailGroups,
 } from '#client/routes/account-rail.ts'
 import { routeTree } from './routeTree.gen.ts'
-import { pageNavigationForMatches } from './page-navigation.ts'
+import { isSectionRoot, pageNavigationForMatches } from './page-navigation.ts'
 const router = createRouter({
 	routeTree,
 	history: createMemoryHistory(),
@@ -312,4 +312,27 @@ test('switch suffix encodes matched identifiers as single path segments', () => 
 		section: 'secrets',
 		rest: 'user/literal%252F%2Fpart',
 	})
+})
+
+test('a section page is a root screen and a page opened from it is not', () => {
+	expect(
+		[
+			'/account',
+			'/account/billing',
+			'/account/packages/',
+			'/@acme/-/jobs',
+			'/@acme',
+			'/admin/users',
+		].map(isSectionRoot),
+	).toEqual([true, true, true, true, true, true])
+	expect(
+		[
+			'/account/packages/pkg_1',
+			'/@acme/-/jobs/123',
+			'/@acme/-/secrets/new',
+			'/@acme/package',
+			'/@acme/package/files',
+			'/admin/users/u_1',
+		].map(isSectionRoot),
+	).toEqual([false, false, false, false, false, false])
 })

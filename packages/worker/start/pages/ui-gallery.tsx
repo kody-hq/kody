@@ -77,10 +77,7 @@ import {
 	WorkspaceUploads,
 	type UploadJob,
 } from '../components/workspace-uploads.tsx'
-import {
-	OrganizationRail,
-	organizationRailMq,
-} from '../components/organization-rail.tsx'
+import { OrganizationRail } from '../components/organization-rail.tsx'
 import {
 	WorkspaceSwitcher,
 	type WorkspaceSwitcherData,
@@ -724,17 +721,13 @@ const uiGallerySections: ReadonlyArray<{
 						<WorkspaceSwitcher {...galleryWorkspace} placement="drawer" />
 					</details>
 				</GalleryRow>
-				<div
-					css={{ display: 'none', [organizationRailMq]: { display: 'block' } }}
-				>
-					<GalleryRow label="wide screen">
-						<div css={{ height: 300 }}>
-							<OrganizationRail
-								data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
-							/>
-						</div>
-					</GalleryRow>
-				</div>
+				<GalleryRow label="tile strip">
+					<div css={{ height: 300 }}>
+						<OrganizationRail
+							data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
+						/>
+					</div>
+				</GalleryRow>
 			</>
 		),
 	},
