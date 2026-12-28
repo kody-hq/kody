@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ServingAdvanceActor } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { restoreUserCodeError } from '#worker/user-code-error.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import {
 	outboundTimeoutMs,
@@ -58,7 +59,9 @@ export function updatePackageServing(env: Env, update: PackageServingUpdate) {
 				env,
 				`package-serving-${update.sourceId}`,
 			).updatePackageServing(update),
-	)
+	).catch((error: unknown) => {
+		throw restoreUserCodeError(error)
+	})
 }
 
 /** One queue per source-named RepoSession, independent of any build session. */

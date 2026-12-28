@@ -19,6 +19,7 @@ import {
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { loadLegacyMigrationApprovalKeys } from '#worker/credentials/legacy-migration-approvals.ts'
 import { migrateLegacyCredentialsCodemod } from '#worker/package-codemods/codemods/0022-migrate-legacy-credentials.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import {
@@ -322,6 +323,31 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 		servingCommit,
 	}
 }
+
+test('an owner refusal raised in the serving Durable Object stays an owner refusal for the publisher', async () => {
+	// RPC delivers a thrown error as a plain Error that keeps its name.
+	const advanceRejectedWith = async (name: string) =>
+		await advanceServingCommit({
+			env: {
+				REPO_SESSION: {
+					idFromName: (id: string) => id,
+					get: () => ({
+						updatePackageServing: async () => {
+							throw Object.assign(new Error('Use credential(key).'), { name })
+						},
+					}),
+				},
+			} as unknown as Env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		}).catch((error: unknown) => error)
+
+	const refusal = await advanceRejectedWith('UserCodeError')
+	expect(isUserCodeError(refusal)).toBe(true)
+	expect(refusal).toMatchObject({ message: 'Use credential(key).' })
+	expect(isUserCodeError(await advanceRejectedWith('Error'))).toBe(false)
+})
 
 test('approval schedules prewarm when the public commit already serves', async () => {
 	const site = await setUp({})
