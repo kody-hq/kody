@@ -389,9 +389,9 @@ and `api`.
   points at `/@<slug>/-/mcp-servers/:serverId/input/:id`, whose
   [loader](../../../packages/worker/src/app/handlers/org-mcp-server-input.ts)
   requires sign-in and `integration:use` on the saved server and returns only
-  HTTP(S) targets. The hub stores the provider URL for up to 30 minutes and
-  removes it on resume. Sampling and roots are not advertised, and an embedded
-  request for either fails the call.
+  HTTP(S) targets. The hub stores the provider URL with a 30-minute expiry; it
+  is removed on resume or on a read after expiry. Sampling and roots are not
+  advertised, and an embedded request for either fails the call.
 - **Tasks:** when a tool returns a task, the hub polls for 20 seconds, then
   returns `status: 'working'` with a handle. The hub stores one row per task
   (id, tool, caller scope, registration, expiry) and no results. A handle
