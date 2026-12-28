@@ -10,6 +10,7 @@ export const CAPABILITY_SEARCH_RRF_K = 60
 export function tokenizeSearchText(value: string): Set<string> {
 	const tokens = new Set(value.toLowerCase().match(/[a-z0-9]+/g) ?? [])
 	const splitCamel = value.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+	if (splitCamel === value) return tokens
 	for (const token of splitCamel.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
 		tokens.add(token)
 	}
@@ -17,14 +18,47 @@ export function tokenizeSearchText(value: string): Set<string> {
 }
 
 export function lexicalScore(query: string, doc: string): number {
-	const q = tokenizeSearchText(query)
-	const d = tokenizeSearchText(doc)
-	if (q.size === 0) return 0
+	return lexicalTokenScore(tokenizeSearchText(query), doc)
+}
+
+/**
+ * `lexicalScore` for callers that score one query against many documents. Looks
+ * the query tokens up in the text, which is cheaper than tokenizing it.
+ */
+export function lexicalTokenScore(
+	queryTokens: ReadonlySet<string>,
+	doc: string,
+): number {
+	if (queryTokens.size === 0) return 0
+	const text = doc.toLowerCase()
+	const splitCamel = doc.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
 	let intersection = 0
-	for (const t of q) {
-		if (d.has(t)) intersection += 1
+	for (const token of queryTokens) {
+		if (hasSearchToken(splitCamel, token) || hasSearchToken(text, token)) {
+			intersection += 1
+		}
 	}
-	return intersection / q.size
+	return intersection / queryTokens.size
+}
+
+/** Whether `/[a-z0-9]+/g` would match exactly `token` in lowercased `text`. */
+export function hasSearchToken(text: string, token: string): boolean {
+	let at = text.indexOf(token)
+	while (at !== -1) {
+		const end = at + token.length
+		if (
+			!isSearchTokenCode(text.charCodeAt(at - 1)) &&
+			!isSearchTokenCode(text.charCodeAt(end))
+		) {
+			return true
+		}
+		at = text.indexOf(token, end)
+	}
+	return false
+}
+
+function isSearchTokenCode(code: number): boolean {
+	return (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
 }
 
 export function cosineSimilarity(
