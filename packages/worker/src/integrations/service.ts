@@ -1,4 +1,9 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	addedListItems,
+	recordTemporaryListGrants,
+	type TemporaryChange,
+} from '#worker/credentials/temporary-grants.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type ConnectionSignIn,
@@ -2029,6 +2034,8 @@ export async function setIntegrationUsage(input: {
 	allowedPackageIds?: Array<string>
 	pinned?: { id: string; appOwnerId: string }
 	audit: OrgAuditWriter | null
+	/** Set when the person gave the packages this adds an expiration. */
+	temporary?: TemporaryChange | null
 }): Promise<UserIntegrationConnection | null> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return null
@@ -2060,6 +2067,25 @@ export async function setIntegrationUsage(input: {
 		pinned: input.pinned,
 	})
 	if (!updated) return null
+	const temporaryPackages = input.temporary
+		? addedListItems(
+				existing.connection.usageMode === 'packages'
+					? existing.connection.allowedPackageIds
+					: [],
+				allowedPackageIds,
+			)
+		: []
+	if (input.temporary) {
+		await recordTemporaryListGrants({
+			db: input.env.APP_DB,
+			credentialId: existing.connection.credentialId,
+			dimension: 'package',
+			values: temporaryPackages,
+			temporary: input.temporary,
+			kind: 'integration',
+			previousUsageMode: existing.connection.usageMode,
+		})
+	}
 	const saved = await getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -2080,6 +2106,8 @@ export async function grantIntegrationPackage(input: {
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
+	/** Set when the person gave this package an expiration. */
+	temporary?: TemporaryChange | null
 }): Promise<UserIntegrationConnection | null> {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
@@ -2106,6 +2134,17 @@ export async function grantIntegrationPackage(input: {
 		allowedPackageIds,
 	})
 	if (!updated) return null
+	if (input.temporary) {
+		await recordTemporaryListGrants({
+			db: input.env.APP_DB,
+			credentialId: existing.connection.credentialId,
+			dimension: 'package',
+			values: [packageId],
+			temporary: input.temporary,
+			kind: 'integration',
+			previousUsageMode: existing.connection.usageMode,
+		})
+	}
 	const saved = await getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,

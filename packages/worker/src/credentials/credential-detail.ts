@@ -317,7 +317,7 @@ export async function loadCredentialDetail(input: {
 					return null
 				})
 			: null,
-		input.credential.kind === 'secret'
+		input.credential.kind === 'secret' || input.credential.kind === 'oauth'
 			? listTemporaryGrants(input.env.APP_DB, [input.credential.id])
 					.then((grants) => grants.get(input.credential.id) ?? [])
 					.catch((error: unknown) => {

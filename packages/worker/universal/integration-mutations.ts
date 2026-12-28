@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { temporaryExpiresAtSchema } from './temporary-change.ts'
 export const rotateOauthAppCredentialsSchema = z
 	.object({
 		appSlug: z.string().min(1),
@@ -29,6 +30,7 @@ export const setUsageSchema = z
 		pinnedCredentialId: z.string().min(1).optional(),
 		usageMode: z.enum(['any', 'packages']),
 		allowedPackageIds: z.array(z.string()).optional(),
+		expiresAt: temporaryExpiresAtSchema,
 	})
 	.strict()
 
@@ -36,5 +38,6 @@ export const approvePackageSchema = z
 	.object({
 		name: z.string().min(1),
 		packageId: z.string().min(1),
+		expiresAt: temporaryExpiresAtSchema,
 	})
 	.strict()

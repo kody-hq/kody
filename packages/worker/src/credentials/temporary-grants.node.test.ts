@@ -17,6 +17,11 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
+import {
+	getIntegrationFillPlacement,
+	getJoinedIntegrationByName,
+} from '#worker/integrations/repo.ts'
+import { setIntegrationUsage } from '#worker/integrations/service.ts'
 import { approveCredentialPlacement } from '#app/credential-placement-approval.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
@@ -325,7 +330,7 @@ test('a temporary host expires and hosts added later stay', async () => {
 
 test('a host approval can expire, and removing the host first ends the grant', async () => {
 	const t = await setup()
-	const temporary = { expiresAt: inOneHour(), createdByUserId: null }
+	const temporary = { expiresAt: inOneHour() }
 	await setSecretAllowedHosts({
 		env: t.env,
 		userId: t.orgId,
@@ -353,7 +358,7 @@ test('a host approval can expire, and removing the host first ends the grant', a
 
 test('a temporary first package expires back to the empty list', async () => {
 	const t = await setup()
-	const temporary = { expiresAt: inOneHour(), createdByUserId: null }
+	const temporary = { expiresAt: inOneHour() }
 	const packages = (allowedPackages: Array<string>, withExpiry = false) =>
 		setSecretAllowedPackages({
 			env: t.env,
@@ -411,4 +416,136 @@ test('an expiration must be a future time within a year', () => {
 	expect(() => parseTemporaryExpiresAt('2028-06-01T00:00:00Z', at)).toThrow(
 		'one year',
 	)
+})
+
+async function setupConnection() {
+	const t = await setup()
+	await t.db
+		.prepare(
+			`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
+			 VALUES (?, 'files', 'files', 'client', 'https://auth.example.com/token', 'https://files.example.com', 'pkce')`,
+		)
+		.bind(t.orgId)
+		.run()
+	await t.db
+		.prepare(
+			`INSERT INTO user_integrations (
+				id, user_id, name, app_slug, required_hosts_json, access_token_encrypted,
+				connected_at, updated_at
+			) VALUES ('conn-1', ?, 'files', 'files', '["files.example.com","auth.example.com"]', 'ct', ?, ?)`,
+		)
+		.bind(t.orgId, now, now)
+		.run()
+	const connection = async () =>
+		(await getJoinedIntegrationByName({
+			db: t.db,
+			userId: t.orgId,
+			name: 'files',
+		}))!.connection
+	const usage = (packages: Array<string>, expiresAt?: string) =>
+		setIntegrationUsage({
+			env: t.env,
+			userId: t.orgId,
+			name: 'files',
+			usageMode: packages.length > 0 ? 'packages' : 'any',
+			allowedPackageIds: packages,
+			audit: null,
+			temporary: expiresAt ? { expiresAt } : null,
+		})
+	const hosts = (value: Array<string>, expiresAt?: string) =>
+		setCredentialHosts({
+			env: t.env,
+			user: t.user,
+			body: {
+				credentialId: 'conn-1',
+				hosts: value,
+				...(expiresAt ? { expiresAt } : {}),
+			},
+		})
+	const placement = (value: object, expiresAt?: string) =>
+		setCredentialPlacement({
+			env: t.env,
+			user: t.user,
+			body: {
+				credentialId: 'conn-1',
+				placement: value,
+				...(expiresAt ? { expiresAt } : {}),
+			},
+		})
+	return { ...t, connection, usage, hosts, placement }
+}
+
+test('a temporary site on a connected account expires and later sites stay', async () => {
+	const t = await setupConnection()
+	expect(await t.hosts(['temp.example.com'], inOneHour())).toMatchObject({
+		data: { ok: true, changed: true },
+	})
+	// The app's own hosts are never temporary.
+	expect(await t.grants()).toEqual([
+		{ dimension: 'host', value: 'temp.example.com', end_reason: null },
+	])
+	await t.hosts(['temp.example.com', 'later.example.com'])
+	await t.expireAll()
+	expect((await t.connection()).requiredHosts.sort()).toEqual([
+		'auth.example.com',
+		'files.example.com',
+		'later.example.com',
+	])
+	expect(await t.expiryAudits()).toHaveLength(1)
+})
+
+test('a temporary placement part on a connected account expires on the next fill read', async () => {
+	const t = await setupConnection()
+	expect(await t.placement({ headers: true })).toMatchObject({
+		data: { ok: true },
+	})
+	expect(
+		await t.placement({ headers: true, body: true }, inOneHour()),
+	).toMatchObject({ data: { ok: true, changed: true } })
+	expect(await t.grants()).toEqual([
+		{ dimension: 'placement', value: 'body', end_reason: null },
+	])
+	expect(await readFillPlacementOptIn(t.db, 'conn-1')).toMatchObject({
+		body: true,
+	})
+	await t.expireAll()
+	expect(
+		await getIntegrationFillPlacement({
+			db: t.db,
+			userId: t.orgId,
+			name: 'files',
+		}),
+	).toEqual({ headers: true })
+	expect(await readFillPlacementOptIn(t.db, 'conn-1')).toMatchObject({
+		body: false,
+	})
+})
+
+test('a temporary first package on a connected account expires back to any package', async () => {
+	const t = await setupConnection()
+	await t.usage(['pkg-temp'], inOneHour())
+	expect(await t.connection()).toMatchObject({
+		usageMode: 'packages',
+		allowedPackageIds: ['pkg-temp'],
+	})
+	await t.expireAll()
+	expect(await t.connection()).toMatchObject({
+		usageMode: 'any',
+		allowedPackageIds: [],
+	})
+})
+
+test('a temporary package on a connected account leaves the packages kept and added later', async () => {
+	const t = await setupConnection()
+	await t.usage(['pkg-kept'])
+	await t.usage(['pkg-kept', 'pkg-temp'], inOneHour())
+	expect(await t.grants()).toEqual([
+		{ dimension: 'package', value: 'pkg-temp', end_reason: null },
+	])
+	await t.usage(['pkg-kept', 'pkg-temp', 'pkg-later'])
+	await t.expireAll()
+	expect(await t.connection()).toMatchObject({
+		usageMode: 'packages',
+		allowedPackageIds: ['pkg-kept', 'pkg-later'],
+	})
 })

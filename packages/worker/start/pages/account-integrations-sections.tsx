@@ -39,6 +39,8 @@ export function renderApprovalCard(props: {
 	approval: NonNullable<AccountIntegrationsLoaderData['approval']>
 	submitting: boolean
 	onApprove: () => void
+	/** The optional expiration control, shown above the approve button. */
+	expiration?: ReactNode
 }) {
 	const { approval, submitting, onApprove } = props
 	return (
@@ -85,6 +87,7 @@ export function renderApprovalCard(props: {
 					)}
 				</p>
 			</div>
+			{approval.alreadyGranted ? null : props.expiration}
 			<div
 				css={{
 					display: 'flex',

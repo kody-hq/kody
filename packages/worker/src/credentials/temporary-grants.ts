@@ -45,10 +45,27 @@ export type TemporaryGrant = {
 /** The expiration a person chose for the items a change adds. */
 export type TemporaryChange = {
 	expiresAt: string
-	createdByUserId: string | null
 }
 
 const maxTemporaryGrantMs = 366 * 24 * 60 * 60 * 1000
+
+/** Where each kind of credential keeps the lists a grant can expire from. */
+const grantTables = {
+	secret: {
+		table: 'secret_entries',
+		host: 'allowed_hosts',
+		package: 'allowed_packages',
+		hasPlacementOrigin: true,
+	},
+	integration: {
+		table: 'user_integrations',
+		host: 'required_hosts_json',
+		package: 'allowed_packages_json',
+		hasPlacementOrigin: false,
+	},
+} as const
+
+export type TemporaryGrantCredentialKind = keyof typeof grantTables
 
 const dbNowSql = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 
@@ -150,16 +167,19 @@ export function temporaryGrantInsertStatement(input: {
 }) {
 	const previous =
 		input.dimension === 'placement'
-			? `(SELECT placement_json FROM secret_entries WHERE id = ?2),
+			? `COALESCE(
+					(SELECT placement_json FROM secret_entries WHERE id = ?2),
+					(SELECT placement_json FROM user_integrations WHERE id = ?2)
+				),
 				(SELECT placement_origin FROM secret_entries WHERE id = ?2)`
 			: 'NULL, NULL'
 	return input.db
 		.prepare(
 			`INSERT INTO credential_temporary_grants (
 				id, credential_id, dimension, value, expires_at, created_at,
-				created_by_user_id, previous_placement_json, previous_placement_origin
+				previous_placement_json, previous_placement_origin
 			)
-			SELECT lower(hex(randomblob(16))), ?2, ?3, item.value, ?4, ?5, ?6,
+			SELECT lower(hex(randomblob(16))), ?2, ?3, item.value, ?4, ?5,
 				${previous}
 			FROM json_each(?1) AS item
 			WHERE ${input.onlyIfChanged ? 'changes() > 0' : 'true'}
@@ -172,7 +192,6 @@ export function temporaryGrantInsertStatement(input: {
 			input.dimension,
 			input.temporary.expiresAt,
 			input.at ?? new Date().toISOString(),
-			input.temporary.createdByUserId,
 		)
 }
 
@@ -186,20 +205,23 @@ export async function recordTemporaryListGrants(input: {
 	dimension: 'host' | 'package'
 	values: ReadonlyArray<string>
 	temporary: TemporaryChange
+	kind?: TemporaryGrantCredentialKind
+	/** A connected account's usage mode before the change. */
+	previousUsageMode?: string
 }) {
 	if (input.values.length === 0) return
-	const column =
-		input.dimension === 'host' ? 'allowed_hosts' : 'allowed_packages'
+	const tables = grantTables[input.kind ?? 'secret']
+	const column = tables[input.dimension]
 	await input.db
 		.prepare(
 			`INSERT INTO credential_temporary_grants (
 				id, credential_id, dimension, value, expires_at, created_at,
-				created_by_user_id
+				previous_usage_mode
 			)
 			SELECT lower(hex(randomblob(16))), ?2, ?3, item.value, ?4, ?5, ?6
 			FROM json_each(?1) AS item
 			WHERE item.value IN (
-				SELECT stored.value FROM secret_entries e,
+				SELECT stored.value FROM ${tables.table} e,
 					json_each(CASE WHEN json_valid(e.${column}) THEN e.${column} ELSE '[]' END) AS stored
 				WHERE e.id = ?2 AND e.deleted_at IS NULL
 			)
@@ -212,7 +234,7 @@ export async function recordTemporaryListGrants(input: {
 			input.dimension,
 			input.temporary.expiresAt,
 			new Date().toISOString(),
-			input.temporary.createdByUserId,
+			input.previousUsageMode ?? null,
 		)
 		.run()
 }
@@ -341,6 +363,7 @@ type DueGrantRow = {
 	id: string
 	/** The org that owns the secret now; null when the secret is gone. */
 	org_id: string | null
+	is_integration: number
 	credential_id: string
 	dimension: TemporaryGrantDimension
 	value: string
@@ -353,21 +376,39 @@ const dueGrantsOf = (ids: string) =>
 
 function removeListItemsStatement(input: {
 	db: D1Database
-	column: 'allowed_hosts' | 'allowed_packages'
+	kind: TemporaryGrantCredentialKind
 	dimension: 'host' | 'package'
 	grantIds: string
 	at: string
 }) {
-	const { column } = input
+	const { table } = grantTables[input.kind]
+	const column = grantTables[input.kind][input.dimension]
+	const dueGrant = `SELECT value FROM credential_temporary_grants
+		WHERE credential_id = ${table}.id AND dimension = ?2
+			AND ended_at IS NULL AND id IN (SELECT value FROM json_each(?1))`
+	// A connected account whose package list the grant turned on goes back
+	// to any package once the expiry leaves the list empty.
+	const usageMode =
+		input.kind === 'integration' && input.dimension === 'package'
+			? `usage_mode = CASE
+				WHEN EXISTS (${dueGrant} AND previous_usage_mode = 'any')
+					AND NOT EXISTS (
+						SELECT 1 FROM json_each(
+							CASE WHEN json_valid(${table}.${column}) THEN ${table}.${column} ELSE '[]' END
+						) AS stored
+						WHERE stored.value NOT IN (${dueGrant})
+					)
+				THEN 'any' ELSE usage_mode END, `
+			: ''
 	return input.db
 		.prepare(
-			`UPDATE secret_entries SET ${column} = (
+			`UPDATE ${table} SET ${usageMode}${column} = (
 				SELECT json_group_array(stored.value) FROM json_each(
-					CASE WHEN json_valid(secret_entries.${column}) THEN secret_entries.${column} ELSE '[]' END
+					CASE WHEN json_valid(${table}.${column}) THEN ${table}.${column} ELSE '[]' END
 				) AS stored
 				WHERE stored.value NOT IN (
 					SELECT value FROM credential_temporary_grants
-					WHERE credential_id = secret_entries.id AND dimension = ?2
+					WHERE credential_id = ${table}.id AND dimension = ?2
 						AND ended_at IS NULL AND id IN (SELECT value FROM json_each(?1))
 				)
 			), updated_at = ?3
@@ -384,28 +425,34 @@ function removeListItemsStatement(input: {
  */
 function removePlacementPartStatement(input: {
 	db: D1Database
+	kind: TemporaryGrantCredentialKind
 	part: TemporaryGrantPlacementPart
 	grantIds: string
 	at: string
 }) {
 	const path = `$.${input.part}`
+	const { table, hasPlacementOrigin } = grantTables[input.kind]
 	const grant = `FROM credential_temporary_grants
-		WHERE credential_id = secret_entries.id AND dimension = 'placement'
+		WHERE credential_id = ${table}.id AND dimension = 'placement'
 			AND value = ?2 AND ended_at IS NULL
 			AND id IN (SELECT value FROM json_each(?1))`
 	return input.db
 		.prepare(
-			`UPDATE secret_entries SET
-				placement_json = json_remove(placement_json, '${path}'),
+			`UPDATE ${table} SET
+				placement_json = json_remove(placement_json, '${path}'),${
+					hasPlacementOrigin
+						? `
 				placement_origin = CASE
 					WHEN EXISTS (
 						SELECT 1 ${grant}
 							AND json_valid(previous_placement_json)
-							AND json(previous_placement_json) = json_remove(secret_entries.placement_json, '${path}')
+							AND json(previous_placement_json) = json_remove(${table}.placement_json, '${path}')
 					)
 					THEN (SELECT previous_placement_origin ${grant})
 					ELSE placement_origin
-				END,
+				END,`
+						: ''
+				}
 				updated_at = ?3
 			WHERE deleted_at IS NULL
 				AND json_valid(placement_json)
@@ -452,27 +499,18 @@ async function settleDueGrants(
 	const grantIds = JSON.stringify(due.map((grant) => grant.id))
 	const dimensions = new Set(due.map((grant) => grant.dimension))
 	const statements: Array<D1PreparedStatement> = []
-	if (dimensions.has('host')) {
-		statements.push(
-			removeListItemsStatement({
-				db,
-				column: 'allowed_hosts',
-				dimension: 'host',
-				grantIds,
-				at,
-			}),
-		)
-	}
-	if (dimensions.has('package')) {
-		statements.push(
-			removeListItemsStatement({
-				db,
-				column: 'allowed_packages',
-				dimension: 'package',
-				grantIds,
-				at,
-			}),
-		)
+	const kinds = (['secret', 'integration'] as const).filter((kind) =>
+		due.some(
+			(grant) => (grant.is_integration === 1) === (kind === 'integration'),
+		),
+	)
+	for (const kind of kinds) {
+		for (const dimension of ['host', 'package'] as const) {
+			if (!dimensions.has(dimension)) continue
+			statements.push(
+				removeListItemsStatement({ db, kind, dimension, grantIds, at }),
+			)
+		}
 	}
 	if (dimensions.has('placement')) {
 		const parts = new Set(
@@ -482,7 +520,11 @@ async function settleDueGrants(
 		)
 		for (const part of temporaryGrantPlacementParts) {
 			if (!parts.has(part)) continue
-			statements.push(removePlacementPartStatement({ db, part, grantIds, at }))
+			for (const kind of kinds) {
+				statements.push(
+					removePlacementPartStatement({ db, kind, part, grantIds, at }),
+				)
+			}
 		}
 		for (const part of optInFillPlacementParts) {
 			if (!parts.has(part)) continue
@@ -533,7 +575,8 @@ async function settleDueGrants(
 						resourceType: 'credential',
 						resourceId: credentialId,
 						details: {
-							credentialKind: 'secret',
+							credentialKind:
+								grants[0]!.is_integration === 1 ? 'integration' : 'secret',
 							expired: grants.map((grant) => ({
 								dimension: grant.dimension,
 								value: grant.value,
@@ -551,10 +594,16 @@ async function settleDueGrants(
 	return due.length
 }
 
-const dueGrantColumns = `id, credential_id, dimension, value, expires_at, (
+const dueGrantColumns = `id, credential_id, dimension, value, expires_at, COALESCE((
 	SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 	WHERE e.id = credential_temporary_grants.credential_id
-) AS org_id`
+), (
+	SELECT i.user_id FROM user_integrations i
+	WHERE i.id = credential_temporary_grants.credential_id
+)) AS org_id, EXISTS (
+	SELECT 1 FROM user_integrations i
+	WHERE i.id = credential_temporary_grants.credential_id
+) AS is_integration`
 
 /** Settles the due grants of the given secrets. Returns how many were due. */
 export async function settleExpiredTemporaryGrants(
@@ -612,7 +661,10 @@ export async function settleExpiredTemporaryGrantsForOrg(
 				AND credential_id IN (
 					SELECT e.id FROM secret_entries e
 					JOIN secret_buckets b ON b.id = e.bucket_id
-					WHERE b.user_id = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+					WHERE b.user_id = ?1 AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+					UNION ALL
+					SELECT i.id FROM user_integrations i
+					WHERE i.user_id = ?1 AND i.deleted_at IS NULL
 				)
 			LIMIT 200`,
 		)

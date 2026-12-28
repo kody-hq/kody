@@ -51,6 +51,7 @@ import {
 	bumpUsableCredentialsGeneration,
 	usableCredentialsGenerationOf,
 } from './credential-read-generation.ts'
+import { settleExpiredTemporaryGrantsForOrg } from './temporary-grants.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
 
@@ -238,6 +239,9 @@ async function loadRows(input: {
 		packageIds: [],
 	}
 	const families = new Set(input.families ?? ['secret', 'integration'])
+	// Candidate hosts are read straight from storage, so drop expired
+	// temporary items first.
+	await settleExpiredTemporaryGrantsForOrg(input.db, input.ownerId)
 	const rows: Array<Row & { family: 'secret' | 'integration' }> = []
 	const uniqueIds = input.ids === null ? null : [...new Set(input.ids)]
 

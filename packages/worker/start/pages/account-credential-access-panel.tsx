@@ -142,6 +142,7 @@ export function CredentialAccessPanel(props: {
 							pinnedCredentialId: credential.id,
 							usageMode: sorted.length === 0 ? 'any' : 'packages',
 							allowedPackageIds: sorted,
+							expiresAt: next.expiresAt,
 						},
 					},
 				})
@@ -212,9 +213,7 @@ export function CredentialAccessPanel(props: {
 		try {
 			const saved = await mutation.mutateAsync({
 				allowedPackages: draft,
-				expiresAt: props.editPinnedOAuth
-					? null
-					: temporaryChangeExpiresAt(expiration),
+				expiresAt: temporaryChangeExpiresAt(expiration),
 			})
 			setSavedOverride({ from: credential.lockedToPackageIds, value: saved })
 			setDraftOverride(null)
@@ -296,14 +295,12 @@ export function CredentialAccessPanel(props: {
 						onChange={handleDraftChange}
 					/>
 
-					{!props.editPinnedOAuth ? (
-						<TemporaryChangeField
-							draft={expiration}
-							onChange={setExpiration}
-							disabled={mutation.isPending}
-							subject="packages"
-						/>
-					) : null}
+					<TemporaryChangeField
+						draft={expiration}
+						onChange={setExpiration}
+						disabled={mutation.isPending}
+						subject="packages"
+					/>
 					<Inline gap="sm">
 						<Button
 							type="button"

@@ -335,8 +335,8 @@ export async function prepareOAuthCopy(input: {
 		SELECT ?, ?, name, app_slug, platform_app_slug,
 			CASE WHEN app_slug IS NOT NULL THEN ? END, account_label, description,
 			scopes_json, granted_scopes_json, granted_scopes_source, granted_scopes_checked_at,
-			required_hosts_json, connected_at, token_refreshed_at, ?, usage_mode, ?,
-			refresh_policy, provider, inject_json, source_json, placement_json, ?, ?, user_id, id,
+			${copiedHostsSql}, connected_at, token_refreshed_at, ?, usage_mode, ?,
+			refresh_policy, provider, inject_json, source_json, ${copiedPlacementSql}, ?, ?, user_id, id,
 			oauth_grant_version, ?
 		FROM user_integrations
 		WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
@@ -356,6 +356,30 @@ export async function prepareOAuthCopy(input: {
 	)
 	return statements
 }
+
+const liveGrantSql = (dimension: string) =>
+	`SELECT g.value FROM credential_temporary_grants g
+	WHERE g.credential_id = user_integrations.id AND g.dimension = '${dimension}'
+		AND g.ended_at IS NULL`
+
+/** A copy never carries a temporary site, so it cannot turn permanent. */
+const copiedHostsSql = `CASE WHEN json_valid(required_hosts_json) THEN (
+	SELECT json_group_array(h.value) FROM json_each(required_hosts_json) h
+	WHERE h.value NOT IN (${liveGrantSql('host')})
+) ELSE required_hosts_json END`
+
+// A merge patch with a null member removes that part.
+const withoutTemporaryPartsSql = `json_patch(placement_json, (
+	SELECT json_group_object(g.value, NULL) FROM credential_temporary_grants g
+	WHERE g.credential_id = user_integrations.id AND g.dimension = 'placement'
+		AND g.ended_at IS NULL
+))`
+
+/** Drops temporary placement parts; a part stays when it is the only one left. */
+const copiedPlacementSql = `CASE
+	WHEN placement_json IS NULL OR NOT json_valid(placement_json) THEN placement_json
+	WHEN ${withoutTemporaryPartsSql} = '{}' THEN placement_json
+	ELSE ${withoutTemporaryPartsSql} END`
 
 export async function prepareOAuthFinalize(
 	env: Env,

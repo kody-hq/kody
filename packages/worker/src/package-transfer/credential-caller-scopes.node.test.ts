@@ -534,7 +534,8 @@ test('the 101-package apply gate bounds D1 queries and verifies owner metadata o
 			callerInputs: 2,
 		},
 	})
-	expect(digestQueries).toBeLessThanOrEqual(182)
+	// Each candidate load first settles the org's expired temporary grants.
+	expect(digestQueries).toBeLessThanOrEqual(184)
 })
 
 test.each(['between pages', 'before commit'])(

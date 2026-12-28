@@ -365,7 +365,9 @@ export async function updateCredentialFields(input: {
 			'MCP servers have no placeholder fill placement; only provider can change.',
 		)
 	}
-	if (credential.kind === 'secret') {
+	const takesTemporary =
+		credential.kind === 'secret' || credential.kind === 'integration'
+	if (takesTemporary) {
 		await settleExpiredTemporaryGrants(input.db, [credential.id])
 	}
 	const before = await readFields(input.db, credential)
@@ -423,7 +425,7 @@ export async function updateCredentialFields(input: {
 				: input.ownerOptIn
 			: null
 	let temporaryParts: Array<TemporaryGrantPlacementPart> = []
-	if (setsSecretPlacementOrigin) {
+	if (setsPlacement && takesTemporary) {
 		if (input.temporary) {
 			const beforeOptIn = await readFillPlacementOptIn(input.db, credential.id)
 			temporaryParts = addedPlacementParts({
@@ -449,7 +451,7 @@ export async function updateCredentialFields(input: {
 		}
 	} else if (input.temporary) {
 		throw new McpCallerError(
-			'Only a Key can take a temporary placement change.',
+			'Only a Key or a connected account can take a temporary placement change.',
 		)
 	}
 	const details: Record<string, unknown> = {

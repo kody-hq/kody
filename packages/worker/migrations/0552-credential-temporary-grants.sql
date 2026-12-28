@@ -1,5 +1,5 @@
--- A host, package, or fill placement part that an owner added to a secret
--- with an expiration. When it expires, only that item is removed again.
+-- A host, package, or fill placement part that an owner added to a secret or
+-- a connected account with an expiration. When it expires, only that item is removed again.
 CREATE TABLE credential_temporary_grants (
 	id TEXT PRIMARY KEY NOT NULL,
 	credential_id TEXT NOT NULL,
@@ -7,11 +7,13 @@ CREATE TABLE credential_temporary_grants (
 	value TEXT NOT NULL,
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL,
-	created_by_user_id TEXT,
 	-- Placement grants: what the secret stored before the change, to restore
 	-- its placement origin when the expiry puts that exact placement back.
 	previous_placement_json TEXT,
 	previous_placement_origin TEXT,
+	-- Package grants on a connected account: 'any' when the change also turned
+	-- on the package list, so the expiry that empties the list turns it off.
+	previous_usage_mode TEXT,
 	ended_at TEXT,
 	end_reason TEXT CHECK (end_reason IN ('expired', 'removed', 'credential_deleted'))
 );
@@ -84,6 +86,67 @@ END;
 
 CREATE TRIGGER credential_temporary_grants_credential_removed
 AFTER DELETE ON secret_entries
+BEGIN
+	DELETE FROM credential_temporary_grants WHERE credential_id = OLD.id;
+END;
+
+-- Connected accounts keep the same lists on user_integrations.
+CREATE TRIGGER credential_temporary_grants_connection_hosts_removed
+AFTER UPDATE OF required_hosts_json ON user_integrations
+WHEN OLD.required_hosts_json IS NOT NEW.required_hosts_json
+BEGIN
+	UPDATE credential_temporary_grants
+	SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), end_reason = 'removed'
+	WHERE credential_id = NEW.id AND dimension = 'host' AND ended_at IS NULL
+		AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		AND value NOT IN (
+			SELECT value FROM json_each(
+				CASE WHEN json_valid(NEW.required_hosts_json) THEN NEW.required_hosts_json ELSE '[]' END
+			)
+		);
+END;
+
+CREATE TRIGGER credential_temporary_grants_connection_packages_removed
+AFTER UPDATE OF allowed_packages_json ON user_integrations
+WHEN OLD.allowed_packages_json IS NOT NEW.allowed_packages_json
+BEGIN
+	UPDATE credential_temporary_grants
+	SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), end_reason = 'removed'
+	WHERE credential_id = NEW.id AND dimension = 'package' AND ended_at IS NULL
+		AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		AND value NOT IN (
+			SELECT value FROM json_each(
+				CASE WHEN json_valid(NEW.allowed_packages_json) THEN NEW.allowed_packages_json ELSE '[]' END
+			)
+		);
+END;
+
+CREATE TRIGGER credential_temporary_grants_connection_placement_removed
+AFTER UPDATE OF placement_json ON user_integrations
+WHEN OLD.placement_json IS NOT NEW.placement_json
+BEGIN
+	UPDATE credential_temporary_grants
+	SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), end_reason = 'removed'
+	WHERE credential_id = NEW.id AND dimension = 'placement' AND ended_at IS NULL
+		AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		AND (
+			NEW.placement_json IS NULL
+			OR NOT json_valid(NEW.placement_json)
+			OR json_type(NEW.placement_json, '$.' || value) IS NULL
+		);
+END;
+
+CREATE TRIGGER credential_temporary_grants_connection_deleted
+AFTER UPDATE OF deleted_at ON user_integrations
+WHEN OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL
+BEGIN
+	UPDATE credential_temporary_grants
+	SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), end_reason = 'credential_deleted'
+	WHERE credential_id = NEW.id AND ended_at IS NULL;
+END;
+
+CREATE TRIGGER credential_temporary_grants_connection_removed
+AFTER DELETE ON user_integrations
 BEGIN
 	DELETE FROM credential_temporary_grants WHERE credential_id = OLD.id;
 END;

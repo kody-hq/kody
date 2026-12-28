@@ -188,14 +188,11 @@ export async function updateCredentialHosts(input: {
 		credential,
 		input.pinnedOrgId,
 	)
-	if (credential.kind === 'secret') {
+	if (credential.kind === 'secret' || credential.kind === 'integration') {
 		await settleExpiredTemporaryGrants(input.db, [credential.id])
 	}
 	const read = await readHostSettings(input.db, input.orgId, credential)
 	if ('refused' in read) throw new McpCallerError(read.refused)
-	if (input.temporary && read.kind !== 'secret') {
-		throw new McpCallerError('Only a Key can take a temporary host.')
-	}
 	const editable = normalizeAllowedHosts(input.hosts).filter(
 		(host) => !read.settings.fixedHosts.includes(host),
 	)
@@ -240,7 +237,7 @@ export async function updateCredentialHosts(input: {
 					)
 					.bind(JSON.stringify(after), now, credential.id, input.orgId)
 	const temporaryHosts = input.temporary
-		? addedListItems(read.stored, after)
+		? addedListItems(read.settings.hosts, editable)
 		: []
 	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: input.db,

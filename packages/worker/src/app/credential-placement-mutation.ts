@@ -197,19 +197,20 @@ export async function setCredentialPlacement(input: {
 				| null
 				| undefined,
 		)
-		if (expiresAt && credential.kind !== 'secret') {
+		const takesTemporary =
+			credential.kind === 'secret' || credential.kind === 'integration'
+		if (expiresAt && !takesTemporary) {
 			return operationResult(
 				{
 					ok: false,
-					error: 'Only a Key can take a temporary placement change.',
+					error:
+						'Only a Key or a connected account can take a temporary placement change.',
 				},
 				400,
 			)
 		}
-		const temporary = expiresAt
-			? { expiresAt, createdByUserId: request.actor?.userId ?? null }
-			: null
-		if (credential.kind === 'secret') {
+		const temporary = expiresAt ? { expiresAt } : null
+		if (takesTemporary) {
 			await settleExpiredTemporaryGrants(input.env.APP_DB, [credential.id])
 		}
 		const before = await readCredentialFields({

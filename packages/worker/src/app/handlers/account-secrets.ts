@@ -1321,7 +1321,6 @@ async function handleApprovalAction(input: {
 		const temporary = expiresAt
 			? {
 					expiresAt,
-					createdByUserId: input.user.request.actor?.userId ?? null,
 				}
 			: null
 		const fields = input.refresh.approval
@@ -1683,7 +1682,6 @@ export async function saveAccountSecretAccess(input: {
 		temporary: expiresAt
 			? {
 					expiresAt,
-					createdByUserId: input.user.request.actor?.userId ?? null,
 				}
 			: null,
 		expectedCredentialId: input.credentialId,

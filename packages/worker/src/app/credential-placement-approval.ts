@@ -285,9 +285,7 @@ export async function approveCredentialPlacement(input: {
 	const db = input.env.APP_DB
 	try {
 		const expiresAt = parseTemporaryExpiresAt(input.expiresAt)
-		const temporary = expiresAt
-			? { expiresAt, createdByUserId: request.actor?.userId ?? null }
-			: null
+		const temporary = expiresAt ? { expiresAt } : null
 		const plans: Array<{
 			name: string
 			credentialId: string

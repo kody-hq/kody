@@ -81,9 +81,7 @@ export async function setCredentialHosts(input: {
 			credentialId: credential.id,
 			hosts: parsed.hosts,
 			audit: orgAuditWriterFromRequest(input.env, request),
-			temporary: expiresAt
-				? { expiresAt, createdByUserId: request.actor?.userId ?? null }
-				: null,
+			temporary: expiresAt ? { expiresAt } : null,
 		})
 		return operationResult({
 			ok: true,

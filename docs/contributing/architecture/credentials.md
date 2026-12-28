@@ -50,7 +50,7 @@ a silent change in who can use what.
 | `package_app_grant_credential_mappings`                                                | The credentials an app visitor mapped for their own grant.                                                                        |
 | `webhook_apply_destination_grants`                                                     | The exact http destinations an owner approved for a webhook apply.                                                                |
 | `credential_fill_placement_opt_ins`                                                    | Placements an owner approved beyond a credential's stored one.                                                                    |
-| `credential_temporary_grants`                                                          | Hosts, packages, and placement parts an owner added to a Key with an expiration.                                                  |
+| `credential_temporary_grants`                                                          | Hosts, packages, and placement parts an owner added to a Key or connection with an expiration.                                    |
 
 ## Rollout state
 
@@ -1058,11 +1058,14 @@ point inject at a different header or query parameter.
 - **Temporary changes.** An owner can give a host, package, or placement part
   added on the website an expiration
   ([temporary grants](../../../packages/worker/src/credentials/temporary-grants.ts)).
-  Each added item gets a `credential_temporary_grants` row. Reading the Key
-  removes items whose grant is due before anything uses them, so a grant stops
-  at its time without the cleanup job. The `org_audit_outbox` scheduled lane
-  cleans up the rest. Expiry removes only that item, keeps later edits, and
-  records `credential.temporary_grant_expired`.
+  Each added item gets a `credential_temporary_grants` row, on a Key
+  (`secret_entries`) or a connected account (`user_integrations`). Reading the
+  credential removes items whose grant is due before anything uses them, so a
+  grant stops at its time without the cleanup job. The `org_audit_outbox`
+  scheduled lane cleans up the rest. Expiry removes only that item, keeps later
+  edits, and records `credential.temporary_grant_expired`. A connected account
+  whose first package was temporary returns to any package, and its app's own
+  hosts are never temporary.
 - **Legacy credentials.** A credential with no placement (null) fills headers
   plus each query, path, or body part it was seen filled into before enforcement
   (`credential_fill_placement_observations`). Migration 0195 copies those parts

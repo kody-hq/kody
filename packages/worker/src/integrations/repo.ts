@@ -18,6 +18,10 @@ import {
 	oauthAppAuditShape,
 } from './connection-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
+import {
+	settleExpiredTemporaryGrants,
+	temporaryGrantDueSql,
+} from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
 	chunkArray,
@@ -92,6 +96,7 @@ type JoinedIntegrationRow = NullablePrefixed<UserOauthAppRow, 'a_'> &
 		description: string
 		scopes_json: string
 		required_hosts_json: string
+		temporary_grant_due?: number
 		usage_mode: string | null
 		allowed_packages_json: string | null
 		connected_at: string | null
@@ -194,6 +199,7 @@ const joinedSelectColumns = `
 	i.description AS description,
 	i.scopes_json AS scopes_json,
 	i.required_hosts_json AS required_hosts_json,
+	${temporaryGrantDueSql('i.id')} AS temporary_grant_due,
 	i.usage_mode AS usage_mode,
 	i.allowed_packages_json AS allowed_packages_json,
 	i.connected_at AS connected_at,
@@ -220,26 +226,53 @@ const joinedFromClause = `
 		ON p.slug = i.platform_app_slug
 `
 
+/**
+ * Runs a connection read, and when a returned row holds an expired temporary
+ * grant, settles it and reads again, so an expired host, package, or
+ * placement part is gone before a caller sees the row.
+ */
+async function readSettledConnections<Row extends object>(
+	db: D1Database,
+	read: () => Promise<Array<Row>>,
+) {
+	const rows = await read()
+	const due = rows.flatMap((row) => {
+		const fields = row as {
+			temporary_grant_due?: number
+			connection_id?: string
+		}
+		return Number(fields.temporary_grant_due ?? 0) === 1 && fields.connection_id
+			? [fields.connection_id]
+			: []
+	})
+	if (due.length === 0) return rows
+	await settleExpiredTemporaryGrants(db, due)
+	return await read()
+}
+
 export async function listJoinedIntegrationsForUser(input: {
 	db: D1Database
 	userId: string
 	excludeMemberConnections?: boolean
 }): Promise<Array<JoinedIntegration>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
-			${joinedFromClause}
-			WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
-			${input.excludeMemberConnections ? 'AND i.member_connection = 0' : ''}
-			ORDER BY i.name ASC`,
-		)
-		.bind(input.userId)
-		.all<JoinedIntegrationRow>()
+	const results = await readSettledConnections(input.db, async () => {
+		const result = await input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
+				${joinedFromClause}
+				WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
+				${input.excludeMemberConnections ? 'AND i.member_connection = 0' : ''}
+				ORDER BY i.name ASC`,
+			)
+			.bind(input.userId)
+			.all<JoinedIntegrationRow>()
+		return result.results ?? []
+	})
 	// Skip orphan OAuth/platform joins so one soft-deleted app cannot fail
 	// the whole list (search, account UI, waiting probe). Single-get still
 	// throws via mapJoinedRow so callers learn the connection is broken.
 	const joined: Array<JoinedIntegration> = []
-	for (const row of result.results ?? []) {
+	for (const row of results) {
 		if (isOrphanJoinedRow(row)) continue
 		joined.push(mapJoinedRow(row))
 	}
@@ -279,15 +312,18 @@ export async function getJoinedIntegrationByName(input: {
 	userId: string
 	name: string
 }): Promise<JoinedIntegration | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
-			${joinedFromClause}
-			WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
-			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<JoinedIntegrationRow>()
+	const [row] = await readSettledConnections(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
+				${joinedFromClause}
+				WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
+				LIMIT 1`,
+			)
+			.bind(input.userId, input.name)
+			.first<JoinedIntegrationRow>()
+		return found ? [found] : []
+	})
 	return row ? mapJoinedRow(row) : null
 }
 
@@ -667,14 +703,19 @@ export async function getIntegrationFillPlacement(input: {
 	userId: string
 	name: string
 }): Promise<CredentialFillPlacement | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT placement_json FROM user_integrations
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
-			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ placement_json: string | null }>()
+	const [row] = await readSettledConnections(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT placement_json, id AS connection_id,
+					${temporaryGrantDueSql('user_integrations.id')} AS temporary_grant_due
+				FROM user_integrations
+				WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+				LIMIT 1`,
+			)
+			.bind(input.userId, input.name)
+			.first<{ placement_json: string | null }>()
+		return found ? [found] : []
+	})
 	return readCredentialFillPlacement(row?.placement_json)
 }
 

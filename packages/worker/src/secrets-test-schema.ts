@@ -107,9 +107,9 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 				value TEXT NOT NULL,
 				expires_at TEXT NOT NULL,
 				created_at TEXT NOT NULL,
-				created_by_user_id TEXT,
 				previous_placement_json TEXT,
 				previous_placement_origin TEXT,
+				previous_usage_mode TEXT,
 				ended_at TEXT,
 				end_reason TEXT
 			)`,
