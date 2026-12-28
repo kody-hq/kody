@@ -223,7 +223,7 @@ export function SecretEditor(props: SecretEditorProps) {
 		>
 			{!onCancel ? (
 				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<h2
+					<h1
 						css={{
 							margin: 0,
 							fontSize: typography.fontSize.lg,
@@ -232,14 +232,13 @@ export function SecretEditor(props: SecretEditorProps) {
 						}}
 					>
 						{isCreating ? 'New secret' : selectedSecret?.name}
-					</h2>
-					<p css={{ margin: 0, color: colors.textMuted }}>
-						{isCreating
-							? 'Create a new user or package secret.'
-							: disconnected
-								? 'Disconnected. Placement and other metadata remain. Save a value to reconnect into this same record.'
-								: 'Update the secret value and metadata for this entry.'}
-					</p>
+					</h1>
+					{!isCreating && disconnected ? (
+						<p css={{ margin: 0, color: colors.textMuted }}>
+							Disconnected. Save a value to reconnect with the same placement
+							and metadata.
+						</p>
+					) : null}
 				</div>
 			) : null}
 			<Field
@@ -255,6 +254,7 @@ export function SecretEditor(props: SecretEditorProps) {
 			>
 				<Input
 					type="text"
+					autoFocus={isCreating && !secretValueAutofocusKey}
 					required
 					value={editorState.name}
 					placeholder="api-token"

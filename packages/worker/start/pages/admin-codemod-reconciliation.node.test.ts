@@ -5,7 +5,10 @@ import { expect, test } from 'vitest'
 import type { AdminCodemodRunListItem } from '#universal/loader-data.ts'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { runAndRefreshCodemods } from './admin-codemod-reconciliation.ts'
-import { RunHistoryPanel } from './admin-codemods-sections.tsx'
+import {
+	RunHistoryPanel,
+	CodemodRunDetail,
+} from './admin-codemods-sections.tsx'
 
 test('a rejected step waits for the run ledger refresh before releasing the caller', async () => {
 	const events: Array<string> = []
@@ -66,24 +69,37 @@ test('history errors are reported inside the selected run until a successful ret
 		createdAt: '2026-02-01T00:00:00Z',
 		updatedAt: '2026-02-01T00:00:00Z',
 	}
-	const details = (historyError: string | null, refreshFailed = false) =>
+	const history = (refreshFailed = false) =>
 		renderStartPage(
 			createElement(RunHistoryPanel, {
 				runs: [run],
 				refreshFailed,
-				selectedHistoryRunId: run.id,
-				historyRun: historyError ? null : run,
-				historyItems: [],
-				historyLoading: false,
-				historyError,
-				historyNextAfterId: null,
+				currentHref: '/admin/codemods',
 				canMutate: true,
 				isRevertConfirmActive: () => false,
 				getDestructiveButtonProps: () => ({}),
-				onShowDetails() {},
-				onLoadMore() {},
 				onRevert() {},
 			}),
+		)
+	const list = await history()
+	expect(list).toContain('href="/admin/codemods?runId=earlier-run"')
+	expect(list).not.toContain('No items for this run.')
+	const details = (error: string | null) =>
+		renderStartPage(
+			createElement(CodemodRunDetail, { runId: run.id }),
+			'/admin/codemods?runId=earlier-run',
+			null,
+			(client) => {
+				const queryKey = ['admin-codemod-items', null, run.id]
+				if (error) {
+					const query = client.getQueryCache().build(client, { queryKey })
+					query.setState({ status: 'error', error: new Error(error) })
+				} else
+					client.setQueryData(queryKey, {
+						pages: [{ run, items: [], nextAfterId: null }],
+						pageParams: [null],
+					})
+			},
 		)
 	const failure = await details('Unable to read the earlier run.')
 	expect(failure).toContain('role="alert"')
@@ -123,13 +139,13 @@ test('history errors are reported inside the selected run until a successful ret
 		)
 		const stale = observer.getCurrentResult()
 		expect(stale.data).toEqual([run])
-		const warning = await details(null, stale.isRefetchError)
+		const warning = await history(stale.isRefetchError)
 		expect(warning).toContain('role="alert"')
 		expect(warning).toContain('Run history may be out of date.')
 		offline = false
 		await refresh()
 		expect(
-			await details(null, observer.getCurrentResult().isRefetchError),
+			await history(observer.getCurrentResult().isRefetchError),
 		).not.toContain('Run history may be out of date.')
 	} finally {
 		unsubscribe()

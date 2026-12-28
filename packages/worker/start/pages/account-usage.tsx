@@ -18,7 +18,11 @@ import {
 	overlayPositionerCss,
 } from '../components/overlay-styles.ts'
 import type { QueryKey } from '@tanstack/react-query'
-import { WhereItWentPanel } from './account-usage-where-it-went.tsx'
+import { recordHref, RecordBackLink } from './record-navigation.tsx'
+import {
+	UsageItemDetail,
+	WhereItWentPanel,
+} from './account-usage-where-it-went.tsx'
 import type { CSSObject } from '@emotion/react'
 import { renderIcon } from '../components/icon.tsx'
 import { adminGrantDiffersFromSubscription } from '#universal/account-plan-display.ts'
@@ -387,6 +391,39 @@ export function AccountUsagePage({
 			)
 		: null
 
+	const itemId = new URL(currentHref, 'https://kody.local').searchParams.get(
+		'usageItem',
+	)
+	if (usage && itemId) {
+		return (
+			<AccountManagementShell layout="detail" currentHref={currentHref}>
+				<RecordBackLink
+					href={
+						recordHref(currentHref, 'usageItem', null) +
+						'#' +
+						whereItWentSectionId
+					}
+				>
+					Back to usage
+				</RecordBackLink>
+				{usage.whereItWent ? (
+					<UsageItemDetail breakdown={usage.whereItWent} itemId={itemId} />
+				) : (
+					<PageSection
+						query={usageAttributionQuery(actorKey, { orgSlug })}
+						label="Usage breakdown"
+						minBlockSize="9rem"
+						placeholder={<p role="status">Loading usage…</p>}
+					>
+						{(breakdown) => (
+							<UsageItemDetail breakdown={breakdown} itemId={itemId} />
+						)}
+					</PageSection>
+				)}
+			</AccountManagementShell>
+		)
+	}
+
 	return (
 		<AccountManagementShell
 			layout="dashboard"
@@ -613,7 +650,6 @@ function UsageLimitsPanels({
 			<AccountManagementPanel title="Plan limits" description={limitsNote}>
 				<div css={compactLimitRowsCss}>
 					<RecordTable
-						mode="none"
 						surface="plain"
 						ariaLabel="Plan limits"
 						// Part of a scrolling page; a nested scroller would only hide rows.

@@ -1,4 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
+import { recordBodyCss } from './record-table.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
@@ -42,6 +49,7 @@ import type {
 import { renderIcon } from '../components/icon.tsx'
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	typography,
@@ -80,6 +88,7 @@ export function useAccountConnectedAgents(
 		(token) => !pendingTokens.some((write) => write.tokenId === token.id),
 	)
 	const currentHref = pageLocation.href
+	const returnToList = useReturnToList()
 	const [revokeArmed, setRevokeArmed] = useState<string | null>(null)
 	const mutation = useMutation({
 		mutationKey: ['connectedAgents', actorKey, orgSlug],
@@ -104,14 +113,16 @@ export function useAccountConnectedAgents(
 			},
 		)
 	}
-	function revokeAgent(clientId: string) {
+	function revokeAgent(clientId: string, onDisconnected?: () => void) {
 		setRevokeArmed(null)
 		const isCurrent = capture()
 		mutation.mutate(
 			{ clientId, orgSlug, actorKey },
 			{
 				onSuccess: () => {
-					if (isCurrent()) toast.success('Agent disconnected.')
+					if (!isCurrent()) return
+					toast.success('Agent disconnected.')
+					onDisconnected?.()
 				},
 				onError: (error) => {
 					if (isCurrent()) toast.error(error.message)
@@ -121,7 +132,144 @@ export function useAccountConnectedAgents(
 	}
 
 	return {
-		revokeAgent,
+		renderGroup(label: string) {
+			const listHref = recordHref(currentHref, 'host', null)
+			const group = groupConnectedAgents(agents).find(
+				(item) => item.label === label,
+			)
+			return (
+				<>
+					<RecordBackLink href={listHref}>Back to agents</RecordBackLink>
+					{group ? (
+						<div css={recordBodyCss}>
+							<h1>{group.label}</h1>
+							<ul
+								css={{
+									listStyle: 'none',
+									padding: 0,
+									margin: 0,
+									display: 'grid',
+									gap: spacing.sm,
+								}}
+							>
+								{group.members.map((agent) => {
+									const revokeIsArmed = revokeArmed === agent.clientId
+									const connectionLabel = connectedAgentConnectionLabel(
+										agent.clientId,
+									)
+									const revokeName =
+										group.members.length > 1
+											? `${agent.label} (${connectionLabel})`
+											: agent.label
+									const revokeScope = agent.grantScopes?.some(
+										(scope) => scope.mode !== 'single',
+									)
+										? ' from all workspaces'
+										: ''
+									return (
+										<li
+											key={agent.clientId}
+											data-testid="connected-agent-connection"
+											data-client-id={agent.clientId}
+											css={connectionRowCss}
+										>
+											<span
+												css={{
+													display: 'grid',
+													gridTemplateColumns: 'minmax(0, 1fr)',
+													gap: spacing.xs,
+												}}
+											>
+												<code
+													title={agent.clientId}
+													css={{
+														color: colors.text,
+														fontSize: typography.fontSize.sm,
+														overflowWrap: 'anywhere',
+													}}
+												>
+													{connectionLabel}
+												</code>
+												<div
+													css={{
+														display: 'flex',
+														flexWrap: 'wrap',
+														gap: spacing.xs,
+													}}
+												>
+													{connectedAgentScopeLabels(agent, orgSlug).map(
+														(scope) => (
+															<Badge key={scope} css={connectionBadgeCss}>
+																{scope}
+															</Badge>
+														),
+													)}
+													{connectedAgentProfileLabels(agent).map((profile) => (
+														<Badge key={profile} css={connectionBadgeCss}>
+															{profile}
+														</Badge>
+													))}
+												</div>
+												<ConnectionDates connection={agent} />
+											</span>
+											<Button
+												type="button"
+												aria-label={
+													revokeIsArmed
+														? `Confirm revoke ${revokeName}${revokeScope}`
+														: `Revoke ${revokeName}${revokeScope}`
+												}
+												variant="danger"
+												css={[
+													dangerButtonCss,
+													revokeScope && {
+														maxWidth: '100%',
+														'& > [data-swap-label]': {
+															whiteSpace: 'normal',
+														},
+													},
+												]}
+												onBlur={() => setRevokeArmed(null)}
+												onClick={() => {
+													if (revokeIsArmed) {
+														setRevokeArmed(null)
+														revokeAgent(
+															agent.clientId,
+															group.members.length === 1
+																? () => void returnToList(listHref)
+																: undefined,
+														)
+													} else setRevokeArmed(agent.clientId)
+												}}
+											>
+												<span
+													data-swap-label
+													data-active={revokeIsArmed ? undefined : true}
+													aria-hidden={revokeIsArmed ? 'true' : undefined}
+												>
+													Revoke{revokeScope}
+												</span>
+												<span
+													data-swap-label
+													data-active={revokeIsArmed ? true : undefined}
+													aria-hidden={revokeIsArmed ? undefined : 'true'}
+												>
+													Confirm revoke{revokeScope}
+												</span>
+											</Button>
+										</li>
+									)
+								})}
+							</ul>
+						</div>
+					) : mutation.isPending ? (
+						<LoadingIndicator label="Disconnecting agent…" />
+					) : (
+						<h1>Agent not found</h1>
+					)}
+				</>
+			)
+		},
 		/** Current list after optimistic revokes — Add connection marks use this. */
 		listAgents() {
 			return agents
@@ -152,200 +300,46 @@ export function useAccountConnectedAgents(
 									data-agent-label={group.label}
 									css={groupItemCss}
 								>
-									<details css={groupDetailsCss}>
-										<summary css={groupSummaryCss}>
-											<ConnectedAgentMark icon={group.icon} />
-											<span
-												css={{
-													fontWeight: typography.fontWeight.medium,
-													color: colors.text,
-												}}
-											>
-												{group.label}
-											</span>
-											{group.members.length > 1 ? (
-												<>
-													<span
-														aria-hidden="true"
-														css={{
-															color: colors.textMuted,
-															fontSize: typography.fontSize.sm,
-														}}
-													>
-														({group.members.length})
-													</span>
-													<span className="visually-hidden">
-														{`${group.members.length} connections`}
-													</span>
-												</>
-											) : null}
-											<span
-												css={{
-													color: colors.textMuted,
-													fontSize: typography.fontSize.sm,
-												}}
-											>
-												Last used{' '}
-												<TimestampValue
-													value={group.lastUsedAt}
-													fallback="unknown"
-												/>
-												{' · '}
-												Connected{' '}
-												<TimestampValue
-													value={group.connectedAt}
-													fallback="at an unknown time"
-												/>
-											</span>
-										</summary>
-										<ul
+									<SiteLink
+										css={groupSummaryCss}
+										href={recordHref(currentHref, 'host', group.label)}
+										data-record-link
+										resetScroll
+									>
+										<ConnectedAgentMark icon={group.icon} />
+										<span
 											css={{
-												listStyle: 'none',
-												padding: 0,
-												margin: 0,
-												display: 'grid',
-												gap: spacing.sm,
+												fontWeight: typography.fontWeight.medium,
+												color: colors.primaryText,
 											}}
 										>
-											{group.members.map((agent) => {
-												const revokeIsArmed = revokeArmed === agent.clientId
-												const connectionLabel = connectedAgentConnectionLabel(
-													agent.clientId,
-												)
-												const revokeName =
-													group.members.length > 1
-														? `${agent.label} (${connectionLabel})`
-														: agent.label
-												const revokeScope = agent.grantScopes?.some(
-													(scope) => scope.mode !== 'single',
-												)
-													? ' from all workspaces'
-													: ''
-												return (
-													<li
-														key={agent.clientId}
-														data-testid="connected-agent-connection"
-														data-client-id={agent.clientId}
-														css={connectionRowCss}
-													>
-														<span
-															css={{
-																display: 'grid',
-																gridTemplateColumns: 'minmax(0, 1fr)',
-																gap: spacing.xs,
-															}}
-														>
-															<code
-																title={agent.clientId}
-																css={{
-																	color: colors.text,
-																	fontSize: typography.fontSize.sm,
-																	overflowWrap: 'anywhere',
-																}}
-															>
-																{connectionLabel}
-															</code>
-															<div
-																css={{
-																	display: 'flex',
-																	flexWrap: 'wrap',
-																	gap: spacing.xs,
-																}}
-															>
-																{connectedAgentScopeLabels(agent, orgSlug).map(
-																	(scope) => (
-																		<Badge key={scope} css={connectionBadgeCss}>
-																			{scope}
-																		</Badge>
-																	),
-																)}
-																{connectedAgentProfileLabels(agent).map(
-																	(profile) => (
-																		<Badge
-																			key={profile}
-																			css={connectionBadgeCss}
-																		>
-																			{profile}
-																		</Badge>
-																	),
-																)}
-															</div>
-															<span
-																css={{
-																	color: colors.textMuted,
-																	fontSize: typography.fontSize.sm,
-																}}
-															>
-																Last used{' '}
-																<TimestampValue
-																	value={agent.lastUsedAt}
-																	fallback="unknown"
-																/>
-															</span>
-															<span
-																css={{
-																	color: colors.textMuted,
-																	fontSize: typography.fontSize.sm,
-																}}
-															>
-																Connected{' '}
-																<TimestampValue
-																	value={agent.connectedAt}
-																	fallback="at an unknown time"
-																/>
-															</span>
-														</span>
-														<Button
-															type="button"
-															aria-label={
-																revokeIsArmed
-																	? `Confirm revoke ${revokeName}${revokeScope}`
-																	: `Revoke ${revokeName}${revokeScope}`
-															}
-															variant="danger"
-															css={[
-																dangerButtonCss,
-																revokeScope && {
-																	maxWidth: '10rem',
-																	'& > [data-swap-label]': {
-																		whiteSpace: 'normal',
-																	},
-																},
-															]}
-															onBlur={() => setRevokeArmed(null)}
-															onClick={() => {
-																if (revokeIsArmed) {
-																	setRevokeArmed(null)
-																	void revokeAgent(agent.clientId)
-																} else setRevokeArmed(agent.clientId)
-															}}
-														>
-															<span
-																data-swap-label
-																data-active={revokeIsArmed ? undefined : true}
-																aria-hidden={revokeIsArmed ? 'true' : undefined}
-															>
-																Revoke{revokeScope}
-															</span>
-															<span
-																data-swap-label
-																data-active={revokeIsArmed ? true : undefined}
-																aria-hidden={revokeIsArmed ? undefined : 'true'}
-															>
-																Confirm revoke{revokeScope}
-															</span>
-														</Button>
-													</li>
-												)
-											})}
-										</ul>
-									</details>
+											{group.label}
+										</span>
+										{group.members.length > 1 ? (
+											<>
+												<span
+													aria-hidden="true"
+													css={{
+														color: colors.textMuted,
+														fontSize: typography.fontSize.sm,
+													}}
+												>
+													({group.members.length})
+												</span>
+												<span className="visually-hidden">
+													{`${group.members.length} connections`}
+												</span>
+											</>
+										) : null}
+										<ConnectionDates connection={group} />
+									</SiteLink>
 									{isAccountConnectionAgent(group.kind) ? (
 										<SiteLink
 											href={accountConnectionsNewHref(group.kind, currentHref)}
 											data-testid="connected-agent-view-steps"
 											data-agent-kind={group.kind}
-											resetScroll={false}
+											data-record-link
+											resetScroll
 											css={viewStepsLinkCss}
 										>
 											View connect steps
@@ -524,6 +518,35 @@ function AgentApiTokenList({
 	)
 }
 
+function ConnectionDates({
+	connection: { lastUsedAt, connectedAt },
+}: {
+	connection: { lastUsedAt: string | null; connectedAt: string | null }
+}) {
+	if (!lastUsedAt && !connectedAt) return null
+	return (
+		<span
+			css={{
+				color: colors.textMuted,
+				fontSize: typography.fontSize.sm,
+				[mq.mobile]: { flexBasis: '100%' },
+			}}
+		>
+			{lastUsedAt ? (
+				<>
+					Last used <TimestampValue value={lastUsedAt} />
+				</>
+			) : null}
+			{lastUsedAt && connectedAt ? ' · ' : null}
+			{connectedAt ? (
+				<>
+					Connected <TimestampValue value={connectedAt} />
+				</>
+			) : null}
+		</span>
+	)
+}
+
 function ConnectedAgentMark({ icon }: { icon: string | null }) {
 	if (!icon) {
 		// A generic agent glyph in the same well as a known host's logo. Three
@@ -565,15 +588,15 @@ const groupItemCss: CSSObject = {
 	alignItems: 'start',
 	gap: spacing.sm,
 	columnGap: spacing.md,
-}
-
-const groupDetailsCss: CSSObject = {
-	minWidth: 0,
-	'&[open] > summary': { marginBottom: spacing.sm },
+	[mq.mobile]: { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 
 const groupSummaryCss: CSSObject = {
 	display: 'flex',
+	minWidth: 0,
+	textDecoration: 'none',
+	overflowWrap: 'anywhere',
+	'&:hover': { textDecoration: 'underline' },
 	alignItems: 'center',
 	gap: spacing.sm,
 	cursor: 'pointer',
@@ -597,7 +620,10 @@ const connectionRowCss: CSSObject = {
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'start',
 	gap: spacing.md,
-	paddingInlineStart: spacing.lg,
+	[mq.mobile]: {
+		gridTemplateColumns: 'minmax(0, 1fr)',
+		justifyItems: 'start',
+	},
 }
 
 const connectionBadgeCss: CSSObject = {

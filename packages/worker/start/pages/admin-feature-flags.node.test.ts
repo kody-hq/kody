@@ -66,8 +66,10 @@ test('selecting a stale flag offers deletion in place of rollout and override co
 		key: 'target-progress-flag',
 		successMetric: { ...active.successMetric!, target: 10 },
 	}
-	function select(flag: AdminFeatureFlag) {
-		const currentHref = `/admin/feature-flags?flag=${flag.key}`
+	function select(flag?: AdminFeatureFlag) {
+		const currentHref = flag
+			? `/admin/feature-flags?flag=${flag.key}`
+			: '/admin/feature-flags'
 		return renderStartPage(
 			createElement(AdminFeatureFlagsPage, {
 				payload: { ok: true, featureFlags: [active, target, stale] },
@@ -77,9 +79,14 @@ test('selecting a stale flag offers deletion in place of rollout and override co
 		)
 	}
 
+	const list = await select()
+	expect(list).toContain('7.6 vs 4.6 / user (+63%)')
+	expect(list).toContain('7.6 / 10.0 / user (76%)')
+	expect(list).not.toContain('Add org override')
+
 	const editable = await select(active)
-	expect(editable).toContain('7.6 vs 4.6 / user (+63%)')
-	expect(editable).toContain('7.6 / 10.0 / user (76%)')
+	expect(editable).toContain('More executions per user')
+	expect(editable).not.toContain('target-progress-flag')
 	expect(editable).toContain('role="switch"')
 	expect(editable).toContain('Add org override')
 	expect(editable).toContain('Add override')

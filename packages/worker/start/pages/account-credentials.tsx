@@ -1,10 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
 import { renderBreakableName } from '../components/breakable-name.tsx'
-import { BackLink } from '../components/back-link.tsx'
+import { RecordBackLink, useListState } from './record-navigation.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -236,7 +235,10 @@ export function AccountCredentialsRoute({
 }) {
 	const router = useRouter()
 	const { pageLocation, actorKey } = useMatchedPageScope()
-	const [packageFilterOpen, setPackageFilterOpen] = useState(false)
+	const [packageFilterOpen, setPackageFilterOpen] = useListState(
+		'credentials:package-filter',
+		false,
+	)
 	const packageChoices = useQuery({
 		...credentialPackageChoicesQuery(actorKey, { orgSlug: payload.orgSlug }),
 		enabled: packageFilterOpen,
@@ -312,7 +314,10 @@ export function AccountCredentialsRoute({
 			) ?? null)
 	const selectedMissing =
 		selectedId !== null && !selectedItem && !selectedProvider
-	const [filtersOpen, setFiltersOpen] = useState(false)
+	const [filtersOpen, setFiltersOpen] = useListState(
+		'credentials:filters',
+		false,
+	)
 	const oauthAppSlug =
 		selectedDetail?.memberOAuthAppSlug ?? selectedDetail?.pinned?.appSlug
 	if (selectedItem || selectedProvider) {
@@ -323,12 +328,12 @@ export function AccountCredentialsRoute({
 				currentHref={currentHref}
 			>
 				<div key={selectedId} css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-					<BackLink
+					<RecordBackLink
 						href={credentialsRoute.buildListHref(search, currentHref)}
 						css={{ marginBottom: spacing.lg }}
 					>
 						Back to credentials
-					</BackLink>
+					</RecordBackLink>
 					{selectedItem
 						? renderCredentialDetail({
 								credential: selectedItem,
@@ -576,7 +581,6 @@ export function AccountCredentialsRoute({
 					})
 				: null}
 			<RecordTable
-				mode="none"
 				ariaLabel="Credentials"
 				scrollHeight="none"
 				stackWhenNarrow

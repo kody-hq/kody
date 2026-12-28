@@ -187,7 +187,7 @@ export function PendingInviteAccess({
 				void save()
 			}}
 		>
-			<h3 id={titleId}>Teams &amp; access</h3>
+			<h2 id={titleId}>Teams &amp; access</h2>
 			{error ? (
 				<AccountManagementMessage tone="error">
 					{error}
@@ -450,5 +450,5 @@ const editorCss = {
 	marginBlockStart: spacing.xs,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.card,
-	'& > h3': { margin: 0 },
+	'& > h2': { margin: 0 },
 }

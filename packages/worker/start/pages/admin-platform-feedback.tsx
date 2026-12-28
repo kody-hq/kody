@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink, recordHref } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
@@ -139,18 +140,26 @@ export function AdminPlatformFeedbackPage({
 		? Math.max(1, Math.ceil(data.total / data.pageSize))
 		: 1
 	const hasActiveFilters = Boolean(filters.status || filters.category)
+	const isDetail = selectedFeedbackId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
 			busy={pending}
 		>
-			<AdminPageHeader
-				title="Platform feedback"
-				description="Read attributed feedback that users explicitly approved for admin review."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={recordHref(currentHref, 'feedbackId', null)}>
+					Back to platform feedback
+				</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Platform feedback"
+					description="Read attributed feedback that users explicitly approved for admin review."
+					currentHref={currentHref}
+				/>
+			)}
 
 			{status === 'loading' ? (
 				<LoadingIndicator label="Loading platform feedback…" />
@@ -161,12 +170,184 @@ export function AdminPlatformFeedbackPage({
 				</AccountManagementMessage>
 			) : null}
 
-			{data ? (
+			{isDetail ? (
+				selectedFeedback ? (
+					<div css={recordBodyCss}>
+						<div css={{ display: 'grid', gap: spacing.xs }}>
+							<h1
+								css={{
+									margin: 0,
+									fontSize: typography.fontSize.lg,
+									fontWeight: typography.fontWeight.semibold,
+									color: colors.text,
+								}}
+							>
+								{feedbackTitle(selectedFeedback)}
+							</h1>
+							<p css={{ margin: 0, color: colors.textMuted }}>
+								This detail read is audit logged.
+							</p>
+						</div>
+
+						<MetadataGrid
+							items={[
+								{
+									label: 'Submitter username',
+									value:
+										selectedFeedback.submitter?.username ??
+										'Account unavailable',
+								},
+								{
+									label: 'Submitter email',
+									value:
+										selectedFeedback.submitter?.email ?? 'Account unavailable',
+								},
+								{
+									label: 'Stable user ID',
+									value: (
+										<IdValue
+											value={
+												selectedFeedback.submitter?.user_id ??
+												selectedFeedback.submitter_user_id
+											}
+											label="stable user ID"
+										/>
+									),
+								},
+								{
+									label: 'Category',
+									value: selectedFeedback.category,
+								},
+								{
+									label: 'Status',
+									value:
+										selectedFeedback.status === 'in_progress'
+											? 'In progress'
+											: selectedFeedback.status,
+								},
+								{
+									label: 'Created',
+									value: <TimestampValue value={selectedFeedback.created_at} />,
+								},
+								{
+									label: 'Updated',
+									value: <TimestampValue value={selectedFeedback.updated_at} />,
+								},
+								{
+									label: 'Reviewed',
+									value: (
+										<TimestampValue
+											value={selectedFeedback.reviewed_at}
+											fallback="Never"
+										/>
+									),
+								},
+								{
+									label: 'Reviewer ID',
+									value: selectedFeedback.reviewed_by_user_id ? (
+										<IdValue
+											value={selectedFeedback.reviewed_by_user_id}
+											label="reviewer ID"
+										/>
+									) : (
+										'None'
+									),
+								},
+							]}
+						/>
+
+						<section css={cardCss}>
+							<strong>Summary (untrusted)</strong>
+							<pre css={untrustedTextCss}>
+								{selectedFeedback.summary_untrusted}
+							</pre>
+						</section>
+						<section css={cardCss}>
+							<strong>Details (untrusted)</strong>
+							{detailsHtml ? (
+								<div
+									css={feedbackMarkdownCss}
+									dangerouslySetInnerHTML={{ __html: detailsHtml }}
+								/>
+							) : (
+								<pre css={untrustedTextCss}>
+									{selectedFeedback.details_untrusted}
+								</pre>
+							)}
+						</section>
+						<section css={cardCss}>
+							<strong>Admin note</strong>
+							{selectedFeedback.admin_note ? (
+								<pre css={untrustedTextCss}>{selectedFeedback.admin_note}</pre>
+							) : (
+								<p css={{ margin: 0, color: colors.textMuted }}>
+									No admin note.
+								</p>
+							)}
+						</section>
+						<section css={cardCss}>
+							<strong>Resolution note</strong>
+							<p
+								css={{
+									margin: 0,
+									color: colors.textMuted,
+									fontSize: typography.fontSize.sm,
+								}}
+							>
+								Shown to the submitter on resolve or dismiss. Separate from the
+								internal admin note.
+							</p>
+							{selectedFeedback.resolution_note ? (
+								<pre css={untrustedTextCss}>
+									{selectedFeedback.resolution_note}
+								</pre>
+							) : (
+								<p css={{ margin: 0, color: colors.textMuted }}>
+									No resolution note.
+								</p>
+							)}
+						</section>
+						<section css={cardCss}>
+							<strong>Resolution PR URLs</strong>
+							{selectedFeedback.resolution_pr_urls.length > 0 ? (
+								<ul
+									css={{
+										margin: 0,
+										paddingLeft: spacing.lg,
+										display: 'grid',
+										gap: spacing.xs,
+									}}
+								>
+									{selectedFeedback.resolution_pr_urls.map((url) => (
+										<li key={url}>
+											<a
+												href={url}
+												target="_blank"
+												rel="noreferrer"
+												css={{
+													color: colors.primaryText,
+													overflowWrap: 'anywhere',
+												}}
+											>
+												{url}
+											</a>
+										</li>
+									))}
+								</ul>
+							) : (
+								<p css={{ margin: 0, color: colors.textMuted }}>
+									No resolution PR URLs.
+								</p>
+							)}
+						</section>
+					</div>
+				) : (
+					<h1>Feedback not found</h1>
+				)
+			) : data ? (
 				<RecordTable
-					mode="expand"
 					busy={pending}
 					ariaLabel="Platform feedback queue"
-					selectedId={selectedFeedbackId}
 					countLabel={`${data.total} submission${data.total === 1 ? '' : 's'}`}
 					emptyLabel="No platform feedback matches this view."
 					toolbar={
@@ -315,186 +496,6 @@ export function AdminPlatformFeedbackPage({
 									</Button>
 								) : null}
 							</nav>
-						) : null
-					}
-					record={
-						selectedFeedback ? (
-							<div css={recordBodyCss}>
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<h2
-										css={{
-											margin: 0,
-											fontSize: typography.fontSize.lg,
-											fontWeight: typography.fontWeight.semibold,
-											color: colors.text,
-										}}
-									>
-										{feedbackTitle(selectedFeedback)}
-									</h2>
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										This detail read is audit logged.
-									</p>
-								</div>
-
-								<MetadataGrid
-									items={[
-										{
-											label: 'Submitter username',
-											value:
-												selectedFeedback.submitter?.username ??
-												'Account unavailable',
-										},
-										{
-											label: 'Submitter email',
-											value:
-												selectedFeedback.submitter?.email ??
-												'Account unavailable',
-										},
-										{
-											label: 'Stable user ID',
-											value: (
-												<IdValue
-													value={
-														selectedFeedback.submitter?.user_id ??
-														selectedFeedback.submitter_user_id
-													}
-													label="stable user ID"
-												/>
-											),
-										},
-										{
-											label: 'Category',
-											value: selectedFeedback.category,
-										},
-										{
-											label: 'Status',
-											value:
-												selectedFeedback.status === 'in_progress'
-													? 'In progress'
-													: selectedFeedback.status,
-										},
-										{
-											label: 'Created',
-											value: (
-												<TimestampValue value={selectedFeedback.created_at} />
-											),
-										},
-										{
-											label: 'Updated',
-											value: (
-												<TimestampValue value={selectedFeedback.updated_at} />
-											),
-										},
-										{
-											label: 'Reviewed',
-											value: (
-												<TimestampValue
-													value={selectedFeedback.reviewed_at}
-													fallback="Never"
-												/>
-											),
-										},
-										{
-											label: 'Reviewer ID',
-											value: selectedFeedback.reviewed_by_user_id ? (
-												<IdValue
-													value={selectedFeedback.reviewed_by_user_id}
-													label="reviewer ID"
-												/>
-											) : (
-												'None'
-											),
-										},
-									]}
-								/>
-
-								<section css={cardCss}>
-									<strong>Summary (untrusted)</strong>
-									<pre css={untrustedTextCss}>
-										{selectedFeedback.summary_untrusted}
-									</pre>
-								</section>
-								<section css={cardCss}>
-									<strong>Details (untrusted)</strong>
-									{detailsHtml ? (
-										<div
-											css={feedbackMarkdownCss}
-											dangerouslySetInnerHTML={{ __html: detailsHtml }}
-										/>
-									) : (
-										<pre css={untrustedTextCss}>
-											{selectedFeedback.details_untrusted}
-										</pre>
-									)}
-								</section>
-								<section css={cardCss}>
-									<strong>Admin note</strong>
-									{selectedFeedback.admin_note ? (
-										<pre css={untrustedTextCss}>
-											{selectedFeedback.admin_note}
-										</pre>
-									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											No admin note.
-										</p>
-									)}
-								</section>
-								<section css={cardCss}>
-									<strong>Resolution note</strong>
-									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-											fontSize: typography.fontSize.sm,
-										}}
-									>
-										Shown to the submitter on resolve or dismiss. Separate from
-										the internal admin note.
-									</p>
-									{selectedFeedback.resolution_note ? (
-										<pre css={untrustedTextCss}>
-											{selectedFeedback.resolution_note}
-										</pre>
-									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											No resolution note.
-										</p>
-									)}
-								</section>
-								<section css={cardCss}>
-									<strong>Resolution PR URLs</strong>
-									{selectedFeedback.resolution_pr_urls.length > 0 ? (
-										<ul
-											css={{
-												margin: 0,
-												paddingLeft: spacing.lg,
-												display: 'grid',
-												gap: spacing.xs,
-											}}
-										>
-											{selectedFeedback.resolution_pr_urls.map((url) => (
-												<li key={url}>
-													<a
-														href={url}
-														target="_blank"
-														rel="noreferrer"
-														css={{
-															color: colors.primaryText,
-															overflowWrap: 'anywhere',
-														}}
-													>
-														{url}
-													</a>
-												</li>
-											))}
-										</ul>
-									) : (
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											No resolution PR URLs.
-										</p>
-									)}
-								</section>
-							</div>
 						) : null
 					}
 				/>

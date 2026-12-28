@@ -24,7 +24,6 @@ function Selectable() {
 	const [value, onChange] = useState({})
 	return (
 		<RecordTable
-			mode="none"
 			ariaLabel="Members"
 			rows={rows.slice(0, 3)}
 			columns={columns}
@@ -33,19 +32,8 @@ function Selectable() {
 	)
 }
 createRoot(document.getElementById('root')).render(
-	location.search === '?select' ? <Selectable /> : location.search === '?create' ? (
+	location.search === '?select' ? <Selectable /> : location.search === '?unsortable' ? (
 		<RecordTable
-			mode="expand"
-			ariaLabel="Members"
-			rows={rows.slice(0, 3)}
-			columns={columns}
-			createRow={{ href: '/new', label: 'New member' }}
-			record={<p>Create form</p>}
-			dataControls={{ pageSize: false }}
-		/>
-	) : location.search === '?unsortable' ? (
-		<RecordTable
-			mode="none"
 			ariaLabel="Members"
 			rows={rows.slice(0, 3)}
 			columns={columns}
@@ -53,7 +41,6 @@ createRoot(document.getElementById('root')).render(
 		/>
 	) : location.search === '?empty' ? (
 		<RecordTable
-			mode="none"
 			ariaLabel="Members"
 			emptyLabel="No members."
 			countLabel="0 members"
@@ -63,7 +50,6 @@ createRoot(document.getElementById('root')).render(
 		/>
 	) : location.search === '?server' ? (
 		<RecordTable
-			mode="none"
 			ariaLabel="Members"
 			rows={rows.slice(0, 3)}
 			columns={columns}
@@ -71,7 +57,6 @@ createRoot(document.getElementById('root')).render(
 		/>
 	) :
 	<RecordTable
-		mode="none"
 		ariaLabel="Members"
 		emptyLabel="No members."
 		rows={rows}
@@ -168,17 +153,6 @@ test('a table that owns its state sorts, searches, pages, and exports', async ({
 	await page.goto('https://grid.test/?all')
 	await expect(names).toHaveCount(30)
 	await expect(page.getByLabel('Rows per page')).toHaveCount(0)
-
-	// An open create form stays first in either direction.
-	await page.goto('https://grid.test/?create')
-	const sortByName = page.getByRole('button', { name: 'Name', exact: true })
-	for (const direction of ['ascending', 'descending']) {
-		await sortByName.click()
-		await expect(
-			page.getByRole('columnheader', { name: /Name/ }),
-		).toHaveAttribute('aria-sort', direction)
-		await expect(names.first()).toHaveText('New member')
-	}
 
 	// A leftover sort is not announced once the list cannot sort.
 	await page.goto('https://grid.test/?unsortable')

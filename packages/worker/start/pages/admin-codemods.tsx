@@ -24,16 +24,12 @@ import {
 	type RunPhase,
 	type RunMode,
 } from '#client/routes/admin-codemods-shared.ts'
-import { readAdminCodemodItems } from '#start/server/admin-controls'
+import { recordHref, RecordBackLink } from './record-navigation.tsx'
 import {
 	adminCodemodRun,
 	adminCodemodRunStop,
 } from '#start/server/admin-mutations'
-import type {
-	AdminCodemodRunItemListItem,
-	AdminCodemodRunListItem,
-	AdminCodemodsLoaderData,
-} from '#universal/loader-data.ts'
+import type { AdminCodemodsLoaderData } from '#universal/loader-data.ts'
 import { colors, mq, spacing } from '#universal/styles/tokens.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import {
@@ -50,6 +46,7 @@ import {
 	renderCodemodItemsTable,
 	renderRegisteredCodemodsPanel,
 	RunHistoryPanel,
+	CodemodRunDetail,
 } from './admin-codemods-sections.tsx'
 import { Input, Select } from '../components/input.tsx'
 export function AdminCodemodsPage(props: {
@@ -101,21 +98,6 @@ export function AdminCodemodsPage(props: {
 	const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(
 		null,
 	)
-	const [selectedHistoryRunId, setSelectedHistoryRunId] = useState<
-		string | null
-	>(null)
-	const [historyItems, setHistoryItems] = useState<
-		Array<AdminCodemodRunItemListItem>
-	>([])
-	const [historyRun, setHistoryRun] = useState<AdminCodemodRunListItem | null>(
-		null,
-	)
-	const [historyLoading, setHistoryLoading] = useState(false)
-	const [historyError, setHistoryError] = useState<string | null>(null)
-	const [historyNextAfterId, setHistoryNextAfterId] = useState<string | null>(
-		null,
-	)
-	const historyRequestIdRef = useRef(0)
 	function requestStop() {
 		const current = getRun()
 		if (current.status === 'running')
@@ -123,37 +105,6 @@ export function AdminCodemodsPage(props: {
 				type: 'STOP',
 				data: uiContext({ ...current, status: 'stopping' }).data,
 			} as Parameters<typeof runActor.send>[0])
-	}
-	async function loadHistoryRun(runId: string, append = false) {
-		const requestId = ++historyRequestIdRef.current
-		setHistoryLoading(true)
-		setHistoryError(null)
-		if (!append) {
-			setSelectedHistoryRunId(runId)
-			setHistoryItems([])
-			setHistoryRun(null)
-			setHistoryNextAfterId(null)
-		}
-		try {
-			const payload = await readAdminCodemodItems({
-				data: { runId, afterId: append ? historyNextAfterId : null },
-			})
-			if (requestId !== historyRequestIdRef.current) return
-			setHistoryRun(payload.run)
-			setHistoryItems(
-				append ? [...historyItems, ...payload.items] : payload.items,
-			)
-			setHistoryNextAfterId(payload.nextAfterId)
-		} catch (error) {
-			if (requestId !== historyRequestIdRef.current) return
-			setHistoryError(
-				error instanceof Error ? error.message : 'Unable to load run items.',
-			)
-		} finally {
-			if (requestId === historyRequestIdRef.current) {
-				setHistoryLoading(false)
-			}
-		}
 	}
 	function buildRunBody(input: {
 		runId?: string
@@ -352,6 +303,9 @@ export function AdminCodemodsPage(props: {
 		})
 	}
 	const currentHref = props.currentHref
+	const runId = new URL(currentHref, 'https://kody.local').searchParams.get(
+		'runId',
+	)
 	const pending = false
 	const status: string = 'ready'
 	const isRunning = runPhase === 'running'
@@ -363,321 +317,325 @@ export function AdminCodemodsPage(props: {
 	return (
 		<AccountManagementShell
 			ref={trackLifetime}
-			layout="list"
+			layout={runId ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={pending}
 		>
-			<AdminPageHeader
-				title="Admin codemods"
-				description="Scan, dry-run, apply, and revert package codemods across the fleet."
-				currentHref={currentHref}
-			/>
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading package codemods…" />
-			) : null}
-			{message ? (
-				<AccountManagementMessage tone={messageTone}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
-			<div css={{ display: 'grid', gap: spacing.lg }}>
-				{renderRegisteredCodemodsPanel(codemods)}
-
-				<AccountManagementPanel
-					title="Run codemod"
-					description="Each click walks the fleet as one HTTP request per page until nextCursor is null (stop anytime; hard ceiling 200 steps). Apply and revert require an explicit scope and confirmation."
-				>
-					<form
-						aria-busy={isRunning}
-						method="post"
-						onSubmit={handleRunSubmit}
-						css={{
-							display: 'grid',
-							gap: spacing.md,
-						}}
-					>
-						<div
-							css={{
-								display: 'grid',
-								gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-								gap: spacing.md,
-								[mq.mobile]: {
-									gridTemplateColumns: 'minmax(0, 1fr)',
-								},
-							}}
-						>
-							<Field label="Codemod">
-								<Select
-									name="codemodId"
-									value={selectedCodemodId}
-									disabled={!canMutate}
-									onChange={(event) => {
-										if (!(event.currentTarget instanceof HTMLSelectElement))
-											return
-										setSelectedCodemodId(event.currentTarget.value)
-									}}
-								>
-									{codemods.map((codemod) => (
-										<option key={codemod.id} value={codemod.id}>
-											{codemod.id}
-										</option>
-									))}
-								</Select>
-							</Field>
-							<Field label="Mode">
-								<Select
-									name="mode"
-									value={selectedMode}
-									disabled={!canMutate}
-									onChange={(event) => {
-										if (!(event.currentTarget instanceof HTMLSelectElement))
-											return
-										const next = event.currentTarget.value
-										for (const mode of runModes) {
-											if (mode === next) {
-												setSelectedMode(mode)
-												return
-											}
-										}
-									}}
-								>
-									{runModes.map((mode) => (
-										<option key={mode} value={mode}>
-											{mode}
-										</option>
-									))}
-								</Select>
-							</Field>
-							<Field label="User IDs filter">
-								<Input
-									name="userIds"
-									type="text"
-									placeholder="comma-separated stable user ids"
-									value={userIdsFilter}
-									disabled={!canMutate}
-									onInput={(event) => {
-										if (!(event.currentTarget instanceof HTMLInputElement))
-											return
-										setUserIdsFilter(event.currentTarget.value)
-									}}
-								/>
-							</Field>
-							<Field label="Package IDs filter">
-								<Input
-									name="packageIds"
-									type="text"
-									placeholder="comma-separated package ids"
-									value={packageIdsFilter}
-									disabled={!canMutate}
-									onInput={(event) => {
-										if (!(event.currentTarget instanceof HTMLInputElement))
-											return
-										setPackageIdsFilter(event.currentTarget.value)
-									}}
-								/>
-							</Field>
-							{selectedMode === 'revert' ? (
-								<Field label="Revert of run ID">
-									<Input
-										name="revertOfRunId"
-										type="text"
-										required
-										placeholder="prior apply run id"
-										value={revertOfRunId}
-										disabled={!canMutate}
-										onInput={(event) => {
-											if (!(event.currentTarget instanceof HTMLInputElement))
-												return
-											setRevertOfRunId(event.currentTarget.value)
-										}}
-									/>
-								</Field>
-							) : null}
-						</div>
-						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-								alignItems: 'center',
-							}}
-						>
-							{selectedMode === 'apply' ? (
-								<Button
-									type="button"
-									disabled={!canMutate || !selectedCodemodId}
-									{...{
-										onBlur: () => {
-											if (
-												pendingConfirmKey ===
-												getConfirmKey('apply', selectedCodemodId)
-											)
-												setPendingConfirmKey(null)
-										},
-										onClick: (event: MouseEvent<HTMLButtonElement>) => {
-											if (
-												pendingConfirmKey !==
-												getConfirmKey('apply', selectedCodemodId)
-											) {
-												event.preventDefault()
-												setPendingConfirmKey(
-													getConfirmKey('apply', selectedCodemodId),
-												)
-												return
-											}
-											setPendingConfirmKey(null)
-											;(() => {
-												void runPagedCodemod({
-													mode: 'apply',
-													codemodId: selectedCodemodId,
-												})
-											})()
-										},
-									}}
-									variant="danger"
-								>
-									{isRunning
-										? 'Running…'
-										: applyConfirmActive
-											? 'Confirm apply'
-											: 'Apply'}
-								</Button>
-							) : selectedMode === 'revert' ? (
-								<Button
-									type="button"
-									disabled={
-										!canMutate || !selectedCodemodId || !revertOfRunId.trim()
-									}
-									{...{
-										onBlur: () => {
-											if (
-												pendingConfirmKey ===
-												getConfirmKey('revert-form', selectedCodemodId)
-											)
-												setPendingConfirmKey(null)
-										},
-										onClick: (event: MouseEvent<HTMLButtonElement>) => {
-											if (
-												pendingConfirmKey !==
-												getConfirmKey('revert-form', selectedCodemodId)
-											) {
-												event.preventDefault()
-												setPendingConfirmKey(
-													getConfirmKey('revert-form', selectedCodemodId),
-												)
-												return
-											}
-											setPendingConfirmKey(null)
-											;(() => {
-												void runPagedCodemod({
-													mode: 'revert',
-													codemodId: selectedCodemodId,
-													revertOfRunId: revertOfRunId.trim(),
-												})
-											})()
-										},
-									}}
-									variant="danger"
-								>
-									{isRunning
-										? 'Running…'
-										: revertFormConfirmActive
-											? 'Confirm revert'
-											: 'Revert'}
-								</Button>
-							) : (
-								<Button
-									type="submit"
-									disabled={!canMutate || !selectedCodemodId}
-									variant="primary"
-									pending={isRunning}
-									pendingLabel="Running…"
-								>
-									Run
-								</Button>
-							)}
-							{isRunning ? (
-								<Button
-									type="button"
-									disabled={stopRequested}
-									onClick={() => {
-										requestStop()
-									}}
-									variant="secondary"
-									pending={stopRequested}
-									pendingLabel="Stopping…"
-								>
-									Stop
-								</Button>
-							) : null}
-							{liveRunId ? (
-								<p css={{ margin: 0, color: colors.textMuted }}>
-									Run {liveRunId} · {formatSummaryCounts(liveSummary)}
-								</p>
-							) : null}
-						</div>
-					</form>
-				</AccountManagementPanel>
-
-				{liveItems.length > 0 || runPhase !== 'idle' ? (
-					<AccountManagementPanel
-						title="Live results"
-						description={formatSummaryCounts(liveSummary)}
-					>
-						{renderCodemodItemsTable({
-							ariaLabel: 'Live codemod results',
-							emptyLabel: isRunning
-								? 'Waiting for the first page…'
-								: 'No items.',
-							items: liveItems.map((item) => ({
-								id: item.itemId,
-								kodyId: item.kodyId,
-								userId: item.userId,
-								status: item.status,
-								changedPaths: item.changedPaths,
-								findings: item.findings,
-								error: item.error,
-							})),
-						})}
-					</AccountManagementPanel>
-				) : null}
-
-				{
-					<RunHistoryPanel
-						refreshFailed={props.historyRefreshFailed === true}
-						{...{
-							runs,
-							selectedHistoryRunId,
-							historyRun,
-							historyItems,
-							historyLoading,
-							historyError,
-							historyNextAfterId,
-							canMutate,
-							isRevertConfirmActive: (runId) =>
-								pendingConfirmKey === getConfirmKey('revert-history', runId),
-							getDestructiveButtonProps,
-							onShowDetails: (runId) => {
-								void loadHistoryRun(runId)
-							},
-							onLoadMore: () => {
-								if (!selectedHistoryRunId) return
-								void loadHistoryRun(selectedHistoryRunId, true)
-							},
-							onRevert: (run) => {
-								setSelectedCodemodId(run.codemodId)
-								setSelectedMode('revert')
-								setRevertOfRunId(run.id)
-								void runPagedCodemod({
-									mode: 'revert',
-									codemodId: run.codemodId,
-									revertOfRunId: run.id,
-								})
-							},
-						}}
+			{runId ? (
+				<>
+					<RecordBackLink href={recordHref(currentHref, 'runId', null)}>
+						Back to codemods
+					</RecordBackLink>
+					<CodemodRunDetail runId={runId} />
+				</>
+			) : (
+				<>
+					<AdminPageHeader
+						title="Admin codemods"
+						description="Scan, dry-run, apply, and revert package codemods across the fleet."
+						currentHref={currentHref}
 					/>
-				}
-			</div>
+					{status === 'loading' ? (
+						<LoadingIndicator label="Loading package codemods…" />
+					) : null}
+					{message ? (
+						<AccountManagementMessage tone={messageTone}>
+							{message}
+						</AccountManagementMessage>
+					) : null}
+					<div css={{ display: 'grid', gap: spacing.lg }}>
+						{renderRegisteredCodemodsPanel(codemods)}
+
+						<AccountManagementPanel
+							title="Run codemod"
+							description="Each click walks the fleet as one HTTP request per page until nextCursor is null (stop anytime; hard ceiling 200 steps). Apply and revert require an explicit scope and confirmation."
+						>
+							<form
+								aria-busy={isRunning}
+								method="post"
+								onSubmit={handleRunSubmit}
+								css={{
+									display: 'grid',
+									gap: spacing.md,
+								}}
+							>
+								<div
+									css={{
+										display: 'grid',
+										gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+										gap: spacing.md,
+										[mq.mobile]: {
+											gridTemplateColumns: 'minmax(0, 1fr)',
+										},
+									}}
+								>
+									<Field label="Codemod">
+										<Select
+											name="codemodId"
+											value={selectedCodemodId}
+											disabled={!canMutate}
+											onChange={(event) => {
+												if (!(event.currentTarget instanceof HTMLSelectElement))
+													return
+												setSelectedCodemodId(event.currentTarget.value)
+											}}
+										>
+											{codemods.map((codemod) => (
+												<option key={codemod.id} value={codemod.id}>
+													{codemod.id}
+												</option>
+											))}
+										</Select>
+									</Field>
+									<Field label="Mode">
+										<Select
+											name="mode"
+											value={selectedMode}
+											disabled={!canMutate}
+											onChange={(event) => {
+												if (!(event.currentTarget instanceof HTMLSelectElement))
+													return
+												const next = event.currentTarget.value
+												for (const mode of runModes) {
+													if (mode === next) {
+														setSelectedMode(mode)
+														return
+													}
+												}
+											}}
+										>
+											{runModes.map((mode) => (
+												<option key={mode} value={mode}>
+													{mode}
+												</option>
+											))}
+										</Select>
+									</Field>
+									<Field label="User IDs filter">
+										<Input
+											name="userIds"
+											type="text"
+											placeholder="comma-separated stable user ids"
+											value={userIdsFilter}
+											disabled={!canMutate}
+											onInput={(event) => {
+												if (!(event.currentTarget instanceof HTMLInputElement))
+													return
+												setUserIdsFilter(event.currentTarget.value)
+											}}
+										/>
+									</Field>
+									<Field label="Package IDs filter">
+										<Input
+											name="packageIds"
+											type="text"
+											placeholder="comma-separated package ids"
+											value={packageIdsFilter}
+											disabled={!canMutate}
+											onInput={(event) => {
+												if (!(event.currentTarget instanceof HTMLInputElement))
+													return
+												setPackageIdsFilter(event.currentTarget.value)
+											}}
+										/>
+									</Field>
+									{selectedMode === 'revert' ? (
+										<Field label="Revert of run ID">
+											<Input
+												name="revertOfRunId"
+												type="text"
+												required
+												placeholder="prior apply run id"
+												value={revertOfRunId}
+												disabled={!canMutate}
+												onInput={(event) => {
+													if (
+														!(event.currentTarget instanceof HTMLInputElement)
+													)
+														return
+													setRevertOfRunId(event.currentTarget.value)
+												}}
+											/>
+										</Field>
+									) : null}
+								</div>
+								<div
+									css={{
+										display: 'flex',
+										gap: spacing.sm,
+										flexWrap: 'wrap',
+										alignItems: 'center',
+									}}
+								>
+									{selectedMode === 'apply' ? (
+										<Button
+											type="button"
+											disabled={!canMutate || !selectedCodemodId}
+											{...{
+												onBlur: () => {
+													if (
+														pendingConfirmKey ===
+														getConfirmKey('apply', selectedCodemodId)
+													)
+														setPendingConfirmKey(null)
+												},
+												onClick: (event: MouseEvent<HTMLButtonElement>) => {
+													if (
+														pendingConfirmKey !==
+														getConfirmKey('apply', selectedCodemodId)
+													) {
+														event.preventDefault()
+														setPendingConfirmKey(
+															getConfirmKey('apply', selectedCodemodId),
+														)
+														return
+													}
+													setPendingConfirmKey(null)
+													;(() => {
+														void runPagedCodemod({
+															mode: 'apply',
+															codemodId: selectedCodemodId,
+														})
+													})()
+												},
+											}}
+											variant="danger"
+										>
+											{isRunning
+												? 'Running…'
+												: applyConfirmActive
+													? 'Confirm apply'
+													: 'Apply'}
+										</Button>
+									) : selectedMode === 'revert' ? (
+										<Button
+											type="button"
+											disabled={
+												!canMutate ||
+												!selectedCodemodId ||
+												!revertOfRunId.trim()
+											}
+											{...{
+												onBlur: () => {
+													if (
+														pendingConfirmKey ===
+														getConfirmKey('revert-form', selectedCodemodId)
+													)
+														setPendingConfirmKey(null)
+												},
+												onClick: (event: MouseEvent<HTMLButtonElement>) => {
+													if (
+														pendingConfirmKey !==
+														getConfirmKey('revert-form', selectedCodemodId)
+													) {
+														event.preventDefault()
+														setPendingConfirmKey(
+															getConfirmKey('revert-form', selectedCodemodId),
+														)
+														return
+													}
+													setPendingConfirmKey(null)
+													;(() => {
+														void runPagedCodemod({
+															mode: 'revert',
+															codemodId: selectedCodemodId,
+															revertOfRunId: revertOfRunId.trim(),
+														})
+													})()
+												},
+											}}
+											variant="danger"
+										>
+											{isRunning
+												? 'Running…'
+												: revertFormConfirmActive
+													? 'Confirm revert'
+													: 'Revert'}
+										</Button>
+									) : (
+										<Button
+											type="submit"
+											disabled={!canMutate || !selectedCodemodId}
+											variant="primary"
+											pending={isRunning}
+											pendingLabel="Running…"
+										>
+											Run
+										</Button>
+									)}
+									{isRunning ? (
+										<Button
+											type="button"
+											disabled={stopRequested}
+											onClick={() => {
+												requestStop()
+											}}
+											variant="secondary"
+											pending={stopRequested}
+											pendingLabel="Stopping…"
+										>
+											Stop
+										</Button>
+									) : null}
+									{liveRunId ? (
+										<p css={{ margin: 0, color: colors.textMuted }}>
+											Run {liveRunId} · {formatSummaryCounts(liveSummary)}
+										</p>
+									) : null}
+								</div>
+							</form>
+						</AccountManagementPanel>
+
+						{liveItems.length > 0 || runPhase !== 'idle' ? (
+							<AccountManagementPanel
+								title="Live results"
+								description={formatSummaryCounts(liveSummary)}
+							>
+								{renderCodemodItemsTable({
+									ariaLabel: 'Live codemod results',
+									emptyLabel: isRunning
+										? 'Waiting for the first page…'
+										: 'No items.',
+									items: liveItems.map((item) => ({
+										id: item.itemId,
+										kodyId: item.kodyId,
+										userId: item.userId,
+										status: item.status,
+										changedPaths: item.changedPaths,
+										findings: item.findings,
+										error: item.error,
+									})),
+								})}
+							</AccountManagementPanel>
+						) : null}
+
+						{
+							<RunHistoryPanel
+								refreshFailed={props.historyRefreshFailed === true}
+								{...{
+									runs,
+									currentHref,
+									canMutate,
+									isRevertConfirmActive: (runId) =>
+										pendingConfirmKey ===
+										getConfirmKey('revert-history', runId),
+									getDestructiveButtonProps,
+									onRevert: (run) => {
+										setSelectedCodemodId(run.codemodId)
+										setSelectedMode('revert')
+										setRevertOfRunId(run.id)
+										void runPagedCodemod({
+											mode: 'revert',
+											codemodId: run.codemodId,
+											revertOfRunId: run.id,
+										})
+									},
+								}}
+							/>
+						}
+					</div>
+				</>
+			)}
 		</AccountManagementShell>
 	)
 }

@@ -49,7 +49,6 @@ export function AccountWebhooksPage({
 			/>
 
 			<RecordTable
-				mode="none"
 				ariaLabel="Webhooks"
 				countLabel={
 					webhooks.length > 0

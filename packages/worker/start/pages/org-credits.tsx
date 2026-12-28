@@ -108,7 +108,6 @@ function renderBalance(wallet: NonNullable<OrgCreditsLoaderData['wallet']>) {
 function renderLedgerTable(entries: Array<OrgCreditsLedgerEntry>) {
 	return (
 		<RecordTable
-			mode="none"
 			ariaLabel="Credit ledger"
 			scrollHeight="none"
 			columns={[

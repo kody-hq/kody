@@ -74,10 +74,10 @@ Turning them off stops only the warnings. Limits, credits, and the usage page
 To see what starts the most workers, open **Where it went** on the usage page or
 call `usageByPackageGet`. Each package shows the month's units per meter, even
 inside the include. Packages rank by credits first, then by unique worker-days,
-rows read, and CPU time in that order. Expand a row on the usage page to see its
-meter totals. The Ad hoc row also lists which connections started the most Ad
-hoc workers (`adHocConnections`). That list counts unique worker-days (inside
-and past the include) for at most the last 14 days of the month.
+rows read, and CPU time in that order. Open a package to see its meter totals.
+Open Ad hoc to see which connections started the most Ad hoc workers
+(`adHocConnections`). That list counts unique worker-days (inside and past the
+include) for at most the last 14 days of the month.
 
 ## CPU time
 

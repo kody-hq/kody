@@ -148,6 +148,15 @@ for (const width of [1280, 390]) {
 		})
 		await login({ ...user, mode: 'login' })
 		await page.setViewportSize({ width, height: 350 })
+		for (const [section, field] of [
+			['mcp-servers', /^Server name\b/],
+			['secrets', /^Name\b/],
+		] as const) {
+			await page.goto(`/@${user.username}/-/${section}/new`)
+			await waitForClientHydration(page)
+			await expect(page.getByRole('textbox', { name: field })).toBeFocused()
+			await expect(page.locator('[data-record-table]')).toHaveCount(0)
+		}
 		// A list with nothing in it and no filter shows only its empty message.
 		for (const [section, label, empty] of [
 			['jobs', 'Search jobs', 'No scheduled jobs yet.'],
@@ -167,8 +176,7 @@ for (const width of [1280, 390]) {
 			['memories?includeDeleted=true', 'Search memories'],
 			['credentials', 'Search credentials'],
 			['mcp-servers', 'Search credentials'],
-			['mcp-servers/new', 'Search servers'],
-			['secrets/new', 'Search secrets'],
+			['secrets', 'Search credentials'],
 			['integrations', 'Search integrations'],
 			['email', 'Search messages'],
 		]) {
@@ -178,17 +186,6 @@ for (const width of [1280, 390]) {
 			await expect(search, `${section} search is available`).toBeVisible({
 				timeout: 5_000,
 			})
-			// A create form scrolls itself into view and takes focus when it
-			// opens. Let that finish before measuring the scroll position.
-			const firstFields: Record<string, RegExp> = {
-				'mcp-servers/new': /^Server name\b/,
-				'secrets/new': /^Name\b/,
-			}
-			const firstField = section ? firstFields[section] : undefined
-			if (firstField)
-				await expect(
-					page.getByRole('textbox', { name: firstField }),
-				).toBeFocused()
 			const check = await watchControl(page, search, false)
 			await search.fill('example')
 			await expect(page).toHaveURL(/q=example/)

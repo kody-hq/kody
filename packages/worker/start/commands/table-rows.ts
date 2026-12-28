@@ -13,11 +13,7 @@ function rowControl(row: Element) {
 }
 
 function currentRow() {
-	const row = document.activeElement?.closest(
-		'tr[data-table-row], tr[data-record-row]',
-	)
-	// An open record sits in a row of its own under the row it belongs to.
-	return row?.hasAttribute('data-record-row') ? row.previousElementSibling : row
+	return document.activeElement?.closest('tr[data-table-row]')
 }
 
 /** A modal dialog covers the tables behind it. */

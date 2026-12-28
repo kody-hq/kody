@@ -92,7 +92,7 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						alignItems: 'center',
 					}}
 				>
-					<h2
+					<h1
 						css={{
 							margin: 0,
 							fontSize: typography.fontSize.lg,
@@ -102,7 +102,7 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						}}
 					>
 						{selectedMessage.subject || '(no subject)'}
-					</h2>
+					</h1>
 					<EmailTriageBadges
 						classification={classification}
 						classificationReason={selectedMessage.classification_reason}
@@ -116,9 +116,6 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						</Badge>
 					) : null}
 				</div>
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					{directionLabel(selectedMessage.direction)} message
-				</p>
 				{classification !== 'accepted' &&
 				selectedMessage.classification_reason ? (
 					<p
@@ -291,57 +288,38 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 							/>
 						),
 					},
-					{
-						label: 'Direction',
-						value: directionLabel(selectedMessage.direction),
-					},
-					{
-						label: 'Processing',
-						value: selectedMessage.processing_status,
-					},
-					{
-						label: 'Delivery',
-						value: selectedMessage.delivery_status ?? 'None',
-					},
-					{
-						label: 'Classification',
-						value: selectedMessage.classification,
-					},
-					{
-						label: 'Archived',
-						value: selectedMessage.archived_at ? (
-							<TimestampValue
-								value={selectedMessage.archived_at}
-								fallback="No"
-							/>
-						) : (
-							'No'
-						),
-					},
-					{
-						label: 'CC',
-						value: selectedMessage.cc_addresses.join(', ') || 'None',
-					},
-					{
-						label: 'Reply-To',
-						value: selectedMessage.reply_to_addresses.join(', ') || 'None',
-					},
-					{
-						label: 'Attachments',
-						value: String(selectedMessage.attachments.length),
-					},
+					...(selectedMessage.cc_addresses.length
+						? [{ label: 'CC', value: selectedMessage.cc_addresses.join(', ') }]
+						: []),
+					...(selectedMessage.reply_to_addresses.length
+						? [
+								{
+									label: 'Reply-To',
+									value: selectedMessage.reply_to_addresses.join(', '),
+								},
+							]
+						: []),
 				]}
+			/>
+			<EmailMessageBody
+				key={selectedMessage.id}
+				html={selectedMessage.html_body}
+				textQuery={emailTextQuery(
+					props.actorKey,
+					props.org,
+					selectedMessage.id,
+				)}
 			/>
 			{selectedMessage.attachments.length > 0 ? (
 				<section css={{ display: 'grid', gap: spacing.sm }}>
-					<h3
+					<h2
 						css={{
 							margin: 0,
 							fontSize: typography.fontSize.base,
 						}}
 					>
 						Attachments
-					</h3>
+					</h2>
 					<ul
 						css={{
 							margin: 0,
@@ -360,25 +338,30 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 					</ul>
 				</section>
 			) : null}
-			<section css={{ display: 'grid', gap: spacing.sm }}>
-				<h3
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.base,
-					}}
-				>
-					Message body
-				</h3>
-				<EmailMessageBody
-					key={selectedMessage.id}
-					html={selectedMessage.html_body}
-					textQuery={emailTextQuery(
-						props.actorKey,
-						props.org,
-						selectedMessage.id,
-					)}
-				/>
-			</section>
+			<MetadataGrid
+				items={[
+					{
+						label: 'Direction',
+						value: directionLabel(selectedMessage.direction),
+					},
+					{
+						label: 'Processing',
+						value: selectedMessage.processing_status,
+					},
+					{ label: 'Classification', value: selectedMessage.classification },
+					...(selectedMessage.delivery_status
+						? [{ label: 'Delivery', value: selectedMessage.delivery_status }]
+						: []),
+					...(selectedMessage.archived_at
+						? [
+								{
+									label: 'Archived',
+									value: <TimestampValue value={selectedMessage.archived_at} />,
+								},
+							]
+						: []),
+				]}
+			/>
 			<PageSection
 				key={selectedMessage.id}
 				query={emailDeliveryEventsQuery(
@@ -394,14 +377,14 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 				{(events) =>
 					events.length > 0 ? (
 						<section css={{ display: 'grid', gap: spacing.sm }}>
-							<h3
+							<h2
 								css={{
 									margin: 0,
 									fontSize: typography.fontSize.base,
 								}}
 							>
 								Delivery events
-							</h3>
+							</h2>
 							<ul
 								css={{
 									margin: 0,

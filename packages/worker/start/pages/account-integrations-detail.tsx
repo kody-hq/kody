@@ -32,7 +32,6 @@ import {
 import {
 	colors,
 	radius,
-	shadows,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
@@ -44,7 +43,6 @@ import {
 	detailLabelCss,
 	detailValueCss,
 	getAccentCalloutCss,
-	hoverMq,
 	insetCardCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
@@ -302,7 +300,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 					brandFallback
 				/>
 				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<h2
+					<h1
 						css={{
 							...cardTitleCss,
 							display: 'flex',
@@ -316,7 +314,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 									tooltipId: 'built-in-tip-detail',
 								})
 							: null}
-					</h2>
+					</h1>
 					<p css={descriptionCss}>
 						{accountsConnectedCopy(selectedApp.connections.length)}
 					</p>
@@ -542,6 +540,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 														currentSearch,
 														currentHref,
 													)}
+													data-record-link
 													resetScroll={false}
 													aria-label={`Manage connection ${disconnectLabel}`}
 													variant="secondary"

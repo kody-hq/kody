@@ -54,9 +54,9 @@ primitives:
       - packages/worker/universal/
     docs:
       - docs/contributing/architecture/request-lifecycle.md
+      - docs/contributing/ui-components.md
     adrs:
       - docs/contributing/decisions/0012-universal-layer.md
-      - docs/contributing/decisions/0028-list-detail-expand.md
 
   - id: page-sections
     group: surfaces
