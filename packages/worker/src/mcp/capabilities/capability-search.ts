@@ -49,6 +49,10 @@ export function buildCapabilityEmbedText(spec: CapabilitySpec): string {
 		.slice(0, 8_000)
 }
 
+function capabilityIdentityText(spec: CapabilitySpec) {
+	return `${spec.name}\n${spec.domain}`
+}
+
 function capabilityLexicalScore(
 	query: string,
 	identityQuery: string,
@@ -58,12 +62,34 @@ function capabilityLexicalScore(
 	const documentScore = lexicalScore(query, document)
 	const identityScore = lexicalScore(
 		identityQuery,
-		`${spec.name}\n${spec.domain}`,
+		capabilityIdentityText(spec),
 	)
 	// Dynamic operations may not be indexed yet. Normalize operation identity
 	// against query terms that occur in this registry's identities so exact
 	// entity names are not diluted by conversational query words.
 	return Math.min(1, documentScore + identityScore)
+}
+
+function scoreEachCapability(
+	query: string,
+	specs: ReadonlyArray<CapabilitySpec>,
+): Array<number> {
+	const identityTokenUniverse = new Set(
+		specs.flatMap((spec) => [
+			...tokenizeSearchText(capabilityIdentityText(spec)),
+		]),
+	)
+	const identityQuery = [...tokenizeSearchText(query)]
+		.filter((token) => identityTokenUniverse.has(token))
+		.join(' ')
+	return specs.map((spec) =>
+		capabilityLexicalScore(
+			query,
+			identityQuery,
+			spec,
+			buildCapabilityEmbedText(spec),
+		),
+	)
 }
 
 type CapabilitySummaryRow = {
@@ -154,25 +180,10 @@ export async function searchCapabilities(input: {
 	const q = input.query.trim()
 	const specs = input.specs
 	const ids = Object.keys(specs)
-	const docsById = Object.fromEntries(
-		ids.map((id) => [id, buildCapabilityEmbedText(specs[id]!)] as const),
-	)
-	const identityTokenUniverse = new Set(
-		ids.flatMap((id) => [
-			...tokenizeSearchText(`${specs[id]!.name}\n${specs[id]!.domain}`),
-		]),
-	)
-	const identityQuery = [...tokenizeSearchText(q)]
-		.filter((token) => identityTokenUniverse.has(token))
-		.join(' ')
+	const specList = ids.map((id) => specs[id]!)
+	const lexicalScores = scoreEachCapability(q, specList)
 	const lexicalScoreById = Object.fromEntries(
-		ids.map(
-			(id) =>
-				[
-					id,
-					capabilityLexicalScore(q, identityQuery, specs[id]!, docsById[id]!),
-				] as const,
-		),
+		ids.map((id, index) => [id, lexicalScores[index]!] as const),
 	)
 
 	const lexicalOrder = sortIdsByScore(ids, (id) => lexicalScoreById[id]!)
@@ -191,7 +202,9 @@ export async function searchCapabilities(input: {
 				: deterministicEmbedding(q)
 		vectorScoreById = Object.fromEntries(
 			ids.map((id) => {
-				const cVec = deterministicEmbedding(docsById[id]!)
+				const cVec = deterministicEmbedding(
+					buildCapabilityEmbedText(specs[id]!),
+				)
 				return [id, cosineSimilarity(qVec, cVec)] as const
 			}),
 		)
