@@ -122,10 +122,13 @@ test('organization tiles sit beside the sidebar at every width', async ({
 				document.querySelector(selector)?.getBoundingClientRect().width
 			return {
 				tiles: width('nav[aria-label="Organizations"]'),
-				main: width('[data-workspace-layout] > main'),
+				// The page's own width: a scrollbar may take some of the window's.
+				left:
+					document.documentElement.clientWidth -
+					(width('[data-workspace-layout] > main') ?? 0),
 			}
 		})
-	expect(await widths()).toEqual({ tiles: 48, main: 342 })
+	expect(await widths()).toEqual({ tiles: 48, left: 48 })
 	await expect(tiles.locator(account)).toBeInViewport({ ratio: 1 })
 	await tiles.locator(account).click()
 	await expect(page.getByTestId('account-menu-panel')).toBeInViewport({
@@ -145,14 +148,14 @@ test('organization tiles sit beside the sidebar at every width', async ({
 	await page.goto('/account/organizations/new')
 	await waitForClientHydration(page)
 	await expect(tiles).toBeHidden()
-	await expect.poll(async () => (await widths()).main).toBe(390)
+	await expect.poll(async () => (await widths()).left).toBe(0)
 	// Search and the account menu leave with the strip.
 	await expect(search).toBeHidden()
 	await expect(account).toBeHidden()
 	// It comes back with the section, without a new document.
 	await page.goBack()
 	await expect(tiles).toBeVisible()
-	await expect.poll(async () => (await widths()).main).toBe(342)
+	await expect.poll(async () => (await widths()).left).toBe(48)
 	// Wider windows keep the strip on those screens.
 	await page.setViewportSize({ width: 700, height: 800 })
 	await page.goto('/account/organizations/new')
