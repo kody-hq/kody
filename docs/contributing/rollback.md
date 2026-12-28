@@ -96,7 +96,7 @@ export default async function main() {
 `HOST.runDueJobsForUser` → run on `/@<slug>/-/activity`; five-minute cron, or
 `jobRunNow`), plus `/@<slug>/-/jobs`, MCP `jobs_*` on `JOBS_DB`
 ([runbook](./architecture/jobs-worker-migration-runbook.md)) and
-`/admin/insights`.
+[Admin insights](https://admin-insights--kody-ops.kody.run/).
 
 **After a highlight rollback:** a code page (for example
 `https://kody.codes/docs/how-kody-works`) must return a `Server-Timing`
@@ -599,7 +599,8 @@ Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
    execute smoke if origin moved and the
    [MCP execute, jobs, and highlight checks](#mcp-execute-jobs-and-highlight) if
    those moved.
-2. Check `/admin/insights` error and delivery charts.
+2. Check [Admin insights](https://admin-insights--kody-ops.kody.run/) error and
+   delivery charts.
 3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
    upload under it; equals `/health` `commitSha`).
 4. Post a **manual** Discord note about the rollback. For a merged rollback PR,

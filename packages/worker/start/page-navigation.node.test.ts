@@ -78,11 +78,16 @@ test('every workspace page has a link or a parent in the visible navigation', ()
 })
 
 test('each admin screen is linked by the admin menu or belongs to one of its sections', () => {
-	for (const page of adminNavItems)
+	for (const page of adminNavItems) {
+		if (page.id === 'insights') {
+			expect(page.href).toBe('https://admin-insights--kody-ops.kody.run/')
+			continue
+		}
 		expect(resolve(page.href)).toMatchObject({
 			rail: 'admin',
 			item: page.id,
 		})
+	}
 	for (const route of Object.values(router.routesById)) {
 		const nav = route.options.staticData?.navigation
 		if (nav?.rail === 'admin')

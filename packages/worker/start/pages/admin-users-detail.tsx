@@ -46,7 +46,7 @@ import {
 import {
 	formatAdminCostRiskStatus,
 	formatUsdFromCents,
-} from '#client/routes/admin-insights-shared.ts'
+} from '#client/routes/admin-user-cost.ts'
 import {
 	durableObjectDurationFootnote,
 	measuredDurableObjectDurationFootnote,

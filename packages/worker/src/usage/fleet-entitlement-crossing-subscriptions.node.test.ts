@@ -51,7 +51,7 @@ test('fleet entitlement crossing dispatch fans metadata-only events through admi
 		current: 10,
 		limit: 10,
 		percentOfLimit: 1,
-		insightsUrl: 'https://kody.codes/admin/insights',
+		insightsUrl: 'https://admin-insights--kody-ops.kody.run/',
 		usersUrl: 'https://kody.codes/admin/users',
 		observedAt: '2026-08-24T16:00:18.000Z',
 	})

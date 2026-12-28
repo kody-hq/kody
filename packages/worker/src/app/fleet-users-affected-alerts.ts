@@ -1,4 +1,4 @@
-import { joinAppUrl } from '#worker/app-base-url.ts'
+import { adminInsightsUrl } from '#universal/admin-insights-url.ts'
 import { resolveFleetPackageErrorRateEnvironment } from '#worker/usage/fleet-package-error-rate.ts'
 import {
 	clearFleetUsersAffectedPendingNotify,
@@ -40,10 +40,7 @@ export async function refreshFleetUsersAffectedAndMaybeAlert(input: {
 	if (refreshed.status !== 'refreshed') return refreshed
 	if (refreshed.action === 'none') return refreshed
 
-	const insightsUrl = joinAppUrl({
-		env: input.env,
-		path: '/admin/insights',
-	})
+	const insightsUrl = adminInsightsUrl
 	const environment = resolveFleetPackageErrorRateEnvironment(input.env)
 	const deploySha = input.env.CF_VERSION_METADATA?.id?.trim() || null
 	const deployTimestamp =

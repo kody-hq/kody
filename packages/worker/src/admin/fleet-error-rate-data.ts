@@ -1,7 +1,7 @@
 /**
  * Admin fleet package-runtime error-rate read model.
  *
- * Reuses the KV snapshot that `/admin/insights` shows, and adds a daily
+ * Reuses the KV snapshot that the insights app shows, and adds a daily
  * Analytics Engine breakdown of caught vs error outcomes (same fleet metrics
  * as the alert) plus distinct billing owners with errors, and per-day counts
  * by error name (`blob13`) for failed runs vs static-call errors. Aggregates

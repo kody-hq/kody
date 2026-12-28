@@ -526,7 +526,8 @@ via `recordMcpAuthDenial` (`mcp/auth-audit.ts`), not Sentry; browser auth events
 `logAuditEvent` with `db: auditDatabaseFromEnv(env)`. One denial is routine;
 bursts from one principal signal probing or compromise. The audit log has hashed
 ids, 180-day retention, admin-only `adminAuditLogQuery` and per-day / per-hour
-failure charts on `/admin/insights`. Recording sites:
+failure charts on [Admin insights](https://admin-insights--kody-ops.kody.run/).
+Recording sites:
 
 - `handleMcpRequest` rejecting a resolved grant (`mcp_token_rejected`):
   unidentifiable grant, unverified email, suspended account.

@@ -1,4 +1,4 @@
-import { joinAppUrl } from '#worker/app-base-url.ts'
+import { adminInsightsUrl } from '#universal/admin-insights-url.ts'
 import { pruneDeliveryAlertEvents } from '#worker/email/delivery-alert-events.ts'
 import { dispatchEmailDeliveryBurstSubscriptionEvent } from './email-delivery-burst-package-subscriptions.ts'
 import { buildEmailDeliveryBurstEvent } from './email-delivery-burst-subscription-event.ts'
@@ -75,10 +75,7 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 				count,
 				threshold,
 				windowMinutes,
-				insightsUrl: joinAppUrl({
-					env: input.env,
-					path: '/admin/insights',
-				}),
+				insightsUrl: adminInsightsUrl,
 				observedAt: now.toISOString(),
 			}),
 		})

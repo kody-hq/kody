@@ -187,7 +187,7 @@ test('fleet entitlement crossings emit once per threshold, then rematch after a 
 		current: 9,
 		limit: 10,
 		percent_of_limit: 0.9,
-		insights_url: 'https://heykody.dev/admin/insights',
+		insights_url: 'https://admin-insights--kody-ops.kody.run/',
 		users_url: 'https://heykody.dev/admin/users',
 	})
 	expect(store.get(entitlementKey('approaching'))).toBe(at(first))

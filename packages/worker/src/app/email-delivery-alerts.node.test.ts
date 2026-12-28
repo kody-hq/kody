@@ -85,7 +85,7 @@ test('thin delivery alert signals notify once per cooldown window', async () => 
 				count: 35,
 				threshold: 20,
 				window_minutes: 60,
-				insights_url: 'https://heykody.dev/admin/insights',
+				insights_url: 'https://admin-insights--kody-ops.kody.run/',
 			}),
 		})
 		expect(kvStore.get(emailDeliveryAlertKvKey)).toBe(String(now.getTime()))
