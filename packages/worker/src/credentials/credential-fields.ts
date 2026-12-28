@@ -299,6 +299,7 @@ async function readFields(db: D1Database, credential: OrgCredential) {
 		placement: hasPlacement
 			? readCredentialFillPlacement(row?.placement_json)
 			: null,
+		placementJson: row?.placement_json ?? null,
 		storedKind: isSecret ? parseStoredKind(row?.kind) : null,
 	}
 }
@@ -427,12 +428,21 @@ export async function updateCredentialFields(input: {
 		columns.push('placement_origin = ?')
 		values.push(input.placementOrigin ?? 'owner')
 	}
+	// A checked placement is enforced at the write itself, on the stored text
+	// read above, so an expiry in between cannot be written over.
+	const guarded =
+		input.expectedPlacement !== undefined && placementTable !== undefined
+	if (guarded && input.ownerOptIn) {
+		throw new Error('An owner opt-in cannot ride on a checked placement write.')
+	}
 	const statement = input.db
 		.prepare(
 			`UPDATE ${fieldTables[credential.kind]} SET ${columns.join(', ')}
-			WHERE id = ? AND deleted_at IS NULL`,
+			WHERE id = ? AND deleted_at IS NULL${
+				guarded ? ' AND placement_json IS ?' : ''
+			}`,
 		)
-		.bind(...values, credential.id)
+		.bind(...values, credential.id, ...(guarded ? [before.placementJson] : []))
 	const ownerOptIn =
 		setsPlacement && input.ownerOptIn
 			? input.ownerOptIn === true
@@ -483,9 +493,10 @@ export async function updateCredentialFields(input: {
 			placement: temporaryParts,
 		}
 	}
-	await runAppDbBatchWithOrgAudit({
+	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
+		onlyIfChanged: guarded,
 		statements: [
 			...(knownTemporaryParts
 				? [
@@ -493,6 +504,14 @@ export async function updateCredentialFields(input: {
 							db: input.db,
 							credentialId: credential.id,
 							known: knownTemporaryParts,
+							...(guarded
+								? {
+										onlyIfStored: {
+											table: fieldTables[credential.kind],
+											placementJson: before.placementJson,
+										},
+									}
+								: {}),
 						}),
 					]
 				: []),
@@ -526,6 +545,9 @@ export async function updateCredentialFields(input: {
 			details,
 		},
 	})
+	if (guarded && !changed) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
 	return { credential, provider, inject, placement }
 }
 

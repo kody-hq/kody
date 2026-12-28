@@ -248,6 +248,11 @@ export async function setCredentialPlacement(input: {
 					db: input.env.APP_DB,
 					credentialId: credential.id,
 					known,
+					// Nothing is written here, so only the saved parts are settled.
+					parts: (['headers', 'query', 'path', 'body'] as const).filter(
+						(part) =>
+							before.placement === null || before.placement[part] !== undefined,
+					),
 				}),
 				...(temporary && temporaryParts.length > 0
 					? [

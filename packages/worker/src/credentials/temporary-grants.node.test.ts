@@ -39,6 +39,7 @@ import { updateCredentialFields } from './credential-fields.ts'
 import { resolveEffectiveFillPlacement } from './fill-placement-enforcement.ts'
 import { readFillPlacementOptIn } from './fill-placement-opt-ins.ts'
 import {
+	endUnknownPlacementGrantsStatement,
 	listTemporaryGrants,
 	parseTemporaryExpiresAt,
 	settleExpiredTemporaryGrants,
@@ -736,5 +737,19 @@ test('an update checked against a placement that has since expired is refused', 
 			expectedPlacement: checked,
 		}),
 	).rejects.toThrow('Credential changed')
+	expect((await t.find()).placement).toEqual({ headers: true })
+})
+
+test('a save that writes no placement leaves a grant on a part it did not save', async () => {
+	const t = await setup()
+	await t.placement({ headers: true, body: true }, inOneHour())
+	// As if body was added after this saver read a headers-only placement.
+	await endUnknownPlacementGrantsStatement({
+		db: t.db,
+		credentialId: t.credentialId,
+		known: [],
+		parts: ['headers'],
+	}).run()
+	await t.expireAll()
 	expect((await t.find()).placement).toEqual({ headers: true })
 })

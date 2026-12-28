@@ -430,15 +430,30 @@ export function endUnknownPlacementGrantsStatement(input: {
 	db: D1Database
 	credentialId: string
 	known: ReadonlyArray<string>
+	/** The parts this save keeps. A part it does not write keeps its grant. */
+	parts?: ReadonlyArray<string>
+	/** Ends nothing unless the stored placement is still this one. */
+	onlyIfStored?: { table: string; placementJson: string | null }
 }) {
 	return input.db
 		.prepare(
 			`UPDATE credential_temporary_grants
 			SET ended_at = ${dbNowSql}, end_reason = 'removed'
 			WHERE credential_id = ?1 AND dimension = 'placement' AND ended_at IS NULL
-				AND value NOT IN (SELECT value FROM json_each(?2))`,
+				AND value NOT IN (SELECT value FROM json_each(?2))
+				AND (?3 IS NULL OR value IN (SELECT value FROM json_each(?3)))${
+					input.onlyIfStored
+						? ` AND EXISTS (SELECT 1 FROM ${input.onlyIfStored.table}
+					WHERE id = ?1 AND placement_json IS ?4)`
+						: ''
+				}`,
 		)
-		.bind(input.credentialId, JSON.stringify(input.known))
+		.bind(
+			input.credentialId,
+			JSON.stringify(input.known),
+			input.parts ? JSON.stringify(input.parts) : null,
+			...(input.onlyIfStored ? [input.onlyIfStored.placementJson] : []),
+		)
 }
 
 type DueGrantRow = {
