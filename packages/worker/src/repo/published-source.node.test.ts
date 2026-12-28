@@ -183,6 +183,14 @@ test('loadPublishedEntitySource heals a KV miss from the Artifacts git tip', asy
 	expect(source.files).toMatchObject({
 		'index.js': 'export const value = "healed"',
 	})
+
+	// Saving the healed copy is best effort: the files still load.
+	mockModule.persistPublishedSourceSnapshot.mockRejectedValue(
+		new Error('KV PUT failed: 429 Too Many Requests'),
+	)
+	await expect(loadPublishedEntitySource(loadInput)).resolves.toMatchObject({
+		files: source.files,
+	})
 })
 
 test('loadPublishedEntitySource ignores recovered snapshot createdAt as publish clock', async () => {

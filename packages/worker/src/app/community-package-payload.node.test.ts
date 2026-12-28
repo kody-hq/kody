@@ -1,5 +1,8 @@
+import type * as PackagePageModule from '#app/package-page.ts'
+import type * as PackageRepoActionsModule from '#app/package-repo-actions.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
+	loadCommunityPackagePayload,
 	loadPublicSecurityAudit,
 	readmeForPackagePage,
 } from './community-package-payload.ts'
@@ -9,6 +12,16 @@ const mocks = vi.hoisted(() => ({
 	highlight: vi.fn(),
 	savedPackage: vi.fn(),
 	publicAudit: vi.fn(),
+	page: vi.fn(),
+	repoActions: vi.fn(),
+}))
+vi.mock('#app/package-page.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof PackagePageModule>()),
+	loadPackagePage: mocks.page,
+}))
+vi.mock('#app/package-repo-actions.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof PackageRepoActionsModule>()),
+	buildPackageRepoActionsForPage: mocks.repoActions,
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: mocks.savedPackage,
@@ -89,4 +102,42 @@ test('the public payload carries the audit only through the internet-visible gat
 		packageId: 'p',
 	})
 	expect(mocks.publicAudit).toHaveBeenCalledWith(env.APP_DB, savedPackage)
+})
+test('package actions load beside the README, and their failure still fails the page', async () => {
+	const readme = Promise.withResolvers<{ content: string; commit: string }>()
+	mocks.readme.mockReturnValue(readme.promise)
+	const { env, request } = input
+	const load = () =>
+		loadCommunityPackagePayload({
+			env,
+			request,
+			username: 'owner',
+			kodyId: 'demo',
+		})
+
+	mocks.page.mockResolvedValue({ kind: 'not_found' })
+	expect(await load()).toEqual({ kind: 'not_found' })
+	expect(mocks.repoActions).not.toHaveBeenCalled()
+
+	mocks.page.mockResolvedValue({
+		kind: 'page',
+		username: 'owner',
+		kodyId: 'demo',
+		ownerPackage: { sourceId: 'source', isPrivate: false },
+		ownerUserId: 'owner',
+		hasPackage: true,
+		viewerIsOwner: true,
+	})
+	mocks.repoActions.mockRejectedValue(new Error('actions failed'))
+	const failure = load().then(
+		() => null,
+		(error: unknown) => error,
+	)
+	try {
+		// The README is still loading.
+		await vi.waitFor(() => expect(mocks.repoActions).toHaveBeenCalledOnce())
+	} finally {
+		readme.resolve({ content: '# README', commit: 'c1' })
+	}
+	expect(await failure).toEqual(new Error('actions failed'))
 })

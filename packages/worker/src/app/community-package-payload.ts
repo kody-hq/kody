@@ -189,7 +189,7 @@ export async function loadCommunityPackagePayload(input: {
 	})
 	if (page.kind !== 'page') return page
 	const serverTiming: Array<ServerTimingEntry> = []
-	const [readme, hasAgentsDocs, securityAudit] = await Promise.all([
+	const [readme, hasAgentsDocs, securityAudit, actions] = await Promise.all([
 		input.settings
 			? null
 			: readmeForPackagePage(
@@ -243,6 +243,7 @@ export async function loadCommunityPackagePayload(input: {
 								? page.followTarget.id
 								: null,
 					}),
+		buildPackageRepoActionsForPage(page, env, request),
 	])
 	const imageBaseHref = readme
 		? resolvePackagePageReadmeImageBaseHref({
@@ -266,7 +267,7 @@ export async function loadCommunityPackagePayload(input: {
 			viewerCanManage: page.viewerCanManage,
 			viewerCanManageAccess: page.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-			repoActions: await buildPackageRepoActionsForPage(page, env, request),
+			repoActions: actions,
 			redirectsToApp: page.redirectsToApp === true,
 			viewerCanPublish: page.viewerCanPublish,
 			viewerCanDelete: page.viewerCanDelete,

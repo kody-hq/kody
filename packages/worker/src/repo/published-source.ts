@@ -199,7 +199,10 @@ export async function loadPublishedEntitySource(input: {
 				files,
 			},
 			recoveredFromArtifacts: true,
-		})
+		}).catch((error: unknown) =>
+			// Two loads can heal the same key at once, and KV may refuse one write.
+			reportHandledError('recover-published-source-snapshot-write', error),
+		)
 	}
 	return {
 		source,

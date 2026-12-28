@@ -411,16 +411,18 @@ async function resolvePackageAppInstallTarget(
 	page: PageForRepoActions,
 	env: Env,
 ): Promise<PackageAppInstallTarget | null> {
-	const location = await resolvePublicPackageAppLocation({
-		env,
-		username: page.username,
-		kodyId: page.kodyId,
-	})
+	const [location, desktop] = await Promise.all([
+		resolvePublicPackageAppLocation({
+			env,
+			username: page.username,
+			kodyId: page.kodyId,
+		}),
+		loadPackageAppDesktopSettings(page, env),
+	])
 	if (!location) return null
 	const listing = page.listing?.listing ?? null
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
 	const appOrigin = new URL(location.hostedUrl).origin
-	const desktop = await loadPackageAppDesktopSettings(page, env)
 	const listingName = listing?.name.trim()
 	const name =
 		desktop?.name ||
