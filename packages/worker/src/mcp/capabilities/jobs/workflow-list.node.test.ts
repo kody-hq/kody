@@ -1,6 +1,11 @@
-import { expect, test } from 'vitest'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import * as observability from '#mcp/observability.ts'
 import {
+	workflowListCapability,
 	workflowRunListOutputSchema,
 	workflowRunListInputSchema,
 } from './workflow-list.ts'
@@ -65,4 +70,44 @@ test('workflowRunList documents idempotency_key as opaque and returns next_curso
 		output.properties.workflows.items.properties['idempotency_key']
 			?.description,
 	).toMatch(/opaque/i)
+})
+
+test('workflowRunList rejects invalid since timestamps at parse_input as McpCallerError', async () => {
+	const ctx = {
+		env: {} as Env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://heykody.dev',
+			user: {
+				userId: personIdFromStored('user-1'),
+				email: 'user@example.com',
+				displayName: 'User',
+			},
+		}),
+	}
+	for (const badSince of ['not-a-date', '2026-07-01', '']) {
+		const logSpy = vi.spyOn(observability, 'logMcpEvent')
+		const error = await workflowListCapability
+			.handler({ since: badSince }, ctx)
+			.catch((caught: unknown) => caught)
+		const failure = logSpy.mock.calls
+			.map(([event]) => event)
+			.find(
+				(event) =>
+					event.capabilityName === workflowListCapability.name &&
+					event.outcome === 'failure',
+			)
+		logSpy.mockRestore()
+
+		expect(error).toBeInstanceOf(McpCallerError)
+		expect(error).toMatchObject({
+			code: 'invalid_request',
+			message: expect.stringMatching(/ISO 8601/i),
+		})
+		expect(error instanceof Error ? error.message : '').toContain('since')
+		expect(failure).toMatchObject({
+			failurePhase: 'parse_input',
+			errorName: 'McpCallerError',
+		})
+	}
 })

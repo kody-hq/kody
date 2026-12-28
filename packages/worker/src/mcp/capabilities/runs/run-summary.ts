@@ -7,15 +7,17 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { summarizeRunRecords } from '#worker/run-records/service.ts'
-import { formatRunRecordSummary, runRecordSummarySchema } from './shared.ts'
+import {
+	formatRunRecordSummary,
+	isoTimestampFilterSchema,
+	runRecordSummarySchema,
+} from './shared.ts'
 
 const inputSchema = z.object({
-	since: z
-		.string()
-		.min(1)
+	since: isoTimestampFilterSchema
 		.optional()
 		.describe(
-			'Optional ISO 8601 lower bound (inclusive). Defaults to the earliest retained record when omitted.',
+			'Optional ISO 8601 timestamp with timezone lower bound (inclusive), for example 2026-07-01T00:00:00.000Z. Defaults to the earliest retained record when omitted.',
 		),
 })
 
