@@ -1129,7 +1129,7 @@ export function Composer({
 				notice={draftNotice()}
 			/>
 			<div css={{ position: 'relative', flex: 'none', minWidth: 0 }}>
-				{mentions ? (
+				{!import.meta.env.SSR && mentions ? (
 					<MentionPicker
 						prefix={prefix}
 						suggestions={mentions}
