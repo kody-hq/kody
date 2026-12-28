@@ -138,6 +138,14 @@ export const repoSessionMockModule = (() => {
 	return {
 		git,
 		gitState,
+		/**
+		 * Stands in for `repo/stage-workspace-changes.ts`, which runs real
+		 * isomorphic-git against the workspace. The mocked status entries decide
+		 * whether there is anything to commit.
+		 */
+		stageModule: {
+			stageWorkspaceChanges: async () => gitState.statusEntries.length > 0,
+		},
 		rawPush: vi.fn<typeof isomorphicGit.push>(async () => ({
 			ok: true,
 			error: null,
