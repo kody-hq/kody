@@ -1,3 +1,7 @@
+import {
+	packageAppGrantSlugGlob,
+	packageAppGrantSlugMatchSql,
+} from '#worker/app/package-app-oauth-grants.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -142,9 +146,13 @@ async function skippedPackageResources(input: {
 				.bind(source.user_id, source.entity_id),
 			db
 				.prepare(
-					'SELECT COUNT(*) AS count FROM package_app_oauth_grants WHERE org_username = ? AND kody_id = ? AND revoked_at IS NULL',
+					`SELECT COUNT(*) AS count FROM package_app_oauth_grants WHERE org_username = ? AND ${packageAppGrantSlugMatchSql} AND revoked_at IS NULL`,
 				)
-				.bind(input.orgSlug, input.kodyId),
+				.bind(
+					input.orgSlug,
+					input.kodyId,
+					packageAppGrantSlugGlob(input.kodyId),
+				),
 			db
 				.prepare(
 					"SELECT COUNT(*) AS count FROM enablements WHERE org_id = ? AND package_id = ? AND state <> 'off'",

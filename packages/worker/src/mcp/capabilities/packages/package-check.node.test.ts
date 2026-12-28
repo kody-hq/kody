@@ -109,6 +109,34 @@ test('packageCheck dispatches a durable run keyed on the caller upload and its c
 	)
 })
 
+test('packageCheck forwards skip_artifact_build and isolates its idempotency key', async () => {
+	const { env } = setup({
+		[`package-runs/uploads/user-1/${uploadId}.json`]: { etag: 'etag-1' },
+	})
+	const result = await packageCheckCapability.handler(
+		{ upload_id: uploadId, skip_artifact_build: true },
+		{ env, callerContext: callerContext() },
+	)
+	expect(result).toEqual(handle)
+	expect(mockModule.dispatchDurableRun).toHaveBeenCalledWith(
+		expect.objectContaining({
+			idempotencyParts: [
+				'packageCheck',
+				'v1',
+				'etag-1',
+				uploadId,
+				'skip-build',
+			],
+			durableParams: {
+				upload_id: uploadId,
+				owner_scope: 'acme',
+				base_url: 'https://kody.test',
+				skip_artifact_build: true,
+			},
+		}),
+	)
+})
+
 test('packageCheck with an inline tree is refused with upgrade_required and the minimum CLI version', async () => {
 	const { env, head } = setup()
 	const error = await packageCheckCapability

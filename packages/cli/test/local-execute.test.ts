@@ -176,6 +176,23 @@ before(async () => {
 			send(401, { error: { code: 'invalid_token', message: 'unknown token' } })
 			return
 		}
+		if (
+			isGatewayFetch &&
+			request.headers['x-kody-gateway-url'] ===
+				'https://api.example.com/limited'
+		) {
+			response.writeHead(429, {
+				'content-type': 'application/json',
+				'retry-after': '60',
+				'x-kody-gateway-error': 'rate_limited',
+			})
+			response.end(
+				JSON.stringify({
+					error: { code: 'rate_limited', message: 'Too many requests.' },
+				}),
+			)
+			return
+		}
 		if (isGatewayFetch) {
 			response.writeHead(201, {
 				'content-type': 'text/plain',
@@ -222,6 +239,7 @@ before(async () => {
 					error: {
 						code: 'rate_limited',
 						message: 'Too many requests. Retry after a minute.',
+						details: { scope: 'token', code: 'details_code' },
 					},
 				})
 				return
@@ -646,7 +664,7 @@ export default async function main(params) {
 	console.log('hello', params.name)
 	console.warn('careful')
 	const sent = await kody.emailSend({ to: params.name })
-	const light = await kody.mcp.home.lights_on({ room: 'office' })
+	const light = await kody.mcp.home.$tools.lights_on({ room: 'office' })
 	const run = await workflows.create({ code: 'x' })
 	let failure = null
 	try {
@@ -668,7 +686,10 @@ export default async function main(params) {
 		const structured = result.structuredContent as Record<string, unknown>
 		assert.deepEqual(structured.result, {
 			sent: { echoed: 'kody.emailSend', args: [{ to: 'kent' }] },
-			light: { echoed: 'kody.mcp.home.lights_on', args: [{ room: 'office' }] },
+			light: {
+				echoed: 'kody.mcp.home.$tools.lights_on',
+				args: [{ room: 'office' }],
+			},
 			run: { echoed: 'workflows.create', args: [{ code: 'x' }] },
 			packages: null,
 			failure: 'explode is broken',
@@ -805,6 +826,8 @@ export default () => kody.packageList({})`,
 				assert.deepEqual(result.structuredContent.error, {
 					code: 'rate_limited',
 					message: 'Too many requests. Retry after a minute.',
+					retry_after_seconds: 60,
+					scope: 'token',
 				})
 				assert.equal(
 					result.content[0].text,
@@ -1014,6 +1037,28 @@ export default async function main() {
 			false,
 			'gatewayFetchStream must not use the JSON /call hop',
 		)
+	},
+)
+
+test(
+	'a gatewayFetchStream rate limit carries retry_after_seconds in --json errors',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const result = await runLocalExecute({
+			code: `
+import { kody } from 'kody:runtime'
+export default () => kody.gatewayFetchStream({ request: { url: 'https://api.example.com/limited' } })
+`,
+			token: goodToken,
+			apiUrl,
+		})
+		assert.equal(result.isError, true, JSON.stringify(result))
+		assert.deepEqual((result.structuredContent as { error: unknown }).error, {
+			code: 'rate_limited',
+			message: 'Too many requests.',
+			retry_after_seconds: 60,
+		})
 	},
 )
 

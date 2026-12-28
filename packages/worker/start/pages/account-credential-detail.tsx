@@ -175,7 +175,7 @@ function kindLede(kind: CredentialListItem['kind']) {
 		case 'oauth':
 			return 'You signed in to this service so Kody can connect on your behalf.'
 		case 'mcp':
-			return 'This connection lets your agents use tools from another service.'
+			return 'Open Manage server to check the connection and see which tools are available.'
 		case 'url':
 			return 'Kody can send information to this private web address.'
 		case 'login':

@@ -44,7 +44,7 @@ How to write a Worker request handler, such as the Open API routes in
   streaming bodies outside the deadline.
 - Keep each write that could double-apply a single attempt under its deadline
   (or make it idempotent first): a timed out call can still land.
-- Publish offload wraps build-state and feature-flag reads with
+- Publish offload wraps build-state and build-provider flag reads with
   [`readPublishD1`](../../packages/worker/src/publish-offload/read-d1.ts). It
   retries transient D1 failures up to three attempts with an eight-second wait
   limit per attempt and a 30-second overall deadline. If the retries end in an

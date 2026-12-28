@@ -49,6 +49,13 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe('Required when binding_kind is app.'),
+			app_id: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'App binding only: which app of a multi-app package (a kody.app key) the hostname serves. Omit for the primary app.',
+				),
 			ssl_method: z
 				.enum(['http', 'txt'])
 				.optional()
@@ -82,6 +89,7 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 					bindingKind: args.binding_kind,
 					hostname: args.hostname,
 					packageId: args.package_id,
+					appId: args.app_id,
 					sslMethod: args.ssl_method,
 				})
 			} catch (error) {

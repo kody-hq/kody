@@ -1,6 +1,7 @@
 import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { listAuthoredPackageAppViews } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
@@ -158,6 +159,42 @@ export async function collectAppEntryReachableFiles(input: {
 		reachablePaths,
 		reachableFiles,
 	}
+}
+
+/**
+ * `collectAppEntryReachableFiles` over every server app of the package: the
+ * files any app's entry reaches. Apps publish in one commit, so whatever
+ * reviews that commit (credential needs, dependencies, the capability set)
+ * reads this union rather than the default app alone.
+ */
+export async function collectPackageAppsReachableFiles(input: {
+	files: Record<string, string>
+	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'> & {
+		exports?: AuthoredPackageJson['exports']
+	}
+	importNodesCache?: ModuleImportNodesCache
+}): Promise<AppEntryReachableFiles | null> {
+	const views = listAuthoredPackageAppViews(input.manifest)
+	if (views.length <= 1) return await collectAppEntryReachableFiles(input)
+	let union: AppEntryReachableFiles | null = null
+	for (const view of views) {
+		const reachable = await collectAppEntryReachableFiles({
+			...input,
+			manifest: view.manifest,
+		})
+		if (!reachable) continue
+		if (!union) {
+			union = {
+				entryPoint: reachable.entryPoint,
+				reachablePaths: new Set(reachable.reachablePaths),
+				reachableFiles: { ...reachable.reachableFiles },
+			}
+			continue
+		}
+		for (const path of reachable.reachablePaths) union.reachablePaths.add(path)
+		Object.assign(union.reachableFiles, reachable.reachableFiles)
+	}
+	return union
 }
 
 /**
@@ -360,7 +397,7 @@ export async function resolveAppEntryKodyDependenciesWithFiles(input: {
 	dependencies: Array<BundleArtifactDependency>
 	reachableFilesBySourceId: Map<string, Record<string, string>>
 }> {
-	const reachable = await collectAppEntryReachableFiles({
+	const reachable = await collectPackageAppsReachableFiles({
 		files: input.files,
 		manifest: input.manifest,
 		importNodesCache: input.importNodesCache,

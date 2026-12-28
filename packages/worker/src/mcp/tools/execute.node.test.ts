@@ -138,9 +138,7 @@ const mockModule = vi.hoisted(() => ({
 	resolveCallerFeatureFlags: vi.fn(
 		async (
 			..._args: Parameters<typeof AccessControlModule.resolveCallerFeatureFlags>
-		) => ({
-			'mcp-events-extension': false,
-		}),
+		) => ({}),
 	),
 	callerFeatureFlagEvaluationFailure: vi.fn(
 		async (
@@ -373,9 +371,7 @@ async function getExecuteRegistration(
 	} = {},
 ) {
 	vi.clearAllMocks()
-	mockModule.resolveCallerFeatureFlags.mockResolvedValue({
-		'mcp-events-extension': false,
-	})
+	mockModule.resolveCallerFeatureFlags.mockResolvedValue({})
 	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValue(null)
 	const registerTool = vi.fn()
 

@@ -15,6 +15,7 @@ import {
 	buildPlatformOauthAppLogoPath,
 	getPlatformOauthAppLogoObject,
 	loadFittedPlatformOauthAppLogo,
+	savePlatformOauthAppWithLogo,
 	setPlatformOauthAppLogo,
 } from './platform-app-logo.ts'
 import {
@@ -145,6 +146,34 @@ test('logo lifecycle uploads, clears, rejects bad input, and survives app upsert
 			logoKey: 'platform-oauth-app-logos/openai.com/0123456789abcdef.webp',
 		}),
 	).toBe('/integrations/logos/openai%2Ecom?v=0123456789abcdef')
+})
+
+test('the admin save commits the new logo and renamed registration together', async () => {
+	const { db, env, r2, setLogo, readApp } = await createHarness()
+	const previous = await setLogo(tinyPngBytes)
+	const save = (sourceBytes: Uint8Array | null) =>
+		savePlatformOauthAppWithLogo({
+			db,
+			env,
+			app: { ...githubApp, label: 'New title' },
+			newSlug: 'renamed',
+			sourceBytes,
+		})
+	const put = env.COMMUNITY_ASSETS.put
+	env.COMMUNITY_ASSETS.put = async () => {
+		throw new Error('asset storage unavailable')
+	}
+	await expect(save(tinyPngBytes)).rejects.toThrow('asset storage unavailable')
+	expect(await readApp()).toEqual(previous)
+	expect(r2.objects.has(previous.logoKey!)).toBe(true)
+	env.COMMUNITY_ASSETS.put = put
+	const saved = await save(tinyPngBytes)
+	expect(saved.slug).toBe('renamed')
+	expect(saved.label).toBe('New title')
+	expect(saved.logoKey).toMatch(/^platform-oauth-app-logos\/renamed\//)
+	expect(r2.objects.has(previous.logoKey!)).toBe(false)
+	expect(r2.objects.has(saved.logoKey!)).toBe(true)
+	expect(await readApp()).toBeNull()
 })
 
 test('serving an unfitted logo rewrites it to the current WebP ingest', async () => {

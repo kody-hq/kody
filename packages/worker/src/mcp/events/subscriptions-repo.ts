@@ -69,7 +69,6 @@ export type DeliverableMcpEventSubscription = McpEventSubscriptionRecord & {
 
 export type TeamMcpEventSubscription = DeliverableMcpEventSubscription & {
 	personId: PersonId
-	featureFlagUserId: number
 	orgSlug: string
 	role: OrgRole
 }
@@ -544,7 +543,7 @@ function toDeliverableSubscription(
 }
 
 const liveTeamSubscriptionsSql = `SELECT ${columnNames.map((column) => `s.${column}`).join(', ')},
-	   0 AS oauth_client_revoked, u.id AS feature_flag_user_id,
+	   0 AS oauth_client_revoked,
 	   u.stable_user_id AS person_id,
 	   o.slug AS org_slug, m.role
 	 FROM mcp_event_subscriptions s
@@ -628,7 +627,6 @@ async function readTeamMcpEventSubscriptions(
 		.all<
 			McpEventSubscriptionRow & {
 				oauth_client_revoked: number
-				feature_flag_user_id: number
 				person_id: string
 				org_slug: string
 				role: OrgRole
@@ -637,7 +635,6 @@ async function readTeamMcpEventSubscriptions(
 	return (result.results ?? []).map((row) => ({
 		...toDeliverableSubscription(row),
 		personId: personIdFromStored(row.person_id),
-		featureFlagUserId: row.feature_flag_user_id,
 		orgSlug: row.org_slug,
 		role: row.role,
 	}))

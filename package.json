@@ -147,7 +147,7 @@
     "@epic-web/config": "^3.2.1",
     "@epic-web/totp": "^4.0.1",
     "@kody-internal/shared": "workspace:*",
-    "@modelcontextprotocol/client": "2.3.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@mswjs/interceptors": "^0.45.6",
     "@playwright/test": "^1.63.0",

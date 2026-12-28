@@ -96,8 +96,10 @@ export function renderPendingInviteActions(
 				data-testid="pending-invite-accept"
 				variant="primary"
 				onClick={() => actions.accept(invite)}
+				pending={busy}
+				pendingLabel="Working…"
 			>
-				{busy ? 'Working…' : 'Accept'}
+				Accept
 			</Button>
 			<Button
 				type="button"

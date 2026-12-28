@@ -1,5 +1,4 @@
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
-import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
 import type { PlatformIntegrationSaveInput } from '#universal/admin-provider-mutations.ts'
 import {
@@ -9,13 +8,11 @@ import {
 } from '#worker/audit-log.ts'
 import {
 	deletePlatformOauthAppLogoAsset,
-	setPlatformOauthAppLogo,
+	savePlatformOauthAppWithLogo,
 } from '#worker/integrations/platform-app-logo.ts'
 import {
 	deletePlatformOauthApp,
 	getPlatformOauthAppBySlug,
-	renamePlatformOauthApp,
-	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
 import { adminOperationResult } from './operation-result.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -71,33 +68,20 @@ export async function saveAdminPlatformIntegration(input: {
 	}
 	const visibility = record.visibility
 
-	// A changed slug renames in place first, carrying the write-only client
-	// secret, logo, and user connections, then the normal upsert applies the
-	// rest of the edit against the new slug. Case-only edits canonicalize to
-	// the same slug and are not renames.
-	const newSlug = optionalText(record.newSlug)
-	const renameTo =
-		newSlug &&
-		canonicalIntegrationName(newSlug) !== canonicalIntegrationName(slug)
-			? newSlug
-			: null
-	let renamedSlug: string | null = null
 	try {
-		if (renameTo) {
-			const renamed = await renamePlatformOauthApp({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug,
-				newSlug: renameTo,
-			})
-			renamedSlug = renamed.slug
-		}
-		const targetSlug = renamedSlug ?? slug
-		const app = await upsertPlatformOauthApp({
+		const logo = record.logoBase64
+		await savePlatformOauthAppWithLogo({
 			db: input.env.APP_DB,
 			env: input.env,
+			newSlug: optionalText(record.newSlug),
+			sourceBytes:
+				logo === undefined
+					? undefined
+					: logo?.trim()
+						? base64ToBytes(logo.trim())
+						: null,
 			app: {
-				slug: targetSlug,
+				slug,
 				provider: optionalText(record.provider),
 				label: optionalText(record.label),
 				description: optionalText(record.description),
@@ -119,35 +103,8 @@ export async function saveAdminPlatformIntegration(input: {
 				visibility,
 			},
 		})
-		const logoBase64 = record.logoBase64
-		if (logoBase64 !== undefined) {
-			await setPlatformOauthAppLogo({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug: app.slug,
-				sourceBytes:
-					typeof logoBase64 === 'string' && logoBase64.trim()
-						? base64ToBytes(logoBase64.trim())
-						: null,
-			})
-		}
 	} catch (error) {
 		reportHandledError('save-admin-platform-integration-write', error)
-		// The rename committed before the failing step; undo it (best effort)
-		// so a rejected edit never leaves the row under a half-applied slug.
-		if (renamedSlug) {
-			await renamePlatformOauthApp({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug: renamedSlug,
-				newSlug: slug,
-			}).catch((rollbackError) =>
-				reportHandledError(
-					'save-admin-platform-integration-rollback-rename',
-					rollbackError,
-				),
-			)
-		}
 		return adminOperationResult(
 			{
 				ok: false,

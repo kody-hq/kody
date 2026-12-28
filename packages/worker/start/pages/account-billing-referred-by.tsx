@@ -11,7 +11,7 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { requestAddReferrer } from '../billing-checkout.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
 import { Input } from '../components/input.tsx'
@@ -108,16 +108,19 @@ export function ReferredByPanel(props: {
 							type="submit"
 							disabled={pending || !referrer.trim()}
 							variant="primary"
+							pending={pending}
+							pendingLabel="Saving…"
 						>
-							{pending ? 'Saving…' : 'Save referrer'}
+							Save referrer
 						</Button>
 					</div>
 				</div>
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
+					{error}
+				</AccountManagementStatusToast>
 			</form>
 			<Disclosure summary="Rules" tone="muted">
 				<p css={descriptionCss}>

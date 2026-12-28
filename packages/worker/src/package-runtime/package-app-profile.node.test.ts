@@ -450,11 +450,37 @@ test.each(['newer commit', 'changed needs'])(
 				expect(await publish(newer, [], owner)).toMatchObject({
 					status: 'granted',
 				})
+				await db
+					.prepare(`UPDATE profiles SET site_role = 'admin' WHERE id = ?`)
+					.bind(first.profileId)
+					.run()
+				await db
+					.prepare(
+						`UPDATE package_app_authority
+						 SET profile_grants_applied_at = '2026-01-01T00:00:00.000Z'
+						 WHERE package_id = ?`,
+					)
+					.bind(scope.packageId)
+					.run()
 				return await batch(statements)
 			})
 		try {
-			expect(await approve('with-folder')).toEqual({ status: 'skipped' })
+			expect(await approve('with-folder')).toEqual({ status: 'superseded' })
 			expect(await held(first.profileId)).toEqual([])
+			const profileRow = await db
+				.prepare(`SELECT site_role FROM profiles WHERE id = ?`)
+				.bind(first.profileId)
+				.first<{ site_role: string | null }>()
+			expect(profileRow?.site_role).toBe('admin')
+			const authorityRow = await db
+				.prepare(
+					`SELECT profile_grants_applied_at FROM package_app_authority WHERE package_id = ?`,
+				)
+				.bind(scope.packageId)
+				.first<{ profile_grants_applied_at: string | null }>()
+			expect(authorityRow?.profile_grants_applied_at).toBe(
+				'2026-01-01T00:00:00.000Z',
+			)
 		} finally {
 			spy.mockRestore()
 		}
@@ -500,7 +526,7 @@ test('literal kody.mcp server tool calls are declared names and keep the scan cl
 		})
 	expect(
 		await scan(
-			"export default async () => { await kody.mcp.obsidian.list_notes({}); await kody.mcp['obsidian']?.['get_note']({ path: 'a.md' }) }",
+			"export default async () => { await kody.mcp.obsidian.$tools.list_notes({}); await kody.mcp['obsidian'].$tools?.['get_note']({ path: 'a.md' }) }",
 		),
 	).toEqual({
 		status: 'clean',
@@ -508,7 +534,7 @@ test('literal kody.mcp server tool calls are declared names and keep the scan cl
 	})
 	expect(
 		await scan(
-			'export default async (server) => await kody.mcp[server].list_notes({})',
+			'export default async (server) => await kody.mcp[server].$tools.list_notes({})',
 		),
 	).toMatchObject({ status: 'uncertain' })
 	expect(
@@ -1309,7 +1335,7 @@ test('publishing a private app that calls a bound MCP server grants its connecti
 					appManifest(['mcp:obsidian:get_note', 'mcp:obsidian:list_notes']),
 				),
 				'src/index.ts':
-					"import { kody } from 'kody:runtime'\nexport default async () => [await kody.mcp.obsidian.list_notes({}), await kody.mcp.obsidian.get_note({ path: 'a.md' })]\n",
+					"import { kody } from 'kody:runtime'\nexport default async () => [await kody.mcp.obsidian.$tools.list_notes({}), await kody.mcp.obsidian.$tools.get_note({ path: 'a.md' })]\n",
 			},
 			baseUrl: 'https://example.com',
 		} as never),
@@ -1579,4 +1605,44 @@ test('a published app profile denied file:read names its profile id and does not
 	)
 	expect(denied.error.message).not.toContain('/account/profiles')
 	expect(denied.error.message).not.toContain('accessGrant')
+})
+
+test('each app of a package is scanned against its own declarations', async () => {
+	const manifest = (portal: Array<string>, admin: Array<string>) =>
+		({
+			name: '@acme/board',
+			kody: {
+				description: 'Board.',
+				app: {
+					default: { entry: 'src/portal.ts', capabilities: portal },
+					admin: { entry: 'src/admin.ts', capabilities: admin },
+				},
+			},
+		}) as unknown as AuthoredPackageJson
+	const sourceFiles = {
+		'src/portal.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.packageList({}) }\n",
+		'src/admin.ts':
+			"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}) }\n",
+	}
+	expect(
+		await scanPackageAppForProfile({
+			manifest: manifest(['packageList'], ['secretList']),
+			sourceFiles,
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({ status: 'clean', capabilities: ['packageList', 'secretList'] })
+	// The admin app's declaration does not cover the portal's call.
+	expect(
+		await scanPackageAppForProfile({
+			manifest: manifest([], ['secretList', 'packageList']),
+			sourceFiles,
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	).toEqual({
+		status: 'uncertain',
+		reasons: ['App "default": Calls `packageList` without declaring them.'],
+	})
 })

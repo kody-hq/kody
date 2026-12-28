@@ -98,7 +98,7 @@ test('an org the person cannot use is a 404 on every section, never their own da
 	await page.getByLabel('Server URL').fill('http://127.0.0.1:9/mcp')
 	await page
 		.locator('button[type="submit"]')
-		.filter({ hasText: /^Add server$/ })
+		.and(page.getByRole('button', { name: 'Add server', exact: true }))
 		.click()
 	await expect.poll(() => forged).toBe(true)
 	await expect(

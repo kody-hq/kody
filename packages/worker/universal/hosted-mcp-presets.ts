@@ -1,94 +1,129 @@
-/**
- * Provider-hosted tools with a tested browser sign-in. These live separately
- * from operator-published OAuth apps, which grant direct API access.
- */
-export const hostedMcpPresets = {
-	atlassian: {
-		name: 'atlassian',
-		label: 'Jira and Confluence',
-		url: 'https://mcp.atlassian.com/v2/mcp',
-		description: 'Choose the site and select just the Read tools you need.',
-	},
-	clickup: {
-		name: 'clickup',
-		label: 'ClickUp',
-		url: 'https://mcp.clickup.com/mcp',
-		description:
-			'Choose a workspace. These tools can change tasks and other workspace data.',
-	},
-	datadog: {
-		name: 'datadog',
-		label: 'Datadog US1',
-		url: 'https://mcp.datadoghq.com/v1/mcp',
-		description:
-			'For US1 only. Choose Limited access for lookups and check for zero writes.',
-	},
-	digitalocean: {
-		name: 'digitalocean',
-		label: 'DigitalOcean',
-		url: 'https://mcp.digitalocean.com/mcp',
-		description:
-			'Select Custom permissions and app:read to list apps. Full access can incur charges.',
-	},
-	miro: {
-		name: 'miro',
-		label: 'Miro',
-		url: 'https://mcp.miro.com/',
-		description:
-			'Check the team. Access includes reading your profile and editing boards.',
-	},
-	monday: {
-		name: 'mondaycom',
-		label: 'monday.com',
-		url: 'https://mcp.monday.com/mcp',
-		description:
-			'These tools inherit your access, including changes to boards and documents.',
-	},
-	rescuetime: {
-		name: 'rescuetime',
-		label: 'RescueTime',
-		url: 'https://www.rescuetime.com/mcp',
-		description:
-			'Check access to activity details and team reports. Some tools can start and stop timers.',
-	},
-	tally: {
-		name: 'tally',
-		label: 'Tally',
-		url: 'https://api.tally.so/mcp',
-		description:
-			'Tally may flag Kody as unverified. Access includes reading responses, publishing forms and deleting data.',
-	},
-	trello: {
-		name: 'trello',
-		label: 'Trello',
-		url: 'https://mcp.trello.com/v1',
-		description: 'For board lookups, keep Read on and turn off Write.',
-	},
-	wix: {
-		name: 'wix',
-		label: 'Wix',
-		url: 'https://mcp.wix.com/mcp',
-		description:
-			'Wix may flag Kody as unverified. Even a lookup asks to edit and publish sites.',
-	},
-} as const
+import { orgResourcePath } from './org-pages.ts'
 
-export type HostedMcpPreset =
-	(typeof hostedMcpPresets)[keyof typeof hostedMcpPresets]
+/** Public connection details only. A preset never supplies credentials. */
+export type HostedMcpPreset = {
+	name: string
+	label: string
+	url: string
+	description: string
+	revision: number
+	oauthScopes?: Array<string>
+	/** Exact local tool names. The provider may grant broader access. */
+	allowedTools?: Array<string>
+}
+
+// Permission names are distinct, case-sensitive ASCII tokens. Keep displaying
+// the reviewed request in order, but match equivalent sets as one choice.
+export function hostedMcpPermissionKey(scopes?: ReadonlyArray<string>) {
+	return Array.from(scopes ?? [])
+		.sort()
+		.join(' ')
+}
+
+// An explicit null means no limits. A missing or unreadable report cannot
+// establish a match. Compare distinct names without changing consent order.
+function matchesPermissions(
+	saved: ReadonlyArray<string> | null | undefined,
+	requested?: ReadonlyArray<string>,
+) {
+	if (!requested) return saved === null
+	if (!saved?.length || saved.length !== requested.length) return false
+	const names = new Set(saved)
+	return requested.every((name) => names.has(name))
+}
+
+// The marker keeps an old catalog link out of the custom token form.
+// It is not proof of publication. Look up the listing again on add.
+export function hostedMcpSetupHref(
+	orgSlug: string,
+	preset: Pick<HostedMcpPreset, 'name' | 'url' | 'revision'>,
+) {
+	const params = new URLSearchParams({
+		name: preset.name,
+		url: preset.url,
+		listing: String(preset.revision),
+	})
+	return orgResourcePath(orgSlug, 'mcp-servers', 'new') + '?' + params
+}
+
+/** Keep malformed or ambiguous catalog links marked but ineligible for setup. */
+export function readAddServerPrefill(href: string) {
+	const params = new URL(href, 'http://localhost').searchParams
+	const revisions = params.getAll('listing')
+	const value = revisions[0] ?? ''
+	const valid =
+		revisions.length === 1 &&
+		params.getAll('name').length === 1 &&
+		params.getAll('url').length === 1 &&
+		/^[1-9][0-9]*$/.test(value) &&
+		Number.isSafeInteger(Number(value))
+	return {
+		name: params.get('name')?.trim() ?? '',
+		url: params.get('url')?.trim() ?? '',
+		...(revisions.length ? { listingRevision: valid ? Number(value) : 0 } : {}),
+	}
+}
+
+export type HostedMcpSetupPreset = HostedMcpPreset & {
+	/** The server suggests one free local name without exposing other accounts. */
+	suggestedName?: string
+}
+
+export function nextHostedMcpName(name: string, names: ReadonlyArray<string>) {
+	const taken = new Set(names.map((item) => item.toLowerCase()))
+	if (!taken.has(name)) return name
+	for (let index = 2; ; index++) {
+		const suffix = '-' + index
+		const candidate = name.slice(0, 64 - suffix.length) + suffix
+		if (!taken.has(candidate)) return candidate
+	}
+}
 
 /** A name or a matching host alone must never identify a custom destination as official. */
 export function resolveHostedMcpSetup(
-	prefill: { name: string; url: string },
-	servers: ReadonlyArray<{ id: string; name: string; url: string }>,
+	prefill: { name: string; url: string; listingRevision?: number },
+	preset: HostedMcpSetupPreset | null,
+	servers: ReadonlyArray<{
+		id: string
+		name: string
+		url: string
+		hostedListing?: string
+		oauthScopes?: { requested: Array<string> } | null
+		allowedTools?: Array<string> | null
+	}>,
+	options?: { statusUnavailable: boolean },
 ) {
-	const preset = Object.values(hostedMcpPresets).find(
-		(item) => item.name === prefill.name && item.url === prefill.url,
+	if (
+		!preset ||
+		preset.name !== prefill.name ||
+		preset.url !== prefill.url ||
+		(prefill.listingRevision !== undefined &&
+			preset.revision !== prefill.listingRevision)
 	)
-	if (!preset) return undefined
-	const existing = servers.find((item) => item.url === preset.url)
+		return undefined
+	// Only a stored directory identity proves this is a reviewed connection.
+	// A custom server can have the same URL and editable provider label.
+	const existing = servers.find(
+		(item) =>
+			!options?.statusUnavailable &&
+			item.url === preset.url &&
+			item.hostedListing === preset.name &&
+			matchesPermissions(item.allowedTools, preset.allowedTools) &&
+			matchesPermissions(
+				item.oauthScopes && item.oauthScopes.requested,
+				preset.oauthScopes,
+			),
+	)
+	const suggested =
+		preset.suggestedName ??
+		nextHostedMcpName(
+			preset.name,
+			servers.map((item) => item.name),
+		)
 	return {
 		preset,
 		existingId: existing?.id ?? null,
-		nameTaken: !existing && servers.some((item) => item.name === preset.name),
+		alternateName:
+			existing || suggested === preset.name ? undefined : suggested,
 	}
 }

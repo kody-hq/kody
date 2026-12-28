@@ -3,7 +3,6 @@ import type { BuildRequestV1 } from '@kody-internal/shared/build-contract.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import {
 	describeAttempts,
 	type ExecutionContextRunMetadata,
@@ -11,7 +10,6 @@ import {
 } from '#worker/execution-contexts/routing.ts'
 import { getChain } from '#worker/execution-contexts/store.ts'
 import {
-	assertNever,
 	parseJsonText,
 	reportHandledError,
 } from '#worker/outbound/typed-failure.ts'
@@ -25,7 +23,6 @@ import {
 	dispatchContextPublishBuild,
 	mapContextDispatchFailure,
 } from './context-dispatch.ts'
-import { isPublishOffloadEnabledFor } from './flag.ts'
 import { createPublishBuild, discardUnstartedPublishBuild } from './store.ts'
 
 /**
@@ -39,11 +36,6 @@ import { createPublishBuild, discardUnstartedPublishBuild } from './store.ts'
  *    fails with {@link publishBindingUnavailableMessage}.
  * 3. Otherwise the publisher's execution context chain, the same as execute:
  *    contexts in order, Kody cloud last unless the chain is strict.
- *
- * Only where both `execution-contexts` and `publish-offload` are on for the
- * publisher; otherwise every publish builds on Kody cloud exactly as before
- * (and a named context other than `"cloud"` is refused), the same as
- * automations' `execution` setting (ADR 0086).
  */
 export type PublishRoute =
 	| {
@@ -55,20 +47,18 @@ export type PublishRoute =
 	  }
 	| {
 			kind: 'context'
-			via: Exclude<PublishRouteVia, 'flags_off'>
+			via: PublishRouteVia
 			buildId: string
 			contextName: string
 	  }
 
-export type PublishRouteVia = 'requested' | 'bound' | 'chain' | 'flags_off'
+export type PublishRouteVia = 'requested' | 'bound' | 'chain'
 
 type PublishRouteBuildResult =
 	| { kind: 'cloud'; metadata?: ExecutionContextRunMetadata | null }
 	| { kind: 'context'; buildId: string; contextName: string }
 
 export type PublishRouteDeps = {
-	/** `execution-contexts` and `publish-offload` are both on for the publisher. */
-	flagsEnabled: () => Promise<boolean>
 	/** `kody.publish.execution.context` at the commit being published. */
 	readBoundContext: () => Promise<string | null>
 	/** False only for a non-strict chain with no contexts (cloud only). */
@@ -78,9 +68,6 @@ export type PublishRouteDeps = {
 		fallbackToCloud: boolean
 	}) => Promise<PublishRouteBuildResult>
 }
-
-export const publishContextFlagsOffMessage =
-	'Publishing on an execution context needs the execution-contexts and publish-offload feature flags, which are off for this account. Publish without `context` (or with `context: "cloud"`) to build on Kody cloud.'
 
 const publishBindingConfigPath = 'kody.publish.execution.context'
 
@@ -99,38 +86,6 @@ export function publishBindingUnavailableMessage(input: {
 	].join(' ')
 }
 
-/** Why a publish cannot be routed; mapped once by {@link decidePublishRoute}. */
-type PublishRouteFailure =
-	| { kind: 'context_flags_off' }
-	| { kind: 'binding_unavailable'; context: string; reason: string }
-
-function mapPublishRouteFailure(
-	failure: PublishRouteFailure,
-	packageRef: string,
-): ExecutionContextError {
-	switch (failure.kind) {
-		case 'context_flags_off':
-			return new ExecutionContextError({
-				status: 403,
-				code: 'feature_disabled',
-				message: publishContextFlagsOffMessage,
-			})
-		case 'binding_unavailable':
-			return new ExecutionContextError({
-				status: 409,
-				code: 'execution_context_binding_unavailable',
-				message: publishBindingUnavailableMessage({
-					packageRef,
-					context: failure.context,
-					reason: failure.reason,
-				}),
-				details: { context: failure.context, config: publishBindingConfigPath },
-			})
-		default:
-			return assertNever(failure, 'publish route failure')
-	}
-}
-
 export async function decidePublishRoute(input: {
 	requestedContext: string | null | undefined
 	packageRef: string
@@ -138,13 +93,25 @@ export async function decidePublishRoute(input: {
 }): Promise<PublishRoute> {
 	const route = await routePublish(input)
 	if ('via' in route) return route
-	throw mapPublishRouteFailure(route, input.packageRef)
+	throw new ExecutionContextError({
+		status: 409,
+		code: 'execution_context_binding_unavailable',
+		message: publishBindingUnavailableMessage({
+			packageRef: input.packageRef,
+			context: route.context,
+			reason: route.reason,
+		}),
+		details: { context: route.context, config: publishBindingConfigPath },
+	})
 }
 
 async function routePublish(input: {
 	requestedContext: string | null | undefined
 	deps: PublishRouteDeps
-}): Promise<PublishRoute | PublishRouteFailure> {
+}): Promise<
+	| PublishRoute
+	| { kind: 'binding_unavailable'; context: string; reason: string }
+> {
 	const requested = input.requestedContext?.trim() || null
 	if (requested === 'cloud') {
 		return {
@@ -152,16 +119,6 @@ async function routePublish(input: {
 			via: 'requested',
 			fellBackToCloud: false,
 			reason: 'requested_cloud',
-			attempts: [],
-		}
-	}
-	if (!(await input.deps.flagsEnabled())) {
-		if (requested) return { kind: 'context_flags_off' }
-		return {
-			kind: 'cloud',
-			via: 'flags_off',
-			fellBackToCloud: false,
-			reason: 'flags_off',
 			attempts: [],
 		}
 	}
@@ -341,19 +298,6 @@ export function publishRouteDeps(input: {
 				}),
 		))
 	return {
-		flagsEnabled: async () => {
-			const [contexts, offload] = await Promise.all([
-				withDeadline(
-					{
-						label: 'feature_flags.execution_contexts',
-						timeoutMs: outboundTimeoutMs.d1,
-					},
-					() => isExecutionContextsEnabledFor(db, input.personId, orgId),
-				),
-				isPublishOffloadEnabledFor(db, input.personId, orgId),
-			])
-			return contexts && offload
-		},
 		readBoundContext: async () => {
 			if (input.prepared) return input.prepared.boundContext
 			const bytes = await readManifest()

@@ -15,6 +15,7 @@ import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
+	buildPackageAppAuthSlug,
 	buildPackagePagePath,
 	packageAppHostEntryQueryParam,
 	resolveHostedPackageAppUrl,
@@ -292,6 +293,7 @@ async function buildHandoffHostedTarget(input: {
 				packageAppOrigin: input.packageAppOrigin,
 				username: input.packagePath.username,
 				kodyId: input.kodyId,
+				appId: input.packagePath.appId,
 			})
 		: null
 	if (appHostOrigin) {
@@ -307,6 +309,7 @@ async function buildHandoffHostedTarget(input: {
 		env: input.env,
 		username: input.packagePath.username,
 		kodyId: input.kodyId,
+		appId: input.packagePath.appId,
 		restPath,
 	})
 	const target = new URL(
@@ -316,6 +319,7 @@ async function buildHandoffHostedTarget(input: {
 				appBaseUrl: input.packageAppOrigin,
 				username: input.packagePath.username,
 				kodyId: input.kodyId,
+				appId: input.packagePath.appId,
 				restPath,
 			}),
 	)
@@ -340,6 +344,7 @@ function buildHostedTarget(input: {
 			appBaseUrl: input.packageAppOrigin,
 			username: input.packagePath.username,
 			kodyId: input.packagePath.kodyId,
+			appId: input.packagePath.appId,
 			restPath:
 				input.packagePath.restPath === '/' ? null : input.packagePath.restPath,
 		}),
@@ -362,6 +367,7 @@ function buildAppOriginEntryUrl(input: {
 		`${input.appBaseUrl.replace(/\/+$/, '')}${buildPackageAppOpenPath({
 			username: input.packagePath.username,
 			kodyId: input.packagePath.kodyId,
+			appId: input.packagePath.appId,
 			restPath:
 				input.packagePath.restPath === '/' ? null : input.packagePath.restPath,
 		})}`,
@@ -785,6 +791,7 @@ async function buildCustomHostnameHandoffTarget(input: {
 		db: input.env.APP_DB,
 		username: input.packagePath.username,
 		kodyId: input.packagePath.kodyId,
+		appId: input.packagePath.appId,
 	})
 	const mapping =
 		appMapping ??
@@ -808,6 +815,7 @@ async function buildCustomHostnameHandoffTarget(input: {
 			: new URL(
 					buildPackageAppSubdomainPath({
 						kodyId: input.packagePath.kodyId,
+						appId: input.packagePath.appId,
 						restPath:
 							input.packagePath.restPath === '/'
 								? null
@@ -928,7 +936,7 @@ async function handleAppOriginPackageAppPath(input: {
 				resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
 					userId: hostOrg.userId,
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 				}),
 			)
 		: null
@@ -990,6 +998,7 @@ async function handleAppOriginPackageAppPath(input: {
 		(await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: slugLookup.savedPackage.id,
+			appId: packagePath.appId,
 			ownerId: org.userId,
 			personId: user.mcpUser.userId,
 		}))
@@ -1050,7 +1059,11 @@ async function handleAppOriginPackageAppPath(input: {
 				// Visitor person; the org handle lives in `username`.
 				stableUserId: user.mcpUser.userId,
 				username: packagePath.username,
-				kodyId: handoffKodyId,
+				// Bound to one app: a named app's token is `leaf@app`.
+				kodyId: buildPackageAppAuthSlug({
+					kodyId: handoffKodyId,
+					appId: packagePath.appId,
+				}),
 			},
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
 				rememberMe: parsedSession.session.rememberMe,
@@ -1450,7 +1463,10 @@ export async function resolvePackageAppIdentityOnlyVisitor(input: {
 		db: input.env.APP_DB,
 		personId: input.authorized.person.userId,
 		orgUsername: input.handle.toLowerCase(),
-		kodyId: input.kodyId ?? input.packagePath.kodyId,
+		kodyId: buildPackageAppAuthSlug({
+			kodyId: input.kodyId ?? input.packagePath.kodyId,
+			appId: input.packagePath.appId,
+		}),
 	})
 	if (!grant) return null
 	void deferWork('package-app-grant-last-used-failed', () =>
@@ -1484,7 +1500,8 @@ async function exchangePackageAppOpenLink(input: {
 					token: input.token,
 					expected: {
 						username: packagePath.username,
-						kodyId: packagePath.kodyId,
+						// Bound to one app: a named app's link is `leaf@app`.
+						kodyId: buildPackageAppAuthSlug(packagePath),
 						host: url.host,
 					},
 					now,
@@ -1497,6 +1514,7 @@ async function exchangePackageAppOpenLink(input: {
 				issuedAt: now,
 				handle,
 				kodyId: packagePath.kodyId,
+				packageAppId: packagePath.appId,
 				credential: claims.credential,
 			})
 		: null
@@ -1535,7 +1553,7 @@ async function exchangePackageAppOpenLink(input: {
 					credential: claims.credential,
 					host: claims.host,
 				},
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				secure: isSecureRequest(request),
 				expiresAt: now + packageAppOpenLinkSessionTtlMs,
 				now,
@@ -1544,7 +1562,7 @@ async function exchangePackageAppOpenLink(input: {
 			// outlive the switch to the agent's.
 			await destroyPackageAppTicketCookie({
 				env,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				secure: isSecureRequest(request),
 			}),
 		],
@@ -1590,7 +1608,7 @@ async function servePackageAppForSession(input: {
 				token: handoffToken,
 				expected: {
 					username: packagePath.username,
-					kodyId: packagePath.kodyId,
+					kodyId: buildPackageAppAuthSlug(packagePath),
 				},
 				now,
 			}),
@@ -1602,7 +1620,7 @@ async function servePackageAppForSession(input: {
 				(await resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
 					userId: hostOrg.userId,
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 				}))
 			const org =
 				hostOrg && (await currentPackageAppOwner(env, hostOrg, app || null))
@@ -1615,6 +1633,7 @@ async function servePackageAppForSession(input: {
 				await needsPackageAppRunConsentForPerson({
 					db: env.APP_DB,
 					packageId,
+					appId: packagePath.appId,
 					ownerId: org.userId,
 					personId: personIdFromStored(claims.stableUserId),
 				})
@@ -1646,7 +1665,7 @@ async function servePackageAppForSession(input: {
 						stableUserId: claims.stableUserId,
 						username: claims.username,
 					},
-					slug: packagePath.kodyId,
+					slug: buildPackageAppAuthSlug(packagePath),
 					secure: isSecureRequest(request),
 					expiresAt: claims.sessionExpiresAt,
 					now,
@@ -1666,7 +1685,7 @@ async function servePackageAppForSession(input: {
 		readPackageAppSession({
 			request,
 			env,
-			slug: packagePath.kodyId,
+			slug: buildPackageAppAuthSlug(packagePath),
 		}),
 	)
 	const secure = isSecureRequest(request)
@@ -1679,7 +1698,7 @@ async function servePackageAppForSession(input: {
 				request,
 				env,
 				host: url.host,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 				session: {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
@@ -1702,6 +1721,7 @@ async function servePackageAppForSession(input: {
 					parsed: parsedSession,
 					handle,
 					kodyId: packagePath.kodyId,
+					packageAppId: packagePath.appId,
 				}),
 				packagePath: packagePathForOwner(packagePath, handle, ticket.owner),
 				serverTiming,
@@ -1756,6 +1776,7 @@ async function servePackageAppForSession(input: {
 						parsed: parsedSession,
 						handle,
 						kodyId: packagePath.kodyId,
+						packageAppId: packagePath.appId,
 					})
 				: null,
 			packagePath: packagePathForOwner(packagePath, handle, authorized.owner),
@@ -1773,7 +1794,7 @@ async function servePackageAppForSession(input: {
 		const ticketCookie = await mintPackageAppTicketCookie({
 			env,
 			host: url.host,
-			slug: packagePath.kodyId,
+			slug: buildPackageAppAuthSlug(packagePath),
 			sessionIssuedAt: authorized.sessionIssuedAt,
 			grant: {
 				owner: authorized.owner,
@@ -2125,7 +2146,7 @@ async function handleOrgCustomHostnameRequest(input: {
 			resolveSavedPackageForPackageAppSlug({
 				db: env.APP_DB,
 				userId: mapping.orgId,
-				slug: packagePath.kodyId,
+				slug: buildPackageAppAuthSlug(packagePath),
 			}),
 	)
 	// A package that moved to another org through an owner redirect is not
@@ -2167,6 +2188,7 @@ async function handleCustomHostnameRequest(input: {
 		pathname: url.pathname,
 		username: mapping.username,
 		kodyId: mapping.kodyId,
+		appId: mapping.appId,
 	})
 
 	const crossOriginMutating = rejectCrossOriginMutatingPackageAppRequest({
@@ -2204,6 +2226,7 @@ async function handleAppSubdomainRequest(input: {
 	url: URL
 	username: string
 	kodyId: string
+	appId?: string | null
 	packageAppOrigin: string
 	useEdgeAdmission?: boolean
 }) {
@@ -2220,6 +2243,7 @@ async function handleAppSubdomainRequest(input: {
 		pathname: url.pathname,
 		username,
 		kodyId,
+		appId: input.appId,
 	})
 	const admission = routingAdmission({
 		env,
@@ -2243,6 +2267,7 @@ async function handleAppSubdomainRequest(input: {
 						packageAppOrigin,
 						username,
 						kodyId: currentSlug,
+						appId: input.appId,
 					})
 					return origin ? `${origin}${url.pathname}` : url.pathname
 				},
@@ -2487,8 +2512,9 @@ async function dispatchPackageAppOriginRequest(
 					requestHost,
 				})
 				if (legacyRedirect) return legacyRedirect
-				// A profile package has one origin: the owner's bare host.
-				if (isProfilePackage(requestHost)) {
+				// A profile package's primary app has one origin: the owner's bare
+				// host. Its named apps keep `{app}--{leaf}--{handle}`.
+				if (!requestHost.appId && isProfilePackage(requestHost)) {
 					const profileOrigin = buildPackageAppRootOrigin({
 						packageAppOrigin,
 						username: requestHost.username,
@@ -2506,6 +2532,7 @@ async function dispatchPackageAppOriginRequest(
 					url,
 					username: requestHost.username,
 					kodyId: requestHost.kodyId,
+					appId: requestHost.appId,
 					packageAppOrigin,
 					useEdgeAdmission,
 				})

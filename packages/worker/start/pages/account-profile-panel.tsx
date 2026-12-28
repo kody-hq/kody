@@ -169,10 +169,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 									onClick={() => {
 										void onRemoveAvatar()
 									}}
+									pending={avatarStatus === 'removing'}
+									pendingLabel="Removing..."
 								>
-									{avatarStatus === 'removing'
-										? 'Removing...'
-										: 'Remove avatar'}
+									Remove avatar
 								</Button>
 							) : null}
 						</p>
@@ -260,8 +260,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						type="submit"
 						disabled={isSaving || profileUnchanged}
 						variant="primary"
+						pending={isSaving}
+						pendingLabel="Saving..."
 					>
-						{isSaving ? 'Saving...' : 'Save profile'}
+						Save profile
 					</Button>
 				</div>
 			</form>
@@ -328,8 +330,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 									normalizedDraftEmail === email.trim().toLowerCase()
 								}
 								variant="secondary"
+								pending={isSendingEmailChange}
+								pendingLabel="Sending..."
 							>
-								{isSendingEmailChange ? 'Sending...' : 'Send verification link'}
+								Send verification link
 							</Button>
 						</div>
 						{emailChangeMessage ? (

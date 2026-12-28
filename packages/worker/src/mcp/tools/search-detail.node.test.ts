@@ -249,7 +249,7 @@ test('resolveEntityDetail lists MCP server tools from the synthesized registry',
 		],
 	})
 	const formatted = formatEntityDetailMarkdown(detail)
-	expect(formatted.markdown).toContain('kody.mcp["home"].set_pin(args)')
+	expect(formatted.markdown).toContain('kody.mcp["home"].$tools.set_pin(args)')
 	expect(formatted.structured).toMatchObject({
 		entityRef: 'mcp-server:home',
 		capabilityCount: 1,

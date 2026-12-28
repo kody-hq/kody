@@ -63,6 +63,8 @@ test('resolvePackageAppOauthClient accepts a real owner/leaf with has_app', asyn
 	expect(resolved?.client).toEqual({
 		username: ownerUsername,
 		kodyId: appSlug,
+		packageKodyId: appSlug,
+		appId: null,
 		clientId: `${ownerUsername}/${appSlug}`,
 	})
 	expect(resolved?.savedPackage.hasApp).toBe(true)

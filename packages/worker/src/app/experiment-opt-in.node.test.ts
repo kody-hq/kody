@@ -5,8 +5,7 @@ const mocks = vi.hoisted(() => ({
 	getFeatureFlagEvaluationsForUser: vi.fn(
 		async () =>
 			({
-				'mcp-events-extension': { enabled: true, source: 'override' },
-				'execution-contexts': { enabled: true, source: 'override' },
+				'files-workspace': { enabled: true, source: 'override' },
 				'mcp-tasks': { enabled: true, source: 'override' },
 			}) as Record<string, { enabled: boolean; source: string }>,
 	),
@@ -18,9 +17,8 @@ vi.mock('#worker/feature-flags/service.ts', () => ({
 import { setWebsiteExperiment } from './experiment-opt-in.ts'
 
 test.each([
-	['mcp-events', 'mcp-events-extension', true],
-	['execution-contexts', 'execution-contexts', true],
-	['execution-contexts', 'execution-contexts', false],
+	['files', 'files-workspace', true],
+	['files', 'files-workspace', false],
 ] as const)(
 	'setting %s (%s) to %s changes only the authenticated user override and records the audit',
 	async (experiment, key, enabled) => {
@@ -94,7 +92,7 @@ test('failed opt-in is not audited as success', async () => {
 			env: { APP_DB: {} } as Env,
 			request: new Request('https://kody.example/_serverFn/optin'),
 			user: { userId: 7, email: 'jane@example.com' },
-			experiment: 'mcp-events',
+			experiment: 'files',
 			enabled: true,
 		}),
 	).rejects.toThrow('database unavailable')

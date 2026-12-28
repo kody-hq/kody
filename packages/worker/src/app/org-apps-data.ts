@@ -13,10 +13,27 @@ type OrgAppsInput = {
 	request?: Request
 }
 
+/**
+ * One entry per app: a package with named apps lists its `default` app and
+ * then each named app right after it.
+ */
 function loadVisibleApps(input: OrgAppsInput) {
 	return recordServerTiming(
 		'apps-list',
-		() => loadOrgAppListData(input),
+		async () => {
+			const data = await loadOrgAppListData(input)
+			return {
+				...data,
+				apps: data.apps.flatMap((pkg) => [
+					{ ...pkg, appId: null as string | null },
+					...(data.namedAppIds.get(pkg.kodyId) ?? []).map((appId) => ({
+						...pkg,
+						appId,
+						name: `${pkg.name} (${appId})`,
+					})),
+				]),
+			}
+		},
 		input.request,
 	)
 }
@@ -32,6 +49,7 @@ function withAppHrefs(
 			env: input.env,
 			username,
 			kodyId: pkg.kodyId,
+			appId: pkg.appId,
 			viewerMayRun: executableApps.has(pkg.kodyId),
 			ownerUserId: input.binding.org.id,
 			hasPackage: true,

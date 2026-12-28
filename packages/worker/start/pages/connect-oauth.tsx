@@ -17,6 +17,14 @@ import { useRouter } from '@tanstack/react-router'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { createOAuthCallbackNavigationScope } from '../oauth-callback-navigation.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
+import { useQueryClient } from '@tanstack/react-query'
+import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
+import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
+import {
+	forgetSubmission,
+	type SubmissionScope,
+} from '../platform-submissions.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState, useRef, useCallback, useMemo, type FormEvent } from 'react'
 import {
 	useExternalInstanceSync,
@@ -316,7 +324,9 @@ export function ConnectOauthRoute({
 		displayName: session?.username ?? '',
 		avatarUrl: session?.avatarUrl ?? null,
 	}
-	const invalidatePages = usePageInvalidation(mutationResources)
+	const { actorKey } = useMatchedPageScope()
+	const saveOrg = flowOrg ?? destinationOrg ?? null
+	const invalidatePages = useConnectionSettlement(actorKey, saveOrg)
 	const [initialFlow] = useState(() =>
 		toConnectOauthUi(
 			initialOauthState(
@@ -467,6 +477,15 @@ export function ConnectOauthRoute({
 		() => mounted.current && navigationScope.isActive(),
 		[navigationScope],
 	)
+	const savedAttempt = useRef<(SubmissionScope & { attemptId: string }) | null>(
+		null,
+	)
+	useExternalInstanceSync(() => {
+		const attempt = savedAttempt.current
+		if (currentStep !== 'success' || !attempt || !isFlowActive()) return
+		forgetSubmission(attempt, attempt.attemptId)
+		savedAttempt.current = null
+	}, [currentStep, isFlowActive])
 	const update = useCallback(
 		(next: Partial<OauthState>) => {
 			setState((previous) => ({ ...previous, ...next }))
@@ -510,7 +529,7 @@ export function ConnectOauthRoute({
 						refreshTokenSaved: result.refreshTokenSaved,
 						nextSteps: result.nextSteps,
 					}))
-					void invalidatePages()
+					invalidatePages()
 				},
 				update: () => {
 					setDeviceTick((tick) => tick + 1)
@@ -639,7 +658,7 @@ export function ConnectOauthRoute({
 				statusTone: 'info',
 				currentStep: 'connect',
 			})
-			void invalidatePages()
+			invalidatePages()
 		} catch (error) {
 			if (isFlowActive())
 				setStatus(
@@ -787,11 +806,20 @@ export function ConnectOauthRoute({
 					})
 					return
 				}
+				if (nextConfig.platformAppSlug && !nextConfig.pinnedAppSlug) {
+					update({
+						statusTone: 'info',
+						statusMessage:
+							'Saving your connection… If you leave, check Credentials before trying again.',
+					})
+				}
 				const exchange = await exchangeCode(
 					nextConfig,
 					callback.code,
 					getConnectOauthRedirectUri(ssrRedirectUri),
 					flowOrg,
+					invalidatePages,
+					{ actorKey, orgSlug: saveOrg },
 				)
 				if (!exchange || !isFlowActive()) return
 				if (!exchange.ok) {
@@ -807,12 +835,16 @@ export function ConnectOauthRoute({
 					})
 					return
 				}
-				const payload = await saveConnection({
-					config: nextConfig,
-					callbackUrl: window.location.href,
-					tokenPayload: exchange.data,
-					orgSlug: flowOrg,
-				})
+				const payload =
+					'saved' in exchange
+						? exchange.saved
+						: await saveConnection({
+								config: nextConfig,
+								callbackUrl: window.location.href,
+								tokenPayload: exchange.data,
+								orgSlug: flowOrg,
+								onSaveSettled: invalidatePages,
+							})
 				if (!payload || !isFlowActive()) return
 				if (!payload.ok) {
 					update({
@@ -824,6 +856,13 @@ export function ConnectOauthRoute({
 				}
 				persistConnectOauthOrgSlug(null)
 
+				if ('saved' in exchange && exchange.attemptId) {
+					savedAttempt.current = {
+						actorKey,
+						orgSlug: saveOrg,
+						attemptId: exchange.attemptId,
+					}
+				}
 				update({
 					accessTokenSaved: payload.accessTokenSaved === true,
 					refreshTokenSaved: payload.refreshTokenSaved === true,
@@ -837,7 +876,6 @@ export function ConnectOauthRoute({
 					statusTone: 'info',
 					currentStep: 'success',
 				})
-				void invalidatePages()
 			} catch (error) {
 				if (isFlowActive())
 					update({
@@ -853,6 +891,8 @@ export function ConnectOauthRoute({
 		void complete()
 		return () => {}
 	}, [
+		actorKey,
+		saveOrg,
 		readIntegration,
 		update,
 		readChooser,
@@ -984,7 +1024,7 @@ export function ConnectOauthRoute({
 					onReconnect={() => setReconnecting(true)}
 					onDisconnect={() => {
 						setDisconnectedCredentialId(existingPinned.credentialId)
-						void invalidatePages()
+						invalidatePages()
 					}}
 				/>
 			) : null}
@@ -1070,6 +1110,16 @@ export function ConnectOauthRoute({
 						},
 					})
 				: null}
+			{currentStep === 'connect' &&
+			currentConfig.platformAppSlug &&
+			!pinnedFlow ? (
+				<PendingPlatformSignIns
+					actorKey={actorKey}
+					orgSlug={saveOrg}
+					name={currentConfig.provider}
+					platformAppSlug={currentConfig.platformAppSlug}
+				/>
+			) : null}
 			{currentStep === 'connect' && (!hasExistingPinned || reconnecting) ? (
 				<ConnectStep
 					{...{
@@ -1150,8 +1200,20 @@ export function ConnectOauthRoute({
 	)
 }
 
-const mutationResources = [
-	'loadIntegrationsPage',
-	'loadOnboarding',
-	'loadAccountPage',
-] as const
+const accountResources = ['loadOnboarding', 'loadAccountPage'] as const
+
+function useConnectionSettlement(
+	actorKey: string | null,
+	saveOrg: string | null,
+) {
+	const queryClient = useQueryClient()
+	const refreshAccount = usePageInvalidation(accountResources)
+	// The original workspace owns the write, even after a navigation or lost
+	// response. Only the mounted callback may update its own status and storage.
+	return useCallback(() => {
+		void settleCredentialConnectionResources(queryClient, actorKey, saveOrg, [
+			'loadIntegrationPlatformCatalog',
+		])
+		void refreshAccount()
+	}, [queryClient, actorKey, saveOrg, refreshAccount])
+}

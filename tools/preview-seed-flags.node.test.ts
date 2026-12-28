@@ -11,14 +11,14 @@ test('preview seed flags skip a label whose key is not allowlisted yet', () => {
 	expect(
 		previewSeedFlagKeysFromLabels(
 			[
-				'preview-flag:execution-contexts',
+				'preview-flag:mcp-tasks',
 				'preview-flag:not-a-real-flag',
-				'preview-flag:execution-contexts',
+				'preview-flag:mcp-tasks',
 				'documentation',
 			],
 			warn,
 		),
-	).toEqual(['execution-contexts'])
+	).toEqual(['mcp-tasks'])
 	expect(warn).toHaveBeenCalledOnce()
 	expect(warn.mock.calls[0]?.[0]).toContain('preview-flag:not-a-real-flag')
 	expect(warn.mock.calls[0]?.[0]).toContain(

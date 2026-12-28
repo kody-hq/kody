@@ -1,3 +1,4 @@
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { normalizeMcpServerName } from '@kody-internal/shared/mcp-servers.ts'
@@ -31,10 +32,18 @@ export const mcpServerStatusSchema = z.object({
 	authUrl: z.string().nullable(),
 	error: z.string().nullable(),
 	hasRefreshToken: z.boolean(),
+	oauthScopes: z
+		.object({
+			requested: z.array(z.string()),
+			granted: z.array(z.string()).nullable(),
+		})
+		.optional(),
 	tools: z.array(z.string()),
+	allowedTools: z.array(z.string()).optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	usageMode: z.enum(['any', 'packages']),
+	exposure: mcpServerExposureSchema.optional(),
 	allowedPackageIds: z.array(z.string()),
 })
 
@@ -116,10 +125,13 @@ export function buildMcpServerStatusView(input: {
 				: null,
 		error,
 		hasRefreshToken: snapshot?.hasRefreshToken ?? false,
+		...(snapshot?.oauthScopes ? { oauthScopes: snapshot.oauthScopes } : {}),
+		...(snapshot?.allowedTools ? { allowedTools: snapshot.allowedTools } : {}),
 		tools: hasDiscovery ? (snapshot?.tools.map((tool) => tool.name) ?? []) : [],
 		createdAt: setting.createdAt,
 		updatedAt: setting.updatedAt,
 		usageMode: setting.usageMode === 'packages' ? 'packages' : 'any',
+		...(setting.exposure ? { exposure: setting.exposure } : {}),
 		allowedPackageIds: [...(setting.allowedPackageIds ?? [])],
 	}
 }

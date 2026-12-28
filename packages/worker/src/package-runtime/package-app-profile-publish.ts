@@ -35,14 +35,20 @@ import {
 import { getLatestPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	listAuthoredPackageAppViews,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	declaredAppReadFolders,
 	type AuthoredPackageJson,
 } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
-import { collectAppEntryReachableFiles } from './app-entry-import-graph.ts'
+import {
+	collectAppEntryReachableFiles,
+	collectPackageAppsReachableFiles,
+} from './app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -96,12 +102,61 @@ export async function scanPackageAppForProfile(input: {
 	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageAppProfileScan> {
 	const importNodesCache = input.importNodesCache ?? new Map()
-	const declared = new Set(declaredCapabilitiesOf(input.manifest))
+	// Each app is scanned against its own entry and its own declarations, so
+	// one app's declaration never covers a call another app makes.
+	const views = listAuthoredPackageAppViews(input.manifest)
+	if (views.length > 1) {
+		const scans = await Promise.all(
+			views.map(async (view) => ({
+				appId: view.appId,
+				scan: await scanOnePackageAppForProfile({
+					...input,
+					manifest: view.manifest,
+					importNodesCache,
+				}),
+			})),
+		)
+		const appReasons = scans.flatMap(({ appId, scan }) =>
+			scan.status === 'uncertain'
+				? scan.reasons.map((reason) => `App "${appId}": ${reason}`)
+				: [],
+		)
+		if (appReasons.length > 0) {
+			return { status: 'uncertain', reasons: appReasons }
+		}
+		return {
+			status: 'clean',
+			capabilities: [
+				...new Set(
+					scans.flatMap(({ scan }) =>
+						scan.status === 'clean' ? scan.capabilities : [],
+					),
+				),
+			].sort(),
+		}
+	}
+	return await scanOnePackageAppForProfile({
+		...input,
+		manifest: views[0]?.manifest ?? input.manifest,
+		importNodesCache,
+	})
+}
+
+async function scanOnePackageAppForProfile(input: {
+	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
+	sourceFiles: Record<string, string>
+	appPackageId: string
+	loadPackage: ClosurePackageLoader
+	budgetMs?: number
+	importNodesCache: ModuleImportNodesCache
+}): Promise<PackageAppProfileScan> {
+	const { importNodesCache, manifest } = input
+	const declared = new Set(declaredCapabilitiesOf(manifest))
 	const reasons: Array<string> = []
 	const called = new Set<string>()
 	const appReachable = await collectAppEntryReachableFiles({
 		files: input.sourceFiles,
-		manifest: input.manifest,
+		manifest,
 		importNodesCache,
 	})
 	const rootFiles = appReachable
@@ -137,7 +192,7 @@ export async function scanPackageAppForProfile(input: {
 			scanPackageAppImportClosure({
 				appPackageId: input.appPackageId,
 				appFiles: input.sourceFiles,
-				manifest: input.manifest,
+				manifest,
 				loadPackage: input.loadPackage,
 				importNodesCache,
 			}),
@@ -194,6 +249,40 @@ type PackageAppProfileSource = Pick<
 	'id' | 'user_id' | 'entity_id' | 'manifest_path' | 'source_root'
 >
 
+/**
+ * The package's one profile holds what every app needs, so the manifest the
+ * grants are computed from carries the union of each app's declared
+ * capabilities and read folders. Each app is still held at run time to its
+ * own declarations.
+ */
+function unionPackageAppDeclarations(manifest: AuthoredPackageJson) {
+	const views = listAuthoredPackageAppViews(manifest)
+	const primary = views[0]?.manifest ?? manifest
+	if (views.length <= 1) return { views, manifest: primary }
+	const capabilities = [
+		...new Set(views.flatMap((view) => declaredCapabilitiesOf(view.manifest))),
+	]
+	const readFolders = views.flatMap((view) =>
+		declaredAppReadFolders(view.manifest),
+	)
+	return {
+		views,
+		manifest: {
+			...primary,
+			kody: {
+				...primary.kody,
+				app: {
+					...primary.kody.app!,
+					capabilities,
+					...(readFolders.length > 0
+						? { files: { ...primary.kody.app?.files, readFolders } }
+						: {}),
+				},
+			},
+		} as AuthoredPackageJson,
+	}
+}
+
 /** Scan a published app's reachable source without changing profile grants. */
 export async function scanPublishedPackageAppProfile(input: {
 	env: Env
@@ -239,8 +328,10 @@ export async function reconcilePackageAppProfile(input: {
 	const packageId = source.entity_id
 	const manifestText = input.files[source.manifest_path]
 	if (typeof manifestText !== 'string') return { status: 'skipped' }
-	const manifest = JSON.parse(manifestText) as AuthoredPackageJson
-	if (!manifest.kody?.app) return { status: 'skipped' }
+	const authored = JSON.parse(manifestText) as AuthoredPackageJson
+	if (!authored.kody?.app) return { status: 'skipped' }
+	const { views, manifest } = unionPackageAppDeclarations(authored)
+	if (views.length === 0) return { status: 'skipped' }
 	const savedPackage = await getSavedPackageById(db, {
 		userId: orgId,
 		packageId,
@@ -250,7 +341,7 @@ export async function reconcilePackageAppProfile(input: {
 	const scan =
 		input.scan ??
 		(await scanPackageAppForProfile({
-			manifest,
+			manifest: authored,
 			sourceFiles: own.files,
 			appPackageId: packageId,
 			importNodesCache,
@@ -273,7 +364,7 @@ export async function reconcilePackageAppProfile(input: {
 				: []
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from the app entry's reachable files.
-	const appReachable = await collectAppEntryReachableFiles({
+	const appReachable = await collectPackageAppsReachableFiles({
 		files: own.files,
 		manifest,
 		importNodesCache,
@@ -614,6 +705,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	allowedGrants?: ReadonlyArray<RequestedProfileGrant>
 }): Promise<
 	| { status: 'skipped' }
+	| { status: 'superseded' }
 	| { status: 'unavailable' }
 	| { status: 'granted'; added: number }
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
@@ -763,7 +855,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
 		},
 	)
-	if (!added) return { status: 'skipped' }
+	if (!added) return { status: 'superseded' }
 	await auditAddedProfileGrants({
 		env: input.env,
 		orgId: input.orgId,

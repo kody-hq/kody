@@ -8,10 +8,14 @@ setup and examples, see the [Credentials guide](../../guides/credentials.md).
 
 ## Identity
 
-Every credential has one stable id. A secret entry, an OAuth integration, and a
-vault binding get theirs from the database on insert; an MCP server's row id is
-its credential id. Names are labels: renaming a credential keeps its id, its
-grants, and its mappings, and a deleted then recreated name starts with none.
+Every credential has one stable id. The database supplies an id on insert for
+secret entries, vault bindings and OAuth connections that omit one. An
+[OAuth sign-in](./integrations.md) reserves a UUID for a new connection. The
+workspace connection, any eligible creator grants and their audit records use
+that id in the same transaction. Pinned member connections have a separate
+[access flow](./integrations.md#connectoauth-and-authenticated-fetch). An MCP
+server uses its row id. Renaming a credential keeps its id, grants and mappings.
+Recreating a deleted name starts with a fresh id.
 
 The `credentials` table holds one identity row per credential: `id`, `org_id`,
 `kind` (`secret`, `integration`, `mcp-server`, or `vault`), `name`, `placement`,
@@ -515,8 +519,10 @@ can classify executable and inert uses separately, with Key counts by explicit
 scope or no scope. The
 [matcher](../../../packages/worker/src/credentials/module-placeholder-scan.ts)
 also recognizes percent-encoded placeholder text and reports offsets in the
-original source. Package migrations and deletion are separate from this
-compatibility change.
+original source. Module selection includes server and client entries for the
+default and named apps. Test-named modules and modules under any declared app
+assets directory are scanned when reachable from a runtime entry. Package
+migrations and deletion are separate from this compatibility change.
 
 **Serving migration.** The
 [site comparison](../../../packages/worker/src/credentials/legacy-migration-sites.ts)
@@ -538,7 +544,7 @@ automatic org mapping is a separate write. The
 uses both revisions and live credential configuration. It requires completed org
 audit coverage, checks the credential and policy against the baseline date, and
 rejects unsupported operations or hosts outside the proven restriction. The
-[mapping write guard](../../../packages/worker/src/credentials/legacy-migration-approvals.ts#L439-L471)
+[mapping write guard](../../../packages/worker/src/credentials/legacy-migration-approvals.ts#L448-L480)
 rechecks the serving revision, history coverage, conflicting decisions or
 mappings, and live credential policy before inserting the org mapping.
 
@@ -547,6 +553,15 @@ The
 projects audit events into mapping decisions, policy history, and migration
 outcomes. It persists a cursor for each org; run one bounded page at a time,
 resuming at `retryAt` until `complete` is true.
+
+**Restoring the previous version.** A publish whose source exactly matches the
+snapshot that served before the current one is a rollback: it brings back that
+version's pending approvals and drops the abandoned version's automatic mapping.
+[Retention](../../../packages/worker/src/app/retention.ts) keeps that snapshot.
+When it was never stored or is already gone, the publish is planned like any
+other. A failed read stops the publish so a retry can settle it. An exact
+restore that cannot be compared with the serving source is refused, with the fix
+in the message, while legacy placeholders remain.
 
 For migrated Keys, the
 [stored restriction](../../../packages/worker/src/credentials/grandfathered-credential-binding.ts)

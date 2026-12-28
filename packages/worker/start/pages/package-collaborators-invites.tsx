@@ -177,9 +177,11 @@ export function PackageCollaboratorInvites({
 							type="submit"
 							disabled={busy || !invitee.trim()}
 							variant="primary"
+							pending={busyKey === 'invite'}
+							pendingLabel="Creating…"
 						>
 							{renderIcon('mail', { size: '1.05rem' })}
-							{busyKey === 'invite' ? 'Creating…' : 'Create invite'}
+							Create invite
 						</Button>
 					</div>
 				</form>

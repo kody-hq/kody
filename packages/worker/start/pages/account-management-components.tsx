@@ -7,7 +7,20 @@ import { useMatches, useRouteContext } from '@tanstack/react-router'
 import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import type { CSSObject } from '@emotion/react'
-import { useContext, type ReactNode, type FormEvent, type Ref } from 'react'
+import {
+	useCallback,
+	useContext,
+	useEffectEvent,
+	useId,
+	useRef,
+	useState,
+	type ReactNode,
+	type FormEvent,
+	type Ref,
+} from 'react'
+import { listToasts, subscribeToasts, toast } from '#client/toast.ts'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
+import { isAfterPageAction, ToastPortal } from '../components/toaster.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	WorkspaceSwitcher,
@@ -483,7 +496,6 @@ export function pageRail(input: {
 			personal,
 			role,
 			profileUsername: session?.username,
-			executionContexts: isFeatureFlagEnabled(session, 'execution-contexts'),
 			files: isFeatureFlagEnabled(session, 'files-workspace'),
 			chat: isFeatureFlagEnabled(session, 'kody-chat'),
 		}),
@@ -542,9 +554,120 @@ export function AdminPageHeader(props: AdminPageHeaderProps) {
 type AccountManagementMessageProps = {
 	children: AccountManagementSlot
 	tone?: 'info' | 'error'
+	/** Keeps the message in the flow, for a view that replaces what was there. */
+	inline?: boolean
 }
 
+/**
+ * Shows an action result as a toast. A toast floats over the page, so a status
+ * that arrives after a save never pushes the content below it. Toasts keep the
+ * status and alert live regions.
+ */
+export function AccountManagementStatusToast(props: {
+	tone: AccountManagementMessageProps['tone'] | undefined
+	children: string | null | undefined
+	/**
+	 * Clear the message state here. It runs when the toast times out or the
+	 * person closes it, so the same message can show again on the next attempt.
+	 */
+	onDismiss: () => void
+}) {
+	const id = useId()
+	const text = props.children
+	const tone = props.tone
+	// Reads the latest render, so a toast that ends after a newer message
+	// committed does not clear that newer message.
+	const onDismiss = useEffectEvent(
+		(shownText: string, shownTone: typeof tone) => {
+			if (shownText === text && shownTone === tone) props.onDismiss()
+		},
+	)
+	useExternalInstanceSync(() => {
+		if (!text) return
+		if (tone === 'error') toast.error(text, { id })
+		else toast.success(text, { id })
+		const unsubscribe = subscribeToasts(() => {
+			if (listToasts().some((item) => item.id === id)) return
+			unsubscribe()
+			onDismiss(text, tone)
+		})
+		return () => {
+			unsubscribe()
+			toast.dismiss(id)
+		}
+	}, [id, text, tone])
+	return null
+}
+
+type StatusMessage = { text: string; tone: 'info' | 'error' }
+
+/** One status message for a page whose actions report both results and failures. */
+export function useStatusMessage(
+	initial: string | null = null,
+	initialTone: StatusMessage['tone'] = 'info',
+) {
+	const [status, setStatus] = useState<StatusMessage | null>(
+		initial ? { text: initial, tone: initialTone } : null,
+	)
+	const setMessage = useCallback((text: string | null) => {
+		setStatus(text ? { text, tone: 'info' } : null)
+	}, [])
+	const setErrorMessage = useCallback((text: string | null) => {
+		setStatus(text ? { text, tone: 'error' } : null)
+	}, [])
+	return { status, message: status?.text ?? null, setMessage, setErrorMessage }
+}
+
+/**
+ * A page message. One that arrives with the page stays in the flow. One that
+ * appears because of something the person just did floats as a toast, so it
+ * never pushes the content below it.
+ */
 export function AccountManagementMessage(props: AccountManagementMessageProps) {
+	const [floats] = useState(() => !props.inline && isAfterPageAction())
+	const [dismissed, setDismissed] = useState(false)
+	// A closed message comes back when the page reports a result again, so a
+	// repeated failure with the same text is still shown. The page reports a
+	// result by rendering this message again after the person acts.
+	const actedSinceDismiss = useRef(false)
+	useExternalInstanceSync(() => {
+		if (!dismissed) return
+		actedSinceDismiss.current = false
+		const mark = (event: Event) => {
+			const target = event.target
+			if (target instanceof Element && target.closest('[data-testid="toast"]'))
+				return
+			actedSinceDismiss.current = true
+		}
+		const events = ['click', 'change', 'submit'] as const
+		for (const type of events) document.addEventListener(type, mark, true)
+		return () => {
+			for (const type of events) document.removeEventListener(type, mark, true)
+		}
+	}, [dismissed])
+	useExternalInstanceSync(() => {
+		if (dismissed && actedSinceDismiss.current) setDismissed(false)
+		// oxlint-disable-next-line react/exhaustive-deps -- props change on every render from the page, which is the signal
+	}, [dismissed, props])
+	// New content is always shown, even if the last message was closed.
+	const [shownContent, setShownContent] = useState(props.children)
+	if (shownContent !== props.children) {
+		setShownContent(props.children)
+		if (dismissed) setDismissed(false)
+	}
+	if (floats) {
+		// Fields can point at this text as their description, so it stays in
+		// the page after the toast is closed.
+		if (dismissed) return <span hidden>{props.children}</span>
+		return (
+			<ToastPortal
+				tone={props.tone === 'error' ? 'error' : 'info'}
+				onDismiss={() => setDismissed(true)}
+			>
+				{props.children}
+			</ToastPortal>
+		)
+	}
 	return (
 		<p
 			role={props.tone === 'error' ? 'alert' : 'status'}

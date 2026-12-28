@@ -1,4 +1,5 @@
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
+import { reconcileMcpPackageWatches } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
@@ -643,6 +644,8 @@ export async function syncPublishedPackageJobs(input: {
 		actorCredential: input.actorCredential ?? null,
 	})
 	if (input.checkOnly) return false
+	// A saved package may have added or dropped a remote MCP server topic.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	// A prior attempt can write the rows and fail before syncing the alarm.
 	// Confirm the alarm even when those rows already match on retry.
 	if (changed || Object.keys(loaded.manifest.kody.jobs ?? {}).length > 0) {

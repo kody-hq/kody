@@ -1,6 +1,12 @@
 /** @jsxImportSource @emotion/react */
-import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
+import {
+	readAddServerPrefill,
+	resolveHostedMcpSetup,
+	type HostedMcpSetupPreset,
+} from '#universal/hosted-mcp-presets.ts'
+import { ServicePicker } from './service-picker.tsx'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
+import { orgResourcePath } from '#universal/org-pages.ts'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
@@ -16,6 +22,7 @@ import {
 	reconnectMcpServer,
 	refreshMcpServer,
 	setMcpServerEnabled,
+	setMcpServerExposure,
 	setMcpServerUsage,
 	deleteMcpServer,
 	setMcpServerOAuthClient,
@@ -47,7 +54,6 @@ import {
 	type McpServerUsageDraft,
 	type MessageTone,
 	filterServers,
-	readAddServerPrefill,
 	readOAuthResultFromHref,
 	renderNamedServer,
 	discoveredToolCount,
@@ -85,10 +91,12 @@ function useMcpWrite<TInput, TResult>(
 
 export function AccountMcpServersPage({
 	payload,
+	hostedPreset = null,
 	currentHref,
 	selection,
 }: {
 	payload: AccountMcpServersPayload
+	hostedPreset?: HostedMcpSetupPreset | null
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
@@ -99,6 +107,7 @@ export function AccountMcpServersPage({
 	const refreshMutation = useMcpWrite(refreshMcpServer)
 	const enabledMutation = useMcpWrite(setMcpServerEnabled)
 	const usageMutation = useMcpWrite(setMcpServerUsage)
+	const exposureMutation = useMcpWrite(setMcpServerExposure)
 	const deleteMutation = useMcpWrite(deleteMcpServer)
 	const oauthMutation = useMcpWrite(setMcpServerOAuthClient)
 	const removeOauthMutation = useMcpWrite(removeMcpServerOAuthClient)
@@ -108,6 +117,7 @@ export function AccountMcpServersPage({
 		refreshMutation,
 		enabledMutation,
 		usageMutation,
+		exposureMutation,
 		deleteMutation,
 		oauthMutation,
 		removeOauthMutation,
@@ -123,6 +133,8 @@ export function AccountMcpServersPage({
 	})
 	const statusPending = statusQuery.isPending && Boolean(orgSlug)
 	const servers = useMemo(() => {
+		// Keep the last matching status visible during a failed refresh.
+		// Setup checks freshness separately before offering a saved server.
 		const details = statusQuery.data?.payload.servers
 		if (!details) return payload.servers
 		const byId = new Map(details.map((server) => [server.id, server]))
@@ -136,6 +148,8 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -148,6 +162,8 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
+				allowedTools,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -185,7 +201,7 @@ export function AccountMcpServersPage({
 	const prefill = readAddServerPrefill(currentHref)
 	const [addName, setAddName] = useState(creating ? prefill.name : '')
 	const [addUrl, setAddUrl] = useState(creating ? prefill.url : '')
-	const prefillKey = creating ? `${prefill.name}\n${prefill.url}` : null
+	const prefillKey = creating ? JSON.stringify(prefill) : null
 	const [addBearerToken, setAddBearerToken] = useState('')
 	const [seenPrefill, setSeenPrefill] = useState(prefillKey)
 	if (prefillKey !== seenPrefill) {
@@ -309,10 +325,22 @@ export function AccountMcpServersPage({
 		setAddUrl(url)
 		const token = String(formData.get('bearerToken') ?? '')
 		setAddBearerToken(token)
-		await submitServer(name, url, token.trim())
+		await submitServer({ name, url, bearerToken: token.trim() })
 	}
 
-	async function submitServer(name: string, url: string, bearerToken?: string) {
+	async function submitServer({
+		name,
+		url,
+		bearerToken,
+		hostedRevision,
+		hostedName,
+	}: {
+		name: string
+		url: string
+		bearerToken?: string
+		hostedRevision?: number
+		hostedName?: string
+	}) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
 			return
@@ -328,6 +356,8 @@ export function AccountMcpServersPage({
 					name,
 					url,
 					...(bearerToken ? { bearerToken } : {}),
+					...(hostedRevision !== undefined ? { hostedRevision } : {}),
+					...(hostedName ? { hostedName } : {}),
 				}),
 			successMessage: (payload) => {
 				setAddName('')
@@ -383,9 +413,39 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
-	const hosted = creating ? resolveHostedMcpSetup(prefill, servers) : undefined
+	const hosted = creating
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers, {
+				statusUnavailable: statusQuery.isError,
+			})
+		: undefined
+	if (
+		creating &&
+		prefill.listingRevision !== undefined &&
+		!(hosted && orgSlug)
+	) {
+		return (
+			<AccountManagementShell
+				ref={finishOAuthReturn}
+				layout="form"
+				currentHref={currentHref}
+				busy={false}
+			>
+				<AccountPageHeader
+					entity="mcp-servers"
+					currentHref={currentHref}
+					title="Review this connection again"
+					description="This listing changed or is no longer available. Check the current address and permissions in Integrations."
+				/>
+				{orgSlug ? (
+					<Button href={orgResourcePath(orgSlug, 'integrations')}>
+						Back to Integrations
+					</Button>
+				) : null}
+			</AccountManagementShell>
+		)
+	}
 	if (hosted && orgSlug) {
-		const { preset, existingId, nameTaken } = hosted
+		const { preset, existingId, alternateName } = hosted
 		return (
 			<AccountManagementShell
 				ref={finishOAuthReturn}
@@ -402,10 +462,24 @@ export function AccountMcpServersPage({
 							? mcpServersRoute.buildDetailHref(existingId, '', currentHref)
 							: null
 					}
-					nameTaken={nameTaken}
+					alternateName={alternateName}
 					busy={isMutating}
+					checking={
+						statusPending &&
+						servers.some(
+							(item) =>
+								item.hostedListing === preset.name && item.url === preset.url,
+						)
+					}
 					error={messageTone === 'error' ? message : null}
-					onAdd={() => void submitServer(preset.name, preset.url)}
+					onAdd={() =>
+						void submitServer({
+							name: alternateName ?? preset.name,
+							...(alternateName ? { hostedName: preset.name } : {}),
+							url: preset.url,
+							hostedRevision: preset.revision,
+						})
+					}
 				/>
 			</AccountManagementShell>
 		)
@@ -448,6 +522,17 @@ export function AccountMcpServersPage({
 				}
 			/>
 
+			{creating && prefill.url ? (
+				<AccountManagementMessage tone="info">
+					This is a custom connection. Check the server address before you sign
+					in or enter a token.
+				</AccountManagementMessage>
+			) : null}
+
+			{creating && orgSlug && !prefill.name && !prefill.url ? (
+				<ServicePicker orgSlug={orgSlug} mode="mcp" />
+			) : null}
+
 			{oauthCallbackUrl
 				? renderOauthCallbackSection({
 						oauthClientOrigin,
@@ -455,6 +540,14 @@ export function AccountMcpServersPage({
 						oauthClientMetadataUrl,
 					})
 				: null}
+
+			{statusQuery.isError && !creating ? (
+				<AccountManagementMessage tone="error">
+					{statusQuery.data
+						? 'Could not refresh server status. The last known details may be out of date.'
+						: 'Could not load server status. Try refreshing the page.'}
+				</AccountManagementMessage>
+			) : null}
 
 			{message ? (
 				<AccountManagementMessage
@@ -650,6 +743,21 @@ export function AccountMcpServersPage({
 											}),
 										successMessage: () => 'Updated MCP server usage.',
 										failureMessage: 'Unable to update MCP server usage.',
+									})
+								},
+								exposureSaving:
+									exposureMutation.isPending &&
+									exposureMutation.variables?.id === server.id,
+								onExposureSave: (exposure) => {
+									void postAction({
+										write: () =>
+											exposureMutation.mutateAsync({
+												orgSlug: orgSlug ?? undefined,
+												id: server.id,
+												exposure,
+											}),
+										successMessage: () => 'Updated what this server publishes.',
+										failureMessage: 'Unable to update published items.',
 									})
 								},
 								onReconnect: () => {

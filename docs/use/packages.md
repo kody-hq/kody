@@ -39,13 +39,14 @@ facets are internals, not persistence.
 **Package page.** Everyone with access sees **Repo** and **Files**
 (`/@username/:name/tree/:ref`, public or private). Owners also see
 **Credentials**, **Default mappings** and **Triggers**; **Collaborators** needs
-Manage on access; **Connected people** needs Manage on a package with an app.
-**Settings** (`/@username/:name/settings`) has three independent controls:
-**Visibility** (internet-visible versus signed-in app use), **Source sharing**
-(public versus private source and forks) and **Public release** (the live
-commit). Making a Community-listed package internet-visible asks for
-confirmation, since anyone could then use the app as the person it runs as.
-Public listings expose a read-only
+Manage on access; **Connected people** needs Manage on a package with an app and
+lists grants across that package's apps. **Settings**
+(`/@username/:name/settings`) has three independent controls: **Visibility**
+(internet-visible versus signed-in app use), **Source sharing** (public versus
+private source and forks) and **Public release** (the live commit). Making a
+Community-listed package internet-visible asks for confirmation, since anyone
+could then use the app as the person it runs as. Public listings expose a
+read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
 
 **Package page** (off by default) sends browser visitors to the hosted app with
@@ -218,7 +219,7 @@ but both look up a stored Key (`kind: "secret"`), not a signing credential.
 Slots that imports declare count too. `integrationTokenRefresh` may use only a
 declared integration name. A limited package cannot use `credential.named()`.
 
-A literal call like `kody.mcp.home.court_get_status(input)` needs a
+A literal call like `kody.mcp.home.$tools.court_get_status(input)` needs a
 `kody.credentials` slot keyed by the server name, `home`. The declaration check
 accepts any slot kind except `secret-provider`; use `kind: "mcp"` for a server.
 
@@ -1186,9 +1187,8 @@ current published package, so they need no republish.
 
 Too large for an isolate: `kody package publish --build local` or
 `--build context`
-([Publish large packages](../guides/publish-large-packages.md); needs
-`publish-offload`). Uploaded builds report `build_origin.origin` `cli` or
-`context`.
+([Publish large packages](../guides/publish-large-packages.md)). Uploaded builds
+report `build_origin.origin` `cli` or `context`.
 
 ### Submit an off-cloud publish build
 
@@ -1207,8 +1207,6 @@ Prefer the CLI flags above. The underlying API:
    checks the manifest against the commit, validates targets and module
    metadata, and links dependencies
    ([What runs where](../guides/publish-large-packages.md#what-runs-where)).
-
-Both need `publish-offload`; context also needs execution contexts.
 
 ## Search and discovery
 

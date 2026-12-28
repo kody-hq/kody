@@ -37,8 +37,10 @@ export function defineSynthesizedDomain(input: {
 	description: string
 	keywords: ReadonlyArray<string>
 	capabilities: Array<Capability>
+	mcpServer?: DomainSpec['mcpServer']
 }): DomainSpec {
 	return defineDomain({
+		...(input.mcpServer ? { mcpServer: input.mcpServer } : {}),
 		name: input.name,
 		description: input.description,
 		keywords: [...input.keywords],

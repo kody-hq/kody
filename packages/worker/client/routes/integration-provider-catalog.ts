@@ -76,7 +76,7 @@ export function buildCustomIntegrationSetupPrompt() {
 
 const setupInstructions = [
 	'Check the provider’s rules and my saved connections first.',
-	'If needed, use integrationPlatformAppList to find a built-in sign-in link or check whether provider-hosted tools support the task.',
+	'Check integrationPlatformAppList. Prefer a matching direct connection in apps. If provider-hosted tools fit the task, use hostedMcp and its connectHref in this workspace. An MCP tool cannot fill an OAuth or fetch requirement.',
 	'Only suggest custom setup if those options don’t fit.',
 	'Explain the steps, request only the permissions needed and let me approve access on the provider’s site.',
 	'Never ask me to share secrets in chat. Verify the connection with a small read.',
@@ -111,19 +111,6 @@ export function resolveAddAccountConnectionName(input: {
 		}
 	}
 	return { ok: true, name: next }
-}
-
-export function nextSuggestedConnectionName(
-	slug: string,
-	existingNames: ReadonlyArray<string>,
-) {
-	const taken = takenConnectionNameSet(existingNames)
-	const slugKey = normalizeProviderKey(slug)
-	if (!slugKey) return slug
-	if (!taken.has(slugKey)) return slugKey
-	let n = 2
-	while (taken.has(`${slugKey}-${n}`)) n += 1
-	return `${slugKey}-${n}`
 }
 
 const addAccountQueryParam = 'add-account'

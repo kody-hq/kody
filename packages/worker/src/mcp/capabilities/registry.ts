@@ -101,7 +101,14 @@ function createCapabilityRegistryCacheKey(input: {
 				.map((tool) => tool.name)
 				.sort()
 				.join(',')
-			return `${refKey}:ready:${toolNames}`
+			// Prompts and resources feed search, so a changed list is a new key.
+			const catalog = JSON.stringify([
+				snapshot.prompts ?? [],
+				snapshot.resources ?? [],
+				snapshot.resourceTemplates ?? [],
+				snapshot.resourcesTruncated ?? false,
+			])
+			return `${refKey}:ready:${toolNames}:${catalog}`
 		})
 		.sort()
 	return `${input.includeAdmin ? 'admin' : 'user'}:${input.userId}:mcp:${mcpServerParts.join('|')}`

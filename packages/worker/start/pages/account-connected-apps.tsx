@@ -129,8 +129,10 @@ export function AccountConnectedAppsPage({
 	})
 	const runApprovalMutation = useMutation({
 		gcTime: 0,
-		mutationFn: (packageId: string) =>
-			removeConnectedAppRunApproval({ data: { packageId } }),
+		mutationFn: (app: { packageId: string; appId: string }) =>
+			removeConnectedAppRunApproval({
+				data: { packageId: app.packageId, appId: app.appId },
+			}),
 		onMutate: () => invalidate,
 		onSettled: (_result, _error, _input, reconcile) => reconcile?.(),
 	})
@@ -237,20 +239,27 @@ export function AccountConnectedAppsPage({
 		app: AccountConnectedAppsLoaderData['runApprovals'][number],
 	) {
 		const isCurrent = capture()
-		void runApprovalMutation.mutateAsync(app.packageId).then(
-			() => {
-				if (isCurrent())
-					toast.success(`${app.appName} will ask before it runs as you again.`)
-			},
-			(error: unknown) => {
-				if (isCurrent())
-					toast.error(
-						error instanceof Error
-							? error.message
-							: 'Unable to remove approval.',
-					)
-			},
-		)
+		void runApprovalMutation
+			.mutateAsync({
+				packageId: app.packageId,
+				appId: app.appId,
+			})
+			.then(
+				() => {
+					if (isCurrent())
+						toast.success(
+							`${app.appName} will ask before it runs as you again.`,
+						)
+				},
+				(error: unknown) => {
+					if (isCurrent())
+						toast.error(
+							error instanceof Error
+								? error.message
+								: 'Unable to remove approval.',
+						)
+				},
+			)
 	}
 
 	return (
@@ -273,7 +282,7 @@ export function AccountConnectedAppsPage({
 				{payload.runApprovals.length > 0 ? (
 					<ul css={listCss}>
 						{payload.runApprovals.map((app) => (
-							<li key={app.packageId} css={rowCss}>
+							<li key={`${app.packageId}:${app.appId}`} css={rowCss}>
 								<AppMark iconUrl={null} />
 								<div css={rowBodyCss}>
 									<span css={rowTitleCss}>{app.appName}</span>
@@ -287,7 +296,9 @@ export function AccountConnectedAppsPage({
 									aria-label={`Remove approval for ${app.appName}`}
 									disabled={
 										runApprovalMutation.isPending &&
-										runApprovalMutation.variables === app.packageId
+										runApprovalMutation.variables?.packageId ===
+											app.packageId &&
+										runApprovalMutation.variables.appId === app.appId
 									}
 									onClick={() => removeRunApproval(app)}
 								>

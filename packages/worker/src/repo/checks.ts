@@ -19,6 +19,8 @@ import {
 } from '#worker/package-runtime/package-wasm-externals.ts'
 import {
 	getPackageAppAssetsDirectory,
+	listPackageAppManifests,
+	listPackageMcpApps,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
 	normalizePackageWorkspacePath,
@@ -72,6 +74,7 @@ import {
 	isTypeDeclarationFilePath,
 } from '#worker/package-runtime/static-kody-imports.ts'
 import {
+	hasTopLevelDefaultExport,
 	parseModuleSourceForImports,
 	type ModuleAstNode,
 } from '#worker/module-source.ts'
@@ -569,10 +572,46 @@ function createExecuteTypecheckPrelude(input?: {
 type KodyCapabilityArgs = Record<string, unknown>;
 type KodyCapabilityResult = unknown;
 type KodyCapability = (args: KodyCapabilityArgs) => Promise<KodyCapabilityResult>;
-type KodyMcpServerTools = Record<
-  string,
-  (args?: KodyCapabilityArgs) => Promise<KodyCapabilityResult>
->;
+type KodyMcpResume = { resume?: string; responses?: Record<string, unknown> };
+type KodyMcpDirectTool = (
+  args?: KodyCapabilityArgs,
+  options?: KodyMcpResume,
+) => Promise<any>;
+// The index signature keeps the direct call kody.mcp[server].tool(args)
+// typechecking until saved packages use $tools.
+type KodyMcpServerTools = { readonly [tool: string]: KodyMcpDirectTool } & {
+  readonly $tools: Record<
+    string,
+    (args?: KodyCapabilityArgs, options?: KodyMcpResume) => Promise<any>
+  >;
+  readonly $prompts: {
+    list(): Promise<any>;
+    get(name: string, args?: Record<string, string>, options?: KodyMcpResume): Promise<any>;
+  };
+  readonly $resources: {
+    list(options?: { cursor?: string }): Promise<any>;
+    templates(): Promise<any>;
+    read(uri: string, options?: KodyMcpResume): Promise<any>;
+    watch(uri: string, options?: { ttlMs?: number }): Promise<any>;
+    unwatch(uri: string): Promise<any>;
+  };
+  readonly $changes: {
+    poll(options?: { cursor?: string; waitMs?: number }): Promise<any>;
+  };
+  readonly $tasks: {
+    get(taskId: string): Promise<any>;
+    wait(taskId: string, options?: { timeoutMs?: number }): Promise<any>;
+    cancel(taskId: string): Promise<any>;
+  };
+  readonly $events: {
+    list(): Promise<any>;
+    poll(options?: {
+      name?: string;
+      arguments?: Record<string, unknown>;
+      cursor?: string;
+    }): Promise<any>;
+  };
+};
 type KodyStorageRuntime = {
   id: string;
   get(key: string): Promise<unknown>;
@@ -694,14 +733,19 @@ declare module "kody:runtime" {
   } | null;
   /** Always null leftover so old if (packages) guards keep bundling. */
   export const packages: null;
-  export function packageStorage(): KodyStorageRuntime;
+  /**
+   * The package bucket every app, job, and export of the package shares.
+   * \`{ scope: 'app' }\` (package apps only) is the serving app's private
+   * bucket instead, which the package's other apps cannot reach.
+   */
+  export function packageStorage(options?: { scope?: 'package' | 'app' }): KodyStorageRuntime;
   /**
    * Read-only handle on this package's storage. When a package app's entry
    * graph only uses this form, the app's approval asks for package:read
    * only, and every write from the app is rejected. Jobs, webhooks, exports,
    * and ad hoc execute keep read and write through packageStorage().
    */
-  export function readOnlyPackageStorage(): KodyReadOnlyStorageRuntime;
+  export function readOnlyPackageStorage(options?: { scope?: 'package' | 'app' }): KodyReadOnlyStorageRuntime;
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
@@ -757,7 +801,11 @@ declare module "kody:runtime" {
      * (default) or "dedupe".
      */
     sign?: (operation: Record<string, unknown>) => Promise<string>;
-    callTool?: (tool: string, args?: Record<string, unknown>) => Promise<unknown>;
+    callTool?: (
+      tool: string,
+      args?: Record<string, unknown>,
+      options?: { resume?: string; responses?: Record<string, unknown> },
+    ) => Promise<unknown>;
   };
   /**
    * Open the credential bound to a need declared in package.json
@@ -1829,6 +1877,39 @@ async function loadCapabilityAllowanceCheck(input: {
 	}
 }
 
+/**
+ * A `type: "mcp"` app is one browser module with no server half, so its
+ * mistakes are cheap to name before any bundling starts.
+ */
+async function validatePackageMcpAppClients(input: {
+	manifest: AuthoredPackageJson
+	sourceFiles: Record<string, string>
+}) {
+	return await Promise.all(
+		listPackageMcpApps(input.manifest).map(async ({ appId, definition }) => {
+			const entry = normalizePackageWorkspacePath(
+				typeof definition.client === 'string'
+					? definition.client
+					: definition.client.entry,
+			)
+			const source = input.sourceFiles[entry]
+			if (source === undefined) {
+				return {
+					ok: false,
+					message: `MCP app "${appId}" declares client "${entry}", which is not in the package. Add the file or fix kody.app.${appId}.client.`,
+				}
+			}
+			if (!(await hasTopLevelDefaultExport(source))) {
+				return {
+					ok: false,
+					message: `MCP app "${appId}" client "${entry}" has no default export. Default-export the mount function the app shell calls.`,
+				}
+			}
+			return { ok: true, message: '' }
+		}),
+	)
+}
+
 export async function runRepoChecks(input: {
 	workspace: {
 		readFile(path: string): Promise<string | null>
@@ -2038,70 +2119,91 @@ export async function runRepoChecks(input: {
 	const sourceFiles = sourceWalk.collected
 	await input.onStep?.('package-checks')
 	const packageImportNodesCache: ModuleImportNodesCache = new Map()
-	const credentialNeedsCheck = await buildCredentialNeedsCheck({
-		env: input.env,
-		userId: input.userId,
-		...(input.sourceId ? { sourceId: input.sourceId } : {}),
-		manifest,
-		sourceFiles,
-		importNodesCache: packageImportNodesCache,
-	})
+	// The static gates are independent of each other and several wait on the
+	// database, so they run together. Results keep their fixed order below.
+	const appManifests = listPackageAppManifests(manifest)
+	const [
+		credentialNeedsCheck,
+		capabilityDeclarationCheck,
+		capabilityAllowanceCheck,
+		packageAppSurfaceCheckGroups,
+		skillsCheck,
+		lintCheck,
+	] = await Promise.all([
+		buildCredentialNeedsCheck({
+			env: input.env,
+			userId: input.userId,
+			...(input.sourceId ? { sourceId: input.sourceId } : {}),
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+		}),
+		buildCapabilityDeclarationCheck({
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+			enforceAppCapabilities:
+				input.followCapabilityImports !== false &&
+				input.enforceAppCapabilities !== false,
+			...(input.followCapabilityImports !== false &&
+			input.env &&
+			input.baseUrl &&
+			input.userId
+				? {
+						loadPackage: createSavedPackageClosureLoader({
+							env: input.env,
+							baseUrl: input.baseUrl,
+							userId: input.userId,
+						}),
+					}
+				: {}),
+		}),
+		loadCapabilityAllowanceCheck({
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			manifest,
+		}),
+		// Cheap static gates for the package-app browser surface run before the
+		// heavy phases so a misconfigured manifest fails fast with one message.
+		Promise.all(
+			(appManifests.length > 0
+				? appManifests.map((app) => app.manifest)
+				: [manifest]
+			).map(async (appManifest) => [
+				validatePackageAppAssetsDirectory({
+					generated: generatesAssets,
+					assetsDirectory:
+						getPackageAppAssetsDirectory(appManifest) ===
+						input.externalAssetDirectory
+							? null
+							: getPackageAppAssetsDirectory(appManifest),
+					sourceFiles,
+					clientDeclared: getPackageAppClientEntryPath(appManifest) !== null,
+				}),
+				await validatePackageAppGraphSeparation({
+					manifest: appManifest,
+					sourceFiles,
+					importNodesCache: packageImportNodesCache,
+				}),
+			]),
+		),
+		validatePackageSkills({ files: sourceFiles, kodyId: manifest.name }),
+		buildLintCheck(sourceFiles),
+	])
+	packageImportNodesCache.clear()
 	if (credentialNeedsCheck) {
 		results.push(credentialNeedsCheck)
 		if (!credentialNeedsCheck.ok) {
 			return toRepoCheckRunResult({ results, manifest, sourceFiles })
 		}
 	}
-	const capabilityDeclarationCheck = await buildCapabilityDeclarationCheck({
-		manifest,
-		sourceFiles,
-		importNodesCache: packageImportNodesCache,
-		enforceAppCapabilities:
-			input.followCapabilityImports !== false &&
-			input.enforceAppCapabilities !== false,
-		...(input.followCapabilityImports !== false &&
-		input.env &&
-		input.baseUrl &&
-		input.userId
-			? {
-					loadPackage: createSavedPackageClosureLoader({
-						env: input.env,
-						baseUrl: input.baseUrl,
-						userId: input.userId,
-					}),
-				}
-			: {}),
-	})
 	if (capabilityDeclarationCheck) results.push(capabilityDeclarationCheck)
-	const capabilityAllowanceCheck = await loadCapabilityAllowanceCheck({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		manifest,
-	})
 	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
-	// Cheap static gates for the package-app browser surface run before the
-	// heavy phases so a misconfigured manifest fails fast with one message.
-	const packageAppSurfaceChecks = [
-		validatePackageAppAssetsDirectory({
-			generated: generatesAssets,
-			assetsDirectory:
-				getPackageAppAssetsDirectory(manifest) === input.externalAssetDirectory
-					? null
-					: getPackageAppAssetsDirectory(manifest),
-			sourceFiles,
-			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
-		}),
-		await validatePackageAppGraphSeparation({
-			manifest,
-			sourceFiles,
-			importNodesCache: packageImportNodesCache,
-		}),
-	]
-	packageImportNodesCache.clear()
-	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
-		(check) => !check.ok,
-	)
+	const failedPackageAppSurfaceCheck = [
+		...packageAppSurfaceCheckGroups.flat(),
+		...(await validatePackageMcpAppClients({ manifest, sourceFiles })),
+	].find((check) => !check.ok)
 	if (failedPackageAppSurfaceCheck) {
 		results.push({
 			kind: 'bundle',
@@ -2129,10 +2231,6 @@ export async function runRepoChecks(input: {
 			})
 		}
 	}
-	const skillsCheck = await validatePackageSkills({
-		files: sourceFiles,
-		kodyId: manifest.name,
-	})
 	results.push({
 		kind: 'skills',
 		ok: skillsCheck.ok,
@@ -2146,7 +2244,6 @@ export async function runRepoChecks(input: {
 		})
 	}
 	await input.onStep?.('lint')
-	const lintCheck = await buildLintCheck(sourceFiles)
 	await input.onStep?.('bundle')
 	// These probes need only the exact-path reads of an in-memory snapshot.
 	const snapshot =

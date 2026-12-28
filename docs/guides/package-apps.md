@@ -92,6 +92,67 @@ hostname. The warm-up
 It is best effort and targets the canonical Kody hostname, not custom domains or
 every Cloudflare location.
 
+## Several apps in one package
+
+`kody.app` can be a hash of named apps instead of one app. Use it when the apps
+are one product with shared state, such as a customer portal and its admin
+console. Apps that share nothing belong in separate packages.
+
+```json
+{
+	"kody": {
+		"app": {
+			"default": { "entry": "app/router.ts", "client": "app/client.ts" },
+			"admin": {
+				"entry": "admin/router.ts",
+				"assets": "admin/public",
+				"capabilities": ["emailSend"]
+			},
+			"board": { "type": "mcp", "client": "mcp/board.client.ts" }
+		}
+	}
+}
+```
+
+- **App ids** are lowercase letters, digits, and single hyphens, up to 32
+  characters. One server app must be named `default`: it answers at the
+  package's existing URL. A single `kody.app` object, as every existing package
+  has, is that `default` app and needs no change.
+- **Per app**: `entry`, `client`, `assets`, `capabilities`, and every other
+  `kody.app` field. Each app is built to its own bundle and can call only what
+  its own `capabilities` list.
+- **Shared client entry**: apps may point `client` at the same file. It is built
+  once, so those apps must declare the same `client.externals`.
+- **URLs**: `https://{app}--{package}--{username}.kody.run/` for a named app.
+  The `default` app keeps `https://{package}--{username}.kody.run/`.
+- **Address** a named app as `@org/package@app` in `appFetch`, `appOpenLink`,
+  and `kody app fetch`, or pass `app_id`. The Apps library lists each app, and
+  each installs as its own desktop app.
+- **Custom domains** attach to one app: pass `app_id` when you add the hostname.
+- **Sign-in, approvals, and consent are per app.** A session on one app is not a
+  session on another. A visitor approves each app's scopes separately, and
+  revoking one leaves the other connected. Run-as-me consent is recorded per
+  app. [Session handoff](#session-handoff) signs a person in to the one app it
+  was issued for.
+- **`type: "mcp"`** apps are client only and render in an MCP host, not at a
+  URL. See [Building MCP apps](./mcp-apps.md).
+
+### What the apps share
+
+One commit publishes every app in the package together, so they never run
+against different versions of each other. That is what makes these shared parts
+safe to depend on:
+
+- **Data models and utilities**: every app imports the same package modules and
+  exports. A schema or migration is written once and all apps run it.
+- **Storage**: `packageStorage()` is one database for the whole package. A row
+  the admin app writes is the row the portal reads.
+  `packageStorage({ scope: 'app' })` is a separate database private to the
+  calling app, for state the other apps must not see.
+- **Events and realtime**: package events, jobs, webhooks, and realtime topics
+  belong to the package. An event one app emits reaches subscribers and open
+  sockets in every app.
+
 ## Publishes held for approval
 
 `held_for_approval` means the commit is built but not live. Open the returned
@@ -317,9 +378,9 @@ an app acts as: publish again as that person. Contracts:
 [runs-as tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts),
 [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
 
-- A literal `kody.mcp.<server>.<tool>(input)` counts as `mcp:<server>:<tool>`.
-  In addition to the tool capability, the package needs a `kody.credentials`
-  slot keyed by the server name (for example, `home` for
+- A literal `kody.mcp.<server>.$tools.<tool>(input)` counts as
+  `mcp:<server>:<tool>`. In addition to the tool capability, the package needs a
+  `kody.credentials` slot keyed by the server name (for example, `home` for
   `mcp:home:court_get_status`). Run-time server or tool names, unresolved
   package imports and computed `import()` make the scan uncertain
   (`kody dev check` counts each). Internet-visible apps use the publish's
@@ -379,10 +440,11 @@ Otherwise the call throws `PackageAppCapabilityNotDeclaredError` naming the
 capability, app and importing package; add it and republish. For
 `credential.named`, declare the credential in `kody.credentials` and use
 `credential(key)`. MCP tools are declared per tool:
-`kody.mcp.home.court_get_status(input)` needs `"mcp:home:court_get_status"`
-(`<server>`: lowercase letters, digits, `-`; `<tool>`: as shown in `search`).
-There is no `mcp:<server>:*` wildcard, so new server tools never inherit
-authority without a publish. `createAuthenticatedFetch(name)` needs no entry.
+`kody.mcp.home.$tools.court_get_status(input)` needs
+`"mcp:home:court_get_status"` (`<server>`: lowercase letters, digits, `-`;
+`<tool>`: as shown in `search`). There is no `mcp:<server>:*` wildcard, so new
+server tools never inherit authority without a publish.
+`createAuthenticatedFetch(name)` needs no entry.
 
 ### Read a Kody Files folder
 
@@ -425,8 +487,10 @@ The
 [folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
 cover inheritance and loss of access when the publisher loses access.
 Republishing with the same publisher and folder retains the grant. To revoke it,
-remove the folder declaration and publish a version that takes over serving. A
-[held public publish keeps the serving version's folder grant until approval](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
+remove the folder declaration and publish a version that takes over serving. For
+a public app, publishing alone does not revoke access if the new version is held
+for approval: a
+[held public publish keeps the serving version's folder grant until the replacement is approved](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
@@ -435,8 +499,8 @@ person, permission or credential refusals need that person's access fixed.
 server. Undeclared calls also log `package_app_authority_rejection` (table
 `package_app_authority_rejections`); the
 [0017 scan](../contributing/package-codemod-catalog.md#0017-detect-package-app-visitor-authority)
-lists apps still calling undeclared capabilities or reading email without
-consent.
+flags undeclared calls and modules with both a `metaGetCurrentUser` call and an
+email-shaped read. It does not check whether a visitor granted consent.
 
 ### Capability allowances for published versions
 
@@ -460,12 +524,15 @@ Connected apps** applies on the next call.
 
 ### See who signed in to your app
 
-Manage on an app package shows a **Connected people** tab: everyone with a live
-Sign in with Kody grant (most recent first), name and username, first connected,
-last used, and what they approved. Deleted accounts are omitted; owners never
-see visitor credentials. **Sign out** (confirm twice) ends that grant, like the
-visitor revoking it, and is audit logged. Agents:
-`packageAppConnectedPeopleList`, `packageAppConnectedPersonRevoke` (Open API
+Manage on an app package shows a **Connected people** tab. It lists live Sign in
+with Kody grants for the default and named apps, most recent first. A person
+with grants to several apps can appear more than once. Each row shows the
+person’s name and username, when they connected, when they last used the grant,
+and what they approved. Deleted accounts are omitted, and the
+[response includes no visitor credentials](../../packages/worker/src/package-app-connected-people.ts).
+**Sign out** (confirm twice) revokes the selected app grant and records an audit
+event. Agents: `packageAppConnectedPeopleList`,
+`packageAppConnectedPersonRevoke` (Open API
 `GET /v1/packages/{package_id}/connected-people`,
 `DELETE /v1/packages/{package_id}/connected-people/{grant_id}`).
 
@@ -652,11 +719,10 @@ accepted on mock).
 
 **`package.json#kody.dev`** (ignored by publish): `prebuild` runs from the
 package root before each serve rebuild with `KODY_DEV=1`, never for
-`kody dev check` or publish, so commit generated files exports import. Hosted
-builds for a declared build step are planned
-([ADR 0098](../contributing/decisions/0098-kody-hosted-build-boxes.md)) and not
-available yet, so commit generated files for now. `ignore` lists path prefixes
-the watcher skips.
+`kody dev check` or publish. Commit any generated files your exports import. For
+separately uploaded app assets, see
+[`kody:build-assets` and publish builders](./publish-large-packages.md).
+`ignore` lists path prefixes the watcher skips.
 
 ```json
 {
@@ -738,7 +804,10 @@ apart by status and headers:
 | `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
 
 An app can also return these statuses itself. A browser does not retry a failed
-module script, so reload the page after the first kind of `503`.
+module script, so reload the page after the first kind of `503`. `appFetch`
+strips `X-Kody-*` response headers (keeping `retry-after`), so a missing
+`X-Kody-Transient-Overload` header in `appFetch` output cannot rule out
+overload.
 
 ## Smoke with appFetch
 
@@ -1438,6 +1507,13 @@ to seal the current working tree and get a hosted preview. The default target
 uses your mocks. A preview created with `--target prod` requires
 [owner approval for that revision](../../packages/worker/src/package-previews/prod-review.ts)
 before it can run. Neither target shares storage or realtime with the live app.
+
+Add `/-/mcp-app-preview` to the preview URL to render the app through the
+[MCP app shell](./mcp-apps.md), the same one an MCP host downloads. Add
+`?app=<id>` to mount a `type: "mcp"` app's client, and `&data=<json>` to give it
+data. The
+[preview host rejects tool calls](../../packages/worker/src/mcp/app-shell/preview-host.ts#L60-L62).
+Without `app`, the shell frames the package's `default` server app.
 
 Run `kody preview status <preview-id>` to get the artifact digest, then run
 `kody preview share <preview-id> create <artifact-digest>` to make an anonymous

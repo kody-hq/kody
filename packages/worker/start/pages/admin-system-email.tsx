@@ -36,7 +36,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -320,11 +320,12 @@ export function AdminSystemEmailPage({
 				currentHref={currentHref}
 			/>
 
-			{message ? (
-				<AccountManagementMessage tone={message.tone}>
-					{message.text}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={message?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{message?.text}
+			</AccountManagementStatusToast>
 			{data ? (
 				<>
 					<AccountManagementPanel
@@ -544,12 +545,12 @@ export function AdminSystemEmailPage({
 														onClick={() =>
 															void deleteMessage(selectedMessage.id)
 														}
+														pending={mutation.isPending}
+														pendingLabel="Deleting…"
 													>
-														{mutation.isPending
-															? 'Deleting…'
-															: armedId === selectedMessage.id
-																? 'Confirm delete'
-																: 'Delete'}
+														{armedId === selectedMessage.id
+															? 'Confirm delete'
+															: 'Delete'}
 													</Button>
 												</div>
 											</div>
@@ -577,10 +578,10 @@ export function AdminSystemEmailPage({
 														variant="secondary"
 														disabled={pending}
 														onClick={() => void blockSender(selectedMessage.id)}
+														pending={blockMutation.isPending}
+														pendingLabel="Blocking…"
 													>
-														{blockMutation.isPending
-															? 'Blocking…'
-															: 'Block sender'}
+														Block sender
 													</Button>
 													<Button
 														type="button"

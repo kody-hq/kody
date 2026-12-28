@@ -12,6 +12,7 @@ import { detectPackageAppHostMigrationCodemod } from './codemods/0019-detect-pac
 import { packageAppHostUrlsCodemod } from './codemods/0020-package-app-host-urls.ts'
 import { detectForkUpstreamUpdatedSubscriptionCodemod } from './codemods/0021-detect-fork-upstream-updated-subscription.ts'
 import { migrateLegacyCredentialsCodemod } from './codemods/0022-migrate-legacy-credentials.ts'
+import { mcpToolsNamespaceCodemod } from './codemods/0023-mcp-tools-namespace.ts'
 import type { PackageCodemod } from './types.ts'
 
 const packageCodemods: Array<PackageCodemod> = [
@@ -29,6 +30,7 @@ const packageCodemods: Array<PackageCodemod> = [
 	packageAppHostUrlsCodemod,
 	detectForkUpstreamUpdatedSubscriptionCodemod,
 	migrateLegacyCredentialsCodemod,
+	mcpToolsNamespaceCodemod,
 ]
 
 const packageCodemodsById = new Map(

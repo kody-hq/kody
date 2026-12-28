@@ -126,6 +126,48 @@ export const mcpServerSearchEntityPlugin = {
 				)
 			}
 		}
+		const section = (
+			title: string,
+			rows: ReadonlyArray<{
+				label: string
+				description: string
+				usage: string
+			}>,
+			note?: string,
+		) => {
+			if (rows.length === 0) return
+			lines.push('', `## ${title}`, '')
+			for (const row of rows) {
+				const description = row.description
+					? ` — ${escapeMarkdownText(formatOneLineSentence(row.description))}`
+					: ''
+				lines.push(
+					`- ${formatMarkdownInlineCode(row.label)}${description} Call ${formatMarkdownInlineCode(row.usage)}.`,
+				)
+			}
+			if (note) lines.push('', note)
+		}
+		section(
+			'Prompts',
+			detail.prompts.map((prompt) => ({ ...prompt, label: prompt.name })),
+		)
+		section(
+			'Resources',
+			detail.resources.map((resource) => ({
+				...resource,
+				label: resource.uri,
+			})),
+			detail.resourcesTruncated
+				? `More resources exist. List them with ${formatMarkdownInlineCode(`${usage.replace('.tool_name(args)', '')}.$resources.list({ cursor })`)}.`
+				: undefined,
+		)
+		section(
+			'Resource templates',
+			detail.resource_templates.map((template) => ({
+				...template,
+				label: template.uriTemplate,
+			})),
+		)
 		return {
 			markdown: lines.join('\n'),
 			structured: {
@@ -143,6 +185,10 @@ export const mcpServerSearchEntityPlugin = {
 				instructions,
 				capabilityCount: detail.tools.length,
 				tools: detail.tools,
+				prompts: detail.prompts,
+				resources: detail.resources,
+				resourcesTruncated: detail.resourcesTruncated,
+				resource_templates: detail.resource_templates,
 				wrappingPackage,
 			},
 		}

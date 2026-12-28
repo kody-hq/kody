@@ -14,7 +14,7 @@ export const searchTool = {
 	description: `
 Find capabilities, guides, saved packages, integrations, MCP servers, and secret references (metadata only) before \`execute\`. Search with a short task phrase; an empty or broad query gives you domains to narrow by. Unscoped results show connected servers, not every tool. Prefer a matching package export over its parent hit.
 
-Open \`entity\` detail if the hit does not already include it. Use one ref or an array of up to 10; only the first colon separates type and ID. Discover remote tools with \`mcp-server:{name}\`, then call \`kody.mcp["name"].tool_name(args)\`. Guide detail may return a contents list instead of the whole guide. A package fragment that matches an export opens that export before looking for a file.
+Open \`entity\` detail if the hit does not already include it. Use one ref or an array of up to 10; only the first colon separates type and ID. Discover remote tools with \`mcp-server:{name}\`, then call \`kody.mcp["name"].$tools.tool_name(args)\`. Guide detail may return a contents list instead of the whole guide. A package fragment that matches an export opens that export before looking for a file.
 
 Example arguments:
 - \`{ "query": "send a message" }\` or \`{ "query": "send a message", "domain": "email" }\`

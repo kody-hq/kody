@@ -1,5 +1,13 @@
-import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
-import { changeFilePublicLink, resolvePublicFileScope } from './public-links.ts'
+import {
+	setFeatureFlagOrgOverride,
+	setFeatureFlagUserOverride,
+} from '#worker/feature-flags/service.ts'
+import {
+	changeFilePublicLink,
+	fileSharingWorkspaceRequiredMessage,
+	mintFileAssetUrl,
+	resolvePublicFileScope,
+} from './public-links.ts'
 import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
@@ -617,6 +625,42 @@ test('private range reads authorize once, use the owning namespace, and do not d
 	)
 	expect(invalid.range).toBe(false)
 	expect(read).not.toHaveBeenCalled()
+})
+
+test('public links and signed assets tell owners only Kody can enable Files for the workspace', async () => {
+	const f = await fixture()
+	await setFeatureFlagUserOverride(f.db, {
+		key: 'files-workspace',
+		userId: 1,
+		enabled: true,
+		updatedBy: 1,
+	})
+	const ownerCtx = f.context(f.owner, 'owner')
+	const publicLinkError = await changeFilePublicLink(
+		ownerCtx,
+		f.file.id,
+		true,
+	).catch((error: unknown) => error)
+	const signedAssetError = await mintFileAssetUrl(
+		ownerCtx,
+		f.file.id,
+		15,
+	).catch((error: unknown) => error)
+	for (const error of [publicLinkError, signedAssetError]) {
+		expect(isMcpCallerError(error)).toBe(true)
+		expect(error).toMatchObject({
+			message: fileSharingWorkspaceRequiredMessage,
+		})
+	}
+	expect(fileSharingWorkspaceRequiredMessage).toContain('Only Kody')
+	expect(fileSharingWorkspaceRequiredMessage).toContain(
+		'no workspace owner setting',
+	)
+	expect(fileSharingWorkspaceRequiredMessage).toContain('/support')
+	expect(fileSharingWorkspaceRequiredMessage).toContain(
+		'metaPlatformFeedbackSubmit',
+	)
+	f.sqlite.close()
 })
 
 test('a public link mutation refused by the store stays a caller error', async () => {

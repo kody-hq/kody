@@ -13,6 +13,7 @@ const redirectUri = 'https://rp.example/signed-out'
 
 function createLogoutEnv(input: { withOAuthProvider?: boolean } = {}) {
 	return {
+		SENTRY_ENVIRONMENT: 'test',
 		COOKIE_SECRET: 'test-cookie-secret-test-cookie-secret',
 		SECRET_STORE_KEY: 'test-secret-store-key-test-secret-store-key',
 		APP_DB: {},

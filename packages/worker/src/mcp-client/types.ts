@@ -1,7 +1,21 @@
 import type { JsonSchemaToolDescriptor } from '@cloudflare/codemode'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import type {
+	McpOAuthClientMode,
+	McpOAuthScopeSummary,
+} from '@kody-internal/shared/mcp-servers.ts'
 import type { McpServerConnectionEvent } from './connection-episodes.ts'
+import type { McpOAuthAttemptActor } from './oauth-attempt.ts'
+
+export type McpHubAddServer = {
+	serverId: string
+	name: string
+	url: string
+	callbackUrl: string
+	actor?: McpOAuthAttemptActor | null
+	/** Static credentials stay sealed in the hub and never enter snapshots. */
+	headers?: Record<string, string>
+}
 
 export type McpServerConnectionState =
 	| 'authenticating'
@@ -52,6 +66,32 @@ export type McpServerToolDescriptor = {
 	annotations?: Tool['annotations']
 }
 
+type McpServerPromptDescriptor = {
+	name: string
+	title?: string
+	description?: string
+	arguments?: Array<{ name: string; description?: string; required?: boolean }>
+}
+
+type McpServerResourceDescriptor = {
+	uri: string
+	name: string
+	title?: string
+	description?: string
+	mimeType?: string
+}
+
+type McpServerResourceTemplateDescriptor = {
+	uriTemplate: string
+	name: string
+	title?: string
+	description?: string
+	mimeType?: string
+}
+
+/** How many resources a snapshot carries before it reports truncation. */
+export const mcpSnapshotResourceLimit = 200
+
 /**
  * Server card inside the hub Durable Object. `authUrl` is the provider's
  * authorization URL. It never crosses the hub client: callers get
@@ -69,8 +109,19 @@ export type McpHubServerSnapshot = {
 	hasRefreshToken?: boolean
 	instructions: string | null
 	tools: Array<McpServerToolDescriptor>
+	/** Empty on a tool-limited connection, which stays tools-only. */
+	prompts?: Array<McpServerPromptDescriptor>
+	/** The first page only; `resourcesTruncated` says there are more. */
+	resources?: Array<McpServerResourceDescriptor>
+	resourcesTruncated?: boolean
+	resourceTemplates?: Array<McpServerResourceTemplateDescriptor>
+	/** When each list last changed, as the hub observed it. */
+	listChangedAt?: Partial<Record<'tools' | 'prompts' | 'resources', string>>
 	/** Public id of the admin's pre-registered OAuth client, when one is set. */
 	oauthClientId?: string | null
+	/** Undefined means unknown. Only null confirms no configured limit. */
+	oauthScopes?: McpOAuthScopeSummary | null
+	allowedTools?: Array<string> | null
 }
 
 export type McpHubSnapshot = {
@@ -121,6 +172,8 @@ export type McpServerPendingAuthorization = {
 	serverUrl: string
 	authorizationUrl: string
 	clientMode: McpOAuthClientMode
+	oauthScopes?: Array<string>
+	allowedTools?: Array<string>
 }
 
 export type McpServerOAuthCallbackOutcome = {

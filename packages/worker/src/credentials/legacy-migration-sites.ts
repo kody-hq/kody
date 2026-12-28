@@ -26,16 +26,25 @@ export async function readLegacyPlaceholderBaseline(input: {
 	servingCommit: string
 }) {
 	try {
-		const snapshot = await loadPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.source.user_id,
-			source: toPinnedSourceView(input.source, input.servingCommit),
-		})
-		return snapshot && !snapshot.recoveredFromArtifacts ? snapshot : null
+		return await loadLegacyPlaceholderBaseline(input)
 	} catch (error) {
 		reportHandledError('legacy-placeholder-publish-baseline', error)
 		return null
 	}
+}
+
+/** Null when no original snapshot is stored. Throws when it could not be read. */
+async function loadLegacyPlaceholderBaseline(input: {
+	env: Env
+	source: EntitySourceRow
+	servingCommit: string
+}) {
+	const snapshot = await loadPublishedSourceSnapshot({
+		env: input.env,
+		userId: input.source.user_id,
+		source: toPinnedSourceView(input.source, input.servingCommit),
+	})
+	return snapshot && !snapshot.recoveredFromArtifacts ? snapshot : null
 }
 
 export async function scanLegacyPlaceholderSites(
@@ -50,6 +59,14 @@ export async function scanLegacyPlaceholderSites(
 	return { sites, complete: unparsedModules === 0 }
 }
 
+/**
+ * Whether `files` restore the exact source that served before the current one.
+ *
+ * `no_match` includes a prior commit with no stored snapshot: nothing can show
+ * the publish is a restore, now or on a retry, so it is an ordinary publish.
+ * `unverifiable` is a restore whose current serving source cannot be compared.
+ * `unavailable` is a failed read that a retry can clear.
+ */
 export async function findExactServingRollback(input: {
 	env: Env
 	source: EntitySourceRow
@@ -74,12 +91,12 @@ export async function findExactServingRollback(input: {
 			)
 			.first<{ previous_serving_commit: string }>()
 		if (!history) return { kind: 'no_match' } as const
-		const prior = await readLegacyPlaceholderBaseline({
+		const prior = await loadLegacyPlaceholderBaseline({
 			...input,
 			servingCommit: history.previous_serving_commit,
 		})
-		if (!prior) return { kind: 'unavailable' } as const
 		if (
+			!prior ||
 			prior.repoId !== source.repo_id ||
 			prior.entityId !== source.entity_id ||
 			prior.manifestPath !== source.manifest_path ||
@@ -90,14 +107,18 @@ export async function findExactServingRollback(input: {
 		const direction = await readLegacyMigrationEvidence({
 			...input,
 			nextCommit: input.nextCommit ?? '',
+			baseline: await loadLegacyPlaceholderBaseline({
+				...input,
+				servingCommit: source.serving_commit,
+			}),
 		})
 		if (direction.status !== 'compared' || !direction.complete)
-			return { kind: 'unavailable' } as const
+			return { kind: 'unverifiable' } as const
 		if (direction.needKeys.length > 0) return { kind: 'no_match' } as const
 		return { kind: 'match', commit: history.previous_serving_commit } as const
 	} catch (error) {
 		reportHandledError('legacy-placeholder-publish-rollback', error)
-		return { kind: 'unavailable' } as const
+		return { kind: 'unavailable', error } as const
 	}
 }
 

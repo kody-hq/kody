@@ -42,7 +42,7 @@ export async function addMcpServerThroughUi(
 	await page.getByLabel('Server URL').fill(url)
 	await page
 		.locator('button[type="submit"]')
-		.filter({ hasText: /^Add server$/ })
+		.and(page.getByRole('button', { name: 'Add server', exact: true }))
 		.click()
 	await expect(page).toHaveURL(/\/mcp-servers\/(?!new(?:\?|$))[^/?]+/)
 	return new URL(page.url()).pathname.split('/').at(-1)!

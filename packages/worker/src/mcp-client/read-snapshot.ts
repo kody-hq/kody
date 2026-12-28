@@ -19,7 +19,14 @@ export function projectMcpReadSnapshot(
 			hasRefreshToken: server.hasRefreshToken,
 			instructions: server.instructions,
 			tools: server.tools,
+			prompts: server.prompts,
+			resources: server.resources,
+			resourcesTruncated: server.resourcesTruncated,
+			resourceTemplates: server.resourceTemplates,
+			listChangedAt: server.listChangedAt,
 			oauthClientId: server.oauthClientId,
+			oauthScopes: server.oauthScopes,
+			allowedTools: server.allowedTools,
 		})),
 	}
 }
@@ -31,6 +38,10 @@ export function coldMcpReadSnapshot(
 	return {
 		servers: (snapshot?.servers ?? []).map((server) => ({
 			...server,
+			// A refresh may have narrowed the grant since the last observation.
+			...(server.oauthScopes
+				? { oauthScopes: { ...server.oauthScopes, granted: null } }
+				: {}),
 			state: 'unknown',
 			authorizationPending: false,
 		})),

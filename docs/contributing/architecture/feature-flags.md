@@ -213,29 +213,6 @@ flag off. An ordinary publish checks its bundles inside the rebuild, so its
 result has no `checks_bundle_ms`; that field appears only when the bundle check
 runs as its own phase.
 
-**`mcp-events-extension`** (default **off**,
-`defaultAudience: experiments_opt_in`;
-[ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),
-[ADR 0087](../decisions/0087-mcp-events-no-client-declaration.md)), webhook
-delivery only. On for an OAuth caller on the stateless lane: `server/discover`
-advertises `capabilities.events` and `events/list`, `events/subscribe`,
-`events/unsubscribe` answer, listing only `kody.emits` topics with `mcp: true`;
-clients declare nothing. Off or non-OAuth: nothing registered and existing
-subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
-(per-user override). Metric: `execute` event count, increase; exposures use
-`exposureRecording: mcp-events-clients` (written only by `registerMcpEvents`
-`events/*` handlers).
-
-- Hosts like Claude Code, Codex and Cursor never call `events/*`, so
-  `adminFeatureFlagList` adds `clientSupportReadout` from
-  `kody_mcp_protocol_events` (blob9 = client declared events): month-to-date
-  users split into `doesNotAdvertise`, `advertisesNotSubscribed` (declared or
-  called `events/*`, never subscribed) and `subscribed`, total and per client.
-- Ending criteria (#3686): judge adoption among advertising users
-  (`advertisesNotSubscribed + subscribed`) only. Remove if they stay below 10
-  for the window or almost none subscribe. Enable for members with
-  `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
-
 **`execute-warm-bundler-pool`** (default **off**). Hosted `execute` tries one of
 `executeBundlePoolSize` build instances per org for a module that imports a
 saved or npm package (`package-runtime/isolated-execute-bundle.ts`). New source
@@ -356,13 +333,13 @@ Current state cannot reconstruct past rollouts, so measured flags record
   caller resolver (on load, at most **once per 15 s TTL per isolate**; stateless
   `/mcp` requests in that window share one write). Lower counts are expected and
   more accurate. Kill switches and overrides can lag by the TTL.
-  `mcp-events-clients` flags write only on `events/*` calls.
 - Evaluation failures are not cached, fail closed without a write, and execute
   refuses before loading a worker with `Error('Feature flag evaluation failed')`
   (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.
-- Storage mirrors usage metering and never throws: `FLAG_EXPOSURES` Analytics
-  Engine in production/preview; D1 `feature_flag_exposure_rollups` (90-day
-  retention) locally and in tests.
+- Storage mirrors usage metering and never throws: Analytics Engine with the
+  `FLAG_EXPOSURES` binding outside local Wrangler dev; otherwise D1
+  `feature_flag_exposure_rollups` (90-day retention), one row per flag, user,
+  day, enabled state and assignment source.
 - Sources `default` / `global` / `rollout` / `override` / `org`: `override` and
   `org` users are hand-picked and excluded from on/off (shown as override and
   org cohorts); `rollout` users are deterministic.
@@ -373,9 +350,11 @@ Current state cannot reconstruct past rollouts, so measured flags record
 the UTC month to date and aggregates event count, error rate and average
 duration per cohort. Override exposures go to `override`, org exposures (no user
 override) to `orgOverride`, users who saw both fair values to `mixedUsers`; all
-excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to every
-measured flag; the keep-or-kill call stays human. Production uses two Analytics
-Engine SQL queries; `max()` on a String column rejects the whole query (HTTP
-422), so use `max(timestamp)`, never `max(blob5)`
-(`success-metric-readout.node.test.ts`). Failures degrade to
-`status: 'unavailable'` with the error in `reason`.
+excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to measured,
+non-stale flags; the keep-or-kill call stays human. The readout uses two
+Analytics Engine SQL queries when the binding is active and D1 otherwise.
+`max()` on an Analytics Engine String column rejects the whole query (HTTP 422),
+so use `max(timestamp)`, never `max(blob5)`
+(`success-metric-readout.node.test.ts`). Missing SQL credentials when the
+binding is active, or a query failure, returns `status: 'unavailable'` with the
+error in `reason`.

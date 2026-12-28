@@ -71,6 +71,8 @@ export async function authorizePackageAppVisitorForOrg(
 		handle: string
 		/** Package slug so app:execute is checked on that app, not any grant. */
 		kodyId?: string
+		/** Named app of the package; omitted is its `default` app. */
+		packageAppId?: string | null
 		/** The agent credential the visit session carries, when it has one. */
 		credential?: AppVisitSessionCredential | null
 	},
@@ -108,6 +110,7 @@ export async function authorizePackageAppVisitorForOrg(
 			callerRequest: visitSessionRequestFor(viewer, credential),
 			ownerHandle: input.handle,
 			appSlug: input.kodyId,
+			packageAppId: input.packageAppId,
 		})
 	}
 	let visit: AppVisitAuthorization
@@ -116,6 +119,7 @@ export async function authorizePackageAppVisitorForOrg(
 			viewerUserId,
 			input.handle,
 			input.kodyId,
+			input.packageAppId ?? null,
 			credential,
 		])
 		let pending = authorizations.get(key)
@@ -166,6 +170,7 @@ export function packageAppVisitSessionFor(input: {
 	parsed: ParsedPackageAppSession
 	handle: string
 	kodyId: string
+	packageAppId?: string | null
 }): RuntimePackageAppVisitSession {
 	const { parsed } = input
 	return {
@@ -174,6 +179,7 @@ export function packageAppVisitSessionFor(input: {
 		expiresAt: parsed.expiresAt,
 		handle: input.handle,
 		kodyId: input.kodyId,
+		...(input.packageAppId ? { packageAppId: input.packageAppId } : {}),
 		credential: parsed.session.credential ?? null,
 	}
 }
@@ -244,6 +250,7 @@ export async function checkPackageAppVisitSession(input: {
 			issuedAt: session.issuedAt,
 			handle: session.handle,
 			kodyId: session.kodyId,
+			packageAppId: session.packageAppId,
 			credential: session.credential ?? null,
 		},
 		input.authorizations,

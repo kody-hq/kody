@@ -14,6 +14,7 @@ import { packageAppHostEntryQueryParam } from '@kody-internal/shared/public-urls
 import {
 	approvePackageAppRun,
 	listPackageAppRunApprovals,
+	needsPackageAppRunConsent,
 	removePackageAppRunApproval,
 } from '#app/package-app-run-consent.ts'
 import {
@@ -799,6 +800,35 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	).resolves.toEqual([
 		expect.objectContaining({ packageId: privateApp.id, publisher: orgSlug }),
 	])
+	// Consent is per app: the default app's approval does not cover a named app.
+	const adminVisit = {
+		db: env.APP_DB,
+		packageId: privateApp.id,
+		appId: 'admin',
+		visitor: { userId: personId, role: null },
+	}
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(true)
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id, 'admin')
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id, 'admin')
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(false)
+	await expect(
+		listPackageAppRunApprovals(env.APP_DB, personId),
+	).resolves.toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ packageId: privateApp.id, appId: '' }),
+			expect.objectContaining({ packageId: privateApp.id, appId: 'admin' }),
+		]),
+	)
+	await removePackageAppRunApproval(
+		env.APP_DB,
+		personId,
+		privateApp.id,
+		'admin',
+	)
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(true)
+	await expect(
+		needsPackageAppRunConsent({ ...adminVisit, appId: null }),
+	).resolves.toBe(false)
 	const handoff = new URL((await navigate()).headers.get('Location') ?? '')
 	expect(handoff.origin).toBe(
 		`https://${privateApp.slug}--${orgSlug}.packages.isolated.test`,

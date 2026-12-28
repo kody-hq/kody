@@ -5,18 +5,12 @@ import type { ReactNode } from 'react'
 import { Button } from '../components/button.tsx'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
-import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { matchesSearchQuery } from '#client/search-filter.ts'
-import { hostedMcpPresets } from '#universal/hosted-mcp-presets.ts'
 import { ConnectionOptions } from './connection-options.tsx'
-import {
-	HostedMcpCatalog,
-	renderPlatformIntegrationCatalog,
-} from './platform-integration-catalog.tsx'
 import { recordBodyCss } from './record-table.tsx'
 import {
 	buildCustomIntegrationSetupPrompt,
@@ -117,8 +111,10 @@ export function renderApprovalCard(props: {
 							disabled={submitting}
 							onClick={onApprove}
 							variant="primary"
+							pending={submitting}
+							pendingLabel="Approving…"
 						>
-							{submitting ? 'Approving…' : 'Approve'}
+							Approve
 						</Button>
 						<Button
 							href={relocateAccountHref(
@@ -169,39 +165,12 @@ export function renderIntegrationsSetupSections(
 	orgSlug: string | null,
 	platformCatalog: ReactNode,
 ) {
-	const tools = Object.values(hostedMcpPresets).filter((preset) =>
-		matchesSearchQuery(search, [
-			preset.name,
-			preset.label,
-			preset.description,
-			preset.url,
-		]),
-	)
 	const suggestions = integrationProviderSuggestions.filter((provider) =>
 		matchesSearchQuery(search, [provider.id, provider.name, provider.tagline]),
 	)
 	return (
 		<>
 			{platformCatalog}
-
-			{orgSlug && tools.length > 0 ? (
-				<section
-					aria-labelledby="hosted-tools-title"
-					css={{ display: 'grid', gap: spacing.lg }}
-				>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<h2 id="hosted-tools-title" css={sectionTitleCss}>
-							Tools hosted by providers
-						</h2>
-						<p css={descriptionCss}>
-							Use the tools a service offers in this workspace. Manage them
-							under MCP servers. For direct access to a service’s API, connect
-							it separately.
-						</p>
-					</div>
-					<HostedMcpCatalog orgSlug={orgSlug} items={tools} />
-				</section>
-			) : null}
 
 			<details
 				css={advancedDetailsCss}
@@ -336,33 +305,4 @@ const setupIconCss = {
 	height: '1.75rem',
 	flex: 'none',
 	'& > *': { maxWidth: '1.25rem', maxHeight: '1.25rem' },
-}
-
-export function renderIntegrationsPlatformCatalog(
-	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
-	search: string,
-) {
-	const items = platformCatalog.filter((app) =>
-		matchesSearchQuery(search, [
-			app.label,
-			app.provider,
-			app.slug,
-			app.description,
-		]),
-	)
-	return items.length > 0 ? (
-		<section css={{ display: 'grid', gap: spacing.lg }}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={sectionTitleCss}>Connect with Kody</h2>
-				<p css={descriptionCss}>
-					Choose a service, sign in and review the permissions before you
-					approve. You won’t need developer credentials.
-				</p>
-			</div>
-			{renderPlatformIntegrationCatalog({
-				items,
-				testId: 'integrations-platform-catalog',
-			})}
-		</section>
-	) : null
 }

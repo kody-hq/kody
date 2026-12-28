@@ -257,12 +257,12 @@ export function AccountConvertPersonalOrgPanel({
 							variant={armedAt === null ? 'primary' : 'danger'}
 							disabled={!ready}
 							onKeyDown={preventRepeatSubmit}
+							pending={mutation.isPending}
+							pendingLabel="Converting…"
 						>
-							{mutation.isPending
-								? 'Converting…'
-								: armedAt !== null
-									? 'Tap again to confirm'
-									: 'Convert organization'}
+							{armedAt !== null
+								? 'Tap again to confirm'
+								: 'Convert organization'}
 						</Button>
 					</div>
 					<p aria-live="polite" css={visuallyHiddenCss}>

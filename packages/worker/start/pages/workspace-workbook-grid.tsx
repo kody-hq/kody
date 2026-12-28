@@ -13907,8 +13907,10 @@ function WorkbookGrid(props: {
 									sheetCopy.destinationDirty ||
 									!(sheetCopy.destination ?? sheetCopy.name.trim())
 								}
+								pending={copyingSheet}
+								pendingLabel="Copying…"
 							>
-								{copyingSheet ? 'Copying…' : 'Copy sheet'}
+								Copy sheet
 							</Button>
 						</div>
 					</form>

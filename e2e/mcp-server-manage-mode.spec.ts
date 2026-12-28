@@ -59,6 +59,8 @@ test('manage mode belongs to one server, and Close or Escape leave it without an
 	await expect(page).toHaveURL(new RegExp(`/credentials/${betaId}\\?kind=mcp$`))
 	const beta = page.getByRole('region', { name: `${betaName} details` })
 	await expect(beta.getByRole('link', { name: 'Manage server' })).toBeVisible()
+	await expect(beta.getByText('Ready', { exact: true })).toHaveCount(0)
+	await expect(beta.getByText(/Open Manage server to check/)).toBeVisible()
 	await expect(page.getByRole('button', { name: 'Reconnect' })).toHaveCount(0)
 	await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0)
 

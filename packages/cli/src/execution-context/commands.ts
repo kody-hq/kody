@@ -25,8 +25,6 @@ import {
 	readContextOperator,
 	setContextCommands,
 	syncContextCapabilities,
-	experimentOffError,
-	isExperimentOffError,
 	isPermanentContextRefusal,
 } from './client.js'
 import {
@@ -239,17 +237,6 @@ function out(
 }
 
 export async function runExecutionContextCommand(
-	input: ExecutionContextCommandInput,
-): Promise<number> {
-	try {
-		return await runCommand(input)
-	} catch (error) {
-		if (isExperimentOffError(error)) throw experimentOffError(input.apiUrl)
-		throw error
-	}
-}
-
-async function runCommand(
 	input: ExecutionContextCommandInput,
 ): Promise<number> {
 	const [sub, ...rest] = input.positionals

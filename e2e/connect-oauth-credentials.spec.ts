@@ -139,6 +139,154 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	expect(hydrationErrors).toEqual([])
 })
 
+for (const outcome of ['success', 'lost', 'navigated'] as const) {
+	test(
+		{
+			success:
+				'built-in sign-in finishes the code exchange on the host and keeps provider tokens out of the browser',
+			lost: 'a built-in save can be confirmed from Credentials after the callback loses the response',
+			navigated:
+				'a built-in save can be confirmed when the response arrives after in-app navigation',
+		}[outcome],
+		async ({ page, seedE2eUser, login }) => {
+			const id = crypto.randomUUID().slice(0, 8)
+			const slug = `planner-${id}`
+			const name = `my-plans-${id}`
+			const user = await seedE2eUser({
+				email: `${slug}@example.com`,
+				username: slug,
+			})
+			const mock = readE2eCloudflareMockState()
+			const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
+			const tokenUrl = `${mock.origin}/__mocks/rehearsal/oauth/token`
+			await login({ ...user, mode: 'login' })
+			executeE2eD1Command(`
+		INSERT INTO platform_oauth_apps
+			(slug, provider, label, client_id, token_url, authorize_url, flow, use_pkce, allowed_scopes_json, default_scopes_json, visibility)
+		VALUES ('${slug}', '${slug}', 'Planner', 'rehearsal-client', '${tokenUrl}', '${authorizeUrl}', 'pkce', 1, '["rehearsal.read"]', '["rehearsal.read"]', 'published');
+	`)
+			try {
+				const authorizations = observeRehearsalOauthAuthorizations(
+					page,
+					authorizeUrl,
+				)
+				const providerRequests: Array<string> = []
+				page.on('request', (request) => {
+					if (request.url() === tokenUrl)
+						providerRequests.push(request.method())
+				})
+				await page.goto(
+					`/connect/oauth?provider=${name}&platform=${slug}&org=${user.username}`,
+				)
+				await waitForClientHydration(page)
+				await expect(
+					page.locator('input[name="oauthClientSecret"]'),
+				).toHaveCount(0)
+				await expect(
+					page.getByText(/Kody saves your connection automatically/),
+				).toBeVisible()
+				let submissions = 0
+				let summary = ''
+				const credentials = `/@${user.username}/-/credentials?kind=oauth`
+				let markSaved!: () => void
+				const saved = new Promise<void>((resolve) => {
+					markSaved = resolve
+				})
+				let release!: () => void
+				const held = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				await page.route('**/*', async (route) => {
+					const request = route.request()
+					if (
+						request.method() !== 'POST' ||
+						!request.postData()?.includes('platformCode')
+					) {
+						await route.fallback()
+						return
+					}
+					submissions++
+					const response = await route.fetch()
+					summary = await response.text()
+					markSaved()
+					if (outcome === 'navigated') await held
+					if (outcome === 'lost') await route.abort('failed')
+					else await route.fulfill({ response })
+				})
+				await page.getByRole('button', { name: /^Continue to / }).click()
+				if (outcome === 'navigated') {
+					await saved
+					const finished = page.waitForEvent(
+						'requestfinished',
+						(request) => request.postData()?.includes('platformCode') === true,
+					)
+					try {
+						await page.evaluate(
+							(url) => window.history.pushState(null, '', url),
+							credentials,
+						)
+						await expect(
+							page.getByRole('row', { name: new RegExp(name) }),
+						).toBeVisible()
+					} finally {
+						release()
+					}
+					await finished
+				} else if (outcome === 'lost') {
+					await expect(
+						page.getByText(
+							'Connection interrupted. Check Credentials before starting another sign-in.',
+						),
+					).toBeVisible()
+					await expect(
+						page.getByRole('button', { name: 'Check sign-in' }),
+					).toBeVisible()
+				} else {
+					await expect(
+						page.getByText("You're connected.", { exact: true }),
+					).toBeVisible()
+				}
+				expect(summary).toContain('accessTokenSaved')
+				expect(summary).not.toMatch(
+					/rehearsal_(at|rt)_|access_token|refresh_token/,
+				)
+				expect(authorizations).toHaveLength(1)
+				expect(authorizations[0]?.searchParams.get('scope')).toBe(
+					'rehearsal.read',
+				)
+				expect(
+					authorizations[0]?.searchParams.get('code_challenge_method'),
+				).toBe('S256')
+				expect(providerRequests).toHaveLength(0)
+				if (outcome !== 'navigated') await page.goto(credentials)
+				await expect(
+					page.getByRole('row', { name: new RegExp(name) }),
+				).toBeVisible()
+				const confirm = page.getByRole('button', { name: 'Check sign-in' })
+				if (outcome !== 'success') {
+					await expect(confirm).toBeVisible()
+					await confirm.click()
+					await expect(
+						page.getByText('Kody saved the sign-in for', { exact: false }),
+					).toBeVisible()
+					await page
+						.getByRole('button', { name: 'Dismiss', exact: true })
+						.click()
+				}
+				await expect(confirm).toHaveCount(0)
+				expect(submissions).toBe(1)
+				expect(authorizations).toHaveLength(1)
+				expect(providerRequests).toHaveLength(0)
+			} finally {
+				executeE2eD1Command(`
+			DELETE FROM user_integrations WHERE platform_app_slug='${slug}';
+			DELETE FROM platform_oauth_apps WHERE slug='${slug}';
+		`)
+			}
+		},
+	)
+}
+
 test('a team Member connects through the org app and edits their allowed hosts', async ({
 	page,
 	seedE2eUser,

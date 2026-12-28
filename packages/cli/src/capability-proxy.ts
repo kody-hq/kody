@@ -33,6 +33,8 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { readRateLimit, type RateLimit } from './rate-limit.js'
+import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 
 /**
  * HTTP contract for Kody's CapabilityProxy (Open API `/v1`). Local execute
@@ -435,6 +437,7 @@ export class CapabilityProxyError extends Error {
 	readonly status: number | null
 	readonly code: string | null
 	readonly caller?: { name: string; code?: string }
+	readonly rateLimit?: RateLimit
 	/**
 	 * Set when the hop failed before an HTTP response. `false` = connect
 	 * phase (nothing sent); `"unknown"` = body may have reached the server.
@@ -447,6 +450,7 @@ export class CapabilityProxyError extends Error {
 			status?: number | null
 			code?: string | null
 			caller?: CapabilityProxyError['caller']
+			rateLimit?: RateLimit
 			sent?: RequestSentStatus
 		} = {},
 	) {
@@ -455,6 +459,7 @@ export class CapabilityProxyError extends Error {
 		this.status = options.status ?? null
 		this.code = options.code ?? null
 		this.caller = options.caller
+		this.rateLimit = options.rateLimit
 		if (options.sent !== undefined) this.sent = options.sent
 	}
 }
@@ -497,7 +502,7 @@ export async function openCapabilityProxySession(
 	const response = await send(input, url, { method: 'GET' })
 	const body = await readJson(response)
 	if (!response.ok) {
-		throw describeFailure(response.status, body, url, 'session', input.token)
+		throw describeFailure(response, body, url, 'session', input.token)
 	}
 	const record = isRecord(body) ? body : {}
 	return {
@@ -552,7 +557,7 @@ export async function callCapabilityProxy(
 				{ status: response.status, code: failure.code },
 			)
 		}
-		throw describeFailure(response.status, body, url, 'call', input.token)
+		throw describeFailure(response, body, url, 'call', input.token)
 	}
 	const failure = readErrorBody(body)
 	if (failure) {
@@ -918,16 +923,32 @@ function readErrorBody(body: unknown): {
 }
 
 function describeFailure(
-	status: number,
+	response: Response,
 	body: unknown,
 	url: URL,
 	stage: 'session' | 'call',
 	token: string,
 ): CapabilityProxyError {
+	const { status } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
-	const options = { status, code, caller: failure?.caller }
+	const options = {
+		status,
+		code,
+		caller: failure?.caller,
+		rateLimit: readRateLimit(response, body),
+	}
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
+	if (status === 429) {
+		return new CapabilityProxyError(
+			appendEdgeRateLimitHeaders(
+				failure?.message ||
+					`Kody API request failed with HTTP ${status} (${url.pathname}).`,
+				response.headers,
+			),
+			options,
+		)
+	}
 	if (code === 'execution_context_lease_invalid') {
 		return new CapabilityProxyError(
 			failure?.message ??

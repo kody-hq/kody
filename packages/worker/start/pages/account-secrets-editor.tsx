@@ -111,12 +111,10 @@ export function SecretEditor(props: SecretEditorProps) {
 							onDisconnect()
 						} else onDisconnectArm()
 					}}
+					pending={saveState === 'disconnecting'}
+					pendingLabel="Disconnecting..."
 				>
-					{saveState === 'disconnecting'
-						? 'Disconnecting...'
-						: disconnectArmed
-							? 'Confirm disconnect'
-							: 'Disconnect'}
+					{disconnectArmed ? 'Confirm disconnect' : 'Disconnect'}
 				</Button>
 			)}
 			<Button
@@ -140,12 +138,10 @@ export function SecretEditor(props: SecretEditorProps) {
 						onDelete()
 					} else onDeleteArm()
 				}}
+				pending={saveState === 'deleting'}
+				pendingLabel="Deleting..."
 			>
-				{saveState === 'deleting'
-					? 'Deleting...'
-					: deleteArmed
-						? 'Confirm delete'
-						: 'Delete'}
+				{deleteArmed ? 'Confirm delete' : 'Delete'}
 			</Button>
 		</>
 	) : null
@@ -358,8 +354,10 @@ export function SecretEditor(props: SecretEditorProps) {
 						(editorState.scope === 'package' && !editorState.packageId)
 					}
 					variant="primary"
+					pending={saveState === 'saving'}
+					pendingLabel="Saving..."
 				>
-					{saveState === 'saving' ? 'Saving...' : 'Save'}
+					Save
 				</Button>
 				{onCancel ? (
 					<Button

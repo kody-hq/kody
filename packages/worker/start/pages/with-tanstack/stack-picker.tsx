@@ -145,8 +145,10 @@ export function StackPicker() {
 					className="ts-publish"
 					onClick={runPublish}
 					disabled={publish === 'publishing' || count === 0}
+					pending={publish === 'publishing'}
+					pendingLabel="Publishing…"
 				>
-					{publish === 'publishing' ? 'Publishing…' : 'Publish'}
+					Publish
 				</Button>
 				<div className="ts-picker-status" aria-live="polite">
 					<span

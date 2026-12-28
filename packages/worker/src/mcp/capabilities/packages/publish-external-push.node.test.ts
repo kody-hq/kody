@@ -1419,18 +1419,8 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 					origin: 'cli',
 					context_name: null,
 				}
-			} else if (sql.includes('SELECT id FROM users')) {
-				row = { id: 1 }
-			} else if (sql.includes('FROM feature_flag_user_overrides')) {
-				row = { enabled: 1 }
-			} else if (
-				sql.includes('FROM feature_flags') ||
-				sql.includes('FROM feature_flag_org_overrides') ||
-				sql.includes('FROM published_bundle_artifacts')
-			) {
+			} else if (sql.includes('FROM published_bundle_artifacts')) {
 				row = null
-			} else if (sql.includes('experiments_opt_in')) {
-				row = { experiments_opt_in: 0 }
 			} else {
 				return prepare(sql)
 			}
@@ -1441,14 +1431,6 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 				}),
 			} as unknown as D1PreparedStatement
 		})
-		// The publish-offload flag is read as one batch.
-		ctx.env.APP_DB.batch = (async (
-			statements: Array<{ all: () => Promise<unknown> }>,
-		) =>
-			await Promise.all(
-				statements.map((statement) => statement.all()),
-			)) as unknown as D1Database['batch']
-
 		const result = await publishExternalPushCapability.handler(
 			{
 				package_id: 'package-1',
@@ -1874,4 +1856,25 @@ test('an uploaded build is checked against the person who made it, not the org a
 			request: null,
 		} as never),
 	).toBe('person-solo')
+})
+
+test('retries transient D1 errors during post-promotion details reads and still returns published', async () => {
+	setupDefaultMocks({ publish: publishedResult() })
+	mockModule.getStaticPackageDependentsSummary.mockRejectedValueOnce(
+		new Error('D1_ERROR: database is locked'),
+	)
+
+	const result = await publishExternalPushCapability.handler(
+		{
+			package_id: 'package-1',
+			baseline_published_commit: 'commit-old',
+		},
+		createContext('background'),
+	)
+
+	expect(result.status).toBe('published')
+	if (result.status === 'published') {
+		expect(result.published_commit).toBe('commit-new')
+	}
+	expect(mockModule.getStaticPackageDependentsSummary).toHaveBeenCalledTimes(2)
 })

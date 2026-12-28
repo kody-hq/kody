@@ -78,7 +78,7 @@ export function DesktopMachinePanel({
 			const page = await loadPage({
 				data: { orgSlug: orgSlug!, contextId: contextId!, search: [] },
 			})
-			return page.payload.enabled ? page.payload.selected : null
+			return page.payload.selected
 		},
 		enabled: Boolean(orgSlug && contextId),
 		refetchInterval: 15000,

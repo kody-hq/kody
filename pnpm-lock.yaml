@@ -188,9 +188,9 @@ catalogs:
       version: 8.1.9
 
 overrides:
-  '@modelcontextprotocol/client': 2.3.1
+  '@modelcontextprotocol/client': 2.6.0
   '@modelcontextprotocol/sdk': 1.32.1
-  '@modelcontextprotocol/server': 2.3.1
+  '@modelcontextprotocol/server': 2.6.0
   brace-expansion: '>=5.0.12 <6.0.0'
   axios: '>=1.21.0 <2.0.0'
   follow-redirects: '>=1.16.2 <2.0.0'
@@ -265,8 +265,8 @@ importers:
         specifier: workspace:*
         version: link:packages/shared
       '@modelcontextprotocol/client':
-        specifier: 2.3.1
-        version: 2.3.1
+        specifier: 2.6.0
+        version: 2.6.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(@cfworker/json-schema@4.1.1)(supports-color@7.2.0)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148))
@@ -718,8 +718,8 @@ importers:
         specifier: 1.32.1
         version: 1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148))
       '@modelcontextprotocol/server':
-        specifier: 2.3.1
-        version: 2.3.1
+        specifier: 2.6.0
+        version: 2.6.0
       '@noble/hashes':
         specifier: ^1.8.0
         version: 1.8.0
@@ -833,7 +833,7 @@ importers:
         version: 8.17.0(patch_hash=5f3f43c8539b6868df353c521536bd8f898a18d117586814ec9961736b1d3175)
       agents:
         specifier: 0.22.0
-        version: 0.22.0(@babel/core@8.0.9)(@babel/runtime@8.1.0)(@cloudflare/codemode@0.5.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/client@2.3.1)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/server@2.3.1)(react@19.3.0)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148))
+        version: 0.22.0(@babel/core@8.0.9)(@babel/runtime@8.1.0)(@cloudflare/codemode@0.5.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/client@2.6.0)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/server@2.6.0)(react@19.3.0)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148))
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -1863,12 +1863,12 @@ packages:
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
 
-  '@modelcontextprotocol/client@2.3.1':
-    resolution: {integrity: sha512-mIGZXpHsjnZ6lD+gD/WCMpR5k8yVQQ8nNFH1N0Srf7AvnwTUMYD6pvTY8ng2+He5FfV7YMZLmrjL7cLa/cc3dQ==}
+  '@modelcontextprotocol/client@2.6.0':
+    resolution: {integrity: sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==}
     engines: {node: '>=20'}
 
-  '@modelcontextprotocol/core@2.3.1':
-    resolution: {integrity: sha512-laVmIhPGpWi7rG9q+0UigblRN0Hws/Yjlb6qLFtVqryXVLkc4h+yN8z731POD2LnAGQlFe7/tXhUm7Bi0YB91g==}
+  '@modelcontextprotocol/core@2.6.0':
+    resolution: {integrity: sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/sdk@1.32.1':
@@ -1881,8 +1881,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@modelcontextprotocol/server@2.3.1':
-    resolution: {integrity: sha512-e59MfWuSssj6DoQ96JCTqdW1AXT5/XtnTl0WWd6MU1Ka434fFUGGosCLJbGNySDhHGvxQWoRWK137FXYFkYNWw==}
+  '@modelcontextprotocol/server@2.6.0':
+    resolution: {integrity: sha512-pNAHpwuJ7EhB70XxG3EQOiRSe7/LMA70OaHzK38xnoUaSl/tVxTlqE2OR3fHDcwJsPyS6wNqLMlT4pvWiG7iFg==}
     engines: {node: '>=20'}
 
   '@msw/url@0.1.3':
@@ -4285,9 +4285,9 @@ packages:
     peerDependencies:
       '@ai-sdk/react': ^3.0.0 || ^4.0.0
       '@cloudflare/codemode': '>=0.5.0'
-      '@modelcontextprotocol/client': 2.3.1
+      '@modelcontextprotocol/client': 2.6.0
       '@modelcontextprotocol/sdk': 1.32.1
-      '@modelcontextprotocol/server': 2.3.1
+      '@modelcontextprotocol/server': 2.6.0
       '@tanstack/ai': '>=0.10.2 <1.0.0'
       '@x402/core': ^2.0.0
       '@x402/evm': ^2.0.0
@@ -8614,9 +8614,10 @@ snapshots:
     dependencies:
       '@chevrotain/types': 11.1.2
 
-  '@modelcontextprotocol/client@2.3.1':
+  '@modelcontextprotocol/client@2.6.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.3.1
+      '@modelcontextprotocol/core': 2.6.0
+      '@opentelemetry/api': 1.9.1
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
@@ -8624,7 +8625,7 @@ snapshots:
       pkce-challenge: 5.0.1
       zod: 4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)
 
-  '@modelcontextprotocol/core@2.3.1':
+  '@modelcontextprotocol/core@2.6.0':
     dependencies:
       zod: 4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)
 
@@ -8676,9 +8677,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@modelcontextprotocol/server@2.3.1':
+  '@modelcontextprotocol/server@2.6.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.3.1
+      '@modelcontextprotocol/core': 2.6.0
+      '@opentelemetry/api': 1.9.1
       zod: 4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)
 
   '@msw/url@0.1.3': {}
@@ -11008,13 +11010,13 @@ snapshots:
     dependencies:
       humanize-ms: 1.2.1
 
-  agents@0.22.0(@babel/core@8.0.9)(@babel/runtime@8.1.0)(@cloudflare/codemode@0.5.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/client@2.3.1)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/server@2.3.1)(react@19.3.0)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)):
+  agents@0.22.0(@babel/core@8.0.9)(@babel/runtime@8.1.0)(@cloudflare/codemode@0.5.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/client@2.6.0)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)))(@modelcontextprotocol/server@2.6.0)(react@19.3.0)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148)):
     dependencies:
       '@babel/plugin-proposal-decorators': 8.0.2(@babel/core@8.0.9)
       '@cfworker/json-schema': 4.1.1
-      '@modelcontextprotocol/client': 2.3.1
+      '@modelcontextprotocol/client': 2.6.0
       '@modelcontextprotocol/sdk': 1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6(patch_hash=d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148))
-      '@modelcontextprotocol/server': 2.3.1
+      '@modelcontextprotocol/server': 2.6.0
       '@rolldown/plugin-babel': 0.2.3(@babel/core@8.0.9)(@babel/runtime@8.1.0)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       cron-schedule: 6.0.0
       esbuild: 0.28.2

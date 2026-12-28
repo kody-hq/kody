@@ -131,17 +131,15 @@ kody package publish @you/big-package --build context
 
 - A terminal publish offers `--build local` when cloud runs out; agents and CI
   get the commands instead.
-- Needs the Execution contexts experiment
-  ([Experiments](https://kody.codes/account/experiments); same switch as
-  `--context` and package bindings;
-  [try it](./execution-contexts.md#try-publishing-from-a-context)).
 - Try first with `kody dev check --build local`: it builds the working tree
-  locally and sends the source for online checks. Add `--offline` for local
-  checks alone. Neither command requires the experiment.
+  locally with the publish-offload builder and runs Kody's online publish checks
+  (manifest, docs, dependencies, types, lint, credentials, notices) while
+  skipping the cloud artifact rebuild, matching `package publish --build local`.
+  Add `--offline` for local checks alone.
 
 ## Where a publish builds
 
-With the experiment on, a standard publish picks, in order
+A standard publish picks, in order
 ([tests](../../packages/worker/src/publish-offload/publish-routing.node.test.ts)):
 
 1. **The named context**: `--context build-box` (or `context` on
@@ -160,9 +158,8 @@ With the experiment on, a standard publish picks, in order
 
 3. **Your execution chain**, in order, possibly Kody cloud.
 
-Auto-publish from a `repo.pushed` handler follows the same rules. With the
-experiment off, everything builds on cloud and naming another context is
-refused.
+Auto-publish from a `repo.pushed` handler follows the same rules. If you do not
+use execution contexts, standard publishes still build on Kody cloud.
 
 ## How Kody checks a build
 
@@ -184,7 +181,6 @@ The daemon checks the exact package before running its script
 Kody checks that all requested bundles were stored before switching the live
 version. A cloud retry can reuse eligible cloud bundles. A new upload must
 supply all bundles, even if a different builder already built that commit.
-Turning the flag off returns new publishes to the existing routing rules.
 
 ## What runs where
 
@@ -264,8 +260,8 @@ uploaded chunks; rerunning the command makes a new build.
 
 ### Build static files on a Mac
 
-Enable `build-providers`, `publish-offload` and `execution-contexts` for the
-publisher. The new flag starts off. Enabling it for a machine operator also
+Enable `build-providers` for the publisher. The flag is off by default. Enabling
+it for a machine operator also
 [sandboxes non-personal host commands](./execution-contexts.md#sandbox-a-named-command).
 Check existing commands that use personal logins before enabling it.
 
@@ -304,9 +300,8 @@ this step.
 ### Use a package as a builder
 
 An owner can approve up to eight external builders per app or org. Enable
-`build-providers` for the owner and publisher, and `publish-offload` for the
-publisher. External builders need their own checkout of the same Git commit.
-They do not need a Kody daemon.
+`build-providers` for the owner and publisher. External builders need their own
+checkout of the same Git commit. They do not need a Kody daemon.
 
 1. Publish a package that declares `kody.buildProvider.id` and
    `kody.buildProvider.version` (currently `1`) and exports `./canBuild` and

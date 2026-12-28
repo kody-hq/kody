@@ -402,9 +402,12 @@ triggers one refresh/retry.
 
 Add the server to the org, declare `kind: "mcp"`, and set provider with
 `credentialUpdate` for matching. Call
-`(await credential('linear')).callTool('create_issue', { title, teamId })`. The
-same slot covers literal `kody.mcp.<server>.<tool>(input)` calls if the slot key
-matches the server name.
+`(await credential('linear')).callTool('create_issue', { title, teamId })`. If
+the server asks for input, the request comes back in `structuredContent` with a
+`resume` value; call again with `{ resume, responses }` as the third argument,
+as with `$tools`. The same slot covers literal
+`kody.mcp.<server>.$tools.<tool>(input)` calls if the slot key matches the
+server name.
 
 ### URL
 
@@ -625,7 +628,8 @@ The key is an unencrypted RSA PEM (`BEGIN PRIVATE KEY` or
 Kody signs it only if that host is one of the credential's hosts.
 
 `sign({ type: 'rsa-sha256', message })` uses `base64`, `base64url`, or `hex`.
-Off by default; only a signed-in owner can enable **Raw signing** in the web UI.
+Off by default;
+[only an owner signed in on the website can enable **Raw signing**](../../packages/worker/src/credentials/signing-resolver.node.test.ts#L562).
 It can sign outside approved hosts. The credential page audits attempts for 90
 days (actor, surface, package, message size; no key, message, or signature).
 Disabling stops new signatures immediately. See

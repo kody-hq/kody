@@ -27,8 +27,11 @@ invitations first, then adds status and setup cards. Its empty state is
 Unknown probes do not invent cards. Discord requires an official guild
 membership; if a linked account cannot be checked, hide the card. Missing Key
 names use the error's `nextStep` and `/connect/secret-set`. Session approvals
-stay in that session. Provider outages are displayed in Integrations, not
-Waiting, and do not emit `integration.auth.failed`.
+stay in that session. A remote MCP server's URL request is not a Waiting item:
+the
+[calling agent gets the link](./mcp-client-servers.md#prompts-resources-tasks-and-events).
+Provider outages are displayed in Integrations, not Waiting, and do not emit
+`integration.auth.failed`.
 
 Waiting checks app runs-as status for an org in one uncached
 [`readPackageAppsRunsAs` call](../../packages/worker/src/package-runtime/package-app-authority.ts).

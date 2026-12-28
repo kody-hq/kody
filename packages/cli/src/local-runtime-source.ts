@@ -27,6 +27,15 @@ import { extraTrustedCertificates } from './tls-errors.js'
 
 const localExecuteCompatibilityDate = '2026-04-16'
 
+const copyRateLimitSource = `
+function __kodyCopyRateLimit(target, source) {
+	for (const key of ['retry_after_seconds', 'scope', 'limit', 'window_seconds']) {
+		if (source?.[key] !== undefined) target[key] = source[key];
+	}
+	return target;
+}
+`
+
 export const localRuntimeCallSource = `
 async function __kodyCallLocalBridge(bridge, secret, path, args) {
 	const response = await bridge.fetch('http://kody-bridge/call', {
@@ -35,17 +44,17 @@ async function __kodyCallLocalBridge(bridge, secret, path, args) {
 		body: JSON.stringify({ path, args }),
 	});
 	const data = await response.json();
-	if (data.error) throw __kodyRuntimeErrorFromWire(data.error);
+	if (data.error) throw __kodyCopyRateLimit(__kodyRuntimeErrorFromWire(data.error), data.error);
 	return data.result;
 }
 ${runtimeCallErrorFromWireSource}
-`
+${copyRateLimitSource}`
 
 export const localRuntimeResultErrorSource = `
 function __kodyLocalResultError(error) {
 	const message = error instanceof Error ? error.message : String(error);
 	return error instanceof Error && typeof error.code === 'string' && error.code
-		? { code: error.code, message }
+		? __kodyCopyRateLimit({ code: error.code, message }, error)
 		: message;
 }
 `
@@ -144,12 +153,15 @@ function __kodyMarkAbort(error, mayHaveReachedOrigin) {
 	return abort;
 }
 
+${copyRateLimitSource}
 async function __kodyGatewayErrorFromResponse(response, code) {
 	let message = 'gatewayFetchStream failed.';
 	let mayHaveReachedOrigin = response.status >= 500;
+	let rateLimit;
 	try {
 		const parsed = JSON.parse(await response.text());
 		const err = parsed?.error;
+		rateLimit = err;
 		if (typeof err === 'string') message = err;
 		else if (typeof err?.message === 'string') message = err.message;
 		if (typeof err?.code === 'string' && !code) code = err.code;
@@ -159,7 +171,8 @@ async function __kodyGatewayErrorFromResponse(response, code) {
 	} catch {
 		// Not JSON: keep the status-based answer.
 	}
-	return __kodyGatewayError(code || 'gateway_failed', message, mayHaveReachedOrigin, response.status);
+	const error = __kodyGatewayError(code || 'gateway_failed', message, mayHaveReachedOrigin, response.status);
+	return response.status === 429 ? __kodyCopyRateLimit(error, rateLimit) : error;
 }
 
 /**

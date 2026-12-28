@@ -41,6 +41,7 @@ import packageApps from '../../../../docs/guides/package-apps.md'
 import makingGreatApps from '../../../../docs/guides/making-great-apps.md'
 import packageAppCustomDomains from '../../../../docs/guides/package-app-custom-domains.md'
 import packageLifecycle from '../../../../docs/guides/package-lifecycle.md'
+import packageVersioning from '../../../../docs/guides/package-versioning.md'
 import creditsAndUsage from '../../../../docs/guides/credits-and-usage.md'
 import platformEfficiency from '../../../../docs/guides/platform-efficiency.md'
 import localExecute from '../../../../docs/guides/local-execute.md'
@@ -55,6 +56,7 @@ import mcpTasks from '../../../../docs/guides/mcp-tasks.md'
 import executionContexts from '../../../../docs/guides/execution-contexts.md'
 import profiles from '../../../../docs/guides/profiles.md'
 import agentApps from '../../../../docs/guides/agent-apps.md'
+import mcpApps from '../../../../docs/guides/mcp-apps.md'
 import wakeYourAgent from '../../../../docs/guides/wake-your-agent.md'
 import textYourAgent from '../../../../docs/guides/text-your-agent.md'
 import openmuse from '../../../../docs/guides/openmuse.md'
@@ -127,6 +129,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'agent-inbox', raw: agentInbox },
 	{ slug: 'purchase-thanks', raw: purchaseThanks },
 	{ slug: 'package-lifecycle', raw: packageLifecycle },
+	{ slug: 'package-versioning', raw: packageVersioning },
 	{ slug: 'package-authoring', raw: packageAuthoring },
 	{ slug: 'package-sharing', raw: packageSharing },
 	{ slug: 'shared-packages', raw: sharedPackages },
@@ -142,6 +145,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'profiles', raw: profiles },
 	{ slug: 'ci-oidc', raw: ciOidc },
 	{ slug: 'agent-apps', raw: agentApps },
+	{ slug: 'mcp-apps', raw: mcpApps },
 	{ slug: 'wake-your-agent', raw: wakeYourAgent },
 	{ slug: 'heavy-work-offload', raw: heavyWorkOffload },
 	{ slug: 'publish-large-packages', raw: publishLargePackages },

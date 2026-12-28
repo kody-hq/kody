@@ -8,7 +8,10 @@ import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
 import * as packageAppPublicUrl from '#worker/package-app-public-url.ts'
-import { buildPackageStorageId } from '#worker/storage-ids.ts'
+import {
+	buildPackageAppStorageId,
+	buildPackageStorageId,
+} from '#worker/storage-ids.ts'
 import {
 	createPackageStorageAccessDeniedMessage,
 	createPackageStorageOwnerOnlyMessage,
@@ -803,6 +806,7 @@ test('package app worker exposes its public mount and records fetch query and re
 
 	expect(loaderWorkerOptions(loader)?.env['__kodyPackageContext']).toEqual({
 		packageId: 'package-public-context',
+		appId: 'default',
 		cookiePrefix: '__kapp_1358a8c63e1c_',
 		kodyId: 'renamed-app',
 		sourceId: 'source-1',
@@ -1373,6 +1377,21 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 		bridge.storageGet({ storageId: '   ', key: 'x' }),
 	).rejects.toThrow('Package app storage requires a non-empty storage id.')
 	expect(getStorageRunner).toHaveBeenCalledTimes(2)
+
+	// An app's private bucket is in raw reach of that app only.
+	await expect(
+		bridge.storageGet({
+			storageId: buildPackageAppStorageId('package-1', 'default'),
+			key: 'x',
+		}),
+	).resolves.toEqual({ value: 'granted-value' })
+	await expect(
+		bridge.storageGet({
+			storageId: buildPackageAppStorageId('package-1', 'admin'),
+			key: 'x',
+		}),
+	).rejects.toThrow("another app's private bucket")
+	expect(getStorageRunner).toHaveBeenCalledTimes(3)
 })
 
 test('buildPackageAppWorker mints request-bound loopback bindings on every loader callback, never from the cached build', async () => {

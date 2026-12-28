@@ -133,8 +133,7 @@ Two more failures add a local rerun command in `errorDetails` (`suggestedAction`
 - `kind: "package_build_limit"` means a package build or check ran out of memory
   or CPU on Kody cloud. Its
   `suggestedAction: { type: "publish_local_build", command, requires }` carries
-  `npx -y @kodycodes/cli@latest package publish <package> --build local`, which
-  needs the Execution contexts experiment
+  `npx -y @kodycodes/cli@latest package publish <package> --build local`
   ([Publish packages too big for Kody cloud](../guides/publish-large-packages.md)).
 
 ### Long calls: start a workflow and check back

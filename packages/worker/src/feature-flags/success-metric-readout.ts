@@ -19,35 +19,25 @@
  *   value, and their usage events for the declared `eventType` are
  *   aggregated per cohort.
  *
- * Like usage rollups, the data source depends on the environment: with the
- * Analytics Engine bindings and Cloudflare REST credentials
- * (production/preview) both sides come from Analytics Engine SQL queries;
- * otherwise (local dev, tests) the D1 fallback tables
- * (`feature_flag_exposure_rollups`, `usage_rollups`) are used. Readout
- * failures degrade to `{ status: 'unavailable' }` — the admin surfaces must
- * render even when the analytics backend is down.
+ * With the `FLAG_EXPOSURES` binding outside local Wrangler dev, both sides
+ * come from Analytics Engine SQL and require Cloudflare REST credentials.
+ * With no binding or in local Wrangler dev, both sides come from D1
+ * (`feature_flag_exposure_rollups`, `usage_rollups`). Missing SQL credentials
+ * or readout failures return `{ status: 'unavailable' }`.
  */
 
 import {
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
 } from '#worker/usage/aggregate-rollups.ts'
-import {
-	getFeatureFlagExposureRecording,
-	isFeatureFlagKey,
-	type FeatureFlagSuccessMetric,
-} from '#universal/feature-flags/registry.ts'
-import {
-	loadMcpEventsClientSupportReadout,
-	type McpEventsClientSupportReadoutEnv,
-} from './mcp-events-client-support-readout.ts'
+import type { FeatureFlagSuccessMetric } from '#universal/feature-flags/registry.ts'
 import type {
 	AdminFeatureFlag,
 	AdminFeatureFlagMetricReadout,
 	FeatureFlagMetricCohort,
 } from '#universal/feature-flags/types.ts'
 
-export type FeatureFlagReadoutEnv = McpEventsClientSupportReadoutEnv & {
+export type FeatureFlagReadoutEnv = {
 	APP_DB: D1Database
 	FLAG_EXPOSURES?: AnalyticsEngineDataset
 	USAGE_EVENTS?: AnalyticsEngineDataset
@@ -478,21 +468,11 @@ export async function attachFeatureFlagMetricReadouts(
 	await Promise.all(
 		flags.map(async (flag) => {
 			if (flag.stale || !flag.successMetric) return
-			const [metricReadout, clientSupportReadout] = await Promise.all([
-				loadFeatureFlagSuccessMetricReadout(
-					env,
-					{ flagKey: flag.key, successMetric: flag.successMetric },
-					now,
-				),
-				isFeatureFlagKey(flag.key) &&
-				getFeatureFlagExposureRecording(flag.key) === 'mcp-events-clients'
-					? loadMcpEventsClientSupportReadout(env, now)
-					: undefined,
-			])
-			flag.metricReadout = metricReadout
-			if (clientSupportReadout) {
-				flag.clientSupportReadout = clientSupportReadout
-			}
+			flag.metricReadout = await loadFeatureFlagSuccessMetricReadout(
+				env,
+				{ flagKey: flag.key, successMetric: flag.successMetric },
+				now,
+			)
 		}),
 	)
 	return flags

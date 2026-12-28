@@ -371,8 +371,10 @@ export function AccountPackageApprovePublishRoute({
 									disabled={busy || promoteBlocked}
 									variant="primary"
 									onClick={() => void promoteCommit()}
+									pending={busy}
+									pendingLabel="Publishing…"
 								>
-									{busy ? 'Publishing…' : publishLabel}
+									{publishLabel}
 								</Button>
 								<Button
 									href={payload.packageHref}

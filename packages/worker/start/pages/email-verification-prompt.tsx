@@ -187,12 +187,10 @@ export function renderEmailVerificationPrompt(
 					variant="primary"
 					size="md"
 					onClick={options.onResend}
+					pending={options.resendStatus === 'sending'}
+					pendingLabel="Sending..."
 				>
-					{options.resendStatus === 'sending'
-						? 'Sending...'
-						: canResend
-							? 'Resend verification email'
-							: 'Resend unavailable'}
+					{canResend ? 'Resend verification email' : 'Resend unavailable'}
 				</Button>
 				{options.continueLabel && options.onContinue ? (
 					<Button

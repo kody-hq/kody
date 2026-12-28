@@ -1,3 +1,4 @@
+import { HostedMcpListingChangedError } from '#worker/integrations/hosted-mcp-catalog.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
@@ -9,6 +10,8 @@ import { mcpServerAddCapability } from '#mcp/capabilities/mcp-servers/mcp-server
 import { mcpServerReconnectCapability } from '#mcp/capabilities/mcp-servers/mcp-server-reconnect.ts'
 import { mcpServerRemoveCapability } from '#mcp/capabilities/mcp-servers/mcp-server-remove.ts'
 import { mcpServerSetEnabledCapability } from '#mcp/capabilities/mcp-servers/mcp-server-set-enabled.ts'
+import { mcpServerSetExposureCapability } from '#mcp/capabilities/mcp-servers/mcp-server-set-exposure.ts'
+import type { McpServerExposure } from '#worker/mcp-client/exposure.ts'
 import {
 	mcpOAuthReturnCookie,
 	readMcpOAuthReturnCookie,
@@ -256,12 +259,26 @@ async function handleAddAction(input: {
 	name: string
 	url: string
 	bearerToken?: string
+	hostedRevision?: number
+	hostedName?: string
 	request: Request
 }) {
+	const reviewed =
+		input.hostedRevision !== undefined || input.hostedName !== undefined
+	if (reviewed && (!input.hostedRevision || input.bearerToken !== undefined))
+		throw new HostedMcpListingChangedError()
 	const bearerToken = input.bearerToken?.trim()
 	const added = await callCapabilityAsWebsite(input, mcpServerAddCapability, {
 		name: input.name.trim(),
-		url: input.url.trim(),
+		url: reviewed ? input.url : input.url.trim(),
+		...(reviewed
+			? {
+					hosted: {
+						name: input.hostedName ?? input.name,
+						revision: input.hostedRevision,
+					},
+				}
+			: {}),
 		...(bearerToken ? { bearerToken } : {}),
 	})
 	return operationResult({
@@ -361,6 +378,21 @@ async function handleSetUsageAction(input: {
 		allowedPackageIds,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
+	return operationResult({ ok: true, selectedServerId: updated.id })
+}
+
+async function handleSetExposureAction(input: {
+	env: Env
+	user: AuthenticatedUser
+	id: string
+	exposure: McpServerExposure
+	request: Request
+}) {
+	const updated = await callCapabilityAsWebsite(
+		input,
+		mcpServerSetExposureCapability,
+		{ server: input.id, exposure: input.exposure },
+	)
 	return operationResult({ ok: true, selectedServerId: updated.id })
 }
 
@@ -476,6 +508,8 @@ async function mcpSettingsOperation<T>(run: () => Promise<T>) {
 	try {
 		return await run()
 	} catch (error) {
+		if (error instanceof HostedMcpListingChangedError)
+			return operationResult({ ok: false, error: error.message }, 409)
 		reportHandledError('mcp-settings-operation', error)
 		return operationResult(
 			{
@@ -522,6 +556,12 @@ export function setAccountMcpServerUsage(
 	input: Parameters<typeof handleSetUsageAction>[0],
 ) {
 	return mcpSettingsOperation(() => handleSetUsageAction({ ...input }))
+}
+
+export function setAccountMcpServerExposure(
+	input: Parameters<typeof handleSetExposureAction>[0],
+) {
+	return mcpSettingsOperation(() => handleSetExposureAction({ ...input }))
 }
 
 export function deleteAccountMcpServer(

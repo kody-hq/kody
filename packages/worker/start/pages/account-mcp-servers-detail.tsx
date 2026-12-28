@@ -10,6 +10,8 @@ import {
 	McpServerOAuthClientSection,
 	type McpServerOAuthClientInput,
 } from './account-mcp-servers-oauth-client.tsx'
+import { McpServerExposureForm } from './account-mcp-servers-exposure.tsx'
+import type { McpServerExposure } from '#worker/mcp-client/exposure.ts'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import {
 	accountActionsCss,
@@ -183,8 +185,10 @@ function McpServerUsageForm(props: {
 					onClick={onSave}
 					variant="secondary"
 					mobileFullWidth
+					pending={saving}
+					pendingLabel="Saving…"
 				>
-					{saving ? 'Saving…' : 'Save usage'}
+					Save usage
 				</Button>
 			</div>
 		</section>
@@ -225,8 +229,10 @@ function McpServerPackageApprovalCard(props: {
 						onClick={onApprove}
 						variant="primary"
 						mobileFullWidth
+						pending={saving}
+						pendingLabel="Approving…"
 					>
-						{saving ? 'Approving…' : 'Approve'}
+						Approve
 					</Button>
 				</div>
 			)}
@@ -252,6 +258,8 @@ export type McpServerDetailProps = {
 	onDeleteReset: () => void
 	onUsageDraftChange: (draft: McpServerUsageDraft) => void
 	onUsageSave: () => void
+	exposureSaving: boolean
+	onExposureSave: (exposure: McpServerExposure) => void
 	onReconnect: () => void
 	onRefresh: () => void
 	onToggleEnabled: () => void
@@ -331,6 +339,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onDeleteReset,
 		onUsageDraftChange,
 		onUsageSave,
+		exposureSaving,
+		onExposureSave,
 		onReconnect,
 		onRefresh,
 		onToggleEnabled,
@@ -340,8 +350,9 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 	} = props
 	const host = hostFromUrl(server.url)
 	const discoveredCount = discoveredToolCount(server)
+	const invalidToolList = server.allowedTools?.length === 0
 	const needsAuthorization = Boolean(
-		server.authUrl && server.state === 'authenticating',
+		server.authUrl && server.state === 'authenticating' && !invalidToolList,
 	)
 	// One solid button per view: an Authorize or Approve step outranks Reconnect.
 	const stepIsPrimary =
@@ -398,6 +409,43 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 									? `${discoveredCount} discovered`
 									: 'Available once connected',
 					},
+					...(server.allowedTools
+						? [
+								{
+									label: 'Tools allowed in Kody',
+									value:
+										server.allowedTools.length > 0 ? (
+											<code css={mcpCodeCss}>
+												{server.allowedTools.join(', ')}
+											</code>
+										) : (
+											'No tools allowed. The saved tool list is invalid. Add a new connection.'
+										),
+								},
+							]
+						: []),
+					...(server.oauthScopes
+						? [
+								{
+									label: 'Requested permissions',
+									value: (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.requested.join(', ')}
+										</code>
+									),
+								},
+								{
+									label: 'Granted permissions',
+									value: server.oauthScopes.granted ? (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.granted.join(', ')}
+										</code>
+									) : (
+										'No verified grant'
+									),
+								},
+							]
+						: []),
 				]}
 			/>
 
@@ -414,11 +462,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</div>
 			) : null}
 
-			{server.state === 'authenticating' && !server.authUrl ? (
+			{server.state === 'authenticating' &&
+			!server.authUrl &&
+			!invalidToolList ? (
 				<div css={getAccentCalloutCss()}>
 					<AccountManagementMessage tone="info">
-						Authorization needed. Click Reconnect to create a new authorization
-						link. You may need to approve access once more.
+						Kody couldn’t confirm a sign-in request for these permissions.
+						Choose Reconnect for a new link, then review the permissions again.
 					</AccountManagementMessage>
 				</div>
 			) : null}
@@ -426,8 +476,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			{server.authUrl && needsAuthorization ? (
 				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
 					<p css={{ margin: 0, color: colors.text }}>
-						Authorization needed. Approve access before this server&apos;s tools
-						become available.
+						Choose Authorize to review access. If you already tried signing in
+						and got stuck, choose Reconnect for a new link.
 					</p>
 					<div>
 						<Button
@@ -496,6 +546,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				onSave={onUsageSave}
 			/>
 
+			<McpServerExposureForm
+				key={`exposure-${server.id}`}
+				server={server}
+				saving={exposureSaving}
+				onSave={onExposureSave}
+			/>
+
 			<McpServerOAuthClientSection
 				key={server.id}
 				server={server}
@@ -548,8 +605,10 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						if (deleteArmed) onDelete()
 						else onDeleteArm()
 					}}
+					pending={deleting}
+					pendingLabel="Removing…"
 				>
-					{deleting ? 'Removing…' : deleteArmed ? 'Confirm remove' : 'Remove'}
+					{deleteArmed ? 'Confirm remove' : 'Remove'}
 				</Button>
 				<RecordCloseAction href={closeHref} />
 			</div>

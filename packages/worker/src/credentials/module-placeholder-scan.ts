@@ -3,6 +3,7 @@
  * placeholder shapes, an AST walk, and the string constants a name can be
  * built from.
  */
+import { listAuthoredPackageAppDefinitions } from '@kody-internal/shared/package-app-id.ts'
 import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { isInertExamplePlaceholder } from '#worker/secrets/placeholders.ts'
 import { secretScopeValues } from '#worker/secrets/types.ts'
@@ -606,9 +607,9 @@ function collectManifestEntryPaths(manifestSource: string | undefined) {
 	addPath(parsed.browser)
 	const kody = parsed.kody
 	if (isPlainObject(kody)) {
-		if (isPlainObject(kody.app)) {
-			addPath(kody.app.entry)
-			const client = kody.app.client
+		for (const { definition } of listAuthoredPackageAppDefinitions(kody.app)) {
+			addPath(definition.entry)
+			const client = definition.client
 			if (typeof client === 'string') addPath(client)
 			else if (isPlainObject(client)) addPath(client.entry)
 		}
@@ -627,50 +628,57 @@ function collectManifestEntryPaths(manifestSource: string | undefined) {
 }
 
 /**
- * Declared `kody.app.assets` directory from package.json, or null.
+ * Distinct assets directories declared by the default and named package apps.
  */
-export function readPackageAppAssetsDirectory(
+export function readPackageAppAssetsDirectories(
 	manifestSource: string | undefined,
-): string | null {
-	if (manifestSource == null) return null
+): Array<string> {
+	if (manifestSource == null) return []
 	let parsed: unknown
 	try {
 		parsed = JSON.parse(manifestSource)
 	} catch {
-		return null
+		return []
 	}
-	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
-	if (!isPlainObject(parsed.kody.app)) return null
-	const assets = readPackageAppAssetsDirectoryValue(parsed.kody.app.assets)
-	if (!assets?.trim()) return null
-	const normalized = assets
-		.trim()
-		.replace(/^\.?\//, '')
-		.replace(/\/+$/, '')
-	return normalized.length > 0 ? normalized : null
+	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return []
+	const directories = new Set<string>()
+	for (const { definition } of listAuthoredPackageAppDefinitions(
+		parsed.kody.app,
+	)) {
+		const assets = readPackageAppAssetsDirectoryValue(definition.assets)
+		if (!assets?.trim()) continue
+		const normalized = assets
+			.trim()
+			.replace(/^\.?\//, '')
+			.replace(/\/+$/, '')
+		if (normalized.length > 0) directories.add(normalized)
+	}
+	return [...directories]
 }
 
-/** True when `path` is inside the declared assets directory. */
+/** True when `path` equals or is inside a declared assets directory. */
 export function isPackageAppAssetPath(
 	path: string,
-	assetsDirectory: string | null,
+	assetsDirectories: ReadonlyArray<string>,
 ) {
-	if (assetsDirectory == null) return false
-	return path === assetsDirectory || path.startsWith(`${assetsDirectory}/`)
+	return assetsDirectories.some(
+		(directory) => path === directory || path.startsWith(`${directory}/`),
+	)
 }
 
 /**
  * Modules the package can run: every scannable file except test-named ones
- * and unreferenced files under `kody.app.assets`, plus test-named or asset
- * files reachable from package.json runtime entries (including app, job, and
- * subscription handlers) via static or bundler-resolved imports.
+ * and unreferenced files under any declared app assets directory, plus
+ * test-named or asset files reachable via static or bundler-resolved imports
+ * from package.json runtime entries (including app server and client entries,
+ * jobs, and subscriptions).
  *
  * Static prebuilt client bundles under assets are skipped for CPU (they are
  * not imported). An asset that a runtime entry actually imports stays
  * scannable.
  */
 export async function listScannableModulePaths(files: Record<string, string>) {
-	const assetsDirectory = readPackageAppAssetsDirectory(
+	const assetsDirectory = readPackageAppAssetsDirectories(
 		files[packageManifestPath],
 	)
 	const modulePaths = Object.keys(files).filter(

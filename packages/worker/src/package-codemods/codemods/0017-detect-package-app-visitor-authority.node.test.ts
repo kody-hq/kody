@@ -66,7 +66,7 @@ test('0017 flags capabilities missing from kody.app.capabilities', async () => {
 		'\tawait k.jobList({})',
 		'\tawait k.metaGetCurrentUser({})',
 		"\tawait k.visitorNeed({ need: 'calendar' })",
-		'\tawait k.mcp.github.listIssues({})',
+		'\tawait k.mcp.github.$tools.listIssues({})',
 		'\treturn await k[name]({})',
 		'}',
 	].join('\n')
@@ -78,7 +78,7 @@ test('0017 flags capabilities missing from kody.app.capabilities', async () => {
 		await patterns(
 			{ app: { ...app, capabilities: ['secretList', 'jobList'] } },
 			source
-				.replace('\tawait k.mcp.github.listIssues({})\n', '')
+				.replace('\tawait k.mcp.github.$tools.listIssues({})\n', '')
 				.replace(
 					'\treturn await k[name]({})',
 					"\treturn await k['jobList']({})",
@@ -172,4 +172,21 @@ test('0017 findings never carry names from the package', async () => {
 			)
 		).changed,
 	).toBe(false)
+})
+
+test('0017 reads the direct MCP tool call the same as $tools', async () => {
+	const source = (call: string) =>
+		[
+			"import { kody } from 'kody:runtime'",
+			'export default async function fetch() {',
+			`\treturn await ${call}({})`,
+			'}',
+		].join('\n')
+	const declared = { app: { ...app, capabilities: ['mcp:github:listIssues'] } }
+	expect(
+		await patterns(declared, source('kody.mcp.github.$tools.listIssues')),
+	).toEqual([])
+	expect(
+		await patterns(declared, source('kody.mcp.github.listIssues')),
+	).toEqual([])
 })
