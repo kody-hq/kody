@@ -1,4 +1,6 @@
-type IsomorphicGitSourceFileSystem = {
+import { sameBytes } from './git-index-file.ts'
+
+export type IsomorphicGitSourceFileSystem = {
 	readFile(path: string): Promise<string>
 	readFileBytes(path: string): Promise<Uint8Array>
 	writeFile(path: string, data: string): Promise<void>
@@ -150,6 +152,141 @@ export function createIsomorphicGitFs(
 				return fileSystem.symlink(target, path)
 			},
 			async chmod(_path: string, _mode: number) {},
+		},
+	}
+}
+
+/** The stored file changed while its writes were held in memory. */
+export class DeferredWriteConflictError extends Error {
+	constructor(path: string) {
+		super(`${path} changed while its writes were held in memory.`)
+		this.name = 'DeferredWriteConflictError'
+	}
+}
+
+/**
+ * A git filesystem that keeps writes to one file in memory until `flush`.
+ * isomorphic-git rewrites the whole index after every `add` and `remove`, so
+ * staging many paths through the plain adapter writes the index once per
+ * path. Reads and stats of the held file answer from memory, which keeps
+ * isomorphic-git's cached index current between calls.
+ *
+ * `flush` refuses to overwrite a stored file that no longer holds the bytes
+ * first read here, and throws {@link DeferredWriteConflictError} instead.
+ */
+export function createDeferredWriteGitFs(
+	fileSystem: IsomorphicGitSourceFileSystem,
+	deferredPath: string,
+) {
+	const base = createIsomorphicGitFs(fileSystem)
+	let held: { data: Uint8Array; stat: IsomorphicGitStat } | null = null
+	// The stored bytes this work started from: null when the file was missing,
+	// undefined until first looked at.
+	let baseline: Uint8Array | null | undefined
+	let writeOnRead = false
+	let writeFailure: unknown
+
+	async function readStored() {
+		try {
+			return await fileSystem.readFileBytes(deferredPath)
+		} catch (error) {
+			if (isMissingFileError(toFileSystemError(error))) return null
+			throw error
+		}
+	}
+
+	async function writeHeld() {
+		if (!held) return
+		const stored = await readStored()
+		const unchanged =
+			stored === null || baseline == null
+				? stored === baseline
+				: sameBytes(stored, baseline)
+		if (!unchanged) throw new DeferredWriteConflictError(deferredPath)
+		// No await between the comparison above and starting this write.
+		const writing = fileSystem.writeFileBytes(deferredPath, held.data)
+		held = null
+		await writing
+	}
+
+	const fs = {
+		...base,
+		promises: {
+			...base.promises,
+			async readFile(path: string, options?: EncodingOptions) {
+				if (path !== deferredPath) return base.promises.readFile(path, options)
+				if (held) {
+					const { data } = held
+					if (writeOnRead) {
+						try {
+							await writeHeld()
+						} catch (error) {
+							// isomorphic-git reads a failed read as a missing file.
+							writeFailure = error
+							throw error
+						}
+					}
+					return data
+				}
+				if (baseline !== undefined) {
+					return base.promises.readFile(path, options)
+				}
+				baseline = await readStored()
+				if (baseline === null) return base.promises.readFile(path, options)
+				const encoding =
+					typeof options === 'string' ? options : options?.encoding
+				return encoding === 'utf8' || encoding === 'utf-8'
+					? new TextDecoder().decode(baseline)
+					: baseline
+			},
+			async writeFile(path: string, data: string | Uint8Array) {
+				if (path !== deferredPath || typeof data === 'string') {
+					return base.promises.writeFile(path, data)
+				}
+				if (baseline === undefined) baseline = await readStored()
+				held = {
+					data,
+					stat: new IsomorphicGitStat({
+						type: 'file',
+						size: data.byteLength,
+						mtime: new Date(),
+					}),
+				}
+			},
+			async stat(path: string) {
+				if (held && path === deferredPath) return held.stat
+				return base.promises.stat(path)
+			},
+			async lstat(path: string) {
+				if (held && path === deferredPath) return held.stat
+				return base.promises.lstat(path)
+			},
+		},
+	}
+	return {
+		fs,
+		/**
+		 * Write the held content, if any, to the underlying filesystem.
+		 *
+		 * `readUnderLock` should make isomorphic-git read the file, for example
+		 * `git.listFiles` with a new cache. The write then happens inside that
+		 * read, which isomorphic-git does while holding its lock on the index, so
+		 * no other index update on the same workspace can land between the
+		 * comparison and the write. Without it, or if the read never comes, the
+		 * write happens here.
+		 */
+		async flush(readUnderLock?: () => Promise<unknown>) {
+			if (!held) return
+			if (readUnderLock) {
+				writeOnRead = true
+				try {
+					await readUnderLock()
+				} finally {
+					writeOnRead = false
+				}
+				if (writeFailure !== undefined) throw writeFailure
+			}
+			await writeHeld()
 		},
 	}
 }

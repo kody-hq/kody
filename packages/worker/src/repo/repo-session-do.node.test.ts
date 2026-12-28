@@ -144,6 +144,7 @@ vi.mock('@cloudflare/shell/git', () => ({
 	createGit: vi.fn(() => mockModule.git),
 }))
 
+vi.mock('./stage-workspace-changes.ts', () => mockModule.stageModule)
 vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: async () => ({
 		git: {
