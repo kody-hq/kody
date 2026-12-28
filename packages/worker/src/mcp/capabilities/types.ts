@@ -203,7 +203,6 @@ export type CapabilitySpec = {
 	outputTypeDefinition?: string
 }
 
-/** Registry / MCP instruction row derived from a `DomainSpec`. */
 /**
  * What a connected MCP server offers besides tools. Prompts and resources
  * are not capabilities, so they ride on the server's domain for search.
@@ -222,6 +221,7 @@ export type CapabilityDomainMcpServer = {
 	}>
 }
 
+/** Registry / MCP instruction row derived from a `DomainSpec`. */
 export type CapabilityDomainMetadata = {
 	name: CapabilityDomain
 	description: string
@@ -230,7 +230,7 @@ export type CapabilityDomainMetadata = {
 }
 
 /**
- * Single source of truth for a domain: metadata plus its kody.
+ * Single source of truth for a domain: metadata plus its capabilities.
  * Pass an array of these to `buildCapabilityRegistry` (see `builtin-domains.ts`).
  */
 export type DomainSpec = {

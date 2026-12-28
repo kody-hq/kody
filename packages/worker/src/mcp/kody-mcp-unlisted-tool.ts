@@ -1,13 +1,12 @@
 /**
- * The sandbox `kody.mcp` proxy sends a tool its saved list does not have
- * here, so a server that restarted with new tools works without a manual
- * mcpServerRefresh.
+ * The `kody.mcp` proxies send an unlisted plain tool call on a connected
+ * server here. The dispatcher checks the latest registry and tries a refresh
+ * on a miss.
  */
 export const kodyMcpUnlistedToolDispatchName = 'mcpUnlistedToolCall'
 
 /**
- * The sandbox sends everything on `kody.mcp["server"]` that is not a
- * plain tool call here: `$prompts`, `$resources`, `$changes`, `$tasks`,
- * `$events`, and a tool call that carries `{ resume, responses }`.
+ * The `kody.mcp` proxies send `$prompts`, `$resources`, `$changes`, `$tasks`,
+ * `$events`, and tool calls with resume options here.
  */
 export const kodyMcpServerOperationDispatchName = 'mcpServerOperation'

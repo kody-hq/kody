@@ -128,7 +128,7 @@ function readModuleSource(module: unknown) {
 	return null
 }
 
-/** Null when the path is not the preview shell's. */
+/** Serves the preview shell page and its client modules; other paths return null. */
 export async function servePreviewAppShell(input: {
 	env: Env
 	request: Request

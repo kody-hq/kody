@@ -35,8 +35,8 @@ clears stale token state and callback replay reuses the first result. Kody emits
 
 ## Prompts, resources, tasks and events
 
-Tools are called as `kody.mcp["name"].$tools.tool(input)`. The rest of what a
-server offers sits on the same accessor, and
+In execute, call tools as `kody.mcp["name"].$tools.tool(input)`. The other
+namespaces below use the same accessor, and
 `search({ entity: "mcp-server:<name>" })` lists the prompts, resources and
 resource templates it found.
 
@@ -56,13 +56,17 @@ await s.$events.poll({ name: 'ticket.created', cursor })
 
 A call that cannot finish yet returns an envelope instead of a result:
 
-| `__mcpCall.status` | Meaning                                | Next step                                                         |
-| ------------------ | -------------------------------------- | ----------------------------------------------------------------- |
-| `input_required`   | The server asked a question            | Repeat the call with `{ resume, responses }` as the last argument |
-| `working`          | A long-running tool returned a task    | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                   |
-| `expired`          | A 2025 server's question is now closed | Start the call again                                              |
-| `cancelled`        | The task was cancelled                 | None                                                              |
-| `failed`           | The task failed                        | Read `message`                                                    |
+| `__mcpCall.status` | Meaning                                | Next step                                                        |
+| ------------------ | -------------------------------------- | ---------------------------------------------------------------- |
+| `input_required`   | The server asked a question            | Repeat the call with `{ resume, responses }` in the options slot |
+| `working`          | A long-running tool returned a task    | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                  |
+| `expired`          | A 2025 server's question is now closed | Start the call again                                             |
+| `cancelled`        | The task was cancelled                 | None                                                             |
+| `failed`           | The task failed                        | Read `message`                                                   |
+
+Pass the options as the second argument to a tool call or `$resources.read`, or
+as the third argument to `$prompts.get` (pass `{}` for prompt arguments if there
+are none).
 
 `requests` is keyed by request name. A `form` request has a `message` and a
 `requestedSchema`; answer it yourself in `responses`, as
@@ -84,10 +88,9 @@ them. A connection saved with a tool limit offers tools only.
 
 ## Publish a server's prompts and resources on Kody MCP
 
-By default a connected server's prompts and resources are available only from
-`execute`. To make them appear as prompts and resources of your Kody MCP
-endpoint, open the server's page and choose them under **Publish on Kody MCP**,
-or call `mcpServerSetExposure`:
+By default Kody does not register a connected server's prompts and resources on
+its own `/mcp` endpoint. To register them, open the server's page and choose
+them under **Publish on Kody MCP**, or call `mcpServerSetExposure`:
 
 ```ts
 await kody.mcpServerSetExposure({
@@ -97,16 +100,22 @@ await kody.mcpServerSetExposure({
 ```
 
 Each kind (`prompts`, `resources`, `resourceTemplates`) is `'all'` or a list of
-exact names, URIs or URI templates. Pass `{}` to publish nothing again.
+exact names, URIs or URI templates. An omitted kind publishes none of that kind.
+Pass `{}` to clear all exposure. The setter returns `exposure: null` when
+cleared; `mcpServerList` omits `exposure` for that server.
 
 A published prompt is named with the server, such as `helpdesk/triage`. A
 published resource URI is prefixed the same way, such as
-`kody+helpdesk+tickets://open`, so two servers never collide. Getting a prompt
-or reading a resource asks the connected server each time.
+`kody+helpdesk+tickets://open`. Registration uses the server snapshot, which
+includes up to 200 concrete resources, and skips resource URIs without a scheme.
+Getting a prompt or reading a resource asks the connected server each time.
 
-Tools are never published this way; call them from `execute`. A server that is
-disabled, limited to packages, or saved with a tool limit publishes nothing. An
-MCP client that keeps a long session may need to reconnect to see a change.
+[Exposure does not register remote tools](../../packages/worker/src/mcp/register-exposed-mcp-servers.node.test.ts#L95-L112);
+call them from `execute`. Registration
+[skips disabled servers](../../packages/worker/src/mcp/register-exposed-mcp-servers.ts#L24-L39)
+and
+[servers locked to packages or saved with a tool limit](../../packages/worker/src/mcp/register-exposed-mcp-servers.node.test.ts#L155-L178).
+An MCP client that keeps a long session may need to reconnect to see a change.
 
 ## Check what a server can do
 

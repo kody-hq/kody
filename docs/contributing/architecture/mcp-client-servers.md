@@ -310,19 +310,24 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 
 ## Capability synthesis and invocation
 
-- **Registry:** `getCapabilityRegistryForContext` loads usable enabled servers
-  from D1 (`any`, or `packages` including `storageContext.packageId`) plus hub
-  snapshots; `synthesizeMcpServerToolDomain`
-  (`mcp/capabilities/mcp-server/index.ts`) builds domain `mcp:<server-name>`
-  with `mcp:<server-name>:<tool>` capabilities, `source: 'mcp-server'`. Unscoped
-  `search({ query })` ranks the **server** (name, description, instructions) as
-  an `mcp-server` entity; list tools via
-  `search({ entity: "mcp-server:<name>" })` or
-  `search({ domain: "mcp:<name>" })`.
-- **Execute:** only `kody.mcp["<server-name>"].$tools.<tool>(input)`, never flat
-  `kody.*`; search detail returns the accessor. A tool missing from the saved
-  list triggers one re-read (connected servers only), then fails with the
-  refreshed list. The older direct call
+- **Registry:** `getCapabilityRegistryForContext` loads the bound org's enabled
+  servers from D1, including package-locked servers, plus hub snapshots.
+  `synthesizeMcpServerToolDomain` (`mcp/capabilities/mcp-server/index.ts`)
+  builds domain `mcp:<server-name>` with `mcp:<server-name>:<tool>`
+  capabilities, `source: 'mcp-server'`. A ready server with prompts, resources,
+  or templates can have a domain even without tools. Unscoped
+  `search({ query })` ranks servers as `mcp-server` entities. Open
+  `search({ entity: "mcp-server:<name>" })` for the catalog, or list
+  `search({ domain: "mcp:<name>" })` for tool capabilities.
+- **Discovery and runtime:** Search and `metaListCapabilities`
+  [filter tool capabilities and catalog-only domains by visible server ID](../../../packages/worker/src/mcp/capabilities/access-control.ts#L522-L560).
+  Execute retains the capabilities so an imported package can dispatch under its
+  own grant. The
+  [credential resolver checks the grant at call time](../../../packages/worker/src/credentials/mcp-resolver.ts#L35-L47).
+- **Execute:** Use `kody.mcp["<server-name>"].$tools.<tool>(input)`; search
+  detail returns the accessor. On a connected server, a call to a tool missing
+  from the saved list can trigger a refresh. If the tool is still missing, the
+  error lists the available tools. The direct call
   `kody.mcp["<server-name>"].<tool>(input)` is still accepted. Remove when:
   codemod `0023-mcp-tools-namespace` scans report no saved package calling a
   tool directly.
@@ -341,12 +346,14 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 
 ## Beyond tool calls (2026-07-28)
 
-`McpHubFeatures` (`mcp-client/hub-features.ts`) holds everything the hub does
-with a connected server besides a plain tool call. Each call goes through the
-credential door's `operate`, so usage mode, package grants and the audit row
-(`method` such as `prompts/get`; no arguments, contents or URLs) match tools. A
-connection with a saved tool limit is tools-only, and task or resume follow-ups
-pass the limit of the tool that started them.
+`McpHubFeatures` (`mcp-client/hub-features.ts`) handles operations beyond a
+plain tool call. Both paths resolve the same connection through
+`connectMcpServer`. `runMcpServerOperation` uses the credential door's `operate`
+rather than plain `callTool`. Both use the same usage mode and package grant
+checks and write an audit row; operations record the method (such as
+`prompts/get`), not arguments, contents or URLs. A connection with a saved tool
+limit is tools-only, and task or resume follow-ups pass the limit of the tool
+that started them.
 
 ### Publishing on Kody's own `/mcp`
 
@@ -367,11 +374,13 @@ and `api`.
   where the caller can answer it.
 - **Not published:** a disabled server, a server limited to packages, a
   connection with a tool limit, and a server that is not connected.
-- **Setting it:** `mcpServerSetExposure` or the server's page; both need
-  `integration:write` and write a `credential.details_updated` audit row.
+- **Setting it:** The server's page calls the same
+  [`mcpServerSetExposure` capability](../../../packages/worker/src/mcp/capabilities/mcp-servers/mcp-server-set-exposure.ts#L40-L55),
+  which checks `integration:write` on that server. The
+  [settings service writes a `credential.details_updated` audit row when exposure changes](../../../packages/worker/src/mcp-client/settings-service.ts#L475-L484).
 
-- **Accessor namespaces** on `kody.mcp["<server-name>"]`: `$prompts`,
-  `$resources`, `$changes`, `$tasks`, `$events`
+- **Accessor namespaces** in execute on `kody.mcp["<server-name>"]`: `$tools`,
+  `$prompts`, `$resources`, `$changes`, `$tasks`, `$events`
   ([usage](../../use/mcp-client-servers.md#prompts-resources-tasks-and-events)).
   Tool names are slugged to word characters, so `$` cannot collide.
 - **Snapshots and search:** snapshots carry prompts, the first 200 resources and

@@ -31,8 +31,11 @@ domains and sample capabilities. Use `search({ domain })` to list one domain, or
 ### MCP servers, not every remote tool
 
 Unscoped search returns remote server hits, not all their tools. Open
-`mcp-server:home` or list `domain: "mcp:home"` for tools. Exact tool refs such
-as `capability:mcp:home:set_pin` resolve. Call them as
+`mcp-server:home` for tools, prompts, resources and resource templates. Servers
+that offer prompts or resources but no tools can also appear.
+`resourcesTruncated` tells you when the resource sample is incomplete. List
+`domain: "mcp:home"` for tool capabilities. Exact tool refs such as
+`capability:mcp:home:set_pin` resolve. Call them as
 `kody.mcp["home"].$tools.set_pin(params)`. Related saved wrapper packages can
 rank alongside a server.
 
@@ -85,7 +88,7 @@ use its emitted schema rather than guessing fields.
 | `capability:metaGetCurrentUser` | Runtime accessor, input and output types, and example                |
 | `guide:package_authoring`       | Official Markdown; large guides return a contents list               |
 | `integration:github`            | Connection metadata, required hosts, and related package suggestions |
-| `mcp-server:home`               | Remote server and tools; `mcp-server:mcp:home` also works            |
+| `mcp-server:home`               | Remote server catalog; `mcp-server:mcp:home` also works              |
 | `package:<id>`                  | Package Intent, exports, jobs, and any fork update notice            |
 | `secret:<name>`                 | User secret reference metadata                                       |
 
