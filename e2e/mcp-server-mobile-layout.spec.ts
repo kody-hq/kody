@@ -94,10 +94,11 @@ test('MCP server detail fits a 375px phone with every control reachable', async 
 		)
 			pageReads++
 	})
-	await page.getByRole('button', { name: 'Add server', exact: true }).click()
-	await expect(page).toHaveURL(/\/mcp-servers\/new$/)
-	await expect(page.getByLabel('Server URL')).toBeVisible()
-	await page.getByRole('link', { name: serverName }).click()
+	await page.getByRole('link', { name: 'Back to MCP servers' }).click()
+	await expect(
+		page.getByRole('table', { name: 'Credentials', exact: true }),
+	).toBeVisible()
+	await page.goBack()
 	await expect(detail).toBeVisible()
 	expect(pageReads).toBe(0)
 })

@@ -102,9 +102,9 @@ Values: `everyone` (default) | `experiments_opt_in`.
 
 - **Admin UI** `/admin/feature-flags` (server functions in
   `admin-mutations.ts`): admin-role gated, audited via `logAuditEvent`
-  (`feature_flag_*`). Searchable `RecordTable` with rollout and metric status;
-  expanded rows hold the global form, metric panel, org overrides (by handle),
-  user overrides and guarded stale deletion.
+  (`feature_flag_*`). The searchable table shows rollout and metric status. Open
+  a flag to see its metric panel, edit the global rollout, set org or user
+  overrides, or delete a stale flag.
 - **MCP:** `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
   `{ key, org }` with `enabled` and optional `note`, or `clear: true`),

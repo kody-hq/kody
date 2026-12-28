@@ -94,7 +94,6 @@ function AdminUserOrganizationsPanel({
 	return (
 		<AccountManagementPanel title="Organizations">
 			<RecordTable
-				mode="none"
 				ariaLabel="User organizations"
 				emptyLabel="No organization memberships."
 				columns={[
@@ -167,6 +166,7 @@ function AdminDeletedUserDetail({
 		: null
 	return (
 		<div css={recordBodyCss}>
+			<h1>{selectedUser.username}</h1>
 			<AccountManagementMessage tone="error">
 				{selectedUser.username} is deleted.{' '}
 				{selectedUser.deleted_at &&
@@ -221,7 +221,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 	return (
 		<div css={recordBodyCss}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2
+				<h1
 					css={{
 						margin: 0,
 						fontSize: typography.fontSize.lg,
@@ -229,7 +229,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 					}}
 				>
 					{selectedUser.username}
-				</h2>
+				</h1>
 				<p css={{ margin: 0, color: colors.textMuted }}>
 					Account metadata only, no credentials, packages, or other user content
 					appears on this page.
@@ -770,10 +770,9 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 								Entitlements
 							</h3>
 							<RecordTable
-								mode="none"
 								ariaLabel="Entitlement consumption"
 								// The list is short and already sits inside an
-								// expanded record; a nested scroller would be a
+								// account page, a nested scroller would be a
 								// second thing to fight on the way down the page.
 								scrollHeight="none"
 								columns={[

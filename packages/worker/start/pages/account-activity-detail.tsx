@@ -47,7 +47,7 @@ export function renderActivityRunDetail(detail: AccountActivityRunDetail) {
 			}}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{runDisplayName(detail)}</h2>
+				<h1 css={cardTitleCss}>{runDisplayName(detail)}</h1>
 				{renderInlineWorkflowNameSubtitle({
 					displayedName: runDisplayName(detail),
 					idempotencyKey: detail.idempotencyKey,

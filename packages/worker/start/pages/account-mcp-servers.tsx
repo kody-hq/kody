@@ -1,4 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { credentialRedirectFor } from '#universal/credential-redirects.ts'
+import {
+	listSearchParams,
+	RecordBackLink,
+	useReturnToList,
+} from './record-navigation.tsx'
 import {
 	readAddServerPrefill,
 	resolveHostedMcpSetup,
@@ -223,9 +229,14 @@ export function AccountMcpServersPage({
 
 	const [deleteArmed, setDeleteArmed] = useState(false)
 	const router = useRouter()
+	const returnToList = useReturnToList()
+	const listSearch = listSearchParams(currentHref, ['q', 'auth'])
+	const legacyHref = mcpServersRoute.buildListHref(listSearch, currentHref)
+	const listHref =
+		credentialRedirectFor(new URL(legacyHref, 'https://kody.local')) ??
+		legacyHref
 	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
-
+		void router.navigate({ href, replace: creating })
 	function getCurrentHref() {
 		return currentHref
 	}
@@ -377,7 +388,7 @@ export function AccountMcpServersPage({
 				navigate(
 					mcpServersRoute.buildDetailHref(
 						payload.selectedServerId,
-						hosted ? '' : getCurrentSearch(),
+						hosted ? '' : listSearch,
 						currentHref,
 					),
 				)
@@ -485,42 +496,42 @@ export function AccountMcpServersPage({
 		)
 	}
 
+	const isDetail = selection.isCreating || selection.selectedId != null
+
 	return (
 		<AccountManagementShell
 			ref={finishOAuthReturn}
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="mcp-servers"
-				title="MCP servers"
-				description="Connect remote MCP servers and use their tools as kody.mcp capabilities. Add a bearer token, or sign in with OAuth when a server asks."
-				currentHref={currentHref}
-				actions={
-					<Button
-						type="button"
-						disabled={isMutating}
-						onClick={() => {
-							if (isMutating) return
-							setDeleteArmed(false)
-							showMessage(null)
-							navigate(
-								mcpServersRoute.buildNewHref(getCurrentSearch(), currentHref),
-							)
-						}}
-						// An open record has its own solid button: the form's submit,
-						// or the server's Reconnect.
-						variant={
-							selection.isCreating || selection.selectedId
-								? 'secondary'
-								: 'primary'
-						}
-					>
-						Add server
-					</Button>
-				}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref}>Back to MCP servers</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="mcp-servers"
+					title="MCP servers"
+					description="Connect remote MCP servers and use their tools as kody.mcp capabilities. Add a bearer token, or sign in with OAuth when a server asks."
+					currentHref={currentHref}
+					actions={
+						<Button
+							type="button"
+							disabled={isMutating}
+							onClick={() => {
+								if (isMutating) return
+								setDeleteArmed(false)
+								showMessage(null)
+								navigate(
+									mcpServersRoute.buildNewHref(getCurrentSearch(), currentHref),
+								)
+							}}
+							variant="primary"
+						>
+							Add server
+						</Button>
+					}
+				/>
+			)}
 
 			{creating && prefill.url ? (
 				<AccountManagementMessage tone="info">
@@ -528,18 +539,6 @@ export function AccountMcpServersPage({
 					in or enter a token.
 				</AccountManagementMessage>
 			) : null}
-
-			{creating && orgSlug && !prefill.name && !prefill.url ? (
-				<ServicePicker orgSlug={orgSlug} mode="mcp" />
-			) : null}
-
-			{oauthCallbackUrl
-				? renderOauthCallbackSection({
-						oauthClientOrigin,
-						oauthCallbackUrl,
-						oauthClientMetadataUrl,
-					})
-				: null}
 
 			{statusQuery.isError && !creating ? (
 				<AccountManagementMessage tone="error">
@@ -557,18 +556,211 @@ export function AccountMcpServersPage({
 				</AccountManagementMessage>
 			) : null}
 
-			{
+			{isDetail ? (
+				selection.isCreating ? (
+					renderAddMcpServerForm({
+						addName,
+						addUrl,
+						addBearerToken,
+						isMutating,
+						isBusy: actionState === 'busy',
+						onSubmit: (form) => {
+							void addServer(form)
+						},
+						onNameInput: (value) => {
+							setAddName(value)
+						},
+						onUrlInput: (value) => {
+							setAddUrl(value)
+						},
+						onBearerTokenInput: (value) => {
+							setAddBearerToken(value)
+						},
+					})
+				) : server ? (
+					renderMcpServerDetail({
+						server,
+						statusPending,
+						packageApproval: approvalPackage
+							? {
+									packageId: approvalPackage.id,
+									packageName: approvalPackage.kodyId,
+									alreadyGranted:
+										server.usageMode !== 'packages' ||
+										(server.allowedPackageIds ?? []).includes(
+											approvalPackage.id,
+										),
+								}
+							: null,
+						onPackageApprove: () => {
+							if (!approvalPackage) return
+							void postAction({
+								write: () =>
+									usageMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+										usageMode: 'packages',
+										allowedPackageIds: [
+											...(server.allowedPackageIds ?? []),
+											approvalPackage.id,
+										],
+									}),
+								successMessage: () => 'Approved package for this server.',
+								failureMessage: 'Unable to approve this package.',
+							})
+						},
+						usageDraft: getUsageDraft(server),
+						usageSaving:
+							usageMutation.isPending &&
+							usageMutation.variables?.id === server.id,
+						isMutating,
+						closeHref: mcpServerViewHref(server.id, currentHref),
+						deleteArmed,
+						deleting:
+							deleteMutation.isPending &&
+							deleteMutation.variables?.id === server.id,
+						oauthClientSaving:
+							oauthMutation.isPending &&
+							oauthMutation.variables?.id === server.id,
+						onDeleteArm: () => setDeleteArmed(true),
+						onDeleteReset: () => setDeleteArmed(false),
+						onUsageDraftChange: (draft) => {
+							setUsageDrafts((current) =>
+								new Map(current).set(server.id, draft),
+							)
+						},
+						onUsageSave: () => {
+							const draft = getUsageDraft(server)
+							void postAction({
+								write: () =>
+									usageMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+										usageMode: draft.usageMode,
+										allowedPackageIds:
+											draft.usageMode === 'packages'
+												? draft.allowedPackageIds
+												: [],
+									}),
+								successMessage: () => 'Updated MCP server usage.',
+								failureMessage: 'Unable to update MCP server usage.',
+							})
+						},
+						exposureSaving:
+							exposureMutation.isPending &&
+							exposureMutation.variables?.id === server.id,
+						onExposureSave: (exposure) => {
+							void postAction({
+								write: () =>
+									exposureMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+										exposure,
+									}),
+								successMessage: () => 'Updated what this server publishes.',
+								failureMessage: 'Unable to update published items.',
+							})
+						},
+						onReconnect: () => {
+							void postAction({
+								write: () =>
+									reconnectMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+									}),
+								successMessage: (reconnected) => {
+									if (reconnected.state === 'authorization_failed') return null
+									return reconnected?.authUrl
+										? 'Authorization needed. Open the new authorization link and approve access once more.'
+										: 'Reconnected MCP server.'
+								},
+								failureMessage: 'Unable to reconnect MCP server.',
+							})
+						},
+						onRefresh: () => {
+							void postAction({
+								write: () =>
+									refreshMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+									}),
+								successMessage: (result) =>
+									result.state === 'authorization_failed'
+										? null
+										: 'Refreshed server tools.',
+								failureMessage: 'Unable to refresh MCP server tools.',
+							})
+						},
+						onToggleEnabled: () => {
+							void postAction({
+								write: () =>
+									enabledMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+										enabled: !server.enabled,
+									}),
+								successMessage: () =>
+									server.enabled
+										? 'Disabled MCP server.'
+										: 'Enabled MCP server.',
+								failureMessage: 'Unable to update MCP server.',
+							})
+						},
+						onOAuthClientSave: (client) =>
+							postAction({
+								write: () =>
+									oauthMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+										...client,
+									}),
+								successMessage: (accepted) =>
+									accepted.authUrl
+										? 'Saved the OAuth client. Authorize the server to finish connecting.'
+										: 'Saved the OAuth client.',
+								failureMessage: 'Unable to save the OAuth client.',
+							}),
+						onOAuthClientRemove: () => {
+							void postAction({
+								write: () =>
+									removeOauthMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+									}),
+								successMessage: () => 'Removed the OAuth client.',
+								failureMessage: 'Unable to remove the OAuth client.',
+							})
+						},
+						onDelete: () => {
+							void postAction({
+								write: () =>
+									deleteMutation.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										id: server.id,
+									}),
+								// The list this returns to remounts the page, so an
+								// inline message would never be seen; use a toast.
+								successMessage: () => null,
+								failureMessage: 'Unable to remove MCP server.',
+								afterSuccess: () => {
+									toast.success(`Removed MCP server ${server.name}.`)
+									void returnToList(listHref)
+								},
+							})
+						},
+					})
+				) : showServerNotFound ? (
+					<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+						<h1 css={cardTitleCss}>Server not found</h1>
+						<p css={{ margin: 0, color: colors.textMuted }}>
+							This MCP server does not exist for this account or is unavailable.
+						</p>
+					</div>
+				) : null
+			) : (
 				<RecordTable
-					mode="expand"
 					stackWhenNarrow
 					ariaLabel="Connected MCP servers"
-					selectedId={selection.selectedId}
-					recordLoading={Boolean(
-						selection.selectedId &&
-						!selection.isCreating &&
-						!server &&
-						!showServerNotFound,
-					)}
 					onNavigate={() => {
 						setDeleteArmed(false)
 						showMessage(null)
@@ -603,28 +795,12 @@ export function AccountMcpServersPage({
 						},
 					]}
 					dataControls={{
-						// The expanded record must stay on screen, so the list never pages.
 						pageSize: false,
 						visibilityKey: 'mcp-servers',
 						exportName: 'mcp-servers',
 					}}
-					createRow={
-						selection.isCreating
-							? {
-									href: isMutating
-										? undefined
-										: mcpServersRoute.buildNewHref(
-												getCurrentSearch(),
-												currentHref,
-											),
-									label: 'New server',
-								}
-							: undefined
-					}
 					rows={filteredServers.map((item) => ({
 						id: item.id,
-						// An add, toggle, or removal is in flight; the expanded
-						// editor owns the selection until it settles.
 						href: isMutating
 							? undefined
 							: mcpServerViewHref(item.id, currentHref),
@@ -655,217 +831,19 @@ export function AccountMcpServersPage({
 							tools: discoveredToolCount(item) ?? '',
 						},
 					}))}
-					record={
-						selection.isCreating ? (
-							renderAddMcpServerForm({
-								addName,
-								addUrl,
-								addBearerToken,
-								isMutating,
-								isBusy: actionState === 'busy',
-								onSubmit: (form) => {
-									void addServer(form)
-								},
-								onNameInput: (value) => {
-									setAddName(value)
-								},
-								onUrlInput: (value) => {
-									setAddUrl(value)
-								},
-								onBearerTokenInput: (value) => {
-									setAddBearerToken(value)
-								},
-							})
-						) : server ? (
-							renderMcpServerDetail({
-								server,
-								statusPending,
-								packageApproval: approvalPackage
-									? {
-											packageId: approvalPackage.id,
-											packageName: approvalPackage.kodyId,
-											alreadyGranted:
-												server.usageMode !== 'packages' ||
-												(server.allowedPackageIds ?? []).includes(
-													approvalPackage.id,
-												),
-										}
-									: null,
-								onPackageApprove: () => {
-									if (!approvalPackage) return
-									void postAction({
-										write: () =>
-											usageMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-												usageMode: 'packages',
-												allowedPackageIds: [
-													...(server.allowedPackageIds ?? []),
-													approvalPackage.id,
-												],
-											}),
-										successMessage: () => 'Approved package for this server.',
-										failureMessage: 'Unable to approve this package.',
-									})
-								},
-								usageDraft: getUsageDraft(server),
-								usageSaving:
-									usageMutation.isPending &&
-									usageMutation.variables?.id === server.id,
-								isMutating,
-								closeHref: mcpServerViewHref(server.id, currentHref),
-								deleteArmed,
-								deleting:
-									deleteMutation.isPending &&
-									deleteMutation.variables?.id === server.id,
-								oauthClientSaving:
-									oauthMutation.isPending &&
-									oauthMutation.variables?.id === server.id,
-								onDeleteArm: () => setDeleteArmed(true),
-								onDeleteReset: () => setDeleteArmed(false),
-								onUsageDraftChange: (draft) => {
-									setUsageDrafts((current) =>
-										new Map(current).set(server.id, draft),
-									)
-								},
-								onUsageSave: () => {
-									const draft = getUsageDraft(server)
-									void postAction({
-										write: () =>
-											usageMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-												usageMode: draft.usageMode,
-												allowedPackageIds:
-													draft.usageMode === 'packages'
-														? draft.allowedPackageIds
-														: [],
-											}),
-										successMessage: () => 'Updated MCP server usage.',
-										failureMessage: 'Unable to update MCP server usage.',
-									})
-								},
-								exposureSaving:
-									exposureMutation.isPending &&
-									exposureMutation.variables?.id === server.id,
-								onExposureSave: (exposure) => {
-									void postAction({
-										write: () =>
-											exposureMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-												exposure,
-											}),
-										successMessage: () => 'Updated what this server publishes.',
-										failureMessage: 'Unable to update published items.',
-									})
-								},
-								onReconnect: () => {
-									void postAction({
-										write: () =>
-											reconnectMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-											}),
-										successMessage: (reconnected) => {
-											if (reconnected.state === 'authorization_failed')
-												return null
-											return reconnected?.authUrl
-												? 'Authorization needed. Open the new authorization link and approve access once more.'
-												: 'Reconnected MCP server.'
-										},
-										failureMessage: 'Unable to reconnect MCP server.',
-									})
-								},
-								onRefresh: () => {
-									void postAction({
-										write: () =>
-											refreshMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-											}),
-										successMessage: (result) =>
-											result.state === 'authorization_failed'
-												? null
-												: 'Refreshed server tools.',
-										failureMessage: 'Unable to refresh MCP server tools.',
-									})
-								},
-								onToggleEnabled: () => {
-									void postAction({
-										write: () =>
-											enabledMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-												enabled: !server.enabled,
-											}),
-										successMessage: () =>
-											server.enabled
-												? 'Disabled MCP server.'
-												: 'Enabled MCP server.',
-										failureMessage: 'Unable to update MCP server.',
-									})
-								},
-								onOAuthClientSave: (client) =>
-									postAction({
-										write: () =>
-											oauthMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-												...client,
-											}),
-										successMessage: (accepted) =>
-											accepted.authUrl
-												? 'Saved the OAuth client. Authorize the server to finish connecting.'
-												: 'Saved the OAuth client.',
-										failureMessage: 'Unable to save the OAuth client.',
-									}),
-								onOAuthClientRemove: () => {
-									void postAction({
-										write: () =>
-											removeOauthMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-											}),
-										successMessage: () => 'Removed the OAuth client.',
-										failureMessage: 'Unable to remove the OAuth client.',
-									})
-								},
-								onDelete: () => {
-									void postAction({
-										write: () =>
-											deleteMutation.mutateAsync({
-												orgSlug: orgSlug ?? undefined,
-												id: server.id,
-											}),
-										// The list this returns to remounts the page, so an
-										// inline message would never be seen; use a toast.
-										successMessage: () => null,
-										failureMessage: 'Unable to remove MCP server.',
-										afterSuccess: () => {
-											toast.success(`Removed MCP server ${server.name}.`)
-											navigate(
-												mcpServersRoute.buildListHref(
-													getCurrentSearch(),
-													currentHref,
-												),
-											)
-										},
-									})
-								},
-							})
-						) : showServerNotFound ? (
-							<div css={{ ...recordBodyCss, gap: spacing.sm }}>
-								<h2 css={cardTitleCss}>Server not found</h2>
-								<p css={{ margin: 0, color: colors.textMuted }}>
-									This MCP server does not exist for this account or is
-									unavailable.
-								</p>
-							</div>
-						) : null
-					}
 				/>
-			}
+			)}
+			{creating && orgSlug && !prefill.name && !prefill.url ? (
+				<ServicePicker orgSlug={orgSlug} mode="mcp" />
+			) : null}
+
+			{oauthCallbackUrl
+				? renderOauthCallbackSection({
+						oauthClientOrigin,
+						oauthCallbackUrl,
+						oauthClientMetadataUrl,
+					})
+				: null}
 		</AccountManagementShell>
 	)
 }

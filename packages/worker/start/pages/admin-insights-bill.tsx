@@ -1,4 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useListDisclosure,
+} from './record-navigation.tsx'
+import { TextLink } from '../components/text-link.tsx'
+import { AccountManagementShell } from './account-management-components.tsx'
 import { useRouter } from '@tanstack/react-router'
 import type { AdminCloudflareBill } from '#universal/loader-data.ts'
 import { colors, spacing, typography, mq } from '#universal/styles/tokens.ts'
@@ -146,6 +153,7 @@ function UsageDonut({
 function BillSummary({ period }: { period: BillPeriod }) {
 	const { slices, other, total, adjustment } = billBreakdown(period)
 	const invoiced = 'invoice' in period
+	const smallerAreas = useListDisclosure(`bill:areas:${period.label}`)
 	const largestOther = other[0]
 	const adjustmentLabel = invoiced
 		? 'Invoice reconciliation'
@@ -219,7 +227,7 @@ function BillSummary({ period }: { period: BillPeriod }) {
 						>
 							Includes {largestOther.area} ({money(largestOther.usd)})
 						</div>
-						<details css={{ marginTop: spacing.sm }}>
+						<details {...smallerAreas} css={{ marginTop: spacing.sm }}>
 							<summary css={summary}>
 								See all {other.length} smaller areas
 							</summary>
@@ -290,10 +298,62 @@ function BillSummary({ period }: { period: BillPeriod }) {
 	)
 }
 
+export function BillLinePage({
+	bill,
+	lineItem,
+}: {
+	bill: AdminCloudflareBill
+	lineItem: string
+}) {
+	const { pageLocation } = useMatchedPageScope()
+	const period = bill.periods[billPeriod(pageLocation.searchStr)]
+	const line = period.lines.find((item) => item.lineItem === lineItem)
+	return (
+		<AccountManagementShell layout="detail" currentHref={pageLocation.href}>
+			<RecordBackLink href={recordHref(pageLocation.href, 'lineItem', null)}>
+				Back to cost
+			</RecordBackLink>
+			{line ? (
+				<>
+					<h1 css={{ margin: 0, overflowWrap: 'anywhere' }}>{line.lineItem}</h1>
+					<p css={secondary}>
+						{period.label} · {precise.format(line.usd)} · {line.method}
+					</p>
+					<RecordTable
+						ariaLabel="Estimated cost by architecture area"
+						columns={[
+							{ key: 'area', label: 'Architecture area', primary: true },
+							{
+								key: 'cost',
+								label: 'Estimated cost',
+								align: 'end',
+								sortType: 'number',
+							},
+						]}
+						rows={Object.entries(line.areas).map(([area, amount]) => ({
+							id: area,
+							cells: { area, cost: precise.format(amount) },
+							values: { cost: amount },
+						}))}
+					/>
+				</>
+			) : (
+				<h1>Line item not found</h1>
+			)}
+		</AccountManagementShell>
+	)
+}
+
+function billPeriod(search: string) {
+	return new URLSearchParams(search).get('period') === 'current'
+		? 'current'
+		: 'lastFull'
+}
+
 function BillLines({ period }: { period: BillPeriod }) {
+	const { pageLocation } = useMatchedPageScope()
 	return (
 		<RecordTable
-			mode="none"
 			surface="plain"
 			ariaLabel="Cloudflare billable line items"
 			columns={[
@@ -313,17 +373,17 @@ function BillLines({ period }: { period: BillPeriod }) {
 							entries.length === 1 ? (
 								entries[0]?.[0]
 							) : (
-								<details>
-									<summary css={summary}>
-										{entries.length} areas · estimated
-									</summary>
-									{entries.map(([area, amount]) => (
-										<div key={area} css={{ ...row, marginTop: spacing.sm }}>
-											<span>{area}</span>
-											<span>{precise.format(amount)}</span>
-										</div>
-									))}
-								</details>
+								<TextLink
+									data-record-link
+									resetScroll
+									href={recordHref(
+										pageLocation.href,
+										'lineItem',
+										line.lineItem,
+									)}
+								>
+									{entries.length} areas · estimated
+								</TextLink>
 							),
 						method: line.method,
 					},
@@ -358,10 +418,7 @@ function BillLines({ period }: { period: BillPeriod }) {
 export function CloudflareBill({ bill }: { bill: AdminCloudflareBill }) {
 	const { pageLocation } = useMatchedPageScope()
 	const router = useRouter()
-	const active =
-		new URLSearchParams(pageLocation.searchStr).get('period') === 'current'
-			? 'current'
-			: 'lastFull'
+	const active = billPeriod(pageLocation.searchStr)
 	const period = bill.periods[active]
 	const keys = ['lastFull', 'current'] as const
 	return (
@@ -429,9 +486,8 @@ export function CloudflareBill({ bill }: { bill: AdminCloudflareBill }) {
 										Billable usage by line item
 									</h3>
 									<p css={secondary}>
-										Expand estimated splits to see amounts by area. Sub-cent
-										precision can cause small differences between splits and
-										totals.
+										Sub-cent precision can cause small differences between
+										splits and totals.
 									</p>
 								</div>
 								<BillLines period={period} />

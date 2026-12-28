@@ -65,7 +65,7 @@ function packageValue(
 export function renderJobDetailPlaceholder(title: string, body: string) {
 	return (
 		<div css={{ ...recordBodyCss, gap: spacing.sm }}>
-			<h2
+			<h1
 				css={{
 					margin: 0,
 					fontSize: typography.fontSize.lg,
@@ -74,7 +74,7 @@ export function renderJobDetailPlaceholder(title: string, body: string) {
 				}}
 			>
 				{title}
-			</h2>
+			</h1>
 			<p css={{ margin: 0, color: colors.textMuted }}>{body}</p>
 		</div>
 	)
@@ -98,7 +98,7 @@ export function renderAccountJobDetail(input: {
 	return (
 		<section css={recordBodyCss}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{detail.name}</h2>
+				<h1 css={cardTitleCss}>{detail.name}</h1>
 				<p css={descriptionCss}>
 					Package-owned job. Schedule and name are owned by package publish;
 					kill switch and run-now are available here. Use the kill switch to

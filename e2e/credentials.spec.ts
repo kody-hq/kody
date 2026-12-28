@@ -310,8 +310,14 @@ test('the legacy secret editor loads values on demand and preserves them during 
 	}
 	await page.getByRole('button', { name: 'Hide secret value' }).click()
 	await expect(valueField).toHaveValue('')
-	await page.getByRole('button', { name: 'New secret', exact: true }).click()
-	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/secrets/new$`))
+	await expect(page.getByRole('table', { name: 'Saved secrets' })).toHaveCount(
+		0,
+	)
+	await page.goto(`/@${user.username}/-/secrets/new?q=NEW&description=Draft`)
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('textbox', { name: 'Description', exact: true }),
+	).toHaveValue('Draft')
 	await expect(
 		page.getByRole('heading', { name: 'New secret', exact: true }),
 	).toBeVisible()
@@ -319,7 +325,7 @@ test('the legacy secret editor loads values on demand and preserves them during 
 	await page.getByLabel('Secret value', { exact: true }).fill(`new-${runId}`)
 	await page.getByRole('button', { name: 'Save', exact: true }).click()
 	await expect(page).toHaveURL(
-		new RegExp(`/@${user.username}/-/secrets/user/NEW_KEY$`),
+		`/@${user.username}/-/secrets/user/NEW_KEY?q=NEW`,
 	)
 	await expect(
 		page.getByRole('heading', { name: 'NEW_KEY', exact: true }),
@@ -339,6 +345,12 @@ test('the legacy secret editor loads values on demand and preserves them during 
 	await expect(valueField).toHaveValue('')
 	await page.getByRole('button', { name: 'Show secret value' }).click()
 	await expect(valueField).toHaveValue(`new-${runId}`)
+	await page.getByRole('link', { name: 'Back to secrets' }).click()
+	await expect(
+		page.getByRole('searchbox', { name: 'Search credentials' }),
+	).toHaveValue('NEW')
+	await expect(page.getByRole('link', { name: /NEW_KEY/ })).toBeVisible()
+	await expect(valueField).toHaveCount(0)
 })
 
 test('the creation link saves Key, URL, and login credentials from their prefill', async ({

@@ -780,7 +780,7 @@ export type AdminCodemodRunListItem = {
 	updatedAt: string
 }
 
-export type AdminCodemodRunItemListItem = {
+type AdminCodemodRunItemListItem = {
 	id: string
 	runId: string
 	userId: string

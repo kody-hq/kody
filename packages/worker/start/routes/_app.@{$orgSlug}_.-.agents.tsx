@@ -8,7 +8,7 @@ import { staticDocumentHead } from '../components/document-head.ts'
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/agents')({
 	staticData: {
 		sessionVerification: 'page-data',
-		presentationSearchKeys: ['q'],
+		presentationSearchKeys: ['q', 'host'],
 		workspaceSwitch: { section: 'agents' },
 		navigation: { rail: 'workspace', item: 'agents' },
 		orgScope: { section: 'agents' },

@@ -1,4 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useListState,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Alert } from '../components/alert.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -345,11 +351,10 @@ function AddStarterForm(props: {
 	return (
 		<form css={recordBodyCss} onSubmit={handleSubmit}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>Add starter</h2>
+				<h1 css={cardTitleCss}>Add starter</h1>
 				<p css={descriptionCss}>
-					Pick an existing package from the Kody org. This does not create a
-					package. Kody reads the kody.starter key and checks the starter
-					conventions before you can add it to the list.
+					Kody checks the package’s <code>kody.starter</code> settings before
+					you can add it.
 				</p>
 			</div>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
@@ -370,10 +375,7 @@ function AddStarterForm(props: {
 					}
 					onChange={props.onPick}
 				/>
-				<p css={descriptionCss}>
-					Search packages in the Kody org. Packages already on this list are
-					omitted.
-				</p>
+				<p css={descriptionCss}>Packages already on this list are omitted.</p>
 			</div>
 			{candidateError ? <Alert tone="error">{candidateError}</Alert> : null}
 			{candidate ? <ManifestPreview candidate={candidate} /> : null}
@@ -465,7 +467,7 @@ function EditStarterForm(props: {
 				}}
 			>
 				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={cardTitleCss}>Edit list settings</h2>
+					<h1 css={cardTitleCss}>Edit list settings</h1>
 					<p css={descriptionCss}>
 						These settings belong to the recommended list, not to the package.
 						To change the name, description, or preview, update the package and
@@ -686,14 +688,14 @@ function SaveOrderBar(props: {
 
 const startersTableCss = {
 	'@container (min-width: 621px)': {
-		'& thead th:nth-child(1), & tbody tr:not([data-record-row]) > td:nth-child(1)':
-			{ width: '4.75rem' },
-		'& thead th:nth-child(3), & tbody tr:not([data-record-row]) > td:nth-child(3)':
-			{ width: '7rem' },
-		'& thead th:nth-child(4), & tbody tr:not([data-record-row]) > td:nth-child(4)':
-			{ width: '7rem' },
-		'& thead th:nth-child(5), & tbody tr:not([data-record-row]) > td:nth-child(5)':
-			{ width: '7.5rem' },
+		'& thead th:nth-child(1), & tbody tr > td:nth-child(1)': {
+			width: '4.75rem',
+		},
+		'& thead th:nth-child(3), & tbody tr > td:nth-child(3)': { width: '7rem' },
+		'& thead th:nth-child(4), & tbody tr > td:nth-child(4)': { width: '7rem' },
+		'& thead th:nth-child(5), & tbody tr > td:nth-child(5)': {
+			width: '7.5rem',
+		},
 		'& td[data-primary]': {
 			whiteSpace: 'normal',
 			overflow: 'visible',
@@ -752,19 +754,32 @@ export function AdminStarterTemplatesPage(props: {
 		reorderMutation.isPending ||
 		removeMutation.isPending
 	const [feedback, setFeedback] = useState<UiFeedback | null>(null)
-	const [pendingOrder, setPendingOrder] = useState<Array<string> | null>(null)
-	const [movedId, setMovedId] = useState<string | null>(null)
+	const [pendingOrder, setPendingOrder] = useListState<Array<string> | null>(
+		'starter:order',
+		null,
+	)
+	const [movedId, setMovedId] = useListState<string | null>(
+		'starter:moved',
+		null,
+	)
 
 	const searchStr = pageLocation.searchStr
 	const filters = textSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
 	const byId = new Map(starters.map((starter) => [starter.packageId, starter]))
-	const ordered = (pendingOrder ?? starters.map((starter) => starter.packageId))
-		.map((id, index) => {
-			const starter = byId.get(id)
-			return starter ? { ...starter, rank: index + 1 } : null
-		})
-		.filter((starter) => starter !== null)
+	// A visit to a record can add or remove a starter while a reorder is pending.
+	const order = pendingOrder
+		? [
+				...new Set([
+					...pendingOrder.filter((id) => byId.has(id)),
+					...byId.keys(),
+				]),
+			]
+		: [...byId.keys()]
+	const ordered = order.map((id, index) => ({
+		...byId.get(id)!,
+		rank: index + 1,
+	}))
 	const visible = filterStarterTemplates(ordered, search)
 	const selection = props.selection
 	const editingStarter = selection.isCreating
@@ -772,8 +787,12 @@ export function AdminStarterTemplatesPage(props: {
 		: (starters.find((starter) => starter.packageId === selection.selectedId) ??
 			null)
 
-	const navigate = (href: string) => router.navigate({ href, replace: true })
-	const listHref = starterTemplatesRoute.buildListHref(searchStr)
+	const returnToList = useReturnToList()
+	const listHref = recordHref(
+		starterTemplatesRoute.buildListHref(searchStr),
+		'package',
+		null,
+	)
 
 	async function run(action: () => Promise<unknown>, nextHref?: string) {
 		if (isMutating) return
@@ -782,7 +801,7 @@ export function AdminStarterTemplatesPage(props: {
 		try {
 			await action()
 			if (!isCurrent()) return
-			if (nextHref) await navigate(nextHref)
+			if (nextHref) await returnToList(nextHref)
 		} catch (error) {
 			if (!isCurrent()) return
 			setFeedback(
@@ -810,8 +829,7 @@ export function AdminStarterTemplatesPage(props: {
 	}
 
 	function move(packageId: string, by: -1 | 1) {
-		const base = pendingOrder ?? starters.map((starter) => starter.packageId)
-		const next = moveStarter(base, packageId, by)
+		const next = moveStarter(order, packageId, by)
 		const unchanged = next.every(
 			(id, index) => id === starters[index]?.packageId,
 		)
@@ -824,200 +842,202 @@ export function AdminStarterTemplatesPage(props: {
 		setMovedId(null)
 	}
 
+	const isDetail = selection.isCreating || selection.selectedId != null
+
 	return (
-		<AccountManagementShell layout="list" currentHref={props.currentHref}>
-			<AdminPageHeader
-				title="Starter templates"
-				description="Choose which packages in the Kody org are recommended when an agent decides to build an app. This list does not create packages. It adds existing packages, ranks them, and turns them on or off."
-				currentHref={props.currentHref}
-			/>
+		<AccountManagementShell
+			layout={isDetail ? 'detail' : 'list'}
+			currentHref={props.currentHref}
+		>
+			{isDetail ? (
+				<RecordBackLink href={listHref}>
+					Back to starter templates
+				</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Starter templates"
+					description="Choose which packages in the Kody org are recommended when an agent decides to build an app. This list does not create packages. It adds existing packages, ranks them, and turns them on or off."
+					currentHref={props.currentHref}
+				/>
+			)}
 			{feedback?.message ? (
 				<AccountManagementMessage tone={feedback.tone}>
 					<span css={{ whiteSpace: 'pre-line' }}>{feedback.message}</span>
 				</AccountManagementMessage>
 			) : null}
-			{pendingOrder ? (
-				<SaveOrderBar
-					disabled={isMutating}
-					onDiscard={discardOrder}
-					onSave={() =>
-						void run(async () => {
-							await reorderMutation.mutateAsync({
-								data: { packageIds: pendingOrder },
+
+			{isDetail ? (
+				selection.isCreating ? (
+					<AddStarterForm
+						payload={props.payload}
+						defaultRank={starters.length + 1}
+						disabled={isMutating}
+						onPick={(packageName) =>
+							void router.navigate({
+								to: pageLocation.pathname,
+								replace: true,
+								resetScroll: false,
+								search: { ...pageLocation.search, package: packageName },
 							})
-							discardOrder()
-						})
-					}
-				/>
-			) : null}
-			<div css={startersTableCss}>
-				<RecordTable
-					mode="expand"
-					stackWhenNarrow
-					busy={isMutating}
-					ariaLabel="Starter templates"
-					selectedId={selection.selectedId}
-					createRow={
-						selection.isCreating
-							? {
-									href: isMutating
-										? undefined
-										: starterTemplatesRoute.buildNewHref(searchStr),
-									label: 'Add starter',
-								}
-							: undefined
-					}
-					onNavigate={() => setFeedback(null)}
-					countLabel={`${visible.length} of ${starters.length} starters`}
-					emptyLabel="No starter templates yet. Add a Kody org package to get started."
-					toolbar={
-						<>
-							<RecordTableSearch
-								label="Search starters"
-								placeholder="Search name, package, or tag"
-								value={filters.q ?? ''}
-								onInput={(value) => updateSearch(value)}
-							/>
-							<Button
-								type="button"
-								variant="primary"
-								size="sm"
-								disabled={isMutating}
-								onClick={() =>
-									void navigate(starterTemplatesRoute.buildNewHref(searchStr))
-								}
-							>
-								Add starter
-							</Button>
-						</>
-					}
-					columns={[
-						{ key: 'rank', label: 'Rank' },
-						{ key: 'name', label: 'Name', primary: true },
-						{ key: 'enabled', label: 'Enabled' },
-						{ key: 'status', label: 'Manifest' },
-						{ key: 'updated', label: 'Updated' },
-					]}
-					rows={visible.map((starter) => ({
-						id: starter.packageId,
-						href: isMutating
-							? undefined
-							: starterTemplatesRoute.buildDetailHref(
-									starter.packageId,
-									searchStr,
-								),
-						selectionLabel: starter.name,
-						cells: {
-							rank: (
-								<RankControls
-									rank={starter.rank}
-									first={starter.rank === 1}
-									last={starter.rank === ordered.length}
-									disabled={isMutating}
-									onMove={(by) => move(starter.packageId, by)}
-								/>
-							),
-							name: (
-								<StarterNameCell
-									starter={starter}
-									moved={movedId === starter.packageId}
-								/>
-							),
-							enabled: (
-								<Switch
-									checked={starter.enabled}
-									disabled={isMutating}
-									onCheckedChange={(enabled) =>
-										void run(() =>
-											updateMutation.mutateAsync({
-												data: { packageId: starter.packageId, enabled },
-											}),
-										)
-									}
-									aria-label={
-										starter.enabled
-											? `Disable ${starter.name}`
-											: `Enable ${starter.name}`
-									}
-								/>
-							),
-							status: <StatusBadge status={starter.status} />,
-							updated: (
-								<span css={recordStampCss}>
-									{starter.updatedAt
-										? formatTimestampDate(starter.updatedAt)
-										: ''}
-								</span>
-							),
-						},
-						values: {
-							rank: starter.rank,
-							name: starter.name,
-							enabled: starter.enabled ? 'Enabled' : 'Disabled',
-							status: starter.status === 'ready' ? 'Ready' : 'Failed',
-							updated: starter.updatedAt ?? null,
-						},
-					}))}
-					dataControls={{
-						// Row order is the editable rank order (Rank controls), so
-						// header sorting stays off; expand mode keeps paging off so
-						// the selected starter is never paged away.
-						pageSize: false,
-						sorting: false,
-						visibilityKey: 'admin-starter-templates',
-						exportName: 'starter-templates',
-					}}
-					record={
-						selection.isCreating ? (
-							<AddStarterForm
-								payload={props.payload}
-								defaultRank={starters.length + 1}
-								disabled={isMutating}
-								onPick={(packageName) =>
-									void router.navigate({
-										to: pageLocation.pathname,
-										replace: true,
-										resetScroll: false,
-										search: { ...pageLocation.search, package: packageName },
+						}
+						onAdd={(input) =>
+							void run(() => addMutation.mutateAsync({ data: input }), listHref)
+						}
+						onCancel={() => void returnToList(listHref)}
+					/>
+				) : editingStarter ? (
+					<EditStarterForm
+						key={editingStarter.packageId}
+						starter={editingStarter}
+						disabled={isMutating}
+						onSave={(input) =>
+							void run(
+								() =>
+									updateMutation.mutateAsync({
+										data: { packageId: editingStarter.packageId, ...input },
+									}),
+								listHref,
+							)
+						}
+						onCancel={() => void returnToList(listHref)}
+						onRemove={() =>
+							void run(
+								() =>
+									removeMutation.mutateAsync({
+										data: { packageId: editingStarter.packageId },
+									}),
+								listHref,
+							)
+						}
+					/>
+				) : (
+					<h1>Starter template not found</h1>
+				)
+			) : (
+				<>
+					{pendingOrder ? (
+						<SaveOrderBar
+							disabled={isMutating}
+							onDiscard={discardOrder}
+							onSave={() =>
+								void run(async () => {
+									await reorderMutation.mutateAsync({
+										data: { packageIds: order },
 									})
-								}
-								onAdd={(input) =>
-									void run(
-										() => addMutation.mutateAsync({ data: input }),
-										listHref,
-									)
-								}
-								onCancel={() => void navigate(listHref)}
-							/>
-						) : editingStarter ? (
-							<EditStarterForm
-								key={editingStarter.packageId}
-								starter={editingStarter}
-								disabled={isMutating}
-								onSave={(input) =>
-									void run(
-										() =>
-											updateMutation.mutateAsync({
-												data: { packageId: editingStarter.packageId, ...input },
-											}),
-										listHref,
-									)
-								}
-								onCancel={() => void navigate(listHref)}
-								onRemove={() =>
-									void run(
-										() =>
-											removeMutation.mutateAsync({
-												data: { packageId: editingStarter.packageId },
-											}),
-										listHref,
-									)
-								}
-							/>
-						) : null
-					}
-				/>
-			</div>
+									discardOrder()
+								})
+							}
+						/>
+					) : null}
+					<div css={startersTableCss}>
+						<RecordTable
+							stackWhenNarrow
+							busy={isMutating}
+							ariaLabel="Starter templates"
+							onNavigate={() => setFeedback(null)}
+							countLabel={`${visible.length} of ${starters.length} starters`}
+							emptyLabel="No starter templates yet. Add a Kody org package to get started."
+							toolbar={
+								<>
+									<RecordTableSearch
+										label="Search starters"
+										placeholder="Search name, package, or tag"
+										value={filters.q ?? ''}
+										onInput={(value) => updateSearch(value)}
+									/>
+									<Button
+										type="button"
+										variant="primary"
+										size="sm"
+										disabled={isMutating}
+										onClick={() =>
+											void router.navigate({
+												href: starterTemplatesRoute.buildNewHref(searchStr),
+											})
+										}
+									>
+										Add starter
+									</Button>
+								</>
+							}
+							columns={[
+								{ key: 'rank', label: 'Rank' },
+								{ key: 'name', label: 'Name', primary: true },
+								{ key: 'enabled', label: 'Enabled' },
+								{ key: 'status', label: 'Manifest' },
+								{ key: 'updated', label: 'Updated' },
+							]}
+							rows={visible.map((starter) => ({
+								id: starter.packageId,
+								href: isMutating
+									? undefined
+									: starterTemplatesRoute.buildDetailHref(
+											starter.packageId,
+											searchStr,
+										),
+								selectionLabel: starter.name,
+								cells: {
+									rank: (
+										<RankControls
+											rank={starter.rank}
+											first={starter.rank === 1}
+											last={starter.rank === ordered.length}
+											disabled={isMutating}
+											onMove={(by) => move(starter.packageId, by)}
+										/>
+									),
+									name: (
+										<StarterNameCell
+											starter={starter}
+											moved={movedId === starter.packageId}
+										/>
+									),
+									enabled: (
+										<Switch
+											checked={starter.enabled}
+											disabled={isMutating}
+											onCheckedChange={(enabled) =>
+												void run(() =>
+													updateMutation.mutateAsync({
+														data: { packageId: starter.packageId, enabled },
+													}),
+												)
+											}
+											aria-label={
+												starter.enabled
+													? `Disable ${starter.name}`
+													: `Enable ${starter.name}`
+											}
+										/>
+									),
+									status: <StatusBadge status={starter.status} />,
+									updated: (
+										<span css={recordStampCss}>
+											{starter.updatedAt
+												? formatTimestampDate(starter.updatedAt)
+												: ''}
+										</span>
+									),
+								},
+								values: {
+									rank: starter.rank,
+									name: starter.name,
+									enabled: starter.enabled ? 'Enabled' : 'Disabled',
+									status: starter.status === 'ready' ? 'Ready' : 'Failed',
+									updated: starter.updatedAt ?? null,
+								},
+							}))}
+							dataControls={{
+								// The Rank controls move starters across the entire list.
+								pageSize: false,
+								sorting: false,
+								visibilityKey: 'admin-starter-templates',
+								exportName: 'starter-templates',
+							}}
+						/>
+					</div>
+				</>
+			)}
 		</AccountManagementShell>
 	)
 }
