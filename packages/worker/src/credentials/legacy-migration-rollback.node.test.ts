@@ -13,7 +13,11 @@ import {
 	advanceEntitySourceServingCommit,
 	readEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
-import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedSourceSnapshotKvKey,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import {
 	loadLegacyMigrationApprovalKeys,
 	planServingLegacyMigrationApprovals,
@@ -225,6 +229,132 @@ test('a non-app package can restore its previous serving snapshot without inheri
 			{ needKey: 'mail', outcome: 'approval_required' },
 		],
 	})
+})
+
+async function setupLegacyRestore() {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+	} as Env
+	sqlite
+		.prepare(`INSERT INTO entity_sources
+		(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,previous_serving_commit,manifest_path,source_root,created_at,updated_at)
+		VALUES (?,?,'package',?,'repo','commit-c','commit-b','commit-a','package.json','/',?,?)`)
+		.run(sourceId, ownerId, packageId, now, now)
+	sqlite
+		.prepare(`INSERT INTO saved_packages (id,user_id,name,kody_id,description,source_id,created_at,updated_at)
+		VALUES (?,?,'@owner/site','site','Site',?,?,?)`)
+		.run(packageId, ownerId, sourceId, now, now)
+	sqlite
+		.prepare(`INSERT INTO legacy_credential_migration_approvals
+		(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+		VALUES (?, ?, ?, 'commit-b', 'mail', 'commit-a')`)
+		.run(ownerId, packageId, sourceId)
+	const source = (await readEntitySourceById(env.APP_DB, sourceId))!
+	const manifest = JSON.stringify({
+		name: '@owner/site',
+		kody: {
+			description: 'Site',
+			credentials: { mail: { kind: 'secret', description: 'Mail' } },
+		},
+	})
+	const legacy = {
+		'package.json': manifest,
+		'index.ts':
+			'export const run = () => fetch("https://mail.example", { headers: { Authorization: "Bearer {{secret:mail}}" } })',
+	}
+	const migrated = {
+		'package.json': manifest,
+		'index.ts':
+			'import { credential } from "kody:runtime"; export const run = async () => (await credential("mail")).fetch("https://mail.example")',
+	}
+	for (const [published_commit, files] of [
+		['commit-a', legacy],
+		['commit-b', migrated],
+		['commit-c', legacy],
+	] as const) {
+		await writePublishedSourceSnapshot({
+			env,
+			source: { ...source, published_commit },
+			files,
+		})
+	}
+	return {
+		env,
+		snapshotKey: (publishedCommit: string) =>
+			buildPublishedSourceSnapshotKvKey({ sourceId, publishedCommit }),
+		advance: async () =>
+			advanceEntitySourceServingCommit(
+				env.APP_DB,
+				{
+					id: sourceId,
+					userId: ownerId,
+					commit: 'commit-c',
+					expectedServingCommit: 'commit-b',
+				},
+				[],
+				await planServingLegacyMigrationApprovals({
+					env,
+					source,
+					commit: 'commit-c',
+				}),
+			),
+		pending: () =>
+			loadLegacyMigrationApprovalKeys({
+				db: env.APP_DB,
+				orgId: ownerId,
+				packageId,
+			}),
+	}
+}
+
+test('a package with legacy placeholders still serves when the snapshot before the serving one is gone', async () => {
+	const { env, snapshotKey, advance, pending } = await setupLegacyRestore()
+	await env.BUNDLE_ARTIFACTS_KV.delete(snapshotKey('commit-a'))
+
+	await expect(advance()).resolves.toBe(true)
+	// Planned as an ordinary publish, so the serving commit's pending approval
+	// carries over.
+	await expect(pending()).resolves.toEqual(new Set(['mail']))
+})
+
+test('a failed read of the snapshot before the serving one fails with its cause, and a retry serves', async () => {
+	const { env, snapshotKey, advance } = await setupLegacyRestore()
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const readFailure = new Error('KV GET failed: 503')
+	env.BUNDLE_ARTIFACTS_KV = new Proxy(kv, {
+		get(target, key) {
+			const value = Reflect.get(target, key)
+			if (typeof value !== 'function') return value
+			return (...args: Array<unknown>) => {
+				if (args[0] === snapshotKey('commit-a')) throw readFailure
+				return value.apply(target, args)
+			}
+		},
+	})
+	const error = await advance().catch((cause: unknown) => cause)
+	expect(error).toMatchObject({
+		message: 'Could not verify legacy credential rollback history.',
+		cause: readFailure,
+	})
+	expect(isUserCodeError(error)).toBe(false)
+
+	env.BUNDLE_ARTIFACTS_KV = kv
+	await expect(advance()).resolves.toBe(true)
+})
+
+test('a restore that cannot be compared with the serving source is refused as the owner outcome', async () => {
+	const { env, snapshotKey, advance, pending } = await setupLegacyRestore()
+	await env.BUNDLE_ARTIFACTS_KV.delete(snapshotKey('commit-b'))
+
+	const error = await advance().catch((cause: unknown) => cause)
+	expect(isUserCodeError(error)).toBe(true)
+	expect(error).toMatchObject({
+		message: expect.stringContaining('credential(key)'),
+	})
+	await expect(pending()).resolves.toEqual(new Set(['mail']))
 })
 
 test('operator cleanup previews and audits only the abandoned auto-bind, without an owner decision', async () => {

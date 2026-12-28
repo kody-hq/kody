@@ -38,7 +38,7 @@ export function recordMcpClientEvent(
 	env: McpClientEventEnv,
 	input: {
 		kind: McpClientEventKind
-		/** Method, era, change kind or task status. Never caller data. */
+		/** Method, change kind or task status. Never caller data. */
 		detail?: string
 		outcome?: string
 		count?: number

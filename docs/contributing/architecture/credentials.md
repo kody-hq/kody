@@ -542,7 +542,7 @@ automatic org mapping is a separate write. The
 uses both revisions and live credential configuration. It requires completed org
 audit coverage, checks the credential and policy against the baseline date, and
 rejects unsupported operations or hosts outside the proven restriction. The
-[mapping write guard](../../../packages/worker/src/credentials/legacy-migration-approvals.ts#L439-L471)
+[mapping write guard](../../../packages/worker/src/credentials/legacy-migration-approvals.ts#L448-L480)
 rechecks the serving revision, history coverage, conflicting decisions or
 mappings, and live credential policy before inserting the org mapping.
 
@@ -551,6 +551,15 @@ The
 projects audit events into mapping decisions, policy history, and migration
 outcomes. It persists a cursor for each org; run one bounded page at a time,
 resuming at `retryAt` until `complete` is true.
+
+**Restoring the previous version.** A publish whose source exactly matches the
+snapshot that served before the current one is a rollback: it brings back that
+version's pending approvals and drops the abandoned version's automatic mapping.
+[Retention](../../../packages/worker/src/app/retention.ts) keeps that snapshot.
+When it was never stored or is already gone, the publish is planned like any
+other. A failed read stops the publish so a retry can settle it. An exact
+restore that cannot be compared with the serving source is refused, with the fix
+in the message, while legacy placeholders remain.
 
 For migrated Keys, the
 [stored restriction](../../../packages/worker/src/credentials/grandfathered-credential-binding.ts)

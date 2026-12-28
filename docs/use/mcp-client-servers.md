@@ -56,13 +56,13 @@ await s.$events.poll({ name: 'ticket.created', cursor })
 
 A call that cannot finish yet returns an envelope instead of a result:
 
-| `__mcpCall.status` | Meaning                                  | Next step                                                        |
-| ------------------ | ---------------------------------------- | ---------------------------------------------------------------- |
-| `input_required`   | The server asked a question              | Repeat the call with `{ resume, responses }` in the options slot |
-| `working`          | A long-running tool returned a task      | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                  |
-| `expired`          | The resume token or pending call is gone | Start the call again                                             |
-| `cancelled`        | The task was cancelled                   | None                                                             |
-| `failed`           | The task failed                          | Read `message`                                                   |
+| `__mcpCall.status` | Meaning                                | Next step                                                        |
+| ------------------ | -------------------------------------- | ---------------------------------------------------------------- |
+| `input_required`   | The server asked a question            | Repeat the call with `{ resume, responses }` in the options slot |
+| `working`          | A long-running tool returned a task    | `$tasks.wait(task.id)` or `$tasks.get(task.id)`                  |
+| `expired`          | A 2025 server's question is now closed | Start the call again                                             |
+| `cancelled`        | The task was cancelled                 | None                                                             |
+| `failed`           | The task failed                        | Read `message`                                                   |
 
 Pass the options as the second argument to a tool call or `$resources.read`, or
 as the third argument to `$prompts.get` (pass `{}` for prompt arguments if there
@@ -72,7 +72,8 @@ are none).
 `requestedSchema`; answer it yourself in `responses`, as
 `{ [name]: { action: 'accept', content } }`. A `url` request has a Kody page
 link for a signed-in person; send them the link, then resume. Kody never gives
-the caller the provider's own URL.
+the caller the provider's own URL
+([test](../../packages/worker/src/mcp-client/hub-features.node.test.ts)).
 
 `$resources.watch` lasts up to 24 hours (50 per server). `$changes.poll` returns
 `{ changes, cursor, gap }`: list changes for the server and updates to resources
