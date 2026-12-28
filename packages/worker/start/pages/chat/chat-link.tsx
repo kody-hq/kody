@@ -24,7 +24,8 @@ export function ChatLink({
 }) {
 	const drafts = useContext(ChatLinkDrafts)
 	// The desktop shell opens same-origin _blank links in a new Kody window.
-	const desktop = useHydrated() && window.kodyDesktop
+	const hydrated = useHydrated()
+	const desktop = !import.meta.env.SSR && hydrated && window.kodyDesktop
 	const url = desktop && new URL(href)
 	const inApp =
 		desktop &&
@@ -40,6 +41,7 @@ export function ChatLink({
 			rel="noopener noreferrer nofollow ugc"
 			className={className}
 			onClick={(event) => {
+				if (import.meta.env.SSR) return
 				if (
 					!inApp ||
 					event.defaultPrevented ||

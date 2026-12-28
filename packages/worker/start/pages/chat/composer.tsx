@@ -1303,6 +1303,7 @@ export function Composer({
 								followCaret(currentTarget)
 						}}
 						onPaste={(event) => {
+							if (import.meta.env.SSR) return
 							if (busy) return
 							const field = event.currentTarget
 							const { selectionStart: start, selectionEnd: end } = field
