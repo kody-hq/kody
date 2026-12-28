@@ -37,7 +37,7 @@ import {
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
-import { isRetryableD1LockError, runD1WithRetry } from '#worker/d1-retry.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	externalPublishResourceLimitMessage,
@@ -1376,10 +1376,7 @@ async function runExternalPublishAttempt(input: {
 									'rebuild',
 									input.uploadedBuild != null,
 								)
-								if (
-									isTransientDurableObjectResetError(error) ||
-									isRetryableD1LockError(error)
-								) {
+								if (isTransientDurableObjectResetError(error)) {
 									throw error
 								}
 								if (input.uploadedBuild && !isUserCodeError(error)) {
@@ -1719,10 +1716,7 @@ async function runExternalPublishAttempt(input: {
 								'rebuild',
 								input.uploadedBuild != null,
 							)
-							if (
-								isTransientDurableObjectResetError(error) ||
-								isRetryableD1LockError(error)
-							) {
+							if (isTransientDurableObjectResetError(error)) {
 								throw error
 							}
 							if (input.uploadedBuild && !isUserCodeError(error)) {
