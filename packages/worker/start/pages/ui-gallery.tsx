@@ -809,7 +809,7 @@ const uiGallerySections: ReadonlyArray<{
 					</details>
 				</GalleryRow>
 				<GalleryRow label="tile strip">
-					<div css={{ height: 300 }}>
+					<div css={{ '& > nav': { height: 'auto' } }}>
 						<OrganizationRail
 							homeHref={workspaceStartPath(galleryWorkspace.username)}
 							data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}

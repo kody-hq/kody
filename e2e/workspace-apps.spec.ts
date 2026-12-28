@@ -302,7 +302,9 @@ test('a stale login page keeps the current account until a new sign-in replaces 
 	const first = await seedE2eUser({ username: 'apps-first-' + id })
 	const second = await seedE2eUser({ username: 'apps-next-' + id })
 	const other = await page.context().newPage()
+	const plain = await page.context().newPage()
 	try {
+		await plain.goto('/login?plain=1&redirectTo=/account')
 		await other.goto('/login?redirectTo=/account')
 		await waitForClientHydration(other)
 		await other.getByLabel('Email').fill(second.email)
@@ -326,25 +328,28 @@ test('a stale login page keeps the current account until a new sign-in replaces 
 		await expect(other.getByTestId('account-username')).toContainText(
 			first.username,
 		)
-		// The server renders the username before the account page finishes
-		// loading. Let it hydrate before replacing this document again.
 		await waitForClientHydration(other)
 		expect(frame.isDetached()).toBe(false)
-		// Plain forms use the document endpoint. The landing page announces
-		// the successful switch even though the form had no client handler.
-		const response = await other.request.post('/login?redirectTo=/account', {
-			form: { email: second.email, password: second.password },
-			headers: { Origin: new URL(other.url()).origin },
-			maxRedirects: 0,
-		})
+		// Submit the plain form as a document navigation. The browser follows
+		// the redirect and the landing page announces the new account.
+		await plain.getByLabel('Email').fill(second.email)
+		await plain.getByLabel('Password', { exact: true }).fill(second.password)
+		const [response] = await Promise.all([
+			plain.waitForResponse(
+				(response) =>
+					response.request().method() === 'POST' &&
+					new URL(response.url()).pathname === '/login',
+			),
+			plain.getByRole('button', { name: 'Sign in', exact: true }).click(),
+		])
 		expect(response.status()).toBe(303)
-		await other.goto(response.headers().location!)
-		await waitForClientHydration(other)
-		await expect(other.getByTestId('account-username')).toContainText(
+		await waitForClientHydration(plain)
+		await expect(plain.getByTestId('account-username')).toContainText(
 			second.username,
 		)
 		await expect.poll(() => frame.isDetached()).toBe(true)
 	} finally {
+		await plain.close()
 		await other.close()
 	}
 })
@@ -945,7 +950,9 @@ test.describe('on a phone', () => {
 				await expect(tabs).toBeHidden()
 				await expect(tiles).toBeHidden()
 				await expect(frame).toBeVisible()
-				await expect(frame).toHaveCSS('width', '390px')
+				// Classic scrollbars reserve part of the viewport on Linux.
+				const pageWidth = await page.evaluate(() => document.body.clientWidth)
+				await expect(frame).toHaveCSS('width', `${pageWidth}px`)
 				await page.getByRole('link', { name: 'Open in browser' }).click()
 				await expect(
 					page.getByText(

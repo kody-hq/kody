@@ -192,13 +192,18 @@ test('gallery video opens the custom view and keeps native fullscreen available'
 	await page.evaluate(() => document.exitFullscreen())
 })
 
-test('gallery rail links home to the personal dashboard while a team is selected', async ({
+test('gallery rail shows every tile and links home to the personal dashboard while a team is selected', async ({
 	page,
 }) => {
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await page.goto('/dev/ui#workspace-switcher')
 	await waitForClientHydration(page)
 	const rail = page.locator('[data-ui-gallery-section="workspace-switcher"]')
+	const tiles = rail.locator('[data-org-tiles]')
+	await expect(tiles).toBeVisible()
+	expect(
+		await tiles.evaluate((list) => list.scrollHeight - list.clientHeight),
+	).toBe(0)
 	await expect(
 		rail.getByRole('link', { name: 'Kody home', exact: true }),
 	).toHaveAttribute('href', '/@gallery-member/-/home')
