@@ -445,10 +445,6 @@ export async function setMcpServerEnabled(input: {
 }
 
 /**
- * Renames a saved server in place. Its id stays, so grants, package
- * credential mappings, OAuth state, and history follow.
- */
-/**
  * Choose what this server publishes on Kody's own /mcp endpoint. Null
  * publishes nothing.
  */
@@ -485,6 +481,10 @@ export async function setMcpServerExposure(input: {
 	return toMetadata({ ...existing, exposure })
 }
 
+/**
+ * Renames a saved server in place. Its id stays, so grants, package
+ * credential mappings, OAuth state, and history follow.
+ */
 export async function renameMcpServer(input: {
 	env: Env
 	userId: OwnerId

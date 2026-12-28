@@ -2,8 +2,8 @@
  * What the hub does with a connected server beyond plain tool calls:
  * prompts, resources, input requests, tasks, events and change notices.
  * It lives outside `hub.ts` so the protocol work can be tested against a
- * real MCP server. Every entry point runs through the host's ready check,
- * which is the same gate a tool call passes.
+ * real MCP server. Every tool call and operation a caller asks for runs
+ * through the host's ready check.
  */
 import {
 	decodeMcpResumeToken,
@@ -1825,7 +1825,7 @@ export class McpHubFeatures {
 	/**
 	 * A remote server posted to the events webhook. Nothing is trusted
 	 * until the signature checks out against a secret this hub issued, and
-	 * the answer is 2xx only once the package handler has run.
+	 * an event is answered 2xx only once the package handlers have run.
 	 */
 	async receiveEventWebhook(input: { serverId: string; request: Request }) {
 		const { serverId } = input
