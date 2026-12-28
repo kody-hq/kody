@@ -373,14 +373,21 @@ export function externalPublishResourceLimitMessage(
  * size. Nothing is built in that step, so building outside Kody cloud is not
  * the way out.
  */
-const uploadedBuildPersistLimitPhrase =
-	'Kody ran out of CPU time or memory while storing this uploaded build'
+const uploadedBuildPersistLimitPattern =
+	/Kody ran out of (?:CPU time or memory|memory|CPU time) while storing this uploaded build/
 
 export function uploadedBuildPersistLimitMessage(input: {
 	/** The failed batch's targets and the bytes uploaded for each. */
 	batch: Array<LargePathHint>
 	distinctBuilds: number
+	kind?: IsolateResourceLimitKind | null
 }) {
+	const resource =
+		input.kind === 'memory'
+			? 'memory'
+			: input.kind === 'cpu'
+				? 'CPU time'
+				: 'CPU time or memory'
 	const largest = [...input.batch].sort((a, b) => b.bytes - a.bytes).slice(0, 6)
 	const remaining = input.batch.length - largest.length
 	const scope =
@@ -390,7 +397,7 @@ export function uploadedBuildPersistLimitMessage(input: {
 				? 'This target hit the limit on its own'
 				: 'One build shared by these targets hit the limit on its own'
 	return [
-		`${uploadedBuildPersistLimitPhrase}, so the publish stopped.`,
+		`Kody ran out of ${resource} while storing this uploaded build (${isolateResourceLimitMetricsNote(input.kind)}), so the publish stopped.`,
 		'Your build was not rebuilt. Finalization still runs on Kody for local and execution context builds.',
 		`${scope} (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
 		input.distinctBuilds === 1
@@ -441,7 +448,7 @@ export function publishComputeLimitMessage(
 export function isPublishComputeLimitMessage(message: string) {
 	return (
 		message.includes(publishComputeLimitPhrase) ||
-		message.includes(uploadedBuildPersistLimitPhrase) ||
+		uploadedBuildPersistLimitPattern.test(message) ||
 		message.includes(
 			'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
 		)
@@ -451,7 +458,7 @@ export function isPublishComputeLimitMessage(message: string) {
 const publishUserComputeLimitLead = new RegExp(
 	`^(?:(?:[\\w$]*Error|Failed while [^:]+|Publish workflow|kody-terminal): )*(?:${[
 		`This publish ${publishComputeLimitPhrase}`,
-		uploadedBuildPersistLimitPhrase,
+		uploadedBuildPersistLimitPattern.source,
 		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
 	].join('|')})`,
 )

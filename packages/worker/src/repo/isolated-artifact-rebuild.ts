@@ -19,6 +19,7 @@ import {
 	isolatedReuseScanLimitMessage,
 	isolatedRunnerResourceLimitAdvice,
 	publishOutsideCloudAdvice,
+	type IsolateResourceLimitKind,
 } from './isolated-runner-limit-message.ts'
 import {
 	outboundTimeoutMs,
@@ -211,7 +212,7 @@ export type IsolatedArtifactRebuildRunner = {
 	 */
 	persistUploaded(
 		request: IsolatedUploadedBuildPersistRequest,
-		limitMessage: string,
+		limitMessage: string | ((kind: IsolateResourceLimitKind) => string),
 	): Promise<IsolatedArtifactRebuildOutcome>
 	/** Stage `sourceFiles` for {@link buildCheck}; returns the staging key. */
 	stage(input: {
@@ -263,7 +264,7 @@ export function createIsolatedArtifactRebuildRunner(
 		call: (
 			stub: IsolatedArtifactRebuildStub,
 		) => Promise<IsolatedArtifactRebuildOutcome>,
-		limitMessage?: string,
+		limitMessage?: string | ((kind: IsolateResourceLimitKind) => string),
 	): Promise<IsolatedArtifactRebuildOutcome> {
 		const stub = throwawayStub(request.userId)
 		try {
@@ -273,8 +274,12 @@ export function createIsolatedArtifactRebuildRunner(
 			if (limitKind !== null) {
 				// Several builds shared the isolate: the caller retries them in
 				// smaller batches, so only a lone build reports the limit.
+				const resolvedLimitMessage =
+					typeof limitMessage === 'function'
+						? limitMessage(limitKind)
+						: limitMessage
 				const message =
-					limitMessage ??
+					resolvedLimitMessage ??
 					`${isolatedRebuildRunnerLimitMessage(limitKind)} ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
