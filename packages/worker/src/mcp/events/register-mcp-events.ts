@@ -12,9 +12,6 @@ import {
 } from '#mcp/call-workspace.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { mcpEventsExtensionFlagKey } from '#universal/feature-flags/registry.ts'
-import { resolveCallerFeatureFlagEvaluations } from '#mcp/capabilities/access-control.ts'
-import { recordMcpEventsClientsFlagExposure } from '#worker/feature-flags/mcp-events-clients-exposure.ts'
 import {
 	mcpEventsListMethod,
 	mcpEventsSubscribeMethod,
@@ -57,7 +54,7 @@ const mcpEventsListResultSchema = z.object({
  * Events profile: the server advertises `events` and clients declare
  * nothing. Kody advertises `events` and serves
  * `events/list|subscribe|unsubscribe` only when the caller is an OAuth
- * principal and the `mcp-events-extension` flag is on for the user.
+ * principal.
  * Otherwise nothing is registered and the methods answer MethodNotFound.
  * See ADR 0087.
  *
@@ -105,27 +102,6 @@ export async function registerMcpEvents(input: {
 			}
 		}
 	}
-	// Dedicated exposure site: do not use resolveCallerFeatureFlags (evaluation
-	// chokepoint) so execute and other non-events clients stay out of cohorts.
-	// Clients no longer declare events support, so the exposure is written
-	// when the client calls an `events/*` method, not on every request.
-	const evaluations = await resolveCallerFeatureFlagEvaluations(
-		input.env,
-		callerContext,
-	)
-	const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
-	if (!evaluation?.enabled) return false
-	const stableUserId = input.callerContext.user.userId
-	let exposure: Promise<void> | null = null
-	const recordExposure = async () => {
-		exposure ??= recordMcpEventsClientsFlagExposure({
-			env: input.env,
-			stableUserId,
-			evaluation,
-		})
-		await exposure
-	}
-
 	const principal: McpEventsPrincipal = {
 		env: input.env,
 		callerContext,
@@ -140,7 +116,6 @@ export async function registerMcpEvents(input: {
 		mcpEventsListMethod,
 		{ params: mcpEventsListParamsSchema, result: mcpEventsListResultSchema },
 		async () => {
-			await recordExposure()
 			const sources = await listMcpEventSources({
 				env: input.env,
 				callerContext,
@@ -157,7 +132,6 @@ export async function registerMcpEvents(input: {
 			result: mcpEventsSubscribeResultSchema.extend({ org: mcpWorkspaceField }),
 		},
 		async (params) => {
-			await recordExposure()
 			try {
 				const result = await subscribeMcpEvent(principal, params)
 				return { ...result, ...mcpCallWorkspaceOutput(callerContext) }
@@ -176,7 +150,6 @@ export async function registerMcpEvents(input: {
 			result: mcpEventsUnsubscribeResultSchema,
 		},
 		async (params) => {
-			await recordExposure()
 			try {
 				return await unsubscribeMcpEvent(principal, params)
 			} catch (error) {

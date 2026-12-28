@@ -12,7 +12,6 @@ export const previewSeedFlagAllowlist = [
 	'demo-indicator',
 	'files-workspace',
 	'kody-chat',
-	'mcp-events-extension',
 	'mcp-tasks',
 	'run-worker-logs',
 	'search-confident-match-detail',

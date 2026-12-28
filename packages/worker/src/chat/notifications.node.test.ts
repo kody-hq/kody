@@ -218,10 +218,6 @@ function setup() {
 	}
 	for (const person of ['alice', 'bob', 'casey'])
 		grant(person, 'listener', 'package:execute')
-	sqlite
-		.prepare(`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
-			VALUES ('mcp-events-extension', ?, 1)`)
-		.run(orgId)
 	return {
 		sqlite,
 		env,
@@ -1259,8 +1255,6 @@ function setPersonalWorkspace(sqlite: DatabaseSync) {
 			"UPDATE users SET personal_org_id = ? WHERE stable_user_id = 'owner'",
 		)
 		.run(orgId)
-	sqlite.exec(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-		SELECT 'mcp-events-extension', id, 1 FROM users WHERE stable_user_id='owner'`)
 }
 
 function setupProfile({ sqlite, grant }: ReturnType<typeof setup>) {

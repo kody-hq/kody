@@ -140,7 +140,6 @@ type MockAccountRow = {
 
 type MockDbOptions = {
 	guestAlias?: { guestId: string; personId: string }
-	mcpEventsEnabled?: boolean
 	// Default profile row fields; the row is absent when emailVerifiedAt is
 	// undefined.
 	emailVerifiedAt?: string | null
@@ -187,14 +186,6 @@ function createMockDb(options: MockDbOptions = {}) {
 				}
 			},
 			async run() {
-				if (
-					options.mcpEventsEnabled &&
-					normalized
-						.trimStart()
-						.startsWith('insert into feature_flag_exposure_rollups')
-				) {
-					return { meta: { changes: 1 } }
-				}
 				// Denials that resolve to a principal are recorded in the audit
 				// log on the way out.
 				if (normalized.startsWith('insert into audit_events')) {
@@ -223,23 +214,6 @@ function createMockDb(options: MockDbOptions = {}) {
 								claimed_into_org_id: alias.personId,
 							}
 						: null
-				}
-				if (
-					options.mcpEventsEnabled &&
-					normalized.includes('from feature_flag_user_overrides')
-				) {
-					return { flag_key: 'mcp-events-extension', enabled: 1 }
-				}
-				if (
-					options.mcpEventsEnabled &&
-					normalized.includes('from feature_flags')
-				) {
-					return {
-						key: 'mcp-events-extension',
-						enabled: 1,
-						rollout_percent: 100,
-						audience: 'everyone',
-					}
 				}
 				const isProfileLookup =
 					normalized.includes('from users') &&
@@ -852,7 +826,6 @@ test('a retained guest grant can discover Events after merging into an account',
 		tokenEnv(mcpToken({ userId: guestId, email: 'guest@guest.kody.invalid' }), {
 			accountByStableId: accountRow(51, 'claimant@example.com', personId),
 			guestAlias: { guestId, personId },
-			mcpEventsEnabled: true,
 		}),
 	)
 	expect(response.status).toBe(200)

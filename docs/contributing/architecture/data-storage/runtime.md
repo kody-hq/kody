@@ -152,10 +152,8 @@ script owns no Durable Object classes.
   `none`). In
   [protocol metrics](../../../../packages/worker/src/mcp/protocol-metrics.ts),
   blob9 is `declared` when that request advertises MCP Events in its client
-  capabilities, otherwise empty. The
-  [client-support readout](../../../../packages/worker/src/feature-flags/mcp-events-client-support-readout.ts)
-  also uses Events RPCs and subscriptions; an empty blob alone does not mean the
-  client lacks support.
+  capabilities, otherwise empty. An empty blob alone does not mean the client
+  lacks support.
 - `EXECUTE_INTERPRETABLE_EVENTS` (Analytics Engine dataset, production/preview
   only; one point per MCP execute-tool module classifying whether it is
   interpretable pure glue for fleet `q`; see

@@ -4,7 +4,6 @@ import {
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { mcpEventsExtensionFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	AuthorizationError,
 	authorizePackageRead,
@@ -16,7 +15,6 @@ import {
 	type ChatNoticeRoom,
 } from '#worker/chat/notice-audience.ts'
 import type { ChatNoticePayload } from '#worker/chat/notification-delivery.ts'
-import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -46,11 +44,7 @@ import {
 } from './subscriptions-repo.ts'
 
 export type McpEventFanOutResult = {
-	status:
-		| 'skipped_not_mcp'
-		| 'no_subscriptions'
-		| 'skipped_flag_off'
-		| 'fanned_out'
+	status: 'skipped_not_mcp' | 'no_subscriptions' | 'fanned_out'
 	delivered: number
 	failed: number
 	/** Subscriptions whose credential or profile can no longer read the source. */
@@ -91,13 +85,13 @@ async function getMcpEventPersonalOrgSubscriber(input: {
 }) {
 	return await input.db
 		.prepare(
-			`SELECT u.id, u.stable_user_id FROM users u
+			`SELECT u.stable_user_id FROM users u
 			   WHERE ${personalOrgIdSql} = ?
 			     AND u.deleting_at IS NULL
 			     AND u.suspended_at IS NULL${andLiveDeletedAtSql('u')}`,
 		)
 		.bind(input.orgId)
-		.first<{ id: number; stable_user_id: string }>()
+		.first<{ stable_user_id: string }>()
 }
 
 /**
@@ -182,20 +176,10 @@ async function* teamDeliveryChunks(
 			return
 		}
 		result.status = 'fanned_out'
-		const flags = new Map<number, Promise<boolean>>()
 		const readAllowed = new Map<string, Promise<Visibility>>()
 		const candidates = page.slice(0, limit)
 		const decisions = await Promise.allSettled(
 			candidates.map(async (candidate) => {
-				const flagUserId = candidate.featureFlagUserId
-				let flag = flags.get(flagUserId)
-				if (!flag) {
-					flag = isFeatureEnabled(db, mcpEventsExtensionFlagKey, flagUserId, {
-						orgId,
-					})
-					flags.set(flagUserId, flag)
-				}
-				if (!(await flag)) return false
 				const key = JSON.stringify([candidate.userId, candidate.profileId])
 				let allowed = readAllowed.get(key)
 				if (!allowed) {
@@ -456,7 +440,7 @@ async function fanOutMcpEvent(
 async function* personalDeliveryChunks(
 	input: McpDelivery & {
 		result: McpEventFanOutResult
-		subscriber: { id: number; stable_user_id: string }
+		subscriber: { stable_user_id: string }
 	},
 ): AsyncGenerator<Array<Recipient>> {
 	const { subscriber, message, now, result } = input
@@ -476,11 +460,6 @@ async function* personalDeliveryChunks(
 		now: now ?? new Date(),
 	})
 	if (subscriptions.length === 0) {
-		return
-	}
-
-	if (!(await isFeatureEnabled(db, mcpEventsExtensionFlagKey, subscriber.id))) {
-		result.status = 'skipped_flag_off'
 		return
 	}
 

@@ -5,6 +5,11 @@
 - **Supersedes in part:** [0059](./0059-mcp-events-extension-behind-flag.md)
   (the client-declaration gate only)
 
+**Update (2026-12-27):** MCP Events graduated from the experiment. The feature
+flag and its delivery check are gone. OAuth and the stateless lane are still
+required, and clients still declare nothing. See the
+[MCP Events guide](../../guides/mcp-events.md) for current behavior.
+
 ## Context
 
 [0059](./0059-mcp-events-extension-behind-flag.md) registered the MCP Events

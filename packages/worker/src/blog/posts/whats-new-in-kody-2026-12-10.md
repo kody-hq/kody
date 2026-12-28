@@ -131,7 +131,7 @@ when you tell us.
 
 **Try it:** Bookmark [status.kody.build](https://status.kody.build).
 
-## Experiments: MCP Events and WebAssembly
+## MCP Events and early access to WebAssembly
 
 **What changed:** MCP Events lets Kody wake your agent when something happens.
 It works with ChatGPT today, and this time we fixed callback delivery and made
@@ -143,11 +143,10 @@ revocable by an admin.
 on are where agents go next, and WebAssembly opens up a lot of what packages can
 do.
 
-**Try it:** MCP Events is an experiment: turn it on at
-[Experiments](https://kody.codes/account/experiments) and read the
-[MCP Events docs](https://kody.codes/docs/mcp-events). WebAssembly in packages
-is in early access for a few orgs, and MCP Tasks is an early pilot, so neither
-is something you can turn on yourself yet.
+**Try it:** MCP Events is now available without an experiment opt-in. Read the
+[MCP Events docs](https://kody.codes/docs/mcp-events) to get started.
+WebAssembly in packages is in early access for a few orgs, and MCP Tasks is an
+early pilot, so neither is something you can turn on yourself yet.
 
 ## Rapid fire
 
