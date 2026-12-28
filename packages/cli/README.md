@@ -445,7 +445,11 @@ request ID when available.
 `package publish --dry-run` measures a depth-one Git pack of HEAD separately
 from the working tree's filtered source, encoded check upload, and generated
 assets. A push can be smaller when the remote already has some objects, or
-larger when it includes history. Publish reads the filtered Git tree.
+larger when it includes history. Publish reads the filtered Git tree. When
+polling a dispatched publish workflow hits transient HTTP 5xx, 408, 429, or
+connection errors, `package publish` retries the read-only poll and, if
+confirmation still fails, checks `packageGet` so an already live commit is
+reported as published rather than a failed write.
 
 `--reset-storage` on mock `dev`, `execute`, or `search` removes the local
 session and, in a package checkout, that package's local state. Stop any process
