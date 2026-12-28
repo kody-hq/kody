@@ -110,6 +110,15 @@ addressing spread over the package app OAuth, consent, hostname and Apps library
 modules. The origin worker serves the shell to MCP hosts and preview frames. The
 same dry run puts the platform and runtime entries about 37 KB above main each.
 
+With main at `d498aa09d`, the origin build measured 38_299_541 bytes. The exact
+OAuth permission checks and guide updates brought the combined build to
+38_313_393 bytes, 13_393 over the limit. The deferred guide catalog now reuses
+the index metadata and checks that both files came from the same revision before
+pairing each body with its visibility settings. The same build measured
+38_274_806 bytes across 2,163 modules, a saving of 38_587 bytes. Lower
+`originTotalServerBytes` to 38_290_000. Startup entry and CPU budgets stay
+unchanged.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

@@ -162,6 +162,140 @@ function isCallerError(reason: string, ...messageParts: Array<string>) {
 		messageParts.every((part) => error.message.includes(part))
 }
 
+async function seedExactConnection(
+	granted: Array<string> | null = ['tasks:read', 'drafts:create'],
+) {
+	const { env, sqlite } = createHarness()
+	const userId = ownerIdFromStored('verified-grant')
+	const scopes = ['tasks:read', 'drafts:create']
+	await seedPlatformConnection(env, userId, 'separate', {
+		app: { allowedScopes: scopes, tokenOptions: { requireExactScopes: true } },
+		scopes,
+	})
+	if (granted)
+		sqlite
+			.prepare(
+				"UPDATE user_integrations SET granted_scopes_json=?, granted_scopes_source='token-response', granted_scopes_checked_at=CURRENT_TIMESTAMP WHERE user_id=? AND name='separate'",
+			)
+			.run(JSON.stringify(granted), userId)
+	return { env, userId, name: 'separate' }
+}
+
+test('disabling sign-in on a standard registration preserves existing access', async () => {
+	const { env, sqlite } = createHarness()
+	const userId = ownerIdFromStored('standard-grant')
+	await seedPlatformConnection(env, userId, 'separate')
+	sqlite.exec('UPDATE platform_oauth_apps SET enabled=0')
+	expect(
+		(await resolveIntegrationAccessToken({ env, userId, name: 'separate' }))
+			?.accessToken,
+	).toBe('stale-access-token')
+})
+
+test('verified refresh retains exactly the prior grant when a renewal omits or reorders its permissions', async () => {
+	for (const response of [{}, { scope: 'drafts:create tasks:read' }]) {
+		const tokens = await seedExactConnection()
+		const endpoint = stubTokenEndpoint({
+			access_token: 'fresh-access',
+			...response,
+		})
+		try {
+			await expect(refreshIntegrationTokens(tokens)).resolves.toMatchObject({
+				refreshed: true,
+			})
+			expect(endpoint).toHaveBeenCalledTimes(1)
+			expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+				'fresh-access',
+			)
+			expect(await resolveIntegrationRefreshToken(tokens)).toBe(
+				'current-refresh-token',
+			)
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	}
+})
+
+test('a missing or changed prior grant stops exact renewal before contacting the provider', async () => {
+	for (const observation of [
+		null,
+		['tasks:read'],
+		['tasks:read', 'drafts:create', 'send'],
+	]) {
+		const tokens = await seedExactConnection(observation)
+		const stored = () =>
+			tokens.env.APP_DB.prepare(
+				'SELECT access_token_encrypted, refresh_token_encrypted FROM user_integrations WHERE user_id=? AND name=?',
+			)
+				.bind(tokens.userId, tokens.name)
+				.first()
+		const before = await stored()
+		const endpoint = stubTokenEndpoint({ access_token: 'ignored' })
+		try {
+			await expect(refreshIntegrationTokens(tokens)).rejects.toSatisfy(
+				isCallerError('provider_rejected', 'exactly'),
+			)
+			expect(endpoint).not.toHaveBeenCalled()
+			await expect(resolveIntegrationAccessToken(tokens)).rejects.toThrow(
+				/current permissions/,
+			)
+			expect(await stored()).toEqual(before)
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	}
+})
+
+test('a changed permission set on refresh keeps both prior tokens and never echoes the new grant', async () => {
+	const tokens = await seedExactConnection()
+	const endpoint = stubTokenEndpoint({
+		access_token: 'private-access',
+		refresh_token: 'private-refresh',
+		scope: 'tasks:read drafts:create private-extra',
+	})
+	try {
+		await expect(refreshIntegrationTokens(tokens)).rejects.toSatisfy(
+			isCallerError('provider_rejected', 'exactly'),
+		)
+		expect(endpoint).toHaveBeenCalledTimes(1)
+		expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+			'stale-access-token',
+		)
+		expect(await resolveIntegrationRefreshToken(tokens)).toBe(
+			'current-refresh-token',
+		)
+		const row = await tokens.env.APP_DB.prepare(
+			'SELECT auth_failed_provider_error,auth_failed_provider_description,token_refresh_lease_id FROM user_integrations WHERE user_id=? AND name=?',
+		)
+			.bind(tokens.userId, tokens.name)
+			.first()
+		expect(row).toMatchObject({ token_refresh_lease_id: null })
+		expect(JSON.stringify(row)).not.toContain('private-')
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('a fresh exact grant never inherits another account’s refresh token', async () => {
+	const tokens = await seedExactConnection()
+	await persistIntegrationTokens({
+		...tokens,
+		accessToken: 'new-account',
+		refreshToken: null,
+		refreshPolicy: 'required',
+		grantedScopes: {
+			scopes: ['tasks:read', 'drafts:create'],
+			source: 'token-response',
+			checkedAt: new Date().toISOString(),
+		},
+		audit: null,
+	})
+	expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+		'new-account',
+	)
+	expect(await resolveIntegrationRefreshToken(tokens)).toBeNull()
+})
+
 test('a configured client uses its separate refresh endpoint and preserves the reusable refresh token', async () => {
 	const { env } = createHarness()
 	const userId = ownerIdFromStored('separate-refresh')

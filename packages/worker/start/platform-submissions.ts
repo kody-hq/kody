@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 
+export const previousGrantNotice =
+	'Your previous authorization may still be active. Check the previous account’s connected apps and remove any old approval for Kody. Removing access may also disconnect this sign-in.'
+
 export type SubmissionScope = {
 	actorKey: string | null
 	orgSlug: string | null

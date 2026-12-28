@@ -20,19 +20,22 @@ async function receiptKey(input: BrowserSubmission) {
 	)
 }
 
-// Use the existing expiring claim ledger. Only a digest, a constant label and
-// timestamps are stored. A skipped credential write cannot leave a receipt.
+// The audit and receipt commit together. Retain only the reminder bit in
+// the label, never the audit id, provider response or account details.
 export async function browserCompletionStatement(
 	db: D1Database,
 	input: BrowserSubmission,
+	warningOutboxId?: string,
 ) {
 	const now = Date.now()
 	return db
 		.prepare(`INSERT INTO oauth_authorization_code_claims
 		 (code_hash, claim_id, state, expires_at, created_at)
-		 SELECT ?, 'browser-saved', 'consumed', ?, ? WHERE changes() > 0`)
+		 SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM org_audit_outbox WHERE id = ?)
+		 THEN 'browser-saved-review' ELSE 'browser-saved' END, 'consumed', ?, ? WHERE changes() > 0`)
 		.bind(
 			await receiptKey(input),
+			warningOutboxId ?? null,
 			new Date(now + 60 * 60 * 1000).toISOString(),
 			new Date(now).toISOString(),
 		)
@@ -44,11 +47,14 @@ export function readBrowserCompletion(
 ) {
 	return runOnD1Primary(async () => {
 		const row = await db
-			.prepare(`SELECT 1 AS saved FROM oauth_authorization_code_claims
-		 WHERE code_hash = ? AND claim_id = 'browser-saved' AND state = 'consumed'
+			.prepare(`SELECT claim_id FROM oauth_authorization_code_claims
+		 WHERE code_hash = ? AND claim_id IN ('browser-saved','browser-saved-review') AND state = 'consumed'
 		   AND expires_at > ?`)
 			.bind(await receiptKey(input), new Date().toISOString())
-			.first<{ saved: number }>()
-		return row?.saved === 1
+			.first<{ claim_id: string }>()
+		return {
+			saved: row !== null,
+			reviewPreviousGrant: row?.claim_id === 'browser-saved-review',
+		}
 	})
 }

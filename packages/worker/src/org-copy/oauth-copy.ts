@@ -409,6 +409,9 @@ export async function prepareOAuthFinalize(
 			.prepare(
 				`UPDATE user_integrations SET access_token_encrypted = ?, refresh_token_encrypted = ?,
 				granted_scopes_json = ?, granted_scopes_source = ?, granted_scopes_checked_at = ?,
+				refresh_rotation_uncertain = (SELECT source.refresh_rotation_uncertain
+					FROM user_integrations AS source WHERE source.id = user_integrations.pending_source_id
+					AND source.user_id = user_integrations.pending_source_org_id AND source.deleted_at IS NULL),
 				refresh_policy = ?, token_refreshed_at = ?, updated_at = ?,
 				pending_source_org_id = NULL, pending_source_id = NULL, pending_source_grant_version = NULL,
 				pending_source_access_revision = NULL

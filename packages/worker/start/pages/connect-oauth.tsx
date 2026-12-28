@@ -22,6 +22,7 @@ import { settleCredentialConnectionResources } from '../connection-resource-sett
 import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
 import {
 	forgetSubmission,
+	previousGrantNotice,
 	type SubmissionScope,
 } from '../platform-submissions.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -867,13 +868,15 @@ export function ConnectOauthRoute({
 					accessTokenSaved: payload.accessTokenSaved === true,
 					refreshTokenSaved: payload.refreshTokenSaved === true,
 					nextSteps: parseConnectOauthNextSteps(payload.nextSteps),
-					statusMessage: [
-						'OAuth tokens saved.',
-						formatScopeGrantNotice(payload.scopeGrant),
-					]
-						.filter(Boolean)
-						.join(' '),
-					statusTone: 'info',
+					statusMessage: payload.reviewPreviousGrant
+						? previousGrantNotice
+						: [
+								'OAuth tokens saved.',
+								formatScopeGrantNotice(payload.scopeGrant),
+							]
+								.filter(Boolean)
+								.join(' '),
+					statusTone: payload.reviewPreviousGrant ? 'warn' : 'info',
 					currentStep: 'success',
 				})
 			} catch (error) {

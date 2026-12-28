@@ -540,6 +540,15 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		ok: false,
 		code: 'lease_ended',
 		normalCompletion: true,
+		leaseRun: {
+			rowMissing: false,
+			outcome: 'succeeded',
+			cancelReason: null,
+			failureReason: null,
+			endedAt: expect.any(String),
+			deadline: expect.any(String),
+			msSinceEndedAt: expect.any(Number),
+		},
 		owner: {
 			runId: 'run_a',
 			requesterId: 'user_requester',
@@ -1274,6 +1283,16 @@ test('a queued run waits for reconnect and expires on the alarm', async () => {
 		await instance.alarm()
 	})
 	expect(await stub.listQueued()).toEqual([])
+	expect(consoleInfo).toHaveBeenCalledWith({
+		event: 'execution_context_run_terminal',
+		runId: 'run_queued',
+		executionContextId: ecid,
+		outcome: 'expired',
+		failureReason: 'queue_expired',
+		cancelReason: null,
+		endedAt: expect.any(String),
+		deadline: null,
+	})
 })
 
 test.each(['3.43.9', undefined, '9.unknown.0'])(
@@ -1824,7 +1843,36 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 	})
 	await next('run.result.ack')
 	await commit('run_cancelled')
-	await stub.cancel({ runId: 'run_cancelled', reason: 'caller_cancelled' })
+	await runInDurableObject(stub, async (instance) => {
+		await instance.cancel({
+			runId: 'run_cancelled',
+			reason: 'caller_cancelled',
+		})
+		await instance.cancel({
+			runId: 'run_cancelled',
+			reason: 'caller_cancelled',
+		})
+		expect(
+			consoleInfo.mock.calls
+				.map(([value]) => value)
+				.filter(
+					(value) =>
+						value?.event === 'execution_context_run_terminal' &&
+						value.runId === 'run_cancelled',
+				),
+		).toEqual([
+			{
+				event: 'execution_context_run_terminal',
+				runId: 'run_cancelled',
+				executionContextId: ecid,
+				outcome: 'cancelled',
+				cancelReason: 'caller_cancelled',
+				failureReason: 'caller_cancelled',
+				endedAt: expect.any(String),
+				deadline: expect.any(String),
+			},
+		])
+	})
 	await commit('run_expired')
 	await commit('run_lost')
 	// With the daemon still connected a late alarm cancels; gone, it is lost.
@@ -1846,12 +1894,24 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 	const method = 'POST'
 	const pathAndQuery = '/v1/capability-proxy'
 	const bodySha256 = await sha256Base64Url(body)
-	for (const [runId, normalCompletion] of [
-		['run_failed', true],
-		['run_cancelled', false],
-		['run_expired', false],
-		['run_lost', false],
-		['run_missing', false],
+	for (const [
+		runId,
+		normalCompletion,
+		outcome,
+		failureReason,
+		cancelReason,
+	] of [
+		['run_failed', true, 'failed', 'run_error', null],
+		[
+			'run_cancelled',
+			false,
+			'cancelled',
+			'caller_cancelled',
+			'caller_cancelled',
+		],
+		['run_expired', false, 'committed', null, null],
+		['run_lost', false, 'lost', 'execution_context_lost', null],
+		['run_missing', false, null, null, null],
 	] as const) {
 		const signature = await signEcpHttpRequest({
 			ec: ecid,
@@ -1872,6 +1932,17 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			ok: false,
 			code: 'lease_ended',
 			normalCompletion,
+			leaseRun: {
+				rowMissing: outcome === null,
+				outcome,
+				failureReason,
+				cancelReason,
+				endedAt:
+					!outcome || outcome === 'committed' ? null : expect.any(String),
+				deadline: outcome ? expect.any(String) : null,
+				msSinceEndedAt:
+					!outcome || outcome === 'committed' ? null : expect.any(Number),
+			},
 			...(runId === 'run_missing'
 				? {}
 				: {
@@ -2527,21 +2598,23 @@ test('dispatching a run that is already committed leaves the live run alone', as
 }, 60_000)
 
 test.each(['aborted', 'rejected'])(
-	'a %s offer can redispatch and commit',
+	'a %s offer can redispatch and commit without carrying over its end time',
 	async (state) => {
 		const ecid = `ec_retry_${state}`
 		const runId = `run_retry_${state}`
-		const { stub, next, send } = await connect(ecid)
+		const { stub, next, send, key } = await connect(ecid)
+		const previousEndedAt = Date.now() - 1_000
 		await runInDurableObject(stub, async (_instance, ctx) => {
 			ctx.storage.sql.exec(
-				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at, ended_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				runId,
 				state,
 				JSON.stringify(lease(ecid, runId)),
 				Date.now() + 60_000,
 				Date.now() + 30_000,
-				Date.now(),
+				previousEndedAt,
+				previousEndedAt,
 			)
 		})
 		const dispatching = stub.dispatch({
@@ -2554,15 +2627,53 @@ test.each(['aborted', 'rejected'])(
 		await send('run.accept', { runId }, { re: request.seq })
 		expect(await dispatching).toEqual({ outcome: 'committed' })
 		await next('run.commit')
+		const deadline = Date.now() - 1
 		await runInDurableObject(stub, async (_instance, ctx) => {
 			expect(
 				ctx.storage.sql
-					.exec<{ state: string }>(
-						'SELECT state FROM runs WHERE run_id = ?',
+					.exec<{ state: string; ended_at: number | null }>(
+						'SELECT state, ended_at FROM runs WHERE run_id = ?',
 						runId,
 					)
-					.one().state,
-			).toBe('committed')
+					.one(),
+			).toEqual({ state: 'committed', ended_at: null })
+
+			// Simulate a stale timestamp persisted before the redispatch fix.
+			ctx.storage.sql.exec(
+				'UPDATE runs SET deadline = ?, ended_at = ? WHERE run_id = ?',
+				deadline,
+				previousEndedAt,
+				runId,
+			)
+		})
+		const body = '{"path":"kody.search"}'
+		const method = 'POST'
+		const pathAndQuery = '/v1/capability-proxy'
+		const signature = await signEcpHttpRequest({
+			ec: ecid,
+			method,
+			pathAndQuery,
+			body,
+			privateKey: key,
+		})
+		expect(
+			await stub.authorizeRunCall({
+				runId,
+				signature,
+				method,
+				pathAndQuery,
+				bodySha256: await sha256Base64Url(body),
+			}),
+		).toMatchObject({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion: false,
+			leaseRun: {
+				outcome: 'committed',
+				endedAt: null,
+				deadline: new Date(deadline).toISOString(),
+				msSinceEndedAt: null,
+			},
 		})
 	},
 )
