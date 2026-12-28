@@ -65,6 +65,7 @@ const {
 } = require('./machine-menu.cjs')
 const {
 	appOrigin: productionOrigin,
+	browserSections,
 	isBrowserAppLaunch,
 	isExternalUrl,
 	isNavigationUrl,
@@ -140,6 +141,39 @@ function isCurrentAppUrl(value) {
 		return false
 	}
 }
+function openSitePage(value, universalLink = false) {
+	if (process.platform !== 'darwin' || !isCurrentAppUrl(value)) return false
+	const url = new URL(value)
+	if (
+		url.username ||
+		url.password ||
+		!browserSections.includes(url.pathname.split('/')[1])
+	)
+		return false
+	void launchSitePage(url.href, universalLink).catch((error) =>
+		dialog.showErrorBox('Could not open link', error.message),
+	)
+	return true
+}
+async function launchSitePage(url, universalLink) {
+	if (!app.isReady()) await app.whenReady()
+	try {
+		await openInBrowser(url, {
+			app,
+			shell,
+			allowSystemFallback: !universalLink,
+		})
+	} catch {
+		const { response } = await dialog.showMessageBox({
+			type: 'error',
+			message: 'Could not open this link in your browser',
+			detail: url,
+			buttons: ['Copy link', 'Cancel'],
+			cancelId: 1,
+		})
+		if (response === 0) clipboard.writeText(url)
+	}
+}
 const windows = new Map()
 let lastWindow
 let windowOpening
@@ -156,7 +190,12 @@ function navigationFor(event) {
 ipcMain.on('kody:navigation-initial-state', (event) => {
 	const window = BrowserWindow.fromWebContents(event.sender)
 	const navigation = windows.get(window)?.navigation
-	event.returnValue = navigation?.accepts(event) ? navigation.snapshot() : null
+	event.returnValue = navigation?.accepts(event)
+		? {
+				...navigation.snapshot(),
+				...(process.platform === 'darwin' ? { browserSections } : {}),
+			}
+		: null
 })
 let architecture
 function architectureState() {
@@ -1123,21 +1162,19 @@ async function createWindow(path = '/account', hidden = false) {
 					dialog.showErrorBox('Could not open link', error.message),
 				)
 	}
-	window.webContents.on('will-navigate', (event, url) => {
-		if (!isCurrentAppUrl(url) && !isNavigationUrl(url)) {
+	function guard(event, url) {
+		// Hosted apps redirect to their own origin inside the sandboxed frame.
+		if (event.isMainFrame === false) return
+		if (openSitePage(url)) event.preventDefault()
+		else if (!isCurrentAppUrl(url) && !isNavigationUrl(url)) {
 			event.preventDefault()
 			external(url)
 		}
-	})
-	window.webContents.on('will-redirect', (event, url) => {
-		// Redirects inside a sandboxed app stay in its frame.
-		if (!event.isMainFrame) return
-		if (!isCurrentAppUrl(url) && !isNavigationUrl(url)) {
-			event.preventDefault()
-			external(url)
-		}
-	})
+	}
+	window.webContents.on('will-navigate', guard)
+	window.webContents.on('will-redirect', guard)
 	window.webContents.setWindowOpenHandler(({ url }) => {
+		if (openSitePage(url)) return { action: 'deny' }
 		if (isBrowserAppLaunch(url, appOrigin)) {
 			void openInBrowser(url, { app, shell }).catch((error) =>
 				dialog.showErrorBox('Could not open app in browser', error.message),
@@ -1222,7 +1259,11 @@ else {
 		if (type === browsingWebActivity) event.preventDefault()
 	})
 	app.on('continue-activity', (event, type, _userInfo, details) => {
-		if (type === browsingWebActivity && appLinks.receive(details?.webpageURL))
+		if (
+			type === browsingWebActivity &&
+			(openSitePage(details?.webpageURL, true) ||
+				appLinks.receive(details?.webpageURL))
+		)
 			event.preventDefault()
 	})
 	let pendingPackageAppLinks = []

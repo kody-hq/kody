@@ -48,6 +48,7 @@ export const adminWorkflowStoppedAttemptsCloseCapability =
 							surface: 'workflow',
 							status: 'running',
 							workflowId: args.workflow_id,
+							includeChildRuns: true,
 						},
 						limit: 100,
 					})

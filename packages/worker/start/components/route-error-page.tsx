@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useHomeHref } from './use-home-href.ts'
 import { Button } from './button.tsx'
 import { useLocation, useParams } from '@tanstack/react-router'
 import { buildPermissionDeniedErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
@@ -14,7 +15,6 @@ import {
 	illustratedErrorHeadingCss,
 	illustratedErrorPageCss,
 } from '#client/illustrated-error-page.ts'
-import { routes } from '#universal/routes.ts'
 import { InternalErrorPage } from './internal-error-page.tsx'
 
 /** Route boundary: expected permission denials get a 403 explainer. */
@@ -46,6 +46,7 @@ function PermissionDeniedPage({
 	permission: string | null
 	orgSlug: string | null
 }) {
+	const homeHref = useHomeHref()
 	const path = useLocation({ select: (location) => location.pathname })
 	return (
 		<section data-testid="permission-denied-page" css={illustratedErrorPageCss}>
@@ -77,7 +78,7 @@ function PermissionDeniedPage({
 						</Button>
 					)
 				) : null}
-				<Button href={routes.home.href()} variant="secondary">
+				<Button href={homeHref} variant="secondary">
 					Go home
 				</Button>
 			</nav>

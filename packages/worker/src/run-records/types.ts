@@ -279,7 +279,12 @@ export type RunRecordLogInput =
 	  }
 
 export type RunRecordFilter = {
-	omitChildRuns?: boolean
+	/**
+	 * A run sent to an execution context has a child record beside its own.
+	 * Lists and summaries count the fire once, so only readers of raw rows ask
+	 * for children.
+	 */
+	includeChildRuns?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null

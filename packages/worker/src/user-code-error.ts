@@ -18,3 +18,16 @@ export function isUserCodeError(error: unknown) {
 		(entry) => entry instanceof UserCodeError,
 	)
 }
+
+/**
+ * Durable Object RPC rebuilds a thrown UserCodeError as a plain Error that
+ * keeps only its `name`. Only the outer error counts: a platform failure that
+ * wraps one stays a platform failure.
+ */
+export function restoreUserCodeError(error: unknown) {
+	return error instanceof Error &&
+		!(error instanceof UserCodeError) &&
+		error.name === 'UserCodeError'
+		? new UserCodeError(error.message, { cause: error })
+		: error
+}

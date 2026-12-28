@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useHomeHref } from './use-home-href.ts'
 import { Button } from './button.tsx'
 import { PublicPackageSecurityAuditSection } from './package-security-audit-report.tsx'
 import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
@@ -41,6 +42,7 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 		packageAppHref,
 		securityAudit,
 	} = props
+	const homeHref = useHomeHref()
 	const packageHref = routes.communityPackage.href({ username, kodyId })
 	const sharingDocsHref = routes.docDetail.href({ slug: 'package-sharing' })
 	const requestMessage = [
@@ -94,7 +96,7 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 				<Button href={sharingDocsHref} variant="primary">
 					How sharing works
 				</Button>
-				<Button href={routes.home.href()} variant="secondary">
+				<Button href={homeHref} variant="secondary">
 					Go home
 				</Button>
 			</nav>

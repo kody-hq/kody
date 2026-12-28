@@ -8,4 +8,5 @@ export const publishOutsideCloudAdvice =
 	'execution context with `--context <name>`. Kody serves that build as is ' +
 	'and does not build it again, so these limits do not apply to it. ' +
 	`Guide: ${executionContextPublishDocsUrl}. ` +
-	'`kody dev check --build local` runs the same build on your machine before you publish.'
+	'`kody dev check --build local` validates that local-build publish path ' +
+	'(local build plus Kody online checks, skipping the cloud rebuild) before you publish.'

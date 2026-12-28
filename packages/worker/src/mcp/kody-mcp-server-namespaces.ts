@@ -63,9 +63,8 @@ type Operate = (operation: Record<string, unknown>) => Promise<unknown>
 type ResumeOptions = { resume?: unknown; responses?: unknown } | undefined
 
 /**
- * The worker-side twin of `kodyMcpServerNamespacesSource`. Workers cannot
- * evaluate source text, so it is spelled out here; a test runs both and
- * compares what they send.
+ * The worker-side implementation of the same operations as
+ * `kodyMcpServerNamespacesSource`.
  */
 export function createKodyMcpServerNamespaces(operate: Operate) {
 	const resume = (options: ResumeOptions) => ({

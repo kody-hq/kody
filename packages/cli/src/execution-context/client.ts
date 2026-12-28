@@ -29,6 +29,7 @@ function throwUnreachableApi(apiUrl: string, error: unknown): never {
 				origin: new URL(apiUrl).origin,
 				error,
 			}),
+			{ cause: error },
 		),
 		{ sent: requestSentStatus(error) },
 	)

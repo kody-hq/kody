@@ -62,6 +62,7 @@ import {
 	assertNodeEngine,
 	localExecuteNodeEngine,
 } from './node-engine.js'
+import { configureDefaultAutoSelectFamilyAttemptTimeout } from './network-error.js'
 import {
 	isPackageCollaboratorAction,
 	packageCollaboratorUsage,
@@ -442,6 +443,7 @@ export async function runCli(
 		isTTY?: boolean
 	} = {},
 ): Promise<number> {
+	configureDefaultAutoSelectFamilyAttemptTimeout()
 	const write = io.stdout ?? writeStdout
 	const writeErr = io.stderr ?? ((text: string) => process.stderr.write(text))
 	// Best-effort: upgrade stale git helper pins (major-only / ephemeral /
@@ -2089,7 +2091,7 @@ async function dispatch(
 					...(offline
 						? {}
 						: {
-								runPublishChecks: async (tree) => {
+								runPublishChecks: async (tree, options) => {
 									const [
 										{ formatOpenApiHttpDebugLine },
 										{ parsePackageCheckResult, PublishChecksAuthError },
@@ -2123,6 +2125,9 @@ async function dispatch(
 										return parsePackageCheckResult(
 											await runDurablePackageCheck({
 												tree,
+												...(options?.skipArtifactBuild
+													? { skipArtifactBuild: true }
+													: {}),
 												token,
 												apiUrl: prodApiUrl,
 												...(org ? { org } : {}),

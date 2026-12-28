@@ -15,7 +15,8 @@ Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
   OAuth client registrations and tokens in DO SQLite. RPCs: `addServer`,
   `reconnectServer`, `refreshServer`, `removeServer`,
   `setPreRegisteredOAuthClient`, `readPendingAuthorization`,
-  `handleOAuthCallback`, `getSnapshot`, `callTool`, `purgeForAccountDeletion`.
+  `handleOAuthCallback`, `getSnapshot`, `callTool`, `operate`, `readInputUrl`,
+  `receiveEventWebhook`, `reconcilePackageWatches`, `purgeForAccountDeletion`.
   Add, reconnect, refresh, remove, OAuth client changes, callbacks and
   transferred-server connects serialize per server (each can replace the SDK
   connection). Refreshing an unknown server returns `disconnected` with
@@ -170,19 +171,18 @@ verify revocation separately.
    [pre-registered OAuth client](#pre-registered-oauth-clients); without one
    connect fails and Status says so. The connection parks in `authenticating`
    with the provider URL in the hub's SQL.
-3. **The provider URL never leaves the hub client;** callers get
-   `authorizationPending`. Every `authUrl` (account UI, `mcpServerAdd` /
-   `mcpServerList` / `mcpServerReconnect`) is the consent page
-   `/@<slug>/-/mcp-servers/:serverId/authorize`
-   (`app/handlers/org-mcp-server-authorize.ts`), requiring a signed-in org
-   member with `integration:write`. It reads `readPendingAuthorization` and
+3. Callers get `authorizationPending`. Every `authUrl` (account UI,
+   `mcpServerAdd` / `mcpServerList` / `mcpServerReconnect`) points to the
+   [consent page](../../../packages/worker/src/app/handlers/org-mcp-server-authorize.ts)
+   at `/@<slug>/-/mcp-servers/:serverId/authorize`, which requires a signed-in
+   org member with `integration:write`. It reads `readPendingAuthorization` and
    shows server name, authorization-server host and client mode
    (`pre-registered` when `client_id` is the configured client, else `cimd` or
    `dcr`). Continue posts a form token (HMAC over person, org, server and
    pending URL, `mcp-client/authorize-consent.ts`; reconnect retires older
    forms). Cross-origin protection, CSP no-framing and `form-action 'self'`
-   apply, so the page fetches, receives the URL as JSON and navigates via a
-   `rel="noreferrer"` link (providers checking Referer never see Kody's).
+   apply, so the page fetches, receives the provider URL as JSON and navigates
+   via a `rel="noreferrer"` link (providers checking Referer never see Kody's).
 4. **Callback:** authenticate the session cookie and pick the hub from `state`
    (`<nonce>.<serverId>`): the owning org's hub when the person can bind to it
    with `integration:write`, else the session org's (the URL has no slug). The
@@ -309,27 +309,33 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 
 ## Capability synthesis and invocation
 
-- **Registry:** `getCapabilityRegistryForContext` loads usable enabled servers
-  from D1 (`any`, or `packages` including `storageContext.packageId`) plus hub
-  snapshots; `synthesizeMcpServerToolDomain`
-  (`mcp/capabilities/mcp-server/index.ts`) builds domain `mcp:<server-name>`
-  with `mcp:<server-name>:<tool>` capabilities, `source: 'mcp-server'`. Unscoped
-  `search({ query })` ranks the **server** (name, description, instructions) as
-  an `mcp-server` entity; list tools via
-  `search({ entity: "mcp-server:<name>" })` or
-  `search({ domain: "mcp:<name>" })`.
-- **Execute:** only `kody.mcp["<server-name>"].$tools.<tool>(input)`, never flat
-  `kody.*`; search detail returns the accessor. A tool missing from the saved
-  list triggers one re-read (connected servers only), then fails with the
-  refreshed list. The older direct call
+- **Registry:** `getCapabilityRegistryForContext` loads the bound org's enabled
+  servers from D1, including package-locked servers, plus hub snapshots.
+  `synthesizeMcpServerToolDomain` (`mcp/capabilities/mcp-server/index.ts`)
+  builds domain `mcp:<server-name>` with `mcp:<server-name>:<tool>`
+  capabilities, `source: 'mcp-server'`. A ready server with prompts, resources,
+  or templates can have a domain even without tools. Unscoped
+  `search({ query })` ranks servers as `mcp-server` entities. Open
+  `search({ entity: "mcp-server:<name>" })` for the catalog, or list
+  `search({ domain: "mcp:<name>" })` for tool capabilities.
+- **Discovery and runtime:** Search and `metaListCapabilities`
+  [filter tool capabilities and catalog-only domains by visible server ID](../../../packages/worker/src/mcp/capabilities/access-control.ts#L522-L560).
+  Execute retains the capabilities so an imported package can dispatch under its
+  own grant. The
+  [credential resolver checks the grant at call time](../../../packages/worker/src/credentials/mcp-resolver.ts#L35-L47).
+- **Execute:** Use `kody.mcp["<server-name>"].$tools.<tool>(input)`; search
+  detail returns the accessor. On a connected server, a call to a tool missing
+  from the saved list can trigger a refresh. If the tool is still missing, the
+  error lists the available tools. The direct call
   `kody.mcp["<server-name>"].<tool>(input)` is still accepted. Remove when:
   codemod `0023-mcp-tools-namespace` scans report no saved package calling a
   tool directly.
 - **Package-local CLI hops** send `{ packageBinding }` so the call acts as that
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →
-  `MCPClientManager.callTool` → remote. The door writes one `mcp.call` org audit
-  row (tool, server, outcome, error class, duration; no arguments or results);
+  `McpHubFeatures` → the connection's SDK client on 2026-07-28, or
+  `MCPClientManager.callTool` on 2025 → remote. The door writes one `mcp.call`
+  org audit row (method, tool, server, outcome, error class, duration);
   `credential.resolve` stays the connection decision. Results needing protocol
   content upstream (non-text blocks) use `__mcpContent` / companion markers;
   structured content and `isError` are kept
@@ -339,12 +345,16 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 
 ## Beyond tool calls (2026-07-28)
 
-`McpHubFeatures` (`mcp-client/hub-features.ts`) holds everything the hub does
-with a connected server besides a plain tool call. Each call goes through the
-credential door's `operate`, so usage mode, package grants and the audit row
-(`method` such as `prompts/get`; no arguments, contents or URLs) match tools. A
-connection with a saved tool limit is tools-only, and task or resume follow-ups
-pass the limit of the tool that started them.
+`McpHubFeatures` (`mcp-client/hub-features.ts`) handles operations beyond a
+plain tool call. Both paths resolve the same connection through
+`connectMcpServer`. `runMcpServerOperation` uses the credential door's `operate`
+rather than plain `callTool`. Both use the same usage mode and package grant
+checks and write an audit row. The
+[audit writer](../../../packages/worker/src/credentials/mcp-call-audit.ts)
+records the allowlisted method (such as `prompts/get`), redacts unknown methods,
+and omits `toolName` when absent. It does not store arguments, results, or error
+messages. A connection with a saved tool limit is tools-only, and task or resume
+follow-ups pass the limit of the tool that started them.
 
 ### Publishing on Kody's own `/mcp`
 
@@ -365,11 +375,13 @@ and `api`.
   where the caller can answer it.
 - **Not published:** a disabled server, a server limited to packages, a
   connection with a tool limit, and a server that is not connected.
-- **Setting it:** `mcpServerSetExposure` or the server's page; both need
-  `integration:write` and write a `credential.details_updated` audit row.
+- **Setting it:** The server's page calls the same
+  [`mcpServerSetExposure` capability](../../../packages/worker/src/mcp/capabilities/mcp-servers/mcp-server-set-exposure.ts#L40-L55),
+  which checks `integration:write` on that server. The
+  [settings service writes a `credential.details_updated` audit row when exposure changes](../../../packages/worker/src/mcp-client/settings-service.ts#L475-L484).
 
-- **Accessor namespaces** on `kody.mcp["<server-name>"]`: `$prompts`,
-  `$resources`, `$changes`, `$tasks`, `$events`
+- **Accessor namespaces** in execute on `kody.mcp["<server-name>"]`: `$tools`,
+  `$prompts`, `$resources`, `$changes`, `$tasks`, `$events`
   ([usage](../../use/mcp-client-servers.md#prompts-resources-tasks-and-events)).
   Tool names are slugged to word characters, so `$` cannot collide.
 - **Snapshots and search:** snapshots carry prompts, the first 200 resources and
@@ -377,36 +389,45 @@ and `api`.
   their own sections; they are ranking keywords, not capability rows.
 - **Input requests:** a call that needs input returns a `__mcpCall` envelope
   with `status: 'input_required'`, `requests` and an opaque `resume`. On a
-  2026-07-28 server the token wraps the server's `requestState`, so the hub
-  stores nothing. On a 2025 server the hub answers `elicitation/create` by
-  parking the open call in memory for five minutes; a late resume returns
-  `expired`. Form requests are answered by the caller. URL requests point at
-  `/@<slug>/-/mcp-servers/:serverId/input/:id`, which needs `integration:use`;
-  the provider URL stays in hub storage for 30 minutes. Sampling and roots are
-  not advertised, and an embedded request for either fails the call.
+  2026-07-28 server the token wraps the server's `requestState` without storing
+  that state in the hub. On a 2025 server the hub answers `elicitation/create`
+  by parking the open call in memory for five minutes; a late resume returns
+  `expired`. Form requests are answered by the caller. The
+  [URL-mode `url` field](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)
+  points at `/@<slug>/-/mcp-servers/:serverId/input/:id`, whose
+  [loader](../../../packages/worker/src/app/handlers/org-mcp-server-input.ts)
+  requires sign-in and `integration:use` on the saved server and returns only
+  HTTP(S) targets. The hub stores the provider URL with a 30-minute expiry; it
+  is removed on resume or on a read after expiry. Sampling and roots are not
+  advertised, and an embedded request for either fails the call.
 - **Tasks:** when a tool returns a task, the hub polls for 20 seconds, then
   returns `status: 'working'` with a handle. The hub stores one row per task
   (id, tool, caller scope, registration, expiry) and no results. A handle
-  answers only the caller scope that started it.
+  answers only the caller scope that started it
+  ([test](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)).
 - **Events:** `$events.poll` is a one-shot poll. Packages subscribe with
   `mcp.server.event`; the hub asks the server for webhook delivery and falls
   back to polling on the alarm. `POST /webhooks/mcp-events/:ownerId/:serverId`
-  passes the post to the hub, which accepts it only when it carries a Standard
-  Webhooks signature made with a secret that hub issued (sealed at rest).
-- **Change notices:** while awake, the hub opens `subscriptions/listen` (2025
-  servers: list-changed handlers and `resources/subscribe`). A listen stream has
-  no replay, so the hub also compares hash-only fingerprints of each list and
-  each watched resource on every wake and writes differences to a durable
-  per-server change log (500 rows, 7 days). The stream closes after 30 idle
-  seconds and is never used to keep the hub alive.
+  [returns 404](../../../packages/worker/src/app/handlers/mcp-event-webhook.ts)
+  for a missing or disabled saved server. Otherwise it forwards the POST to the
+  hub, which
+  [verifies the Standard Webhooks signature](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)
+  with a hub-issued secret, sealed at rest, before dispatching the event.
+- **Change notices:** on a resource watch, `$changes.poll` or alarm wake, the
+  hub opens `subscriptions/listen` (2025 servers: list-changed handlers and
+  `resources/subscribe`). A listen stream has no replay, so the hub also
+  compares hash-only fingerprints of each list on snapshot reads,
+  `$changes.poll` and alarm wakes (watched resources on the last two) and writes
+  differences to a durable per-server change log (500 rows, 7 days). The stream
+  closes after 30 idle seconds and is never used to keep the hub alive.
 - **Alarm:** set only while a package subscription or an unexpired watch exists,
   from 60 seconds backing off to 5 minutes. It re-lists, compares, polls event
   subscriptions and delivers through the package subscription invoke path, with
   its metering and limits.
-- **Telemetry:** `recordMcpClientEvent` counts negotiated era, calls by method
-  and outcome, input rounds and expiries, task lifecycle, event polls,
-  deliveries, gaps and signature failures, listen opens and closes, change
-  notices by kind and source, alarm wakes and remote calls per wake.
+- **Telemetry:** `recordMcpClientEvent` counts input rounds, URL page opens and
+  expiries, task lifecycle, event polls, deliveries, gaps, webhook subscriptions
+  and signature failures, listen opens and closes, change notices by kind and
+  source, alarm wakes and remote calls per wake.
 - **Lifecycle:** re-adding a server changes its registration id, which
   invalidates resume tokens, task handles, watches and the change log. Removal
   and account deletion delete all of it. None of it is transferred.

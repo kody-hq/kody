@@ -10,8 +10,8 @@ import { Field } from './field.tsx'
 import { Select } from './input.tsx'
 
 /**
- * Asks which org a fork goes into when the viewer can fork into more than
- * one. Escape and an outside click cancel, and closing returns focus to the
+ * Confirms the fork destination when several are available or the linked
+ * workspace is unavailable. Escape and an outside click cancel, and closing returns focus to the
  * Fork button.
  */
 export function ForkTargetDialog(props: {
@@ -25,7 +25,11 @@ export function ForkTargetDialog(props: {
 			onClose={props.onDismiss}
 			dismissOnOutsideClick
 			title="Fork into"
-			description="The fork runs and bills in the workspace you pick."
+			description={
+				props.choice.unavailableOrg
+					? `You can’t fork into @${props.choice.unavailableOrg} with this account. Choose another workspace or cancel and switch accounts.`
+					: 'The fork runs and bills in the workspace you pick.'
+			}
 			data-testid="fork-target-dialog"
 		>
 			<ForkTargetForm {...props} />
@@ -57,7 +61,9 @@ function ForkTargetForm(props: {
 				>
 					{props.choice.owners.map((owner) => (
 						<option key={owner.slug} value={owner.slug}>
-							{installOrgOptionLabel(owner)}
+							{owner.personal && props.choice.unavailableOrg
+								? `Personal workspace (@${owner.slug})`
+								: installOrgOptionLabel(owner)}
 						</option>
 					))}
 				</Select>

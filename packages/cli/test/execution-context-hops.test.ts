@@ -418,3 +418,109 @@ test('hop recordings attribute time outside the session and inside storage dispa
 	assert.equal(sample?.storageInventoryRetryCount, 2)
 	assert.equal(sample?.storageInventoryBackoffMs, 450)
 })
+
+test('runScopedFetch retries once on a pre-send connect timeout and does not retry unknown-sent or aborted errors', async () => {
+	const { ConnectTimeoutError } = await import('../src/network-error.js')
+	const { privateKeyJwk } = await generateContextKey()
+	const privateKey = await importContextKey(privateKeyJwk)
+
+	// 1. Pre-send connect timeout on package-graph retries once and succeeds.
+	let graphAttempts = 0
+	const graphScoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_retry_ok',
+		privateKey,
+		fetchFn: async () => {
+			graphAttempts += 1
+			if (graphAttempts === 1) {
+				throw new ConnectTimeoutError(
+					10_000,
+					'/v1/local-execute/package-graph',
+					[
+						{ address: '192.0.2.1', family: 4 },
+						{ address: '2001:db8::1', family: 6 },
+					],
+				)
+			}
+			return new Response(JSON.stringify({ modules: [] }), { status: 200 })
+		},
+	})
+	const graphRes = await graphScoped(
+		'https://api.example/v1/local-execute/package-graph',
+		{ method: 'POST', body: '{}' },
+	)
+	assert.equal(graphRes.status, 200)
+	assert.equal(graphAttempts, 2)
+
+	// 2. Stops after one retry when the second connect also times out.
+	let doubleTimeoutAttempts = 0
+	const doubleTimeoutScoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_retry_twice',
+		privateKey,
+		fetchFn: async () => {
+			doubleTimeoutAttempts += 1
+			throw new ConnectTimeoutError(10_000, '/v1/capability-proxy/call')
+		},
+	})
+	await assert.rejects(
+		() =>
+			doubleTimeoutScoped('https://api.example/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}),
+		/did not connect within 10000ms/,
+	)
+	assert.equal(doubleTimeoutAttempts, 2)
+
+	// 3. Unknown-sent socket failure is never retried.
+	let socketAttempts = 0
+	const socketScoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_no_retry_unknown',
+		privateKey,
+		fetchFn: async () => {
+			socketAttempts += 1
+			throw new TypeError('fetch failed', {
+				cause: Object.assign(new Error('socket'), { code: 'UND_ERR_SOCKET' }),
+			})
+		},
+	})
+	await assert.rejects(
+		() =>
+			socketScoped('https://api.example/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}),
+		/UND_ERR_SOCKET/,
+	)
+	assert.equal(socketAttempts, 1)
+
+	// 4. Aborted run does not retry a connect timeout.
+	const abortController = new AbortController()
+	let abortedAttempts = 0
+	const abortedScoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_no_retry_aborted',
+		privateKey,
+		signal: abortController.signal,
+		fetchFn: async () => {
+			abortedAttempts += 1
+			abortController.abort()
+			throw new ConnectTimeoutError(10_000, '/v1/capability-proxy/call')
+		},
+	})
+	await assert.rejects(
+		() =>
+			abortedScoped('https://api.example/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}),
+		/did not connect within 10000ms/,
+	)
+	assert.equal(abortedAttempts, 1)
+})

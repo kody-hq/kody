@@ -12,6 +12,7 @@ on:
       - '.github/workflows/desktop-binaries.yml'
       - '.github/workflows/desktop-release.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/pnpm-install/**'
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths: *binary-paths

@@ -5,6 +5,7 @@ import {
 	readHopTransportTiming,
 	type CapabilityProxyRequestInit,
 } from '../capability-proxy.js'
+import { isConnectTimeoutError } from '../network-error.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
 import {
@@ -442,7 +443,14 @@ export function runScopedFetch(input: {
 		let response: Response | undefined
 		try {
 			const sendStartedAt = Date.now()
-			response = await sendHop()
+			try {
+				response = await sendHop()
+			} catch (error) {
+				if (!isConnectTimeoutError(error) || signal.aborted) throw error
+				// Connect-phase timeout occurred before any request bytes left the
+				// machine, so one retry within the run is safe for reads and writes.
+				response = await sendHop()
+			}
 			if (
 				url.pathname === `/${capabilityProxyCallPath}` &&
 				Date.now() - sendStartedAt > ecpHttpClockSkewMs &&

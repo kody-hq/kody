@@ -58,6 +58,7 @@ concurrency:
     !startsWith(github.event.label.name, 'preview-flag:') &&
     !startsWith(github.event.label.name, 'preview-plan:') &&
     !startsWith(github.event.label.name, 'preview-seed:') &&
+    !startsWith(github.event.label.name, 'preview-test:') &&
     github.event.label.name != 'preview-vectorize-split' && github.run_id ||
     github.event.pull_request.number || (inputs.target == 'pr' &&
     inputs.pr_number) || format('branch-{0}', inputs.preview_name ||
@@ -76,6 +77,7 @@ jobs:
           startsWith(github.event.label.name, 'preview-flag:') ||
           startsWith(github.event.label.name, 'preview-plan:') ||
           startsWith(github.event.label.name, 'preview-seed:') ||
+          startsWith(github.event.label.name, 'preview-test:') ||
           github.event.label.name == 'preview-vectorize-split'))
     outputs:
       action: ${{ steps.route.outputs.action }}

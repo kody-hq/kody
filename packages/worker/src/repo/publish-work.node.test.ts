@@ -597,7 +597,9 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 			expect.objectContaining({
 				kind: 'credentials',
 				ok: false,
-				message: expect.stringContaining('ran out of memory or CPU time'),
+				message: expect.stringContaining(
+					'ran out of CPU time in the check runner',
+				),
 			}),
 		],
 	})

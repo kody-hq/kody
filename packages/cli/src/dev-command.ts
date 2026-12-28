@@ -879,12 +879,18 @@ export type PackageCheckResult = {
 	notices?: Array<string>
 }
 
+type RunPublishChecksOptions = {
+	/** Skip the cloud artifact rebuild when `--build local` already built locally. */
+	skipArtifactBuild?: boolean
+}
+
 /**
  * Runs the server publish checks (`packageCheck`) on a local package tree.
  * Those are the same checks, with the same options, that publish runs.
  */
 export type RunPublishChecks = (
 	tree: PackageCheckFiles,
+	options?: RunPublishChecksOptions,
 ) => Promise<PackageCheckResult>
 
 /**
@@ -959,26 +965,29 @@ function formatPublishChecksRunFailure(error: unknown): string {
 const devCheckSnapshotDetail =
 	'checked the working tree as a git-push publish snapshot. Git push, remote commit and history checks, and asset uploads only run when pushing or publishing. Rebuilt artifacts are not saved.'
 
+const devCheckLocalBuildSnapshotDetail =
+	'checked the working tree as a local-build publish snapshot (cloud artifact rebuild skipped). Git push, remote commit and history checks, build upload verification, and asset uploads only run when pushing or publishing.'
+
 const devCheckOfflineDetail =
 	'skipped (--offline). Only local checks ran; publish runs the full publish checks and can still refuse this package.'
 
 /**
- * Attempts the server publish checks get, matching publish: a durable
- * publish retries a step that hit a compute limit or timed out, so a tree
- * near the limit passes on a later attempt there too.
+ * Attempts the server publish checks get for transient HTTP 502/503/504 or
+ * timeout failures. Deterministic isolate resource-limit check failures are
+ * not retried: the server already ran the failing phase or target in its own
+ * throwaway isolate.
  */
 const publishChecksMaxAttempts = 3
 
-const computeLimitCheckPhrases = [
-	'ran out of memory or CPU time in the check runner',
-	"exceeded the isolated check runner's memory or CPU limits",
-	"exceeded the isolated rebuild runner's memory or CPU limits",
+const computeLimitCheckPatterns = [
+	/ran out of (?:memory or CPU time|memory|CPU time) in the check runner/,
+	/exceeded the isolated (?:check |rebuild )?runner's (?:memory or CPU limits|memory limit|CPU time limit)/,
 ]
 
 function isComputeLimitedCheck(check: PackageCheckResult['checks'][number]) {
 	return (
 		!check.ok &&
-		computeLimitCheckPhrases.some((phrase) => check.message.includes(phrase))
+		computeLimitCheckPatterns.some((pattern) => pattern.test(check.message))
 	)
 }
 
@@ -988,10 +997,7 @@ function publishChecksRetryReason(
 		| { ok: true; value: PackageCheckResult }
 		| { ok: false; error: unknown },
 ): string | null {
-	if (attempt.ok) {
-		const limited = attempt.value.checks.some(isComputeLimitedCheck)
-		return limited ? 'hit a Kody server memory or CPU limit' : null
-	}
+	if (attempt.ok) return null
 	const error = attempt.error
 	if (error instanceof PublishChecksAuthError) return null
 	const meta = readPublishChecksFailureMeta(error)
@@ -1022,14 +1028,13 @@ async function runPublishChecksWithRetry(input: {
 		)
 		const reason = publishChecksRetryReason(settled)
 		if (reason === null || attempt >= publishChecksMaxAttempts) {
-			if (
-				reason !== null &&
-				(!settled.ok ||
-					settled.value.checks.some(
-						(check) =>
-							check.kind !== 'credentials' && isComputeLimitedCheck(check),
-					))
-			) {
+			const hitComputeLimitCheck =
+				settled.ok &&
+				settled.value.checks.some(
+					(check) =>
+						check.kind !== 'credentials' && isComputeLimitedCheck(check),
+				)
+			if (hitComputeLimitCheck || (reason !== null && !settled.ok)) {
 				input.onBuildOffloadAdvice?.()
 			}
 			if (settled.ok) return settled.value
@@ -1297,10 +1302,14 @@ export async function runDevCheck(input: {
 			const tree = await collectPackageCheckFiles(manifest.root)
 			if (externalAssets) tree.externalAssets = externalAssets
 			const outcome = await runPublishChecksWithRetry({
-				run: () => input.runPublishChecks!(tree),
+				run: () =>
+					input.runPublishChecks!(
+						tree,
+						input.localBuild ? { skipArtifactBuild: true } : undefined,
+					),
 				stderr: input.io.stderr,
 				onBuildOffloadAdvice: () => {
-					hitComputeLimit = true
+					if (!input.localBuild) hitComputeLimit = true
 				},
 				...(input.publishChecksRetryDelayMs !== undefined
 					? { delayMs: input.publishChecksRetryDelayMs }
@@ -1316,7 +1325,13 @@ export async function runDevCheck(input: {
 			for (const notice of outcome.notices ?? []) {
 				push('unmappable credentials', true, notice, 'warning')
 			}
-			push('publish checks', true, devCheckSnapshotDetail)
+			push(
+				'publish checks',
+				true,
+				input.localBuild
+					? devCheckLocalBuildSnapshotDetail
+					: devCheckSnapshotDetail,
+			)
 		} catch (error) {
 			publishChecksError = {
 				message: error instanceof Error ? error.message : String(error),

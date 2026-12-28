@@ -146,7 +146,7 @@ Usage:
   Execution contexts guide: https://kody.codes/docs/execution-contexts.
 
   Profiles (scoped identities for your agents and sub-agents) are an
-  experiment too: turn it on at https://kody.codes/account/experiments, then
+  experiment: turn it on at https://kody.codes/account/experiments, then
   \`kody execute\` a module that calls \`profileCreate\`, \`profileList\`, or
   \`profileRevoke\`, and share a package with one through
   \`packageCollaboratorSet\` with \`profile_id\` (guide:
@@ -507,6 +507,9 @@ ${orgBlock}
              the run. Build Git-ignored \`kody.app.assets\` before checking.
              Check sends their paths, sizes and SHA-256 hashes. Publish
              uploads the files and verifies the pushed commit.
+             \`--build local\` builds the publish targets locally with the
+             publish-offload builder and runs the online publish checks while
+             skipping the cloud artifact rebuild (matching \`package publish --build local\`).
              \`--offline\` skips the server checks and prints a warning.
              \`--debug\` prints the publish checks
              call to stderr: HTTP status, server error code, request id,

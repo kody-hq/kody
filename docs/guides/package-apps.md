@@ -514,8 +514,8 @@ person, permission or credential refusals need that person's access fixed.
 server. Undeclared calls also log `package_app_authority_rejection` (table
 `package_app_authority_rejections`); the
 [0017 scan](../contributing/package-codemod-catalog.md#0017-detect-package-app-visitor-authority)
-lists apps still calling undeclared capabilities or reading email without
-consent.
+flags undeclared calls and modules with both a `metaGetCurrentUser` call and an
+email-shaped read. It does not check whether a visitor granted consent.
 
 ### Capability allowances for published versions
 
@@ -539,12 +539,15 @@ Connected apps** applies on the next call.
 
 ### See who signed in to your app
 
-Manage on an app package shows a **Connected people** tab: everyone with a live
-Sign in with Kody grant (most recent first), name and username, first connected,
-last used, and what they approved. Deleted accounts are omitted; owners never
-see visitor credentials. **Sign out** (confirm twice) ends that grant, like the
-visitor revoking it, and is audit logged. Agents:
-`packageAppConnectedPeopleList`, `packageAppConnectedPersonRevoke` (Open API
+Manage on an app package shows a **Connected people** tab. It lists live Sign in
+with Kody grants for the default and named apps, most recent first. A person
+with grants to several apps can appear more than once. Each row shows the
+person’s name and username, when they connected, when they last used the grant,
+and what they approved. Deleted accounts are omitted, and the
+[response includes no visitor credentials](../../packages/worker/src/package-app-connected-people.ts).
+**Sign out** (confirm twice) revokes the selected app grant and records an audit
+event. Agents: `packageAppConnectedPeopleList`,
+`packageAppConnectedPersonRevoke` (Open API
 `GET /v1/packages/{package_id}/connected-people`,
 `DELETE /v1/packages/{package_id}/connected-people/{grant_id}`).
 
@@ -1544,8 +1547,9 @@ before it can run. Neither target shares storage or realtime with the live app.
 Add `/-/mcp-app-preview` to the preview URL to render the app through the
 [MCP app shell](./mcp-apps.md), the same one an MCP host downloads. Add
 `?app=<id>` to mount a `type: "mcp"` app's client, and `&data=<json>` to give it
-data. Actions do not call Kody tools in a preview. A preview serves the
-package's `default` server app.
+data. The
+[preview host rejects tool calls](../../packages/worker/src/mcp/app-shell/preview-host.ts#L60-L62).
+Without `app`, the shell frames the package's `default` server app.
 
 Run `kody preview status <preview-id>` to get the artifact digest, then run
 `kody preview share <preview-id> create <artifact-digest>` to make an anonymous
@@ -1878,7 +1882,8 @@ isolate a share of the remaining requests (one sixteenth, at least one), so most
 checks make no remote call. A window never exceeds its limit, but requests
 leased to an idle isolate can make a check deny slightly early, and `remaining`
 is an estimate while leases are outstanding. Low limits check the counter every
-time.
+time. A request stamped just before a window boundary that reaches the counter
+after the next window started counts against the newer window.
 
 For latency-sensitive, best-effort throttling, pass `edge: true` with a
 supported profile: 7, 20, or 500 requests per 60 seconds. Cloudflare enforces

@@ -291,3 +291,151 @@ test('package app rate limits keep every token leased by overlapping checks in o
 		),
 	).resolves.toBe(19)
 })
+
+test('package app rate limits count a late request against the newer window', async () => {
+	const base = (Math.floor(Date.now() / 60_000) + 2) * 60_000
+	const options = {
+		buckets,
+		packageId: `package-${crypto.randomUUID()}`,
+		key: 'late',
+		limit: 5,
+		windowSeconds: 10,
+	}
+	const at = (offsetMs: number) => ({
+		...options,
+		nowMilliseconds: base + offsetMs,
+	})
+	const stub = buckets.getByName(
+		await packageAppRateLimitBucketName(options.packageId, 'late', 10),
+	)
+
+	// One isolate takes straight from the bucket, so this module's checks are a
+	// second isolate that holds no lease yet.
+	for (let index = 0; index < 5; index++) {
+		await expect(
+			stub.take({
+				limit: 5,
+				windowStart: (base + 20_000) / 1000,
+				resetAtMs: base + 30_000,
+			}),
+		).resolves.toMatchObject({ granted: 1 })
+	}
+	await expect(checkPackageAppRateLimit(at(19_999))).resolves.toEqual({
+		allowed: false,
+		remaining: 0,
+		resetAt: new Date(base + 30_000).toISOString(),
+		retryAfterSeconds: 11,
+	})
+	for (let index = 0; index < 5; index++) {
+		await expect(checkPackageAppRateLimit(at(20_001))).resolves.toMatchObject({
+			allowed: false,
+		})
+	}
+	await expect(
+		runInDurableObject(stub, async (_instance, state) => ({
+			window: state.storage.kv.get('window'),
+			alarm: await state.storage.getAlarm(),
+		})),
+	).resolves.toEqual({
+		window: {
+			windowStart: (base + 20_000) / 1000,
+			resetAtMs: base + 30_000,
+			count: 5,
+		},
+		alarm: base + 30_000,
+	})
+
+	await expect(checkPackageAppRateLimit(at(30_000))).resolves.toMatchObject({
+		allowed: true,
+		remaining: 4,
+	})
+})
+
+test('package app rate limits neither double count nor drop tokens leased by a late request', async () => {
+	const base = (Math.floor(Date.now() / 60_000) + 2) * 60_000
+	const options = {
+		buckets,
+		packageId: `package-${crypto.randomUUID()}`,
+		key: 'late-lease',
+		limit: 160,
+		windowSeconds: 60,
+	}
+	const late = { ...options, nowMilliseconds: base - 1 }
+	const onTime = { ...options, nowMilliseconds: base + 1 }
+	const stub = buckets.getByName(
+		await packageAppRateLimitBucketName(options.packageId, 'late-lease', 60),
+	)
+	const storedCount = () =>
+		runInDurableObject(
+			stub,
+			(_instance, state) =>
+				state.storage.kv.get<{ count: number }>('window')?.count,
+		)
+
+	// Another isolate leases 10, then this one's late request leases 9.
+	await stub.take({
+		limit: 160,
+		windowStart: base / 1000,
+		resetAtMs: base + 60_000,
+	})
+	await checkPackageAppRateLimit(late)
+	const leased = await storedCount()
+	expect(leased).toBe(19)
+
+	// This isolate holds 8 more of its 9 token lease on the newer window.
+	const onLease = vi.fn()
+	for (let index = 0; index < 8; index++) {
+		await expect(
+			checkPackageAppRateLimit({
+				...(index % 2 ? late : onTime),
+				onLease,
+			}),
+		).resolves.toMatchObject({
+			allowed: true,
+			resetAt: new Date(base + 60_000).toISOString(),
+		})
+	}
+	expect(onLease.mock.calls).toEqual(Array(8).fill(['hit']))
+	expect(await storedCount()).toBe(leased)
+})
+
+test('package app rate limits keep the newer lease when an older window responds late', async () => {
+	const responses: Array<() => void> = []
+	const take = vi.fn(
+		({ windowStart }: { windowStart: number }) =>
+			new Promise((resolve) => {
+				responses.push(() => resolve({ granted: 2, count: 2, windowStart }))
+			}),
+	)
+	const options = {
+		buckets: {
+			getByName: () => ({ take }),
+		} as unknown as typeof buckets,
+		packageId: `package-${crypto.randomUUID()}`,
+		key: 'slow',
+		limit: 40,
+		windowSeconds: 60,
+	}
+	const older = checkPackageAppRateLimit({
+		...options,
+		nowMilliseconds: 59_000,
+	})
+	await vi.waitFor(() => expect(responses).toHaveLength(1))
+	const newer = checkPackageAppRateLimit({
+		...options,
+		nowMilliseconds: 61_000,
+	})
+	await vi.waitFor(() => expect(responses).toHaveLength(2))
+	responses[1]!()
+	await newer
+	responses[0]!()
+	await expect(older).resolves.toMatchObject({ allowed: true })
+
+	await expect(
+		checkPackageAppRateLimit({
+			...options,
+			nowMilliseconds: 61_000,
+		}),
+	).resolves.toMatchObject({ allowed: true })
+	expect(take).toHaveBeenCalledTimes(2)
+})

@@ -253,7 +253,24 @@ export function buildDeletedAccountReleaseEmail(input: {
 	appBaseUrl: string
 	email: string
 	verificationUrl: string
+	forEmailChange?: boolean
 }) {
+	if (input.forEmailChange) {
+		return renderTransactionalEmail({
+			appBaseUrl: input.appBaseUrl,
+			subject: 'Release this email address for your Kody account',
+			preheader: `Release ${input.email} so it can be used on another Kody account.`,
+			heading: 'Release this email address',
+			body: [
+				`Someone tried to change their Kody account email to ${input.email}, which still belongs to a deleted Kody account.`,
+				"Confirm this link to release the address and the deleted account's username. The deleted account can no longer be restored after this.",
+			],
+			action: { label: 'Release email address', url: input.verificationUrl },
+			afterAction: ['This link expires in 24 hours.'],
+			footnote:
+				'If you did not request this change, you can safely ignore this email. Nothing changes.',
+		})
+	}
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
 		subject: 'Start a new Kody account with this email',

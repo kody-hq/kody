@@ -8,7 +8,7 @@ const stubs: Record<string, string> = {
 	'workspace-uploads.tsx': `export function WorkspaceUploads({children}){return children}`,
 	// Re-exports the real router so a new import in the layout still bundles;
 	// only the hooks the layout calls without a RouterProvider are faked.
-	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
+	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useLoaderData(){return {desktopHomeHref:'/@jane/-/home'}}export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
 	'__root.tsx': `export function useShellData(){return {session:{username:'jane',email:'jane@example.com',roles:[],organizations:[],featureFlags:{}}}}`,
 	'workspace-layout-policy.ts': `export function workspaceLayoutNavigation(){return {rail:'workspace'}}`,
 	'organization-rail.tsx': `export const organizationRailWidth=60,organizationRailMq='@media(min-width:1280px)';export function OrganizationRail(){return null}export function OrganizationTitle(){return null}`,
@@ -184,6 +184,21 @@ for (const width of [390, 800, 1000]) {
 		},
 	)
 }
+
+test('the workspace logo opens the personal dashboard only on Mac', async ({
+	page,
+}) => {
+	const logo = page.getByRole('link', { name: 'Kody home', exact: true })
+	await page.goto('https://sidebars.test/?outer')
+	await expect(logo).toHaveAttribute('href', '/')
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'kodyDesktop', {
+			value: { navigation: { initialState: { platform: 'darwin' } } },
+		})
+	})
+	await page.reload()
+	await expect(logo).toHaveAttribute('href', '/@jane/-/home')
+})
 
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,

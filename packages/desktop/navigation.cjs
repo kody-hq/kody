@@ -1,4 +1,32 @@
 const appOrigin = 'https://kody.codes'
+// Top-level site sections. Sign-in, invitations, approvals and account
+// recovery still need the session in the desktop window.
+const browserSections = [
+	'',
+	'about',
+	'believe',
+	'blog',
+	'brand-guide',
+	'case-studies',
+	'community',
+	'compare',
+	'contact',
+	'discord',
+	'docs',
+	'download',
+	'faq',
+	'features',
+	'for',
+	'integrations',
+	'newsletter',
+	'pricing',
+	'privacy',
+	'solutions',
+	'support',
+	'terms',
+	'use-cases',
+	'with',
+]
 function isAppUrl(value) {
 	try {
 		const url = new URL(value)
@@ -60,6 +88,7 @@ function isNavigationUrl(value) {
 	}
 }
 module.exports = {
+	browserSections,
 	appOrigin,
 	isAppUrl,
 	isBrowserAppLaunch,

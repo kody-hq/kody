@@ -336,9 +336,10 @@ Current state cannot reconstruct past rollouts, so measured flags record
 - Evaluation failures are not cached, fail closed without a write, and execute
   refuses before loading a worker with `Error('Feature flag evaluation failed')`
   (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.
-- Storage mirrors usage metering and never throws: `FLAG_EXPOSURES` Analytics
-  Engine in production/preview; D1 `feature_flag_exposure_rollups` (90-day
-  retention) locally and in tests.
+- Storage mirrors usage metering and never throws: Analytics Engine with the
+  `FLAG_EXPOSURES` binding outside local Wrangler dev; otherwise D1
+  `feature_flag_exposure_rollups` (90-day retention), one row per flag, user,
+  day, enabled state and assignment source.
 - Sources `default` / `global` / `rollout` / `override` / `org`: `override` and
   `org` users are hand-picked and excluded from on/off (shown as override and
   org cohorts); `rollout` users are deterministic.
@@ -349,9 +350,11 @@ Current state cannot reconstruct past rollouts, so measured flags record
 the UTC month to date and aggregates event count, error rate and average
 duration per cohort. Override exposures go to `override`, org exposures (no user
 override) to `orgOverride`, users who saw both fair values to `mixedUsers`; all
-excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to every
-measured flag; the keep-or-kill call stays human. Production uses two Analytics
-Engine SQL queries; `max()` on a String column rejects the whole query (HTTP
-422), so use `max(timestamp)`, never `max(blob5)`
-(`success-metric-readout.node.test.ts`). Failures degrade to
-`status: 'unavailable'` with the error in `reason`.
+excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to measured,
+non-stale flags; the keep-or-kill call stays human. The readout uses two
+Analytics Engine SQL queries when the binding is active and D1 otherwise.
+`max()` on an Analytics Engine String column rejects the whole query (HTTP 422),
+so use `max(timestamp)`, never `max(blob5)`
+(`success-metric-readout.node.test.ts`). Missing SQL credentials when the
+binding is active, or a query failure, returns `status: 'unavailable'` with the
+error in `reason`.

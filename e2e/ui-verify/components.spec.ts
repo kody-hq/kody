@@ -192,6 +192,18 @@ test('gallery video opens the custom view and keeps native fullscreen available'
 	await page.evaluate(() => document.exitFullscreen())
 })
 
+test('gallery rail links home to the personal dashboard while a team is selected', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await page.goto('/dev/ui#workspace-switcher')
+	await waitForClientHydration(page)
+	const rail = page.locator('[data-ui-gallery-section="workspace-switcher"]')
+	await expect(
+		rail.getByRole('link', { name: 'Kody home', exact: true }),
+	).toHaveAttribute('href', '/@gallery-member/-/home')
+})
+
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)

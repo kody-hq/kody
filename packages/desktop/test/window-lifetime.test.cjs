@@ -5,6 +5,7 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { runInNewContext } = require('node:vm')
 const { createRequire } = require('node:module')
+const appLinks = require('../app-links.cjs')
 const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
 function fixture(
@@ -15,6 +16,7 @@ function fixture(
 ) {
 	const windows = []
 	const errors = []
+	const opened = []
 	let ready
 	let capabilities
 	let quitting = 0
@@ -35,6 +37,7 @@ function fixture(
 		capabilities = resolve
 	})
 	const app = Object.assign(new EventEmitter(), {
+		getApplicationInfoForProtocol: async () => null,
 		setAsDefaultProtocolClient: () => true,
 		setName() {},
 		isPackaged: Boolean(nativeHost),
@@ -162,8 +165,14 @@ function fixture(
 					mocks.copiedAddress = value
 				},
 			},
-			shell: { openExternal: async () => {} },
-			dialog: { showErrorBox: (...args) => errors.push(args) },
+			shell: { openExternal: async (url) => opened.push(url) },
+			dialog: {
+				showMessageBox: async (options) => {
+					errors.push(options)
+					return { response: 0 }
+				},
+				showErrorBox: (...args) => errors.push(args),
+			},
 			ipcMain: {
 				on(name, handler) {
 					ipc.set(name, handler)
@@ -202,7 +211,12 @@ function fixture(
 		'set-cookie-parser': {},
 		'./site-capabilities.cjs': { supportsIntegratedTitlebar: () => capability },
 		'./window-navigation.cjs': require('../window-navigation.cjs'),
-		'./app-links.cjs': require('../app-links.cjs'),
+		'./app-links.cjs': {
+			...appLinks,
+			// This module runs outside the VM that supplies process.platform.
+			openInBrowser: (url, options) =>
+				appLinks.openInBrowser(url, { ...options, platform }),
+		},
 		'./package-app-links.cjs': require('../package-app-links.cjs'),
 		'./package-app-mac.cjs': {
 			bundlePath: () => '/Applications/Kody.app',
@@ -276,6 +290,7 @@ function fixture(
 		app,
 		windows,
 		errors,
+		opened,
 		savedPackageApps,
 		checkPermission: (...args) => checkPermission(...args),
 		signOut: () => {
@@ -573,6 +588,90 @@ test('failed loads and completion events remain scoped to their owning window', 
 	await f.show(undefined, first)
 	assert.equal(first.loads.at(-1), 'https://kody.codes/retry-first')
 	assert.equal(first.loads.length, 2)
+})
+
+test('Mac site links leave the workspace intact across loads, redirects and new windows', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	const first = f.windows[0]
+	function navigate(path, event = 'will-navigate', isMainFrame = true) {
+		let canceled = false
+		first.webContents.emit(
+			event,
+			{
+				isMainFrame,
+				preventDefault() {
+					canceled = true
+				},
+			},
+			'https://kody.codes' + path,
+		)
+		return canceled
+	}
+	assert.equal(navigate('/'), true)
+	assert.equal(navigate('/features/apps', 'will-redirect'), true)
+	assert.equal(navigate('/docs', 'will-redirect', false), false)
+	for (const path of [
+		'/account',
+		'/@kent/-/home',
+		'/login',
+		'/oauth/authorize',
+		'/onboarding',
+		'/docs-extra',
+	])
+		assert.equal(navigate(path), false, path)
+	assert.equal(
+		first.openHandler({ url: 'https://kody.codes/docs/connect?q=a#b' }).action,
+		'deny',
+	)
+	assert.equal(navigate('/pricing'), true)
+	await new Promise(setImmediate)
+	assert.deepEqual(f.opened, [
+		'https://kody.codes/',
+		'https://kody.codes/features/apps',
+		'https://kody.codes/docs/connect?q=a#b',
+		'https://kody.codes/pricing',
+	])
+	assert.equal(f.windows.length, 1)
+	assert.deepEqual(first.loads, ['https://kody.codes/account'])
+})
+
+for (const platform of ['darwin', 'win32', 'linux']) {
+	test(`${platform} keeps app redirects in their frame and opens a fresh browser visit on request`, async () => {
+		const f = fixture(platform)
+		await f.start()
+		await f.finish()
+		const [window] = f.windows
+		const hosted = 'https://team--notes--jane.packages.isolated.test/'
+		const launch = 'https://kody.codes/@jane/packages/notes%40team/open'
+		window.webContents.emit(
+			'will-redirect',
+			{
+				isMainFrame: false,
+				preventDefault: () => assert.fail('Intercepted the embedded app'),
+			},
+			hosted,
+		)
+		assert.equal(window.openHandler({ url: launch }).action, 'deny')
+		await new Promise(setImmediate)
+		assert.deepEqual(f.opened, [launch])
+		assert.equal(f.windows.length, 1)
+		assert.deepEqual(window.loads, ['https://kody.codes/account'])
+	})
+}
+
+test('a cached Community association offers the original link instead of looping through macOS', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	const url = 'https://kody.codes/community/demo?org=jane#install'
+	assert.equal(openLink(f.app, url), true)
+	await new Promise(setImmediate)
+	assert.deepEqual(f.opened, [])
+	assert.equal(f.errors[0].detail, url)
+	assert.equal(f.copiedAddress(), url)
+	assert.equal(f.windows.length, 1)
 })
 
 test('new-window links open separately and concurrent new windows stay independent', async () => {
