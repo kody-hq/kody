@@ -1,6 +1,6 @@
 /**
  * Fixed non-production RSA PKCS#8 key for local dev, vitest, and worker tests.
- * Do not use in production — generate a dedicated key pair per environment.
+ * Do not use in hosted Workers. Generate a dedicated key pair per environment.
  */
 export const TEST_OIDC_SIGNING_KEY_ID = 'kody-oidc-local-test'
 

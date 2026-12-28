@@ -592,6 +592,7 @@ export async function prepareCandidateStack(input: {
 					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
 					'--from-dotenv',
 					'packages/worker/.env.example',
+					'--generate-oidc-signing-key',
 					'--set-from-env',
 					'APP_BASE_URL=CANDIDATE_APP_ORIGIN',
 					'--set-from-env',

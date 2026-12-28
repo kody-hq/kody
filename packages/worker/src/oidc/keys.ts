@@ -7,12 +7,23 @@ type RsaPublicJwk = {
 	e: string
 }
 
+const fixtureKid = 'kody-oidc-local-test'
+const fixtureModulusSha256 =
+	'aabef1953f1971cfa4a902cb845aba15b5788925dc2f84adee5f8c82d8a0c222'
+
 const signingKeyCache = isolateState(() => ({
-	privateKey: null as CryptoKey | null,
-	privateKeyPem: null as string | null,
-	publicJwk: null as (RsaPublicJwk & { kid: string }) | null,
-	publicJwkKid: null as string | null,
+	material: null as {
+		privateKeyPem: string
+		publicJwk: RsaPublicJwk
+		isFixture: boolean
+	} | null,
 }))
+
+function allowsFixtureKey(env: Env) {
+	return (
+		env.WRANGLER_IS_LOCAL_DEV === 'true' || env.SENTRY_ENVIRONMENT === 'test'
+	)
+}
 
 function pemToArrayBuffer(pem: string) {
 	const base64 = pem
@@ -31,25 +42,14 @@ function pemToArrayBuffer(pem: string) {
 }
 
 async function importOidcSigningPrivateKey(privateKeyPem: string) {
-	if (
-		signingKeyCache.current.privateKey &&
-		signingKeyCache.current.privateKeyPem === privateKeyPem
-	) {
-		return signingKeyCache.current.privateKey
-	}
 	try {
-		const key = await crypto.subtle.importKey(
+		return await crypto.subtle.importKey(
 			'pkcs8',
 			pemToArrayBuffer(privateKeyPem),
 			{ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
 			true,
 			['sign'],
 		)
-		signingKeyCache.current.privateKey = key
-		signingKeyCache.current.privateKeyPem = privateKeyPem
-		signingKeyCache.current.publicJwk = null
-		signingKeyCache.current.publicJwkKid = null
-		return key
 	} catch {
 		throw new Error(
 			'OIDC_SIGNING_PRIVATE_KEY_PEM must contain a valid PKCS#8 RSA private key.',
@@ -82,16 +82,10 @@ function getOidcSigningPrivateKeyPem(env: Env) {
 	return pem
 }
 
-/** Cache the configured public key by kid; rotate the kid with the PEM. */
-async function getOidcSigningPublicJwk(env: Env) {
-	const kid = getOidcSigningKeyId(env)
-	if (
-		signingKeyCache.current.publicJwk &&
-		signingKeyCache.current.publicJwkKid === kid
-	) {
-		return signingKeyCache.current.publicJwk
-	}
-	const privateKeyPem = getOidcSigningPrivateKeyPem(env)
+async function readSigningMaterial(privateKeyPem: string) {
+	const cached = signingKeyCache.current.material
+	if (cached?.privateKeyPem === privateKeyPem) return cached
+
 	const privateKey = await importOidcSigningPrivateKey(privateKeyPem)
 	const exported = (await crypto.subtle.exportKey(
 		'jwk',
@@ -100,22 +94,48 @@ async function getOidcSigningPublicJwk(env: Env) {
 	if (exported.kty !== 'RSA' || !exported.n || !exported.e) {
 		throw new Error('OIDC signing key must be an RSA key.')
 	}
-	signingKeyCache.current.publicJwk = {
+	const publicJwk: RsaPublicJwk = {
 		kty: 'RSA',
 		n: exported.n,
 		e: exported.e,
-		kid,
 	}
-	signingKeyCache.current.publicJwkKid = kid
-	return signingKeyCache.current.publicJwk
+	const modulusHash = await crypto.subtle.digest(
+		'SHA-256',
+		base64UrlToBytes(publicJwk.n),
+	)
+	const modulusHashHex = Array.from(new Uint8Array(modulusHash), (byte) =>
+		byte.toString(16).padStart(2, '0'),
+	).join('')
+	const isFixture = modulusHashHex === fixtureModulusSha256
+	const material = { privateKeyPem, publicJwk, isFixture }
+	signingKeyCache.current.material = material
+	return material
+}
+
+async function resolveOidcSigningKey(env: Env) {
+	const kid = getOidcSigningKeyId(env)
+	const allowFixture = allowsFixtureKey(env)
+	if (!allowFixture && kid === fixtureKid) {
+		throw new Error(
+			'The OIDC fixture key ID is only allowed in local development and tests.',
+		)
+	}
+	const material = await readSigningMaterial(getOidcSigningPrivateKeyPem(env))
+	if (!allowFixture && material.isFixture) {
+		throw new Error(
+			'The OIDC fixture signing key is only allowed in local development and tests.',
+		)
+	}
+	return { kid, ...material }
 }
 
 export async function getOidcJwksDocument(env: Env) {
-	const publicJwk = await getOidcSigningPublicJwk(env)
+	const { kid, publicJwk } = await resolveOidcSigningKey(env)
 	return {
 		keys: [
 			{
 				...publicJwk,
+				kid,
 				alg: 'RS256',
 				use: 'sig',
 			},
@@ -128,12 +148,11 @@ export async function signOidcJwt(
 	claims: Record<string, unknown>,
 	header: Record<string, unknown> = {},
 ) {
-	const privateKeyPem = getOidcSigningPrivateKeyPem(env)
-	const kid = getOidcSigningKeyId(env)
+	const { privateKeyPem, kid } = await resolveOidcSigningKey(env)
 	return signJwt({
 		algorithm: 'RS256',
 		privateKeyPem,
-		header: { kid, ...header },
+		header: { ...header, kid },
 		claims,
 	})
 }
@@ -161,7 +180,8 @@ export async function verifyOidcJwtSignature(
 	}
 	if (header.alg !== 'RS256') return null
 
-	const publicJwk = await getOidcSigningPublicJwk(env)
+	const { publicJwk } = await resolveOidcSigningKey(env)
+	if (header.kid === fixtureKid && !allowsFixtureKey(env)) return null
 	const key = await crypto.subtle.importKey(
 		'jwk',
 		{
