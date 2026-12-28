@@ -1422,12 +1422,18 @@ test('a batch that answers with something other than its results falls back to t
 			},
 		} as unknown as D1Database
 		const fallback = await read()
+		const warnings = consoleWarn.mock.calls.length
+		const next = await read()
 
 		expect(fallback.status).toBe(200)
 		expect(fallback.body).toEqual(batched.body)
 		expect(fallback.trips.map((trip) => trip.length)).toEqual([
 			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 		])
+		// Backed off: the next request sends no batch.
+		expect(next.status).toBe(200)
+		expect(next.trips).toEqual(fallback.trips.slice(1))
+		expect(consoleWarn.mock.calls).toHaveLength(warnings)
 	}
 	expect(
 		consoleWarn.mock.calls.filter(
