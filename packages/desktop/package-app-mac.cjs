@@ -118,10 +118,9 @@ async function preflightMacHelper(executable, io) {
 	const link = parsePackageAppLink(marker.link)
 	if (
 		marker.id !==
-			`${hostId}.app.${link.owner}.${link.packageName}`.replace(
-				/[^a-zA-Z0-9.-]/g,
-				'-',
-			) ||
+			`${hostId}.app.${link.owner}.${link.packageName}`
+				.replace('@', '.')
+				.replace(/[^a-zA-Z0-9.-]/g, '-') ||
 		(await plist(bundle, io.run)).CFBundleIdentifier !== marker.id
 	)
 		throw new Error('The package app bundle identity is invalid.')

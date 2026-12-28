@@ -56,11 +56,12 @@ function parseInstallRequest(value, { kodyOrigin, allowLoopback = false }) {
 	const openUrl = new URL(String(value.openUrl ?? ''), kodyOrigin)
 	const openOrigin = webOrigin(openUrl.href, { allowLoopback })
 	const handoff = `/@${owner}/packages/${packageName}/open`
+	// A named app's `leaf@app` segment may arrive percent-encoded.
+	const openPath = openUrl.pathname.replace(/%40/gi, '@')
 	if (
 		!(
 			(openOrigin === kodyOrigin &&
-				(openUrl.pathname === handoff ||
-					openUrl.pathname.startsWith(`${handoff}/`))) ||
+				(openPath === handoff || openPath.startsWith(`${handoff}/`))) ||
 			openOrigin === appOrigin
 		)
 	)
