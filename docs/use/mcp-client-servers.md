@@ -70,16 +70,21 @@ are none).
 
 `requests` is keyed by request name. A `form` request has a `message` and a
 `requestedSchema`; answer it yourself in `responses`, as
-`{ [name]: { action: 'accept', content } }`. A `url` request has a Kody page
-link for a signed-in person; send them the link, then resume. Kody never gives
-the caller the provider's own URL
-([test](../../packages/worker/src/mcp-client/hub-features.node.test.ts)).
+`{ [name]: { action: 'accept', content } }`. In a URL-mode request, the
+[`url` field contains a Kody page link](../../packages/worker/src/mcp-client/hub-features.node.test.ts),
+not the provider URL. Send the link to someone who can use the saved server,
+then resume. The
+[page loader](../../packages/worker/src/app/handlers/org-mcp-server-input.ts)
+requires sign-in and `integration:use` on the server.
 
 `$resources.watch` lasts up to 24 hours (50 per server). `$changes.poll` returns
 `{ changes, cursor, gap }`: list changes for the server and updates to resources
-you watch. A change names the list or the URI, never the content. Changes made
-while nobody was connected arrive as one notice after the next check. Packages
-can subscribe instead; see
+you watch. Each change names the list or URI, not its content
+([watcher test](../../packages/worker/src/mcp-client/hub-features.node.test.ts)).
+Without a cursor, polling starts at the current head. A cursor older than the
+retained log or from a previous registration can report `gap: true`. The hub
+compares current fingerprints with retained baselines; it does not replay every
+change that happened while disconnected. Packages can subscribe instead; see
 [package subscriptions](../guides/package-subscriptions.md#mcpserverevent).
 
 Servers still on the 2025 protocol support prompts, resources, input requests

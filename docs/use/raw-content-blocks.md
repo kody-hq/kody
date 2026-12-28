@@ -41,6 +41,6 @@ does not fetch third-party image URLs. Invalid blocks fail with the source
 named.
 
 `kody.mcp[...].$resources.read(uri)` returns the server's `contents` under the
-same size limits. A result with `__mcpCall` is not content: it means the call
-needs input or is still running
+same size limits. A result with `__mcpCall` is a status envelope, not content.
+It can report an input request, ongoing work, or a terminal outcome
 ([envelope](./mcp-client-servers.md#prompts-resources-tasks-and-events)).

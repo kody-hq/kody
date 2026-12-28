@@ -17,8 +17,8 @@
  * - Without it — or in local Wrangler dev, where the binding is a local
  *   emulation whose data the SQL API can never read — exposures are upserted
  *   into the D1 `feature_flag_exposure_rollups` table (one row per
- *   flag/user/day/state) so the readout keeps working without Analytics
- *   Engine access.
+ *   flag/user/day/state/assignment source) so the readout keeps working
+ *   without Analytics Engine access.
  *
  * `recordFeatureFlagExposures` never throws and never rejects: exposure
  * recording must not break session loading or MCP request handling.

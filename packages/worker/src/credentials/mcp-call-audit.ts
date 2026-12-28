@@ -1,9 +1,9 @@
 /**
- * One `org_audit_events` row per MCP tool invocation, action `mcp.call`.
+ * Records an `org_audit_events` row for each audited MCP operation, action `mcp.call`.
  *
  * `credential.resolve` stays one row for the connection decision. This row
- * records the tool name, the connection, success or failure, the error
- * class, and how long the call took. It never records arguments, return
+ * records the protocol method, tool name when present, connection, success
+ * or failure, error class, and duration. It never records arguments, return
  * values, or error messages: those are caller data and would make every
  * tool call a place to leak credentials into the audit log.
  */
