@@ -44,15 +44,13 @@ export const checkConnectSubmission = createServerFn({ method: 'POST' })
 			async ({ env, user }) => {
 				const { readBrowserCompletion } =
 					await import('../../src/integrations/browser-completion.ts')
-				return {
-					saved: await readBrowserCompletion(env.APP_DB, {
-						orgId: user.request.org.id,
-						actorId: user.mcpUser.userId,
-						name: normalizeProviderKey(data.name),
-						platformAppSlug: normalizeProviderKey(data.platformAppSlug),
-						attemptId: data.attemptId,
-					}),
-				}
+				return readBrowserCompletion(env.APP_DB, {
+					orgId: user.request.org.id,
+					actorId: user.mcpUser.userId,
+					name: normalizeProviderKey(data.name),
+					platformAppSlug: normalizeProviderKey(data.platformAppSlug),
+					attemptId: data.attemptId,
+				})
 			},
 		)
 	})

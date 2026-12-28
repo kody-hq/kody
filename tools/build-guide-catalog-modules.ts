@@ -261,16 +261,28 @@ function toMetadata(
 	}))
 }
 
-/**
- * Renders `export const <exportName> = JSON.parse(<json-string-literal>)`.
- * Round-tripping through a JS string literal (rather than splicing the JSON
- * text in as an object literal) sidesteps any edge cases in embedding
- * arbitrary guide markdown as JS source syntax.
- */
-function renderGeneratedModule(exportName: string, data: unknown): string {
-	const json = JSON.stringify(data)
-	const jsonAsStringLiteral = JSON.stringify(json)
-	return `${generatedFileHeader}export const ${exportName} = JSON.parse(${jsonAsStringLiteral})\n`
+// The index already ships all the frontmatter. Store only the ordered bodies
+// in the deferred module. Reject a mixed build before pairing an admin-only
+// body with metadata from a different revision. JSON string literals keep
+// arbitrary Markdown out of the generated JS syntax.
+function renderGuideModules(guides: ReadonlyArray<Guide>) {
+	const metadata = JSON.stringify(toMetadata(guides))
+	const bodies = JSON.stringify(guides.map((guide) => guide.body))
+	const revision = JSON.stringify(
+		createHash('sha256').update(metadata).update(bodies).digest('hex'),
+	)
+	return {
+		metadata: `${generatedFileHeader}export const guideCatalogRevision = ${revision}
+export const guideMetadata = JSON.parse(${JSON.stringify(metadata)})
+`,
+		catalog: `${generatedFileHeader}import { guideMetadata, guideCatalogRevision } from './guide-metadata.mjs'
+if (guideCatalogRevision !== ${revision}) throw new Error('Guide catalog revision mismatch')
+const bodies = JSON.parse(${JSON.stringify(bodies)})
+export const guides = guideMetadata.map(({ headings, ...guide }, index) => ({
+	...guide, body: bodies[index],
+}))
+`,
+	}
 }
 
 async function buildStampContent(filePaths: ReadonlyArray<string>) {
@@ -385,18 +397,11 @@ export async function ensureGuideCatalogModules(
 		}
 
 		const sources = await readGuideSources(filePaths)
-		const fullCatalog = buildFullCatalog(sources)
-		const metadata = toMetadata(fullCatalog)
+		const { metadata, catalog } = renderGuideModules(buildFullCatalog(sources))
 
 		await mkdir(outputDir, { recursive: true })
-		await writeFileAtomic(
-			metadataOutputPath,
-			renderGeneratedModule('guideMetadata', metadata),
-		)
-		await writeFileAtomic(
-			catalogOutputPath,
-			renderGeneratedModule('guides', fullCatalog),
-		)
+		await writeFileAtomic(metadataOutputPath, metadata)
+		await writeFileAtomic(catalogOutputPath, catalog)
 		await writeFileAtomic(stampPath, stampContent)
 		// Flush before `wrangler dev` starts watching `src/` (guide catalog
 		// stays under the additional-module watch root; bundler wasm does
