@@ -213,6 +213,15 @@ returns a review link. The placement handler requires Write. A
 the error gives a link to `/@<org>/-/credentials/<credential>#fill-placement`,
 use that form.
 
+### Temporary changes
+
+When a person adds an allowed host, an allowed package, or a fill placement part
+to a Key on the website, **Keep what this adds** can set an expiration of up to
+a year. The default keeps the change until someone removes it. At the expiration
+Kody removes only the items that change added and keeps every later edit. A Key
+whose first allowed package was temporary goes back to an empty list. Removing a
+temporary item early ends its expiration. Code and agents cannot set one.
+
 <a id="scoped-clients-credentialkey"></a>
 
 ## Scoped clients: `credential(key)`
