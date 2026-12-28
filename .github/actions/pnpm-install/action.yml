@@ -54,9 +54,10 @@ runs:
       shell: bash
       run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-    - name: Cache pnpm store
+    - name: Restore pnpm store
       if: steps.mode.outputs.cache == 'true'
-      uses: actions/cache@v5.0.3
+      id: restore
+      uses: actions/cache/restore@v5.0.3
       with:
         path: ${{ steps.store.outputs.path }}
         key:
@@ -79,3 +80,12 @@ runs:
           # shellcheck disable=SC2086
           pnpm install --frozen-lockfile $ARGS
         fi
+
+    - name: Save pnpm store
+      if:
+        steps.mode.outputs.cache == 'true' && steps.restore.outputs.cache-hit !=
+        'true'
+      uses: actions/cache/save@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}

@@ -40,15 +40,30 @@ test('CI provisions Corepack outside the workspace and resolves pnpm from the wo
 test('CI gates only the store cache and always installs the frozen lockfile', () => {
 	const mode = steps.find((step) => step.id === 'mode')
 	const store = steps.find((step) => step.id === 'store')
-	const cache = steps.find((step) => step.uses?.startsWith('actions/cache@'))
-	const install = steps.at(-1)
+	const cache = steps.find((step) =>
+		step.uses?.startsWith('actions/cache/restore@'),
+	)
+	const install = steps.find((step) =>
+		step.run?.includes('pnpm install --frozen-lockfile'),
+	)
+	const save = steps.at(-1)
 	expect(mode?.run).toContain('[ "${VALIDATE_NO_CACHE:-false}" != true ]')
 	expect(store?.run).toContain('pnpm store path --silent')
 	expect(store?.if).toBe("steps.mode.outputs.cache == 'true'")
 	expect(cache?.if).toBe(store?.if)
+	expect(cache?.id).toBe('restore')
 	expect(cache?.with?.path).toBe('${{ steps.store.outputs.path }}')
 	expect(cache?.with?.key).toContain("hashFiles('pnpm-lock.yaml')")
 	expect(install?.if).toBeUndefined()
 	expect(install?.run).toContain('pnpm install --frozen-lockfile')
 	expect(install?.run).toContain('node tools/ci/pnpm-install-with-retry.ts')
+	expect(steps.findIndex((step) => step === install)).toBeGreaterThan(
+		steps.findIndex((step) => step === cache),
+	)
+	expect(save?.uses).toMatch(/^actions\/cache\/save@/)
+	expect(save?.if).toBe(
+		"steps.mode.outputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'",
+	)
+	expect(save?.with?.path).toBe(cache?.with?.path)
+	expect(save?.with?.key).toBe('${{ steps.restore.outputs.cache-primary-key }}')
 })
