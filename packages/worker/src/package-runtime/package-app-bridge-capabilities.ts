@@ -93,6 +93,14 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 		// Discard any caller-supplied authority field (GHSA-5fv3).
 		const { args } = takeSecretAuthorityFromCapabilityArgs([input.args ?? {}])
 		const capabilityArgs = (args[0] ?? {}) as Record<string, unknown>
+		// This report is viewer-specific even though the app runs as its publisher.
+		// Bind it to the platform-verified visit, including on anonymous mounts.
+		if (name === 'adminInsightsGet') {
+			const visitor = await this.visitorFor(visitTicket)
+			if (!visitor || visitor.userId !== capabilityArgs.viewerUserId) {
+				throw new Error('Admin insights require the signed-in visitor.')
+			}
+		}
 		if (name === packageAppIdentityCapabilityName) {
 			return await this.visitorIdentityAnswer(
 				boundPackageId,

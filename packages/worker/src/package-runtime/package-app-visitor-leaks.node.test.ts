@@ -278,3 +278,16 @@ test('metaGetCurrentUser never answers with the owner email; email consent retur
 	expect(withConsent.email).not.toBe('owner@acme.example')
 	expect(withConsent.role).toBe('member')
 })
+
+test('admin insights bind the viewer to the verified visit before publisher access', async () => {
+	const t = await setup()
+	const read = {
+		name: 'adminInsightsGet',
+		args: { viewerUserId: t.visitors.owner.userId },
+	}
+	for (const visitor of [null, t.visitors.bea]) {
+		await expect(t.bridgeFor(visitor).callCapability(read)).rejects.toThrow(
+			'Admin insights require the signed-in visitor.',
+		)
+	}
+})

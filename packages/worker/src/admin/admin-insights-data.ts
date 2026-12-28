@@ -1,3 +1,4 @@
+import { signupDays, activationWeeks } from './admin-activation-weeks.ts'
 import { cloudflareSnapshot } from './admin-insights-cloudflare-snapshot.ts'
 import { cachified } from '@epic-web/cachified'
 import {
@@ -89,7 +90,7 @@ export async function loadAdminInsightsData(
 		: null
 	if (!cache) return await queryAdminInsights(env, now)
 	return await cachified({
-		key: `admin-insights:v18:${cloudflareSnapshot.generatedAt}`,
+		key: `admin-insights:v19:${cloudflareSnapshot.generatedAt}`,
 		cache,
 		ttl: insightsCacheTtlMs,
 		getFreshValue: () => queryAdminInsights(env, now),
@@ -139,16 +140,7 @@ async function queryAdminInsights(
 	] = await Promise.all([
 		totalsRead,
 		jobsData(env).getJobInsights(),
-		db
-			.prepare(
-				`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
-				 FROM users
-				 WHERE created_at >= ?${andLiveDeletedAtSql()}
-				 GROUP BY day
-				 ORDER BY day ASC`,
-			)
-			.bind(signupCutoff)
-			.all<DayCountRow>(),
+		signupDays(db, signupCutoff),
 		db
 			.prepare(
 				`SELECT COUNT(*) AS n FROM users WHERE created_at < ?${andLiveDeletedAtSql()}`,
@@ -235,6 +227,7 @@ async function queryAdminInsights(
 			scheduledJobs: jobHealth.totalJobs,
 			enabledJobs: jobHealth.enabledJobs,
 		},
+		activationWeeks: activationWeeks(signupRows.results, now),
 		signupsByWeek: buildSignupWeeks({
 			dayRows: signupRows.results ?? [],
 			usersBeforeWindow: Number(usersBeforeWindow?.n ?? 0),

@@ -422,7 +422,7 @@ flagging unusual movement.
 ### Admin insights Cloudflare cost
 
 The Cost tab reads a
-[checked-in Cloudflare snapshot](../../../packages/worker/src/app/admin-insights-cloudflare-snapshot.ts),
+[checked-in Cloudflare snapshot](../../../packages/worker/src/admin/admin-insights-cloudflare-snapshot.ts),
 not live billing data. It shows the last closed invoice and a current-period
 estimate as of the snapshot timestamp. The
 [metered-usage breakdown](../../../packages/worker/client/routes/admin-insights-bill.ts)

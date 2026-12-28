@@ -59,6 +59,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminHandleGet',
 	'adminIncidentAudienceResolve',
 	'adminIncidentEmailSend',
+	'adminInsightsGet',
 	'adminJobCallerContextPackageIdBackfill',
 	'adminJobOwnerEnablementBackfill',
 	'adminJobRunObservabilityReset',

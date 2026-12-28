@@ -845,7 +845,7 @@ primitives:
       EMAIL_EVENTS Analytics Engine stream for role-gated platform aggregates.
     code:
       - packages/worker/src/email/reporting-events.ts
-      - packages/worker/src/app/admin-insights-data.ts
+      - packages/worker/src/admin/admin-insights-data.ts
     docs:
       - docs/contributing/architecture/data-storage.md
     adrs:

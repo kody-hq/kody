@@ -4,7 +4,7 @@ export const loadAdminInsights = createServerFn({ method: 'GET' }).handler(
 	async () => {
 		const [{ loadAdminInsightsData }, { loadDocumentHead }] = await Promise.all(
 			[
-				import('../../src/app/admin-insights-data.ts'),
+				import('../../src/admin/admin-insights-data.ts'),
 				import('./document-head.ts'),
 			],
 		)
