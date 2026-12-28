@@ -18,11 +18,24 @@ import { useCredentialMutation } from '../credential-mutation.ts'
 import { CredentialFillPlacementFields } from './credential-fill-placement-fields.tsx'
 import { accountActionsCss } from './account-management-components.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+	type TemporaryGrantView,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+	TemporaryGrantsNote,
+} from './temporary-change-field.tsx'
 
 type Props = {
 	credentialId: string
 	placement: CredentialFillPlacementView | null
 	orgSlug: string
+	/** Keys can take a change that expires. */
+	allowExpiration?: boolean
+	temporaryGrants?: ReadonlyArray<TemporaryGrantView>
 }
 
 const summaryCss = css({
@@ -33,17 +46,12 @@ const summaryCss = css({
 	color: colors.text,
 })
 
-const errorCss = css({
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-})
-
 export function CredentialFillPlacementEditor(props: Props) {
 	const anchored = useCredentialFragment() === fillPlacementAnchor
 	const [editingState, setEditing] = useState<boolean | null>(null)
 	const [draftState, setDraft] = useState<FillPlacementDraft | null>(null)
 	const [error, setError] = useState<string | null>(null)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
 	const [saved, setSaved] = useState<{
 		placement: CredentialFillPlacementView | null
 		from: CredentialFillPlacementView | null
@@ -60,12 +68,16 @@ export function CredentialFillPlacementEditor(props: Props) {
 			: defaultFillPlacementDraft())
 	const mutation = useCredentialMutation(
 		{ orgSlug: props.orgSlug },
-		(next: CredentialFillPlacementView | null) =>
+		(next: {
+			placement: CredentialFillPlacementView | null
+			expiresAt: string | null
+		}) =>
 			saveCredentialPlacement({
 				data: {
 					orgSlug: props.orgSlug,
 					credentialId: props.credentialId,
-					placement: next,
+					placement: next.placement,
+					expiresAt: next.expiresAt,
 				},
 			}),
 	)
@@ -73,6 +85,7 @@ export function CredentialFillPlacementEditor(props: Props) {
 	function startEditing() {
 		setEditing(true)
 		setDraft(fillPlacementDraftFromView(placement))
+		setExpiration(noTemporaryChange)
 		setError(null)
 	}
 	function cancel() {
@@ -91,7 +104,12 @@ export function CredentialFillPlacementEditor(props: Props) {
 				setError('Choose at least one request part.')
 				return
 			}
-			const result = await mutation.mutateAsync(next)
+			const result = await mutation.mutateAsync({
+				placement: next,
+				expiresAt: props.allowExpiration
+					? temporaryChangeExpiresAt(expiration)
+					: null,
+			})
 			setSaved({ placement: result.placement, from: props.placement })
 			setEditing(false)
 		} catch (caught) {
@@ -104,6 +122,10 @@ export function CredentialFillPlacementEditor(props: Props) {
 		return (
 			<div css={css({ display: 'grid', gap: spacing.sm })}>
 				<code css={summaryCss}>{formatFillPlacementSummary(placement)}</code>
+				<TemporaryGrantsNote
+					grants={props.temporaryGrants}
+					dimension="placement"
+				/>
 				<div css={accountActionsCss}>
 					<Button
 						type="button"
@@ -130,7 +152,15 @@ export function CredentialFillPlacementEditor(props: Props) {
 				disabled={saving}
 				hideLegend
 			/>
-			{error ? <p css={errorCss}>{error}</p> : null}
+			{props.allowExpiration ? (
+				<TemporaryChangeField
+					draft={expiration}
+					onChange={setExpiration}
+					disabled={saving}
+					subject="request parts"
+				/>
+			) : null}
+			<ReservedMessage error={error} />
 			<div css={accountActionsCss}>
 				<Button
 					type="submit"
