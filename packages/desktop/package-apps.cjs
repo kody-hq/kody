@@ -8,7 +8,9 @@ const {
 } = require('./package-app-settings.cjs')
 
 const handlePattern = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
-const packagePattern = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
+// A package leaf, or `leaf@app` for a named app of the package.
+const packagePattern =
+	/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:@[a-z0-9]+(?:-[a-z0-9]+)*)?$/
 const loopbackHosts = ['localhost', '127.0.0.1', '[::1]']
 // Kody pages an installed window may pass through on its way to the app:
 // the Open app handoff, sign-in, and Run as me approval. Anything else on

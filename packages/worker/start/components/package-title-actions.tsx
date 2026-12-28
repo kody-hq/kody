@@ -132,6 +132,7 @@ export function renderPackageRepoActions(
 							install={app.install}
 							openHref={app.openHref}
 							label={`Install ${app.appId}`}
+							appId={app.appId}
 							css={packageActionCss}
 						/>
 					) : null}

@@ -1,3 +1,4 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildPackageAppMountSegment,
@@ -22,6 +23,7 @@ import { buildPackageIdentityIconUrl } from '#universal/identity-icon-urls.ts'
 import { routes } from '#universal/routes.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import { listSavedPackageNamedAppIds } from '#worker/package-registry/repo.ts'
 import { buildPackagePublishApprovalPath } from '#worker/package-registry/package-publish-lock.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import {
@@ -408,47 +410,57 @@ export async function buildPackageRepoActionsForPage(
 	if (!links) return actions
 	let packageAppInstall: PackageAppInstallTarget | null = null
 	let packageNamedApps: PackageRepoActions['packageNamedApps']
-	if (links.packageAppHref && page.loggedIn && getPackageAppBaseUrl({ env })) {
-		const { user } = await loadSessionViewer(request, env)
-		if (user) {
-			const manifest = await loadPackageAppInstallManifest(page, env)
-			packageAppInstall = await resolvePackageAppInstallTarget(
-				page,
-				env,
-				manifest,
-				null,
-			)
-			// Each named app opens and installs on its own, as `leaf@app`.
-			const namedAppIds = manifest
-				? listPackageAppIds(manifest).filter(
-						(appId) => appId !== packageAppDefaultId,
-					)
-				: []
-			if (manifest && namedAppIds.length > 0) {
-				packageNamedApps = (
-					await Promise.all(
-						namedAppIds.map(async (appId) => {
-							const [appLinks, install] = await Promise.all([
-								resolvePackageAppLinks({
-									env,
-									username: page.username,
-									kodyId: page.kodyId,
-									appId,
-									viewerMayRun: page.viewerMayRun === true,
-									hasPackage: page.hasPackage,
-									ownerUserId: page.ownerUserId,
-									hasApp: true,
-								}),
-								resolvePackageAppInstallTarget(page, env, manifest, appId),
-							])
-							return appLinks?.packageAppHref
-								? { appId, openHref: appLinks.packageAppHref, install }
-								: null
+	// Install is for a signed-in viewer of a hosted deployment; Open links
+	// for named apps go to everyone who gets the default app's link.
+	const mayInstall =
+		Boolean(links.packageAppHref) &&
+		page.loggedIn &&
+		Boolean(getPackageAppBaseUrl({ env })) &&
+		Boolean((await loadSessionViewer(request, env)).user)
+	const manifest = mayInstall
+		? await loadPackageAppInstallManifest(page, env)
+		: undefined
+	if (mayInstall) {
+		packageAppInstall = await resolvePackageAppInstallTarget(
+			page,
+			env,
+			manifest,
+			null,
+		)
+	}
+	const namedAppIds = !links.packageAppHref
+		? []
+		: manifest
+			? listPackageAppIds(manifest).filter(
+					(appId) => appId !== packageAppDefaultId,
+				)
+			: await loadPackageNamedAppIds(page, env)
+	if (namedAppIds.length > 0) {
+		// Each named app opens and installs on its own, as `leaf@app`.
+		packageNamedApps = (
+			await Promise.all(
+				namedAppIds.map(async (appId) => {
+					const [appLinks, install] = await Promise.all([
+						resolvePackageAppLinks({
+							env,
+							username: page.username,
+							kodyId: page.kodyId,
+							appId,
+							viewerMayRun: page.viewerMayRun === true,
+							hasPackage: page.hasPackage,
+							ownerUserId: page.ownerUserId,
+							hasApp: true,
 						}),
-					)
-				).filter((app) => app !== null)
-			}
-		}
+						mayInstall && manifest
+							? resolvePackageAppInstallTarget(page, env, manifest, appId)
+							: null,
+					])
+					return appLinks?.packageAppHref
+						? { appId, openHref: appLinks.packageAppHref, install }
+						: null
+				}),
+			)
+		).filter((app) => app !== null)
 	}
 	return {
 		...actions,
@@ -529,6 +541,28 @@ async function resolvePackageAppInstallTarget(
 						iconCommit: publishedCommit,
 					})
 				: null),
+	}
+}
+
+/** Named apps recorded at publish; empty when the read fails. */
+async function loadPackageNamedAppIds(page: PageForRepoActions, env: Env) {
+	try {
+		const found = await resolveSavedPackageForPackageAppSlug({
+			db: env.APP_DB,
+			userId: page.ownerUserId,
+			slug: page.kodyId,
+		})
+		if (!found) return []
+		const byPackageId = await listSavedPackageNamedAppIds(
+			env.APP_DB,
+			page.ownerUserId as OwnerId,
+		)
+		return (byPackageId.get(found.savedPackage.id) ?? []).filter(
+			(appId) => appId !== packageAppDefaultId,
+		)
+	} catch (error) {
+		reportHandledError('package-repo-actions-named-apps', error)
+		return []
 	}
 }
 

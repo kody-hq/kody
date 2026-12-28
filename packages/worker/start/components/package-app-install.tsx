@@ -19,6 +19,8 @@ export function packageAppDesktopLink(owner: string, packageName: string) {
 
 /** Query the desktop shell adds when a `kody://` link names a missing app. */
 const installSearchParam = 'install'
+/** Named app the desktop shell asked to install; absent for `default`. */
+const installAppSearchParam = 'app'
 
 type InstallState = 'idle' | 'installing' | 'installed' | 'error'
 
@@ -33,6 +35,8 @@ export function PackageAppInstallControl(props: {
 	openHref: string
 	/** Button text; a package's named apps say which app they install. */
 	label?: string
+	/** Named app this control installs; omitted is the `default` app. */
+	appId?: string
 	css?: unknown
 }) {
 	const apps = useSyncExternalStore(
@@ -42,9 +46,13 @@ export function PackageAppInstallControl(props: {
 	)
 	const requested = useSyncExternalStore(
 		subscribeNever,
-		() =>
-			new URLSearchParams(window.location.search).get(installSearchParam) ===
-			'desktop',
+		() => {
+			const search = new URLSearchParams(window.location.search)
+			return (
+				search.get(installSearchParam) === 'desktop' &&
+				(search.get(installAppSearchParam) ?? '') === (props.appId ?? '')
+			)
+		},
 		() => false,
 	)
 	const [choice, setChoice] = useState<boolean | null>(null)
@@ -54,6 +62,7 @@ export function PackageAppInstallControl(props: {
 		const url = new URL(window.location.href)
 		if (!url.searchParams.has(installSearchParam)) return
 		url.searchParams.delete(installSearchParam)
+		url.searchParams.delete(installAppSearchParam)
 		window.history.replaceState(window.history.state, '', url)
 	}
 	if (!apps) return null

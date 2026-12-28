@@ -371,7 +371,12 @@ function createPackageAppWindows(deps) {
 		const signedIn = await checkAndCacheSession()
 		if (signedIn === null) return { signIn: true }
 		if (!signedIn) return null
-		return { path: `/@${link.owner}/${link.packageName}?install=desktop` }
+		// `leaf@app` is a named app: the package page is the leaf's, and `app`
+		// says which Install dialog to open.
+		const [leaf, appId] = link.packageName.split('@')
+		return {
+			path: `/@${link.owner}/${leaf}?install=desktop${appId ? `&app=${appId}` : ''}`,
+		}
 	}
 
 	const sessionMaxAge = 60_000
