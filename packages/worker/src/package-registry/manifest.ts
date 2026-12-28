@@ -535,6 +535,44 @@ export function resolvePackageExportPath(input: {
  * primary server app: `default`, else the first one declared). A manifest
  * that already has the parsed shape is left alone.
  */
+/**
+ * One client entry builds one bundle, whichever app serves it, so apps that
+ * share an entry must externalize the same specifiers.
+ */
+function assertSharedClientEntriesAgreeOnExternals(
+	apps: Record<string, unknown>,
+	manifestPath: string,
+) {
+	const seen = new Map<string, { appId: string; externals: string }>()
+	for (const [appId, definition] of Object.entries(apps)) {
+		const client = isPlainRecord(definition) ? definition.client : undefined
+		const entry = isPlainRecord(client) ? client.entry : client
+		if (typeof entry !== 'string') continue
+		const declared =
+			isPlainRecord(client) && Array.isArray(client.externals)
+				? client.externals
+				: []
+		const externals = JSON.stringify(
+			[
+				...new Set(
+					declared
+						.filter((each): each is string => typeof each === 'string')
+						.map((each) => each.trim())
+						.filter(Boolean),
+				),
+			].sort(),
+		)
+		const key = normalizePackageWorkspacePath(entry)
+		const first = seen.get(key)
+		if (!first) seen.set(key, { appId, externals })
+		else if (first.externals !== externals) {
+			throw new Error(
+				`Invalid ${manifestPath}:\nkody.app.${first.appId} and kody.app.${appId} share the client entry "${entry}" but declare different client.externals. Give each app its own client entry, or declare the same externals on both.`,
+			)
+		}
+	}
+}
+
 function normalizeAuthoredPackageApps(parsed: unknown, manifestPath: string) {
 	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.kody)) return
 	const kody = parsed.kody
@@ -589,6 +627,7 @@ function normalizeAuthoredPackageApps(parsed: unknown, manifestPath: string) {
 				`Invalid ${manifestPath}:\nkody.app declares ${appIds.map((id) => `"${id}"`).join(', ')} but no "${packageAppDefaultId}" app. Name one app "${packageAppDefaultId}": it is served at the package URL without an app name.`,
 			)
 		}
+		assertSharedClientEntriesAgreeOnExternals(apps, manifestPath)
 		kody.app = apps[packageAppDefaultId]
 		kody.appId = packageAppDefaultId
 		kody.apps = apps

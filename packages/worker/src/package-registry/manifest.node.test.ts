@@ -1498,6 +1498,34 @@ export default forecast
 	).toEqual([expect.objectContaining({ name: 'forecast' })])
 })
 
+test('apps sharing a client entry must declare the same externals', () => {
+	const parse = (adminExternals: Array<string>) =>
+		parseAuthoredPackageJson({
+			content: JSON.stringify({
+				name: '@acme/board',
+				kody: {
+					id: 'board',
+					description: 'Two web apps on one client',
+					app: {
+						default: {
+							entry: './src/app.ts',
+							client: { entry: './src/client.ts', externals: ['react'] },
+						},
+						admin: {
+							entry: './src/admin.ts',
+							client: { entry: 'src/client.ts', externals: adminExternals },
+						},
+					},
+				},
+			}),
+			manifestPath: 'package.json',
+		})
+	expect(() => parse([])).toThrow('declare different client.externals')
+	expect(
+		getPackageClientExternalsForEntry(parse(['react']), 'src/client.ts'),
+	).toEqual(['react'])
+})
+
 test('client externals follow the app that owns the entry, and an MCP app has none', () => {
 	const manifest = parseAuthoredPackageJson({
 		content: JSON.stringify({
