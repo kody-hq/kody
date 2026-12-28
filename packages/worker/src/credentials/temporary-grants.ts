@@ -605,11 +605,27 @@ const dueGrantColumns = `id, credential_id, dimension, value, expires_at, COALES
 	WHERE i.id = credential_temporary_grants.credential_id
 ) AS is_integration`
 
+/**
+ * Whether any grant is due, anywhere. Most reads have nothing due, so this one
+ * indexed lookup comes before joining the credential tables.
+ */
+async function anyTemporaryGrantDue(db: D1Database) {
+	const due = await db
+		.prepare(
+			`SELECT 1 AS due FROM credential_temporary_grants
+			WHERE ended_at IS NULL AND expires_at <= ${dbNowSql} LIMIT 1`,
+		)
+		.first<{ due: number }>()
+	return due !== null
+}
+
 /** Settles the due grants of the given secrets. Returns how many were due. */
 export async function settleExpiredTemporaryGrants(
 	db: D1Database,
 	credentialIds: ReadonlyArray<string>,
 ) {
+	if (credentialIds.length === 0) return 0
+	if (!(await anyTemporaryGrantDue(db))) return 0
 	let settled = 0
 	for (const ids of chunkArray(
 		[...new Set(credentialIds)],
@@ -634,6 +650,7 @@ export async function settleExpiredTemporaryGrantsInBucket(
 	db: D1Database,
 	bucketId: string,
 ) {
+	if (!(await anyTemporaryGrantDue(db))) return 0
 	const { results } = await db
 		.prepare(
 			`SELECT ${dueGrantColumns} FROM credential_temporary_grants
@@ -654,6 +671,7 @@ export async function settleExpiredTemporaryGrantsForOrg(
 	db: D1Database,
 	orgId: string,
 ) {
+	if (!(await anyTemporaryGrantDue(db))) return 0
 	const { results } = await db
 		.prepare(
 			`SELECT ${dueGrantColumns} FROM credential_temporary_grants
