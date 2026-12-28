@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import {
 	softDeleteGrant,
@@ -13,6 +14,7 @@ import { integrationDeviceConnectStartCapability } from '#mcp/capabilities/integ
 import { integrationDeviceConnectPollCapability } from '#mcp/capabilities/integrations/integration-device-connect-poll.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { readBrowserCompletion } from '#worker/integrations/browser-completion.ts'
 import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { connectOAuthSchema } from '#universal/secret-mutations.ts'
@@ -372,7 +374,9 @@ test.each([false, true])(
 			attemptId,
 		}
 		const check = (changes: Partial<typeof identity> = {}) =>
-			readBrowserCompletion(t.db, { ...identity, ...changes })
+			readBrowserCompletion(t.db, { ...identity, ...changes }).then(
+				(r) => r.saved,
+			)
 		const started = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		duringExchange(t, () => {
@@ -408,6 +412,186 @@ test.each([false, true])(
 			"UPDATE oauth_authorization_code_claims SET expires_at='2001-01-01'",
 		)
 		expect(await check()).toBe(false)
+	},
+)
+
+async function exactReconnect() {
+	const t = await platform('published')
+	await upsertPlatformOauthApp({
+		db: t.db,
+		env: t.env,
+		app: { ...t.app, tokenOptions: { requireExactScopes: true } },
+	})
+	const first = await t.connect(t.teamOwner)
+	expect(first.status).toBe(200)
+	expect(first.data).not.toHaveProperty('reviewPreviousGrant', true)
+	const attemptId = crypto.randomUUID()
+	const reconnect = () =>
+		t.connect(t.teamOwner, {
+			platformCode: { ...t.grant, attemptId },
+		})
+	const check = () =>
+		readBrowserCompletion(t.db, {
+			actorId: t.teamOwner.mcpUser.userId,
+			orgId: t.teamId,
+			name: t.selected.provider,
+			platformAppSlug: t.app.slug,
+			attemptId,
+		})
+	const replacements = async () => {
+		const { results } = await t.env.AUDIT_DB.prepare(
+			"SELECT details_json FROM org_audit_events WHERE action='credential.value_replaced' AND org_id=?",
+		)
+			.bind(t.teamId)
+			.all<{ details_json: string }>()
+		return results.map(
+			({ details_json }) => JSON.parse(details_json) as unknown,
+		)
+	}
+	return { ...t, reconnect, check, replacements }
+}
+
+test('a reconnect without a new refresh token hands off cleanup of a refused rotation', async () => {
+	const t = await exactReconnect()
+	const previous = await t.target()
+	t.fetchMock.mockResolvedValueOnce(
+		Response.json({
+			access_token: 'discarded-access',
+			refresh_token: 'discarded-refresh',
+			scope: 'events.read events.write',
+		}),
+	)
+	await expect(
+		refreshIntegrationTokens({
+			env: t.env,
+			userId: t.teamOwner.request.org.id,
+			name: t.selected.provider,
+		}),
+	).rejects.toThrow(/exactly/)
+	expect(t.snapshot()[0]).toMatchObject({ refresh_rotation_uncertain: 1 })
+	duringExchange(t, async () => {})
+	const saved = await t.reconnect()
+	expect(saved.data).toMatchObject({
+		ok: true,
+		reviewPreviousGrant: true,
+		refreshTokenSaved: false,
+	})
+	expect(t.snapshot()[0]).toMatchObject({
+		refresh_rotation_uncertain: 0,
+		refresh_token_encrypted: null,
+		auth_failed_at: null,
+	})
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+	const audits = await t.replacements()
+	expect(audits).toEqual([
+		expect.objectContaining({
+			fields: ['value'],
+			previousGrantVersion: previous!.grantVersion,
+			previousGrantRevocation: 'unconfirmed',
+		}),
+	])
+	expect(JSON.stringify([saved.data, audits])).not.toMatch(
+		/provider-refresh|discarded-|new-token|test-shared-secret/,
+	)
+	// A clean subsequent replacement leaves the original reminder on its own event.
+	expect((await t.connect(t.teamOwner)).data).not.toHaveProperty(
+		'reviewPreviousGrant',
+		true,
+	)
+	expect(
+		(await t.replacements()).filter((r) =>
+			Object.hasOwn(r as object, 'previousGrantRevocation'),
+		),
+	).toHaveLength(1)
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+})
+
+test.each([
+	'refresh_rotation_uncertain=1',
+	"token_refresh_lease_id='active'",
+	"pending_source_id='pending'",
+	'refresh_rotation_uncertain=0',
+])(
+	'the exact reconnect uses the state at commit when %s during exchange',
+	async (change) => {
+		const t = await exactReconnect()
+		duringExchange(t, async () =>
+			t.sqlite.exec(`UPDATE user_integrations SET ${change}`),
+		)
+		const saved = await t.reconnect()
+		const review = change !== 'refresh_rotation_uncertain=0'
+		expect(saved.status).toBe(200)
+		expect(await t.check()).toEqual({
+			saved: true,
+			reviewPreviousGrant: review,
+		})
+		const audits = await t.replacements()
+		expect(audits).toHaveLength(1)
+		if (review)
+			expect(audits[0]).toHaveProperty('previousGrantRevocation', 'unconfirmed')
+		else expect(audits[0]).not.toHaveProperty('previousGrantRevocation')
+	},
+)
+
+test('a lost reconnect acknowledgement preserves the reminder through audit delivery and receipt expiry', async () => {
+	const t = await exactReconnect()
+	t.sqlite.exec('UPDATE user_integrations SET refresh_rotation_uncertain=1')
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(t.reconnect()).rejects.toThrow('batch response unavailable')
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+	expect(await t.replacements()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: t.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	t.sqlite.exec(
+		"UPDATE oauth_authorization_code_claims SET expires_at='2001-01-01'",
+	)
+	expect(await t.check()).toEqual({ saved: false, reviewPreviousGrant: false })
+	expect(await t.replacements()).toEqual([
+		expect.objectContaining({ previousGrantRevocation: 'unconfirmed' }),
+	])
+})
+
+test('a stale reconnect cannot enqueue a reminder for a different grant', async () => {
+	const t = await exactReconnect()
+	t.sqlite.exec('UPDATE user_integrations SET refresh_rotation_uncertain=1')
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		t.sqlite.exec(
+			'UPDATE user_integrations SET oauth_grant_version=oauth_grant_version+1',
+		)
+		return batch(statements)
+	})
+	expect((await t.reconnect()).status).toBe(409)
+	expect(t.snapshot()[0]).toMatchObject({ refresh_rotation_uncertain: 1 })
+	expect(await t.check()).toEqual({ saved: false, reviewPreviousGrant: false })
+	expect(await t.replacements()).toEqual([])
+	expect(t.sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+})
+
+test.each(['org_audit_outbox', 'oauth_authorization_code_claims'])(
+	'a failed insert into %s preserves the previous grant without a receipt or reminder',
+	async (table) => {
+		const t = await exactReconnect()
+		t.sqlite.exec(`UPDATE user_integrations SET refresh_rotation_uncertain=1;
+		CREATE TRIGGER stop_cleanup BEFORE INSERT ON ${table}
+		BEGIN SELECT RAISE(ABORT,'insert unavailable'); END;`)
+		const before = t.snapshot()
+		await expect(t.reconnect()).rejects.toThrow('insert unavailable')
+		expect(t.snapshot()).toEqual(before)
+		expect(await t.check()).toEqual({
+			saved: false,
+			reviewPreviousGrant: false,
+		})
+		expect(await t.replacements()).toEqual([])
+		expect(t.sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual(
+			[],
+		)
 	},
 )
 

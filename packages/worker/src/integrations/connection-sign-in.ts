@@ -5,9 +5,10 @@ import type { GrantedScopes } from './granted-scopes.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { IntegrationConnectTarget } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
-import type {
-	OrgAuditWriter,
-	OrgAuditOutboxEvent,
+import {
+	planOrgAuditOutbox,
+	type OrgAuditWriter,
+	type OrgAuditOutboxEvent,
 } from '#worker/orgs/org-audit.ts'
 
 /** Permission to attach this connection to this exact app, without editing it. */
@@ -32,13 +33,54 @@ export type ConnectionSignIn = {
 	reuseApp?: UserOauthApp
 	replacementAudit?: { audit: OrgAuditWriter; event: OrgAuditOutboxEvent }
 	/** Marks the durable write before optional follow-up reads. */
-	onCommitted?: (credentialId: string) => void
+	onCommitted?: (credentialId: string, reviewPreviousGrant: boolean) => void
 	/** Present only for the host's device completion batch. */
 	deviceCompletionKey?: string
 	accessTokenEncrypted: string
 	refreshTokenEncrypted: string | null
 	refreshPolicy: IntegrationRefreshPolicy
 	grantedScopes: GrantedScopes | null
+}
+
+/**
+ * Select one replacement audit after the guarded connection write, before
+ * replacing the tokens clears the old lease and rotation flag. Both the
+ * browser and its recovery receipt use the selected outbox id. A snapshot
+ * taken before the code exchange can miss an intervening renewal.
+ */
+export function planExactReplacement(
+	db: D1Database,
+	target: IntegrationConnectTarget,
+	replacement: NonNullable<ConnectionSignIn['replacementAudit']>,
+) {
+	const { audit, event } = replacement
+	const clean = planOrgAuditOutbox(audit, event)
+	const warning = planOrgAuditOutbox(audit, {
+		...event,
+		details: {
+			...event.details,
+			previousGrantVersion: target.grantVersion,
+			previousGrantRevocation: 'unconfirmed',
+		},
+	})
+	const statement = db
+		.prepare(`INSERT INTO org_audit_outbox (id, org_id, payload_json, created_at)
+			SELECT json_extract(payload, '$.id'), ?, payload, json_extract(payload, '$.createdAt')
+			FROM (
+				SELECT CASE WHEN refresh_rotation_uncertain OR token_refresh_lease_id IS NOT NULL
+					OR pending_source_id IS NOT NULL THEN ? ELSE ? END AS payload
+				FROM user_integrations WHERE user_id = ? AND id = ? AND deleted_at IS NULL
+					AND oauth_grant_version = ? AND changes() > 0
+			) RETURNING id`)
+		.bind(
+			event.orgId,
+			JSON.stringify(warning.payload),
+			JSON.stringify(clean.payload),
+			event.orgId,
+			target.credentialId,
+			target.grantVersion,
+		)
+	return { statement, audit, clean, warning }
 }
 
 /**

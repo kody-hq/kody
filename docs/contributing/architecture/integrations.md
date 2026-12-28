@@ -131,10 +131,12 @@ deadline. The grant transaction inserts a
 [receipt](../../../packages/worker/src/integrations/browser-completion.ts) in
 `oauth_authorization_code_claims` under a separate `browser-connect:` prefix.
 Its key binds the attempt, workspace, person, name and slug by digest. The
-authenticated check reads the primary database and returns only whether that
-submission committed. An absent receipt can mean the save is still pending or
-the record expired. A receipt cannot establish current access, trigger another
-exchange or restore a removed connection.
+authenticated check reads the primary database and returns whether the save
+committed and whether to review a previous authorization. The receipt records
+this reminder with a fixed label. It contains no account details or audit ID. An
+absent receipt can mean the save is still pending or the record expired. A
+receipt cannot establish current access, trigger another exchange or restore a
+removed connection.
 
 Every registration save or rename assigns a fresh `registration_revision`, even
 within a single millisecond. Existing registrations start with a null revision.
@@ -218,10 +220,18 @@ source or a renewal may have issued a successor that Kody could not save.
 For example, the provider can rotate a refresh token and return different
 permissions. Kody discards the response and records the uncertainty when it
 releases the lease. Taking over an abandoned lease preserves the warning too.
-The flag follows the grant through retries and transfer. A new sign-in starts a
-separate grant. For an `unconfirmed` audit or failed request, remove Kody in the
-provider's connected apps settings to ensure the grant has ended. Moving a
-connection between organizations does not revoke it.
+The flag follows the grant through retries and transfer. Moving a connection
+between organizations does not revoke it.
+
+A reconnect starts a separate grant. Before clearing the previous grant's state,
+the
+[replacement audit](../../../packages/worker/src/integrations/connection-sign-in.ts)
+checks for an uncertain rotation, a refresh lease or a pending transfer in the
+same transaction. If any applies, the `credential.value_replaced` event records
+`previousGrantVersion` and `previousGrantRevocation: "unconfirmed"`. The success
+screen and **Check sign-in** both direct the owner to review the previous
+account's connected apps. Disconnect can revoke only the saved replacement. A
+later successful revocation says nothing about the previous grant.
 
 Keep these options unset until all Workers support them and deployment health
 checks pass. Once configured, follow the

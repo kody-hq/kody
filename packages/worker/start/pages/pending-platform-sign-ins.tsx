@@ -10,6 +10,7 @@ import {
 	forgetSubmission,
 	pendingSubmissions,
 	readSubmissions,
+	previousGrantNotice,
 	subscribeToSubmissions,
 	type PlatformSubmission,
 	type SubmissionScope,
@@ -60,8 +61,9 @@ function CheckSignIn({
 	const client = useQueryClient()
 	const check = useServerFn(checkConnectSubmission)
 	const [status, setStatus] = useState<
-		'pending' | 'checking' | 'saved' | 'unknown' | 'error'
+		'pending' | 'checking' | 'saved' | 'review' | 'unknown' | 'error'
 	>('pending')
+	const saved = status === 'saved' || status === 'review'
 	const { attemptId, name, platformAppSlug } = item
 	async function confirm() {
 		setStatus('checking')
@@ -73,7 +75,7 @@ function CheckSignIn({
 				setStatus('unknown')
 				return
 			}
-			setStatus('saved')
+			setStatus(result.reviewPreviousGrant ? 'review' : 'saved')
 			void settleCredentialConnectionResources(client, actorKey, orgSlug, [
 				'loadIntegrationPlatformCatalog',
 			])
@@ -84,10 +86,12 @@ function CheckSignIn({
 	return (
 		<Inline>
 			<AccountManagementMessage tone={status === 'error' ? 'error' : 'info'}>
-				{status === 'saved' ? (
+				{saved ? (
 					<>
-						Kody saved the sign-in for <strong>{name}</strong>. Check
-						Credentials for current access.
+						Kody saved the sign-in for <strong>{name}</strong>.{' '}
+						{status === 'review'
+							? previousGrantNotice
+							: 'Check Credentials for current access.'}
 					</>
 				) : status === 'error' ? (
 					<>
@@ -105,7 +109,7 @@ function CheckSignIn({
 					</>
 				)}
 			</AccountManagementMessage>
-			{status !== 'saved' ? (
+			{!saved ? (
 				<Button
 					type="button"
 					variant="secondary"

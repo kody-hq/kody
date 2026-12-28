@@ -613,6 +613,7 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 		integrationName: saved.integrationName,
 		nextSteps: saved.nextSteps,
 		scopeGrant: saved.scopeGrant,
+		...(saved.reviewPreviousGrant ? { reviewPreviousGrant: true } : {}),
 	})
 }
 

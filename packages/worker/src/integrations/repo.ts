@@ -1,5 +1,6 @@
 import {
 	connectionSignInGuard,
+	planExactReplacement,
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
@@ -791,6 +792,7 @@ export async function upsertIntegrationConnection(input: {
 		updatedAt: string
 		revision: string | null
 		devicePolicy?: PlatformDeviceRegistration['policy']
+		requireExactScopes?: boolean
 	}
 	signIn?: ConnectionSignIn
 	/** Pinned member connections have a separate creation and access flow. */
@@ -903,6 +905,11 @@ export async function upsertIntegrationConnection(input: {
 			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
 	if (signIn && guard) {
+		const { target, replacementAudit } = signIn
+		const handoff =
+			input.platformGuard?.requireExactScopes && target && replacementAudit
+				? planExactReplacement(input.db, target, replacementAudit)
+				: null
 		// A skipped app or connection must never update an existing grant.
 		// D1 executes the batch in a transaction and rolls it back on any error.
 		const statements = [
@@ -910,6 +917,7 @@ export async function upsertIntegrationConnection(input: {
 				? [oauthAppWriteStatement({ ...pendingApp, db: input.db }, guard)]
 				: []),
 			connection,
+			...(handoff ? [handoff.statement] : []),
 			integrationCredentialStatement({
 				db: input.db,
 				...signIn,
@@ -926,13 +934,17 @@ export async function upsertIntegrationConnection(input: {
 			)
 				throw new IntegrationConnectConflictError()
 			statements.push(
-				await browserCompletionStatement(input.db, {
-					orgId: signIn.userId,
-					actorId: signIn.platformAccess.actorId,
-					name: signIn.name,
-					platformAppSlug: input.row.platform_app_slug,
-					attemptId: signIn.browserAttemptId,
-				}),
+				await browserCompletionStatement(
+					input.db,
+					{
+						orgId: signIn.userId,
+						actorId: signIn.platformAccess.actorId,
+						name: signIn.name,
+						platformAppSlug: input.row.platform_app_slug,
+						attemptId: signIn.browserAttemptId,
+					},
+					handoff?.warning.outboxId,
+				),
 			)
 		} else if (signIn.deviceCompletionKey) {
 			statements.push(
@@ -947,7 +959,6 @@ export async function upsertIntegrationConnection(input: {
 				),
 			)
 		}
-		const { target, replacementAudit } = signIn
 		const credentialId = target?.credentialId ?? newId
 		if (!credentialId || (replacementAudit && !target))
 			throw new IntegrationConnectConflictError()
@@ -977,7 +988,7 @@ export async function upsertIntegrationConnection(input: {
 					target?.platformAppSlug !== row.platform_app_slug ||
 					signInChangesApp(signInApp),
 			})
-		const audits = replacementAudit ? [replacementAudit] : []
+		const audits = replacementAudit && !handoff ? [replacementAudit] : []
 		if (change && signInAudit)
 			audits.push({ audit: signInAudit, event: credentialAuditEvent(change) })
 		// Grant only on the original create. A reconnect cannot recover the
@@ -1026,7 +1037,15 @@ export async function upsertIntegrationConnection(input: {
 			results[grantIndex]?.results[0]?.id !== credentialId
 		)
 			throw new IntegrationConnectConflictError()
-		signIn.onCommitted?.(credentialId)
+		const reviewPreviousGrant =
+			handoff !== null &&
+			results[grantIndex - 1]?.results[0]?.id === handoff.warning.outboxId
+		signIn.onCommitted?.(credentialId, reviewPreviousGrant)
+		if (handoff)
+			await commitOrgAuditOutbox(
+				{ ...handoff.audit, appDb: input.db },
+				reviewPreviousGrant ? handoff.warning : handoff.clean,
+			)
 		for (const { audit, plan } of plans)
 			await commitOrgAuditOutbox({ ...audit, appDb: input.db }, plan)
 		return

@@ -112,6 +112,7 @@ export type PersistConnectOauthTokensResult =
 			hostApprovalLinks: Array<ConnectOauthHostApprovalLink>
 			nextSteps: ReturnType<typeof buildConnectOauthNextSteps>
 			scopeGrant: ConnectOauthScopeGrant
+			reviewPreviousGrant?: true
 	  }
 	| { ok: false; error: string; status: number }
 
@@ -246,6 +247,7 @@ export async function persistConnectOauthTokens(
 		throw new IntegrationConnectConflictError()
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
 	let committedId: string | undefined
+	let reviewPreviousGrant = false
 	const { scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
@@ -269,8 +271,9 @@ export async function persistConnectOauthTokens(
 				platformAccess: input.platformAccess,
 				browserAttemptId: input.browserAttemptId,
 				reuseApp: reuse?.app,
-				onCommitted: (id: string) => {
+				onCommitted: (id: string, review: boolean) => {
 					committedId = id
+					reviewPreviousGrant = review
 					input.onDeviceCommitted?.(!!grant.refreshTokenEncrypted)
 				},
 			}
@@ -359,6 +362,7 @@ export async function persistConnectOauthTokens(
 	return {
 		ok: true,
 		...buildConnectionReceipt(input, Boolean(refreshToken)),
+		...(reviewPreviousGrant ? { reviewPreviousGrant: true as const } : {}),
 		scopeGrant,
 	}
 }

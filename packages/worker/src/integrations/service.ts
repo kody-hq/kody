@@ -895,6 +895,7 @@ export async function upsertPlatformIntegration(
 			updatedAt: app.updatedAt,
 			revision: app.registrationRevision ?? null,
 			devicePolicy: device?.policy,
+			requireExactScopes: app.tokenOptions?.requireExactScopes,
 		},
 		signIn: input.signIn,
 		signInAudit: input.audit,

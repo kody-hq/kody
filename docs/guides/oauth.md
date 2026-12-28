@@ -41,8 +41,11 @@ workspace, select the account and choose **Disconnect**, then **Confirm
 disconnect**. Some built-in apps also
 [request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
 If a renewal failed, the provider may have issued a newer token that Kody
-couldn't save. To end the grant, remove Kody in the provider's connected apps
-settings even if the disconnect succeeded.
+couldn't save. Before reconnecting, remove the old approval in the provider's
+connected apps settings. A successful sign-in or disconnect can leave that
+earlier approval active. If Kody reminds you to review access after signing in,
+check the previous account. Some providers group approvals together, so you may
+need to sign in again after removing access.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
