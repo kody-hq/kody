@@ -101,6 +101,15 @@ notices, plus the tasks and events extensions of `@modelcontextprotocol/client`
 Worker Loader isolate. The new ceiling leaves about 50 KB of room. The startup
 entry budget stays the same.
 
+Named package apps and the MCP app shell raise `originTotalServerBytes` to
+38_300_000. Measured on one machine, main `8a05d7f05` is 38_186_363 bytes across
+2,155 modules and the branch is 38_258_878 across 2,160, about 73 KB more. The
+new code is the generic MCP app shell document and its preview host (about 41 KB
+of source under `mcp/app-shell/`), the signed client module route, and named app
+addressing spread over the package app OAuth, consent, hostname and Apps library
+modules. The origin worker serves the shell to MCP hosts and preview frames. The
+same dry run puts the platform and runtime entries about 37 KB above main each.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

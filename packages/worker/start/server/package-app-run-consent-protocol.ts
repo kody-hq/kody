@@ -1,4 +1,6 @@
 import { getStartRequestEnv } from './request-env.ts'
+import { packageAppStateId } from '@kody-internal/shared/package-app-id.ts'
+import { buildPackageAppMountSegment } from '@kody-internal/shared/public-urls.ts'
 import {
 	isSameOriginFormPost,
 	readUrlEncodedForm,
@@ -97,7 +99,8 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		if (
 			!client ||
 			client.username !== target.username ||
-			client.kodyId !== target.kodyId
+			client.packageKodyId !== target.kodyId ||
+			packageAppStateId(client.appId) !== packageAppStateId(target.appId)
 		) {
 			return new Response(null, { status: 404, headers })
 		}
@@ -108,9 +111,14 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		user,
 		destination,
 		packageId: app.savedPackage.id,
+		appId: target.appId ?? null,
 		publisherId: org.userId,
 		personId,
-		appName: getPackageNameLeaf(app.savedPackage.name),
+		// A named app reads as `package@app`, the form its address uses.
+		appName: buildPackageAppMountSegment({
+			kodyId: getPackageNameLeaf(app.savedPackage.name),
+			appId: packageAppStateId(target.appId) || null,
+		}),
 		publisherName: org.displayName,
 		publisherUsername: org.username,
 		viewerName: user.displayName || user.username,
@@ -118,6 +126,7 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		needsConsent: await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: app.savedPackage.id,
+			appId: target.appId,
 			ownerId: org.userId,
 			personId,
 		}),
@@ -161,7 +170,12 @@ export async function postPackageAppRunConsent({
 			holder: 'website:package-app-run-consent',
 			env,
 			write: () =>
-				approvePackageAppRun(env.APP_DB, view.personId, view.packageId),
+				approvePackageAppRun(
+					env.APP_DB,
+					view.personId,
+					view.packageId,
+					view.appId,
+				),
 		})
 	}
 	// The resumed app opening or authorization may redirect across origins.

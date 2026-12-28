@@ -1,5 +1,7 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	buildPackageAppMountSegment,
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
 } from '@kody-internal/shared/public-urls.ts'
@@ -21,8 +23,15 @@ import { buildPackageIdentityIconUrl } from '#universal/identity-icon-urls.ts'
 import { routes } from '#universal/routes.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import { listSavedPackageNamedAppIds } from '#worker/package-registry/repo.ts'
 import { buildPackagePublishApprovalPath } from '#worker/package-registry/package-publish-lock.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
+import {
+	listPackageAppIds,
+	selectPackageApp,
+} from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 
 function buildSourceAheadPublishHref(input: {
 	username: string
@@ -175,6 +184,8 @@ export async function resolvePackageAppLinks(input: {
 	env: Env
 	username: string
 	kodyId: string
+	/** Named app of the package; omitted is the `default` app. */
+	appId?: string | null
 	/**
 	 * Precomputed `app:execute`. When omitted and `viewer` is set, this
 	 * function checks. `false` means the caller already knows they cannot run it.
@@ -201,10 +212,12 @@ export async function resolvePackageAppLinks(input: {
 	const pathHref = buildPackageAppPath({
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 	})
 	const openHref = buildPackageAppOpenPath({
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 	})
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	if (!packageAppOrigin) {
@@ -232,6 +245,7 @@ export async function resolvePackageAppLinks(input: {
 				env: input.env,
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 			})
 		)?.hostedUrl ?? null
 	return { packageAppHref: canonical, packageAppOriginHref: null }
@@ -395,48 +409,109 @@ export async function buildPackageRepoActionsForPage(
 	})
 	if (!links) return actions
 	let packageAppInstall: PackageAppInstallTarget | null = null
-	if (links.packageAppHref && page.loggedIn && getPackageAppBaseUrl({ env })) {
-		const { user } = await loadSessionViewer(request, env)
-		if (user)
-			packageAppInstall = await resolvePackageAppInstallTarget(page, env)
+	let packageNamedApps: PackageRepoActions['packageNamedApps']
+	// Install is for a signed-in viewer of a hosted deployment; Open links
+	// for named apps go to everyone who gets the default app's link.
+	const mayInstall =
+		Boolean(links.packageAppHref) &&
+		page.loggedIn &&
+		Boolean(getPackageAppBaseUrl({ env })) &&
+		Boolean((await loadSessionViewer(request, env)).user)
+	const manifest = mayInstall
+		? await loadPackageAppInstallManifest(page, env)
+		: undefined
+	if (mayInstall) {
+		packageAppInstall = await resolvePackageAppInstallTarget(
+			page,
+			env,
+			manifest,
+			null,
+		)
+	}
+	const namedAppIds = !links.packageAppHref
+		? []
+		: manifest
+			? listPackageAppIds(manifest).filter(
+					(appId) => appId !== packageAppDefaultId,
+				)
+			: await loadPackageNamedAppIds(page, env)
+	if (namedAppIds.length > 0) {
+		// Each named app opens and installs on its own, as `leaf@app`.
+		packageNamedApps = (
+			await Promise.all(
+				namedAppIds.map(async (appId) => {
+					const [appLinks, install] = await Promise.all([
+						resolvePackageAppLinks({
+							env,
+							username: page.username,
+							kodyId: page.kodyId,
+							appId,
+							viewerMayRun: page.viewerMayRun === true,
+							hasPackage: page.hasPackage,
+							ownerUserId: page.ownerUserId,
+							hasApp: true,
+						}),
+						mayInstall && manifest
+							? resolvePackageAppInstallTarget(page, env, manifest, appId)
+							: null,
+					])
+					return appLinks?.packageAppHref
+						? { appId, openHref: appLinks.packageAppHref, install }
+						: null
+				}),
+			)
+		).filter((app) => app !== null)
 	}
 	return {
 		...actions,
 		...links,
 		packageAppInstall,
+		...(packageNamedApps?.length && { packageNamedApps }),
 	}
 }
 
 async function resolvePackageAppInstallTarget(
 	page: PageForRepoActions,
 	env: Env,
+	manifest: AuthoredPackageJson | null | undefined,
+	appId: string | null,
 ): Promise<PackageAppInstallTarget | null> {
 	const location = await resolvePublicPackageAppLocation({
 		env,
 		username: page.username,
 		kodyId: page.kodyId,
+		appId,
 	})
 	if (!location) return null
 	const listing = page.listing?.listing ?? null
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
 	const appOrigin = new URL(location.hostedUrl).origin
-	const desktop = await loadPackageAppDesktopSettings(page, env)
+	// Undefined when the manifest could not load: Install still works with
+	// the package icon.
+	const desktop = manifest
+		? (selectPackageApp(manifest, appId)?.kody.app?.desktop ?? null)
+		: manifest
+	const installName = buildPackageAppMountSegment({
+		kodyId: page.kodyId,
+		appId,
+	})
 	const listingName = listing?.name.trim()
 	const name =
 		desktop?.name ||
-		(listingName &&
+		(!appId &&
+		listingName &&
 		listingName !== page.kodyId &&
 		!/^@[^/]+\//.test(listingName)
 			? listingName
 			: null)
 	return {
 		owner: page.username,
-		packageName: page.kodyId,
+		packageName: installName,
 		name:
 			name ??
-			page.kodyId
+			installName
 				.replace(
-					/(?:^|-)([a-z0-9])/g,
+					/(?:^|[-@])([a-z0-9])/g,
 					(_, initial: string) => ` ${initial.toUpperCase()}`,
 				)
 				.trim(),
@@ -469,12 +544,34 @@ async function resolvePackageAppInstallTarget(
 	}
 }
 
+/** Named apps recorded at publish; empty when the read fails. */
+async function loadPackageNamedAppIds(page: PageForRepoActions, env: Env) {
+	try {
+		const found = await resolveSavedPackageForPackageAppSlug({
+			db: env.APP_DB,
+			userId: page.ownerUserId,
+			slug: page.kodyId,
+		})
+		if (!found) return []
+		const byPackageId = await listSavedPackageNamedAppIds(
+			env.APP_DB,
+			page.ownerUserId as OwnerId,
+		)
+		return (byPackageId.get(found.savedPackage.id) ?? []).filter(
+			(appId) => appId !== packageAppDefaultId,
+		)
+	} catch (error) {
+		reportHandledError('package-repo-actions-named-apps', error)
+		return []
+	}
+}
+
 /**
- * `kody.app.desktop` from the published manifest, null when it declares none.
- * Permanent: undefined when it cannot load, and Install still works with the
- * package icon.
+ * The published manifest Install reads `kody.app.desktop` from. Null when the
+ * package is gone; undefined when it cannot load, and Install still works
+ * with the package icon.
  */
-async function loadPackageAppDesktopSettings(
+async function loadPackageAppInstallManifest(
 	page: PageForRepoActions,
 	env: Env,
 ) {
@@ -491,7 +588,7 @@ async function loadPackageAppDesktopSettings(
 			userId: page.ownerUserId,
 			sourceId: found.savedPackage.sourceId,
 		})
-		return manifest.kody.app?.desktop ?? null
+		return manifest
 	} catch (error) {
 		console.warn(
 			'package-app-desktop-settings-failed: Install uses the package icon and keeps any menu bar',

@@ -111,6 +111,7 @@ import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gm
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
+import { Route as McpAppClientSplatRouteImport } from './routes/mcp-app-client.$'
 import { Route as MobileWidgetRouteImport } from './routes/mobile.widget'
 import { Route as MobileWidgetTokenRouteImport } from './routes/mobile.widget-token'
 import { Route as NewsletterConfirmRouteImport } from './routes/newsletter_.confirm'
@@ -867,6 +868,11 @@ const JoinTokenRoute = JoinTokenRouteImport.update({
 const LoginDeviceRoute = LoginDeviceRouteImport.update({
   id: '/login_/device',
   path: '/login/device',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpAppClientSplatRoute = McpAppClientSplatRouteImport.update({
+  id: '/mcp-app-client/$',
+  path: '/mcp-app-client/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MobileWidgetRoute = MobileWidgetRouteImport.update({
@@ -2335,6 +2341,7 @@ export interface FileRoutesByFullPath {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mcp-app-client/$': typeof McpAppClientSplatRoute
   '/mobile/widget': typeof MobileWidgetRoute
   '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
@@ -2676,6 +2683,7 @@ export interface FileRoutesByTo {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mcp-app-client/$': typeof McpAppClientSplatRoute
   '/mobile/widget': typeof MobileWidgetRoute
   '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
@@ -3020,6 +3028,7 @@ export interface FileRoutesById {
   '/integrations_/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
+  '/mcp-app-client/$': typeof McpAppClientSplatRoute
   '/mobile/widget': typeof MobileWidgetRoute
   '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter_/confirm': typeof NewsletterConfirmRoute
@@ -3364,6 +3373,7 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mcp-app-client/$'
     | '/mobile/widget'
     | '/mobile/widget-token'
     | '/newsletter/confirm'
@@ -3705,6 +3715,7 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mcp-app-client/$'
     | '/mobile/widget'
     | '/mobile/widget-token'
     | '/newsletter/confirm'
@@ -4048,6 +4059,7 @@ export interface FileRouteTypes {
     | '/integrations_/slack'
     | '/join/$token'
     | '/login_/device'
+    | '/mcp-app-client/$'
     | '/mobile/widget'
     | '/mobile/widget-token'
     | '/newsletter_/confirm'
@@ -4390,6 +4402,7 @@ export interface RootRouteChildren {
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  McpAppClientSplatRoute: typeof McpAppClientSplatRoute
   MobileWidgetRoute: typeof MobileWidgetRoute
   MobileWidgetTokenRoute: typeof MobileWidgetTokenRoute
   NewsletterConfirmRoute: typeof NewsletterConfirmRoute
@@ -5171,6 +5184,13 @@ declare module '@tanstack/react-router' {
       path: '/login/device'
       fullPath: '/login/device'
       preLoaderRoute: typeof LoginDeviceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp-app-client/$': {
+      id: '/mcp-app-client/$'
+      path: '/mcp-app-client/$'
+      fullPath: '/mcp-app-client/$'
+      preLoaderRoute: typeof McpAppClientSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mobile/widget': {
@@ -7427,6 +7447,7 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsSlackRoute: IntegrationsSlackRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  McpAppClientSplatRoute: McpAppClientSplatRoute,
   MobileWidgetRoute: MobileWidgetRoute,
   MobileWidgetTokenRoute: MobileWidgetTokenRoute,
   NewsletterConfirmRoute: NewsletterConfirmRoute,

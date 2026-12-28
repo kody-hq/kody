@@ -473,6 +473,7 @@ export async function addOrganizationDomain(
 		hostname: string
 		bindingKind: 'app' | 'org'
 		packageId?: string
+		appId?: string | null
 		sslMethod?: 'txt' | 'http'
 	},
 ) {
@@ -483,6 +484,7 @@ export async function addOrganizationDomain(
 			hostname: input.hostname,
 			bindingKind: input.bindingKind,
 			packageId: input.packageId,
+			appId: input.appId,
 			sslMethod: input.sslMethod,
 		}),
 	)

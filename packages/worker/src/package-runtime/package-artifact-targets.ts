@@ -1,6 +1,10 @@
 import {
+	buildPackageMcpAppArtifactName,
+	getPackageAppArtifactName,
 	getPackageAppClientEntryPath,
 	getPackageAppEntryPath,
+	listPackageAppManifests,
+	listPackageMcpApps,
 	listPackageSubscriptions,
 	normalizePackageExportKey,
 	normalizePackageWorkspacePath,
@@ -44,23 +48,39 @@ export function collectPublishedPackageArtifactTargets(
 	manifest: AuthoredPackageJson,
 ) {
 	const targets: Array<PublishedPackageArtifactBuildTarget> = []
-	if (manifest.kody.app) {
-		const entryPoint = getPackageAppEntryPath(manifest)
+	for (const { manifest: appManifest } of listPackageAppManifests(manifest)) {
+		// Null for the primary app, the name every existing artifact uses.
+		const artifactName = getPackageAppArtifactName(appManifest)
+		const entryPoint = getPackageAppEntryPath(appManifest)
 		if (entryPoint) {
 			targets.push({
 				kind: 'app',
+				...(artifactName && { artifactName }),
 				entryPoint,
 				bundleKind: 'app',
 			})
 		}
-		const clientEntryPoint = getPackageAppClientEntryPath(manifest)
+		const clientEntryPoint = getPackageAppClientEntryPath(appManifest)
 		if (clientEntryPoint) {
 			targets.push({
 				kind: 'app-client',
+				...(artifactName && { artifactName }),
 				entryPoint: clientEntryPoint,
 				bundleKind: 'app-client',
 			})
 		}
+	}
+	for (const { appId, definition } of listPackageMcpApps(manifest)) {
+		targets.push({
+			kind: 'app-client',
+			artifactName: buildPackageMcpAppArtifactName(appId),
+			entryPoint: normalizePackageWorkspacePath(
+				typeof definition.client === 'string'
+					? definition.client
+					: definition.client.entry,
+			),
+			bundleKind: 'app-client',
+		})
 	}
 	for (const [exportName, exportTarget] of Object.entries(manifest.exports)) {
 		const entryPoint = resolvePackageExportRuntimeEntryPoint(exportTarget)

@@ -677,7 +677,24 @@ export function __kodyCreatePackageBoundPackageContext(packageId) {
 	});
 }
 
-function __kodyResolvePackageStorage(packageId, readOnly) {
+// \`packageStorage({ scope: 'app' })\`: the serving app's private bucket.
+// Only a package app run has one, and only for its own package.
+function __kodyWantsAppStorage(packageId, options) {
+	if (options == null || options.scope == null || options.scope === 'package') return false;
+	if (options.scope !== 'app') {
+		throw new __kodyErrorCtor("packageStorage() scope must be 'package' or 'app'.");
+	}
+	const run = __kodyRuntimeStorage.getStore()?.packageContext ?? null;
+	if (run == null || typeof run.appId !== 'string' || run.packageId !== packageId) {
+		throw new __kodyErrorCtor(
+			"packageStorage({ scope: 'app' }) is only available inside a package app, to the app's own package. " +
+				'Use packageStorage() for the bucket every app, job, and export of the package shares.',
+		);
+	}
+	return true;
+}
+
+function __kodyResolvePackageStorage(packageId, readOnly, app) {
 	const currentRuntime = __kodyRuntimeStorage.getStore();
 	const factory = currentRuntime?.__kodyPackageStorage;
 	if (typeof factory !== 'function') {
@@ -686,6 +703,7 @@ function __kodyResolvePackageStorage(packageId, readOnly) {
 				' is not available in this execution context. It is bound for bundled module runs (execute calls and saved-package invocations) with an authenticated user.',
 		);
 	}
+	if (app) return factory(packageId, { readOnly, app: true });
 	return readOnly ? factory(packageId, { readOnly: true }) : factory(packageId);
 }
 
@@ -698,11 +716,11 @@ function __kodyResolvePackageStorage(packageId, readOnly) {
 // the bound package, so naming another granted id is denied. Without a
 // binding the run store's factory answers, and the host lets unbound calls
 // reach only the run package's own bucket.
-function __kodyCreateBindingPackageStorage(binding, packageId, readOnly) {
+function __kodyCreateBindingPackageStorage(binding, packageId, readOnly, app) {
 	const call = async (toolName, args) =>
 		await __kodyReflectApply(binding.packageStorageCall, binding, [
 			toolName,
-			args,
+			app ? { ...args, app: true } : args,
 		]);
 	if (readOnly) {
 		// readOnlyPackageStorage(): no write methods, and the host rejects any
@@ -742,19 +760,20 @@ function __kodyCreateBindingPackageStorage(binding, packageId, readOnly) {
 // \`options.readOnly\` builds \`readOnlyPackageStorage\` for the same package.
 export function __kodyCreatePackageBoundStorage(packageId, options) {
 	const readOnly = options?.readOnly === true;
-	const resolve = () => {
+	const resolve = (storageOptions) => {
+		const app = __kodyWantsAppStorage(packageId, storageOptions);
 		const binding = __kodyPackageBindingFor(packageId);
 		if (binding != null && typeof binding.packageStorageCall === 'function') {
-			return __kodyCreateBindingPackageStorage(binding, packageId, readOnly);
+			return __kodyCreateBindingPackageStorage(binding, packageId, readOnly, app);
 		}
-		return __kodyResolvePackageStorage(packageId, readOnly);
+		return __kodyResolvePackageStorage(packageId, readOnly, app);
 	};
 	return readOnly
-		? function readOnlyPackageStorage() {
-				return resolve();
+		? function readOnlyPackageStorage(storageOptions) {
+				return resolve(storageOptions);
 			}
-		: function packageStorage() {
-				return resolve();
+		: function packageStorage(storageOptions) {
+				return resolve(storageOptions);
 			};
 }
 
@@ -1012,7 +1031,7 @@ export function __kodyMeterStaticPackageExport(packageId, exportValue) {
 // Unstamped fallback: modules without bundler-recorded package provenance
 // (ad hoc execute code, artifacts published before stamping existed) can only
 // reach the storage of the package the run itself belongs to.
-export function packageStorage() {
+export function packageStorage(storageOptions) {
 	const currentRuntime = __kodyRuntimeStorage.getStore();
 	const declaringPackageId = currentRuntime?.packageContext?.packageId;
 	if (typeof declaringPackageId !== 'string' || declaringPackageId === '') {
@@ -1023,10 +1042,14 @@ export function packageStorage() {
 				'or import(specifier) when the package name is data.',
 		);
 	}
-	return __kodyResolvePackageStorage(declaringPackageId, false);
+	return __kodyResolvePackageStorage(
+		declaringPackageId,
+		false,
+		__kodyWantsAppStorage(declaringPackageId, storageOptions),
+	);
 }
 
-export function readOnlyPackageStorage() {
+export function readOnlyPackageStorage(storageOptions) {
 	const currentRuntime = __kodyRuntimeStorage.getStore();
 	const declaringPackageId = currentRuntime?.packageContext?.packageId;
 	if (typeof declaringPackageId !== 'string' || declaringPackageId === '') {
@@ -1035,7 +1058,11 @@ export function readOnlyPackageStorage() {
 				"Read a package's data from that package's own module (statically import kody:@scope/package/export).",
 		);
 	}
-	return __kodyResolvePackageStorage(declaringPackageId, true);
+	return __kodyResolvePackageStorage(
+		declaringPackageId,
+		true,
+		__kodyWantsAppStorage(declaringPackageId, storageOptions),
+	);
 }
 
 // \`kody\` keeps its preload late-binding (imported before any store exists)

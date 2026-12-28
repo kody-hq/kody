@@ -14,6 +14,7 @@ import {
 	getPackageAppClientEntryPath,
 	getPackageAppClientExternals,
 	getPackageAppEntryPath,
+	getPackageClientExternalsForEntry,
 	listPackageEmittedEvents,
 	listPackageSubscriptions,
 	parseAuthoredPackageJson,
@@ -1495,6 +1496,83 @@ export default forecast
 `,
 		})?.functions,
 	).toEqual([expect.objectContaining({ name: 'forecast' })])
+})
+
+test('apps sharing a client entry must declare the same externals', () => {
+	const parse = (adminExternals: Array<string>) =>
+		parseAuthoredPackageJson({
+			content: JSON.stringify({
+				name: '@acme/board',
+				kody: {
+					id: 'board',
+					description: 'Two web apps on one client',
+					app: {
+						default: {
+							entry: './src/app.ts',
+							client: { entry: './src/client.ts', externals: ['react'] },
+						},
+						admin: {
+							entry: './src/admin.ts',
+							client: { entry: 'src/client.ts', externals: adminExternals },
+						},
+					},
+				},
+			}),
+			manifestPath: 'package.json',
+		})
+	expect(() => parse([])).toThrow('declare different client.externals')
+	expect(
+		getPackageClientExternalsForEntry(parse(['react']), 'src/client.ts'),
+	).toEqual(['react'])
+})
+
+test('client externals follow the app that owns the entry, and an MCP app has none', () => {
+	const manifest = parseAuthoredPackageJson({
+		content: JSON.stringify({
+			name: '@acme/board',
+			kody: {
+				id: 'board',
+				description: 'Two web apps and an MCP app',
+				app: {
+					default: {
+						entry: './src/app.ts',
+						client: { entry: './src/client.ts', externals: ['react'] },
+					},
+					admin: {
+						entry: './src/admin.ts',
+						client: { entry: './src/admin-client.ts', externals: ['vue'] },
+					},
+					panel: { type: 'mcp', client: './src/panel.ts' },
+				},
+			},
+		}),
+		manifestPath: 'package.json',
+	})
+	expect(getPackageClientExternalsForEntry(manifest, 'src/client.ts')).toEqual([
+		'react',
+	])
+	expect(
+		getPackageClientExternalsForEntry(manifest, 'src/admin-client.ts'),
+	).toEqual(['vue'])
+	expect(getPackageClientExternalsForEntry(manifest, 'src/panel.ts')).toEqual(
+		[],
+	)
+})
+
+test('an already parsed manifest must still name a default server app', () => {
+	expect(() =>
+		parseAuthoredPackageJson({
+			content: JSON.stringify({
+				name: '@acme/board',
+				kody: {
+					id: 'board',
+					description: 'Parsed shape without default',
+					apps: { admin: { entry: './src/admin.ts' } },
+				},
+			}),
+			manifestPath: 'package.json',
+		}),
+	).toThrow('no "default" app')
 })
 
 test('parseAuthoredPackageJson treats a missing exports field as no exports', () => {

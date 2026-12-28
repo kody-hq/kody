@@ -1,3 +1,4 @@
+import { listAuthoredPackageAppDefinitions } from '@kody-internal/shared/package-app-id.ts'
 import {
 	isPlainJavaScriptModule,
 	plainJavaScriptTypeSyntaxAdvice,
@@ -10,7 +11,7 @@ import {
 	getNodeName,
 	isPackageAppAssetPath,
 	parseModule,
-	readPackageAppAssetsDirectory,
+	readPackageAppAssetsDirectories,
 	readModuleParseError,
 	resolveStringExpression,
 	scannableModuleFilePattern,
@@ -88,36 +89,39 @@ function measureCredentialStampModuleBytes(source: string): number {
 const buildOutputDirectoryNames = new Set(['dist', 'build', 'out', '.output'])
 
 /**
- * The directory of the declared `kody.app.client` entry, or null when there
- * is none or the entry sits at the package root.
+ * The directory of each declared `kody.app` client entry. An entry at the
+ * package root has none.
  */
-function readPackageAppClientDirectory(manifestSource: string | undefined) {
-	if (manifestSource == null) return null
+function readPackageAppClientDirectories(manifestSource: string | undefined) {
+	if (manifestSource == null) return []
 	let parsed: unknown
 	try {
 		parsed = JSON.parse(manifestSource)
 	} catch {
-		return null
+		return []
 	}
-	const app = (parsed as { kody?: { app?: { client?: unknown } } } | null)?.kody
-		?.app
-	const client = app?.client
-	const entry =
-		typeof client === 'string'
-			? client
-			: typeof (client as { entry?: unknown } | null | undefined)?.entry ===
-				  'string'
-				? (client as { entry: string }).entry
-				: null
-	if (!entry?.trim()) return null
-	let normalized: string
-	try {
-		normalized = normalizePackageWorkspacePath(entry.trim())
-	} catch {
-		return null
+	const authored = (parsed as { kody?: { app?: unknown } } | null)?.kody?.app
+	const directories = new Set<string>()
+	for (const { definition } of listAuthoredPackageAppDefinitions(authored)) {
+		const client = definition.client
+		const entry =
+			typeof client === 'string'
+				? client
+				: typeof (client as { entry?: unknown } | null | undefined)?.entry ===
+					  'string'
+					? (client as { entry: string }).entry
+					: null
+		if (!entry?.trim()) continue
+		let normalized: string
+		try {
+			normalized = normalizePackageWorkspacePath(entry.trim())
+		} catch {
+			continue
+		}
+		const lastSlash = normalized.lastIndexOf('/')
+		if (lastSlash > 0) directories.add(normalized.slice(0, lastSlash))
 	}
-	const lastSlash = normalized.lastIndexOf('/')
-	return lastSlash > 0 ? normalized.slice(0, lastSlash) : null
+	return [...directories]
 }
 
 /**
@@ -129,12 +133,14 @@ function readPackageAppClientDirectory(manifestSource: string | undefined) {
 function isClientAssetCredentialStampPath(
 	path: string,
 	directories: {
-		assets: string | null
-		client: string | null
+		assets: ReadonlyArray<string>
+		client: ReadonlyArray<string>
 	},
 ) {
 	if (isPackageAppAssetPath(path, directories.assets)) return true
-	if (directories.client != null && path.startsWith(`${directories.client}/`)) {
+	if (
+		directories.client.some((directory) => path.startsWith(`${directory}/`))
+	) {
 		return true
 	}
 	return path
@@ -159,15 +165,13 @@ function omitOversizedClientCredentialStampModules(
 	serverPaths: ReadonlySet<string>,
 ): Record<string, string> {
 	const manifestSource = files[packageManifestPath]
-	const clientDirectory = readPackageAppClientDirectory(manifestSource)
 	const directories = {
-		assets: readPackageAppAssetsDirectory(manifestSource),
+		assets: readPackageAppAssetsDirectories(manifestSource),
 		// A directory that also holds server modules is not a client directory.
-		client:
-			clientDirectory != null &&
-			![...serverPaths].some((path) => path.startsWith(`${clientDirectory}/`))
-				? clientDirectory
-				: null,
+		client: readPackageAppClientDirectories(manifestSource).filter(
+			(directory) =>
+				![...serverPaths].some((path) => path.startsWith(`${directory}/`)),
+		),
 	}
 	const oversized = Object.entries(files).filter(
 		([path, content]) =>

@@ -24,7 +24,13 @@ export function buildPackageAppRunConsentUrl(baseUrl: string, entry: URL) {
  */
 export function packageAppRunConsentUrl(input: {
 	baseUrl: string
-	packagePath: { username: string; kodyId: string; restPath: string }
+	packagePath: {
+		username: string
+		kodyId: string
+		/** Named app; omitted is the package's primary app. */
+		appId?: string | null
+		restPath: string
+	}
 	search?: string
 	fromAppHost?: boolean
 }) {

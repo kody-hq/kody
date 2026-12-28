@@ -92,6 +92,67 @@ hostname. The warm-up
 It is best effort and targets the canonical Kody hostname, not custom domains or
 every Cloudflare location.
 
+## Several apps in one package
+
+`kody.app` can be a hash of named apps instead of one app. Use it when the apps
+are one product with shared state, such as a customer portal and its admin
+console. Apps that share nothing belong in separate packages.
+
+```json
+{
+	"kody": {
+		"app": {
+			"default": { "entry": "app/router.ts", "client": "app/client.ts" },
+			"admin": {
+				"entry": "admin/router.ts",
+				"assets": "admin/public",
+				"capabilities": ["emailSend"]
+			},
+			"board": { "type": "mcp", "client": "mcp/board.client.ts" }
+		}
+	}
+}
+```
+
+- **App ids** are lowercase letters, digits, and single hyphens, up to 32
+  characters. One server app must be named `default`: it answers at the
+  package's existing URL. A single `kody.app` object, as every existing package
+  has, is that `default` app and needs no change.
+- **Per app**: `entry`, `client`, `assets`, `capabilities`, and every other
+  `kody.app` field. Each app is built to its own bundle and can call only what
+  its own `capabilities` list.
+- **Shared client entry**: apps may point `client` at the same file. It is built
+  once, so those apps must declare the same `client.externals`.
+- **URLs**: `https://{app}--{package}--{username}.kody.run/` for a named app.
+  The `default` app keeps `https://{package}--{username}.kody.run/`.
+- **Address** a named app as `@org/package@app` in `appFetch`, `appOpenLink`,
+  and `kody app fetch`, or pass `app_id`. The Apps library lists each app, and
+  each installs as its own desktop app.
+- **Custom domains** attach to one app: pass `app_id` when you add the hostname.
+- **Sign-in, approvals, and consent are per app.** A session on one app is not a
+  session on another. A visitor approves each app's scopes separately, and
+  revoking one leaves the other connected. Run-as-me consent is recorded per
+  app. [Session handoff](#session-handoff) signs a person in to the one app it
+  was issued for.
+- **`type: "mcp"`** apps are client only and render in an MCP host, not at a
+  URL. See [Building MCP apps](./mcp-apps.md).
+
+### What the apps share
+
+One commit publishes every app in the package together, so they never run
+against different versions of each other. That is what makes these shared parts
+safe to depend on:
+
+- **Data models and utilities**: every app imports the same package modules and
+  exports. A schema or migration is written once and all apps run it.
+- **Storage**: `packageStorage()` is one database for the whole package. A row
+  the admin app writes is the row the portal reads.
+  `packageStorage({ scope: 'app' })` is a separate database private to the
+  calling app, for state the other apps must not see.
+- **Events and realtime**: package events, jobs, webhooks, and realtime topics
+  belong to the package. An event one app emits reaches subscribers and open
+  sockets in every app.
+
 ## Publishes held for approval
 
 `held_for_approval` means the commit is built but not live. Open the returned
@@ -1443,6 +1504,12 @@ to seal the current working tree and get a hosted preview. The default target
 uses your mocks. A preview created with `--target prod` requires
 [owner approval for that revision](../../packages/worker/src/package-previews/prod-review.ts)
 before it can run. Neither target shares storage or realtime with the live app.
+
+Add `/-/mcp-app-preview` to the preview URL to render the app through the
+[MCP app shell](./mcp-apps.md), the same one an MCP host downloads. Add
+`?app=<id>` to mount a `type: "mcp"` app's client, and `&data=<json>` to give it
+data. Actions do not call Kody tools in a preview. A preview serves the
+package's `default` server app.
 
 Run `kody preview status <preview-id>` to get the artifact digest, then run
 `kody preview share <preview-id> create <artifact-digest>` to make an anonymous

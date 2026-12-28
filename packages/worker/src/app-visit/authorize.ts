@@ -167,6 +167,8 @@ export async function authorizeAppVisit(input: {
 	ownerHandle: string
 	/** App slug so app:execute is checked on that app, not any grant. */
 	appSlug?: string | null
+	/** Named app of the package, for its own "Run as me" consent. */
+	packageAppId?: string | null
 }): Promise<AppVisitAuthorization> {
 	const { env, callerRequest } = input
 	const hostOwner = await resolvePackageAppOrgOwnerByHandle({
@@ -270,6 +272,7 @@ export async function authorizeAppVisit(input: {
 			? needsPackageAppRunConsent({
 					db: env.APP_DB,
 					packageId: app.id,
+					appId: input.packageAppId,
 					visitor,
 				})
 			: decision.role === null,

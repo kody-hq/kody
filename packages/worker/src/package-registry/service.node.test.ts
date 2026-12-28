@@ -36,6 +36,7 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		deleteSavedPackageVector: vi.fn(),
 		getSavedPackageById: vi.fn(),
 		insertSavedPackage: vi.fn(),
+		setSavedPackageNamedAppIds: vi.fn(),
 		listJobRowsByUserId: vi.fn(),
 		loadPackageManifestBySourceId: vi.fn(),
 		loadPackageSourceBySourceId: vi.fn(),
@@ -104,6 +105,7 @@ vi.mock('./repo.ts', () =>
 		'deleteSavedPackage',
 		'getSavedPackageById',
 		'insertSavedPackage',
+		'setSavedPackageNamedAppIds',
 		'updateSavedPackage',
 	),
 )

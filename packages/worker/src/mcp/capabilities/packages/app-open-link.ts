@@ -2,6 +2,7 @@ import {
 	isPackageAppHostProbeFirstSegment,
 	packageAppHostSystemPrefix,
 } from '@kody-internal/shared/package-app-host-paths.ts'
+import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
 import { z } from 'zod'
 import { isPackageAppOauthHostAuthPathname } from '#universal/package-app-oauth-paths.ts'
 import {
@@ -57,6 +58,13 @@ export const appOpenLinkCapability = defineDomainCapability(
 					.optional()
 					.describe(
 						'The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.',
+					),
+				app_id: z
+					.string()
+					.min(1)
+					.optional()
+					.describe(
+						'Named app of the package, when it declares more than one (appList lists them). Omit for the primary app. Same as @org/app@name in app.',
 					),
 				package_id: z
 					.string()
@@ -174,7 +182,8 @@ export const appOpenLinkCapability = defineDomainCapability(
 				claims: {
 					stableUserId: target.visitor.userId,
 					username: target.packagePath.username,
-					kodyId: target.packagePath.kodyId,
+					// Bound to one app: a named app's link is `leaf@app`.
+					kodyId: buildPackageAppAuthSlug(target.packagePath),
 					host: url.host,
 					credential: linkCredential,
 				},

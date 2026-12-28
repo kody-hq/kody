@@ -17,6 +17,17 @@ export function buildPackageStorageId(packageId: string) {
 }
 
 /**
+ * Durable storage id of one app's private bucket, reached via
+ * `packageStorage({ scope: 'app' })` from that app only. A facet id
+ * (`{packageId}:app:{appId}`), so it is owned, billed, and deleted with the
+ * package like every other `{packageId}:` bucket. Apps of one package share
+ * {@link buildPackageStorageId}; this one is not shared.
+ */
+export function buildPackageAppStorageId(packageId: string, appId: string) {
+	return `${packageId}:app:${encodeURIComponent(appId)}`
+}
+
+/**
  * Package id from the canonical `package:<id>` StorageRunner bucket form only.
  * Returns null for plain UUIDs, facet buckets, and package job buckets — those
  * are not proof of a saved-package bucket, so a missing `saved_packages` row

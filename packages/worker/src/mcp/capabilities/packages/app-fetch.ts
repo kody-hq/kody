@@ -338,6 +338,13 @@ export const appFetchCapability = defineDomainCapability(
 					.describe(
 						'The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.',
 					),
+				app_id: z
+					.string()
+					.min(1)
+					.optional()
+					.describe(
+						'Named app of the package, when it declares more than one (appList lists them). Omit for the primary app. Same as @org/app@name in app.',
+					),
 				package_id: z
 					.string()
 					.min(1)

@@ -1,7 +1,7 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
-	getPackageAppClientExternals,
+	getPackageClientExternalsForEntry,
 	normalizePackageWorkspacePath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -370,9 +370,11 @@ async function buildKodyAppClientBundleLocal(input: {
 		bundleLabel,
 	})
 	// Externals come from the manifest in the files being built (not a cached
-	// manifest) so a republish that changes them rebuilds against itself.
+	// manifest) so a republish that changes them rebuilds against itself. The
+	// manifest names the declared entry, which may differ from the resolved
+	// source file (`src/admin.js` backed by `src/admin.ts`).
 	const externals = rootPackage
-		? getPackageAppClientExternals(rootPackage.manifest)
+		? getPackageClientExternalsForEntry(rootPackage.manifest, input.entryPoint)
 		: []
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()

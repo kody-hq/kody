@@ -348,6 +348,44 @@ test('findRunningDevServer drops registrations whose process is gone', async () 
 	}
 })
 
+test('findRunningDevServer only matches the app the server runs', async () => {
+	const cache = await mkdtemp(join(tmpdir(), 'kody-dev-registry-app-'))
+	const status = {
+		ok: true,
+		state: 'ready',
+		target: 'mock',
+		package: { root: '/pkg' },
+	}
+	const fetchFn = (async () => Response.json(status)) as typeof fetch
+	try {
+		await writeDevRegistration(
+			{
+				pid: process.pid,
+				origin: 'http://127.0.0.1:1',
+				port: 1,
+				basePath: '',
+				target: 'mock',
+				root: '/pkg',
+				appId: 'admin',
+			},
+			cache,
+		)
+		const find = (appId?: string) =>
+			findRunningDevServer({
+				root: '/pkg',
+				target: 'mock',
+				cacheDir: cache,
+				fetchFn,
+				...(appId ? { appId } : {}),
+			})
+		assert.equal((await find('admin'))?.registration.appId, 'admin')
+		assert.equal((await find())?.registration.appId, 'admin')
+		assert.equal(await find('default'), null)
+	} finally {
+		await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+	}
+})
+
 test('dev registry keys by target and removeDevRegistration refuses successor/unreadable files', async () => {
 	const cache = await mkdtemp(join(tmpdir(), 'kody-dev-registry-target-'))
 	try {

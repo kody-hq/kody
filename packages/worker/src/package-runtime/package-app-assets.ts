@@ -7,7 +7,9 @@ import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
 	getPackageAppAssetsDeclaration,
+	getPackageAppArtifactName,
 	getPackageAppClientEntryPath,
+	selectPackageApp,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import {
@@ -149,19 +151,22 @@ async function loadFreshPersistablePackageSource(input: {
 function resolveClientEntryFromSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	manifestPath: string
+	appId: string | null
 }) {
 	const manifestContent =
 		input.sourceFiles[input.manifestPath] ?? input.sourceFiles['package.json']
 	if (!manifestContent) {
 		throw new Error('Saved package is missing package.json.')
 	}
-	return getPackageAppClientEntryPath(
+	const app = selectPackageApp(
 		parseAuthoredPackageJson({
 			content: manifestContent,
 			manifestPath: input.manifestPath,
 			mode: 'published',
 		}),
+		input.appId,
 	)
+	return app ? getPackageAppClientEntryPath(app) : null
 }
 
 async function loadSourceFilesOrThrow(input: {
@@ -181,6 +186,9 @@ async function resolvePackageAppClientArtifactUncached(input: {
 	env: Env
 	userId: string
 	clientEntry: string
+	/** Null for the primary app, else the app id. */
+	artifactName: string | null
+	appId: string | null
 	savedPackage: PackageAppAssetSavedPackage
 	loadSourceFiles?: () => Promise<Record<string, string>>
 	sourceFiles?: Record<string, string>
@@ -191,7 +199,7 @@ async function resolvePackageAppClientArtifactUncached(input: {
 			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 			kind: 'app-client',
-			artifactName: null,
+			artifactName: input.artifactName,
 			entryPoint: input.clientEntry,
 			commit: input.savedPackage.publishedCommit,
 		})
@@ -217,6 +225,7 @@ async function resolvePackageAppClientArtifactUncached(input: {
 	const rebuildEntry = resolveClientEntryFromSourceFiles({
 		sourceFiles,
 		manifestPath: input.savedPackage.manifestPath,
+		appId: input.appId,
 	})
 	if (!rebuildEntry) return null
 	assertPublishedSourceCanRebuildWithoutInstallingDeps({
@@ -245,7 +254,7 @@ async function resolvePackageAppClientArtifactUncached(input: {
 			userId: input.userId,
 			source: persistableSource,
 			kind: 'app-client',
-			artifactName: null,
+			artifactName: input.artifactName,
 			entryPoint: rebuildEntry,
 			mainModule: compiled.mainModule,
 			modules: compiled.modules,
@@ -276,6 +285,7 @@ export async function resolvePackageAppClientArtifact(input: {
 }): Promise<PackageAppClientArtifact | null> {
 	const clientEntry = getPackageAppClientEntryPath(input.manifest)
 	if (!clientEntry) return null
+	const artifactName = getPackageAppArtifactName(input.manifest)
 	const cacheKey = createPublishedPackageCacheKey({
 		userId: input.userId,
 		source: {
@@ -284,10 +294,17 @@ export async function resolvePackageAppClientArtifact(input: {
 			manifest_path: input.savedPackage.manifestPath,
 			source_root: input.savedPackage.sourceRoot,
 		},
-		entryPoint: `app-client:${clientEntry}`,
+		entryPoint: artifactName
+			? `app-client:${artifactName}:${clientEntry}`
+			: `app-client:${clientEntry}`,
 	})
 	const create = () =>
-		resolvePackageAppClientArtifactUncached({ ...input, clientEntry })
+		resolvePackageAppClientArtifactUncached({
+			...input,
+			clientEntry,
+			artifactName,
+			appId: input.manifest.kody.appId ?? null,
+		})
 	if (!cacheKey) return await create()
 	return await packageAppClientArtifactCache.getOrCreate({ cacheKey, create })
 }

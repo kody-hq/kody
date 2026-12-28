@@ -21,6 +21,7 @@ import {
 	type AuthoredPackageJson,
 	isPackageCapabilityDeclarationName,
 } from '#worker/package-registry/types.ts'
+import { listAuthoredPackageAppViews } from '#worker/package-registry/manifest.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
@@ -74,6 +75,31 @@ function readManifestMetaFromFiles(sourceFiles: Record<string, string>): {
 }
 
 export async function findCapabilityDeclarationGaps(input: {
+	manifest: Pick<AuthoredPackageJson, 'kody'> & {
+		name?: string
+		exports?: AuthoredPackageJson['exports']
+	}
+	sourceFiles: Record<string, string>
+	importNodesCache?: ModuleImportNodesCache
+}): Promise<Array<CapabilityDeclarationFinding>> {
+	const views = listAuthoredPackageAppViews(input.manifest)
+	if (views.length <= 1) return await findAppCapabilityDeclarationGaps(input)
+	// Each app is held to its own declaration: one app declaring a capability
+	// does not cover another app's call.
+	const findings = new Map<string, CapabilityDeclarationFinding>()
+	for (const view of views) {
+		const appFindings = await findAppCapabilityDeclarationGaps({
+			...input,
+			manifest: { ...input.manifest, kody: view.manifest.kody },
+		})
+		for (const finding of appFindings) {
+			findings.set(JSON.stringify(finding), finding)
+		}
+	}
+	return [...findings.values()]
+}
+
+async function findAppCapabilityDeclarationGaps(input: {
 	manifest: Pick<AuthoredPackageJson, 'kody'> & {
 		name?: string
 		exports?: AuthoredPackageJson['exports']
@@ -257,7 +283,7 @@ function formatFinding(
 	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time or uses unsupported MCP call syntax, so these calls were not verified.${mcpSyntax}`
 }
 
-export async function buildCapabilityDeclarationCheck(input: {
+type CapabilityDeclarationCheckInput = {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	/** Without one (offline checks) only the package's own modules are read. */
@@ -266,9 +292,14 @@ export async function buildCapabilityDeclarationCheck(input: {
 	enforceAppCapabilities?: boolean
 	closureBudgetMs?: number
 	importNodesCache?: ModuleImportNodesCache
-}) {
+}
+
+/** One app's findings, judged against that app's own declaration. */
+async function collectAppCapabilityDeclarationFindings(
+	input: CapabilityDeclarationCheckInput,
+) {
 	const importNodesCache = input.importNodesCache ?? new Map()
-	let findings = await findCapabilityDeclarationGaps({
+	let findings = await findAppCapabilityDeclarationGaps({
 		...input,
 		importNodesCache,
 	})
@@ -344,7 +375,8 @@ export async function buildCapabilityDeclarationCheck(input: {
 			clearTimeout(timer)
 		}
 	}
-	if (findings.length === 0) return null
+	// An app fails on its own complete closure; a sibling whose closure could
+	// not be completed stays advisory without excusing this one.
 	const failed =
 		enforceAppCapabilities &&
 		complete &&
@@ -352,6 +384,41 @@ export async function buildCapabilityDeclarationCheck(input: {
 			(finding) =>
 				finding.kind === 'undeclared' || finding.kind === 'closure-undeclared',
 		)
+	return { findings, isApp, failed }
+}
+
+export async function buildCapabilityDeclarationCheck(
+	input: CapabilityDeclarationCheckInput,
+) {
+	const importNodesCache = input.importNodesCache ?? new Map()
+	const views = listAuthoredPackageAppViews(input.manifest)
+	// Each app is checked on its own, closure included, so one app's
+	// declaration never covers another app's call.
+	const results = await Promise.all(
+		(views.length > 1
+			? views.map((view) => ({
+					...input.manifest,
+					kody: view.manifest.kody,
+				}))
+			: [input.manifest]
+		).map((manifest) =>
+			collectAppCapabilityDeclarationFindings({
+				...input,
+				manifest,
+				importNodesCache,
+			}),
+		),
+	)
+	const findings = [
+		...new Map(
+			results
+				.flatMap((result) => result.findings)
+				.map((finding) => [JSON.stringify(finding), finding]),
+		).values(),
+	]
+	const isApp = results.some((result) => result.isApp)
+	if (findings.length === 0) return null
+	const failed = results.some((result) => result.failed)
 	const list = isApp ? '`kody.app.capabilities`' : '`kody.capabilities`'
 	const isUnknown = (name: string) =>
 		failed &&

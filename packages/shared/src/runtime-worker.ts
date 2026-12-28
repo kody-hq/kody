@@ -122,6 +122,8 @@ export type RuntimePackageAppVisitSession = {
 	/** Org handle and app slug the session was authorized for. */
 	handle: string
 	kodyId: string
+	/** Named app the session visits; omitted is the package's `default` app. */
+	packageAppId?: string | null
 	/** Set for an agent's visit opened with `appOpenLink`. */
 	credential?: RuntimePackageAppVisitSessionCredential | null
 }
