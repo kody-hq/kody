@@ -684,7 +684,7 @@ async function listWorkflowRuns(input: {
 		const result = await listRunRecords({
 			env: input.env,
 			userId: input.userId,
-			filter: { workflowId: input.workflowId },
+			filter: { workflowId: input.workflowId, includeChildRuns: true },
 			limit: runRecordMaxPageSize,
 			cursor,
 		})
@@ -1020,7 +1020,7 @@ export async function listRunRecords(input: {
 		{ label: 'run_log.list_runs', timeoutMs: outboundTimeoutMs.durableObject },
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).listRuns({
-				...(input.filter?.omitChildRuns ? { omitChildRuns: true } : {}),
+				...(input.filter?.includeChildRuns ? { includeChildRuns: true } : {}),
 				surface: input.filter?.surface ?? null,
 				status: input.filter?.status ?? null,
 				packageId: normalizeOptionalString(input.filter?.packageId),
@@ -1819,7 +1819,7 @@ export async function summarizeRunRecords(input: {
 	env: Env
 	userId: OwnerId
 	since?: string | null
-	omitChildRuns?: boolean
+	includeChildRuns?: boolean
 }): Promise<RunRecordSummary> {
 	const since =
 		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
@@ -1839,7 +1839,7 @@ export async function summarizeRunRecords(input: {
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).summarize({
 				since,
-				...(input.omitChildRuns ? { omitChildRuns: true } : {}),
+				...(input.includeChildRuns ? { includeChildRuns: true } : {}),
 			}),
 	)
 }
