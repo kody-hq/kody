@@ -21,6 +21,9 @@ const gitOid = /^[0-9a-f]{40}$/
 const versionId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
 type ReleaseRecord = {
+	tree?: string
+	recordedAt?: string
+	runId?: string
 	commit: string
 	versions: VersionTuple
 	migrationHead: Record<string, string>
@@ -110,7 +113,14 @@ function record() {
 			]
 		}),
 	)
-	const entry: ReleaseRecord = { commit, versions, migrationHead }
+	const entry: ReleaseRecord = {
+		commit,
+		tree: git(['rev-parse', 'HEAD^{tree}']),
+		recordedAt: new Date().toISOString(),
+		runId: process.env.GITHUB_RUN_ID,
+		versions,
+		migrationHead,
+	}
 	const parent = stateTip(ledgerRef)
 	const blob = git(
 		['hash-object', '-w', '--stdin'],

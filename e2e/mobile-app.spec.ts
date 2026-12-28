@@ -3,7 +3,13 @@ import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { readApiResult } from '../tools/control-kody/mcp-tool-result.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+	type Page,
+} from './playwright-utils.ts'
 
 // Plays the phone: the app's user agent, and the bridge that
 // packages/mobile/www/kody-mobile.js puts on the page.
@@ -13,6 +19,21 @@ test.use({
 	viewport: { width: 390, height: 780 },
 	hasTouch: true,
 })
+
+async function openNotification(page: Page, url: string) {
+	const focus = new URL(url).searchParams.get('focus')
+	const handled = await page.evaluate(
+		(url) =>
+			!window.dispatchEvent(
+				new CustomEvent('kody:open', { detail: { url }, cancelable: true }),
+			),
+		url,
+	)
+	expect(handled).toBe(true)
+	await expect(page).toHaveURL(
+		(actual) => actual.searchParams.get('focus') === focus,
+	)
+}
 
 test('the phone app opens on chats, turns on notifications, follows a tapped one and forgets the phone at sign-out', async ({
 	page,
@@ -153,19 +174,13 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	// Unfinished posts survive the trip to the list and back.
 	await row.click()
 	await expect(message).toHaveValue('Half a thought')
-	await expect(page.locator('#' + id)).toBeVisible()
 
-	// What the app sends for a tapped notification.
-	const handled = await page.evaluate(
-		(url) =>
-			!window.dispatchEvent(
-				new CustomEvent('kody:open', { detail: { url }, cancelable: true }),
-			),
-		`${room}&focus=${id!.replace('chat-', '')}&authuser=${userId}`,
-	)
-	expect(handled).toBe(true)
-	await expect(page).toHaveURL(/focus=message-/)
-	await expect(page.locator('#' + id)).toBeFocused()
+	// The draft can return before history loads. A notification for a message
+	// outside the loaded history opens the Earlier message dialog instead.
+	const target = page.locator('#' + id)
+	await expect(target).toBeVisible()
+	await openNotification(page, alertUrl)
+	await expect(target).toBeFocused()
 	await receive('visible', alertUrl, 'Already visible')
 	await expect(page.getByText('Already visible')).toHaveCount(0)
 	const quickMessage = page
@@ -197,6 +212,73 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 		.toBeNull()
 })
 
+async function createPhoneRoom(page: Page, username: string) {
+	await page.goto(`/@${username}/-/chat`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Trail planning')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	return new URL(page.url()).searchParams.get('room')!
+}
+
+test('a phone notification opens the right message before room history catches up', async ({
+	page,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'reader-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	// Deliver the notification before the room receives the same message.
+	const history = createRequestGate()
+	const text = 'Meet at the south gate'
+	await page.routeWebSocket('**/chat-session/**', async (socket) => {
+		await history.promise
+		socket.connectToServer()
+	})
+	try {
+		const room_id = await createPhoneRoom(page, username)
+		await using sender = await connectAppMcpClient(baseURL!, owner, {
+			clientName: 'Guide',
+		})
+		const post = async (operationId: string, params: Record<string, string>) =>
+			readApiResult(
+				await sender.client.callTool({
+					name: 'api',
+					arguments: { operationId, params: { room_id, ...params } },
+				}),
+			)
+		await post('chatJoin', { name: 'Guide' })
+		const { event } = (await post('chatSend', { text })) as {
+			event: { sequence: number }
+		}
+		const focus = 'message-' + event.sequence
+		const target = page.locator('#chat-' + focus)
+		await expect(target).toHaveCount(0)
+		await openNotification(
+			page,
+			`${page.url()}&focus=${focus}&authuser=${seedStableUserIdFromEmail(owner.email)}`,
+		)
+		const earlier = page.getByRole('dialog', { name: 'Earlier message' })
+		await expect(earlier.getByRole('article')).toContainText(text)
+		await expect(earlier.and(page.locator(':focus-within'))).toBeVisible()
+		await expect(target).toHaveCount(0)
+		await earlier.getByRole('button', { name: 'Close', exact: true }).tap()
+	} finally {
+		history.resolve()
+	}
+	await expect(
+		page.getByRole('log', { name: 'Conversation history' }),
+	).toContainText(text)
+})
+
 test('returning from the phone inbox checks a saved mention before offering a replacement', async ({
 	page,
 	baseURL,
@@ -218,15 +300,7 @@ test('returning from the phone inbox checks a saved mention before offering a re
 		socket.connectToServer()
 	})
 	await login({ ...owner, mode: 'login' })
-	await page.goto(`/@${username}/-/chat`)
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
-	await page.getByRole('button', { name: 'Create room', exact: true }).click()
-	const dialog = page.getByRole('dialog')
-	await dialog.getByLabel('Room name').fill('Trail planning')
-	await dialog.getByRole('button', { name: 'Create room' }).click()
-	await expect(page).toHaveURL(/\?room=/)
-	const room_id = new URL(page.url()).searchParams.get('room')!
+	const room_id = await createPhoneRoom(page, username)
 	await using guide = await connectAppMcpClient(baseURL!, owner, {
 		clientName: 'Maps',
 	})

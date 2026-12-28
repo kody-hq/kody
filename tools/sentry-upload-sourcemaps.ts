@@ -205,6 +205,28 @@ export async function runSentryCliUpload(input: {
 	}
 }
 
+// Directories are independent. Bound simultaneous CLI processes and wait for
+// every attempted upload, including retries, before the release job finishes.
+export async function uploadSentryDirectories(
+	uploads: ReadonlyArray<SentrySourcemapUpload>,
+	upload: (item: SentrySourcemapUpload) => Promise<void>,
+) {
+	const pending = [...uploads]
+	const errors: Array<unknown> = []
+	async function lane() {
+		for (let item = pending.shift(); item; item = pending.shift()) {
+			try {
+				await upload(item)
+			} catch (error) {
+				errors.push(error)
+			}
+		}
+	}
+	await Promise.all([lane(), lane(), lane()])
+	if (errors.length)
+		throw new AggregateError(errors, 'Sentry source map uploads failed.')
+}
+
 export async function uploadSentrySourcemapsWithRetry(input: {
 	dir: string
 	label: string
@@ -313,7 +335,7 @@ export async function runSentrySourcemapUpload(
 		'sentry-cli',
 	)
 	const softFail = sentryUploadSoftFailEnabled(env)
-	for (const { dir, label } of plan.uploads) {
+	await uploadSentryDirectories(plan.uploads, async ({ dir, label }) => {
 		const result = await uploadSentrySourcemapsWithRetry({
 			dir,
 			label,
@@ -322,7 +344,7 @@ export async function runSentrySourcemapUpload(
 			project,
 			sentryCliWrapper,
 		})
-		if (result.status === 0) continue
+		if (result.status === 0) return
 		const message = `sentry-upload-sourcemaps: ${label} upload failed with status ${String(result.status)}`
 		console.error(message)
 		if (softFail && isRetryableSentryUploadFailure(result.output)) {
@@ -334,10 +356,10 @@ export async function runSentrySourcemapUpload(
 				status: result.status,
 				env,
 			})
-			continue
+			return
 		}
 		throw new Error(message)
-	}
+	})
 	return 0
 }
 

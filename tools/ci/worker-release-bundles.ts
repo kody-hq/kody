@@ -20,6 +20,7 @@ import {
 	readLiveWorkerVersion,
 	uploadWorkerVersion,
 } from './split-worker-deploy.ts'
+import { testRuntime } from './test-runtime.ts'
 import { runWorkerPromotion } from './worker-promotion.ts'
 import { createWorkerReleaseHealthCheck } from './worker-release-health.ts'
 
@@ -29,7 +30,11 @@ export const packageAppReleaseWorkers = ['compute', 'front'] as const
 type BundleWorker = ReleaseWorker | (typeof packageAppReleaseWorkers)[number]
 
 type Bundle = { entry: string; sha256: string }
-type ReleaseBundles = { tree: string; workers: Record<BundleWorker, Bundle> }
+type ReleaseBundles = {
+	tree: string
+	runtime?: string
+	workers: Record<BundleWorker, Bundle>
+}
 type WranglerConfig = Record<string, unknown>
 const entries = {
 	origin: 'origin/server/index.js',
@@ -180,7 +185,7 @@ export async function recordReleaseBundles(root: string, tree: string) {
 	)
 	await writeFile(
 		path.join(root, 'release.json'),
-		JSON.stringify({ tree, workers }) + '\n',
+		JSON.stringify({ tree, workers, runtime: testRuntime() }) + '\n',
 	)
 	await readReleaseBundles(root, tree)
 }

@@ -1,3 +1,4 @@
+import { measureRelease } from './release-timing.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import {
 	StreamableHTTPClientTransport,
@@ -423,7 +424,11 @@ export async function runPackageProbes(
 	const signal = AbortSignal.timeout(probeTimeoutMs)
 	const outcomes = await Promise.allSettled(
 		(['mcp', 'api'] as const).map(async (lane) =>
-			readers[lane](input, code, signal),
+			measureRelease(
+				`probe-${lane}`,
+				() => readers[lane](input, code, signal),
+				(value) => value === deploymentProbeResult,
+			),
 		),
 	)
 	const failures = (['MCP execute', 'public API execute'] as const).flatMap(
