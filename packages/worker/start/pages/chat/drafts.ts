@@ -68,6 +68,14 @@ export class ChatDrafts {
 		return next
 	}
 
+	hasUnsentWork() {
+		if (this.rooms.size) return true
+		for (const box of this.outboxes.values()) {
+			if (box.items.size) return true
+		}
+		return false
+	}
+
 	private key(room: ChatSnapshot['room']) {
 		return JSON.stringify([room.orgSlug, room.id])
 	}

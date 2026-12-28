@@ -15,6 +15,7 @@ import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
 import { ChatFrame, ChatSplitter } from './chat/panels.tsx'
+import { ChatLinkDrafts } from './chat/chat-link.tsx'
 import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
@@ -379,7 +380,11 @@ function Room({
 	}, [orgSlug, roomId, snapshot])
 	const initial = snapshot ?? loaded
 	if (initial)
-		return <Conversation key={initial.self.id} initial={initial} {...props} />
+		return (
+			<ChatLinkDrafts value={props.drafts}>
+				<Conversation key={initial.self.id} initial={initial} {...props} />
+			</ChatLinkDrafts>
+		)
 	return (
 		<Stack align="center" css={{ margin: 'auto', padding: spacing.md }}>
 			{failed ? (

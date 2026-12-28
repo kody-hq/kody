@@ -13,6 +13,7 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from '../chat.tsx'
+import { ChatDrafts } from './drafts.ts'
 import { messageText } from './mentions.tsx'
 import { PreviewCard } from './link-card.tsx'
 import { useSameEntries } from './shared.tsx'
@@ -129,7 +130,8 @@ function room(
 
 // The server's view of the room. Every read and frame serializes it again,
 // so the page receives new objects each time, as it does from the network.
-async function openRoom(settleMs = 20) {
+async function openRoom(settleMs = 20, link?: string) {
+	const drafts = new ChatDrafts()
 	const server: ChatSnapshot = {
 		room: room(),
 		// The viewer arrives apart from their entry in the roster.
@@ -138,6 +140,7 @@ async function openRoom(settleMs = 20) {
 		events: [
 			{
 				...message(1, sam),
+				...(link && { text: link }),
 				reactions: [{ emoji: '👍', by: [mira.id, sam.id] }],
 			},
 			{
@@ -204,6 +207,7 @@ async function openRoom(settleMs = 20) {
 	await act(async () => {
 		root.render(
 			<ChatPage
+				keptDrafts={drafts}
 				canCreate
 				canDirect
 				orgSlug="studio"
@@ -222,6 +226,7 @@ async function openRoom(settleMs = 20) {
 	expect(rows()).toHaveLength(3)
 	return {
 		server,
+		drafts,
 		close,
 		// Element ids come from a counter that differs between two pages.
 		html: (nodes: Array<Element> = [container]) =>
@@ -517,4 +522,41 @@ test('desktop chat keeps local links in the current window', async () => {
 		[external, '_blank'],
 		[page, '_self'],
 	])
+})
+
+test('canceling a desktop file link preserves thread drafts and retry identity', async () => {
+	vi.stubGlobal('kodyDesktop', { version: 1 })
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const { drafts, server, row } = await openRoom(
+		20,
+		window.location.origin + '/@studio/-/files?file=123',
+	)
+	const link = row(1).querySelector('a[target="_self"]')!
+	const click = () => {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		link.dispatchEvent(event)
+		return event.defaultPrevented
+	}
+	drafts.save(server, 2, {
+		text: 'Unsent',
+		files: [],
+		bindings: new Map(),
+		question: null,
+		reply: null,
+		retry: { clientId: null, offsets: new Map() },
+	})
+	expect(click()).toBe(true)
+	expect(drafts.read(server, 2)?.text).toBe('Unsent')
+	drafts.clear(server)
+	const box = drafts.outbox(server)
+	box.items.set('original', {
+		id: 'original',
+		at: 1,
+		text: 'Retry',
+		error: 'Offline',
+	})
+	expect(click()).toBe(true)
+	expect(box.items.get('original')?.id).toBe('original')
+	expect(confirm).toHaveBeenCalledTimes(2)
 })
