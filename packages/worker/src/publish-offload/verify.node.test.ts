@@ -806,3 +806,32 @@ test('verifies a >= 2 MiB single app worker module without dropping security che
 		}),
 	).rejects.toThrow(/binds runtime calls to package "other-pkg"/)
 })
+
+test('rejects ASI dynamic import or require followed by a block statement', async () => {
+	for (const source of [
+		'import(spec)\n{}\nexport default 1;\n',
+		'{\nimport(spec)\n{}\n}\nexport default 1;\n',
+		'{\nrequire(spec)\n{}\n}\nexport default 1;\n',
+	]) {
+		const uploaded = await uploadedTarget({ 'index.js': source })
+		await expect(
+			verifyUploadedTargetModules({
+				uploaded,
+				modules: { 'index.js': source },
+				ownPackageId: 'pkg-1',
+				linkedImports: new Map(),
+			}),
+		).rejects.toThrow(/dynamic import|computed/)
+	}
+	const methodSource =
+		'const obj = { import(x) { return x }, require(y) { return y } }; export default obj;\n'
+	const methodUploaded = await uploadedTarget({ 'index.js': methodSource })
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded: methodUploaded,
+			modules: { 'index.js': methodSource },
+			ownPackageId: 'pkg-1',
+			linkedImports: new Map(),
+		}),
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+})

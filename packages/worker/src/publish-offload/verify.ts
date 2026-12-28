@@ -364,22 +364,51 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 		return pending[offset]!
 	}
 
-	function isMethodHeader() {
+	function isMethodHeader(previous: JsToken | undefined) {
+		if (!previous) return false
+		const prevLbl = previous.type.label
+		const validPrev =
+			prevLbl === '{' ||
+			prevLbl === ',' ||
+			prevLbl === ';' ||
+			prevLbl === '}' ||
+			prevLbl === ']' ||
+			prevLbl === '*' ||
+			(prevLbl === 'name' &&
+				(previous.value === 'static' ||
+					previous.value === 'async' ||
+					previous.value === 'get' ||
+					previous.value === 'set'))
+		if (!validPrev) return false
 		const firstArg = peek(1)
 		if (firstArg.type.label === 'string' || firstArg.type.label === '`') {
 			return false
 		}
 		let depth = 1
 		let offset = 1
+		let closeParen: JsToken | undefined
 		while (depth > 0) {
 			const tok = peek(offset)
 			const lbl = tok.type.label
 			if (lbl === 'eof') return false
 			if (lbl === '(') depth += 1
-			else if (lbl === ')') depth -= 1
+			else if (lbl === ')') {
+				depth -= 1
+				if (depth === 0) closeParen = tok
+			}
 			offset += 1
 		}
-		return peek(offset).type.label === '{'
+		const openBrace = peek(offset)
+		if (openBrace.type.label !== '{' || !closeParen) return false
+		// Disallow a line terminator between `)` and `{` so ASI cannot turn a
+		// dynamic `import(spec)\n{ ... }` or `require(spec)\n{ ... }` followed
+		// by a block statement into a skipped method header.
+		if (
+			/[\r\n\u2028\u2029]/.test(source.slice(closeParen.end, openBrace.start))
+		) {
+			return false
+		}
+		return true
 	}
 
 	function isFunctionHeader(
@@ -612,7 +641,7 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 			if (!isProperty && lbl === 'import') {
 				const afterLabel = peek(0).type.label
 				if (afterLabel === '(') {
-					if (!isMethodHeader()) {
+					if (!isMethodHeader(previous)) {
 						checkDynamicImportOrRequire('imports')
 					}
 				} else if (
@@ -637,7 +666,7 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 				token.value === 'require' &&
 				peek(0).type.label === '(' &&
 				!isFunctionHeader(previous, prevPrev) &&
-				!isMethodHeader()
+				!isMethodHeader(previous)
 			) {
 				checkDynamicImportOrRequire('requires')
 			} else if (lbl === 'name' && isBoundCreatorName(token.value)) {
