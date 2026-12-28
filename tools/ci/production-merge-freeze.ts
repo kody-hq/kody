@@ -68,14 +68,23 @@ export async function shouldFreezeNightly(
 				signal,
 			})
 			if (!response.ok) return true
+			type Status = { name: string; status: string; conclusion: string | null }
 			const { jobs } = (await response.json()) as {
-				jobs: Array<{ name: string; status: string; conclusion: string | null }>
+				jobs: Array<Status & { steps?: Array<Status> }>
 			}
 			const verdict = jobs.find((job) => job.name === 'suite / ✅ Validate')
-			if (verdict)
-				return (
-					verdict.status !== 'completed' || verdict.conclusion !== 'success'
+			if (verdict) {
+				if (verdict.status !== 'completed') return true
+				if (verdict.conclusion === 'success') return false
+				if (verdict.conclusion !== 'failure') return true
+				// The verdict job can report this without passing the Validate gate.
+				return !verdict.steps?.some(
+					(step) =>
+						step.name === 'Record nightly macOS runner unavailability' &&
+						step.status === 'completed' &&
+						step.conclusion === 'success',
 				)
+			}
 			if (!response.headers.get('link')?.includes('rel="next"')) return true
 		}
 	} catch {
@@ -98,7 +107,9 @@ if (isExecutedDirectly(import.meta.url)) {
 		if (operation === 'set' || (await shouldFreezeNightly(process.env)))
 			freezeProductionMerges()
 		else
-			console.log('Nightly Validate verdict passed. Production freeze not set.')
+			console.log(
+				'Nightly Validate found no freeze-worthy failure. Production freeze not set.',
+			)
 	} else
 		throw new Error(
 			'Expected check, or set or set-nightly from main-branch CI.',
