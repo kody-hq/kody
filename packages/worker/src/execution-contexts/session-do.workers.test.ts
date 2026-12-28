@@ -2598,21 +2598,23 @@ test('dispatching a run that is already committed leaves the live run alone', as
 }, 60_000)
 
 test.each(['aborted', 'rejected'])(
-	'a %s offer can redispatch and commit',
+	'a %s offer can redispatch and commit without carrying over its end time',
 	async (state) => {
 		const ecid = `ec_retry_${state}`
 		const runId = `run_retry_${state}`
-		const { stub, next, send } = await connect(ecid)
+		const { stub, next, send, key } = await connect(ecid)
+		const previousEndedAt = Date.now() - 1_000
 		await runInDurableObject(stub, async (_instance, ctx) => {
 			ctx.storage.sql.exec(
-				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO runs (run_id, state, lease_json, deadline, accept_by, created_at, ended_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				runId,
 				state,
 				JSON.stringify(lease(ecid, runId)),
 				Date.now() + 60_000,
 				Date.now() + 30_000,
-				Date.now(),
+				previousEndedAt,
+				previousEndedAt,
 			)
 		})
 		const dispatching = stub.dispatch({
@@ -2625,15 +2627,53 @@ test.each(['aborted', 'rejected'])(
 		await send('run.accept', { runId }, { re: request.seq })
 		expect(await dispatching).toEqual({ outcome: 'committed' })
 		await next('run.commit')
+		const deadline = Date.now() - 1
 		await runInDurableObject(stub, async (_instance, ctx) => {
 			expect(
 				ctx.storage.sql
-					.exec<{ state: string }>(
-						'SELECT state FROM runs WHERE run_id = ?',
+					.exec<{ state: string; ended_at: number | null }>(
+						'SELECT state, ended_at FROM runs WHERE run_id = ?',
 						runId,
 					)
-					.one().state,
-			).toBe('committed')
+					.one(),
+			).toEqual({ state: 'committed', ended_at: null })
+
+			// Simulate a stale timestamp persisted before the redispatch fix.
+			ctx.storage.sql.exec(
+				'UPDATE runs SET deadline = ?, ended_at = ? WHERE run_id = ?',
+				deadline,
+				previousEndedAt,
+				runId,
+			)
+		})
+		const body = '{"path":"kody.search"}'
+		const method = 'POST'
+		const pathAndQuery = '/v1/capability-proxy'
+		const signature = await signEcpHttpRequest({
+			ec: ecid,
+			method,
+			pathAndQuery,
+			body,
+			privateKey: key,
+		})
+		expect(
+			await stub.authorizeRunCall({
+				runId,
+				signature,
+				method,
+				pathAndQuery,
+				bodySha256: await sha256Base64Url(body),
+			}),
+		).toMatchObject({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion: false,
+			leaseRun: {
+				outcome: 'committed',
+				endedAt: null,
+				deadline: new Date(deadline).toISOString(),
+				msSinceEndedAt: null,
+			},
 		})
 	},
 )

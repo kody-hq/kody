@@ -331,7 +331,13 @@ function leaseRunDiagnostic(
 	run: Pick<RunRow, 'state' | 'cancel_reason' | 'ended_at' | 'deadline'> | null,
 	now: number,
 ): LeaseRunDiagnostic {
-	const endedAt = run?.ended_at ?? null
+	const endedAt =
+		run?.state === 'succeeded' ||
+		run?.state === 'failed' ||
+		run?.state === 'cancelled' ||
+		run?.state === 'lost'
+			? run.ended_at
+			: null
 	const cancelReason =
 		ecpCancelReasons.find((reason) => reason === run?.cancel_reason) ?? null
 	return {
@@ -1398,7 +1404,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			 ON CONFLICT(run_id) DO UPDATE SET state = 'dispatched',
 			   lease_json = excluded.lease_json, deadline = excluded.deadline,
 			   accept_by = excluded.accept_by,
-			   run_record_json = excluded.run_record_json
+			   run_record_json = excluded.run_record_json, ended_at = NULL
 			 WHERE runs.state IN ${redispatchGuard}`,
 			lease.runId,
 			JSON.stringify(lease),
