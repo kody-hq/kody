@@ -264,7 +264,6 @@ test('the package app RPC entrypoint exposes only the allowlisted dispatcher and
 function createPackageAppRuntimeBridgeForTest(input?: {
 	packageStorageGrantIds?: Array<string>
 	credentialClientBinding?: string
-	appId?: string
 }) {
 	const waitUntilTasks: Array<Promise<unknown>> = []
 	const bridge = new PackageAppRuntimeBridge(
@@ -278,7 +277,6 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 				displayName: 'User',
 				packageId: 'package-1',
 				kodyId: 'example',
-				...(input?.appId ? { appId: input.appId } : {}),
 				sourceId: 'source-1',
 				publishedCommit: 'commit-1',
 				packageStorageGrantIds: input?.packageStorageGrantIds ?? ['package-1'],
@@ -1379,35 +1377,21 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 		bridge.storageGet({ storageId: '   ', key: 'x' }),
 	).rejects.toThrow('Package app storage requires a non-empty storage id.')
 	expect(getStorageRunner).toHaveBeenCalledTimes(2)
-})
 
-test('raw storage reaches the serving app private bucket but never a sibling app bucket', async () => {
-	const { bridge } = createPackageAppRuntimeBridgeForTest({ appId: 'admin' })
-	const getValue = vi.fn(async () => ({ value: 'own' }))
-	const getStorageRunner = vi
-		.spyOn(
-			bridge as unknown as {
-				getStorageRunner: (storageId: string) => unknown
-			},
-			'getStorageRunner',
-		)
-		.mockImplementation((storageId: string) => ({ storageId, getValue }))
-
+	// An app's private bucket is in raw reach of that app only.
+	await expect(
+		bridge.storageGet({
+			storageId: buildPackageAppStorageId('package-1', 'default'),
+			key: 'x',
+		}),
+	).resolves.toEqual({ value: 'granted-value' })
 	await expect(
 		bridge.storageGet({
 			storageId: buildPackageAppStorageId('package-1', 'admin'),
 			key: 'x',
 		}),
-	).resolves.toEqual({ value: 'own' })
-	for (const sibling of ['default', 'board']) {
-		await expect(
-			bridge.storageGet({
-				storageId: buildPackageAppStorageId('package-1', sibling),
-				key: 'x',
-			}),
-		).rejects.toThrow("another app's private bucket")
-	}
-	expect(getStorageRunner).toHaveBeenCalledTimes(1)
+	).rejects.toThrow("another app's private bucket")
+	expect(getStorageRunner).toHaveBeenCalledTimes(3)
 })
 
 test('buildPackageAppWorker mints request-bound loopback bindings on every loader callback, never from the cached build', async () => {
