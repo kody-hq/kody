@@ -17,6 +17,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import {
 	beginRunRecord,
 	finishRunRecord,
+	listRunRecords,
 	summarizeRunRecords,
 } from '#worker/run-records/service.ts'
 import type {
@@ -697,7 +698,11 @@ test(
 			error,
 		})
 		const rawSummary = () =>
-			summarizeRunRecords({ env, userId: ownerIdFromStored(owner.userId) })
+			summarizeRunRecords({
+				env,
+				userId: ownerIdFromStored(owner.userId),
+				includeChildRuns: true,
+			})
 		expect(await rawSummary()).toMatchObject({ total: 2, errors: 2 })
 		expect(await owner.summary()).toMatchObject({
 			total: 1,
@@ -715,6 +720,66 @@ test(
 			by_surface: [{ surface: 'job', total: 1, errors: 0 }],
 		})
 		expect(await rawSummary()).toMatchObject({ total: 2, errors: 1 })
+	},
+	runLogSuiteTimeoutMs,
+)
+
+test(
+	'a recovered job and a child record whose parent was pruned leave no open error on any read',
+	async () => {
+		const owner = createTenant('context-error-recovered')
+		const userId = ownerIdFromStored(owner.userId)
+		const error = 'context handler failed'
+		const context = {
+			packageId: 'pkg-1',
+			metadata: { executionContext: { id: 'ec_box', name: 'build-box' } },
+		}
+		const parent = await owner.finishRun({
+			id: 'run-failed',
+			offsetMs: 0,
+			context: { ...context, jobId: 'job-1' },
+			error,
+		})
+		const child = await owner.finishRun({
+			id: 'run-failed-child',
+			offsetMs: 1,
+			context: { ...context, parentRunId: parent.id },
+			error,
+		})
+		const orphan = await owner.finishRun({
+			id: 'run-orphan-child',
+			offsetMs: 2,
+			context: { ...context, parentRunId: 'run-pruned' },
+			error,
+		})
+		const openRead = async () => ({
+			summary: await summarizeRunRecords({ env, userId }),
+			list: await listRunRecords({
+				env,
+				userId,
+				filter: { status: 'error', errorTriage: 'open' },
+			}),
+		})
+
+		const failing = await openRead()
+		expect(failing.summary).toMatchObject({ total: 1, errors: 1 })
+		expect(failing.list.runs.map((run) => run.id)).toEqual([parent.id])
+
+		await owner.finishRun({
+			id: 'run-recovered',
+			offsetMs: 1_000,
+			context: { ...context, jobId: 'job-1' },
+		})
+
+		const recovered = await openRead()
+		expect(recovered.summary).toMatchObject({
+			total: 2,
+			errors: 0,
+			resolved: 1,
+		})
+		expect(recovered.list.runs).toEqual([])
+		expect((await owner.get(child.id)).run.error_triage).toBe('resolved')
+		expect((await owner.get(orphan.id)).run.error_triage).toBeNull()
 	},
 	runLogSuiteTimeoutMs,
 )

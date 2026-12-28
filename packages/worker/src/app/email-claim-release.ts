@@ -30,6 +30,8 @@ export const emailClaimReleaseSuccessRateLimitConfig = {
 
 const emailClaimReleaseTokenBytes = 32
 const emailClaimReleaseTokenExpiryMs = 24 * 60 * 60 * 1000
+const deletedAccountReleaseTokenPrefix = 'deleted-'
+const emailChangeReleaseTokenPrefix = 'deleted-change-email-'
 
 function generateEmailClaimReleaseToken() {
 	const bytes = new Uint8Array(emailClaimReleaseTokenBytes)
@@ -89,13 +91,21 @@ export async function createDeletedAccountReleaseVerification(input: {
 	deletedUserId: number
 	email: string
 	requestUrl: string | URL
+	forEmailChange?: boolean
 }) {
 	await sendEmailClaimReleaseLink({
 		env: input.env,
 		userId: input.deletedUserId,
 		email: normalizeEmail(input.email),
 		requestUrl: input.requestUrl,
-		buildMessage: buildDeletedAccountReleaseEmail,
+		buildMessage: (message) =>
+			buildDeletedAccountReleaseEmail({
+				...message,
+				forEmailChange: input.forEmailChange,
+			}),
+		tokenPrefix: input.forEmailChange
+			? emailChangeReleaseTokenPrefix
+			: deletedAccountReleaseTokenPrefix,
 		// One mail per address per window, however many signups or resets ask.
 		onlyIfNoneWithinSeconds:
 			emailClaimReleaseRequestRateLimitConfig.windowSeconds,
@@ -112,11 +122,12 @@ async function sendEmailClaimReleaseLink(input: {
 		email: string
 		verificationUrl: string
 	}) => { subject: string; html: string; text: string }
+	tokenPrefix?: string
 	/** Reserve atomically and skip the send when a link is this recent. */
 	onlyIfNoneWithinSeconds?: number
 }) {
 	const email = input.email
-	const token = generateEmailClaimReleaseToken()
+	const token = (input.tokenPrefix ?? '') + generateEmailClaimReleaseToken()
 	const tokenHash = await hashVerificationToken(token)
 	const expiresAt = Date.now() + emailClaimReleaseTokenExpiryMs
 	let restorePrevious: (() => Promise<void>) | null = null
@@ -272,6 +283,7 @@ export type VerifyEmailClaimReleaseResult =
 			userId: number
 			email: string
 			supersededDeletedAccount?: true
+			forEmailChange?: true
 	  }
 	| {
 			ok: false
@@ -299,7 +311,18 @@ export async function verifyEmailClaimReleaseToken(input: {
 		tokenHash,
 		now,
 	)
-	if (deletedAccountRelease) return deletedAccountRelease
+	if (deletedAccountRelease) {
+		if (
+			deletedAccountRelease.ok &&
+			token.startsWith(emailChangeReleaseTokenPrefix)
+		) {
+			return { ...deletedAccountRelease, forEmailChange: true }
+		}
+		return deletedAccountRelease
+	}
+	if (token.startsWith(deletedAccountReleaseTokenPrefix)) {
+		return { ok: false, reason: 'invalid_token' }
+	}
 	const record = await input.db
 		.prepare(
 			`SELECT pec.id, pec.user_id, pec.email, pec.expires_at,

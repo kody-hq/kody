@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	acknowledgeSurfacedMemoryWrites,
@@ -272,6 +272,46 @@ test('deleted memory reads require an explicit owner-scoped opt-in for list, by-
 	expect(await getMemoryById(db, owner, 'owner-live')).toMatchObject({
 		id: 'owner-live',
 	})
+})
+
+test('memory lookups batch multiple chunks in sequential result order', async () => {
+	const { sqlite } = createMemoryDb()
+	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
+	const batch = vi.spyOn(db, 'batch')
+	const prepare = vi.spyOn(db, 'prepare')
+	const userId = ownerIdFromStored('owner')
+	for (const id of ['mem-a', 'mem-b', 'mem-y', 'mem-z']) {
+		insertMemory(sqlite, { id, userId, status: 'active', subject: id })
+	}
+	const firstChunk = [
+		'mem-z',
+		'mem-y',
+		...Array.from({ length: 94 }, (_, index) => `missing-${index}`),
+	]
+	const secondChunk = ['mem-b', 'mem-a']
+	const lookup = (ids: Array<string>) =>
+		listMemoriesByIds(db, userId, { ids, statuses: ['active', 'archived'] })
+
+	expect(await lookup([])).toEqual([])
+	expect(prepare).not.toHaveBeenCalled()
+
+	const firstRows = await lookup(firstChunk)
+	expect(prepare).toHaveBeenCalledTimes(1)
+	const secondRows = await lookup(secondChunk)
+	expect(batch).not.toHaveBeenCalled()
+	expect(firstRows).toHaveLength(2)
+	expect(secondRows).toHaveLength(2)
+
+	expect(await lookup([...firstChunk, ...secondChunk])).toEqual([
+		...firstRows,
+		...secondRows,
+	])
+	expect(batch).toHaveBeenCalledTimes(1)
+	expect(batch.mock.calls[0]?.[0]).toHaveLength(2)
+
+	const error = new Error('Batch failed')
+	batch.mockRejectedValueOnce(error)
+	await expect(lookup([...firstChunk, ...secondChunk])).rejects.toBe(error)
 })
 
 test('permanent deletion requires explicit force for deleted rows and remains owner scoped', async () => {

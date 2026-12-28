@@ -196,7 +196,6 @@ export const runListCapability = defineDomainCapability(
 					errorTriage: args.error_triage ?? 'open',
 					startedByUserId: args.started_by ?? null,
 					executionContextId: args.execution_context_id ?? null,
-					omitChildRuns: true,
 				},
 				limit: args.limit ?? null,
 				cursor: args.cursor ?? null,

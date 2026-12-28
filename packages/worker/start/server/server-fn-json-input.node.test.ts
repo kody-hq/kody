@@ -86,6 +86,7 @@ test('every auth record server function refuses a server-function thenable', () 
 			'completeOauthPendingSignup',
 			'confirmWebsitePasswordReset',
 			'leaveAccountRecovery',
+			'requestWebsiteDeletedAccountEmailRelease',
 			'requestWebsiteEmailChange',
 			'requestWebsiteEmailRelease',
 			'requestWebsitePasswordReset',

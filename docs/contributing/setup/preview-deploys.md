@@ -9,7 +9,7 @@ setup pages.
 PR previews are opt-in. For a ready-for-review PR from this repository targeting
 `main`, add the `preview` label or dispatch `preview.yml` with `action=deploy`,
 `target=pr`, and the PR number. Later pushes update a requested preview. A
-`preview-flag:*`, `preview-plan:*`, `preview-seed:*` or
+`preview-flag:*`, `preview-plan:*`, `preview-seed:*`, `preview-test:*`, or
 `preview-vectorize-split` label configures a requested preview but does not
 request one on its own. Advice appears in one PR comment and is not a merge
 requirement. The [workflow routing job](../../../.github/workflows/preview.yml)

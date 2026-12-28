@@ -16,6 +16,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const mcpAppClientModulePathPrefix = '/mcp-app-client/'
 const tokenPurpose = 'kody-mcp-app-client:v1'
+const clientModuleCacheControl = 'private, max-age=31536000, immutable'
 
 export type McpAppClientClaims = {
 	/** Owning org of the package source. */
@@ -217,7 +218,7 @@ export function createMcpAppClientModuleHandler(env: Env) {
 				headers: {
 					...corsHeaders,
 					'Content-Type': 'application/wasm',
-					'Cache-Control': 'public, max-age=31536000, immutable',
+					'Cache-Control': clientModuleCacheControl,
 				},
 			})
 		}
@@ -233,7 +234,7 @@ export function createMcpAppClientModuleHandler(env: Env) {
 				...corsHeaders,
 				'Content-Type': 'text/javascript; charset=utf-8',
 				// The token pins one commit, so the body never changes.
-				'Cache-Control': 'public, max-age=31536000, immutable',
+				'Cache-Control': clientModuleCacheControl,
 			},
 		})
 	}

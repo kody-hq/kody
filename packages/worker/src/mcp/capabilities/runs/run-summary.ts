@@ -57,7 +57,6 @@ export const runSummaryCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: requireMcpRequest(ctx.callerContext).org.id,
 				since: args.since ?? null,
-				omitChildRuns: true,
 			})
 			return formatRunRecordSummary(summary)
 		},
