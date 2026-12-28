@@ -15,7 +15,7 @@ export function orderedRooms<T extends ChatRoomSummary>(
 	rooms: Array<T>,
 	ids: Array<string>,
 ) {
-	return rooms.toSorted(compareRooms(ids))
+	return [...rooms].sort(compareRooms(ids))
 }
 
 export function workspaceBadgeRooms(
