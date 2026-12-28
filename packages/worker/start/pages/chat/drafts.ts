@@ -68,8 +68,18 @@ export class ChatDrafts {
 		return next
 	}
 
+	// Recordings and edits live in components until they are saved or canceled.
+	private activeChanges = 0
+
+	trackChange() {
+		this.activeChanges++
+		return () => {
+			this.activeChanges--
+		}
+	}
+
 	hasUnsentWork() {
-		if (this.rooms.size) return true
+		if (this.activeChanges || this.rooms.size) return true
 		for (const box of this.outboxes.values()) {
 			if (box.items.size) return true
 		}

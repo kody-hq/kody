@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useChatLeaveGuard } from './chat-link.tsx'
 import { chatPaste } from './clipboard.ts'
 import { useMessageEdit } from './edit-message.tsx'
 import {
@@ -438,6 +439,7 @@ export function Composer({
 	const [files, setFiles] = useState<Array<LocalFile>>(saved?.files ?? [])
 	const [nextDraft, setNextDraft] = useState(saved?.next)
 	const [recording, setRecording] = useState(false)
+	useChatLeaveGuard(recording)
 	const [progress, setProgress] = useState<number | null>(null)
 	const input = useRef<HTMLTextAreaElement>(null)
 	const insertedCaret = useRef<number | null>(null)

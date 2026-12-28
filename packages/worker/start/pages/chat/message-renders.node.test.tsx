@@ -13,6 +13,7 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from '../chat.tsx'
+import { ChatLinkDrafts, useChatLeaveGuard } from './chat-link.tsx'
 import { ChatDrafts } from './drafts.ts'
 import { messageText } from './mentions.tsx'
 import { PreviewCard } from './link-card.tsx'
@@ -497,13 +498,20 @@ test('desktop chat keeps local links in the current window', async () => {
 	const file = window.location.origin + '/@team/-/files?file=123#details'
 	const external = 'https://example.org/docs'
 	const page = window.location.origin + '/docs'
-	async function targets() {
+	const drafts = new ChatDrafts()
+	function Work({ active }: { active: boolean }) {
+		useChatLeaveGuard(active)
+		return null
+	}
+	async function targets(recording = false, editing = false) {
 		await act(async () =>
 			root.render(
-				<>
+				<ChatLinkDrafts value={drafts}>
+					<Work active={recording} />
+					<Work active={editing} />
 					{messageText(file + ' ' + external)}
 					<PreviewCard href={page} target={{ kind: 'web', url: page }} />
-				</>,
+				</ChatLinkDrafts>,
 			),
 		)
 		return Array.from(container.querySelectorAll('a'), (a) => [
@@ -516,12 +524,31 @@ test('desktop chat keeps local links in the current window', async () => {
 		[external, '_blank'],
 		[page, '_blank'],
 	])
-	vi.stubGlobal('kodyDesktop', { version: 1 })
-	expect(await targets()).toEqual([
+	vi.stubGlobal('kodyDesktop', {
+		version: 1,
+		navigation: { initialState: { browserSections: ['docs'] } },
+	})
+	expect(await targets(true, true)).toEqual([
 		[file, '_self'],
 		[external, '_blank'],
-		[page, '_self'],
+		[page, '_blank'],
 	])
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const click = () =>
+		container
+			.querySelector('a')!
+			.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true }),
+			)
+	expect(click()).toBe(false)
+	await targets(false, true)
+	expect(click()).toBe(false)
+	await targets(true, false)
+	expect(click()).toBe(false)
+	await targets()
+	expect(drafts.hasUnsentWork()).toBe(false)
+	expect(confirm).toHaveBeenCalledTimes(3)
 })
 
 test('canceling a desktop file link preserves thread drafts and retry identity', async () => {
@@ -548,8 +575,9 @@ test('canceling a desktop file link preserves thread drafts and retry identity',
 	})
 	expect(click()).toBe(true)
 	expect(drafts.read(server, 2)?.text).toBe('Unsent')
-	drafts.clear(server)
 	const box = drafts.outbox(server)
+	drafts.save(server, 2, { ...drafts.read(server, 2)!, text: '' })
+	expect(drafts.hasUnsentWork()).toBe(false)
 	box.items.set('original', {
 		id: 'original',
 		at: 1,
@@ -557,6 +585,7 @@ test('canceling a desktop file link preserves thread drafts and retry identity',
 		error: 'Offline',
 	})
 	expect(click()).toBe(true)
+	expect(drafts.outbox(server)).toBe(box)
 	expect(box.items.get('original')?.id).toBe('original')
 	expect(confirm).toHaveBeenCalledTimes(2)
 })

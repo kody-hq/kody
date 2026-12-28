@@ -1,8 +1,17 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { useHydrated } from '../../components/use-hydrated.ts'
+import { useResourceLifetime } from '../../lib/primitives.ts'
 import type { ChatDrafts } from './drafts.ts'
 
 export const ChatLinkDrafts = createContext<ChatDrafts | null>(null)
+
+export function useChatLeaveGuard(active: boolean) {
+	const drafts = useContext(ChatLinkDrafts)
+	useResourceLifetime(() => {
+		if (active && drafts) return drafts.trackChange()
+		return () => {}
+	}, [active, drafts])
+}
 
 export function ChatLink({
 	href,
@@ -15,10 +24,15 @@ export function ChatLink({
 }) {
 	const drafts = useContext(ChatLinkDrafts)
 	// The desktop shell opens same-origin _blank links in a new Kody window.
+	const desktop = useHydrated() && window.kodyDesktop
+	const url = desktop && new URL(href)
 	const inApp =
-		useHydrated() &&
-		window.kodyDesktop &&
-		new URL(href).origin === window.location.origin
+		desktop &&
+		url &&
+		url.origin === window.location.origin &&
+		!desktop.navigation?.initialState?.browserSections?.includes(
+			url.pathname.split('/')[1] ?? '',
+		)
 	return (
 		<a
 			href={href}
@@ -39,7 +53,7 @@ export function ChatLink({
 				if (
 					drafts?.hasUnsentWork() &&
 					!window.confirm(
-						'Leave chat? You’ll lose drafts, selected files, and the option to retry unconfirmed messages.',
+						'Leave chat? You’ll lose unsaved work and the option to retry unconfirmed messages.',
 					)
 				)
 					event.preventDefault()

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useChatLeaveGuard } from './chat-link.tsx'
 import {
 	createContext,
 	useContext,
@@ -87,6 +88,7 @@ export function MessageEditor({
 	}, [])
 	const [original] = useState(message)
 	const [draft, setDraft] = useState(original.text)
+	useChatLeaveGuard(draft !== original.text)
 	const task = useChatTask()
 	const text = draft.trim()
 	function save() {
