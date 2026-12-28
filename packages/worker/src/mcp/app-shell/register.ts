@@ -33,7 +33,7 @@ export function registerKodyAppShell(agent: McpRegistrationAgent) {
 	const domains = kodyOrigin ? [kodyOrigin] : []
 	const uiMeta = {
 		ui: {
-			// App client modules are imported from Kody; nothing else loads.
+			// Advertise Kody as the resource origin and no connection domains.
 			csp: { resourceDomains: domains, connectDomains: [] },
 			prefersBorder: true,
 		},

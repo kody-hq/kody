@@ -1,13 +1,12 @@
 /**
  * Kody's one MCP Apps shell (`ui://kody/app-shell`, SEP-1865
- * `io.modelcontextprotocol/ui`). The host downloads it once and reuses it for
- * every `execute` result. It is client only: nothing here is server rendered.
+ * `io.modelcontextprotocol/ui`). Hosts can reuse it across `execute` results.
+ * The shell renders in the browser; a preview can frame a server-rendered app.
  *
  * A tool result's `structuredContent.kodyApp` carries the data, the buttons,
  * and the actions. The shell renders them itself, or hands them to the
- * package's `type: "mcp"` client module when the result names one. A click
- * asks the host to call a Kody tool (`tools/call`); the shell never talks to
- * Kody directly except to import that client module.
+ * package's `type: "mcp"` client module when the result names one. Actions ask
+ * the host to call a tool, open a link, or send a message.
  */
 export const kodyAppShellResourceUri = 'ui://kody/app-shell'
 export const kodyAppShellMimeType = 'text/html;profile=mcp-app'
@@ -186,8 +185,7 @@ const shellScript = String.raw`
 				const buttons = bar.querySelectorAll('button')
 				buttons.forEach((each) => (each.disabled = true))
 				setStatus('')
-				// The pending label replaces the button's own text at a held
-				// width, so a click never moves the content around it.
+				// Keep the button from shrinking when the pending label replaces its text.
 				button.style.minWidth = button.getBoundingClientRect().width + 'px'
 				button.textContent = action.pendingLabel || 'Working...'
 				button.setAttribute('aria-busy', 'true')
@@ -248,7 +246,7 @@ const shellScript = String.raw`
 		current = app
 		setStatus('')
 		for (const listener of dataListeners) listener(app.data, app)
-		// A preview frames a server-rendered app, which only Kody may ask for.
+		// Resolve the preview frame URL against the configured origin.
 		if (typeof app.frameUrl === 'string') {
 			unmount()
 			const frameUrl = new URL(app.frameUrl, kodyOrigin || undefined)

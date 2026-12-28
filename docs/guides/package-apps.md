@@ -499,8 +499,8 @@ person, permission or credential refusals need that person's access fixed.
 server. Undeclared calls also log `package_app_authority_rejection` (table
 `package_app_authority_rejections`); the
 [0017 scan](../contributing/package-codemod-catalog.md#0017-detect-package-app-visitor-authority)
-lists apps still calling undeclared capabilities or reading email without
-consent.
+flags undeclared calls and modules with both a `metaGetCurrentUser` call and an
+email-shaped read. It does not check whether a visitor granted consent.
 
 ### Capability allowances for published versions
 
@@ -1511,8 +1511,9 @@ before it can run. Neither target shares storage or realtime with the live app.
 Add `/-/mcp-app-preview` to the preview URL to render the app through the
 [MCP app shell](./mcp-apps.md), the same one an MCP host downloads. Add
 `?app=<id>` to mount a `type: "mcp"` app's client, and `&data=<json>` to give it
-data. Actions do not call Kody tools in a preview. A preview serves the
-package's `default` server app.
+data. The
+[preview host rejects tool calls](../../packages/worker/src/mcp/app-shell/preview-host.ts#L60-L62).
+Without `app`, the shell frames the package's `default` server app.
 
 Run `kody preview status <preview-id>` to get the artifact digest, then run
 `kody preview share <preview-id> create <artifact-digest>` to make an anonymous
