@@ -60,7 +60,10 @@ VALUES (${sqlString(`org-work-${id}`)}, ${sqlString(userId)}, 'owner', ${sqlStri
 		.getByRole('link', { name: 'Move this plan to another organization' })
 		.click()
 	await expect(page).toHaveURL(new RegExp(`${billing}/move-plan`))
-	await page.getByRole('link', { name: new RegExp(`@${workSlug}`) }).click()
+	await page
+		.getByRole('main')
+		.getByRole('link', { name: new RegExp(`@${workSlug}`) })
+		.click()
 	await expect(page.getByText('Review the move')).toBeVisible()
 	await expect(page.getByText('Remaining prepaid value')).toBeVisible()
 	await expect(page.getByText('$8.00').first()).toBeVisible()

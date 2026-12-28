@@ -13,17 +13,15 @@ import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
 import {
 	pageRail,
 	ShellNavigation,
-	ShellWorkspaceSwitcher,
 } from '../pages/account-management-components.tsx'
 import { accountManagementNarrowMq } from '../pages/account-management-link-nav.tsx'
-import { BrandContextMenu } from './brand-context-menu.tsx'
+import { isSectionRoot } from '../page-navigation.ts'
 import { DemoIndicator } from './demo-indicator.tsx'
 import { GuestBanner } from '../pages/guest-banner.tsx'
-import { KodyMark } from './kody-mark.tsx'
 import {
 	OrganizationRail,
 	OrganizationTitle,
-	organizationRailMq,
+	organizationRailNarrowWidth,
 	organizationRailWidth,
 } from './organization-rail.tsx'
 import { AccountMenu } from './org-switcher.tsx'
@@ -78,9 +76,16 @@ export function WorkspaceLayout() {
 		displayName: getSessionDisplayName(session),
 		avatarUrl: session.avatarUrl,
 	}
-	// Guest access stays available in the list, but doesn't count as membership.
-	const tiles =
-		tileData.organizations.filter((org) => org.role !== null).length >= 3
+	// On phones the tiles leave a detail screen the whole width.
+	const leaf = matches.at(-1)
+	// An open chat room or Library item is a screen of its own, though the URL
+	// only gains a search parameter.
+	const opened = { chat: 'room', library: 'work' }[navigation.item as string]
+	const inItem =
+		opened !== undefined &&
+		typeof (leaf?.search as Record<string, unknown> | undefined)?.[opened] ===
+			'string'
+	const tucked = inItem || !isSectionRoot(leaf?.pathname ?? '')
 	const columns = `${rail.compact ? compactRailWidth : railWidth}px minmax(0, 1fr)`
 	const resources = (
 		<nav
@@ -193,28 +198,34 @@ export function WorkspaceLayout() {
 					data-workspace-files={fullPanel || undefined}
 					css={{
 						display: 'grid',
-						gridTemplateColumns: columns,
-						...(tiles && {
-							[organizationRailMq]: {
-								gridTemplateColumns: `${organizationRailWidth}px ${columns}`,
-								'& [data-rail-switcher], & [data-rail-wordmark]': {
-									display: 'none',
-								},
-							},
-						}),
+						gridTemplateColumns: `${organizationRailWidth}px ${columns}`,
 						transition: 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
 						'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
 						minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
 						width: '100%',
 						[accountManagementNarrowMq]: {
-							gridTemplateColumns: 'minmax(0, 1fr)',
+							gridTemplateColumns: `${tucked ? 0 : organizationRailNarrowWidth}px minmax(0, 1fr)`,
 							gridTemplateRows: 'auto 1fr',
 						},
 					}}
 				>
-					{tiles ? (
-						<OrganizationRail data={tileData} homeHref={homeHref} />
-					) : null}
+					<OrganizationRail
+						data={tileData}
+						homeHref={homeHref}
+						tucked={tucked}
+						tools={
+							<>
+								<CommandTrigger iconSize="16px" />
+								<AccountMenu
+									placement="sidebar"
+									organizations={session.organizations ?? []}
+									username={session.username}
+									displayName={session.username || session.email}
+									avatarUrl={session.avatarUrl}
+								/>
+							</>
+						}
+					/>
 					<aside
 						aria-label="Workspace navigation"
 						ref={rail.element}
@@ -240,8 +251,6 @@ export function WorkspaceLayout() {
 								'&[data-rail-compact] [data-rail-mode-bar]': {
 									paddingInline: spacing.md,
 								},
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-switcher]':
-									{ paddingBottom: spacing.xs },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading]':
 									{ paddingBottom: 0 },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-workspace-scroll]':
@@ -261,7 +270,10 @@ export function WorkspaceLayout() {
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] h2':
 									{ maxHeight: 0, margin: 0, overflow: 'hidden' },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-header]':
-									{ paddingBlock: spacing.xs },
+									{
+										paddingBlock: spacing.xs,
+										'& [data-org-title]': { display: 'none' },
+									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading] button':
 									{
 										width: railIconWidth,
@@ -284,32 +296,7 @@ export function WorkspaceLayout() {
 										paddingLeft: 0,
 										borderLeft: 0,
 									},
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mark] > svg':
-									{
-										width: 26,
-										height: 19.1,
-										marginLeft: 0,
-									},
 							},
-							...(tiles && {
-								[organizationRailMq]: {
-									'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-header]':
-										{
-											paddingBlock: spacing.md,
-											'& [data-org-title], & [data-rail-tools] > :last-child': {
-												display: 'none',
-											},
-											'& [data-rail-tools]': {
-												opacity: 1,
-												transform: 'none',
-												pointerEvents: 'auto',
-												width: railIconWidth,
-												height: 38,
-												justifyContent: 'center',
-											},
-										},
-								},
-							}),
 							'& > div': {
 								transition: 'transform 240ms cubic-bezier(.22,1,.36,1)',
 							},
@@ -318,13 +305,6 @@ export function WorkspaceLayout() {
 								overflow: 'hidden',
 								transition:
 									'max-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), opacity 140ms ease',
-							},
-							'& [data-rail-mark] > svg': {
-								width: 33,
-								height: 24,
-								marginLeft: 0,
-								transition:
-									'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), margin 240ms cubic-bezier(.22,1,.36,1)',
 							},
 							'& [data-account-nav-heading] button': {
 								paddingLeft: spacing.xs,
@@ -365,7 +345,7 @@ export function WorkspaceLayout() {
 								},
 							'@media(prefers-reduced-motion:reduce)': {
 								transition: 'none',
-								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
+								'& [data-rail-header], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div':
 									{ transition: 'none' },
 							},
 							top: 'var(--desktop-toolbar-height, 0px)',
@@ -407,9 +387,7 @@ export function WorkspaceLayout() {
 										gap: spacing.xs,
 									},
 									'& [data-rail-header]': { padding: 0, gap: spacing.xs },
-									'& [data-rail-header] span[data-rail-label]': {
-										display: 'none',
-									},
+									'& [data-org-title]': { display: 'none' },
 									'& [data-workspace-scroll]': {
 										flex: 1,
 										minWidth: 0,
@@ -459,63 +437,10 @@ export function WorkspaceLayout() {
 									flexShrink: 0,
 									display: 'flex',
 									alignItems: 'center',
-									justifyContent: 'space-between',
 								}}
 							>
-								<div data-rail-wordmark css={{ display: 'flex' }}>
-									<BrandContextMenu>
-										<SiteLink
-											href={homeHref}
-											aria-label="Kody home"
-											css={{
-												display: 'inline-flex',
-												alignItems: 'center',
-												gap: spacing.xs,
-												color: colors.text,
-												textDecoration: 'none',
-												font: `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
-												letterSpacing: '-0.01em',
-											}}
-										>
-											<span
-												data-rail-mark
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													justifyContent: 'center',
-													width: railIconWidth,
-													height: 28,
-													flexShrink: 0,
-												}}
-											>
-												<KodyMark size={24} />
-											</span>
-											<span data-rail-label>Kody</span>
-										</SiteLink>
-									</BrandContextMenu>
-								</div>
-								{tiles ? <OrganizationTitle data={tileData} /> : null}
-								<div
-									data-rail-tools
-									data-rail-label
-									css={{
-										flexShrink: 0,
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.xs,
-									}}
-								>
-									<CommandTrigger iconSize="16px" />
-									<AccountMenu
-										placement="sidebar"
-										organizations={session.organizations ?? []}
-										username={session.username}
-										displayName={session.username || session.email}
-										avatarUrl={session.avatarUrl}
-									/>
-								</div>
+								<OrganizationTitle data={tileData} />
 							</div>
-							{switcher ? <ShellWorkspaceSwitcher data={switcher} /> : null}
 							<div
 								className="fade-y fade-size-xs"
 								data-workspace-scroll

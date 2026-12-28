@@ -222,14 +222,16 @@ test('adds a password account, scopes organizations to the active account, and s
 
 	await page.goto(`/@${second.username}/-/overview`)
 	await waitForClientHydration(page)
-	await page.getByTestId('org-switcher').click()
-	const rail = page.getByTestId('org-switcher-panel')
+	const tiles = page.getByRole('navigation', {
+		name: 'Organizations',
+		exact: true,
+	})
 	await expect(
-		rail.getByTestId(`org-switcher-${second.username}`),
+		tiles.getByRole('link', { name: new RegExp(second.username) }),
 	).toBeVisible()
-	await expect(rail.getByTestId(`org-switcher-${first.username}`)).toHaveCount(
-		0,
-	)
+	await expect(
+		tiles.getByRole('link', { name: new RegExp(first.username) }),
+	).toHaveCount(0)
 })
 
 test('caps the picker at five accounts and switches from the mobile menu', async ({
