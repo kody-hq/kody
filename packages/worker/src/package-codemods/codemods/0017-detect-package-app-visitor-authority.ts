@@ -183,7 +183,7 @@ export type ModuleKodyCalls = {
 	names: Set<string>
 	/** Calls whose capability name is picked at run time. */
 	computedCalls: number
-	/** `kody.mcp` reads other than a literal `kody.mcp.<server>.$tools.<tool>()` call. */
+	/** MCP accesses other than literal tool calls, with or without `$tools`. */
 	mcpCalls: number
 	readsEmail: boolean
 }

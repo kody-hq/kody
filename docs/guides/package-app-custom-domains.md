@@ -33,8 +33,9 @@ flattening or ALIAS.
 
 1. **Add.** `packageAppCustomHostnameAdd` with `hostname`, `binding_kind`, and
    `package_id` for app bindings (or **Settings > Custom domains** with
-   `org:write`). `ssl_method: "txt"` issues the certificate before traffic
-   moves.
+   `org:write`). For a named app, pass its `kody.app` key as `app_id`; omit it
+   to use the primary app. `ssl_method: "txt"` issues the certificate before
+   traffic moves.
 2. **Publish DNS** from `setup.records` (`type`, full `name`, `relative_name`,
    `value`). Copy from the result, not this table:
 
@@ -71,6 +72,9 @@ flattening or ALIAS.
 Raw `hostname_status` and `ssl_status` remain for debugging. An active hostname
 whose CNAME disappears is kept for a grace period, then removed. Remove with
 `packageAppCustomHostnameDelete`.
+
+Add, list, and sync return `app_id` on the hostname record: the named app's key,
+or `null` for a primary app or org binding.
 
 ## Abuse takedown (Kody admins)
 

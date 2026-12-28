@@ -118,14 +118,18 @@ query, hash) → `https://{user}.kody.run/{leaf}`. Leaves `/@user/packages/...`,
 Detect-only. Apps run as their publisher capped to `kody.app.capabilities` (ADR
 0068); this finds apps still assuming visitor authority, with fixed messages:
 
-- `undeclared capability` / `computed capability`: a `kody.<name>()` missing
-  from the list or chosen at run time (own source only; imported packages' calls
-  count at run time but are not reported).
-- `kody.mcp`: MCP tool calls from the app.
+- `undeclared capability`: a statically named call missing from the app's
+  capability list. Both `kody.mcp.<server>.$tools.<tool>()` and the legacy
+  direct form count as `mcp:<server>:<tool>`.
+- `computed capability`: a top-level Kody capability name chosen at runtime. The
+  scan checks the package's own source, not imported packages.
+- `kody.mcp`: a computed server or tool name, an unsupported flat MCP call, or
+  another `kody.mcp` read the scan cannot resolve to a literal tool call.
 - `visitor credential`: credentials without `kody.app.visitorNeeds`, so visitors
   get the publisher's credentials.
-- `identity email`: reads `email` from `metaGetCurrentUser` (needs visitor
-  `email` consent).
+- `identity email`: the same module calls `metaGetCurrentUser` and reads or
+  destructures an `email` property. The scan does not trace the property back to
+  the call or check whether the visitor granted consent.
 
 Count with `adminPackageCodemodScan` (`codemodId`
 `0017-detect-package-app-visitor-authority`).

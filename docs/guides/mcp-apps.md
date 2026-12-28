@@ -23,9 +23,8 @@ page.
 ## How it renders
 
 Kody predeclares one UI resource, `ui://kody/app-shell`, and the `execute` tool
-points at it. The host downloads that shell once and reuses it for every result.
-The public tool list stays `search`, `execute`, and `api`: an app never adds a
-tool.
+points at it. Hosts can reuse that shell across results. The public tool list
+stays `search`, `execute`, and `api`: an app never adds a tool.
 
 A result becomes UI when the module you run with `execute` returns a `__kodyApp`
 key:
@@ -79,11 +78,15 @@ Each entry of `actions` is a button:
 | `variant`      | `primary` or `secondary`.                                      |
 | `pendingLabel` | Button text while the call runs.                               |
 
-A click asks the host to call the Kody tool. The host decides whether to ask the
-person first. When the call's result carries `__kodyApp`, the shell renders it
-in place, so an action that returns the next view is how an app navigates.
-Limits: 24 actions and 256 KB of data and actions per result. Return a page and
-let an action load more.
+A tool action asks the host to call a Kody tool. The host decides whether to ask
+the person first. When the call's result carries `structuredContent.kodyApp`,
+the shell renders it in place, so an action that returns the next view is how an
+app navigates. Link and message actions ask the host to open a URL or add a
+message to the conversation.
+
+Limits: 24 top-level actions and 256 KiB of data and actions combined per
+result. Item actions are part of `data`. Return a page and let an action load
+more.
 
 ## A custom client
 
@@ -139,15 +142,17 @@ export default function mount({ root, data, actions, kody }) {
 ```
 
 Return `update` to redraw in place when a later result targets the same app, and
-`unmount` to clean up. Like every browser bundle, the client cannot import
-`kody:`, `cloudflare:`, or `node:` modules; it reaches Kody through `kody`.
+`unmount` to clean up. The
+[browser bundle build rejects server-only imports](../../packages/worker/src/package-runtime/module-graph-client-bundle.ts#L138-L151)
+such as `kody:`, `cloudflare:`, and `node:`. Use the supplied `kody` object to
+reach Kody through the host.
 
 ## The `kody` primitives
 
 Utilities:
 
-- `kody.execute(code, params?)`: run Kody code and get its return value. A
-  result with `__kodyApp` also re-renders the view.
+- `kody.execute(code, params?, options?)`: run Kody code and get its return
+  value. A result with `__kodyApp` also re-renders the view.
 - `kody.search(args)` and `kody.api(args)`: the other two public tools.
 - `kody.runAction(action)`: run one action object, as a button does.
 - `kody.sendMessage(text)`: add a message to the conversation.
@@ -159,7 +164,8 @@ Utilities:
 
 Low-level primitives, for anything the utilities do not cover:
 
-- `kody.callTool(name, args)`: one `tools/call`, returning the raw result.
+- `kody.callTool(name, args)`: one `tools/call`, returning the raw successful
+  result and throwing when the tool reports `isError`.
 - `kody.request(method, params)` and `kody.notify(method, params)`: raw MCP Apps
   JSON-RPC to the host.
 
@@ -172,13 +178,16 @@ runs. The client holds only presentation.
 
 ## Preview and publish
 
-A package preview renders an MCP app through the same shell at
-`/-/mcp-app-preview` on the preview, so what you check there is what the host
-shows. Name the app with `app` and pass its data as URL-encoded JSON in `data`,
-for example `/-/mcp-app-preview?app=board&data=%7B%22invoices%22%3A%5B%5D%7D`.
-Without `app` the page shows the package's default web app. Publish builds the
-client with the package's other apps in one commit. The client module URL in a
-result is signed and pinned to that commit.
+A package preview renders an MCP app with the same shell at
+`/-/mcp-app-preview`. Name the app with `app` and pass sample data as
+URL-encoded JSON in `data`, for example
+`/-/mcp-app-preview?app=board&data=%7B%22invoices%22%3A%5B%5D%7D`. Without `app`
+the page shows the package's default web app. The
+[preview host rejects tool calls](../../packages/worker/src/mcp/app-shell/preview-host.ts#L60-L62);
+publish and use an MCP host to test tool actions. Publish builds the client with
+the package's other apps in one commit. The published client module URL carries
+a signed token; the
+[module handler verifies it and loads the artifact for the token's commit](../../packages/worker/src/mcp/app-shell/client-module.ts#L193-L205).
 
 ## Checklist
 
