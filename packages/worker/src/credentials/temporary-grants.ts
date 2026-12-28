@@ -784,10 +784,7 @@ export function settleExpiredTemporaryGrantsInBucket(
  * Settles an org's due grants. For reads that do not go through the secret
  * repo, such as credential lists and copies.
  */
-export function settleExpiredTemporaryGrantsForOrg(
-	db: D1Database,
-	orgId: string,
-) {
+function settleExpiredTemporaryGrantsForOrg(db: D1Database, orgId: string) {
 	return settleEveryDueGrant(
 		db,
 		`SELECT e.id FROM secret_entries e
@@ -798,6 +795,22 @@ export function settleExpiredTemporaryGrantsForOrg(
 		WHERE i.user_id = ?1 AND i.deleted_at IS NULL`,
 		orgId,
 	)
+}
+
+/**
+ * Reads an org's credentials with due grants settled. The due check runs
+ * beside the read, so a page pays no extra sequential round trip while
+ * nothing is due. When a grant is due, it settles and reads again.
+ */
+export async function readWithOrgGrantsSettled<Value>(
+	db: D1Database,
+	orgId: string,
+	read: () => Promise<Value>,
+) {
+	const [due, value] = await Promise.all([anyTemporaryGrantDue(db), read()])
+	if (!due) return value
+	await settleExpiredTemporaryGrantsForOrg(db, orgId)
+	return await read()
 }
 
 /** The scheduled sweep: settles due grants across every org, oldest first. */

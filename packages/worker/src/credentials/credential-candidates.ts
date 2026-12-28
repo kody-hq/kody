@@ -53,7 +53,7 @@ import {
 } from './credential-read-generation.ts'
 import {
 	dropCachesPastTemporaryGrantExpiry,
-	settleExpiredTemporaryGrantsForOrg,
+	readWithOrgGrantsSettled,
 } from './temporary-grants.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
@@ -220,7 +220,14 @@ function parseHosts(row: Row): Array<string> {
 	return parseHostList(row.hosts_json)
 }
 
-async function loadRows(input: {
+/** Usable rows with due temporary grants settled, see `loadStoredRows`. */
+function loadRows(input: Parameters<typeof loadStoredRows>[0]) {
+	return readWithOrgGrantsSettled(input.db, input.ownerId, () =>
+		loadStoredRows(input),
+	)
+}
+
+async function loadStoredRows(input: {
 	db: D1Database
 	ownerId: string
 	ids: ReadonlyArray<string> | null
@@ -242,9 +249,6 @@ async function loadRows(input: {
 		packageIds: [],
 	}
 	const families = new Set(input.families ?? ['secret', 'integration'])
-	// Candidate hosts are read straight from storage, so drop expired
-	// temporary items first.
-	await settleExpiredTemporaryGrantsForOrg(input.db, input.ownerId)
 	const rows: Array<Row & { family: 'secret' | 'integration' }> = []
 	const uniqueIds = input.ids === null ? null : [...new Set(input.ids)]
 

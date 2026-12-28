@@ -40,7 +40,7 @@ import {
 } from './credential-fields.ts'
 import { isCredentialPlacementOrigin } from './placement-origin.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
-import { settleExpiredTemporaryGrantsForOrg } from './temporary-grants.ts'
+import { readWithOrgGrantsSettled } from './temporary-grants.ts'
 
 function readPlacementOriginView(
 	value: string | null | undefined,
@@ -393,14 +393,15 @@ async function loadOwnerRows(input: {
 	runOrgId?: string
 }) {
 	if (input.ids?.length === 0) return []
-	// These reads skip the secret and connection repos, so drop expired
-	// temporary items first.
-	await settleExpiredTemporaryGrantsForOrg(input.db, input.ownerId)
-	const groups = await Promise.all([
-		loadSecretRows(input),
-		loadIntegrationRows(input),
-		loadMcpRows(input),
-	])
+	// These reads skip the secret and connection repos, so they must not
+	// return an expired temporary item.
+	const groups = await readWithOrgGrantsSettled(input.db, input.ownerId, () =>
+		Promise.all([
+			loadSecretRows(input),
+			loadIntegrationRows(input),
+			loadMcpRows(input),
+		]),
+	)
 	return groups.flat()
 }
 
