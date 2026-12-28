@@ -299,7 +299,7 @@ async function collectAppCapabilityDeclarationFindings(
 	input: CapabilityDeclarationCheckInput,
 ) {
 	const importNodesCache = input.importNodesCache ?? new Map()
-	let findings = await findCapabilityDeclarationGaps({
+	let findings = await findAppCapabilityDeclarationGaps({
 		...input,
 		importNodesCache,
 	})
@@ -375,7 +375,16 @@ async function collectAppCapabilityDeclarationFindings(
 			clearTimeout(timer)
 		}
 	}
-	return { findings, complete, isApp, enforceAppCapabilities }
+	// An app fails on its own complete closure; a sibling whose closure could
+	// not be completed stays advisory without excusing this one.
+	const failed =
+		enforceAppCapabilities &&
+		complete &&
+		findings.some(
+			(finding) =>
+				finding.kind === 'undeclared' || finding.kind === 'closure-undeclared',
+		)
+	return { findings, isApp, failed }
 }
 
 export async function buildCapabilityDeclarationCheck(
@@ -407,19 +416,9 @@ export async function buildCapabilityDeclarationCheck(
 				.map((finding) => [JSON.stringify(finding), finding]),
 		).values(),
 	]
-	const complete = results.every((result) => result.complete)
 	const isApp = results.some((result) => result.isApp)
-	const enforceAppCapabilities = results.some(
-		(result) => result.enforceAppCapabilities,
-	)
 	if (findings.length === 0) return null
-	const failed =
-		enforceAppCapabilities &&
-		complete &&
-		findings.some(
-			(finding) =>
-				finding.kind === 'undeclared' || finding.kind === 'closure-undeclared',
-		)
+	const failed = results.some((result) => result.failed)
 	const list = isApp ? '`kody.app.capabilities`' : '`kody.capabilities`'
 	const isUnknown = (name: string) =>
 		failed &&

@@ -510,3 +510,24 @@ test('one app declaring a capability does not cover another app calling it', asy
 	expect(check?.message).toContain('`src/admin.ts` calls `secretList`')
 	expect(check?.message).not.toContain('src/default.ts')
 })
+
+test('an app with a computed import does not excuse a sibling gap', async () => {
+	const kody = {
+		app: {
+			default: { entry: 'src/default.ts' },
+			admin: { entry: 'src/admin.ts' },
+		},
+	}
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: { ...kodyManifest(kody), name: '@example/helper' },
+		sourceFiles: {
+			'package.json': manifestFiles(kody),
+			'src/default.ts':
+				"import { kody } from 'kody:runtime'\nexport default { fetch: async () => { await kody.secretList({}); return new Response('ok') } }\n",
+			'src/admin.ts':
+				"export default { fetch: async (request: Request) => { await import(new URL(request.url).pathname); return new Response('ok') } }\n",
+		},
+	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: false })
+	expect(check?.message).toContain('`src/default.ts` calls `secretList`')
+})
