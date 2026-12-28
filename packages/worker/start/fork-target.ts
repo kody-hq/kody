@@ -4,6 +4,7 @@ import type { RepositoryOwnerOption } from '#universal/repository-create.ts'
 export type ForkTargetChoice = {
 	owners: Array<RepositoryOwnerOption>
 	selected: string
+	unavailableOrg?: string
 }
 
 /** The `org` a fork request sends for a picked slug; personal sends null. */
@@ -12,12 +13,13 @@ export function forkOrgForSlug(
 	slug: string,
 ): string | null {
 	const owner = owners.find((option) => option.slug === slug)
-	return !owner || owner.personal ? null : owner.slug
+	if (!owner) throw new Error('Choose an available workspace.')
+	return owner.personal ? null : owner.slug
 }
 
 /**
- * Pressing Fork: with one forkable org, fork straight into it; with more,
- * open the chooser with the `?org=` pick (personal by default) preselected.
+ * Pressing Fork: skip the chooser only for a single matching destination.
+ * An unavailable workspace in a shared link requires explicit confirmation.
  * `currentOrg` is that pick, null for personal.
  */
 export async function pressFork(input: {
@@ -28,21 +30,17 @@ export async function pressFork(input: {
 }) {
 	const owners = await input.loadOwners()
 	const [only] = owners
-	if (owners.length < 2) {
-		await input.fork(
-			only ? forkOrgForSlug(owners, only.slug) : input.currentOrg,
-		)
+	if (!only) throw new Error('No workspace is available for this fork.')
+	const current = input.currentOrg?.toLowerCase()
+	const picked = owners.find((owner) => owner.slug.toLowerCase() === current)
+	if (owners.length === 1 && (!current || picked)) {
+		await input.fork(forkOrgForSlug(owners, only.slug))
 		return
 	}
-	const current = input.currentOrg?.toLowerCase()
-	const picked = current
-		? owners.find(
-				(owner) => !owner.personal && owner.slug.toLowerCase() === current,
-			)
-		: undefined
 	const personal = owners.find((owner) => owner.personal)
 	input.choose({
 		owners,
-		selected: (picked ?? personal ?? only)!.slug,
+		selected: (picked ?? personal ?? only).slug,
+		...(current && !picked ? { unavailableOrg: current } : {}),
 	})
 }

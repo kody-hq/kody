@@ -155,7 +155,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 				/>
 			</header>
 
-			<CommunityListingsContent {...data} />
+			<CommunityListingsContent {...data} installOrg={installOrg} />
 
 			{/* An empty shelf already asks for the first package. */}
 			{emptyCatalog ? null : (

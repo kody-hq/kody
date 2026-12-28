@@ -306,7 +306,13 @@ function rank(slugs: Array<string>, slug: string) {
 	return index === -1 ? slugs.length : index
 }
 
-export function OrganizationRail({ data }: { data: WorkspaceSwitcherData }) {
+export function OrganizationRail({
+	data,
+	homeHref,
+}: {
+	data: WorkspaceSwitcherData
+	homeHref: string
+}) {
 	// Grant-only orgs are omitted from the tiles but remain in the dropdown.
 	const organizations = orderOrganizations(
 		switcherOrganizations(data).organizations.filter(
@@ -342,7 +348,7 @@ export function OrganizationRail({ data }: { data: WorkspaceSwitcherData }) {
 		>
 			<BrandContextMenu>
 				<SiteLink
-					href="/"
+					href={homeHref}
 					aria-label="Kody home"
 					css={{
 						display: 'grid',

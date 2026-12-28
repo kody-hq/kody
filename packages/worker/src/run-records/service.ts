@@ -1822,7 +1822,7 @@ export async function summarizeRunRecords(input: {
 	includeChildRuns?: boolean
 }): Promise<RunRecordSummary> {
 	const since =
-		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
+		normalizeOptionalIsoTimestamp(input.since) ?? new Date(0).toISOString()
 	if (!runLogBinding(input.env)) {
 		return {
 			since,

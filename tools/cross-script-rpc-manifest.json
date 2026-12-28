@@ -2202,7 +2202,7 @@
 		},
 		"packages/worker/src/platform-worker.ts:PackageAppRateLimitBucket": {
 			"take": [
-				"(input: { limit: number; windowStart: number; resetAtMs: number; }): Promise<{ granted: number; count: number; }>"
+				"(input: { limit: number; windowStart: number; resetAtMs: number; }): Promise<{ granted: number; count: number; windowStart: number; }>"
 			]
 		},
 		"packages/worker/src/runtime-worker.ts:RuntimeWorkerService": {

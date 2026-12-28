@@ -6,6 +6,7 @@ import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { Outlet, useMatches } from '@tanstack/react-router'
+import { useHomeHref } from './use-home-href.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
@@ -35,6 +36,7 @@ import { getSessionDisplayName } from '#client/session.ts'
 
 export function WorkspaceLayout() {
 	const rail = useWorkspaceRail()
+	const homeHref = useHomeHref()
 	const { session } = useShellData()
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)
@@ -210,7 +212,9 @@ export function WorkspaceLayout() {
 						},
 					}}
 				>
-					{tiles ? <OrganizationRail data={tileData} /> : null}
+					{tiles ? (
+						<OrganizationRail data={tileData} homeHref={homeHref} />
+					) : null}
 					<aside
 						aria-label="Workspace navigation"
 						ref={rail.element}
@@ -461,7 +465,7 @@ export function WorkspaceLayout() {
 								<div data-rail-wordmark css={{ display: 'flex' }}>
 									<BrandContextMenu>
 										<SiteLink
-											href="/"
+											href={homeHref}
 											aria-label="Kody home"
 											css={{
 												display: 'inline-flex',
