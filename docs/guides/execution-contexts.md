@@ -250,6 +250,13 @@ The daemon trusts the same CAs as Node for both its own Kody connection and the
 fetches runs make. For local CLI runs, set the same variable in your shell. An
 expired or wrong-host certificate has to be fixed on the server or proxy.
 
+On networks that advertise IPv6 without routing it, the CLI raises Node's
+per-address family-autoselection attempt timeout to 2500ms by default and
+retries a pre-send connect timeout once within a daemon run. If your network
+needs a higher limit or IPv4-only dialing, set
+`NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000` (or
+`--no-network-family-autoselection`) with `kody daemon env set`.
+
 Revoking a context stops its daemon for good: it does not reconnect, and the
 service disables itself instead of restarting. Remove the leftover service with
 `kody daemon uninstall`.

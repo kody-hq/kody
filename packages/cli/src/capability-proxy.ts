@@ -1,10 +1,11 @@
 import type { ReadableStream } from 'node:stream/web'
 import type {
 	Agent as HttpAgent,
+	ClientRequest,
 	IncomingMessage,
 	request as httpRequest,
 } from 'node:http'
-import type { Socket } from 'node:net'
+import { isIP, type Socket } from 'node:net'
 import { Readable } from 'node:stream'
 import { capabilityProxyGatewayFetchPath } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
@@ -28,8 +29,11 @@ import {
 	type CpuBudgetRetryOptions,
 } from './cpu-budget-retry.js'
 import {
+	configureDefaultAutoSelectFamilyAttemptTimeout,
+	ConnectTimeoutError,
 	formatUnreachableApiMessage,
 	requestSentStatus,
+	type ConnectAddressAttempt,
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
@@ -227,7 +231,7 @@ export function createCapabilityProxyFetch(
 					headers: Object.fromEntries(new Headers(init.headers)),
 				},
 				(response) => {
-					clearTimeout(connectTimer)
+					connectGuard.clear()
 					transportTiming.ttfbMs = performance.now() - sentAt
 					const chunks: Array<Buffer> = []
 					response.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -240,37 +244,16 @@ export function createCapabilityProxyFetch(
 				},
 			)
 			// request.setTimeout only arms after the socket is connected; bound DNS/TCP/TLS separately.
-			const connectTimer = setTimeout(() => {
-				request.destroy(
-					new Error(
-						`Kody API did not connect within ${connectTimeoutMs}ms (${url.pathname}).`,
-					),
-				)
-			}, connectTimeoutMs)
-			request.on('socket', (socket) => {
-				const connected = () => {
-					clearTimeout(connectTimer)
-					transportTiming.connectMs = performance.now() - sentAt
-				}
-				const clearConnectTimer = () => clearTimeout(connectTimer)
-				if (url.protocol === 'https:') {
-					// `encrypted` is always true on TLSSocket; secureConnecting is the
-					// handshake flag (not always in @types/node). Keep-alive reuse skips
-					// secureConnect.
-					if (tlsHandshakePending(socket) === false) {
-						clearConnectTimer()
-						return
-					}
+			const connectGuard = attachConnectTimeout({
+				request,
+				url,
+				connectTimeoutMs,
+				onNewConnection: () => {
 					transportTiming.newConnection = true
-					socket.once('secureConnect', connected)
-					return
-				}
-				if (!socket.connecting) {
-					clearConnectTimer()
-					return
-				}
-				transportTiming.newConnection = true
-				socket.once('connect', connected)
+				},
+				onConnected: () => {
+					transportTiming.connectMs = performance.now() - sentAt
+				},
 			})
 			request.setTimeout(timeoutMs, () =>
 				request.destroy(
@@ -278,13 +261,13 @@ export function createCapabilityProxyFetch(
 				),
 			)
 			request.on('error', (error) => {
-				clearTimeout(connectTimer)
+				connectGuard.clear()
 				reject(error)
 			})
 			const { signal } = init
 			if (signal) {
 				const abort = () => {
-					clearTimeout(connectTimer)
+					connectGuard.clear()
 					request.destroy(abortError(signal.reason))
 				}
 				if (signal.aborted) {
@@ -325,6 +308,7 @@ type Transport = { agent: HttpAgent; request: typeof httpRequest }
 type Transports = { 'http:': Transport; 'https:': Transport }
 
 async function loadTransports(useEnvProxy: boolean): Promise<Transports> {
+	configureDefaultAutoSelectFamilyAttemptTimeout()
 	const [http, https] = await Promise.all([
 		import('node:http'),
 		import('node:https'),
@@ -343,6 +327,117 @@ async function loadTransports(useEnvProxy: boolean): Promise<Transports> {
 			request: https.request,
 		},
 	}
+}
+
+/**
+ * Bound DNS / TCP / TLS on a `node:http(s)` request and record every address
+ * and IP family tried so a connect timeout explains what hung.
+ */
+function attachConnectTimeout(input: {
+	request: ClientRequest
+	url: URL
+	connectTimeoutMs: number
+	onNewConnection?: () => void
+	onConnected?: () => void
+}): { clear: () => void } {
+	const attempts: Array<ConnectAddressAttempt> = []
+	const lookupAttempts: Array<ConnectAddressAttempt> = []
+	let activeSocket: Socket | null = null
+	let detachSocketListeners: (() => void) | null = null
+
+	const pushUnique = (
+		list: Array<ConnectAddressAttempt>,
+		address: string,
+		family: number,
+	) => {
+		if (family !== 4 && family !== 6) return
+		if (
+			list.some((entry) => entry.address === address && entry.family === family)
+		)
+			return
+		list.push({ address, family })
+	}
+
+	const triedAddresses = (): Array<ConnectAddressAttempt> => {
+		if (attempts.length > 0) return attempts
+		if (lookupAttempts.length > 0) return lookupAttempts
+		const remote = activeSocket?.remoteAddress
+		if (remote) {
+			const family = isIP(remote)
+			if (family === 4 || family === 6) return [{ address: remote, family }]
+		}
+		return []
+	}
+
+	const clear = () => {
+		clearTimeout(connectTimer)
+		detachSocketListeners?.()
+		detachSocketListeners = null
+	}
+
+	const connectTimer = setTimeout(() => {
+		const tried = triedAddresses()
+		clear()
+		input.request.destroy(
+			new ConnectTimeoutError(
+				input.connectTimeoutMs,
+				input.url.pathname,
+				tried,
+			),
+		)
+	}, input.connectTimeoutMs)
+
+	input.request.on('socket', (socket) => {
+		activeSocket = socket
+		const connected = () => {
+			clear()
+			input.onConnected?.()
+		}
+		if (input.url.protocol === 'https:') {
+			// `encrypted` is always true on TLSSocket; secureConnecting is the
+			// handshake flag (not always in @types/node). Keep-alive reuse skips
+			// secureConnect.
+			if (tlsHandshakePending(socket) === false) {
+				clear()
+				return
+			}
+			input.onNewConnection?.()
+			const onAttempt = (ip: string, _port: number, family: number) =>
+				pushUnique(attempts, ip, family)
+			const onLookup = (err: Error | null, address: string, family: number) => {
+				if (!err && address) pushUnique(lookupAttempts, address, family)
+			}
+			socket.on('connectionAttempt', onAttempt)
+			socket.on('lookup', onLookup)
+			socket.once('secureConnect', connected)
+			detachSocketListeners = () => {
+				socket.off('connectionAttempt', onAttempt)
+				socket.off('lookup', onLookup)
+				socket.off('secureConnect', connected)
+			}
+			return
+		}
+		if (!socket.connecting) {
+			clear()
+			return
+		}
+		input.onNewConnection?.()
+		const onAttempt = (ip: string, _port: number, family: number) =>
+			pushUnique(attempts, ip, family)
+		const onLookup = (err: Error | null, address: string, family: number) => {
+			if (!err && address) pushUnique(lookupAttempts, address, family)
+		}
+		socket.on('connectionAttempt', onAttempt)
+		socket.on('lookup', onLookup)
+		socket.once('connect', connected)
+		detachSocketListeners = () => {
+			socket.off('connectionAttempt', onAttempt)
+			socket.off('lookup', onLookup)
+			socket.off('connect', connected)
+		}
+	})
+	input.request.once('close', clear)
+	return { clear }
 }
 
 /** Keep-alive free sockets must not pin the event loop after the last request. */
@@ -640,32 +735,14 @@ export async function callCapabilityProxyGatewayFetchStream(
 				headers,
 			},
 			(response) => {
-				clearTimeout(connectTimer)
+				connectGuard.clear()
 				resolve(nodeIncomingToWebResponse(response))
 			},
 		)
-		const connectTimer = setTimeout(() => {
-			request.destroy(
-				new Error(
-					`Kody API did not connect within ${connectTimeoutMs}ms (${url.pathname}).`,
-				),
-			)
-		}, connectTimeoutMs)
-		request.on('socket', (socket) => {
-			const clearConnectTimer = () => clearTimeout(connectTimer)
-			if (url.protocol === 'https:') {
-				if (tlsHandshakePending(socket) === false) {
-					clearConnectTimer()
-					return
-				}
-				socket.once('secureConnect', clearConnectTimer)
-				return
-			}
-			if (!socket.connecting) {
-				clearConnectTimer()
-				return
-			}
-			socket.once('connect', clearConnectTimer)
+		const connectGuard = attachConnectTimeout({
+			request,
+			url,
+			connectTimeoutMs,
 		})
 		request.setTimeout(timeoutMs, () =>
 			request.destroy(
@@ -673,12 +750,12 @@ export async function callCapabilityProxyGatewayFetchStream(
 			),
 		)
 		request.on('error', (error) => {
-			clearTimeout(connectTimer)
+			connectGuard.clear()
 			reject(toCapabilityProxyTransportError(url.origin, error))
 		})
 		if (signal) {
 			const abort = () => {
-				clearTimeout(connectTimer)
+				connectGuard.clear()
 				request.destroy(abortError(signal.reason))
 			}
 			if (signal.aborted) {
@@ -691,7 +768,7 @@ export async function callCapabilityProxyGatewayFetchStream(
 		if (input.body) {
 			input.body.pipe(request)
 			input.body.on('error', (error) => {
-				clearTimeout(connectTimer)
+				connectGuard.clear()
 				request.destroy(error)
 			})
 		} else {
