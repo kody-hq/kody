@@ -144,7 +144,10 @@ export async function startIntegrationDeviceConnect(
 				slug: platformAppSlug,
 			})
 		: null
-	if (platformAppSlug && !platformApp) {
+	if (
+		platformAppSlug &&
+		(!platformApp || platformApp.tokenOptions?.requireExactScopes)
+	) {
 		return {
 			ok: false,
 			error: 'Platform integration is not available.',
@@ -489,7 +492,11 @@ export async function pollIntegrationDeviceConnect(
 				slug: platformAppSlug,
 				clientSecret: polled.clientSecret,
 			})
-			if (current && (await matchesDeviceApproval(polled.session, current.app)))
+			if (
+				current &&
+				!current.app.tokenOptions?.requireExactScopes &&
+				(await matchesDeviceApproval(polled.session, current.app))
+			)
 				deviceRegistration = current
 		} catch (error) {
 			// A failed lookup cannot establish that the approved app changed.

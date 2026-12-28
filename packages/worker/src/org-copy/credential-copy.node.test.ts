@@ -729,6 +729,28 @@ test('finalize refuses a source mapping saved after dependency review', async ()
 	}
 })
 
+test('finalize carries forward a rotation warning recorded on the source after copy', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	t.sqlite
+		.prepare(
+			'UPDATE user_integrations SET refresh_rotation_uncertain = 1 WHERE id = ?',
+		)
+		.run(oauth.id)
+	const ready = await oauth.dryRun('finalize-dry-run')
+	expect((await oauth.apply(ready.fingerprint, 'finalize-apply')).outcome).toBe(
+		'applied',
+	)
+	expect(oauth.row()).toBeUndefined()
+	expect(oauth.row(t.target)).toMatchObject({
+		refresh_rotation_uncertain: 1,
+		pending_source_id: null,
+	})
+})
+
 test('a rotating grant uses only the original until explicit finalize and does not revoke upstream', async () => {
 	const t = await setup()
 	const oauth = await seedOAuthCopy(t, 'platform')

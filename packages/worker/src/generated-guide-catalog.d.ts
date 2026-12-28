@@ -17,6 +17,7 @@
 declare module '*/generated/guide-metadata.mjs' {
 	import type { GuideMetadata } from '#worker/guides/guide-types.ts'
 
+	export const guideCatalogRevision: string
 	export const guideMetadata: ReadonlyArray<GuideMetadata>
 }
 

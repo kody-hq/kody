@@ -6,8 +6,34 @@ import {
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
+	parseOAuthTokenPayload,
 	resolveTokenExchangeStyle,
 } from './oauth-token-exchange.ts'
+
+test('exact token responses distinguish top-level fields from nested data and strings', () => {
+	const grant = {
+		access_token: 'outer',
+		metadata: [{ scope: 'other', access_token: 'nested' }],
+		detail: 'an example "scope":"other"',
+		scope: 'events.read',
+	}
+	expect(parseOAuthTokenPayload(JSON.stringify(grant), true)).toEqual(grant)
+	const repeated = '{"scope":"other","scope":"events.read"}'
+	expect(parseOAuthTokenPayload(repeated, true)).toBeNull()
+	expect(parseOAuthTokenPayload(repeated)).toEqual({ scope: 'events.read' })
+})
+
+test('exact token responses must be strict JSON objects', () => {
+	for (const body of [
+		'null',
+		'[]',
+		'{"scope":',
+		'{"scope":"read",}',
+		'{/* note */"scope":"read"}',
+	]) {
+		expect(parseOAuthTokenPayload(body, true)).toBeNull()
+	}
+})
 
 const redirectUri = 'https://example.com/connect/oauth'
 const basicFormError =

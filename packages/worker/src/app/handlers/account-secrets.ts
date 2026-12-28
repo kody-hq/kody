@@ -1,4 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	isPlatformScopeSelection,
+	scopeGrantRefusal,
+} from '#worker/integrations/platform-scope-check.ts'
 import type { IntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { IntegrationConnectConflictError } from '#worker/integrations/credentials.ts'
 import {
@@ -89,6 +93,7 @@ import {
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
+	parseOAuthTokenPayload,
 	resolveTokenExchangeStyle,
 	type TokenExchangeStyle,
 } from '#worker/integrations/oauth-token-exchange.ts'
@@ -463,6 +468,17 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 				400,
 			)
 		}
+		const exact = platformApp.tokenOptions?.requireExactScopes
+		if (exact && (!platformCode || !isPlatformScopeSelection(scopes))) {
+			return operationResult(
+				{
+					ok: false,
+					error:
+						'Choose permissions and sign in again to verify this connection.',
+				},
+				400,
+			)
+		}
 		if (!platformCode && platformApp.visibility === 'draft')
 			return restartPlatformSignIn()
 		connectTarget = await requireWebsiteConnectionAccess({
@@ -471,7 +487,7 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 			name: connectionName,
 		})
 		if (
-			platformApp.visibility === 'draft' &&
+			(platformApp.visibility === 'draft' || exact) &&
 			connectTarget &&
 			connectTarget.platformAppSlug !== platformApp.slug
 		)
@@ -601,6 +617,7 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 		integrationName: saved.integrationName,
 		nextSteps: saved.nextSteps,
 		scopeGrant: saved.scopeGrant,
+		...(saved.reviewPreviousGrant ? { reviewPreviousGrant: true } : {}),
 	})
 }
 
@@ -1023,6 +1040,14 @@ async function handlePlatformOAuthExchange(input: {
 	}
 	// Older browser tabs may finish a published connection. A draft must
 	// exchange and save through one server-selected registration.
+	if (platformApp.tokenOptions?.requireExactScopes)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Restart sign-in to verify the permissions for this connection.',
+			},
+			400,
+		)
 	if (platformApp.visibility === 'draft') return restartPlatformSignIn()
 	await requireWebsiteConnectionAccess({
 		env: input.env,
@@ -1107,6 +1132,7 @@ async function exchangeSelectedPlatformCode(input: {
 		flow: platformApp.flow === 'confidential' ? 'confidential' : 'pkce',
 		clientSecret,
 		jsonBody: platformApp.tokenOptions?.jsonBody,
+		requireTopLevelGrant: platformApp.tokenOptions?.requireExactScopes,
 		style: resolveTokenExchangeStyle({
 			tokenUrl: platformApp.tokenUrl,
 			tokenExchangeStyle: platformApp.tokenExchangeStyle,
@@ -1121,6 +1147,7 @@ async function exchangeOAuthToken(input: {
 	clientSecret: string | null
 	style: TokenExchangeStyle
 	jsonBody?: boolean
+	requireTopLevelGrant?: boolean
 }) {
 	let exchangeRequest: { headers: Record<string, string>; body: string }
 	try {
@@ -1183,17 +1210,13 @@ async function exchangeOAuthToken(input: {
 			oauthTokenExchangeFailureHttpStatus(),
 		)
 	}
-	const text = await response.text()
-	let payload: unknown = null
-	try {
-		payload = JSON.parse(text)
-	} catch {
-		payload = null
+	const payloadRecord = parseOAuthTokenPayload(
+		await response.text(),
+		input.requireTopLevelGrant,
+	)
+	if (response.ok && input.requireTopLevelGrant && !payloadRecord) {
+		return operationResult({ ok: false, error: scopeGrantRefusal }, 400)
 	}
-	const payloadRecord =
-		payload && typeof payload === 'object' && !Array.isArray(payload)
-			? (payload as Record<string, unknown>)
-			: null
 	if (
 		!response.ok ||
 		!payloadRecord ||
@@ -1226,7 +1249,13 @@ async function exchangeOAuthToken(input: {
 	return operationResult(
 		z
 			.record(z.string(), z.json())
-			.parse(normalizeOAuthTokenExchangePayload(payloadRecord)),
+			// For an exact grant the access token and scope must come from
+			// the same top-level response. Nested grants can differ.
+			.parse(
+				input.requireTopLevelGrant
+					? payloadRecord
+					: normalizeOAuthTokenExchangePayload(payloadRecord),
+			),
 		response.status,
 	)
 }

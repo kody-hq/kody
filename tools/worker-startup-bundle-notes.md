@@ -110,13 +110,20 @@ addressing spread over the package app OAuth, consent, hostname and Apps library
 modules. The origin worker serves the shell to MCP hosts and preview frames. The
 same dry run puts the platform and runtime entries about 37 KB above main each.
 
-The agent wiki (#7084) raises `originTotalServerBytes` to 38_360_000. Static
-measured 38_310_796 bytes across 2,163 modules, 10_796 bytes over the old
-ceiling. The same production check locally measured 38_322_180 bytes across
-2,163 modules. The six new guides add about 15 KB of source Markdown and are
-included once in the shared deferred guide catalog. The new ceiling leaves
-37_820 bytes of room against the local measurement. Startup entry limits stay
-the same.
+With main at `d498aa09d`, the origin build measured 38_299_541 bytes. The exact
+OAuth permission checks and guide updates brought the combined build to
+38_313_393 bytes, 13_393 over the limit. The deferred guide catalog now reuses
+the index metadata and checks that both files came from the same revision before
+pairing each body with its visibility settings. The same build measured
+38_274_806 bytes across 2,163 modules, a saving of 38_587 bytes. Lower
+`originTotalServerBytes` to 38_290_000. Startup entry and CPU budgets stay
+unchanged.
+
+With main at `317e089f9`, the agent wiki (#7084) measures 38_283_967 bytes
+across 2,164 modules in the local production check. The merged build includes
+the six new guide bodies once in the shared deferred catalog. It fits under the
+38_290_000-byte ceiling with 6_033 bytes to spare, so the earlier branch
+increase to 38_360_000 is no longer needed.
 
 ## platform
 

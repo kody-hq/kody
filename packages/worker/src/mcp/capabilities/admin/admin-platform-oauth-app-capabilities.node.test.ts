@@ -316,6 +316,7 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 test('admin-only token options survive partial updates and a rename and clear explicitly', async () => {
 	const { ctx } = createHarness()
 	const tokenOptions = {
+		requireExactScopes: true,
 		jsonBody: true,
 		refresh: { path: '/oauth/refresh', omitGrantType: true },
 		revocation: {
@@ -325,7 +326,7 @@ test('admin-only token options survive partial updates and a rename and clear ex
 		},
 	} as const
 	const save = adminPlatformOauthAppSaveCapability.handler
-	const saved = await save({ ...saveInput, tokenOptions }, ctx)
+	const saved = await save({ ...saveInput, usePkce: true, tokenOptions }, ctx)
 	expect(saved.app.tokenOptions).toEqual(tokenOptions)
 	const retained = await save(
 		{ ...saveInput, clientSecret: undefined, newSlug: 'renamed' },

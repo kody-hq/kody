@@ -15,7 +15,7 @@ workspace if prompted. A built-in app lets you connect without creating a
 developer account or pasting a client ID or secret.
 
 1. Choose the service. If you see **Reconnect**, check which account it names.
-   Reconnecting replaces that account's authorization.
+   Reconnecting replaces the tokens Kody saved for that connection.
 2. Review the access requested. Choose only the permissions you need. Some
    providers bundle read and write access even for a task that only reads data.
 3. Continue to the provider and check the signed-in account. Decline access
@@ -30,12 +30,24 @@ moment and check again. Review the current connection before starting over. If
 you granted access but Kody couldn't save the connection, remove any unused
 approval in the provider's connected apps settings.
 
+Some built-ins require the provider to confirm exactly the permissions you
+selected. If Kody cannot verify that grant, it stops before saving the new
+tokens. Check the account and the access shown in the provider's connected apps
+settings before you try again. The provider may still have approved access.
+Removing that approval can affect other connections.
+
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
 disconnect**. Some built-in apps also
 [request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
-To end the grant at the provider, remove Kody in the provider's connected apps
-settings.
+To end access at the provider too, remove the app's approval in the provider's
+connected apps settings. Some providers group approvals together, so you may
+need to sign in again on other connections.
+
+If a renewal failed, the provider may have issued a newer token that Kody
+couldn't save. Remove the old approval before reconnecting. A successful sign-in
+or disconnect can leave that earlier approval active. If Kody reminds you to
+review access after signing in, check the previous account.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
