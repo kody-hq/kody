@@ -3749,6 +3749,8 @@ test('pastes workbook values and paints cell formatting', async ({
 	await page
 		.getByRole('button', { name: 'Copy cell formatting', exact: true })
 		.dblclick()
+	// Column F must be clear of the sheet's right edge for the drag to end on it.
+	await page.setViewportSize({ width: 1440, height: 800 })
 	const paintStart = (await cell('E5').boundingBox())!
 	const paintEnd = (await cell('F5').boundingBox())!
 	await page.mouse.move(
@@ -5674,6 +5676,8 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 			.locator('[data-workbook-cell="B5"]')
 			.getByRole('region', { name: /^On-sheet chart:/ }),
 	).toBeVisible()
+	// Column F must be clear of the sheet's right edge for the drop to land.
+	await page.setViewportSize({ width: 1440, height: 800 })
 	const handle = (await moveChart.boundingBox())!
 	const destination = (await cell('F7').boundingBox())!
 	await page.mouse.move(

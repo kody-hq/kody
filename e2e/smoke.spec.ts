@@ -97,9 +97,12 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	const workspaceRail = page.getByRole('navigation', {
 		name: 'Workspace sections',
 	})
-	await expect(workspaceNav.getByTestId('org-switcher')).toHaveAccessibleName(
-		`@${primaryTestUser.username}: switch organization`,
-	)
+	await expect(workspaceNav.getByTestId('org-switcher')).toHaveCount(0)
+	await expect(
+		page
+			.getByRole('navigation', { name: 'Organizations', exact: true })
+			.getByRole('link', { name: /Personal/ }),
+	).toHaveAttribute('aria-current', 'true')
 	await workspaceRail
 		.locator('summary')
 		.filter({ hasText: 'Connections' })

@@ -88,10 +88,7 @@ import {
 	WorkspaceUploads,
 	type UploadJob,
 } from '../components/workspace-uploads.tsx'
-import {
-	OrganizationRail,
-	organizationRailMq,
-} from '../components/organization-rail.tsx'
+import { OrganizationRail } from '../components/organization-rail.tsx'
 import {
 	WorkspaceSwitcher,
 	type WorkspaceSwitcherData,
@@ -811,18 +808,14 @@ const uiGallerySections: ReadonlyArray<{
 						<WorkspaceSwitcher {...galleryWorkspace} placement="drawer" />
 					</details>
 				</GalleryRow>
-				<div
-					css={{ display: 'none', [organizationRailMq]: { display: 'block' } }}
-				>
-					<GalleryRow label="wide screen">
-						<div css={{ height: 300 }}>
-							<OrganizationRail
-								homeHref={workspaceStartPath(galleryWorkspace.username)}
-								data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
-							/>
-						</div>
-					</GalleryRow>
-				</div>
+				<GalleryRow label="tile strip">
+					<div css={{ height: 300 }}>
+						<OrganizationRail
+							homeHref={workspaceStartPath(galleryWorkspace.username)}
+							data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
+						/>
+					</div>
+				</GalleryRow>
 			</>
 		),
 	},
@@ -1634,7 +1627,9 @@ function GalleryWorkspaceLayout() {
 				minWidth: 0,
 				overflow: 'clip',
 				'& [data-workspace-layout]': { minHeight: 0 },
-				'& [data-workspace-files-content]': { height: '26rem' },
+				'& [data-workspace-layout] > nav, & [data-workspace-files-content]': {
+					height: '26rem',
+				},
 				'@media (min-width: 601px)': {
 					'& [data-workspace-layout] > aside': { height: '26rem' },
 				},

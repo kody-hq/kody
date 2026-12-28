@@ -23,10 +23,6 @@ import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { isAfterPageAction, ToastPortal } from '../components/toaster.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
-	WorkspaceSwitcher,
-	type WorkspaceSwitcherData,
-} from '../components/workspace-switcher.tsx'
-import {
 	WorkspaceLayoutContext,
 	WorkspaceAppContext,
 } from '../workspace-layout-context.ts'
@@ -240,27 +236,6 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 	)
 }
 
-export function ShellWorkspaceSwitcher({
-	data,
-}: {
-	data: WorkspaceSwitcherData
-}) {
-	return (
-		<div
-			data-rail-switcher
-			css={{
-				flexShrink: 0,
-				padding: `0 ${spacing.md} ${spacing.md}`,
-				transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
-				// Narrow layouts use the drawer switcher inside the mobile menu.
-				[accountManagementNarrowMq]: { display: 'none' },
-			}}
-		>
-			<WorkspaceSwitcher {...data} placement="rail" />
-		</div>
-	)
-}
-
 export function ShellNavigation({
 	navigation,
 	shellRail,
@@ -320,8 +295,8 @@ export function ShellNavigation({
 			<AccountManagementLinkNav
 				mobileFooter={mobileFooter}
 				workspaceSwitcher={admin ? undefined : rail.workspaceSwitcher}
-				// Rail copy lives in ShellWorkspaceSwitcher above the scroll region;
-				// keep the drawer copy so narrow viewports still get a switcher.
+				// The organization tiles switch workspaces beside the sidebar; keep
+				// the drawer copy for phone screens where the tiles slide away.
 				workspaceSwitcherPlacement={shellRail ? 'drawer' : 'both'}
 				label={admin ? 'Admin sections' : rail.label}
 				currentFallback={pageTitle}

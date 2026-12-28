@@ -931,14 +931,21 @@ test.describe('on a phone', () => {
 			await login({ ...user, mode: 'login' })
 			const grid = await hostedApps(page, user.username, true)
 			const tabs = page.getByRole('navigation', { name: 'App', exact: true })
+			const tiles = page.getByRole('navigation', {
+				name: 'Organizations',
+				exact: true,
+			})
 			const apps = tabs.getByRole('link', { name: 'Apps' })
 			await apps.click()
 			await expect(apps).toHaveAttribute('aria-current', 'page')
+			await expect(tiles).toBeVisible()
 			await grid.getByRole('link', { name: 'Calendar' }).click()
 			const frame = page.locator('iframe[data-workspace-app-frame]')
 			if (mode !== 'legacy') {
 				await expect(tabs).toBeHidden()
+				await expect(tiles).toBeHidden()
 				await expect(frame).toBeVisible()
+				await expect(frame).toHaveCSS('width', '390px')
 				await page.getByRole('link', { name: 'Open in browser' }).click()
 				await expect(
 					page.getByText(
@@ -960,6 +967,7 @@ test.describe('on a phone', () => {
 			}
 			await expect(grid).toBeVisible()
 			await expect(tabs).toBeVisible()
+			await expect(tiles).toBeVisible()
 			await grid.getByRole('link', { name: 'Notes (team)' }).click()
 			if (mode !== 'legacy') {
 				await expect(frame.filter({ visible: true })).toHaveAttribute(
