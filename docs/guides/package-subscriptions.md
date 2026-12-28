@@ -149,7 +149,7 @@ it fails instead of waiting for reconnection.
 
 Declare `package.json#kody.emits` with `@{username}/topic.name` (lower-dot-case,
 scope matching the package). `"mcp": true` also exposes a topic over
-[MCP Events](./mcp-events.md) (flag-gated).
+[MCP Events](./mcp-events.md).
 
 ```json
 {

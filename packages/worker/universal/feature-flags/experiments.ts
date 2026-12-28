@@ -1,7 +1,6 @@
 import {
 	chatFlagKey,
 	featureFlagDefinitions,
-	mcpEventsExtensionFlagKey,
 	type FeatureFlagKey,
 } from './registry.ts'
 
@@ -43,15 +42,6 @@ export const selfServeExperiments = [
 		stage:
 			'Experimental. Room access and notifications are separate. Turning Chat off stops access and delivery. Stored files still count toward the hosting workspace’s usage.',
 		orgSection: 'chat',
-	},
-	{
-		id: 'mcp-events',
-		flagKey: mcpEventsExtensionFlagKey,
-		title: 'MCP Events',
-		summary:
-			'Let MCP clients such as ChatGPT subscribe to events your packages emit, so the agent wakes up when something happens.',
-		docsSlug: 'mcp-events',
-		stage: 'Draft MCP extension: webhook delivery only.',
 	},
 	{
 		id: 'files',

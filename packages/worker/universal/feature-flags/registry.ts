@@ -8,10 +8,7 @@
  * Flags should declare a `successMetric`: the usage metric the flag is
  * expected to move, reviewed in the same PR that creates the flag. Flags
  * with one get exposure recording and an on/off cohort readout on the admin
- * surfaces (see `docs/contributing/architecture/feature-flags.md`). Optional
- * `exposureRecording` selects the write site (`evaluation` chokepoints by
- * default, or `mcp-events-clients` for MCP clients that call `events/*`
- * only). The
+ * surfaces (see `docs/contributing/architecture/feature-flags.md`). The
  * `successMetric` field stays optional for flags that are genuinely
  * unmeasurable (such as the permanent `demo-indicator`), and the admin UI and
  * MCP list surface a notice strongly recommending one everywhere else.
@@ -47,15 +44,6 @@ export type FeatureFlagSuccessMetric = {
 	target?: number
 }
 
-/**
- * Where success-metric exposures are written for a measured flag.
- *
- * - `evaluation` (default): app session cache + MCP caller flag resolver.
- * - `mcp-events-clients`: only from the `registerMcpEvents` `events/*`
- *   handlers; execute and other MCP callers stay out.
- */
-export type FeatureFlagExposureRecording = 'evaluation' | 'mcp-events-clients'
-
 /** Calendar date in `YYYY-MM-DD` form. */
 type FeatureFlagReviewDate = `${number}-${number}-${number}`
 
@@ -86,11 +74,6 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 	 */
 	defaultAudience?: FeatureFlagAudience
 	successMetric?: FeatureFlagSuccessMetric
-	/**
-	 * Exposure write site for measured flags. Omit for `evaluation`.
-	 * Only meaningful when `successMetric` is set.
-	 */
-	exposureRecording?: FeatureFlagExposureRecording
 }
 
 export const featureFlagDefinitions = [
@@ -166,24 +149,6 @@ export const featureFlagDefinitions = [
 		// Intentionally no successMetric: this permanent flag exists to
 		// exercise the flag system itself (including the "no success metric"
 		// admin notice), not to move a product metric.
-	},
-	{
-		key: 'mcp-events-extension',
-		removeWhen:
-			'The MCP Events experiment ends; delete the flag and gate sites.',
-		reviewBy: '2027-01-15',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			'MCP Events extension (draft, webhook delivery only) on the stateless /mcp lane: advertise the events capability and serve events/list, events/subscribe, and events/unsubscribe for package kody.emits topics that opt in with mcp: true. OAuth callers only; clients declare nothing. Off by default; enable with audience experiments_opt_in. Signed-in users can also turn it on from /docs/mcp-events. Delete the flag and gate sites when the experiment ends.',
-		exposureRecording: 'mcp-events-clients',
-		successMetric: {
-			eventType: 'execute',
-			measure: 'event_count',
-			goal: 'increase',
-			hypothesis:
-				'Experimenters whose MCP clients subscribe to package events run more event-driven execute calls than comparable flag-off users.',
-		},
 	},
 	{
 		key: 'mcp-tasks',
@@ -295,9 +260,6 @@ export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
 
 export const chatFlagKey = 'kody-chat' as const satisfies FeatureFlagKey
 
-export const mcpEventsExtensionFlagKey =
-	'mcp-events-extension' satisfies FeatureFlagKey
-
 export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
@@ -376,31 +338,5 @@ export function getFeatureFlagDefaultAudience(
 ): FeatureFlagAudience {
 	return (
 		getFeatureFlagDefinition(key).defaultAudience ?? defaultFeatureFlagAudience
-	)
-}
-
-/**
- * Where exposures are written for a measured flag. Unmeasured flags never
- * record exposures; measured flags default to the evaluation chokepoints.
- */
-export function getFeatureFlagExposureRecording(
-	key: FeatureFlagKey,
-): FeatureFlagExposureRecording {
-	const definition = getFeatureFlagDefinition(key)
-	if (!definition.successMetric) return 'evaluation'
-	return definition.exposureRecording ?? 'evaluation'
-}
-
-/**
- * True when the app/MCP evaluation chokepoints should write an exposure for
- * this measured flag. Flags with a dedicated recording site (for example
- * events-capable MCP clients) return false here and record only on that path.
- */
-export function recordsFeatureFlagExposureAtEvaluation(
-	key: FeatureFlagKey,
-): boolean {
-	return (
-		measuredFeatureFlagKeys.has(key) &&
-		getFeatureFlagExposureRecording(key) === 'evaluation'
 	)
 }

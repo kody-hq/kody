@@ -242,19 +242,6 @@ function flagsFromResolution(
 }
 
 /**
- * Full flag evaluations (enabled + assignment source). Shares the caller
- * context and the short TTL cache with `resolveCallerFeatureFlags`, including
- * the exposure write when that cache entry is filled.
- */
-export async function resolveCallerFeatureFlagEvaluations(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<Record<FeatureFlagKey, FeatureFlagEvaluation> | null> {
-	const resolution = await loadCallerFeatureFlagResolution(env, callerContext)
-	return resolution.status === 'ok' ? resolution.evaluations : null
-}
-
-/**
  * The error when this request's flag read threw (D1 or evaluation), else
  * null. Anonymous callers and unknown stable ids are fail-closed, not
  * failures. A failure must refuse execute before any worker loads.

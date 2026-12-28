@@ -2,11 +2,9 @@
  * Feature-flag success-metric exposure recording.
  *
  * For every flag that declares a `successMetric` in the registry, exposures
- * record which value the user saw and how it was assigned. Most flags write
+ * record which value the user saw and how it was assigned. Flags write
  * at the two evaluation chokepoints (the app session flag cache and the MCP
- * caller flag resolver). Flags with `exposureRecording: 'mcp-events-clients'`
- * write only after an events-capable MCP client registers, so other MCP
- * callers stay outside the experiment frame.
+ * caller flag resolver).
  *
  * Exposures are what make the admin metric readout honest: current flag state
  * cannot reconstruct who was inside a percentage rollout last week, and
@@ -29,7 +27,6 @@
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	measuredFeatureFlagKeys,
-	recordsFeatureFlagExposureAtEvaluation,
 	type FeatureFlagKey,
 } from '#universal/feature-flags/registry.ts'
 import type { FeatureFlagEvaluation } from './service.ts'
@@ -49,16 +46,10 @@ ON CONFLICT (flag_key, user_id, day, enabled, source) DO UPDATE SET
 	updated_at = excluded.updated_at
 `.trim()
 
-export type FeatureFlagExposureRecordingSite = 'evaluation' | 'dedicated'
-
 /**
  * Record one exposure per measured flag in `evaluations` for the given
  * stable user id. Flags without a registry `successMetric` are skipped, so
  * request volume for unmeasured flags never reaches a sink.
- *
- * `recordingSite: 'evaluation'` (default) also skips flags that declare a
- * dedicated exposure path (for example `mcp-events-clients`). Pass
- * `'dedicated'` from that path so those flags still write.
  */
 export async function recordFeatureFlagExposures(
 	env: FeatureFlagExposureEnv,
@@ -66,18 +57,13 @@ export async function recordFeatureFlagExposures(
 		stableUserId: string
 		evaluations: Partial<Record<FeatureFlagKey, FeatureFlagEvaluation>>
 		timestamp?: string
-		recordingSite?: FeatureFlagExposureRecordingSite
 	},
 ): Promise<void> {
 	try {
 		if (!input.stableUserId) return
-		const recordingSite = input.recordingSite ?? 'evaluation'
-		const exposures = Object.entries(input.evaluations).filter(([key]) => {
-			const flagKey = key as FeatureFlagKey
-			if (!measuredFeatureFlagKeys.has(flagKey)) return false
-			if (recordingSite === 'dedicated') return true
-			return recordsFeatureFlagExposureAtEvaluation(flagKey)
-		}) as Array<[FeatureFlagKey, FeatureFlagEvaluation]>
+		const exposures = Object.entries(input.evaluations).filter(([key]) =>
+			measuredFeatureFlagKeys.has(key as FeatureFlagKey),
+		) as Array<[FeatureFlagKey, FeatureFlagEvaluation]>
 		if (exposures.length === 0) return
 		const timestamp = input.timestamp ?? new Date().toISOString()
 		if (env.FLAG_EXPOSURES && env.WRANGLER_IS_LOCAL_DEV !== 'true') {

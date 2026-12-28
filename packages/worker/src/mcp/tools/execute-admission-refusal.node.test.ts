@@ -32,7 +32,7 @@ vi.mock(
 	'#mcp/capabilities/access-control.ts',
 	async (importOriginal: () => Promise<typeof AccessControlModule>) => ({
 		...(await importOriginal()),
-		resolveCallerFeatureFlags: async () => ({ 'mcp-events-extension': false }),
+		resolveCallerFeatureFlags: async () => ({}),
 		callerFeatureFlagEvaluationFailure: async () => null,
 	}),
 )
