@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { loginToApp } from '../mcp-oauth-client.ts'
 import { mintCliToken } from '../preview-rehearsal/cli-token.ts'
 import { openRehearsalSession } from '../preview-rehearsal/kody-session.ts'
+import { measureRelease } from './release-timing.ts'
 import { deploymentProbeResult } from './deploy-package-probe.ts'
+import { waitForCandidateOrigin } from './worker-release-health.ts'
 
 const org = 'deploy-probe'
 const importer = 'probe-importer'
@@ -57,46 +60,57 @@ export async function seedCandidateProbe(input: {
 	api: string
 	config: string
 	broken: boolean
+	expectedCommit: string | null
 }) {
+	const { expectedCommit } = input
+	if (expectedCommit !== null)
+		await measureRelease('origin-ready', () =>
+			waitForCandidateOrigin({ url: input.origin, expectedCommit }),
+		)
 	const credentials = {
 		email: 'release-probe@example.com',
 		username: 'release-probe',
 		password: randomBytes(32).toString('hex'),
 	}
-	// Command errors can include the password and API responses can include
-	// tokens. Only report which operation failed.
-	let step = 'creating the test accounts'
 	try {
-		execFileSync(
-			process.execPath,
-			[
-				'tools/seed-test-data.ts',
-				'--remote',
-				'--env',
-				'preview',
-				'--config',
-				input.config,
-				'--no-admin',
-				'--email',
-				credentials.email,
-				'--username',
-				credentials.username,
-				'--password',
-				credentials.password,
-				'--member-email',
-				'release-probe-member@example.com',
-				'--team-org',
-				org,
-			],
-			{ stdio: 'ignore' },
+		await measureRelease('fixture', () =>
+			execFileSync(
+				process.execPath,
+				[
+					'tools/seed-test-data.ts',
+					'--remote',
+					'--env',
+					'preview',
+					'--config',
+					input.config,
+					'--no-admin',
+					'--email',
+					credentials.email,
+					'--username',
+					credentials.username,
+					'--password',
+					credentials.password,
+					'--member-email',
+					'release-probe-member@example.com',
+					'--team-org',
+					org,
+				],
+				{ stdio: 'ignore' },
+			),
 		)
-		step = 'opening the test session'
-		const session = await openRehearsalSession(input.origin, credentials, {
-			orgSlug: org,
-		})
+		const cookieHeader = await measureRelease('sign-in', () =>
+			loginToApp(input.origin, credentials),
+		)
+		const session = await measureRelease('connect-mcp', () =>
+			openRehearsalSession(input.origin, credentials, {
+				orgSlug: org,
+				cookieHeader,
+			}),
+		)
 		try {
-			step = 'listing packages'
-			const { packages } = (await session.api('packageList')) as {
+			const { packages } = (await measureRelease('list', () =>
+				session.api('packageList'),
+			)) as {
 				packages: Array<{ name: string; package_id: string }>
 			}
 			for (const [leaf, source] of [
@@ -109,43 +123,46 @@ export async function seedCandidateProbe(input: {
 					`import dependency from 'kody:@${org}/${dependency}${input.broken ? '/broken' : ''}'; export default () => dependency()`,
 				],
 			] as const) {
-				step =
-					leaf === dependency ? 'saving the dependency' : 'saving the importer'
 				const existing = packages.find(
 					(entry) => entry.name === `@${org}/${leaf}`,
 				)
-				const saved = (await session.api('packageSave', {
-					files: candidatePackageFiles(leaf, source),
-					...(existing
-						? {
-								package_id: existing.package_id,
-								confirm_destructive_overwrite: true,
-							}
-						: {}),
-				})) as { package_id?: string } | null
-				if (!saved?.package_id) throw new Error('Package save returned no ID.')
+				await measureRelease(
+					leaf === dependency ? 'save-dependency' : 'save-importer',
+					async () => {
+						const saved = (await session.api('packageSave', {
+							files: candidatePackageFiles(leaf, source),
+							...(existing
+								? {
+										package_id: existing.package_id,
+										confirm_destructive_overwrite: true,
+									}
+								: {}),
+						})) as { package_id?: string } | null
+						if (!saved?.package_id)
+							throw new Error('Package save returned no ID.')
+					},
+				)
 			}
-			step = 'issuing the API token'
-			const apiToken = await mintCliToken(
-				session,
-				{ api: input.api },
-				'Deployment rehearsal',
-				{ lifetime: 'short' },
-				['org:execute', 'package:read', 'package:execute'],
-			)
-			step = 'closing the test session'
 			return {
 				mcpOrigin: input.origin,
 				apiOrigin: input.api,
 				apiOrg: org,
 				mcpToken: session.accessToken,
-				apiToken,
+				apiToken: await measureRelease('mint', () =>
+					mintCliToken(
+						session,
+						{ api: input.api },
+						'Deployment rehearsal',
+						{ lifetime: 'short' },
+						['org:execute', 'package:read', 'package:execute'],
+					),
+				),
 				packageImport: `kody:@${org}/${importer}`,
 			}
 		} finally {
-			await session.close()
+			await measureRelease('close', () => session.close())
 		}
 	} catch {
-		throw new Error(`Deployment probe setup failed while ${step}.`)
+		throw new Error('Could not seed isolated deployment probe fixtures.')
 	}
 }

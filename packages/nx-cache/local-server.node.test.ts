@@ -7,6 +7,33 @@ import { startLocalNxCacheServer } from './local-server.ts'
 
 const HASH = '0123456789abcdef0123456789abcdef'
 
+test('a failed stream sends a complete error response without the artifact length', async () => {
+	const server = await startLocalNxCacheServer({
+		store: {
+			get: async () => ({
+				size: 100,
+				body: new ReadableStream({
+					start(controller) {
+						controller.error(new Error('disconnected'))
+					},
+				}),
+			}),
+			putIfAbsent: async () => 'exists',
+		},
+	})
+	try {
+		const response = await fetch(`${server.url}/v1/cache/${HASH}`, {
+			headers: { authorization: 'Bearer ' + server.token },
+			signal: AbortSignal.timeout(3000),
+		})
+		expect(response.status).toBe(500)
+		expect(await response.text()).toBe('')
+		expect(server.requests.map((request) => request.status)).toEqual([500])
+	} finally {
+		await server.close()
+	}
+})
+
 test('local server rejects oversized Content-Length before buffering the body', async () => {
 	await using server = {
 		...(await startLocalNxCacheServer()),

@@ -1,4 +1,5 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import { grantPath, issueCacheGrants, verifyCacheGrant } from './grants.ts'
 import type { NxCacheEnv, NxCacheStore } from './nx-cache-types.ts'
 
 // Nx task hashes are decimal u64 strings, so short ones (15 digits or
@@ -28,12 +29,13 @@ function plainText(status: number, message: string): Response {
 }
 
 type CacheAuthorization =
-	| { ok: true; canWrite: boolean }
+	| { ok: true; canWrite: boolean; sha256?: string }
 	| { ok: false; response: Response }
 
 async function authorizeCacheRequest(
 	request: Request,
 	tokens: { write?: string; read?: string },
+	scopedHash: string | null,
 ): Promise<CacheAuthorization> {
 	const write = tokens.write?.trim() ?? ''
 	if (!write) {
@@ -57,6 +59,17 @@ async function authorizeCacheRequest(
 	const readMatch = read ? await timingSafeEqualString(bearer, read) : false
 	if (writeMatch) return { ok: true, canWrite: true }
 	if (readMatch) return { ok: true, canWrite: false }
+	if (scopedHash) {
+		const grant = await verifyCacheGrant(
+			bearer,
+			write,
+			request.method,
+			scopedHash,
+		)
+		if (grant?.method === 'GET') return { ok: true, canWrite: false }
+		if (grant?.method === 'PUT')
+			return { ok: true, canWrite: true, sha256: grant.sha256 }
+	}
 	return { ok: false, response: plainText(401, 'Unauthorized') }
 }
 
@@ -67,6 +80,7 @@ export async function handleNxCacheRequest(
 		'CACHE_ACCESS_TOKEN' | 'CACHE_READ_TOKEN' | 'BUILD_COMMIT'
 	>,
 	store: NxCacheStore,
+	grantLimiter?: RateLimit,
 ): Promise<Response> {
 	const url = new URL(request.url)
 	if (url.pathname === '/health') {
@@ -81,14 +95,39 @@ export async function handleNxCacheRequest(
 
 	const hash = parseCacheHash(url.pathname)
 	if (!hash) {
-		return plainText(404, 'Not found')
+		if (url.pathname !== grantPath || !grantLimiter)
+			return plainText(404, 'Not found')
+		if (request.method !== 'POST') return plainText(405, 'Method not allowed')
+		// Charge the exchange before checking the credential. Artifact
+		// transfers use no grant quota.
+		const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+		const limit = await grantLimiter
+			.limit({ key: 'auth:ip:' + ip })
+			.catch(() => null)
+		if (!limit) return plainText(503, 'Cache grants are unavailable')
+		if (!limit.success)
+			return new Response('Too many grant requests', {
+				status: 429,
+				headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' },
+			})
 	}
 
-	const authorization = await authorizeCacheRequest(request, {
-		write: env.CACHE_ACCESS_TOKEN,
-		read: env.CACHE_READ_TOKEN,
-	})
+	const authorization = await authorizeCacheRequest(
+		request,
+		{
+			write: env.CACHE_ACCESS_TOKEN,
+			read: env.CACHE_READ_TOKEN,
+		},
+		grantLimiter ? hash : null,
+	)
 	if (!authorization.ok) return authorization.response
+
+	// This path has no artifact hash, so delegated credentials cannot mint
+	// another grant. The local staging server never offers the exchange.
+	if (!hash) {
+		if (!authorization.canWrite) return plainText(403, 'A writer is required')
+		return issueCacheGrants(request, env.CACHE_ACCESS_TOKEN!.trim())
+	}
 
 	if (request.method === 'GET') {
 		const object = await store.get(hash)
@@ -120,7 +159,13 @@ export async function handleNxCacheRequest(
 		if (!request.body) {
 			return plainText(400, 'Request body is required')
 		}
-		const result = await store.putIfAbsent(hash, request.body)
+		const result = await store.putIfAbsent(
+			hash,
+			request.body,
+			authorization.sha256,
+		)
+		if (result === 'mismatch')
+			return plainText(400, 'Artifact checksum mismatch')
 		if (result === 'exists') {
 			return plainText(409, 'Cannot override an existing record')
 		}

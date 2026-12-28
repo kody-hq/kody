@@ -7,6 +7,39 @@ description: >
   to be shepherded to done.
 ---
 
+[Prepare checks](../../../docs/contributing/fast-deploys.md) while the change is
+under review. Keep local-only work local. On an authorized PR, use one request
+ID across restarts. In the examples, set `pr`, `risk` and `id` to the PR number,
+its risk and the request ID. Before shipping, inspect with
+`applySafeAutomations` set to false. A ready result never grants permission to
+merge.
+
+```bash
+git fetch origin main
+pnpm run ship:status ready --pr "$pr" --risk "$risk" --id "$id"
+```
+
+On "ship it", use the original message time including its time zone for
+`requested_at`. Continue any checks already in progress.
+
+```bash
+pnpm run ship:status start --pr "$pr" --id "$id" --at "$requested_at"
+```
+
+Resume on GitHub events. Before an authorized merge or a tick that can merge,
+fetch main and run
+`pnpm run ship:status reserve --pr "$pr" --risk "$risk" --id "$id"`. If another
+agent holds the reservation, wait for that merge and recheck. Resolve feedback
+and stale checks first. Merge only the checked head before the reservation
+expires. Save the returned `reservedUntil` as `reserved_until`. Release that
+reservation even on error with
+`pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`.
+With `VALIDATE_NO_CACHE=true`, use the same reservation. Require `Ready to ship`
+and an unexpired `reservedUntil`. When `mainValidation` is `fresh`, follow the
+full Validate run on main after the merge. A missing PR stamp or archive still
+requires a successful PR run. Turn `applySafeAutomations` on only for a tick
+authorized to merge.
+
 ```bash
 pnpm dlx @kodycodes/cli execute --org kody-ops \
   --credential github=github-kody-bot \
@@ -14,7 +47,7 @@ pnpm dlx @kodycodes/cli execute --org kody-ops \
   --params '{
     "prUrl": "https://github.com/OWNER/REPO/pull/N",
     "risk": "medium",
-    "applySafeAutomations": true
+    "applySafeAutomations": false
   }'
 ```
 
@@ -36,6 +69,34 @@ GitHub credentials). Decisions live in the package that recorded them, so a
 leaves it stuck. If the kody-ops tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still
 works: run the loop there, and file friction on `@kody-ops/kody-factory`.
+
+On merge or restart, run `pnpm run ship:status sync --pr "$pr" --id "$id"`. If
+`checkMain` is true, investigate the main watchdog and check for an existing run
+before any recovery. Verify the release and the changed behavior before calling
+it live. For public text, run
+`pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
+Choose exact text specific to the change. For other changes, omit `--expect` to
+get the current `commit` (exit 2). If the API Worker ships without the site, use
+`--target api` instead of `--page` on both calls to `verify`. If only Jobs,
+Highlight or the push queue changed, omit both flags and use the successful
+Worker checkpoint as `commit`. For any change to these Workers, omit `--expect`
+and save `workerVersions`. Mixed releases also return `workerCheckpoint`. Test
+each affected Worker and record its serving commit, checkpoint and result on the
+factory card. Repeat `verify` with
+`--verified-commit "$commit" --evidence "$card_url"`. Add
+`--verified-api-commit "$apiCommit"` when both the site and API ship. For any
+API change, save the returned `apiDeployment` on the card and pass
+`--verified-api-deployment "$apiDeployment"` on the direct check. When the first
+call returns `workerVersions`, pass
+`--verified-worker-versions "$workerVersions"`. If it also returns
+`workerCheckpoint`, add `--verified-worker-checkpoint "$workerCheckpoint"`. If
+the recheck finds a new commit, API attempt or checkpoint, get the current
+versions and test again. `Live` records what the probes saw at `observedAt`. Run
+the final `verify` immediately before notifying the requester. Repeat it after a
+wait, restart or overlapping production deployment. An earlier journal entry
+only shows what was live then. Mark `notified` after telling them. Include the
+ID, timings, evidence and any block or failure from
+`pnpm run ship:status report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via
