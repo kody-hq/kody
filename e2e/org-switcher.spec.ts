@@ -156,6 +156,10 @@ test('organization tiles sit beside the sidebar at every width', async ({
 	await page.goBack()
 	await expect(tiles).toBeVisible()
 	await expect.poll(async () => (await widths()).left).toBe(48)
+	// An item opened by a search parameter is such a screen too.
+	await page.goto(`/@${beta}/-/library?work=missing`)
+	await waitForClientHydration(page)
+	await expect(tiles).toBeHidden()
 	// Wider windows keep the strip on those screens.
 	await page.setViewportSize({ width: 700, height: 800 })
 	await page.goto('/account/organizations/new')

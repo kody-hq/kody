@@ -78,10 +78,14 @@ export function WorkspaceLayout() {
 	}
 	// On phones the tiles leave a detail screen the whole width.
 	const leaf = matches.at(-1)
-	// An open chat room is a screen of its own, though the URL only gains `room`.
-	const inRoom =
-		chat && typeof (leaf?.search as { room?: unknown })?.room === 'string'
-	const tucked = inRoom || !isSectionRoot(leaf?.pathname ?? '')
+	// An open chat room or Library item is a screen of its own, though the URL
+	// only gains a search parameter.
+	const opened = { chat: 'room', library: 'work' }[navigation.item as string]
+	const inItem =
+		opened !== undefined &&
+		typeof (leaf?.search as Record<string, unknown> | undefined)?.[opened] ===
+			'string'
+	const tucked = inItem || !isSectionRoot(leaf?.pathname ?? '')
 	const columns = `${rail.compact ? compactRailWidth : railWidth}px minmax(0, 1fr)`
 	const resources = (
 		<nav

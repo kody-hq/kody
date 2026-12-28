@@ -359,6 +359,9 @@ export function OrganizationRail({
 					'--org-tile': `${narrowTileSize}px`,
 					'--org-tile-inset': `${narrowTileInset}px`,
 					width: organizationRailNarrowWidth,
+					// Clear of the phone app's tab bar, which covers the screen's foot.
+					height:
+						'calc(100dvh - var(--desktop-toolbar-height, 0px) - var(--app-tabs-height, 0px))',
 					// Beside both the navigation bar and the page.
 					gridRow: '1 / -1',
 					transition: `transform ${slide}, visibility 0s`,
