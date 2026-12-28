@@ -3,14 +3,15 @@ description: >-
   Installs the pnpm version root package.json pins in packageManager, restores
   the pnpm store from the Actions cache (keyed on pnpm-lock.yaml), and runs pnpm
   install --frozen-lockfile. pnpm links node_modules from the store, so a warm
-  store makes the install mostly linking. Run after actions/checkout and
+  store makes the install mostly linking. macOS skips the cache because
+  unpacking the store there is slow. Run after actions/checkout and
   actions/setup-node.
 
 inputs:
   cache:
     description: >-
-      Restore and save the pnpm store in the Actions cache. Skipped when
-      VALIDATE_NO_CACHE is true.
+      Restore and save the pnpm store in the Actions cache. Skipped on macOS and
+      when VALIDATE_NO_CACHE is true.
     required: false
     default: 'true'
   retry:
@@ -33,7 +34,8 @@ runs:
       env:
         CACHE: ${{ inputs.cache }}
       run: |
-        if [ "$CACHE" = true ] && [ "${VALIDATE_NO_CACHE:-false}" != true ]; then
+        if [ "$CACHE" = true ] && [ "${VALIDATE_NO_CACHE:-false}" != true ] &&
+          [ "$RUNNER_OS" != macOS ]; then
           echo "cache=true" >> "$GITHUB_OUTPUT"
         else
           echo "cache=false" >> "$GITHUB_OUTPUT"
