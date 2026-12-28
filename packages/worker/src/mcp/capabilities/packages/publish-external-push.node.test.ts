@@ -1857,3 +1857,24 @@ test('an uploaded build is checked against the person who made it, not the org a
 		} as never),
 	).toBe('person-solo')
 })
+
+test('retries transient D1 errors during post-promotion details reads and still returns published', async () => {
+	setupDefaultMocks({ publish: publishedResult() })
+	mockModule.getStaticPackageDependentsSummary.mockRejectedValueOnce(
+		new Error('D1_ERROR: database is locked'),
+	)
+
+	const result = await publishExternalPushCapability.handler(
+		{
+			package_id: 'package-1',
+			baseline_published_commit: 'commit-old',
+		},
+		createContext('background'),
+	)
+
+	expect(result.status).toBe('published')
+	if (result.status === 'published') {
+		expect(result.published_commit).toBe('commit-new')
+	}
+	expect(mockModule.getStaticPackageDependentsSummary).toHaveBeenCalledTimes(2)
+})

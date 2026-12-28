@@ -37,6 +37,7 @@ import {
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
+import { isRetryableD1LockError, runD1WithRetry } from '#worker/d1-retry.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	externalPublishResourceLimitMessage,
@@ -1375,7 +1376,10 @@ async function runExternalPublishAttempt(input: {
 									'rebuild',
 									input.uploadedBuild != null,
 								)
-								if (isTransientDurableObjectResetError(error)) {
+								if (
+									isTransientDurableObjectResetError(error) ||
+									isRetryableD1LockError(error)
+								) {
 									throw error
 								}
 								if (input.uploadedBuild && !isUserCodeError(error)) {
@@ -1428,91 +1432,100 @@ async function runExternalPublishAttempt(input: {
 							sourceId: input.source.id,
 							publishedCommit,
 						},
-						async () => {
-							const published = await readPublishedPackageIdentity(input)
-							const [testHints, listing] = await Promise.all([
-								getPublishedPackageTestHints({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									userId: input.ownerUserId,
-									sourceId: input.source.id,
-									packageId: input.packageId,
-									kodyId: published.kodyId,
-									publisherUserId: input.requestedByUserId ?? input.ownerUserId,
-								}),
-								getListingBehindPublishHint({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									ownerUserId: input.ownerUserId,
-									ownerScope: input.ownerScope,
-									packageId: input.packageId,
-									kodyId: published.kodyId,
-									promotedCommit: publishedCommit,
-								}),
-							])
-							return {
-								testHints,
-								listing,
-								hosted_app_url: await resolvePublishedHostedAppUrl({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									ownerScope: input.ownerScope,
-									ownerEmail: input.ownerEmail,
-									name: published.name,
-									hasApp: input.hasApp,
-								}),
-								static_dependents: await getPublishStaticDependents({
-									env: input.env,
-									userId: input.ownerUserId,
-									sourceId: input.source.id,
-									publishedCommit,
-								}),
-								pending_secret_package_approvals:
-									await getPendingSecretApprovalsForPublishedPackage({
-										env: input.env,
-										baseUrl: input.baseUrl,
-										userId: input.ownerUserId,
-										orgSlug: input.orgSlug,
-										packageId: input.packageId,
-										kodyId: published.kodyId,
-										sourceId: input.source.id,
-									}),
-								held: await loadHeldForApprovalPublishStatus({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									ownerUserId: input.ownerUserId,
-									ownerScope: input.ownerScope,
-									packageId: input.packageId,
-									kodyId: published.kodyId,
-								}),
-								app_access_approval_notice: await loadAppAccessApprovalNotice({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									ownerUserId: input.ownerUserId,
-									ownerScope: input.ownerScope,
-									packageId: input.packageId,
-									kodyId: published.kodyId,
-								}),
-								allowed_packages_publish_notice:
-									result.allowed_packages_publish_notice !== undefined
-										? result.allowed_packages_publish_notice
-										: await getAllowedPackagesPublishNoticeForPublishedPackage({
+						() =>
+							runD1WithRetry(
+								async () => {
+									const published = await readPublishedPackageIdentity(input)
+									const [testHints, listing] = await Promise.all([
+										getPublishedPackageTestHints({
+											env: input.env,
+											baseUrl: input.baseUrl,
+											userId: input.ownerUserId,
+											sourceId: input.source.id,
+											packageId: input.packageId,
+											kodyId: published.kodyId,
+											publisherUserId:
+												input.requestedByUserId ?? input.ownerUserId,
+										}),
+										getListingBehindPublishHint({
+											env: input.env,
+											baseUrl: input.baseUrl,
+											ownerUserId: input.ownerUserId,
+											ownerScope: input.ownerScope,
+											packageId: input.packageId,
+											kodyId: published.kodyId,
+											promotedCommit: publishedCommit,
+										}),
+									])
+									return {
+										testHints,
+										listing,
+										hosted_app_url: await resolvePublishedHostedAppUrl({
+											env: input.env,
+											baseUrl: input.baseUrl,
+											ownerScope: input.ownerScope,
+											ownerEmail: input.ownerEmail,
+											name: published.name,
+											hasApp: input.hasApp,
+										}),
+										static_dependents: await getPublishStaticDependents({
+											env: input.env,
+											userId: input.ownerUserId,
+											sourceId: input.source.id,
+											publishedCommit,
+										}),
+										pending_secret_package_approvals:
+											await getPendingSecretApprovalsForPublishedPackage({
 												env: input.env,
 												baseUrl: input.baseUrl,
 												userId: input.ownerUserId,
 												orgSlug: input.orgSlug,
 												packageId: input.packageId,
-												packageDisplayName: published.name,
 												kodyId: published.kodyId,
 												sourceId: input.source.id,
 											}),
-								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
-								credential_supplier_alias_notice:
-									result.credential_supplier_alias_notice,
-								legacy_placeholder_publish_notice:
-									result.legacy_placeholder_publish_notice,
-							}
-						},
+										held: await loadHeldForApprovalPublishStatus({
+											env: input.env,
+											baseUrl: input.baseUrl,
+											ownerUserId: input.ownerUserId,
+											ownerScope: input.ownerScope,
+											packageId: input.packageId,
+											kodyId: published.kodyId,
+										}),
+										app_access_approval_notice:
+											await loadAppAccessApprovalNotice({
+												env: input.env,
+												baseUrl: input.baseUrl,
+												ownerUserId: input.ownerUserId,
+												ownerScope: input.ownerScope,
+												packageId: input.packageId,
+												kodyId: published.kodyId,
+											}),
+										allowed_packages_publish_notice:
+											result.allowed_packages_publish_notice !== undefined
+												? result.allowed_packages_publish_notice
+												: await getAllowedPackagesPublishNoticeForPublishedPackage(
+														{
+															env: input.env,
+															baseUrl: input.baseUrl,
+															userId: input.ownerUserId,
+															orgSlug: input.orgSlug,
+															packageId: input.packageId,
+															packageDisplayName: published.name,
+															kodyId: published.kodyId,
+															sourceId: input.source.id,
+														},
+													),
+										oidc_webhook_publish_notice:
+											result.oidc_webhook_publish_notice,
+										credential_supplier_alias_notice:
+											result.credential_supplier_alias_notice,
+										legacy_placeholder_publish_notice:
+											result.legacy_placeholder_publish_notice,
+									}
+								},
+								{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+							),
 					)
 				const phaseTimings = buildPublishPhaseTimings({
 					startedAt: publishStartedAt,
@@ -1526,7 +1539,11 @@ async function runExternalPublishAttempt(input: {
 					message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
 				})
 				phase = 'confirming the serving commit'
-				await assertCurrent(publishedCommit)
+				await runD1WithRetry(() => assertCurrent(publishedCommit), {
+					maxAttempts: 3,
+					baseDelayMs: 150,
+					jitter: true,
+				})
 				const sharedSuccessFields = {
 					...publishRecordedFields({
 						extras: alreadyPublishedExtras,
@@ -1535,12 +1552,16 @@ async function runExternalPublishAttempt(input: {
 						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
 					}),
 					...(!alreadyPublishedExtras.held &&
-						(await servingLegacyMigrationPublishFields({
-							env: input.env,
-							orgId: input.ownerUserId,
-							packageId: input.packageId,
-							commit: publishedCommit,
-						}))),
+						(await runD1WithRetry(
+							() =>
+								servingLegacyMigrationPublishFields({
+									env: input.env,
+									orgId: input.ownerUserId,
+									packageId: input.packageId,
+									commit: publishedCommit,
+								}),
+							{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+						))),
 				}
 				if (alreadyPublishedExtras.held) {
 					return {
@@ -1698,7 +1719,10 @@ async function runExternalPublishAttempt(input: {
 								'rebuild',
 								input.uploadedBuild != null,
 							)
-							if (isTransientDurableObjectResetError(error)) {
+							if (
+								isTransientDurableObjectResetError(error) ||
+								isRetryableD1LockError(error)
+							) {
 								throw error
 							}
 							if (input.uploadedBuild && !isUserCodeError(error)) {
@@ -1746,98 +1770,111 @@ async function runExternalPublishAttempt(input: {
 						sourceId: input.source.id,
 						publishedCommit: result.published_commit,
 					},
-					async () => {
-						const published = await readPublishedPackageIdentity(input)
-						const enablementTriggers = await resolvePublishEnablementTriggers({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							ownerUserId: input.ownerUserId,
-							packageId: input.packageId,
-							publisherUserId: input.requestedByUserId ?? input.ownerUserId,
-						})
-						const testHints = readPackageTestHintsFromManifest({
-							manifest: result.manifest,
-							packageId: input.packageId,
-							kodyId: published.kodyId,
-							enablementTriggers,
-						})
-						const listing = await getListingBehindPublishHint({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							ownerUserId: input.ownerUserId,
-							ownerScope: input.ownerScope,
-							packageId: input.packageId,
-							kodyId: published.kodyId,
-							promotedCommit: result.published_commit,
-							promotedVersion: readPromotedVersionFromManifest(result.manifest),
-						})
-						return {
-							testHints,
-							listing,
-							hosted_app_url: await resolvePublishedHostedAppUrl({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								ownerScope: input.ownerScope,
-								ownerEmail: input.ownerEmail,
-								name: published.name,
-								hasApp: Boolean(testHints?.app),
-							}),
-							static_dependents: await getPublishStaticDependents({
-								env: input.env,
-								userId: input.ownerUserId,
-								sourceId: input.source.id,
-								publishedCommit: result.published_commit,
-								previousCommit: result.previous_commit,
-								checkedMountAliases: result.manifest?.kody
-									? Object.keys(result.manifest.kody.secretMounts ?? {})
-									: undefined,
-							}),
-							pending_secret_package_approvals:
-								await getPendingSecretApprovalsForPublishedPackage({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									userId: input.ownerUserId,
-									orgSlug: input.orgSlug,
+					() =>
+						runD1WithRetry(
+							async () => {
+								const published = await readPublishedPackageIdentity(input)
+								const enablementTriggers =
+									await resolvePublishEnablementTriggers({
+										env: input.env,
+										baseUrl: input.baseUrl,
+										ownerUserId: input.ownerUserId,
+										packageId: input.packageId,
+										publisherUserId:
+											input.requestedByUserId ?? input.ownerUserId,
+									})
+								const testHints = readPackageTestHintsFromManifest({
+									manifest: result.manifest,
 									packageId: input.packageId,
 									kodyId: published.kodyId,
-									sourceId: input.source.id,
-								}),
-							held: await loadHeldForApprovalPublishStatus({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								ownerUserId: input.ownerUserId,
-								ownerScope: input.ownerScope,
-								packageId: input.packageId,
-								kodyId: published.kodyId,
-							}),
-							app_access_approval_notice: await loadAppAccessApprovalNotice({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								ownerUserId: input.ownerUserId,
-								ownerScope: input.ownerScope,
-								packageId: input.packageId,
-								kodyId: published.kodyId,
-							}),
-							allowed_packages_publish_notice:
-								result.allowed_packages_publish_notice !== undefined
-									? result.allowed_packages_publish_notice
-									: await getAllowedPackagesPublishNoticeForPublishedPackage({
+									enablementTriggers,
+								})
+								const listing = await getListingBehindPublishHint({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									ownerUserId: input.ownerUserId,
+									ownerScope: input.ownerScope,
+									packageId: input.packageId,
+									kodyId: published.kodyId,
+									promotedCommit: result.published_commit,
+									promotedVersion: readPromotedVersionFromManifest(
+										result.manifest,
+									),
+								})
+								return {
+									testHints,
+									listing,
+									hosted_app_url: await resolvePublishedHostedAppUrl({
+										env: input.env,
+										baseUrl: input.baseUrl,
+										ownerScope: input.ownerScope,
+										ownerEmail: input.ownerEmail,
+										name: published.name,
+										hasApp: Boolean(testHints?.app),
+									}),
+									static_dependents: await getPublishStaticDependents({
+										env: input.env,
+										userId: input.ownerUserId,
+										sourceId: input.source.id,
+										publishedCommit: result.published_commit,
+										previousCommit: result.previous_commit,
+										checkedMountAliases: result.manifest?.kody
+											? Object.keys(result.manifest.kody.secretMounts ?? {})
+											: undefined,
+									}),
+									pending_secret_package_approvals:
+										await getPendingSecretApprovalsForPublishedPackage({
 											env: input.env,
 											baseUrl: input.baseUrl,
 											userId: input.ownerUserId,
 											orgSlug: input.orgSlug,
 											packageId: input.packageId,
-											packageDisplayName: published.name,
 											kodyId: published.kodyId,
 											sourceId: input.source.id,
 										}),
-							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
-							credential_supplier_alias_notice:
-								result.credential_supplier_alias_notice,
-							legacy_placeholder_publish_notice:
-								result.legacy_placeholder_publish_notice,
-						}
-					},
+									held: await loadHeldForApprovalPublishStatus({
+										env: input.env,
+										baseUrl: input.baseUrl,
+										ownerUserId: input.ownerUserId,
+										ownerScope: input.ownerScope,
+										packageId: input.packageId,
+										kodyId: published.kodyId,
+									}),
+									app_access_approval_notice: await loadAppAccessApprovalNotice(
+										{
+											env: input.env,
+											baseUrl: input.baseUrl,
+											ownerUserId: input.ownerUserId,
+											ownerScope: input.ownerScope,
+											packageId: input.packageId,
+											kodyId: published.kodyId,
+										},
+									),
+									allowed_packages_publish_notice:
+										result.allowed_packages_publish_notice !== undefined
+											? result.allowed_packages_publish_notice
+											: await getAllowedPackagesPublishNoticeForPublishedPackage(
+													{
+														env: input.env,
+														baseUrl: input.baseUrl,
+														userId: input.ownerUserId,
+														orgSlug: input.orgSlug,
+														packageId: input.packageId,
+														packageDisplayName: published.name,
+														kodyId: published.kodyId,
+														sourceId: input.source.id,
+													},
+												),
+									oidc_webhook_publish_notice:
+										result.oidc_webhook_publish_notice,
+									credential_supplier_alias_notice:
+										result.credential_supplier_alias_notice,
+									legacy_placeholder_publish_notice:
+										result.legacy_placeholder_publish_notice,
+								}
+							},
+							{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+						),
 				)
 			await reportCapabilityProgress(input.reportProgress, {
 				progress: maxAttempts + 1,
@@ -1845,7 +1882,11 @@ async function runExternalPublishAttempt(input: {
 				message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
 			})
 			phase = 'confirming the serving commit'
-			await assertCurrent(result.published_commit)
+			await runD1WithRetry(() => assertCurrent(result.published_commit), {
+				maxAttempts: 3,
+				baseDelayMs: 150,
+				jitter: true,
+			})
 			const recordedFields = publishRecordedFields({
 				extras: publishedExtras,
 				phaseTimings: buildPublishPhaseTimings({
@@ -1868,12 +1909,16 @@ async function runExternalPublishAttempt(input: {
 			return {
 				...result,
 				...recordedFields,
-				...(await servingLegacyMigrationPublishFields({
-					env: input.env,
-					orgId: input.ownerUserId,
-					packageId: input.packageId,
-					commit: result.published_commit,
-				})),
+				...(await runD1WithRetry(
+					() =>
+						servingLegacyMigrationPublishFields({
+							env: input.env,
+							orgId: input.ownerUserId,
+							packageId: input.packageId,
+							commit: result.published_commit,
+						}),
+					{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+				)),
 			} as const
 		} catch (error) {
 			try {
@@ -2336,12 +2381,16 @@ export const publishExternalPushCapability = defineDomainCapability(
 					// The durable run finishes as the owning org, which is not a
 					// person. Note who asked, so the finish step can record them
 					// as publisher once this commit is published.
-					await notePackageAppPublishRequester({
-						db: ctx.env.APP_DB,
-						scope: { orgId: owner.ownerUserId, packageId },
-						personId: publishRequesterPersonId(ctx.callerContext),
-						commit: newCommit,
-					})
+					await runD1WithRetry(
+						() =>
+							notePackageAppPublishRequester({
+								db: ctx.env.APP_DB,
+								scope: { orgId: owner.ownerUserId, packageId },
+								personId: publishRequesterPersonId(ctx.callerContext),
+								commit: newCommit,
+							}),
+						{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+					)
 					return {
 						...outcome.handle,
 						phase_timings: withPublishAttemptTotalMs({}, dispatchStartedAt),

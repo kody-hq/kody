@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { OpenApiError } from '../src/open-api-client.js'
 import {
 	followPackageRun,
 	PackageRunCancelledError,
 	PackageRunFailedError,
+	reconcilePublishRunFailure,
 	runDurablePackageCheck,
 	type PackageRunProgress,
 } from '../src/package-run.js'
@@ -265,4 +267,242 @@ test('a run id the account does not have rejects', async () => {
 		(error: unknown) =>
 			error instanceof PackageRunFailedError && /not found/.test(error.message),
 	)
+})
+
+test('followPackageRun retries transient HTTP 503 storage errors and returns the published result', async () => {
+	let pollAttempt = 0
+	const progress: Array<PackageRunProgress> = []
+	const fetchFn: typeof fetch = async (input) => {
+		const url = new URL(String(input))
+		if (url.pathname === '/openapi.json') {
+			return new Response(
+				JSON.stringify({
+					paths: {
+						'/v1/packages/runs/{workflow_id}': {
+							get: { operationId: 'packageRunResult' },
+						},
+					},
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			)
+		}
+		pollAttempt += 1
+		if (pollAttempt === 1) {
+			return new Response(
+				JSON.stringify({
+					available: false,
+					kind: null,
+					result: null,
+					status: 'running',
+					progress: {
+						phase: 'rebuild',
+						message: 'Rebuilding published artifacts and indexing dependents.',
+					},
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			)
+		}
+		if (pollAttempt === 2) {
+			return new Response(
+				JSON.stringify({
+					error: {
+						code: 'internal_error',
+						message:
+							'Kody storage was briefly unavailable. Retry in a few seconds.',
+					},
+				}),
+				{
+					status: 503,
+					headers: {
+						'content-type': 'application/json',
+						'retry-after': '5',
+						'x-request-id': 'a70cce41190f55b5',
+					},
+				},
+			)
+		}
+		return new Response(
+			JSON.stringify({
+				available: true,
+				kind: 'packagePublishExternalPush',
+				result: { status: 'published', published_commit: 'abc123' },
+				status: 'complete',
+				progress: null,
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } },
+		)
+	}
+
+	const result = await followPackageRun({
+		token: 'kody_at_test',
+		apiUrl: 'https://api.kody.codes',
+		fetchFn,
+		workflowId: 'wf-503',
+		pollMs: 1,
+		onProgress: (entry) => progress.push(entry),
+	})
+	assert.deepEqual(result, { status: 'published', published_commit: 'abc123' })
+	assert.equal(pollAttempt, 3)
+	assert.ok(
+		progress.some(
+			(entry) =>
+				entry.phase === 'poll_retry' &&
+				entry.message.includes('HTTP 503') &&
+				entry.message.includes('a70cce41190f55b5'),
+		),
+	)
+})
+
+test('followPackageRun throws after exhausting transient 503 retries and does not retry 401', async () => {
+	let attempts503 = 0
+	const fetch503: typeof fetch = async (input) => {
+		const url = new URL(String(input))
+		if (url.pathname === '/openapi.json') {
+			return new Response(
+				JSON.stringify({
+					paths: {
+						'/v1/packages/runs/{workflow_id}': {
+							get: { operationId: 'packageRunResult' },
+						},
+					},
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			)
+		}
+		attempts503 += 1
+		return new Response(
+			JSON.stringify({
+				error: {
+					code: 'internal_error',
+					message:
+						'Kody storage was briefly unavailable. Retry in a few seconds.',
+				},
+			}),
+			{ status: 503, headers: { 'content-type': 'application/json' } },
+		)
+	}
+	await assert.rejects(
+		followPackageRun({
+			token: 'kody_at_test',
+			apiUrl: 'https://api.kody.codes',
+			fetchFn: fetch503,
+			workflowId: 'wf-exhausted',
+			pollMs: 1,
+		}),
+		(error: unknown) => error instanceof OpenApiError && error.status === 503,
+	)
+	assert.equal(attempts503, 7)
+
+	let attempts401 = 0
+	const fetch401: typeof fetch = async (input) => {
+		const url = new URL(String(input))
+		if (url.pathname === '/openapi.json') {
+			return new Response(
+				JSON.stringify({
+					paths: {
+						'/v1/packages/runs/{workflow_id}': {
+							get: { operationId: 'packageRunResult' },
+						},
+					},
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			)
+		}
+		attempts401 += 1
+		return new Response(
+			JSON.stringify({
+				error: { code: 'unauthorized', message: 'Expired token.' },
+			}),
+			{ status: 401, headers: { 'content-type': 'application/json' } },
+		)
+	}
+	await assert.rejects(
+		followPackageRun({
+			token: 'kody_at_test',
+			apiUrl: 'https://api.kody.codes',
+			fetchFn: fetch401,
+			workflowId: 'wf-401',
+			pollMs: 1,
+		}),
+		(error: unknown) => error instanceof OpenApiError && error.status === 401,
+	)
+	assert.equal(attempts401, 1)
+})
+
+test('reconcilePublishRunFailure distinguishes confirmed live commits from uncertain or failed publishes', async () => {
+	const intended = 'a'.repeat(40)
+	const previous = 'b'.repeat(40)
+	const err503 = new OpenApiError(
+		'Kody storage was briefly unavailable. Retry in a few seconds. (request id a70cce41190f55b5)',
+		{
+			status: 503,
+			code: 'internal_error',
+			requestId: 'a70cce41190f55b5',
+		},
+	)
+
+	// 503 after promotion with intended commit live -> non-failure partial state.
+	const liveAfter503 = await reconcilePublishRunFailure({
+		error: err503,
+		workflowId: 'wf-live',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		readPackageState: async () => ({
+			published_commit: intended,
+			serving_commit: intended,
+		}),
+	})
+	assert.equal(liveAfter503?.status, 'published')
+	assert.equal(liveAfter503?.partial_follow_up, true)
+	assert.equal(liveAfter503?.published_commit, intended)
+	assert.equal(liveAfter503?.serving_commit, intended)
+	assert.match(String(liveAfter503?.message), /published and serving/)
+	assert.match(String(liveAfter503?.message), /No retry is needed/)
+
+	// 503 when intended commit is NOT live yet -> uncertain with read-only check advice.
+	const uncertain = await reconcilePublishRunFailure({
+		error: err503,
+		workflowId: 'wf-uncertain',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		readPackageState: async () => ({
+			published_commit: previous,
+			serving_commit: previous,
+		}),
+	})
+	assert.equal(uncertain?.status, 'uncertain')
+	assert.equal(uncertain?.published_commit, previous)
+	assert.equal(uncertain?.serving_commit, previous)
+	assert.match(String(uncertain?.message), /packageRunResult/)
+	assert.match(String(uncertain?.message), /packageGet/)
+
+	// Failed workflow before promotion -> real failure.
+	const failedBeforePromotion = await reconcilePublishRunFailure({
+		error: new PackageRunFailedError({
+			workflowId: 'wf-fail',
+			status: 'errored',
+			reason: 'Kody storage was briefly unavailable.',
+		}),
+		workflowId: 'wf-fail',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		readPackageState: async () => ({
+			published_commit: previous,
+			serving_commit: previous,
+		}),
+	})
+	assert.equal(failedBeforePromotion?.status, 'failed')
+
+	// Non-transient error -> null (rethrow).
+	const cancelled = await reconcilePublishRunFailure({
+		error: new PackageRunCancelledError('wf-cancel'),
+		workflowId: 'wf-cancel',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		readPackageState: async () => ({
+			published_commit: intended,
+			serving_commit: intended,
+		}),
+	})
+	assert.equal(cancelled, null)
 })

@@ -6,6 +6,7 @@ import { sourceSizes, checkSizeAdvice } from './publish-assets.js'
  */
 import {
 	callOpenApiOperation,
+	OpenApiError,
 	openApiRequest,
 	type OpenApiClientInput,
 } from './open-api-client.js'
@@ -122,8 +123,42 @@ async function sleep(ms: number, signal: AbortSignal | undefined) {
 	})
 }
 
+const maxTransientPollFailures = 6
+
+export function isTransientPollError(error: unknown): boolean {
+	if (error instanceof OpenApiError) {
+		if (
+			error.status === 408 ||
+			error.status === 429 ||
+			(error.status !== null && error.status >= 500)
+		) {
+			return true
+		}
+		return error.status === null && error.sent !== undefined
+	}
+	return false
+}
+
+function transientPollRetryDelayMs(
+	error: unknown,
+	failures: number,
+	pollMs: number | undefined,
+): number {
+	const baseMs = pollMs ?? 1_500
+	const backoffMs = Math.min(15_000, baseMs * 2 ** (failures - 1))
+	if (pollMs !== undefined) return backoffMs
+	const retryAfterMs =
+		error instanceof OpenApiError &&
+		typeof error.retryAfterSeconds === 'number' &&
+		error.retryAfterSeconds > 0
+			? Math.min(30_000, error.retryAfterSeconds * 1_000)
+			: 0
+	return Math.max(backoffMs, retryAfterMs)
+}
+
 /**
  * Poll `packageRunResult` until the run stores its result, and return it.
+ * Retries transient HTTP 5xx/408/429 and network errors on the read-only poll.
  * Rejects with {@link PackageRunFailedError} when the run ended without one.
  */
 export async function followPackageRun(
@@ -131,6 +166,7 @@ export async function followPackageRun(
 ): Promise<Record<string, unknown>> {
 	const { workflowId, onProgress, signal, pollMs, ...client } = input
 	let lastProgress = ''
+	let consecutivePollFailures = 0
 	for (;;) {
 		if (signal?.aborted) {
 			const cancelled = await callOpenApiOperation({
@@ -145,13 +181,49 @@ export async function followPackageRun(
 		}
 		// One read under `package:read`: the run's status and progress, and its
 		// stored result once there is one.
-		const run = asRecord(
-			await callOpenApiOperation({
-				...client,
-				operationId: 'packageRunResult',
-				params: { workflow_id: workflowId },
-			}),
-		)
+		let run: Record<string, unknown> | null
+		try {
+			run = asRecord(
+				await callOpenApiOperation({
+					...client,
+					operationId: 'packageRunResult',
+					params: { workflow_id: workflowId },
+					...(signal ? { signal } : {}),
+				}),
+			)
+			consecutivePollFailures = 0
+		} catch (error) {
+			if (signal?.aborted) continue
+			if (
+				!isTransientPollError(error) ||
+				consecutivePollFailures >= maxTransientPollFailures
+			) {
+				throw error
+			}
+			consecutivePollFailures += 1
+			const statusLabel =
+				error instanceof OpenApiError && error.status !== null
+					? `HTTP ${error.status}`
+					: 'network error'
+			const reqIdSuffix =
+				error instanceof OpenApiError && error.requestId
+					? `, request id ${error.requestId}`
+					: ''
+			const retryProgress: PackageRunProgress = {
+				phase: 'poll_retry',
+				message: `Transient error polling run ${workflowId} (${statusLabel}${reqIdSuffix}); retrying (${consecutivePollFailures}/${maxTransientPollFailures})...`,
+			}
+			const key = JSON.stringify(retryProgress)
+			if (key !== lastProgress) {
+				lastProgress = key
+				onProgress?.(retryProgress)
+			}
+			await sleep(
+				transientPollRetryDelayMs(error, consecutivePollFailures, pollMs),
+				signal,
+			)
+			continue
+		}
 		const progress = readProgress(run?.progress)
 		if (progress) {
 			const key = JSON.stringify(progress)
@@ -192,6 +264,99 @@ export async function followPackageRun(
 			})
 		}
 		await sleep(pollMs ?? 1_500, signal)
+	}
+}
+
+export type PackageLiveCommits = {
+	published_commit: string | null
+	serving_commit: string | null
+}
+
+/**
+ * Reconcile a publish run error after `packagePublishExternalPush` already
+ * dispatched a workflow. When a read-only status check confirms the intended
+ * commit is already published and serving, report a non-failure partial-state
+ * result instead of telling the caller to retry an already completed write.
+ * Returns null for errors that should be rethrown (cancellation, auth/4xx).
+ */
+export async function reconcilePublishRunFailure(input: {
+	error: unknown
+	workflowId: string
+	packageId: string | null
+	intendedCommit: string | null
+	readPackageState: (packageId: string) => Promise<PackageLiveCommits | null>
+}): Promise<Record<string, unknown> | null> {
+	const readState = async () =>
+		input.packageId
+			? await input.readPackageState(input.packageId).catch(() => null)
+			: null
+
+	if (input.error instanceof PackageRunFailedError) {
+		if (input.packageId && input.intendedCommit) {
+			const pkg = await readState()
+			if (
+				pkg &&
+				pkg.published_commit === input.intendedCommit &&
+				pkg.serving_commit === input.intendedCommit
+			) {
+				return {
+					status: 'published',
+					published_commit: input.intendedCommit,
+					serving_commit: input.intendedCommit,
+					workflow_id: input.workflowId,
+					partial_follow_up: true,
+					follow_up_error: input.error.reason,
+					message: `Commit ${input.intendedCommit.slice(0, 12)} is published and serving, but workflow ${input.workflowId} reported an error during follow-up (${input.error.reason}). No retry is needed.`,
+				}
+			}
+		}
+		return {
+			status: 'failed',
+			workflow_id: input.error.workflowId,
+			run_status: input.error.runStatus,
+			message: input.error.reason,
+			retryable: input.error.retryHint !== null,
+			retry_hint: input.error.retryHint,
+		}
+	}
+
+	if (!isTransientPollError(input.error)) return null
+
+	const errorDetail =
+		input.error instanceof Error ? input.error.message : String(input.error)
+	const pkg = await readState()
+	if (
+		input.intendedCommit &&
+		pkg &&
+		pkg.published_commit === input.intendedCommit &&
+		pkg.serving_commit === input.intendedCommit
+	) {
+		return {
+			status: 'published',
+			published_commit: input.intendedCommit,
+			serving_commit: input.intendedCommit,
+			workflow_id: input.workflowId,
+			partial_follow_up: true,
+			follow_up_error: errorDetail,
+			message: `Commit ${input.intendedCommit.slice(0, 12)} is published and serving, but polling workflow ${input.workflowId} did not finish (${errorDetail}). No retry is needed.`,
+		}
+	}
+
+	const stateNote = pkg
+		? ` Current package state: published_commit=${pkg.published_commit ?? 'none'}, serving_commit=${pkg.serving_commit ?? 'none'}.`
+		: ''
+	return {
+		status: 'uncertain',
+		workflow_id: input.workflowId,
+		...(input.intendedCommit ? { intended_commit: input.intendedCommit } : {}),
+		...(pkg
+			? {
+					published_commit: pkg.published_commit,
+					serving_commit: pkg.serving_commit,
+				}
+			: {}),
+		error: errorDetail,
+		message: `Publish workflow ${input.workflowId} was dispatched, but Kody could not confirm the final result (${errorDetail}).${stateNote} Run a read-only status check with \`kody api packageRunResult --params '{"workflow_id":"${input.workflowId}"}'\` or \`packageGet\` before retrying.`,
 	}
 }
 
