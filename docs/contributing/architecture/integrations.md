@@ -153,8 +153,9 @@ the same credential ID and grant version or requires the name to remain unused
 for a new connection.
 
 Older browser tabs can use separate exchange and save requests only for
-published apps. Both requests check workspace permission. A preview requires the
-combined callback. Reload the page and restart sign-in if prompted.
+published apps without exact scope checks. Both requests check workspace
+permission. Previews and exact scope checks require the combined callback.
+Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -165,6 +166,23 @@ them. A supplied object replaces all options. If a concurrent edit changes the
 registration during a save, reload its settings before retrying. The following
 settings are independent.
 
+- `requireExactScopes: true` requires PKCE, a nonempty list of individual
+  allowed scope names and a registration with no existing connections when
+  turning the check on or off or replacing the client ID or OAuth endpoints on
+  an exact registration. Kody rechecks the source registration at the write,
+  including during a rename. Use a dedicated client whose token endpoint reports
+  a top-level access token and a space-delimited `scope` field for that token.
+  Kody rejects duplicate, omitted, ambiguous, missing or additional permissions
+  on sign-in. Order may differ. The device flow is unavailable on this client. A
+  reconnect cannot inherit a previous refresh token on this path. Before using
+  the access token, Kody reads the saved grant and current registration with its
+  ciphertext. A change to the requested permissions or removal of an allowed
+  permission requires fresh consent. A renewal can omit `scope` only when its
+  stored token-response grant still matches the requested and allowed
+  permissions. A reported change stops renewal before token replacement. Kody
+  does not revoke the provider's grant on rejection. This checks the grant at
+  sign-in and renewal. Packages still need appropriate host and operation
+  limits.
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
   selects body authentication. For HTTP Basic with JSON use `basic-json`.

@@ -310,6 +310,20 @@ is the Deploy **run id** plus the version ids it uploaded.
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
 
+### Exact OAuth permissions
+
+Before rolling back any Worker to a version without exact scope checks, inspect
+all registrations with `adminPlatformOauthAppList`, including disabled apps and
+drafts. If any registration uses `tokenOptions.requireExactScopes`, keep a
+version that enforces it and use [Path B](#4-path-b--forward-fix-via-main).
+Older code can ignore the setting and use a saved grant without checking it.
+Disabling sign-in alone leaves existing credentials in place.
+
+To retire the feature, disable the affected registrations, stop in-flight
+sign-ins and renewals, and coordinate revocation and removal of every affected
+connection with its owner. Confirm there are no remaining grants or pending
+callbacks before removing the setting. Check again before rollback.
+
 ### OAuth delivery and scope reports
 
 An approved device poll confirms the save. Package delivery can still be

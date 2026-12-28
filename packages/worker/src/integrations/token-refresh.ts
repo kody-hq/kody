@@ -26,6 +26,10 @@ import { tokenResponseGrant } from './granted-scopes.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
 import {
+	platformScopeGrantMatches,
+	scopeGrantRefusal,
+} from './platform-scope-check.ts'
+import {
 	readOAuthTransferTokens,
 	readPendingOAuthSource,
 	syncPendingOAuthAccess,
@@ -493,6 +497,21 @@ async function refreshIntegrationTokensOrThrow(
 			...options,
 			integration,
 		})
+	if (
+		joined.lane === 'platform' &&
+		joined.app.tokenOptions?.requireExactScopes &&
+		(!joined.app.enabled ||
+			!connection.scopes.every((scope) =>
+				joined.app.allowedScopes.includes(scope),
+			) ||
+			!platformScopeGrantMatches({
+				requested: connection.scopes,
+				payload: {},
+				renewal: connection.grantedScopes ?? null,
+			}))
+	) {
+		throw fail(scopeGrantRefusal, { reason: 'provider_rejected' })
+	}
 	const clientId = app.clientId.trim()
 	if (!clientId) {
 		throw fail(
@@ -750,6 +769,7 @@ async function exchangeRefreshTokenWithLease({
 					env: input.env,
 					slug: joined.app.slug,
 					expectedApp: joined.app,
+					renewalScopes: connection.scopes,
 				})
 				break
 			}
@@ -879,6 +899,18 @@ async function exchangeRefreshTokenWithLease({
 			`Token refresh for integration "${connection.name}" did not return an access_token. Reconnect at ${reconnectPath}.`,
 			{ reason: 'provider_rejected' },
 		)
+	}
+
+	if (
+		joined.lane === 'platform' &&
+		joined.app.tokenOptions?.requireExactScopes &&
+		!platformScopeGrantMatches({
+			requested: connection.scopes,
+			payload,
+			renewal: connection.grantedScopes ?? null,
+		})
+	) {
+		throw fail(scopeGrantRefusal, { reason: 'provider_rejected' })
 	}
 
 	// Refresh-token-before-access-token stays load-bearing for rotating

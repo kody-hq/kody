@@ -770,6 +770,14 @@ function signInChangesApp(app: SignInApp | undefined) {
 	return oauthAppAuditShape(previous) !== oauthAppAuditShape(next)
 }
 
+// An ordinary settings save may finish after a new exact grant took the
+// name. Verify the app again at the write, even outside the sign-in batch.
+// A damaged policy cannot authorize a change of client.
+const exactGrantSql = `CASE
+ WHEN app.token_options_json IS NULL THEN 0
+ WHEN json_valid(app.token_options_json) THEN json_extract(app.token_options_json, '$.requireExactScopes') = 1
+ ELSE 1 END`
+
 export async function upsertIntegrationConnection(input: {
 	db: D1Database
 	row: Omit<UserIntegrationRow, 'id' | 'created_at' | 'updated_at'> & {
@@ -856,6 +864,11 @@ export async function upsertIntegrationConnection(input: {
 				token_refreshed_at = excluded.token_refreshed_at,
 				updated_at = excluded.updated_at
 			WHERE user_integrations.member_connection = excluded.member_connection
+				AND (user_integrations.platform_app_slug IS excluded.platform_app_slug OR NOT EXISTS (
+					SELECT 1 FROM platform_oauth_apps AS app
+					WHERE app.slug IN (user_integrations.platform_app_slug, excluded.platform_app_slug)
+					AND ${exactGrantSql}
+				))
 				AND (?16 IS NULL OR (
 					user_integrations.platform_app_slug = excluded.platform_app_slug
 					AND user_integrations.app_slug IS NULL
@@ -1511,9 +1524,19 @@ function integrationCredentialStatement(
 	// Stamp connected_at on first successful token write (user-lane OAuth
 	// connect used to leave it null). COALESCE keeps the original connect
 	// time across refreshes and reconnect token rotates.
+	// Some providers omit the refresh token on subsequent consent. A new
+	// exact grant must never inherit one from another account or scope set.
+	// Keep this decision in the same write as the new access token. An
+	// ordinary renewal still retains the refresh token unless it rotates.
 	const priorRefresh = input.resetRefreshToken
 		? 'NULL'
-		: 'refresh_token_encrypted'
+		: input.refreshLeaseId === undefined && input.refreshTokenEncrypted === null
+			? `CASE WHEN EXISTS (
+			SELECT 1 FROM platform_oauth_apps AS app
+			WHERE app.slug = user_integrations.platform_app_slug
+				AND ${exactGrantSql}
+		) THEN NULL ELSE refresh_token_encrypted END`
+			: 'refresh_token_encrypted'
 	return input.db
 		.prepare(
 			`UPDATE user_integrations
@@ -1586,6 +1609,8 @@ function clearIntegrationRefreshTokenStatement(input: {
 				oauth_grant_version = oauth_grant_version + 1,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+				AND NOT EXISTS (SELECT 1 FROM platform_oauth_apps AS app
+					WHERE app.slug = user_integrations.platform_app_slug AND ${exactGrantSql})
 				${input.afterAppWrite ? 'AND changes() > 0' : ''}`,
 		)
 		.bind(new Date().toISOString(), input.userId, input.name)

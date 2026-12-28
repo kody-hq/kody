@@ -57,6 +57,110 @@ const baseGithubApp = {
 	requiredHosts: ['api.github.com', 'github.com'],
 }
 
+test('exact scopes require PKCE and a dedicated registration with explicit permissions', async () => {
+	const { upsert, connect } = createHarness()
+	const exact = {
+		...baseGithubApp,
+		usePkce: true,
+		tokenOptions: { requireExactScopes: true },
+	}
+	for (const app of [
+		{ ...exact, usePkce: false },
+		{ ...exact, flow: 'device' as const },
+		{ ...exact, defaultScopes: [], allowedScopes: [] },
+		{ ...exact, allowedScopes: ['read,write'] },
+		{ ...exact, allowedScopes: ['read write'] },
+	])
+		await expect(upsert(app)).rejects.toBeInstanceOf(
+			PlatformOauthAppValidationError,
+		)
+	expect(await upsert(exact)).toMatchObject({
+		tokenOptions: exact.tokenOptions,
+	})
+	connect('already-connected', exact.slug)
+	for (const edit of [
+		{ clientId: 'second-client' },
+		{ tokenUrl: 'https://github.com/token2' },
+		{ authorizeUrl: 'https://github.com/connect2' },
+	])
+		await expect(upsert({ ...exact, ...edit })).rejects.toThrow(/fresh consent/)
+	expect(await upsert({ ...coreGithubApp, label: 'Renamed' })).toMatchObject({
+		tokenOptions: exact.tokenOptions,
+	})
+	const legacy = { ...baseGithubApp, slug: 'legacy' }
+	await upsert(legacy)
+	connect('existing', legacy.slug)
+	await expect(upsert({ ...exact, slug: legacy.slug })).rejects.toThrow(
+		/fresh consent/,
+	)
+	await expect(
+		upsert({ ...coreGithubApp, tokenOptions: null }),
+	).rejects.toThrow(/fresh consent/)
+})
+
+test('unsupported token options stop new sign-ins and secret lookup while leaving the app available for repair', async () => {
+	const { db, sqlite, upsert, readSecret } = createHarness()
+	const { slug } = await upsert({ ...baseGithubApp, visibility: 'published' })
+	sqlite.exec(
+		`UPDATE platform_oauth_apps SET token_options_json='{"futureOption":true}'`,
+	)
+	expect(await getConnectablePlatformOauthApp({ db, slug })).toBeNull()
+	expect(await readSecret()).toBeNull()
+	expect(
+		await getPlatformOauthAppBySlug({ db, slug, includeDisabled: true }),
+	).toMatchObject({ slug })
+	await upsert({ ...baseGithubApp, tokenOptions: null })
+	expect(await readSecret()).toBe(githubSecret)
+})
+
+test('renewal rechecks current permissions at secret lookup while revocation remains possible', async () => {
+	const { db, env, upsert } = createHarness()
+	const app = await upsert({
+		...baseGithubApp,
+		usePkce: true,
+		tokenOptions: { requireExactScopes: true },
+	})
+	const lookup = { db, env, slug: app.slug, expectedApp: app }
+	const renewal = () =>
+		getPlatformOauthAppClientSecret({ ...lookup, renewalScopes: ['gist'] })
+	expect(await renewal()).toBe(githubSecret)
+	await upsert({ ...coreGithubApp, allowedScopes: ['read:user'] })
+	expect(await renewal()).toBeNull()
+	await upsert({ ...baseGithubApp, enabled: false })
+	expect(await renewal()).toBeNull()
+	expect(await getPlatformOauthAppClientSecret(lookup)).toBe(githubSecret)
+})
+
+test('changing the exact grant requirement checks the original registration through rename and upload', async () => {
+	const { db, env, upsert, connect } = createHarness()
+	await upsert(baseGithubApp)
+	const slug = baseGithubApp.slug
+	const newSlug = 'dedicated'
+	const edit = {
+		...baseGithubApp,
+		slug: newSlug,
+		usePkce: true,
+		tokenOptions: { requireExactScopes: true },
+	}
+	const rename = () =>
+		renamePlatformOauthApp({
+			db,
+			env,
+			slug,
+			newSlug,
+			edit,
+			prepareLogo: async () => {
+				connect('during-upload', slug)
+				return { logoKey: null, logoContentType: null }
+			},
+		})
+	await expect(rename()).rejects.toThrow(/changed while saving/)
+	await expect(rename()).rejects.toThrow(/fresh consent/)
+	const apps = await listPlatformOauthApps({ db, includeDisabled: true })
+	expect(apps.map((app) => app.slug)).toEqual([slug])
+	expect(apps[0]?.tokenOptions).toBeNull()
+})
+
 test('a private preview accepts explicit sign-in in one org and never changes discovery', async () => {
 	const { sqlite, db, upsert, env } = createHarness()
 	sqlite.exec(

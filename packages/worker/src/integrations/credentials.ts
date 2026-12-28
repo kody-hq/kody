@@ -46,6 +46,7 @@ import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import { readIntegrationAccessGrant } from './access-grant.ts'
 import type { JoinedIntegration } from './types.ts'
 import {
 	revokePlatformToken,
@@ -307,7 +308,7 @@ export async function resolveIntegrationAccessToken(input: {
 	userId: OwnerId
 	name: string
 }): Promise<IntegrationAccessToken | null> {
-	const ciphertexts = await getIntegrationCredentialCiphertexts({
+	const ciphertexts = await readIntegrationAccessGrant({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,

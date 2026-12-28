@@ -37,6 +37,7 @@ import {
 import {
 	compareRequestedAndGrantedScopes,
 	readGrantedScopes,
+	tokenResponseGrant,
 	type GrantedScopesSource,
 } from '#worker/integrations/granted-scopes.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -45,6 +46,10 @@ import {
 	type ConnectionSignIn,
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
+import {
+	platformScopeGrantMatches,
+	scopeGrantRefusal,
+} from './platform-scope-check.ts'
 import {
 	persistIntegrationTokens,
 	requireIntegrationConnectTarget,
@@ -133,6 +138,8 @@ export async function persistConnectedGrant(input: {
 	refreshToken: string | null
 	tokenRecord: Record<string, unknown>
 	requestedScopes: Array<string>
+	/** The exact policy requires a verified server token response as its authority. */
+	requireExactScopes?: boolean
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
 	connectTarget?: IntegrationConnectTarget | null
@@ -146,12 +153,14 @@ export async function persistConnectedGrant(input: {
 				? await readIntegrationConnectTarget({ db: env.APP_DB, userId, name })
 				: await requireIntegrationConnectTarget(input)
 	const provider = input.app.provider ?? connectTarget?.provider ?? null
-	const granted = await readGrantedScopes({
-		app: { provider, tokenUrl: input.app.tokenUrl },
-		accessToken: input.accessToken,
-		tokenRecord: input.tokenRecord,
-		fetchImpl: input.fetchImpl,
-	})
+	const granted = input.requireExactScopes
+		? tokenResponseGrant(input.tokenRecord.scope)
+		: await readGrantedScopes({
+				app: { provider, tokenUrl: input.app.tokenUrl },
+				accessToken: input.accessToken,
+				tokenRecord: input.tokenRecord,
+				fetchImpl: input.fetchImpl,
+			})
 	await persistIntegrationTokens({
 		env,
 		userId,
@@ -193,6 +202,17 @@ export async function persistConnectOauthTokens(
 	// Scope validation must precede token persistence: a rejected scope set
 	// must not leave orphan token rows behind.
 	if (input.platformApp) {
+		if (
+			input.platformApp.tokenOptions?.requireExactScopes &&
+			(input.flow !== 'confidential' ||
+				input.connectTarget === undefined ||
+				!platformScopeGrantMatches({
+					requested: input.scopes,
+					payload: input.tokenRecord,
+				}))
+		) {
+			return { ok: false, error: scopeGrantRefusal, status: 400 }
+		}
 		try {
 			assertScopesAllowedForPlatformApp(input.platformApp, input.scopes)
 		} catch (error) {
@@ -238,6 +258,7 @@ export async function persistConnectOauthTokens(
 		refreshToken,
 		tokenRecord: input.tokenRecord,
 		requestedScopes: input.scopes,
+		requireExactScopes: input.platformApp?.tokenOptions?.requireExactScopes,
 		audit,
 		connectTarget:
 			input.connectTarget === undefined ? reuse?.target : input.connectTarget,

@@ -30,6 +30,12 @@ moment and check again. Review the current connection before starting over. If
 you granted access but Kody couldn't save the connection, remove any unused
 approval in the provider's connected apps settings.
 
+Some built-ins require the provider to confirm exactly the permissions you
+selected. If Kody cannot verify that grant, it stops before saving the new
+tokens. Check the account and the access shown in the provider's connected apps
+settings before you try again. The provider may still have approved access.
+Removing that approval can affect other connections.
+
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
 disconnect**. Some built-in apps also
