@@ -120,19 +120,13 @@ afterAll(() => {
 	network.close()
 })
 
-function createEnv(options: { flagEnabled?: boolean } = {}) {
+function createEnv() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
 	sqlite.exec(`
 		INSERT INTO users (id, username, email, stable_user_id, password_hash)
 		VALUES (1, 'one', 'one@example.com', '${stableUserId}', 'x');
 	`)
-	if (options.flagEnabled ?? true) {
-		sqlite.exec(`
-			INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-			VALUES ('mcp-events-extension', 1, 1);
-		`)
-	}
 	const env = {
 		APP_DB: createD1FromSqlite(sqlite),
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
@@ -379,7 +373,7 @@ function grantTeamPackageRead(
 	return id
 }
 
-test('team fan-out delivers a private package only to current members with read access and the flag in that org', async () => {
+test('team fan-out delivers a private package only to current members with read access, ignoring a stale off override', async () => {
 	const { sqlite, env } = createEnv()
 	const orgId = ownerIdFromStored('team-events')
 	const otherOrgId = ownerIdFromStored('team-other')
@@ -398,10 +392,6 @@ test('team fan-out delivers a private package only to current members with read 
 	seedTeam(sqlite, orgId, people, packageId)
 	seedTeam(sqlite, otherOrgId, [read], 'other-source')
 	sqlite
-		.prepare(`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
-		VALUES ('mcp-events-extension', ?, 1), ('mcp-events-extension', ?, 1)`)
-		.run(orgId, otherOrgId)
-	sqlite
 		.prepare(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
 		SELECT 'mcp-events-extension', id, 0 FROM users WHERE stable_user_id = ?`)
 		.run(flagOff)
@@ -411,7 +401,7 @@ test('team fan-out delivers a private package only to current members with read 
 	grantTeamPackageRead(sqlite, otherOrgId, 'other-source', read)
 
 	const callbackUrl = 'https://hooks.example.com/ok'
-	const [readerId] = await Promise.all(
+	const [readerId, , , staleOverrideId] = await Promise.all(
 		people.map((userId) =>
 			subscribe(env, { callbackUrl, userId, teamOrgId: orgId }),
 		),
@@ -436,19 +426,19 @@ test('team fan-out delivers a private package only to current members with read 
 		})
 
 	await expect(emit(orgId, packageId)).resolves.toMatchObject({
-		delivered: 1,
-		denied: 2,
+		delivered: 2,
+		denied: 1,
 	})
-	expect(received.map((item) => item.headers['x-mcp-subscription-id'])).toEqual(
-		[readerId],
-	)
+	expect(
+		received.map((item) => item.headers['x-mcp-subscription-id']).sort(),
+	).toEqual([readerId, staleOverrideId].sort())
 	await expect(emit(otherOrgId, 'other-source')).resolves.toMatchObject({
 		delivered: 1,
 		denied: 0,
 	})
-	expect(received.map((item) => item.headers['x-mcp-subscription-id'])).toEqual(
-		[readerId, otherId],
-	)
+	expect(
+		received.map((item) => item.headers['x-mcp-subscription-id']).sort(),
+	).toEqual([readerId, staleOverrideId, otherId].sort())
 
 	await env.APP_DB.batch([
 		env.APP_DB.prepare(`UPDATE grants SET deleted_at = ? WHERE id = ?`).bind(
@@ -460,10 +450,10 @@ test('team fan-out delivers a private package only to current members with read 
 		).bind(orgId),
 	])
 	await expect(emit(orgId, packageId)).resolves.toMatchObject({
-		delivered: 0,
-		denied: 3,
+		delivered: 1,
+		denied: 2,
 	})
-	expect(received).toHaveLength(2)
+	expect(received).toHaveLength(4)
 })
 
 test('team fan-out skips subscriptions removed during authorization', async () => {
@@ -489,7 +479,7 @@ test('team fan-out skips subscriptions removed during authorization', async () =
 		...db,
 		batch: db.batch.bind(db),
 		prepare(query: string) {
-			if (query.includes('FROM feature_flag_user_overrides')) {
+			if (query.includes('FROM all_grants')) {
 				sqlite
 					.prepare('DELETE FROM mcp_event_subscriptions WHERE id = ?')
 					.run(removed)
@@ -580,7 +570,7 @@ test('queue redelivery re-sends with the same webhook-id for receiver dedupe', a
 	expect(ids[2]).not.toBe(ids[0])
 })
 
-test('fan-out is a no-op without mcp: true, without subscriptions, or with the flag off', async () => {
+test('fan-out is a no-op without mcp: true, without subscriptions, or after they expire', async () => {
 	const { env } = createEnv()
 	await expect(
 		fanOutPackageEventToMcpSubscriptions({
@@ -598,22 +588,6 @@ test('fan-out is a no-op without mcp: true, without subscriptions, or with the f
 			now,
 		}),
 	).resolves.toMatchObject({ status: 'no_subscriptions' })
-
-	const flagOff = createEnv({ flagEnabled: false }).env
-	await subscribe(flagOff, { callbackUrl: 'https://hooks.example.com/ok' })
-	await expect(
-		fanOutPackageEventToMcpSubscriptions({
-			env: flagOff,
-			baseUrl,
-			message: message(),
-			now,
-		}),
-	).resolves.toEqual({
-		status: 'skipped_flag_off',
-		delivered: 0,
-		failed: 0,
-		denied: 0,
-	})
 
 	const expiredEnv = createEnv().env
 	await subscribe(expiredEnv, { callbackUrl: 'https://hooks.example.com/ok' })

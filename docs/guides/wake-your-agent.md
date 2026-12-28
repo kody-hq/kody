@@ -114,7 +114,7 @@ tagged message, or mail a host that wakes on email. See
 
 ## Where to go next
 
-- [MCP Events](./mcp-events.md): flag, topic opt-in, delivery.
+- [MCP Events](./mcp-events.md): topic opt-in and delivery.
 - [Package subscriptions](./package-subscriptions.md): every Kody topic.
 - [Credentials](./credentials.md#url): URL and Key credentials.
 - [Agent inbox](./agent-inbox.md): email triggers.

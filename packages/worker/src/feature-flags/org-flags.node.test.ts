@@ -295,27 +295,27 @@ test('org on beats rollout 0 and the experiments audience gate', async () => {
 	const { orgId } = insertTeamOrg('org-alpha', 'alpha')
 	addMember(orgId, member.stableUserId)
 	await setFeatureFlagGlobalState(db, {
-		key: 'mcp-events-extension',
+		key: 'files-workspace',
 		enabled: true,
 		rolloutPercent: 0,
 		audience: 'experiments_opt_in',
 		updatedBy: admin.id,
 	})
 	await setFeatureFlagOrgOverride(db, {
-		key: 'mcp-events-extension',
+		key: 'files-workspace',
 		orgId,
 		enabled: true,
 		updatedByStableUserId: null,
 	})
 
 	await expect(
-		evaluateFeatureFlag(db, 'mcp-events-extension', member.id, { orgId }),
+		evaluateFeatureFlag(db, 'files-workspace', member.id, { orgId }),
 	).resolves.toEqual({ enabled: true, source: 'org' })
 	await expect(
-		evaluateFeatureFlag(db, 'mcp-events-extension', nonMember.id, { orgId }),
+		evaluateFeatureFlag(db, 'files-workspace', nonMember.id, { orgId }),
 	).resolves.toMatchObject({ enabled: false })
 	await expect(
-		evaluateFeatureFlag(db, 'mcp-events-extension', member.id),
+		evaluateFeatureFlag(db, 'files-workspace', member.id),
 	).resolves.toMatchObject({ enabled: false })
 })
 

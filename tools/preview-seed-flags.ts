@@ -59,7 +59,7 @@ export class PreviewSeedFlagError extends Error {
 
 /**
  * Flags to pass to `seed-test-data.ts --enable-flag` from PR labels such as
- * `preview-flag:mcp-events-extension`. Unrelated labels are ignored. A
+ * `preview-flag:mcp-tasks`. Unrelated labels are ignored. A
  * `preview-flag:` label whose key is missing from the committed allowlist is
  * skipped with a warning (never enabled), so a label added before its
  * allowlist edit is pushed does not fail the whole preview deploy.

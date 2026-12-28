@@ -72,10 +72,14 @@ test('Files and MCP Tasks are in the self-serve catalog', () => {
 })
 
 test('promoted flags are not registered or listed as experiments', () => {
-	for (const key of ['execution-contexts', 'publish-offload']) {
+	for (const [key, id] of [
+		['execution-contexts', 'execution-contexts'],
+		['publish-offload', 'publish-offload'],
+		['mcp-events-extension', 'mcp-events'],
+	]) {
 		expect(featureFlagDefinitions.some((flag) => flag.key === key)).toBe(false)
 		expect(
-			selfServeExperiments.some((experiment) => experiment.id === key),
+			selfServeExperiments.some((experiment) => experiment.id === id),
 		).toBe(false)
 	}
 })

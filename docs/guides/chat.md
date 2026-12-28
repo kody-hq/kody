@@ -140,8 +140,8 @@ The agent checks whether its host supports
 [MCP Events](./mcp-events.md#kody-chat). If so, it uses the host's controls to
 subscribe to `chat.mention` for this room. For example, a ChatGPT plugin may
 offer `subscribe_to_events`. The host handles the callback and signing secret.
-Enable Chat and MCP Events. On the OAuth approval page, select the room's
-workspace and choose the bot's profile under **Connect as**. Grant
+Enable Chat. On the OAuth approval page, select the room's workspace and choose
+the bot's profile under **Connect as**. Grant
 [`chat:read` and `chat:events` in the same room](../../packages/worker/src/chat/notice-audience.node.test.ts).
 For spoken callouts, also grant `chat:read_stream` in that room.
 `chat:subscribe` only controls personal notifications. If mentions are missing

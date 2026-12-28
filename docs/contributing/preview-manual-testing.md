@@ -185,10 +185,10 @@ kody-bot through the `@kentcdodds/github` Kody package.
 
 On a requested preview, experimenter flags stay off until a PR adds a
 `preview-flag:<key>` label whose key is in
-`tools/preview-seed-flag-allowlist.ts` (for example, `mcp-events-extension`),
-then 🔎 Preview runs (push, ready for review, label change, or re-run). Unknown
-keys fail the seed step; `--enable-flag` with `--remote` refuses every wrangler
-env except `preview`. Label changes on closed PRs do not deploy.
+`tools/preview-seed-flag-allowlist.ts` (for example, `mcp-tasks`), then 🔎
+Preview runs (push, ready for review, label change, or re-run). Unknown keys
+fail the seed step; `--enable-flag` with `--remote` refuses every wrangler env
+except `preview`. Label changes on closed PRs do not deploy.
 
 - The label runs the matching `--enable-flag`, also for each
   `ec-e2e-<runner>@example.com` account
@@ -198,7 +198,7 @@ env except `preview`. Label changes on closed PRs do not deploy.
 ```bash
 node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" \
   --email me@kentcdodds.com --password ilikecode \
-  --enable-flag mcp-events-extension
+  --enable-flag mcp-tasks
 pnpm run control-kody browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 

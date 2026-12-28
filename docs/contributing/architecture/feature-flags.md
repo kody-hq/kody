@@ -213,29 +213,6 @@ flag off. An ordinary publish checks its bundles inside the rebuild, so its
 result has no `checks_bundle_ms`; that field appears only when the bundle check
 runs as its own phase.
 
-**`mcp-events-extension`** (default **off**,
-`defaultAudience: experiments_opt_in`;
-[ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),
-[ADR 0087](../decisions/0087-mcp-events-no-client-declaration.md)), webhook
-delivery only. On for an OAuth caller on the stateless lane: `server/discover`
-advertises `capabilities.events` and `events/list`, `events/subscribe`,
-`events/unsubscribe` answer, listing only `kody.emits` topics with `mcp: true`;
-clients declare nothing. Off or non-OAuth: nothing registered and existing
-subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
-(per-user override). Metric: `execute` event count, increase; exposures use
-`exposureRecording: mcp-events-clients` (written only by `registerMcpEvents`
-`events/*` handlers).
-
-- Hosts like Claude Code, Codex and Cursor never call `events/*`, so
-  `adminFeatureFlagList` adds `clientSupportReadout` from
-  `kody_mcp_protocol_events` (blob9 = client declared events): month-to-date
-  users split into `doesNotAdvertise`, `advertisesNotSubscribed` (declared or
-  called `events/*`, never subscribed) and `subscribed`, total and per client.
-- Ending criteria (#3686): judge adoption among advertising users
-  (`advertisesNotSubscribed + subscribed`) only. Remove if they stay below 10
-  for the window or almost none subscribe. Enable for members with
-  `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
-
 **`execute-warm-bundler-pool`** (default **off**). Hosted `execute` tries one of
 `executeBundlePoolSize` build instances per org for a module that imports a
 saved or npm package (`package-runtime/isolated-execute-bundle.ts`). New source
@@ -356,7 +333,6 @@ Current state cannot reconstruct past rollouts, so measured flags record
   caller resolver (on load, at most **once per 15 s TTL per isolate**; stateless
   `/mcp` requests in that window share one write). Lower counts are expected and
   more accurate. Kill switches and overrides can lag by the TTL.
-  `mcp-events-clients` flags write only on `events/*` calls.
 - Evaluation failures are not cached, fail closed without a write, and execute
   refuses before loading a worker with `Error('Feature flag evaluation failed')`
   (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.
