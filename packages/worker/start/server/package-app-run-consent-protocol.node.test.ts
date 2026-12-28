@@ -134,6 +134,35 @@ test('approval for a named app records that app, not the whole package', async (
 	expect(response.status).toBe(200)
 })
 
+test.each([
+	['publisher%2Flantern%40admin', 200],
+	// A resume for the default app, or for a sibling app, is not this app's.
+	['publisher%2Flantern', 404],
+	['publisher%2Flantern%40board', 404],
+])(
+	'a named app resumes only its own authorization (%s)',
+	async (clientId, status) => {
+		using approve = vi.spyOn(runConsent, 'approvePackageAppRun')
+		const url = new URL('/oauth/package-app/run-as-me', origin)
+		url.searchParams.set('returnTo', '/@publisher/packages/lantern@admin/open')
+		url.searchParams.set(
+			'resume',
+			`/oauth/package-app/authorize?client_id=${clientId}`,
+		)
+
+		const response = await postPackageAppRunConsent({
+			request: new Request(url, {
+				method: 'POST',
+				headers: { Origin: origin },
+				body: new URLSearchParams({ ...identity, decision: 'approve' }),
+			}),
+		})
+
+		expect(response.status).toBe(status)
+		expect(approve).toHaveBeenCalledTimes(status === 200 ? 1 : 0)
+	},
+)
+
 test('decline reloads the confirmation with no approval, navigation to the app, or session cookie', async () => {
 	using writeLease = vi.spyOn(accountWrites, 'withAccountWriteLease')
 	using approve = vi.spyOn(runConsent, 'approvePackageAppRun')

@@ -455,6 +455,7 @@ async function handleCallback(input: { request: Request; env: Env; url: URL }) {
 			db: input.env.APP_DB,
 			ownerId: app.org.userId,
 			packageId: app.savedPackage.id,
+			appId: app.client.appId,
 			personId,
 		})) &&
 		(await viewerCanExecutePackageApp({

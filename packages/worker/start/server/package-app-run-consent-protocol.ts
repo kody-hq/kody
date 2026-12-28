@@ -99,7 +99,8 @@ export async function loadPackageAppRunConsentView(request: Request, env: Env) {
 		if (
 			!client ||
 			client.username !== target.username ||
-			client.kodyId !== target.kodyId
+			client.packageKodyId !== target.kodyId ||
+			packageAppStateId(client.appId) !== packageAppStateId(target.appId)
 		) {
 			return new Response(null, { status: 404, headers })
 		}

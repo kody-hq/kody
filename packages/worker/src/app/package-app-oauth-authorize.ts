@@ -972,7 +972,15 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		// OAuth (including device sign-in) can issue an app session. A visitor
 		// using OAuth solely for identity or optional scopes consents there.
 		const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-		const entry = new URL(buildPackageAppOpenPath(validated.client), baseUrl)
+		// `client.kodyId` is the auth slug (`leaf@app`); the path wants the leaf.
+		const entry = new URL(
+			buildPackageAppOpenPath({
+				username: validated.client.username,
+				kodyId: validated.client.packageKodyId,
+				appId: validated.client.appId,
+			}),
+			baseUrl,
+		)
 		const location = buildPackageAppRunConsentUrl(baseUrl, entry)
 		const resume = new URL(packageAppOauthPaths.authorize, baseUrl)
 		resume.search = new URLSearchParams(
