@@ -110,6 +110,14 @@ addressing spread over the package app OAuth, consent, hostname and Apps library
 modules. The origin worker serves the shell to MCP hosts and preview frames. The
 same dry run puts the platform and runtime entries about 37 KB above main each.
 
+The agent wiki (#7084) raises `originTotalServerBytes` to 38_360_000. Static
+measured 38_310_796 bytes across 2,163 modules, 10_796 bytes over the old
+ceiling. The same production check locally measured 38_322_180 bytes across
+2,163 modules. The six new guides add about 15 KB of source Markdown and are
+included once in the shared deferred guide catalog. The new ceiling leaves
+37_820 bytes of room against the local measurement. Startup entry limits stay
+the same.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
