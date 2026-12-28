@@ -354,21 +354,25 @@ function AppIcon({
 	launcher: AppLauncher
 }) {
 	const { slug, work, defaults } = launcher
+	const opensInBrowser = app.appHref && defaults.has(workspaceAppKey(app))
 	const mark = (
 		<>
 			<IdentityIconMark name={app.name} iconUrl={app.iconUrl} size="app" />
 			<span>
 				{app.name}
-				{app.appHref && defaults.has(workspaceAppKey(app))
-					? renderIcon('arrow-up-right', { title: 'Opens in browser' })
-					: null}
+				{opensInBrowser ? renderIcon('arrow-up-right') : null}
 			</span>
 		</>
 	)
 	return (
 		<li css={iconTileCss}>
 			{app.appHref ? (
-				<a href={app.appHref} {...launcher.link(app)} css={iconTileLinkCss}>
+				<a
+					href={app.appHref}
+					{...launcher.link(app)}
+					aria-description={opensInBrowser ? 'Opens in browser' : undefined}
+					css={iconTileLinkCss}
+				>
 					{mark}
 				</a>
 			) : app.canOpenDetail !== false ? (
