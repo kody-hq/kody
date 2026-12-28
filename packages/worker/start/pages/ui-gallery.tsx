@@ -83,6 +83,7 @@ import {
 	type WorkspaceSwitcherData,
 } from '../components/workspace-switcher.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
+import { workspaceStartPath } from '#universal/org-pages.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	gradePackageSecurityAuditCriteria,
@@ -724,6 +725,7 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="tile strip">
 					<div css={{ height: 300 }}>
 						<OrganizationRail
+							homeHref={workspaceStartPath(galleryWorkspace.username)}
 							data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
 						/>
 					</div>

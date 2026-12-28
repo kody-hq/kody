@@ -311,10 +311,12 @@ function rank(slugs: Array<string>, slug: string) {
 
 export function OrganizationRail({
 	data,
+	homeHref,
 	tucked,
 	tools,
 }: {
 	data: WorkspaceSwitcherData
+	homeHref: string
 	/** Search and the account menu, shown at the foot of the strip. */
 	tools?: ReactNode
 	/** On phones, slide the strip out of view: the page is a detail screen. */
@@ -374,7 +376,7 @@ export function OrganizationRail({
 		>
 			<BrandContextMenu>
 				<SiteLink
-					href="/"
+					href={homeHref}
 					aria-label="Kody home"
 					css={{
 						display: 'grid',

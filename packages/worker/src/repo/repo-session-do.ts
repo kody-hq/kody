@@ -302,6 +302,7 @@ import {
 	isGitObjectNotFoundError,
 } from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
+import { stageWorkspaceChanges } from './stage-workspace-changes.ts'
 import {
 	isTransientArtifactsGitError,
 	runArtifactsGitWithRetry,
@@ -1056,25 +1057,16 @@ class RepoSessionBase extends DurableObject<Env> {
 		options?: { replaceHistory?: boolean },
 	) {
 		const replaceHistory = options?.replaceHistory === true
-		const statusEntries = await (
-			await this.ensureGit()
-		).status({
+		const { git } = await loadIsomorphicGit()
+		const hasChanges = await stageWorkspaceChanges({
+			git,
+			fileSystem: this.fileSystem,
 			dir: repoSessionWorkspacePrefix,
 		})
-		const hasChanges = statusEntries.some(
-			(entry) => entry.status !== 'unmodified',
-		)
 		if (!hasChanges && !replaceHistory) {
 			return this.getHeadCommit()
 		}
-		await (
-			await this.ensureGit()
-		).add({
-			dir: repoSessionWorkspacePrefix,
-			filepath: '.',
-		})
 		if (replaceHistory) {
-			const { git } = await loadIsomorphicGit()
 			return await git.commit({
 				fs: this.rawGitFileSystem,
 				dir: repoSessionWorkspacePrefix,

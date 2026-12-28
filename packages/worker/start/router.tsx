@@ -72,6 +72,20 @@ export function getRouter() {
 		dehydrateOptions: { shouldDehydrateQuery: shouldDehydrateAppQuery },
 	})
 	if (typeof document !== 'undefined') {
+		// Client-side transitions never reach Electron's will-navigate guard.
+		const sections =
+			window.kodyDesktop?.navigation.initialState?.browserSections
+		if (sections) {
+			router.history.block({
+				enableBeforeUnload: false,
+				blockerFn: ({ nextLocation }) => {
+					if (!sections.includes(nextLocation.pathname.split('/')[1] ?? ''))
+						return false
+					window.open(nextLocation.href, '_blank', 'noopener')
+					return true
+				},
+			})
+		}
 		installNavigationMotion(router, {
 			markSpaNavigation: () =>
 				document.documentElement.setAttribute('data-spa-nav', ''),
