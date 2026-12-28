@@ -36,7 +36,7 @@ import {
 } from '#worker/package-registry/types.ts'
 import { loadPackageAppReadFolders } from '#worker/package-runtime/package-app-folders.ts'
 import {
-	collectAppEntryReachableFiles,
+	collectPackageAppsReachableFiles,
 	resolveAppEntryKodyDependenciesWithFiles,
 	resolveNonAppPackageStaticKodyDependencies,
 } from '#worker/package-runtime/app-entry-import-graph.ts'
@@ -261,7 +261,7 @@ export async function computePackageCapabilitySet(input: {
 		}))
 	const appReachable =
 		hasApp && rootSourceFiles
-			? await collectAppEntryReachableFiles({
+			? await collectPackageAppsReachableFiles({
 					files: rootSourceFiles,
 					manifest: rootManifest,
 					importNodesCache,

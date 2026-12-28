@@ -1,9 +1,11 @@
+import { selectPackageApp } from '#worker/package-registry/manifest.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildPackageAppOpenPath,
 	buildPackageAppSubdomainPath,
+	parsePackageAppAuthSlug,
 	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
 import {
@@ -233,6 +235,7 @@ function packageAppSignInRetryHref(input: {
 	const retry = new URL(packageAppOauthPaths.login, input.redirectUri)
 	retry.searchParams.set('org', input.orgUsername)
 	retry.searchParams.set('app', input.kodyId)
+	const appSlug = parsePackageAppAuthSlug(input.kodyId)
 	// Custom hostnames serve the app at `/`, the login default.
 	const app = new URL(
 		resolveHostedPackageAppUrl({
@@ -242,7 +245,8 @@ function packageAppSignInRetryHref(input: {
 				requestUrl: input.request.url,
 			}),
 			username: input.orgUsername,
-			kodyId: input.kodyId,
+			kodyId: appSlug?.kodyId ?? input.kodyId,
+			appId: appSlug?.appId,
 		}),
 	)
 	if (app.origin === retry.origin) {
@@ -255,7 +259,10 @@ function packageAppSignInRetryHref(input: {
 		// Remove when: the package-app path address cutover has passed and owner-host OAuth callbacks stay at zero.
 		retry.searchParams.set(
 			'return_to',
-			buildPackageAppSubdomainPath({ kodyId: input.kodyId }),
+			buildPackageAppSubdomainPath({
+				kodyId: appSlug?.kodyId ?? input.kodyId,
+				appId: appSlug?.appId,
+			}),
 		)
 	}
 	return retry.toString()
@@ -360,7 +367,7 @@ export async function loadConsentPackageMeta(input: {
 				)
 				iconUrl = resolvePackageListIconUrl({
 					username: input.orgUsername,
-					kodyId: input.kodyId,
+					kodyId: parsePackageAppAuthSlug(input.kodyId)?.kodyId ?? input.kodyId,
 					listingId: null,
 					listingIconCommit: null,
 					publishedCommit: source?.published_commit ?? null,
@@ -539,7 +546,9 @@ export async function parseAndValidateAuthorizeRequest(input: {
 			request: input.request,
 		})
 		credentialNeeds = savedCredentialNeeds(allCredentialNeeds)
-		const declared = manifest.kody.app?.visitorNeeds ?? {}
+		const declared =
+			selectPackageApp(manifest, resolved.client.appId)?.kody.app
+				?.visitorNeeds ?? {}
 		for (const key of needKeys) {
 			const executorNeed = credentialNeeds.find(
 				(need) => need.key === key && need.supplier === 'executor',
@@ -953,6 +962,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		(await needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: validated.savedPackage.id,
+			appId: validated.client.appId,
 			ownerId: validated.org.userId,
 			personId: user.mcpUser.userId,
 		})) &&
@@ -967,7 +977,15 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		// OAuth (including device sign-in) can issue an app session. A visitor
 		// using OAuth solely for identity or optional scopes consents there.
 		const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-		const entry = new URL(buildPackageAppOpenPath(validated.client), baseUrl)
+		// `client.kodyId` is the auth slug (`leaf@app`); the path wants the leaf.
+		const entry = new URL(
+			buildPackageAppOpenPath({
+				username: validated.client.username,
+				kodyId: validated.client.packageKodyId,
+				appId: validated.client.appId,
+			}),
+			baseUrl,
+		)
 		const location = buildPackageAppRunConsentUrl(baseUrl, entry)
 		const resume = new URL(packageAppOauthPaths.authorize, baseUrl)
 		resume.search = new URLSearchParams(

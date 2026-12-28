@@ -25,7 +25,7 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             guard let origin = self.bridge?.config.serverURL,
                   let path = call.getString("path"),
-                  path.range(of: #"^/@[a-z0-9-]+/packages/[a-z0-9]+(-[a-z0-9]+)*/open\z"#, options: .regularExpression) != nil,
+                  path.range(of: #"^/@[a-z0-9-]+/packages/[a-z0-9]+(?:-[a-z0-9]+)*(?:%40(?=[a-z0-9-]{1,32}/)[a-z0-9]+(?:-[a-z0-9]+)*)?/open\z"#, options: .regularExpression) != nil,
                   let url = URL(string: path, relativeTo: origin)?.absoluteURL else {
                 return call.reject("Invalid app address.")
             }

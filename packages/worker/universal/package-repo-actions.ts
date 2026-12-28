@@ -52,6 +52,12 @@ export type PackageRepoActions = {
 	 * hosted origin and the viewer's flag is enabled in the owner's org.
 	 */
 	packageAppInstall?: PackageAppInstallTarget | null
+	/** The package's named apps, each with its own Open link and install. */
+	packageNamedApps?: Array<{
+		appId: string
+		openHref: string
+		install: PackageAppInstallTarget | null
+	}>
 	follow?: PackageRepoFollowAction | null
 }
 

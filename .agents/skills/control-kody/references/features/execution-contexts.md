@@ -1,7 +1,5 @@
 # Execution contexts
 
-Flag: `execution-contexts`, audience `experiments_opt_in`.
-
 ## Seed / reach
 
 ```bash
@@ -9,15 +7,15 @@ pnpm run control-kody login
 pnpm run control-kody request GET /@jane/-/execution-contexts --contains 'Execution contexts'
 ```
 
-Flag off: opt-in callout. Enable via Try or `/account/experiments`. Run
-`kody context register --name my-machine` against the local origin.
+Run `kody context register --name my-machine` against the local origin.
 
 ## Assert
 
 - List: `/@{$orgSlug}/-/execution-contexts`; detail:
   `/@{$orgSlug}/-/execution-contexts/$contextId`. Legacy
   `/account/execution-contexts` redirects to the personal org.
-- Build rail follows Jobs, with Experiment badge; hidden for grant-only users.
+- The Developer tools rail shows Execution contexts without an Experiment badge.
+  The link is hidden for grant-only users.
 - CLI registration does not change chains. Desktop prepends the verified
   machine, preserving entries; full chains require explicit replacement. Cloud
   is last and cannot be dragged.

@@ -18,7 +18,7 @@ function isBrowserAppLaunch(value, origin = appOrigin) {
 			!url.password &&
 			!url.search &&
 			!url.hash &&
-			/^\/@[a-z0-9-]+\/packages\/[a-z0-9]+(?:-[a-z0-9]+)*\/open$/.test(
+			/^\/@[a-z0-9-]+\/packages\/[a-z0-9]+(?:-[a-z0-9]+)*(?:%40(?=[a-z0-9-]{1,32}\/)[a-z0-9]+(?:-[a-z0-9]+)*)?\/open$/.test(
 				url.pathname,
 			)
 		)

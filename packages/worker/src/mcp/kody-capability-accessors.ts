@@ -33,7 +33,7 @@ function buildNamespacedKodyAccessor(input: {
 		input.entryNameMode === 'expression'
 			? input.entryName
 			: JSON.stringify(input.entryName)
-	}]`
+	}].$tools`
 	if (input.toolNameMode === 'expression') {
 		return `${entryAccessor}.${input.toolName}`
 	}

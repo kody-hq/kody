@@ -18,6 +18,7 @@ import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
@@ -40,7 +41,9 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	/** Apps the viewer can open, last opened first, then newest updatedAt. */
-	apps: Array<PublicProfilePackageItem & { appHref: string }>
+	apps: Array<
+		PublicProfilePackageItem & { appHref: string; appId?: string | null }
+	>
 	canReadBilling: boolean
 }
 
@@ -96,7 +99,7 @@ export function WorkspaceOverview({
 							data-testid="overview-recent-apps"
 						>
 							{data.apps.map((app) => (
-								<li key={app.kodyId} css={appTileCss}>
+								<li key={workspaceAppKey(app)} css={appTileCss}>
 									<a
 										href={app.appHref}
 										{...launcher?.link(app)}

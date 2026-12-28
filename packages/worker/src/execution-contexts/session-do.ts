@@ -102,7 +102,6 @@ import {
 	parseCapabilities,
 	parseGrant,
 } from './store.ts'
-import { isExecutionContextsEnabledFor } from './flag.ts'
 import {
 	asksBeforeWholeNetwork,
 	wholeNetworkDaemonUpgradeMessage,
@@ -1892,21 +1891,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				'ExecutionContextUnavailable',
 			)
 		}
-		const [member, enabled] = await Promise.all([
-			this.env.APP_DB.prepare(
-				`SELECT 1 AS ok FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-			)
-				.bind(lease.orgId, lease.requester.userId)
-				.first(),
-			isExecutionContextsEnabledFor(
-				this.env.APP_DB,
-				lease.requester.userId,
-				lease.orgId,
-			),
-		])
-		if (!member || !enabled) {
+		const member = await this.env.APP_DB.prepare(
+			`SELECT 1 AS ok FROM org_memberships m JOIN users u ON u.stable_user_id = m.user_id
+			 WHERE m.org_id = ? AND m.user_id = ? AND m.deleted_at IS NULL AND u.deleted_at IS NULL`,
+		)
+			.bind(lease.orgId, lease.requester.userId)
+			.first()
+		if (!member) {
 			return await fail(
-				`${row.name} reconnected, but the person this run acts as is no longer in the org or no longer has execution contexts, so it did not run (execution_context_access_lost).`,
+				`${row.name} reconnected, but the person this run acts as no longer has an active membership in the org, so it did not run (execution_context_access_lost).`,
 				'ExecutionContextAccessLost',
 			)
 		}

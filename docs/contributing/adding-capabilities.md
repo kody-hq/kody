@@ -361,7 +361,7 @@ instead of retrying.
 
 - camelCase identifiers callable as `kody.packageGet(...)`; `defineCapability`
   rejects non-identifiers, reserved words and snake_case for builtins. MCP tools
-  keep upstream names: `kody.mcp["server"].tool_name(...)`.
+  keep upstream names: `kody.mcp["server"].$tools.tool_name(...)`.
 - Prefer `<domain><Noun><Verb>` or `<domain><Verb>`; only tiny meta primitives
   (`search`, `execute`) drop the prefix.
 - Action-oriented, specific, boring: no project names, implementation details,
@@ -381,7 +381,8 @@ deprecation machinery for cleanup passes.
 - Raw JSON Schema inputs must be validated explicitly in the handler.
 - MCP tool entity ids are `mcp:<name>:<tool>` (`mcp:home:set_pin`); the server
   is `search({ entity: "mcp-server:<name>" })`, and unscoped search ranks the
-  server, not every tool. Runtime calls are `kody.mcp["home"].set_pin({ pin })`.
+  server, not every tool. Runtime calls are
+  `kody.mcp["home"].$tools.set_pin({ pin })`.
 - MCP server descriptions, keywords, schemas and annotations cross a trust
   boundary: keep them concise, non-secret and stable. Kody records server
   provenance on synthesized metadata.

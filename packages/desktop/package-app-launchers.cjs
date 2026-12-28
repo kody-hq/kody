@@ -22,10 +22,11 @@ function launcherName(name) {
 }
 
 function launcherIdentity(owner, packageName) {
-	return `codes.kody.desktop.app.${owner}.${packageName}`.replace(
-		/[^a-zA-Z0-9.-]/g,
-		'-',
-	)
+	// `leaf@app` becomes `leaf.app`: handles and leaves have no dots, so a
+	// named app never shares an identity with a package named `leaf-app`.
+	return `codes.kody.desktop.app.${owner}.${packageName}`
+		.replace('@', '.')
+		.replace(/[^a-zA-Z0-9.-]/g, '-')
 }
 
 function xmlEscape(value) {

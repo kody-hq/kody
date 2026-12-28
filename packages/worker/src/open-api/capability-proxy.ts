@@ -31,6 +31,8 @@ import {
 	verifyLocalExecutePackageBindingClaims,
 } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { isMcpResumeOptions } from '#mcp/kody-mcp-server-namespaces.ts'
+import { kodyMcpServerOperationDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import {
 	toCapabilityOpenApiPrincipal,
@@ -249,7 +251,7 @@ export function createCapabilityProxyCredentialClientTools(
 
 /**
  * Package-local workerd sends its signed package binding as the second
- * argument of `kody.mcp.<server>.<tool>(args, { packageBinding })`. Verify it
+ * argument of `kody.mcp.<server>.$tools.<tool>(args, { packageBinding })`. Verify it
  * (and `package:execute` on the package it names) and act as that package,
  * claimed. No binding means no package, as before.
  */
@@ -505,10 +507,19 @@ async function callKodyPath(input: {
 		)
 	const { tools, mcpServers } = await loadToolContext()
 	if (path[1] === 'mcp') {
-		const [, , serverName, toolName] = path
-		if (path.length !== 4 || !serverName || !toolName) {
+		// path[3] is the tool for the direct call from before $tools.
+		// Remove when: package codemod 0023-mcp-tools-namespace scans show no
+		// saved package calls a tool directly.
+		const serverName = path[2]
+		const toolName =
+			path.length === 5 && path[3] === '$tools'
+				? path[4]
+				: path.length === 4 && !path[3]?.startsWith('$')
+					? path[3]
+					: undefined
+		if (!serverName || !toolName) {
 			throw notFound(
-				`kody.mcp calls must look like kody.mcp.<server>.<tool>(args); got ${describePath(path)}.`,
+				`kody.mcp calls must look like kody.mcp.<server>.$tools.<tool>(args); got ${describePath(path)}.`,
 			)
 		}
 		const server = mcpServers.find((entry) => entry.name === serverName)
@@ -521,6 +532,28 @@ async function callKodyPath(input: {
 		}
 		if (!server.status.connected) {
 			throw invalidRequest(server.status.unavailableMessage)
+		}
+		// Answering a request for input repeats the call with the token Kody
+		// returned, as the execute sandbox does.
+		const operate = Object.hasOwn(tools, kodyMcpServerOperationDispatchName)
+			? tools[kodyMcpServerOperationDispatchName]
+			: undefined
+		const options = args[1]
+		if (operate && isMcpResumeOptions(options)) {
+			return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+				invokeCapability(() =>
+					operate({
+						server: serverName,
+						operation: {
+							type: 'tools.call',
+							tool: toolName,
+							args: args[0] ?? {},
+							resume: options.resume,
+							responses: options.responses,
+						},
+					}),
+				),
+			)
 		}
 		// tools map is keyed by raw capability.name (`mcp:server:tool`). Cloud
 		// ToolDispatcher indexes by sanitizeToolName (dispatchName); looking up
@@ -621,7 +654,7 @@ async function dispatchCapabilityProxyCall(input: {
 		return invokeCapability(() => workflowTools.create(call.args[0] as never))
 	}
 	throw notFound(
-		`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.<tool>, kody.packageStorage* / kody.packageSecret* / kody.packageEventDispatch, and workflows.create.`,
+		`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.$tools.<tool>, kody.packageStorage* / kody.packageSecret* / kody.packageEventDispatch, and workflows.create.`,
 	)
 }
 

@@ -249,7 +249,18 @@ test('organization tiles reorder by drag and keyboard, and keep the order', asyn
 					memberEmail: member.email,
 				}),
 			)
-			.join('\n'),
+			.join('\n') +
+			// The dragged tile shows a logo: images drag natively.
+			`\nUPDATE orgs SET avatar_key = 'org-avatars/x/logo.png' WHERE slug = '${slugs[2]}';`,
+	)
+	await page.route(/\/logo\.png(\?|$)/, (route) =>
+		route.fulfill({
+			contentType: 'image/png',
+			body: Buffer.from(
+				'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+				'base64',
+			),
+		}),
 	)
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.setViewportSize({ width: 1280, height: 800 })
@@ -276,6 +287,9 @@ test('organization tiles reorder by drag and keyboard, and keep the order', asyn
 		.getByRole('link', { name: new RegExp(alpha) })
 		.boundingBox()
 	if (!from || !to) throw new Error('Tiles are not laid out.')
+	await expect(
+		tiles.getByRole('link', { name: new RegExp(gamma) }).locator('img'),
+	).toBeVisible()
 	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
 	await page.mouse.down()
 	await page.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 8 })

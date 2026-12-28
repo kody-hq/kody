@@ -423,7 +423,7 @@ test.each([
 	async (_, origin, href) => {
 		const env = createEnv(origin)
 		await env.APP_DB.prepare(
-			"UPDATE saved_packages SET has_app = 1 WHERE id = 'pkg-secret'",
+			`UPDATE saved_packages SET has_app = 1, app_ids_json = '["admin"]' WHERE id = 'pkg-secret'`,
 		).run()
 		const binding = await loadOrgBindingForSlug(
 			env.APP_DB,
@@ -442,6 +442,22 @@ test.each([
 			files.packages.find((item) => item.kodyId === 'secret')?.appHref,
 		).toBe(href)
 		expect(library.find((item) => item.kodyId === 'secret')?.appHref).toBe(href)
+		const namedHref = href.replace('secret', 'secret%40admin')
+		expect(library.find((item) => item.appId === 'admin')).toMatchObject({
+			name: 'Secret (admin)',
+			kodyId: 'secret',
+			appHref: namedHref,
+		})
+		const shortcuts = await loadWorkspaceWork({
+			...input,
+			packageSlugs: ['secret@admin', 'secret@removed'],
+		})
+		expect(shortcuts.map((item) => item.appHref)).toEqual([namedHref])
+		const primary = await loadWorkspaceWork({
+			...input,
+			packageSlugs: ['secret'],
+		})
+		expect(primary.map((item) => item.appHref)).toEqual([href])
 		expect(
 			files.packages.find((item) => item.kodyId === 'shared')?.appHref,
 		).toBeUndefined()

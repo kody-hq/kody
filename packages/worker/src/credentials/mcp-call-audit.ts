@@ -7,6 +7,7 @@
  * values, or error messages: those are caller data and would make every
  * tool call a place to leak credentials into the audit log.
  */
+import { mcpHubOperationMethods } from '#worker/mcp-client/hub-operations.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -49,10 +50,19 @@ export function mcpCallErrorClass(error: unknown): string {
 	return error.name
 }
 
-export function mcpCallOutcomeFromResult(result: {
-	isError?: boolean
-}): McpCallAuditOutcome {
-	if (result.isError === true) {
+const mcpCallAuditMethods = new Set<string>([
+	'tools/call',
+	...Object.values(mcpHubOperationMethods),
+])
+
+/** Only a method Kody itself sends is stored; anything else is `redacted`. */
+function mcpCallAuditMethod(method: string | undefined) {
+	if (method === undefined) return 'tools/call'
+	return mcpCallAuditMethods.has(method) ? method : 'redacted'
+}
+
+export function mcpCallOutcomeFromResult(result: object): McpCallAuditOutcome {
+	if ('isError' in result && result.isError === true) {
 		return { result: 'failure', errorClass: mcpToolResultErrorClass }
 	}
 	return { result: 'success' }
@@ -104,7 +114,10 @@ export function scheduleMcpCallAudit(input: {
 	packageStamp: PackageStamp | null | undefined
 	serverId: string
 	serverName: string
-	toolName: string
+	/** The protocol method. Rows written before this field are tool calls. */
+	method?: string
+	/** Absent for calls that are not about one tool. */
+	toolName?: string
 	durationMs: number
 	outcome: McpCallAuditOutcome
 }) {
@@ -123,7 +136,10 @@ export function scheduleMcpCallAudit(input: {
 	}
 	const details = {
 		use: 'mcp-connection',
-		toolName: mcpCallAuditToolName(input.toolName),
+		method: mcpCallAuditMethod(input.method),
+		...(input.toolName === undefined
+			? {}
+			: { toolName: mcpCallAuditToolName(input.toolName) }),
 		serverName: mcpCallAuditServerName(input.serverName),
 		serverId: input.serverId,
 		durationMs,

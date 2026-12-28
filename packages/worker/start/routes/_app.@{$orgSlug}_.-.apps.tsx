@@ -22,7 +22,10 @@ import { routes } from '#universal/routes.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { renderIcon } from '../components/icon.tsx'
-import { filterWorkspaceApps } from '#universal/workspace-apps.ts'
+import {
+	filterWorkspaceApps,
+	workspaceAppKey,
+} from '#universal/workspace-apps.ts'
 import { Input, Select } from '../components/input.tsx'
 
 const pageQuery = createPageQuery('loadOrgApps', loadOrgApps)
@@ -282,10 +285,14 @@ function AppList({
 				>
 					{apps.map((app) =>
 						view === 'icons' ? (
-							<AppIcon key={app.kodyId} app={app} launcher={launcher} />
+							<AppIcon
+								key={workspaceAppKey(app)}
+								app={app}
+								launcher={launcher}
+							/>
 						) : (
 							<li
-								key={app.kodyId}
+								key={workspaceAppKey(app)}
 								css={[cardCss, view === 'list' && listCardCss]}
 							>
 								<div css={[artCss, view !== 'cards' && compactArtCss]}>
@@ -308,7 +315,7 @@ function AppList({
 												variant="primary"
 												reloadDocument
 											>
-												{launcher.defaults.has(app.kodyId)
+												{launcher.defaults.has(workspaceAppKey(app))
 													? 'Open in browser'
 													: 'Open app'}
 											</Button>
@@ -352,7 +359,7 @@ function AppIcon({
 			<IdentityIconMark name={app.name} iconUrl={app.iconUrl} size="app" />
 			<span>
 				{app.name}
-				{app.appHref && defaults.has(app.kodyId)
+				{app.appHref && defaults.has(workspaceAppKey(app))
 					? renderIcon('arrow-up-right', { title: 'Opens in browser' })
 					: null}
 			</span>
@@ -382,7 +389,7 @@ function AppIcon({
 					<AppMenu app={app} launcher={launcher} />
 				</div>
 			)}
-			{work.isPinned(app.kodyId) && (
+			{work.isPinned(workspaceAppKey(app)) && (
 				<span
 					css={{
 						position: 'absolute',

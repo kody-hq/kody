@@ -15,7 +15,7 @@
     "@epic-web/totp": "^4.0.1",
     "@kody-internal/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.1",
-    "@modelcontextprotocol/server": "2.3.1",
+    "@modelcontextprotocol/server": "2.6.0",
     "@noble/hashes": "^1.8.0",
     "@resvg/resvg-wasm": "^2.6.2",
     "@sentry/browser": "^10.76.0",

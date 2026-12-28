@@ -1,6 +1,5 @@
 # MCP Events
 
-Enable signed webhook delivery for MCP clients from
-[MCP Events](../guides/mcp-events.md) or
-`search({ entity: "guide:mcp_events" })`. The guide has the experiment switch
-and topic setup.
+Set up topics and subscribe to signed webhooks with the
+[MCP Events guide](../guides/mcp-events.md), or load it with
+`search({ entity: "guide:mcp_events" })`.

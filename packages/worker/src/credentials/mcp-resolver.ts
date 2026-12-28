@@ -4,7 +4,14 @@
  * Each invocation of that handle writes one `mcp.call` audit row. The
  * connection decision stays on the door's single `credential.resolve` row.
  */
-import { callMcpServerTool } from '#worker/mcp-client/hub-client.ts'
+import {
+	callMcpServerTool,
+	operateMcpServer,
+} from '#worker/mcp-client/hub-client.ts'
+import {
+	mcpHubOperationMethods,
+	type McpHubOperationMethod,
+} from '#worker/mcp-client/hub-operations.ts'
 import { assertCanUseMcpServer } from '#worker/mcp-client/package-access.ts'
 import {
 	mcpCallErrorClass,
@@ -40,22 +47,62 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 				})
 			},
 			async apply() {
+				const caller = { packageId: input.packageStamp?.packageId ?? null }
+				const auditor = (method: McpHubOperationMethod, toolName?: string) => {
+					const startedAt = performance.now()
+					return (outcome: McpCallAuditOutcome) => {
+						scheduleMcpCallAudit({
+							env: input.env,
+							orgId: input.orgId,
+							actor: input.actor,
+							packageStamp: input.packageStamp,
+							serverId: credential.serverId,
+							serverName: credential.serverName,
+							method,
+							...(toolName === undefined ? {} : { toolName }),
+							durationMs: performance.now() - startedAt,
+							outcome,
+						})
+					}
+				}
 				return {
-					async callTool(toolCall) {
-						const startedAt = performance.now()
-						const audit = (outcome: McpCallAuditOutcome) => {
-							scheduleMcpCallAudit({
-								env: input.env,
-								orgId: input.orgId,
-								actor: input.actor,
-								packageStamp: input.packageStamp,
-								serverId: credential.serverId,
-								serverName: credential.serverName,
-								toolName: toolCall.toolName,
-								durationMs: performance.now() - startedAt,
-								outcome,
-							})
+					async operate({ operation, accept }) {
+						const isTool = operation.type === 'tools.call'
+						const audit = auditor(
+							isTool ? 'tools/call' : mcpHubOperationMethods[operation.type],
+							isTool ? operation.toolName : undefined,
+						)
+						try {
+							const result = isTool
+								? await callMcpServerTool({
+										env: input.env,
+										userId: input.orgId,
+										waitUntil: credential.waitUntil,
+										serverId: credential.serverId,
+										toolName: operation.toolName,
+										args: operation.args,
+										caller,
+										resume: operation.resume,
+										responses: operation.responses,
+									})
+								: await operateMcpServer({
+										env: input.env,
+										userId: input.orgId,
+										waitUntil: credential.waitUntil,
+										serverId: credential.serverId,
+										caller,
+										operation,
+									})
+							accept?.(result)
+							audit(mcpCallOutcomeFromResult(result))
+							return result
+						} catch (error) {
+							audit({ result: 'failure', errorClass: mcpCallErrorClass(error) })
+							throw error
 						}
+					},
+					async callTool(toolCall) {
+						const audit = auditor('tools/call', toolCall.toolName)
 						try {
 							const result = await callMcpServerTool({
 								env: input.env,
@@ -64,6 +111,7 @@ export const mcpConnectionResolver: CredentialResolver<'mcp-connection'> = {
 								serverId: credential.serverId,
 								toolName: toolCall.toolName,
 								args: toolCall.args,
+								caller,
 							})
 							// A caller's accept() can still reject the payload
 							// (malformed or oversized content). That rejection

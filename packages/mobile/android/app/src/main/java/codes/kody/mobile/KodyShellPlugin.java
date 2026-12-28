@@ -102,7 +102,7 @@ public class KodyShellPlugin extends Plugin {
     @PluginMethod
     public void openAppInBrowser(PluginCall call) {
         String path = call.getString("path");
-        if (path == null || !path.matches("/@[a-z0-9-]+/packages/[a-z0-9]+(-[a-z0-9]+)*/open")) {
+        if (path == null || !path.matches("/@[a-z0-9-]+/packages/[a-z0-9]+(?:-[a-z0-9]+)*(?:%40(?=[a-z0-9-]{1,32}/)[a-z0-9]+(?:-[a-z0-9]+)*)?/open")) {
             call.reject("Invalid app address.");
             return;
         }

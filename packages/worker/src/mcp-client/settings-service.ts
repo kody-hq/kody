@@ -10,6 +10,10 @@ import {
 } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
+	normalizeMcpServerExposure,
+	type McpServerExposure,
+} from './exposure.ts'
+import {
 	normalizeAllowedPackages,
 	planPackageLock,
 	type PackageLockOutcome,
@@ -25,7 +29,10 @@ import {
 	mcpServerOAuthCallbackPath,
 	resolveMcpClientMetadataUrl,
 } from './client-id-metadata.ts'
-import { createMcpClientHubClient } from './hub-client.ts'
+import {
+	createMcpClientHubClient,
+	reconcileMcpPackageWatches,
+} from './hub-client.ts'
 import { isIntegrationNameTaken } from '#worker/integrations/repo.ts'
 import {
 	allowedPackagesAuditChange,
@@ -57,6 +64,7 @@ import {
 	listEnabledMcpServerSettingRows,
 	listMcpServerSettingRows,
 	updateMcpServerSettingLastErrorRow,
+	updateMcpServerExposureRow,
 	updateMcpServerSettingRow,
 	renameMcpServerSettingRow,
 	updateMcpServerSettingUsageRow,
@@ -123,6 +131,7 @@ function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 		lastError: mcpServerLastErrorDisplayMessage(
 			parseStoredMcpServerLastError(row.last_error),
 		),
+		exposure: row.exposure,
 	}
 }
 
@@ -150,6 +159,7 @@ async function listEnabledMcpServerRefs(input: {
 		name: row.name,
 		usageMode: row.usage_mode,
 		allowedPackageIds: [...row.allowedPackageIds],
+		exposure: row.exposure,
 	}))
 }
 
@@ -299,6 +309,7 @@ export async function addMcpServer(input: {
 		usage_mode: 'any',
 		allowedPackageIds: [],
 		last_error: null,
+		exposure: null,
 	} satisfies McpServerSettingRow
 
 	const hub = createMcpClientHubClient({
@@ -344,6 +355,12 @@ export async function addMcpServer(input: {
 		throw error
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// A package can already subscribe to this server by name.
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	await recordCredentialAudit(input.audit, {
 		orgId: input.userId,
 		credential: { id: row.id, kind: 'mcp-server', name },
@@ -407,6 +424,12 @@ export async function setMcpServerEnabled(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	if (Boolean(existing.enabled) !== input.enabled) {
 		await recordCredentialAudit(input.audit, {
 			orgId: input.userId,
@@ -425,6 +448,43 @@ export async function setMcpServerEnabled(input: {
  * Renames a saved server in place. Its id stays, so grants, package
  * credential mappings, OAuth state, and history follow.
  */
+/**
+ * Choose what this server publishes on Kody's own /mcp endpoint. Null
+ * publishes nothing.
+ */
+export async function setMcpServerExposure(input: {
+	env: Pick<Env, 'APP_DB'>
+	userId: OwnerId
+	id: string
+	exposure: McpServerExposure | null
+	audit: OrgAuditWriter | null
+}): Promise<McpServerSettingMetadata> {
+	const existing = await getMcpServerSettingRowById({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (!existing) throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	const exposure = normalizeMcpServerExposure(input.exposure)
+	const updated = await updateMcpServerExposureRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+		exposure,
+	})
+	if (!updated) throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	if (JSON.stringify(existing.exposure ?? null) !== JSON.stringify(exposure)) {
+		await recordCredentialAudit(input.audit, {
+			orgId: input.userId,
+			credential: { id: existing.id, kind: 'mcp-server', name: existing.name },
+			action: credentialAuditActions.detailsUpdated,
+			details: { fields: ['exposure'] },
+		})
+	}
+	return toMetadata({ ...existing, exposure })
+}
+
 export async function renameMcpServer(input: {
 	env: Env
 	userId: OwnerId
@@ -479,6 +539,12 @@ export async function renameMcpServer(input: {
 		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	await hub.renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
 }
@@ -506,6 +572,12 @@ export async function deleteMcpServer(input: {
 		id: input.id,
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// Package topics name a server, so they follow it when it changes.
+	await reconcileMcpPackageWatches({
+		env: input.env,
+		userId: input.userId,
+		serverChanged: true,
+	})
 	if (deleted) {
 		if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
 			await deleteMcpServerLogoAsset({
@@ -657,6 +729,13 @@ export async function setMcpServerUsage(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	// A package that lost its approval loses its watches and event deliveries.
+	if ('MCP_CLIENT_HUB' in input.env) {
+		await reconcileMcpPackageWatches({
+			env: input.env as Env,
+			userId: input.userId,
+		})
+	}
 	const usageChange = allowedPackagesAuditChange({
 		orgId: input.userId,
 		credential: { id: existing.id, kind: 'mcp-server', name: existing.name },

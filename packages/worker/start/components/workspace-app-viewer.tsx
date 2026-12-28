@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState } from 'react'
 import { routes } from '#universal/routes.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { appFramePath, type AppLauncher } from '../app-launch.ts'
 import { LoadingIndicator } from './loading-indicator.tsx'
@@ -20,6 +21,7 @@ import {
 type WorkspaceApp = {
 	name: string
 	kodyId: string
+	appId?: string | null
 	iconUrl: string | null
 	appHref: string | null
 	canOpenDetail?: boolean
@@ -37,7 +39,8 @@ export function AppMenu({
 }: AppActions & { reload?: () => void }) {
 	const { work } = launcher
 	const hosted = launcher.frames !== false && appFramePath(launcher.slug, app)
-	const browser = launcher.defaults.has(app.kodyId)
+	const id = workspaceAppKey(app)
+	const browser = launcher.defaults.has(id)
 	const label = 'Options for ' + app.name
 	return (
 		<Menu>
@@ -68,9 +71,9 @@ export function AppMenu({
 						{renderIcon('refresh')} Reload app
 					</MenuItem>
 				) : null}
-				<MenuItem onClick={() => void work.toggle(app.kodyId)}>
+				<MenuItem onClick={() => void work.toggle(id)}>
 					{renderIcon('star')}
-					{work.isPinned(app.kodyId) ? 'Unpin' : 'Pin'}
+					{work.isPinned(id) ? 'Unpin' : 'Pin'}
 				</MenuItem>
 				{app.canOpenDetail !== false ? (
 					<MenuLinkItem
@@ -115,30 +118,26 @@ export function WorkspaceAppViewer({
 	// Keep forms and scroll position when switching apps. React moving an
 	// iframe reloads it, so DOM order must stay independent of recency.
 	const [recent, setRecent] = useState<Array<string>>([])
-	const available = launcher.frames
-		? apps.filter(
-				(app) =>
-					(app.kodyId === selected || recent.includes(app.kodyId)) &&
-					appFramePath(launcher.slug, app),
-			)
-		: []
-	const current = available.find((app) => app.kodyId === selected)
-	const retained = recent.filter((id) =>
-		available.some((app) => app.kodyId === id),
-	)
-	if (current && retained[0] !== current.kodyId) {
+	const available = new Map<string, WorkspaceApp>()
+	let fallback: WorkspaceApp | undefined
+	for (const app of apps) {
+		const id = workspaceAppKey(app)
+		if (id === selected) fallback = app
+		else if (!recent.includes(id)) continue
+		if (launcher.frames && appFramePath(launcher.slug, app))
+			available.set(id, app)
+	}
+	const current = selected ? available.get(selected) : undefined
+	const retained = recent.filter((id) => available.has(id))
+	if (selected && current && retained[0] !== selected) {
 		setRecent(
-			[current.kodyId, ...retained.filter((id) => id !== current.kodyId)].slice(
-				0,
-				3,
-			),
+			[selected, ...retained.filter((id) => id !== selected)].slice(0, 3),
 		)
 	} else if (retained.length !== recent.length) {
 		setRecent(retained)
 	}
 	if (!selected && recent.length === 0) return null
 	if (launcher.frames === null) return <LoadingIndicator label="Opening app" />
-	const fallback = !current && apps.find((app) => app.kodyId === selected)
 	return (
 		<section
 			aria-label={current?.name ?? 'Apps'}
@@ -170,11 +169,11 @@ export function WorkspaceAppViewer({
 					)}
 				</div>
 			) : null}
-			{available
-				.toSorted((a, b) => a.kodyId.localeCompare(b.kodyId))
-				.map((app) => (
+			{[...available]
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([id, app]) => (
 					<AppWindow
-						key={app.kodyId}
+						key={id}
 						app={app}
 						launcher={launcher}
 						active={app === current}

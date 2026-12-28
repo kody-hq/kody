@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import { useContext, useState } from 'react'
 import {
@@ -112,11 +113,11 @@ export function WorkList({
 		>
 			{items.map((item) => (
 				<li
-					key={item.kodyId}
+					key={workspaceAppKey(item)}
 					css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
 				>
 					<SiteLink
-						href={workspaceLibraryPath(slug, item.kodyId)}
+						href={workspaceLibraryPath(slug, workspaceAppKey(item))}
 						resetScroll
 						css={{
 							flex: 1,
@@ -168,8 +169,8 @@ export function WorkList({
 					) : null}
 					<PinButton
 						name={item.name}
-						pinned={isPinned(item.kodyId)}
-						toggle={() => toggle(item.kodyId)}
+						pinned={isPinned(workspaceAppKey(item))}
+						toggle={() => toggle(workspaceAppKey(item))}
 					/>
 				</li>
 			))}
@@ -197,8 +198,8 @@ function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
 				<Inline>
 					<PinButton
 						name={item.name}
-						pinned={isPinned(item.kodyId)}
-						toggle={() => toggle(item.kodyId)}
+						pinned={isPinned(workspaceAppKey(item))}
+						toggle={() => toggle(workspaceAppKey(item))}
 					/>
 					{item.canShare ? (
 						<Button
@@ -312,13 +313,13 @@ export function WorkspaceLibrary({
 	const { isPinned } = useWorkHistory(slug)
 	const [search, setSearch] = useState('')
 	const [filter, setFilter] = useState('All')
-	const item = data.items.find((entry) => entry.kodyId === selected)
-	useWorkVisit(slug, item?.kodyId)
+	const item = data.items.find((entry) => workspaceAppKey(entry) === selected)
+	useWorkVisit(slug, item ? selected : undefined)
 	const href = workspaceLibraryPath(slug)
 	const filtered = data.items.filter(
 		(work) =>
 			(filter === 'All' ||
-				(filter === 'Pinned' && isPinned(work.kodyId)) ||
+				(filter === 'Pinned' && isPinned(workspaceAppKey(work))) ||
 				(filter === 'Scheduled' && work.jobCount > 0)) &&
 			matchesSearchQuery(search, [
 				work.name,

@@ -16,6 +16,7 @@ import {
 	type CapabilityProxyClientInput,
 } from './capability-proxy.js'
 import { readBodyBuffer, writeWebResponse } from './local-runtime-bridge.js'
+import { parseJson, readRateLimit } from './rate-limit.js'
 import type { MockFetchGateway } from './mock/mock-fetch-gateway.js'
 
 function headerValue(
@@ -229,5 +230,26 @@ export async function forwardLocalGatewayFetchStream(input: {
 		body: input.request,
 		...(contentLength ? { contentLength } : {}),
 	})
-	await writeWebResponse(input.response, upstream)
+	await writeWebResponse(input.response, await withRateLimitFields(upstream))
+}
+
+/** Lift a Kody 429 on the hop into the fields `gatewayFetchStream` throws with. */
+async function withRateLimitFields(upstream: Response): Promise<Response> {
+	if (
+		upstream.status !== 429 ||
+		!upstream.headers.has(gatewayFetchErrorHeaderName)
+	) {
+		return upstream
+	}
+	const text = await upstream.text()
+	const body = parseJson(text) as { error?: object } | null
+	const rateLimit = readRateLimit(upstream, body)
+	const headers = new Headers(upstream.headers)
+	headers.delete('content-length')
+	return new Response(
+		rateLimit && typeof body?.error === 'object'
+			? JSON.stringify({ error: { ...body.error, ...rateLimit } })
+			: text,
+		{ status: upstream.status, headers },
+	)
 }

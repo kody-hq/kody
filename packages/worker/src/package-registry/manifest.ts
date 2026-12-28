@@ -10,6 +10,12 @@ import {
 	isPackageAppHostReservedPackageLeaf,
 	packageAppHostReservedPackageLeafMessage,
 } from '@kody-internal/shared/package-app-host-paths.ts'
+import {
+	getPackageAppIdError,
+	normalizePackageAppId,
+	packageAppDefaultId,
+	packageAppDefinitionFieldNames,
+} from '@kody-internal/shared/package-app-id.ts'
 import { z } from 'zod'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import type {
@@ -144,6 +150,10 @@ export function parseAuthoredPackageJson(input: {
 			)}`,
 		)
 	}
+	normalizeAuthoredPackageApps(
+		parsed,
+		input.manifestPath ?? packageManifestPath,
+	)
 	assertNoRetiredKodyFields({
 		parsed,
 		manifestPath: input.manifestPath ?? packageManifestPath,
@@ -207,12 +217,15 @@ export function parseAuthoredPackageJson(input: {
 			expectedKodyId,
 		)
 			? packageAppHostLabelReservedPackageLeafMessage(expectedKodyId)
-			: manifest.kody.app
-				? getPackageAppHostLabelLengthError({
-						leaf: expectedKodyId,
-						handle: getPackageNameScope(manifest.name) ?? '',
-					})
-				: null
+			: (Object.keys(manifest.kody.apps ?? {})
+					.map((appId) =>
+						getPackageAppHostLabelLengthError({
+							appId: appId === manifest.kody.appId ? null : appId,
+							leaf: expectedKodyId,
+							handle: getPackageNameScope(manifest.name) ?? '',
+						}),
+					)
+					.find((error) => error !== null) ?? null)
 		if (hostLabelError) {
 			throw new Error(
 				`Invalid ${input.manifestPath ?? packageManifestPath}:\n${hostLabelError}`,
@@ -236,6 +249,10 @@ export function parseAuthoredPackageJson(input: {
 		}
 	}
 	manifest.kody.id = expectedKodyId
+	// One object per app, so `kody.app` and `kody.apps[kody.appId]` are the same.
+	if (manifest.kody.appId && manifest.kody.apps?.[manifest.kody.appId]) {
+		manifest.kody.app = manifest.kody.apps[manifest.kody.appId]
+	}
 	const authored = manifest as AuthoredPackageJson
 	if (storedPublisherAliasKeys.length > 0) {
 		authored.kody.storedPublisherAliasKeys = storedPublisherAliasKeys
@@ -511,6 +528,226 @@ export function resolvePackageExportPath(input: {
 	return normalizePackageWorkspacePath(resolved)
 }
 
+/**
+ * Rewrite the authored `kody.app` (one definition, or a hash of app id to
+ * definition) into the parsed shape: `kody.apps` (server apps by id),
+ * `kody.mcpApps` (`type: "mcp"` apps by id), `kody.appId` and `kody.app` (the
+ * primary server app: `default`, else the first one declared). A manifest
+ * that already has the parsed shape is left alone.
+ */
+/**
+ * One client entry builds one bundle, whichever app serves it, so apps that
+ * share an entry must externalize the same specifiers.
+ */
+function assertSharedClientEntriesAgreeOnExternals(
+	apps: Record<string, unknown>,
+	manifestPath: string,
+) {
+	const seen = new Map<string, { appId: string; externals: string }>()
+	for (const [appId, definition] of Object.entries(apps)) {
+		const client = isPlainRecord(definition) ? definition.client : undefined
+		const entry = isPlainRecord(client) ? client.entry : client
+		if (typeof entry !== 'string') continue
+		const declared =
+			isPlainRecord(client) && Array.isArray(client.externals)
+				? client.externals
+				: []
+		const externals = JSON.stringify(
+			[
+				...new Set(
+					declared
+						.filter((each): each is string => typeof each === 'string')
+						.map((each) => each.trim())
+						.filter(Boolean),
+				),
+			].sort(),
+		)
+		const key = normalizePackageWorkspacePath(entry)
+		const first = seen.get(key)
+		if (!first) seen.set(key, { appId, externals })
+		else if (first.externals !== externals) {
+			throw new Error(
+				`Invalid ${manifestPath}:\nkody.app.${first.appId} and kody.app.${appId} share the client entry "${entry}" but declare different client.externals. Give each app its own client entry, or declare the same externals on both.`,
+			)
+		}
+	}
+}
+
+function normalizeAuthoredPackageApps(parsed: unknown, manifestPath: string) {
+	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.kody)) return
+	const kody = parsed.kody
+	if (kody.apps !== undefined || kody.mcpApps !== undefined) {
+		// Already parsed. `apps` and `mcpApps` are not authored fields, so hold
+		// a hand-written one to the same rule: server apps include `default`.
+		if (isPlainRecord(kody.apps)) {
+			const parsedIds = Object.keys(kody.apps)
+			if (
+				parsedIds.length > 0 &&
+				!Object.hasOwn(kody.apps, packageAppDefaultId)
+			) {
+				throw new Error(
+					`Invalid ${manifestPath}:\nkody.apps declares ${parsedIds.map((id) => `"${id}"`).join(', ')} but no "${packageAppDefaultId}" app. Declare apps in kody.app and name one "${packageAppDefaultId}".`,
+				)
+			}
+		}
+		return
+	}
+	delete kody.appId
+	const authored = kody.app
+	if (!isPlainRecord(authored)) return
+	const keys = Object.keys(authored)
+	const isSingle =
+		keys.length === 0 ||
+		keys.some((key) => packageAppDefinitionFieldNames.has(key))
+	const entries: Array<[string, unknown]> = isSingle
+		? [[packageAppDefaultId, authored]]
+		: Object.entries(authored)
+	const apps: Record<string, unknown> = {}
+	const mcpApps: Record<string, unknown> = {}
+	for (const [appId, definition] of entries) {
+		if (!isPlainRecord(definition)) {
+			throw new Error(
+				`Invalid ${manifestPath}:\nkody.app.${appId} must be an app definition object. kody.app is one app definition, or a hash of app id to app definition.`,
+			)
+		}
+		const idError = getPackageAppIdError(appId)
+		if (idError) {
+			throw new Error(`Invalid ${manifestPath}:\nkody.app: ${idError}`)
+		}
+		if (definition.type === 'mcp') mcpApps[appId] = definition
+		else apps[appId] = definition
+	}
+	const appIds = Object.keys(apps)
+	if (appIds.length === 0) delete kody.app
+	else {
+		// The bare package URL and every row written before named apps belong
+		// to `default`, so an address never needs the manifest to name its app.
+		if (!Object.hasOwn(apps, packageAppDefaultId)) {
+			throw new Error(
+				`Invalid ${manifestPath}:\nkody.app declares ${appIds.map((id) => `"${id}"`).join(', ')} but no "${packageAppDefaultId}" app. Name one app "${packageAppDefaultId}": it is served at the package URL without an app name.`,
+			)
+		}
+		assertSharedClientEntriesAgreeOnExternals(apps, manifestPath)
+		kody.app = apps[packageAppDefaultId]
+		kody.appId = packageAppDefaultId
+		kody.apps = apps
+	}
+	if (Object.keys(mcpApps).length > 0) kody.mcpApps = mcpApps
+}
+
+/** Ids of the package's server apps, primary first. */
+export function listPackageAppIds(manifest: Pick<AuthoredPackageJson, 'kody'>) {
+	const primary = manifest.kody.appId
+	const ids = Object.keys(manifest.kody.apps ?? {})
+	if (ids.length === 0) return manifest.kody.app ? [packageAppDefaultId] : []
+	return primary ? [primary, ...ids.filter((appId) => appId !== primary)] : ids
+}
+
+export function getPrimaryPackageAppId(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+) {
+	if (!manifest.kody.app) return null
+	return manifest.kody.appId ?? packageAppDefaultId
+}
+
+/** The id a caller's `appId` names: omitted means the primary app. */
+export function resolvePackageAppId(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+	appId: string | null | undefined,
+) {
+	const requested = normalizePackageAppId(appId)
+	const primary = getPrimaryPackageAppId(manifest)
+	if (requested === null) return primary
+	if (
+		manifest.kody.apps
+			? Object.hasOwn(manifest.kody.apps, requested)
+			: requested === primary
+	) {
+		return requested
+	}
+	return null
+}
+
+/** True when `appId` (omitted: the primary app) is the app on the bare host. */
+export function isPrimaryPackageApp(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+	appId: string | null | undefined,
+) {
+	const resolved = resolvePackageAppId(manifest, appId)
+	return resolved !== null && resolved === getPrimaryPackageAppId(manifest)
+}
+
+/**
+ * The manifest as one app sees it: `kody.app` is that app and `kody.appId`
+ * its id, so every reader of `kody.app` works per app. Shared package fields
+ * (exports, jobs, subscriptions, emits, credentials) are unchanged. Null when
+ * the package has no such server app.
+ */
+export function selectPackageApp<T extends Pick<AuthoredPackageJson, 'kody'>>(
+	manifest: T,
+	appId: string | null | undefined,
+): T | null {
+	const resolved = resolvePackageAppId(manifest, appId)
+	if (resolved === null) return null
+	if (resolved === getPrimaryPackageAppId(manifest)) return manifest
+	const app = manifest.kody.apps?.[resolved]
+	if (!app) return null
+	return { ...manifest, kody: { ...manifest.kody, app, appId: resolved } }
+}
+
+/** `selectPackageApp` for each server app, primary first. */
+export function listPackageAppManifests<
+	T extends Pick<AuthoredPackageJson, 'kody'>,
+>(manifest: T) {
+	return listPackageAppIds(manifest).flatMap((appId) => {
+		const selected = selectPackageApp(manifest, appId)
+		return selected ? [{ appId, manifest: selected }] : []
+	})
+}
+
+/**
+ * Every server app of a manifest that may still be in its authored shape
+ * (read with `JSON.parse`, not `parseAuthoredPackageJson`), each as a view
+ * whose `kody.app` is that one app. Empty when the package has no app.
+ */
+export function listAuthoredPackageAppViews<
+	T extends Pick<AuthoredPackageJson, 'kody'>,
+>(manifest: T) {
+	if (!manifest.kody?.app) return []
+	const normalized = structuredClone(manifest)
+	normalizeAuthoredPackageApps(normalized, 'package.json')
+	return listPackageAppManifests(normalized)
+}
+
+export function listPackageMcpApps(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+) {
+	return Object.entries(manifest.kody.mcpApps ?? {}).map(
+		([appId, definition]) => ({ appId, definition }),
+	)
+}
+
+/**
+ * Artifact name for an app's `app` and `app-client` bundles: null for the
+ * primary app (the name every existing package already uses), else the app id.
+ */
+export function getPackageAppArtifactName(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+) {
+	const appId = manifest.kody.appId
+	if (!appId || appId === packageAppDefaultId) return null
+	const ids = Object.keys(manifest.kody.apps ?? {})
+	const primary = Object.hasOwn(manifest.kody.apps ?? {}, packageAppDefaultId)
+		? packageAppDefaultId
+		: ids[0]
+	return appId === primary ? null : appId
+}
+
+/** Artifact name of an MCP app's client bundle. */
+export function buildPackageMcpAppArtifactName(appId: string) {
+	return `mcp:${appId}`
+}
+
 export function getPackageAppEntryPath(manifest: AuthoredPackageJson) {
 	const appEntry = manifest.kody.app?.entry?.trim()
 	if (!appEntry) return null
@@ -541,6 +778,34 @@ export function getPackageAppClientExternals(manifest: AuthoredPackageJson) {
 				.filter((specifier) => specifier.length > 0),
 		),
 	].sort((left, right) => left.localeCompare(right))
+}
+
+/**
+ * Externals for the client bundle built from `entryPoint`: those of the app
+ * (server or MCP) whose client is that file. An MCP app's shell has no import
+ * map, so it never inherits the web app's externals. Falls back to the
+ * primary app's when no app declares the entry.
+ */
+export function getPackageClientExternalsForEntry(
+	manifest: AuthoredPackageJson,
+	entryPoint: string,
+) {
+	const normalized = structuredClone(manifest)
+	normalizeAuthoredPackageApps(normalized, 'package.json')
+	const entry = normalizePackageWorkspacePath(entryPoint)
+	for (const { definition } of listPackageMcpApps(normalized)) {
+		const client = definition.client
+		const clientEntry = typeof client === 'string' ? client : client?.entry
+		if (clientEntry && normalizePackageWorkspacePath(clientEntry) === entry) {
+			return []
+		}
+	}
+	for (const view of listPackageAppManifests(normalized)) {
+		if (getPackageAppClientEntryPath(view.manifest) === entry) {
+			return getPackageAppClientExternals(view.manifest)
+		}
+	}
+	return getPackageAppClientExternals(manifest)
 }
 
 /**

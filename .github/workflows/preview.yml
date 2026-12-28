@@ -820,6 +820,7 @@ jobs:
           PREVIEW_COOKIE_SECRET="$(openssl rand -hex 32)"
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
+          extra_args+=(--generate-oidc-signing-key)
 
           # One VAPID key per preview for browser web push: browser
           # subscriptions outlive a redeploy and accept only pushes signed
@@ -1410,12 +1411,12 @@ jobs:
   execution_context_e2e:
     # Real `kody daemon` on Ubuntu, macOS, and Windows against this preview
     # (docs/contributing/execution-context-e2e.md). Opt in per PR with the
-    # preview-flag:execution-contexts label.
+    # preview-test:execution-contexts label.
     needs: deploy
     if: >-
       github.event_name == 'pull_request' && needs.deploy.result == 'success' &&
       contains(github.event.pull_request.labels.*.name,
-      'preview-flag:execution-contexts')
+      'preview-test:execution-contexts')
     permissions:
       contents: read
     uses: ./.github/workflows/execution-context-e2e.yml

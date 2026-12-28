@@ -44,9 +44,7 @@ export function previewSeedFirstPartyPackagesFromLabels(
 
 /**
  * Extra seed accounts on every preview: one per execution context e2e runner,
- * so the parallel e2e jobs each sign in to their own personal org. Seeded
- * even without `preview-flag:execution-contexts`, so a reseed after the label
- * is removed also clears the flag on these accounts.
+ * so the parallel e2e jobs each sign in to their own personal org.
  */
 export function previewSeedExtraEmails() {
 	return executionContextE2eRunners.map(executionContextE2eEmail)
@@ -61,7 +59,7 @@ export class PreviewSeedFlagError extends Error {
 
 /**
  * Flags to pass to `seed-test-data.ts --enable-flag` from PR labels such as
- * `preview-flag:execution-contexts`. Unrelated labels are ignored. A
+ * `preview-flag:mcp-tasks`. Unrelated labels are ignored. A
  * `preview-flag:` label whose key is missing from the committed allowlist is
  * skipped with a warning (never enabled), so a label added before its
  * allowlist edit is pushed does not fail the whole preview deploy.

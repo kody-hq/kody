@@ -47,6 +47,7 @@ const row: PackageAppCustomHostnameRow = {
 	hostname: 'apps.example.com',
 	bindingKind: 'app',
 	packageId: 'pkg-1',
+	appId: null,
 	orgId: null,
 	cloudflareHostnameId: 'cf-1',
 	cloudflareZoneId: 'zone',

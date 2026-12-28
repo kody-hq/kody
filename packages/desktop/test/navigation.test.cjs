@@ -23,11 +23,19 @@ test('keeps only the exact production origin inside the app', () => {
 test('sends only clean Kody app launches to the system browser', () => {
 	const path = '/@my-team/packages/shopping-list/open'
 	assert.equal(isBrowserAppLaunch('https://kody.codes' + path), true)
+	const named = 'https://kody.codes/@my-team/packages/shopping-list%40'
+	assert.equal(isBrowserAppLaunch(named + 'weekly-plan/open'), true)
+	assert.equal(isBrowserAppLaunch(named + 'a'.repeat(32) + '/open'), true)
 	assert.equal(
 		isBrowserAppLaunch('http://localhost:5288' + path, 'http://localhost:5288'),
 		true,
 	)
 	for (const url of [
+		named + 'a'.repeat(33) + '/open',
+		named + 'weekly--plan/open',
+		named + 'weekly%40another/open',
+		named + 'weekly/open?__kody_embed=1',
+		named + '/open',
 		'https://kody.codes' + path + '?__kody_embed=1',
 		'https://kody.codes' + path + '#account',
 		'https://kody.codes' + path + '/approve',

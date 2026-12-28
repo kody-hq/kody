@@ -1,5 +1,9 @@
 # 0059 — MCP Events extension (webhook profile) behind a flag
 
+**Update (2026-12-27):** MCP Events is no longer an experiment, and the flag is
+retired. See the [MCP Events guide](../../guides/mcp-events.md) for current
+behavior.
+
 - **Status:** accepted; the client-declaration gate is superseded by
   [0087](./0087-mcp-events-no-client-declaration.md)
 - **Date:** 2026-10-07

@@ -86,7 +86,9 @@ primitives:
   - id: mcp-server
     group: surfaces
     name: MCP endpoint (/mcp)
-    summary: OAuth-protected MCP server with a compact search/execute surface.
+    summary:
+      OAuth-protected MCP server with a compact search/execute surface and one
+      predeclared UI shell resource that renders package MCP apps inline.
     code:
       - packages/worker/src/mcp/
     docs:
@@ -463,9 +465,11 @@ primitives:
     group: assistant
     name: Package apps
     summary:
-      Optional package-declared hosted Worker apps (fetch handler, optional
-      client bundle, optional assets) with kody:runtime and packageContext; the
-      host strips the app mount before every entry.
+      Optional package-declared apps, one or several named apps per package.
+      They are hosted Worker apps (fetch handler, optional client bundle,
+      optional assets) with kody:runtime and packageContext, and client-only MCP
+      apps. Apps of one package share its storage, events, modules and publish;
+      the host strips the app mount before every entry.
     code:
       - packages/worker/src/package-runtime/package-app.ts
       - packages/worker/src/package-runtime/package-app-authority.ts

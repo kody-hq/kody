@@ -2,7 +2,7 @@
 
 Kody as an **MCP client** of remote servers a user adds: discovered tools become
 synthesized capability domains callable as
-`kody.mcp["<server-name>"].<tool>(input)`. The inverse of `/mcp` (Kody as
+`kody.mcp["<server-name>"].$tools.<tool>(input)`. The inverse of `/mcp` (Kody as
 server); unlike dial-in MCP servers (WebSockets), these are **remote-only** and
 Kody dials out over HTTP with the Agents SDK `MCPClientManager`. User docs:
 [connect remote MCP servers](../../use/mcp-client-servers.md).
@@ -318,10 +318,13 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   an `mcp-server` entity; list tools via
   `search({ entity: "mcp-server:<name>" })` or
   `search({ domain: "mcp:<name>" })`.
-- **Execute:** only `kody.mcp["<server-name>"].<tool>(input)`, never flat
+- **Execute:** only `kody.mcp["<server-name>"].$tools.<tool>(input)`, never flat
   `kody.*`; search detail returns the accessor. A tool missing from the saved
   list triggers one re-read (connected servers only), then fails with the
-  refreshed list.
+  refreshed list. The older direct call
+  `kody.mcp["<server-name>"].<tool>(input)` is still accepted. Remove when:
+  codemod `0023-mcp-tools-namespace` scans report no saved package calling a
+  tool directly.
 - **Package-local CLI hops** send `{ packageBinding }` so the call acts as that
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →
@@ -334,14 +337,89 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   are rejected with a source-specific error; URL-only image/audio is not
   fetched.
 
+## Beyond tool calls (2026-07-28)
+
+`McpHubFeatures` (`mcp-client/hub-features.ts`) holds everything the hub does
+with a connected server besides a plain tool call. Each call goes through the
+credential door's `operate`, so usage mode, package grants and the audit row
+(`method` such as `prompts/get`; no arguments, contents or URLs) match tools. A
+connection with a saved tool limit is tools-only, and task or resume follow-ups
+pass the limit of the tool that started them.
+
+### Publishing on Kody's own `/mcp`
+
+A server's settings row carries `exposure_json`: per kind (prompts, resources,
+resource templates), `all` or a list of exact names, URIs or URI templates.
+`NULL` publishes nothing, which is the default. `registerExposedMcpServers`
+(`mcp/register-exposed-mcp-servers.ts`) runs with Kody's own tools on both
+`/mcp` lanes and registers the chosen entries from the hub's read snapshot.
+Remote tools are never registered; Kody's tool list stays `search`, `execute`
+and `api`.
+
+- **Names:** `helpdesk/triage` for a prompt or resource name.
+- **URIs:** `kody+helpdesk+tickets://42`. Only the scheme changes, so a URI
+  template still expands and the original URI is recovered exactly.
+- **Reads:** `prompts/get` and `resources/read` call `runMcpServerOperation`,
+  the path `$prompts.get` and `$resources.read` use, so access checks and audit
+  rows match. An input request becomes an error that names the `execute` call
+  where the caller can answer it.
+- **Not published:** a disabled server, a server limited to packages, a
+  connection with a tool limit, and a server that is not connected.
+- **Setting it:** `mcpServerSetExposure` or the server's page; both need
+  `integration:write` and write a `credential.details_updated` audit row.
+
+- **Accessor namespaces** on `kody.mcp["<server-name>"]`: `$prompts`,
+  `$resources`, `$changes`, `$tasks`, `$events`
+  ([usage](../../use/mcp-client-servers.md#prompts-resources-tasks-and-events)).
+  Tool names are slugged to word characters, so `$` cannot collide.
+- **Snapshots and search:** snapshots carry prompts, the first 200 resources and
+  resource templates. `search({ entity: "mcp-server:<name>" })` lists them in
+  their own sections; they are ranking keywords, not capability rows.
+- **Input requests:** a call that needs input returns a `__mcpCall` envelope
+  with `status: 'input_required'`, `requests` and an opaque `resume`. On a
+  2026-07-28 server the token wraps the server's `requestState`, so the hub
+  stores nothing. On a 2025 server the hub answers `elicitation/create` by
+  parking the open call in memory for five minutes; a late resume returns
+  `expired`. Form requests are answered by the caller. URL requests point at
+  `/@<slug>/-/mcp-servers/:serverId/input/:id`, which needs `integration:use`;
+  the provider URL stays in hub storage for 30 minutes. Sampling and roots are
+  not advertised, and an embedded request for either fails the call.
+- **Tasks:** when a tool returns a task, the hub polls for 20 seconds, then
+  returns `status: 'working'` with a handle. The hub stores one row per task
+  (id, tool, caller scope, registration, expiry) and no results. A handle
+  answers only the caller scope that started it.
+- **Events:** `$events.poll` is a one-shot poll. Packages subscribe with
+  `mcp.server.event`; the hub asks the server for webhook delivery and falls
+  back to polling on the alarm. `POST /webhooks/mcp-events/:ownerId/:serverId`
+  passes the post to the hub, which accepts it only when it carries a Standard
+  Webhooks signature made with a secret that hub issued (sealed at rest).
+- **Change notices:** while awake, the hub opens `subscriptions/listen` (2025
+  servers: list-changed handlers and `resources/subscribe`). A listen stream has
+  no replay, so the hub also compares hash-only fingerprints of each list and
+  each watched resource on every wake and writes differences to a durable
+  per-server change log (500 rows, 7 days). The stream closes after 30 idle
+  seconds and is never used to keep the hub alive.
+- **Alarm:** set only while a package subscription or an unexpired watch exists,
+  from 60 seconds backing off to 5 minutes. It re-lists, compares, polls event
+  subscriptions and delivers through the package subscription invoke path, with
+  its metering and limits.
+- **Telemetry:** `recordMcpClientEvent` counts negotiated era, calls by method
+  and outcome, input rounds and expiries, task lifecycle, event polls,
+  deliveries, gaps and signature failures, listen opens and closes, change
+  notices by kind and source, alarm wakes and remote calls per wake.
+- **Lifecycle:** re-adding a server changes its registration id, which
+  invalidates resume tokens, task handles, watches and the change log. Removal
+  and account deletion delete all of it. None of it is transferred.
+
 ## Management surfaces
 
 - **UI** `/@<slug>/-/mcp-servers`: add (optional bearer), authorize, reconnect,
-  refresh, enable/disable, package usage, pre-registered client, remove; live
-  state, tools and mark.
+  refresh, enable/disable, package usage, published prompts and resources,
+  pre-registered client, remove; live state, tools and mark.
 - **Capabilities** (`mcpServers`): `mcpServerAdd` (optional `bearerToken`),
   `mcpServerList`, `mcpServerReconnect` (explicit authorization restart),
-  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`.
+  `mcpServerRefresh`, `mcpServerRemove`, `mcpServerSetEnabled`,
+  `mcpServerSetExposure`.
   `resourceLock({ kind: 'mcp_server', server, package_id })` locks an
   any-context server to its first package; on a locked server it adds nothing
   and returns an owner `approval_url`. Unlock and extra grants are website-only

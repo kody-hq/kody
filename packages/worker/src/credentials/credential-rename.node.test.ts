@@ -23,6 +23,7 @@ import {
 const hub = vi.hoisted(() => ({ renameServer: vi.fn(async () => {}) }))
 vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 	createMcpClientHubClient: () => hub,
+	reconcileMcpPackageWatches: async () => {},
 }))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)

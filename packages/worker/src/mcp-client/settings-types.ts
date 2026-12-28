@@ -1,3 +1,4 @@
+import type { McpServerExposure } from './exposure.ts'
 import type { McpServerUsageMode } from './usage-mode.ts'
 
 export type McpServerLogoSource = 'favicon'
@@ -18,6 +19,7 @@ export type McpServerSettingRow = {
 	usage_mode: McpServerUsageMode
 	allowedPackageIds: Array<string>
 	last_error: string | null
+	exposure?: McpServerExposure | null
 }
 
 export type McpServerSettingMetadata = {
@@ -35,4 +37,5 @@ export type McpServerSettingMetadata = {
 	usageMode: McpServerUsageMode
 	allowedPackageIds: Array<string>
 	lastError: string | null
+	exposure?: McpServerExposure | null
 }

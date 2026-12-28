@@ -4,7 +4,14 @@
  * only the person can give.
  */
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
-import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
+import {
+	buildPackageAppMountSegment,
+	resolveHostedPackageAppLocation,
+} from '@kody-internal/shared/public-urls.ts'
+import {
+	isPackageAppId,
+	packageAppStateId,
+} from '@kody-internal/shared/package-app-id.ts'
 import {
 	resolveAppAddress,
 	type AppAddress,
@@ -39,7 +46,7 @@ function appNotFound(label: string) {
 
 async function resolveRequestedApp(
 	ctx: Pick<CapabilityContext, 'env' | 'callerContext'>,
-	args: { app?: string; package_id?: string },
+	args: { app?: string; package_id?: string; app_id?: string },
 ): Promise<AppAddress & { label: string }> {
 	if (args.app !== undefined) {
 		const address = await resolveAppAddress({
@@ -47,7 +54,17 @@ async function resolveRequestedApp(
 			address: args.app,
 			appBaseUrl: ctx.callerContext.baseUrl,
 		})
-		return { ...address, label: `at "${args.app}"` }
+		const appId = args.app_id ?? address.appId ?? null
+		return {
+			...address,
+			// A custom address belongs to the app it was resolved for. When
+			// `app_id` picks another app, that app's own hosted URL is used.
+			...(packageAppStateId(appId) !== packageAppStateId(address.appId) && {
+				customMount: undefined,
+			}),
+			appId,
+			label: `at "${args.app}"`,
+		}
 	}
 	const label = `with package_id "${args.package_id}"`
 	const saved = await getSavedPackageByIdInAnyOrg(
@@ -59,6 +76,7 @@ async function resolveRequestedApp(
 	return {
 		ownerHandle: org.slug,
 		appSlug: getPackageNameLeaf(saved.name),
+		appId: args.app_id ?? null,
 		path: null,
 		label,
 	}
@@ -94,7 +112,7 @@ function normalizeAppPath(capabilityName: string, path: string | undefined) {
  */
 export async function resolveAppVisitTarget(
 	ctx: Pick<CapabilityContext, 'env' | 'callerContext'>,
-	args: { app?: string; package_id?: string; path?: string },
+	args: { app?: string; package_id?: string; app_id?: string; path?: string },
 	capabilityName: string,
 	runtimeCallerErrorMessage: string,
 ) {
@@ -120,6 +138,7 @@ export async function resolveAppVisitTarget(
 		callerRequest,
 		ownerHandle: requested.ownerHandle,
 		appSlug: requested.appSlug,
+		packageAppId: requested.appId,
 	})
 	if (visit.kind === 'not-found') throw appNotFound(requested.label)
 	if (visit.kind === 'forbidden') {
@@ -142,6 +161,9 @@ export async function resolveAppVisitTarget(
 		? getPackageNameLeaf(app.name)
 		: requested.appSlug
 	const { owner } = visit
+	// Null is the primary app. A named app the package lacks 404s when served.
+	const appId = requested.appId?.trim().toLowerCase() || null
+	if (appId && !isPackageAppId(appId)) throw appNotFound(requested.label)
 
 	// A custom domain the caller named stays the app's host, so links
 	// the app builds from the request point back at that domain. A moved app is served on its current org's host, never the old org's
@@ -154,11 +176,13 @@ export async function resolveAppVisitTarget(
 		appBaseUrl: ctx.callerContext.baseUrl,
 		username: owner.username,
 		kodyId: appSlug,
+		appId,
 		restPath: restPath === '/' ? null : restPath,
 	})
 	const packagePath: PackageAppPath = {
 		username: owner.username,
 		kodyId: appSlug,
+		...(appId && { appId }),
 		restPath: restPathOnly,
 		mount: customMount
 			? customMount.mount
@@ -168,7 +192,7 @@ export async function resolveAppVisitTarget(
 					? 'custom-hostname'
 					: 'user-subdomain',
 	}
-	const appLabel = `@${owner.username}/${appSlug}`
+	const appLabel = `@${owner.username}/${buildPackageAppMountSegment({ kodyId: appSlug, appId })}`
 	const runConsentRequired = () =>
 		new AppConsentRequiredError({
 			consent: 'run_as_me',

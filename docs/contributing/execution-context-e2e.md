@@ -38,8 +38,8 @@ Each cell:
 
 ## Run it
 
-Request a preview with the `preview` label and turn on the experiment with
-`preview-flag:execution-contexts`. Every preview seeds the per-runner e2e
+Request a preview with the `preview` label and opt into the daemon E2E job with
+`preview-test:execution-contexts`. Every preview seeds the per-runner e2e
 accounts. 🔎 Preview then runs the `execution_context_e2e` job (this workflow,
 called after the deploy job) on every push. Previews sign session frames with
 the committed TEST key (`ECP_FRAME_SIGNING_KEYS` in

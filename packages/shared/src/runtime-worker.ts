@@ -124,6 +124,8 @@ export type RuntimePackageAppVisitSession = {
 	kodyId: string
 	/** The Kody sign-in and active account visit that opened an embedded app. */
 	frame?: { sessionId: string; activationId: string }
+	/** Named app the session visits; omitted is the package's `default` app. */
+	packageAppId?: string | null
 	/** Set for an agent's visit opened with `appOpenLink`. */
 	credential?: RuntimePackageAppVisitSessionCredential | null
 }

@@ -414,7 +414,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 			roles: ['user'],
 		},
 	})
-	const evaluations = createEvaluations({ 'execution-contexts': true })
+	const evaluations = createEvaluations({ 'demo-indicator': true })
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(evaluations)
@@ -430,7 +430,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	])
 	const fourth = await resolveCallerFeatureFlags(env, requestContext)
 
-	expect(registered['execution-contexts']).toBe(true)
+	expect(registered['demo-indicator']).toBe(true)
 	expect(live).toBe(registered)
 	expect(filtered).toBe(registered)
 	expect(fourth).toBe(registered)
@@ -501,7 +501,7 @@ test('flag evaluation failure fails closed, skips exposures, and is not cached',
 
 	const firstContext = caller()
 	const flags = await resolveCallerFeatureFlags(env, firstContext)
-	expect(flags['execution-contexts']).toBe(false)
+	expect(flags['demo-indicator']).toBe(false)
 	expect(await callerFeatureFlagEvaluationFailure(env, firstContext)).toEqual({
 		cause: d1Error,
 	})
@@ -537,12 +537,12 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser
 		.mockRejectedValueOnce(d1OverloadedError())
-		.mockResolvedValueOnce(createEvaluations({ 'execution-contexts': true }))
+		.mockResolvedValueOnce(createEvaluations({ 'demo-indicator': true }))
 
 	const context = flagCaller('flag-overload-once@example.com')
 	const flags = await resolveCallerFeatureFlags(env, context)
 
-	expect(flags['execution-contexts']).toBe(true)
+	expect(flags['demo-indicator']).toBe(true)
 	expect(await callerFeatureFlagEvaluationFailure(env, context)).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
 })
@@ -614,12 +614,12 @@ test('an overloaded flag user lookup is retried too', async () => {
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ 'execution-contexts': true }),
+		createEvaluations({ 'demo-indicator': true }),
 	)
 
 	const context = flagCaller('flag-user-overload@example.com')
 	expect(
-		(await resolveCallerFeatureFlags(env, context))['execution-contexts'],
+		(await resolveCallerFeatureFlags(env, context))['demo-indicator'],
 	).toBe(true)
 	expect(lookups).toBe(2)
 })
@@ -678,7 +678,7 @@ test('an unresolved flag user is not cached across requests', async () => {
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ 'execution-contexts': true }),
+		createEvaluations({ 'demo-indicator': true }),
 	)
 	const caller = () =>
 		createMcpCallerContext({
@@ -693,13 +693,13 @@ test('an unresolved flag user is not cached across requests', async () => {
 		})
 
 	const missing = await resolveCallerFeatureFlags(env, caller())
-	expect(missing['execution-contexts']).toBe(false)
+	expect(missing['demo-indicator']).toBe(false)
 	expect(await callerFeatureFlagEvaluationFailure(env, caller())).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).not.toHaveBeenCalled()
 
 	numericUserId = 11
 	const present = await resolveCallerFeatureFlags(env, caller())
-	expect(present['execution-contexts']).toBe(true)
+	expect(present['demo-indicator']).toBe(true)
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
 })
 

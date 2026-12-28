@@ -1,5 +1,11 @@
+import { parsePackageAppMountSegment } from '@kody-internal/shared/public-urls.ts'
 import { workspaceWorkName } from '#universal/identity-icon-leaf.ts'
+import {
+	workspaceAppEntries,
+	workspaceAppKey,
+} from '#universal/workspace-apps.ts'
 import { runnablePackageAppHref } from '#app/package-repo-actions.ts'
+import { listSavedPackageNamedAppIds } from '#worker/package-registry/repo.ts'
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
@@ -68,7 +74,7 @@ function orgPackageItem(
 		: item
 }
 
-/** Unscoped reads load the Library and resolve app links; scoped reads refresh saved shortcuts by slug. */
+/** Unscoped reads load the Library. Shortcuts can name one app of a package. */
 export async function loadWorkspaceWork(
 	input: OrgInventoryScope & {
 		packageSlugs?: Array<string>
@@ -76,16 +82,27 @@ export async function loadWorkspaceWork(
 ) {
 	const orgId = input.binding.org.id
 	const slug = input.binding.org.slug ?? ''
+	const requested = input.packageSlugs && new Set(input.packageSlugs)
+	const mounts = input.packageSlugs?.map(parsePackageAppMountSegment)
 	const [access, packages] = await Promise.all([
 		loadOrgInventoryAccess(input),
 		listPublicProfilePackages({
 			env: input.env,
 			ownerStableUserId: orgId,
 			includePrivate: true,
-			packageSlugs: input.packageSlugs,
+			packageSlugs: mounts?.flatMap((mount) => (mount ? [mount.kodyId] : [])),
 			includeSignifierCounts: !input.packageSlugs,
 		}),
 	])
+	const named =
+		(!mounts || mounts.some((mount) => mount?.appId)) &&
+		packages.some((pkg) => pkg.hasApp)
+			? await listSavedPackageNamedAppIds(
+					input.env.APP_DB,
+					orgId,
+					mounts ? packages.map((pkg) => pkg.packageId) : undefined,
+				)
+			: null
 	return packages.flatMap((pkg) => {
 		const resource = packageResource({
 			id: pkg.packageId,
@@ -97,10 +114,13 @@ export async function loadWorkspaceWork(
 		const item = orgPackageItem(pkg, access, orgId, slug)
 		const readable = checkPermission(access, 'package:read', resource).allowed
 		if (!canRun && !readable && item.canOpenDetail === false) return []
-		return [
-			{
-				name: workspaceWorkName(item.name),
-				kodyId: item.kodyId,
+		return workspaceAppEntries(
+			{ name: workspaceWorkName(item.name), kodyId: item.kodyId },
+			canRun ? named?.get(pkg.packageId) : undefined,
+		)
+			.filter((app) => !requested || requested.has(workspaceAppKey(app)))
+			.map((app) => ({
+				...app,
 				iconUrl: item.iconUrl,
 				description: readable ? item.description : '',
 				tags: readable ? item.tags : [],
@@ -112,6 +132,7 @@ export async function loadWorkspaceWork(
 							env: input.env,
 							username: slug,
 							kodyId: item.kodyId,
+							appId: app.appId,
 						})
 					: null,
 				readable,
@@ -119,8 +140,7 @@ export async function loadWorkspaceWork(
 				canShare:
 					readable &&
 					checkPermission(access, 'package:manage_access', resource).allowed,
-			},
-		]
+			}))
 	})
 }
 
@@ -182,6 +202,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		}),
 	])
 	const executableApps = new Set<string>()
+	const packageIds = new Map<string, string>()
 	const apps = []
 	const seen = new Set<string>()
 	for (const pkg of packages) {
@@ -199,6 +220,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		)
 			continue
 		if (mayRun) executableApps.add(pkg.kodyId)
+		packageIds.set(pkg.kodyId, pkg.packageId)
 		const item = orgPackageItem(pkg, access, orgId, username)
 		apps.push({ ...item, name: workspaceWorkName(item.name) })
 	}
@@ -207,7 +229,17 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 			right.updatedAt.localeCompare(left.updatedAt) ||
 			left.kodyId.localeCompare(right.kodyId),
 	)
-	return { username, apps, executableApps }
+	const namedByPackageId =
+		apps.length > 0
+			? await listSavedPackageNamedAppIds(input.env.APP_DB, orgId)
+			: new Map<string, Array<string>>()
+	/** Named apps per listed kodyId; a package with only `default` is absent. */
+	const namedAppIds = new Map<string, Array<string>>()
+	for (const [kodyId, packageId] of packageIds) {
+		const named = namedByPackageId.get(packageId)
+		if (named?.length) namedAppIds.set(kodyId, named)
+	}
+	return { username, apps, executableApps, namedAppIds }
 }
 
 /**

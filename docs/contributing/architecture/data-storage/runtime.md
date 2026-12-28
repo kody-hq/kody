@@ -29,7 +29,13 @@ via `durableObjectNameFromParts`); domain helpers such as
   email-metadata DO per user (untrimmed stable id, same as `RunLog`). See
   [Mailbox](services.md#durable-objects-mailbox).
 - `McpClientHub` — `mcpClientHubDurableObjectName(userId)` →
-  `idFromName(userId.trim())`.
+  `idFromName(userId.trim())`. Besides registrations and sealed OAuth state it
+  holds, per server: task handle rows, pending URL requests, event subscriptions
+  with cursors and sealed webhook secrets, and the change log with hash-only
+  fingerprints and watches. No arguments, results or resource contents. Server
+  removal and account deletion delete them; one alarm runs only while a watcher
+  exists
+  ([MCP client servers](../mcp-client-servers.md#beyond-tool-calls-2026-07-28)).
 - `StorageRunner` — `storageRunnerDurableObjectName(userId, storageId)` →
   `idFromName(JSON.stringify([userId, storageId]))`.
 - `PackageRealtimeSession` —
@@ -146,10 +152,8 @@ script owns no Durable Object classes.
   `none`). In
   [protocol metrics](../../../../packages/worker/src/mcp/protocol-metrics.ts),
   blob9 is `declared` when that request advertises MCP Events in its client
-  capabilities, otherwise empty. The
-  [client-support readout](../../../../packages/worker/src/feature-flags/mcp-events-client-support-readout.ts)
-  also uses Events RPCs and subscriptions; an empty blob alone does not mean the
-  client lacks support.
+  capabilities, otherwise empty. An empty blob alone does not mean the client
+  lacks support.
 - `EXECUTE_INTERPRETABLE_EVENTS` (Analytics Engine dataset, production/preview
   only; one point per MCP execute-tool module classifying whether it is
   interpretable pure glue for fleet `q`; see

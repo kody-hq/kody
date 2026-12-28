@@ -10,6 +10,8 @@ import { mcpServerAddCapability } from '#mcp/capabilities/mcp-servers/mcp-server
 import { mcpServerReconnectCapability } from '#mcp/capabilities/mcp-servers/mcp-server-reconnect.ts'
 import { mcpServerRemoveCapability } from '#mcp/capabilities/mcp-servers/mcp-server-remove.ts'
 import { mcpServerSetEnabledCapability } from '#mcp/capabilities/mcp-servers/mcp-server-set-enabled.ts'
+import { mcpServerSetExposureCapability } from '#mcp/capabilities/mcp-servers/mcp-server-set-exposure.ts'
+import type { McpServerExposure } from '#worker/mcp-client/exposure.ts'
 import {
 	mcpOAuthReturnCookie,
 	readMcpOAuthReturnCookie,
@@ -379,6 +381,21 @@ async function handleSetUsageAction(input: {
 	return operationResult({ ok: true, selectedServerId: updated.id })
 }
 
+async function handleSetExposureAction(input: {
+	env: Env
+	user: AuthenticatedUser
+	id: string
+	exposure: McpServerExposure
+	request: Request
+}) {
+	const updated = await callCapabilityAsWebsite(
+		input,
+		mcpServerSetExposureCapability,
+		{ server: input.id, exposure: input.exposure },
+	)
+	return operationResult({ ok: true, selectedServerId: updated.id })
+}
+
 async function handleDeleteAction(input: {
 	env: Env
 	user: AuthenticatedUser
@@ -539,6 +556,12 @@ export function setAccountMcpServerUsage(
 	input: Parameters<typeof handleSetUsageAction>[0],
 ) {
 	return mcpSettingsOperation(() => handleSetUsageAction({ ...input }))
+}
+
+export function setAccountMcpServerExposure(
+	input: Parameters<typeof handleSetExposureAction>[0],
+) {
+	return mcpSettingsOperation(() => handleSetExposureAction({ ...input }))
 }
 
 export function deleteAccountMcpServer(

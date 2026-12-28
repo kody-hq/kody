@@ -65,9 +65,9 @@ beforeEach(async () => {
 	for (const name of [
 		'0396-revoked-auth-sessions.sql',
 		'0463-desktop-package-app-grants.sql',
-		'0536-browser-account-recovery.sql',
-		'0537-browser-visit-rollback.sql',
-		'0538-desktop-grant-visit.sql',
+		'0546-browser-account-recovery.sql',
+		'0547-browser-visit-rollback.sql',
+		'0548-desktop-grant-visit.sql',
 	])
 		db.exec(
 			readFileSync(

@@ -325,3 +325,27 @@ test('source checks explain how to build missing generated assets without commit
 		}),
 	)
 })
+
+test('an MCP app client is checked before any bundling starts', async () => {
+	const apps = (client: string) => ({
+		default: { entry: './src/app.ts' },
+		board: { type: 'mcp', client },
+	})
+	const missing = await runChecks(apps('./mcp/missing.ts'))
+	expect(missing.ok).toBe(false)
+	expect(missing.results.at(-1)?.message).toContain(
+		'MCP app "board" declares client "mcp/missing.ts", which is not in the package.',
+	)
+	expect(mockModule.buildKodyAppClientBundle).not.toHaveBeenCalled()
+
+	const noMount = await runChecks(apps('./src/client.ts'))
+	expect(noMount.results.at(-1)?.message).toContain('has no default export')
+
+	const ok = await runChecks(apps('./mcp/board.ts'), [
+		['mcp/board.ts', 'export default function mount() {}\n'],
+	])
+	expect(ok.results.filter((result) => !result.ok)).toEqual([])
+	expect(mockModule.buildKodyAppClientBundle).toHaveBeenCalledWith(
+		expect.objectContaining({ entryPoint: 'mcp/board.ts' }),
+	)
+})

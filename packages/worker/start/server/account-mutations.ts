@@ -14,6 +14,7 @@ import {
 	approvePackageSchema,
 } from '#universal/integration-mutations.ts'
 import { connectSecretsSchema } from '../connect-schemas.ts'
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import { emailClassificationValues } from '#universal/email-message-view.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -1062,6 +1063,36 @@ export const setMcpServerUsage = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const setMcpServerExposure = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z
+				.string()
+				.regex(/^[a-zA-Z0-9_-]+$/)
+				.optional(),
+			id: z.string(),
+			exposure: mcpServerExposureSchema,
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ setAccountMcpServerExposure },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/account-mcp-servers.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation(
+			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+			async (context) =>
+				requireOperationResult(
+					await setAccountMcpServerExposure({ ...context, ...data }),
+				),
+		)
+	})
+
 export const deleteMcpServer = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -1594,7 +1625,12 @@ export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	})
 
 export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
-	.validator(z.object({ packageId: z.string().trim().min(1).max(300) }))
+	.validator(
+		z.object({
+			packageId: z.string().trim().min(1).max(300),
+			appId: z.string().trim().max(64).optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const [{ withWebsiteMutation }, { removePackageAppRunApproval }] =
 			await Promise.all([
@@ -1606,6 +1642,7 @@ export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
 				env.APP_DB,
 				user.mcpUser.userId,
 				data.packageId,
+				data.appId,
 			)
 			return { ok: true as const }
 		})

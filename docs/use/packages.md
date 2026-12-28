@@ -218,7 +218,7 @@ but both look up a stored Key (`kind: "secret"`), not a signing credential.
 Slots that imports declare count too. `integrationTokenRefresh` may use only a
 declared integration name. A limited package cannot use `credential.named()`.
 
-A literal call like `kody.mcp.home.court_get_status(input)` needs a
+A literal call like `kody.mcp.home.$tools.court_get_status(input)` needs a
 `kody.credentials` slot keyed by the server name, `home`. The declaration check
 accepts any slot kind except `secret-provider`; use `kind: "mcp"` for a server.
 
@@ -1186,9 +1186,8 @@ current published package, so they need no republish.
 
 Too large for an isolate: `kody package publish --build local` or
 `--build context`
-([Publish large packages](../guides/publish-large-packages.md); needs
-`publish-offload`). Uploaded builds report `build_origin.origin` `cli` or
-`context`.
+([Publish large packages](../guides/publish-large-packages.md)). Uploaded builds
+report `build_origin.origin` `cli` or `context`.
 
 ### Submit an off-cloud publish build
 
@@ -1207,8 +1206,6 @@ Prefer the CLI flags above. The underlying API:
    checks the manifest against the commit, validates targets and module
    metadata, and links dependencies
    ([What runs where](../guides/publish-large-packages.md#what-runs-where)).
-
-Both need `publish-offload`; context also needs execution contexts.
 
 ## Search and discovery
 

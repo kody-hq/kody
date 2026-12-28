@@ -52,12 +52,19 @@ test('per-app host labels split into leaf and handle, and build the app origin',
 	expect(parsePackageAppHostLabel('hn-pulse--kentcdodds')).toEqual({
 		leaf: 'hn-pulse',
 		handle: 'kentcdodds',
+		appId: null,
+	})
+	expect(parsePackageAppHostLabel('admin--hn-pulse--kentcdodds')).toEqual({
+		leaf: 'hn-pulse',
+		handle: 'kentcdodds',
+		appId: 'admin',
 	})
 	const longest = `${'a'.repeat(29)}--${'b'.repeat(32)}`
 	expect(longest).toHaveLength(63)
 	expect(parsePackageAppHostLabel(longest)).toEqual({
 		leaf: 'a'.repeat(29),
 		handle: 'b'.repeat(32),
+		appId: null,
 	})
 	for (const label of [
 		`${'a'.repeat(30)}--${'b'.repeat(32)}`,
@@ -65,7 +72,7 @@ test('per-app host labels split into leaf and handle, and build the app origin',
 		'xn--kentcdodds',
 		'--kentcdodds',
 		'demo--',
-		'demo--a--kentcdodds',
+		'demo--a--b--kentcdodds',
 		'demo---kentcdodds',
 		'-demo--kentcdodds',
 		'Demo--kentcdodds',

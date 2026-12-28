@@ -402,9 +402,12 @@ triggers one refresh/retry.
 
 Add the server to the org, declare `kind: "mcp"`, and set provider with
 `credentialUpdate` for matching. Call
-`(await credential('linear')).callTool('create_issue', { title, teamId })`. The
-same slot covers literal `kody.mcp.<server>.<tool>(input)` calls if the slot key
-matches the server name.
+`(await credential('linear')).callTool('create_issue', { title, teamId })`. If
+the server asks for input, the request comes back in `structuredContent` with a
+`resume` value; call again with `{ resume, responses }` as the third argument,
+as with `$tools`. The same slot covers literal
+`kody.mcp.<server>.$tools.<tool>(input)` calls if the slot key matches the
+server name.
 
 ### URL
 

@@ -74,20 +74,25 @@ the vulnerable exact `1.30.0`.
   OAuth client could send credentials to an authorization server chosen by the
   MCP server (`>=1.12.0, <=1.30.1`)
 
-### `@modelcontextprotocol/client` → `2.3.1`
+### `@modelcontextprotocol/client` → `2.6.0`
 
 Floors the MCP client above the same OAuth advisory. `agents@0.22.x` still peers
-the vulnerable exact `2.0.0`, so this override cannot be removed yet.
+the vulnerable exact `2.0.0`, so this override cannot be removed yet. `2.6.0` is
+the first version with the tasks and events client extensions the outbound hub
+attaches ([MCP client servers](./architecture/mcp-client-servers.md)). Events
+are marked experimental upstream, so this stays an exact pin.
 
 - [GHSA-6qxp-vccf-f47h](https://github.com/advisories/GHSA-6qxp-vccf-f47h) —
   OAuth client could send credentials to an authorization server chosen by the
   MCP server (`>=2.0.0, <=2.1.0`)
 
-### `@modelcontextprotocol/server` → `2.3.1`
+### `@modelcontextprotocol/server` → `2.6.0`
 
 Floors the MCP server SDK above the current advisory range. The worker direct
 dependency and `agents@0.22.x` still peer vulnerable `2.0.0`, so this override
-cannot be removed yet. Related: #4122.
+cannot be removed yet. It moves with the client so the workspace holds one
+`@modelcontextprotocol/core`, and outbound tests use its tasks and events
+extensions as the remote server. Related: #4122.
 
 - [GHSA-jm63-cq47-j5jp](https://github.com/advisories/GHSA-jm63-cq47-j5jp):
   shared transport or server instances delivered one HTTP client's messages to

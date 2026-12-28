@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
+import { createClientOnlyFn } from '@tanstack/react-start'
 import {
 	lazy,
 	Suspense,
@@ -22,10 +23,16 @@ import { isInMobileApp, isPurchasePath } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { Stack } from './layout.tsx'
 
-const MobileAppTabBar = lazy(() =>
-	import('./mobile-app-tabs.tsx').then((module) => ({
-		default: module.MobileAppTabBar,
-	})),
+// Dynamic imports alone still put the native shell code in the Worker.
+const MobileAppTabBar = lazy(
+	createClientOnlyFn(() =>
+		import('./mobile-app-tabs.tsx').then((module) => ({
+			default: module.MobileAppTabBar,
+		})),
+	),
+)
+const loadMobileAppEvents = createClientOnlyFn(
+	() => import('../mobile-app-events.ts'),
 )
 
 const subscribeClientOnly = () => () => {}
@@ -94,7 +101,7 @@ export function useMobileApp(person: string | null) {
 		if (!isInMobileApp()) return () => {}
 		let stop: (() => void) | undefined
 		let ended = false
-		import('../mobile-app-events.ts').then(
+		loadMobileAppEvents().then(
 			({ startMobileApp }) => {
 				if (!ended) stop = startMobileApp(router, person, client)
 			},

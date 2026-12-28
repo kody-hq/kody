@@ -3,17 +3,23 @@ import { useSyncExternalStore, type MouseEvent } from 'react'
 import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import { toast } from '#client/toast.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { isInMobileApp, mobileShell } from './mobile-shell.ts'
 import { useWorkHistory } from './workspace-history.ts'
 
 type App = {
 	kodyId: string
+	appId?: string | null
 	name: string
 	appHref: string | null
 }
 
 export function appFramePath(slug: string, app: App) {
-	const path = buildPackageAppOpenPath({ username: slug, kodyId: app.kodyId })
+	const path = buildPackageAppOpenPath({
+		username: slug,
+		kodyId: app.kodyId,
+		appId: app.appId,
+	})
 	// Only the server's authorized handoff path can start a frame. Bare
 	// mounts run inline and public links without execute access open directly.
 	return app.appHref === path ? path + '?__kody_embed=1' : null
@@ -82,8 +88,9 @@ export function useAppLauncher(slug: string) {
 	function setBrowser(app: App, browser: boolean) {
 		toast.dismiss(promptId)
 		const next = parseDefaults(readDefaults(key))
-		if (browser) next.add(app.kodyId)
-		else next.delete(app.kodyId)
+		const id = workspaceAppKey(app)
+		if (browser) next.add(id)
+		else next.delete(id)
 		try {
 			if (next.size) localStorage.setItem(key, JSON.stringify([...next]))
 			else localStorage.removeItem(key)
@@ -100,8 +107,9 @@ export function useAppLauncher(slug: string) {
 	}
 
 	function suggestBrowser(app: App) {
-		const promptKey = key + ':' + app.kodyId
-		if (defaults.has(app.kodyId) || prompted.has(promptKey)) return
+		const id = workspaceAppKey(app)
+		const promptKey = key + ':' + id
+		if (defaults.has(id) || prompted.has(promptKey)) return
 		prompted.add(promptKey)
 		toast.info(`Always open ${app.name} in your browser on this device?`, {
 			id: promptId,
@@ -113,6 +121,7 @@ export function useAppLauncher(slug: string) {
 
 	/** Keep the real browser link for copy, middle click and modified clicks. */
 	function link(app: App, destination?: 'browser' | 'kody') {
+		const id = workspaceAppKey(app)
 		const framePath = appFramePath(slug, app)
 		const hosted = frames !== false && framePath !== null
 		const publicLink =
@@ -120,14 +129,14 @@ export function useAppLauncher(slug: string) {
 			URL.canParse(app.appHref) &&
 			new URL(app.appHref).protocol === 'https:'
 		const browser =
-			destination === 'browser' || (!destination && defaults.has(app.kodyId))
+			destination === 'browser' || (!destination && defaults.has(id))
 		return {
 			target: hosted || publicLink ? '_blank' : undefined,
 			rel: hosted || publicLink ? 'noopener noreferrer' : undefined,
 			'data-app-launch': hosted || undefined,
 			onClick(event: MouseEvent<HTMLAnchorElement>) {
 				if (event.defaultPrevented) return
-				const recorded = work.visit(app.kodyId)
+				const recorded = work.visit(id)
 				if (
 					publicLink ||
 					event.button !== 0 ||
@@ -138,11 +147,9 @@ export function useAppLauncher(slug: string) {
 				)
 					return
 				const open = mobileShell()?.openAppInBrowser
-				if (open && framePath && (browser || !hosted)) {
+				if (open && framePath && app.appHref && (browser || !hosted)) {
 					event.preventDefault()
-					void open(
-						buildPackageAppOpenPath({ username: slug, kodyId: app.kodyId }),
-					).then(
+					void open(app.appHref).then(
 						() => {
 							if (hosted) suggestBrowser(app)
 						},
@@ -170,9 +177,7 @@ export function useAppLauncher(slug: string) {
 				const location = router.latestLocation
 				const search = location.pathname === path ? location.search : {}
 				void router.navigate({
-					href:
-						path +
-						router.options.stringifySearch!({ ...search, app: app.kodyId }),
+					href: path + router.options.stringifySearch!({ ...search, app: id }),
 					resetScroll: true,
 				})
 			},

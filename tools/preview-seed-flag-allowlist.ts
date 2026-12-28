@@ -10,12 +10,9 @@ import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
 export const previewSeedFlagAllowlist = [
 	'ci-oidc-exchange',
 	'demo-indicator',
-	'execution-contexts',
 	'files-workspace',
 	'kody-chat',
-	'mcp-events-extension',
 	'mcp-tasks',
-	'publish-offload',
 	'run-worker-logs',
 	'search-confident-match-detail',
 ] as const satisfies ReadonlyArray<FeatureFlagKey>

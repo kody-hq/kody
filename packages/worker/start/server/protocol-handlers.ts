@@ -15,6 +15,7 @@ import { createDesktopDownloadHandler } from '#app/handlers/desktop-download.ts'
 import { createHealthHandler } from '#app/handlers/health.ts'
 import { handleHealthComponentsRequest } from '#app/handlers/health-components.ts'
 import { createSentryTunnelHandler } from '#app/handlers/sentry-tunnel.ts'
+import { createMcpAppClientModuleHandler } from '#mcp/app-shell/client-module.ts'
 import { createOgPageImageHandler } from '#app/handlers/og-page-image.ts'
 import {
 	createBlogRssHandler,
@@ -55,6 +56,7 @@ import { createProfileAvatarHandler } from '#app/handlers/profile-avatar.ts'
 import { createProfileOgImageHandler } from '#app/handlers/profile.ts'
 import { createWebhookIngressHandler } from '#app/handlers/webhook-ingress.ts'
 import { createStripeWebhookHandler } from '#app/handlers/stripe-webhook.ts'
+import { createMcpEventWebhookHandler } from '#app/handlers/mcp-event-webhook.ts'
 import { createAuthHandler } from '#app/handlers/auth.ts'
 import { createAuthProviderCallbackHandler } from '#app/handlers/auth-provider.ts'
 import { createSessionHandler } from '#app/handlers/session.ts'
@@ -132,6 +134,13 @@ export const sentryTunnelHttp = ({
 	request: Request
 	params: {}
 }) => createSentryTunnelHandler(getStartRequestEnv())({ request })
+
+export const mcpAppClientModuleHttp = ({
+	request,
+}: {
+	request: Request
+	params: {}
+}) => createMcpAppClientModuleHandler(getStartRequestEnv())({ request })
 
 export const ogPageImageHttp = ({
 	request,
@@ -491,6 +500,14 @@ export const webhookIngressHttp = ({
 		urlSecret: string
 	}
 }) => createWebhookIngressHandler(getStartRequestEnv())({ request })
+
+export const mcpEventWebhookHttp = ({
+	request,
+	params,
+}: {
+	request: Request
+	params: { ownerId: string; serverId: string }
+}) => createMcpEventWebhookHandler(getStartRequestEnv())({ request, params })
 
 export const stripeWebhookHttp = ({
 	request,

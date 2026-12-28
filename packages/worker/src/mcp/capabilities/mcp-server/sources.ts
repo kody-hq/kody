@@ -13,7 +13,7 @@ export async function loadEnabledMcpServerRefs(input: {
 		// Per-owner 30s cache (bound org id): registry assembly runs on every
 		// execute / package invocation, so this must not cost a D1 read per
 		// call. Include package-locked servers so an approved package export
-		// imported into execute can still dispatch kody.mcp["server"].tool —
+		// imported into execute can still dispatch kody.mcp["server"].$tools.tool —
 		// assertCanUseMcpServer enforces the grant at call time via the
 		// bundler stamp (secret-authority ALS), not via this listing filter.
 		const refs = await listEnabledMcpServerRefsCached({

@@ -68,14 +68,16 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 				buildPackageAppSubdomainUrl({
 					packageAppOrigin,
 					username: input.client.username,
-					kodyId: input.client.kodyId,
+					kodyId: input.client.packageKodyId,
+					appId: input.client.appId,
 				}),
 			)
 			pushCallbackUrls(allowed, subdomain.origin)
 			const appHostOrigin = buildPackageAppRootOrigin({
 				packageAppOrigin,
 				username: input.client.username,
-				kodyId: input.client.kodyId,
+				kodyId: input.client.packageKodyId,
+				appId: input.client.appId,
 			})
 			if (appHostOrigin) pushCallbackUrls(allowed, appHostOrigin)
 		} catch {
@@ -101,7 +103,8 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 	const lookup = {
 		db: input.env.APP_DB,
 		username: input.client.username,
-		kodyId: input.client.kodyId,
+		kodyId: input.client.packageKodyId,
+		appId: input.client.appId,
 	}
 	const [appMappings, orgMappings] = await Promise.all([
 		listVerifiedAppCustomHostnamesForPackage(lookup),

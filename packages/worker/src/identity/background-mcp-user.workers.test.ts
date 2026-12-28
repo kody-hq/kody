@@ -41,11 +41,7 @@ import {
 	type DynamicCallableWorkflowPayload,
 } from '#worker/package-runtime/package-workflows.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
-import { executionContextsFlagKey } from '#worker/execution-contexts/flag.ts'
-import {
-	buildProvidersFlagKey,
-	publishOffloadFlagKey,
-} from '#universal/feature-flags/registry.ts'
+import { buildProvidersFlagKey } from '#universal/feature-flags/registry.ts'
 import type * as ArtifactFile from '#worker/repo/artifact-file.ts'
 
 vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
@@ -286,10 +282,7 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 	})
 })
 
-async function expectTeamPublishRoute(
-	offloadEnabled: boolean,
-	providersEnabled: boolean,
-) {
+async function expectTeamPublishRoute(providersEnabled: boolean) {
 	const db = env.APP_DB
 	await ensureUsersTestSchema({
 		db,
@@ -339,17 +332,12 @@ async function expectTeamPublishRoute(
 			`CREATE TABLE IF NOT EXISTS feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER)`,
 		),
 	])
-	for (const flag of [
-		...(offloadEnabled
-			? [executionContextsFlagKey, publishOffloadFlagKey]
-			: []),
-		...(providersEnabled ? [buildProvidersFlagKey] : []),
-	]) {
+	if (providersEnabled) {
 		await db
 			.prepare(
 				`INSERT INTO feature_flag_user_overrides (flag_key,user_id,enabled) SELECT ?,id,1 FROM users WHERE stable_user_id=?`,
 			)
-			.bind(flag, personId)
+			.bind(buildProvidersFlagKey, personId)
 			.run()
 	}
 	const lineage = requestLineage(
@@ -406,18 +394,13 @@ async function expectTeamPublishRoute(
 			})
 		else expect(routed.params?.publish_build_contract).toBeUndefined()
 		expect(routed.params?.publish_build_routing).toMatchObject({
-			reason: offloadEnabled ? 'bound_cloud' : 'flags_off',
+			reason: 'bound_cloud',
 		})
 	})
 }
 
-test.each([
-	[false, false],
-	[true, false],
-	[true, true],
-	[false, true],
-] as const)(
-	'team publish routes serialized lineage (offload: %s, providers: %s)',
+test.each([false, true])(
+	'team publish routes serialized lineage (providers: %s)',
 	expectTeamPublishRoute,
 )
 

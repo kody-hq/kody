@@ -22,6 +22,7 @@ import {
 	reconnectMcpServer,
 	refreshMcpServer,
 	setMcpServerEnabled,
+	setMcpServerExposure,
 	setMcpServerUsage,
 	deleteMcpServer,
 	setMcpServerOAuthClient,
@@ -106,6 +107,7 @@ export function AccountMcpServersPage({
 	const refreshMutation = useMcpWrite(refreshMcpServer)
 	const enabledMutation = useMcpWrite(setMcpServerEnabled)
 	const usageMutation = useMcpWrite(setMcpServerUsage)
+	const exposureMutation = useMcpWrite(setMcpServerExposure)
 	const deleteMutation = useMcpWrite(deleteMcpServer)
 	const oauthMutation = useMcpWrite(setMcpServerOAuthClient)
 	const removeOauthMutation = useMcpWrite(removeMcpServerOAuthClient)
@@ -115,6 +117,7 @@ export function AccountMcpServersPage({
 		refreshMutation,
 		enabledMutation,
 		usageMutation,
+		exposureMutation,
 		deleteMutation,
 		oauthMutation,
 		removeOauthMutation,
@@ -740,6 +743,21 @@ export function AccountMcpServersPage({
 											}),
 										successMessage: () => 'Updated MCP server usage.',
 										failureMessage: 'Unable to update MCP server usage.',
+									})
+								},
+								exposureSaving:
+									exposureMutation.isPending &&
+									exposureMutation.variables?.id === server.id,
+								onExposureSave: (exposure) => {
+									void postAction({
+										write: () =>
+											exposureMutation.mutateAsync({
+												orgSlug: orgSlug ?? undefined,
+												id: server.id,
+												exposure,
+											}),
+										successMessage: () => 'Updated what this server publishes.',
+										failureMessage: 'Unable to update published items.',
 									})
 								},
 								onReconnect: () => {

@@ -19,7 +19,6 @@ import {
 	automationHandlerNotExportedReason,
 } from './automation-handler.ts'
 import { ExecutionContextError } from './errors.ts'
-import { isExecutionContextsEnabledFor } from './flag.ts'
 import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { enablementIdOf } from '#worker/request-context/request-context.ts'
@@ -94,20 +93,6 @@ export async function routeAutomationRun(input: {
 			code: 'no_execution_context_available',
 			message:
 				'This automation asks for an execution context, but it has no person to act as (enable it first), so it did not run.',
-		})
-	}
-	const enabled = await isExecutionContextsEnabledFor(
-		input.env.APP_DB,
-		actor.userId,
-		request.org.id,
-	)
-	if (!enabled) {
-		if (!setting) return { kind: 'cloud' as const, metadata: null }
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'feature_disabled',
-			message:
-				'This automation asks for an execution context, but the execution-contexts feature flag is off for the person it runs as, so it did not run. Remove its execution setting to run on Kody cloud.',
 		})
 	}
 	if (input.routing.contextCode === null) {

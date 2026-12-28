@@ -1,3 +1,4 @@
+import type { McpServerExposure } from './exposure.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
@@ -12,6 +13,7 @@ import {
 export type EnabledMcpServerRef = McpServerRef & {
 	usageMode: McpServerUsageMode
 	allowedPackageIds: ReadonlyArray<string>
+	exposure?: McpServerExposure | null
 }
 
 export class McpServerPackageAccessDeniedError extends McpCallerError {

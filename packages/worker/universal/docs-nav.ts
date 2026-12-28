@@ -135,6 +135,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 				slug: 'package-lifecycle',
 				label: 'Lifecycle: reuse, execute, fork, create',
 			},
+			{ slug: 'package-versioning', label: 'Versioning' },
 			{ slug: 'package-authoring', label: 'Authoring' },
 			{ slug: 'package-export-jsdoc', label: 'Export JSDoc' },
 			{ slug: 'package-sharing', label: 'Sharing a package' },
@@ -222,7 +223,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
  * of the sidebar, indexes, sitemap, and search advertisements. Matches the
  * frontmatter `unadvertised: true` flag on each file.
  */
-export const unadvertisedDocSlugs: ReadonlyArray<string> = ['zoom']
+export const unadvertisedDocSlugs: ReadonlyArray<string> = ['zoom', 'mcp-apps']
 
 /**
  * Old slugs that no longer exist as their own page. The legacy `/guides/*`

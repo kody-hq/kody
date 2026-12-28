@@ -242,19 +242,6 @@ function flagsFromResolution(
 }
 
 /**
- * Full flag evaluations (enabled + assignment source). Shares the caller
- * context and the short TTL cache with `resolveCallerFeatureFlags`, including
- * the exposure write when that cache entry is filled.
- */
-export async function resolveCallerFeatureFlagEvaluations(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<Record<FeatureFlagKey, FeatureFlagEvaluation> | null> {
-	const resolution = await loadCallerFeatureFlagResolution(env, callerContext)
-	return resolution.status === 'ok' ? resolution.evaluations : null
-}
-
-/**
  * The error when this request's flag read threw (D1 or evaluation), else
  * null. Anonymous callers and unknown stable ids are fail-closed, not
  * failures. A failure must refuse execute before any worker loads.
@@ -547,10 +534,30 @@ export function filterCapabilityRegistryMcpServersForCaller(
 		}
 		return visibleServerIds.has(capability.mcpServer.serverId)
 	})
-	if (capabilityList.length === registry.capabilityList.length) {
+	// A server with only prompts or resources has a domain and no capability.
+	const hidesDomain = (registry.capabilityDomains ?? []).some(
+		(domain) =>
+			domain.mcpServer && !visibleServerIds.has(domain.mcpServer.serverId),
+	)
+	if (
+		capabilityList.length === registry.capabilityList.length &&
+		!hidesDomain
+	) {
 		return registry
 	}
-	return projectCapabilityRegistry(registry, capabilityList)
+	const visibleOnlyDomains = (registry.capabilityDomains ?? []).filter(
+		(domain) =>
+			domain.mcpServer && visibleServerIds.has(domain.mcpServer.serverId),
+	)
+	const projected = projectCapabilityRegistry(registry, capabilityList)
+	const kept = new Set(projected.capabilityDomains.map((domain) => domain.name))
+	return {
+		...projected,
+		capabilityDomains: [
+			...projected.capabilityDomains,
+			...visibleOnlyDomains.filter((domain) => !kept.has(domain.name)),
+		],
+	}
 }
 
 function projectCapabilityRegistry(

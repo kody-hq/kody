@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { workflowRunRetry } from '#worker/package-runtime/workflow-statuses.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -82,19 +83,27 @@ export const packageRunResultCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
+			const owner = await runD1WithRetry(
+				() =>
+					resolvePackageOwnerContext(ctx.env, {
+						user,
+						request: requireMcpRequest(ctx.callerContext),
+					}),
+				{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+			)
 			const { getPackageRunForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
 			// package:read follows package runs only: any other workflow run
 			// stays behind job:read (workflowRunList).
-			const run = await getPackageRunForUser({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				id: args.workflow_id,
-			})
+			const run = await runD1WithRetry(
+				() =>
+					getPackageRunForUser({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						id: args.workflow_id,
+					}),
+				{ maxAttempts: 3, baseDelayMs: 150, jitter: true },
+			)
 			const state = {
 				status: run?.status ?? null,
 				progress: run?.progress ?? null,

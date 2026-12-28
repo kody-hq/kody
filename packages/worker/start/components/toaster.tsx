@@ -222,7 +222,9 @@ function toastOutlineTone(tone: ToastTone): OutlineTone {
 const toasterCss: CSSObject = {
 	position: 'fixed' as const,
 	left: '50%',
-	'[data-kody-app] &': {
+	// In a full-screen app the tab bar is gone. Keep the app controls at
+	// the top within reach while the browser preference is on screen.
+	'[data-kody-app]:not(:has([data-app-immersive="app"])) &': {
 		top: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)',
 		bottom: 'auto',
 	},

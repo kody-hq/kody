@@ -33,8 +33,8 @@ domains and sample capabilities. Use `search({ domain })` to list one domain, or
 Unscoped search returns remote server hits, not all their tools. Open
 `mcp-server:home` or list `domain: "mcp:home"` for tools. Exact tool refs such
 as `capability:mcp:home:set_pin` resolve. Call them as
-`kody.mcp["home"].set_pin(params)`. Related saved wrapper packages can rank
-alongside a server.
+`kody.mcp["home"].$tools.set_pin(params)`. Related saved wrapper packages can
+rank alongside a server.
 
 ### Package exports in ranked results
 

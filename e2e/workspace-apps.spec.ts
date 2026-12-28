@@ -33,11 +33,18 @@ function serverFunctionId(url: string) {
 // The e2e server uses inline package mounts. Give this workspace the hosted
 // links and wrapper responses it would get with a separate app domain. Worker
 // tests cover issuing and exchanging the real single-use handoff.
-async function hostedApps(page: Page, username: string) {
-	const apps = ['Notes', 'Calendar'].map((name) => ({
-		kodyId: name.toLowerCase(),
+async function hostedApps(page: Page, username: string, includeNamed = false) {
+	const apps = [
+		{ kodyId: 'notes', name: 'Notes', appId: null },
+		{ kodyId: 'calendar', name: 'Calendar', appId: null },
+		...(includeNamed
+			? [{ kodyId: 'notes', name: 'Notes (team)', appId: 'team' }]
+			: []),
+	].map(({ kodyId, name, appId }) => ({
+		kodyId,
+		appId,
 		name,
-		appHref: '/@' + username + '/packages/' + name.toLowerCase() + '/open',
+		appHref: `/@${username}/packages/${kodyId}${appId ? '%40' + appId : ''}/open`,
 		description: '',
 		iconUrl: null,
 		isPrivate: true,
@@ -86,6 +93,17 @@ async function hostedApps(page: Page, username: string) {
 	return page.getByTestId('workspace-apps')
 }
 
+function seedNotes(user: { username: string; email: string }) {
+	const userId = seedStableUserIdFromEmail(user.email)
+	const id = randomUUID()
+	executeE2eD1Command(`
+		${buildSeedFeatureFlagOverrideSql({ email: user.email, flagKey: 'files-workspace' })}
+		INSERT INTO saved_packages
+		(id, user_id, name, kody_id, description, source_id, has_app, is_private, app_ids_json)
+		VALUES ('${id}', '${userId}', '@${user.username}/notes',
+			'notes', '', 'source-${id}', 1, 1, '["team"]')`)
+}
+
 test('Files opens an inline app directly on its first click', async ({
 	page,
 	login,
@@ -94,14 +112,7 @@ test('Files opens an inline app directly on its first click', async ({
 	const user = await seedE2eUser({
 		username: 'files-' + randomUUID().slice(0, 8),
 	})
-	const userId = seedStableUserIdFromEmail(user.email)
-	const id = randomUUID()
-	executeE2eD1Command(`
-		${buildSeedFeatureFlagOverrideSql({ email: user.email, flagKey: 'files-workspace' })}
-		INSERT INTO saved_packages
-		(id, user_id, name, kody_id, description, source_id, has_app, is_private)
-		VALUES ('${id}', '${userId}', '@${user.username}/notes',
-			'notes', '', 'source-${id}', 1, 1)`)
+	seedNotes(user)
 	await login({ ...user, mode: 'login' })
 	const mount = '/@' + user.username + '/packages/notes'
 	await page.route(mount, (route) =>
@@ -116,6 +127,54 @@ test('Files opens an inline app directly on its first click', async ({
 	await open.click()
 	await expect(page).toHaveURL(mount)
 	await expect(page.getByRole('main')).toHaveText('Notebook')
+})
+
+test('a named app pinned in Library keeps its own link after a reload', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'pins-' + randomUUID().slice(0, 8),
+	})
+	seedNotes(user)
+	await login({ ...user, mode: 'login' })
+	const base = '/@' + user.username
+	const mount = base + '/packages/notes%40team'
+	const main = page.getByRole('main')
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	await page.goto(base + '/-/library')
+	await waitForClientHydration(page)
+	await main.getByRole('link', { name: /Notes \(team\)/ }).click()
+	await expect(page).toHaveURL(base + '/-/library?work=notes%40team')
+	await expect(
+		main.getByRole('heading', { name: 'Notes (team)' }),
+	).toBeVisible()
+	await expect(main.getByRole('link', { name: 'Open app' })).toHaveAttribute(
+		'href',
+		mount,
+	)
+	await main.getByRole('button', { name: 'Pin Notes (team)' }).click()
+	const pin = rail.getByRole('group', { name: 'Pinned' }).getByRole('link')
+	await expect(pin).toHaveAccessibleName('Notes (team)')
+	await rail.getByRole('link', { name: 'Home', exact: true }).click()
+	await expect(main.getByRole('heading', { name: 'Pinned' })).toBeVisible()
+	await rail.getByRole('link', { name: 'Apps', exact: true }).click()
+	await expect(page.getByTestId('workspace-apps')).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(pin).toHaveAttribute('href', mount)
+	await expect(
+		main.getByRole('link', { name: 'Notes', exact: true }),
+	).toHaveAttribute('href', base + '/packages/notes')
+	await page.route(mount, (route) =>
+		route.fulfill({
+			contentType: 'text/html',
+			body: '<main>Team notes</main>',
+		}),
+	)
+	await pin.click()
+	await expect(page.getByRole('main')).toHaveText('Team notes')
 })
 
 test('apps keep work while switching and remember browser choices only when asked', async ({
@@ -180,6 +239,56 @@ test('apps keep work while switching and remember browser choices only when aske
 		.click()
 	await notes.click()
 	await expect(draft).toBeVisible()
+})
+
+test('two apps in one package keep separate drafts, pins and browser choices', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'apps-' + randomUUID().slice(0, 8),
+	})
+	await login({ ...user, mode: 'login' })
+	const grid = await hostedApps(page, user.username, true)
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	await rail.getByRole('link', { name: 'Apps', exact: true }).click()
+	const primary = grid.getByRole('link', { name: 'Notes', exact: true })
+	const team = grid.getByRole('link', { name: 'Notes (team)', exact: true })
+	const main = page.locator('main#main')
+	const back = main.getByRole('button', { name: 'Back to Apps' })
+	const draft = main.frameLocator('iframe:visible').getByLabel('Draft')
+	await primary.click()
+	await draft.fill('Personal draft')
+	await back.click()
+	await team.click()
+	const teamPath = '/@' + user.username + '/packages/notes%40team/open'
+	await expect(main.locator('iframe:visible')).toHaveAttribute(
+		'src',
+		teamPath + '?__kody_embed=1',
+	)
+	await expect(draft).toHaveValue('')
+	await draft.fill('Team draft')
+	await back.click()
+	await grid.getByRole('button', { name: 'Options for Notes (team)' }).click()
+	await page.getByRole('menuitem', { name: 'Pin', exact: true }).click()
+	const pin = rail.getByRole('group', { name: 'Pinned' }).getByRole('link')
+	await expect(pin).toHaveAccessibleName('Notes (team)')
+	await pin.click()
+	await expect(draft).toHaveValue('Team draft')
+	const open = async (link: typeof pin) => {
+		const [tab] = await Promise.all([page.waitForEvent('popup'), link.click()])
+		await expect(tab).toHaveURL(teamPath)
+		await expect(tab.getByRole('heading')).toHaveText('Notes (team)')
+		await tab.close()
+	}
+	await open(main.getByRole('link', { name: 'Open in browser' }))
+	await page.getByRole('button', { name: 'Always', exact: true }).click()
+	await back.click()
+	await primary.click()
+	await expect(draft).toHaveValue('Personal draft')
+	await open(pin)
+	await expect(draft).toHaveValue('Personal draft')
 })
 
 test('a stale login page keeps the current account until a new sign-in replaces it', async ({
@@ -818,7 +927,7 @@ test.describe('on a phone', () => {
 			})
 			await installPhoneShell(page, mode)
 			await login({ ...user, mode: 'login' })
-			const grid = await hostedApps(page, user.username)
+			const grid = await hostedApps(page, user.username, true)
 			const tabs = page.getByRole('navigation', { name: 'App', exact: true })
 			const apps = tabs.getByRole('link', { name: 'Apps' })
 			await apps.click()
@@ -829,6 +938,11 @@ test.describe('on a phone', () => {
 				await expect(tabs).toBeHidden()
 				await expect(frame).toBeVisible()
 				await page.getByRole('link', { name: 'Open in browser' }).click()
+				await expect(
+					page.getByText(
+						'Always open Calendar in your browser on this device?',
+					),
+				).toBeVisible()
 			}
 			await expect(page.locator('body')).toHaveAttribute(
 				'data-opened',
@@ -844,6 +958,23 @@ test.describe('on a phone', () => {
 			}
 			await expect(grid).toBeVisible()
 			await expect(tabs).toBeVisible()
+			await grid.getByRole('link', { name: 'Notes (team)' }).click()
+			if (mode !== 'legacy') {
+				await expect(frame.filter({ visible: true })).toHaveAttribute(
+					'title',
+					'Notes (team)',
+				)
+				await page.getByRole('link', { name: 'Open in browser' }).click()
+				await expect(
+					page.getByText(
+						'Always open Notes (team) in your browser on this device?',
+					),
+				).toBeVisible()
+			}
+			await expect(page.locator('body')).toHaveAttribute(
+				'data-opened',
+				'/@' + user.username + '/packages/notes%40team/open',
+			)
 		})
 	}
 })

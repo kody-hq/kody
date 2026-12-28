@@ -6,6 +6,7 @@ import {
 	useResourceLifetime,
 } from './lib/primitives.ts'
 import { workspaceLibraryPath } from '#universal/org-pages.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { useWorkHistory, workspaceHistoryIds } from './workspace-history.ts'
 import { createPageQuery } from './page-query.ts'
 import { loadWorkspaceLibrary } from '#start/server/org-management'
@@ -46,7 +47,7 @@ async function readLibrary({
 			signal,
 		})
 		for (const item of page.items) {
-			if (pinBatch.includes(item.kodyId)) pins++
+			if (pinBatch.includes(workspaceAppKey(item))) pins++
 			else visits++
 			items.push(item)
 		}
@@ -100,7 +101,9 @@ export function useWorkspaceShortcuts(
 		// showing the names after a minute even if the next read hangs.
 		staleTime: 60_000,
 		refetchInterval: (query) =>
-			query.state.data?.items.some((item) => candidates.has(item.kodyId))
+			query.state.data?.items.some((item) =>
+				candidates.has(workspaceAppKey(item)),
+			)
 				? 45_000
 				: false,
 		// A navigation or visit changes this key. Keep the names the last check
@@ -147,7 +150,7 @@ export function useWorkspaceShortcuts(
 			: isStale || (!isFetchedAfterMount && fetchStatus === 'fetching'))
 	)
 		return []
-	const index = new Map(data.items.map((item) => [item.kodyId, item]))
+	const index = new Map(data.items.map((item) => [workspaceAppKey(item), item]))
 	const links = (ids: Array<string>, limit: number) =>
 		ids
 			.filter((id) => index.has(id))

@@ -212,3 +212,20 @@ Run `adminPackageCodemodDryRun` with this codemod ID and review the findings and
 any `items[].ownerDetail`, such as file locations, need keys, and proposed
 request placement, before applying. For manual changes, see
 [Migrate legacy credential references](../guides/credential-migration.md).
+
+### `0023-mcp-tools-namespace`
+
+[Codemod 0023](../../packages/worker/src/package-codemods/codemods/0023-mcp-tools-namespace.ts)
+moves direct MCP server tool calls under `$tools`: `kody.mcp.home.lights_on()`
+and `kody.mcp["home"].lights_on()` become `kody.mcp.home.$tools.lights_on()`. It
+follows local names bound to `kody.mcp` or to one server, including computed
+server and tool names (`kody.mcp[name][tool]()`), and rewrites call examples in
+package Markdown. A file that passes `kody.mcp` or a server to a function,
+returns it, or stores it in an object gets a manual finding, and the calls it
+could follow are still rewritten
+([transform tests](../../packages/worker/src/package-codemods/codemods/0023-mcp-tools-namespace.node.test.ts)).
+
+The direct call still works beside `$tools` so saved packages keep running
+between the deploy and the apply run. Run `adminPackageCodemodDryRun`, then
+apply with this codemod ID. Remove the direct call in a follow-up once the scan
+reports no remaining direct calls.

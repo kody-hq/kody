@@ -11,7 +11,22 @@ export function useWorkspaceAppLink(
 	kodyId: string | undefined,
 	appHref: string | null | undefined,
 ) {
+	const launch = useWorkspaceAppLinks(username, kodyId)
+	return appHref ? launch?.(appHref) : undefined
+}
+
+export function useWorkspaceAppLinks(
+	username: string,
+	kodyId: string | undefined,
+) {
 	const launcher = useContext(WorkspaceAppContext)
-	if (!launcher || launcher.slug !== username || !kodyId || !appHref) return
-	return launcher.link({ name: workspaceWorkName(kodyId), kodyId, appHref })
+	if (!launcher || launcher.slug !== username || !kodyId) return
+	const name = workspaceWorkName(kodyId)
+	return (appHref: string, appId?: string) =>
+		launcher.link({
+			name: appId ? name + ' (' + appId + ')' : name,
+			kodyId,
+			appId,
+			appHref,
+		})
 }

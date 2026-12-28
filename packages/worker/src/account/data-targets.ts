@@ -291,6 +291,11 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{
 		kind: 'user_columns',
+		table: 'package_named_app_run_consents',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
 		table: 'revoked_auth_sessions',
 		columns: ['person_id'],
 		includeInExport: false,

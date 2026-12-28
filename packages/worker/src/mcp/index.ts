@@ -1,7 +1,10 @@
 import * as Sentry from '@sentry/cloudflare'
 import type { exports as workerExports } from 'cloudflare:workers'
 import { invariant } from '@epic-web/invariant'
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import {
+	ResourceTemplate,
+	type McpServer,
+} from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker-provider.js'
 import { McpAgent } from 'agents/mcp'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
@@ -114,6 +117,8 @@ class MCPBase extends McpAgent<Env, State, Props> {
 			getCallerContext: () => self.getCallerContext(),
 			requireDomain: () => self.requireDomain(),
 			getLoopbackExports: () => self.getLoopbackExports(),
+			createResourceTemplate: (uriTemplate) =>
+				new ResourceTemplate(uriTemplate, { list: undefined }),
 			waitUntil: (promise) => self.waitUntil(promise),
 			get state() {
 				return self.state

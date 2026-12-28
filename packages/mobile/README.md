@@ -17,10 +17,11 @@ part changes.
   [`mobile-shell.ts`](../worker/start/mobile-shell.ts) types it. Installed apps
   outlive deploys: keep every part optional, and never rename one.
 - **Apps** opens hosted apps in sandboxed frames. **Open in browser** calls
-  `openAppInBrowser` with the Kody `/@owner/packages/name/open` path. Both
-  shells validate the path and use their configured origin. Android opens apps
-  in the browser if WebView uses the legacy bridge. Older shells keep ordinary
-  links until updated.
+  `openAppInBrowser` with the Kody `/@owner/packages/name/open` path or
+  `/@owner/packages/name%40admin/open` for a named app like `admin`. Both shells
+  validate the path and use their configured origin. Android opens apps in the
+  browser if WebView uses the legacy bridge. Older shells keep ordinary links
+  until updated.
 - The bridge sends two cancelable events: `kody:open` (a tapped notification or
   link) and `kody:back` (Android's back button). An arriving push is a separate,
   non-cancelable `kody:notification` event with `{ id, title, body, url }` in

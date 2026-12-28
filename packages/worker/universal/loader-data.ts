@@ -2420,6 +2420,18 @@ type AccountMcpServerListItem = {
 	catalogLogoPath: string | null
 	usageMode: 'any' | 'packages'
 	allowedPackageIds: Array<string>
+	/** What this server publishes on Kody's own /mcp endpoint. */
+	exposure?: {
+		prompts?: 'all' | Array<string>
+		resources?: 'all' | Array<string>
+		resourceTemplates?: 'all' | Array<string>
+	}
+	/** Prompt names, resource URIs and URI templates the server lists. */
+	exposable?: {
+		prompts: Array<string>
+		resources: Array<string>
+		resourceTemplates: Array<string>
+	}
 	/**
 	 * Public id of the pre-registered OAuth client, or null. The client
 	 * secret is never sent to the browser.
@@ -2458,6 +2470,17 @@ export type McpServerAuthorizeLoaderData = {
 		csrfToken: string
 	} | null
 	error: string | null
+}
+
+/** The page a remote MCP server sends a person to when it needs a URL visit. */
+export type McpServerInputLoaderData = {
+	ok: true
+	orgSlug: string
+	serverId: string
+	serverName: string
+	serverHref: string
+	/** Null when the request expired or was already answered. */
+	target: { url: string; host: string; message: string } | null
 }
 
 /**
@@ -4167,6 +4190,8 @@ export type AccountConnectedAppsLoaderData = {
 	apps: Array<AccountConnectedAppView>
 	runApprovals: Array<{
 		packageId: string
+		/** `''` for the package's `default` app, else the named app. */
+		appId: string
 		appName: string
 		publisher: string
 		publisherName: string

@@ -1,3 +1,4 @@
+import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -353,8 +354,10 @@ export class PackageAppBridgeCore {
 
 	protected grantScope(): PackageAppVisitorGrantScope | null {
 		if (this.ctx.props.preview) return null
-		const { orgSlug, kodyId } = this.ctx.props
-		return orgSlug ? { orgSlug, kodyId } : null
+		const { orgSlug, kodyId, appId } = this.ctx.props
+		return orgSlug
+			? { orgSlug, kodyId: buildPackageAppAuthSlug({ kodyId, appId }) }
+			: null
 	}
 
 	protected assertPackageStorageGranted(packageId: string) {

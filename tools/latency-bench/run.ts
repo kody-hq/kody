@@ -295,7 +295,7 @@ export async function runLatencyBench(
 	}
 
 	if (options.mcpServer) {
-		const call = `kody.mcp[${JSON.stringify(options.mcpServer)}][${JSON.stringify(options.mcpTool)}](${JSON.stringify(options.mcpArgs)})`
+		const call = `kody.mcp[${JSON.stringify(options.mcpServer)}].$tools[${JSON.stringify(options.mcpTool)}](${JSON.stringify(options.mcpArgs)})`
 		await measure('execute-mcp-tool', () =>
 			execute(
 				`import { kody } from 'kody:runtime'\nexport default async () => ${call}`,

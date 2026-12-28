@@ -156,6 +156,8 @@ export type PackageAppRequestHost =
 			kind: 'app-subdomain'
 			username: string
 			kodyId: string
+			/** Set on `{app}--{leaf}--{handle}`; null is the primary app. */
+			appId: string | null
 			role: PackageAppHostRole
 	  }
 	/**
@@ -230,6 +232,7 @@ function classifyAgainstPackageAppOrigin(input: {
 			packageAppOrigin: input.packageAppOrigin,
 			username: appLabel.handle,
 			kodyId: appLabel.leaf,
+			appId: appLabel.appId,
 		})
 		if (input.url.origin !== expectedAppOrigin) {
 			return { kind: 'unrecognized-subdomain', role: input.role }
@@ -238,6 +241,7 @@ function classifyAgainstPackageAppOrigin(input: {
 			kind: 'app-subdomain',
 			username: appLabel.handle,
 			kodyId: appLabel.leaf,
+			appId: appLabel.appId,
 			role: input.role,
 		}
 	}

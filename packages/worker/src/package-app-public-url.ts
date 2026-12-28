@@ -53,6 +53,8 @@ export async function resolvePublicPackageAppLocation(input: {
 	env: PackageAppLocationEnv
 	username: string
 	kodyId: string
+	/** Named app; omitted is the package's primary app. */
+	appId?: string | null
 	restPath?: string | null
 	scope?: PackageHostnameScope
 }): Promise<PublicPackageAppLocation | null> {
@@ -73,6 +75,7 @@ export async function resolvePublicPackageAppLocation(input: {
 		appBaseUrl: packageAppBaseUrl,
 		username: input.username,
 		kodyId: input.kodyId,
+		appId: input.appId,
 		restPath: input.restPath,
 	})
 }
@@ -81,6 +84,7 @@ async function verifiedAppCustomOrigin(input: {
 	env: Pick<Env, 'APP_DB'>
 	username: string
 	kodyId: string
+	appId?: string | null
 	scope?: PackageHostnameScope
 }): Promise<string | null> {
 	try {
@@ -88,6 +92,7 @@ async function verifiedAppCustomOrigin(input: {
 			db: input.env.APP_DB,
 			username: input.username,
 			kodyId: input.kodyId,
+			appId: input.appId,
 			scope: input.scope,
 		})
 		if (!mapping) return null

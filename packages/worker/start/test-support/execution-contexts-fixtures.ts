@@ -78,12 +78,9 @@ function chainFixture(
 }
 
 export function pageFixture(
-	overrides: Partial<
-		Extract<ExecutionContextsPageData, { enabled: true }>
-	> = {},
-): Extract<ExecutionContextsPageData, { enabled: true }> {
+	overrides: Partial<ExecutionContextsPageData> = {},
+): ExecutionContextsPageData {
 	return {
-		enabled: true,
 		orgSlug: 'jane',
 		personalOrg: true,
 		contexts: [contextFixture(), sharedBuildbox, offlineServer],

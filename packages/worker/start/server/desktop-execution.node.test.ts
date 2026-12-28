@@ -115,16 +115,11 @@ test('chain conflicts surface instead of overwriting a concurrent edit', async (
 	expect(state.set).toHaveBeenCalledTimes(1)
 })
 
-test('desktop setup cannot change team chains or run with the experiment disabled', async () => {
-	for (const page of [
-		pageFixture({ personalOrg: false }),
-		{ enabled: false, orgSlug: 'jane' },
-	]) {
-		state.page.mockResolvedValue(page)
-		await expect(putDesktopExecutionFirst({ data })).rejects.toThrow(
-			'personal workspace',
-		)
-	}
+test('desktop setup cannot change team chains', async () => {
+	state.page.mockResolvedValue(pageFixture({ personalOrg: false }))
+	await expect(putDesktopExecutionFirst({ data })).rejects.toThrow(
+		'personal workspace',
+	)
 	state.page.mockResolvedValue(
 		pageFixture({
 			selected: contextFixture({
@@ -214,10 +209,10 @@ test('a team attach never runs for a foreign registration, and attach failures s
 	expect(state.set).not.toHaveBeenCalled()
 })
 
-test('a team attach never runs when the target org has execution contexts off', async () => {
+test('a team attach never runs when the target org cannot be found', async () => {
 	state.page.mockImplementation(async (input: { orgSlug: string }) =>
 		input.orgSlug === 'acme'
-			? { ...pageFixture({ personalOrg: false }), enabled: false }
+			? { notFound: true }
 			: pageFixture({ personalOrg: true, selected: contextFixture() }),
 	)
 	await expect(

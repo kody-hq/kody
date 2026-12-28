@@ -11,7 +11,6 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { isPublishOffloadEnabledFor } from './flag.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishBuildState } from './publish-build-state.ts'
 import { readPublishD1 } from './read-d1.ts'
@@ -550,7 +549,6 @@ export async function getCommittedPublishBuildOrigin(input: {
 
 /** Why the commit-time gate refuses a publish build. */
 export type UploadedPublishBuildFailure =
-	| { kind: 'offload_disabled' }
 	| { kind: 'not_found'; buildId: string }
 	| { kind: 'commit_mismatch'; buildCommit: string; headCommit: string }
 	| { kind: 'not_sealed' }
@@ -567,10 +565,6 @@ export function mapUploadedPublishBuildFailure(
 	failure: UploadedPublishBuildFailure,
 ): McpCallerError {
 	switch (failure.kind) {
-		case 'offload_disabled':
-			return new McpCallerError(
-				'publish_build_id needs the publish-offload feature flag, which is off for this account. Publish without it to build on Kody cloud.',
-			)
 		case 'not_found':
 			return rejected(`no publish build "${failure.buildId}" for this package.`)
 		case 'commit_mismatch':
@@ -613,7 +607,7 @@ export async function assertProviderRelease(
 }
 /**
  * Commit-time gate for `packagePublishExternalPush({ publish_build_id })`:
- * the flag is on, the build belongs to this package, publisher and pushed
+ * the build belongs to this package, publisher and pushed
  * commit, and it is sealed. Durable publish runs on the runtime Worker,
  * which doesn't have the upload bucket. RepoSession reads and verifies the
  * sealed document and links its Kody package imports before serving.
@@ -641,15 +635,6 @@ async function checkUploadedPublishBuild(input: {
 	requesterUserId: string
 	orgId: string
 }): Promise<UploadedPublishBuildRef | UploadedPublishBuildFailure> {
-	if (
-		!(await isPublishOffloadEnabledFor(
-			input.db,
-			input.requesterUserId,
-			input.orgId,
-		))
-	) {
-		return { kind: 'offload_disabled' }
-	}
 	const row = await getPublishBuild(input.db, input.buildId)
 	if (
 		!row ||

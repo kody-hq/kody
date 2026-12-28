@@ -10,13 +10,17 @@ import {
 	lookupCachedPackageAppCustomHostname,
 } from './lookup-cache.ts'
 
-const migrationSql = readFileSync(
-	join(
-		dirname(fileURLToPath(import.meta.url)),
-		'../../migrations/0133-package-app-custom-hostnames.sql',
-	),
-	'utf8',
-)
+const migrationSql = [
+	'0133-package-app-custom-hostnames.sql',
+	'0543-package-app-ids.sql',
+]
+	.map((name) =>
+		readFileSync(
+			join(dirname(fileURLToPath(import.meta.url)), '../../migrations', name),
+			'utf8',
+		),
+	)
+	.join('\n')
 
 afterEach(() => {
 	vi.useRealTimers()

@@ -10,7 +10,7 @@ import {
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
-import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
+import { collectPackageAppsReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import { effectivePackageAppCapabilities } from '#worker/package-runtime/package-app-effective-capabilities.ts'
 import { packageAppProfileNeeds } from '#worker/package-runtime/package-app-profile.ts'
 import { scanPackageAppForProfile } from '#worker/package-runtime/package-app-profile-publish.ts'
@@ -69,7 +69,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 					}
 				}),
 		)
-		const reachable = await collectAppEntryReachableFiles({
+		const reachable = await collectPackageAppsReachableFiles({
 			files: sourceFiles,
 			manifest,
 			importNodesCache,
