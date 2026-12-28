@@ -3,6 +3,7 @@ import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { ChatExperiment } from '../pages/chat.tsx'
+import { roomOrderKey } from '../chat-order.ts'
 import { ChatInboxPage } from '../pages/chat-inbox.tsx'
 
 export const Route = createFileRoute('/_app/account_/chat')({
@@ -28,5 +29,12 @@ function Page() {
 		refetchInterval: 20_000,
 	})
 	if (!data.enabled) return <ChatExperiment />
-	return <ChatInboxPage inbox={data} refresh={async () => void refetch()} />
+	return (
+		<ChatInboxPage
+			key={actorKey}
+			orderKey={roomOrderKey(actorKey)}
+			inbox={data}
+			refresh={async () => void refetch()}
+		/>
+	)
 }

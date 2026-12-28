@@ -38,6 +38,11 @@ that grant excludes `chat:read`. If there is no current direct grant, Kody
 issues one using the requested preset. Use the workspace access editor to change
 existing grants.
 
+New rooms appear at the bottom of **Rooms**. Drag a room to move it, or choose
+**Reorder rooms** and use the arrows. Each workspace saves your order in this
+browser. The **Chats** list across workspaces has its own order. Choose
+**Reorder conversations** there to move rooms and direct messages.
+
 Choose **New direct message** or the **+** beside **Direct messages** for a
 conversation between two accounts. Starting another DM with the same person in
 this workspace reopens that conversation. Both accounts can participate without
