@@ -145,7 +145,6 @@ export function AdminClientVersionsPage({
 					)}
 				</svg>
 				<RecordTable
-					mode="none"
 					ariaLabel="Older builds by client"
 					columns={[
 						{ key: 'client', label: 'Client', primary: true },

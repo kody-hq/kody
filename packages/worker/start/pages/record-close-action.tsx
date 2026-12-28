@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useHotkey } from '@tanstack/react-hotkeys'
-import { useRouter } from '@tanstack/react-router'
+import { useRecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
@@ -34,7 +34,8 @@ function RecordCloseButton({
 	label?: string
 	ariaLabel?: string
 }) {
-	const router = useRouter()
+	const back = useRecordBackLink(href, true)
+	const returnToRecord = useReturnToList()
 	useHotkey(
 		appHotkeys['record.close'],
 		(event) => {
@@ -42,18 +43,12 @@ function RecordCloseButton({
 			if (target instanceof Element && target.closest(escapeOwnerSelector))
 				return
 			event.preventDefault()
-			void router.navigate({ href, resetScroll: false })
+			void returnToRecord(back.href)
 		},
 		{ preventDefault: false, ignoreDefaultPrevented: true },
 	)
 	return (
-		<Button
-			href={href}
-			resetScroll={false}
-			aria-label={ariaLabel}
-			variant="ghost"
-			mobileFullWidth
-		>
+		<Button {...back} aria-label={ariaLabel} variant="ghost" mobileFullWidth>
 			{label}
 		</Button>
 	)

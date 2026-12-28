@@ -319,7 +319,6 @@ export function AdminReservedUsernamesPage(props: {
 					built-ins.
 				</p>
 				<RecordTable
-					mode="none"
 					ariaLabel="Built-in reserved usernames"
 					countLabel={`${builtIn.length} names`}
 					emptyLabel={builtIn.length ? 'No names match.' : 'No built-in names.'}

@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import {
@@ -55,7 +60,10 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
-import { OrgMembersInviteLinks } from './org-members-invite-links.tsx'
+import {
+	OrgMembersInviteLinks,
+	useMemberInviteLinks,
+} from './org-members-invite-links.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
 import {
 	ListWindowMore,
@@ -129,12 +137,15 @@ function OrgMembersContent({
 	const [inviteFeedback, setInviteFeedback] = useState<
 		{ emailSent: boolean; prompt: string } | { error: string } | null
 	>(null)
-	const [editingInviteId, setEditingInviteId] = useState<string | null>(null)
+	const returnToList = useReturnToList()
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
 	)
-	const { actorKey } = useMatchedPageScope()
+	const { actorKey, pageLocation } = useMatchedPageScope()
+	const inviteLinks = useMemberInviteLinks(data.org.slug, data.canManage)
+	const inviteId = new URLSearchParams(pageLocation.searchStr).get('invite')
+	const listHref = recordHref(pageLocation.href, 'invite', null)
 	const inviteTeams = useQuery({
 		...inviteTeamOptionsQuery(actorKey, { slug: data.org.slug }),
 		enabled: data.canManage,
@@ -144,7 +155,8 @@ function OrgMembersContent({
 	const [requestedInvites, setRequestedInvites] = useState(false)
 	const pendingInvites = useQuery({
 		...pendingMemberInvitesQuery(actorKey, { slug: data.org.slug }),
-		enabled: data.canManage && (shouldLoad || requestedInvites),
+		enabled:
+			data.canManage && (shouldLoad || requestedInvites || Boolean(inviteId)),
 	})
 	const inviteRows = pendingInvites.data ?? data.invites
 	const invites = useListWindow(inviteRows, (invite) =>
@@ -204,6 +216,43 @@ function OrgMembersContent({
 		}
 	}
 
+	if (inviteId && data.canManage) {
+		const invite = inviteRows.find((row) => row.id === inviteId)
+		return (
+			<AccountManagementShell layout="detail" currentHref={pageLocation.href}>
+				<RecordBackLink href={listHref}>Back to members</RecordBackLink>
+				{invite?.kind === 'membership' ? (
+					<>
+						<h1 css={{ margin: 0, overflowWrap: 'anywhere' }}>
+							{invite.inviteeEmail ??
+								(invite.inviteeUsername
+									? `@${invite.inviteeUsername}`
+									: 'Pending invite')}
+						</h1>
+						<PendingInviteAccess
+							key={invite.id}
+							invite={invite}
+							slug={data.org.slug}
+							queryKey={queryKey}
+							teams={teams}
+							teamsLoading={inviteTeams.isLoading}
+							teamsError={inviteTeams.isError}
+							roleLocked={roleLocked}
+							onDone={() => void returnToList(listHref)}
+						/>
+					</>
+				) : pendingInvites.isPending ? (
+					<p role="status">Loading invite…</p>
+				) : (
+					<h1>
+						{pendingInvites.isError
+							? 'Could not load invite'
+							: 'Invite not found'}
+					</h1>
+				)}
+			</AccountManagementShell>
+		)
+	}
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -360,6 +409,7 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
+					inviteLinks={inviteLinks}
 					slug={data.org.slug}
 					queryKey={queryKey}
 					emailTabContent={
@@ -504,16 +554,11 @@ function OrgMembersContent({
 											{invite.kind === 'membership' ? (
 												<Inline>
 													<Button
-														type="button"
+														href={recordHref(listHref, 'invite', invite.id)}
+														data-record-link
+														resetScroll
 														size="sm"
 														variant="secondary"
-														aria-expanded={editingInviteId === invite.id}
-														disabled={pending}
-														onClick={() =>
-															setEditingInviteId((current) =>
-																current === invite.id ? null : invite.id,
-															)
-														}
 													>
 														Teams &amp; access
 													</Button>
@@ -543,23 +588,6 @@ function OrgMembersContent({
 												</Inline>
 											) : null}
 										</div>
-										{invite.kind === 'membership' &&
-										editingInviteId === invite.id ? (
-											<PendingInviteAccess
-												invite={invite}
-												slug={data.org.slug}
-												queryKey={queryKey}
-												teams={teams}
-												teamsLoading={inviteTeams.isLoading}
-												teamsError={inviteTeams.isError}
-												roleLocked={roleLocked}
-												onDone={() =>
-													setEditingInviteId((current) =>
-														current === invite.id ? null : current,
-													)
-												}
-											/>
-										) : null}
 									</li>
 								))}
 							</ul>

@@ -619,6 +619,10 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		new Error('Durable Object exceeded its CPU time limit and was reset.'),
 	)
 	await expect(
-		runner.persistUploaded(multiple, 'batch too big'),
-	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
+		runner.persistUploaded(multiple, (kind) => `batch too big (${kind})`),
+	).resolves.toMatchObject({
+		ok: false,
+		message: 'batch too big (cpu)',
+		retrySmallerBatch: true,
+	})
 })

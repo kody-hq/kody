@@ -15,6 +15,7 @@ import {
 } from './account-management-components.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
+import { BillLinePage } from './admin-insights-bill.tsx'
 import { renderDashboard } from './admin-insights-dashboard.tsx'
 
 export function AdminInsightsRoute({
@@ -24,7 +25,11 @@ export function AdminInsightsRoute({
 }) {
 	const router = useRouter()
 	const { pageLocation } = useMatchedPageScope()
-	const tab = insightTab(new URLSearchParams(pageLocation.searchStr).get('tab'))
+	const search = new URLSearchParams(pageLocation.searchStr)
+	const tab = insightTab(search.get('tab'))
+	const lineItem = search.get('lineItem')
+	if (tab === 'cost' && lineItem)
+		return <BillLinePage bill={data.cloudflareBill} lineItem={lineItem} />
 	const { items, trends } = insightSignals(data)
 	return (
 		<AccountManagementShell

@@ -60,7 +60,6 @@ function renderConsumerTable(input: {
 	}
 	return (
 		<RecordTable
-			mode="none"
 			dense
 			surface="plain"
 			ariaLabel={input.ariaLabel}
@@ -397,7 +396,6 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 				workflow_run. Totals omit user ids and package UUIDs.
 			</p>
 			<RecordTable
-				mode="none"
 				dense
 				surface="plain"
 				ariaLabel="Fleet package error rate by metric"

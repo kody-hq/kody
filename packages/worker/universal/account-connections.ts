@@ -1,7 +1,7 @@
 /**
  * Agents page views (`/@slug/-/agents`, aliased as `/account/agents`). The page is one payload
- * (`/account/connected-agents.json`) rendered four exclusive ways: the
- * connected list, the full client grid on `/new` (Add connection), one
+ * (`/account/connected-agents.json`) with a
+ * connected list, host details on `?host=`, the full client grid on `/new` (Add connection), one
  * host's install steps on `/new/:agent`, and per-connection usage on
  * `/usage` (which also reads `/account/connection-usage.json`). The add and
  * usage views are their own pages, not nested chrome on the list.

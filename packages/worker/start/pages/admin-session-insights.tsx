@@ -130,7 +130,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No stuck pattern is over the minimum yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						stackWhenNarrow
 						ariaLabel="Stuck patterns"
 						columns={[
@@ -216,7 +215,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No client is over the minimum yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						ariaLabel="Sessions by client"
 						columns={[
 							{ key: 'client', label: 'Client', primary: true },
@@ -314,7 +312,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No categories yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						stackWhenNarrow
 						ariaLabel="Categories"
 						columns={[

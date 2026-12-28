@@ -142,7 +142,7 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 			css={{ ...recordBodyCss, gap: spacing.sm }}
 			data-testid={`${kind}-not-found`}
 		>
-			<h2
+			<h1
 				css={{
 					margin: 0,
 					fontSize: typography.fontSize.lg,
@@ -153,7 +153,7 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 				{kind === 'connection'
 					? 'Connection not found'
 					: 'Integration not found'}
-			</h2>
+			</h1>
 			<p css={{ margin: 0, color: colors.textMuted }}>
 				{kind === 'connection'
 					? 'This connection does not exist for this account or is unavailable.'

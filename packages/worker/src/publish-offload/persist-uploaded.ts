@@ -105,6 +105,7 @@ async function readBlob(input: {
 			)
 		}
 	}
+	if (parts.length === 1) return parts[0]!
 	const joined = new Uint8Array(size)
 	let offset = 0
 	for (const part of parts) {

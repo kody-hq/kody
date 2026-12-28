@@ -106,7 +106,6 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						]}
 					/>
 					<RecordTable
-						mode="none"
 						ariaLabel="Seat sync history"
 						emptyLabel="No seat changes recorded."
 						columns={[
@@ -165,7 +164,6 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						]}
 					/>
 					<RecordTable
-						mode="none"
 						ariaLabel="Stripe seat mismatches"
 						emptyLabel="No seat mismatches."
 						columns={[
@@ -653,7 +651,6 @@ export function AdminOrgsPage(props: {
 			/>
 			<AdminFileStorageQuota />
 			<RecordTable
-				mode="none"
 				ariaLabel="Organizations"
 				countLabel={`${props.payload.items.length} of ${props.payload.total} organizations`}
 				emptyLabel="No organizations match the current filters."
@@ -943,7 +940,6 @@ export function AdminOrgDetailPage(props: {
 					]}
 				/>
 				<RecordTable
-					mode="none"
 					ariaLabel="Per-user budget overrides"
 					emptyLabel="No per-user budget overrides."
 					columns={[
@@ -995,7 +991,6 @@ export function AdminOrgDetailPage(props: {
 					{data.wallet.unlocked ? 'Unlocked' : 'Locked'}
 				</p>
 				<RecordTable
-					mode="none"
 					ariaLabel="Recent credit ledger"
 					columns={[
 						{ key: 'type', label: 'Type', primary: true },
@@ -1054,7 +1049,6 @@ export function AdminOrgDetailPage(props: {
 function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
 	return (
 		<RecordTable
-			mode="none"
 			ariaLabel="Organization members"
 			emptyLabel={props.members.length ? 'No members match.' : 'No members.'}
 			columns={[

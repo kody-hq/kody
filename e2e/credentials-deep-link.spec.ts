@@ -52,10 +52,19 @@ test('a deep link focuses one credential and Edit keeps the URL and scroll', asy
 	await page.goto(`/@${user.username}/-/credentials`)
 	await waitForClientHydration(page)
 	const table = page.getByRole('region', { name: 'Credentials', exact: true })
+	const nameColumn = table.getByRole('columnheader', {
+		name: 'Name',
+		exact: true,
+	})
+	await nameColumn.getByRole('button').click()
+	await expect(nameColumn).toHaveAttribute('aria-sort', 'ascending')
 	const targetLink = table.getByRole('link', { name: /zz_TARGET_KEY/ })
 	const deepLink = await targetLink.getAttribute('href')
 	expect(deepLink).toBeTruthy()
 	await targetLink.scrollIntoViewIfNeeded()
+	const listUrl = page.url()
+	const listScroll = await scrollY(page)
+	expect(listScroll).toBeGreaterThan(0)
 	await targetLink.click()
 	const heading = page.getByRole('heading', {
 		name: 'zz_TARGET_KEY',
@@ -63,6 +72,20 @@ test('a deep link focuses one credential and Edit keeps the URL and scroll', asy
 	})
 	await expect(heading).toBeInViewport()
 	await expect(table).toHaveCount(0)
+	await page.getByRole('link', { name: 'Back to credentials' }).click()
+	await expect(page).toHaveURL(listUrl)
+	await expect(nameColumn).toHaveAttribute('aria-sort', 'ascending')
+	await expect(targetLink).toBeInViewport()
+	await expect(targetLink).toBeFocused()
+	await expect.poll(() => scrollY(page)).toBe(listScroll)
+	await page.goForward()
+	await expect(heading).toBeInViewport()
+	await page.goBack()
+	await expect(nameColumn).toHaveAttribute('aria-sort', 'ascending')
+	await expect(targetLink).toBeFocused()
+	await expect.poll(() => scrollY(page)).toBe(listScroll)
+	await targetLink.press('Enter')
+	await expect(heading).toBeInViewport()
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(heading).toBeInViewport()
@@ -138,6 +161,8 @@ test('a narrow screen keeps the selected credential and filtered return link in 
 	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
 	await page.goto(`/@${user.username}/-/credentials?q=TARGET`)
 	await waitForClientHydration(page)
+	const stack = page.getByRole('button', { name: 'Stack rows' })
+	await stack.click()
 	await page.getByRole('link', { name: /zz_TARGET_KEY/ }).click()
 	await expect(
 		page.getByRole('heading', { name: 'zz_TARGET_KEY' }),
@@ -161,4 +186,5 @@ test('a narrow screen keeps the selected credential and filtered return link in 
 		page.getByRole('searchbox', { name: 'Search credentials' }),
 	).toHaveValue('TARGET')
 	await expect(page.getByRole('link', { name: /aa_FILLER/ })).toHaveCount(0)
+	await expect(stack).toHaveAttribute('aria-pressed', 'true')
 })

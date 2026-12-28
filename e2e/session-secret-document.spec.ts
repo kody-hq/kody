@@ -4,7 +4,7 @@ import { saveKeyThroughUi } from './account-fixtures.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test } from './playwright-utils.ts'
 
-test('a session secret URL shows the account list without the session secret', async ({
+test('a session secret URL shows no session secret or other rows', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -40,10 +40,12 @@ test('a session secret URL shows the account list without the session secret', a
 		)
 		expect(document?.status()).toBe(200)
 		const html = await document!.text()
-		expect(html).toContain('ACCOUNT_FIXTURE_KEY')
+		await expect(
+			page.getByRole('table', { name: 'Saved secrets' }),
+		).toHaveCount(0)
 		expect(html).not.toContain(value)
 		await expect(
-			page.getByRole('heading', { name: 'Secrets', exact: true }),
+			page.getByRole('heading', { name: 'Secret not found', exact: true }),
 		).toBeVisible()
 		await expect(
 			page.getByText('SESSION_FIXTURE_KEY', { exact: true }),

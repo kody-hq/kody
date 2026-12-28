@@ -7,6 +7,7 @@ import {
 	ReservedMessage,
 	TemporaryChangeField,
 } from './temporary-change-field.tsx'
+import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { integrationCatalogQuery } from '../integration-catalog-query.ts'
@@ -142,8 +143,7 @@ export function AccountIntegrationsPage({
 	const { status, setMessage, setErrorMessage } = useStatusMessage()
 
 	const router = useRouter()
-	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
+	const returnToList = useReturnToList()
 	const [deleteArmed, setDeleteArmed] = useState(false)
 	const [disconnectArmed, setDisconnectArmed] = useState<string | null>(null)
 	const deleteAppConfirmation = {
@@ -198,7 +198,7 @@ export function AccountIntegrationsPage({
 		setHoldingOptimisticRemoval(false)
 		if (!mounted.current || getCurrentHref() !== currentHref) return
 		if (currentSelectionMissing()) {
-			navigate(listHref())
+			void returnToList(listHref())
 			return
 		}
 	}
@@ -306,7 +306,7 @@ export function AccountIntegrationsPage({
 			})
 			if (!isCurrent()) return
 			if (getCurrentHref() !== currentHref) return
-			navigate(relocateAccountHref('/account/integrations', currentHref))
+			void returnToList(listHref())
 		} catch (error) {
 			if (!isCurrent()) return
 			setErrorMessage(
@@ -486,29 +486,35 @@ export function AccountIntegrationsPage({
 			) ?? null)
 		: null
 
+	const isDetail = selectedApp != null || missingKind != null
+
 	return (
 		<AccountManagementShell
 			ref={trackShell}
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="integrations"
-				title="Integrations"
-				description="Search for a service to connect or manage a saved connection."
-				currentHref={currentHref}
-				actions={
-					orgSlug ? (
-						<Button
-							href={credentialsConnectionsHref(orgSlug)}
-							variant="secondary"
-						>
-							Connections in Credentials
-						</Button>
-					) : null
-				}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref()}>Back to integrations</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="integrations"
+					title="Integrations"
+					description="Search for a service to connect or manage a saved connection."
+					currentHref={currentHref}
+					actions={
+						orgSlug ? (
+							<Button
+								href={credentialsConnectionsHref(orgSlug)}
+								variant="secondary"
+							>
+								Connections in Credentials
+							</Button>
+						) : null
+					}
+				/>
+			)}
 
 			<AccountManagementStatusToast
 				tone={status?.tone}
@@ -540,18 +546,38 @@ export function AccountIntegrationsPage({
 					})
 				: null}
 
-			{
+			{isDetail ? (
+				selectedApp ? (
+					renderIntegrationRecord({
+						canWriteShared: payload.canWriteShared ?? false,
+						selectedApp,
+						integrations,
+						apps,
+						managedConnectionName,
+						managedConnection,
+						currentHref,
+						currentSearch: getCurrentSearch(),
+						deleteAppConfirmation,
+						getDisconnectConfirmation,
+						startDeleteApp,
+						startDisconnect,
+						usageDraftFor,
+						setUsageDraft,
+						submitUsage,
+						usageSavingName,
+						onRotated: applyRotatedApp,
+						orgSlug,
+					})
+				) : showConnectionNotFound ? (
+					renderRecordNotFound('connection')
+				) : showIntegrationNotFound ? (
+					renderRecordNotFound('integration')
+				) : null
+			) : (
 				<>
 					<RecordTable
-						mode="expand"
 						stackWhenNarrow
 						ariaLabel="Integrations"
-						selectedId={selectedApp ? integrationListId(selectedApp) : null}
-						recordLoading={Boolean(
-							missingKind &&
-							!showIntegrationNotFound &&
-							!showConnectionNotFound,
-						)}
 						countLabel={`${filteredApps.length} of ${apps.length} saved integrations`}
 						emptyLabel={
 							apps.length === 0
@@ -579,7 +605,6 @@ export function AccountIntegrationsPage({
 							},
 						]}
 						dataControls={{
-							// The expanded record must stay on screen, so the list never pages.
 							pageSize: false,
 							visibilityKey: 'integrations',
 							exportName: 'integrations',
@@ -605,56 +630,28 @@ export function AccountIntegrationsPage({
 								accounts: app.connectionCount,
 							},
 						}))}
-						record={
-							selectedApp
-								? renderIntegrationRecord({
-										canWriteShared: payload.canWriteShared ?? false,
-										selectedApp,
-										integrations,
-										apps,
-										managedConnectionName,
-										managedConnection,
-										currentHref,
-										currentSearch: getCurrentSearch(),
-										deleteAppConfirmation,
-										getDisconnectConfirmation,
-										startDeleteApp,
-										startDisconnect,
-										usageDraftFor,
-										setUsageDraft,
-										submitUsage,
-										usageSavingName,
-										onRotated: applyRotatedApp,
-										orgSlug,
-									})
-								: showConnectionNotFound
-									? renderRecordNotFound('connection')
-									: showIntegrationNotFound
-										? renderRecordNotFound('integration')
-										: null
-						}
 					/>
-				</>
-			}
 
-			{renderIntegrationsSetupSections(
-				search,
-				orgSlug,
-				orgSlug ? (
-					<PageSection
-						query={integrationCatalogQuery(actorKey, { orgSlug })}
-						label="Built-in integrations"
-						loadWhenVisible
-						minBlockSize="1px"
-						placeholder={null}
-					>
-						{({ apps, hosted }) =>
-							renderIntegrationCatalogs(apps, hosted, search, orgSlug)
-						}
-					</PageSection>
-				) : (
-					renderIntegrationsPlatformCatalog(platformCatalog, search)
-				),
+					{renderIntegrationsSetupSections(
+						search,
+						orgSlug,
+						orgSlug ? (
+							<PageSection
+								query={integrationCatalogQuery(actorKey, { orgSlug })}
+								label="Built-in integrations"
+								loadWhenVisible
+								minBlockSize="1px"
+								placeholder={null}
+							>
+								{({ apps, hosted }) =>
+									renderIntegrationCatalogs(apps, hosted, search, orgSlug)
+								}
+							</PageSection>
+						) : (
+							renderIntegrationsPlatformCatalog(platformCatalog, search)
+						),
+					)}
+				</>
 			)}
 
 			{undoable.pending ? (

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink } from './record-navigation.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -19,7 +20,6 @@ import type {
 	AccountWorkflowRunStatus,
 	AccountWorkflowsLoaderData,
 } from '#universal/loader-data.ts'
-import { routes } from '#universal/routes.ts'
 import {
 	cardTitleCss,
 	descriptionCss,
@@ -385,18 +385,24 @@ export function AccountWorkflowsPage({
 	const showWorkflowNotFound = selectedId != null && !detail
 	const canCancel = detail ? isActiveAccountWorkflow(detail) : false
 
+	const isDetail = selectedId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="workflows"
-				title="Workflows"
-				description="Inspect deferred and long-running workflow runs, inline or package-backed, including status, schedule time, and errors. Cancel a run that has not finished yet."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref}>Back to workflows</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="workflows"
+					title="Workflows"
+					description="Inspect deferred and long-running workflow runs, inline or package-backed, including status, schedule time, and errors. Cancel a run that has not finished yet."
+					currentHref={currentHref}
+				/>
+			)}
 
 			{message ? (
 				<AccountManagementMessage
@@ -406,221 +412,221 @@ export function AccountWorkflowsPage({
 				</AccountManagementMessage>
 			) : null}
 
-			<RecordTable
-				mode="expand"
-				ariaLabel="Workflow runs"
-				selectedId={selectedId}
-				onNavigate={clearSelectionFeedback}
-				countLabel={`${filteredWorkflows.length} of ${workflows.length} shown`}
-				// A search or view in the address keeps its control, to clear it.
-				collectionEmpty={workflows.length === 0 && !search && view === 'active'}
-				emptyLabel={
-					listEmptyMessage ?? 'No workflows match the current filters.'
-				}
-				toolbar={
-					<>
-						<RecordTableSearch
-							label="Search workflows"
-							placeholder="Search workflows"
-							value={filters.q ?? ''}
-							onInput={(value) => {
-								return updateFilters({ search: value })
-							}}
+			{isDetail ? (
+				detail ? (
+					<section css={recordBodyCss}>
+						<div css={{ display: 'grid', gap: spacing.xs }}>
+							<h1 css={cardTitleCss}>{detail.workflowName}</h1>
+							{renderInlineWorkflowNameSubtitle({
+								displayedName: detail.workflowName,
+								idempotencyKey: detail.idempotencyKey,
+							})}
+							<p css={descriptionCss}>
+								{detail.sourceType === 'package'
+									? 'Package workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'
+									: 'Inline workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'}
+							</p>
+						</div>
+
+						<MetadataGrid
+							items={[
+								{
+									label: 'Status',
+									value: (
+										<span css={{ color: statusColor(detail.status) }}>
+											{statusLabel(detail.status)}
+										</span>
+									),
+								},
+								{
+									label: 'Source',
+									value: sourceLabel(detail),
+								},
+								{
+									label: 'Package',
+									value: packageValue(username, detail),
+								},
+								{
+									label: 'Export',
+									value: detail.exportName ?? '—',
+								},
+								{
+									label: 'Run at',
+									value: <TimestampValue value={detail.runAt} />,
+								},
+								{
+									label: 'Plan date',
+									value: detail.planDate ?? '—',
+								},
+								{
+									label: 'Created',
+									value: <TimestampValue value={detail.createdAt} />,
+								},
+								{
+									label: 'Updated',
+									value: <TimestampValue value={detail.updatedAt} />,
+								},
+								{
+									label: 'Completed',
+									value: <TimestampValue value={detail.completedAt} />,
+								},
+								{
+									label: 'Idempotency key',
+									value: (
+										<IdValue
+											value={detail.idempotencyKey}
+											label="idempotency key"
+										/>
+									),
+								},
+								{
+									label: 'Workflow id',
+									value: <IdValue value={detail.id} label="workflow id" />,
+								},
+								{
+									label: 'Kody id',
+									value: detail.kodyId ? (
+										<IdValue value={detail.kodyId} label="kody id" />
+									) : (
+										'—'
+									),
+								},
+								{
+									label: 'Source id',
+									value: detail.sourceId ? (
+										<IdValue value={detail.sourceId} label="source id" />
+									) : (
+										'—'
+									),
+								},
+							]}
 						/>
-						<RecordTableSelect
-							label="Workflows view filter"
-							value={view}
-							onChange={(value) => {
-								if (
-									value !== 'active' &&
-									value !== 'history' &&
-									value !== 'all'
-								) {
-									return
-								}
-								updateFilters({ view: value })
-							}}
-						>
-							{viewFilterOptions.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</RecordTableSelect>
-					</>
-				}
-				columns={workflowColumns}
-				dataControls={{
-					// The expanded record must stay on screen, so the list never pages.
-					pageSize: false,
-					// The server sends the newest 100 runs; sorting part of the
-					// history would mislead.
-					sorting: workflows.length < 100,
-					visibilityKey: 'workflows',
-					exportName: 'workflows',
-				}}
-				rows={rows}
-				record={
-					detail ? (
-						<section css={recordBodyCss}>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<h2 css={cardTitleCss}>{detail.workflowName}</h2>
-								{renderInlineWorkflowNameSubtitle({
-									displayedName: detail.workflowName,
-									idempotencyKey: detail.idempotencyKey,
-								})}
-								<p css={descriptionCss}>
-									{detail.sourceType === 'package'
-										? 'Package workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'
-										: 'Inline workflow run. Cancel stops the underlying Cloudflare Workflow instance when it has not finished yet.'}
-								</p>
-							</div>
 
-							<MetadataGrid
-								items={[
-									{
-										label: 'Status',
-										value: (
-											<span css={{ color: statusColor(detail.status) }}>
-												{statusLabel(detail.status)}
-											</span>
-										),
-									},
-									{
-										label: 'Source',
-										value: sourceLabel(detail),
-									},
-									{
-										label: 'Package',
-										value: packageValue(username, detail),
-									},
-									{
-										label: 'Export',
-										value: detail.exportName ?? '—',
-									},
-									{
-										label: 'Run at',
-										value: <TimestampValue value={detail.runAt} />,
-									},
-									{
-										label: 'Plan date',
-										value: detail.planDate ?? '—',
-									},
-									{
-										label: 'Created',
-										value: <TimestampValue value={detail.createdAt} />,
-									},
-									{
-										label: 'Updated',
-										value: <TimestampValue value={detail.updatedAt} />,
-									},
-									{
-										label: 'Completed',
-										value: <TimestampValue value={detail.completedAt} />,
-									},
-									{
-										label: 'Idempotency key',
-										value: (
-											<IdValue
-												value={detail.idempotencyKey}
-												label="idempotency key"
-											/>
-										),
-									},
-									{
-										label: 'Workflow id',
-										value: <IdValue value={detail.id} label="workflow id" />,
-									},
-									{
-										label: 'Kody id',
-										value: detail.kodyId ? (
-											<IdValue value={detail.kodyId} label="kody id" />
-										) : (
-											'—'
-										),
-									},
-									{
-										label: 'Source id',
-										value: detail.sourceId ? (
-											<IdValue value={detail.sourceId} label="source id" />
-										) : (
-											'—'
-										),
-									},
-								]}
-							/>
+						{detail.lastError ? (
+							<AccountManagementMessage tone="error">
+								{detail.lastError}
+							</AccountManagementMessage>
+						) : null}
 
-							{detail.lastError ? (
-								<AccountManagementMessage tone="error">
-									{detail.lastError}
-								</AccountManagementMessage>
-							) : null}
-
-							{canCancel ? (
-								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										flexWrap: 'wrap',
+						{canCancel ? (
+							<div
+								css={{
+									display: 'flex',
+									gap: spacing.sm,
+									flexWrap: 'wrap',
+								}}
+							>
+								<Button
+									type="button"
+									disabled={isMutating}
+									variant="danger"
+									onBlur={() => setCancelArmedId(null)}
+									onClick={() => {
+										if (!cancelArmed) {
+											setCancelArmedId(detail.id)
+											return
+										}
+										void postAction({
+											id: detail.id,
+											successMessage: (payload) =>
+												payload.cancel?.alreadyTerminal
+													? `Workflow already finished with status "${statusLabel(payload.cancel.status)}".`
+													: 'Cancelled workflow run.',
+											failureMessage: 'Unable to cancel workflow run.',
+										})
 									}}
 								>
+									{cancelArmed ? 'Confirm cancel' : 'Cancel run'}
+								</Button>
+								{cancelArmed ? (
 									<Button
 										type="button"
 										disabled={isMutating}
-										variant="danger"
-										onBlur={() => setCancelArmedId(null)}
 										onClick={() => {
-											if (!cancelArmed) {
-												setCancelArmedId(detail.id)
-												return
-											}
-											void postAction({
-												id: detail.id,
-												successMessage: (payload) =>
-													payload.cancel?.alreadyTerminal
-														? `Workflow already finished with status "${statusLabel(payload.cancel.status)}".`
-														: 'Cancelled workflow run.',
-												failureMessage: 'Unable to cancel workflow run.',
-											})
+											setCancelArmedId(null)
 										}}
+										variant="secondary"
 									>
-										{cancelArmed ? 'Confirm cancel' : 'Cancel run'}
+										Keep running
 									</Button>
-									{cancelArmed ? (
-										<Button
-											type="button"
-											disabled={isMutating}
-											onClick={() => {
-												setCancelArmedId(null)
-											}}
-											variant="secondary"
-										>
-											Keep running
-										</Button>
-									) : null}
-								</div>
-							) : null}
-						</section>
-					) : showWorkflowNotFound ? (
-						<div css={{ ...recordBodyCss, gap: spacing.sm }}>
-							<h2
-								css={{
-									margin: 0,
-									fontSize: typography.fontSize.lg,
-									fontWeight: typography.fontWeight.semibold,
-									color: colors.text,
+								) : null}
+							</div>
+						) : null}
+					</section>
+				) : showWorkflowNotFound ? (
+					<div css={{ ...recordBodyCss, gap: spacing.sm }}>
+						<h1
+							css={{
+								margin: 0,
+								fontSize: typography.fontSize.lg,
+								fontWeight: typography.fontWeight.semibold,
+								color: colors.text,
+							}}
+						>
+							Workflow not found
+						</h1>
+						<p css={{ margin: 0, color: colors.textMuted }}>
+							This workflow run does not exist for this account or is
+							unavailable.
+						</p>
+					</div>
+				) : null
+			) : (
+				<RecordTable
+					ariaLabel="Workflow runs"
+					onNavigate={clearSelectionFeedback}
+					countLabel={`${filteredWorkflows.length} of ${workflows.length} shown`}
+					// A search or view in the address keeps its control, to clear it.
+					collectionEmpty={
+						workflows.length === 0 && !search && view === 'active'
+					}
+					emptyLabel={
+						listEmptyMessage ?? 'No workflows match the current filters.'
+					}
+					toolbar={
+						<>
+							<RecordTableSearch
+								label="Search workflows"
+								placeholder="Search workflows"
+								value={filters.q ?? ''}
+								onInput={(value) => {
+									return updateFilters({ search: value })
+								}}
+							/>
+							<RecordTableSelect
+								label="Workflows view filter"
+								value={view}
+								onChange={(value) => {
+									if (
+										value !== 'active' &&
+										value !== 'history' &&
+										value !== 'all'
+									) {
+										return
+									}
+									updateFilters({ view: value })
 								}}
 							>
-								Workflow not found
-							</h2>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								This workflow run does not exist for this account or is
-								unavailable.
-							</p>
-						</div>
-					) : null
-				}
-			/>
+								{viewFilterOptions.map((option) => (
+									<option key={option.value} value={option.value}>
+										{option.label}
+									</option>
+								))}
+							</RecordTableSelect>
+						</>
+					}
+					columns={workflowColumns}
+					dataControls={{
+						pageSize: false,
+						// The server sends the newest 100 runs; sorting part of the
+						// history would mislead.
+						sorting: workflows.length < 100,
+						visibilityKey: 'workflows',
+						exportName: 'workflows',
+					}}
+					rows={rows}
+				/>
+			)}
 		</AccountManagementShell>
 	)
 }

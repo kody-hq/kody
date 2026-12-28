@@ -8,10 +8,12 @@ import { OrgFollowsPage } from '../pages/org-follows.tsx'
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/follows')({
 	staticData: {
 		sessionVerification: 'page-data',
+		presentationSearchKeys: ['follow'],
 		workspaceSwitch: { section: 'follows' },
 		navigation: { rail: 'workspace', item: 'follows' },
 		orgScope: { section: 'follows' },
 	},
+	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, params }) =>
 		context.queryClient.ensureQueryData({
 			...orgFollowsQuery(context.actorKey, params.orgSlug),
