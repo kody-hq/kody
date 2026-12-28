@@ -1199,9 +1199,8 @@ test('a preview renders its app and its MCP app through the generic shell', asyn
 				}),
 			},
 			client: null,
-			mocks: null,
 			sourceFiles,
-			mockIntegrationApiBaseUrls: [],
+			mockIntegrationApiBaseUrls: {},
 		},
 	})
 	const origin = `https://preview---${id}.packages.isolated.test`
