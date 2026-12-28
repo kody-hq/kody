@@ -2754,11 +2754,16 @@ async function dispatch(
 							),
 					})
 				} catch (error) {
+					const hasAssetChanges = Boolean(
+						operationParams.assets_build_id ||
+						operationParams.assets_manifest_digest,
+					)
 					const reconciled = await reconcilePublishRunFailure({
 						error,
 						workflowId: publishWorkflowId,
 						packageId: trackedPackageId,
 						intendedCommit: trackedCommit,
+						hasAssetChanges,
 						readPackageState: async (packageId) => {
 							const pkg = await call('packageGet', { package_id: packageId })
 							if (!pkg || typeof pkg !== 'object') return null

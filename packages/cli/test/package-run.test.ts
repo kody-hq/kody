@@ -493,6 +493,34 @@ test('reconcilePublishRunFailure distinguishes confirmed live commits from uncer
 	})
 	assert.equal(failedBeforePromotion?.status, 'failed')
 
+	// Asset-only publish keeps the same commit while switching asset digests -> cannot confirm by commit alone.
+	const assetUncertain = await reconcilePublishRunFailure({
+		error: err503,
+		workflowId: 'wf-asset',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		hasAssetChanges: true,
+		readPackageState: async () => ({
+			published_commit: intended,
+			serving_commit: intended,
+		}),
+	})
+	assert.equal(assetUncertain?.status, 'uncertain')
+
+	// Dropped response body (TypeError from fetch body read) is treated as transient and reconciled.
+	const droppedBodyLive = await reconcilePublishRunFailure({
+		error: new TypeError('terminated'),
+		workflowId: 'wf-drop',
+		packageId: 'pkg-1',
+		intendedCommit: intended,
+		readPackageState: async () => ({
+			published_commit: intended,
+			serving_commit: intended,
+		}),
+	})
+	assert.equal(droppedBodyLive?.status, 'published')
+	assert.equal(droppedBodyLive?.partial_follow_up, true)
+
 	// Non-transient error -> null (rethrow).
 	const cancelled = await reconcilePublishRunFailure({
 		error: new PackageRunCancelledError('wf-cancel'),

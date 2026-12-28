@@ -125,6 +125,18 @@ async function sleep(ms: number, signal: AbortSignal | undefined) {
 
 const maxTransientPollFailures = 6
 
+const transientNetworkErrorCodePattern =
+	/^(?:ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|UND_ERR_SOCKET|UND_ERR_BODY_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_CONNECT_TIMEOUT)$/
+
+function hasTransientNetworkCode(error: unknown): boolean {
+	if (!error || typeof error !== 'object') return false
+	const code = (error as { code?: unknown }).code
+	if (typeof code === 'string' && transientNetworkErrorCodePattern.test(code)) {
+		return true
+	}
+	return hasTransientNetworkCode((error as { cause?: unknown }).cause)
+}
+
 function isTransientPollError(error: unknown): boolean {
 	if (error instanceof OpenApiError) {
 		if (
@@ -136,7 +148,8 @@ function isTransientPollError(error: unknown): boolean {
 		}
 		return error.status === null && error.sent !== undefined
 	}
-	return false
+	if (error instanceof TypeError) return true
+	return hasTransientNetworkCode(error)
 }
 
 function transientPollRetryDelayMs(
@@ -151,7 +164,7 @@ function transientPollRetryDelayMs(
 		error instanceof OpenApiError &&
 		typeof error.retryAfterSeconds === 'number' &&
 		error.retryAfterSeconds > 0
-			? Math.min(30_000, error.retryAfterSeconds * 1_000)
+			? Math.min(65_000, error.retryAfterSeconds * 1_000)
 			: 0
 	return Math.max(backoffMs, retryAfterMs)
 }
@@ -284,15 +297,19 @@ export async function reconcilePublishRunFailure(input: {
 	workflowId: string
 	packageId: string | null
 	intendedCommit: string | null
+	/** Asset publishes can keep the same commit while switching asset digests; commit equality alone cannot confirm them. */
+	hasAssetChanges?: boolean
 	readPackageState: (packageId: string) => Promise<PackageLiveCommits | null>
 }): Promise<Record<string, unknown> | null> {
 	const readState = async () =>
 		input.packageId
 			? await input.readPackageState(input.packageId).catch(() => null)
 			: null
+	const canConfirmByCommit =
+		Boolean(input.intendedCommit) && input.hasAssetChanges !== true
 
 	if (input.error instanceof PackageRunFailedError) {
-		if (input.packageId && input.intendedCommit) {
+		if (input.packageId && canConfirmByCommit && input.intendedCommit) {
 			const pkg = await readState()
 			if (
 				pkg &&
@@ -326,6 +343,7 @@ export async function reconcilePublishRunFailure(input: {
 		input.error instanceof Error ? input.error.message : String(input.error)
 	const pkg = await readState()
 	if (
+		canConfirmByCommit &&
 		input.intendedCommit &&
 		pkg &&
 		pkg.published_commit === input.intendedCommit &&
