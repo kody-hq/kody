@@ -562,12 +562,40 @@ function injectWithoutRequestDetails(inject: CredentialInject) {
 export async function readCredentialFields(input: {
 	db: D1Database
 	credential: OrgCredential
-}): Promise<CredentialFields> {
-	const { credential, provider, inject, placement } = await readFields(
-		input.db,
-		input.credential,
-	)
-	return { credential, provider, inject, placement }
+}): Promise<CredentialFields & { placementJson: string | null }> {
+	const { credential, provider, inject, placement, placementJson } =
+		await readFields(input.db, input.credential)
+	return { credential, provider, inject, placement, placementJson }
+}
+
+const placementChangedMarker = 'credential placement changed'
+
+/**
+ * Fails the batch it leads when the stored placement is no longer the text
+ * that was read, so nothing after it is applied to a newer placement.
+ */
+export function storedPlacementGuardStatement(input: {
+	db: D1Database
+	credential: OrgCredential
+	placementJson: string | null
+}) {
+	return input.db
+		.prepare(
+			`SELECT CASE WHEN EXISTS (
+				SELECT 1 FROM ${fieldTables[input.credential.kind]}
+				WHERE id = ?1 AND deleted_at IS NULL AND placement_json IS ?2
+			) THEN 1 ELSE json_extract('${placementChangedMarker}', '$') END`,
+		)
+		.bind(input.credential.id, input.placementJson)
+}
+
+/** Reruns a guarded batch failure as the caller error to show. */
+export function rethrowStoredPlacementChange(error: unknown): never {
+	// SQLite reports the malformed text, which is the marker.
+	if (error instanceof Error && /malformed JSON/i.test(error.message)) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
+	throw error
 }
 
 export type StoredCredentialPlacement = {

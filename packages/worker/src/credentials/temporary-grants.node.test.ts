@@ -753,3 +753,25 @@ test('a save that writes no placement leaves a grant on a part it did not save',
 	await t.expireAll()
 	expect((await t.find()).placement).toEqual({ headers: true })
 })
+
+test('a same-placement save is refused when the placement changed after its read', async () => {
+	const t = await setup()
+	await t.placement({ headers: true })
+	const batch = t.db.batch.bind(t.db)
+	let raced = false
+	// The first batch is the same-placement save; the other save lands first.
+	t.db.batch = (async (statements: Array<D1PreparedStatement>) => {
+		if (!raced) {
+			raced = true
+			await t.placement({ headers: true, body: true }, inOneHour())
+		}
+		return batch(statements)
+	}) as typeof t.db.batch
+	expect(await t.placement({ headers: true })).toMatchObject({
+		data: { ok: false, error: expect.stringContaining('Credential changed') },
+	})
+	t.db.batch = batch
+	expect((await t.find()).placement).toEqual({ headers: true, body: true })
+	await t.expireAll()
+	expect((await t.find()).placement).toEqual({ headers: true })
+})

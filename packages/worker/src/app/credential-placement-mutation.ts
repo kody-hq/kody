@@ -13,6 +13,8 @@ import {
 	defaultCredentialInject,
 	readCredentialFields,
 	updateCredentialFields,
+	rethrowStoredPlacementChange,
+	storedPlacementGuardStatement,
 } from '#worker/credentials/credential-fields.ts'
 import {
 	credentialPermissionFamily,
@@ -243,6 +245,13 @@ export async function setCredentialPlacement(input: {
 				optIn: () => afterOptIn,
 			})
 			await input.env.APP_DB.batch([
+				// The opt-in below is the whole row: it must not replace one that
+				// a placement change since the read recorded.
+				storedPlacementGuardStatement({
+					db: input.env.APP_DB,
+					credential,
+					placementJson: before.placementJson,
+				}),
 				// A grant started after the read must not expire this save.
 				endUnknownPlacementGrantsStatement({
 					db: input.env.APP_DB,
@@ -269,7 +278,7 @@ export async function setCredentialPlacement(input: {
 					credentialId: credential.id,
 					optIn: afterOptIn,
 				}),
-			])
+			]).catch(rethrowStoredPlacementChange)
 			return operationResult({
 				ok: true,
 				placement: before.placement,
