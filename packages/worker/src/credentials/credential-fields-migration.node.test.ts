@@ -122,13 +122,13 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 			'utf8',
 		),
 	)
-	// The current writer checks an optional workspace preview at save time.
-	sqlite.exec(
-		readFileSync(
-			new URL('0525-platform-oauth-preview.sql', migrationsDirectory),
-			'utf8',
-		),
-	)
+	// The current writer checks the app's grant policy and workspace preview.
+	for (const migration of [
+		'0506-platform-token-options.sql',
+		'0525-platform-oauth-preview.sql',
+	]) {
+		sqlite.exec(readFileSync(new URL(migration, migrationsDirectory), 'utf8'))
+	}
 	const db = createD1FromSqlite(sqlite)
 	const row: Parameters<typeof upsertIntegrationConnection>[0]['row'] = {
 		user_id: 'org-a',

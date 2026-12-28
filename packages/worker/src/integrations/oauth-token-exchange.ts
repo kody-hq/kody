@@ -1,3 +1,4 @@
+import { visit } from 'jsonc-parser'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
 import {
@@ -185,6 +186,41 @@ export function oauthBasicAuthorization(
  */
 function formUrlEncodeBasicCredential(value: string) {
 	return encodeURIComponent(value).replace(/%20/g, '+')
+}
+
+// JSON.parse keeps only the last value of a repeated key. For an exact grant,
+// check decoded top-level names (including escapes) before that information is lost.
+export function parseOAuthTokenPayload(
+	text: string,
+	requireUniqueFields = false,
+) {
+	try {
+		if (requireUniqueFields) {
+			const names = new Set<string>()
+			visit(
+				text,
+				{
+					onObjectProperty(name, _offset, _length, _line, _column, path) {
+						if (path().length !== 0) return
+						if (names.has(name))
+							throw new Error('Repeated token response field')
+						names.add(name)
+					},
+					onError() {
+						throw new Error('Invalid token response')
+					},
+				},
+				{ disallowComments: true },
+			)
+		}
+		const payload: unknown = JSON.parse(text)
+		return payload && typeof payload === 'object' && !Array.isArray(payload)
+			? (payload as Record<string, unknown>)
+			: null
+	} catch {
+		// Parser diagnostics can include token values.
+		return null
+	}
 }
 
 const hoistedAuthedUserFields = [

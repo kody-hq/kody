@@ -221,6 +221,7 @@ test('a built-in sign-in submits the code once to the selected workspace and rea
 		accessTokenSaved: true,
 		refreshTokenSaved: true,
 		nextSteps: null,
+		reviewPreviousGrant: true,
 	})
 	const { connection } = await renderAuthHooks()
 	const config = {
@@ -243,6 +244,7 @@ test('a built-in sign-in submits the code once to the selected workspace and rea
 			accessTokenSaved: true,
 			refreshTokenSaved: true,
 			nextSteps: null,
+			reviewPreviousGrant: true,
 			scopeGrant: null,
 		},
 	})
