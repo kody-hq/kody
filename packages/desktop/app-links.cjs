@@ -39,7 +39,13 @@ function createAppLinkRouter({ origin, open }) {
 // browser by path instead.
 async function openInBrowser(
 	url,
-	{ app, shell, platform = process.platform, run = execFile },
+	{
+		app,
+		shell,
+		platform = process.platform,
+		run = execFile,
+		allowSystemFallback = true,
+	},
 ) {
 	if (platform === 'darwin') {
 		const browser = await app
@@ -53,6 +59,9 @@ async function openInBrowser(
 			)
 			return
 		}
+		// A universal link delivered by macOS would come straight back to us.
+		if (!allowSystemFallback)
+			throw new Error('Could not find the default browser.')
 	}
 	await shell.openExternal(url)
 }

@@ -1,11 +1,5 @@
 import { jsonResponse } from '#worker/json-response.ts'
 
-// Kody for iOS joins once its own Apple team exists. Kody Beta uses this one.
-const appIds = [
-	'7A84LHNSXV.codes.kody.desktop',
-	'7A84LHNSXV.codes.kody.mobile.beta',
-]
-
 type AppLinkComponent = { '/': string; exclude?: true; comment: string }
 
 const browserOnly = (path: string, comment: string): AppLinkComponent => ({
@@ -32,10 +26,6 @@ const appLinkComponents: Array<AppLinkComponent> = [
 	browserOnly('/@*/*/raw/*', 'Raw file'),
 	browserOnly('/@*/*/assets/*', 'Package asset'),
 	browserOnly('/@*/*/icon/*', 'Image'),
-	browserOnly('/community/*/raw/*', 'Raw file'),
-	browserOnly('/community/*/assets/*', 'Package asset'),
-	browserOnly('/community/*/icon/*', 'Image'),
-	browserOnly('/community/*/og.png', 'Image'),
 	inApp('/account', 'Account'),
 	inApp('/account/*', 'Account pages'),
 	inApp('/@*', 'Org workspaces, profiles, and packages'),
@@ -43,6 +33,16 @@ const appLinkComponents: Array<AppLinkComponent> = [
 	inApp('/onboarding/*', 'Onboarding steps'),
 	inApp('/admin', 'Admin'),
 	inApp('/admin/*', 'Admin pages'),
+]
+
+// Community listings use the browser session on Mac. Keep the existing
+// Community handoff on iOS.
+const mobileComponents = [
+	...appLinkComponents,
+	browserOnly('/community/*/raw/*', 'Raw file'),
+	browserOnly('/community/*/assets/*', 'Package asset'),
+	browserOnly('/community/*/icon/*', 'Image'),
+	browserOnly('/community/*/og.png', 'Image'),
 	inApp('/community', 'Community listings'),
 	inApp('/community/*', 'Community listing pages'),
 ]
@@ -50,7 +50,16 @@ const appLinkComponents: Array<AppLinkComponent> = [
 export function buildAppleAppSiteAssociation() {
 	return {
 		applinks: {
-			details: [{ appIDs: appIds, components: appLinkComponents }],
+			details: [
+				{
+					appIDs: ['7A84LHNSXV.codes.kody.desktop'],
+					components: appLinkComponents,
+				},
+				{
+					appIDs: ['7A84LHNSXV.codes.kody.mobile.beta'],
+					components: mobileComponents,
+				},
+			],
 		},
 	}
 }

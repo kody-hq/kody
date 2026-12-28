@@ -31,6 +31,11 @@ export function CommunityInstallOrgSelect(props: {
 				value={value}
 				onChange={(event) => onSelect(event.currentTarget.value)}
 			>
+				{selected && !owners.some((owner) => owner.slug === selected) ? (
+					<option value={selected} disabled>
+						@{selected} (unavailable)
+					</option>
+				) : null}
 				{owners.map((owner) => (
 					<option key={owner.slug} value={owner.slug}>
 						{installOrgOptionLabel(owner)}

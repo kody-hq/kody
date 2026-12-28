@@ -130,11 +130,11 @@ opted-out or rejecting owners are skipped
   origin still matches the marker used for that ancestry check.
 - **One-click install:** `@kody/*` listings are ordinary packages each org
   forks. `pressFork` (`start/fork-target.ts`) forks into the only forkable org
-  or opens `ForkTargetDialog` when `loadCommunityInstallOrgs` returns several,
-  then sends `acknowledged: true` (409 without it; cancel sends nothing)
-  ([UX](../use/community-packages.md#one-click-install)). Cards overlay a
-  per-request `viewerInstall` (**Installed**, **Forked**, **Fork outdated**,
-  **Fork ahead**); an installed fork offers **Use in agent**.
+  or opens `ForkTargetDialog` when several are available or the link names an
+  unavailable workspace, then sends `acknowledged: true` (409 without it; cancel
+  sends nothing) ([UX](../use/community-packages.md#one-click-install)). Cards
+  overlay a per-request `viewerInstall` (**Installed**, **Forked**, **Fork
+  outdated**, **Fork ahead**); an installed fork offers **Use in agent**.
 
 ### Public response shapes
 
