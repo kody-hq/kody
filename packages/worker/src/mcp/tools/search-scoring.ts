@@ -76,18 +76,17 @@ export function buildCandidateBaseScore(input: {
 	}
 }
 
+function collectFieldTokens(fields: ReadonlyArray<string>): Set<string> {
+	const text = fields.filter((field) => typeof field === 'string').join('\n')
+	return new Set(extractSearchTokens(text))
+}
+
 export function scoreMatchedTerms(
 	fields: ReadonlyArray<string>,
 	matchedTerms: ReadonlyArray<string>,
 ): number {
 	if (matchedTerms.length === 0 || fields.length === 0) return 0
-	const fieldTokens = new Set<string>()
-	for (const field of fields) {
-		if (typeof field !== 'string') continue
-		for (const token of extractSearchTokens(field)) {
-			fieldTokens.add(token)
-		}
-	}
+	const fieldTokens = collectFieldTokens(fields)
 	let matched = 0
 	for (const term of matchedTerms) {
 		if (fieldTokens.has(term)) matched += 1
@@ -95,26 +94,24 @@ export function scoreMatchedTerms(
 	return matched / Math.max(1, matchedTerms.length)
 }
 
-function semanticSearchConcept(token: string): string {
-	const normalized = normalizeSearchText(token)
-	if (['speaker', 'speakers', 'player', 'players'].includes(normalized)) {
-		return 'media-player'
-	}
-	if (
-		[
-			'playing',
-			'paused',
-			'running',
-			'connected',
-			'disconnected',
-			'status',
-			'statuses',
-			'state',
-			'states',
-		].includes(normalized)
-	) {
-		return 'live-state'
-	}
+const mediaPlayerTokens = new Set(['speaker', 'speakers', 'player', 'players'])
+
+const liveStateTokens = new Set([
+	'playing',
+	'paused',
+	'running',
+	'connected',
+	'disconnected',
+	'status',
+	'statuses',
+	'state',
+	'states',
+])
+
+/** Takes a token from `extractSearchTokens`, which is already normalized. */
+function semanticSearchConcept(normalized: string): string {
+	if (mediaPlayerTokens.has(normalized)) return 'media-player'
+	if (liveStateTokens.has(normalized)) return 'live-state'
 	if (normalized.endsWith('ies') && normalized.length > 3) {
 		return `${normalized.slice(0, -3)}y`
 	}
@@ -133,11 +130,23 @@ function scoreSemanticMatchedTerms(
 	matchedTerms: ReadonlyArray<string>,
 ): number {
 	if (matchedTerms.length === 0 || fields.length === 0) return 0
-	const fieldConcepts = new Set(
-		fields.flatMap((field) =>
-			extractSearchTokens(field).map(semanticSearchConcept),
-		),
+	return scoreConceptTerms(
+		collectConcepts(collectFieldTokens(fields)),
+		matchedTerms,
 	)
+}
+
+function collectConcepts(tokens: ReadonlySet<string>): Set<string> {
+	const concepts = new Set<string>()
+	for (const token of tokens) concepts.add(semanticSearchConcept(token))
+	return concepts
+}
+
+function scoreConceptTerms(
+	fieldConcepts: ReadonlySet<string>,
+	matchedTerms: ReadonlyArray<string>,
+): number {
+	if (matchedTerms.length === 0) return 0
 	const matched = matchedTerms.filter((term) =>
 		fieldConcepts.has(semanticSearchConcept(term)),
 	).length
@@ -171,6 +180,7 @@ function getSearchIdentityTerms(intent: SearchIntent): Array<string> {
 
 function scoreConstraintBoost(
 	fields: ReadonlyArray<string>,
+	fieldConcepts: ReadonlySet<string>,
 	intent: SearchIntent,
 ): number {
 	if (intent.constraints.length === 0) return 0
@@ -183,7 +193,7 @@ function scoreConstraintBoost(
 			normalizedFields.some((field) =>
 				field.includes(normalizeSearchText(constraint.value)),
 			) ||
-			scoreSemanticMatchedTerms(fields, [constraint.value]) > 0
+			scoreConceptTerms(fieldConcepts, [constraint.value]) > 0
 		) {
 			score += 0.08
 		}
@@ -366,12 +376,15 @@ function scoreTaskAffinity(
 	const matchedActionTerms = intent.actions.flatMap(
 		(action) => action.matchedTerms,
 	)
+	const fieldTokens = collectFieldTokens(candidate.searchFields)
+	const fieldConcepts = collectConcepts(fieldTokens)
 	const actionMatch =
-		scoreSemanticMatchedTerms(candidate.searchFields, matchedActionTerms) *
+		scoreConceptTerms(fieldConcepts, matchedActionTerms) *
 		0.25 *
 		taskConfidenceWeight
 	const constraint =
-		scoreConstraintBoost(candidate.searchFields, intent) * taskConfidenceWeight
+		scoreConstraintBoost(candidate.searchFields, fieldConcepts, intent) *
+		taskConfidenceWeight
 
 	let taskAffinity = 0
 	let appAvailability = 0
@@ -410,8 +423,8 @@ function scoreTaskAffinity(
 					'show',
 					'check',
 				] as const
-				const inspectionKeyHits = inspectionTerms.filter(
-					(term) => scoreMatchedTerms(candidate.searchFields, [term]) > 0,
+				const inspectionKeyHits = inspectionTerms.filter((term) =>
+					fieldTokens.has(term),
 				).length
 				if (candidate.type === 'capability') {
 					taskAffinity += 0.16 + Math.min(0.16, inspectionKeyHits * 0.08)
