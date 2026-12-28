@@ -986,7 +986,10 @@ function publishChecksRetryReason(
 	if (error instanceof PublishChecksAuthError) return null
 	const meta = readPublishChecksFailureMeta(error)
 	if (meta.status === 502 || meta.status === 503 || meta.status === 504) {
-		return `failed with HTTP ${meta.status}`
+		const requestId = meta.requestId?.trim()
+		return requestId
+			? `failed with HTTP ${meta.status}, request id ${requestId}`
+			: `failed with HTTP ${meta.status}`
 	}
 	const message = error instanceof Error ? error.message : String(error)
 	if (/UND_ERR_(HEADERS|BODY)_TIMEOUT/.test(message)) {

@@ -80,7 +80,7 @@ export const selfServeExperiments = [
 			'Keep documents, pages, spreadsheets and folders in your workspace. You and your agents can edit them, comment and see who else is there, with agent tools for every file.',
 		docsSlug: 'files',
 		stage:
-			'Early access. Public share links also need Files turned on for the whole workspace. Turning Files off keeps your stored files, which still count toward the workspace’s storage.',
+			'Early access. Public share links and signed asset URLs also need Files turned on for the whole workspace; only Kody can turn that on (there is no workspace owner setting, ask via /support or metaPlatformFeedbackSubmit). Turning Files off keeps your stored files, which still count toward the workspace’s storage.',
 		orgSection: 'files',
 	},
 	{

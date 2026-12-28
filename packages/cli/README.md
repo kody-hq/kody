@@ -87,7 +87,9 @@ for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
 
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
-`idempotencyKey` appear only if the API returned them.
+`idempotencyKey` appear only if the API returned them. A rate-limit error also
+carries `retry_after_seconds` and, when the server names it, the limit `scope`,
+`limit`, and `window_seconds`.
 
 ## Chat with people and agents
 
@@ -436,7 +438,9 @@ server serves these files directly from disk at `/_assets/`. Set
 `dev check` checks bundles and snapshot membership and contacts the publish
 checker. The CLI sends generated asset paths, sizes, and SHA-256 hashes to the
 checker. Publish uploads the generated files. `--offline` skips the server
-checks. `--debug` shows the HTTP status, error code, and request ID.
+checks. `--debug` shows the HTTP status, error code, and request ID. Retry
+notices for transient HTTP 502/503/504 publish-check errors also include the
+request ID when available.
 
 `package publish --dry-run` measures a depth-one Git pack of HEAD separately
 from the working tree's filtered source, encoded check upload, and generated

@@ -1,6 +1,7 @@
 import {
 	useRef,
 	useState,
+	type DragEvent,
 	type KeyboardEvent,
 	type MouseEvent,
 	type PointerEvent,
@@ -214,6 +215,9 @@ export function useReorderGesture({
 			return {
 				'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
 				draggable: false,
+				// An image inside the handle is natively draggable: its drag would
+				// cancel the pointer gesture.
+				onDragStart: (event: DragEvent<HTMLElement>) => event.preventDefault(),
 				onPointerDown: (event: PointerEvent<HTMLElement>) => start(event, key),
 				onContextMenu: (event: MouseEvent<HTMLElement>) => {
 					// A touch hold reorders instead of opening the link menu.

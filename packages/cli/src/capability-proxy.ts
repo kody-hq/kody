@@ -33,6 +33,7 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { readRateLimit, type RateLimit } from './rate-limit.js'
 import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 
 /**
@@ -436,6 +437,7 @@ export class CapabilityProxyError extends Error {
 	readonly status: number | null
 	readonly code: string | null
 	readonly caller?: { name: string; code?: string }
+	readonly rateLimit?: RateLimit
 	/**
 	 * Set when the hop failed before an HTTP response. `false` = connect
 	 * phase (nothing sent); `"unknown"` = body may have reached the server.
@@ -448,6 +450,7 @@ export class CapabilityProxyError extends Error {
 			status?: number | null
 			code?: string | null
 			caller?: CapabilityProxyError['caller']
+			rateLimit?: RateLimit
 			sent?: RequestSentStatus
 		} = {},
 	) {
@@ -456,6 +459,7 @@ export class CapabilityProxyError extends Error {
 		this.status = options.status ?? null
 		this.code = options.code ?? null
 		this.caller = options.caller
+		this.rateLimit = options.rateLimit
 		if (options.sent !== undefined) this.sent = options.sent
 	}
 }
@@ -928,7 +932,12 @@ function describeFailure(
 	const { status } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
-	const options = { status, code, caller: failure?.caller }
+	const options = {
+		status,
+		code,
+		caller: failure?.caller,
+		rateLimit: readRateLimit(response, body),
+	}
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
 	if (status === 429) {
 		return new CapabilityProxyError(

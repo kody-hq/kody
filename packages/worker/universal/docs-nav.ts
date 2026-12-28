@@ -135,6 +135,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 				slug: 'package-lifecycle',
 				label: 'Lifecycle: reuse, execute, fork, create',
 			},
+			{ slug: 'package-versioning', label: 'Versioning' },
 			{ slug: 'package-authoring', label: 'Authoring' },
 			{ slug: 'package-export-jsdoc', label: 'Export JSDoc' },
 			{ slug: 'package-sharing', label: 'Sharing a package' },

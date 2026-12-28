@@ -376,7 +376,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Explicitly create or revoke an anonymous read link for a file or directory. Creating replaces any previous public link. Directory links include inherited descendants but exclude restricted subtrees. Ordinary file links do not grant access. Comments, people, and history stay private.',
+				'Explicitly create or revoke an anonymous read link for a file or directory. Creating replaces any previous public link. Directory links include inherited descendants but exclude restricted subtrees. Ordinary file links do not grant access. Comments, people, and history stay private. Enabling a link requires Files to be enabled for the whole workspace; only Kody can turn that on (there is no workspace owner setting). Ask through Kody support (/support) or metaPlatformFeedbackSubmit.',
 			inputSchema: z.object({ file_id: fileIdSchema, enabled: z.boolean() }),
 			outputSchema: z.object({ href: z.string().nullable() }),
 			handler: (args, ctx) =>
@@ -426,7 +426,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Create a temporary bearer URL for the current saved revision. Returns the URL and an expiration timestamp. Anyone with the URL can fetch the revision until expiry.',
+				'Create a temporary bearer URL for the current saved revision. Returns the URL and an expiration timestamp. Anyone with the URL can fetch the revision until expiry. Requires Files to be enabled for the whole workspace; only Kody can turn that on (there is no workspace owner setting). Ask through Kody support (/support) or metaPlatformFeedbackSubmit.',
 			inputSchema: z.object({
 				file_id: fileIdSchema,
 				minutes: z.number().int().min(1).max(1440),

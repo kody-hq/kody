@@ -511,3 +511,114 @@ test('kody dev check retries the publish checks after a compute limit or respons
 		assert.equal(refusedCalls, 1)
 	})
 })
+
+test('kody dev check includes request id in HTTP 502/503/504 retry notices when present and keeps final failure id', async () => {
+	await withPackage(async (root) => {
+		const passing: PackageCheckResult = {
+			ok: true,
+			checks: [{ kind: 'manifest', ok: true, message: 'Validated.' }],
+		}
+
+		for (const status of [502, 503, 504]) {
+			let calls = 0
+			let stderr = ''
+			const out = capture()
+			const code = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: {
+					stdout: out.io.stdout,
+					stderr: (text) => {
+						stderr += text
+					},
+				},
+				publishChecksRetryDelayMs: 0,
+				runPublishChecks: async () => {
+					calls += 1
+					if (calls === 1) {
+						throw new OpenApiError('unavailable', {
+							status,
+							requestId: `example-${status}`,
+						})
+					}
+					return passing
+				},
+			})
+			assert.equal(calls, 2)
+			assert.equal(code, 0)
+			assert.equal(
+				stderr,
+				`kody dev check: the server publish checks failed with HTTP ${status}, request id example-${status} (attempt 1 of 3). CPU and memory use vary between runs, so a retry can pass; retrying, as publish does.\n`,
+			)
+		}
+
+		for (const requestId of [undefined, '   ']) {
+			let calls = 0
+			let stderr = ''
+			const out = capture()
+			const code = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: {
+					stdout: out.io.stdout,
+					stderr: (text) => {
+						stderr += text
+					},
+				},
+				publishChecksRetryDelayMs: 0,
+				runPublishChecks: async () => {
+					calls += 1
+					if (calls === 1) {
+						throw Object.assign(new Error('unavailable'), {
+							status: 503,
+							...(requestId !== undefined ? { requestId } : {}),
+						})
+					}
+					return passing
+				},
+			})
+			assert.equal(calls, 2)
+			assert.equal(code, 0)
+			assert.equal(
+				stderr,
+				'kody dev check: the server publish checks failed with HTTP 503 (attempt 1 of 3). CPU and memory use vary between runs, so a retry can pass; retrying, as publish does.\n',
+			)
+		}
+
+		let exhaustedCalls = 0
+		let exhaustedStderr = ''
+		const exhaustedOut = capture()
+		const exhaustedCode = await runDevCheck({
+			target: 'mock',
+			cwd: root,
+			io: {
+				stdout: exhaustedOut.io.stdout,
+				stderr: (text) => {
+					exhaustedStderr += text
+				},
+			},
+			publishChecksRetryDelayMs: 0,
+			runPublishChecks: async () => {
+				exhaustedCalls += 1
+				throw Object.assign(new Error('unavailable'), {
+					status: 503,
+					requestId: `ray-${exhaustedCalls}`,
+				})
+			},
+		})
+		assert.equal(exhaustedCalls, 3)
+		assert.equal(exhaustedCode, 1)
+		assert.match(
+			exhaustedStderr,
+			/failed with HTTP 503, request id ray-1 \(attempt 1 of 3\)/,
+		)
+		assert.match(
+			exhaustedStderr,
+			/failed with HTTP 503, request id ray-2 \(attempt 2 of 3\)/,
+		)
+		assert.match(
+			exhaustedOut.stdout,
+			/could not run: unavailable \(HTTP 503, request id ray-3\)/,
+		)
+	})
+})

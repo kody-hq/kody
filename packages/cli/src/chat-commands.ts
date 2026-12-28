@@ -360,6 +360,12 @@ export async function runChatCommand(input: {
 				status: error.status,
 				code: error.code && line(scrub(error.code)),
 				sent: error.sent,
+				rateLimit: error.rateLimit && {
+					...error.rateLimit,
+					...(error.rateLimit.scope
+						? { scope: line(scrub(error.rateLimit.scope)) }
+						: {}),
+				},
 			})
 		}
 		if (error instanceof DOMException)
