@@ -248,3 +248,32 @@ test('Mac --dir releases write the update feed into the app before signing', asy
 		await rm(dir, { recursive: true, force: true })
 	}
 })
+
+test('Mac installer packaging passes the stapled app to electron-builder', () => {
+	const { parse } = require('yaml')
+	const {
+		configureBuildCommand,
+		createYargs,
+	} = require('electron-builder/out/builder')
+	const workflow = parse(
+		readFileSync(
+			resolve(__dirname, '../../../.github/workflows/desktop-release.yml'),
+			'utf8',
+		),
+	)
+	const step = workflow.jobs.build.steps.find(
+		(item) => item.name === 'Package notarized Mac installers',
+	)
+	// pnpm forwards a standalone -- too, which ends electron-builder option parsing.
+	for (const arch of ['arm64', 'x64']) {
+		const args = step.run
+			.split('run dist:release ')[1]
+			.replace('${{ matrix.arch }}', arch)
+			.replace('"$KODY_MAC_APP"', '/build/Kody.app')
+			.trim()
+			.split(/\s+/)
+		const options = configureBuildCommand(createYargs()).parse(args)
+		assert.equal(options.prepackaged, '/build/Kody.app')
+		assert.equal(options[arch], true)
+	}
+})
