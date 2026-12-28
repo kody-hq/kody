@@ -75,6 +75,10 @@ export type KodyPackageManifest = {
 	description?: string
 	exports: Record<string, string>
 	app?: PackageAppManifest
+	/** Id of the app `app` describes: `default` unless `KODY_APP` picks another. */
+	appId?: string
+	/** Every server app the package declares. */
+	appIds?: Array<string>
 	dev: PackageDevManifest
 	jobs: Record<string, PackageJobManifest>
 	webhooks: Record<string, PackageWebhookManifest>

@@ -118,6 +118,7 @@ export async function runAppCheck(input: {
 	const running = await findRunningDevServer({
 		root: manifest.root,
 		target: input.target,
+		appId: manifest.appId ?? 'default',
 	})
 	let preview: DevPreview
 	if (

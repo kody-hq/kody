@@ -29,6 +29,8 @@ export type DevRegistration = {
 	root: string
 	/** Org slug the server was started for; absent for the default org. */
 	org?: string
+	/** Named app the server runs; absent for the `default` app. */
+	appId?: string
 	localKody?: { origin: string; apiToken: string }
 }
 
@@ -146,6 +148,11 @@ export async function removeDevRegistration(
 export async function findRunningDevServer(input: {
 	root: string
 	target: KodyTarget
+	/**
+	 * When given, only a server running this app matches. A package has one
+	 * dev server per target, so a caller that wants another app gets null.
+	 */
+	appId?: string
 	cacheDir?: string
 	fetchFn?: typeof fetch
 	timeoutMs?: number
@@ -163,6 +170,12 @@ export async function findRunningDevServer(input: {
 		return null
 	}
 	if (registration.target !== input.target) return null
+	if (
+		input.appId !== undefined &&
+		(registration.appId ?? 'default') !== input.appId
+	) {
+		return null
+	}
 	try {
 		const response = await (input.fetchFn ?? fetch)(
 			new URL(devStatusPath, registration.origin),
@@ -204,6 +217,7 @@ async function readRegistration(path: string): Promise<DevRegistration | null> {
 			target: parsed.target,
 			root: parsed.root,
 			...(typeof parsed.org === 'string' ? { org: parsed.org } : {}),
+			...(typeof parsed.appId === 'string' ? { appId: parsed.appId } : {}),
 			...(parsed.localKody &&
 			typeof parsed.localKody.origin === 'string' &&
 			typeof parsed.localKody.apiToken === 'string' &&

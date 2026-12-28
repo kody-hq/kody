@@ -264,6 +264,9 @@ export async function runDevServe(input: {
 					target: input.target,
 					root: manifest.root,
 					...(input.auth.org ? { org: input.auth.org } : {}),
+					...(manifest.appId && manifest.appId !== 'default'
+						? { appId: manifest.appId }
+						: {}),
 					...(localKody?.api ? { localKody: localKody.api } : {}),
 				})
 				registered = true
@@ -390,12 +393,19 @@ export async function tryAttachedDevFetch(input: {
 	io: DevIo
 }): Promise<number | null> {
 	let root: string
+	let appId: string
 	try {
-		root = (await loadPackageManifest(input.cwd)).root
+		const manifest = await loadPackageManifest(input.cwd)
+		root = manifest.root
+		appId = manifest.appId ?? 'default'
 	} catch {
 		return null
 	}
-	const running = await findRunningDevServer({ root, target: input.target })
+	const running = await findRunningDevServer({
+		root,
+		target: input.target,
+		appId,
+	})
 	if (!running) return null
 	const { registration } = running
 	const rest = input.path.startsWith('/') ? input.path : `/${input.path}`
