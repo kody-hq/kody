@@ -1397,7 +1397,16 @@ test('a batch that answers with something other than its results falls back to t
 	consoleWarn.mockImplementation(() => {})
 
 	const traced = (world.env as { APP_DB: D1Database }).APP_DB
-	for (const answer of [null, undefined, { results: [] }, [{}], 'ok']) {
+	// The last one has an entry per statement, none of them a result.
+	const answers = [
+		null,
+		undefined,
+		{ results: [] },
+		[{}],
+		'ok',
+		(statements: Array<D1PreparedStatement>) => statements.map(() => ({})),
+	]
+	for (const answer of answers) {
 		// A token each: after a failed batch none is sent for a while.
 		const { token } = await world.mint('member')
 		const read = () => world.request('GET', teamList, { token })
@@ -1409,7 +1418,7 @@ test('a batch that answers with something other than its results falls back to t
 			exec: traced.exec.bind(traced),
 			async batch(statements: Array<D1PreparedStatement>) {
 				await traced.batch(statements)
-				return answer
+				return typeof answer === 'function' ? answer(statements) : answer
 			},
 		} as unknown as D1Database
 		const fallback = await read()
@@ -1420,10 +1429,13 @@ test('a batch that answers with something other than its results falls back to t
 			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 		])
 	}
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'api-token-preflight-batch-failed',
-		'Error: unexpected batch result',
-	)
+	expect(
+		consoleWarn.mock.calls.filter(
+			(call) =>
+				call[0] === 'api-token-preflight-batch-failed' &&
+				call[1] === 'Error: unexpected batch result',
+		),
+	).toHaveLength(answers.length)
 })
 
 test('a failed batch falls back to the one-by-one checks and still refuses a revoked token', async () => {

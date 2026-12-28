@@ -791,7 +791,11 @@ export function beginApiTokenPreflight(input: {
 					name: 'preflight_batch',
 					durationMs: Date.now() - startedAt,
 				})
-				if (!Array.isArray(results) || results.length !== planned.length) {
+				if (
+					!Array.isArray(results) ||
+					results.length !== planned.length ||
+					!results.every((result) => Array.isArray(result?.results))
+				) {
 					throw new Error('unexpected batch result')
 				}
 				const elapsed = Date.now() - startedAt
