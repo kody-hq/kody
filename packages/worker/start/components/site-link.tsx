@@ -36,7 +36,6 @@ export function SiteLink({
 	resetScroll?: boolean
 	reloadDocument?: boolean
 }) {
-	const router = useRouter()
 	const destination =
 		!reloadDocument &&
 		href?.startsWith('/') &&
@@ -44,14 +43,40 @@ export function SiteLink({
 		(props.download === undefined || props.download === false)
 			? new URL(href, 'https://kody.local')
 			: null
-	const navigation = destination
-		? linkNavigation(router, destination.pathname)
-		: null
-	const destinationHash = destination?.hash.slice(1)
+	if (!destination)
+		return (
+			<a href={href} {...props}>
+				{children}
+			</a>
+		)
+	return (
+		<RoutedLink
+			destination={destination}
+			href={href}
+			preload={preload}
+			resetScroll={resetScroll}
+			{...props}
+		>
+			{children}
+		</RoutedLink>
+	)
+}
+
+function RoutedLink({
+	destination,
+	href,
+	children,
+	preload,
+	resetScroll,
+	...props
+}: ComponentProps<typeof SiteLink> & { destination: URL }) {
+	const router = useRouter()
+	const navigation = linkNavigation(router, destination.pathname)
+	const destinationHash = destination.hash.slice(1)
 	const scroll = useRouterState({
 		structuralSharing: true,
 		select: (state) => {
-			if (!destination || navigation?.reloadDocument) return null
+			if (navigation.reloadDocument) return null
 			const location = state.resolvedLocation ?? state.location
 			const samePath = location.pathname === destination.pathname
 			return {
@@ -65,7 +90,7 @@ export function SiteLink({
 			}
 		},
 	})
-	if (!destination || !scroll) {
+	if (!scroll) {
 		return (
 			<a href={href} {...props}>
 				{children}
@@ -83,7 +108,7 @@ export function SiteLink({
 			// Section navigation supplies its own current state for descendants.
 			// Ordinary links should not mark their parent URL as the current page.
 			activeOptions={{ exact: true }}
-			preload={navigation?.preload === false ? false : preload}
+			preload={navigation.preload === false ? false : preload}
 			{...props}
 		>
 			{children}

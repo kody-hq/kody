@@ -219,6 +219,7 @@ export function PreviewCard({
 				</div>
 			) : null}
 			<ChatLink
+				preview
 				href={href}
 				css={{
 					display: 'grid',

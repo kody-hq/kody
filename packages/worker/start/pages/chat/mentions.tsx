@@ -40,15 +40,7 @@ export function messageText(text: string, { links } = chatLinks(text)) {
 			if (link.start < start) continue
 			output.push(text.slice(start, link.start))
 			output.push(
-				<ChatLink
-					key={'link-' + link.start}
-					href={link.href}
-					css={{
-						color: colors.primaryText,
-						textDecoration: 'underline',
-						textUnderlineOffset: '0.15em',
-					}}
-				>
+				<ChatLink key={'link-' + link.start} href={link.href}>
 					<bdi>{link.href}</bdi>
 				</ChatLink>,
 			)

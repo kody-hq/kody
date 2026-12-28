@@ -1,4 +1,11 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import {
+	createContext,
+	useContext,
+	type ComponentProps,
+	type ReactNode,
+} from 'react'
+import { SiteLink } from '../../components/site-link.tsx'
+import { TextLink } from '../../components/text-link.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import type { ChatDrafts } from './drafts.ts'
@@ -17,10 +24,12 @@ export function ChatLink({
 	href,
 	children,
 	className,
+	preview = false,
 }: {
 	href: string
 	children: ReactNode
 	className?: string
+	preview?: boolean
 }) {
 	const drafts = useContext(ChatLinkDrafts)
 	// The desktop shell opens same-origin _blank links in a new Kody window.
@@ -34,45 +43,48 @@ export function ChatLink({
 		!desktop.navigation?.initialState?.browserSections?.includes(
 			url.pathname.split('/')[1] ?? '',
 		)
-	return (
-		<a
-			href={href}
-			target={inApp ? '_self' : '_blank'}
-			rel="noopener noreferrer nofollow ugc"
-			className={className}
-			onClick={(event) => {
-				if (import.meta.env.SSR) return
-				if (
-					!inApp ||
-					event.defaultPrevented ||
-					event.button !== 0 ||
-					event.metaKey ||
-					event.ctrlKey ||
-					event.shiftKey ||
-					event.altKey
+	const props: ComponentProps<typeof SiteLink> = {
+		href,
+		children,
+		className,
+		reloadDocument: true,
+		target: inApp ? '_self' : '_blank',
+		rel: 'noopener noreferrer nofollow ugc',
+		onClick(event) {
+			if (import.meta.env.SSR) return
+			if (
+				!inApp ||
+				event.defaultPrevented ||
+				event.button !== 0 ||
+				event.metaKey ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey
+			)
+				return
+			// A fragment jump keeps this document alive. A URL without a
+			// fragment can reload it, even when the rest of the URL matches.
+			const destination = new URL(event.currentTarget.href)
+			const current = new URL(window.location.href)
+			destination.hash = ''
+			current.hash = ''
+			if (
+				destination.href !== event.currentTarget.href &&
+				destination.href === current.href
+			)
+				return
+			if (
+				drafts?.hasUnsentWork() &&
+				!window.confirm(
+					'Leave chat? You’ll lose unsaved work and the option to retry unconfirmed messages.',
 				)
-					return
-				// A fragment jump keeps this document alive. A URL without a
-				// fragment can reload it, even when the rest of the URL matches.
-				const destination = new URL(event.currentTarget.href)
-				const current = new URL(window.location.href)
-				destination.hash = ''
-				current.hash = ''
-				if (
-					destination.href !== event.currentTarget.href &&
-					destination.href === current.href
-				)
-					return
-				if (
-					drafts?.hasUnsentWork() &&
-					!window.confirm(
-						'Leave chat? You’ll lose unsaved work and the option to retry unconfirmed messages.',
-					)
-				)
-					event.preventDefault()
-			}}
-		>
-			{children}
-		</a>
+			)
+				event.preventDefault()
+		},
+	}
+	return preview ? (
+		<SiteLink {...props} />
+	) : (
+		<TextLink tone="prose" {...props} />
 	)
 }
