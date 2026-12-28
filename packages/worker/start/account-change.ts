@@ -13,12 +13,14 @@ let browser:
 	  }
 	| undefined
 
-export function broadcastAccountChange(scope: AccountChangeScope = 'all') {
+export function broadcastAccountChange(
+	change: AccountChangeScope | { eventId: string } = 'all',
+) {
 	if (browser?.channel) {
-		browser.channel.postMessage(scope)
+		browser.channel.postMessage(change)
 	} else if (typeof BroadcastChannel !== 'undefined') {
 		const channel = new BroadcastChannel(channelName)
-		channel.postMessage(scope)
+		channel.postMessage(change)
 		channel.close()
 	}
 }
@@ -56,7 +58,7 @@ let lastAnnouncedSwitch: string | null = null
 export function announceAccountSwitch(event: string | null) {
 	if (!event || event === lastAnnouncedSwitch) return
 	lastAnnouncedSwitch = event
-	broadcastAccountChange()
+	broadcastAccountChange({ eventId: event })
 }
 
 export function listenForAccountChanges(onLeave: AccountChangeListener) {
@@ -79,6 +81,9 @@ export function listenForAccountChanges(onLeave: AccountChangeListener) {
 	}
 	browser = listener
 	channel?.addEventListener('message', ({ data }) => {
+		// Two tabs can load the same switch marker. A second announcement
+		// must not reload the first tab in the middle of its next navigation.
+		if (lastAnnouncedSwitch && data?.eventId === lastAnnouncedSwitch) return
 		// Ordinary sign-out leaves unrelated tabs alone. An embedded app can
 		// keep running even when hidden behind the app grid or another app.
 		if (
