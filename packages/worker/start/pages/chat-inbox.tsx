@@ -33,6 +33,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { MobilePushPrompt } from '../components/mobile-push-prompt.tsx'
+import { MoveButtons, ReorderButton, useRoomOrder } from './chat/room-order.tsx'
 import { RoomDialog } from './chat/rooms.tsx'
 import {
 	ChatEmpty,
@@ -60,9 +61,11 @@ function shortTime(iso: string, now = new Date()) {
 }
 
 export function ChatInboxPage({
+	orderKey = null,
 	inbox,
 	refresh,
 }: {
+	orderKey?: string | null
 	inbox: ChatInboxData
 	refresh: () => Promise<void>
 }) {
@@ -72,7 +75,10 @@ export function ChatInboxPage({
 	const navigate = useNavigate()
 	const task = useChatTask()
 	const query = filter.trim().toLowerCase()
-	const rooms = inbox.rooms.filter((room) =>
+	const order = useRoomOrder(orderKey, inbox.rooms)
+	const [editing, setEditing] = useState(false)
+	const reorderable = !query && inbox.rooms.length > 1
+	const rooms = order.rooms.filter((room) =>
 		`${room.name} @${room.orgSlug}`.toLowerCase().includes(query),
 	)
 	const manyWorkspaces = inbox.workspaces.length > 1
@@ -116,6 +122,13 @@ export function ChatInboxPage({
 					>
 						{renderIcon('refresh', { size: '18px' })}
 					</Button>
+					{reorderable ? (
+						<ReorderButton
+							label="Reorder conversations"
+							active={editing}
+							toggle={() => setEditing(!editing)}
+						/>
+					) : null}
 					{create}
 				</Inline>
 			</Inline>
@@ -138,9 +151,10 @@ export function ChatInboxPage({
 						margin: `${spacing.sm} calc(-1 * ${spacing.sm}) 0`,
 					}}
 				>
-					{rooms.map((room) => (
+					{rooms.map((room, index) => (
 						<li
 							key={room.orgSlug + room.id}
+							{...(reorderable && editing ? order.dragProps(index) : {})}
 							css={{
 								display: 'grid',
 								gridTemplateColumns: 'minmax(0,1fr) auto',
@@ -148,9 +162,11 @@ export function ChatInboxPage({
 							}}
 						>
 							<RoomRow room={room} showWorkspace={manyWorkspaces} />
-							{native &&
-							room.notificationMode &&
-							room.actions.includes('subscribe') ? (
+							{editing && reorderable ? (
+								<MoveButtons order={order} index={index} />
+							) : native &&
+							  room.notificationMode &&
+							  room.actions.includes('subscribe') ? (
 								<RoomActions room={room} refresh={refresh} />
 							) : null}
 						</li>

@@ -12,6 +12,11 @@ import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
+import {
+	orderedRooms,
+	readRoomOrder,
+	roomOrderKey,
+} from '../pages/chat/room-order.tsx'
 import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
@@ -89,6 +94,7 @@ function EnabledChat({
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
 	const { left } = Route.useSearch()
+	const orderKey = roomOrderKey(actorKey, orgSlug)
 	const key = actorKey
 		? 'kody.chat.last.' + JSON.stringify([actorKey, orgSlug])
 		: null
@@ -161,16 +167,22 @@ function EnabledChat({
 			// Use the first conversation in display order.
 		}
 		const target =
-			rooms.find((item) => item.id === recent && item.id !== left) ?? first
+			rooms.find((item) => item.id === recent && item.id !== left) ??
+			orderedRooms(
+				rooms.filter((item) => item.kind === 'room' && item.id !== left),
+				readRoomOrder(orderKey),
+			)[0] ??
+			first
 		void navigate({
 			search: { room: target.id },
 			replace: true,
 			resetScroll: false,
 		})
-	}, [roomId, key, rooms, first, left, navigate])
+	}, [roomId, key, orderKey, rooms, first, left, navigate])
 	return (
 		<ChatPage
 			key={actorKey}
+			orderKey={orderKey}
 			keptDrafts={
 				!import.meta.env.SSR && isInMobileApp() && actorKey
 					? phoneAppDrafts(queryClient, actorKey)

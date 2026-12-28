@@ -1540,3 +1540,49 @@ test('Chat restores the selected conversation and independent panel sizes', asyn
 		'page',
 	)
 })
+
+test('Chat keeps manual room order and appends new rooms', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'order-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	const nav = page.getByRole('navigation', { name: 'Conversations' })
+	const rows = nav.locator('[data-conversation] bdi')
+	async function create(name: string) {
+		await page.getByRole('button', { name: 'Create room', exact: true }).click()
+		const dialog = page.getByRole('dialog')
+		await dialog.getByLabel('Room name').fill(name)
+		await dialog.getByRole('button', { name: 'Create room' }).click()
+		await expect(nav.locator('[aria-current="page"] bdi')).toHaveText(name)
+	}
+	await create('Slate')
+	await create('Copper')
+	await expect(rows).toHaveText(['Slate', 'Copper'])
+	await rows.last().dragTo(rows.first())
+	await expect(rows).toHaveText(['Copper', 'Slate'])
+	await create('Amber')
+	await expect(rows).toHaveText(['Copper', 'Slate', 'Amber'])
+	await nav.getByRole('button', { name: 'Reorder rooms' }).click()
+	await nav.getByRole('button', { name: 'Move Amber up' }).press('Enter')
+	await expect(rows).toHaveText(['Copper', 'Amber', 'Slate'])
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(rows).toHaveText(['Copper', 'Amber', 'Slate'])
+	await expect(nav.locator('[aria-current="page"] bdi')).toHaveText('Amber')
+	await page.setViewportSize({ width: 390, height: 780 })
+	await page.goto('/account/chat')
+	await waitForClientHydration(page)
+	const chats = page.getByRole('region', { name: 'Chats' })
+	await chats.getByRole('button', { name: 'Reorder conversations' }).click()
+	await chats.getByRole('button', { name: 'Move Copper up' }).click()
+	await expect(chats.getByRole('listitem').first()).toContainText('Copper')
+})

@@ -15,6 +15,7 @@ import type {
 } from '#universal/kody-chat.ts'
 import { fetchWithDeploySkewCheck } from '../deploy-skew-fetch.ts'
 import { findMessages } from './chat/find-messages.tsx'
+import { orderedRooms } from './chat/room-order.tsx'
 import { ChatPage } from './chat.tsx'
 import { Composer, composerTools } from './chat/composer.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
@@ -1889,4 +1890,17 @@ test('long-lived rooms bound live scrollback and retain history while paging bac
 	deliver(631, 631)
 	expect(session.read().snapshot.events).toHaveLength(400)
 	expect(session.read().snapshot.cursor).toBe(631)
+})
+
+test('room order ignores missing rooms and appends unseen rooms oldest first', () => {
+	const room = roomWith('read')
+	const list = ['d', 'c', 'b', 'a'].map((id, index) => ({
+		...room,
+		id,
+		createdAt: new Date(Date.parse(at) - index * 1000).toISOString(),
+	}))
+	const ids = (saved: Array<string>) =>
+		orderedRooms(list, saved).map((item) => item.id)
+	expect(ids([])).toEqual(['a', 'b', 'c', 'd'])
+	expect(ids(['b', 'deleted', 'a'])).toEqual(['b', 'a', 'c', 'd'])
 })
