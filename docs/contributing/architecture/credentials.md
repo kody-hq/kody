@@ -519,8 +519,10 @@ can classify executable and inert uses separately, with Key counts by explicit
 scope or no scope. The
 [matcher](../../../packages/worker/src/credentials/module-placeholder-scan.ts)
 also recognizes percent-encoded placeholder text and reports offsets in the
-original source. Package migrations and deletion are separate from this
-compatibility change.
+original source. Module selection includes server and client entries for the
+default and named apps. Test-named modules and modules under any declared app
+assets directory are scanned when reachable from a runtime entry. Package
+migrations and deletion are separate from this compatibility change.
 
 **Serving migration.** The
 [site comparison](../../../packages/worker/src/credentials/legacy-migration-sites.ts)

@@ -347,8 +347,9 @@ below).
 - Server frames are signed with `ECP_FRAME_SIGNING_KEYS`; daemons trust only
   `/v1/execution-contexts/server-keys` signed by a root pinned in
   `server-keys.ts` (test set only when the signer is a test key). Without the
-  secret the session refuses to connect: set it through the Deploy workflow,
-  never by hand, before enabling the flag.
+  secret the
+  [session cannot sign server frames](../../../packages/worker/src/execution-contexts/session-do.ts).
+  Set it through the Deploy workflow, never by hand.
 - **TEST ONLY:** previews and local dev serve keys signed by `root-test-1`,
   whose private key is public. The CLI trusts it only with
   `KODY_ECP_TRUST_TEST_ROOT=1` and an https `*.workers.dev` or `localhost` API

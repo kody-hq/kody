@@ -6,8 +6,8 @@ import { loadMcpServerPageContext } from './org-mcp-server-authorize.ts'
 
 /**
  * The page a person opens when a remote MCP server asks them to visit a
- * URL. The calling agent only ever sees this Kody page; the provider URL
- * is read from the hub here, for a signed-in member who may use the server.
+ * URL. The URL-mode field links to this Kody page, which reads the provider
+ * URL from the hub for a signed-in member who may use the server.
  */
 export async function loadMcpServerInputData(input: {
 	env: Env

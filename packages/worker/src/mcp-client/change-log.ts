@@ -162,7 +162,7 @@ export function observeMcpListFingerprint(
 	return appendMcpChange(state, { kind, source }, now)
 }
 
-/** As above for one watched resource. `null` clears a baseline. */
+/** Records the current fingerprint of one watched resource. */
 export function observeMcpResourceFingerprint(
 	state: McpChangeState,
 	uri: string,
@@ -286,9 +286,9 @@ export type McpChangePollResult = {
 }
 
 /**
- * Changes after `cursor` that this caller may see: every list change, and
- * updates to resources the caller's own scope watches. No cursor starts
- * from now. A cursor older than the kept log reports `gap`.
+ * Changes after `cursor` for the selected list kinds (all by default) and
+ * resources the caller's scope watches. No cursor starts at the head.
+ * A cursor behind the retained log or from another registration reports `gap`.
  */
 export function pollMcpChanges(
 	state: McpChangeState,

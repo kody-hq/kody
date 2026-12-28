@@ -39,13 +39,14 @@ facets are internals, not persistence.
 **Package page.** Everyone with access sees **Repo** and **Files**
 (`/@username/:name/tree/:ref`, public or private). Owners also see
 **Credentials**, **Default mappings** and **Triggers**; **Collaborators** needs
-Manage on access; **Connected people** needs Manage on a package with an app.
-**Settings** (`/@username/:name/settings`) has three independent controls:
-**Visibility** (internet-visible versus signed-in app use), **Source sharing**
-(public versus private source and forks) and **Public release** (the live
-commit). Making a Community-listed package internet-visible asks for
-confirmation, since anyone could then use the app as the person it runs as.
-Public listings expose a read-only
+Manage on access; **Connected people** needs Manage on a package with an app and
+lists grants across that package's apps. **Settings**
+(`/@username/:name/settings`) has three independent controls: **Visibility**
+(internet-visible versus signed-in app use), **Source sharing** (public versus
+private source and forks) and **Public release** (the live commit). Making a
+Community-listed package internet-visible asks for confirmation, since anyone
+could then use the app as the person it runs as. Public listings expose a
+read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
 
 **Package page** (off by default) sends browser visitors to the hosted app with

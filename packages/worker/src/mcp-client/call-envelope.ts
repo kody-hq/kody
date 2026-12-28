@@ -1,7 +1,7 @@
 /**
- * What a caller sees when a remote MCP call is not finished: the server
- * needs input, or the work became a task. The shape is the same for
- * 2026-07-28 and 2025-era servers. The marker follows `__mcpContent`.
+ * Status returned instead of remote MCP content: input required, task in
+ * progress, or a terminal expiry, cancellation, or failure. The shape is
+ * the same for 2026-07-28 and 2025-era servers.
  */
 export type McpCallInputRequest =
 	| { mode: 'form'; message: string; requestedSchema: unknown }

@@ -628,8 +628,7 @@ function collectManifestEntryPaths(manifestSource: string | undefined) {
 }
 
 /**
- * Declared assets directories from package.json, one per app in `kody.app`
- * that declares `assets`.
+ * Distinct assets directories declared by the default and named package apps.
  */
 export function readPackageAppAssetsDirectories(
 	manifestSource: string | undefined,
@@ -657,7 +656,7 @@ export function readPackageAppAssetsDirectories(
 	return [...directories]
 }
 
-/** True when `path` is inside one of the declared assets directories. */
+/** True when `path` equals or is inside a declared assets directory. */
 export function isPackageAppAssetPath(
 	path: string,
 	assetsDirectories: ReadonlyArray<string>,
@@ -669,9 +668,10 @@ export function isPackageAppAssetPath(
 
 /**
  * Modules the package can run: every scannable file except test-named ones
- * and unreferenced files under `kody.app.assets`, plus test-named or asset
- * files reachable from package.json runtime entries (including app, job, and
- * subscription handlers) via static or bundler-resolved imports.
+ * and unreferenced files under any declared app assets directory, plus
+ * test-named or asset files reachable via static or bundler-resolved imports
+ * from package.json runtime entries (including app server and client entries,
+ * jobs, and subscriptions).
  *
  * Static prebuilt client bundles under assets are skipped for CPU (they are
  * not imported). An asset that a runtime entry actually imports stays

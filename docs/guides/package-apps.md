@@ -524,12 +524,15 @@ Connected apps** applies on the next call.
 
 ### See who signed in to your app
 
-Manage on an app package shows a **Connected people** tab: everyone with a live
-Sign in with Kody grant (most recent first), name and username, first connected,
-last used, and what they approved. Deleted accounts are omitted; owners never
-see visitor credentials. **Sign out** (confirm twice) ends that grant, like the
-visitor revoking it, and is audit logged. Agents:
-`packageAppConnectedPeopleList`, `packageAppConnectedPersonRevoke` (Open API
+Manage on an app package shows a **Connected people** tab. It lists live Sign in
+with Kody grants for the default and named apps, most recent first. A person
+with grants to several apps can appear more than once. Each row shows the
+person’s name and username, when they connected, when they last used the grant,
+and what they approved. Deleted accounts are omitted, and the
+[response includes no visitor credentials](../../packages/worker/src/package-app-connected-people.ts).
+**Sign out** (confirm twice) revokes the selected app grant and records an audit
+event. Agents: `packageAppConnectedPeopleList`,
+`packageAppConnectedPersonRevoke` (Open API
 `GET /v1/packages/{package_id}/connected-people`,
 `DELETE /v1/packages/{package_id}/connected-people/{grant_id}`).
 

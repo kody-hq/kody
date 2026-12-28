@@ -19,13 +19,11 @@
  *   value, and their usage events for the declared `eventType` are
  *   aggregated per cohort.
  *
- * Like usage rollups, the data source depends on the environment: with the
- * Analytics Engine bindings and Cloudflare REST credentials
- * (production/preview) both sides come from Analytics Engine SQL queries;
- * otherwise (local dev, tests) the D1 fallback tables
- * (`feature_flag_exposure_rollups`, `usage_rollups`) are used. Readout
- * failures degrade to `{ status: 'unavailable' }` — the admin surfaces must
- * render even when the analytics backend is down.
+ * With the `FLAG_EXPOSURES` binding outside local Wrangler dev, both sides
+ * come from Analytics Engine SQL and require Cloudflare REST credentials.
+ * With no binding or in local Wrangler dev, both sides come from D1
+ * (`feature_flag_exposure_rollups`, `usage_rollups`). Missing SQL credentials
+ * or readout failures return `{ status: 'unavailable' }`.
  */
 
 import {

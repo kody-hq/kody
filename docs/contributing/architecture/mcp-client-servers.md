@@ -170,19 +170,18 @@ verify revocation separately.
    [pre-registered OAuth client](#pre-registered-oauth-clients); without one
    connect fails and Status says so. The connection parks in `authenticating`
    with the provider URL in the hub's SQL.
-3. **The provider URL never leaves the hub client;** callers get
-   `authorizationPending`. Every `authUrl` (account UI, `mcpServerAdd` /
-   `mcpServerList` / `mcpServerReconnect`) is the consent page
-   `/@<slug>/-/mcp-servers/:serverId/authorize`
-   (`app/handlers/org-mcp-server-authorize.ts`), requiring a signed-in org
-   member with `integration:write`. It reads `readPendingAuthorization` and
+3. Callers get `authorizationPending`. Every `authUrl` (account UI,
+   `mcpServerAdd` / `mcpServerList` / `mcpServerReconnect`) points to the
+   [consent page](../../../packages/worker/src/app/handlers/org-mcp-server-authorize.ts)
+   at `/@<slug>/-/mcp-servers/:serverId/authorize`, which requires a signed-in
+   org member with `integration:write`. It reads `readPendingAuthorization` and
    shows server name, authorization-server host and client mode
    (`pre-registered` when `client_id` is the configured client, else `cimd` or
    `dcr`). Continue posts a form token (HMAC over person, org, server and
    pending URL, `mcp-client/authorize-consent.ts`; reconnect retires older
    forms). Cross-origin protection, CSP no-framing and `form-action 'self'`
-   apply, so the page fetches, receives the URL as JSON and navigates via a
-   `rel="noreferrer"` link (providers checking Referer never see Kody's).
+   apply, so the page fetches, receives the provider URL as JSON and navigates
+   via a `rel="noreferrer"` link (providers checking Referer never see Kody's).
 4. **Callback:** authenticate the session cookie and pick the hub from `state`
    (`<nonce>.<serverId>`): the owning org's hub when the person can bind to it
    with `integration:write`, else the session org's (the URL has no slug). The
@@ -329,7 +328,7 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   claimed package ([Open API](./open-api.md#capabilityproxy)).
 - **Call path:** worker → credential door `callTool` → hub `callTool` →
   `MCPClientManager.callTool` → remote. The door writes one `mcp.call` org audit
-  row (tool, server, outcome, error class, duration; no arguments or results);
+  row (method, tool, server, outcome, error class, duration);
   `credential.resolve` stays the connection decision. Results needing protocol
   content upstream (non-text blocks) use `__mcpContent` / companion markers;
   structured content and `isError` are kept
@@ -341,10 +340,13 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
 
 `McpHubFeatures` (`mcp-client/hub-features.ts`) holds everything the hub does
 with a connected server besides a plain tool call. Each call goes through the
-credential door's `operate`, so usage mode, package grants and the audit row
-(`method` such as `prompts/get`; no arguments, contents or URLs) match tools. A
-connection with a saved tool limit is tools-only, and task or resume follow-ups
-pass the limit of the tool that started them.
+credential door's `operate`, so usage mode, package grants and auditing match
+tools. The
+[audit writer](../../../packages/worker/src/credentials/mcp-call-audit.ts)
+records the allowlisted method (such as `prompts/get`), redacts unknown methods,
+and omits `toolName` when absent. It does not store arguments, results, or error
+messages. A connection with a saved tool limit is tools-only, and task or resume
+follow-ups pass the limit of the tool that started them.
 
 ### Publishing on Kody's own `/mcp`
 
@@ -377,13 +379,16 @@ and `api`.
   their own sections; they are ranking keywords, not capability rows.
 - **Input requests:** a call that needs input returns a `__mcpCall` envelope
   with `status: 'input_required'`, `requests` and an opaque `resume`. On a
-  2026-07-28 server the token wraps the server's `requestState`, so the hub
-  stores nothing. On a 2025 server the hub answers `elicitation/create` by
-  parking the open call in memory for five minutes; a late resume returns
+  2026-07-28 server the token wraps the server's `requestState` without storing
+  that state in the hub. On a 2025 server the hub answers `elicitation/create`
+  by parking the open call in memory for five minutes; a late resume returns
   `expired`. Form requests are answered by the caller. URL requests point at
-  `/@<slug>/-/mcp-servers/:serverId/input/:id`, which needs `integration:use`;
-  the provider URL stays in hub storage for 30 minutes. Sampling and roots are
-  not advertised, and an embedded request for either fails the call.
+  `/@<slug>/-/mcp-servers/:serverId/input/:id`, whose
+  [loader](../../../packages/worker/src/app/handlers/org-mcp-server-input.ts)
+  requires sign-in and `integration:use` on the saved server and returns only
+  HTTP(S) targets. The hub stores the provider URL for up to 30 minutes and
+  removes it on resume. Sampling and roots are not advertised, and an embedded
+  request for either fails the call.
 - **Tasks:** when a tool returns a task, the hub polls for 20 seconds, then
   returns `status: 'working'` with a handle. The hub stores one row per task
   (id, tool, caller scope, registration, expiry) and no results. A handle
@@ -391,8 +396,11 @@ and `api`.
 - **Events:** `$events.poll` is a one-shot poll. Packages subscribe with
   `mcp.server.event`; the hub asks the server for webhook delivery and falls
   back to polling on the alarm. `POST /webhooks/mcp-events/:ownerId/:serverId`
-  passes the post to the hub, which accepts it only when it carries a Standard
-  Webhooks signature made with a secret that hub issued (sealed at rest).
+  [returns 404](../../../packages/worker/src/app/handlers/mcp-event-webhook.ts)
+  for a missing or disabled saved server. Otherwise it forwards the POST to the
+  hub, which
+  [verifies the Standard Webhooks signature](../../../packages/worker/src/mcp-client/hub-features.node.test.ts)
+  with a hub-issued secret before dispatching the event.
 - **Change notices:** while awake, the hub opens `subscriptions/listen` (2025
   servers: list-changed handlers and `resources/subscribe`). A listen stream has
   no replay, so the hub also compares hash-only fingerprints of each list and
