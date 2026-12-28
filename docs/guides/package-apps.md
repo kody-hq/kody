@@ -1846,7 +1846,8 @@ isolate a share of the remaining requests (one sixteenth, at least one), so most
 checks make no remote call. A window never exceeds its limit, but requests
 leased to an idle isolate can make a check deny slightly early, and `remaining`
 is an estimate while leases are outstanding. Low limits check the counter every
-time.
+time. A request stamped just before a window boundary that reaches the counter
+after the next window started counts against the newer window.
 
 For latency-sensitive, best-effort throttling, pass `edge: true` with a
 supported profile: 7, 20, or 500 requests per 60 seconds. Cloudflare enforces
