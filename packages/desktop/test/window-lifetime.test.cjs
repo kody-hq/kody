@@ -5,6 +5,7 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { runInNewContext } = require('node:vm')
 const { createRequire } = require('node:module')
+const appLinks = require('../app-links.cjs')
 const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
 function fixture(
@@ -210,7 +211,12 @@ function fixture(
 		'set-cookie-parser': {},
 		'./site-capabilities.cjs': { supportsIntegratedTitlebar: () => capability },
 		'./window-navigation.cjs': require('../window-navigation.cjs'),
-		'./app-links.cjs': require('../app-links.cjs'),
+		'./app-links.cjs': {
+			...appLinks,
+			// This module runs outside the VM that supplies process.platform.
+			openInBrowser: (url, options) =>
+				appLinks.openInBrowser(url, { ...options, platform }),
+		},
 		'./package-app-links.cjs': require('../package-app-links.cjs'),
 		'./package-app-mac.cjs': {
 			bundlePath: () => '/Applications/Kody.app',
