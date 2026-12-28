@@ -46,8 +46,8 @@ export function publishOutsideCloudAdvice() {
 		'`kody package publish --build context --context <name>`. Kody serves that build as is and ' +
 		'does not build it again. Finalization still runs on Kody under its own compute limits. ' +
 		`Guide: ${executionContextPublishDocsUrl}. ` +
-		'`kody dev check --build local` runs the same build on your machine ' +
-		'before you publish. ' +
+		'`kody dev check --build local` validates that local-build publish path ' +
+		'(local build plus Kody online checks, skipping the cloud rebuild) before you publish. ' +
 		`More: ${publishLargePackagesDocsUrl}`
 	)
 }
@@ -70,17 +70,76 @@ export function cloudBuildRuntimeSourceTooLargeMessage(input: {
 	)
 }
 
-const isolatedCheckRunnerLimitPhrase =
-	"exceeded the isolated check runner's memory or CPU limits"
-const authoringCheckRunnerLimitPhrase =
-	'ran out of memory or CPU time in the check runner'
+export type IsolateResourceLimitKind = 'memory' | 'cpu'
 
-export function isolatedCheckRunnerLimitMessage(phaseLabel: string) {
-	return `${phaseLabel} ${isolatedCheckRunnerLimitPhrase} even on its own.`
+function isolateResourceLimitPhrase(
+	kind: IsolateResourceLimitKind | null | undefined,
+) {
+	if (kind === 'memory') return 'memory limit'
+	if (kind === 'cpu') return 'CPU time limit'
+	return 'memory or CPU limits'
 }
 
-export function authoringCheckRunnerLimitLead(where: string) {
-	return `The publish checks ${authoringCheckRunnerLimitPhrase}${where} before they finished.`
+function isolateResourceLimitMetricsNote(
+	kind: IsolateResourceLimitKind | null | undefined,
+) {
+	if (kind === 'memory') {
+		return 'Cloudflare resets the isolate without reporting peak memory usage or the numeric limit'
+	}
+	if (kind === 'cpu') {
+		return 'Cloudflare resets the isolate without reporting CPU time used or the numeric limit'
+	}
+	return 'Cloudflare resets the isolate without reporting resource usage or the numeric limit'
+}
+
+const isolatedCheckRunnerLimitPattern =
+	/exceeded the isolated (?:check |rebuild )?runner's (?:memory or CPU limits|memory limit|CPU time limit)/
+const authoringCheckRunnerLimitPattern =
+	/ran out of (?:memory or CPU time|memory|CPU time) in the check runner/
+
+export function isolatedRebuildRunnerLimitMessage(
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`The build exceeded the isolated rebuild runner's ${isolateResourceLimitPhrase(kind)} ` +
+		`even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function isolatedReuseScanLimitMessage(
+	entryPoint: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`Comparing ${entryPoint} with the published commit exceeded the isolated runner's ` +
+		`${isolateResourceLimitPhrase(kind)} even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function isolatedCheckRunnerLimitMessage(
+	phaseLabel: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`${phaseLabel} exceeded the isolated check runner's ${isolateResourceLimitPhrase(kind)} ` +
+		`even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function authoringCheckRunnerLimitLead(
+	where: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	const resource =
+		kind === 'memory'
+			? 'memory'
+			: kind === 'cpu'
+				? 'CPU time'
+				: 'memory or CPU time'
+	return (
+		`The publish checks ran out of ${resource} in the check runner${where} ` +
+		`before they finished (${isolateResourceLimitMetricsNote(kind)}).`
+	)
 }
 
 const inIsolateMemoryLimitPattern = /exceeded (?:its )?memory limits?\b/i
@@ -115,8 +174,8 @@ const credentialScanSizeLimitPhrase =
  */
 export function isRepoCheckResourceLimitMessage(message: string) {
 	return (
-		message.includes(isolatedCheckRunnerLimitPhrase) ||
-		message.includes(authoringCheckRunnerLimitPhrase) ||
+		isolatedCheckRunnerLimitPattern.test(message) ||
+		authoringCheckRunnerLimitPattern.test(message) ||
 		message.includes(credentialScanSizeLimitPhrase)
 	)
 }

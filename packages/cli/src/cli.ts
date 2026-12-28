@@ -2089,7 +2089,7 @@ async function dispatch(
 					...(offline
 						? {}
 						: {
-								runPublishChecks: async (tree) => {
+								runPublishChecks: async (tree, options) => {
 									const [
 										{ formatOpenApiHttpDebugLine },
 										{ parsePackageCheckResult, PublishChecksAuthError },
@@ -2123,6 +2123,9 @@ async function dispatch(
 										return parsePackageCheckResult(
 											await runDurablePackageCheck({
 												tree,
+												...(options?.skipArtifactBuild
+													? { skipArtifactBuild: true }
+													: {}),
 												token,
 												apiUrl: prodApiUrl,
 												...(org ? { org } : {}),

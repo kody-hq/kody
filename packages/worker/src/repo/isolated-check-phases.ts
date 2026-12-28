@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
+import { throwawayIsolateResourceLimitKind } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
 import { deleteStagedValue, putStagedJson } from './chunked-kv-staging.ts'
 import {
@@ -9,6 +9,7 @@ import {
 	isolatedCheckRunnerLimitMessage,
 	authoringCheckRunnerLimitLead,
 	resourceLimitVarianceNote,
+	type IsolateResourceLimitKind,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import {
@@ -187,10 +188,11 @@ export function createIsolatedCheckPhaseRunner(
 					() => stub.runIsolatedCheckPhase(request),
 				)
 			} catch (error) {
-				if (isThrowawayIsolateResourceLimitError(error)) {
+				const limitKind = throwawayIsolateResourceLimitKind(error)
+				if (limitKind !== null) {
 					return {
 						ok: false,
-						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
+						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request), limitKind)} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
 					}
 				}
 				throw error
@@ -214,14 +216,16 @@ export function createIsolatedCheckPhaseRunner(
 export function authoringChecksResourceLimitMessage(
 	step: RepoCheckStep | null = null,
 	sizeHints: PublishSizeHints | null = null,
+	offloadedBuild = false,
+	resourceKind: IsolateResourceLimitKind | null = null,
 ) {
 	const where = step ? ` during ${repoCheckStepLabel(step)}` : ''
 	return [
-		`${authoringCheckRunnerLimitLead(where)} This is a server limit, not a ` +
+		`${authoringCheckRunnerLimitLead(where, resourceKind)} This is a server limit, not a ` +
 			'login or network problem, and publish runs the same checks under ' +
 			'the same limits, so a run near the limit can fail there too. ' +
 			resourceLimitVarianceNote,
-		repoCheckStepResourceLimitAdvice(step),
+		repoCheckStepResourceLimitAdvice(step, offloadedBuild),
 		formatPublishSizeHints(sizeHints, step),
 	]
 		.filter(Boolean)

@@ -132,7 +132,12 @@ function createEnv(
 	return { env, objects, kvStore, isolateNames }
 }
 
-async function run(upload: unknown | null) {
+async function run(
+	upload: unknown | null,
+	paramOverrides: Partial<typeof params> & {
+		skip_artifact_build?: boolean
+	} = {},
+) {
 	mockModule.resolveOwnedPackageSource.mockReset()
 	mockModule.resolveOwnedPackageSource.mockRejectedValue(
 		new Error('Package not found.'),
@@ -154,7 +159,7 @@ async function run(upload: unknown | null) {
 		env: harness.env,
 		userId,
 		workflowId,
-		params,
+		params: { ...params, ...paramOverrides },
 		request: null,
 		step: async (name, callback) => {
 			steps.push(name)
@@ -459,4 +464,30 @@ test('a check cannot bypass asset validation with a mismatched, unsafe, or empty
 		external_assets: external,
 	})
 	expect(mixed.result?.checks[0]?.message).toContain('uploaded source files')
+})
+
+test('skip_artifact_build runs online publish checks and skips the cloud artifact rebuild', async () => {
+	const files = packageFiles()
+	const manifest = JSON.parse(files['package.json']!)
+	delete manifest.kody.credentials
+	files['package.json'] = JSON.stringify(manifest)
+	const outcome = await run({ files }, { skip_artifact_build: true })
+	expect(outcome.result?.ok).toBe(true)
+	expect(outcome.result?.checks.filter((check) => !check.ok)).toEqual([])
+	expect(outcome.result?.checks).toContainEqual(
+		expect.objectContaining({
+			kind: 'bundle',
+			ok: true,
+			message: expect.stringContaining('Skipped cloud artifact rebuild'),
+		}),
+	)
+	expect(outcome.result?.checks).toContainEqual(
+		expect.objectContaining({
+			kind: 'typecheck',
+			ok: true,
+			message: 'Typecheck ran on the publish builder for this exact tree.',
+		}),
+	)
+	expect(mockModule.runPackageCheckArtifactBuild).not.toHaveBeenCalled()
+	expect(outcome.steps).toContain('run publish checks')
 })

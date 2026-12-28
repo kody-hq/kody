@@ -2,7 +2,10 @@ import { expect, test } from 'vitest'
 import {
 	artifactBuildFailureMessage,
 	externalPublishResourceLimitMessage,
+	isolatedCheckRunnerLimitMessage,
+	isolatedRebuildRunnerLimitMessage,
 	isPublishUserComputeLimitFailure,
+	isRepoCheckResourceLimitMessage,
 	publishComputeLimitMessage,
 	repoCheckStepResourceLimitAdvice,
 	uploadedBuildPersistLimitMessage,
@@ -219,4 +222,40 @@ test('external publish resource-limit fallback names the last observed step when
 	)
 	expect(exact).toContain('during the lint check')
 	expect(exact).not.toContain('Last observed step before the limit')
+})
+
+test('isolated runner limit messages distinguish memory vs CPU time, note missing numeric metrics, and suppress --build local advice when offloaded', () => {
+	const memoryRebuild = isolatedRebuildRunnerLimitMessage('memory')
+	expect(memoryRebuild).toContain('memory limit')
+	expect(memoryRebuild).toContain(
+		'without reporting peak memory usage or the numeric limit',
+	)
+	expect(isRepoCheckResourceLimitMessage(memoryRebuild)).toBe(true)
+
+	const cpuRebuild = isolatedRebuildRunnerLimitMessage('cpu')
+	expect(cpuRebuild).toContain('CPU time limit')
+	expect(cpuRebuild).toContain(
+		'without reporting CPU time used or the numeric limit',
+	)
+	expect(isRepoCheckResourceLimitMessage(cpuRebuild)).toBe(true)
+
+	const cpuCheck = isolatedCheckRunnerLimitMessage(
+		'The TypeScript typecheck',
+		'cpu',
+	)
+	expect(cpuCheck).toContain('CPU time limit')
+	expect(isRepoCheckResourceLimitMessage(cpuCheck)).toBe(true)
+
+	const offloadedCheckLimit = authoringChecksResourceLimitMessage(
+		'typecheck',
+		null,
+		true,
+		'memory',
+	)
+	expect(offloadedCheckLimit).toContain('ran out of memory in the check runner')
+	expect(offloadedCheckLimit).toContain(
+		'without reporting peak memory usage or the numeric limit',
+	)
+	expect(offloadedCheckLimit).not.toContain('--build local')
+	expect(isRepoCheckResourceLimitMessage(offloadedCheckLimit)).toBe(true)
 })

@@ -382,12 +382,15 @@ export async function reconcilePublishRunFailure(input: {
 export async function runDurablePackageCheck(
 	input: PackageRunClient & {
 		tree: PackageCheckFiles
+		/** Skip the cloud artifact rebuild when `--build local` built locally. */
+		skipArtifactBuild?: boolean
 		onProgress?: (progress: PackageRunProgress) => void
 		signal?: AbortSignal
 		pollMs?: number
 	},
 ): Promise<Record<string, unknown>> {
-	const { tree, onProgress, signal, pollMs, ...client } = input
+	const { tree, skipArtifactBuild, onProgress, signal, pollMs, ...client } =
+		input
 	const sizes = sourceSizes(tree)
 	if (sizes.encoded_bytes > 24 * 1024 * 1024)
 		throw new Error(
@@ -411,7 +414,10 @@ export async function runDurablePackageCheck(
 		await callOpenApiOperation({
 			...client,
 			operationId: 'packageCheck',
-			params: { upload_id: upload.upload_id },
+			params: {
+				upload_id: upload.upload_id,
+				...(skipArtifactBuild ? { skip_artifact_build: true } : {}),
+			},
 		}),
 	)
 	if (!workflowId) {
