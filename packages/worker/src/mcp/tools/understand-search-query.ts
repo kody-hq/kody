@@ -1,3 +1,5 @@
+import { searchTokenLookup } from '#worker/vectorize/scoring.ts'
+
 import type { SearchEntityType } from './search-format-types.ts'
 
 const searchTokenPattern = /[a-z0-9]+/g
@@ -181,10 +183,14 @@ export type SearchableEntityDescriptor = {
 	tertiaryAliases?: Array<string>
 }
 
+const nonAsciiPattern = /[\u0080-\uffff]/
+
 export function normalizeSearchText(text: string): string {
-	return text
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
+	// NFKD leaves ASCII unchanged, and most search text is ASCII.
+	const unaccented = nonAsciiPattern.test(text)
+		? text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+		: text
+	return unaccented
 		.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
 		.replace(/[_./:-]+/g, ' ')
 		.toLowerCase()
@@ -242,18 +248,11 @@ function collectMatchedTerms(
 	phrases: ReadonlyArray<string>,
 	fields: ReadonlyArray<string>,
 ) {
-	const fieldTokens = new Set<string>()
-	const normalizedFields = fields.map((field) => normalizeSearchText(field))
-	for (const field of fields) {
-		for (const token of extractSearchTokens(field)) {
-			fieldTokens.add(token)
-		}
-	}
-
-	const matchedTerms = queryTokens.filter((token) => fieldTokens.has(token))
-	const matchedPhrases = phrases.filter((phrase) =>
-		normalizedFields.some((field) => field.includes(phrase)),
-	)
+	// Terms and phrases never contain a newline, so none can span two fields.
+	const text = normalizeSearchText(fields.join('\n'))
+	const hasToken = searchTokenLookup(text, queryTokens.length)
+	const matchedTerms = queryTokens.filter(hasToken)
+	const matchedPhrases = phrases.filter((phrase) => text.includes(phrase))
 
 	return {
 		matchedTerms,
