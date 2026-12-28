@@ -165,7 +165,13 @@ function fixture(
 				},
 			},
 			shell: { openExternal: async (url) => opened.push(url) },
-			dialog: { showErrorBox: (...args) => errors.push(args) },
+			dialog: {
+				showMessageBox: async (options) => {
+					errors.push(options)
+					return { response: 0 }
+				},
+				showErrorBox: (...args) => errors.push(args),
+			},
 			ipcMain: {
 				on(name, handler) {
 					ipc.set(name, handler)
@@ -613,7 +619,7 @@ test('Mac site links leave the workspace intact across loads, redirects and new 
 		first.openHandler({ url: 'https://kody.codes/docs/connect?q=a#b' }).action,
 		'deny',
 	)
-	assert.equal(openLink(f.app, 'https://kody.codes/pricing'), true)
+	assert.equal(navigate('/pricing'), true)
 	await new Promise(setImmediate)
 	assert.deepEqual(f.opened, [
 		'https://kody.codes/',
@@ -623,6 +629,19 @@ test('Mac site links leave the workspace intact across loads, redirects and new 
 	])
 	assert.equal(f.windows.length, 1)
 	assert.deepEqual(first.loads, ['https://kody.codes/account'])
+})
+
+test('a cached Community association offers the original link instead of looping through macOS', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	const url = 'https://kody.codes/community/demo?org=jane#install'
+	assert.equal(openLink(f.app, url), true)
+	await new Promise(setImmediate)
+	assert.deepEqual(f.opened, [])
+	assert.equal(f.errors[0].detail, url)
+	assert.equal(f.copiedAddress(), url)
+	assert.equal(f.windows.length, 1)
 })
 
 test('new-window links open separately and concurrent new windows stay independent', async () => {

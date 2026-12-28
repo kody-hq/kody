@@ -1,9 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { useHomeHref } from './use-home-href.ts'
 import { Button } from './button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
 import { buildInternalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import { routes } from '#universal/routes.ts'
 import {
 	internalErrorPageCopy,
 	internalErrorPageHeading,
@@ -26,6 +26,7 @@ import { useLocation } from '@tanstack/react-router'
  * the same copy and art is the fallback when even the shell cannot render.
  */
 export function InternalErrorPage() {
+	const homeHref = useHomeHref()
 	const retryHref =
 		normalizeRedirectTo(useLocation({ select: (location) => location.href })) ??
 		'/'
@@ -45,7 +46,7 @@ export function InternalErrorPage() {
 				<Button href={retryHref} variant="primary" size="lg" reloadDocument>
 					Try again
 				</Button>
-				<Button href={routes.home.href()} variant="secondary" size="lg">
+				<Button href={homeHref} variant="secondary" size="lg">
 					Go home
 				</Button>
 			</nav>

@@ -5,8 +5,8 @@ import { WorkspaceUploads } from './workspace-uploads.tsx'
 import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
-import { Outlet, useLoaderData, useMatches } from '@tanstack/react-router'
-import { useHydrated } from './use-hydrated.ts'
+import { Outlet, useMatches } from '@tanstack/react-router'
+import { useHomeHref } from './use-home-href.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
@@ -36,12 +36,7 @@ import { getSessionDisplayName } from '#client/session.ts'
 
 export function WorkspaceLayout() {
 	const rail = useWorkspaceRail()
-	const { desktopHomeHref } = useLoaderData({ from: '__root__' })
-	const homeHref =
-		useHydrated() &&
-		window.kodyDesktop?.navigation.initialState?.platform === 'darwin'
-			? desktopHomeHref
-			: '/'
+	const homeHref = useHomeHref()
 	const { session } = useShellData()
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)

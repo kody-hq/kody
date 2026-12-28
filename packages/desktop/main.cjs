@@ -138,7 +138,7 @@ function isCurrentAppUrl(value) {
 		return false
 	}
 }
-function openSitePage(value) {
+function openSitePage(value, universalLink = false) {
 	if (process.platform !== 'darwin' || !isCurrentAppUrl(value)) return false
 	const url = new URL(value)
 	if (
@@ -147,10 +147,29 @@ function openSitePage(value) {
 		!browserSections.includes(url.pathname.split('/')[1])
 	)
 		return false
-	void openInBrowser(url.href, { app, shell }).catch((error) =>
+	void launchSitePage(url.href, universalLink).catch((error) =>
 		dialog.showErrorBox('Could not open link', error.message),
 	)
 	return true
+}
+async function launchSitePage(url, universalLink) {
+	if (!app.isReady()) await app.whenReady()
+	try {
+		await openInBrowser(url, {
+			app,
+			shell,
+			allowSystemFallback: !universalLink,
+		})
+	} catch {
+		const { response } = await dialog.showMessageBox({
+			type: 'error',
+			message: 'Could not open this link in your browser',
+			detail: url,
+			buttons: ['Copy link', 'Cancel'],
+			cancelId: 1,
+		})
+		if (response === 0) clipboard.writeText(url)
+	}
 }
 const windows = new Map()
 let lastWindow
@@ -1216,7 +1235,7 @@ else {
 	app.on('continue-activity', (event, type, _userInfo, details) => {
 		if (
 			type === browsingWebActivity &&
-			(openSitePage(details?.webpageURL) ||
+			(openSitePage(details?.webpageURL, true) ||
 				appLinks.receive(details?.webpageURL))
 		)
 			event.preventDefault()

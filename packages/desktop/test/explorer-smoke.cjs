@@ -104,6 +104,14 @@ async function smoke() {
 			await page.locator('a[href="/docs"]:visible').first().click()
 			await expect.poll(browserAddress).toBe(origin + '/docs')
 			await expect(page).toHaveURL(new URL(workspaceHref, origin).href)
+			await page.goto(origin + '/404')
+			const recovery = page.getByRole('link', { name: 'Go home', exact: true })
+			const target = await home.getAttribute('href')
+			await expect(recovery).toHaveAttribute('href', target)
+			await recovery.click()
+			await page.waitForURL(new URL(target, origin).href)
+			if (target !== workspaceHref) await home.click()
+			await expect(page).toHaveTitle(/Home/)
 		}
 		await page
 			.getByRole('complementary', { name: 'Workspace navigation', exact: true })
