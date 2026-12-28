@@ -1,4 +1,4 @@
-import { hasSearchToken } from '#worker/vectorize/scoring.ts'
+import { searchTokenLookup } from '#worker/vectorize/scoring.ts'
 
 import type { SearchEntityType } from './search-format-types.ts'
 
@@ -250,9 +250,8 @@ function collectMatchedTerms(
 ) {
 	// Terms and phrases never contain a newline, so none can span two fields.
 	const text = normalizeSearchText(fields.join('\n'))
-	const matchedTerms = queryTokens.filter((token) =>
-		hasSearchToken(text, token),
-	)
+	const hasToken = searchTokenLookup(text, queryTokens.length)
+	const matchedTerms = queryTokens.filter(hasToken)
 	const matchedPhrases = phrases.filter((phrase) => text.includes(phrase))
 
 	return {

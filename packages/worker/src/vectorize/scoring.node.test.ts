@@ -22,6 +22,7 @@ const queries = [
 	'rotate',
 	'???',
 	'constructor __proto__',
+	`package get aa 2 ${Array.from({ length: 80 }, (_, i) => `absent${i}`).join(' ')}`,
 ]
 
 test('lexicalScore counts the query tokens found in the tokenized document', () => {
