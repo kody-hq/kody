@@ -1188,7 +1188,7 @@ current published package, so they need no republish.
 Too large for an isolate: `kody package publish --build local` or
 `--build context`
 ([Publish large packages](../guides/publish-large-packages.md)). Uploaded builds
-report `build_origin.origin` `cli` or `context`.
+report `build_origin.origin` `cli`, `context`, or `provider`.
 
 ### Submit an off-cloud publish build
 

@@ -146,7 +146,7 @@ Usage:
   Execution contexts guide: https://kody.codes/docs/execution-contexts.
 
   Profiles (scoped identities for your agents and sub-agents) are an
-  experiment too: turn it on at https://kody.codes/account/experiments, then
+  experiment: turn it on at https://kody.codes/account/experiments, then
   \`kody execute\` a module that calls \`profileCreate\`, \`profileList\`, or
   \`profileRevoke\`, and share a package with one through
   \`packageCollaboratorSet\` with \`profile_id\` (guide:

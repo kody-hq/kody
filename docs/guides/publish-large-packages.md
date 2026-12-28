@@ -159,7 +159,8 @@ A standard publish picks, in order
 3. **Your execution chain**, in order, possibly Kody cloud.
 
 Auto-publish from a `repo.pushed` handler follows the same rules. If you do not
-use execution contexts, standard publishes still build on Kody cloud.
+use execution contexts, eligible publishes with `build-providers` enabled ask
+approved build providers first and otherwise build on Kody cloud.
 
 ## How Kody checks a build
 
