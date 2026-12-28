@@ -141,7 +141,12 @@ capabilities. When it runs out, the module fails with a
 Kody. `@kodycodes/cli` below 1.13.1 hits Node's default 300-second wait
 (`UND_ERR_HEADERS_TIMEOUT`) instead. With `NODE_USE_ENV_PROXY=1` or
 `--use-env-proxy`, these requests still go through `HTTP_PROXY` / `HTTPS_PROXY`.
-A `fetch` without placeholders, and a multipart upload that does not need fill,
+The CLI also raises Node's per-address Happy Eyeballs attempt timeout
+(`autoSelectFamilyAttemptTimeout`) to 2500ms unless `NODE_OPTIONS` sets
+`--network-family-autoselection-attempt-timeout`, so a brief stall does not
+abandon a working IPv4 connection for an unrouted IPv6 address; if a connect
+timeout still happens, the error lists the tried addresses and IP families. A
+`fetch` without placeholders, and a multipart upload that does not need fill,
 goes straight from local workerd and is not subject to this deadline.
 
 ## Running from a package checkout

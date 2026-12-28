@@ -1,8 +1,85 @@
+import {
+	getDefaultAutoSelectFamilyAttemptTimeout,
+	isIP,
+	setDefaultAutoSelectFamilyAttemptTimeout,
+} from 'node:net'
+
 /**
  * `fetch failed` alone hides why; undici puts ECONNREFUSED / ENOTFOUND /
  * UND_ERR_* on `cause.code`. Connect-phase codes mean the request body never
  * left the machine; anything else means the outcome is unknown.
  */
+
+/**
+ * Node's Happy Eyeballs per-address default (250ms on Node 22/24, 500ms on
+ * Node 26) aborts a working IPv4 attempt during a brief event-loop stall or
+ * slow RTT and falls through to the last address (often an unrouted IPv6
+ * address with no per-address cap), hanging until the 10s connect limit.
+ */
+export const defaultAutoSelectFamilyAttemptTimeoutMs = 2_500
+
+export function hasExplicitAutoSelectFamilyTimeoutFlag(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	const tokens = (env.NODE_OPTIONS ?? '').trim().split(/\s+/).filter(Boolean)
+	return tokens.some(
+		(token) =>
+			token === '--network-family-autoselection-attempt-timeout' ||
+			token.startsWith('--network-family-autoselection-attempt-timeout='),
+	)
+}
+
+/**
+ * Raise Node's process-wide `autoSelectFamilyAttemptTimeout` floor once so
+ * both `node:http(s)` agents and global `fetch` / `WebSocket` (undici) share
+ * one sane per-attempt limit, while honoring any explicit `NODE_OPTIONS` flag
+ * or higher process default.
+ */
+export function configureDefaultAutoSelectFamilyAttemptTimeout(
+	env: NodeJS.ProcessEnv = process.env,
+): number {
+	const current = getDefaultAutoSelectFamilyAttemptTimeout()
+	if (hasExplicitAutoSelectFamilyTimeoutFlag(env)) return current
+	if (current < defaultAutoSelectFamilyAttemptTimeoutMs) {
+		setDefaultAutoSelectFamilyAttemptTimeout(
+			defaultAutoSelectFamilyAttemptTimeoutMs,
+		)
+	}
+	return getDefaultAutoSelectFamilyAttemptTimeout()
+}
+
+export type ConnectAddressAttempt = {
+	address: string
+	family: 4 | 6
+}
+
+export function formatConnectTimeoutMessage(
+	timeoutMs: number,
+	pathname: string,
+	attemptedAddresses: ReadonlyArray<ConnectAddressAttempt> = [],
+): string {
+	if (attemptedAddresses.length === 0) {
+		return `Kody API did not connect within ${timeoutMs}ms (${pathname}).`
+	}
+	const tried = attemptedAddresses
+		.map(({ address, family }) => `${address} (IPv${family})`)
+		.join(', ')
+	return `Kody API did not connect within ${timeoutMs}ms (${pathname}; tried ${tried}).`
+}
+
+export class ConnectTimeoutError extends Error {
+	readonly attemptedAddresses: ReadonlyArray<ConnectAddressAttempt>
+
+	constructor(
+		timeoutMs: number,
+		pathname: string,
+		attemptedAddresses: ReadonlyArray<ConnectAddressAttempt> = [],
+	) {
+		super(formatConnectTimeoutMessage(timeoutMs, pathname, attemptedAddresses))
+		this.name = 'ConnectTimeoutError'
+		this.attemptedAddresses = [...attemptedAddresses]
+	}
+}
 
 /** TCP/DNS/TLS never completed — nothing was sent to the origin. */
 const connectPhaseNetworkCodes = new Set([
@@ -53,6 +130,75 @@ export function describeNetworkError(error: unknown): string {
 	return causeCode ? `${error.message}: ${causeCode}` : error.message
 }
 
+/** True when the failure is a pre-send connect timeout (no request bytes sent). */
+export function isConnectTimeoutError(error: unknown): boolean {
+	if (networkErrorCauseCode(error) === 'UND_ERR_CONNECT_TIMEOUT') return true
+	for (const value of errorCauseChain(error)) {
+		if (value instanceof ConnectTimeoutError) return true
+		if (
+			value instanceof Error &&
+			/did not connect within \d+ms/i.test(value.message)
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Addresses and IP families recorded on a connect-phase failure, in order. */
+export function attemptedAddressesFromError(
+	error: unknown,
+): Array<ConnectAddressAttempt> {
+	const attempts: Array<ConnectAddressAttempt> = []
+	const seen = new Set<string>()
+	const record = (address: string, family: number) => {
+		if (family !== 4 && family !== 6) return
+		const key = `${family}:${address}`
+		if (seen.has(key)) return
+		seen.add(key)
+		attempts.push({ address, family })
+	}
+	for (const value of errorCauseChain(error)) {
+		if (value instanceof ConnectTimeoutError) {
+			for (const entry of value.attemptedAddresses) {
+				record(entry.address, entry.family)
+			}
+			continue
+		}
+		if (
+			value &&
+			typeof value === 'object' &&
+			'errors' in value &&
+			Array.isArray(value.errors)
+		) {
+			for (const nested of value.errors) {
+				if (
+					nested &&
+					typeof nested === 'object' &&
+					'address' in nested &&
+					typeof nested.address === 'string'
+				) {
+					record(nested.address, isIP(nested.address))
+				}
+			}
+		}
+	}
+	return attempts
+}
+
+function hasMixedAddressFamilies(
+	attempts: ReadonlyArray<ConnectAddressAttempt>,
+): boolean {
+	let hasV4 = false
+	let hasV6 = false
+	for (const attempt of attempts) {
+		if (attempt.family === 4) hasV4 = true
+		if (attempt.family === 6) hasV6 = true
+		if (hasV4 && hasV6) return true
+	}
+	return false
+}
+
 /**
  * Whether the HTTP request body could have reached the server.
  * - `false` — connect-phase failure; safe to retry the same write.
@@ -61,12 +207,7 @@ export function describeNetworkError(error: unknown): string {
 export function requestSentStatus(error: unknown): RequestSentStatus {
 	const code = networkErrorCauseCode(error)
 	if (code && connectPhaseNetworkCodes.has(code)) return false
-	if (error instanceof Error) {
-		const message = error.message
-		// CapabilityProxy connect bound (TCP/TLS) fails before any bytes of the
-		// request body are written.
-		if (/did not connect within \d+ms/i.test(message)) return false
-	}
+	if (isConnectTimeoutError(error)) return false
 	return 'unknown'
 }
 
@@ -81,7 +222,12 @@ export function formatUnreachableApiMessage(input: {
 }): string {
 	const reason = describeNetworkError(input.error)
 	const sent = requestSentStatus(input.error)
-	const networkHint = 'Check --api-url / KODY_API_URL and your network.'
+	const mixedFamilyHint = hasMixedAddressFamilies(
+		attemptedAddressesFromError(input.error),
+	)
+		? 'Both IPv4 and IPv6 addresses were tried; if your network advertises IPv6 without routing it, check IPv6/IPv4 connectivity or set NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000 (or --no-network-family-autoselection). '
+		: ''
+	const networkHint = `${mixedFamilyHint}Check --api-url / KODY_API_URL and your network.`
 	if (isResponseTimeoutNetworkError(input.error)) {
 		return (
 			`The Kody API at ${input.origin} accepted the request but sent no answer within the CLI's wait (${networkErrorCauseCode(input.error)}, about 5 minutes); the server may still be working. ` +
