@@ -9,7 +9,7 @@ import {
 import {
 	CAPABILITY_SEARCH_RRF_K,
 	cosineSimilarity,
-	lexicalScore,
+	lexicalTokenScore,
 	reciprocalRankFusion,
 	sortIdsByScore,
 	tokenizeSearchText,
@@ -49,21 +49,8 @@ export function buildCapabilityEmbedText(spec: CapabilitySpec): string {
 		.slice(0, 8_000)
 }
 
-function capabilityLexicalScore(
-	query: string,
-	identityQuery: string,
-	spec: CapabilitySpec,
-	document: string,
-): number {
-	const documentScore = lexicalScore(query, document)
-	const identityScore = lexicalScore(
-		identityQuery,
-		`${spec.name}\n${spec.domain}`,
-	)
-	// Dynamic operations may not be indexed yet. Normalize operation identity
-	// against query terms that occur in this registry's identities so exact
-	// entity names are not diluted by conversational query words.
-	return Math.min(1, documentScore + identityScore)
+function capabilityIdentityText(spec: CapabilitySpec): string {
+	return `${spec.name}\n${spec.domain}`
 }
 
 type CapabilitySummaryRow = {
@@ -157,22 +144,25 @@ export async function searchCapabilities(input: {
 	const docsById = Object.fromEntries(
 		ids.map((id) => [id, buildCapabilityEmbedText(specs[id]!)] as const),
 	)
-	const identityTokenUniverse = new Set(
-		ids.flatMap((id) => [
-			...tokenizeSearchText(`${specs[id]!.name}\n${specs[id]!.domain}`),
-		]),
+	const queryTokens = tokenizeSearchText(q)
+	const identityTokenUniverse = tokenizeSearchText(
+		ids.map((id) => capabilityIdentityText(specs[id]!)).join('\n'),
 	)
-	const identityQuery = [...tokenizeSearchText(q)]
-		.filter((token) => identityTokenUniverse.has(token))
-		.join(' ')
+	// Dynamic operations may not be indexed yet. Normalize operation identity
+	// against query terms that occur in this registry's identities so exact
+	// entity names are not diluted by conversational query words.
+	const identityQueryTokens = new Set(
+		[...queryTokens].filter((token) => identityTokenUniverse.has(token)),
+	)
 	const lexicalScoreById = Object.fromEntries(
-		ids.map(
-			(id) =>
-				[
-					id,
-					capabilityLexicalScore(q, identityQuery, specs[id]!, docsById[id]!),
-				] as const,
-		),
+		ids.map((id) => {
+			const documentScore = lexicalTokenScore(queryTokens, docsById[id]!)
+			const identityScore = lexicalTokenScore(
+				identityQueryTokens,
+				capabilityIdentityText(specs[id]!),
+			)
+			return [id, Math.min(1, documentScore + identityScore)] as const
+		}),
 	)
 
 	const lexicalOrder = sortIdsByScore(ids, (id) => lexicalScoreById[id]!)
