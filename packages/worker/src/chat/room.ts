@@ -186,8 +186,11 @@ export class ChatRoom extends DurableObject<Env> {
 	}
 
 	private deliver() {
+		// A drain can pick up other viewers' notices while delivery is pending.
 		this.ctx.waitUntil(
-			this.flush().catch((error) => reportHandledError('chat-outbox', error)),
+			withWriteAttribution({}, () => this.flush()).catch((error) =>
+				reportHandledError('chat-outbox', error),
+			),
 		)
 	}
 

@@ -74,6 +74,23 @@ test.each(['ExecutionContextSessionV1', 'RepoSession', 'MCP'] as const)(
 	},
 )
 
+test('shared chat cleanup keeps the room owner and drops the initiating viewer', async () => {
+	const room = meterNamedWrites(state('team:chat:room:v1'), env, 'ChatRoom')
+	await withWriteAttribution({ actorUserId: 'viewer' }, async () => {
+		await withWriteAttribution({}, async () => {
+			await Promise.resolve()
+			room.storage.kv.put('shared', 1)
+		})
+		room.storage.kv.put('direct', 1)
+	})
+	expect(
+		record.mock.calls.map(([event]) => [event.userId, event.actorUserId]),
+	).toEqual([
+		['team', undefined],
+		['team', 'viewer'],
+	])
+})
+
 test('concurrent writes keep distinct actors without changing the context owner', async () => {
 	const scope = meterSessionWrites(
 		state('opaque'),
