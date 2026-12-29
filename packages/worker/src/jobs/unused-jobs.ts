@@ -71,10 +71,10 @@ async function warnOwners(env: Env, row: Candidate) {
 		appBaseUrl: config.appBaseUrl,
 		subject: 'Your Free workspace has unused jobs',
 		preheader: 'Keep your scheduled jobs running with one click.',
-		heading: 'Scheduled jobs will pause in 7 days',
+		heading: 'Scheduled jobs will pause in 3 days',
 		body: [
-			`We haven't seen anyone use ${row.name} in ${row.slug} for at least 14 days. On Free, Kody pauses unused schedules and triggers to save credits.`,
-			'Open Jobs and choose Keep running, or use the package this week. If jobs pause, choose Resume jobs there to restart them. Events missed during the pause will not replay.',
+			`We haven't seen anyone use ${row.name} in ${row.slug} for at least 7 days. On Free, Kody pauses unused schedules and triggers to save credits.`,
+			'Open Jobs and choose Keep running, or use the package before the pause. If jobs pause, choose Resume jobs there to restart them. Events missed during the pause will not replay.',
 		],
 		action: {
 			label: 'Manage jobs',
@@ -109,7 +109,7 @@ async function warnOwners(env: Env, row: Candidate) {
 async function reviewPackage(env: Env, row: Candidate, now: Date) {
 	const db = env.APP_DB
 	const stamp = now.toISOString()
-	const cutoff = new Date(now.getTime() - 14 * day).toISOString()
+	const cutoff = new Date(now.getTime() - 7 * day).toISOString()
 	const claim = await db
 		.prepare(`UPDATE saved_packages AS p SET jobs_checked_at=?2,
  jobs_observed_at=coalesce(jobs_observed_at,?2)
@@ -137,7 +137,7 @@ async function reviewPackage(env: Env, row: Candidate, now: Date) {
 	}
 	if (
 		row.jobs_warned_at &&
-		Date.parse(row.jobs_warned_at) > now.getTime() - 7 * day
+		!(Date.parse(row.jobs_warned_at) <= now.getTime() - 3 * day)
 	)
 		return
 	const jobs = await countRunnable(env, row, stamp)

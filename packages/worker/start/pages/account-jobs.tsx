@@ -347,7 +347,7 @@ export function AccountJobsPage({
 									<strong>{job.name}</strong>
 									{job.pausedAt
 										? ' scheduled jobs and triggers are paused after inactivity.'
-										: ' scheduled jobs and triggers will pause after 7 days without use.'}
+										: ' scheduled jobs and triggers will pause after 10 days without use, at least 3 days after the warning.'}
 								</span>
 								<Button
 									type="button"

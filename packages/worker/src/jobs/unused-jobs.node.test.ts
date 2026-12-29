@@ -48,7 +48,10 @@ test('a full observation window and delivered warning precede a reversible trigg
 	const { env, sqlite } = setup()
 	await reviewUnusedJobs(env)
 	expect(send).not.toHaveBeenCalled()
-	vi.setSystemTime('2026-08-15T00:00:00Z')
+	vi.setSystemTime('2026-08-07T12:00:00Z')
+	await reviewUnusedJobs(env)
+	expect(send).not.toHaveBeenCalled()
+	vi.setSystemTime('2026-08-08T00:00:00Z')
 	await Promise.all([reviewUnusedJobs(env), reviewUnusedJobs(env)])
 	expect(send).toHaveBeenCalledTimes(1)
 	expect(send).toHaveBeenCalledWith(
@@ -61,10 +64,10 @@ test('a full observation window and delivered warning precede a reversible trigg
 	)
 	const [warning] = await listIdleJobs(env, owner)
 	expect(warning?.pausedAt).toBeNull()
-	vi.setSystemTime('2026-08-21T12:00:00Z')
+	vi.setSystemTime('2026-08-10T12:00:00Z')
 	await reviewUnusedJobs(env)
 	expect((await listIdleJobs(env, owner))[0]?.pausedAt).toBeNull()
-	vi.setSystemTime('2026-08-22T00:00:00Z')
+	vi.setSystemTime('2026-08-11T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect((await listIdleJobs(env, owner))[0]?.pausedAt).toBeTruthy()
 	const plan = await planEnablementRuns({
@@ -98,9 +101,9 @@ test('a full observation window and delivered warning precede a reversible trigg
 test('preview, active builders, paid accounts and failed delivery never start grace', async () => {
 	const { env, sqlite } = setup()
 	await reviewUnusedJobs(env)
-	vi.setSystemTime('2026-08-15T00:00:00Z')
+	vi.setSystemTime('2026-08-08T00:00:00Z')
 	await reviewUnusedJobs({ ...env, SENTRY_ENVIRONMENT: 'preview' } as Env)
-	sqlite.exec("UPDATE saved_packages SET updated_at='2026-08-14'")
+	sqlite.exec("UPDATE saved_packages SET updated_at='2026-08-07'")
 	await reviewUnusedJobs(env)
 	sqlite.exec("UPDATE orgs SET plan='pro'")
 	vi.setSystemTime('2026-09-01T00:00:00Z')
@@ -124,12 +127,12 @@ test('consumer activity cancels a warning even when triggers also carry user att
 		}),
 	).toBe(false)
 	await reviewUnusedJobs(env)
-	vi.setSystemTime('2026-08-15T00:00:00Z')
+	vi.setSystemTime('2026-08-08T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect(send).toHaveBeenCalledTimes(1)
 	await recordOutputUse(env, 'pkg')
 	expect(await listIdleJobs(env, owner)).toEqual([])
-	vi.setSystemTime('2026-08-22T00:00:00Z')
+	vi.setSystemTime('2026-08-11T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect(send).toHaveBeenCalledTimes(1)
 })
@@ -153,9 +156,9 @@ test('a mixed package counts only runnable jobs and an upgrade clears its pause'
 			.run(instance, kind, instance, instance)
 	}
 	await reviewUnusedJobs(env)
-	vi.setSystemTime('2026-08-15T00:00:00Z')
+	vi.setSystemTime('2026-08-08T00:00:00Z')
 	await reviewUnusedJobs(env)
-	vi.setSystemTime('2026-08-22T00:00:00Z')
+	vi.setSystemTime('2026-08-11T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect(
 		sqlite
