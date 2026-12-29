@@ -172,6 +172,87 @@ const maxLedgerAgeDeletesPerPass = 100
 const maxWorkflowProjectionAgeDeletesPerPass = 100
 const maxStaleCreatingDeletesPerPass = 100
 
+const insertRunSql = `INTO runs (
+	id, surface, status, name, package_id, package_kody_id, source_id,
+	published_commit, storage_id, job_id, workflow_id, invocation_id,
+	session_id, idempotency_key, parent_run_id, started_at, finished_at,
+	duration_ms, error_name, error_message, metadata_json, created_at,
+	updated_at, error_triage, triage_note, triaged_at, triaged_by,
+	started_by_user_id, started_by_username, started_by_client, started_by_label,
+	started_by_profile_id, started_by_profile_chain
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
+
+/** `runs` columns (besides `id` and `status`) that an index covers. */
+const indexedRunColumns = [
+	'surface',
+	'name',
+	'package_id',
+	'job_id',
+	'idempotency_key',
+	'started_at',
+] as const
+
+/**
+ * What a conflicting upsert assigns outside `indexedRunColumns` and
+ * `started_by_user_id`. New rows start with open triage (NULL). On conflict,
+ * preserve soft triage for error finishes; clear it when the terminal status is
+ * not error so success/running rows never stay hidden behind stale triage.
+ * started_by is set at begin; COALESCE keeps a begin stamp if finish somehow
+ * omits it. `created_at` keeps its first value.
+ */
+const unindexedRunAssignmentsSql = [
+	'status',
+	'package_kody_id',
+	'source_id',
+	'published_commit',
+	'storage_id',
+	'workflow_id',
+	'invocation_id',
+	'session_id',
+	'parent_run_id',
+	'finished_at',
+	'duration_ms',
+	'error_name',
+	'error_message',
+	'metadata_json',
+	'updated_at',
+]
+	.map((column) => `${column} = excluded.${column}`)
+	.concat(
+		['error_triage', 'triage_note', 'triaged_at', 'triaged_by'].map(
+			(column) =>
+				`${column} = CASE WHEN excluded.status = 'error' THEN runs.${column} ELSE NULL END`,
+		),
+		[
+			'started_by_username',
+			'started_by_client',
+			'started_by_label',
+			'started_by_profile_id',
+			'started_by_profile_chain',
+		].map(
+			(column) => `${column} = COALESCE(excluded.${column}, runs.${column})`,
+		),
+	)
+	.join(', ')
+
+const finishRunWithoutIndexChangesSql = `INSERT ${insertRunSql}
+ON CONFLICT(id) DO UPDATE SET ${unindexedRunAssignmentsSql}
+WHERE ${indexedRunColumns
+	.map((column) => `runs.${column} IS excluded.${column}`)
+	.join(' AND ')}
+	AND (
+		excluded.started_by_user_id IS NULL
+		OR excluded.started_by_user_id IS runs.started_by_user_id
+	)
+RETURNING id`
+
+const replaceRunSql = `INSERT ${insertRunSql}
+ON CONFLICT(id) DO UPDATE SET ${unindexedRunAssignmentsSql},
+	${indexedRunColumns
+		.map((column) => `${column} = excluded.${column}`)
+		.join(', ')},
+	started_by_user_id = COALESCE(excluded.started_by_user_id, runs.started_by_user_id)`
+
 const metaRunCountKey = 'run_count'
 const metaFinishesSinceRetentionKey = 'finishes_since_retention'
 const metaRetentionEmptyBackoffKey = 'retention_empty_backoff_ms'
@@ -1764,8 +1845,12 @@ class RunLogBase extends DurableObject<Env> {
 		this.summarizeMemo = null
 	}
 
+	/** Every start and finish calls this, so it writes only when set. */
 	private resetRetentionEmptyBackoff() {
-		this.setMeta(metaRetentionEmptyBackoffKey, 0)
+		this.sql.exec(
+			`UPDATE run_log_meta SET value = 0 WHERE key = ? AND value != 0`,
+			metaRetentionEmptyBackoffKey,
+		)
 	}
 
 	private nextRetentionEmptyBackoffMs(): number {
@@ -1995,77 +2080,7 @@ class RunLogBase extends DurableObject<Env> {
 	private upsertRun(run: RunLogRowInput, mode: 'ignore' | 'replace') {
 		const metadataJson = clampMetadataJson(run.metadataJson || '{}')
 		const startedBy = normalizeRunStartedBy(run.startedBy)
-		// New rows start with open triage (NULL). On conflict, preserve soft
-		// triage for error finishes; clear it when the terminal status is not
-		// error so success/running rows never stay hidden behind stale triage.
-		// started_by is set at begin; COALESCE keeps a begin stamp if finish
-		// somehow omits it.
-		const statement =
-			mode === 'ignore'
-				? `INSERT OR IGNORE INTO runs (
-					id, surface, status, name, package_id, package_kody_id, source_id,
-					published_commit, storage_id, job_id, workflow_id, invocation_id,
-					session_id, idempotency_key, parent_run_id, started_at, finished_at,
-					duration_ms, error_name, error_message, metadata_json, created_at,
-					updated_at, error_triage, triage_note, triaged_at, triaged_by,
-					started_by_user_id, started_by_username, started_by_client, started_by_label,
-					started_by_profile_id, started_by_profile_chain
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
-				: `INSERT INTO runs (
-					id, surface, status, name, package_id, package_kody_id, source_id,
-					published_commit, storage_id, job_id, workflow_id, invocation_id,
-					session_id, idempotency_key, parent_run_id, started_at, finished_at,
-					duration_ms, error_name, error_message, metadata_json, created_at,
-					updated_at, error_triage, triage_note, triaged_at, triaged_by,
-					started_by_user_id, started_by_username, started_by_client, started_by_label,
-					started_by_profile_id, started_by_profile_chain
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(id) DO UPDATE SET
-					surface = excluded.surface,
-					status = excluded.status,
-					name = excluded.name,
-					package_id = excluded.package_id,
-					package_kody_id = excluded.package_kody_id,
-					source_id = excluded.source_id,
-					published_commit = excluded.published_commit,
-					storage_id = excluded.storage_id,
-					job_id = excluded.job_id,
-					workflow_id = excluded.workflow_id,
-					invocation_id = excluded.invocation_id,
-					session_id = excluded.session_id,
-					idempotency_key = excluded.idempotency_key,
-					parent_run_id = excluded.parent_run_id,
-					started_at = excluded.started_at,
-					finished_at = excluded.finished_at,
-					duration_ms = excluded.duration_ms,
-					error_name = excluded.error_name,
-					error_message = excluded.error_message,
-					metadata_json = excluded.metadata_json,
-					updated_at = excluded.updated_at,
-					error_triage = CASE
-						WHEN excluded.status = 'error' THEN runs.error_triage
-						ELSE NULL
-					END,
-					triage_note = CASE
-						WHEN excluded.status = 'error' THEN runs.triage_note
-						ELSE NULL
-					END,
-					triaged_at = CASE
-						WHEN excluded.status = 'error' THEN runs.triaged_at
-						ELSE NULL
-					END,
-					triaged_by = CASE
-						WHEN excluded.status = 'error' THEN runs.triaged_by
-						ELSE NULL
-					END,
-					started_by_user_id = COALESCE(excluded.started_by_user_id, runs.started_by_user_id),
-					started_by_username = COALESCE(excluded.started_by_username, runs.started_by_username),
-					started_by_client = COALESCE(excluded.started_by_client, runs.started_by_client),
-					started_by_label = COALESCE(excluded.started_by_label, runs.started_by_label),
-					started_by_profile_id = COALESCE(excluded.started_by_profile_id, runs.started_by_profile_id),
-					started_by_profile_chain = COALESCE(excluded.started_by_profile_chain, runs.started_by_profile_chain)`
-		this.sql.exec(
-			statement,
+		const bindings = [
 			run.id,
 			run.surface,
 			run.status,
@@ -2097,7 +2112,18 @@ class RunLogBase extends DurableObject<Env> {
 			startedBy?.profileChain?.length
 				? JSON.stringify(startedBy.profileChain)
 				: null,
-		)
+		]
+		if (mode === 'ignore') {
+			this.sql.exec(`INSERT OR IGNORE ${insertRunSql}`, ...bindings)
+			return
+		}
+		// SQLite rewrites every index whose column appears in SET, even when the
+		// value is unchanged. A finish normally changes only `status`, so try
+		// that first. No returned row means another indexed column changed.
+		const [narrow] = this.sql
+			.exec(finishRunWithoutIndexChangesSql, ...bindings)
+			.toArray()
+		if (!narrow) this.sql.exec(replaceRunSql, ...bindings)
 	}
 
 	private clearSystemPlatformInterruptTriageBeforeErrorFinish(
@@ -2152,7 +2178,11 @@ class RunLogBase extends DurableObject<Env> {
 			)
 		}
 		this.sql
-			.exec(`UPDATE runs SET log_count = ? WHERE id = ?`, kept.length, runId)
+			.exec(
+				`UPDATE runs SET log_count = ?1 WHERE id = ?2 AND log_count != ?1`,
+				kept.length,
+				runId,
+			)
 			.toArray()
 	}
 
