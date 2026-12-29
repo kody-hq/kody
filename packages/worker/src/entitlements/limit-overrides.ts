@@ -1,4 +1,3 @@
-import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	isMonthlySafetyCapLimitKey,
 	monthlySafetyCapLimitKeys,
@@ -75,12 +74,11 @@ export const monthlyCapKeysSql = monthlySafetyCapLimitKeys
 export function snapshotMonthlyCapsBeforeChange(
 	db: D1Database,
 	orgId: string,
-	now: Date,
 	change: { key: string } | { guestClaim: true },
+	now?: Date,
 ): Array<D1PreparedStatement> {
 	if ('key' in change && !isMonthlySafetyCapLimitKey(change.key)) return []
-	const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
-	const month = utcMonthKey(new Date(start - 1))
+	// A request may wait across midnight before D1 runs its batch.
 	const filter =
 		'key' in change
 			? 'limit_key = ?'
@@ -91,16 +89,17 @@ export function snapshotMonthlyCapsBeforeChange(
 				`INSERT INTO monthly_safety_cap_snapshots (
 					month, org_id, limit_key, limit_value, ceiling, expires_at
 				 )
-				 SELECT ?, org_id, limit_key, limit_value, reason = ?, expires_at
+				 SELECT strftime('%Y-%m', ?1, 'start of month', '-1 day'),
+				        org_id, limit_key, limit_value, reason = ?2, expires_at
 				 FROM org_limit_overrides
-				 WHERE org_id = ? AND created_at < ? AND ${filter}
+				 WHERE org_id = ?3 AND created_at < strftime('%Y-%m-01T00:00:00.000Z', ?1)
+				   AND ${filter}
 				 ON CONFLICT (month, org_id, limit_key) DO NOTHING`,
 			)
 			.bind(
-				month,
+				now?.toISOString() ?? 'now',
 				ceilingLimitOverrideReason,
 				orgId,
-				new Date(start).toISOString(),
 				'key' in change ? change.key : ceilingLimitOverrideReason,
 			),
 	]

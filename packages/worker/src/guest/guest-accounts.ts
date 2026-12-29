@@ -552,7 +552,7 @@ export function guestConversionStatements(
 					input.attemptId,
 					...convertedUserBindings,
 				),
-			...snapshotMonthlyCapsBeforeChange(db, input.orgId, new Date(input.now), {
+			...snapshotMonthlyCapsBeforeChange(db, input.orgId, {
 				guestClaim: true,
 			}),
 			db
