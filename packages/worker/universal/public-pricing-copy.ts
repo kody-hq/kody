@@ -1,3 +1,4 @@
-// Billable usage is a subset of the meters protected by monthly safety caps.
+export const monthlyCreditCap = '$2,500'
+
 export const prepaidUsageCopy =
-	'The allowance and prepaid credits cover unique worker days, verified customer code CPU and Durable Object rows read (customer and platform).'
+	'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.'

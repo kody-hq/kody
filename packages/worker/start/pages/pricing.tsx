@@ -7,7 +7,10 @@ import {
 	type MonthlySafetyCapMeter,
 } from '#universal/monthly-safety-caps.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
-import { prepaidUsageCopy } from '#universal/public-pricing-copy.ts'
+import {
+	monthlyCreditCap,
+	prepaidUsageCopy,
+} from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
 import {
 	getSurfaceCardCss,
@@ -24,9 +27,9 @@ import { useShellData } from '../routes/__root.tsx'
 const number = new Intl.NumberFormat('en-US')
 
 function capValue(meter: MonthlySafetyCapMeter) {
+	if (meter === 'tracked_cost_cents') return monthlyCreditCap
 	const { field, unit } = monthlySafetyCaps[meter]
 	const value = monthlySafetyCapPlanLimits[field]
-	if (meter === 'tracked_cost_cents') return `$${number.format(value / 100)}`
 	if (unit === 'CPU-ms' || unit === 'GB-s')
 		return `${number.format(value)} ${unit}`
 	return number.format(value)
@@ -64,10 +67,11 @@ export function PricingPage() {
 					<Stack gap="sm">
 						<h2>Prepaid credits</h2>
 						<p>
-							Kody covers the first <strong>$5 of tracked cost</strong> per
-							organization each UTC calendar month. {prepaidUsageCopy} Unused
-							allowance doesn’t roll over.
+							Each organization gets <strong>$5 in free credits</strong> each
+							UTC calendar month. Unused allowance doesn’t roll over. Kody shows
+							in-app alerts at 50%, 75% and 100% of the allowance.
 						</p>
+						<p>{prepaidUsageCopy}</p>
 						<p>
 							After the first $5, usage draws from your organization’s shared
 							prepaid wallet. When the balance runs out, new runs stop until you
@@ -77,27 +81,27 @@ export function PricingPage() {
 					<Stack gap="sm" css={refillCss}>
 						<h3>Optional auto-refill</h3>
 						<p>
-							Top up manually or turn on auto-refill. You can change these
-							defaults.
+							Auto-refill is off by default. You can buy credits manually or
+							turn on auto-refill and adjust these amounts.
 						</p>
 						<dl css={defaultsCss}>
 							<div>
 								<dt>At or below</dt>
-								<dd>$5</dd>
-							</div>
-							<div>
-								<dt>Refill to</dt>
 								<dd>$25</dd>
 							</div>
 							<div>
+								<dt>Refill to</dt>
+								<dd>$500</dd>
+							</div>
+							<div>
 								<dt>Monthly maximum</dt>
-								<dd>$100</dd>
+								<dd>$2,500</dd>
 							</div>
 						</dl>
 						<p>
-							For example, a $4 balance triggers a $21 refill to reach $25. The
-							maximum limits automatic purchases each UTC calendar month. Once
-							you reach it, runs stop when your credits run out.
+							For example, a $25 balance triggers a $475 refill to reach $500.
+							The maximum limits automatic purchases each UTC calendar month.
+							Once you reach it, runs stop when your credits run out.
 						</p>
 					</Stack>
 				</Stack>
@@ -105,25 +109,29 @@ export function PricingPage() {
 				<Stack as="section" gap="sm">
 					<h2>Already subscribed?</h2>
 					<p>
-						Your active subscription continues on its existing terms unless your
-						organization’s owner opts into prepaid pricing. If they confirm the
-						switch, unused paid subscription value becomes credits and your
-						existing credits carry over.
+						Your subscription continues without seat limits unless your
+						organization’s owner opts into prepaid pricing. When the owner
+						confirms, Kody prorates the amount you paid for the unused part of
+						your monthly or annual term and adds it to your existing credit
+						balance.
 					</p>
 				</Stack>
 
 				<Stack as="section" gap="sm">
 					<h2>Monthly safety caps</h2>
 					<p>
-						Each organization has a hard limit of{' '}
-						{capValue('tracked_cost_cents')} in tracked cost per UTC month.
-						Reaching any cap stops new runs until the monthly reset, even with
-						credits left.
+						Each organization can use up to {monthlyCreditCap} in credits per
+						UTC calendar month. Reaching any cap stops new runs until the
+						monthly reset, even with credits left.
 					</p>
 					<dl css={capsCss}>
 						{monthlySafetyCapMeters.map((meter) => (
 							<div key={meter}>
-								<dt>{monthlySafetyCaps[meter].label}</dt>
+								<dt>
+									{meter === 'tracked_cost_cents'
+										? 'Credit usage'
+										: monthlySafetyCaps[meter].label}
+								</dt>
 								<dd>{capValue(meter)}</dd>
 							</div>
 						))}

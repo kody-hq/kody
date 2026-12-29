@@ -3,6 +3,7 @@ import {
 	agentSkills,
 	buildAgentSkillsIndex,
 	buildAuthMarkdown,
+	buildHomeMarkdown,
 	buildRobotsTxt,
 	getAgentSkill,
 	sha256Hex,
@@ -14,6 +15,19 @@ import {
 } from './agent-discovery.ts'
 
 const env = { APP_BASE_URL: 'https://kody.example' } as Env
+
+test('agent discovery names the free credit allowance, rate and safety cap', () => {
+	const home = buildHomeMarkdown(env.APP_BASE_URL!)
+	expect(home).toContain(
+		'[Pricing](https://kody.example/pricing): Free up to $5 a month, then credits.',
+	)
+	expect(home).toContain(
+		'$5 in free credits per UTC calendar month without rollover',
+	)
+	expect(home).toContain('5x tracked cost')
+	expect(home).toContain('attributable Durable Object writes')
+	expect(home).toContain('Monthly safety caps include $2,500 in credits')
+})
 
 test('robots excludes profile facets in any query position, but not clean profiles', () => {
 	const blocks = buildRobotsTxt(env.APP_BASE_URL!)

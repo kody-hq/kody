@@ -148,12 +148,12 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Kody is free up to $5 a month, then credits cover further usage. The
-					allowance applies to tracked cost per organization each UTC calendar
-					month. {prepaidUsageCopy} Unused allowance doesn’t roll over. Create
-					unlimited organizations and invite unlimited members without seat
-					fees.
+					Kody is free up to $5 a month, then credits cover further usage. Each
+					organization gets $5 in free credits each UTC calendar month. Unused
+					allowance doesn’t roll over. Create unlimited organizations and invite
+					unlimited members without seat fees.
 				</p>
+				<p>{prepaidUsageCopy}</p>
 				<p>
 					Try Kody without an account or card. After the allowance, new runs
 					stop when prepaid credits run out. Monthly safety caps always apply.

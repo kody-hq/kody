@@ -12,22 +12,26 @@ test('public pricing explains the allowance, wallet and absolute monthly caps', 
 		.replaceAll(/\s+/g, ' ')
 	expect(text).toContain('Free up to $5 a month, then credits')
 	expect(text).toContain('Try Kody without an account or card')
-	expect(text).toContain('unused paid subscription value becomes credits')
-	expect(text).toContain(
-		'$5 of tracked cost per organization each UTC calendar month',
-	)
+	expect(text).toContain('$5 in free credits each UTC calendar month')
+	expect(text).toContain('in-app alerts at 50%, 75% and 100% of the allowance')
 	expect(text).toContain('Unused allowance doesn’t roll over')
 	expect(text).toContain('When the balance runs out, new runs stop')
 	expect(text).toContain(
-		'The allowance and prepaid credits cover unique worker days, verified customer code CPU and Durable Object rows read (customer and platform).',
+		'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.',
 	)
-	expect(text.split('Monthly safety caps')[0]).not.toMatch(
-		/duration|writes|rows written/i,
+	expect(text.split('Monthly safety caps')[0]).not.toMatch(/duration/i)
+	expect(text).toContain('Auto-refill is off by default')
+	expect(text).toContain(
+		'At or below $25 Refill to $500 Monthly maximum $2,500',
 	)
-	expect(text).toContain('At or below $5 Refill to $25 Monthly maximum $100')
-	expect(text).toContain('a $4 balance triggers a $21 refill')
+	expect(text).toContain('a $25 balance triggers a $475 refill to reach $500')
+	expect(text).toContain('subscription continues without seat limits')
 	expect(text).toContain('owner opts into prepaid pricing')
-	expect(text).toContain('Tracked cost $150')
+	expect(text).toContain('prorates the amount you paid')
+	expect(text).toContain(
+		'monthly or annual term and adds it to your existing credit balance',
+	)
+	expect(text).toContain('Credit usage $2,500')
 	expect(text).toContain('Durable Object duration 2,800,000 GB-s')
 	expect(text).toContain('Customer code CPU 75,000,000 CPU-ms')
 	expect(text).toContain('Outbound fetches 20,000,000')

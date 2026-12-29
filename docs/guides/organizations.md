@@ -24,9 +24,8 @@ members and teams. Each connection and resource belongs to one org.
   [Automation identity](#automation-runs-as-the-person-who-turned-it-on),
   [execute limits](#execute-limits-one-org-wide-pool), or
   [connect one client to two orgs](#connect-one-client-to-two-orgs).
-- **Manage billing:** [Free org limits](#free-team-org-limits),
-  [paid seats](#paid-seats), or
-  [existing subscriptions](#existing-subscriptions).
+- **Manage billing:** [Organization limits](#organization-limits),
+  [seats](#paid-seats), or [existing subscriptions](#existing-subscriptions).
 
 ## Roles
 
@@ -236,11 +235,9 @@ separate.
 
 ## Execute limits: one org-wide pool
 
-Hosted execute draws from the connected org's pool. Free shares one pool. Pro
-orgs with a credit wallet scale the include and funded ceiling with live seats.
-Members and grant-only collaborators both draw from the owning org, but only
-Owner, Admin, and Member seats grow the pool. The brake is 300 calls per minute
-per such member, at least 300 on every plan. Package app visits have
+Hosted execute draws from the connected org's pool. Members and grant-only
+collaborators share it. The rate limit is 300 calls per minute per Owner, Admin
+and Member, with a minimum of 300 on every plan. Package app visits have
 [separate billing](/docs/package-apps#who-pays-for-visits).
 
 ## Connect one client to two orgs
@@ -261,12 +258,13 @@ disagrees with the one picked at consent is refused. Without `?org=`, consent
 picks your only org or asks you to choose. For the CLI, use
 `kody login --org <slug>`.
 
-## Free team org limits
+## Organization limits
 
-Personal and team orgs share the same Free limits. Open **Usage** in the
-organization or call `usageGet` with that org connected to check its limits and
-remaining capacity. See [Credits and usage](./credits-and-usage.md) for monthly
-meters and safety caps.
+Personal and team orgs each get $5 in free credits per UTC calendar month on
+prepaid pricing. Unused allowance does not roll over. Further usage draws from
+the org's wallet. Open **Usage** in the organization or call `usageGet` with
+that org connected to check its limits and remaining capacity. See
+[Credits and usage](./credits-and-usage.md) for monthly meters and safety caps.
 
 | Resource                              |                  Default Free limit |
 | ------------------------------------- | ----------------------------------: |
@@ -284,16 +282,18 @@ meters and safety caps.
 
 ## Paid seats
 
-For Pro orgs with a credit wallet, each live Owner, Admin and Member counts
-toward the execute pool. Billing-only members and outside collaborators do not
-count. [Seat sync](../../packages/worker/src/billing/seat-sync.ts) skips
-increases to the billed quantity and still applies decreases.
+You can create unlimited organizations and invite unlimited members. Prepaid
+pricing has no seat fees. Existing subscriptions have no seat limits.
 
 ## Existing subscriptions
 
+Existing subscriptions continue unless an Owner confirms a switch to prepaid
+pricing. For both monthly and annual subscriptions, Kody prorates the amount
+paid for the unused part of the term and adds it to the existing credit balance.
+
 To manage or cancel an existing subscription, open `/@<slug>/-/billing` or
 request a link with `billingManageLink({ org: 'acme' })` or
-`kody billing manage-link --org acme`. New purchases are closed.
+`kody billing manage-link --org acme`. New subscriptions are closed.
 [`billingCheckoutLink`](../../packages/worker/src/billing/paid-purchases.node.test.ts)
 returns `ok: false`. Share the reason with the person who requested the link.
 

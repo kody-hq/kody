@@ -10,9 +10,10 @@ category: platform
 
 # Runtime and efficiency
 
-Kody meters unique worker-days, rows read and hosted CPU time. See
-[Credits and usage](./credits-and-usage.md) for includes and rates. Reuse stable
-code with different inputs to avoid counting a new worker. Runs on your own
+Kody meters unique worker-days, verified customer code CPU, Durable Object rows
+read (customer and platform) and attributable Durable Object writes. See
+[Credits and usage](./credits-and-usage.md) for pricing. Reuse stable code with
+different inputs to avoid counting a new worker. Runs on your own
 [execution context](./execution-contexts.md) use zero cloud worker units unless
 they fall back.
 
@@ -36,47 +37,21 @@ per UTC day. Identity follows actor, storage context, code, and your modules
 (republishing changes it); Kody deploys do not add a charge. Local runs cost
 zero unless they fall back. `execute` reports `ranOn.workerUnits`.
 
-See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. With an
-eligible Pro wallet, usage past the include draws from prepaid credits. On Free,
-the include is informational. Daily, weekly and monthly safety limits still
-apply. See [Credits and usage](./credits-and-usage.md#when-credits-run-out).
-
-Hosted execute that starts a new worker at or above 80% adds one `warnings`
-notice per workspace per UTC month. Free and plans without a wallet do not get
-it.
+See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. On prepaid
+pricing, usage draws on the organization's $5 monthly credit allowance first,
+then its prepaid credits. Daily, weekly and monthly safety limits still apply.
+See [Credits and usage](./credits-and-usage.md#when-credits-run-out).
 
 ### Usage warnings
 
-Billing contacts get emails at 80% and 100% of each monthly include for unique
-worker-days, rows read and CPU time, even when the wallet is funded. With
-credits available, usage past the include draws from the shared balance and runs
-can continue. The email lists usage, overage rates and the available balance.
-With no credits, runs past the include stop until the monthly reset or a
-positive balance. Plans without a wallet do not get monthly include emails.
-
-For what counts and ways to use less, see
-[Unique worker-days](#unique-worker-days), [CPU time](#cpu-time), and
-[Rows read](#rows-read).
-
-The 80% and 100% usage emails and the execute heads-up are on by default. An
-Owner can turn all of them off for an org (personal or team) in **Organization
-settings**, **Usage warnings**, with `orgUpdate` (`PATCH /v1/orgs`), or from the
-CLI:
-
-```sh
-kody api orgUpdate --params '{"usage_warnings":false}'
-```
-
-Turning them off stops only the warnings. Limits, credits, and the usage page
-(`usageByPackageGet`) are unchanged, and Kody admins still see the crossings.
+Kody shows in-app alerts at 50%, 75% and 100% of the monthly allowance. If you
+use the full allowance and run out of prepaid credits, new runs stop until you
+add credits or the next UTC calendar month starts.
 
 To see what starts the most workers, open **Where it went** on the usage page or
-call `usageByPackageGet`. Each package shows the month's units per meter, even
-inside the include. Packages rank by credits first, then by unique worker-days,
-rows read, and CPU time in that order. Open a package to see its meter totals.
-Open Ad hoc to see which connections started the most Ad hoc workers
-(`adHocConnections`). That list counts unique worker-days (inside and past the
-include) for at most the last 14 days of the month.
+call `usageByPackageGet`. Open a package to see its meter totals. Open Ad hoc to
+see which connections started the most Ad hoc workers (`adHocConnections`). That
+list counts unique worker-days for at most the last 14 days of the month.
 
 ## CPU time
 
@@ -89,12 +64,10 @@ I/O and CPU used by Kody’s platform and capability proxy are excluded. Check
 
 ## Rows read
 
-Storage SQL that examines a lot of rows is allowed. Those rows count toward the
-monthly **Rows read** include, and usage past the include is billed from
-credits, same as unique worker-days. `warning` on the SQL result is set once a
-statement examines at least 1,000,000 rows. One read stops after 1,000,000,000
-rows examined. Narrow with `LIMIT` or `WHERE`. The separate 1,000-row return cap
-only limits how many rows come back in one response.
+Storage SQL charges are based on rows examined. `warning` on the SQL result is
+set once a statement examines at least 1,000,000 rows. One read stops after
+1,000,000,000 rows examined. Narrow with `LIMIT` or `WHERE`. The separate
+1,000-row return cap only limits how many rows come back in one response.
 
 ## Surfaces
 

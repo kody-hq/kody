@@ -356,7 +356,7 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			'With prepaid pricing, the first $5 of tracked cost each UTC calendar month is free. Further usage draws on your organization’s credits.',
+			'Each organization gets $5 in free credits each UTC calendar month. Unused allowance doesn’t roll over. Further usage draws from the prepaid wallet.',
 			prepaidUsageCopy,
 		],
 		learnMore: [

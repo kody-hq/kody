@@ -212,7 +212,7 @@ export const publicOgPages = {
 		imageSubtitle: 'Per organization. No seat fees. Start without a card.',
 		ogTitle: 'Pricing | Kody',
 		ogDescription:
-			'Free up to $5 a month, then credits. Each organization gets $5 of tracked cost per UTC calendar month. Prepaid credits cover further usage. No seat fees.',
+			'Free up to $5 a month, then credits. Each organization gets $5 in free credits per UTC calendar month. Usage costs 5x tracked cost. No seat fees.',
 		path: '/pricing',
 	},
 	faq: {
