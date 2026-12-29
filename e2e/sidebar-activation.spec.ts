@@ -8,9 +8,13 @@ import {
 	waitForClientHydration,
 } from './playwright-utils.ts'
 
-for (const event of ['focus', 'visibilitychange']) {
+for (const { event, width } of [
+	{ event: 'focus', width: 1120 },
+	{ event: 'visibilitychange', width: 1120 },
+	{ event: 'focus', width: 800 },
+]) {
 	test(
-		'idle sidebar holds its layout on ' + event,
+		'idle sidebar holds its layout on ' + event + ' at width ' + width,
 		async ({ page, login, seedE2eUser }, testInfo) => {
 			const user = await seedE2eUser({
 				username: 'pins-' + randomUUID().slice(0, 5),
@@ -29,7 +33,7 @@ for (const event of ['focus', 'visibilitychange']) {
 					.join('\n'),
 			)
 			await login({ ...user, mode: 'login' })
-			await page.setViewportSize({ width: 1120, height: 780 })
+			await page.setViewportSize({ width, height: 780 })
 			const base = '/@' + user.username + '/-/'
 			await page.goto(base + 'jobs')
 			await page.evaluate(
@@ -78,6 +82,15 @@ for (const event of ['focus', 'visibilitychange']) {
 						},
 					)
 				})
+			// The responsive rail can still be transitioning after hydration.
+			await page.evaluate(async () => {
+				await Promise.allSettled(
+					document
+						.getAnimations()
+						.filter((animation) => animation instanceof CSSTransition)
+						.map((animation) => animation.finished),
+				)
+			})
 			const initial = await boxes()
 			const capture = async (name: string) => {
 				await testInfo.attach(name, {

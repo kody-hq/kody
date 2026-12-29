@@ -345,7 +345,7 @@ export function WorkspaceLayout() {
 								},
 							'@media(prefers-reduced-motion:reduce)': {
 								transition: 'none',
-								'& [data-rail-header], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div':
+								'& [data-rail-header], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary, [data-rail-placeholder]), & [data-account-nav] :is(a, summary, [data-rail-placeholder]):hover, & [data-account-nav-heading] button, & > div':
 									{ transition: 'none' },
 							},
 							top: 'var(--desktop-toolbar-height, 0px)',
