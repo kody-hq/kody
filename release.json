@@ -1,15 +1,15 @@
 {
-	"commit": "87fefad8ecf00b5cb9432fb19de0a1a75d888a4d",
-	"tree": "13e6b049230cd5f03183961c366c4ebce519a20a",
-	"recordedAt": "2026-12-29T00:19:59.722Z",
-	"runId": "52414981607",
+	"commit": "853bdc5655e9e1959eada16768d17c697951c80b",
+	"tree": "ce3f01f1893b6a848a7ae2b4f1b378a321a665fd",
+	"recordedAt": "2026-12-29T00:49:51.228Z",
+	"runId": "52419103407",
 	"versions": {
-		"platform": "8e435ff9-612e-4969-b00e-4a20f67c3454",
-		"runtime": "fccfb0a7-29a7-43ad-9425-81de9469a29f",
-		"origin": "6825efc5-b1ab-4518-93a0-407f92a7d9ab"
+		"platform": "d89b0a8f-67d9-4f68-8d32-5dc180f3981b",
+		"runtime": "6c610f05-185c-4139-b7bd-c18ddcdbcca1",
+		"origin": "a90549d8-0ee6-4a02-b0d0-abe7e08c979a"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "9ed87a8fa0934c6dda6fd595e04e5de94f67db5a:0552-oauth-refresh-uncertainty.sql",
+		"packages/worker/migrations": "50464061212f402f3d08acc2a5633ffc3c7d6192:0553-credential-temporary-grants.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
