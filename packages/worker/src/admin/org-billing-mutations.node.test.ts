@@ -6,16 +6,10 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { getCachedUserEntitlement } from '#worker/entitlements/service.ts'
 import {
-	FreeOrgLimitError,
-	MAX_FREE_ORGS_PER_USER,
-} from '#worker/orgs/billing.ts'
-import {
-	freeOrgCapDowngradeGuardSql,
 	grantAdminCreditsToOrg,
 	setAdminOrgCompedSeats,
 	setAdminOrgCreditEligibility,
 	setAdminOrgPlan,
-	writeOrgManualPlan,
 } from './org-billing-mutations.ts'
 
 const adminId = testStableUserIdFromEmail('admin@example.com')

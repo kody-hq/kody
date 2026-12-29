@@ -4,11 +4,9 @@ import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 import {
-	assertCanAcceptFreeOrgOwnership,
 	assertCanOwnAnotherFreeOrg,
 	countLiveFreeOwnedOrgs,
 	countLiveSeats,
-	FreeOrgLimitError,
 	isPaidOrg,
 	listOrgBillingRecipientUserIds,
 	MAX_FREE_ORGS_PER_USER,

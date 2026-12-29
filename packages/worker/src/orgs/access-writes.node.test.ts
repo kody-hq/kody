@@ -12,7 +12,6 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { withAccessEpochWriteGuard } from '#worker/test-support/access-epoch-write-guard.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { FreeOrgLimitError } from './billing.ts'
 import { offboardOrgMember } from './offboarding.ts'
 import {
 	addOrgMember,

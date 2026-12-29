@@ -7,7 +7,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from './provision.ts'
-import { FreeOrgLimitError, countLiveFreeOwnedOrgs } from './billing.ts'
+import { countLiveFreeOwnedOrgs } from './billing.ts'
 
 vi.mock('./billing.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof BillingModule>()

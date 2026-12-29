@@ -193,3 +193,19 @@ test('createOrganization rejects a handle already present in handles', async () 
 			.first<{ count: number }>(),
 	).toEqual({ count: 0 })
 })
+
+test('a person who already owns several free organizations can create another', async () => {
+	const { db } = await createDb()
+	const personId = testStableUserIdFromEmail('many@example.com')
+	for (const slug of ['free-one', 'free-two', 'free-three']) {
+		await seedFreeOwnedOrg(db, { id: slug, slug, ownerId: personId })
+	}
+
+	const result = await createOrganization(db, env, {
+		personId,
+		audit: createTestOrgAuditWriter(),
+		slug: 'free-four',
+		displayName: 'Free Four',
+	})
+	expect(result.ok).toBe(true)
+})
