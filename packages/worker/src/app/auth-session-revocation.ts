@@ -1,9 +1,8 @@
 /**
- * Server-side sign-out for the stateless `kody_session` cookie. Sign-out
- * records the cookie's session id here; `resolveRequestAuth` refuses any copy
- * of it. A row only needs to outlive the longest cookie lifetime: every cookie
- * of that session was issued before sign-out, and a revoked cookie can no
- * longer renew.
+ * Switching accounts ends the active visit while keeping the saved sign-in
+ * available. Sign-out revokes the session family. Visit and picker records
+ * also track replacements so a retry or full sign-out can retire a sign-in
+ * even when the browser missed the response.
  */
 import {
 	clearPreviousAuthCookies,
