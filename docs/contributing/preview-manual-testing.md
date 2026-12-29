@@ -3,7 +3,7 @@
 Test locally with [control-kody](./control-kody.md) first. Use a preview when
 you need deployed behavior, and exercise the changed flow as a signed-in user
 with the data it needs. A health or login smoke test does not replace that proof
-or `pnpm run validate`.
+or CI validation.
 
 - **Need a PR preview?**
   [Request it first](./setup/preview-deploys.md#request-a-pr-preview), then run

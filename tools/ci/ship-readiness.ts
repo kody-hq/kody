@@ -177,6 +177,7 @@ export function reviewState(
 	expected: { head: string; base: string },
 	highRisk: boolean,
 	stampedRun?: string,
+	directApproval?: { login: string; head: string },
 ) {
 	if (
 		pr.state !== 'OPEN' ||
@@ -193,13 +194,25 @@ export function reviewState(
 	)
 		return 'Review still required.'
 	if (highRisk) {
-		const kent = pr.reviews.findLast(
-			(review) =>
-				review.author?.login.toLowerCase() === 'kentcdodds' &&
-				review.state !== 'COMMENTED',
-		)
-		if (kent?.state !== 'APPROVED' || kent.commit?.oid !== expected.head)
-			return 'Kent needs to approve this head.'
+		const approved = ['kentcdodds', 'tannerlinsley'].some((login) => {
+			const latest = pr.reviews.findLast(
+				(review) =>
+					review.author?.login.toLowerCase() === login &&
+					(!review.commit?.oid || review.commit.oid === expected.head) &&
+					review.state !== 'COMMENTED',
+			)
+			// A direct instruction has no timestamp. A withdrawal on this head
+			// stands until a fresh review approves it.
+			if (latest)
+				return (
+					latest.state === 'APPROVED' && latest.commit?.oid === expected.head
+				)
+			return (
+				directApproval?.login.toLowerCase() === login &&
+				directApproval.head === expected.head
+			)
+		})
+		if (!approved) return 'Tanner or Kent needs to approve this head.'
 	}
 	const outstanding = pr.statusCheckRollup.filter((check) =>
 		check.status
@@ -221,7 +234,11 @@ export function reviewState(
 	return null
 }
 
-export async function checkReadiness(pr: number, highRisk: boolean) {
+export async function checkReadiness(
+	pr: number,
+	highRisk: boolean,
+	approvedHead?: string,
+) {
 	const cwd = process.cwd()
 	const git = (path: string, ...args: Array<string>) =>
 		execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim()
@@ -234,13 +251,26 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		reason,
 		...inputs,
 	})
+	const directApproval =
+		highRisk && approvedHead
+			? {
+					login: (await github<{ login: string }>('user')).login,
+					head: approvedHead,
+				}
+			: undefined
 	const before = await pull(pr)
 	// The advertised run is only a candidate. Recheck against the trusted
 	// exact-tree stamp, passing gate and release archive before returning ready.
 	const candidate = before.statusCheckRollup.find(
 		(check) => check.context === stampContext && check.state === 'SUCCESS',
 	)?.targetUrl
-	const reason = reviewState(before, inputs, highRisk, candidate)
+	const reason = reviewState(
+		before,
+		inputs,
+		highRisk,
+		candidate,
+		directApproval,
+	)
 	if (reason) return blocked(reason)
 	using temporary = mkdtempDisposableSync(join(tmpdir(), 'kody-readiness-'))
 	const directory = join(temporary.path, 'source')
@@ -287,7 +317,13 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	const [after, freeze] = await Promise.all([pull(pr), frozen()])
 	assertCurrent(cwd, inputs)
 	if (freeze) return blocked('Production merges are frozen.')
-	const changed = reviewState(after, inputs, highRisk, stamp.runUrl)
+	const changed = reviewState(
+		after,
+		inputs,
+		highRisk,
+		stamp.runUrl,
+		directApproval,
+	)
 	if (changed) return blocked(changed)
 	return {
 		state: 'Ready to ship' as const,

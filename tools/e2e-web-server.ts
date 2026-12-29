@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isRetryableD1LockMessage } from '@kody-internal/shared/d1-retry.ts'
 import { startCloudflareMock } from '#worker/test-support/cloudflare-mock-server.ts'
@@ -240,6 +240,12 @@ async function startE2eWebServer() {
 	// The mock state file and spec helpers derive the persist dir from it.
 	process.env.PLAYWRIGHT_PORT = port
 	const persistTo = e2ePersistPathForPort(port)
+	// Keep concurrent worktrees out of Miniflare's global registry. Child
+	// processes change directories, so they must share an absolute path.
+	process.env.CLOUDFLARE_DEV_REGISTRY_PATH ||= resolve(
+		persistTo,
+		'dev-registry',
+	)
 
 	runSetup(process.execPath, ['tools/prepare-e2e-env.ts'])
 	const migrate = runE2eMigrateWithLockRetry({

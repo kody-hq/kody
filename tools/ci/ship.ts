@@ -23,6 +23,7 @@ async function main() {
 			id: { type: 'string' },
 			pr: { type: 'string' },
 			risk: { type: 'string' },
+			'approved-head': { type: 'string' },
 			at: { type: 'string' },
 			target: { type: 'string' },
 			page: { type: 'string' },
@@ -104,7 +105,11 @@ async function main() {
 		}
 		let keep = false
 		try {
-			const result = await checkReadiness(pr, values.risk === 'high')
+			const result = await checkReadiness(
+				pr,
+				values.risk === 'high',
+				values['approved-head'],
+			)
 			if (result.state === 'Ready to ship') {
 				if (expires && Date.now() >= expires)
 					throw new Error('The reservation expired. Recheck before merging.')
