@@ -535,6 +535,7 @@ function RoomSettings({ editor, orgSlug, layout, save, close }: EditorProps) {
 	const placement = (
 		<Stack gap="sm">
 			<RoomPlacement
+				disabled={task.pending}
 				sections={layout.sections}
 				teamNames={layout.teamNames}
 				section={section}

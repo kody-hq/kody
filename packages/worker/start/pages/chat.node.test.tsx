@@ -1974,11 +1974,11 @@ test('a new leading section gets the correct manual badge window on the same ref
 		vi.unstubAllGlobals()
 	})
 	const requests: Array<Array<string>> = []
-	const read = async (order: Array<string>) => {
+	const read = async (order: Array<string>, current = fresh) => {
 		requests.push(order)
-		const targets = new Set(workspaceBadgeRooms(rooms, order, fresh))
+		const targets = new Set(workspaceBadgeRooms(rooms, order, current))
 		return {
-			layout: fresh,
+			layout: current,
 			rooms: rooms.map((room) => ({
 				...room,
 				unreadCount: targets.has(room) ? 1 : undefined,
@@ -1994,6 +1994,23 @@ test('a new leading section gets the correct manual badge window on the same ref
 	requests.length = 0
 	await readWorkspaceBadges(cache, 'studio', read)
 	expect(requests).toHaveLength(1)
+
+	// Two admins reorder the sections during the same refresh.
+	requests.length = 0
+	const movedAgain = await readWorkspaceBadges(cache, 'studio', (order) =>
+		read(order, requests.length === 0 ? layout : fresh),
+	)
+	expect(requests.map((ids) => ids[0])).toEqual(['69', '34', '69'])
+	expect(movedAgain.rooms.at(-1)?.unreadCount).toBe(1)
+
+	// A constantly changing directory must still finish and return the latest view.
+	requests.length = 0
+	const changing = await readWorkspaceBadges(cache, 'studio', (order) => {
+		expect(requests.length).toBeLessThan(3)
+		return read(order, requests.length % 2 === 0 ? layout : fresh)
+	})
+	expect(changing.layout).toBe(layout)
+	expect(requests).toHaveLength(3)
 })
 
 test('fallback selection can read the latest move when storage refuses writes', () => {

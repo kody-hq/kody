@@ -9,7 +9,12 @@ import {
 } from './page-settle.ts'
 import { findAxeViolations } from './ui-verify/checks.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	expect,
+	test,
+	waitForClientHydration,
+	type Route,
+} from './playwright-utils.ts'
 
 // Only simulated media. The test must never request the developer's real devices.
 test.use({
@@ -1651,6 +1656,33 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 		page.getByRole('button', { name, exact: true })
 	const dialogButton = (name: string) =>
 		dialog.getByRole('button', { name, exact: true })
+	async function whileSaving(
+		label: string,
+		field: string,
+		check: () => Promise<void>,
+	) {
+		let release!: () => void
+		const pending = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let started = false
+		const hold = async (route: Route) => {
+			if (route.request().postData()?.includes(field)) {
+				started = true
+				await pending
+			}
+			return route.fallback()
+		}
+		await page.route('**/_serverFn/**', hold)
+		try {
+			await dialogButton(label).click()
+			await expect.poll(() => started).toBe(true)
+			await check()
+		} finally {
+			release()
+			await page.unroute('**/_serverFn/**', hold)
+		}
+	}
 	await button('Create section').click()
 	await dialog.getByLabel('Section name').fill('Engineering')
 	await dialogButton('Permissions').click()
@@ -1683,10 +1715,15 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	await expect(retry).toHaveCount(0)
 	await button('Create room in Engineering').click()
 	await dialog.getByLabel('Room name').fill('Builds')
-	await expect(
-		dialog.getByLabel('Sync permissions with this section'),
-	).toBeChecked()
-	await dialogButton('Create room').click()
+	const sync = dialog.getByLabel('Sync permissions with this section')
+	await expect(sync).toBeChecked()
+	await whileSaving('Create room', 'placement', async () => {
+		await expect(dialog.getByLabel('Room name')).toBeDisabled()
+		await expect(
+			dialog.getByRole('combobox', { name: 'Section' }),
+		).toBeDisabled()
+		await expect(sync).toBeDisabled()
+	})
 	await expect(page).toHaveURL(/\?room=/)
 	await expect(
 		nav.getByRole('button', { name: 'Builds', exact: true }),
@@ -1725,7 +1762,10 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	await dialogButton('Cancel').click()
 	await row.dragTo(headings.last())
 	await expect(dialog).toContainText('Move to Design?')
-	await dialogButton('Move room').click()
+	await whileSaving('Move room', 'placement', async () => {
+		await expect(sync).toBeDisabled()
+		await expect(sync).toBeChecked()
+	})
 	const design = nav
 		.locator('[data-chat-section]')
 		.filter({ has: page.getByRole('heading', { name: 'Design', exact: true }) })
@@ -1747,15 +1787,38 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	await page.getByRole('menuitem', { name: 'Room settings' }).click()
 	await dialogButton('Permissions').click()
 	await dialogButton('Add access').click()
-	await dialog
-		.getByRole('textbox', { name: 'Username', exact: true })
-		.fill(peer.username!)
-	await dialog
-		.getByRole('combobox', { name: 'Access', exact: true })
-		.selectOption('custom')
+	const guest = dialog.getByRole('textbox', { name: 'Username', exact: true })
+	const access = dialog.getByRole('combobox', { name: 'Access', exact: true })
+	const expires = dialog.getByRole('combobox', { name: 'Expires', exact: true })
+	await guest.fill(peer.username!)
+	await access.selectOption('custom')
+	await expires.selectOption('30')
 	await dialog.getByLabel('Post top-level messages.').uncheck()
 	await dialog.getByLabel('Read room details and message history.').uncheck()
 	await expect(dialog.getByText(/need access to room history/)).toBeVisible()
+	// A background permissions read must not replace the open form with an error.
+	const permissionsRequest = (url: URL) =>
+		url.pathname.startsWith('/_serverFn/') &&
+		url.search.includes(slug) &&
+		url.search.includes('roomId') &&
+		!url.search.includes('focus')
+	await page.route(permissionsRequest, (route) => route.abort('failed'))
+	try {
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+		await expect(dialogButton('Try again')).toBeVisible()
+		await expect(dialog.getByRole('alert')).toContainText(
+			'Couldn’t refresh permissions.',
+		)
+		await expect(guest).toHaveValue(peer.username!)
+	} finally {
+		await page.unroute(permissionsRequest)
+	}
+	await dialogButton('Try again').click()
+	await expect(dialog.getByRole('alert')).toHaveCount(0)
+	await expect(guest).toHaveValue(peer.username!)
+	await expect(access).toHaveValue('custom')
+	await expect(expires).toHaveValue('30')
+	await expect(dialog.getByLabel('Post top-level messages.')).not.toBeChecked()
 	await page.keyboard.press('Escape')
 	await page
 		.getByRole('alertdialog')
@@ -1768,34 +1831,14 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	expect(await findAxeViolations(page, { include: '[role="dialog"]' })).toEqual(
 		[],
 	)
-	let release!: () => void
-	const holdGrant = new Promise<void>((resolve) => {
-		release = resolve
-	})
-	let savingGrant = false
-	await page.route('**/_serverFn/**', async (route) => {
-		if (route.request().postData()?.includes(peer.username!)) {
-			savingGrant = true
-			await holdGrant
-		}
-		return route.fallback()
-	})
-	try {
-		await dialogButton('Grant access').click()
-		await expect.poll(() => savingGrant).toBe(true)
-		await expect(
-			dialog.getByRole('combobox', { name: 'Access', exact: true }),
-		).toBeDisabled()
-		await expect(
-			dialog.getByRole('combobox', { name: 'Expires' }),
-		).toBeDisabled()
+	await whileSaving('Grant access', peer.username!, async () => {
+		await expect(access).toBeDisabled()
+		await expect(expires).toBeDisabled()
 		await expect(dialog.getByLabel('Post top-level messages.')).toBeDisabled()
 		await page.keyboard.press('Escape')
 		await expect(dialogButton('Close settings')).toBeDisabled()
 		await expect(page.getByRole('alertdialog')).toHaveCount(0)
-	} finally {
-		release()
-	}
+	})
 	await expect(dialog.getByText('@' + peer.username)).toBeVisible()
 
 	await dialogButton('Edit access for @' + peer.username).click()

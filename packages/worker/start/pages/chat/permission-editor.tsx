@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { isNotFound, isRedirect } from '@tanstack/react-router'
 import {
 	grantPresets,
 	permissionsForGrantPreset,
@@ -10,6 +11,7 @@ import {
 	type ChatRoomPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import { chatPermissionDescriptions } from '#universal/chat-permissions.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import type {
 	ChatAccessLevel,
 	ChatSection,
@@ -21,6 +23,7 @@ import { getChatPermissions } from '#start/server/chat-settings'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { createPageQuery } from '../../page-query.ts'
 import { useMatchedPageScope } from '../../use-matched-page-scope.ts'
+import { Alert } from '../../components/alert.tsx'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { Field } from '../../components/field.tsx'
@@ -52,17 +55,43 @@ function PermissionData({
 }) {
 	const { actorKey } = useMatchedPageScope()
 	const query = useQuery(permissionsQuery(actorKey, { orgSlug, roomId }))
-	if (query.isError)
+	const retry = (
+		<Button
+			variant="secondary"
+			pending={query.isFetching}
+			onClick={() => void query.refetch()}
+		>
+			Try again
+		</Button>
+	)
+	// A temporary refresh failure can keep the draft. A confirmed loss of
+	// access must stop showing the cached roster.
+	if (
+		query.isLoadingError ||
+		isPermissionDeniedError(query.error) ||
+		isNotFound(query.error) ||
+		isRedirect(query.error)
+	)
 		return (
 			<Stack>
 				<ChatError message="Couldn’t load permissions. Check your access and try again." />
-				<Button variant="secondary" onClick={() => void query.refetch()}>
-					Try again
-				</Button>
+				{retry}
 			</Stack>
 		)
 	if (!query.data) return <LoadingIndicator label="Loading permissions" />
-	return children(query.data, () => query.refetch())
+	return (
+		<Stack gap="sm">
+			{query.isRefetchError ? (
+				<Alert tone="warning" role="alert">
+					<Inline justify="between">
+						<span>Couldn’t refresh permissions. Access may have changed.</span>
+						{retry}
+					</Inline>
+				</Alert>
+			) : null}
+			{children(query.data, () => query.refetch())}
+		</Stack>
+	)
 }
 
 // Keep related controls together for both the custom editor and the

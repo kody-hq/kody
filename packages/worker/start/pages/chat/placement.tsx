@@ -75,6 +75,7 @@ export function RoomPlacement({
 	choose,
 	sync,
 	creating,
+	disabled,
 }: {
 	sections: Array<ChatSection>
 	teamNames?: Record<string, string>
@@ -83,12 +84,14 @@ export function RoomPlacement({
 	choose?: (value?: ChatSection) => void
 	sync: (value: boolean) => void
 	creating?: boolean
+	disabled: boolean
 }) {
 	return (
 		<Stack gap="sm">
 			{choose ? (
 				<Field label="Section">
 					<Select
+						disabled={disabled}
 						value={section?.id ?? ''}
 						onChange={(e) => {
 							const next = sections.find(
@@ -112,6 +115,7 @@ export function RoomPlacement({
 					<label>
 						<Inline as="span" gap="sm" wrap={false}>
 							<Checkbox
+								disabled={disabled}
 								checked={synced}
 								onChange={(e) => sync(e.currentTarget.checked)}
 							/>

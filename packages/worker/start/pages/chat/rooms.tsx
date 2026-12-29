@@ -652,6 +652,7 @@ export function RoomDialog({
 				<Field label={direct ? 'Username' : 'Room name'}>
 					<Input
 						required
+						disabled={task.pending}
 						autoComplete="off"
 						value={name}
 						maxLength={direct ? 64 : 80}
@@ -661,6 +662,7 @@ export function RoomDialog({
 				</Field>
 				{!direct && sections?.length ? (
 					<RoomPlacement
+						disabled={task.pending}
 						teamNames={teamNames}
 						sections={sections}
 						section={section}

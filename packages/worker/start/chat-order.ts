@@ -68,10 +68,9 @@ function badgeIds({ rooms, layout }: Directory, order: Array<string>) {
 	return workspaceBadgeRooms(rooms, order, layout).map((room) => room.id)
 }
 
-/** The server ranks the bounded hint against the latest directory. When a
- * section moved, it may need a different slice of this person's manual order.
- * Correct a changed set once, without retrying missing counts or reordering
- * reads that already cover the same rooms. */
+/** The server ranks our hint against the latest directory. A second move
+ * can overtake the first correction. Allow two corrections, then leave any
+ * further churn to the next poll so a busy workspace can't block a refresh. */
 export async function readWorkspaceBadges<T extends Directory>(
 	cache: ChatCache,
 	workspace: string,
@@ -79,12 +78,17 @@ export async function readWorkspaceBadges<T extends Directory>(
 ) {
 	const saved = savedOrder(cache, workspace)
 	const cached = cache.client.getQueryData<Directory>(cache.queryKey)
-	const hint = cached
+	let hint = cached
 		? badgeIds(cached, saved)
 		: saved.slice(0, workspaceBadgeLimit)
-	const fresh = await read(hint)
-	if (fresh.rooms.length <= workspaceBadgeLimit) return fresh
-	const requested = new Set(badgeIds(fresh, hint))
-	const visible = badgeIds(fresh, savedOrder(cache, workspace))
-	return visible.some((id) => !requested.has(id)) ? read(visible) : fresh
+	let fresh = await read(hint)
+	for (let correction = 0; correction < 2; correction++) {
+		if (fresh.rooms.length <= workspaceBadgeLimit) break
+		const requested = new Set(badgeIds(fresh, hint))
+		const visible = badgeIds(fresh, savedOrder(cache, workspace))
+		if (visible.every((id) => requested.has(id))) break
+		hint = visible
+		fresh = await read(hint)
+	}
+	return fresh
 }
