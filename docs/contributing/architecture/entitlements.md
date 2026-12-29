@@ -844,12 +844,13 @@ caches usage and flag decisions separately for one minute.
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
   Tracked cost prices worker-compute days, Dynamic Worker CPU, Durable Object
   duration and rows read at Cloudflare list rates.
-- **Internal costs:** Admin Insights reports Durable Object writes separately at
-  $1 per million rows. The estimate covers SQL cursor writes including indexes,
+- **Write attribution:** Admin Insights reports Durable Object writes at $1 per
+  million rows. The estimate covers SQL cursor writes including indexes,
   successful key changes and alarm operations. A bulk reset counts once. Session
   objects wait for verified ownership. Preview buckets, preview deployments,
-  global objects and implicit runtime writes are excluded. Writes consume
-  neither wallet funds nor allowance or safety cap capacity.
+  global objects and implicit runtime writes are excluded. Usage pricing counts
+  attributable writes at 5x list price before analytics sampling. Exclude the
+  counter's own bookkeeping to prevent recursive charges.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and

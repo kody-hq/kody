@@ -1,4 +1,5 @@
 import { signupDays, activationWeeks } from './admin-activation-weeks.ts'
+import { writeUsdPerMillion } from '#universal/tracked-pricing.ts'
 import { cloudflareSnapshot } from './admin-insights-cloudflare-snapshot.ts'
 import { cachified } from '@epic-web/cachified'
 import {
@@ -574,9 +575,9 @@ export function buildUsageMonths(
 		if (!entry || !isInsightsMetric(row.metric)) continue
 		entry.events[row.metric] += Number(row.events)
 		if (row.metric === 'durable_object_rows_written') {
-			// SQLite Durable Object writes cost $1 per million rows at list price.
 			entry.estimatedWriteCostUsd =
-				entry.events.durable_object_rows_written / 1_000_000
+				(entry.events.durable_object_rows_written * writeUsdPerMillion) /
+				1_000_000
 		}
 		entry.errorCount += Number(row.errors)
 	}

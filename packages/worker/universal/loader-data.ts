@@ -954,7 +954,7 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
-	/** Internal estimate at list price, excluded from customer charges. */
+	/** Sampled estimate at list price before the usage credit multiplier. */
 	estimatedWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number

@@ -209,7 +209,7 @@ export type MonthlySafetyCapRollupRow = {
 
 export type MonthlySafetyCapUsage = Record<MonthlySafetyCapMeter, number>
 
-const cloudflareRowsReadUsdPerMillion = 0.001
+export const cloudflareRowsReadUsdPerMillion = 0.001
 
 function nonNegative(value: number | null | undefined): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
