@@ -3946,13 +3946,13 @@ export type AccountUsageStoryData = {
  */
 
 /**
- * Credits section of `/account/usage`. Without a wallet (Free, retired
- * Standard/Pro, gift/referral overlays, manual grants) it is only the
- * switch-to-Pro prompt: no balance, no purchase UI.
+ * Free organizations can hold prepaid credit without a Pro wallet.
  */
 export type AccountUsageCredits =
 	| {
 			eligible: false
+			/** Prepaid and other credit, separate from the monthly allowance. */
+			balanceMicroUsd?: number
 			/** Checkout for the purchasable Pro is configured. */
 			canSwitchToPro: boolean
 			billingHref: string
@@ -4143,6 +4143,12 @@ export type AccountUsageComputeOverage = {
 	creditsCostMicroUsd: number
 }
 
+export type CreditBalances = {
+	allowanceCents: number
+	remainingCents: number
+	prepaidMicroUsd: number
+}
+
 export type AccountUsageLoaderData = AccountUsageStoryData & {
 	ok: true
 	plan: AdminPlanName
@@ -4163,6 +4169,8 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	whereItWent?: CreditAttributionBreakdown
 	/** Null for operator plans, which have no credits story. */
 	credits: AccountUsageCredits | null
+	/** Present when usage billing can report the current included balance. */
+	creditBalances?: CreditBalances
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
 	notice?: string
 	error?: string

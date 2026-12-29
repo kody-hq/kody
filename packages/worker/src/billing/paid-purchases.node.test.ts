@@ -123,6 +123,9 @@ test('legacy subscription purchases still require switching to usage billing', (
 test('configured Pro prices do not reopen checkout from the usage page', async () => {
 	const { credits } = await loadAccountUsageCredits({
 		env: {
+			APP_DB: {
+				prepare: () => ({ bind: () => ({ first: async () => null }) }),
+			},
 			STRIPE_SECRET_KEY: 'sk_test_usage',
 			STRIPE_PRO_PRICE_ID: 'price_test',
 		} as unknown as Env,
@@ -135,6 +138,7 @@ test('configured Pro prices do not reopen checkout from the usage page', async (
 		billingHref: '/billing',
 	})
 	expect(credits?.canSwitchToPro).toBe(false)
+	expect(credits?.balanceMicroUsd).toBe(0)
 })
 
 test('Free carries the purchasable Pro limits and nothing upgrades', () => {

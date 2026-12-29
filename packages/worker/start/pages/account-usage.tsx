@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { allowanceCopy, creditLimitCopy } from './usage-credit-copy.ts'
+import { UsageCreditBalances } from './usage-credit-balances.tsx'
 import {
 	loadUsageAttribution,
 	loadUsageLimits,
@@ -499,12 +499,13 @@ export function AccountUsagePage({
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
-						{renderActivityStrip(usage.activity, {
-							note:
-								usage.plan === 'free'
-									? `${allowanceCopy} ${creditLimitCopy}`
-									: undefined,
-						})}
+						{usageBilling ? (
+							<UsageCreditBalances
+								balances={usage.creditBalances}
+								prepaidMicroUsd={usage.credits?.balanceMicroUsd ?? 0}
+							/>
+						) : null}
+						{renderActivityStrip(usage.activity)}
 					</AccountManagementPanel>
 					{renderCreditsAlarm(usage.creditsAlarm, { showAction: true })}
 					{renderIncludedComputePanel({

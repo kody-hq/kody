@@ -231,6 +231,9 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 	)
 	expect(text).toContain('Activity this month')
 	expect(text).toContain('Code executions')
+	expect(text).toContain('Included credit this month')
+	expect(text).toContain('Pending launch')
+	expect(text).toMatch(/Purchased and other credit\s+\$0\.00/)
 	expect(text).toContain('Free up to $10 a month for new organizations')
 	expect(text).toContain('organizations that existed at launch get $15 a month')
 	expect(text).toContain('expire at the end of each UTC month')
@@ -245,6 +248,32 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 	expect(html.indexOf('Activity this month')).toBeLessThan(
 		html.indexOf('Behind the scenes'),
 	)
+})
+
+test('Free usage shows prepaid credit before launch and uses both live balances once metered', async () => {
+	const usage = usagePage({ plan: 'free', computeOverage: overage({}) })
+	usage.credits = {
+		eligible: false,
+		canSwitchToPro: false,
+		billingHref: '/billing',
+		balanceMicroUsd: 12_345_678,
+	}
+	const pending = await renderUsagePage(usage)
+	expect(pending.text).toMatch(/Purchased and other credit\s+\$12\.34/)
+	expect(pending.text).toContain('Pending launch')
+	const live = await renderUsagePage({
+		...usage,
+		creditBalances: {
+			allowanceCents: 1500,
+			remainingCents: 307,
+			prepaidMicroUsd: 0,
+		},
+	})
+	expect(live.text).toContain('$3.07 of $15.00 remaining')
+	expect(live.text).toMatch(/Purchased and other credit\s+\$0\.00/)
+	expect(live.text).not.toContain('Pending launch')
+	expect(live.text).not.toContain('once usage billing is active')
+	expect(live.text).not.toContain('$12.34')
 })
 
 test('Pro usage page past include matches credits: capped bar, dollars on credits, no alarm', async () => {

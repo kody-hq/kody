@@ -191,6 +191,7 @@ test('loadAccountUsageData returns plan rows and authoritative UserMeter daily c
 		userId: 7,
 		email: 'usage@example.com',
 		plan: 'free',
+		creditBalanceMicroUsd: 12_340_000,
 		packageCount: 2,
 	})
 	expect(baseline.data).toMatchObject({
@@ -200,6 +201,12 @@ test('loadAccountUsageData returns plan rows and authoritative UserMeter daily c
 		stripePlan: null,
 		today: '2026-07-25',
 	})
+	expect(baseline.creditWalletQueries).toBe(1)
+	expect(baseline.data?.credits).toMatchObject({
+		eligible: false,
+		balanceMicroUsd: 12_340_000,
+	})
+	expect(baseline.data?.creditBalances).toBeUndefined()
 	expect(baseline.row('saved_packages')?.current).toBe(2)
 	expect(baseline.row('concurrent_workflows')?.current).toBe(0)
 	expect(baseline.data?.computeOverage.creditsStatus).toBe('within_include')

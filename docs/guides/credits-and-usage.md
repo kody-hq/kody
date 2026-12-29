@@ -20,12 +20,16 @@ for your organization. Usage is free up to
 $10 a month in credits for new organizations.
 As a thank you to early adopters, organizations that existed at launch get
 $15
-in credits every UTC month. Unused monthly credits expire at month end.
+in credits every UTC month.
+
+**Usage** shows included credit and purchased or other credit separately. Usage
+spends included credit first. At the start of each UTC month, included credit
+resets to the full allowance. Unused included credit expires. The reset leaves
+purchased and other credit balances untouched.
 
 Usage consumes credits at 5x tracked cost, including attributable Durable Object
 writes. For example, $2 of tracked cost uses $10 in credits. After the
-allowance, usage draws from the organization's prepaid balance. Unused prepaid
-credits carry forward.
+allowance, usage draws from purchased or other credit.
 
 Usage stops when credits run out. The $2,500 usage cap per organization per UTC
 month counts the allowance and all prepaid credits used, including manual

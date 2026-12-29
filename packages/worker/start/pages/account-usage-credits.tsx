@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { allowanceCopy } from './usage-credit-copy.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -827,7 +826,7 @@ export function AccountUsageCreditsSection(
 			<AccountManagementPanel
 				id={creditsSectionId}
 				title="Credits"
-				description={`${allowanceCopy} Add prepaid credits to keep going after the allowance runs out.`}
+				description="Add prepaid credits to keep going after your included credit runs out."
 			>
 				{renderMessage()}
 				{renderLedgerLink('Buy prepaid credits or manage auto-refill')}
