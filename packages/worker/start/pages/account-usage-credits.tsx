@@ -415,7 +415,12 @@ export function AccountUsageCreditsSection(
 		credits: Extract<AccountUsageCredits, { eligible: false }>,
 	) {
 		if (!credits.canSwitchToPro) {
-			return renderLedgerLink('See your balance and credit history')
+			return (
+				<AccountManagementPanel id={creditsSectionId} title="Credits">
+					<TextLink href={credits.billingHref}>Go to billing</TextLink>
+					{renderLedgerLink('See your balance and credit history')}
+				</AccountManagementPanel>
+			)
 		}
 		return (
 			<AccountManagementPanel
@@ -697,7 +702,7 @@ export function AccountUsageCreditsSection(
 
 				{credits.canBuyCredits
 					? renderPurchase(credits, settings)
-					: credits.canSwitchToPro
+					: !credits.configured || credits.canSwitchToPro
 						? renderPurchaseUnavailable(credits)
 						: null}
 
