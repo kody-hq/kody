@@ -283,6 +283,17 @@ export async function openSealedToken(
 ): Promise<{ value: string; mintedWith: Array<SealedTokenMinter> }> {
 	const payload = await openSealedPayload(input, refuse)
 	const host = input.requestHost.toLowerCase()
+	// Signing-client approvals follow an exchange, but the assertion itself
+	// is scoped to the exact host selected by sign().
+	if (
+		payload.src === 'jwt-sign' &&
+		payload.aud &&
+		!payload.aud.includes(host)
+	) {
+		refuse(
+			`This signed JWT may only be sent to ${payload.aud.join(', ')}. Select the intended host when signing.`,
+		)
+	}
 	if (
 		!payload.domains.some(
 			(domain) =>
