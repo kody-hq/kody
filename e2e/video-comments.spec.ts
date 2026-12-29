@@ -47,7 +47,7 @@ test('video comments persist and seek from the scrubber and discussion list', as
 	await expect(
 		shortcuts.getByRole('heading', { name: 'Global', exact: true }),
 	).toBeVisible()
-	await expect(shortcuts.getByText('Go to overview')).toBeVisible()
+	await expect(shortcuts.getByText('Go to home')).toBeVisible()
 	await expect(shortcuts.locator('details summary').first()).toContainText(
 		'Video and audio player',
 	)

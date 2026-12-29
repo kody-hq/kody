@@ -15,7 +15,7 @@ import { useMutation } from '@tanstack/react-query'
 import {
 	orgBillingPath,
 	orgIdentity,
-	orgOverviewPath,
+	workspaceStartPath,
 } from '#universal/org-pages.ts'
 import { adminGrantDiffersFromSubscription } from '#universal/account-plan-display.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -410,7 +410,7 @@ export function AccountBillingPage({
 							) : null}
 							<TextLink
 								tone="muted"
-								href={billing.usageHref ?? orgOverviewPath(billing.org.slug)}
+								href={billing.usageHref ?? workspaceStartPath(billing.org.slug)}
 							>
 								View usage
 							</TextLink>
@@ -763,7 +763,7 @@ export function AccountBillingPage({
 					href={
 						payload.org.personal
 							? '/account'
-							: orgOverviewPath(payload.org.slug)
+							: workspaceStartPath(payload.org.slug)
 					}
 				>
 					{payload.org.personal ? 'Back to account' : `Back to ${orgName}`}

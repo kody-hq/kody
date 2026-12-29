@@ -165,7 +165,7 @@ raises in the PR.
 ### Client: what a click waits for
 
 ```bash
-pnpm run app-perf nav /@<slug>/-/overview /@<slug>/-/repositories /@<slug>/-/credentials
+pnpm run app-perf nav /@<slug>/-/home /@<slug>/-/repositories /@<slug>/-/credentials
 ```
 
 Hovers then clicks each next path in Chromium, listing hover requests, click
@@ -191,7 +191,7 @@ Hard reload with the same marker on both builds (HTTP cache off, session kept;
 server may be warm, so match fixtures and viewport):
 
 ```bash
-pnpm run app-perf reload /@<slug>/-/overview --ready='[data-testid="workspace-dashboard"]' --samples=5
+pnpm run app-perf reload /@<slug>/-/home --ready='[data-testid="workspace-dashboard"]' --samples=5
 ```
 
 ### Bundles: what every page downloads
