@@ -11,15 +11,14 @@
  * That request is refused with a message that points at `execute --local`,
  * which bundles on the caller's machine.
  *
- * With the `execute-warm-bundler-pool` flag on for the org, a build tries a
- * small per-org pool of instances first, because a new instance pays the
- * bundler's start-up on its first build and most execute source is new. A
- * pool instance admits a build only while its isolate runs no other build,
- * and stays busy until that build has settled, however long that takes. A
- * build falls back to the instance named for its source if all slots are busy
- * or a pool call resets, fails before returning an outcome, or returns an
- * invalid reply. A pool call deadline or an accepted build's error is returned
- * to the caller without falling back.
+ * A build tries a small per-org pool of instances first, because a new
+ * instance pays the bundler's start-up on its first build and most execute
+ * source is new. A pool instance admits a build only while its isolate runs
+ * no other build, and stays busy until that build has settled, however long
+ * that takes. A build falls back to the instance named for its source if all
+ * slots are busy or a pool call resets, fails before returning an outcome, or
+ * returns an invalid reply. A pool call deadline or an accepted build's error
+ * is returned to the caller without falling back.
  */
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import {
@@ -35,8 +34,6 @@ import {
 	McpCallerError,
 } from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
-import { executeWarmBundlerPoolFlagKey } from '#universal/feature-flags/registry.ts'
-import { isOrgRoutingFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import {
 	collectLiteralImportSpecifiers,
@@ -141,9 +138,7 @@ export async function buildExecuteModuleBundle(input: {
 		sourceFiles: input.sourceFiles,
 		request: input.request,
 	}
-	let outcome = (await executeWarmBundlerPoolEnabled(input.env, ownerId))
-		? await buildOnExecuteBundlePool(input.env, ownerId, request)
-		: null
+	let outcome = await buildOnExecuteBundlePool(input.env, ownerId, request)
 	if (outcome === null) {
 		// One org-namespaced instance per source keeps the build out of the
 		// calling isolate, and a repeat of the same module reaches the instance
@@ -290,54 +285,6 @@ async function isolatedExecuteBundleInstanceName(
  * is small because each instance is an isolate kept in memory.
  */
 export const executeBundlePoolSize = 2
-
-const poolFlagTtlMs = 30_000
-const poolFlagReadTimeoutMs = 2_000
-const poolFlagCacheLimit = 2_000
-const poolFlagCache = new Map<string, { enabled: boolean; expiresAt: number }>()
-
-/**
- * Whether this org's builds try the pool. Each isolate caches settled answers
- * for 30 seconds unless evicted; concurrent misses can read separately. An
- * off result, a failed read, or a read that exceeds `poolFlagReadTimeoutMs`
- * routes builds to the instance named for their source. A global row that is
- * off turns the pool off for every org.
- */
-async function executeWarmBundlerPoolEnabled(env: Env, ownerId: OwnerId) {
-	const now = Date.now()
-	const cached = poolFlagCache.get(ownerId)
-	if (cached && now < cached.expiresAt) return cached.enabled
-	let enabled = false
-	const db = env.APP_DB
-	if (db) {
-		try {
-			enabled = await withDeadline(
-				{
-					label: 'd1.execute_warm_bundler_pool_flag',
-					timeoutMs: poolFlagReadTimeoutMs,
-				},
-				() =>
-					isOrgRoutingFeatureEnabled(
-						db,
-						executeWarmBundlerPoolFlagKey,
-						ownerId,
-					),
-			)
-		} catch (error) {
-			// A database created without migrations (a test or preview database)
-			// has no flags; that is not a failed read.
-			if (!getErrorMessage(error).includes('no such table: feature_flag')) {
-				console.warn('execute-warm-bundler-pool-flag-read-failed', error)
-			}
-		}
-	}
-	if (poolFlagCache.size >= poolFlagCacheLimit && !poolFlagCache.has(ownerId)) {
-		const oldest = poolFlagCache.keys().next().value
-		if (oldest !== undefined) poolFlagCache.delete(oldest)
-	}
-	poolFlagCache.set(ownerId, { enabled, expiresAt: now + poolFlagTtlMs })
-	return enabled
-}
 
 /**
  * The build side of one isolate. `buildsRunning` counts every build that has

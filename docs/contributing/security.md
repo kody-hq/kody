@@ -178,9 +178,10 @@ Trusted HTML responses use `app/security-headers.ts` through `render()` or
 ## Hosted package app origin isolation
 
 Package apps run author HTML, JS and worker code with no CSP backstop (invariant
-2), so the origin boundary _is_ the control. Production serves them at
-`https://{username}.kody.run/{leaf}/...`; confirmed non-production runtimes may
-serve them inline at `/@{username}/packages/{leaf}/...`. Start with
+2), so the origin boundary _is_ the control. Production normally serves them at
+`https://{leaf}--{username}.kody.run/` or a verified custom hostname. Confirmed
+non-production runtimes may serve them inline at
+`/@{username}/packages/{leaf}/...`. Start with
 [host routing](#package-app-host-routing); agent browser visits:
 [open-link exchange](../use/app-fetch.md#link-exchange-and-visit-access).
 
@@ -205,15 +206,16 @@ it.
    of the app origin would still be same-site. `getPackageAppBaseUrl`
    (`app-base-url.ts`) resolves the apex; `getAppBaseUrl` refuses it, so
    callbacks and first-party links always point at the app.
-3. **Per-user subdomains (production).** `{username}.<package-app host>`
-   (`buildPackageAppSubdomainOrigin`, `packages/shared/src/public-urls.ts`)
-   keeps cookies, storage and `document` per account. Labels must match
-   `dnsSafeUsernamePattern`: lowercase letters, digits, hyphens, 3–32 chars,
-   alphanumeric edges, no `--` (so `{leaf}--{handle}` splits once).
-   `package-app-host-label.ts` reserves leaf `xn` and caps the combined label at
-   63 chars at publish and org transfer. Underscores are rejected everywhere; no
-   lenient tier (decision 0017). Wildcard DNS still routes bad or nested labels,
-   which fail closed with `404`.
+3. **App subdomains (production).** The
+   [URL builder](../../packages/shared/src/public-urls.ts) uses
+   `{leaf}--{username}` for the default app and `{app}--{leaf}--{username}` for
+   named apps. The default app of a profile package uses the bare owner host.
+   Usernames must match `dnsSafeUsernamePattern`: lowercase letters, digits,
+   hyphens, 3–32 chars, alphanumeric edges, no `--` (so `{leaf}--{handle}`
+   splits once). `package-app-host-label.ts` reserves leaf `xn` and caps the
+   combined label at 63 chars at publish and org transfer. Underscores are
+   rejected everywhere; no lenient tier (decision 0017). Wildcard DNS still
+   routes bad or nested labels, which fail closed with `404`.
 
 **Reserved usernames.** Usernames are also `{username}@<platform domain>` mail
 locals, so `identity/reserved-usernames.ts` blocks brand, infrastructure,
@@ -262,17 +264,195 @@ dispatches by hostname and path:
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App origin, `/@{username}/packages/*`      | Never runs package code. Session-gated apps send anonymous GET/HEAD to `/login`; approved internet-visible apps show the saved-package page when it can link the app, else a same-origin landing. People allowed to run the app hand off: safe methods `302` to the subdomain or verified custom hostname with a handoff token, others `307` without one. Retired slugs `308`.                                  |
 | Package-app apex (`kody.run`)              | No package code. `/` redirects to the app origin; legacy `/@{username}/packages/*` redirects (`302`/`307`) to the owner subdomain; everything else (`/account/*`, `/login`, `/mcp`, `/webhooks/*`, retired `/@{username}/connectors/*`) is `404`. Webhooks stay on the app origin: they use their own URL secret, browser package code never calls them, and the package domain would only widen their surface. |
-| Per-user subdomain (`{username}.kody.run`) | Serves only `/{leaf}/*` for that label (legacy `/packages/{leaf}` too); `/` redirects to the app origin; anything else `404`.                                                                                                                                                                                                                                                                                   |
+| Per-user subdomain (`{username}.kody.run`) | A profile package serves the root. Otherwise this host supports path mounts for legacy addresses and names without a valid host label.                                                                                                                                                                                                                                                                          |
+| App subdomain                              | Serves the app at the root. See [host selection](../../packages/worker/src/package-app-public-url.ts).                                                                                                                                                                                                                                                                                                          |
 
 **Handoff session and fixation defense.** The app origin mints a short-lived
 single-use token; the subdomain exchanges it for a host-scoped cookie
-(`app/package-app-session.ts`): `__Host-kody_pkg_session_<hash>` on HTTPS (hash
-`sha256(leaf)[0:12]`, one per leaf), `kody_pkg_session_<hash>` on plain-HTTP
-local dev. `__Host-` forbids `Domain`, blocking cross-subdomain cookie tossing
-before the PSL entry; `readPackageAppSession` reads only the scheme's names, so
-tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
+([session code](../../packages/worker/src/app/package-app-session.ts)):
+`__Host-kody_pkg_session_<hash>` on HTTPS (hash `sha256Base64Url(slug)[0:12]`,
+using the [app auth slug](../../packages/shared/src/public-urls.ts)),
+`kody_pkg_session_<hash>` on plain-HTTP local dev. `__Host-` forbids `Domain`,
+blocking cross-subdomain cookie tossing before the PSL entry;
+`readPackageAppSession` reads only the scheme's names, so tossed unprefixed
+names are ignored on HTTPS. `servePackageAppRequest`
 (`package-runtime/package-app-serve.ts`) also requires session username,
 subdomain label and path owner to match.
+
+**Workspace app frames.** The
+[launcher](../../packages/worker/src/app/package-app-origin.ts) checks for
+`/open?__kody_embed=1` with no extra path or query parameters.
+[The frame handler](../../packages/worker/src/app/package-app-frame.ts) requires
+a GET marked as a same-origin iframe navigation. A scriptless Kody document
+restricts `frame-src` to the server-resolved hosted origin and `frame-ancestors`
+to Kody. The inner frame can use scripts, its own origin, forms and downloads.
+It cannot open popups or navigate the top window. The main app's CSP stays
+unchanged. Inline deployments keep document navigation.
+
+Each launch requires execute access and a fresh handoff for the active Kody
+account. Tabs in the same browser partition share the frame visit for that
+account, app and host. Changing accounts unmounts the previous frames. Public
+links without execute access open in the browser. A rejected frame handoff
+cannot resume a previous visit. The one-use handoff is bound to the frame's
+exact origin and requires an iframe request. Frame handoffs use v3 so older
+Workers reject them after a rollback. Ordinary browser links still use v2. The
+session and fast-path ticket use separate, signed `_frame` cookies with
+`HttpOnly; Secure; SameSite=None; Partitioned`. The exchange then expires the
+unpartitioned copy of the frame session. Browsers that ignore `Partitioned`
+retain no frame identity. The ordinary browser link still works. A frame
+session's cookie name includes a hash of the app and the active visit. A late
+response from an older visit cannot overwrite the new cookie. If two visits are
+still valid, the server requires a fresh handoff instead of choosing one by
+cookie order. Frame logout clears the frame cookies even when a visit has ended
+or the revocation lookup is unavailable.
+
+The server checks the frame's exact origin and request context. At exchange and
+on later requests, even on a ticket hit, it checks both the Kody sign-in and the
+active account visit against `revoked_auth_sessions`. Switching accounts ends
+the visit while keeping the sign-in available in the account picker. Switching
+back starts a fresh visit. Only the first request to end a visit can replace it.
+A new sign-in also ends the previous visit, including when Kody clears the old
+session to wait for a second factor. A
+[password reset](../../packages/worker/src/app/handlers/password-reset-confirm.node.test.ts)
+signs the person in and closes the previous account's apps. If sign-in fails or
+another tab changed accounts first, Kody confirms the reset, offers sign-in and
+sends no session cookies. Adding another account keeps the current one active
+until verification succeeds. If a switch response is lost, the stale cookie can
+no longer sign in or renew. Reloading the sign-in or OAuth consent page offers
+the next attempt for that retired visit or saved account list. The person must
+still sign in or select a saved account. A successful retry ends the visit from
+the missing response and records its own visit in the same database write. The
+retry uses a new cookie name with a signed attempt number. It leaves the
+previous cookie alone because another tab may have reused that name after it
+expired. The [session reader](../../packages/worker/src/app/auth-session.ts)
+uses the latest signed visit start time. For visits starting in the same
+millisecond, it takes the last attempt for each original visit or saved list.
+Then a
+[fresh sign-in wins over an unrelated retry](../../packages/worker/src/app/auth-session-revocation.node.test.ts),
+even when the sign-in reuses a recovery cookie name. If the missing visit has
+already changed accounts, the retry is stale.
+
+Each
+[saved account list](../../packages/worker/src/app/account-switch-cookies.ts)
+has a signed ID and save time on the first row of the array. Older Workers can
+still
+[read and edit the array](../../packages/worker/src/app/account-switch-cookies.node.test.ts).
+Two tabs using the same list compete for one change. Signing in or selecting a
+saved account with no active account advances the claim in a separate cookie
+without rewriting the list. If a switch from an active account is interrupted, a
+recovered visit keeps a signed copy of its saved accounts. That visit uses its
+own copy even if an earlier response arrives late. If the visit expires first,
+Kody uses the latest saved list with an unexpired account. The save time comes
+from before the account change was recorded, so response order does not decide
+which list wins. Each saved sign-in keeps its original expiry. The
+[login page](../../e2e/browser-account-switch.spec.ts) offers the person a
+choice. The database checks the saved sign-in, account details and personal
+workspace membership in the same write that ends the current visit. If a
+[password reset or another change](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+invalidates the choice, the current visit stays open. An explicit sign-out still
+completes and leaves the other saved accounts available. After the write, Kody
+checks that the saved sign-in has at least one full second left to issue a
+cookie. Otherwise the browser returns to sign-in. Following an
+[account link from another origin](./architecture/authentication.md#account-targeted-web-links)
+requires confirmation before it can end an active visit.
+
+A device sign-in consumes its approval in the same transaction as the browser
+account change. If either write fails, the person can retry with the same
+approval.
+[Desktop app grants](../../packages/worker/start/server/desktop-package-app-session.ts)
+record the sign-in and the issuing visit. The
+[exchange checks both](../../packages/worker/start/server/desktop-session.node.test.ts)
+when consuming the grant. The desktop helper keeps that visit ID and cannot
+renew the session. An older grant without a visit ID is refused if the sign-in
+has any revocation record.
+
+Remember-me renewal keeps both IDs and the visit start time in a separate
+cookie. Clearing the sign-in also clears any renewal. While the original cookie
+exists, a renewal only extends the same person's current visit. If the original
+expires first, the renewal still has to pass all session checks. Signing out
+ends the visit and revokes the requested sign-ins in one write. Each ended visit
+also leaves a record under the sign-in ID so an
+[older Worker will refuse that sign-in after a rollback](../../packages/worker/src/app/auth-session-revocation.node.test.ts).
+Current Workers can still distinguish a new visit to a saved account from a
+visit that ended. [Chat](../../packages/worker/src/chat/access.ts) checks the
+sign-in and the opening visit before sending events or returning a waiting read,
+and every five seconds while streaming attachments. An older socket without a
+visit ID must reconnect after an account change.
+
+[Signing out of all accounts](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+revokes every signed visit, renewal and saved account the browser sends,
+including accounts held only in a recovery list. The same transaction follows
+pending sign-ins from each visit and each saved list, even if another account is
+now active. It cancels earlier retries and revokes those sign-ins so a
+[late response](../../e2e/browser-account-switch.spec.ts) cannot sign the
+browser back in.
+
+A
+[device code](../../packages/worker/src/app/account-device-sign-in.workers.test.ts)
+lasts five minutes. Before issuing one, Kody checks that the browser saved a
+signed cookie for sign-out. A redirect repeats the form without JavaScript. Two
+tabs starting at once can each set a cookie without replacing the other. They
+use the same group once they see both cookies. If both tabs refresh the same
+cookie, they share a confirmation but get separate codes. The cookie cannot sign
+anyone in. A code requested from a saved list still needs that list to finish.
+
+**Sign out of all accounts** sets two short-lived signed cookies and repeats the
+POST once. One cookie tells the sign-in page which device group to use. The
+other keeps this sign-out visible even if a second tab replaces the first
+cookie. The browser must return both to confirm sign-out. Neither cookie can
+start a device sign-in. A delayed form returns to the sign-in page and waits for
+another click.
+
+Two tabs can sign out at different times even when they share a device group.
+Kody checks for pending sign-outs when it prepares the device cookie and again
+when the person requests a code. It links the device group to each pending
+sign-out in `account_device_sign_out_links`. Each link holds two random IDs and
+expires with the device browser cookie.
+
+If a sign-out finishes during either check, the link write fails and Kody
+returns to the sign-in page. A missed reply can leave a completed sign-out's
+cookie in the browser. The signed device cookie records the IDs of the sign-outs
+the page saw finish. Those cookies can expire one at a time without interrupting
+the next click. A later sign-out requires a fresh click on the sign-in page. A
+failed sign-out leaves existing approvals usable.
+
+In one transaction Kody marks the sign-out complete, follows its links, retires
+the groups, cancels pending and approved codes and revokes sessions they issued.
+Both issuing and using a code check that the group is still active. The reply
+reserves the next group for just over ten minutes, enough time for both the
+redirect and the code it can issue.
+
+If the browser misses that reply, a fresh visit to the sign-in page prepares a
+new group. An old redirect cannot request a code. A new code records which
+sign-out already happened. A retry can replace a pending sign-in, but another
+sign-out still cancels the approval.
+
+Full sign-out removes the link between the browser, account and session IDs.
+Otherwise the link expires with the session after seven days, or 30 with **Keep
+this browser signed in**. Kody extends the link before sending a renewal. A
+separate signed cookie keeps the group available for sign-out for 60 days from
+each remembered sign-in or renewal. That covers the current 30 days and a
+renewal issued on the last day, even if the response arrives late. This cookie
+cannot request a code or sign anyone in. Clearing site data or losing these
+cookies can prevent Kody from linking a delayed response to this browser. Other
+browsers keep their own sign-ins.
+
+When someone requests a device code,
+[cleanup](../../packages/worker/src/oauth-device/store.ts) deletes expired links
+and device requests whose codes expired more than a day ago. Records can stay in
+storage until the next cleanup. This does not extend the life of a code or
+session.
+
+A tab waiting for a switch can still sign out of the account named in its signed
+cookie. That action leaves the new account alone. Other devices stay signed in.
+See the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
+before reverting these checks.
+
+Account changes notify other tabs to unload active and hidden frames. A sleeping
+tab that misses the notification cannot continue using the previous visit. A
+top-level visit starts from the normal app link without a token from the frame.
+Sign-in and consent stay outside the frame. If the app needs approval during the
+handoff, the frame tells the person to use **Open in browser**.
 
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response
@@ -354,9 +534,22 @@ enforces:
 
 Member upgrades without a package-app visit session
 [get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-The DO stores person id, session `issuedAt` and cookie expiry, org handle, app
-slug, and for `appOpenLink` visits credential kind, token id, scopes and profile
-chain. Member sockets close with `1008`:
+The DO stores person id, session `issuedAt` and cookie expiry, org handle and
+app slug. For `appOpenLink` visits it stores credential kind, token id, scopes
+and profile chain.
+
+An embedded socket also carries the Kody sign-in and the visit that opened it.
+[Switching accounts ends that visit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+Signing out ends the sign-in. Neither action changes the org's access epoch, so
+[realtime](../../packages/worker/src/package-runtime/realtime-session.ts) checks
+both IDs on the primary database before handling an incoming message, sending
+data or running a connect or disconnect hook. A broadcast
+[checks all embedded recipients in one read](../../packages/worker/src/app/auth-session-revocation.ts).
+The next delivery always checks again. If that read fails, Kody skips delivery
+to the affected frames and closes them with `1011` (`access-check-failed`).
+Separate browser visits stay open.
+
+Member sockets close with `1008` for these reasons:
 
 - `session-expired`: the access alarm
   [closes expired sessions](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
@@ -374,13 +567,12 @@ chain. Member sockets close with `1008`:
   last verified at an older org `access_epoch` is rechecked (one check per visit
   session, epoch read cached for one second), so a
   [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
-  on apps and previews alike. For hosted apps, the one-minute alarm uses
+  on apps and previews alike. For idle hosted apps, the one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
-  the same `authorizePackageAppVisitorForOrg` as HTTP. Within one alarm it
-  shares the app authorization for matching person, app, and credential, while
-  checking each visit's cookie timestamps separately.
-  [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
-  logs and retries later instead of closing.
+  which also checks for Kody sign-out on each embedded visit. Within one alarm
+  it shares the app authorization for matching person, app, and credential,
+  while checking each visit's cookie timestamps separately. If the alarm check
+  throws, Kody logs the failure and retries later.
 
 Team-org apps: upgrades take the HTTP serving path, so a visitor HTTP would
 refuse gets no socket. Hooks run as the app's live-checked
@@ -417,10 +609,9 @@ sockets keep the pin and caps.
   `/account/*` stay app-only). Untrusted markdown is the opposite:
   `getSafeMarkdownLinkHref` refuses `/@...` and `/packages/...` on any host.
 
-**Out of scope (deliberate).** Packages of the **same** owner share a subdomain,
-so one can reach another's `__Host-kody_pkg_session` endpoints from the browser.
-The blast radius stays inside that owner's data (serving is `userId`-scoped, the
-session bound to one account) but is not zero.
+**Shared owner hosts.** When several apps use path mounts on one owner host,
+their pages share a browser origin. Per-app cookie names distinguish sessions,
+but scripts on that origin can request sibling paths.
 
 **Operational follow-up (not code).** Submit `kody.run` to the
 [Public Suffix List](https://publicsuffix.org/submit/): needs a `_psl` TXT
@@ -508,6 +699,12 @@ reset and change; login never re-checks length. Details:
 
 ## OAuth / MCP hardening
 
+- Clients that read `/oauth/authorize-info` should send its `expectedActor` back
+  as a form field when they POST to `/oauth/authorize`. Keep the empty string
+  when signed out. If the account changed, or a saved account cookie is present
+  and the field is missing,
+  [Kody returns 409](../../packages/worker/src/oauth-handlers.workers.test.ts).
+  Reload the consent page so the person can review the account again.
 - **PKCE:** `getPkceValidationError` (`oauth-handlers.ts`) rejects any
   `code_challenge_method` other than `S256` when a `code_challenge` is present
   (plain PKCE does not stop code interception). The provider is S256-only; keep
@@ -526,7 +723,8 @@ via `recordMcpAuthDenial` (`mcp/auth-audit.ts`), not Sentry; browser auth events
 `logAuditEvent` with `db: auditDatabaseFromEnv(env)`. One denial is routine;
 bursts from one principal signal probing or compromise. The audit log has hashed
 ids, 180-day retention, admin-only `adminAuditLogQuery` and per-day / per-hour
-failure charts on `/admin/insights`. Recording sites:
+failure charts on [Admin insights](https://admin-insights--kody-ops.kody.run/).
+Recording sites:
 
 - `handleMcpRequest` rejecting a resolved grant (`mcp_token_rejected`):
   unidentifiable grant, unverified email, suspended account.
@@ -686,9 +884,9 @@ relitigate them.
   is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
   password change.
   - Sign-out revokes that session id server-side, so a copied cookie (or a copy
-    renewed under the same id) fails like an invalid one. Derived credentials
-    minted earlier (package-app sessions, open file-collaboration sockets) keep
-    their own short lifetimes.
+    renewed under the same id) fails like an invalid one. Embedded apps check
+    the same revocation record. Separate browser visits to package apps and open
+    file-collaboration sockets keep their own lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and

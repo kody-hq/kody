@@ -84,6 +84,17 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 		})
 	}
 
+	// Both direct calls and declared visitor needs must bind the report
+	// to the verified person, independently of the capability caller.
+	private async assertInsightsViewer(
+		args: Record<string, unknown>,
+		ticket?: string | null,
+	) {
+		const visitor = await this.visitorFor(ticket)
+		if (!visitor || visitor.userId !== args.viewerUserId)
+			throw new Error('Admin insights require the signed-in visitor.')
+	}
+
 	protected async callCapabilityAs(
 		boundPackageId: string | null,
 		input: { name: string; args?: unknown },
@@ -93,6 +104,8 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 		// Discard any caller-supplied authority field (GHSA-5fv3).
 		const { args } = takeSecretAuthorityFromCapabilityArgs([input.args ?? {}])
 		const capabilityArgs = (args[0] ?? {}) as Record<string, unknown>
+		if (name === 'adminInsightsGet')
+			await this.assertInsightsViewer(capabilityArgs, visitTicket)
 		if (name === packageAppIdentityCapabilityName) {
 			return await this.visitorIdentityAnswer(
 				boundPackageId,
@@ -351,6 +364,8 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			!Array.isArray(args.args)
 				? (args.args as Record<string, unknown>)
 				: {}
+		if (need.capability === 'adminInsightsGet')
+			await this.assertInsightsViewer(needArgs, visitTicket)
 		return await this.invokeCapability(boundPackageId, visitorContext, {
 			name: need.capability,
 			args: needArgs,

@@ -5,6 +5,7 @@
  * `orgMemberUpdate` handler. The app's server code is the bridge call itself.
  */
 import type * as PackageAppProfileModule from './package-app-profile.ts'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -145,7 +146,12 @@ async function setup() {
 					publishedCommit: 'commit-1',
 					packageStorageGrantIds: ['pkg-app'],
 					declaredCapabilities: ['orgMemberUpdate'],
-					visitorNeeds: {},
+					visitorNeeds: {
+						insights: {
+							capability: 'adminInsightsGet',
+							description: 'Read insights',
+						},
+					},
 					visitAudience,
 				},
 				waitUntil: () => {},
@@ -277,4 +283,45 @@ test('metaGetCurrentUser never answers with the owner email; email consent retur
 	expect(withConsent.email).toBe('bea@acme.example')
 	expect(withConsent.email).not.toBe('owner@acme.example')
 	expect(withConsent.role).toBe('member')
+})
+
+test('admin insights require the verified viewer for direct calls and visitor needs', async () => {
+	resetIsolateState()
+	const t = await setup()
+	const { ticket: visitTicket } = await mintPackageAppVisitTicket({
+		env: t.env,
+		visitor: t.visitors.bea,
+		owner: { ...t.owner, orgSlug: 'quillworks' },
+		audience: t.visitAudience,
+		credentialClientBinding: 'run:insights',
+	})
+	const bridge = t.bridgeFor(t.visitors.bea)
+	const name = 'adminInsightsGet'
+	const args = { viewerUserId: t.visitors.owner.userId }
+	const denial = 'Admin insights require the signed-in visitor.'
+	await expect(
+		t.bridgeFor(null).callCapability({ name, args }),
+	).rejects.toThrow(denial)
+	await expect(
+		bridge.callCapability({ name, args, visitTicket }),
+	).rejects.toThrow(denial)
+	silenceExpectedConsoleWarns([/adminInsightsGet.*capability_not_declared/])
+	const matching = { viewerUserId: t.visitors.bea.userId }
+	await expect(
+		bridge.callCapability({ name, args: matching, visitTicket }),
+	).rejects.toMatchObject({ name: 'PackageAppCapabilityNotDeclaredError' })
+	await upsertPackageAppOauthGrant({
+		db: t.env.APP_DB,
+		personId: t.visitors.bea.userId,
+		orgUsername: 'quillworks',
+		kodyId: 'app',
+		scopes: ['profile', 'need:insights'],
+	})
+	await expect(
+		bridge.callCapability({
+			name: 'visitorNeed',
+			args: { need: 'insights', args },
+			visitTicket,
+		}),
+	).rejects.toThrow(denial)
 })

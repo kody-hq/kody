@@ -28,7 +28,7 @@ export function canOrganizeChat(
 }
 
 /** The directory has already applied per-room access, profile and credential checks.
- * People see a section only if at least one of its rooms is visible to them. */
+ * Organizers see all sections. Other viewers need a visible room in the section. */
 export async function readChatLayout(
 	db: D1Database,
 	request: RequestContext,

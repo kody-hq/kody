@@ -6,7 +6,8 @@ import {
 export type CloudflareQueueClient = Pick<CloudflareRestClient, 'rawRequest'>
 
 /**
- * Resolves queue names to ids; a name missing from the map does not exist.
+ * Maps names to IDs for queues returned with both fields on the first page
+ * (up to 100 results). Callers handle missing names.
  *
  * Filters by name in one request. Walking the full list instead can skip a
  * queue near a page boundary when other queues are created or deleted between

@@ -2,6 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { workspaceLibraryQuery } from '../workspace-library-query.ts'
+import { homeOverviewQuery } from '../pages/workspace-home-sections.tsx'
 import { WorkspaceHome } from '../pages/workspace-home.tsx'
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/home')({
@@ -18,6 +19,11 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/home')({
 			context.queryClient,
 			workspaceLibraryQuery(context.actorKey, { slug: params.orgSlug }),
 			preload,
+			{
+				sections: [
+					homeOverviewQuery(context.actorKey, { slug: params.orgSlug }),
+				],
+			},
 		),
 	head: () => ({ meta: [{ title: 'Home' }] }),
 	component: Page,

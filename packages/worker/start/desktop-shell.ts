@@ -38,6 +38,8 @@ type DesktopInstalledPackageApp = {
 }
 /** Manage locally installed package apps from the main Kody window. */
 export type DesktopAppsBridge = {
+	/** Keeps app frames inside Kody and sends /open links to the browser. */
+	embedded?: boolean
 	install: (app: DesktopPackageAppInstall) => Promise<void>
 	list: () => Promise<Array<DesktopInstalledPackageApp>>
 	uninstall: (app: { owner: string; packageName: string }) => Promise<void>

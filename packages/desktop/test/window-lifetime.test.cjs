@@ -637,6 +637,30 @@ test('Mac site links leave the workspace intact across loads, redirects and new 
 	assert.deepEqual(first.loads, ['https://kody.codes/account'])
 })
 
+for (const platform of ['darwin', 'win32', 'linux']) {
+	test(`${platform} keeps app redirects in their frame and opens a fresh browser visit on request`, async () => {
+		const f = fixture(platform)
+		await f.start()
+		await f.finish()
+		const [window] = f.windows
+		const hosted = 'https://team--notes--jane.packages.isolated.test/'
+		const launch = 'https://kody.codes/@jane/packages/notes%40team/open'
+		window.webContents.emit(
+			'will-redirect',
+			{
+				isMainFrame: false,
+				preventDefault: () => assert.fail('Intercepted the embedded app'),
+			},
+			hosted,
+		)
+		assert.equal(window.openHandler({ url: launch }).action, 'deny')
+		await new Promise(setImmediate)
+		assert.deepEqual(f.opened, [launch])
+		assert.equal(f.windows.length, 1)
+		assert.deepEqual(window.loads, ['https://kody.codes/account'])
+	})
+}
+
 test('a cached Community association offers the original link instead of looping through macOS', async () => {
 	const f = fixture()
 	await f.start()

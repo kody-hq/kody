@@ -512,6 +512,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminInsightsGet',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminJobCallerContextPackageIdBackfill',
 		{
 			domain: 'admin',

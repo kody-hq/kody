@@ -90,8 +90,8 @@ export type MonthlySafetyCapGateSurface =
 	| 'execute_admission'
 
 /**
- * Hard stop at 100% of any monthly safety cap. A stop is confirmed against
- * live overrides so a cap an admin just raised resumes work right away.
+ * Hard stop at 100% of any monthly safety cap. When the entitlement includes
+ * override data, recheck live overrides before enforcing a cached stop.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
 	db: D1Database

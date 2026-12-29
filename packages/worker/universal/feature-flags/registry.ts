@@ -130,17 +130,6 @@ export const featureFlagDefinitions = [
 		// fields per region, which no usage event stream records.
 	},
 	{
-		key: 'anonymous-html-stale-refresh',
-		removeWhen:
-			'Anonymous marketing pages answer `X-Kody-Cache: STALE` in place of `MISS` for two weeks at 100 percent with no report of an out-of-date page; make the stale window unconditional and delete the flag and its read.',
-		reviewBy: '2027-02-15',
-		defaultEnabled: false,
-		description:
-			'An anonymous visitor to a marketing page (home, pricing, docs, blog, login, signup, llms.txt) whose cached copy is 60 to 120 seconds old gets that copy at once while one background render replaces it. Off (the default): a copy older than 60 seconds is rendered again while the visitor waits, as before. The Community index (/community) and profile and package pages are never served stale, so a delisted or unpublished item leaves them within 60 seconds. Only the global switch and rollout percent apply (the percent selects pages by path; audience and per-user or per-org overrides are ignored). A change reaches a Worker instance that serves pages without a pause within 40 seconds, and one that serves them less often within 40 seconds plus the gap between its pages, 5 minutes at most: it reads the flag every 30 seconds, and a read that fails or takes longer than 10 seconds counts as off.',
-		// Intentionally no successMetric: judged by the `X-Kody-Cache` response
-		// header of anonymous page loads, which no usage event stream records.
-	},
-	{
 		key: 'demo-indicator',
 		reviewBy: '2027-05-19',
 		defaultEnabled: false,
@@ -198,28 +187,6 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
-		key: 'execute-bundle-message-batching',
-		removeWhen:
-			'The `bundle` Server-Timing entry of hosted execute calls with new source and an npm import stays lower for two weeks at 100 percent with no rise in execute bundle errors; batch every bundler build and delete the flag and its read.',
-		reviewBy: '2027-02-15',
-		defaultEnabled: false,
-		description:
-			'Hosted execute builds a module that imports npm packages with the messages of that build to the bundler delivered in batches from microtasks, not one timer each, so a build of a package with many files stops waiting between timers. The built code is the same. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
-		// Intentionally no successMetric: judged by the execute `bundle`
-		// Server-Timing entry, which no usage event stream records.
-	},
-	{
-		key: 'publish-bundle-message-batching',
-		removeWhen:
-			'The `rebuild_ms` and `checks_bundle_ms` phase timings of package publishes stay lower for two weeks at 100 percent with no rise in publish build failures or artifact rebuilds; batch every bundler build and delete the flag and its read. Not before `execute-bundle-message-batching` is on for everyone.',
-		reviewBy: '2027-02-15',
-		defaultEnabled: false,
-		description:
-			'A package publish builds its artifacts, and a package check bundles its targets, with the messages of each build to the bundler delivered in batches from microtasks, not one timer each, so a build that reaches many files (npm packages above all) stops waiting between timers. The stored artifacts are the same bytes. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
-		// Intentionally no successMetric: judged by the publish phase timings
-		// in the publish result, which no usage event stream records.
-	},
-	{
 		key: 'capability-proxy-cpu-budget-enforce',
 		removeWhen:
 			'Remove after the proxy CPU policy decision and any rollout are complete (wi_ba579457583f427b).',
@@ -227,29 +194,6 @@ export const featureFlagDefinitions = [
 		defaultEnabled: false,
 		description:
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
-	},
-	{
-		key: 'execute-warm-bundler-pool',
-		removeWhen:
-			'The `bundle` Server-Timing entry of hosted execute calls with new source and a package import stays low for two weeks at 100 percent with no rise in execute bundle resource-limit errors; make the pool unconditional and delete the flag and its read.',
-		reviewBy: '2027-02-15',
-		defaultEnabled: false,
-		description:
-			'Hosted execute bundles a module that imports a saved or npm package on one of a few build instances kept per org, so new source reaches a bundler that has already started. A pool instance runs one build at a time; a build it does not take runs on the instance named for its source. Off (the default): every build runs on the instance named for its source. A global row that is off turns it off for every org, org overrides included. Otherwise an org override applies, then the rollout percent (by org). Audience and user overrides are ignored. A change takes up to 30 seconds to reach every Worker instance. Dogfood with org overrides.',
-		// Intentionally no successMetric: judged by the execute `bundle`
-		// Server-Timing entry, which no usage event stream records.
-	},
-	{
-		key: 'api-token-one-batch-signin',
-		removeWhen:
-			'The `auth`, `authorize` and `accountState` Server-Timing entries of API-token requests stay low for two weeks at 100 percent with no rise in Open API 401, 403 or 5xx rates; make the batch unconditional and delete the flag and its read.',
-		reviewBy: '2027-02-15',
-		defaultEnabled: false,
-		description:
-			'Open API requests made with an API or CLI token send the reads of their sign-in, authorization and account checks in one database batch, then run the unchanged checks on those rows. Off (the default): the checks read one after the other. A global row that is off turns it off for everyone, user overrides included. Otherwise a user override applies, then the rollout percent (by token); a global on row with no percent is on for every token. Audience and org overrides are ignored. The checks of a request already under way decide on rows read up to 250 ms earlier; writes, reads with a body and streamed gateway calls read the account rows again. A change takes up to 60 seconds to reach every Worker instance. Dogfood with user overrides.',
-		// Intentionally no successMetric: judged by the Open API `auth`,
-		// `authorize` and `accountState` Server-Timing entries, which no usage
-		// event stream records.
 	},
 	{
 		key: 'monthly-safety-cap-enforce',
@@ -263,18 +207,6 @@ export const featureFlagDefinitions = [
 		// experiment.
 	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
-
-export const executeWarmBundlerPoolFlagKey =
-	'execute-warm-bundler-pool' satisfies FeatureFlagKey
-
-export const executeBundleMessageBatchingFlagKey =
-	'execute-bundle-message-batching' satisfies FeatureFlagKey
-
-export const publishBundleMessageBatchingFlagKey =
-	'publish-bundle-message-batching' satisfies FeatureFlagKey
-
-export const apiTokenOneBatchSigninFlagKey =
-	'api-token-one-batch-signin' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
@@ -292,9 +224,6 @@ export const chatFlagKey = 'kody-chat' as const satisfies FeatureFlagKey
 export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
-
-export const anonymousHtmlStaleRefreshFlagKey =
-	'anonymous-html-stale-refresh' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)

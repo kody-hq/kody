@@ -15,6 +15,8 @@ import {
 	checkPermission,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	listOrgsForPerson,
@@ -106,7 +108,7 @@ export async function loadChatInbox(
 		listed,
 		8,
 		async ({ room, workspace, glanced }): Promise<ChatInboxRoom> => {
-			if (!glanced) return { ...room, latest: null }
+			if (!glanced) return { ...room, latest: null, previewIncomplete: true }
 			const { request, access } = workspace
 			const orgId = request.org.id
 			try {
@@ -124,7 +126,9 @@ export async function loadChatInbox(
 				return { ...room, ...glance }
 			} catch (error) {
 				reportHandledError('chat-inbox-glance', error)
-				return { ...room, latest: null }
+				if (isMcpCallerError(error) || isPermissionDeniedError(error))
+					return { ...room, latest: null }
+				return { ...room, latest: null, previewIncomplete: true }
 			}
 		},
 	)

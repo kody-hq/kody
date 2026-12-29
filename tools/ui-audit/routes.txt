@@ -9,7 +9,7 @@ owner /@{team}/-/members
 owner /@{team}/-/settings
 owner /account/credentials
 empty /@{empty}
-empty /@{empty}/-/overview
+empty /@{empty}/-/home
 empty /@{empty}/-/apps
 empty /@{empty}/-/jobs
 empty /@{empty}/-/credentials

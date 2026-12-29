@@ -170,11 +170,15 @@ Job schedule metadata lives in the dedicated `kody-jobs` D1 database bound as
 
 ## Analytics Engine reporting
 
-The role-gated admin insights page reads its 28-day email volume and outbound
-delivery-outcome charts from the `EMAIL_EVENTS` Analytics Engine dataset. The
-page reads workflow and job outcomes from the hourly KV snapshot of bounded,
-content-free per-user RunLog reads, not directly from RunLog or D1 projection
-tables (see
+The hosted admin insights dashboard passes the viewer's ID to
+[`adminInsightsGet`](../../../../packages/worker/src/mcp/capabilities/admin/admin-insights-get.ts).
+In addition to the caller's admin gate, the handler checks that the supplied ID
+belongs to an active site admin before loading the dashboard snapshot. The
+[loader](../../../../packages/worker/src/admin/admin-insights-data.ts) gets
+28-day email volume and outbound delivery outcomes from the `EMAIL_EVENTS`
+Analytics Engine dataset. It reads workflow and job outcomes from the hourly KV
+snapshot of bounded, content-free per-user RunLog reads, not directly from
+RunLog or D1 projection tables (see
 [Admin insights RunLog reads](../run-records.md#admin-insights-runlog-reads)).
 The loader exposes `runLogCompleteness`, including whether the snapshot is
 partial. Charged sends and receives write one event after entitlement

@@ -52,6 +52,9 @@ export const switchAccount = createServerFn({ method: 'POST' })
 			index,
 			targetId: actor.unwrap(),
 			redirectTo: z.string().nullish(),
+			link: z
+				.object({ selection: z.string(), destination: z.string() })
+				.optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -70,6 +73,7 @@ export const switchAccount = createServerFn({ method: 'POST' })
 				data.expectedActor,
 				data.index,
 				data.targetId,
+				data.link,
 			),
 		)
 		return { location: location ?? '/account' }
@@ -130,6 +134,10 @@ export const signOutAllAccounts = createServerFn({ method: 'POST' })
 	.handler(async ({ data }) => {
 		const { request, env, operations, publish } =
 			await accountSwitchContext(true)
+		const { prepareBrowserSignOut } =
+			await import('#app/auth-session-revocation.ts')
+		const reservation = await prepareBrowserSignOut(request, env)
+		if (reservation) throw reservation
 		const result = await operations.signOutBrowserAccount(
 			request,
 			env,

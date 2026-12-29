@@ -75,6 +75,14 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 			if (cookies.length) setResponseHeader('Set-Cookie', cookies)
 			const retryAfter = result.headers.get('Retry-After')
 			if (retryAfter) setResponseHeader('Retry-After', retryAfter)
-			return { ...result.data, successful: result.status < 400 }
+			// OAuth can leave Kody without ever loading another Kody document.
+			const accountChanged = cookies.some((cookie) =>
+				/^(?:__Host-)?kody_account_switch=/.test(cookie),
+			)
+			return {
+				...result.data,
+				successful: result.status < 400,
+				...(accountChanged && { accountChanged }),
+			}
 		},
 	)

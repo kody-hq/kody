@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useInboxRooms } from '../chat-inbox-live.ts'
 import { lazy, Suspense, useState } from 'react'
 import { showAlertsEvent, type MobileAlert } from '../mobile-alerts.ts'
 import { useRouter } from '@tanstack/react-router'
@@ -14,7 +15,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { chatInboxQuery } from '../chat-inbox-query.ts'
+import { chatInboxQuery, inboxPollMs } from '../chat-inbox-query.ts'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
@@ -30,7 +31,7 @@ const AlertPanel = lazy(() =>
 	})),
 )
 type Tab = {
-	id: 'chat' | 'waiting' | 'workspace' | 'you'
+	id: 'chat' | 'waiting' | 'apps' | 'workspace' | 'you'
 	label: string
 	icon: IconName
 	href: string
@@ -39,6 +40,7 @@ type Tab = {
 function activeTab(pathname: string): Tab['id'] {
 	if (/^\/(account|@[^/]+\/-)\/chat(\/|$)/.test(pathname)) return 'chat'
 	if (/^\/(account|@[^/]+\/-)\/waiting(\/|$)/.test(pathname)) return 'waiting'
+	if (/^\/@[^/]+\/-\/apps(\/|$)/.test(pathname)) return 'apps'
 	return /^\/account(\/|$)/.test(pathname) ? 'you' : 'workspace'
 }
 
@@ -47,12 +49,14 @@ export function MobileAppTabBar({
 	session,
 	person,
 	pathname,
+	appsHref,
 	waitingHref,
 	workspaceHref,
 }: {
 	session: SessionInfo
 	person: string | null
 	pathname: string
+	appsHref: string | null
 	waitingHref: string
 	workspaceHref: string
 }) {
@@ -104,11 +108,11 @@ export function MobileAppTabBar({
 			Boolean(inApp || mac) &&
 			person !== null &&
 			isFeatureFlagEnabled(session, 'kody-chat'),
-		refetchInterval: 30_000,
+		refetchInterval: inboxPollMs,
 		refetchIntervalInBackground: Boolean(mac),
 		retry: false,
 	})
-	const unread = inboxUnreadCount(inbox.data?.rooms ?? [])
+	const unread = inboxUnreadCount(useInboxRooms(person, inbox.data?.rooms))
 	const known = inbox.data !== undefined
 	useExternalInstanceSync(() => {
 		if (mac) void mac.badge(person, unread)
@@ -130,6 +134,16 @@ export function MobileAppTabBar({
 			icon: 'inbox',
 			href: waitingHref,
 		},
+		...(appsHref
+			? [
+					{
+						id: 'apps' as const,
+						label: 'Apps',
+						icon: 'apps' as const,
+						href: appsHref,
+					},
+				]
+			: []),
 		{
 			id: 'workspace',
 			label: 'Workspace',
@@ -141,7 +155,6 @@ export function MobileAppTabBar({
 	const active = activeTab(pathname)
 	return (
 		<>
-			{' '}
 			{panel && person === panel.person ? (
 				<Suspense fallback={null}>
 					<AlertPanel
@@ -160,7 +173,7 @@ export function MobileAppTabBar({
 					insetInline: 0,
 					bottom: 0,
 					zIndex: 30,
-					gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+					gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))`,
 					boxSizing: 'border-box',
 					height: 'var(--app-tabs-height)',
 					paddingBottom: 'env(safe-area-inset-bottom, 0px)',
@@ -173,8 +186,30 @@ export function MobileAppTabBar({
 					<SiteLink
 						key={tab.id}
 						href={tab.href}
-						aria-current={tab.id === active ? 'page' : undefined}
-						onClick={() => void mobileShell()?.haptics?.tap()}
+						aria-current={tab.id === active ? 'page' : false}
+						onClick={(event) => {
+							if (
+								!inApp ||
+								event.metaKey ||
+								event.ctrlKey ||
+								event.shiftKey ||
+								event.altKey
+							)
+								return
+							void mobileShell()?.haptics?.tap()
+							if (
+								router.state.isLoading ||
+								router.state.resolvedLocation?.href !== tab.href
+							)
+								return
+							event.preventDefault()
+							window.scrollTo({
+								top: 0,
+								behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+									? 'instant'
+									: 'smooth',
+							})
+						}}
 						css={{
 							display: 'flex',
 							flexDirection: 'column',
@@ -185,7 +220,7 @@ export function MobileAppTabBar({
 							textDecoration: 'none',
 							fontSize: '0.6875rem',
 							fontWeight: 600,
-							'&[aria-current]': { color: colors.primaryText },
+							'&[aria-current="page"]': { color: colors.primaryText },
 						}}
 					>
 						<span css={{ position: 'relative', display: 'flex' }}>

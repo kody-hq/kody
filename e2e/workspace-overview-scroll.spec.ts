@@ -8,7 +8,7 @@ const viewports = [
 	{ name: 'mobile', width: 390, height: 844 },
 ]
 
-test('Overview loads recent activity when the panel scrolls into view', async ({
+test('Home loads recent activity when the panel scrolls into view', async ({
 	page,
 	login,
 	seedE2eUser,
@@ -36,8 +36,8 @@ test('Overview loads recent activity when the panel scrolls into view', async ({
 	await page.setViewportSize({ width: 1280, height: 420 })
 	await page.goto(`/@${user.username}/-/overview`)
 	await waitForClientHydration(page)
-	await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
-	const recent = page.getByRole('region', { name: 'Recent activity' })
+	await expect(page).toHaveURL('/@' + user.username + '/-/home')
+	const recent = page.getByRole('region', { name: 'Recent runs' })
 	await expect(recent).not.toBeInViewport()
 	await expect(
 		recent.getByText('No executions in the last 7 days.'),
@@ -58,7 +58,7 @@ async function readScroll(page: Page) {
 }
 
 for (const viewport of viewports) {
-	test(`Overview first load starts at the top (${viewport.name})`, async ({
+	test(`Home first load starts at the top (${viewport.name})`, async ({
 		page,
 		seedE2eUser,
 		login,
@@ -72,9 +72,9 @@ for (const viewport of viewports) {
 			password: 'overview-scroll-password',
 		})
 		await login({ email: user.email, password: user.password, mode: 'login' })
-		const overview = `/@${user.username}/-/overview`
+		const home = `/@${user.username}/-/home`
 
-		await page.goto(overview)
+		await page.goto(home)
 		await waitForClientHydration(page)
 		await expect(page.locator('main#main')).toBeVisible()
 		const cold = await readScroll(page)
@@ -85,7 +85,7 @@ for (const viewport of viewports) {
 		const mobileMenu = page.locator('[data-account-navigation] > details')
 		if (viewport.name === 'mobile') {
 			const toggle = mobileMenu.locator(':scope > summary')
-			const active = mobileMenu.getByRole('link', { name: 'Overview' })
+			const active = mobileMenu.getByRole('link', { name: 'Home' })
 			const documentStart = await page.evaluate(() => performance.timeOrigin)
 			await toggle.click()
 			await expect(active).toHaveAttribute('aria-current', 'page')
@@ -93,7 +93,7 @@ for (const viewport of viewports) {
 			await active.click()
 			await expect(mobileMenu).toHaveJSProperty('open', false)
 			await expect(toggle).toBeFocused()
-			await expect(page).toHaveURL(overview)
+			await expect(page).toHaveURL(home)
 			expect(await page.evaluate(() => performance.timeOrigin)).toBe(
 				documentStart,
 			)
@@ -103,15 +103,15 @@ for (const viewport of viewports) {
 			await mobileMenu.getByTestId('org-switcher-drawer').click()
 			const switcher = page.getByTestId('org-switcher-drawer-panel')
 			const currentOrg = switcher.getByTestId(`org-switcher-${user.username}`)
-			await expect(currentOrg).toHaveAttribute('href', overview)
+			await expect(currentOrg).toHaveAttribute('href', home)
 			await currentOrg.click()
 			await expect(mobileMenu).toHaveJSProperty('open', false)
 			await expect(switcher).toBeHidden()
 			await expect(toggle).toBeFocused()
-			await expect(page).toHaveURL(overview)
+			await expect(page).toHaveURL(home)
 		}
 
-		// Entering Overview from a scrolled workspace page must not keep the offset.
+		// Entering Home from a scrolled workspace page must not keep the offset.
 		await page.goto(`/@${user.username}/-/credentials/new?kind=secret`)
 		await waitForClientHydration(page)
 		await page.evaluate(() =>
@@ -124,23 +124,15 @@ for (const viewport of viewports) {
 			// Narrow layouts navigate through the menu drawer, which closes on click.
 			const menu = page
 				.locator('details')
-				.filter({ has: page.locator(`nav a[href="${overview}"]`) })
+				.filter({ has: page.locator(`nav a[href="${home}"]`) })
 				.first()
 			await menu.locator(':scope > summary').click()
-			await menu
-				.locator('summary')
-				.filter({ hasText: 'Runs & activity' })
-				.click()
-			await menu.locator(`nav a[href="${overview}"]`).click()
+			await menu.locator(`nav a[href="${home}"]`).click()
 			await expect(menu).toHaveJSProperty('open', false)
 		} else {
-			await page
-				.locator('[data-account-nav] summary')
-				.filter({ hasText: 'Runs & activity' })
-				.click()
-			await page.locator(`a[href="${overview}"]:visible`).first().click()
+			await page.locator(`a[href="${home}"]:visible`).first().click()
 		}
-		await expect(page).toHaveURL(new RegExp(`${overview}$`))
+		await expect(page).toHaveURL(new RegExp(`${home}$`))
 		await expect
 			.poll(() => readScroll(page))
 			.toMatchObject({ windowY: 0, rail: 0, main: 0 })

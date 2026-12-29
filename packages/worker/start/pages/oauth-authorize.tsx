@@ -19,6 +19,7 @@ import {
 } from '#client/routes/email-verification-state.ts'
 import { useServerFn } from '@tanstack/react-start'
 import { submitOAuthDecision } from '#start/server/oauth-decision'
+import { broadcastAccountChange } from '../account-change.ts'
 import { useSessionInfo } from '../session-info.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import {
@@ -756,6 +757,8 @@ export function OAuthAuthorizeRoute({
 				},
 			})
 			if (!payload) return
+			if ('accountChanged' in payload && payload.accountChanged)
+				broadcastAccountChange('apps')
 			const current = getInteraction()
 			if (
 				!mounted.current ||

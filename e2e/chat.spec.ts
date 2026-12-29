@@ -978,12 +978,12 @@ test.describe('touch conversations', () => {
 			.locator('summary:visible')
 			.filter({ hasText: 'Runs & activity' })
 			.tap()
-		const overview = workspace.getByRole('link', {
-			name: 'Overview',
+		const activity = workspace.getByRole('link', {
+			name: 'Activity',
 			exact: true,
 		})
-		await overview.scrollIntoViewIfNeeded()
-		await expect(overview).toBeInViewport()
+		await activity.scrollIntoViewIfNeeded()
+		await expect(activity).toBeInViewport()
 		await sections.tap()
 		await expect(editor).toBeInViewport()
 		await expect

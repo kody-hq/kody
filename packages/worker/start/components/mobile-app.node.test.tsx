@@ -68,14 +68,17 @@ async function loadMobileAppWithSpy() {
 		tabBarLoads += 1
 		return {
 			MobileAppTabBar: ({
+				appsHref,
 				waitingHref,
 				workspaceHref,
 			}: {
+				appsHref: string | null
 				waitingHref: string
 				workspaceHref: string
 			}) => (
 				<div
 					data-testid="mock-mobile-app-tab-bar"
+					data-apps-href={appsHref}
 					data-waiting-href={waitingHref}
 					data-workspace-href={workspaceHref}
 				/>
@@ -137,7 +140,7 @@ test('non-Mac desktop shells without alerts do not load the mobile-app-tabs chun
 	expect(getTabBarLoads()).toBe(0)
 })
 
-test('the phone app loads MobileAppTabBar with workspace and waiting links', async () => {
+test('the phone app links Apps, Workspace and Waiting to the active workspace', async () => {
 	stubClientEnvironment({ inMobileApp: true })
 	const { MobileAppTabs, getTabBarLoads } = await loadMobileAppWithSpy()
 
@@ -151,8 +154,30 @@ test('the phone app loads MobileAppTabBar with workspace and waiting links', asy
 
 	expect(getTabBarLoads()).toBe(1)
 	expect(html).toContain('data-testid="mock-mobile-app-tab-bar"')
+	expect(html).toContain('data-apps-href="/@acme/-/apps"')
 	expect(html).toContain('data-waiting-href="/@acme/-/waiting"')
 	expect(html).toContain('data-workspace-href="/@acme/-/home"')
+})
+
+test('the web gallery loads phone tabs only after hydration', async () => {
+	stubClientEnvironment()
+	const { MobileAppTabs, getTabBarLoads } = await loadMobileAppWithSpy()
+	const preview = (
+		<MobileAppTabs
+			preview
+			session={testSession}
+			person={null}
+			pathname="/@acme/-/apps"
+		/>
+	)
+
+	snapshotMode = 'server'
+	expect(await renderHtml(preview)).toBe('')
+	expect(getTabBarLoads()).toBe(0)
+
+	snapshotMode = 'client'
+	expect(await renderHtml(preview)).toContain('data-apps-href="/@acme/-/apps"')
+	expect(getTabBarLoads()).toBe(1)
 })
 
 test('the Mac desktop app loads MobileAppTabBar for alert and dock badge hooks', async () => {

@@ -1,5 +1,5 @@
 # Blocking CLS routes exercised by the e2e Playwright web server.
-/@{org}/-/overview
+/@{org}/-/home
 /@{org}
 /@{org}/-/repositories
 /@{package}/settings
