@@ -36,13 +36,17 @@ opts in. For both monthly and annual invoices, prorate the actual amount paid
 over the service period and credit each unused dollar as $1 in the existing
 wallet. Preserve balances and refill preferences.
 
-Each organization receives
-$5 in credits per UTC month with no rollover.
+Organization creation determines the allowance. Organizations that already exist
+at launch receive
+$15 in credits every UTC month as an early adopter
+thank you, even when their owners switch later. Organizations created from
+launch onward get $10
+every UTC month. Unused monthly credits expire.
+
 Spending uses a single rate of five times tracked cost, including attributable
 Durable Object writes. Usage draws on the monthly allowance and then prepaid
-credits. It stops at exhaustion or the $2,500
-monthly credit cap. Higher caps require an Enterprise conversation. The spending
-rate applies only to usage.
+credits. It stops at exhaustion or the $2,500 monthly credit cap. Higher caps
+require an Enterprise conversation. The spending rate applies only to usage.
 
 An organization owner can preview a switch from an active subscription to usage
 billing. The preview fixes the unused paid value for up to five minutes and
