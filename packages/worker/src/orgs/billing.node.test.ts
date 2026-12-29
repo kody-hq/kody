@@ -4,13 +4,12 @@ import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 import {
-	assertCanAcceptFreeOrgOwnership,
 	assertCanOwnAnotherFreeOrg,
 	countLiveFreeOwnedOrgs,
 	countLiveSeats,
-	FreeOrgLimitError,
 	isPaidOrg,
 	listOrgBillingRecipientUserIds,
+	MAX_FREE_ORGS_PER_USER,
 	readOrgBudgetSettings,
 	readUserBudgetMicroUsd,
 	resolveEffectiveUserBudgetMicroUsd,
@@ -160,50 +159,6 @@ test('listOrgBillingRecipientUserIds returns owners and billing role', async () 
 	expect(ids.sort()).toEqual([billing, owner].sort())
 })
 
-test('assertCanAcceptFreeOrgOwnership enforces cap before new owner on free org', async () => {
-	const db = await createDb()
-	const userId = testStableUserIdFromEmail('invite-owner@example.com')
-	await insertOrg(db, { id: 'free-1', slug: 'free-one' })
-	await insertMembership(db, {
-		orgId: ownerIdFromStored('free-1'),
-		userId,
-		role: 'owner',
-	})
-	await insertOrg(db, { id: 'free-2', slug: 'free-two' })
-	await insertMembership(db, {
-		orgId: ownerIdFromStored('free-2'),
-		userId,
-		role: 'owner',
-	})
-	await insertOrg(db, { id: 'free-3', slug: 'free-three' })
-
-	await expect(
-		assertCanAcceptFreeOrgOwnership({
-			db,
-			orgId: ownerIdFromStored('free-3'),
-			userId,
-		}),
-	).rejects.toBeInstanceOf(FreeOrgLimitError)
-
-	await insertOrg(db, {
-		id: 'paid-invite',
-		slug: 'paid',
-		plan: 'free',
-		stripePlan: 'pro',
-	})
-	await assertCanAcceptFreeOrgOwnership({
-		db,
-		orgId: ownerIdFromStored('paid-invite'),
-		userId,
-	})
-
-	await assertCanAcceptFreeOrgOwnership({
-		db,
-		orgId: ownerIdFromStored('free-1'),
-		userId,
-	})
-})
-
 test('countLiveFreeOwnedOrgs excludes Stripe-paid organizations', async () => {
 	const db = await createDb()
 	const userId = testStableUserIdFromEmail('stripe-paid-count@example.com')
@@ -252,47 +207,6 @@ test('another free organization is allowed when an owned org is Stripe-paid', as
 	})
 
 	await expect(assertCanOwnAnotherFreeOrg(db, userId)).resolves.toBeUndefined()
-})
-
-test('assertCanOwnAnotherFreeOrg enforces MAX_FREE_ORGS_PER_USER', async () => {
-	const db = await createDb()
-	const userId = testStableUserIdFromEmail('free-cap@example.com')
-	await insertOrg(db, { id: 'free-1', slug: 'free-one' })
-	await insertMembership(db, {
-		orgId: ownerIdFromStored('free-1'),
-		userId,
-		role: 'owner',
-	})
-	await insertOrg(db, { id: 'free-2', slug: 'free-two' })
-	await insertMembership(db, {
-		orgId: ownerIdFromStored('free-2'),
-		userId,
-		role: 'owner',
-	})
-
-	expect(await countLiveFreeOwnedOrgs(db, userId)).toBe(2)
-
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toBeInstanceOf(
-		FreeOrgLimitError,
-	)
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toThrow(
-		/2 free organizations/,
-	)
-
-	await insertOrg(db, { id: 'paid-1', slug: 'paid-one', plan: 'pro' })
-	await insertMembership(db, {
-		orgId: ownerIdFromStored('paid-1'),
-		userId,
-		role: 'owner',
-	})
-	expect(await countLiveFreeOwnedOrgs(db, userId)).toBe(2)
-	await expect(assertCanOwnAnotherFreeOrg(db, userId)).rejects.toThrow()
-
-	await db
-		.prepare(`UPDATE orgs SET deleted_at = ? WHERE id = ?`)
-		.bind(now, 'free-1')
-		.run()
-	await assertCanOwnAnotherFreeOrg(db, userId)
 })
 
 test('resolveEffectiveUserBudgetMicroUsd prefers individual over org default', () => {
@@ -350,4 +264,8 @@ test('readOrgBudgetSettings and readUserBudgetMicroUsd read D1 rows', async () =
 			orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
 		}),
 	).toBe(2_500_000)
+})
+
+test('a person can own any number of free orgs', () => {
+	expect(MAX_FREE_ORGS_PER_USER).toBe(Number.MAX_SAFE_INTEGER)
 })

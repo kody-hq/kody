@@ -640,7 +640,10 @@ test('monthly Pro moves to a Free org through Checkout and credits unused time',
 		dueTodayMinor: 2_400,
 		recurringMinor: 2_400,
 	})
-	expect(preview.preview.freeOrgsAfter).toEqual({ owned: 1, max: 2 })
+	expect(preview.preview.freeOrgsAfter).toEqual({
+		owned: 1,
+		max: Number.MAX_SAFE_INTEGER,
+	})
 	expect(preview.preview.freeLimits.length).toBeGreaterThan(0)
 	expect(stripe.requests('POST', '/v1/').length).toBe(0)
 	expect(stripe.requests('DELETE', '/v1/').length).toBe(0)
@@ -848,7 +851,7 @@ test('both orgs must be owned by the actor; billing admins and members are refus
 	expect(stripe.requests('POST', '/v1/').length).toBe(0)
 })
 
-test('refuses a move that would leave an owner with a third Free org', async () => {
+test('a third Free org does not block a move', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({
 		interval: 'month',
@@ -870,11 +873,13 @@ test('refuses a move that would leave an owner with a third Free org', async () 
 		targetOrgId: seeded.targetOrgId,
 		now,
 	})
-	expect(result).toMatchObject({ ok: false, reason: 'free_org_limit' })
-	expect(result.ok ? '' : result.message).not.toMatch(/\u2014/)
+	expect(result).toMatchObject({
+		ok: true,
+		preview: { freeOrgsAfter: { owned: 3 } },
+	})
 })
 
-test('a co-owner of the source at the Free cap also blocks the move', async () => {
+test('a co-owner with two other Free orgs does not block a move', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({
 		interval: 'month',
@@ -898,10 +903,10 @@ test('a co-owner of the source at the Free cap also blocks the move', async () =
 		targetOrgId: seeded.targetOrgId,
 		now,
 	})
-	expect(result).toMatchObject({ ok: false, reason: 'free_org_limit' })
+	expect(result.ok).toBe(true)
 })
 
-test('the Free target the owner is upgrading does not count against the cap', async () => {
+test('a transfer preview excludes the target from the Free org count', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	await seedOrg({
@@ -917,7 +922,10 @@ test('the Free target the owner is upgrading does not count against the cap', as
 	})
 	expect(result.ok).toBe(true)
 	if (!result.ok) return
-	expect(result.preview.freeOrgsAfter).toEqual({ owned: 2, max: 2 })
+	expect(result.preview.freeOrgsAfter).toEqual({
+		owned: 2,
+		max: Number.MAX_SAFE_INTEGER,
+	})
 })
 
 test('repeated confirmations are idempotent and a second move is refused', async () => {

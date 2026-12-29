@@ -793,42 +793,6 @@ test('convertPersonalOrg reports mcp_servers follow-up when finalize fails after
 	).toEqual({ user_id: result.newPersonalOrgId })
 })
 
-test('convertPersonalOrg refuses when minting the new free personal org would exceed the free-org cap', async () => {
-	const { db, env } = await createHarness()
-	const personId = await seedEqualIdPerson(db, {
-		email: 'capped@example.com',
-		username: 'capped',
-	})
-	await db
-		.prepare(
-			`INSERT INTO orgs (
-				id, slug, plan, entitlement_ladder, created_at, updated_at
-			) VALUES ('free-team', 'free-team', 'free', 'public', ?, ?)`,
-		)
-		.bind(now, now)
-		.run()
-	await db
-		.prepare(
-			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
-			 VALUES ('free-team', ?, 'owner', ?)`,
-		)
-		.bind(personId, now)
-		.run()
-
-	await expect(
-		convertPersonalOrg({
-			env,
-			personId,
-			newHandle: 'capped-new',
-			now: new Date(now),
-		}),
-	).rejects.toMatchObject({
-		name: 'ConvertPersonalOrgError',
-		code: 'free_org_cap',
-		message: expect.stringMatching(/2 free organizations/),
-	})
-})
-
 test('convertPersonalOrg retargets follows when personal org id differs from person id', async () => {
 	const { db, env } = await createHarness()
 	const personId = testStableUserIdFromEmail('distinct@example.com')

@@ -1,5 +1,7 @@
+import { freePricingCopyReleased } from './free-plan.ts'
 import {
 	planLimits,
+	retiredFreePlanLimits,
 	proCreditsPlanLimits,
 	resolvePlanLimits,
 	type PlanLimits,
@@ -33,7 +35,7 @@ export const pricingLimitColumns: ReadonlyArray<PricingLimitColumn> = [
 		id: 'free',
 		plan: 'Free',
 		price: '$0',
-		limits: planLimits.free,
+		limits: freePricingCopyReleased ? planLimits.free : retiredFreePlanLimits,
 		monthlyIncludeIsGuideline: true,
 	},
 	{

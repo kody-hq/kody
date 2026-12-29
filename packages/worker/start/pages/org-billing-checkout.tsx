@@ -40,8 +40,12 @@ export function OrgBillingCheckoutPage({
 		>
 			<AccountPageHeader
 				entity="billing"
-				title="Check out Pro"
-				description="You pay on Stripe. Nothing is charged until you finish there."
+				title={payload.ok ? 'Check out Pro' : 'Billing'}
+				description={
+					payload.ok
+						? 'You pay on Stripe. Nothing is charged until you finish there.'
+						: 'No payment was taken.'
+				}
 				currentHref={currentHref}
 			/>
 			{payload.ok ? (

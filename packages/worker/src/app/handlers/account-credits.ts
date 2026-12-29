@@ -1,4 +1,8 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import {
+	arePaidPurchasesClosed,
+	paidPurchasesClosedMessage,
+} from '#worker/billing/paid-purchases.ts'
 import { personalOrgUsageRedirectUrl } from '#app/handlers/org-usage.ts'
 import { operationResult } from '../operation-result.ts'
 import { loadAccountCreditsUser } from '#app/account-credits-data.ts'
@@ -155,6 +159,12 @@ export async function startWebsiteCreditTopUp(input: {
 	})
 	if (!access.ok) {
 		return operationResult({ ok: false, error: access.error }, access.status)
+	}
+	if (arePaidPurchasesClosed()) {
+		return operationResult(
+			{ ok: false, error: paidPurchasesClosedMessage },
+			409,
+		)
 	}
 	const body = input.body as {
 		amountCents?: unknown

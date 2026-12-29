@@ -4,6 +4,10 @@
  * Checkout themselves. These checks run at issue, open, and confirmation.
  * The website checkout operation also checks Stripe at confirmation.
  */
+import {
+	arePaidPurchasesClosed,
+	paidPurchasesClosedMessage,
+} from '#worker/billing/paid-purchases.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GiftTrialCheckout } from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
@@ -149,6 +153,9 @@ export async function evaluateCheckoutLink(input: {
 	now: Date
 }): Promise<CheckoutLinkDecision> {
 	const { env, now } = input
+	if (arePaidPurchasesClosed()) {
+		return { ok: false, reason: paidPurchasesClosedMessage }
+	}
 	if (input.plan !== checkoutLinkPlan) {
 		return { ok: false, reason: checkoutLinkReasons.plan }
 	}

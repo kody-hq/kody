@@ -2,6 +2,7 @@ import type {
 	OwnerId,
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
@@ -300,7 +301,10 @@ export async function loadAccountBillingData(input: {
 		}
 	}
 
-	const purchasablePlans = configured ? getPurchasablePlans(input.env) : []
+	const purchasablePlans =
+		configured && !arePaidPurchasesClosed()
+			? getPurchasablePlans(input.env)
+			: []
 	const referralProgram =
 		input.includeReferrals === false
 			? null

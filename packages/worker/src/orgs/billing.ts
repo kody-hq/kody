@@ -1,4 +1,5 @@
 /** Teams P6 org billing helpers (seats, free-org cap, budgets). */
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	isPaidPlan,
@@ -8,7 +9,11 @@ import {
 	resolveEffectivePlan,
 } from '#universal/plans.ts'
 
-export const MAX_FREE_ORGS_PER_USER = 2
+/**
+ * Kody is free with unlimited organizations, so this cap never binds. The
+ * checks that read it stay until the paid plans are removed.
+ */
+export const MAX_FREE_ORGS_PER_USER = Number.MAX_SAFE_INTEGER
 
 export const SEAT_ROLES = ['owner', 'admin', 'member'] as const
 
@@ -120,6 +125,8 @@ export function compedSeatLimitMessage(compedSeats: number): string {
  * append `AND NOT (...)` so the check and the write are one statement.
  */
 export function compedSeatCapFullSql(alias: string): string {
+	// Kody is free: every org has unlimited members, so no seat cap binds.
+	if (arePaidPurchasesClosed()) return '(0)'
 	return `(${alias}.comped_seats IS NOT NULL
 		AND ${alias}.plan <> 'free'
 		AND (${alias}.stripe_plan IS NULL OR ${alias}.stripe_plan NOT IN (${paidStripePlanNames.map((name) => `'${name}'`).join(', ')}))

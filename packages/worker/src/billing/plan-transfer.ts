@@ -5,6 +5,10 @@ import {
 	sqlStatesOf,
 	sqlSourcesOf,
 } from '@kody-internal/shared/state-machine.ts'
+import {
+	arePaidPurchasesClosed,
+	paidPurchasesClosedMessage,
+} from '#worker/billing/paid-purchases.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
 	PlanTransferFreeLimit,
@@ -99,8 +103,10 @@ export type PlanTransferBlockReason =
 	| 'free_org_limit'
 	| 'transfer_in_progress'
 	| 'credit_unavailable'
+	| 'purchases_closed'
 
 const blockMessages: Record<PlanTransferBlockReason, string> = {
+	purchases_closed: paidPurchasesClosedMessage,
 	billing_not_configured: 'Billing is not configured for this environment.',
 	same_org: 'Pick a different organization to move the plan to.',
 	not_owner_source:
@@ -569,6 +575,7 @@ export async function previewPlanTransfer(input: {
 	targetInterval?: BillingInterval | null
 	now?: Date
 }): Promise<PlanTransferPreviewResult> {
+	if (arePaidPurchasesClosed()) return blocked('purchases_closed')
 	const validated = await validateTransfer(input)
 	if (!validated.ok) return blocked(validated.reason)
 	const { source, target, sourceSubscription, targetSubscription } =
@@ -692,6 +699,13 @@ export async function startPlanTransfer(input: {
 	origin: string
 	now?: Date
 }): Promise<PlanTransferOutcome> {
+	if (arePaidPurchasesClosed()) {
+		return {
+			ok: false,
+			reason: 'purchases_closed',
+			message: blockMessages.purchases_closed,
+		}
+	}
 	const db = input.env.APP_DB
 	const now = input.now ?? new Date()
 	function replay(existing: PlanTransferRow | null): PlanTransferOutcome {

@@ -446,9 +446,9 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	const resource = 'execute_unique_workers_per_day'
 	const user = await seedFreeUser('meter-weekly-execute')
 	for (const [day, count] of [
-		[monday, 150],
-		[tuesday, 150],
-		[wednesday, 99],
+		[monday, 500],
+		[tuesday, 500],
+		[wednesday, 199],
 	] as const) {
 		await user.meter.initialize({
 			resource,
@@ -464,7 +464,7 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 			endDay: utcDayKey(wednesday),
 			now: wednesday.toISOString(),
 		}),
-	).toEqual({ outcome: 'ready', count: 399 })
+	).toEqual({ outcome: 'ready', count: 1199 })
 
 	const claim = (workerId: string) =>
 		consumeExecuteUniqueWorkerDay({
@@ -477,15 +477,15 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 		})
 	await expect(claim('kody-week-a')).resolves.toEqual({
 		created: true,
-		used: 100,
-		limit: 150,
-		weekUsed: 400,
-		weekLimit: 400,
+		used: 200,
+		limit: 500,
+		weekUsed: 1200,
+		weekLimit: 1200,
 	})
 	const denied = await catchError(claim('kody-week-b'))
 	expect(denied).toBeInstanceOf(EntitlementLimitError)
 	expect(denied).toMatchObject({
-		details: { resource, limit: 400, current: 400, window: 'week' },
+		details: { resource, limit: 1200, current: 1200, window: 'week' },
 	})
 }, 30_000)
 

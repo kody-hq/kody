@@ -1,3 +1,4 @@
+import { planLimits } from '#universal/plans.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -81,7 +82,7 @@ test('campaign inputs treat Stripe Standard/Pro as paid and require execute dept
 	).toBe(false)
 })
 
-test('near-cap reads use Standard overlays, not the stored free plan', async () => {
+test('near-cap reads are the same under any overlay, since no plan is below Free', async () => {
 	const { sqlite, db } = createMigratedDb()
 	sqlite
 		.prepare(
@@ -90,8 +91,8 @@ test('near-cap reads use Standard overlays, not the stored free plan', async () 
 			) VALUES ('stock', 'stock@example.com', 'x', ?, 'user-stock')`,
 		)
 		.run('2026-09-01T00:00:00.000Z')
-	// Free 80% of 10 packages is 8; Standard 80% of 50 is 40.
-	for (let i = 0; i < 8; i += 1) {
+	const nearCapCount = Math.ceil(planLimits.free.maxSavedPackages * 0.8)
+	for (let i = 0; i < nearCapCount; i += 1) {
 		sqlite
 			.prepare(
 				`INSERT INTO saved_packages (
@@ -133,7 +134,7 @@ test('near-cap reads use Standard overlays, not the stored free plan', async () 
 		})
 		nearCap.push(snapshot.isNearEntitlementCap)
 	}
-	expect(nearCap).toEqual(overlayCases.map(([, want]) => want))
+	expect(nearCap).toEqual(overlayCases.map(() => true))
 })
 
 test('execute rollup failures do not look like zero use', async () => {

@@ -106,6 +106,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per-user durable storage bucket ownership is current state for backup, export, and deletion enumeration; it is removed only by account deletion.',
 		},
 		{
+			table: 'chat_sections',
+			kind: 'durable_forever',
+			reason:
+				'Section order and default access rules belong to the hosting workspace until removed or purged.',
+		},
+		{
 			table: 'chat_rooms',
 			kind: 'durable_forever',
 			reason:

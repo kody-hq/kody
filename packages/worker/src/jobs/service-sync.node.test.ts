@@ -710,7 +710,7 @@ test('syncPackageJobsForPackage enforces scheduled job entitlements for plan use
 			}),
 		})
 	const belowMaxJob = await trySync(
-		maxEnvWithJobs(planLimits.pro.maxScheduledJobs, 'below-max-job'),
+		maxEnvWithJobs(planLimits.max.maxScheduledJobs - 1, 'below-max-job'),
 		maxUserId,
 		'below-max-package',
 	)
@@ -769,7 +769,7 @@ test('blank-email package context uses the max plan for nested job scheduling', 
 	const db = createDatabase({
 		users: [{ email, plan: 'max', stable_user_id: userId }],
 		jobs: Array.from(
-			{ length: planLimits.free.maxScheduledJobs },
+			{ length: planLimits.max.maxScheduledJobs - 1 },
 			(_, index) => ({
 				id: `existing-job-${index}`,
 				user_id: userId,

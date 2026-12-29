@@ -155,14 +155,14 @@ test('usageByPackageGet attributes past-include Unique worker-days credits by pa
 			},
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
-	// Free include is 50 unique worker-days; 55 units → 5 past-include.
+	// Free include is 2,000 unique worker-days; 2,005 units → 5 past-include.
 	seedAttributionUnits({
 		sqlite,
 		stableUserId,
 		day,
 		packageId: 'pkg-alpha',
 		meter: 'unique_worker_days',
-		units: 55,
+		units: 2_005,
 	})
 
 	const result = await usageByPackageGetCapability.handler(
@@ -300,7 +300,7 @@ test('usageByPackageGet includes combined anonymous and named visitor spend', as
 		day,
 		packageId: 'pkg-alpha',
 		meter: 'unique_worker_days',
-		units: 55,
+		units: 2_005,
 	})
 	seedVisitorAttribution({
 		sqlite,
@@ -365,7 +365,7 @@ test('usageByPackageGet packageId returns that package slice of the period', asy
 		day,
 		packageId: 'pkg-alpha',
 		meter: 'unique_worker_days',
-		units: 55,
+		units: 2_005,
 	})
 	seedAttributionUnits({
 		sqlite,
@@ -453,7 +453,7 @@ test('usageByPackageGet on a team-bound connection attributes the team org packa
 		day: utcDayKey(new Date()),
 		packageId: 'pkg-team',
 		meter: 'unique_worker_days',
-		units: 55,
+		units: 2_005,
 	})
 
 	const result = await usageByPackageGetCapability.handler(
