@@ -7,7 +7,7 @@
  * real deployment (developer tooling routes, signup) must fail closed: it is
  * only enabled when we can positively confirm a non-production runtime.
  */
-type DeploymentEnvLike = {
+export type DeploymentEnvLike = {
 	WRANGLER_IS_LOCAL_DEV?: string | undefined
 	SENTRY_ENVIRONMENT?: string | undefined
 }

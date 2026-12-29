@@ -112,7 +112,7 @@ export function createPackageStaticCallMeterTools(input: {
 				const events = pending.splice(0, pending.length)
 				if (input.env.APP_DB && isConsumer(input.request)) {
 					for (const id of new Set(events.map((event) => event.packageId)))
-						await recordOutputUse(input.env.APP_DB, id)
+						await recordOutputUse(input.env, id)
 				}
 				for (const event of events) {
 					const outcome: UsageOutcome =

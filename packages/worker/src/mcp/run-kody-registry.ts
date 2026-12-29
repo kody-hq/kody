@@ -1447,7 +1447,7 @@ function createComputedPackageImportTools(input: {
 			const conversationId = input.conversationId?.trim()
 			const calleePackageId = artifact.packageContext?.packageId?.trim()
 			if (calleePackageId && isConsumer(input.callerContext.request))
-				await recordOutputUse(input.env.APP_DB, calleePackageId)
+				await recordOutputUse(input.env, calleePackageId)
 			if (conversationId && actorUserId && calleePackageId) {
 				await scheduleAgentPackageConversationUses(
 					input.env,
@@ -1667,7 +1667,7 @@ export async function runBundledModuleWithRegistry(
 		const userId = callerContext.request?.org.id ?? null
 		if (!options?.packageContext || !userId) return
 		if (isConsumer(callerContext.request))
-			await recordOutputUse(env.APP_DB, options.packageContext.packageId)
+			await recordOutputUse(env, options.packageContext.packageId)
 		const errorName =
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
 		await recordUsage(env, {

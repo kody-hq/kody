@@ -1,3 +1,7 @@
+import {
+	isProductionRuntime,
+	type DeploymentEnvLike,
+} from '#app/deployment-env.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 
@@ -23,10 +27,11 @@ const recent = createPromiseLruCacheByBinding<void>({
 })
 
 export async function recordOutputUse(
-	db: D1Database | undefined,
+	env: DeploymentEnvLike & { APP_DB?: D1Database },
 	packageId: string,
 ) {
-	if (!db) return
+	const db = env.APP_DB
+	if (!db || !isProductionRuntime(env)) return
 	return recent.for(db).getOrCreate({
 		cacheKey: packageId,
 		create: () => stampOutput(db, packageId),

@@ -1827,7 +1827,7 @@ export function createPackageStorageKodyTools(input: {
 		const tools = resolveTools(args)
 		if (input.consumer)
 			await recordOutputUse(
-				input.env.APP_DB,
+				input.env,
 				String((args as { packageId: string }).packageId).trim(),
 			)
 		return tools

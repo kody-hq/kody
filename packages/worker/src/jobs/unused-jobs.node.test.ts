@@ -127,7 +127,7 @@ test('consumer activity cancels a warning even when triggers also carry user att
 	vi.setSystemTime('2026-08-15T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect(send).toHaveBeenCalledTimes(1)
-	await recordOutputUse(env.APP_DB, 'pkg')
+	await recordOutputUse(env, 'pkg')
 	expect(await listIdleJobs(env, owner)).toEqual([])
 	vi.setSystemTime('2026-08-22T00:00:00Z')
 	await reviewUnusedJobs(env)

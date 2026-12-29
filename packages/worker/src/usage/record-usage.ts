@@ -477,7 +477,7 @@ export async function recordUsage(
 			env.APP_DB &&
 			event.packageId
 		)
-			await recordOutputUse(env.APP_DB, event.packageId)
+			await recordOutputUse(env, event.packageId)
 		const timestamp = event.timestamp ?? new Date().toISOString()
 		if (
 			event.eventType === 'execute' &&
