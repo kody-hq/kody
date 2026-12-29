@@ -265,7 +265,7 @@ export async function runUsageAutoRefill(input: {
 			WHERE w.user_id=? AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}
 			AND w.usage_refill_customer_id=o.stripe_customer_id AND w.auto_refill_payment_method_id IS NOT NULL
 			AND w.balance_micro_usd >= 0
-			AND w.balance_micro_usd <= w.usage_refill_threshold_cents * ${microUsdPerCent}
+			AND w.balance_micro_usd < w.usage_refill_threshold_cents * ${microUsdPerCent}
 		) WHERE amount >= ? RETURNING *`,
 		)
 		.bind(

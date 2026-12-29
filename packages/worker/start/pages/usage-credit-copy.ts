@@ -6,4 +6,4 @@ import {
 } from '#universal/usage-credit-policy.ts'
 
 export const allowanceCopy = `Free up to ${formatWholeDollars(monthlyFreeAllowanceCents)} a month for new organizations. As a thank you to early adopters, organizations that existed at launch get ${formatWholeDollars(earlyAdopterMonthlyAllowanceCents)} a month. Unused monthly credits expire at the end of each UTC month.`
-export const creditLimitCopy = `After the allowance, usage draws from prepaid credits and stops at zero. The monthly safety cap is ${formatWholeDollars(monthlyCreditCapCents)} in credits. Contact us about Enterprise for a higher cap.`
+export const creditLimitCopy = `After the allowance, usage draws from prepaid credits and stops at zero. The ${formatWholeDollars(monthlyCreditCapCents)} monthly usage cap includes the allowance and all prepaid credits used, including manual top-ups. Contact us about Enterprise for a higher cap.`

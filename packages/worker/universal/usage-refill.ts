@@ -32,9 +32,9 @@ export function usageRefillError(settings: UsageRefill) {
 		![thresholdCents, targetCents, monthlyCapCents].every(
 			Number.isSafeInteger,
 		) ||
-		thresholdCents < 0
+		thresholdCents <= 0
 	)
-		return 'Enter nonnegative amounts in whole cents.'
+		return 'Enter a positive threshold and amounts in whole cents.'
 	if (
 		targetCents < thresholdCents + minimumCardChargeCents ||
 		targetCents > creditTopUpMaxCents

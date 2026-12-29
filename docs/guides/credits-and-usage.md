@@ -26,10 +26,11 @@ writes. For example, $2 of tracked cost uses $10 in credits. After the
 allowance, usage draws from the organization's prepaid balance. Unused prepaid
 credits carry forward.
 
-Usage stops when credits run out. The $2,500 monthly safety cap in credits
-applies even with a positive balance. Contact us about Enterprise for higher
-limits. Kody shows alerts only in the app at 50%, 75% and 100% of the monthly
-allowance.
+Usage stops when credits run out. The $2,500 usage cap per organization per UTC
+month counts the allowance and all prepaid credits used, including manual
+top-ups and automatic refills. It applies even with a positive balance. Contact
+us about Enterprise for higher limits. Kody shows alerts only in the app at 50%,
+75% and 100% of the monthly allowance.
 
 ## Buy credits and set up auto-refill
 
@@ -41,11 +42,12 @@ allowance without a card.
 
 Auto-refill starts off. After saving a card, choose a threshold, target and
 monthly maximum, check the authorization box and select **Save auto-refill**.
-The suggested settings refill a balance of $25 or less to $500, up to
-$2,500
-in automatic payments per UTC month. A $25 balance triggers a $475 charge.
-Changing the card requires fresh authorization. Uncheck the box and save to turn
-off future automatic charges.
+With the suggested settings, the balance must fall below
+$25 for a refill to
+$500. Automatic payments have a
+$2,500 UTC monthly maximum. At exactly $25 there is no charge. At
+$24.99 the charge is $475.01. Changing the card requires fresh authorization.
+Uncheck the box and save to turn off future automatic charges.
 
 Refills round up to a whole cent and use at most the remaining monthly maximum.
 For example, if $10 remains, the final refill adds up to $10. Below the

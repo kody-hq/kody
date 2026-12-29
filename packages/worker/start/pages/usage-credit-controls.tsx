@@ -27,7 +27,7 @@ import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { AccountManagementPanel } from './account-management-components.tsx'
 
 const refillFields = [
-	['thresholdCents', 'At or below ($)'],
+	['thresholdCents', 'Refill below ($)'],
 	['targetCents', 'Refill to ($)'],
 	['monthlyCapCents', 'Monthly maximum ($)'],
 ] as const
@@ -227,7 +227,7 @@ export function UsageCreditControls({
 			</AccountManagementPanel>
 			<AccountManagementPanel
 				title="Auto-refill"
-				description="Auto-refill starts off. The suggested settings refill a balance of $25 or less to $500, up to $2,500 per UTC month. Charges round up to the next cent. The last refill uses the remaining maximum and stops if less than $0.50 remains."
+				description="Auto-refill starts off. With the suggested settings, a balance below $25 refills to $500, up to $2,500 per UTC month. At $25 there is no charge. At $24.99 the charge is $475.01. Charges round up to the next cent. The last refill uses the remaining maximum and stops if less than $0.50 remains."
 			>
 				<form onSubmit={save}>
 					<Stack gap="md">

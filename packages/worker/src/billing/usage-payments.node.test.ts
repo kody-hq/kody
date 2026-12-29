@@ -122,7 +122,7 @@ function card() {
 	VALUES('org-a',5000000,1,'pm_one','now','now')`)
 }
 const customRefill = {
-	thresholdCents: 500,
+	thresholdCents: 501,
 	targetCents: 2500,
 	monthlyCapCents: 10000,
 }
@@ -226,14 +226,17 @@ test('suggested settings are disabled until authorized and keep deposits at face
 	})
 	await optIn('', defaultUsageRefill)
 	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=25000000')
+	expect(await sweep()).toBe('skipped')
+	expect(posts).toHaveLength(0)
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=24990000')
 	expect(await sweep()).toBe('charged')
-	expect(posts[0]?.form.get('amount')).toBe('47500')
+	expect(posts[0]?.form.get('amount')).toBe('47501')
 	expect(balance()).toBe(500_000_000)
 	for (let i = 0; i < 5; i++) {
 		sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=0')
 		expect(await sweep()).toBe('charged')
 	}
-	expect(posts.at(-1)?.form.get('amount')).toBe('2500')
+	expect(posts.at(-1)?.form.get('amount')).toBe('2499')
 	expect((await readUsageControls(env, orgId, now)).refilledCents).toBe(250_000)
 	expect(await sweep()).toBe('skipped')
 })
@@ -249,6 +252,9 @@ test('existing choices survive reads and partial refills stop at the USD card mi
 	await expect(
 		optIn('', { ...defaultUsageRefill, targetCents: 2549 }),
 	).rejects.toThrow('target')
+	await expect(
+		optIn('', { ...defaultUsageRefill, thresholdCents: 0 }),
+	).rejects.toThrow('positive')
 	const settings = { ...customRefill, monthlyCapCents: 2050 }
 	await optIn('', settings)
 	expect(await readUsageControls(env, orgId, now)).toMatchObject({
@@ -270,7 +276,7 @@ test('concurrent refills require fresh consent, round up to target and cap parti
 	})
 	const version = await optIn()
 	await expect(optIn()).rejects.toThrow('Refresh')
-	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=5000001')
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=5010001')
 	expect(await sweep()).toBe('skipped')
 	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=4999999')
 	await Promise.all([sweep(), sweep(), sweep()])
@@ -356,9 +362,16 @@ test('declines require new authorization and an in-flight payment never starts a
 	expect(ledger()).toHaveLength(0)
 })
 
-test('the debit sweep calls usage refill for free wallets at the exact threshold', async () => {
+test('the debit sweep refills a free wallet only below the threshold', async () => {
 	card()
 	await optIn()
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=5010000')
+	expect(await runCreditDebits({ env, now })).toMatchObject({
+		failed: 0,
+		autoRefilled: 0,
+	})
+	expect(posts).toHaveLength(0)
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=5000000')
 	const result = await runCreditDebits({ env, now })
 	expect(result).toMatchObject({ failed: 0, autoRefilled: 1 })
 	expect(balance()).toBe(25000000)
