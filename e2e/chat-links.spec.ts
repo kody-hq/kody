@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { toCrossJSONAsync } from 'seroval'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
+import { waitForAnimationsToSettle } from './page-settle.ts'
 import {
 	createRequestGate,
 	expect,
@@ -89,6 +90,9 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 		})
 	})
 	await box.fill(post + '\n\nDiscuss with @' + username)
+	// Opening a room slides the organization rail away on mobile. Let the
+	// conversation reach its full width before measuring the first post.
+	await waitForAnimationsToSettle(page)
 	expect(requests).toHaveLength(0)
 	const card = log.locator('[data-chat-link=x]')
 	let before
