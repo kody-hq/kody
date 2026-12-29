@@ -32,6 +32,7 @@ function subscription(input: {
 		current_period_end: undefined,
 		currency: undefined,
 		metadata: input.metadata,
+		customer: undefined,
 		items: {
 			data: (input.priceIds ?? []).map((id) => ({
 				id: undefined,

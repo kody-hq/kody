@@ -9,6 +9,7 @@ import { arePaidPurchasesClosed } from './paid-purchases.ts'
 import {
 	createCheckoutSession,
 	createStorageCheckoutSession,
+	listSubscriptions,
 	updateStripeStorage,
 } from './stripe-client.ts'
 import {
@@ -555,12 +556,22 @@ test.each([
 	},
 )
 
+test('the plan listing ignores storage when Stripe returns an invoice ID', async () => {
+	const f = await fixture('month', 2)
+	f.fetchStub.mockResolvedValueOnce(
+		Response.json({
+			data: [{ ...f.subscription(), latest_invoice: 'in_1' }],
+			has_more: false,
+		}),
+	)
+	const listed = await listSubscriptions(f.ctx.env, 'cus_1')
+	expect(listed).toHaveLength(1)
+	expect(isKodySubscription(f.ctx.env, listed[0]!)).toBe(false)
+	expect(selectKodyPlanRetainingSubscriptions(f.ctx.env, listed)).toEqual([])
+})
+
 test('changing seats, credit eligibility or plans leaves storage alone', async () => {
 	const f = await fixture('month', 2)
-	expect(isKodySubscription(f.ctx.env, f.subscription())).toBe(false)
-	expect(
-		selectKodyPlanRetainingSubscriptions(f.ctx.env, [f.subscription()]),
-	).toEqual([])
 	const before = await f.quota()
 	f.sqlite
 		.prepare(
@@ -822,6 +833,18 @@ test('simultaneous returns and a webhook accept the same verified checkout', asy
 	expect(first).toMatchObject({ packs: 1, paid: true })
 	expect(second).toEqual(first)
 	expect((await f.quota()).includedBytes).toBe(110_000_000_000)
+})
+
+test('an invoice ID alone cannot authorize more storage', async () => {
+	const f = await fixture('month', 1)
+	f.state.packs = 2
+	f.fetchStub.mockResolvedValueOnce(
+		Response.json({ ...f.subscription(), latest_invoice: 'in_1' }),
+	)
+	await expect(f.event()).rejects.toThrow('Unexpected storage subscription')
+	expect((await f.quota()).packs).toBe(1)
+	await f.event()
+	expect((await f.quota()).packs).toBe(2)
 })
 
 test('an active subscription and a future date cannot grant an unpaid renewal', async () => {

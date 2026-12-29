@@ -5,7 +5,6 @@
  * Handlers remain idempotent for retries after an interrupted delivery.
  */
 import { advancePlanTransferForCheckoutSession } from './plan-transfer.ts'
-import { handleStorageEvent } from './file-storage-plan.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { releasePromoReservationForCheckoutSession } from './checkout-promo.ts'
 import {
@@ -21,6 +20,7 @@ import { waitUntil } from 'cloudflare:workers'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { sendPaymentFailedEmail } from '#app/user-account-emails.ts'
 import { isBillingConfigured } from './billing-config.ts'
+import { handleStorageEvent } from './file-storage-plan.ts'
 import { recordCheckoutFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 import {
 	BillingLinkError,

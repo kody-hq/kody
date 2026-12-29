@@ -20,8 +20,11 @@ import {
 	filePackPriceCents,
 	filePackQuantitySchema,
 } from '#universal/file-storage.ts'
-import { isBillingConfigured, type BillingInterval } from './billing-config.ts'
-import { fileStorageSalePrice } from './paid-purchases.ts'
+import {
+	fileStorageSalePrice,
+	isBillingConfigured,
+	type BillingInterval,
+} from './billing-config.ts'
 import {
 	hasStorageSubscription,
 	readStorageBilling,

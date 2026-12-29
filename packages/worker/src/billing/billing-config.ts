@@ -216,6 +216,33 @@ export function getBillingPortalConfigurationId(env: BillingEnv) {
 	return env.STRIPE_BILLING_PORTAL_CONFIGURATION_ID?.trim() || null
 }
 
+// Prices may be present to service existing storage subscriptions. Only an
+// explicit opt-in opens new sales, independently of plans and prepaid usage.
+export function fileStorageSalePrice(
+	env: BillingEnv,
+	interval: BillingInterval,
+) {
+	if (
+		env.FILE_STORAGE_PURCHASES_ENABLED !== 'true' ||
+		!env.STRIPE_WEBHOOK_SECRET?.trim() ||
+		!isBillingConfigured(env)
+	)
+		return null
+	const month = env.STRIPE_FILE_STORAGE_PRICE_ID?.trim()
+	const year = env.STRIPE_FILE_STORAGE_YEARLY_PRICE_ID?.trim()
+	const id = interval === 'month' ? month : year
+	if (
+		!id ||
+		month === year ||
+		[
+			...getMatchingPriceIdsForPlan(env, 'pro'),
+			...getMatchingPriceIdsForPlan(env, 'standard'),
+		].includes(id)
+	)
+		return null
+	return id
+}
+
 export function getProPriceId(env: BillingEnv) {
 	return env.STRIPE_PRO_PRICE_ID?.trim() || null
 }

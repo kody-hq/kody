@@ -6,11 +6,11 @@
  */
 import {
 	arePaidPurchasesClosed,
-	fileStorageSalePrice,
 	paidPurchasesClosedMessage,
 } from './paid-purchases.ts'
 import {
 	createBillingLinkReference,
+	fileStorageSalePrice,
 	storageOrgKey,
 	type BillingEnv,
 	type BillingInterval,
@@ -137,12 +137,6 @@ const subscriptionItemSchema = object({
 
 const subscriptionFields = {
 	id: string(),
-	customer: optional(string()),
-	collection_method: optional(string()),
-	cancel_at_period_end: optional(boolean()),
-	pending_update: optional(nullable(object({}))),
-	pause_collection: optional(nullable(object({}))),
-	schedule: optional(nullable(string())),
 	status: string(),
 	cancel_at: nullable(number()),
 	current_period_end: optional(nullable(number())),
@@ -150,18 +144,32 @@ const subscriptionFields = {
 	metadata: optional(record(string(), string())),
 	items: object({
 		data: array(subscriptionItemSchema),
-		has_more: optional(boolean()),
 	}),
 }
-const subscriptionSchema = object(subscriptionFields)
+const subscriptionSchema = object({
+	...subscriptionFields,
+	customer: optional(string()),
+})
 
 const subscriptionListSchema = object({
 	data: array(subscriptionSchema),
 	has_more: optional(boolean()),
 })
 
+// Files expands the latest invoice to verify payment. Keep its response
+// separate from plan subscriptions, which can return an invoice ID.
 const storageSubscriptionSchema = object({
 	...subscriptionFields,
+	customer: string(),
+	collection_method: optional(string()),
+	cancel_at_period_end: optional(boolean()),
+	pending_update: optional(nullable(object({}))),
+	pause_collection: optional(nullable(object({}))),
+	schedule: optional(nullable(string())),
+	items: object({
+		data: array(subscriptionItemSchema),
+		has_more: optional(boolean()),
+	}),
 	latest_invoice: nullable(
 		object({
 			status: nullable(string()),
@@ -244,25 +252,7 @@ const creditNotePreviewSchema = object({
 })
 
 export type StripeCheckoutSession = InferOutput<typeof checkoutSessionSchema>
-// Stripe omits optional fields in older responses and when an item hasn't
-// been expanded. Accept missing keys as well as explicit undefined.
-type StripeFields<T> =
-	T extends Array<infer Item>
-		? Array<StripeFields<Item>>
-		: T extends object
-			? {
-					[K in keyof T as undefined extends T[K] ? never : K]: StripeFields<
-						T[K]
-					>
-				} & {
-					[K in keyof T as undefined extends T[K] ? K : never]?: StripeFields<
-						T[K]
-					>
-				}
-			: T
-export type StripeSubscription = StripeFields<
-	InferOutput<typeof subscriptionSchema>
->
+export type StripeSubscription = InferOutput<typeof subscriptionSchema>
 
 /** Seat count on a subscription line item (defaults to 1). */
 export function subscriptionItemSeatQuantity(
@@ -281,7 +271,7 @@ export function subscriptionItemSeatQuantity(
 
 /** Newest period end from subscription items, then the top-level field. */
 export function readStripeSubscriptionPeriodEndUnix(
-	subscription: StripeSubscription,
+	subscription: Pick<StripeSubscription, 'items' | 'current_period_end'>,
 ): number | null {
 	let latest: number | null = null
 	for (const item of subscription.items.data) {

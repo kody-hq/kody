@@ -9,7 +9,6 @@ import {
 	expireCheckoutSession,
 	getCheckoutSession,
 	readStripeSubscriptionPeriodEndUnix,
-	type StripeSubscription,
 	type StripeStorageSubscription,
 	type StripeEnv,
 } from './stripe-client.ts'
@@ -47,7 +46,10 @@ export function hasStorageSubscription(row: StorageBilling | null) {
 	)
 }
 
-export function storageItem(row: StorageBilling, sub: StripeSubscription) {
+export function storageItem(
+	row: StorageBilling,
+	sub: StripeStorageSubscription,
+) {
 	const item = sub.items.data[0]
 	if (
 		!sub.customer ||
