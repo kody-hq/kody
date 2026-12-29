@@ -536,7 +536,7 @@ export const Message = memo(function Message({
 	}
 	const body = message.deleted ? (
 		<span css={muted}>Message deleted</span>
-	) : editing ? (
+	) : !import.meta.env.SSR && editing ? (
 		<MessageEditor
 			enabled={!!canEdit}
 			message={message}
