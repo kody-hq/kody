@@ -74,6 +74,7 @@ export function meterNamedWrites<State extends DurableObjectState>(
 		const userId =
 			(doClass === 'StorageRunner' && current?.meterUserId) || orgId
 		recordDurableObjectRowsWritten({
+			ctx,
 			env,
 			doClass,
 			userId,
@@ -103,6 +104,7 @@ export function meterSessionWrites<State extends DurableObjectState>(
 			return
 		}
 		recordDurableObjectRowsWritten({
+			ctx,
 			env,
 			doClass,
 			userId: owner,
