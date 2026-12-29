@@ -115,8 +115,8 @@ function mapStoredRow(
 
 class RepoSessionIndexBase extends DurableObject<Env> {
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'RepoSessionIndex')
-		super(ctx, env)
+		super(original, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'RepoSessionIndex')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})

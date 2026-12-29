@@ -48,11 +48,15 @@ function observeAsyncWrites(
 	}
 }
 
-/** SQL cursors include index mutations. KV exposes only affected keys. */
-export function observeDurableObjectWrites(
-	ctx: DurableObjectState,
+/**
+ * Wrap state after super() accepts the native DurableObjectState. The runtime
+ * rejects a Proxy as a constructor argument, even when it wraps real state.
+ * SQL cursors include index mutations. KV exposes only affected keys.
+ */
+export function observeDurableObjectWrites<State extends DurableObjectState>(
+	ctx: State,
 	onWrites: RecordWrites,
-): DurableObjectState {
+): State {
 	const storage = ctx.storage
 	const transactions = new AsyncLocalStorage<{
 		count: number

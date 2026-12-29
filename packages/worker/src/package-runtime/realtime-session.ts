@@ -918,8 +918,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private pendingVisitEndFlush: Promise<void> | null = null
 
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'PackageRealtimeSession')
-		super(ctx, env)
+		super(original, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'PackageRealtimeSession')
 		// Answered by the runtime without waking the object, so idle public
 		// sockets can keep their connection alive for free.
 		this.ctx.setWebSocketAutoResponse(
