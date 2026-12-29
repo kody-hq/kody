@@ -668,8 +668,9 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	constructor(original: DurableObjectState, env: Env) {
-		super(meterNamedWrites(original, env, 'UserMeter'), env)
+		super(original, env)
 		this.counterSql = original.storage.sql
+		this.ctx = meterNamedWrites(this.ctx, env, 'UserMeter')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})

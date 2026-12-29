@@ -66,8 +66,9 @@ export class ChatRoom extends DurableObject<Env> {
 	private waiters = new Map<() => void, string | undefined>()
 
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'ChatRoom')
-		super(ctx, env)
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'ChatRoom')
+		this.ctx = ctx
 		this.history = new ChatHistory(ctx.storage.sql)
 		this.members = new ChatMembers(ctx.storage.sql)
 		this.live = new ChatLive(ctx, env, this.history, this.members)

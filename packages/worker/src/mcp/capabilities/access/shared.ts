@@ -64,6 +64,7 @@ import { fileStoreRpc } from '#worker/files/client.ts'
 import { assertMemoryGrantsAllowedOnOrg } from '#mcp/memory/memory-owner.ts'
 import { getMemoryById } from '#mcp/memory/repo.ts'
 import { getEmailInboxById } from '#worker/email/repo.ts'
+import { routes } from '#universal/routes.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	outboundTimeoutMs,
@@ -801,8 +802,29 @@ export async function hashInviteToken(token: string) {
 	return await sha256Hex(token.trim())
 }
 
-export function inviteAcceptPrompt(input: { orgSlug: string; token: string }) {
-	return `You are invited to the ${input.orgSlug} organization. Call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
+/**
+ * The browser page where an invitee accepts or declines one direct invite.
+ * The token only opens the page; accepting still needs the invited account.
+ */
+export function inviteAcceptUrl(baseUrl: string | undefined, token: string) {
+	const origin = baseUrl?.trim()
+	if (!origin) return undefined
+	try {
+		return new URL(routes.orgDirectInvite.href({ token }), origin).toString()
+	} catch {
+		return undefined
+	}
+}
+
+export function inviteAcceptPrompt(input: {
+	orgSlug: string
+	token: string
+	url?: string
+}) {
+	const browser = input.url
+		? ` Sign in to Kody as the invited account and open ${input.url} to accept or decline it.`
+		: ''
+	return `You are invited to the ${input.orgSlug} organization.${browser} An agent can ${input.url ? 'instead ' : ''}call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
 }
 
 export function inviteLinkAcceptPrompt(input: {

@@ -110,6 +110,7 @@ import { Route as HtmlPreviewOrgSlugRouteImport } from './routes/html-preview_.$
 import { Route as IntegrationsClaudeRouteImport } from './routes/integrations_.claude'
 import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gmail'
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
+import { Route as InvitesTokenRouteImport } from './routes/invites.$token'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
 import { Route as McpAppClientSplatRouteImport } from './routes/mcp-app-client.$'
@@ -863,6 +864,11 @@ const IntegrationsGmailRoute = IntegrationsGmailRouteImport.update({
 const IntegrationsSlackRoute = IntegrationsSlackRouteImport.update({
   id: '/integrations_/slack',
   path: '/integrations/slack',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvitesTokenRoute = InvitesTokenRouteImport.update({
+  id: '/invites/$token',
+  path: '/invites/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JoinTokenRoute = JoinTokenRouteImport.update({
@@ -2340,6 +2346,7 @@ export interface FileRoutesByFullPath {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -2682,6 +2689,7 @@ export interface FileRoutesByTo {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -3027,6 +3035,7 @@ export interface FileRoutesById {
   '/integrations_/claude': typeof IntegrationsClaudeRoute
   '/integrations_/gmail': typeof IntegrationsGmailRoute
   '/integrations_/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -3372,6 +3381,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -3714,6 +3724,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -4058,6 +4069,7 @@ export interface FileRouteTypes {
     | '/integrations_/claude'
     | '/integrations_/gmail'
     | '/integrations_/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login_/device'
     | '/mcp-app-client/$'
@@ -4401,6 +4413,7 @@ export interface RootRouteChildren {
   IntegrationsClaudeRoute: typeof IntegrationsClaudeRoute
   IntegrationsGmailRoute: typeof IntegrationsGmailRoute
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
+  InvitesTokenRoute: typeof InvitesTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
   McpAppClientSplatRoute: typeof McpAppClientSplatRoute
@@ -5178,6 +5191,13 @@ declare module '@tanstack/react-router' {
       path: '/integrations/slack'
       fullPath: '/integrations/slack'
       preLoaderRoute: typeof IntegrationsSlackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invites/$token': {
+      id: '/invites/$token'
+      path: '/invites/$token'
+      fullPath: '/invites/$token'
+      preLoaderRoute: typeof InvitesTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/join/$token': {
@@ -7445,6 +7465,7 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsClaudeRoute: IntegrationsClaudeRoute,
   IntegrationsGmailRoute: IntegrationsGmailRoute,
   IntegrationsSlackRoute: IntegrationsSlackRoute,
+  InvitesTokenRoute: InvitesTokenRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
   McpAppClientSplatRoute: McpAppClientSplatRoute,

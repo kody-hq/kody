@@ -523,7 +523,7 @@ test('a personal org owner invites by username, sees it pending, and revokes it'
 	expect(invited.invite).toMatchObject({
 		inviteeLabel: '@dan',
 		preset: 'contribute',
-		prompt: expect.stringMatching(/Call inviteAccept with this token: \w+/),
+		prompt: expect.stringMatching(/call inviteAccept with this token: \w+/),
 	})
 	const pending = view(await callPersonal()).invites
 	expect(pending).toEqual([
@@ -672,7 +672,7 @@ test('a committed invite returns its one-time handoff even when confirming lists
 		ok: true,
 		invite: expect.objectContaining({
 			id: expect.any(String),
-			prompt: expect.stringMatching(/Call inviteAccept with this token: \w+/),
+			prompt: expect.stringMatching(/call inviteAccept with this token: \w+/),
 		}),
 	})
 	expect(mocks.listReads).toBe(0)

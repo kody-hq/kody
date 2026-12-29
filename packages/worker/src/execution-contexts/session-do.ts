@@ -555,9 +555,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
 
 	constructor(original: DurableObjectState, env: Env) {
-		const meter = meterSessionWrites(original, env, 'ExecutionContextSessionV1')
+		super(original, env)
+		const meter = meterSessionWrites(this.ctx, env, 'ExecutionContextSessionV1')
 		const ctx = meter.ctx
-		super(ctx, env)
+		this.ctx = ctx
 		this.#writeMeter = meter
 		ctx.blockConcurrencyWhile(async () => {
 			this.#migrate()
