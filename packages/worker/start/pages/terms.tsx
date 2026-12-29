@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { monthlyFreeAllowanceCents } from '#universal/usage-credit-policy.ts'
 import { TextLink } from '../components/text-link.tsx'
 import type { CSSObject } from '@emotion/react'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -118,14 +119,15 @@ export function TermsRoute() {
 			<section css={cardCss}>
 				<h2 css={cardTitleCss}>Plans, billing, and refunds</h2>
 				<p css={descriptionCss}>
-					Each Free organization gets $5 in credits per UTC calendar month. Free
-					and prepaid credits cover usage at five times tracked cost. Unused
-					free credits expire each month. Further usage draws on prepaid
-					credits. If you enable automatic refills, we charge your saved card
-					according to your threshold, target and monthly maximum. Existing
-					subscriptions renew at the agreed price and interval until canceled.
-					Owners can choose to switch and convert the unused paid value shown at
-					confirmation to credits. Plan limits are listed on the{' '}
+					Each Free organization gets ${monthlyFreeAllowanceCents / 100} in
+					credits per UTC calendar month. Free and prepaid credits cover usage
+					at five times tracked cost. Unused free credits expire each month.
+					Further usage draws on prepaid credits. If you enable automatic
+					refills, we charge your saved card according to your threshold, target
+					and monthly maximum. Existing subscriptions renew at the agreed price
+					and interval until canceled. Owners can choose to switch and convert
+					the unused paid value shown at confirmation to credits. Plan limits
+					are listed on the{' '}
 					<TextLink tone="prose" href="/pricing">
 						Pricing
 					</TextLink>{' '}

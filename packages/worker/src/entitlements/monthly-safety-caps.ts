@@ -138,7 +138,15 @@ export async function assertWithinMonthlySafetyCaps(input: {
 	now: Date
 }): Promise<void> {
 	if (!orgIdPattern.test(input.orgId)) return
-	await assertAbsoluteCaps(input)
+	// Sampled counts (including unpriced operations) cannot reject a funded
+	// usage org early. Guest ceilings are explicit restrictions until claim.
+	const exact = input.entitlement.plan === 'free' && input.env?.USER_METER
+	if (
+		!exact ||
+		input.entitlement.limitOverrides?.some((override) => override.ceiling)
+	) {
+		await assertAbsoluteCaps(input)
+	}
 	if (input.env)
 		await assertWithinUsageAllowance(input.env, input.orgId, input.now)
 }
@@ -147,18 +155,12 @@ async function assertAbsoluteCaps(
 	input: Parameters<typeof assertWithinMonthlySafetyCaps>[0],
 ) {
 	const month = utcMonthKey(input.now)
-	const sampled = await usageCaches.for(input.db).getOrCreate({
+	const usage = await usageCaches.for(input.db).getOrCreate({
 		cacheKey: `${input.orgId}\n${month}`,
 		create: () =>
 			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
 	})
 	const { entitlement } = input
-	// Free's monetary ceiling is checked against exact credit usage in
-	// UserMeter. Retain the independent per-resource safety limits.
-	const usage =
-		entitlement.plan === 'free' && input.env?.USER_METER
-			? { ...sampled, tracked_cost_cents: 0 }
-			: sampled
 	let stop = resolveMonthlySafetyCapStop({
 		limits: resolveEntitlementLimits(entitlement, input.now),
 		usage,

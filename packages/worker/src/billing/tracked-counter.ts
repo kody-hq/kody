@@ -1,9 +1,14 @@
+import {
+	monthlyCreditCapCents,
+	monthlyFreeAllowanceCents,
+} from '#universal/usage-credit-policy.ts'
 import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 
 // One row per UTC month. The exact counter includes work that finished
 // after exhaustion. Only the covered part can ever be settled.
-export const allowanceNanos = 5 * nanosPerDollar
-export const monthlyCreditCapNanos = 2_500 * nanosPerDollar
+export const allowanceNanos = monthlyFreeAllowanceCents * (nanosPerDollar / 100)
+export const monthlyCreditCapNanos =
+	monthlyCreditCapCents * (nanosPerDollar / 100)
 
 export type UsageStop =
 	| { kind: 'allowance'; slug: string }
@@ -243,7 +248,7 @@ export class TrackedUsageCounter {
 	}
 
 	// Orgs without wallets are absent from the hourly sweep. Save a recovery
-	// point per whole dollar of allowance, at most five writes per UTC month.
+	// point per whole dollar and at exhaustion, including fractional allowances.
 	// If D1 fails, the RPC retry sees the persisted IDs and retries only this
 	// checkpoint. A concurrent first purchase must never reset paid_micro.
 	private async checkpointWithoutWallet(
@@ -252,8 +257,14 @@ export class TrackedUsageCounter {
 	) {
 		if (checkpoints[0]?.balance !== null) return
 		const prior = checkpoints.find((item) => item.month === row.month)
-		const dollars = (nanos: number) => Math.floor(nanos / 1_000_000_000)
-		if (dollars(row.covered) <= dollars(prior?.covered ?? 0)) return
+		const priorCovered = prior?.covered ?? 0
+		const dollars = (nanos: number) => Math.floor(nanos / nanosPerDollar)
+		if (row.covered <= priorCovered) return
+		if (
+			row.covered < allowanceNanos &&
+			dollars(row.covered) === dollars(priorCovered)
+		)
+			return
 		await this.db
 			.prepare(`INSERT INTO tracked_usage_checkpoints
 				(org_id, month, cost_nanos, covered_nanos, paid_micro)

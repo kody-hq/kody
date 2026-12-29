@@ -377,3 +377,22 @@ test('allowance alerts read the exact highest threshold and reset each UTC month
 	expect(await alert()).toBe(100)
 	expect(await readAllowanceAlert(env, userId, '2027-01')).toBeNull()
 })
+
+test('reads and writes share the last credit even when neither reaches its single-meter equivalent', async () => {
+	const { userId, usageEnv, reads, check, settle } = await seed(3_000_000_000)
+	await reads(249_999_999_999)
+	await recordUsage(usageEnv, {
+		userId,
+		eventType: 'durable_object_rows_written',
+		eventCount: 250_000_000,
+		outcome: 'success',
+		timestamp: now.toISOString(),
+	})
+	await check()
+	await reads(1)
+	await expect(check()).rejects.toMatchObject({
+		details: { meter: 'tracked_cost_cents', current: 250_000, cap: 250_000 },
+	})
+	expect(await settle()).toBe(2_495_000_000)
+	expect(await settle()).toBe(0)
+})

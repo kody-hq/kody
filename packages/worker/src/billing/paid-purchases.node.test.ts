@@ -18,6 +18,7 @@ import {
 	createCreditTopUpCheckoutSession,
 	createOffSessionPaymentIntent,
 } from '#worker/billing/stripe-client.ts'
+import { usageMonthlySafetyCapLimits } from '#universal/monthly-safety-caps.ts'
 import {
 	resolvePlanLimits,
 	hasHigherPublicPlan,
@@ -138,7 +139,10 @@ test('configured Pro prices do not reopen checkout from the usage page', async (
 })
 
 test('Free carries the purchasable Pro limits and nothing upgrades', () => {
-	expect(planLimits.free).toEqual(proCreditsPlanLimits)
+	expect(planLimits.free).toEqual({
+		...proCreditsPlanLimits,
+		...usageMonthlySafetyCapLimits,
+	})
 	for (const plan of planNames) expect(hasHigherPublicPlan(plan)).toBe(false)
 	expect(MAX_FREE_ORGS_PER_USER).toBe(Number.MAX_SAFE_INTEGER)
 })
@@ -188,8 +192,8 @@ test('no Stripe call that starts a new charge leaves Kody', async () => {
 	).rejects.toMatchObject(closed)
 })
 
-test('no plan, ladder or overlay resolves below Free', () => {
-	const free = planLimits.free
+test('every plan, ladder and overlay retains at least the included Free limits', () => {
+	const free = proCreditsPlanLimits
 	const below: Array<string> = []
 	for (const plan of planNames) {
 		for (const ladder of ['public', 'legacy'] as const) {

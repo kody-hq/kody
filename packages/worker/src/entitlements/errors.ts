@@ -6,6 +6,7 @@ import {
 	monthlySafetyCaps,
 	type MonthlySafetyCapErrorDetails,
 } from '#universal/monthly-safety-caps.ts'
+import { monthlyFreeAllowanceCents } from '#universal/usage-credit-policy.ts'
 import { orgCreditsPath, orgBillingPath } from '#universal/org-pages.ts'
 import {
 	accountCreditsPath,
@@ -513,7 +514,7 @@ function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
 	if (details.resource === 'tracked_cost_cents') {
-		return `Monthly $5 usage allowance exhausted. ${details.upgradeHint}`
+		return `Monthly $${details.limit / 100} usage allowance exhausted. ${details.upgradeHint}`
 	}
 	const label = computeOverageWarningResourceLabels[details.resource]
 	const unit = computeOverageUnitLabels[details.resource]
@@ -523,9 +524,17 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
-	const prefix = 'Monthly $5 usage allowance exhausted. '
-	if (message.startsWith(prefix)) {
-		return { ...trackedCostDenial, upgradeHint: message.slice(prefix.length) }
+	const allowance =
+		/^Monthly \$(\d+(?:\.\d{1,2})?) usage allowance exhausted\. /.exec(message)
+	if (allowance) {
+		const limit = Math.round(Number(allowance[1]) * 100)
+		if (!Number.isSafeInteger(limit)) return null
+		return {
+			...trackedCostDenial,
+			limit,
+			current: limit,
+			upgradeHint: message.slice(allowance[0].length),
+		}
 	}
 	const names: Array<{
 		resource: ComputeOverageWarningResource
@@ -584,8 +593,8 @@ const trackedCostDenial = {
 	code: computeOverageLimitErrorCode,
 	resource: 'tracked_cost_cents',
 	plan: 'free',
-	current: 500,
-	limit: 500,
+	current: monthlyFreeAllowanceCents,
+	limit: monthlyFreeAllowanceCents,
 	creditsStatus: 'add_credits',
 	whatCounts:
 		'Worker days, verified customer CPU and Durable Object rows read and written.',

@@ -115,7 +115,7 @@ async function ensureSchema() {
 
 async function seedOrg(
 	label: string,
-	plan: 'free' | 'standard' = 'free',
+	plan: 'free' | 'standard' = 'standard',
 ): Promise<SeededOrg> {
 	await ensureSchema()
 	const email = `${label}-${crypto.randomUUID()}@example.com`
@@ -248,10 +248,7 @@ async function caught(promise: Promise<unknown>) {
 test.each(monthlySafetyCapMeters)(
 	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
 	async (meter) => {
-		const org = await seedOrg(
-			`cap-${meter.replaceAll('_', '-')}`,
-			meter === 'tracked_cost_cents' ? 'standard' : 'free',
-		)
+		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`, 'standard')
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
 		await setUsage(org, meter, 1)
 
@@ -279,6 +276,15 @@ test.each(monthlySafetyCapMeters)(
 			code: 'monthly_safety_cap_reached',
 			details: error.details,
 		})
+	},
+)
+
+test.each(monthlySafetyCapMeters)(
+	'Free admission uses exact credits when sampled %s exceeds its historical threshold',
+	async (meter) => {
+		const org = await seedOrg('free-cap', 'free')
+		await setUsage(org, meter, 10)
+		await outboundFetch(org)
 	},
 )
 

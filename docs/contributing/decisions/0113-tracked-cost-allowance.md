@@ -1,6 +1,6 @@
 # 0113: A monthly tracked-cost allowance per organization
 
-- **Status:** accepted
+- **Status:** proposed
 - **Date:** 2026-12-29
 - **Amends:** [0112](./0112-free-plan-closes-purchases.md)
 
@@ -12,16 +12,16 @@ changes and added seats stay closed.
 
 ## Decision
 
-Free includes $5 of credit usage each UTC calendar month. Both the allowance and
-prepaid usage use one configurable 5x multiplier over tracked cost. Apply it
-once at accrual. Retain existing balances and pending welcome grants, and end
-new welcome grants. The organization usage page shows an in-app alert at 50%,
-75% and 100% of the monthly allowance. Unused allowance expires at the end of
-the month. Count new worker days, verified customer CPU and both classes of
-Durable Object rows read, plus attributable rows written. Count observable SQL,
-index, key-value and alarm writes with a verified owner. Exclude global objects
-without an owner, unbound sessions and previews without verified billing
-identity, implicit runtime writes without observable row counts, and the
+The provisional Free allowance is $5 in credits per UTC calendar month. Both the
+allowance and prepaid usage use one configurable 5x multiplier over tracked
+cost. Apply it once at accrual. Retain existing balances and pending welcome
+grants, and end new welcome grants. The organization usage page shows an in-app
+alert at 50%, 75% and 100% of the monthly allowance. Unused allowance expires at
+the end of the month. Count new worker days, verified customer CPU and both
+classes of Durable Object rows read, plus attributable rows written. Count
+observable SQL, index, key-value and alarm writes with a verified owner. Exclude
+global objects without an owner, unbound sessions and previews without verified
+billing identity, implicit runtime writes without observable row counts, and the
 counter's own writes to avoid charging recursively. Duration has no reliable
 measured cost yet. Other Dynamic Worker CPU can include platform overhead that
 cannot be separated reliably from customer code. Start at deployment or a later
@@ -37,7 +37,7 @@ checkpoint commit together. On retry the ledger determines the amount already
 paid. A lagging checkpoint catches up from UserMeter and a restored UserMeter
 recovers at least the last committed checkpoint. Organizations without a wallet
 fall outside the sweep. UserMeter saves their covered usage to D1 when they
-cross a whole dollar of allowance, at most five times per month.
+cross a whole dollar or exhaust the allowance.
 
 Excess consumes the organization's prepaid balance. Stop new work when the
 allowance and balance are exhausted. Keep the existing wallet, micro-dollar
@@ -55,8 +55,13 @@ mode. Public pricing describes both paths directly, retiring the old
 
 ## Consequences
 
-Ship the billing controls before enforcing the allowance. The
-[absolute safety caps](./0110-monthly-safety-caps.md) still apply with a
-positive wallet. The monthly credit ceiling is $2,500 including the allowance.
-Larger limits require contacting the team about Enterprise. Enterprise arrears
-and customer spend limits continue on their existing path.
+Ship the billing controls before enforcing the allowance. Confirm the amount and
+transition for existing Free organizations before launch. Usage billing has one
+$2,500 monthly credit ceiling including the allowance. The
+[per-meter caps](./0110-monthly-safety-caps.md) remain in force for existing
+subscriptions. For usage billing, the equivalent meter thresholds support
+operator reporting. Only the exact combined credit total can trigger the monthly
+safety stop. Unpriced operations have no fixed credit equivalent. Guest trials
+retain their explicit ceilings until claim. Larger limits require contacting the
+team about Enterprise. Enterprise arrears and customer spend limits continue on
+their existing path.

@@ -811,9 +811,18 @@ refresh stays an error so the caller or Stripe retries.
 
 ## Monthly safety caps
 
-Every org has a hard stop per UTC month on eleven meters, whatever its plan or
-wallet. The table, the usage mapping and the error text are in
-`packages/worker/universal/monthly-safety-caps.ts`.
+Usage billing has one
+$2,500 credit ceiling per organization per UTC month.
+UserMeter counts the monthly allowance and prepaid usage together. At 5x, the
+ceiling represents $500
+at list prices. One input alone reaches it at 250,000 worker days, 25 billion
+verified CPU milliseconds, 500 billion customer or platform rows read, or 500
+million attributable writes. The shared rate and list prices determine the
+equivalent thresholds in `packages/worker/universal/monthly-safety-caps.ts`. The
+sampled rollup meters are diagnostic for these organizations. Guest trials
+retain explicit limits until claim.
+
+Existing subscription plans keep the following monthly stops.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
@@ -852,10 +861,10 @@ caches usage and flag decisions separately for one minute.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and
-  realtime compute check. At 100% of any meter it throws `MonthlySafetyCapError`
-  with `code: 'monthly_safety_cap_reached'`, the meter, current usage, cap,
-  month and `resetAt`. Open API maps it to HTTP `429` with that code; MCP
-  carries the same details as entitlement metadata.
+  realtime compute check. At the applicable limit it throws
+  `MonthlySafetyCapError` with `code: 'monthly_safety_cap_reached'`, the meter,
+  current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
+  that code; MCP carries the same details as entitlement metadata.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,

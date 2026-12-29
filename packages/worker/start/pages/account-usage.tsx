@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { monthlyFreeAllowanceCents } from '#universal/usage-credit-policy.ts'
 import {
 	loadUsageAttribution,
 	loadUsageLimits,
@@ -491,8 +492,8 @@ export function AccountUsagePage({
 						{usage.allowanceAlert ? (
 							<p role="status" css={descriptionCss}>
 								{usage.allowanceAlert === 100
-									? 'You’ve used 100% of this month’s $5 allowance. New runs require prepaid credits until the next UTC month.'
-									: `You’ve used at least ${usage.allowanceAlert}% of this month’s $5 allowance. After $5, runs use prepaid credits.`}
+									? `You’ve used 100% of this month’s $${monthlyFreeAllowanceCents / 100} allowance. New runs require prepaid credits until the next UTC month.`
+									: `You’ve used at least ${usage.allowanceAlert}% of this month’s $${monthlyFreeAllowanceCents / 100} allowance. Further runs use prepaid credits after the allowance runs out.`}
 							</p>
 						) : null}
 						{renderActivityStrip(usage.activity, {
