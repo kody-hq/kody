@@ -318,9 +318,10 @@ function __kodyNamespace(path) {
 		},
 		apply(_target, _thisArg, args) {
 			if (path.length === 2 && path[0] === 'kody' && path[1] === 'secretJwtSign') {
-        return __kodyMintJwt(args[0], payload => __kodyCall(path, [payload]), fetch);
-      }
-      return __kodyCall(path, args);
+				if (args[1]?.rawHandle === true) return __kodyCall(path, [args[0]]);
+				return __kodyMintJwt(args[0], payload => __kodyCall(path, [payload]), fetch);
+			}
+			return __kodyCall(path, args);
 		},
 	});
 }

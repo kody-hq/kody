@@ -1352,9 +1352,10 @@ export function __kodyCreatePackageBoundKody(packageId) {
 					);
 				}
 				if (name === 'secretJwtSign' && args?.tokenFormat === 'client') {
-          return __kodyMintJwt(args, payload => fn(payload), __kodyCreatePackageBoundFetch(packageId));
-        }
-        if (__kodyBindingScopedKodyCalls.has(name)) {
+					// Hydrate once, here, so both placement and fetch belong to this package.
+					return __kodyMintJwt(args, payload => fn(payload, { rawHandle: true }), __kodyCreatePackageBoundFetch(packageId));
+				}
+				if (__kodyBindingScopedKodyCalls.has(name)) {
 					const input = args && typeof args === "object" ? args : {};
 					return __kodyReflectApply(fn, kody, [
 						{ ...input, packageId: binding ?? "" },
