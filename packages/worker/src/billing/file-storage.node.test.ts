@@ -22,7 +22,9 @@ import {
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
 import { monthlySafetyCapPlanLimits } from '#universal/monthly-safety-caps.ts'
-import { assertWithinComputeInclude } from '#worker/entitlements/service.ts'
+import { getUserEntitlement } from '#worker/entitlements/service.ts'
+import { assertWithinMonthlySafetyCaps } from '#worker/entitlements/monthly-safety-caps.ts'
+import { readCreditWallet } from './credit-wallet.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -46,7 +48,11 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-async function fixture(interval: 'month' | 'year' = 'month', packs = 0) {
+async function fixture(
+	interval: 'month' | 'year' = 'month',
+	packs = 0,
+	plan: 'free' | 'standard' = 'free',
+) {
 	// Exercise storage while plan and credit purchases are closed.
 	setPaidPurchasesClosed(true)
 	const { sqlite } = createMigratedDb()
@@ -61,6 +67,7 @@ async function fixture(interval: 'month' | 'year' = 'month', packs = 0) {
 	await provisionPersonalOrg(db, {
 		stableUserId: owner,
 		username: slug,
+		plan,
 	})
 	const periodEnd = Math.floor(Date.now() / 1000) + 2_592_000
 	if (packs)
@@ -517,9 +524,9 @@ test.each([
 		cap: monthlySafetyCapPlanLimits.maxDurableObjectRowsReadSafetyCapPerMonth,
 	},
 ])(
-	'buying space does not lift the $meter cap and the monthly reset keeps paid space',
+	'Standard keeps its $meter cap after checkout and its extra storage across a monthly reset',
 	async ({ meter, metric, cap }) => {
-		const f = await fixture()
+		const f = await fixture('month', 0, 'standard')
 		f.sqlite
 			.prepare(
 				`INSERT INTO usage_rollups
@@ -528,15 +535,24 @@ test.each([
 			)
 			.run(f.orgId, metric, cap)
 		consoleWarn.mockImplementation(() => {})
-		const compute = (now: Date) =>
-			assertWithinComputeInclude({
-				db: createD1FromSqlite(f.sqlite),
-				env: f.ctx.env,
-				userId: f.orgId,
+		// D1 enforces these caps when no live usage counter is available.
+		// A sampled rollup alone cannot establish an exact credit balance.
+		const checkCap = async (now: Date) => {
+			const db = createD1FromSqlite(f.sqlite)
+			await assertWithinMonthlySafetyCaps({
+				db,
+				orgId: f.orgId,
+				entitlement: await getUserEntitlement(db, {
+					userId: f.orgId,
+					email: null,
+				}),
+				overridesLive: true,
+				surface: 'compute_include',
 				now,
 			})
+		}
 		const checkStop = () =>
-			expect(compute(new Date('2026-12-31T23:59:59Z'))).rejects.toMatchObject({
+			expect(checkCap(new Date('2026-12-31T23:59:59Z'))).rejects.toMatchObject({
 				details: {
 					code: 'monthly_safety_cap_reached',
 					meter,
@@ -551,10 +567,35 @@ test.each([
 		await f.event('checkout.session.completed', 'cs_1')
 		expect((await f.quota()).includedBytes).toBe(110_000_000_000)
 		await checkStop()
-		await compute(new Date('2027-01-01T00:00:00Z'))
+		await checkCap(new Date('2027-01-01T00:00:00Z'))
 		expect((await f.quota()).includedBytes).toBe(110_000_000_000)
 	},
 )
+
+test('buying storage and receiving the same payment twice leave prepaid credits and auto-refill unchanged', async () => {
+	const f = await fixture()
+	const now = new Date().toISOString()
+	f.sqlite
+		.prepare(
+			`INSERT INTO credit_wallets
+		 (user_id, balance_micro_usd, auto_refill_enabled, auto_refill_threshold_cents, auto_refill_amount_cents, created_at, updated_at)
+		 VALUES (?, 12500000, 1, 500, 2500, ?, ?)`,
+		)
+		.run(f.orgId, now, now)
+	const wallet = () => readCreditWallet(f.ctx.env.APP_DB, f.orgId)
+	const before = await wallet()
+	await quoteStorage(f.ctx, 1)
+	f.state.paid = f.state.complete = true
+	await f.event('checkout.session.completed', 'cs_1')
+	await f.event('checkout.session.completed', 'cs_1')
+	expect((await f.quota()).includedBytes).toBe(110_000_000_000)
+	expect(await wallet()).toEqual(before)
+	expect(
+		f.sqlite
+			.prepare('SELECT id FROM credit_ledger_entries WHERE user_id=?')
+			.all(f.orgId),
+	).toEqual([])
+})
 
 test('the plan listing ignores storage when Stripe returns an invoice ID', async () => {
 	const f = await fixture('month', 2)
