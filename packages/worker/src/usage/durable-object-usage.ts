@@ -13,6 +13,7 @@ type DurableObjectUsageEventType =
 	| typeof durableObjectGbSecondsEventType
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
 
 /**
  * Wait after the last RPC in a burst before writing one Analytics Engine
@@ -27,6 +28,7 @@ export const durableObjectUsageMaxBurstMs = 5_000
 
 type PendingDurableObjectUsage = {
 	env: UsageEnv
+	actorUserId?: string
 	eventType: DurableObjectUsageEventType
 	userId: string
 	doClass: string
@@ -220,8 +222,34 @@ export function queueDurableObjectRowsRead(input: {
 	}
 }
 
+export function queueDurableObjectRowsWritten(input: {
+	env: UsageEnv
+	userId: string
+	actorUserId?: string | null
+	doClass: string
+	rowsWritten: number
+	packageAppOwnerOrgId?: string
+}) {
+	if (
+		!input.env.USAGE_EVENTS ||
+		!input.userId ||
+		!Number.isSafeInteger(input.rowsWritten) ||
+		input.rowsWritten <= 0
+	)
+		return
+	queueDurableObjectUsage({
+		...input,
+		actorUserId: input.actorUserId?.trim() || undefined,
+		eventType: 'durable_object_rows_written',
+		durationMs: 0,
+		units: input.rowsWritten,
+		outcome: 'success',
+	})
+}
+
 function queueDurableObjectUsage(input: {
 	env: UsageEnv
+	actorUserId?: string
 	eventType: DurableObjectUsageEventType
 	userId: string
 	doClass: string
@@ -247,7 +275,7 @@ function queueDurableObjectUsage(input: {
 			? ''
 			: `visitor:${packageAppVisitorUserId}\0${packageAppVisitorProfileId ?? ''}`
 	const ownerOrgId = input.packageAppOwnerOrgId?.trim() || ''
-	const key = `${input.eventType}\0${input.userId}\0${input.doClass}\0${input.outcome}\0${month}\0${packageId}\0${visitorKey}\0${ownerOrgId}`
+	const key = `${input.eventType}\0${input.userId}\0${input.doClass}\0${input.outcome}\0${month}\0${packageId}\0${visitorKey}\0${ownerOrgId}\0${input.actorUserId ?? ''}`
 	const existing = pendingByKey.get(key)
 	if (existing) {
 		existing.durationMs += input.durationMs
@@ -255,6 +283,7 @@ function queueDurableObjectUsage(input: {
 	} else {
 		pendingByKey.set(key, {
 			env: input.env,
+			actorUserId: input.actorUserId,
 			eventType: input.eventType,
 			userId: input.userId,
 			doClass: input.doClass,
@@ -326,6 +355,7 @@ async function flushQueuedDurableObjectUsage() {
 		buckets.map((bucket) =>
 			recordUsage(bucket.env, {
 				userId: bucket.userId,
+				...(bucket.actorUserId ? { actorUserId: bucket.actorUserId } : {}),
 				eventType: bucket.eventType,
 				entityId: bucket.doClass,
 				...(bucket.eventType === durableObjectGbSecondsEventType

@@ -24,6 +24,7 @@ export const usageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
@@ -47,6 +48,7 @@ export const observeOnlyUsageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
@@ -82,6 +84,7 @@ export const coalescedCountUsageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 ] as const satisfies ReadonlyArray<UsageEventType>
 
 export function isCoalescedCountUsageEventType(

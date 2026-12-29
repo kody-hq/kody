@@ -305,7 +305,7 @@ test('aggregateUsageRollups merges current and previous Analytics months with du
 			`timestamp >= toDateTime('2026-07-01 00:00:00')`,
 			`timestamp < toDateTime('2026-08-01 00:00:00')`,
 			// Sampling-correct aggregates: counts and sums weight by _sample_interval.
-			"blob2 IN ('durable_object_gb_seconds', 'durable_object_rows_read', 'durable_object_platform_rows_read')",
+			"blob2 IN ('durable_object_gb_seconds', 'durable_object_rows_read', 'durable_object_platform_rows_read', 'durable_object_rows_written')",
 			'double3 > 0',
 			'AS event_count',
 			`blob4 = 'error'`,

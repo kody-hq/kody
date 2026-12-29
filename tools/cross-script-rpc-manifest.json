@@ -1034,7 +1034,7 @@
 		"packages/worker/src/runtime-worker.ts:StorageRunner": {
 			"admissionVersion": ["(): string | null"],
 			"clearStorage": [
-				"(): Promise<StorageClearResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageClearResult */"
+				"(actor?: WriteAttribution): Promise<StorageClearResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageClearResult, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"clearStorageForTransfer": [
 				"(): Promise<StorageClearResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageClearResult */"
@@ -1042,7 +1042,7 @@
 			"countKvEntriesForTransfer": ["(): Promise<number>"],
 			"countSqlRows": ["(): Promise<Record<string, number>>"],
 			"deleteValue": [
-				"(input: { key: string; }): Promise<StorageDeleteResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageDeleteResult */"
+				"(input: { key: string; }, actor?: WriteAttribution): Promise<StorageDeleteResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageDeleteResult, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"drainForMaintenance": [
 				"(generation: number, version: string): Promise<{ drained: boolean; }>"
@@ -1081,7 +1081,7 @@
 				"(hold: OrgTransferStorageHold): Promise<OrgTransferStorageCursor | null> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
 			],
 			"importStorage": [
-				"(input: { mode: \"replace\"; replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; valueJson: string; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
+				"(input: { mode: \"replace\"; replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; valueJson: string; }>; }, actor?: WriteAttribution): Promise<{ ok: true; written: number; cleared: boolean; }> /* resolves: packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"importStorageValues": [
 				"(input: { replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; value: unknown; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
@@ -1101,19 +1101,19 @@
 				"(input: { bookmark: string; }): Promise<{ undoBookmark: string; }>"
 			],
 			"setValue": [
-				"(input: { key: string; value: unknown; }): Promise<StorageSetResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSetResult */"
+				"(input: { key: string; value: unknown; }, actor?: WriteAttribution): Promise<StorageSetResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSetResult, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"setValueWithinLimit": [
-				"(input: LimitedSetPayload & { recordWriteTiming?: boolean; }): Promise<LimitedSetOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:LimitedSetOutcome, packages/worker/src/storage-runner-object.ts:LimitedSetPayload */"
+				"(input: LimitedSetPayload & { recordWriteTiming?: boolean; }, actor?: WriteAttribution): Promise<LimitedSetOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:LimitedSetOutcome, packages/worker/src/storage-runner-object.ts:LimitedSetPayload, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"sqlBatchWithinLimit": [
-				"(input: StorageSqlBatchPayload): Promise<StorageSqlBatchOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlBatchOutcome, packages/worker/src/storage-runner-object.ts:StorageSqlBatchPayload */"
+				"(input: StorageSqlBatchPayload, actor?: WriteAttribution): Promise<StorageSqlBatchOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlBatchOutcome, packages/worker/src/storage-runner-object.ts:StorageSqlBatchPayload, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"sqlQuery": [
-				"(input: { query: string; params?: Array<unknown>; writable?: boolean; }): Promise<StorageSqlQueryOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlQueryOutcome */"
+				"(input: { query: string; params?: Array<unknown>; writable?: boolean; }, actor?: WriteAttribution): Promise<StorageSqlQueryOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlQueryOutcome, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"sqlQueryWithinLimit": [
-				"(input: { query: string; params?: Array<unknown>; maxDatabaseBytes: number; }): Promise<StorageSqlQueryWithinLimitOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlQueryWithinLimitOutcome */"
+				"(input: { query: string; params?: Array<unknown>; maxDatabaseBytes: number; }, actor?: WriteAttribution): Promise<StorageSqlQueryWithinLimitOutcome> /* resolves: packages/worker/src/storage-runner-object.ts:StorageSqlQueryWithinLimitOutcome, packages/worker/src/usage/write-scope.ts:WriteAttribution */"
 			],
 			"stageSqlRows": [
 				"(input: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>>; rowids?: Array<number> | null; }): Promise<{ ok: true; rowidsStaged: number; }> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
@@ -2367,6 +2367,9 @@
 			"readD1PacedRestoreDrillCheckpoint": [
 				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
 			],
+			"recordJobManagerWrites": [
+				"(input: { userId: string; rowsWritten: number; }): Promise<void>"
+			],
 			"runDueJobsForUser": [
 				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
@@ -2383,6 +2386,9 @@
 		"packages/worker/src/index.ts:JobsHost": {
 			"readD1PacedRestoreDrillCheckpoint": [
 				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			],
+			"recordJobManagerWrites": [
+				"(input: { userId: string; rowsWritten: number; }): Promise<void>"
 			],
 			"runDueJobsForUser": [
 				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2496,7 +2502,7 @@
 			"export type ScopedJobRowsForUserOptions = JobRowsForUserOptions & {\n    packageId?: string;\n    visibleJobIds?: Array<string>;\n}; /* resolves: packages/shared/src/jobs/repo.ts:JobRowsForUserOptions */"
 		],
 		"packages/shared/src/jobs/rpc.ts:JobsHostContract": [
-			"export type JobsHostContract = {\n    runDueJobsForUser(input: {\n        userId: string;\n    }): Promise<RunDueJobsResult>;\n    settleHungDueJobsForUser(input: {\n        userId: string;\n    }): Promise<SettleHungDueJobsResult>;\n    runJobNow(input: {\n        userId: string;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n        onStarted?: (runId: string) => Promise<void>;\n    }): Promise<RunJobNowResult>;\n    runScheduledLane(message: ScheduledLaneMessage): Promise<ScheduledLaneOutcome>;\n    readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null>;\n}; /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome, packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			"export type JobsHostContract = {\n    recordJobManagerWrites(input: {\n        userId: string;\n        rowsWritten: number;\n    }): Promise<void>;\n    runDueJobsForUser(input: {\n        userId: string;\n    }): Promise<RunDueJobsResult>;\n    settleHungDueJobsForUser(input: {\n        userId: string;\n    }): Promise<SettleHungDueJobsResult>;\n    runJobNow(input: {\n        userId: string;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n        onStarted?: (runId: string) => Promise<void>;\n    }): Promise<RunJobNowResult>;\n    runScheduledLane(message: ScheduledLaneMessage): Promise<ScheduledLaneOutcome>;\n    readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null>;\n}; /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome, packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
 		],
 		"packages/shared/src/jobs/rpc.ts:JobsServiceContract": [
 			"export type JobsServiceContract = JobsStore & {\n    syncAlarm(input: {\n        userId: OwnerId;\n    }): Promise<{\n        ok: true;\n        userId: string;\n        nextRunAt: string | null;\n    }>;\n    getDebugState(input: {\n        userId: OwnerId;\n    }): Promise<JobManagerDebugState>;\n    exportUser(input: {\n        userId: OwnerId;\n    }): Promise<JobManagerDebugState>;\n    purgeUser(input: {\n        userId: OwnerId;\n    }): Promise<{\n        ok: true;\n        userId: string;\n        purged: boolean;\n    }>;\n    runJobNow(input: {\n        userId: OwnerId;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n    }): Promise<RunJobNowResult>;\n    runJobNowFollow(input: RunJobNowFollowInput): Promise<RunJobNowFollowResult>;\n    replayScheduledDispatchMessage(input: {\n        body: unknown;\n    }): Promise<{\n        ok: true;\n        lane: string;\n    }>;\n}; /* resolves: packages/shared/src/jobs/store.ts:JobsStore, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput, packages/shared/src/jobs/rpc.ts:RunJobNowFollowResult */"
@@ -4082,6 +4088,9 @@
 		"packages/worker/src/usage/record-usage.ts:UsageOutcome": [
 			"export type UsageOutcome = 'success' | 'error' | 'caught';"
 		],
+		"packages/worker/src/usage/write-scope.ts:WriteAttribution": [
+			"export type WriteAttribution = {\n    actorUserId?: string | null;\n    meterUserId?: string;\n};"
+		],
 		"packages/worker/src/worker-loader-types.ts:WorkerLoaderModule": [
 			"export type WorkerLoaderModule = string | {\n    js?: string;\n    cjs?: string;\n    text?: string;\n    data?: ArrayBuffer;\n    json?: object;\n    wasm?: ArrayBuffer;\n};"
 		],
@@ -4489,7 +4498,7 @@
 			"z.ZodObject<{ slideId: z.ZodUUID; fragment: z.ZodNumber; media: z.ZodOptional<z.ZodArray<z.ZodObject<{ key: z.ZodString; time: z.ZodNumber; paused: z.ZodBoolean; rate: z.ZodNumber; }, z.core.$strip>>>; }, z.core.$strip>"
 		],
 		"typeof packages/worker/universal/usage-event-types.ts:usageEventTypes": [
-			"readonly [\"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"package_app_dispatch\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\", \"capability_proxy_cpu\"]"
+			"readonly [\"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"package_app_dispatch\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"durable_object_rows_written\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\", \"capability_proxy_cpu\"]"
 		],
 		"typeof packages/worker/universal/workspace-presentation.ts:presentationSnapshotsSchema": [
 			"z.ZodRecord<z.ZodString, z.ZodJSONSchema>"
