@@ -1,4 +1,4 @@
-import { readAllowanceAlert } from '#worker/billing/tracked-usage.ts'
+import { readUsageCreditSummary } from '#worker/billing/tracked-usage.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -198,7 +198,7 @@ export async function loadAccountUsageData(input: {
 		computeOverage,
 		{ credits, story },
 		whereItWent,
-		allowanceAlert,
+		creditSummary,
 	] = await Promise.all([
 		input.includeLimits === false
 			? null
@@ -262,9 +262,9 @@ export async function loadAccountUsageData(input: {
 						now,
 					}),
 		),
-		readAllowanceAlert(input.env, usageUserId, utcMonthKey(now)).catch(
+		readUsageCreditSummary(input.env, usageUserId, utcMonthKey(now)).catch(
 			(error: unknown) => {
-				console.warn('usage-allowance-alert-unavailable', error)
+				console.warn('usage-credit-summary-unavailable', error)
 				return null
 			},
 		),
@@ -285,7 +285,7 @@ export async function loadAccountUsageData(input: {
 		computeOverage,
 		canBuyCredits,
 		...story,
-		...(allowanceAlert ? { allowanceAlert } : {}),
+		...creditSummary,
 		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),

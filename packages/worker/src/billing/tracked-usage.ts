@@ -50,7 +50,7 @@ export async function accrueTrackedUsage(
 	}
 }
 
-export async function readAllowanceAlert(
+export async function readUsageCreditSummary(
 	env: UserMeterEnv,
 	userId: OwnerId,
 	month: string,
@@ -60,11 +60,30 @@ export async function readAllowanceAlert(
 		cost,
 		covered,
 		allowanceCents,
+		prepaidMicroUsd,
 		legacyDebitNanos = 0,
 	} = await readTrackedUsage(env, userId, month)
 	const cap = allowanceAlert(cost + legacyDebitNanos, monthlyCreditCapCents)
-	if (cap) return { ...cap, cap: true as const }
-	return allowanceCents > 0 ? allowanceAlert(covered, allowanceCents) : null
+	const alert = cap
+		? { ...cap, cap: true as const }
+		: allowanceCents > 0
+			? allowanceAlert(covered, allowanceCents)
+			: null
+	return {
+		...(alert ? { allowanceAlert: alert } : {}),
+		...(prepaidMicroUsd !== undefined
+			? {
+					creditBalances: {
+						allowanceCents,
+						remainingCents: Math.max(
+							0,
+							allowanceCents - Math.floor(covered / nanosPerCent),
+						),
+						prepaidMicroUsd,
+					},
+				}
+			: {}),
+	}
 }
 
 function readTrackedUsage(env: UserMeterEnv, userId: OwnerId, month: string) {

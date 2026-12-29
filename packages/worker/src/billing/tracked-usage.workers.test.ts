@@ -10,7 +10,7 @@ import { recordUsage } from '#worker/usage/record-usage.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
 import { readCreditWallet } from './credit-wallet.ts'
-import { readAllowanceAlert, settleTrackedUsage } from './tracked-usage.ts'
+import { readUsageCreditSummary, settleTrackedUsage } from './tracked-usage.ts'
 import { includedCreditsForMonth } from '#universal/usage-credit-policy.ts'
 import { settleCreditDebitMonth } from './credit-debits.ts'
 import {
@@ -22,6 +22,12 @@ const db = env.APP_DB
 const now = new Date('2026-12-29T19:00:00.000Z')
 const january = new Date('2027-01-01T00:00:01.000Z')
 const month = '2026-12'
+
+async function readAllowanceAlert(
+	...args: Parameters<typeof readUsageCreditSummary>
+) {
+	return (await readUsageCreditSummary(...args))?.allowanceAlert ?? null
+}
 
 async function seed(balanceMicroUsd = 0, createdAt = now.toISOString()) {
 	await ensureCreditWalletTestSchema(db)
@@ -139,6 +145,56 @@ test('concurrent usage and overlapping settlement never spend more than availabl
 	expect(await settle()).toBe(1)
 	expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(99)
 })
+
+test.each([
+	['2026-01-01T00:00:00.000Z', 1_500],
+	['2026-01-01T00:00:00.001Z', 1_000],
+] as const)(
+	'Usage for an org created at %s shows %i included cents separately from prepaid through UTC reset and settlement',
+	async (createdAt, allowanceCents) => {
+		const { userId, reads, settle } = await seed(30_000_000, createdAt)
+		const balances = async (key: string) =>
+			(await readUsageCreditSummary(env, userId, key))?.creditBalances
+		const full = {
+			allowanceCents,
+			remainingCents: allowanceCents,
+			prepaidMicroUsd: 30_000_000,
+		}
+		expect(await balances(month)).toEqual(full)
+		await reads(200_000_000)
+		expect(await balances(month)).toEqual({
+			...full,
+			remainingCents: allowanceCents - 100,
+		})
+		expect(await settle()).toBe(0)
+		expect(await balances('2027-01')).toEqual(full)
+		await reads(allowanceCents * 2_000_000, january)
+		expect(await balances('2027-01')).toEqual({ ...full, remainingCents: 0 })
+		await reads(400_000_000, january)
+		const spent = {
+			allowanceCents,
+			remainingCents: 0,
+			prepaidMicroUsd: 28_000_000,
+		}
+		expect(await balances('2027-01')).toEqual(spent)
+		expect(await balances('2027-02')).toEqual({
+			...spent,
+			remainingCents: allowanceCents,
+		})
+		const januarySettlement = () =>
+			settleTrackedUsage({ env, userId, month: '2027-01', now: january })
+		expect(await januarySettlement()).toBe(2_000_000)
+		expect(await januarySettlement()).toBe(0)
+		expect(await balances('2027-01')).toEqual(spent)
+		expect(await balances('2027-02')).toEqual({
+			...spent,
+			remainingCents: allowanceCents,
+		})
+		expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(
+			28_000_000,
+		)
+	},
+)
 
 test('prior month settlement and new allowance share prepaid funds without rolling over free usage', async () => {
 	const { userId, reads, check, settle } = await seed(100)
@@ -354,6 +410,7 @@ test('one burst writes one monthly row, including replay protection', async () =
 		cost: 800,
 		covered: 800,
 		allowanceCents: 1000,
+		prepaidMicroUsd: 0,
 	})
 	await runInDurableObject(stub, async (_instance, state) => {
 		expect(state.storage.sql.exec('SELECT op FROM writes').toArray()).toEqual([
@@ -412,6 +469,7 @@ test('a lost reply can be replayed after a burst larger than the inline id buffe
 		cost: 301,
 		covered: 301,
 		allowanceCents: 1000,
+		prepaidMicroUsd: 0,
 	})
 })
 

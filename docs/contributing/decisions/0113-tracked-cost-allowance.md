@@ -14,25 +14,26 @@ changes and added seats stay closed.
 
 The launch migration records the UTC cutoff once in
 `tracked_usage_start.started_at`. Free organizations created through that
-instant receive $15 in credits. Later organizations receive $10. The configured
-renewal defaults to each UTC calendar month. One-time mode limits the allowance
-to the first eligible UTC month. Switching a subscription preserves the creation
-cohort. Both the allowance and prepaid usage use one configurable 5x multiplier
-over tracked cost. Apply it once at accrual. Retain existing balances and
-pending welcome grants, and end new welcome grants. The organization usage page
-shows an in-app alert at 50%, 75% and 100% of the monthly allowance. Unused
-allowance expires at the end of the month. Count new worker days, verified
-customer CPU and both classes of Durable Object rows read, plus attributable
-rows written. Count observable SQL, index, key-value and alarm writes with a
-verified owner. Exclude global objects without an owner, unbound sessions and
-previews without verified billing identity, implicit runtime writes without
-observable row counts, and the counter's own writes to avoid charging
-recursively. Duration has no reliable measured cost yet. Other Dynamic Worker
-CPU can include platform overhead that cannot be separated reliably from
-customer code. Count toward the monthly cap from deployment and start Free
-settlement at deployment or a later switch. Never import prior usage from
-analytics. Sampling can change the reported month-to-date total even when the
-underlying events stay the same.
+instant receive $15 in included credit. Later organizations receive $10. At the
+start of each UTC calendar month, the included balance resets to its full
+amount. Unused included credit expires. Usage draws from this balance first.
+Purchased and other wallet credits carry over. Usage shows both balances
+separately, accounting for wallet usage awaiting settlement. Switching a
+subscription preserves the creation cohort. Both the allowance and prepaid usage
+use one configurable 5x multiplier over tracked cost. Apply it once at accrual.
+Retain existing balances and pending welcome grants, and end new welcome grants.
+The organization usage page shows an in-app alert at 50%, 75% and 100% of the
+monthly allowance. Count new worker days, verified customer CPU and both classes
+of Durable Object rows read, plus attributable rows written. Count observable
+SQL, index, key-value and alarm writes with a verified owner. Exclude global
+objects without an owner, unbound sessions and previews without verified billing
+identity, implicit runtime writes without observable row counts, and the
+counter's own writes to avoid charging recursively. Duration has no reliable
+measured cost yet. Other Dynamic Worker CPU can include platform overhead that
+cannot be separated reliably from customer code. Count toward the monthly cap
+from deployment and start Free settlement at deployment or a later switch. Never
+import prior usage from analytics. Sampling can change the reported
+month-to-date total even when the underlying events stay the same.
 
 UserMeter coalesces concurrent deltas into a monthly row before acknowledging
 them. It keeps both exact usage and the portion covered at the time of use. Both
