@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useRouter } from '@tanstack/react-router'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
 import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
@@ -132,6 +133,11 @@ export function ThreadPanel({
 		focused.current = { item, top: scroller.scrollTop }
 		pinnedAt.current = null
 	}
+	function restore() {
+		if (anchor.current) return
+		if (focused.current?.item.isConnected) reveal(focused.current.item)
+		else if (pinnedAt.current !== null) end()
+	}
 	// Previews and recordings often acquire their dimensions after the message.
 	// Keep the latest decision in view unless the reader scrolled back.
 	useLayoutMeasure(() => {
@@ -140,11 +146,13 @@ export function ThreadPanel({
 		if (!scroller || !inner) return
 		return observeChatLayout(scroller, inner, () => {
 			viewHeight.current = scroller.clientHeight
-			if (anchor.current) return
-			if (focused.current?.item.isConnected) reveal(focused.current.item)
-			else if (pinnedAt.current !== null) end()
+			restore()
 		})
 	}, [root?.sequence])
+	// Router carries this list's old scroll position into a new URL after the
+	// panel has already revealed that URL's message.
+	const router = useRouter()
+	useResourceLifetime(() => router.subscribe('onRendered', restore), [router])
 	useLayoutMeasure(() => {
 		const node = list.current
 		if (!node) return
