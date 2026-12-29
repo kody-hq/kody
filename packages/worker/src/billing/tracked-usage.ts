@@ -17,6 +17,7 @@ import {
 	outboundTimeoutMs,
 } from '@kody-internal/shared/with-deadline.ts'
 import { usageCreditNanos } from '#universal/tracked-pricing.ts'
+import { monthlyCreditCapCents } from '#universal/usage-credit-policy.ts'
 import type { UsageEvent } from '#worker/usage/record-usage.ts'
 
 export async function accrueTrackedUsage(
@@ -55,7 +56,14 @@ export async function readAllowanceAlert(
 	month: string,
 ) {
 	if (!env.USER_METER) return null
-	const { covered, allowanceCents } = await readTrackedUsage(env, userId, month)
+	const {
+		cost,
+		covered,
+		allowanceCents,
+		legacyDebitNanos = 0,
+	} = await readTrackedUsage(env, userId, month)
+	const cap = allowanceAlert(cost + legacyDebitNanos, monthlyCreditCapCents)
+	if (cap) return { ...cap, cap: true as const }
 	return allowanceCents > 0 ? allowanceAlert(covered, allowanceCents) : null
 }
 

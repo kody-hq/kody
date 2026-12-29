@@ -1,5 +1,6 @@
 import {
 	earlyAdopterMonthlyAllowanceCents,
+	includedCreditsForMonth,
 	monthlyCreditCapCents,
 	monthlyFreeAllowanceCents,
 } from '#universal/usage-credit-policy.ts'
@@ -38,7 +39,10 @@ type TrackedTotals = {
 	covered: number
 }
 
-export type TrackedSnapshot = TrackedTotals & { allowanceCents: number }
+export type TrackedSnapshot = TrackedTotals & {
+	allowanceCents: number
+	legacyDebitNanos?: number
+}
 
 type MonthRow = TrackedTotals & {
 	month: string
@@ -47,8 +51,11 @@ type MonthRow = TrackedTotals & {
 
 type Funding = {
 	slug: string
-	allowanceCents: number
-	eligibleFrom: string
+	startedAt: string
+	legacyDebitMicro: number
+	cohortCents: number
+	firstMonth: string
+	eligibleFrom: string | null
 	balance: number | null
 	month: string | null
 	cost: number
@@ -71,14 +78,22 @@ export function initializeTrackedUsage(sql: SqlStorage) {
 async function funding(db: D1Database, org: string, month: string) {
 	const { results } = await db
 		.prepare(`
-		SELECT o.slug,
+		SELECT o.slug, s.started_at AS startedAt,
+			(SELECT COALESCE(-SUM(l.amount_micro_usd), 0)
+			 FROM credit_ledger_entries l
+			 WHERE l.user_id = o.id AND l.month = ?2 AND l.kind = 'debit'
+			   AND l.meter <> 'tracked_cost' AND l.amount_micro_usd < 0
+			   AND l.created_at >= ?2 || '-01') AS legacyDebitMicro,
 			CASE WHEN julianday(o.created_at) <= julianday(s.started_at)
-				THEN ?3 ELSE ?4 END AS allowanceCents,
-			MAX(s.started_at,
+				THEN ?3 ELSE ?4 END AS cohortCents,
+			strftime('%Y-%m', max(julianday(o.created_at), julianday(s.started_at),
+				COALESCE((SELECT MAX(julianday(completed_at)) FROM org_subscription_switches WHERE org_id = o.id), 0)
+			)) AS firstMonth,
+			CASE WHEN o.plan = 'free' AND o.stripe_plan IS NULL THEN MAX(s.started_at,
 				COALESCE((SELECT MAX(completed_at) FROM org_subscription_switches WHERE org_id = o.id), ''),
 				COALESCE(o.second_agent_standard_gift_expires_at, ''),
 				COALESCE(o.referral_standard_credit_expires_at, '')
-			) AS eligibleFrom,
+			) END AS eligibleFrom,
 			w.balance_micro_usd AS balance,
 			p.month, p.cost_nanos AS cost, p.covered_nanos AS covered, p.paid_micro AS paid
 		FROM orgs o CROSS JOIN tracked_usage_start s
@@ -86,7 +101,7 @@ async function funding(db: D1Database, org: string, month: string) {
 		LEFT JOIN tracked_usage_checkpoints p ON p.org_id = o.id
 			AND p.month BETWEEN strftime('%Y-%m', ?2 || '-01', '-1 month')
 			                AND strftime('%Y-%m', ?2 || '-01', '+1 month')
-		WHERE o.id = ?1 AND o.plan = 'free' AND o.stripe_plan IS NULL
+		WHERE o.id = ?1
 			AND o.deleted_at IS NULL AND o.deleting_at IS NULL
 	`)
 		.bind(
@@ -97,6 +112,17 @@ async function funding(db: D1Database, org: string, month: string) {
 		)
 		.all<Funding>()
 	return results
+}
+
+function allowanceFor(account: Funding, month: string) {
+	if (!account.eligibleFrom) return 0
+	return includedCreditsForMonth(account.cohortCents, account.firstMonth, month)
+}
+
+// Read Pro overage from its existing ledger at face value. Never persist
+// this sum in the usage checkpoint: a restore would count those debits twice.
+function capRemaining(account: Funding, cost: number) {
+	return monthlyCreditCapNanos - cost - account.legacyDebitMicro * nanosPerMicro
 }
 
 function store(sql: SqlStorage, row: MonthRow) {
@@ -141,20 +167,20 @@ function available(
 	sql: SqlStorage,
 	month: string,
 	checkpoints: Array<Funding>,
-	allowanceNanos: number,
 ) {
-	let remaining = Math.max(0, checkpoints[0]?.balance ?? 0) * nanosPerMicro
+	const account = checkpoints[0]
+	if (!account?.balance) return 0
+	let remaining = account.balance * nanosPerMicro
 	for (const { month: key, covered } of sql.exec<MonthRow>(
 		`
 		SELECT month, covered FROM tracked_usage
 		WHERE month BETWEEN strftime('%Y-%m', ?1 || '-01', '-1 month')
 		                AND strftime('%Y-%m', ?1 || '-01', '+1 month')
-		AND covered > ?2`,
+		AND covered > 0`,
 		month,
-		allowanceNanos,
 	)) {
 		const paid = checkpoints.find((item) => item.month === key)?.paid ?? 0
-		const reserved = covered - allowanceNanos
+		const reserved = covered - allowanceFor(account, key) * nanosPerCent
 		// Sub-micro fractions expire only with a past month.
 		remaining -= Math.max(
 			0,
@@ -231,26 +257,30 @@ export class TrackedUsageCounter {
 		)) {
 			for (const id of JSON.parse(chunk.ids) as Array<string>) ids.add(id)
 		}
+		// All plans share one monthly ceiling, including across a switch.
+		// Only the post-switch portion can draw allowance or reserve a wallet.
 		let cost = 0
+		let billable = 0
 		for (const delta of deltas) {
-			if (delta.at < account.eligibleFrom || ids.has(delta.id)) continue
+			if (delta.at < account.startedAt || ids.has(delta.id)) continue
 			ids.add(delta.id)
 			recent.push(delta.id)
 			cost += delta.nanos
+			if (account.eligibleFrom && delta.at >= account.eligibleFrom)
+				billable += delta.nanos
 		}
-		if (!cost) return this.checkpointWithoutWallet(row, checkpoints)
-		const allowanceNanos = account.allowanceCents * nanosPerCent
+		if (!cost) return this.checkpointIfNeeded(row, checkpoints)
+		const allowanceCents = allowanceFor(account, month)
+		const allowanceNanos = allowanceCents * nanosPerCent
 		const included = Math.max(0, allowanceNanos - row.covered)
 		const funds =
-			cost > included
-				? available(this.sql, month, checkpoints, allowanceNanos)
-				: 0
-		row.cost += cost
+			billable > included ? available(this.sql, month, checkpoints) : 0
 		row.covered += Math.min(
-			cost,
+			billable,
 			included + funds,
-			Math.max(0, monthlyCreditCapNanos - row.covered),
+			Math.max(0, capRemaining(account, row.cost + cost - billable)),
 		)
+		row.cost += cost
 		if (recent.length >= replayChunkSize) {
 			this.sql.exec(
 				'DELETE FROM tracked_replay WHERE created < ?',
@@ -265,32 +295,37 @@ export class TrackedUsageCounter {
 		}
 		row.recent = JSON.stringify(recent)
 		store(this.sql, row)
-		this.checked = {
-			month,
-			covered: row.covered,
-			allowanceCents: account.allowanceCents,
-		}
-		await this.checkpointWithoutWallet(row, checkpoints)
+		this.checked = account.legacyDebitMicro
+			? undefined
+			: {
+					month,
+					covered: row.covered,
+					allowanceCents,
+				}
+		await this.checkpointIfNeeded(row, checkpoints)
 	}
 
 	// Orgs without wallets are absent from the hourly sweep. Save a recovery
 	// point per whole dollar and at exhaustion, including fractional allowances.
 	// If D1 fails, the RPC retry sees the persisted IDs and retries only this
 	// checkpoint. A concurrent first purchase must never reset paid_micro.
-	private async checkpointWithoutWallet(
-		row: MonthRow,
-		checkpoints: Array<Funding>,
-	) {
+	private async checkpointIfNeeded(row: MonthRow, checkpoints: Array<Funding>) {
 		const account = checkpoints[0]
-		if (account?.balance !== null) return
-		const allowanceNanos = account.allowanceCents * nanosPerCent
+		if (!account) return
+		const allowanceNanos = allowanceFor(account, row.month) * nanosPerCent
 		const prior = checkpoints.find((item) => item.month === row.month)
 		const priorCovered = prior?.covered ?? 0
 		const dollars = (nanos: number) => Math.floor(nanos / nanosPerDollar)
-		if (row.covered <= priorCovered) return
+		const priorCost = prior?.cost ?? 0
+		const reachedCap =
+			capRemaining(account, priorCost) > 0 &&
+			capRemaining(account, row.cost) <= 0
+		const exhausted =
+			priorCovered < allowanceNanos && row.covered >= allowanceNanos
+		const swept = account.eligibleFrom && account.balance !== null
 		if (
-			row.covered < allowanceNanos &&
-			dollars(row.covered) === dollars(priorCovered)
+			!reachedCap &&
+			(swept || (!exhausted && dollars(row.cost) <= dollars(priorCost)))
 		)
 			return
 		await this.db
@@ -299,8 +334,8 @@ export class TrackedUsageCounter {
 				VALUES (?, ?, ?, ?, 0)
 				ON CONFLICT(org_id, month) DO UPDATE SET
 					cost_nanos=MAX(cost_nanos, excluded.cost_nanos),
-					covered_nanos=excluded.covered_nanos
-				WHERE covered_nanos < excluded.covered_nanos`)
+					covered_nanos=MAX(covered_nanos,excluded.covered_nanos)
+				WHERE cost_nanos < excluded.cost_nanos OR covered_nanos < excluded.covered_nanos`)
 			.bind(this.org, row.month, row.cost, row.covered)
 			.run()
 	}
@@ -311,7 +346,14 @@ export class TrackedUsageCounter {
 		const account = checkpoints[0]
 		if (!account) return { cost: 0, covered: 0, allowanceCents: 0 }
 		const { cost, covered } = reconcile(this.sql, month, checkpoints)
-		return { cost, covered, allowanceCents: account.allowanceCents }
+		return {
+			cost,
+			covered,
+			allowanceCents: allowanceFor(account, month),
+			...(account.legacyDebitMicro
+				? { legacyDebitNanos: account.legacyDebitMicro * nanosPerMicro }
+				: {}),
+		}
 	}
 
 	async exhausted(at: string): Promise<UsageStop | null> {
@@ -319,9 +361,10 @@ export class TrackedUsageCounter {
 		const month = at.slice(0, 7)
 		// Reconcile before the first admission after a cold start or restore.
 		if (this.checked?.month === month) {
-			const { covered } = readMonth(this.sql, month)
+			const { cost, covered } = readMonth(this.sql, month)
 			const { allowanceCents } = this.checked
 			if (
+				cost < monthlyCreditCapNanos &&
 				covered >= this.checked.covered &&
 				covered < allowanceCents * nanosPerCent
 			)
@@ -329,15 +372,19 @@ export class TrackedUsageCounter {
 		}
 		const checkpoints = await funding(this.db, this.org, month)
 		const account = checkpoints[0]
-		if (!account || at < account.eligibleFrom) return null
+		if (!account || at < account.startedAt) return null
 		const row = reconcile(this.sql, month, checkpoints)
-		const { allowanceCents } = account
+		const remaining = capRemaining(account, row.cost)
+		if (remaining <= 0)
+			return { kind: 'cap', cost: monthlyCreditCapNanos - remaining }
+		if (!account.eligibleFrom || at < account.eligibleFrom) return null
+		const allowanceCents = allowanceFor(account, month)
 		const allowanceNanos = allowanceCents * nanosPerCent
-		this.checked = { month, covered: row.covered, allowanceCents }
+		this.checked = account.legacyDebitMicro
+			? undefined
+			: { month, covered: row.covered, allowanceCents }
 		if (row.covered < allowanceNanos) return null
-		if (row.covered >= monthlyCreditCapNanos)
-			return { kind: 'cap', cost: row.covered }
-		return available(this.sql, month, checkpoints, allowanceNanos) > 0
+		return available(this.sql, month, checkpoints) > 0
 			? null
 			: { kind: 'allowance', slug: account.slug, allowanceCents }
 	}

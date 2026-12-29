@@ -14,24 +14,25 @@ changes and added seats stay closed.
 
 The launch migration records the UTC cutoff once in
 `tracked_usage_start.started_at`. Free organizations created through that
-instant receive
-$15 in credits per UTC
-calendar month. Later organizations receive $10. Switching
-a subscription changes when usage counts and preserves the creation cohort. Both
-the allowance and prepaid usage use one configurable 5x multiplier over tracked
-cost. Apply it once at accrual. Retain existing balances and pending welcome
-grants, and end new welcome grants. The organization usage page shows an in-app
-alert at 50%, 75% and 100% of the monthly allowance. Unused allowance expires at
-the end of the month. Count new worker days, verified customer CPU and both
-classes of Durable Object rows read, plus attributable rows written. Count
-observable SQL, index, key-value and alarm writes with a verified owner. Exclude
-global objects without an owner, unbound sessions and previews without verified
-billing identity, implicit runtime writes without observable row counts, and the
-counter's own writes to avoid charging recursively. Duration has no reliable
-measured cost yet. Other Dynamic Worker CPU can include platform overhead that
-cannot be separated reliably from customer code. Start at deployment or a later
-switch. Never import prior usage from analytics. Sampling can change the
-reported month-to-date total even when the underlying events stay the same.
+instant receive $15 in credits. Later organizations receive $10. The configured
+renewal defaults to each UTC calendar month. One-time mode limits the allowance
+to the first eligible UTC month. Switching a subscription preserves the creation
+cohort. Both the allowance and prepaid usage use one configurable 5x multiplier
+over tracked cost. Apply it once at accrual. Retain existing balances and
+pending welcome grants, and end new welcome grants. The organization usage page
+shows an in-app alert at 50%, 75% and 100% of the monthly allowance. Unused
+allowance expires at the end of the month. Count new worker days, verified
+customer CPU and both classes of Durable Object rows read, plus attributable
+rows written. Count observable SQL, index, key-value and alarm writes with a
+verified owner. Exclude global objects without an owner, unbound sessions and
+previews without verified billing identity, implicit runtime writes without
+observable row counts, and the counter's own writes to avoid charging
+recursively. Duration has no reliable measured cost yet. Other Dynamic Worker
+CPU can include platform overhead that cannot be separated reliably from
+customer code. Count toward the monthly cap from deployment and start Free
+settlement at deployment or a later switch. Never import prior usage from
+analytics. Sampling can change the reported month-to-date total even when the
+underlying events stay the same.
 
 UserMeter coalesces concurrent deltas into a monthly row before acknowledging
 them. It keeps both exact usage and the portion covered at the time of use. Both
@@ -52,21 +53,26 @@ remaining UTC calendar-month maximum. Auto-refill starts off. The defaults are
 $25, $500 and $2,500 respectively. A saved card alone gives no authority to
 charge it.
 
-Existing subscribers keep their plans. An owner can preview the exact value of
-the unused monthly or annual period based on the amount actually paid and
-explicitly convert it into credits once. Keep the bulk migration tool in dry-run
-mode. Public pricing describes both paths directly, retiring the old
+Existing subscribers and manual Pro organizations keep their plan limits and
+legacy wallet rules, including compute and chat overages. They receive no Free
+allowance and incur no new settlement debit. An owner can preview the exact
+value of the unused monthly or annual period based on the amount actually paid
+and explicitly convert it into credits once. Keep the bulk migration tool in
+dry-run mode. Public pricing describes both paths directly, retiring the old
 `freePricingCopyReleased` gate.
 
 ## Consequences
 
 Ship the billing controls before enforcing the allowance. Verify launch grants
-before activation. Usage billing has one $2,500 monthly credit ceiling including
-the allowance, manually purchased credits, grants and automatic refills. The
-[per-meter caps](./0110-monthly-safety-caps.md) remain in force for existing
-subscriptions. For usage billing, the equivalent meter thresholds support
-operator reporting. Only the exact combined credit total can trigger the monthly
-safety stop. Unpriced operations have no fixed credit equivalent. Guest trials
-retain their explicit ceilings until claim. Larger limits require contacting the
-team about Enterprise. Enterprise arrears and customer spend limits continue on
-their existing path.
+before activation. Every organization has one $2,500 monthly credit ceiling
+including the allowance, manually purchased credits, grants and automatic
+refills. The [per-meter caps](./0110-monthly-safety-caps.md) become reporting
+thresholds. Add posted legacy compute and chat debits for the usage month at
+face value to the exact metered total. Read those debits directly from the
+ledger so retries and checkpoint restores count them once. The combined total
+drives the 50%, 75% and 100% alerts and stops new work at 100%. Switching
+preserves that total and only subsequent usage can draw the Free allowance and
+prepaid balance. Unpriced operations have no fixed credit equivalent. Guest
+trials retain their explicit ceilings until claim. Larger limits require
+contacting the team about Enterprise. Enterprise arrears and customer spend
+limits continue on their existing path.

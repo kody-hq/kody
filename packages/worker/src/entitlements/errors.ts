@@ -1,4 +1,5 @@
 import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
+import { allowanceRenewal } from '#universal/usage-credit-policy.ts'
 import {
 	buildMonthlySafetyCapMessage,
 	buildMonthlySafetyCapNextStep,
@@ -513,7 +514,8 @@ function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
 	if (details.resource === 'tracked_cost_cents') {
-		return `Monthly $${details.limit / 100} usage allowance exhausted. ${details.upgradeHint}`
+		const interval = allowanceRenewal === 'monthly' ? 'Monthly' : 'One-time'
+		return `${interval} $${details.limit / 100} usage allowance exhausted. ${details.upgradeHint}`
 	}
 	const label = computeOverageWarningResourceLabels[details.resource]
 	const unit = computeOverageUnitLabels[details.resource]
@@ -524,7 +526,9 @@ export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
 	const allowance =
-		/^Monthly \$(\d+(?:\.\d{1,2})?) usage allowance exhausted\. /.exec(message)
+		/^(?:Monthly|One-time) \$(\d+(?:\.\d{1,2})?) usage allowance exhausted\. /.exec(
+			message,
+		)
 	if (allowance) {
 		const limit = Math.round(Number(allowance[1]) * 100)
 		if (!Number.isSafeInteger(limit)) return null
@@ -601,12 +605,14 @@ export class ComputeOverageLimitError extends Error {
 	readonly details: ComputeOverageLimitErrorDetails
 
 	static trackedCost(slug: string, allowanceCents: number) {
+		const renewalHint =
+			allowanceRenewal === 'monthly' ? ' or wait for the next UTC month' : ''
 		return new ComputeOverageLimitError({
 			...trackedCostDenial,
 			limit: allowanceCents,
 			current: allowanceCents,
 			creditsPath: orgCreditsPath(slug),
-			upgradeHint: `No prepaid credits remain. Buy credits at https://kody.codes${orgCreditsPath(slug)} or wait for the next UTC month.`,
+			upgradeHint: `No prepaid credits remain. Buy credits at https://kody.codes${orgCreditsPath(slug)}${renewalHint}.`,
 		})
 	}
 

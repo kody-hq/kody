@@ -262,14 +262,12 @@ export async function loadAccountUsageData(input: {
 						now,
 					}),
 		),
-		entitlement.plan === 'free' && stripePlan === null
-			? readAllowanceAlert(input.env, usageUserId, utcMonthKey(now)).catch(
-					(error: unknown) => {
-						console.warn('usage-allowance-alert-unavailable', error)
-						return null
-					},
-				)
-			: null,
+		readAllowanceAlert(input.env, usageUserId, utcMonthKey(now)).catch(
+			(error: unknown) => {
+				console.warn('usage-allowance-alert-unavailable', error)
+				return null
+			},
+		),
 	])
 
 	return {

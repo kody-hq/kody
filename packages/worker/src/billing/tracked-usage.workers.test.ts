@@ -11,6 +11,12 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
 import { readCreditWallet } from './credit-wallet.ts'
 import { readAllowanceAlert, settleTrackedUsage } from './tracked-usage.ts'
+import { includedCreditsForMonth } from '#universal/usage-credit-policy.ts'
+import { settleCreditDebitMonth } from './credit-debits.ts'
+import {
+	userEntitlementColumnsSql,
+	type UserEntitlementRow,
+} from '#worker/entitlements/service.ts'
 
 const db = env.APP_DB
 const now = new Date('2026-12-29T19:00:00.000Z')
@@ -172,6 +178,153 @@ test('paid, gifted and manually granted usage cannot become a post-switch debit'
 	expect(await settle()).toBe(0)
 	await reads(1_999_999_999)
 	await check()
+	expect(await settle()).toBe(0)
+})
+
+test.each([1000, 1500])(
+	'renewal is configurable for %i included cents',
+	(amount) => {
+		expect(includedCreditsForMonth(amount, month, '2027-01')).toBe(amount)
+		expect(includedCreditsForMonth(amount, month, month, 'once')).toBe(amount)
+		expect(includedCreditsForMonth(amount, month, '2027-01', 'once')).toBe(0)
+	},
+)
+
+test.each([
+	['free', 'pro'],
+	['pro', null],
+] as const)(
+	'legacy %s with Stripe %s has one ceiling and no usage debit',
+	async (plan, stripe) => {
+		const { userId, reads, settle } = await seed(20_000_000)
+		await db
+			.prepare('UPDATE orgs SET plan=?, stripe_plan=? WHERE id=?')
+			.bind(plan, stripe, userId)
+			.run()
+		await db
+			.prepare(
+				"INSERT INTO usage_rollups (user_id, month, metric, event_count) VALUES (?, ?, 'dynamic_worker_day', 90000)",
+			)
+			.bind(userId, month)
+			.run()
+		const admit = (at = now) =>
+			assertWithinMonthlySafetyCaps({
+				env,
+				db,
+				orgId: userId,
+				now: at,
+				overridesLive: true,
+				entitlement: { plan: 'pro', ladder: 'public', creditWallet: 'none' },
+				surface: 'execute_admission',
+			})
+		await admit()
+		await reads(250_000_000_000)
+		for (const percent of [50, 75, 100]) {
+			if (percent > 50) await reads(125_000_000_000)
+			expect(await readAllowanceAlert(env, userId, month)).toEqual({
+				cap: true,
+				percent,
+				allowanceCents: 250_000,
+			})
+			if (percent < 100) await admit()
+		}
+		await expect(admit()).rejects.toMatchObject({ details: { cap: 250_000 } })
+		expect(await settle()).toBe(0)
+		expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(
+			20_000_000,
+		)
+		await admit(january)
+		expect(await readAllowanceAlert(env, userId, '2027-01')).toBeNull()
+	},
+)
+
+test('compute and chat overages reduce the ceiling once across a switch, settlement and restore', async () => {
+	const { userId, reads, check, settle } = await seed(
+		50_000_000,
+		'2025-12-01T00:00:00.000Z',
+	)
+	const row = await db
+		.prepare(
+			`UPDATE orgs SET stripe_plan='pro', stripe_credits_eligible=1 WHERE id=? RETURNING ${userEntitlementColumnsSql()}`,
+		)
+		.bind(userId)
+		.first<UserEntitlementRow>()
+	if (!row) throw new Error('Missing org')
+	await db
+		.prepare(
+			"INSERT INTO usage_rollups (user_id,month,metric,event_count) VALUES (?,?, 'dynamic_worker_day', 3000)",
+		)
+		.bind(userId, month)
+		.run()
+	await reads(494_000_000_000)
+	// $2,470 metered, plus $4 of legacy compute and $6 of chat.
+	const debit = () =>
+		settleCreditDebitMonth({
+			db,
+			env,
+			userId,
+			row,
+			month,
+			now,
+			chatCharges: { [month]: 6_000_000 },
+			entitlement: { plan: 'pro', ladder: 'public', creditWallet: 'funded' },
+		})
+	expect((await debit()).debitedMicroUsd).toBe(10_000_000)
+	expect((await debit()).debitedMicroUsd).toBe(0)
+	expect(await settle()).toBe(0)
+	const meter = userMeterRpc({ env, userId })
+	expect(await meter.trackedUsageSnapshot(month)).toMatchObject({
+		covered: 0,
+		allowanceCents: 0,
+		legacyDebitNanos: 10_000_000_000,
+	})
+	await db
+		.prepare('UPDATE orgs SET stripe_plan=NULL WHERE id=?')
+		.bind(userId)
+		.run()
+	await reads(3_800_000_000)
+	expect(await settle()).toBe(4_000_000)
+	await check()
+	await reads(400_000_000)
+	expect(await settle()).toBe(1_000_000)
+	expect(await settle()).toBe(0)
+	expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(35_000_000)
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec('DELETE FROM tracked_usage')
+	})
+	consoleWarn.mockImplementation(() => {})
+	await expect(check()).rejects.toMatchObject({
+		details: { current: 250_100, cap: 250_000 },
+	})
+	expect(await readAllowanceAlert(env, userId, month)).toMatchObject({
+		cap: true,
+		percent: 100,
+	})
+	await check(january)
+})
+
+test('a switch preserves prior cap usage but only settles new usage above the allowance', async () => {
+	const { userId, reads, settle, check } = await seed(
+		80_000_000,
+		'2025-12-01T00:00:00.000Z',
+	)
+	await db
+		.prepare("UPDATE orgs SET stripe_plan='pro' WHERE id=?")
+		.bind(userId)
+		.run()
+	await reads(496_000_000_000)
+	expect(await settle()).toBe(0)
+	await db
+		.prepare('UPDATE orgs SET stripe_plan=NULL WHERE id=?')
+		.bind(userId)
+		.run()
+	await reads(3_000_000_000)
+	await check()
+	expect(await settle()).toBe(0)
+	await reads(1_000_000_000)
+	await expect(check()).rejects.toMatchObject({ details: { cap: 250_000 } })
+	expect(await settle()).toBe(5_000_000)
 	expect(await settle()).toBe(0)
 })
 

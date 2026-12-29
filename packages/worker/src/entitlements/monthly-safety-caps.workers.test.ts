@@ -7,6 +7,8 @@ import { beforeEach, expect, test } from 'vitest'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { isMonthlySafetyCapError } from '#worker/entitlements/errors.ts'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import { assertWithinMonthlySafetyCaps } from './monthly-safety-caps.ts'
 import {
 	assertWithinComputeInclude,
 	consumeDailyEntitlement,
@@ -238,6 +240,22 @@ function outboundFetch(org: SeededOrg, at = now) {
 	})
 }
 
+function fallbackCheck(org: SeededOrg) {
+	return assertWithinMonthlySafetyCaps({
+		db: env.APP_DB,
+		orgId: org.stableUserId,
+		entitlement: {
+			plan: 'standard',
+			ladder: 'public',
+			creditWallet: 'none',
+			limitOverrides: [],
+		},
+		overridesLive: false,
+		surface: 'daily_entitlement',
+		now,
+	})
+}
+
 async function caught(promise: Promise<unknown>) {
 	return await promise.then(
 		() => null,
@@ -246,13 +264,14 @@ async function caught(promise: Promise<unknown>) {
 }
 
 test.each(monthlySafetyCapMeters)(
-	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
+	'without UserMeter, %s at 100 percent reports the meter, usage, cap, and reset time',
 	async (meter) => {
 		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`, 'standard')
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
 		await setUsage(org, meter, 1)
 
-		const error = await caught(outboundFetch(org))
+		await outboundFetch(org)
+		const error = await caught(fallbackCheck(org))
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (!isMonthlySafetyCapError(error)) return
 		expect(error.details).toMatchObject({
@@ -284,7 +303,7 @@ test.each(monthlySafetyCapMeters)(
 	async (meter) => {
 		const org = await seedOrg('free-cap', 'free')
 		await setUsage(org, meter, 10)
-		await outboundFetch(org)
+		expect(await caught(outboundFetch(org))).toBeNull()
 	},
 )
 
@@ -310,7 +329,7 @@ test('with enforcement off for an org, a reached cap is logged and work continue
 		.run()
 	await setUsage(org, 'executes', 1)
 
-	expect(await caught(outboundFetch(org))).toBeNull()
+	expect(await caught(fallbackCheck(org))).toBeNull()
 	expect(consoleInfo).toHaveBeenCalledWith(
 		'monthly-safety-cap-would-reject',
 		expect.stringContaining('"meter":"executes"'),
@@ -349,8 +368,12 @@ test('a reached cap stops every gated entry point, and last month does not count
 	}
 
 	const stopped = await seedOrg('cap-surfaces-stopped')
-	await setUsage(stopped, 'executes', 1)
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
+	await userMeterRpc({ env, userId: stoppedId }).addTrackedUsage({
+		id: crypto.randomUUID(),
+		at: now.toISOString(),
+		nanos: 2_500_000_000_000,
+	})
 	const stoppedAttempts = [
 		outboundFetch(stopped),
 		consumeExecuteUniqueWorkerDay({
@@ -378,7 +401,8 @@ test('a reached cap stops every gated entry point, and last month does not count
 	for (const error of await Promise.all(stoppedAttempts.map(caught))) {
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (isMonthlySafetyCapError(error)) {
-			expect(error.details.meter).toBe('executes')
+			expect(error.details.meter).toBe('tracked_cost_cents')
+			expect(error.details.cap).toBe(250_000)
 		}
 	}
 	// The next month starts clean.
@@ -387,12 +411,12 @@ test('a reached cap stops every gated entry point, and last month does not count
 	).toBeNull()
 })
 
-test('an admin override raises one org past the cap right away, and only that org', async () => {
+test('without UserMeter an admin override raises only the selected org', async () => {
 	const org = await seedOrg('cap-raised')
 	const other = await seedOrg('cap-not-raised')
 	await setUsage(org, 'job_runs', 1.5)
 	await setUsage(other, 'job_runs', 1.5)
-	expect(isMonthlySafetyCapError(await caught(outboundFetch(org)))).toBe(true)
+	expect(isMonthlySafetyCapError(await caught(fallbackCheck(org)))).toBe(true)
 
 	await applyAdminOrgLimitOverrideChanges({
 		db: env.APP_DB,
@@ -409,8 +433,8 @@ test('an admin override raises one org past the cap right away, and only that or
 		reason: 'raised after reaching out',
 		now,
 	})
-	expect(await caught(outboundFetch(org))).toBeNull()
-	const error = await caught(outboundFetch(other))
+	expect(await caught(fallbackCheck(org))).toBeNull()
+	const error = await caught(fallbackCheck(other))
 	expect(isMonthlySafetyCapError(error)).toBe(true)
 })
 
@@ -437,14 +461,14 @@ function raiseExecuteCap(org: SeededOrg, at: Date, reason: string) {
 	})
 }
 
-test('compute stops when another isolate removes a cached raised cap', async () => {
+test('without UserMeter compute stops when another isolate removes a cached raised cap', async () => {
 	const org = await seedOrg('cap-removed')
 	await setUsage(org, 'executes', 1.5)
 	await raiseExecuteCap(org, now, 'temporary increase')
 	const check = () =>
 		assertWithinComputeInclude({
 			db: env.APP_DB,
-			env,
+			env: {},
 			userId: ownerIdFromStored(org.stableUserId),
 			now,
 		})

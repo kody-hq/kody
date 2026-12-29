@@ -1,7 +1,6 @@
 /**
- * Server side of the monthly per-org safety caps: read month-to-date usage
- * from `usage_rollups`, resolve it against the org's caps, and hard-stop new
- * compute at 100%. The `monthly-safety-cap-enforce` flag is the off switch. See `#universal/monthly-safety-caps.ts` for the table.
+ * All plans use the exact combined UserMeter ceiling. Rollup checks remain
+ * for explicit guest restrictions and callers without a meter binding.
  */
 import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
 import { nanosPerDollar } from '#universal/tracked-pricing.ts'
@@ -139,11 +138,8 @@ export async function assertWithinMonthlySafetyCaps(input: {
 	now: Date
 }): Promise<void> {
 	if (!orgIdPattern.test(input.orgId)) return
-	// Sampled counts (including unpriced operations) cannot reject a funded
-	// usage org early. Guest ceilings are explicit restrictions until claim.
-	const exact = input.entitlement.plan === 'free' && input.env?.USER_METER
 	if (
-		!exact ||
+		!input.env?.USER_METER ||
 		input.entitlement.limitOverrides?.some((override) => override.ceiling)
 	) {
 		await assertAbsoluteCaps(input)

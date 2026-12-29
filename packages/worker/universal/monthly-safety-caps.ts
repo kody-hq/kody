@@ -1,9 +1,8 @@
 /**
- * Per-org UTC monthly rollup thresholds. Subscription plans stop at these
- * limits. Usage billing stops on exact aggregate credits in UserMeter.
+ * Per-org UTC monthly rollup thresholds for reporting. All plans stop
+ * on exact aggregate credit usage in UserMeter.
  *
- * Usage comes from the hourly `usage_rollups` recompute, so a stop can trail
- * real usage by about an hour.
+ * The hourly `usage_rollups` recompute can trail real usage by about an hour.
  */
 import {
 	cloudflareDurableObjectDurationUsdPerMillionGbSeconds,
