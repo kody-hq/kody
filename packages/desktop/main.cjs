@@ -36,6 +36,8 @@ const {
 const {
 	browserLogin,
 	cliLogin,
+	isDesktopRecoveryPicker,
+	isDesktopSessionCookie,
 	readDesktopAccountCookies,
 	readDesktopSessionCookie,
 } = require('./browser-login.cjs')
@@ -64,6 +66,7 @@ const {
 const {
 	appOrigin: productionOrigin,
 	browserSections,
+	isBrowserAppLaunch,
 	isExternalUrl,
 	isNavigationUrl,
 } = require('./navigation.cjs')
@@ -462,18 +465,22 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 	const targetSession = window.webContents.session
 	const exchange = async (data) => {
 		const headers = { 'Content-Type': 'application/json' }
+		const secure = new URL(appOrigin).protocol === 'https:'
 		if (adding) {
-			const prefix = new URL(appOrigin).protocol === 'https:' ? '__Host-' : ''
+			const prefix = secure ? '__Host-' : ''
 			const names = new Set(
-				['kody_session', 'kody_accounts', 'kody_add_account'].map(
-					(name) => prefix + name,
-				),
+				['kody_accounts', 'kody_add_account'].map((name) => prefix + name),
 			)
 			const cookies = await targetSession.cookies.get({ url: appOrigin })
 			headers.Cookie = cookies
 				.filter(
 					({ name, hostOnly, httpOnly, path }) =>
-						names.has(name) && hostOnly && httpOnly && path === '/',
+						(names.has(name) ||
+							isDesktopSessionCookie(name, secure) ||
+							isDesktopRecoveryPicker(name, secure)) &&
+						hostOnly &&
+						httpOnly &&
+						path === '/',
 				)
 				.map(({ name, value }) => `${name}=${value}`)
 				.join('; ')
@@ -495,6 +502,19 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 		const cookies = adding
 			? readDesktopAccountCookies(setCookies, appOrigin)
 			: [readDesktopSessionCookie(setCookies, appOrigin)]
+		// A fresh exchange sends no website cookies. Discard the previous
+		// sign-in's recovery and renewal cookies when importing its replacement.
+		if (!adding) {
+			const existing = await targetSession.cookies.get({ url: appOrigin })
+			for (const { name } of existing) {
+				if (
+					name !== cookies[0].name &&
+					(isDesktopSessionCookie(name, secure) ||
+						isDesktopRecoveryPicker(name, secure))
+				)
+					cookies.push({ name, maxAge: 0 })
+			}
+		}
 		data.signal.throwIfAborted()
 		for (const cookie of cookies) {
 			if (cookie.maxAge === 0) {
@@ -1143,7 +1163,9 @@ async function createWindow(path = '/account', hidden = false) {
 				)
 	}
 	function guard(event, url) {
-		if (event.isMainFrame !== false && openSitePage(url)) event.preventDefault()
+		// Hosted apps redirect to their own origin inside the sandboxed frame.
+		if (event.isMainFrame === false) return
+		if (openSitePage(url)) event.preventDefault()
 		else if (!isCurrentAppUrl(url) && !isNavigationUrl(url)) {
 			event.preventDefault()
 			external(url)
@@ -1153,7 +1175,11 @@ async function createWindow(path = '/account', hidden = false) {
 	window.webContents.on('will-redirect', guard)
 	window.webContents.setWindowOpenHandler(({ url }) => {
 		if (openSitePage(url)) return { action: 'deny' }
-		if (isCurrentAppUrl(url))
+		if (isBrowserAppLaunch(url, appOrigin)) {
+			void openInBrowser(url, { app, shell }).catch((error) =>
+				dialog.showErrorBox('Could not open app in browser', error.message),
+			)
+		} else if (isCurrentAppUrl(url))
 			void newWindow(
 				new URL(url).pathname + new URL(url).search + new URL(url).hash,
 			)

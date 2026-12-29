@@ -21,8 +21,8 @@ export function testAccountPasswordHandler(env: Env) {
 
 			const result = await changeAccountPassword({ env, request, user, body })
 			const headers = new Headers()
-			if (result.sessionCookie)
-				headers.append('Set-Cookie', result.sessionCookie)
+			for (const cookie of result.sessionCookies ?? [])
+				headers.append('Set-Cookie', cookie)
 			if (result.retryAfter) headers.set('Retry-After', result.retryAfter)
 			return operationResult(result.payload, {
 				status: result.status,

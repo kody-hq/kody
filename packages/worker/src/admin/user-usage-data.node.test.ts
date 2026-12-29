@@ -341,7 +341,7 @@ test('loadAdminUserUsageData returns null for unknown users and zeroed usage for
 		customerCodeCpuGrossUsd: 0,
 		estimatedGrossUsd: 0,
 		usdPerUniqueDay: 0.002,
-		includedPerAccountMonth: 350,
+		includedPerAccountMonth: 2_000,
 	}
 	expect(data?.dynamicWorkerCost).toEqual(zeroDynamicWorkerCost)
 	expect(data?.costVsPay).toEqual({
@@ -473,7 +473,7 @@ test('loadAdminUserUsageData warns above eighty percent of plan limits', async (
 			['job_run', '2026-07', 4],
 			['job_run', '2026-06', 40],
 		],
-		resourceCounts: { saved_packages: 85, scheduled_jobs: 8, secrets: 7 },
+		resourceCounts: { saved_packages: 8_500, scheduled_jobs: 8, secrets: 7 },
 		meter: { email_sends_per_day: 170 },
 	})
 	const data = await load()

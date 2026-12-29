@@ -206,12 +206,12 @@ test('usageGet reports legacy Standard ceilings for grandfathered accounts', asy
 test('usageGet lists Free Unique worker-days as informational, never as a warning', async () => {
 	const { result, resource } = await readUsage({
 		plan: 'free',
-		uniqueWorkerDays: 517,
+		uniqueWorkerDays: 2_050,
 	})
 	expect(resource('unique_worker_days')).toMatchObject({
 		label: 'Unique worker-days',
-		current: 517,
-		limit: 50,
+		current: 2_050,
+		limit: 2_000,
 		howToReduce: expect.stringContaining(
 			'On Free this is informational: it never charges you or stops runs. Execute caps are your limit.',
 		),
@@ -230,7 +230,7 @@ test('usageGet on a team-bound connection reports the team org plan and usage', 
 	expect(team.result.plan).toBe('standard')
 	expect(team.resource('saved_packages')).toMatchObject({
 		current: 14,
-		limit: 100,
+		limit: 10_000,
 		overEightyPercent: false,
 	})
 	expect(team.resource('execute_unique_workers_per_day')?.limit).toBe(500)
@@ -240,10 +240,10 @@ test('usageGet on a team-bound connection reports the team org plan and usage', 
 	expect(personal.result.plan).toBe('free')
 	expect(personal.resource('saved_packages')).toMatchObject({
 		current: 0,
-		limit: 10,
+		limit: 10_000,
 	})
-	expect(personal.resource('execute_unique_workers_per_day')?.limit).toBe(150)
+	expect(personal.resource('execute_unique_workers_per_day')?.limit).toBe(500)
 	expect(personal.resource('execute_unique_workers_per_day')?.week?.limit).toBe(
-		400,
+		1_200,
 	)
 })

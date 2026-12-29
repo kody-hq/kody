@@ -55,7 +55,7 @@ const orgBillingAuditActions = {
 
 export const maxCompedSeats = 100_000
 
-export const freeOrgCapDowngradeGuardSql = `
+const freeOrgCapDowngradeGuardSql = `
 	AND NOT EXISTS (
 		SELECT 1
 		FROM org_memberships m

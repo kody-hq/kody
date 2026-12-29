@@ -312,6 +312,7 @@ test('password reset confirm revokes MCP grants before stamping password_changed
 	expect(response.status).toBe(200)
 	expect(await Promise.resolve(response.data)).toEqual({
 		ok: true,
+		requiresSignIn: false,
 		redirectTo: '/account',
 	})
 	expect(helpers.listUserGrants).toHaveBeenCalledWith('a'.repeat(64), {
@@ -428,6 +429,7 @@ test('password reset confirmation skips a hard-bounced address without consuming
 	expect(response.status).toBe(200)
 	expect(await Promise.resolve(response.data)).toEqual({
 		ok: true,
+		requiresSignIn: false,
 		redirectTo: '/account',
 	})
 	expect(mockModule.sendCloudflareEmail).not.toHaveBeenCalled()

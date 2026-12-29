@@ -1,5 +1,5 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import { destroyAuthCookie } from '#app/auth-session.ts'
 import { isAccountDeletionConfirmation } from '#universal/account-deletion-confirmation.ts'
 import {
 	auditDatabaseFromEnv,
@@ -161,6 +161,6 @@ export async function deleteAccount({
 	return {
 		status: 200,
 		payload: { ok: true, softDeleted: true, restoreWindowDays: 30, ...result },
-		sessionCookie: await destroyAuthCookie(isSecureRequest(request)),
+		sessionCookie: await destroyAuthCookie(request),
 	}
 }

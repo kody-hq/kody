@@ -79,17 +79,27 @@ test('organization tiles sit beside the sidebar at every width', async ({
 				const sidebar = node.getBoundingClientRect()
 				const center = sidebar.left + sidebar.width / 2
 				const icons = node.querySelectorAll(
-					'[data-icon="search"], [data-icon="apps"], [data-icon="book"], [data-icon="shield"], [data-icon="sidebar-expand"]',
+					'[data-icon="apps"], [data-icon="book"], [data-icon="shield"], [data-icon="sidebar-expand"]',
 				)
 				return Array.from(icons)
 					.filter((icon) => icon.getClientRects().length)
 					.map((icon) => {
 						const box = icon.getBoundingClientRect()
-						return box.left + box.width / 2 - center
+						return [
+							icon.getAttribute('data-icon'),
+							box.left + box.width / 2 - center,
+						]
 					})
+					.sort()
 			}),
 		)
-		.toEqual([0, 0, 0, 0])
+		.toEqual([
+			['apps', 0],
+			['book', 0], // Library
+			['book', 0], // Documentation
+			['shield', 0],
+			['sidebar-expand', 0],
+		])
 	const last = tiles.getByRole('link', { name: new RegExp(beta) })
 	await last.click()
 	await expect(page).toHaveURL(`/@${beta}/-/library`)

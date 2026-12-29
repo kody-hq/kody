@@ -1,4 +1,5 @@
 import type { AppPushRegistration } from '#universal/app-push.ts'
+import { freePricingCopyReleased } from '#universal/free-plan.ts'
 import type { DesktopShell } from './desktop-shell.ts'
 
 /**
@@ -8,6 +9,10 @@ import type { DesktopShell } from './desktop-shell.ts'
  */
 export type MobileShell = {
 	version: 1
+	/** Only shells with a main-frame-only native bridge can host apps. */
+	embeddedApps?: boolean
+	/** Opens a canonical package /open path in the system browser. */
+	openAppInBrowser?: (path: string) => Promise<void>
 	platform?: 'ios' | 'android'
 	authentication?: DesktopShell['authentication']
 	/** Missing when this build has no push service, such as a local Android build. */
@@ -52,7 +57,8 @@ export function isInMobileApp() {
  */
 export function isPurchasePath(pathname: string) {
 	return (
-		/^\/pricing\/?$/.test(pathname) ||
+		// The pricing page sells nothing once it describes the Free plan.
+		(!freePricingCopyReleased && /^\/pricing\/?$/.test(pathname)) ||
 		/^\/(account|@[^/]+\/-)\/(billing|credits)(\/|$)/.test(pathname)
 	)
 }

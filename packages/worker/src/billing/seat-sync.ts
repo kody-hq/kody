@@ -7,6 +7,7 @@
  * Kody prices and non-Kody subscriptions on the shared Stripe account are
  * never modified (P6 inherits them exactly; price migration is separate).
  */
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import {
 	getCreditsEligiblePriceIds,
 	selectKodyPlanRetainingSubscriptions,
@@ -111,6 +112,11 @@ export async function syncOrgSeatQuantity(input: {
 	const confirmedQuantity = Math.max(1, await countLiveSeats(input.db, orgId))
 	if (previousQuantity === confirmedQuantity) {
 		return { previousQuantity, nextQuantity: confirmedQuantity }
+	}
+	// Kody is free: a new member never adds a paid seat. Removing a member
+	// still lowers the quantity, so nobody pays for a seat they gave up.
+	if (arePaidPurchasesClosed() && confirmedQuantity > previousQuantity) {
+		return { previousQuantity, nextQuantity: previousQuantity }
 	}
 
 	await updateSubscriptionItemQuantity(input.env, {

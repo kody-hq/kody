@@ -10,7 +10,7 @@ import {
 	clearRetiredSiteBannerDismissCookie,
 	type AnonymousDocumentCachePolicy,
 	requestHasRetiredSiteBannerDismissCookie,
-	requestHasSessionCookie,
+	requestNeedsPrivateHtml,
 } from '#app/anonymous-html-cache.ts'
 import { parseReferralCode } from '#universal/referral-program.ts'
 import { prefersMarkdown } from '#app/markdown-negotiation.ts'
@@ -269,7 +269,7 @@ export function isAnonymousHtmlCacheRequest(
 	if (!env.CF_VERSION_METADATA?.id.trim()) return false
 	if (request.method !== 'GET' && request.method !== 'HEAD') return false
 	if (request.headers.has('Authorization')) return false
-	if (requestHasSessionCookie(request)) return false
+	if (requestNeedsPrivateHtml(request)) return false
 	// Skip shared cache while the retired dismiss cookie is present so origin
 	// can expire it (Set-Cookie responses are never stored).
 	if (requestHasRetiredSiteBannerDismissCookie(request)) return false

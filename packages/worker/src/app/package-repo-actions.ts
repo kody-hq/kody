@@ -168,6 +168,23 @@ type PackageAppLinkFlags = {
 	hasApp: boolean
 }
 
+/** For a viewer who can execute the app, only a separate host needs a handoff. */
+export function runnablePackageAppHref(input: {
+	env: Env
+	username: string
+	kodyId: string
+	appId?: string | null
+}) {
+	const path = getPackageAppBaseUrl({ env: input.env })
+		? buildPackageAppOpenPath
+		: buildPackageAppPath
+	return path({
+		username: input.username,
+		kodyId: input.kodyId,
+		appId: input.appId,
+	})
+}
+
 /**
  * Href for the single "Open app" control.
  *
@@ -209,35 +226,24 @@ export async function resolvePackageAppLinks(input: {
 		(input.viewerMayRun === undefined && input.viewer
 			? await viewerMayRunPackageApp(input)
 			: false)
-	const pathHref = buildPackageAppPath({
-		username: input.username,
-		kodyId: input.kodyId,
-		appId: input.appId,
-	})
-	const openHref = buildPackageAppOpenPath({
-		username: input.username,
-		kodyId: input.kodyId,
-		appId: input.appId,
-	})
-	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
-	if (!packageAppOrigin) {
-		// Inline deploy: the app origin serves the package. Stay on the bare
-		// mount so client routers match packageAppBasePath. /open is only for
-		// handoff onto a separate hosted origin.
-		const publiclyServable = mayRun ? false : await appIsPubliclyServable(input)
-		return {
-			packageAppHref: mayRun || publiclyServable ? pathHref : null,
-			packageAppOriginHref: null,
-		}
-	}
 	if (mayRun) {
 		return {
-			packageAppHref: openHref,
+			packageAppHref: runnablePackageAppHref(input),
 			packageAppOriginHref: null,
 		}
 	}
 	if (!(await appIsPubliclyServable(input))) {
 		return { packageAppHref: null, packageAppOriginHref: null }
+	}
+	if (!getPackageAppBaseUrl({ env: input.env })) {
+		return {
+			packageAppHref: buildPackageAppPath({
+				username: input.username,
+				kodyId: input.kodyId,
+				appId: input.appId,
+			}),
+			packageAppOriginHref: null,
+		}
 	}
 	const canonical =
 		(

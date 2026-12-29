@@ -206,7 +206,7 @@ test('loadAccountUsageData returns plan rows and authoritative UserMeter daily c
 	expect(baseline.data?.computeOverage.creditWallet).toBe('none')
 	expect(baseline.meterFor('customer_code_cpu_ms')).toMatchObject({
 		current: 0,
-		include: 20_000_000,
+		include: 50_000_000,
 		creditsStatus: 'within_include',
 	})
 

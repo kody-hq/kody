@@ -1,8 +1,7 @@
 import type { ClientInfo } from '@cloudflare/workers-oauth-provider'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	destroyAuthCookie,
-	isSecureRequest,
+	clearPreviousAuthCookies,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { getEnv } from '#app/env.ts'
@@ -151,11 +150,9 @@ export async function handleOidcLogoutRequest(request: Request, env: Env) {
 	const appEnv = getEnv(env)
 	setAuthSessionSecret(appEnv.COOKIE_SECRET)
 	await revokeRequestAuthSession(request, appEnv)
-	const clearSessionCookie = await destroyAuthCookie(isSecureRequest(request))
-	const headers = new Headers({
-		'Cache-Control': 'no-store',
-		'Set-Cookie': clearSessionCookie,
-	})
+	const headers = new Headers({ 'Cache-Control': 'no-store' })
+	for (const cookie of await clearPreviousAuthCookies(request))
+		headers.append('Set-Cookie', cookie)
 
 	if (params.postLogoutRedirectUri) {
 		const redirectUrl = new URL(params.postLogoutRedirectUri)

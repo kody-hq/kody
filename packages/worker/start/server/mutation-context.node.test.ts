@@ -1,11 +1,13 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { inboxSocket } from './chat-inbox-stream.ts'
 import { desktopAlertSocket } from './desktop-alerts.ts'
+import { changePassword } from './security-mutations.ts'
 const state = vi.hoisted(() => ({
 	authenticated: vi.fn(),
 	auth: vi.fn(),
 	binding: vi.fn(),
 	lease: vi.fn(),
+	password: vi.fn(),
 	header: vi.fn(),
 	env: { APP_DB: {}, OAUTH_PROVIDER: { revokeGrant: vi.fn() } },
 }))
@@ -19,6 +21,12 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('@tanstack/react-start', () => ({
 	getGlobalStartContext: () => ({ env: state.env }),
+	createServerFn: () => ({
+		validator: () => ({ handler: (run: unknown) => run }),
+	}),
+}))
+vi.mock('../../src/app/handlers/account-password.ts', () => ({
+	changeAccountPassword: state.password,
 }))
 vi.mock('#app/env.ts', () => ({ getEnv: (value: unknown) => value }))
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -68,6 +76,31 @@ test('inbox updates require the current origin and the requested account', async
 	state.authenticated.mockResolvedValueOnce(null)
 	expect((await connect('https://kody.test')).status).toBe(401)
 	expect((await connect('https://kody.test')).status).toBe(403)
+})
+
+test('a password change sends only its replacement cookies, even when another tab wins', async () => {
+	state.auth.mockResolvedValue({
+		user: { accountDeleting: false },
+		setCookie: 'session=old-renewal',
+	})
+	const input = { data: { newPassword: 'changed-password' } }
+	state.password.mockResolvedValueOnce({ payload: { ok: true } })
+	expect(await changePassword(input)).toEqual({ ok: true })
+	expect(state.header).not.toHaveBeenCalledWith('Set-Cookie', expect.anything())
+	state.password.mockResolvedValueOnce({
+		payload: { ok: true },
+		sessionCookies: ['session=replacement'],
+	})
+	await changePassword(input)
+	expect(state.header).toHaveBeenCalledWith('Set-Cookie', [
+		'session=replacement',
+	])
+	expect(state.header).not.toHaveBeenCalledWith(
+		'Set-Cookie',
+		'session=old-renewal',
+	)
+	await withWebsiteMutation({}, async () => undefined)
+	expect(state.header).toHaveBeenCalledWith('Set-Cookie', 'session=old-renewal')
 })
 
 test('Mac alert upgrades distinguish expired sessions from a different account', async () => {
