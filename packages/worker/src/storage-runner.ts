@@ -1,4 +1,5 @@
 import { recordOutputUse } from '#worker/jobs/output-use.ts'
+import type { WriteAttribution } from '#worker/usage/write-scope.ts'
 import type { OrgHostClient } from './org-host/loader.ts'
 import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -295,6 +296,10 @@ export function storageRunnerRpc(input: {
 	meterUserId?: OwnerId
 }) {
 	const meterUserId = input.meterUserId ?? input.userId
+	const writeAttribution: WriteAttribution = {
+		meterUserId,
+		actorUserId: input.packageAppVisitorUserId,
+	}
 	const packageAppOwnerOrgId =
 		meterUserId !== input.userId ? input.userId : undefined
 	const runner = createMeteredDurableObjectStub({
@@ -309,15 +314,22 @@ export function storageRunnerRpc(input: {
 			getValue: (
 				payload: Parameters<StorageRunner['getValue']>[0],
 			) => ReturnType<StorageRunner['getValue']>
-			setValue: (payload: {
-				key: string
-				value: unknown
-			}) => Promise<StorageSetResult>
+			setValue: (
+				payload: {
+					key: string
+					value: unknown
+				},
+				actor?: WriteAttribution,
+			) => Promise<StorageSetResult>
 			setValueWithinLimit: (
 				payload: LimitedSetPayload & { recordWriteTiming?: boolean },
+				actor?: WriteAttribution,
 			) => Promise<LimitedSetOutcome>
-			deleteValue: (payload: { key: string }) => Promise<StorageDeleteResult>
-			clearStorage: () => Promise<StorageClearResult>
+			deleteValue: (
+				payload: { key: string },
+				actor?: WriteAttribution,
+			) => Promise<StorageDeleteResult>
+			clearStorage: (actor?: WriteAttribution) => Promise<StorageClearResult>
 			getEstimatedBytes: () => Promise<StorageEstimateResult>
 			listValues: (payload: {
 				prefix?: string | null
@@ -329,23 +341,33 @@ export function storageRunnerRpc(input: {
 				startAfter?: string | null
 				maxBytes?: number
 			}) => Promise<StorageExportResult>
-			importStorage: (payload: {
-				mode: 'replace'
-				replacePage: 'first' | 'continue'
-				entries: Array<{ key: string; valueJson: string }>
-			}) => Promise<{ ok: true; written: number; cleared: boolean }>
-			sqlQuery: (payload: {
-				query: string
-				params?: Array<unknown>
-				writable?: boolean
-			}) => Promise<StorageSqlQueryOutcome>
-			sqlQueryWithinLimit: (payload: {
-				query: string
-				params?: Array<unknown>
-				maxDatabaseBytes: number
-			}) => Promise<StorageSqlQueryWithinLimitOutcome>
+			importStorage: (
+				payload: {
+					mode: 'replace'
+					replacePage: 'first' | 'continue'
+					entries: Array<{ key: string; valueJson: string }>
+				},
+				actor?: WriteAttribution,
+			) => Promise<{ ok: true; written: number; cleared: boolean }>
+			sqlQuery: (
+				payload: {
+					query: string
+					params?: Array<unknown>
+					writable?: boolean
+				},
+				actor?: WriteAttribution,
+			) => Promise<StorageSqlQueryOutcome>
+			sqlQueryWithinLimit: (
+				payload: {
+					query: string
+					params?: Array<unknown>
+					maxDatabaseBytes: number
+				},
+				actor?: WriteAttribution,
+			) => Promise<StorageSqlQueryWithinLimitOutcome>
 			sqlBatchWithinLimit: (
 				payload: StorageSqlBatchPayload,
+				actor?: WriteAttribution,
 			) => Promise<StorageSqlBatchOutcome>
 		},
 		classifyResult: (resolved) =>
@@ -488,7 +510,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.set_value',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.setValue(payload),
+				() => runner.setValue(payload, writeAttribution),
 			)
 			refreshOwnedBucketEstimate()
 			return result
@@ -513,6 +535,7 @@ export function storageRunnerRpc(input: {
 				() =>
 					runner.setValueWithinLimit(
 						timing ? { ...payload, recordWriteTiming: true } : payload,
+						writeAttribution,
 					),
 			)
 			if ('storageError' in result) {
@@ -551,7 +574,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.delete_value',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.deleteValue(payload),
+				() => runner.deleteValue(payload, writeAttribution),
 			)
 			refreshOwnedBucketEstimate()
 			return result
@@ -567,7 +590,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.clear_storage',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.clearStorage(),
+				() => runner.clearStorage(writeAttribution),
 			),
 		getEstimatedBytes: () =>
 			withDeadline(
@@ -616,7 +639,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.import_storage',
 					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 				},
-				() => runner.importStorage(payload),
+				() => runner.importStorage(payload, writeAttribution),
 			)
 			refreshOwnedBucketEstimate()
 			return result
@@ -636,7 +659,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.sql_query',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.sqlQuery(payload),
+				() => runner.sqlQuery(payload, writeAttribution),
 			)
 			if ('storageError' in result) {
 				throw new Error(result.storageError)
@@ -658,7 +681,7 @@ export function storageRunnerRpc(input: {
 					label: 'runner.sql_query_within_limit',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.sqlQueryWithinLimit(payload),
+				() => runner.sqlQueryWithinLimit(payload, writeAttribution),
 			)
 			if ('storageError' in limited) {
 				throw new Error(limited.storageError)
@@ -684,10 +707,13 @@ export function storageRunnerRpc(input: {
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
 				() =>
-					runner.sqlBatchWithinLimit({
-						statements,
-						maxDatabaseBytes: payload.maxDatabaseBytes,
-					}),
+					runner.sqlBatchWithinLimit(
+						{
+							statements,
+							maxDatabaseBytes: payload.maxDatabaseBytes,
+						},
+						writeAttribution,
+					),
 			)
 			if ('statementError' in limited) {
 				recordRowsRead(limited.rowsRead, 'error')

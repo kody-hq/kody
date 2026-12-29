@@ -41,6 +41,12 @@ import {
 	type GrantedScopesSource,
 } from '#worker/integrations/granted-scopes.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { needsServerExchange } from './platform-token-options.ts'
+import {
+	apiRouteBaseUrl,
+	apiRouteHost,
+	routeRefusal,
+} from './platform-api-route.ts'
 import {
 	type AuthorizedAppReuse,
 	type ConnectionSignIn,
@@ -139,8 +145,8 @@ export async function persistConnectedGrant(input: {
 	refreshToken: string | null
 	tokenRecord: Record<string, unknown>
 	requestedScopes: Array<string>
-	/** The exact policy requires a verified server token response as its authority. */
-	requireExactScopes?: boolean
+	/** Never send a verified grant to another endpoint for a scope lookup. */
+	tokenResponseOnly?: boolean
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
 	connectTarget?: IntegrationConnectTarget | null
@@ -154,7 +160,7 @@ export async function persistConnectedGrant(input: {
 				? await readIntegrationConnectTarget({ db: env.APP_DB, userId, name })
 				: await requireIntegrationConnectTarget(input)
 	const provider = input.app.provider ?? connectTarget?.provider ?? null
-	const granted = input.requireExactScopes
+	const granted = input.tokenResponseOnly
 		? tokenResponseGrant(input.tokenRecord.scope)
 		: await readGrantedScopes({
 				app: { provider, tokenUrl: input.app.tokenUrl },
@@ -199,6 +205,16 @@ export async function persistConnectOauthTokens(
 			error: 'Token payload did not include an access_token.',
 			status: 400,
 		}
+	}
+	const route = input.platformApp?.tokenOptions?.apiRoute
+	const accountHost = route ? apiRouteHost(route, input.tokenRecord) : null
+	if (
+		route &&
+		(input.flow !== 'confidential' ||
+			input.connectTarget === undefined ||
+			!accountHost)
+	) {
+		return { ok: false, error: routeRefusal, status: 400 }
 	}
 	// Scope validation must precede token persistence: a rejected scope set
 	// must not leave orphan token rows behind.
@@ -260,7 +276,7 @@ export async function persistConnectOauthTokens(
 		refreshToken,
 		tokenRecord: input.tokenRecord,
 		requestedScopes: input.scopes,
-		requireExactScopes: input.platformApp?.tokenOptions?.requireExactScopes,
+		tokenResponseOnly: needsServerExchange(input.platformApp?.tokenOptions),
 		audit,
 		connectTarget:
 			input.connectTarget === undefined ? reuse?.target : input.connectTarget,
@@ -283,6 +299,7 @@ export async function persistConnectOauthTokens(
 						userId: ownerId,
 						platformAppSlug: input.platformApp.slug,
 						browserApp: input.platformApp,
+						accountHost,
 						deviceRegistration: input.deviceRegistration,
 						name: integrationName,
 						scopes: input.scopes,
@@ -361,7 +378,16 @@ export async function persistConnectOauthTokens(
 
 	return {
 		ok: true,
-		...buildConnectionReceipt(input, Boolean(refreshToken)),
+		...buildConnectionReceipt(
+			route && accountHost
+				? {
+						...input,
+						allowedHosts: [accountHost],
+						apiBaseUrl: apiRouteBaseUrl(route, [accountHost]),
+					}
+				: input,
+			Boolean(refreshToken),
+		),
 		...(reviewPreviousGrant ? { reviewPreviousGrant: true as const } : {}),
 		scopeGrant,
 	}

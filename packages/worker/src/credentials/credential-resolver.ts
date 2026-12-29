@@ -177,6 +177,8 @@ export type CredentialTarget =
 			name: string
 			packageKodyId?: string | null
 			requestHost?: RequestHost
+			/** Required for account-routed grants, which permit one HTTPS origin. */
+			requestOrigin?: string
 			/**
 			 * Fetch-gateway placements of this placeholder. Each one is its own
 			 * `credential.resolve` row. Other callers omit it.

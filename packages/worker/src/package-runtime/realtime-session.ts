@@ -1,4 +1,8 @@
 import { recordOutputUse } from '#worker/jobs/output-use.ts'
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -914,7 +918,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private readonly pendingVisitEnds = new Set<string>()
 	private pendingVisitEndFlush: Promise<void> | null = null
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'PackageRealtimeSession')
 		super(ctx, env)
 		// Answered by the runtime without waking the object, so idle public
 		// sockets can keep their connection alive for free.
@@ -2234,10 +2239,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					status: 400,
 				})
 			}
-			return await this.handleConnectRequest(
-				JSON.parse(
-					decodeURIComponent(payload),
-				) as PackageRealtimeConnectPayload,
+			const connect = JSON.parse(
+				decodeURIComponent(payload),
+			) as PackageRealtimeConnectPayload
+			return await withWriteAttribution(
+				{ actorUserId: connect.visitor?.userId },
+				() => this.handleConnectRequest(connect),
 			)
 		}
 
@@ -2321,6 +2328,16 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return new Response('Not found', { status: 404 })
 	}
 
+	private withSocketVisitor(
+		ws: WebSocket,
+		work: (sessionId: string) => Promise<void>,
+	) {
+		const sessionId = this.loadSessionId(ws)
+		if (!sessionId) return
+		const actorUserId = this.stateSnapshot.sessions[sessionId]?.visitor?.userId
+		return withWriteAttribution({ actorUserId }, () => work(sessionId))
+	}
+
 	webSocketMessage(
 		ws: WebSocket,
 		message: string | ArrayBuffer,
@@ -2336,29 +2353,42 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	): void | Promise<void> {
 		this.loadSessionId(ws)
 		echoCloseFrame(ws, code, reason)
-		return this.handleDisconnect(ws, {
-			code,
-			reason,
-			wasClean,
-		})
+		return this.withSocketVisitor(ws, (id) =>
+			this.handleDisconnect(id, {
+				code,
+				reason,
+				wasClean,
+			}),
+		)
 	}
 
 	webSocketError(ws: WebSocket, error: unknown): void | Promise<void> {
 		this.loadSessionId(ws)
 		closeSocket(ws, 1011, 'error')
-		return this.handleDisconnect(ws, {
-			code: 1011,
-			reason: error instanceof Error ? error.message : String(error ?? 'error'),
-			wasClean: false,
-		})
+		return this.withSocketVisitor(ws, (id) =>
+			this.handleDisconnect(id, {
+				code: 1011,
+				reason:
+					error instanceof Error ? error.message : String(error ?? 'error'),
+				wasClean: false,
+			}),
+		)
 	}
 
 	private async handleWebSocketMessage(
 		ws: WebSocket,
 		message: string | ArrayBuffer,
 	) {
-		const sessionId = this.loadSessionId(ws)
-		if (!sessionId) return
+		return this.withSocketVisitor(ws, (id) =>
+			this.processMessage(id, ws, message),
+		)
+	}
+
+	private async processMessage(
+		sessionId: string,
+		ws: WebSocket,
+		message: string | ArrayBuffer,
+	) {
 		const session = this.stateSnapshot.sessions[sessionId]
 		const binding = this.stateSnapshot.binding
 		if (!session || !binding) return
@@ -2506,15 +2536,13 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	}
 
 	private async handleDisconnect(
-		ws: WebSocket,
+		sessionId: string,
 		close: {
 			code: number
 			reason: string
 			wasClean: boolean
 		},
 	) {
-		const sessionId = this.loadSessionId(ws)
-		if (!sessionId) return
 		const session = this.stateSnapshot.sessions[sessionId]
 		const binding = this.stateSnapshot.binding
 		await this.forgetSession(sessionId)
