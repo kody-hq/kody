@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { authorize } from '#worker/authorization/authorize.ts'
+import { settleExpiredTemporaryGrants } from '#worker/credentials/temporary-grants.ts'
 import {
+	type CredentialFillPlacement,
 	credentialFillPlacementSchema,
 	credentialInjectSchema,
 	credentialProviderSchema,
@@ -182,11 +184,15 @@ export const credentialUpdateCapability = defineDomainCapability(
 					},
 				}
 			}
+			let authorizedPlacement: CredentialFillPlacement | null | undefined
 			if (parsed.inject || parsed.placement !== undefined) {
+				// An expired part must not count as already allowed.
+				await settleExpiredTemporaryGrants(ctx.env.APP_DB, [credential.id])
 				const before = await readCredentialFields({
 					db: ctx.env.APP_DB,
 					credential,
 				})
+				authorizedPlacement = before.placement
 				assertCredentialSecurityEditAllowed(ctx, {
 					credential,
 					before,
@@ -213,6 +219,9 @@ export const credentialUpdateCapability = defineDomainCapability(
 				},
 				audit: orgAuditWriterFromRequest(ctx.env, request),
 				placementOrigin: 'explicit',
+				...(authorizedPlacement !== undefined
+					? { expectedPlacement: authorizedPlacement }
+					: {}),
 			})
 			return {
 				credential_id: updated.credential.id,

@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+import { temporaryExpiresAtSchema } from '#universal/temporary-change.ts'
 import { placementApprovalParts } from '#universal/credential-placement-approval.ts'
 
 export const saveCredentialPlacement = createServerFn({ method: 'POST' })
@@ -9,6 +10,7 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			credentialId: z.string().min(1),
 			placement: credentialFillPlacementViewSchema.nullable(),
+			expiresAt: temporaryExpiresAtSchema,
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -26,6 +28,7 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 						body: {
 							credentialId: data.credentialId,
 							placement: data.placement,
+							expiresAt: data.expiresAt ?? null,
 						},
 					}),
 				),
@@ -66,6 +69,7 @@ export const approveCredentialPlacementRequest = createServerFn({
 			names: z.array(z.string().min(1)).min(1).max(20),
 			parts: z.array(z.enum(placementApprovalParts)).min(1),
 			credentialId: z.string().min(1).max(200).optional(),
+			expiresAt: temporaryExpiresAtSchema,
 			target: z
 				.object({
 					scope: z.enum(['user', 'package']),
@@ -89,6 +93,7 @@ export const approveCredentialPlacementRequest = createServerFn({
 						names: data.names,
 						parts: data.parts,
 						credentialId: data.credentialId ?? null,
+						expiresAt: data.expiresAt ?? null,
 						...(data.target ? { target: data.target } : {}),
 					}),
 				),

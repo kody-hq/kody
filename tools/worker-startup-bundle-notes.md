@@ -119,11 +119,23 @@ pairing each body with its visibility settings. The same build measured
 `originTotalServerBytes` to 38_290_000. Startup entry and CPU budgets stay
 unchanged.
 
-With main at `317e089f9`, the agent wiki (#7084) measures 38_283_967 bytes
-across 2,164 modules in the local production check. The merged build includes
+Temporary credential changes raise `originTotalServerBytes` to 38_335_000.
+Measured on one machine after the change above, main `317e089f9` is 38_270_089
+bytes across 2,164 modules and the branch is 38_315_217 across 2,166, about 45
+KB more. About half is the temporary grant module: grant writes in the same
+batch as the list or placement write, expiry on read, the scheduled sweep, the
+copy filters, and the guards against stale writes. The rest is the shared
+expiration control and its use on the credential editors, approval pages and
+integrations forms for Keys and connected accounts. All of it runs on the origin
+worker, which serves those pages and every credential read. Moving the copy
+filters into SQL saved about 700 bytes. The new ceiling leaves about 20 KB of
+room, the same margin main had.
+
+With main at `853bdc565`, the agent wiki (#7084) measures 38_330_040 bytes
+across 2,166 modules in the local production check. The merged build includes
 the six new guide bodies once in the shared deferred catalog. It fits under the
-38_290_000-byte ceiling with 6_033 bytes to spare, so the earlier branch
-increase to 38_360_000 is no longer needed.
+38_335_000-byte ceiling with 4_960 bytes to spare, so no budget increase is
+needed.
 
 ## platform
 

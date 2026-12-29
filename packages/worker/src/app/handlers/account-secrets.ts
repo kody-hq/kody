@@ -1,3 +1,5 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	isPlatformScopeSelection,
@@ -1337,8 +1339,19 @@ async function handleApprovalAction(input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	action: SecretApprovalAction
+	/** When set, the hosts or packages this approval adds expire then. */
+	expiresAt?: string | null
 }) {
 	try {
+		const expiresAt =
+			input.action === 'approve'
+				? parseTemporaryExpiresAt(input.expiresAt)
+				: null
+		const temporary = expiresAt
+			? {
+					expiresAt,
+				}
+			: null
 		const fields = input.refresh.approval
 		const classifiedHosts = classifyBulkApprovalHosts(
 			fields.hosts.flatMap((value) => value.split(',')),
@@ -1414,6 +1427,7 @@ async function handleApprovalAction(input: {
 				const updates: Array<{
 					name: string
 					allowedPackages: Array<string>
+					previousPackages: Array<string>
 				}> = []
 				for (const name of approval.names) {
 					const secret = byName.get(name)
@@ -1427,6 +1441,7 @@ async function handleApprovalAction(input: {
 						allowedPackages: Array.from(
 							new Set([...secret.allowedPackages, approval.packageId]),
 						),
+						previousPackages: secret.allowedPackages,
 					})
 				}
 				if (missingNames.length === approval.names.length) {
@@ -1446,6 +1461,7 @@ async function handleApprovalAction(input: {
 				if (updates.length > 0) {
 					await setSecretsAllowedPackages({
 						env: input.env,
+						temporary,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
 						userId: input.user.request.org.id,
 						scope: 'user',
@@ -1498,6 +1514,7 @@ async function handleApprovalAction(input: {
 				if (refused) return refused
 				await setSecretAllowedPackages({
 					env: input.env,
+					temporary,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
 					userId: input.user.request.org.id,
 					name: approval.name,
@@ -1551,6 +1568,7 @@ async function handleApprovalAction(input: {
 				if (refused) return refused
 				await setSecretAllowedHosts({
 					env: input.env,
+					temporary,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
 					userId: input.user.request.org.id,
 					name: approval.name,
@@ -1627,6 +1645,7 @@ async function handleApprovalAction(input: {
 				if (updates.length > 0) {
 					await setSecretsAllowedHosts({
 						env: input.env,
+						temporary,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
 						userId: input.user.request.org.id,
 						scope: approval.scope,
@@ -1665,7 +1684,18 @@ export async function saveAccountSecretAccess(input: {
 	credentialId: string
 	name: string
 	allowedPackages: Array<string>
+	/** When set, the packages this save adds expire then. */
+	expiresAt?: string | null
 }) {
+	let expiresAt: string | null
+	try {
+		expiresAt = parseTemporaryExpiresAt(input.expiresAt)
+	} catch (error) {
+		if (error instanceof McpCallerError) {
+			return operationResult({ ok: false, error: error.message }, 400)
+		}
+		throw error
+	}
 	const target = {
 		name: input.name,
 		scope: 'user' as const,
@@ -1680,6 +1710,11 @@ export async function saveAccountSecretAccess(input: {
 		userId: input.user.request.org.id,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 		scope: 'user',
+		temporary: expiresAt
+			? {
+					expiresAt,
+				}
+			: null,
 		expectedCredentialId: input.credentialId,
 		updates: [
 			{
