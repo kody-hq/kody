@@ -2,6 +2,65 @@ import { env, runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { meterNamedWrites, withWriteAttribution } from './write-scope.ts'
 import { flushDurableObjectUsageWrites } from './durable-object-usage.ts'
+import { UserMeter } from '#worker/entitlements/user-meter-do.ts'
+import { StorageRunner } from '#worker/storage-runner-object.ts'
+
+test('the runtime accepts metered objects and attributes their first writes once', async () => {
+	const events: Array<AnalyticsEngineDataPoint> = []
+	const production: Env = {
+		...env,
+		SENTRY_ENVIRONMENT: 'production',
+		USAGE_EVENTS: {
+			writeDataPoint(point) {
+				if (point) events.push(point)
+			},
+		},
+	}
+	const owner = crypto.randomUUID()
+	await runInDurableObject(env.USER_METER.getByName(owner), async (_, ctx) => {
+		const meter = new UserMeter(ctx, production)
+		const now = new Date().toISOString()
+		const result = await meter.initialize({
+			resource: 'email_sends_per_day',
+			day: now.slice(0, 10),
+			count: 1,
+			updatedAt: now,
+		})
+		expect(result.created).toBe(true)
+		await flushDurableObjectUsageWrites()
+		expect(
+			events.some(
+				(event) =>
+					event.blobs?.includes('UserMeter') &&
+					event.blobs.includes(owner) &&
+					event.blobs.includes('durable_object_rows_written'),
+			),
+		).toBe(true)
+	})
+	const runner = env.STORAGE_RUNNER.getByName(JSON.stringify([owner, 'notes']))
+	await runInDurableObject(runner, async (_, ctx) => {
+		const store = new StorageRunner(ctx, production)
+		await store.setValue(
+			{ key: 'title', value: 'Draft' },
+			{
+				meterUserId: 'visitor',
+				actorUserId: 'editor',
+			},
+		)
+		expect(await ctx.storage.get('title')).toBe('Draft')
+		await flushDurableObjectUsageWrites()
+		const writes = events.filter(
+			(event) =>
+				event.blobs?.includes('StorageRunner') &&
+				event.blobs.includes('durable_object_rows_written'),
+		)
+		expect(writes).toHaveLength(1)
+		expect(writes[0]?.blobs).toEqual(
+			expect.arrayContaining([owner, 'visitor', 'editor']),
+		)
+		expect(writes[0]?.doubles?.[2]).toBe(1)
+	})
+})
 
 test('native storage preserves receivers and reports committed writes to the visiting org', async () => {
 	const stub = env.STORAGE_RUNNER.getByName(

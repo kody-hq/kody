@@ -635,8 +635,8 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 
 class UserMeterBase extends DurableObject<Env> {
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'UserMeter')
-		super(ctx, env)
+		super(original, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'UserMeter')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})

@@ -544,12 +544,12 @@ class RepoSessionBase extends DurableObject<Env> {
 	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
 
 	constructor(original: DurableObjectState, env: Env) {
-		const meter = meterSessionWrites(original, env, 'RepoSession')
-		const ctx = meter.ctx
 		super(
-			ctx,
-			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+			original,
+			withPackageAppAdmissionWrites(env, (work) => original.waitUntil(work)),
 		)
+		const meter = meterSessionWrites(this.ctx, env, 'RepoSession')
+		this.ctx = meter.ctx
 		this.#writeMeter = meter
 	}
 
