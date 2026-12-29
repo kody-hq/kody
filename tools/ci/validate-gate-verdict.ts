@@ -291,5 +291,15 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (process.env.GITHUB_STEP_SUMMARY) {
 		appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
 	}
+	if (
+		process.env.VALIDATE_NIGHTLY === 'true' &&
+		result.verdict === 'infra' &&
+		result.jobs.every(
+			(job) => job.verdict === 'pass' || job.job === 'host_commands_macos',
+		) &&
+		process.env.GITHUB_OUTPUT
+	) {
+		appendFileSync(process.env.GITHUB_OUTPUT, 'macos_unassigned_only=true\n')
+	}
 	process.exitCode = result.verdict === 'pass' ? 0 : 1
 }

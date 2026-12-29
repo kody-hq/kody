@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import {
 	classifyValidateNeeds,
@@ -362,3 +367,46 @@ test('nightly and manual runs must run the full suite without a tree lookup', ()
 		).toBe('fail')
 	}
 })
+
+test.each([
+	['both pools unassigned', true, 'abandoned', 'success', true],
+	['fallback recovered', true, 'success', 'success', false],
+	['fallback failed', true, 'failure', 'success', false],
+	['another test failed', true, 'abandoned', 'failure', false],
+	['another runner was unassigned', true, 'abandoned', 'abandoned', false],
+	['another result is missing', true, 'abandoned', undefined, false],
+	['not a nightly run', false, 'abandoned', 'success', false],
+] as const)(
+	'only reports nightly macOS runner unavailability when isolated: %s',
+	(_scenario, nightly, fallback, e2e, reported) => {
+		using root = mkdtempDisposableSync(join(tmpdir(), 'kody-validate-verdict-'))
+		const output = join(root.path, 'output')
+		writeFileSync(output, '')
+		const script = fileURLToPath(
+			new URL('./validate-gate-verdict.ts', import.meta.url),
+		)
+		const result = spawnSync(process.execPath, [script], {
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				GITHUB_EVENT_NAME: 'schedule',
+				GITHUB_OUTPUT: output,
+				GITHUB_PR_IS_FORK: 'false',
+				GITHUB_STEP_SUMMARY: '',
+				NEEDS: JSON.stringify(
+					needs({
+						tested_tree: { result: 'skipped' },
+						host_commands_macos: { result: 'abandoned' },
+						host_commands_macos_fallback: { result: fallback },
+						e2e: e2e ? { result: e2e } : undefined,
+					}),
+				),
+				VALIDATE_NIGHTLY: String(nightly),
+			},
+		})
+		expect(result.status).toBe(fallback === 'success' ? 0 : 1)
+		expect(readFileSync(output, 'utf8')).toBe(
+			reported ? 'macos_unassigned_only=true\n' : '',
+		)
+	},
+)
