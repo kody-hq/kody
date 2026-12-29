@@ -65,7 +65,6 @@ import {
 } from './unresolved-relative-imports.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
-import { publishBundleMessageBatchingOption } from '#worker/package-runtime/esbuild-message-batching-flag.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
@@ -1093,13 +1092,6 @@ export async function validatePackageBundles(input: {
 	const failures: Array<string> = []
 	for (const target of input.entryPoints) {
 		try {
-			// Asked when each target's build starts, so a target that starts
-			// after the flag was turned off is not batched; the build is
-			// batched or not as a whole (see esbuild-message-batching.ts).
-			const batching = await publishBundleMessageBatchingOption({
-				env: input.env,
-				orgId: input.userId,
-			})
 			if (target.bundleKind === 'app') {
 				await buildKodyAppBundle({
 					env: input.env,
@@ -1108,14 +1100,12 @@ export async function validatePackageBundles(input: {
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
 					cacheKey: null,
-					...batching,
 				})
 			} else if (target.bundleKind === 'client') {
 				await buildKodyAppClientBundle({
 					env: input.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else if (target.bundleKind === 'callable') {
 				await buildKodyModuleBundle({
@@ -1124,7 +1114,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else if (target.bundleKind === 'importable') {
 				await buildKodyImportableModuleBundle({
@@ -1133,7 +1122,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else {
 				const exhaustive: never = target.bundleKind
