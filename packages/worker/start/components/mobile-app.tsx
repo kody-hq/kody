@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
+import { createClientOnlyFn } from '@tanstack/react-start'
 import {
 	lazy,
 	Suspense,
@@ -13,7 +14,7 @@ import {
 	workspaceHomeHref,
 } from '#client/routes/account-rail.ts'
 import type { SessionInfo } from '#client/session.ts'
-import { orgSlugFromPathname } from '#universal/org-pages.ts'
+import { orgResourcePath, orgSlugFromPathname } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { desktopAlerts } from '../desktop-shell.ts'
@@ -22,10 +23,16 @@ import { isInMobileApp, isPurchasePath } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { Stack } from './layout.tsx'
 
-const MobileAppTabBar = lazy(() =>
-	import('./mobile-app-tabs.tsx').then((module) => ({
-		default: module.MobileAppTabBar,
-	})),
+// Dynamic imports alone still put the native shell code in the Worker.
+const MobileAppTabBar = lazy(
+	createClientOnlyFn(() =>
+		import('./mobile-app-tabs.tsx').then((module) => ({
+			default: module.MobileAppTabBar,
+		})),
+	),
+)
+const loadMobileAppEvents = createClientOnlyFn(
+	() => import('../mobile-app-events.ts'),
 )
 
 const subscribeClientOnly = () => () => {}
@@ -37,15 +44,18 @@ function needsMobileAppTabBar() {
 /** Bottom tabs for the phone app and Mac desktop alert hooks. Never SSR'd. */
 export function MobileAppTabs({
 	session,
+	preview = false,
 	...props
 }: {
 	session: SessionInfo
 	person: string | null
 	pathname: string
+	/** Show the phone tabs in the UI gallery after hydration. */
+	preview?: boolean
 }) {
 	const active = useSyncExternalStore(
 		subscribeClientOnly,
-		needsMobileAppTabBar,
+		() => preview || needsMobileAppTabBar(),
 		() => false,
 	)
 	const [recent, setRecent] = useState<string | null>(null)
@@ -56,7 +66,6 @@ export function MobileAppTabs({
 	const here = organizations.find((o) => o.slug === pathOrg)?.slug
 	if (here && here !== recent) setRecent(here)
 	const slug = accountRailOrgSlug({
-		// The server renders once, so `recent` alone would not match on hydration.
 		orgSlug: here ?? recent,
 		organizations,
 		username: session.username,
@@ -67,6 +76,7 @@ export function MobileAppTabs({
 			<MobileAppTabBar
 				{...props}
 				session={session}
+				appsHref={org?.role ? orgResourcePath(org.slug, 'apps') : null}
 				waitingHref={
 					slug ? routes.orgWaiting.href({ orgSlug: slug }) : '/account/waiting'
 				}
@@ -91,7 +101,7 @@ export function useMobileApp(person: string | null) {
 		if (!isInMobileApp()) return () => {}
 		let stop: (() => void) | undefined
 		let ended = false
-		import('../mobile-app-events.ts').then(
+		loadMobileAppEvents().then(
 			({ startMobileApp }) => {
 				if (!ended) stop = startMobileApp(router, person, client)
 			},

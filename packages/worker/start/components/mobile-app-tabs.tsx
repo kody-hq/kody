@@ -30,7 +30,7 @@ const AlertPanel = lazy(() =>
 	})),
 )
 type Tab = {
-	id: 'chat' | 'waiting' | 'workspace' | 'you'
+	id: 'chat' | 'waiting' | 'apps' | 'workspace' | 'you'
 	label: string
 	icon: IconName
 	href: string
@@ -39,6 +39,7 @@ type Tab = {
 function activeTab(pathname: string): Tab['id'] {
 	if (/^\/(account|@[^/]+\/-)\/chat(\/|$)/.test(pathname)) return 'chat'
 	if (/^\/(account|@[^/]+\/-)\/waiting(\/|$)/.test(pathname)) return 'waiting'
+	if (/^\/@[^/]+\/-\/apps(\/|$)/.test(pathname)) return 'apps'
 	return /^\/account(\/|$)/.test(pathname) ? 'you' : 'workspace'
 }
 
@@ -47,12 +48,14 @@ export function MobileAppTabBar({
 	session,
 	person,
 	pathname,
+	appsHref,
 	waitingHref,
 	workspaceHref,
 }: {
 	session: SessionInfo
 	person: string | null
 	pathname: string
+	appsHref: string | null
 	waitingHref: string
 	workspaceHref: string
 }) {
@@ -130,6 +133,16 @@ export function MobileAppTabBar({
 			icon: 'inbox',
 			href: waitingHref,
 		},
+		...(appsHref
+			? [
+					{
+						id: 'apps' as const,
+						label: 'Apps',
+						icon: 'apps' as const,
+						href: appsHref,
+					},
+				]
+			: []),
 		{
 			id: 'workspace',
 			label: 'Workspace',
@@ -160,7 +173,7 @@ export function MobileAppTabBar({
 					insetInline: 0,
 					bottom: 0,
 					zIndex: 30,
-					gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+					gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))`,
 					boxSizing: 'border-box',
 					height: 'var(--app-tabs-height)',
 					paddingBottom: 'env(safe-area-inset-bottom, 0px)',

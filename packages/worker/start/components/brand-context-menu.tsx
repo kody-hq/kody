@@ -12,6 +12,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from 'react'
+import { createClientOnlyFn } from '@tanstack/react-start'
 import { toast } from '#client/toast.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 
@@ -19,11 +20,12 @@ type BrandContextMenuProps = {
 	children: ReactNode
 }
 
-function loadBrandContextMenuPopover() {
-	return import('./brand-context-menu-popover.tsx').then((module) => ({
+// The logo renders on the server. Its menu opens only on browser input.
+const loadBrandContextMenuPopover = createClientOnlyFn(() =>
+	import('./brand-context-menu-popover.tsx').then((module) => ({
 		default: module.BrandContextMenuPopover,
-	}))
-}
+	})),
+)
 
 let BrandContextMenuPopover: ComponentType<{
 	rootRef: RefObject<HTMLDivElement | null>

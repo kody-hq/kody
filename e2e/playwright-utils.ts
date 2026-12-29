@@ -59,6 +59,26 @@ export async function clearBrowserSession(page: Page) {
 	await page.context().clearCookies()
 }
 
+/** Some browsers fire beforeunload after React has removed the editor's own blocker. */
+export async function cancelNavigation(
+	page: Page,
+	trigger: () => Promise<void>,
+) {
+	await page.evaluate(() => {
+		window.addEventListener('beforeunload', (event) => event.preventDefault(), {
+			once: true,
+		})
+	})
+	const [dialog] = await Promise.all([
+		page.waitForEvent('dialog').then(async (dialog) => {
+			await dialog.dismiss()
+			return dialog
+		}),
+		trigger(),
+	])
+	expect(dialog.type()).toBe('beforeunload')
+}
+
 export function createRequestGate() {
 	let resolve!: () => void
 	const promise = new Promise<void>((done) => {

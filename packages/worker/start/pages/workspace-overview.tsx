@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import { WorkspaceWelcome } from './workspace-navigation-guide.tsx'
 import { Stack } from '../components/layout.tsx'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
 import type { CSSObject } from '@emotion/react'
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import type { AccountActivityRunListItem } from '#app/account-activity-data.ts'
 import type {
 	OverviewRunHistory,
@@ -17,6 +18,7 @@ import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
@@ -39,7 +41,9 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	/** Apps the viewer can open, last opened first, then newest updatedAt. */
-	apps: Array<PublicProfilePackageItem & { appHref: string }>
+	apps: Array<
+		PublicProfilePackageItem & { appHref: string; appId?: string | null }
+	>
 	canReadBilling: boolean
 }
 
@@ -60,6 +64,7 @@ export function WorkspaceOverview({
 	upcomingJobsSection: (base: string) => ReactNode
 	skillsSection: ReactNode
 }) {
+	const launcher = useContext(WorkspaceAppContext)
 	const explainer = resolveEntityExplainer('overview')
 	const base = `/@${encodeURIComponent(data.slug)}/-`
 	const activity = `${base}/activity?view=recent&status=all&triage=all`
@@ -94,8 +99,12 @@ export function WorkspaceOverview({
 							data-testid="overview-recent-apps"
 						>
 							{data.apps.map((app) => (
-								<li key={app.kodyId} css={appTileCss}>
-									<a href={app.appHref} css={appLinkCss}>
+								<li key={workspaceAppKey(app)} css={appTileCss}>
+									<a
+										href={app.appHref}
+										{...launcher?.link(app)}
+										css={appLinkCss}
+									>
 										<IdentityIconMark
 											name={app.name}
 											iconUrl={app.iconUrl}

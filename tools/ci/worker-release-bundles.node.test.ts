@@ -149,7 +149,7 @@ test('stages bundled modules and assets with the target environment bindings', a
 			no_bundle: true,
 			services: [{ binding: 'RUNTIME', service: 'kody-runtime' }],
 			assets: { directory: '../client', binding: 'ASSETS' },
-			vars: { APP_BUILD_SHA: 'tested-tree' },
+			vars: { APP_BUILD_SHA: 'tested-tree', APP_BROWSER_VISITS: '1' },
 		})
 		expect(config).not.toHaveProperty('build')
 		expect(config).not.toHaveProperty('env')

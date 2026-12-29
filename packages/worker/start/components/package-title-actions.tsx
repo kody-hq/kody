@@ -1,11 +1,12 @@
 /** @jsxImportSource @emotion/react */
-import { Fragment } from 'react'
+import type { useWorkspaceAppLinks } from '../workspace-layout-context.ts'
 import { Tooltip } from './tooltip.tsx'
 import { Button } from './button.tsx'
 /** @jsxRuntime automatic */
 import {
 	type ReactNode,
 	type ContextType,
+	Fragment,
 	createContext,
 	useContext,
 	useState,
@@ -62,6 +63,7 @@ function hasPackageRepoActions(actions: PackageRepoActions | null) {
 		actions.fork ||
 		actions.publishHref ||
 		actions.packageAppHref ||
+		actions.packageNamedApps?.length ||
 		actions.follow,
 	)
 }
@@ -74,6 +76,7 @@ function hasPackageRepoActions(actions: PackageRepoActions | null) {
  */
 export function renderPackageRepoActions(
 	actions: PackageRepoActions | null,
+	launch?: ReturnType<typeof useWorkspaceAppLinks>,
 ): ReactNode {
 	if (!actions || !hasPackageRepoActions(actions)) return null
 	const install = actions.fork?.viewerInstall ?? null
@@ -138,6 +141,7 @@ export function renderPackageRepoActions(
 					) : null}
 					<Button
 						href={app.openHref}
+						{...launch?.(app.openHref, app.appId)}
 						data-testid={`open-package-app-${app.appId}`}
 						reloadDocument
 						variant="secondary"
@@ -151,6 +155,7 @@ export function renderPackageRepoActions(
 			{actions.packageAppHref ? (
 				<Button
 					href={actions.packageAppHref}
+					{...launch?.(actions.packageAppHref)}
 					data-testid="open-package-app"
 					reloadDocument
 					variant="primary"

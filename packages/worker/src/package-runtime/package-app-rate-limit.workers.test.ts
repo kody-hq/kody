@@ -166,26 +166,35 @@ test('package app rate limit counts live in the bucket Durable Object with an al
 	expect(stored.alarm).toBe(windowStart + 60_000)
 })
 
-test('package app rate limit buckets delete their count once the window has ended', async () => {
+test('package app rate limit buckets keep their count until the window ends', async () => {
 	const packageId = `package-${crypto.randomUUID()}`
+	// A past alarm can fire on its own before runDurableObjectAlarm claims it.
+	// Keep the real alarm in the future and advance the bucket's clock instead.
+	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
+	const resetAt = windowStart + 60_000
 	await checkPackageAppRateLimit({
 		buckets,
 		packageId,
 		key: 'visitor',
 		limit: 5,
 		windowSeconds: 60,
-		nowMilliseconds: Date.now() - 120_000,
+		nowMilliseconds: windowStart + 1,
 	})
 	const stub = buckets.getByName(
 		await packageAppRateLimitBucketName(packageId, 'visitor', 60),
 	)
-
-	await runDurableObjectAlarm(stub)
-	await expect(
+	const readWindow = () =>
 		runInDurableObject(stub, (_instance, state) =>
 			state.storage.kv.get('window'),
-		),
-	).resolves.toBeUndefined()
+		)
+
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(resetAt - 1)
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	await expect(readWindow()).resolves.toMatchObject({ count: 1 })
+
+	clock.mockReturnValue(resetAt)
+	expect(await runDurableObjectAlarm(stub)).toBe(true)
+	await expect(readWindow()).resolves.toBeUndefined()
 })
 
 test('package app rate limits validate the documented bounds', async () => {

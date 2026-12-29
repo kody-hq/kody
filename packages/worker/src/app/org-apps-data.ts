@@ -2,6 +2,7 @@ import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
 import { loadOrgAppListData } from '#app/org-repositories-data.ts'
+import { workspaceAppEntries } from '#universal/workspace-apps.ts'
 import { recordServerTiming } from '#worker/request-context.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { loadPackageAppLastOpened } from '#app/package-app-last-opened.ts'
@@ -24,14 +25,9 @@ function loadVisibleApps(input: OrgAppsInput) {
 			const data = await loadOrgAppListData(input)
 			return {
 				...data,
-				apps: data.apps.flatMap((pkg) => [
-					{ ...pkg, appId: null as string | null },
-					...(data.namedAppIds.get(pkg.kodyId) ?? []).map((appId) => ({
-						...pkg,
-						appId,
-						name: `${pkg.name} (${appId})`,
-					})),
-				]),
+				apps: data.apps.flatMap((pkg) =>
+					workspaceAppEntries(pkg, data.namedAppIds.get(pkg.kodyId)),
+				),
 			}
 		},
 		input.request,
