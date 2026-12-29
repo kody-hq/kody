@@ -399,6 +399,27 @@ test.each(['kentcdodds', 'TannerLinsley'])(
 	},
 )
 
+test.each(['CHANGES_REQUESTED', 'DISMISSED'])(
+	'%s on this head overrides direct approval even without a review decision',
+	(state) => {
+		const pr = { ...approvedPull(), reviewDecision: '' }
+		const approval = pr.reviews[0]!
+		const withdrawn = { ...approval, state }
+		const check = (reviews: typeof pr.reviews) =>
+			reviewState({ ...pr, reviews }, { head, base }, true, undefined, {
+				login: approval.author.login,
+				head,
+			})
+		expect(check([withdrawn])).toContain('approve')
+		expect(check([withdrawn, { ...approval, state: 'COMMENTED' }])).toBeTruthy()
+		expect(check([withdrawn, approval])).toBeNull()
+		expect(check([{ ...withdrawn, commit: { oid: base } }])).toBeNull()
+		expect(
+			check([withdrawn, { ...approval, author: { login: 'tannerlinsley' } }]),
+		).toBeNull()
+	},
+)
+
 test('only a successful Mac fallback and gate on the stamped run cover an abandoned job', () => {
 	const run = `https://github.com/${repository}/actions/runs/42`
 	const job = (name: string, id: number, conclusion = 'SUCCESS') => ({

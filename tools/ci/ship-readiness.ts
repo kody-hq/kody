@@ -195,18 +195,21 @@ export function reviewState(
 		return 'Review still required.'
 	if (highRisk) {
 		const approved = ['kentcdodds', 'tannerlinsley'].some((login) => {
-			if (
-				directApproval?.login.toLowerCase() === login &&
-				directApproval.head === expected.head
-			)
-				return true
 			const latest = pr.reviews.findLast(
 				(review) =>
 					review.author?.login.toLowerCase() === login &&
+					(!review.commit?.oid || review.commit.oid === expected.head) &&
 					review.state !== 'COMMENTED',
 			)
+			// A direct instruction has no timestamp. A withdrawal on this head
+			// stands until a fresh review approves it.
+			if (latest)
+				return (
+					latest.state === 'APPROVED' && latest.commit?.oid === expected.head
+				)
 			return (
-				latest?.state === 'APPROVED' && latest.commit?.oid === expected.head
+				directApproval?.login.toLowerCase() === login &&
+				directApproval.head === expected.head
 			)
 		})
 		if (!approved) return 'Tanner or Kent needs to approve this head.'
