@@ -13,6 +13,8 @@ import {
 	defaultCredentialInject,
 	readCredentialFields,
 	updateCredentialFields,
+	rethrowStoredPlacementChange,
+	storedPlacementGuardStatement,
 } from '#worker/credentials/credential-fields.ts'
 import {
 	credentialPermissionFamily,
@@ -20,7 +22,19 @@ import {
 	getOrgCredential,
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
-import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
+import {
+	fillPlacementOptInFromPlacement,
+	ownerFillPlacementOptInStatement,
+	readFillPlacementOptIn,
+} from '#worker/credentials/fill-placement-opt-ins.ts'
+import {
+	addedPlacementParts,
+	parseTemporaryExpiresAt,
+	settleExpiredTemporaryGrants,
+	assertPermanentPlacementPart,
+	endUnknownPlacementGrantsStatement,
+	temporaryPlacementGrantStatement,
+} from '#worker/credentials/temporary-grants.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
@@ -180,6 +194,28 @@ export async function setCredentialPlacement(input: {
 			`${credentialPermissionFamily(credential.kind)}:write`,
 			credentialResource(request.org.id, credential),
 		)
+		const expiresAt = parseTemporaryExpiresAt(
+			(input.body as Record<string, unknown>)['expiresAt'] as
+				| string
+				| null
+				| undefined,
+		)
+		const takesTemporary =
+			credential.kind === 'secret' || credential.kind === 'integration'
+		if (expiresAt && !takesTemporary) {
+			return operationResult(
+				{
+					ok: false,
+					error:
+						'Only a Key or a connected account can take a temporary placement change.',
+				},
+				400,
+			)
+		}
+		const temporary = expiresAt ? { expiresAt } : null
+		if (takesTemporary) {
+			await settleExpiredTemporaryGrants(input.env.APP_DB, [credential.id])
+		}
 		const before = await readCredentialFields({
 			db: input.env.APP_DB,
 			credential,
@@ -189,11 +225,60 @@ export async function setCredentialPlacement(input: {
 		if (unchanged) {
 			// Saving on the website is the owner's opt-in, even when a package
 			// or code already set the same placement.
-			await recordOwnerFillPlacementOptIn({
+			const afterOptIn = fillPlacementOptInFromPlacement(before.placement)
+			const temporaryParts = temporary
+				? addedPlacementParts({
+						before: before.placement,
+						beforeOptIn: await readFillPlacementOptIn(
+							input.env.APP_DB,
+							credential.id,
+						),
+						after: before.placement,
+						afterOptIn,
+					})
+				: []
+			const known = await assertPermanentPlacementPart({
 				db: input.env.APP_DB,
 				credentialId: credential.id,
 				placement: before.placement,
+				adding: temporaryParts,
+				optIn: () => afterOptIn,
 			})
+			await input.env.APP_DB.batch([
+				// The opt-in below is the whole row: it must not replace one that
+				// a placement change since the read recorded.
+				storedPlacementGuardStatement({
+					db: input.env.APP_DB,
+					credential,
+					placementJson: before.placementJson,
+				}),
+				// A grant started after the read must not expire this save.
+				endUnknownPlacementGrantsStatement({
+					db: input.env.APP_DB,
+					credentialId: credential.id,
+					known,
+					// Nothing is written here, so only the saved parts are settled.
+					parts: (['headers', 'query', 'path', 'body'] as const).filter(
+						(part) =>
+							before.placement === null || before.placement[part] !== undefined,
+					),
+				}),
+				...(temporary && temporaryParts.length > 0
+					? [
+							temporaryPlacementGrantStatement({
+								db: input.env.APP_DB,
+								credentialId: credential.id,
+								values: temporaryParts,
+								temporary,
+							}),
+						]
+					: []),
+				ownerFillPlacementOptInStatement({
+					db: input.env.APP_DB,
+					credentialId: credential.id,
+					optIn: afterOptIn,
+				}),
+			]).catch(rethrowStoredPlacementChange)
 			return operationResult({
 				ok: true,
 				placement: before.placement,
@@ -208,6 +293,7 @@ export async function setCredentialPlacement(input: {
 			update: { placement: parsed.data },
 			audit: orgAuditWriterFromRequest(input.env, request),
 			ownerOptIn: true,
+			temporary,
 		})
 		return operationResult({
 			ok: true,

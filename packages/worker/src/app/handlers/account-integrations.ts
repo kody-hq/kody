@@ -19,11 +19,29 @@ import { authorize } from '#worker/authorization/authorize.ts'
 import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { z } from 'zod'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import type {
 	rotateOauthAppCredentialsSchema,
 	setUsageSchema,
 	approvePackageSchema,
 } from '#universal/integration-mutations.ts'
+
+function readTemporaryChange(input: { expiresAt?: string | null }) {
+	try {
+		const expiresAt = parseTemporaryExpiresAt(input.expiresAt)
+		return {
+			error: null,
+			change: expiresAt ? { expiresAt } : null,
+		}
+	} catch (error) {
+		if (!(error instanceof McpCallerError)) throw error
+		return {
+			change: null,
+			error: operationResult({ ok: false, error: error.message }, 400),
+		}
+	}
+}
 
 export async function setAccountIntegrationUsage(
 	input: {
@@ -58,7 +76,10 @@ export async function setAccountIntegrationUsage(
 	}
 	const allowedPackageIds =
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
+	const temporary = readTemporaryChange(input)
+	if (temporary.error) return temporary.error
 	const updated = await setIntegrationUsage({
+		temporary: temporary.change,
 		env: input.env,
 		userId: pinned?.orgId ?? input.user.request.org.id,
 		name: pinned?.credential.name ?? input.name,
@@ -104,7 +125,10 @@ export async function approveAccountIntegrationPackage(
 			400,
 		)
 	}
+	const temporary = readTemporaryChange(input)
+	if (temporary.error) return temporary.error
 	const updated = await grantIntegrationPackage({
+		temporary: temporary.change,
 		env: input.env,
 		userId,
 		name: input.name,

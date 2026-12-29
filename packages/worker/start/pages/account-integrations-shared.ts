@@ -1,3 +1,4 @@
+import type { TemporaryChangeDraft } from '#universal/temporary-change.ts'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
 import { matchesSearchQuery } from '#client/search-filter.ts'
 import type {
@@ -69,6 +70,8 @@ export function deletedAppCopy(title: string, connectionCount: number) {
 export type IntegrationUsageDraft = {
 	usageMode: 'any' | 'packages'
 	allowedPackageIds: Array<string>
+	/** How long the packages this save adds stay; unset means until removed. */
+	expiration?: TemporaryChangeDraft
 }
 
 export type IntegrationsSelection =

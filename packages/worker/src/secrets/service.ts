@@ -1,6 +1,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
+	addedListItems,
+	temporaryListGrantStatements,
+	type TemporaryChange,
+	temporaryAuditDetails,
+} from '#worker/credentials/temporary-grants.ts'
+import {
 	earliestSecretExpiresAt,
 	isSecretExpired,
 	nextSecretExpiresAt,
@@ -50,7 +56,7 @@ import {
 	getSecretBucket,
 	getSecretEntry,
 	getSecretEntryById,
-	updateSecretAccessById,
+	updateSecretPackageLists,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
 	listSecretBucketsByScope,
@@ -2404,6 +2410,8 @@ export async function setSecretsAllowedHosts(input: {
 	}>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	/** The hosts this change adds expire then. */
+	temporary?: TemporaryChange | null
 }): Promise<Array<SecretMetadata>> {
 	if (input.updates.length === 0) return []
 
@@ -2442,6 +2450,7 @@ export async function setSecretsAllowedHosts(input: {
 				removedHostsJson: stringifyAllowedHosts(update.removedHosts),
 			}),
 		})),
+		temporary: input.temporary,
 	})
 	const missingIndex = entries.findIndex((entry) => !entry.before)
 	if (missingIndex !== -1) {
@@ -2462,6 +2471,18 @@ export async function setSecretsAllowedHosts(input: {
 		}
 	})
 
+	const temporaryHostsByCredential = new Map<string, Array<string>>()
+	if (input.temporary) {
+		for (const entry of prepared) {
+			const added = addedListItems(
+				parseAllowedHosts(entry.existingEntry.allowed_hosts),
+				parseAllowedHosts(entry.updatedEntry.allowed_hosts),
+			)
+			if (added.length === 0) continue
+			temporaryHostsByCredential.set(entry.existingEntry.id, added)
+		}
+	}
+
 	const auditChanges: Array<CredentialAuditChange> = []
 	if (input.scope === 'user') {
 		for (const entry of prepared) {
@@ -2479,6 +2500,11 @@ export async function setSecretsAllowedHosts(input: {
 				details: {
 					hosts: { before: hostsBefore, after: hostsAfter },
 					fields: ['hosts'],
+					...temporaryAuditDetails(
+						input.temporary,
+						'hosts',
+						temporaryHostsByCredential.get(entry.existingEntry.id),
+					),
 				},
 			})
 		}
@@ -2520,6 +2546,7 @@ export async function setSecretAllowedHosts(input: {
 	removedHosts?: Array<string>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	temporary?: TemporaryChange | null
 }) {
 	const [updated] = await setSecretsAllowedHosts({
 		env: input.env,
@@ -2534,6 +2561,7 @@ export async function setSecretAllowedHosts(input: {
 		],
 		storageContext: input.storageContext,
 		audit: input.audit,
+		temporary: input.temporary,
 	})
 	if (!updated) {
 		throw new Error('Batch secret update returned no row for its one update.')
@@ -2551,10 +2579,17 @@ export async function setSecretsAllowedPackages(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	scope: SecretScope
-	updates: Array<{ name: string; allowedPackages: Array<string> }>
+	updates: Array<{
+		name: string
+		allowedPackages: Array<string>
+		/** The list the caller built `allowedPackages` from, when it read one. */
+		previousPackages?: Array<string>
+	}>
 	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	/** The packages this change adds expire then. */
+	temporary?: TemporaryChange | null
 }): Promise<Array<ListedSecret>> {
 	if (input.updates.length === 0) return []
 	if (input.scope !== 'user') {
@@ -2568,6 +2603,7 @@ export async function setSecretsAllowedPackages(input: {
 	const namedUpdates: Array<{
 		name: string
 		allowedPackages: Array<string>
+		previousPackages?: Array<string>
 	}> = []
 	for (const update of input.updates) {
 		const name = update.name.trim()
@@ -2575,7 +2611,7 @@ export async function setSecretsAllowedPackages(input: {
 			throw new McpCallerError('Secret name is required.')
 		}
 		assertSecretNameAllowed(name)
-		namedUpdates.push({ name, allowedPackages: update.allowedPackages })
+		namedUpdates.push({ ...update, name })
 	}
 
 	const bucket = await getExistingBucketForScope({
@@ -2605,40 +2641,68 @@ export async function setSecretsAllowedPackages(input: {
 		if (!existingEntry) {
 			throw secretNotFoundError({ name: update.name, scope: input.scope })
 		}
+		// A list built from an older read could bring back an expired package.
+		if (
+			update.previousPackages &&
+			!sameStringSet(
+				update.previousPackages,
+				parseAllowedPackages(existingEntry.allowed_packages),
+			)
+		) {
+			throw new McpCallerError('Credential changed. Reload and try again.')
+		}
 		return { ...update, existingEntry }
 	})
 
 	const now = new Date().toISOString()
-	// Detail edits target one stable credential. Never replay the encrypted
-	// value or other metadata read before a concurrent rotation.
-	if (input.expectedCredentialId !== undefined) {
-		const entry = prepared[0]
-		if (
-			prepared.length !== 1 ||
-			!entry ||
-			entry.existingEntry.id !== input.expectedCredentialId ||
-			!(await updateSecretAccessById({
-				db: input.env.APP_DB,
-				bucketId: bucket.id,
-				credentialId: input.expectedCredentialId,
-				previousPackages: entry.existingEntry.allowed_packages,
-				name: entry.name,
-				allowedPackages: stringifyAllowedPackages(entry.allowedPackages),
-				updatedAt: now,
-			}))
-		) {
-			throw new McpCallerError('Credential changed. Reload and try again.')
-		}
-	} else {
-		await upsertSecretEntriesAtomically({
+	// The packages each update adds, recorded as temporary in the same batch
+	// as the write when the person gave them an expiration.
+	const temporaryPackagesByCredential = new Map<string, Array<string>>()
+	const { temporary } = input
+	const grants = temporary
+		? prepared.flatMap((entry) => {
+				const added = addedListItems(
+					parseAllowedPackages(entry.existingEntry.allowed_packages),
+					parseAllowedPackages(stringifyAllowedPackages(entry.allowedPackages)),
+				)
+				if (added.length === 0) return []
+				temporaryPackagesByCredential.set(entry.existingEntry.id, added)
+				return [
+					temporaryListGrantStatements({
+						db: input.env.APP_DB,
+						credential: entry.existingEntry.id,
+						dimension: 'package',
+						values: added,
+						temporary,
+					}),
+				]
+			})
+		: []
+	// Detail edits target one stable credential.
+	if (
+		input.expectedCredentialId !== undefined &&
+		(prepared.length !== 1 ||
+			prepared[0]?.existingEntry.id !== input.expectedCredentialId)
+	) {
+		throw new McpCallerError('Credential changed. Reload and try again.')
+	}
+	// Only the list is written, and only over the list read above. A stale
+	// list could otherwise bring back a package that just expired.
+	if (
+		!(await updateSecretPackageLists({
 			db: input.env.APP_DB,
-			preserveAllowedHosts: true,
-			rows: prepared.map((entry) => ({
-				...entry.existingEntry,
-				allowed_packages: stringifyAllowedPackages(entry.allowedPackages),
-				updated_at: now,
+			bucketId: bucket.id,
+			updates: prepared.map((entry) => ({
+				id: entry.existingEntry.id,
+				name: entry.name,
+				previous: entry.existingEntry.allowed_packages,
+				next: stringifyAllowedPackages(entry.allowedPackages),
 			})),
-		})
+			updatedAt: now,
+			around: grants,
+		}))
+	) {
+		throw new McpCallerError('Credential changed. Reload and try again.')
 	}
 
 	const auditChanges: Array<CredentialAuditChange> = []
@@ -2662,6 +2726,11 @@ export async function setSecretsAllowedPackages(input: {
 				details: {
 					packages: listDelta(packagesBefore, packagesAfter),
 					fields: ['allowed_packages'],
+					...temporaryAuditDetails(
+						input.temporary,
+						'packages',
+						temporaryPackagesByCredential.get(entry.existingEntry.id),
+					),
 				},
 			})
 		}
@@ -2699,16 +2768,22 @@ export async function setSecretAllowedPackages(input: {
 	name: string
 	scope: SecretScope
 	allowedPackages: Array<string>
+	expectedCredentialId?: string
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
+	temporary?: TemporaryChange | null
 }) {
 	const [updated] = await setSecretsAllowedPackages({
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
 		updates: [{ name: input.name, allowedPackages: input.allowedPackages }],
+		...(input.expectedCredentialId !== undefined
+			? { expectedCredentialId: input.expectedCredentialId }
+			: {}),
 		storageContext: input.storageContext,
 		audit: input.audit,
+		temporary: input.temporary,
 	})
 	if (!updated) {
 		throw new Error('Batch secret update returned no row for its one update.')
