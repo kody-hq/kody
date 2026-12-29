@@ -15,8 +15,25 @@ import { integrationDeviceConnectPollCapability } from '#mcp/capabilities/integr
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
+import {
+	applyCredentialClient,
+	openCredentialClient,
+} from '#worker/credentials/credential-client.ts'
+import { expandSecretPlaceholders } from '#worker/secrets/legacy-placeholder-gateway.ts'
+import {
+	resolveIntegrationAccessToken,
+	resolveIntegrationRefreshToken,
+} from '#worker/integrations/credentials.ts'
+import {
+	deleteIntegration,
+	getIntegration,
+} from '#worker/integrations/service.ts'
 import { readBrowserCompletion } from '#worker/integrations/browser-completion.ts'
-import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
+import {
+	addPlatformIntegrationRequiredHosts,
+	listOrgIntegrationApiBaseUrls,
+	readIntegrationConnectTarget,
+} from '#worker/integrations/repo.ts'
 import { connectOAuthSchema } from '#universal/secret-mutations.ts'
 import {
 	expectDenied,
@@ -414,6 +431,364 @@ test.each([false, true])(
 		expect(await check()).toBe(false)
 	},
 )
+
+const regionalRoute = {
+	field: 'region',
+	hosts: ['east.example.com', 'west.example.com'],
+	path: '/events/v2',
+	refreshOnApiHost: true,
+}
+
+async function regionalSignIn(route = regionalRoute, exact = false) {
+	const t = await platform('published')
+	const { db, env, teamId: userId, teamOwner } = t
+	const app = {
+		...t.app,
+		apiBaseUrl: null,
+		deviceAuthorizationUrl: null,
+		tokenOptions: { apiRoute: route, requireExactScopes: exact },
+	}
+	await upsertPlatformOauthApp({ db, env, app })
+	const name = t.selected.provider
+	const target = { env, userId, name }
+	const signIn = (payload: Response, provider = name) => {
+		t.fetchMock.mockResolvedValueOnce(payload)
+		return t.connect(teamOwner, {
+			provider,
+			platformCode: t.grant,
+			apiBaseUrl: 'https://browser.example.com/',
+			allowedHosts: ['browser.example.com'],
+		})
+	}
+	return { ...t, app, target, signIn }
+}
+
+test('only the combined exchange can select one approved API host for a built-in account', async () => {
+	const t = await regionalSignIn()
+	const payload = { access_token: 'test-access', region: 'east.example.com' }
+	expect((await t.exchange(t.teamOwner)).status).toBe(400)
+	expect((await t.connect(t.teamOwner, { tokenPayload: payload })).status).toBe(
+		400,
+	)
+	expect(t.fetchMock).not.toHaveBeenCalled()
+	for (const response of [
+		Response.json({ access_token: 'test-access' }),
+		Response.json({ ...payload, region: 'unknown.example.com' }),
+		Response.json({ ...payload, region: 'https://east.example.com/path' }),
+		new Response(
+			'{"region":"west.example.com","reg\\u0069on":"east.example.com","access_token":"test-access"}',
+		),
+	]) {
+		expect(await t.signIn(response)).toMatchObject({
+			status: 400,
+			data: { error: expect.stringContaining('approved server') },
+		})
+	}
+	expect(t.snapshot()).toEqual([])
+	const result = await t.signIn(Response.json(payload))
+	expect(result.data).toMatchObject({
+		ok: true,
+		allowedHosts: ['east.example.com'],
+		scopeGrant: { granted: null },
+	})
+	expect(JSON.stringify(result.data)).not.toMatch(
+		/test-access|browser\.example|test-shared-secret/,
+	)
+	expect(t.fetchMock.mock.calls.every(([url]) => url === t.app.tokenUrl)).toBe(
+		true,
+	)
+	const before = t.snapshot()
+	const move = await t.signIn(
+		Response.json({ ...payload, region: 'west.example.com' }),
+	)
+	expect(move.status).toBe(409)
+	expect(t.snapshot()).toEqual(before)
+})
+
+test('each account exposes its own base URL and bearer only to its selected host', async () => {
+	const t = await regionalSignIn()
+	const { db, env, teamOwner, teamId: orgId, target } = t
+	const name = target.name
+	for (const [provider, region] of [
+		[name, 'east'],
+		['other', 'west'],
+	] as const) {
+		const response = await t.signIn(
+			Response.json({
+				access_token: 'token-' + region,
+				region: region + '.example.com',
+			}),
+			provider,
+		)
+		expect(response.status).toBe(200)
+	}
+	// A delayed host backfill for an earlier registration cannot expand this grant.
+	await addPlatformIntegrationRequiredHosts({
+		db,
+		userId: orgId,
+		name,
+		hosts: ['accounts.example.com'],
+	})
+	expect(await getIntegration(target)).toMatchObject({
+		apiBaseUrl: 'https://east.example.com/events/v2',
+		requiredHosts: ['east.example.com'],
+	})
+	expect(await listOrgIntegrationApiBaseUrls({ db, orgId })).toEqual({
+		[name]: 'https://east.example.com/events/v2',
+		other: 'https://west.example.com/events/v2',
+	})
+	const baseUrl = 'https://kody.local'
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl,
+		user: teamOwner.mcpUser,
+		orgBinding: { org: teamOwner.request.org, role: 'owner' },
+	})
+	const context = {
+		env,
+		callerContext,
+		binding: 'run:regional',
+		packageId: null,
+	}
+	const client = await openCredentialClient(context, { name })
+	expect(client.hosts).toEqual(['east.example.com'])
+	const apply = (host: string) =>
+		applyCredentialClient({
+			...context,
+			baseUrl,
+			request: callerContext.request,
+			token: client.handle,
+			requestUrl: new URL('https://' + host + '/events/v2/calendar'),
+		})
+	const legacy = (host: string) =>
+		expandSecretPlaceholders({
+			env,
+			request: new Request('https://' + host + '/events/v2/calendar', {
+				headers: { Authorization: 'Bearer {{integration-token:' + name + '}}' },
+			}),
+			props: {
+				baseUrl,
+				userId: orgId,
+				email: null,
+				request: callerContext.request,
+				storageContext: null,
+			},
+		})
+	expect((await apply('east.example.com')).placement).toMatchObject({
+		name: 'Authorization',
+		value: 'Bearer token-east',
+	})
+	expect(
+		(await legacy('east.example.com')).request.headers.get('Authorization'),
+	).toBe('Bearer token-east')
+	for (const host of [
+		'accounts.example.com',
+		'west.example.com',
+		'browser.example.com',
+	]) {
+		await expect(apply(host)).rejects.toMatchObject({
+			body: { code: 'host_not_allowed' },
+		})
+		await expect(legacy(host)).rejects.toThrow(/does not allow requests/)
+	}
+	await expect(resolveIntegrationAccessToken(target)).rejects.toThrow(
+		/approved server/,
+	)
+	await expect(
+		resolveIntegrationAccessToken({
+			...target,
+			requestOrigin: 'https://west.example.com',
+		}),
+	).rejects.toThrow(/approved server/)
+	await expect(apply('east.example.com:8443')).rejects.toThrow(
+		/approved server/,
+	)
+	await expect(legacy('east.example.com:8443')).rejects.toThrow(
+		/approved server/,
+	)
+})
+
+test('disabled or unreadable account routing cannot release a token or fall back to another renewal destination', async () => {
+	const t = await regionalSignIn()
+	const region = 'east.example.com'
+	await t.signIn(
+		Response.json({ region, access_token: 'initial', refresh_token: 'renew' }),
+	)
+	t.fetchMock.mockClear()
+	for (const change of [
+		'UPDATE platform_oauth_apps SET enabled=0',
+		`UPDATE platform_oauth_apps SET token_options_json='{"apiRoute":null}'`,
+		`UPDATE user_integrations SET required_hosts_json='["east.example.com","west.example.com"]'`,
+		`UPDATE user_integrations SET required_hosts_json='["east.example.com",null]'`,
+	]) {
+		t.sqlite.exec('SAVEPOINT before_edit')
+		t.sqlite.exec(change)
+		await expect(
+			resolveIntegrationAccessToken({
+				...t.target,
+				requestOrigin: 'https://' + region,
+			}),
+		).rejects.toThrow(/approved server|current permissions/)
+		await expect(refreshIntegrationTokens(t.target)).rejects.toThrow(
+			/approved server|Client secret .* was not found/,
+		)
+		t.sqlite.exec('ROLLBACK TO before_edit; RELEASE before_edit')
+	}
+	expect(t.fetchMock).not.toHaveBeenCalled()
+	expect(await resolveIntegrationRefreshToken(t.target)).toBe('renew')
+})
+
+test('regional renewal keeps both tokens on a rejected move and reports a possible rotation on reconnect', async () => {
+	const t = await regionalSignIn()
+	const { target, fetchMock } = t
+	const region = 'east.example.com'
+	expect(
+		(
+			await t.signIn(
+				Response.json({
+					region,
+					access_token: 'first',
+					refresh_token: 'first-renewal',
+				}),
+			)
+		).status,
+	).toBe(200)
+	fetchMock.mockResolvedValueOnce(
+		Response.json({ access_token: 'fresh', refresh_token: 'rotated' }),
+	)
+	expect(await refreshIntegrationTokens(target)).toMatchObject({
+		refreshed: true,
+		refreshTokenRotated: true,
+	})
+	const [url, init] = fetchMock.mock.calls[1]!
+	expect(url).toBe('https://east.example.com/token')
+	expect(init?.redirect).toBe('manual')
+	expect(
+		Object.fromEntries(new URLSearchParams(String(init?.body))),
+	).toMatchObject({
+		refresh_token: 'first-renewal',
+		client_secret: 'test-shared-secret',
+	})
+	for (const response of [
+		Response.json({
+			region: 'west.example.com',
+			access_token: 'wrong-region',
+			refresh_token: 'other',
+		}),
+		new Response(
+			'{"region":"west.example.com","region":"east.example.com","access_token":"ambiguous"}',
+		),
+	]) {
+		fetchMock.mockResolvedValueOnce(response)
+		await expect(refreshIntegrationTokens(target)).rejects.toThrow(
+			/approved server/,
+		)
+	}
+	expect(
+		(
+			await resolveIntegrationAccessToken({
+				...target,
+				requestOrigin: 'https://' + region,
+			})
+		)?.accessToken,
+	).toBe('fresh')
+	expect(await resolveIntegrationRefreshToken(target)).toBe('rotated')
+	const next = await t.signIn(
+		Response.json({ region, access_token: 'reconnected' }),
+	)
+	expect(next.data).toMatchObject({ ok: true, reviewPreviousGrant: true })
+	expect(await resolveIntegrationRefreshToken(target)).toBeNull()
+})
+
+test('a regional refresh path leaves code exchange and revocation at the issuer', async () => {
+	const { app, db, env, target, signIn, fetchMock } = await regionalSignIn()
+	await upsertPlatformOauthApp({
+		db,
+		env,
+		app: {
+			...app,
+			tokenOptions: {
+				...app.tokenOptions,
+				refresh: { path: '/oauth/renew' },
+				revocation: {
+					path: '/oauth/revoke',
+					clientAuth: 'body',
+					token: 'refresh-only',
+				},
+			},
+		},
+	})
+	const grant = {
+		region: 'west.example.com',
+		access_token: 'first',
+		refresh_token: 'original',
+	}
+	await signIn(Response.json(grant))
+	fetchMock.mockResolvedValueOnce(
+		Response.json({
+			...grant,
+			access_token: 'second',
+			refresh_token: 'rotated',
+		}),
+	)
+	await refreshIntegrationTokens(target)
+	fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }))
+	expect(await deleteIntegration({ ...target, audit: null })).toBe(true)
+	expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+		app.tokenUrl,
+		'https://west.example.com/oauth/renew',
+		'https://accounts.example.com/oauth/revoke',
+	])
+	const revoke = fetchMock.mock.calls[2]![1]
+	expect(new URLSearchParams(String(revoke?.body)).get('token')).toBe('rotated')
+	expect(revoke?.redirect).toBe('manual')
+})
+
+test('one-label tenant routing keeps the shared secret on the token origin and preserves exact scope checks', async () => {
+	const t = await regionalSignIn(
+		{
+			field: 'api_domain',
+			hosts: ['*.tenant.example.com'],
+			path: '/v1',
+			refreshOnApiHost: false,
+		},
+		true,
+	)
+	const grant = {
+		api_domain: 'https://north.tenant.example.com/',
+		access_token: 'old',
+		refresh_token: 'renew',
+	}
+	expect((await t.signIn(Response.json(grant))).status).toBe(400)
+	expect(
+		(await t.signIn(Response.json({ ...grant, scope: 'events.read' }))).status,
+	).toBe(200)
+	t.fetchMock.mockResolvedValueOnce(
+		Response.json({ ...grant, access_token: 'fresh' }),
+	)
+	await refreshIntegrationTokens(t.target)
+	expect(t.fetchMock.mock.calls[2]?.[0]).toBe(t.app.tokenUrl)
+	expect((await getIntegration(t.target))?.apiBaseUrl).toBe(
+		'https://north.tenant.example.com/v1',
+	)
+	t.fetchMock.mockResolvedValueOnce(
+		Response.json({ ...grant, scope: 'events.write' }),
+	)
+	await expect(refreshIntegrationTokens(t.target)).rejects.toThrow(/exactly/)
+	for (const changes of [
+		{ tokenOptions: null },
+		{ tokenOptions: { ...t.app.tokenOptions, apiRoute: regionalRoute } },
+		{ clientId: 'other-client' },
+	]) {
+		await expect(
+			upsertPlatformOauthApp({
+				db: t.db,
+				env: t.env,
+				app: { ...t.app, ...changes },
+			}),
+		).rejects.toThrow(/fresh consent/)
+	}
+})
 
 async function exactReconnect() {
 	const t = await platform('published')

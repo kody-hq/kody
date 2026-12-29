@@ -1086,6 +1086,17 @@ value code must not hold, the same as the credential. Before this,
 best-effort redactor on hosted runs only), `secretJwtSign` returned the signed
 JWT, and a manual token request returned whatever the token endpoint sent.
 
+- **Minted clients.** In execute and packages, opt in with
+  `tokenFormat: 'client'` on `oauthClientCredentials`, `kody.secretJwtSign`, or
+  JWT `sign`. Hydrate the client in the caller's isolate. Its fetch sends the
+  structured handle through the same bound gateway. Query `org_audit_events` for
+  `credential.token_response` and `credential.token_wrapper`, grouping
+  `details_json` by `helper` and `format`. Older OAuth clients without a helper
+  hint count as endpoint calls. Default JWT calls return both fields (dual). Run
+  `adminPackageCodemodDryRun` with `0022-migrate-legacy-credentials` and review
+  manual sites before applying. Cleanup target 2027-02-01 (Factory #1656):
+  review usage and remaining callers before switching helper defaults. Delete
+  sealed strings only with the wrapper grammar at the Phase 3 gate.
 - **Sealed tokens.** `access_token`, `refresh_token`, and `id_token` in a JSON
   response to a request the fetch gateway filled a credential into, and the
   `secretJwtSign` JWT, have sealed representations

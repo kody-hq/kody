@@ -244,6 +244,7 @@ async function authorizeApplyRequest(input: {
 			credential: {
 				use: 'integration-token',
 				name: integrationName,
+				requestOrigin: new URL(input.url).origin,
 				packageKodyId: input.packageKodyId,
 			},
 		})

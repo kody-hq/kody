@@ -825,6 +825,7 @@ export type AdminUsageMetric =
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'
@@ -953,6 +954,8 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
+	/** Sampled estimate at list price before the usage credit multiplier. */
+	estimatedWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }

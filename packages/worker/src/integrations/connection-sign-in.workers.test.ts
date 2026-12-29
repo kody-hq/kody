@@ -18,7 +18,94 @@ import {
 	readDeviceCompletion,
 } from './device-completion.ts'
 import { readIntegrationConnectTarget } from './repo.ts'
-import { upsertIntegration, getIntegration } from './service.ts'
+import { upsertPlatformOauthApp } from './platform-apps.ts'
+import {
+	upsertIntegration,
+	getIntegration,
+	upsertPlatformIntegration,
+} from './service.ts'
+
+test('D1 commits the selected host with its grant and refuses a late callback', async () => {
+	const { APP_DB: db, TEST_MIGRATIONS: migrations } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, migrations)
+	const fixture = {
+		APP_DB: db,
+		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+	}
+	const target = {
+		env: fixture,
+		userId: ownerIdFromStored('review'),
+		name: 'work',
+		audit: null,
+	}
+	const app = await upsertPlatformOauthApp({
+		db,
+		env: fixture,
+		app: {
+			slug: 'regional-planner',
+			clientId: 'planner-id',
+			clientSecret: 'test-secret',
+			tokenUrl: 'https://login.example.com/token',
+			authorizeUrl: 'https://login.example.com/authorize',
+			flow: 'confidential',
+			usePkce: true,
+			visibility: 'published',
+			tokenOptions: {
+				apiRoute: {
+					field: 'region',
+					hosts: ['east.example.com', 'west.example.com'],
+					path: '/api',
+				},
+			},
+		},
+	})
+	const connectTarget = await readIntegrationConnectTarget({
+		db,
+		userId: target.userId,
+		name: target.name,
+	})
+	const save = (accountHost: string, accessToken: string) =>
+		persistConnectedGrant({
+			...target,
+			app,
+			connectTarget,
+			accessToken,
+			refreshToken: null,
+			tokenRecord: { region: accountHost },
+			tokenResponseOnly: true,
+			requestedScopes: [],
+			writeConnection: (signIn) =>
+				upsertPlatformIntegration({
+					...target,
+					signIn,
+					browserApp: app,
+					platformAppSlug: app.slug,
+					scopes: [],
+					accountHost,
+				}),
+		})
+	await save('east.example.com', 'initial')
+	await expect(save('east.example.com', 'late')).rejects.toThrow(
+		IntegrationConnectConflictError,
+	)
+	await expect(save('west.example.com', 'different')).rejects.toThrow(
+		/already exists/,
+	)
+	expect(await getIntegration(target)).toMatchObject({
+		apiBaseUrl: 'https://east.example.com/api',
+		requiredHosts: ['east.example.com'],
+	})
+	expect(
+		(
+			await resolveIntegrationAccessToken({
+				...target,
+				requestOrigin: 'https://east.example.com',
+			})
+		)?.accessToken,
+	).toBe('initial')
+})
 
 test('D1 fences the client settings, connection and encrypted grant in a single batch', async () => {
 	const {

@@ -1,12 +1,22 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { parsePlatformTokenOptions } from './platform-token-options.ts'
+import {
+	parsePlatformTokenOptions,
+	readGrantList,
+} from './platform-token-options.ts'
 import { platformScopeGrantMatches } from './platform-scope-check.ts'
+import {
+	accountHost,
+	apiRouteMatchesIssuer,
+	routeRefusal,
+} from './platform-api-route.ts'
 
 type AccessGrantRow = {
 	id: string
 	access_token_encrypted: string | null
 	platform_app_slug: string | null
+	required_hosts_json: string
+	token_url: string | null
 	scopes_json: string
 	granted_scopes_json: string | null
 	granted_scopes_source: string | null
@@ -14,22 +24,6 @@ type AccessGrantRow = {
 	enabled: number | null
 	token_options_json: string | null
 	allowed_scopes_json: string | null
-}
-
-function readScopes(raw: string | null): Array<string> {
-	if (raw) {
-		try {
-			const value: unknown = JSON.parse(raw)
-			if (
-				Array.isArray(value) &&
-				value.every((item) => typeof item === 'string')
-			)
-				return value
-		} catch {
-			// A malformed list cannot establish permission to use the token.
-		}
-	}
-	return []
 }
 
 function needsConsent(): never {
@@ -44,12 +38,13 @@ export async function readIntegrationAccessGrant(input: {
 	db: D1Database
 	userId: string
 	name: string
+	requestOrigin?: string
 }) {
 	const row = await input.db
 		.prepare(
 			`SELECT i.id, i.access_token_encrypted, i.platform_app_slug, i.scopes_json,
 				i.granted_scopes_json, i.granted_scopes_source, i.granted_scopes_checked_at,
-				p.enabled, p.token_options_json, p.allowed_scopes_json
+				i.required_hosts_json, p.token_url, p.enabled, p.token_options_json, p.allowed_scopes_json
 			FROM user_integrations i
 			LEFT JOIN platform_oauth_apps p ON p.slug = i.platform_app_slug
 			WHERE i.user_id = ? AND i.name = ? AND i.deleting_at IS NULL${andLiveDeletedAtSql('i')}
@@ -65,8 +60,8 @@ export async function readIntegrationAccessGrant(input: {
 	)
 		needsConsent()
 	if (options?.requireExactScopes) {
-		const requested = readScopes(row.scopes_json)
-		const allowed = new Set(readScopes(row.allowed_scopes_json))
+		const requested = readGrantList(row.scopes_json)
+		const allowed = new Set(readGrantList(row.allowed_scopes_json))
 		if (
 			row.enabled !== 1 ||
 			!row.granted_scopes_checked_at ||
@@ -75,7 +70,7 @@ export async function readIntegrationAccessGrant(input: {
 			!platformScopeGrantMatches({
 				requested,
 				renewal: {
-					scopes: readScopes(row.granted_scopes_json),
+					scopes: readGrantList(row.granted_scopes_json),
 					source: row.granted_scopes_source,
 					checkedAt: row.granted_scopes_checked_at,
 				},
@@ -83,6 +78,20 @@ export async function readIntegrationAccessGrant(input: {
 			})
 		)
 			needsConsent()
+	}
+	if (options?.apiRoute) {
+		const host = accountHost(
+			options.apiRoute,
+			readGrantList(row.required_hosts_json),
+		)
+		if (
+			row.enabled !== 1 ||
+			!row.token_url ||
+			!apiRouteMatchesIssuer(options.apiRoute, row.token_url) ||
+			!host ||
+			input.requestOrigin !== 'https://' + host
+		)
+			throw new McpCallerError(routeRefusal)
 	}
 	return {
 		credentialId: row.id,

@@ -285,6 +285,9 @@ export function environment(bucket = new MemoryBucket()): BackupEnvironment {
 		ACCESS_ALLOWED_EMAIL: 'ops@example.com',
 		DRILL_ACCOUNT_ID,
 		PRIMARY_WORKER_ORIGIN: 'https://primary.example',
+		RESTORE_WORKER_ORIGIN:
+			'https://kody-production-restore.example.workers.dev',
+		RESTORE_SIGNING_KEY: 'test'.repeat(10),
 		DRILL_API_TOKEN: 'drill-token',
 		RESTORE_CONFIRM_SECRET: 'restore-confirm-secret',
 		DR_RESTORE_SECRET: 'dr-restore-secret',

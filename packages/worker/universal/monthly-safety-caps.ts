@@ -209,7 +209,7 @@ export type MonthlySafetyCapRollupRow = {
 
 export type MonthlySafetyCapUsage = Record<MonthlySafetyCapMeter, number>
 
-const cloudflareRowsReadUsdPerMillion = 0.001
+export const cloudflareRowsReadUsdPerMillion = 0.001
 
 function nonNegative(value: number | null | undefined): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -219,8 +219,8 @@ function nonNegative(value: number | null | undefined): number {
 
 /**
  * Tracked cost at Cloudflare list rates: worker-compute days, Dynamic Worker
- * CPU, Durable Object duration and rows read. Durable Object rows written
- * are not tracked per org and are left out.
+ * CPU, Durable Object duration and rows read. Admin Insights reports
+ * Durable Object writes separately.
  */
 function trackedCostCents(
 	usage: Omit<MonthlySafetyCapUsage, 'tracked_cost_cents'>,
@@ -375,7 +375,11 @@ export function buildMonthlySafetyCapNextStep(resetAt: string): string {
 export function buildMonthlySafetyCapMessage(
 	details: Omit<MonthlySafetyCapErrorDetails, 'code' | 'label' | 'nextStep'>,
 ): string {
-	return `Monthly safety cap reached (${details.meter}): ${details.current} of ${details.cap} ${details.unit} used in ${details.month}. Resets at ${details.resetAt}. ${buildMonthlySafetyCapNextStep(details.resetAt)}`
+	const explanation =
+		details.meter === 'tracked_cost_cents'
+			? `This organization reached its $${details.cap / 100} monthly tracked cost limit. `
+			: ''
+	return `Monthly safety cap reached (${details.meter}): ${details.current} of ${details.cap} ${details.unit} used in ${details.month}. Resets at ${details.resetAt}. ${explanation}${buildMonthlySafetyCapNextStep(details.resetAt)}`
 }
 
 export function parseMonthlySafetyCapMessage(

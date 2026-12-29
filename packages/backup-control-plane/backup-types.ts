@@ -6,6 +6,11 @@ export type BackupEnvironment = {
 	SEAL_WORKFLOW: Workflow
 	PACED_DRILL_WORKFLOW: Workflow
 	CLOUDFLARE_API_TOKEN: string
+	DR_WORKER_TOKEN?: string
+	DR_LEDGER_KEY?: string
+	PACKAGE_APP_ZONE_ID?: string
+	RESTORE_WORKER_ORIGIN?: string
+	RESTORE_SIGNING_KEY?: string
 	SOURCE_ACCOUNT_ID: string
 	SOURCE_DATABASE_ID: string
 	SOURCE_DATABASE_NAME: string
