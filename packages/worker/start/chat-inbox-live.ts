@@ -43,12 +43,21 @@ function followInbox(
 					await client.refetchQueries({ queryKey, exact: true, type: 'active' })
 					continue
 				}
+				const listing = client.getQueryState(queryKey)?.dataUpdateCount
 				const changes = await readInboxChanges({
 					data: { person, ids: batch },
 				}).catch(() => null)
 				if (stopped) return
 				if (!changes || changes.some((room) => !room)) {
 					reconcile = true
+					continue
+				}
+				// Room revisions don't order grants or access denials. Retry the
+				// affected IDs if a full listing finished during this read, even
+				// when Query structurally shared the previous rooms array.
+				if (client.getQueryState(queryKey)?.dataUpdateCount !== listing) {
+					for (const id of batch) ids.add(id)
+					if (ids.size > 32) reconcile = true
 					continue
 				}
 				apply(changes.filter((room) => room !== null))

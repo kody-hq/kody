@@ -1,11 +1,16 @@
 import { DbClient } from '@tanstack/react-db'
 import { QueryClient } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
-import { expect, test, onTestFinished } from 'vitest'
+import { expect, test, onTestFinished, vi } from 'vitest'
 import type { ChatInboxRoom } from '#universal/chat-inbox.ts'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { inboxSource } from './chat-inbox-live.ts'
 import { chatInboxQuery } from './chat-inbox-query.ts'
+
+vi.mock('#start/server/chat-inbox', () => ({
+	loadChatInboxPage: vi.fn(),
+	readInboxChanges: vi.fn(),
+}))
 
 const room: ChatInboxRoom = {
 	id: 'one',
@@ -118,4 +123,55 @@ test('a delayed change cannot reinsert a room removed from the list', () => {
 	expect(read()).toBeUndefined()
 	publish(current)
 	expect(read()).toMatchObject(current)
+})
+
+function deferred<T>() {
+	let resolve!: (value: T) => void
+	const promise = new Promise<T>((done) => {
+		resolve = done
+	})
+	return { promise, resolve }
+}
+
+test('a listing that wins a race with a room read keeps its grants and cleared preview', async () => {
+	const { readInboxChanges } = await import('#start/server/chat-inbox')
+	const first = deferred<Array<typeof current>>()
+	const retry = deferred<Array<typeof current>>()
+	const readChanges = vi.mocked(readInboxChanges)
+	readChanges
+		.mockReturnValueOnce(first.promise)
+		.mockReturnValueOnce(retry.promise)
+	const socket = {
+		onmessage: (_event: { data: string }) => {},
+		close: vi.fn(),
+	}
+	vi.stubGlobal('WebSocket', function WebSocket() {
+		return socket
+	})
+	vi.stubGlobal('document', new EventTarget())
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('location', { origin: 'https://example.com' })
+	const client = new QueryClient()
+	const db = new DbClient()
+	onTestFinished(async () => {
+		await db.cleanup()
+		client.clear()
+		vi.unstubAllGlobals()
+	})
+	const key = chatInboxQuery('alex', {}).queryKey
+	const collection = db.collection(inboxSource(client, 'alex'))
+	collection.startSyncImmediate()
+	const data = { enabled: true, rooms: [current], workspaces: [] }
+	client.setQueryData(key, data)
+	socket.onmessage({ data: 'change' })
+	const denied = { ...room, canWrite: false }
+	client.setQueryData(key, { ...data, rooms: [denied] })
+	first.resolve([current])
+	await vi.waitFor(() => expect(readChanges).toHaveBeenCalledTimes(2))
+	expect(readChanges.mock.calls[1]).toEqual(readChanges.mock.calls[0])
+	expect(collection.get(room.id)?.room).toMatchObject(denied)
+	retry.resolve([{ ...current, canWrite: false, inboxRevision: 3 }])
+	await vi.waitFor(() =>
+		expect(collection.get(room.id)?.room.inboxRevision).toBe(3),
+	)
 })
