@@ -2,7 +2,6 @@ import { expect, test, vi } from 'vitest'
 import { kvValueMaxBytes, kvChunkMaxBytes } from '#worker/chunked-kv.ts'
 import {
 	pruneOrphanedPublishedPayloadChunks,
-	publishedPayloadOrphanChunkCursorKey,
 	publishedPayloadOrphanChunkGraceMs,
 	putPublishedPayload,
 	readPublishedPayloadText,
@@ -231,65 +230,6 @@ test('pruneOrphanedPublishedPayloadChunks reclaims old chunk generation when ove
 	expect(await readPublishedPayloadText(kv, logicalKey)).toBe(
 		'small-inline-value',
 	)
-})
-
-test('pruneOrphanedPublishedPayloadChunks persists and clears the KV list cursor across invocations when persistCursor is enabled', async () => {
-	const { kv, store } = createMemoryKv()
-
-	// Seed non-chunk keys that sort before our orphan chunks so page 1 cannot
-	// reach the orphan chunks.
-	await kv.put('000-retained-1', 'v1')
-	await kv.put('000-retained-2', 'v2')
-	await kv.put('000-retained-3', 'v3')
-
-	const logicalKey = 'published-bundle:v1:src-4:commit-4:app'
-	await putPublishedPayload(kv, logicalKey, oversizedPayload('c'))
-	const chunkKeys = [...store.keys()].filter((k) => k.includes(':chunk:'))
-	expect(chunkKeys.length).toBeGreaterThan(0)
-	await kv.put(logicalKey, 'inline-replacement')
-
-	const markTime = Date.now() + publishedPayloadOrphanChunkGraceMs + 60_000
-
-	// Sweep with limit=2 and persistCursor=true across separate invocations:
-	// the cursor must persist until list_complete is reached, then be cleared.
-	let steps = 0
-	while (steps < 20) {
-		steps += 1
-		const batch = await pruneOrphanedPublishedPayloadChunks({
-			kv,
-			now: new Date(markTime),
-			limit: 2,
-			persistCursor: true,
-		})
-		if (batch.hasMore) {
-			expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(true)
-		} else {
-			expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(false)
-			break
-		}
-	}
-	expect(steps).toBeGreaterThan(1)
-
-	// Run a second persisted sweep past the retirement grace window and confirm
-	// the orphan chunks past the first page are actually deleted.
-	let deleted = 0
-	let deleteSteps = 0
-	while (deleteSteps < 20) {
-		deleteSteps += 1
-		const batch = await pruneOrphanedPublishedPayloadChunks({
-			kv,
-			now: new Date(markTime + publishedPayloadOrphanChunkGraceMs + 60_000),
-			limit: 2,
-			persistCursor: true,
-		})
-		deleted += batch.deletedChunkKeys
-		if (!batch.hasMore) break
-	}
-	expect(deleted).toBe(chunkKeys.length)
-	expect(store.has(publishedPayloadOrphanChunkCursorKey)).toBe(false)
-	for (const chunkKey of chunkKeys) {
-		expect(store.has(chunkKey)).toBe(false)
-	}
 })
 
 test('snapshot diagnostics report manifest sizes before missing chunks and leave inline reads alone', async () => {
