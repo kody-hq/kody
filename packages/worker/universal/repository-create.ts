@@ -2,11 +2,7 @@ import {
 	kodyInstanceNamePattern,
 	normalizeKodyInstanceName,
 } from '@kody-internal/shared/stable-name.ts'
-import {
-	orgScopedAgentPrompt,
-	orgScopedKodyCommand,
-	orgScopedMcpUrl,
-} from './org-copy.ts'
+import { orgScopedAgentPrompt, orgScopedMcpUrl } from './org-copy.ts'
 
 /** Repo name rules shared with `repoCreate` (`assertValidUserRepoName`). */
 export const repositoryNameHint =
@@ -56,11 +52,6 @@ type RepositoryCreateRefused = {
 
 export type RepositoryCreateResult = RepositoryCreated | RepositoryCreateRefused
 
-/**
- * What the new-repository page hands to the user's agent. Generic on
- * purpose: it names the repo, the real clone and CLI commands, the MCP
- * lane, and asks what to build. No tokens; the agent signs in itself.
- */
 export function buildRepositoryStartPrompt(input: {
 	origin: string
 	owner: string
@@ -74,24 +65,9 @@ export function buildRepositoryStartPrompt(input: {
 		new URL('/mcp', input.origin).href,
 		input.owner,
 	)
-	const command = (args: string) =>
-		orgScopedKodyCommand(`npx @kodycodes/cli@latest ${args}`, input.owner)
+	const state = input.existing ? '' : ' It’s new, empty, and private.'
 	return orgScopedAgentPrompt(
-		[
-			input.existing
-				? `You're working in my Kody repository ${ref}.`
-				: `You're working in my Kody repository ${ref}. It's new, empty, and private.`,
-			'',
-			'With a shell and git (Node 22.19 or newer):',
-			`1. Sign in with \`${command('login')}\`, then run \`npx @kodycodes/cli@latest auth setup-git\` once so git can use my Kody credentials.`,
-			`2. Clone it: \`git clone ${cloneUrl}\``,
-			'3. Commit and `git push` to `main`. Pushes go live right away; there is no publish step for a plain repo.',
-			`4. If this becomes a Kody package (a root package.json with a \`kody\` section), run \`${command('dev check')}\` before you push, then turn it into a package with \`repoPromoteToPackage\` and publish later changes with \`${command(`package publish ${ref}`)}\`.`,
-			'',
-			`Without a shell, use the Kody MCP server at \`${mcpUrl}\`: open a session with \`repoOpenSession\` and \`target: { kind: "repo", name: "${input.name}" }\`, edit files there, then save with \`repoPublishSession\`.`,
-			'',
-			"If I haven't told you what to build yet, ask me before you write any code.",
-		].join('\n'),
+		`Help me start work in my Kody repository ${ref} using https://kody.codes/docs/agent-wiki-repository.md.${state} Clone URL: ${cloneUrl} (MCP: ${mcpUrl}).`,
 		input.owner,
 	)
 }
