@@ -129,27 +129,7 @@ function serializeRestoreProgress(
 	return null
 }
 
-function requireDrRestoreSecret(env: BackupEnvironment): string {
-	const secret = env.DR_RESTORE_SECRET?.trim()
-	if (!secret) {
-		throw new BackupError(
-			'dr-restore-secret-missing',
-			'DR_RESTORE_SECRET is required',
-		)
-	}
-	return secret
-}
-
-function requirePrimaryOrigin(env: BackupEnvironment): string {
-	const origin = env.PRIMARY_WORKER_ORIGIN?.trim()
-	if (!origin) {
-		throw new BackupError(
-			'primary-worker-origin-missing',
-			'PRIMARY_WORKER_ORIGIN is required',
-		)
-	}
-	return origin.replace(/\/$/, '')
-}
+import { restoreEndpoint, restoreRequest } from './restore-client.ts'
 
 export function restoreWorkflowInstanceId(
 	day: string,
@@ -279,22 +259,9 @@ async function callProductionDrRestore(
 	input: { day: string; cursor?: string },
 	options: ApiOptions = {},
 ): Promise<DrRestoreChunkResponse> {
-	const fetcher = options.fetcher ?? fetch
-	const origin = requirePrimaryOrigin(env)
-	const secret = requireDrRestoreSecret(env)
 	let response: Response
 	try {
-		response = await fetcher(`${origin}/__maintenance/dr-restore`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${secret}`,
-				'content-type': 'application/json',
-			},
-			body: JSON.stringify({
-				day: input.day,
-				...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-			}),
-		})
+		response = await restoreRequest(env, '/stores', input, options.fetcher)
 	} catch {
 		throw new BackupError(
 			'dr-restore-network-failure',
@@ -560,6 +527,7 @@ export async function runProductionRestore(
 	}
 	const step = options.step ?? inlineStep
 	try {
+		restoreEndpoint(env)
 		await publish()
 		const validated = await step.do('restore-validate', async () =>
 			validateSealedDayForRestore(env, payload.day),

@@ -106,6 +106,7 @@ import { handleMeHandleRedirect } from '#app/me-handle-redirect.ts'
 import { handleInboundEmail } from '#worker/email/inbound.ts'
 import { handleQueueBatch } from '#worker/queue-handler.ts'
 import { handleDrRestoreRequest } from '#worker/dr/dr-restore.ts'
+import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { handleDrExportRequest } from '#worker/dr/dr-export-maintenance.ts'
 import {
 	d1PacedForceFullBasePath,
@@ -420,7 +421,7 @@ const appHandler = withCors({
 		}
 
 		if (url.pathname === '/__maintenance/dr-restore') {
-			return handleDrRestoreRequest(request, env)
+			return handleDrRestoreRequest(request, env, storageRunnerRpc)
 		}
 
 		if (url.pathname === '/__maintenance/dr-export') {
