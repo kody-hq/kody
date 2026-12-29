@@ -33,7 +33,7 @@ export function toAdminDurableObjectDuration(input: {
 }
 
 /** Cloudflare list price for DO duration (Workers Paid). */
-const cloudflareDurableObjectDurationUsdPerMillionGbSeconds = 12.5
+export const cloudflareDurableObjectDurationUsdPerMillionGbSeconds = 12.5
 
 /**
  * Month-to-date Cloudflare-measured active time for one user from

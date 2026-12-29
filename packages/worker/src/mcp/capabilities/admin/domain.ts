@@ -96,6 +96,12 @@ import { adminWebhookDeliveryLedgerResetCapability } from './admin-webhook-deliv
 import { adminUserUsageCapability } from './admin-user-usage.ts'
 import { adminFleetErrorRateCapability } from './admin-fleet-error-rate.ts'
 import { adminOrgUsageCapability } from './admin-org-usage.ts'
+import {
+	adminMonthlySafetyCapCrossingsAcknowledgeCapability,
+	adminMonthlySafetyCapCrossingsListCapability,
+	adminMonthlySafetyCapHeavyOrgsCapability,
+	adminMonthlySafetyCapUtilizationCapability,
+} from './admin-monthly-safety-caps.ts'
 import { adminUserOauthGrantsCapability } from './admin-user-oauth-grants.ts'
 import { adminSystemEmailClassifyCapability } from './admin-system-email-classify.ts'
 import { adminSystemEmailDeleteCapability } from './admin-system-email-delete.ts'
@@ -340,6 +346,10 @@ export const adminDomain = defineDomain({
 		adminUserUsageCapability,
 		adminFleetErrorRateCapability,
 		adminOrgUsageCapability,
+		adminMonthlySafetyCapUtilizationCapability,
+		adminMonthlySafetyCapHeavyOrgsCapability,
+		adminMonthlySafetyCapCrossingsListCapability,
+		adminMonthlySafetyCapCrossingsAcknowledgeCapability,
 		adminUserOauthGrantsCapability,
 		adminCreditWalletGetCapability,
 		adminCreditGrantCapability,

@@ -1,3 +1,4 @@
+import type { MonthlySafetyCapErrorDetails } from '#universal/monthly-safety-caps.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -5,6 +6,8 @@ import {
 	ComputeOverageLimitError,
 	isBudgetLimitError,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
+	MonthlySafetyCapError,
 	type BudgetLimitErrorDetails,
 	type ComputeOverageLimitErrorDetails,
 } from '#worker/entitlements/errors.ts'
@@ -54,6 +57,7 @@ const maxIsolateScopes = 10_000
 type StoredDenial =
 	| { kind: 'compute'; details: ComputeOverageLimitErrorDetails }
 	| { kind: 'budget'; details: BudgetLimitErrorDetails }
+	| { kind: 'safety_cap'; details: MonthlySafetyCapErrorDetails }
 
 type BreakerEntry = {
 	v: 1
@@ -101,6 +105,9 @@ function toStoredDenial(error: unknown): StoredDenial | null {
 	if (isBudgetLimitError(error)) {
 		return { kind: 'budget', details: error.details }
 	}
+	if (isMonthlySafetyCapError(error)) {
+		return { kind: 'safety_cap', details: error.details }
+	}
 	return null
 }
 
@@ -110,6 +117,8 @@ function denialError(denial: StoredDenial) {
 			return new ComputeOverageLimitError(denial.details)
 		case 'budget':
 			return new BudgetLimitError(denial.details)
+		case 'safety_cap':
+			return new MonthlySafetyCapError(denial.details)
 		default: {
 			const exhaustive: never = denial
 			throw new Error(`Unknown usage denial: ${String(exhaustive)}`)
@@ -143,6 +152,9 @@ async function runCheck(
 	} catch (error) {
 		const denial = toStoredDenial(error)
 		if (!denial) return { kind: 'error', error }
+		// A monthly safety cap is a hard stop, so the grace percent is not
+		// applied to it.
+		if (denial.kind === 'safety_cap') return { kind: 'trip', denial, error }
 		const usage =
 			denial.kind === 'compute'
 				? denial.details
@@ -165,7 +177,9 @@ function isBreakerEntry(value: unknown): value is BreakerEntry {
 		record.v === 1 &&
 		typeof record.openedAt === 'number' &&
 		typeof record.retryAt === 'number' &&
-		(denial?.kind === 'compute' || denial?.kind === 'budget') &&
+		(denial?.kind === 'compute' ||
+			denial?.kind === 'budget' ||
+			denial?.kind === 'safety_cap') &&
 		typeof denial.details === 'object' &&
 		denial.details !== null
 	)

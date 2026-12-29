@@ -83,7 +83,10 @@ import {
 	withForwardedPackageAppRequestId,
 	withPackageAppRequestId,
 } from '#worker/package-runtime/package-app-diagnostics.ts'
-import { isComputeOverageLimitError } from '#worker/entitlements/errors.ts'
+import {
+	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
+} from '#worker/entitlements/errors.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
 import {
@@ -535,6 +538,16 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			cause: input.error.message,
 		})
 	}
+	if (isMonthlySafetyCapError(input.error)) {
+		return createPackageAppErrorResponse({
+			request: input.request,
+			kind: 'monthly-safety-cap',
+			kodyId: input.kodyId,
+			packageName: input.packageName,
+			synthetic: input.synthetic,
+			cause: input.error.message,
+		})
+	}
 	if (isComputeOverageLimitError(input.error)) {
 		return createPackageAppErrorResponse({
 			request: input.request,
@@ -574,6 +587,7 @@ type PackageAppFailureKind =
 	| 'package-entrypoint'
 	| 'realtime-connect'
 	| 'include-used-up'
+	| 'monthly-safety-cap'
 	| 'runtime-bundle-pending'
 	| 'credential-needs-missing'
 	| 'not-published'
@@ -589,6 +603,7 @@ type UnpublishedChanges = {
 function packageAppFailureStatus(kind: PackageAppFailureKind) {
 	switch (kind) {
 		case 'include-used-up':
+		case 'monthly-safety-cap':
 			return 429
 		case 'runtime-bundle-pending':
 		case 'credential-needs-missing':
@@ -740,6 +755,13 @@ function createPackageAppErrorResponse(input: {
 			summary:
 				'This month’s included Pro usage is used up and there are no credits left, so the app is paused.',
 			nextStep: `Add credits at ${accountCreditsPath} to keep going, or wait for the include to reset next UTC month.`,
+		},
+		'monthly-safety-cap': {
+			title: 'Monthly safety cap reached',
+			summary:
+				'This organization reached a monthly safety cap, so the app is paused. Adding credits does not lift it.',
+			nextStep:
+				'Wait for the cap to reset next UTC month, or email support@kody.codes to have it raised.',
 		},
 		'runtime-bundle-pending': {
 			title: 'Package app is still preparing',
