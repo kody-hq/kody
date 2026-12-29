@@ -461,7 +461,7 @@ export function buildHomeMarkdown(origin: string): string {
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,
 		`- [Connect a provider](${origin}/docs/connect.md) — Discord, GitHub, Google, and more`,
 		`- [Get started](${origin}/onboarding)`,
-		`- [Pricing](${origin}/pricing): Pro credits cover unique worker-days, rows read and hosted CPU time beyond monthly includes. Local CPU and Kody platform work are excluded.`,
+		`- [Pricing](${origin}/pricing): Free up to $5 a month, then credits. Each organization gets a tracked cost allowance per UTC calendar month without rollover. After that, new runs stop when prepaid credits run out. Monthly safety caps always apply. Contact us about Enterprise for higher caps. Try without a card. Unlimited organizations and members, no seat fees. Active subscriptions continue unless the owner opts in.`,
 		`- [FAQ](${origin}/faq)`,
 		`- [Public packages](${origin}/community)`,
 		'',

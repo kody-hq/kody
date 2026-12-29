@@ -3,7 +3,6 @@ import {
 	forAudienceHref,
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
-import { freePricingCopyReleased } from './free-plan.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
@@ -208,23 +207,14 @@ export const publicOgPages = {
 			'Fork the Kody app starter with TanStack Router, Query and Form, then publish it as a hosted package app.',
 		path: '/with/tanstack',
 	},
-	pricing: freePricingCopyReleased
-		? {
-				imageTitle: 'Kody is free',
-				imageSubtitle: 'One Free plan. The whole factory, no seats to buy.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Kody is free: one plan with the whole factory, unlimited organizations and members, and monthly safety caps.',
-				path: '/pricing',
-			}
-		: {
-				imageTitle: 'Simple Kody pricing',
-				imageSubtitle: 'Every plan is the whole factory. You pay for volume.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Every plan is the whole factory. You pay for volume. Paid plans raise the caps.',
-				path: '/pricing',
-			},
+	pricing: {
+		imageTitle: 'Free up to $5 a month, then credits',
+		imageSubtitle: 'Per organization. No seat fees. Start without a card.',
+		ogTitle: 'Pricing | Kody',
+		ogDescription:
+			'Free up to $5 a month, then credits. Each organization gets $5 of tracked cost per UTC calendar month. Prepaid credits cover further usage. No seat fees.',
+		path: '/pricing',
+	},
 	faq: {
 		imageTitle: 'FAQ',
 		imageSubtitle:

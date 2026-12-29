@@ -1,6 +1,7 @@
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { ensurePrimaryUserExists, primaryTestUser } from './auth-test-user.ts'
 import { clearAuthRateLimitsInE2eDatabase } from './d1-utils.ts'
+import { observeLayoutShifts } from './page-settle.ts'
 
 test('TanStack partner page renders and links to signup with the starter destination', async ({
 	page,
@@ -197,28 +198,57 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(
 		page.getByRole('heading', { name: 'What an admin can never see' }),
 	).toBeVisible()
+})
 
-	await page.goto('/pricing')
+test('pricing shows prepaid usage and monthly limits without layout shifts', async ({
+	page,
+	browserName,
+}) => {
+	// Hold the fonts until first paint so a warm cache can't mask a late swap.
+	let releaseFonts!: () => void
+	const fonts = new Promise<void>((resolve) => {
+		releaseFonts = resolve
+	})
+	await page.route('**/fonts/*.woff2', async (route) => {
+		await fonts
+		await route.continue()
+	})
+	try {
+		await page.goto('/pricing', { waitUntil: 'domcontentloaded' })
+		if (browserName === 'chromium') {
+			await expect
+				.poll(() =>
+					page.evaluate(
+						() => performance.getEntriesByName('first-contentful-paint').length,
+					),
+				)
+				.toBeGreaterThan(0)
+		}
+	} finally {
+		releaseFonts()
+	}
+	const shifts =
+		browserName === 'chromium'
+			? await observeLayoutShifts(page, { buffered: true })
+			: null
 	await waitForClientHydration(page)
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+		'Free up to $5 a month, then credits',
+	)
 	await expect(
-		page.getByRole('heading', { name: 'Free', exact: true }),
+		page.getByText('Unlimited organizations and members. No seat fees.'),
 	).toBeVisible()
+	for (const name of [
+		'Prepaid credits',
+		'Optional auto-refill',
+		'Monthly safety caps',
+		'Enterprise',
+	]) {
+		await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+	}
 	await expect(
-		page.getByRole('heading', { name: 'Pro', exact: true }),
-	).toBeVisible()
-	await expect(
-		page.getByText(
-			'Same factory. More room for jobs, workflows, and daily volume. Create organizations and invite team members.',
-			{ exact: true },
-		),
-	).toBeVisible()
-	await expect(
-		page.getByRole('heading', { name: 'Standard', exact: true }),
-	).toHaveCount(0)
-	await expect(
-		page.getByRole('heading', { name: 'Prepaid credits', exact: true }),
-	).toBeVisible()
-	await expect(
-		page.getByRole('heading', { name: 'Teams / Enterprise', exact: true }),
-	).toHaveCount(0)
+		page.getByRole('link', { name: 'Contact us', exact: true }),
+	).toHaveAttribute('href', '/contact')
+	await page.evaluate(() => document.fonts.ready)
+	if (shifts) expect(await shifts()).toEqual([])
 })

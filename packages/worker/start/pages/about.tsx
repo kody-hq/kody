@@ -54,8 +54,8 @@ export function AboutRoute() {
 				>
 					GitHub
 				</TextLink>
-				. A free plan is available with no card required to start; plan caps and
-				paid options are on{' '}
+				. Kody is free up to $5 a month, then credits cover additional usage per
+				organization. See prepaid credit options and safety caps on{' '}
 				<TextLink tone="prose" href="/pricing">
 					Pricing
 				</TextLink>

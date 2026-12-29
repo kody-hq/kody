@@ -125,11 +125,9 @@ const entityExplainerDefinitions = [
 		id: 'billing',
 		question: 'What is billing?',
 		paragraphs: [
-			'Billing manages this organization’s plan, paid seats, payment method, and invoices.',
+			'Billing manages this organization’s payment method, invoices and any existing subscription.',
 		],
-		learnMore: [
-			{ href: docHref('organizations'), label: 'Organizations and paid seats' },
-		],
+		learnMore: [{ href: '/pricing', label: 'Pricing and safety caps' }],
 	},
 	{
 		id: 'secret-providers',
@@ -357,7 +355,7 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			'On Pro, credits pay for unique worker-days, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.',
+			'With prepaid pricing, the first $5 of tracked cost each UTC calendar month is free. Further usage draws on your organization’s credits.',
 		],
 		learnMore: [
 			{
@@ -370,7 +368,7 @@ const entityExplainerDefinitions = [
 		id: 'credits',
 		question: 'What are credits?',
 		paragraphs: [
-			"Credits are this organization's prepaid balance. On Pro, they pay for unique worker-days, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.",
+			'Credits are your organization’s shared prepaid balance. Once you use your monthly allowance, new runs stop if you run out of credits.',
 			'The ledger lists every credit added (purchases, auto-refills, grants) and every usage charge. Budgets cap how much one person or automation can spend each month.',
 		],
 		learnMore: [

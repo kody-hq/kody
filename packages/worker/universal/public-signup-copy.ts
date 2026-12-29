@@ -9,7 +9,7 @@ export const publicSignupHref = routes.signup.href()
 
 const publicCreateAccountLabel = 'Create a free account'
 
-export type PublicSignupCta = {
+type PublicSignupCta = {
 	href: string
 	label: string
 }
