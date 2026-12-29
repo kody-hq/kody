@@ -270,11 +270,6 @@ async function ensureCreditWalletsTestTable(db: D1Database) {
 		)
 		.run()
 	await db
-		.prepare(
-			'CREATE TABLE IF NOT EXISTS org_subscription_switches (org_id TEXT, completed_at TEXT)',
-		)
-		.run()
-	await db
 		.prepare(`CREATE TABLE IF NOT EXISTS tracked_usage_checkpoints (
 		org_id TEXT NOT NULL, month TEXT NOT NULL, cost_nanos INTEGER NOT NULL,
 		covered_nanos INTEGER NOT NULL, paid_micro INTEGER NOT NULL,

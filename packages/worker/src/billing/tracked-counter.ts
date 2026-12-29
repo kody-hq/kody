@@ -1,6 +1,14 @@
+import { nanosPerDollar } from '#universal/tracked-pricing.ts'
+
 // One row per UTC month. The exact counter includes work that finished
 // after exhaustion. Only the covered part can ever be settled.
-export const allowanceNanos = 5_000_000_000
+export const allowanceNanos = 5 * nanosPerDollar
+export const monthlyCreditCapNanos = 2_500 * nanosPerDollar
+
+export type UsageStop =
+	| { kind: 'allowance'; slug: string }
+	| { kind: 'cap'; cost: number }
+
 export const nanosPerMicro = 1_000
 // A single retry with the same identifier must fit inside the replay window.
 export const trackedWriteTimeoutMs = 10_000
@@ -211,7 +219,11 @@ export class TrackedUsageCounter {
 		const included = Math.max(0, allowanceNanos - row.covered)
 		const funds = cost > included ? available(this.sql, month, checkpoints) : 0
 		row.cost += cost
-		row.covered += Math.min(cost, included + funds)
+		row.covered += Math.min(
+			cost,
+			included + funds,
+			Math.max(0, monthlyCreditCapNanos - row.covered),
+		)
 		if (recent.length >= replayChunkSize) {
 			this.sql.exec(
 				'DELETE FROM tracked_replay WHERE created < ?',
@@ -264,7 +276,7 @@ export class TrackedUsageCounter {
 		return { cost, covered }
 	}
 
-	async exhausted(at: string): Promise<string | null> {
+	async exhausted(at: string): Promise<UsageStop | null> {
 		await this.last
 		const month = at.slice(0, 7)
 		// Reconcile before the first admission after a cold start or restore.
@@ -279,6 +291,10 @@ export class TrackedUsageCounter {
 		const row = reconcile(this.sql, month, checkpoints)
 		this.checked = { month, covered: row.covered }
 		if (row.covered < allowanceNanos) return null
-		return available(this.sql, month, checkpoints) > 0 ? null : account.slug
+		if (row.covered >= monthlyCreditCapNanos)
+			return { kind: 'cap', cost: row.covered }
+		return available(this.sql, month, checkpoints) > 0
+			? null
+			: { kind: 'allowance', slug: account.slug }
 	}
 }

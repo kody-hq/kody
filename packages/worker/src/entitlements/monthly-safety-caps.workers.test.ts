@@ -113,7 +113,10 @@ async function ensureSchema() {
 	).run()
 }
 
-async function seedOrg(label: string): Promise<SeededOrg> {
+async function seedOrg(
+	label: string,
+	plan: 'free' | 'standard' = 'free',
+): Promise<SeededOrg> {
 	await ensureSchema()
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -134,7 +137,7 @@ async function seedOrg(label: string): Promise<SeededOrg> {
 	await provisionPersonalOrg(env.APP_DB, {
 		stableUserId,
 		username,
-		plan: 'free',
+		plan,
 		stripeCustomerId: null,
 		stripePlan: null,
 		stripeCreditsEligible: 0,
@@ -245,7 +248,10 @@ async function caught(promise: Promise<unknown>) {
 test.each(monthlySafetyCapMeters)(
 	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
 	async (meter) => {
-		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`)
+		const org = await seedOrg(
+			`cap-${meter.replaceAll('_', '-')}`,
+			meter === 'tracked_cost_cents' ? 'standard' : 'free',
+		)
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
 		await setUsage(org, meter, 1)
 

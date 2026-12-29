@@ -15,47 +15,16 @@ import {
 	withDeadline,
 	outboundTimeoutMs,
 } from '@kody-internal/shared/with-deadline.ts'
-import {
-	customerCodeCpuUsdPerMs,
-	dynamicWorkerUsdPerUniqueDay,
-} from '#universal/dynamic-worker-cost.ts'
-import { cloudflareRowsReadUsdPerMillion } from '#universal/monthly-safety-caps.ts'
-import { usageRollupMetric } from '#universal/usage-event-types.ts'
+import { usageCreditNanos } from '#universal/tracked-pricing.ts'
 import type { UsageEvent } from '#worker/usage/record-usage.ts'
-
-// A row read costs one nano-dollar. Keep fractions of a wallet micro-dollar
-// until settlement. Never reconstruct charges from sampled analytics.
-const nanosPerDollar = 1_000_000_000
-
-function eventCostNanos(event: UsageEvent) {
-	switch (usageRollupMetric(event.eventType, event.surface)) {
-		case 'dynamic_worker_day':
-			return dynamicWorkerUsdPerUniqueDay * nanosPerDollar
-		case 'customer_code_cpu_ms':
-			return Math.round(
-				(event.cpuMs ?? 0) * customerCodeCpuUsdPerMs * nanosPerDollar,
-			)
-		case 'durable_object_rows_read':
-		case 'durable_object_platform_rows_read':
-			return Math.round(
-				((event.eventCount ?? 1) *
-					cloudflareRowsReadUsdPerMillion *
-					nanosPerDollar) /
-					1_000_000,
-			)
-		default:
-			// Untagged CPU, DO wall time and writes are not billable.
-			return 0
-	}
-}
 
 export async function accrueTrackedUsage(
 	env: UserMeterEnv,
 	event: UsageEvent,
 	timestamp: string,
 ) {
-	const nanos = eventCostNanos(event)
-	if (!Number.isSafeInteger(nanos) || nanos <= 0) return
+	const nanos = usageCreditNanos(event)
+	if (!nanos) return
 	const userId = parseOwnerId(event.userId)
 	if (!userId) return
 	const delta = {
@@ -79,6 +48,30 @@ export async function accrueTrackedUsage(
 	}
 }
 
+export async function readAllowanceAlert(
+	env: UserMeterEnv,
+	userId: OwnerId,
+	month: string,
+) {
+	if (!env.USER_METER) return null
+	const { covered } = await readTrackedUsage(env, userId, month)
+	return (
+		[100, 75, 50].find(
+			(percent) => covered * 100 >= allowanceNanos * percent,
+		) ?? null
+	)
+}
+
+function readTrackedUsage(env: UserMeterEnv, userId: OwnerId, month: string) {
+	return withDeadline(
+		{
+			label: 'user_meter.tracked_usage_snapshot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => userMeterRpc({ env, userId }).trackedUsageSnapshot(month),
+	)
+}
+
 // D1 batches are atomic. Recompute posted credit from the append-only ledger
 // inside the transaction so a lost reply, overlapping sweep or stale mirror
 // cannot debit twice. The snapshot is cumulative, never a delta to replay.
@@ -94,13 +87,7 @@ export async function settleTrackedUsage(input: {
 	const { env, userId, month } = input
 	const db = env.APP_DB
 	const now = input.now.toISOString()
-	const snapshot = await withDeadline(
-		{
-			label: 'user_meter.tracked_usage_snapshot',
-			timeoutMs: outboundTimeoutMs.durableObject,
-		},
-		() => userMeterRpc({ env, userId }).trackedUsageSnapshot(month),
-	)
+	const snapshot = await readTrackedUsage(env, userId, month)
 	if (!snapshot.cost) return 0
 	const target = Math.max(
 		0,

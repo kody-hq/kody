@@ -4,6 +4,31 @@ import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
  */
 export async function ensureOrgsTestSchema(db: D1Database) {
 	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS org_subscription_switches (
+		org_id TEXT NOT NULL,
+		quote_id TEXT PRIMARY KEY NOT NULL,
+		requested_by_user_id TEXT NOT NULL,
+		customer_id TEXT NOT NULL,
+		subscription_id TEXT NOT NULL,
+		invoice_id TEXT NOT NULL,
+		source_digest TEXT NOT NULL,
+		credit_cents INTEGER NOT NULL CHECK (credit_cents >= 0),
+		quoted_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		cancellation_id TEXT UNIQUE,
+		confirmed_at TEXT,
+		completed_at TEXT
+	)`)
+		.run()
+	await db
+		.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS org_subscription_switch_preview
+		ON org_subscription_switches (org_id) WHERE confirmed_at IS NULL`)
+		.run()
+	await db
+		.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS org_subscription_switch_completed
+		ON org_subscription_switches (subscription_id) WHERE completed_at IS NOT NULL`)
+		.run()
+	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS orgs (
 				id TEXT PRIMARY KEY NOT NULL,

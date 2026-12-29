@@ -488,6 +488,13 @@ export function AccountUsagePage({
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
+						{usage.allowanceAlert ? (
+							<p role="status" css={descriptionCss}>
+								{usage.allowanceAlert === 100
+									? 'You’ve used 100% of this month’s $5 allowance. New runs require prepaid credits until the next UTC month.'
+									: `You’ve used at least ${usage.allowanceAlert}% of this month’s $5 allowance. After $5, runs use prepaid credits.`}
+							</p>
+						) : null}
 						{renderActivityStrip(usage.activity, {
 							note:
 								usage.plan === 'free'

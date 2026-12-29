@@ -3,6 +3,8 @@
  * from `usage_rollups`, resolve it against the org's caps, and hard-stop new
  * compute at 100%. The `monthly-safety-cap-enforce` flag is the off switch. See `#universal/monthly-safety-caps.ts` for the table.
  */
+import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
+import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	withDeadline,
@@ -98,14 +100,23 @@ export async function assertWithinUsageAllowance(
 ) {
 	const userId = parseOwnerId(orgId)
 	if (!userId || !env.USER_METER) return
-	const slug = await withDeadline(
+	const stop = await withDeadline(
 		{
 			label: 'user_meter.exhausted_usage_org',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
 		() => userMeterRpc({ env, userId }).exhaustedUsageOrg(now.toISOString()),
 	)
-	if (slug) throw ComputeOverageLimitError.trackedCost(slug)
+	if (stop?.kind === 'cap') {
+		throw new MonthlySafetyCapError({
+			meter: 'tracked_cost_cents',
+			current: stop.cost / (nanosPerDollar / 100),
+			cap: monthlyCreditCapNanos / (nanosPerDollar / 100),
+			month: utcMonthKey(now),
+			resetAt: monthlySafetyCapResetAt(now),
+		})
+	}
+	if (stop) throw ComputeOverageLimitError.trackedCost(stop.slug)
 }
 
 export type MonthlySafetyCapGateSurface =
@@ -136,12 +147,18 @@ async function assertAbsoluteCaps(
 	input: Parameters<typeof assertWithinMonthlySafetyCaps>[0],
 ) {
 	const month = utcMonthKey(input.now)
-	const usage = await usageCaches.for(input.db).getOrCreate({
+	const sampled = await usageCaches.for(input.db).getOrCreate({
 		cacheKey: `${input.orgId}\n${month}`,
 		create: () =>
 			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
 	})
 	const { entitlement } = input
+	// Free's monetary ceiling is checked against exact credit usage in
+	// UserMeter. Retain the independent per-resource safety limits.
+	const usage =
+		entitlement.plan === 'free' && input.env?.USER_METER
+			? { ...sampled, tracked_cost_cents: 0 }
+			: sampled
 	let stop = resolveMonthlySafetyCapStop({
 		limits: resolveEntitlementLimits(entitlement, input.now),
 		usage,

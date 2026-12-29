@@ -587,7 +587,8 @@ const trackedCostDenial = {
 	current: 500,
 	limit: 500,
 	creditsStatus: 'add_credits',
-	whatCounts: 'Worker days, customer CPU and Durable Object rows read.',
+	whatCounts:
+		'Worker days, verified customer CPU and Durable Object rows read and written.',
 } as const
 
 export class ComputeOverageLimitError extends Error {

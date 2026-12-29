@@ -8,6 +8,7 @@ import {
 	TrackedUsageCounter,
 	type TrackedDelta,
 	type TrackedSnapshot,
+	type UsageStop,
 } from '#worker/billing/tracked-counter.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
@@ -662,7 +663,7 @@ class UserMeterBase extends DurableObject<Env> {
 		return this.tracked().snapshot(month)
 	}
 
-	async exhaustedUsageOrg(at: string): Promise<string | null> {
+	async exhaustedUsageOrg(at: string): Promise<UsageStop | null> {
 		return this.tracked().exhausted(at)
 	}
 
@@ -2988,7 +2989,7 @@ export type UserMeter = InstanceType<typeof UserMeter>
 export type UserMeterRpc = DurableObjectPitrRpc & {
 	addTrackedUsage: (delta: TrackedDelta) => Promise<void>
 	trackedUsageSnapshot: (month: string) => Promise<TrackedSnapshot>
-	exhaustedUsageOrg: (at: string) => Promise<string | null>
+	exhaustedUsageOrg: (at: string) => Promise<UsageStop | null>
 	initialize: (input: {
 		resource: string
 		day: string

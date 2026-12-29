@@ -1,3 +1,4 @@
+import { readAllowanceAlert } from '#worker/billing/tracked-usage.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -192,71 +193,84 @@ export async function loadAccountUsageData(input: {
 		limitOverrides: entitlement.limitOverrides,
 		now,
 	})
-	const [snapshot, computeOverage, { credits, story }, whereItWent] =
-		await Promise.all([
-			input.includeLimits === false
-				? null
-				: readEntitlementUsageSnapshot({
-						db: input.env.APP_DB,
-						env: input.env,
-						usageUserId,
-						entitlement,
-						now,
-					}),
+	const [
+		snapshot,
+		computeOverage,
+		{ credits, story },
+		whereItWent,
+		allowanceAlert,
+	] = await Promise.all([
+		input.includeLimits === false
+			? null
+			: readEntitlementUsageSnapshot({
+					db: input.env.APP_DB,
+					env: input.env,
+					usageUserId,
+					entitlement,
+					now,
+				}),
+		computeOverageRead,
+		Promise.all([
+			computeOverageRead.then((computeOverage) =>
+				loadAccountUsageCredits({
+					env: input.env,
+					stableUserId: usageUserId,
+					entitlement,
+					canBuyCredits,
+					hasPaidProSubscription,
+					computeOverage,
+					now,
+					billingHref,
+					...(wallet ? { wallet } : {}),
+				}),
+			),
+			readAccountActivity({
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				month: utcMonthKey(now),
+			}),
 			computeOverageRead,
-			Promise.all([
-				computeOverageRead.then((computeOverage) =>
-					loadAccountUsageCredits({
-						env: input.env,
-						stableUserId: usageUserId,
-						entitlement,
-						canBuyCredits,
-						hasPaidProSubscription,
-						computeOverage,
-						now,
-						billingHref,
-						...(wallet ? { wallet } : {}),
-					}),
-				),
-				readAccountActivity({
+		]).then(
+			async ([
+				{ credits, wallet: creditsWallet },
+				activity,
+				computeOverage,
+			]) => {
+				const story = await loadAccountUsageStory({
 					db: input.env.APP_DB,
 					stableUserId: usageUserId,
-					month: utcMonthKey(now),
-				}),
-				computeOverageRead,
-			]).then(
-				async ([
-					{ credits, wallet: creditsWallet },
-					activity,
+					plan: entitlement.plan,
+					creditWallet: entitlement.creditWallet,
+					canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
+					hasPaidProSubscription,
 					computeOverage,
-				]) => {
-					const story = await loadAccountUsageStory({
+					now,
+					activity,
+					...(creditsWallet ? { wallet: creditsWallet } : {}),
+				})
+				return { credits, story }
+			},
+		),
+		computeOverageRead.then((computeOverage) =>
+			input.includeAttribution === false
+				? undefined
+				: loadCreditAttributionBreakdown({
 						db: input.env.APP_DB,
 						stableUserId: usageUserId,
-						plan: entitlement.plan,
-						creditWallet: entitlement.creditWallet,
-						canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
-						hasPaidProSubscription,
+						username,
 						computeOverage,
 						now,
-						activity,
-						...(creditsWallet ? { wallet: creditsWallet } : {}),
-					})
-					return { credits, story }
-				},
-			),
-			computeOverageRead.then((computeOverage) =>
-				input.includeAttribution === false
-					? undefined
-					: loadCreditAttributionBreakdown({
-							db: input.env.APP_DB,
-							stableUserId: usageUserId,
-							username,
-							computeOverage,
-							now,
-						}),
-			),
-		])
+					}),
+		),
+		entitlement.plan === 'free' && stripePlan === null
+			? readAllowanceAlert(input.env, usageUserId, utcMonthKey(now)).catch(
+					(error: unknown) => {
+						console.warn('usage-allowance-alert-unavailable', error)
+						return null
+					},
+				)
+			: null,
+	])
 
 	return {
 		ok: true,
@@ -273,6 +287,7 @@ export async function loadAccountUsageData(input: {
 		computeOverage,
 		canBuyCredits,
 		...story,
+		...(allowanceAlert ? { allowanceAlert } : {}),
 		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),

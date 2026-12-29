@@ -12,12 +12,21 @@ changes and added seats stay closed.
 
 ## Decision
 
-Free includes $5 of tracked cost each UTC calendar month. Unused allowance
-expires at the end of the month. Count new worker days, verified customer CPU
-and both classes of Durable Object rows read. Exclude duration and writes from
-the allowance and wallet calculation. Start at deployment or a later switch.
-Never import prior usage from analytics. Sampling can change the reported
-month-to-date total even when the underlying events stay the same.
+Free includes $5 of credit usage each UTC calendar month. Both the allowance and
+prepaid usage use one configurable 5x multiplier over tracked cost. Apply it
+once at accrual. Retain existing balances and pending welcome grants, and end
+new welcome grants. The organization usage page shows an in-app alert at 50%,
+75% and 100% of the monthly allowance. Unused allowance expires at the end of
+the month. Count new worker days, verified customer CPU and both classes of
+Durable Object rows read, plus attributable rows written. Count observable SQL,
+index, key-value and alarm writes with a verified owner. Exclude global objects
+without an owner, unbound sessions and previews without verified billing
+identity, implicit runtime writes without observable row counts, and the
+counter's own writes to avoid charging recursively. Duration has no reliable
+measured cost yet. Other Dynamic Worker CPU can include platform overhead that
+cannot be separated reliably from customer code. Start at deployment or a later
+switch. Never import prior usage from analytics. Sampling can change the
+reported month-to-date total even when the underlying events stay the same.
 
 UserMeter coalesces concurrent deltas into a monthly row before acknowledging
 them. It keeps both exact usage and the portion covered at the time of use. Both
@@ -34,17 +43,20 @@ Excess consumes the organization's prepaid balance. Stop new work when the
 allowance and balance are exhausted. Keep the existing wallet, micro-dollar
 ledger and payment references. Owners can buy credits and opt into automatic
 refills. At or below the selected threshold, refill toward the target within the
-remaining UTC calendar-month maximum. The defaults are $5, $25 and $100
-respectively. A saved card alone gives no authority to charge it.
+remaining UTC calendar-month maximum. Auto-refill starts off. The defaults are
+$25, $500 and $2,500 respectively. A saved card alone gives no authority to
+charge it.
 
 Existing subscribers keep their plans. An owner can preview the exact value of
-the unused paid period and explicitly convert it into credits once. Keep the
-bulk migration tool in dry-run mode. Public pricing describes both paths
-directly, retiring the old `freePricingCopyReleased` gate.
+the unused monthly or annual period based on the amount actually paid and
+explicitly convert it into credits once. Keep the bulk migration tool in dry-run
+mode. Public pricing describes both paths directly, retiring the old
+`freePricingCopyReleased` gate.
 
 ## Consequences
 
 Ship the billing controls before enforcing the allowance. The
 [absolute safety caps](./0110-monthly-safety-caps.md) still apply with a
-positive wallet. Larger limits require contacting the team about Enterprise.
-Enterprise arrears and customer spend limits continue on their existing path.
+positive wallet. The monthly credit ceiling is $2,500 including the allowance.
+Larger limits require contacting the team about Enterprise. Enterprise arrears
+and customer spend limits continue on their existing path.
