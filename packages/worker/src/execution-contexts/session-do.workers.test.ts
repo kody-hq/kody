@@ -423,6 +423,76 @@ test('packages served to a committed run are kept on its lease, and refused for 
 	})
 })
 
+test('repeated signed package graph calls persist replay protection without rewriting identical leases', async () => {
+	const ec = 'ec_same_graph'
+	const { stub, next, send, key } = await connect(ec)
+	const runId = 'same_graph'
+	const dispatching = stub.dispatch({
+		request: runRequest(runId),
+		lease: lease(ec, runId),
+		runRecord: null,
+		position: 1,
+	})
+	const request = await next('run.request')
+	await send('run.accept', { runId }, { re: request.seq })
+	expect(await dispatching).toEqual({ outcome: 'committed' })
+	await next('run.commit')
+	const body = '{}'
+	const method = 'POST'
+	const pathAndQuery = '/v1/capability-proxy'
+	const bodySha256 = await sha256Base64Url(body)
+	const calls = await Promise.all(
+		Array.from({ length: 8 }, async () => ({
+			runId,
+			method,
+			pathAndQuery,
+			bodySha256,
+			signature: await signEcpHttpRequest({
+				ec,
+				method,
+				pathAndQuery,
+				body,
+				privateKey: key,
+			}),
+		})),
+	)
+	const graph = {
+		runId,
+		entryPackageIds: ['entry'],
+		packageIds: ['entry', 'dependency'],
+	}
+	await stub.recordRunPackages(graph)
+	const writes = await runInDurableObject(stub, async (instance, state) => {
+		const spy = vi.spyOn(state.storage.sql, 'exec')
+		try {
+			for (const call of calls) {
+				expect(await instance.authorizeRunCall(call)).toMatchObject({
+					ok: true,
+				})
+				expect(await instance.recordRunPackages(graph)).toEqual({ ok: true })
+			}
+			expect(
+				spy.mock.calls.some(([sql]) => sql.includes('SET lease_json')),
+			).toBe(false)
+			return spy.mock.results.reduce(
+				(total, result) =>
+					total + (result.type === 'return' ? result.value.rowsWritten : 0),
+				0,
+			)
+		} finally {
+			spy.mockRestore()
+		}
+	})
+	const [first] = calls
+	if (!first) throw new Error('Missing signed call')
+	expect(await stub.authorizeRunCall(first)).toEqual({
+		ok: false,
+		code: 'replay',
+	})
+	// One durable nonce and its indexes. The identical graph must cost no writes.
+	expect(writes / calls.length).toBeLessThanOrEqual(3)
+})
+
 test('two-phase dispatch: accept, commit, result, then per-hop authorization ends with the lease', async () => {
 	const ecid = 'ec_two_phase'
 	const { stub, next, send, key } = await connect(ecid)
