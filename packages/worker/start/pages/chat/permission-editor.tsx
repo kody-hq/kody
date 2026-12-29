@@ -1,6 +1,10 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import {
+	useQuery,
+	useQueryClient,
+	type UseQueryResult,
+} from '@tanstack/react-query'
 import { isNotFound, isRedirect } from '@tanstack/react-router'
 import {
 	grantPresets,
@@ -38,6 +42,7 @@ import type { SaveSettings } from './settings-model.ts'
 
 export type AccessEditState = 'idle' | 'dirty' | 'saving'
 type Permissions = Awaited<ReturnType<typeof getChatPermissions>>
+type PermissionQuery = UseQueryResult<Permissions | null>
 type DirectGrant = Permissions['grants'][number]
 type Subject = Extract<ChatSettingsChange, { type: 'grant' }>['subject']
 const permissionsQuery = createPageQuery(
@@ -59,25 +64,24 @@ const permissionsQuery = createPageQuery(
 	},
 	{ gcTime: 0, staleTime: 0, freshAuthorization: true },
 )
-export function useChatPermissions(
-	orgSlug: string,
-	options: {
-		roomId?: string
-		enabled?: boolean
-	},
-) {
+export function useChatPermissions(orgSlug: string, roomId?: string) {
 	const { actorKey } = useMatchedPageScope()
-	return useQuery({
-		...permissionsQuery(actorKey, { orgSlug, roomId: options.roomId }),
-		enabled: options.enabled ?? true,
-	})
+	const client = useQueryClient()
+	const options = permissionsQuery(actorKey, { orgSlug, roomId })
+	const query = useQuery(options)
+	async function denyAccess() {
+		// An older read must not undo a write's confirmed denial.
+		await client.cancelQueries({ queryKey: options.queryKey, exact: true })
+		client.setQueryData(options.queryKey, null)
+	}
+	return { query, denyAccess }
 }
 
 function PermissionData({
 	query,
 	children,
 }: {
-	query: ReturnType<typeof useChatPermissions>
+	query: PermissionQuery
 	children: (data: Permissions, refresh: () => Promise<unknown>) => ReactNode
 }) {
 	const retry = (
@@ -299,7 +303,7 @@ export function SectionPermissions({
 	choose,
 	count,
 }: {
-	query: ReturnType<typeof useChatPermissions>
+	query: PermissionQuery
 	resetKey: number
 	rules: Array<SectionRule>
 	change: (next: Array<SectionRule>) => void
@@ -688,7 +692,7 @@ export function RoomPermissions({
 	save: SaveSettings
 }) {
 	const [edit, setEdit] = useState<DirectGrant | 'new' | null>(null)
-	const query = useChatPermissions(orgSlug, { roomId })
+	const { query } = useChatPermissions(orgSlug, roomId)
 	return (
 		<PermissionData query={query}>
 			{(data, refresh) => {

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { chatPermissionDescriptions } from '#universal/chat-permissions.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import {
 	defaultRoomSettings,
 	type ChatSection,
@@ -22,6 +23,8 @@ import { Field } from '../../components/field.tsx'
 import { Input, Textarea } from '../../components/input.tsx'
 import { renderIcon, type IconName } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
+import { LoadingIndicator } from '../../components/loading-indicator.tsx'
+import { usePageInvalidation } from '../../page-invalidation.ts'
 import {
 	type AccessEditState,
 	PermissionGroups,
@@ -48,12 +51,7 @@ function SettingsPages({
 }: {
 	title: string
 	subject?: string
-	pages: Array<{
-		label: string
-		icon: IconName
-		content: ReactNode
-		onVisit?: () => void
-	}>
+	pages: Array<{ label: string; icon: IconName; content: ReactNode }>
 	footer?: ReactNode
 	close: () => void
 	finalFocus?: DialogProps['finalFocus']
@@ -144,7 +142,7 @@ function SettingsPages({
 						},
 					}}
 				>
-					{pages.map(({ label, icon, onVisit }, index) => (
+					{pages.map(({ label, icon }, index) => (
 						<Button
 							key={label}
 							size="sm"
@@ -152,10 +150,7 @@ function SettingsPages({
 							aria-current={active === index ? 'page' : undefined}
 							onClick={() => {
 								setActive(index)
-								if (!visited.includes(index)) {
-									onVisit?.()
-									setVisited([...visited, index])
-								}
+								if (!visited.includes(index)) setVisited([...visited, index])
 							}}
 							css={{
 								justifyContent: 'flex-start',
@@ -285,12 +280,12 @@ function SectionSettings({
 	)
 	const [rules, change] = useState<Array<SectionRule>>(section?.rules ?? [])
 	const [resetKey, setResetKey] = useState(0)
-	const [visitedPermissions, setVisitedPermissions] = useState(false)
-	const permissions = useChatPermissions(orgSlug, {
-		enabled: visitedPermissions,
-	})
-	const [deleting, setDeleting] = useState(false)
-	const [confirm, setConfirm] = useState(false)
+	// Check on open and on activation. The directory also refreshes while
+	// the tab stays visible, even if the editor never leaves Overview.
+	const { query: permissions, denyAccess } = useChatPermissions(orgSlug)
+	const refreshDirectory = usePageInvalidation(['listChat'])
+	const [confirm, setConfirm] = useState<'delete' | 'access' | null>(null)
+	const deleting = confirm === 'delete'
 	const task = useChatTask()
 	const permissionChange =
 		JSON.stringify(section?.rules ?? []) !== JSON.stringify(rules)
@@ -304,16 +299,17 @@ function SectionSettings({
 		: null
 	function commit() {
 		void task.run(async () => {
-			if (deleting && current) await save({ type: 'removeSection', ...current })
-			else
-				await save({
-					type: 'section',
-					name,
-					current,
-					rules,
-					invitePreset: invite,
-				})
-			close()
+			try {
+				await save(
+					deleting && current
+						? { type: 'removeSection', ...current }
+						: { type: 'section', name, current, rules, invitePreset: invite },
+				)
+				close()
+			} catch (error) {
+				if (!isPermissionDeniedError(error)) throw error
+				await denyAccess()
+			}
 		})
 	}
 	function reset() {
@@ -323,20 +319,35 @@ function SectionSettings({
 		choose(section?.invitePreset ?? 'contribute')
 		task.setError(null)
 	}
-	const denied =
-		permissions.data === null ? (
+	const denied = !layout.canOrganize || permissions.data === null
+	if (denied && confirm) setConfirm(null)
+	const blocked =
+		denied || permissions.isLoadingError ? (
 			<Alert tone="warning" role="alert">
 				<Inline justify="between">
-					<span>Only workspace owners and admins can manage sections.</span>
+					<span>
+						{denied
+							? 'Only workspace owners and admins can manage sections.'
+							: 'Couldn’t check section access.'}
+					</span>
 					<Button
 						variant="secondary"
-						pending={permissions.isFetching}
-						onClick={() => void permissions.refetch()}
+						pending={task.pending || permissions.isFetching}
+						onClick={() =>
+							void task.run(() =>
+								Promise.all([
+									permissions.refetch(),
+									!layout.canOrganize && refreshDirectory(),
+								]),
+							)
+						}
 					>
 						Try again
 					</Button>
 				</Inline>
 			</Alert>
+		) : permissions.isPending ? (
+			<LoadingIndicator label="Checking section access" />
 		) : null
 	return (
 		<>
@@ -350,7 +361,7 @@ function SectionSettings({
 					{
 						label: 'Overview',
 						icon: 'folder',
-						content: denied ?? (
+						content: blocked ?? (
 							<Stack gap="lg">
 								<Field label="Section name">
 									<Input
@@ -400,7 +411,7 @@ function SectionSettings({
 									<Inline css={{ borderTop: divider, paddingTop: spacing.md }}>
 										<Button
 											variant="danger"
-											onClick={() => setDeleting(true)}
+											onClick={() => setConfirm('delete')}
 											disabled={task.pending}
 										>
 											Delete section
@@ -413,8 +424,7 @@ function SectionSettings({
 					{
 						label: 'Permissions',
 						icon: 'shield',
-						onVisit: () => setVisitedPermissions(true),
-						content: denied ?? (
+						content: blocked ?? (
 							<SectionPermissions
 								query={permissions}
 								resetKey={resetKey}
@@ -428,21 +438,21 @@ function SectionSettings({
 					},
 				]}
 				footer={
-					!denied && (
+					!blocked && (
 						<SaveBar
 							error={task.error}
 							busy={task.pending}
 							disabled={!changed || !name.trim()}
 							label={section ? 'Save changes' : 'Create section'}
 							save={() =>
-								permissionChange && count ? setConfirm(true) : commit()
+								permissionChange && count ? setConfirm('access') : commit()
 							}
 							reset={changed ? reset : undefined}
 						/>
 					)
 				}
 			/>
-			{!denied && (deleting || confirm) ? (
+			{!blocked && confirm ? (
 				<Dialog
 					open
 					role="alertdialog"
@@ -454,10 +464,7 @@ function SectionSettings({
 								(count === 1 ? ' room?' : ' rooms?')
 					}
 					onClose={() => {
-						if (!task.pending) {
-							setConfirm(false)
-							setDeleting(false)
-						}
+						if (!task.pending) setConfirm(null)
 					}}
 				>
 					<p css={{ ...muted, overflowWrap: 'anywhere' }}>
@@ -472,10 +479,7 @@ function SectionSettings({
 						<Button
 							disabled={task.pending}
 							variant="secondary"
-							onClick={() => {
-								setConfirm(false)
-								setDeleting(false)
-							}}
+							onClick={() => setConfirm(null)}
 						>
 							Cancel
 						</Button>

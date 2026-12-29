@@ -48,10 +48,9 @@ export const saveChatSettings = createServerFn({ method: 'POST' })
 					changeChatSettings(websiteCapabilityContext(context), data.change),
 			)
 		} catch (error) {
-			if (
-				isPermissionDeniedError(error) ||
-				(error instanceof Error && isMcpCallerError(error))
-			)
+			// Keep denials typed so an open editor can drop its cached access.
+			if (isPermissionDeniedError(error)) throw error
+			if (error instanceof Error && isMcpCallerError(error))
 				return { error: error.message }
 			throw error
 		}

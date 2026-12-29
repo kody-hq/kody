@@ -451,7 +451,9 @@ function ChatWorkspace({
 					<ChatSettings
 						rooms={order.rooms}
 						orgSlug={orgSlug}
-						layout={settings.layout}
+						layout={
+							settings.editor.type === 'section' ? layout : settings.layout
+						}
 						editor={settings.editor}
 						save={save}
 						close={() => setSettings(null)}
