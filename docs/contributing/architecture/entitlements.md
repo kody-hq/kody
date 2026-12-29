@@ -864,7 +864,7 @@ caches usage and flag decisions separately for one minute.
   covers late rollups for the previous month. The first edit or removal of each
   existing cap saves its month-end value, ceiling flag and expiry in
   `monthly_safety_cap_snapshots` in the same D1 batch. The sweep uses these rows
-  for changed keys and includes orgs whose lower ceilings were removed.
+  for changed keys and includes orgs with a lower ceiling at month-end.
 - **Admin primitives:** `adminMonthlySafetyCapUtilization` (one org, every
   meter), `adminMonthlySafetyCapHeavyOrgs` (top orgs by percent of cap or
   tracked cost), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`,
