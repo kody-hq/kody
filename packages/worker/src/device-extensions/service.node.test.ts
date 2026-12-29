@@ -1,6 +1,9 @@
 import type * as ExecutionService from '#worker/execution-contexts/service.ts'
 import type * as PersonalOrg from '#worker/orgs/personal-org-id.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { runInNewContext } from 'node:vm'
+import { transformSync } from 'esbuild'
+import type { CommandResult } from '@kody-internal/device-extensions/contract'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import {
 	ownerIdFromStored,
@@ -252,6 +255,38 @@ test('checks permissions with a fixed runner, resolved machine ID and no fallbac
 		await expect(callDeviceExtension(ctx, status)).rejects.toThrow(
 			/complete result/,
 		)
+	}
+})
+
+test('the Mac runner drops partial output before returning a command failure', async () => {
+	await callDeviceExtension(session(), status)
+	// Run the actual module offered to the machine with a synthetic command.
+	const { code } = transformSync(mocks.execute.mock.calls[0]![0].code, {
+		format: 'cjs',
+	})
+	const run = vi.fn()
+	const main = runInNewContext(code + '\nmodule.exports.default', {
+		module: {},
+		require(id: string) {
+			expect(id).toBe('kody:runtime')
+			return { kody: { command: { run } } }
+		},
+	}) as (command: unknown) => Promise<CommandResult>
+	run.mockResolvedValueOnce(response.result)
+	expect(await main({})).toMatchObject(response.result)
+	for (const failure of [
+		{ exitCode: null, timedOut: true },
+		{ exitCode: 0, stdoutTruncated: true },
+		{ exitCode: 1 },
+	]) {
+		run.mockResolvedValueOnce({
+			...failure,
+			stdout: 'private fragment',
+			stderr: 'private error',
+		})
+		const result = await main({})
+		expect(result).toMatchObject({ ...failure, stdout: '' })
+		expect(result).not.toHaveProperty('stderr')
 	}
 })
 

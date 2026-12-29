@@ -17,7 +17,8 @@ import type { ExtensionOperation, OperationScope } from './operations.ts'
 const runner = `import { kody } from "kody:runtime"
 export default async function main(command) {
 	const {exitCode,stdout,signal,timedOut,stdoutTruncated}=await kody.command.run(command)
-	return {exitCode,stdout,signal,timedOut,stdoutTruncated}
+	const complete = exitCode === 0 && !timedOut && !stdoutTruncated
+	return {exitCode,stdout:complete ? stdout : "",signal,timedOut,stdoutTruncated}
 }`
 
 const commandResult = z.object({
