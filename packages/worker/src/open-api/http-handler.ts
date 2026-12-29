@@ -533,8 +533,8 @@ async function handleMatchedOperation(
 
 	// Phases on the response, so a slow call shows where its time went.
 	const { serverTiming } = input
-	// Null unless the one-batch flag is on for this API token: then the checks
-	// below read through `preflight.env`, and nothing else does.
+	// Null unless the request carries a Kody API token: then the checks below
+	// read through `preflight.env`, and nothing else does.
 	const preflight = beginApiTokenPreflight(input)
 	started.preflight = preflight
 	let ctx

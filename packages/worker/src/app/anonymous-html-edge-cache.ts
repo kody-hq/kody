@@ -33,9 +33,9 @@ const renderedAtStorageHeader = 'X-Kody-Rendered-At'
  * implements a window itself: an entry is stored for the fresh and stale
  * lifetimes together, and its render time decides how it is served.
  *
- * Only while the `anonymous-html-stale-refresh` flag is on for the page, which
- * the caller states by passing `refresh`. Without it this module stores and
- * serves exactly as it did before the window existed.
+ * Only for a page inside the window, which the caller states by passing
+ * `refresh`. Without it this module stores and serves exactly as it did
+ * before the window existed.
  */
 const anonymousHtmlFreshSeconds = 60
 /**
@@ -439,8 +439,7 @@ type AnonymousHtmlCacheEntryRead = {
  * still returns, as before the window existed. A timed copy answers to its
  * own render time, which no later hit moves: fresh for a minute, then stale for the marketing window
  * when `staleWindow` is on, then a miss. With the window off a timed copy
- * past its fresh minute is a miss, which is what ends stale serving when the
- * flag is turned off while such copies are still in the cache.
+ * past its fresh minute is a miss.
  */
 function readAnonymousHtmlCacheEntry(
 	cached: Response,
