@@ -101,8 +101,11 @@ async function temporaryCostCap(db: D1Database, orgId: string, cents: number) {
 		)
 		.bind(key, orgId)
 		.first<{ created_at: string; cutoff: string }>()
-	if (!row || !Number.isFinite(Date.parse(row.cutoff))) return null
-	return Date.parse(row.created_at) > Date.parse(row.cutoff) ? 200 : 300
+	if (!row) return null
+	// Round-trip the deployment timestamp so normalized dates like Feb 30 fail.
+	const cutoff = new Date(row.cutoff)
+	if (cutoff.toJSON() !== row.cutoff) return null
+	return Date.parse(row.created_at) > cutoff.getTime() ? 200 : 300
 }
 
 export type MonthlySafetyCapGateSurface =

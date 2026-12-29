@@ -223,9 +223,12 @@ test.each([
 	{ offset: 1, days: 1000, cap: 200 },
 	{ offset: 0, days: 1499, cap: null },
 	{ offset: -1, days: 1500, cap: 300 },
+	{ offset: 0, days: 1500, cap: null, note: '2026-02-30T00:00:00.000Z' },
+	{ offset: 0, days: 1500, cap: null, note: '2026-02-28' },
+	{ offset: 0, days: 1500, cap: null, note: 'invalid' },
 ])(
-	'temporary tracked cost stop with creation offset $offset ms and $days days',
-	async ({ offset, days, cap }) => {
+	'temporary tracked cost stop %#: creation offset $offset ms and $days days',
+	async ({ offset, days, cap, note }) => {
 		const org = await seedOrg('cost-stop')
 		const key = 'temporary-tracked-cost-cap'
 		onTestFinished(async () => {
@@ -238,7 +241,7 @@ test.each([
 				.bind(key)
 				.run()
 		})
-		const cutoff = new Date(now.getTime() - offset).toISOString()
+		const cutoff = note ?? new Date(now.getTime() - offset).toISOString()
 		await env.APP_DB.prepare(
 			'INSERT OR REPLACE INTO feature_flags (key, enabled, note) VALUES (?, 1, ?)',
 		)

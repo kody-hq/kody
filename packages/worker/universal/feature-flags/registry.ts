@@ -201,7 +201,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-01-15',
 		defaultEnabled: false,
 		description:
-			'Temporary monthly tracked cost limit. Set the global note to the first deployment timestamp in UTC ISO format. Use disabled org overrides for exemptions. Keep the timestamp on edits. Evaluated per org, ignoring user audience.',
+			'Temporary monthly tracked cost limit. Set the global note to the first deployment timestamp in UTC (YYYY-MM-DDTHH:mm:ss.sssZ). Use disabled org overrides for exemptions. Keep the timestamp on edits. Evaluated per org, ignoring user audience.',
 	},
 	{
 		key: 'monthly-safety-cap-enforce',
