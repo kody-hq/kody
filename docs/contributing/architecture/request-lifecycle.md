@@ -167,8 +167,8 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   [cache key](../../../packages/worker/src/app/anonymous-html-edge-cache.ts)
   uses the canonical origin, an internal path prefix with the Worker version and
   HTML representation, then the request path and unmodified URL search string.
-  The lookup skips requests with a session cookie or Authorization header, and
-  requests that prefer Markdown.
+  The lookup skips requests with an Authorization header, requests that prefer
+  Markdown and requests that need private HTML.
 - On a `GET` miss, the
   [store](../../../packages/worker/src/app/anonymous-html-edge-cache.ts) uses
   `ctx.waitUntil` for `200` responses with a supported shared Cache-Control and
@@ -217,10 +217,15 @@ Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 unpublish or private has no purge, so staleness is bounded to one minute and
 these pages are never served stale. Only `200`s are shared (`401` / `404` stay
 `no-store`), as enforced by the
-[response policy](../../../packages/worker/src/app/anonymous-html-cache.ts).
-That policy also returns `no-store` for a session cookie, a resolved session, a
-response cookie, or a page without a cache policy. Landing-hero video metadata
-is KV-cached with SWR.
+[response policy](../../../packages/worker/src/app/anonymous-html-cache.ts). The
+edge lookup and response policy share the
+[private HTML check](../../../packages/worker/src/app/anonymous-html-cache.ts).
+Session, saved-account and add-account cookies bypass the cache, including retry
+and renewal variants. On `/login` and `/signup`, the check also covers
+[device sign-in cookies](../../../packages/worker/universal/oauth-paths.ts).
+Private HTML gets `no-store`, as do responses with a resolved session, a
+response cookie or no cache policy. Landing-hero video metadata is KV-cached
+with SWR.
 
 ## Request context
 

@@ -68,13 +68,14 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
  * A browser that cannot finish `/login` (an e-reader, JavaScript off) asks
  * for a short code; the person approves it on `/device` from a browser that
  * is already signed in, after an explicit full-account confirmation; the
- * asking browser then gets an ordinary Kody session on its next check.
+ * asking browser exchanges the approval for a session if the browser
+ * account change succeeds.
  *
  * Phishing is the risk: anyone who gets a signed-in person to approve a code
  * gets their whole account. So the code lives five minutes, the approval
  * screen shows the asking browser, its approximate location and the time it
  * asked, approving needs a separate confirmation, starts, checks and
- * approvals are rate limited, and every approval emails the account.
+ * approvals are rate limited, and approval triggers a best-effort email.
  */
 
 /** `client_id` stored on account rows; it is never an OAuth client. */
