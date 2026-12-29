@@ -328,6 +328,51 @@ test('an expired interrupted attempt needs fresh consent before another cancella
 	)
 })
 
+test('a refresh seeing cancellation before the webhook settles the credit before clearing paid access', async () => {
+	const {
+		scope,
+		preview,
+		behavior,
+		subscription,
+		subscriptions,
+		verifyCredit,
+	} = await fixture()
+	const quote = await preview()
+	const refresh = () =>
+		refreshStripePlanForOrg({
+			env: simulated,
+			orgId: ownerIdFromStored(scope.orgId),
+			customerId: subscription.customer,
+		})
+	behavior.afterCancel = async () => {
+		subscriptions.pop()
+		await refresh()
+		expect(
+			await db
+				.prepare(
+					'SELECT stripe_plan FROM orgs WHERE id = ? AND deleted_at IS NULL',
+				)
+				.bind(scope.orgId)
+				.first('stripe_plan'),
+		).toBe('pro')
+		subscriptions.push(subscription)
+		await refresh()
+		expect(
+			await db
+				.prepare(
+					'SELECT completed_at FROM org_subscription_switches WHERE quote_id = ?',
+				)
+				.bind(quote.quoteId)
+				.first('completed_at'),
+		).toBeTruthy()
+		await verifyCredit()
+	}
+	expect((await switchSubscription(scope, quote.quoteId)).state).toBe(
+		'completed',
+	)
+	await verifyCredit()
+})
+
 test('a foreign cancellation cannot redeem a confirmed receipt', async () => {
 	const { scope, preview, behavior, subscription, deliver } = await fixture()
 	const quote = await preview()
