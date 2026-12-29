@@ -91,7 +91,7 @@ export function SubscriptionSwitch({
 			description={
 				recovering
 					? 'Check whether your subscription ended and your wallet received the credit.'
-					: `Keep your subscription with unlimited members or switch to usage billing. Organizations created before launch get ${formatCents(earlyAdopterMonthlyAllowanceCents)} in free credits each UTC month, even if they switch later. New organizations get ${formatCents(monthlyFreeAllowanceCents)}. Free credits don’t roll over. Usage draws down free credits first, then prepaid credits, at 5 times tracked cost. Usage stops when credits run out or spending reaches the ${formatCents(monthlyCreditCapCents)} monthly cap. Contact Enterprise for a higher cap.`
+					: `Keep your subscription with unlimited members or switch to usage billing. Under current pricing, organizations created before launch get ${formatCents(earlyAdopterMonthlyAllowanceCents)} in free credits each UTC month, even if they switch later. New organizations get ${formatCents(monthlyFreeAllowanceCents)}. Free credits don’t roll over. Usage draws down free credits first, then prepaid credits, at 5 times tracked cost. Usage stops when credits run out or spending reaches the ${formatCents(monthlyCreditCapCents)} monthly cap, including usage paid with manually added credits. Contact Enterprise for a higher cap.`
 			}
 		>
 			<div>
