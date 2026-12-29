@@ -181,7 +181,7 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).toHaveCount(0)
 	await expect(
 		page.getByRole('heading', { name: 'Prepaid credits', exact: true }),
-	).toBeVisible()
+	).toHaveCount(0)
 	await expect(
 		page.getByRole('heading', { name: 'Teams / Enterprise', exact: true }),
 	).toHaveCount(0)
