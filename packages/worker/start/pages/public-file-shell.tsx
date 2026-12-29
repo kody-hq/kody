@@ -28,12 +28,16 @@ export function PublicFileShell({
 	files,
 	children,
 	openUse = false,
+	paged = false,
+	nextCursor,
 }: {
 	scope: { orgSlug: string; rootId: string; token: string }
 	file: SharedItem
 	files: Array<SharedItem>
 	children: ReactNode
 	openUse?: boolean
+	paged?: boolean
+	nextCursor?: string | null
 }) {
 	const href = (id: string) =>
 		`/shared-files/${scope.orgSlug}/${scope.rootId}/${scope.token}?item=${id}`
@@ -59,6 +63,27 @@ export function PublicFileShell({
 					sensitivity: 'base',
 				}),
 		)
+	const paging = (paged || nextCursor) && (
+		<nav
+			aria-label="Folder pages"
+			css={{ display: 'flex', gap: spacing.sm, justifyContent: 'center' }}
+		>
+			{paged && (
+				<Button href={href(file.id)} variant="secondary" size="sm">
+					First page
+				</Button>
+			)}
+			{nextCursor && (
+				<Button
+					href={href(file.id) + '&cursor=' + encodeURIComponent(nextCursor)}
+					variant="secondary"
+					size="sm"
+				>
+					Next page
+				</Button>
+			)}
+		</nav>
+	)
 	const directory = file.mediaType === workspaceDirectoryMediaType
 	return (
 		<div
@@ -257,6 +282,7 @@ export function PublicFileShell({
 								))
 							)}
 						</div>
+						{paging}
 						<p
 							css={{
 								color: colors.textMuted,
@@ -302,6 +328,7 @@ export function PublicFileShell({
 								))}
 							</nav>
 						)}
+						{paging}
 					</>
 				)}
 			</section>

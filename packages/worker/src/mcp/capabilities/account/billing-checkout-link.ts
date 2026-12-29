@@ -23,7 +23,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 		// a plain reason in the result instead of a permission error.
 		orgPermission: 'none',
 		description:
-			'Hand the person a kody.codes link to start Pro checkout; never pay for them. Kody checks sign-in and billing access, then redirects to Stripe. No charge until the person finishes. Trials without subscriptions can check out. To enter a promo code, start checkout from the billing page. Paid orgs use billingManageLink. Connect to a new orgCreate org first. Invalid org, access, plan or interval returns ok: false with a reason.',
+			'Check whether Pro checkout is available. New plan purchases are closed. Return the reason to the person. To manage an existing subscription use billingManageLink. For extra file space, a workspace owner can check Storage settings in Files.',
 		keywords: [
 			'billing',
 			'checkout',
@@ -47,12 +47,12 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 				.string()
 				.optional()
 				.describe(
-					'Handle of the organization to upgrade, with or without @. Defaults to the organization this connection works for, and must be that organization.',
+					'Handle of the organization, with or without @. Defaults to the organization this connection works for, and must be that organization.',
 				),
 			plan: z
 				.string()
 				.optional()
-				.describe('The plan to buy. Only "pro" is sold at checkout (default).'),
+				.describe('Legacy plan identifier. Defaults to "pro".'),
 			interval: z
 				.string()
 				.optional()
@@ -62,9 +62,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 			promoCode: z
 				.string()
 				.optional()
-				.describe(
-					'Legacy input. Codes are left out with a note and the link still works. Enter a promo code on the billing page instead.',
-				),
+				.describe('Legacy input. No promo code is applied.'),
 		}),
 		outputSchema: z.discriminatedUnion('ok', [
 			z.object({

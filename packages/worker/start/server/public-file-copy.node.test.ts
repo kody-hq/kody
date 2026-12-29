@@ -40,7 +40,10 @@ vi.mock('../../src/files/feature.ts', () => ({
 	fileCollaborationEnabled: async () => true,
 }))
 vi.mock('../../src/files/client.ts', () => ({
-	fileStoreRpc: () => ({ read: state.read }),
+	fileStoreRpc: () => ({
+		read: state.read,
+		revision: async () => ({ bytes: 12 }),
+	}),
 }))
 vi.mock('../../src/files/service.ts', () => ({ writeFile: state.write }))
 vi.mock('../../src/app/website-capability.ts', () => ({

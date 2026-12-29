@@ -328,7 +328,7 @@ test('each refusal is a plain reason, not a link', async () => {
 	expect(await link('ada', acmeAsOwner, { org: 'ada' })).toEqual({
 		ok: false,
 		reason:
-			'This connection works for a different organization than @ada. Connect to @ada to start its checkout, or open its billing page.',
+			'This connection works for a different organization than @ada. Connect to @ada or open its billing page.',
 	})
 	expect(await link('bob', acmeAsMember)).toEqual({
 		ok: false,
@@ -341,7 +341,7 @@ test('each refusal is a plain reason, not a link', async () => {
 	).toEqual({
 		ok: false,
 		reason:
-			'This connection is not allowed to manage billing for @acme. An owner or billing admin can start checkout on the billing page instead.',
+			'This connection is not allowed to manage billing for @acme. An owner or billing admin can open the billing page instead.',
 	})
 	sqlite
 		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = 'org-acme'`)
@@ -523,8 +523,7 @@ test('billingManageLink returns the billing page, or the same plain reasons', as
 		ok: true,
 		url: 'https://kody.codes/@acme/-/billing',
 		org: 'acme',
-		message:
-			'Open this link to manage billing for @acme. To move from an older plan, switch to current Pro there.',
+		message: 'Open this link to manage billing for @acme.',
 	})
 	expect(await manageLink('ada', acmeAsOwner, { org: '@nope' })).toEqual({
 		ok: false,
@@ -534,7 +533,7 @@ test('billingManageLink returns the billing page, or the same plain reasons', as
 	expect(await manageLink('ada', acmeAsOwner, { org: 'ada' })).toEqual({
 		ok: false,
 		reason:
-			'This connection works for a different organization than @ada. Connect to @ada to start its checkout, or open its billing page.',
+			'This connection works for a different organization than @ada. Connect to @ada or open its billing page.',
 	})
 	expect(await manageLink('bob', acmeAsMember)).toEqual({
 		ok: false,
@@ -546,7 +545,7 @@ test('billingManageLink returns the billing page, or the same plain reasons', as
 	).toEqual({
 		ok: false,
 		reason:
-			'This connection is not allowed to manage billing for @acme. An owner or billing admin can start checkout on the billing page instead.',
+			'This connection is not allowed to manage billing for @acme. An owner or billing admin can open the billing page instead.',
 	})
 	await expect(
 		manageLink('ada', acmeAsOwner, {}, { executionOrigin: 'background' }),

@@ -71,6 +71,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Reported caller breakdown stays with its credential attribution history.',
 	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
+	file_storage_billing: keep(
+		'Extra file space stays with the workspace that bought it.',
+	),
 	file_storage_quota_overrides: keep(usageHistory),
 	chat_grants: keep(
 		'Room access stays with the hosting organization. Profiles moving without their rooms lose the corresponding grant.',

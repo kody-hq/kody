@@ -4,6 +4,7 @@ import { loadFilesPage } from '#start/server/files'
 type FilesPageInput = {
 	orgSlug: string
 	fileId?: string
+	focusId?: string
 	includeTrash?: true
 }
 type FilesPage = Awaited<ReturnType<typeof loadFilesPage>>
@@ -37,7 +38,7 @@ function loadedFilesPage(
 }
 
 /**
- * A Files page answer carries the whole file list, and each open file has its
+ * A Files page answer carries the first page and its ancestors, and each open file has its
  * own read. So a read says which list this person already holds, the server
  * leaves an unchanged list out, and this fills it back in. The server builds
  * and filters the list for every read either way, so a change by anyone

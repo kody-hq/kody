@@ -5,6 +5,7 @@
  * Handlers remain idempotent for retries after an interrupted delivery.
  */
 import { advancePlanTransferForCheckoutSession } from './plan-transfer.ts'
+import { handleStorageEvent } from './file-storage-plan.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { releasePromoReservationForCheckoutSession } from './checkout-promo.ts'
 import {
@@ -489,6 +490,7 @@ async function processStripeWebhookEvent(input: {
 	object: Record<string, unknown>
 	now?: Date
 }): Promise<void> {
+	if (await handleStorageEvent(input.env, input.eventType, input.object)) return
 	switch (input.eventType) {
 		case 'checkout.session.completed':
 			await handleCheckoutSessionCompleted({

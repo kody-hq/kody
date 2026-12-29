@@ -1,3 +1,5 @@
+import { directoryBatch } from './directory.ts'
+import { resolveRelativePreviewPath } from '#universal/html-preview.ts'
 import { getAppBaseUrl, getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import {
@@ -55,12 +57,26 @@ import {
 	optionalOrgAuditWriter,
 	recordCommittedOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
-import type {
-	FileMetadata,
-	fileCreateSchema,
-	fileWriteSchema,
-	fileManageSchema,
+import {
+	fileByteLimit,
+	type FileRevision,
+	type FileMetadata,
+	type fileCreateSchema,
+	type fileWriteSchema,
+	type fileManageSchema,
 } from '#universal/files.ts'
+import {
+	openFileShareValue,
+	sealFileShareValue,
+} from '#worker/secrets/crypto.ts'
+import {
+	uploadPartSize,
+	uploadPartBytes,
+	type UploadSpec,
+} from '#universal/file-uploads.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256HexOfStream } from '#worker/dr/sha256.ts'
+import type { CatalogQuery } from './catalog.ts'
 import { fileStoreRpc } from './client.ts'
 import {
 	outboundTimeoutMs,
@@ -152,7 +168,11 @@ export async function readStorageUsage(ctx: CapabilityContext) {
 	return visibleStorageUsage(await fileAccess(ctx))
 }
 
-async function scope(ctx: CapabilityContext, focusFileId?: string) {
+async function scope(
+	ctx: CapabilityContext,
+	focusFileId?: string,
+	destinationId?: string | null,
+) {
 	const { request, access, store, orgRead, canReadStorageUsage } =
 		await fileAccess(ctx)
 	const canRead =
@@ -161,21 +181,16 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 			([key, permissions]) =>
 				key.startsWith('file:') && permissions.has('file:read'),
 		)
-	const files = !canRead
-		? new Map<string, FileMetadata>()
-		: focusFileId
-			? await loadStoreAncestors(store, request.org.id, focusFileId)
-			: new Map(
-					(
-						await withDeadline(
-							{
-								label: 'store.list',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() => store.list(request.org.id, true),
-						)
-					).map((file) => [file.id, file]),
-				)
+	const files = new Map<string, FileMetadata>()
+	if (canRead) {
+		const ids = new Set(
+			[focusFileId, destinationId].filter((id): id is string => !!id),
+		)
+		const paths = await Promise.all(
+			Array.from(ids, (id) => loadStoreAncestors(store, request.org.id, id)),
+		)
+		for (const path of paths) for (const [id, file] of path) files.set(id, file)
+	}
 	const decide = (permission: OrgPermission, id?: string) => {
 		if (!id || !permission.startsWith('file:'))
 			return checkPermission(access, permission)
@@ -205,7 +220,13 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 		files,
 		holds,
 		canReadStorageUsage,
+		access,
+		canRead,
 		require,
+		admitAutomation: (kind: 'read' | 'write') =>
+			request.credential.kind === 'session'
+				? undefined
+				: store.admitAutomation(request.org.id, kind, request.actor?.userId),
 		accessFor: (id: string) => ({
 			write: holds('file:write', id),
 			comment: holds('file:comment', id) || holds('file:write', id),
@@ -215,15 +236,81 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 	}
 }
 
-export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
+type FileListOptions = {
+	cursor?: string
+	search?: string
+	trash_only?: boolean
+	parent_id?: string | null
+	focus_id?: string
+	backlinks?: CatalogQuery['backlinks']
+}
+export async function listFiles(
+	ctx: CapabilityContext,
+	includeTrash = false,
+	options: FileListOptions = {},
+) {
 	const s = await scope(ctx)
-	const files = Array.from(s.files.values()).filter(
-		(file) =>
-			(includeTrash || !file.trashedAt) && s.holds('file:read', file.id),
-	)
-	const storage = await visibleStorageUsage(s)
+	await s.admitAutomation('read')
+	const ownerId = s.request.org.id
+	const query: CatalogQuery = {
+		trash: options.trash_only ? 'only' : includeTrash ? 'include' : undefined,
+		parentId: options.parent_id,
+		backlinks: options.backlinks,
+		search: options.search?.trim() || undefined,
+	}
+	// A page boundary can be an unreadable file. Never reveal its ID or timestamp.
+	const tokenContext = JSON.stringify([ownerId, query])
+	if (options.cursor) {
+		try {
+			query.cursor = JSON.parse(
+				await openFileShareValue(
+					ctx.env,
+					'file-list',
+					tokenContext,
+					options.cursor,
+				),
+			)
+		} catch (cause) {
+			throw new McpCallerError('Invalid file list cursor.', { cause })
+		}
+	}
+	const [page, storage] = await Promise.all([
+		s.canRead
+			? withDeadline(
+					{
+						label: 'store.catalog_page',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => s.store.catalogPage(ownerId, query, options.focus_id),
+				)
+			: { files: [], context: [], nextCursor: null },
+		visibleStorageUsage(s),
+	])
+	for (const file of [...page.files, ...page.context])
+		s.files.set(file.id, file)
+	const readable = (file: FileMetadata) =>
+		!!file.revisionId && s.holds('file:read', file.id)
+	const describe = (file: FileMetadata) => ({
+		...file,
+		access: s.accessFor(file.id),
+	})
 	return {
-		files: files.map((file) => ({ ...file, access: s.accessFor(file.id) })),
+		files: page.files.filter(readable).map(describe),
+		context: page.context
+			.filter(
+				(file) =>
+					(includeTrash || options.trash_only || !file.trashedAt) &&
+					readable(file),
+			)
+			.map(describe),
+		nextCursor: page.nextCursor
+			? await sealFileShareValue(
+					ctx.env,
+					'file-list',
+					tokenContext,
+					JSON.stringify(page.nextCursor),
+				)
+			: null,
 		can_create: s.holds('file:create'),
 		writes_enabled: storage.includedBytes > 0 || storage.external,
 		storage,
@@ -235,50 +322,45 @@ export async function listPageBacklinks(
 	fileId: string,
 	cursor?: string,
 ) {
-	const s = await scope(ctx)
+	const s = await scope(ctx, fileId)
 	s.require('file:read', fileId)
 	const target = s.files.get(fileId)
 	if (!target || target.trashedAt) throw new McpCallerError('File not found.')
-	const readablePages = [...s.files.values()].filter(
-		(file) =>
-			file.mediaType === workspacePageMediaType &&
-			!file.trashedAt &&
-			s.holds('file:read', file.id),
-	)
 	const path = '/@' + s.request.org.slug + '/-/files'
-	const { sourceIds, nextCursor } = await s.store.pageBacklinks(
+	const paths = [
+		...new Set(
+			[
+				getAppBaseUrl({ env: ctx.env, requestUrl: ctx.callerContext.baseUrl }),
+				getCanonicalAppBaseUrl({ env: ctx.env }),
+			].map((origin) => new URL(path, origin).href),
+		),
+	]
+	const options = {
+		cursor,
+		backlinks: { targetId: fileId, paths, mediaType: workspacePageMediaType },
+	}
+	const candidates = await listFiles(ctx, false, options)
+	const { sourceIds } = await s.store.pageBacklinks(
 		s.request.org.id,
 		fileId,
-		[
-			...new Set(
-				[
-					getAppBaseUrl({
-						env: ctx.env,
-						requestUrl: ctx.callerContext.baseUrl,
-					}),
-					getCanonicalAppBaseUrl({ env: ctx.env }),
-				].map((origin) => new URL(path, origin).href),
-			),
-		],
-		readablePages.map(({ id }) => id),
-		cursor,
+		paths,
+		candidates.files.map((file) => file.id),
+		undefined,
 	)
-
-	// Permanent: a source can move or lose access while the store indexes Pages.
-	const current = await scope(ctx)
+	// A source can move or lose access while the store indexes Pages.
+	const [current, refreshed] = await Promise.all([
+		scope(ctx, fileId),
+		listFiles(ctx, false, options),
+	])
 	current.require('file:read', fileId)
-	if (!current.files.has(fileId) || current.files.get(fileId)?.trashedAt)
+	if (current.files.get(fileId)?.trashedAt)
 		throw new McpCallerError('File not found.')
-	const canSee = (id: string) => {
-		const file = current.files.get(id)
-		return !!file && !file.trashedAt && current.holds('file:read', id)
-	}
 	return {
-		pages: sourceIds
-			.filter(canSee)
-			.map((id) => ({ id, name: current.files.get(id)!.name }))
+		pages: refreshed.files
+			.filter((file) => sourceIds.includes(file.id))
+			.map(({ id, name }) => ({ id, name }))
 			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-		nextCursor: nextCursor && canSee(nextCursor) ? nextCursor : null,
+		nextCursor: candidates.nextCursor,
 	}
 }
 
@@ -337,9 +419,37 @@ export async function getFileAsset(
 	head = false,
 	ifNoneMatch?: string | null,
 	ifRange?: string | null,
+	relative?: string | null,
 ) {
-	const s = await scope(ctx, fileId),
-		descriptor = await describeFile(s, fileId, revisionId)
+	const s = await scope(ctx, fileId)
+	await s.admitAutomation('read')
+	if (relative != null) {
+		s.require('file:read', fileId)
+		const source = s.files.get(fileId)
+		const names = resolveRelativePreviewPath(relative)
+		if (
+			!source?.revisionId ||
+			source.trashedAt ||
+			source.mediaType !== 'text/html' ||
+			!names ||
+			revisionId
+		)
+			throw new McpCallerError('File not found.')
+		const path = await s.store.previewPath(
+			s.request.org.id,
+			source.parentId ?? null,
+			names,
+		)
+		const target = path.at(-1)
+		if (!target) throw new McpCallerError('File not found.')
+		for (const child of path) {
+			s.files.set(child.id, child)
+			if (!s.holds('file:read', child.id))
+				throw new McpCallerError('File not found.')
+		}
+		fileId = target.id
+	}
+	const descriptor = await describeFile(s, fileId, revisionId)
 	const revision = descriptor.file.revisions.find(
 		(item) => item.id === descriptor.file.revisionId,
 	)
@@ -380,6 +490,7 @@ export async function getFile(
 ) {
 	const s = await scope(ctx, fileId)
 	s.require('file:read', fileId)
+	await s.admitAutomation('read')
 	if (streamBinary && s.files.get(fileId)?.encoding === 'base64')
 		return describeFile(s, fileId, revisionId)
 	return {
@@ -456,9 +567,11 @@ export async function writeFile(
 		} else {
 			s.require('file:create')
 		}
+		await s.admitAutomation('write')
 	} else {
 		s.require('file:read', input.file_id)
 		s.require('file:write', input.file_id)
+		await s.admitAutomation('write')
 		const enabled = await fileCollaborationEnabled(ctx.env, s.request)
 		const metadata = await s.store.metadata(s.request.org.id, input.file_id)
 		if (metadata?.collaboration && !enabled)
@@ -524,50 +637,279 @@ export async function writeFile(
 						: {}),
 				}),
 			)
-			if (result.ok) {
-				if (creating)
-					await grantCreatorAccess({
-						env: ctx.env,
-						orgId: s.request.org.id,
-						creatorUserId: s.request.actor!.userId,
-						creatorProfileId: s.request.credential.profileId,
-						neverRegrant: true,
-						resources: [{ resourceType: 'file', resourceId: input.file_id }],
-					})
-				if (
-					result.file.mediaType !== workspaceDirectoryMediaType &&
-					(await fileCollaborationEnabled(ctx.env, s.request))
+			if (result.ok)
+				await recordFileWrite(
+					s,
+					input.file_id,
+					input.write_id,
+					result.file.mediaType,
+					creating,
 				)
-					await withDeadline(
-						{
-							label: 'file_room.note_activity',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							fileRoomRpc(
-								ctx.env,
-								s.request.org.id,
-								input.file_id,
-							).noteActivity(s.request, input.file_id, 'edited'),
-					)
-				await recordCommittedOrgAuditEvent(
-					optionalOrgAuditWriter(ctx.env, s.request),
-					{
-						orgId: s.request.org.id,
-						action: creating ? 'file.create' : 'file.write',
-						resourceType: 'file',
-						resourceId: input.file_id,
-						details: { revisionId: input.write_id },
-					},
-				)
-			}
 			return result
 		},
 	})
 }
-export async function deleteFile(ctx: CapabilityContext, fileId: string) {
+async function recordFileWrite(
+	s: Awaited<ReturnType<typeof scope>>,
+	fileId: string,
+	writeId: string,
+	mediaType: string,
+	creating: boolean,
+) {
+	const ctx = s
+	if (creating)
+		await grantCreatorAccess({
+			env: ctx.env,
+			orgId: s.request.org.id,
+			creatorUserId: s.request.actor!.userId,
+			creatorProfileId: s.request.credential.profileId,
+			neverRegrant: true,
+			resources: [{ resourceType: 'file', resourceId: fileId }],
+		})
+	if (
+		mediaType !== workspaceDirectoryMediaType &&
+		(await fileCollaborationEnabled(ctx.env, s.request))
+	)
+		await withDeadline(
+			{
+				label: 'file_room.note_activity',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileRoomRpc(ctx.env, s.request.org.id, fileId).noteActivity(
+					s.request,
+					fileId,
+					'edited',
+				),
+		)
+	await recordCommittedOrgAuditEvent(
+		optionalOrgAuditWriter(ctx.env, s.request),
+		{
+			orgId: s.request.org.id,
+			action: creating ? 'file.create' : 'file.write',
+			resourceType: 'file',
+			resourceId: fileId,
+			details: { revisionId: writeId },
+		},
+	)
+}
+
+function uploadActor(request: ReturnType<typeof requireMcpRequest>) {
+	return {
+		ownerId: request.org.id,
+		actorId: request.actor!.userId,
+		profileId: request.credential.profileId ?? null,
+	}
+}
+async function uploadScope(ctx: CapabilityContext, spec: UploadSpec) {
+	const id = spec.target.kind === 'create' ? spec.target.parentId : spec.fileId
+	const s = await scope(ctx, id)
+	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
+		throw new McpCallerError('Files is unavailable in this workspace.')
+	if (id) {
+		s.require('file:read', id)
+		s.require('file:write', id)
+	} else s.require('file:create')
+	return s
+}
+
+export async function uploadFilePart(
+	ctx: CapabilityContext,
+	fileId: string,
+	writeId: string,
+	part: number,
+	bytes: number,
+	body: ReadableStream<Uint8Array>,
+) {
+	const { request, store } = await fileAccess(ctx)
+	const ref = { ...uploadActor(request), fileId, writeId }
+	const { key, uploadId, spec } = await store.uploadPart(ref, part, bytes)
+	await uploadScope(ctx, spec)
+	const upload = ctx.env.FILE_BLOBS.resumeMultipartUpload(key, uploadId)
+	// FixedLengthStream enforces the same size used for the reservation, even
+	// when the request adapter did not preserve a length on its stream.
+	const stream = new FixedLengthStream(bytes)
+	const [receipt] = await Promise.all([
+		upload.uploadPart(part, stream.readable),
+		body.pipeTo(stream.writable),
+	])
+	await store.acknowledgePart(ref, uploadId, receipt)
+}
+
+export async function controlFileUpload(
+	ctx: CapabilityContext,
+	spec: UploadSpec,
+	action: 'begin' | 'finish' | 'cancel',
+	expectedHash?: string,
+) {
+	const { store, request } = await fileAccess(ctx)
+	const actor = uploadActor(request)
+	const input = { ...actor, author: request.actor!.username ?? 'Member', spec }
+	return withAccountWriteLease({
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		ownerId: actor.ownerId,
+		holder: 'files',
+		write: async () => {
+			if (action === 'cancel') {
+				await store.cancelUpload({
+					...actor,
+					fileId: spec.fileId,
+					writeId: spec.writeId,
+				})
+				return { state: 'canceled' as const }
+			}
+			const s = await uploadScope(ctx, spec)
+			const result =
+				action === 'begin'
+					? await store.beginUpload(input)
+					: await store.completeUpload(input)
+			if (result.state === 'external' || result.state === 'upload')
+				return result
+			let file: FileMetadata
+			if (result.state === 'committed') file = result.file
+			else {
+				const object = await withDeadline(
+					{
+						label: 'files.upload.read_for_verification',
+						timeoutMs: outboundTimeoutMs.r2,
+					},
+					() => ctx.env.FILE_BLOBS.get(result.key),
+				)
+				if (
+					!object ||
+					object.customMetadata?.kodyUpload !== result.nonce ||
+					object.size !== spec.bytes
+				)
+					throw new McpCallerError('Upload verification failed.')
+				const hash = await sha256HexOfStream(object.body)
+				if (expectedHash && hash !== expectedHash)
+					throw new McpCallerError(
+						'This file did not match its original version. Try again.',
+					)
+				file = await store.commitUpload(input, result.nonce, hash)
+			}
+			if (
+				expectedHash &&
+				file.revisions.find((revision) => revision.id === spec.writeId)
+					?.sha256 !== expectedHash
+			)
+				throw new McpCallerError(
+					'This write id belongs to a different file version.',
+				)
+			await recordFileWrite(
+				s,
+				spec.fileId,
+				spec.writeId,
+				file.mediaType,
+				spec.target.kind === 'create',
+			)
+			return { state: 'committed' as const, file }
+		},
+	})
+}
+/** Source access must come from either a current public share or an
+ * authenticated revision read. No caller supplies a storage key or digest. */
+export async function copyBinaryRevision(
+	ctx: CapabilityContext,
+	spec: UploadSpec,
+	source: {
+		ownerId: OwnerId
+		fileId: string
+		revision: FileRevision
+	},
+) {
+	const { revision } = source
+	const start = await controlFileUpload(ctx, spec, 'begin', revision.sha256)
+	if (start.state === 'committed') return start.file
+	if (start.state === 'external') {
+		if (revision.bytes <= fileByteLimit) return null
+		throw new McpCallerError(
+			'Switch to Kody storage to copy files larger than 16 MiB.',
+		)
+	}
+	if (start.state !== 'upload')
+		throw new McpCallerError('This copy was canceled.')
+	const { request, store } = await fileAccess(ctx)
+	const ref = {
+		...uploadActor(request),
+		fileId: spec.fileId,
+		writeId: spec.writeId,
+	}
+	const reader = fileObjectReader(ctx.env, source.ownerId)
+	const key = fileBlobKey(source.ownerId, source.fileId, revision.id)
+	const done = new Set(start.parts)
+	try {
+		for (
+			let offset = 0, part = 1;
+			offset < spec.bytes;
+			offset += uploadPartBytes, part++
+		) {
+			if (done.has(part)) continue
+			const length = uploadPartSize(spec.bytes, part)
+			const session = await store.uploadPart(ref, part, length)
+			const object = await reader.get(key, { range: { offset, length } })
+			if (!object || object.size !== spec.bytes)
+				throw new McpCallerError('File revision not found.')
+			const upload = ctx.env.FILE_BLOBS.resumeMultipartUpload(
+				session.key,
+				session.uploadId,
+			)
+			const receipt = await upload.uploadPart(part, object.body)
+			await store.acknowledgePart(ref, session.uploadId, receipt)
+		}
+		const result = await controlFileUpload(ctx, spec, 'finish', revision.sha256)
+		if (result.state === 'committed') return result.file
+		throw new McpCallerError('Could not finish the copy. Try again.')
+	} catch (error) {
+		await store.cancelUpload(ref)
+		throw error
+	}
+}
+
+export async function restoreBinaryRevision(
+	ctx: CapabilityContext,
+	input: {
+		file_id: string
+		write_id: string
+		base_revision_id: string
+		restore_revision_id: string
+	},
+) {
+	const s = await scope(ctx, input.file_id)
+	s.require('file:write', input.file_id)
+	const { file } = await describeFile(
+		s,
+		input.file_id,
+		input.restore_revision_id,
+	)
+	const revision = file.revisions.find(
+		(row) => row.id === input.restore_revision_id,
+	)
+	if (!revision || file.encoding !== 'base64')
+		throw new McpCallerError('File revision not found.')
+	if (revision.bytes <= uploadPartBytes) return null
+	return copyBinaryRevision(
+		ctx,
+		{
+			fileId: input.file_id,
+			writeId: input.write_id,
+			bytes: revision.bytes,
+			target: { kind: 'replace', baseRevisionId: input.base_revision_id },
+		},
+		{ ownerId: s.request.org.id, fileId: input.file_id, revision },
+	)
+}
+
+export async function deleteFile(
+	ctx: CapabilityContext,
+	fileId: string,
+	trashedVersion?: number,
+) {
 	const s = await scope(ctx, fileId)
 	s.require('file:delete', fileId)
+	if (trashedVersion !== undefined) s.require('file:read', fileId)
+	await s.admitAutomation('write')
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
@@ -575,7 +917,7 @@ export async function deleteFile(ctx: CapabilityContext, fileId: string) {
 		holder: 'files',
 		write: async () => {
 			const deleted = await fileOperation(() =>
-				s.store.remove(s.request.org.id, fileId),
+				s.store.remove(s.request.org.id, fileId, trashedVersion),
 			)
 			if (deleted)
 				await recordCommittedOrgAuditEvent(
@@ -597,7 +939,7 @@ export async function previewFileMove(
 	fileId: string,
 	parentId: string | null,
 ) {
-	const s = await scope(ctx)
+	const s = await scope(ctx, fileId, parentId)
 	s.require('file:read', fileId)
 	s.require('file:write', fileId)
 	if (parentId) {
@@ -670,7 +1012,7 @@ export async function manageFile(
 	ctx: CapabilityContext,
 	input: z.infer<typeof fileManageSchema>,
 ) {
-	const s = await scope(ctx)
+	const s = await scope(ctx, input.file_id, input.parent_id)
 	if (
 		input.action === 'access' &&
 		!(await fileCollaborationEnabled(ctx.env, s.request))
@@ -684,13 +1026,14 @@ export async function manageFile(
 				: 'file:write'
 	s.require('file:read', input.file_id)
 	s.require(permission, input.file_id)
+	await s.admitAutomation('write')
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
 		ownerId: s.request.org.id,
 		holder: 'files',
 		write: async () => {
-			const files = await s.store.list(s.request.org.id, true)
+			const files = [...s.files.values()]
 			const file = await fileOperation(() =>
 				s.store.manage({
 					ownerId: s.request.org.id,
@@ -701,12 +1044,8 @@ export async function manageFile(
 					name: input.name,
 					parentId: input.parent_id,
 					accessMode: input.access_mode,
-					allowedIds: files
-						.filter(
-							(file) =>
-								s.holds('file:read', file.id) && s.holds(permission, file.id),
-						)
-						.map((file) => file.id),
+					allowedIds: [input.file_id],
+					subtreeAccess: permission === 'file:delete' ? s.access : undefined,
 					writableParents: files
 						.filter(
 							(file) =>
@@ -1094,6 +1433,7 @@ export async function getFileHistory(
 ) {
 	const s = await scope(ctx, fileId)
 	s.require('file:read', fileId)
+	await s.admitAutomation('read')
 	return s.store.history(s.request.org.id, fileId, cursor)
 }
 export async function listFileDirectory(
@@ -1115,12 +1455,21 @@ export async function listFileDirectory(
 			throw new McpCallerError(parentNotFound)
 		}
 	}
-	const page = await withDeadline(
-		{
-			label: 'store.directory_page',
-			timeoutMs: outboundTimeoutMs.durableObject,
-		},
-		() => store.directoryPage(request.org.id, parentId, cursor),
+	if (request.credential.kind !== 'session')
+		await withDeadline(
+			{
+				label: 'store.admit_directory_read',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				store.admitAutomation(request.org.id, 'read', request.actor?.userId),
+		)
+	const page = await directoryBatch(
+		ctx.env,
+		store,
+		request.org.id,
+		parentId,
+		cursor,
 	)
 	for (const file of page.files) files.set(file.id, file)
 	return {
@@ -1139,6 +1488,7 @@ export async function applyFileLiveUpdate(
 ) {
 	const s = await scope(ctx, fileId)
 	s.require('file:write', fileId)
+	await s.admitAutomation('write')
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
 	return withDeadline(

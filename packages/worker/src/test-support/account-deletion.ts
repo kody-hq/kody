@@ -77,6 +77,14 @@ export function createTestDb(
 							}
 							let results: Array<unknown> = []
 							const userId = params[0] as string
+							if (
+								lower === 'select * from file_storage_billing where org_id=?'
+							) {
+								results = (rows.file_storage_billing ?? []).filter(
+									(row) => row['org_id'] === userId,
+								)
+								return { results: results as Array<T>, meta: { changes: 0 } }
+							}
 							if (lower.includes('from org_transfer_published_bundle_keys')) {
 								results = (
 									rows.org_transfer_published_bundle_keys ?? []

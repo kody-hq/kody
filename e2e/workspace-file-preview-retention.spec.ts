@@ -172,7 +172,10 @@ test('switching workspace files keeps the previous file readable while the next 
 	await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
 	const rename = page.getByRole('dialog', { name: 'Rename Second.md' })
 	const newName = rename.getByRole('textbox', { name: 'New name', exact: true })
-	await newName.fill('Renamed.md')
+	// On focus, Rename selects just the stem and leaves the extension in place.
+	await expect(newName).toBeFocused()
+	await newName.pressSequentially('Renamed')
+	await expect(newName).toHaveValue('Renamed.md')
 	await newName.press('Enter')
 	await expect(page).toHaveTitle('Renamed.md | Kody')
 	expect(filesPageRequests).toBeGreaterThan(0)

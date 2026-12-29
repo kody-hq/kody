@@ -11,6 +11,12 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isKodySubscription } from './billing-config.ts'
 import {
+	hasStorageSubscription,
+	refreshStorageBilling,
+	saveStorageBilling,
+	storageForDeletion,
+} from './file-storage-plan.ts'
+import {
 	cancelSubscription,
 	listSubscriptions,
 	type StripeSubscription,
@@ -41,7 +47,7 @@ async function readStripeCustomerIdIncludingSoftDeleted(
 	return org?.stripe_customer_id?.trim() || null
 }
 
-export async function cancelKodySubscriptionsForSoftDelete(input: {
+async function cancelPlanSubscriptions(input: {
 	env: Env
 	/** Org id or personal stable user id that owns the Stripe customer. */
 	ownerId: string
@@ -89,4 +95,33 @@ export async function cancelKodySubscriptionsForSoftDelete(input: {
 		}
 	}
 	return { canceled, failed, customerId }
+}
+
+export async function cancelKodySubscriptionsForSoftDelete(input: {
+	env: Env
+	ownerId: string
+}) {
+	const result = await cancelPlanSubscriptions(input)
+	try {
+		const row = await storageForDeletion(input.env, input.ownerId)
+		if (row && hasStorageSubscription(row)) {
+			const live = await refreshStorageBilling(input.env, row)
+			if (live.subscription_id && hasStorageSubscription(live)) {
+				await cancelSubscription(input.env, live.subscription_id)
+				result.canceled++
+				await saveStorageBilling(input.env.APP_DB, {
+					...live,
+					status: 'canceled',
+					cancel_at_period_end: 0,
+				})
+			}
+		}
+	} catch (error) {
+		result.failed++
+		console.warn('soft-delete-storage-cancel-failed', {
+			ownerId: input.ownerId,
+			error: getErrorMessage(error),
+		})
+	}
+	return result
 }

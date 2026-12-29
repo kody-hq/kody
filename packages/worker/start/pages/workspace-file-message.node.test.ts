@@ -4,7 +4,7 @@ import { fileStorageQuotaError } from '#universal/file-storage.ts'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { WorkspaceFileMessage } from './workspace-file-message.tsx'
 
-test('a full workspace tells an admin where to fix it', async () => {
+test('a full workspace tells an owner where to fix it', async () => {
 	const html = await renderStartPage(
 		createElement(WorkspaceFileMessage, {
 			message: fileStorageQuotaError,
@@ -13,9 +13,9 @@ test('a full workspace tells an admin where to fix it', async () => {
 	)
 	expect(html).toContain('role="alert"')
 	expect(html).toContain(
-		`${fileStorageQuotaError} Connect your own bucket in File storage to keep saving.`,
+		`There isn’t enough space to save this file. Free up space, then try again.`,
 	)
-	expect(html).toContain('Open File storage')
+	expect(html).toContain('Manage storage')
 })
 
 test('a full workspace tells a member who can fix it', async () => {
@@ -23,9 +23,9 @@ test('a full workspace tells a member who can fix it', async () => {
 		createElement(WorkspaceFileMessage, { message: fileStorageQuotaError }),
 	)
 	expect(html).toContain(
-		`${fileStorageQuotaError} Ask a workspace admin to connect a storage bucket.`,
+		`There isn’t enough space to save this file. Ask a workspace owner for more space.`,
 	)
-	expect(html).not.toContain('Open File storage')
+	expect(html).not.toContain('Manage storage')
 })
 
 test('other failures keep their own message and get no storage step', async () => {

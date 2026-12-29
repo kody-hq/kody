@@ -24,6 +24,7 @@ import { Input } from '../components/input.tsx'
  */
 export function ReferredByPanel(props: {
 	orgSlug: string
+	offersPro: boolean
 	referredBy: ReferredByState
 }) {
 	const [state, setState] = useState<ReferredByState>(props.referredBy)
@@ -42,7 +43,9 @@ export function ReferredByPanel(props: {
 				<p css={descriptionCss}>
 					{state.status === 'rewarded'
 						? `${who} referred you. You both received one month of Pro.`
-						: `${who} referred you. Once both of your emails are verified and your first invoice is paid, you each get one month of Pro.`}
+						: props.offersPro
+							? `${who} referred you. Once both of your emails are verified and your first invoice is paid, you each get one month of Pro.`
+							: `${who} referred you.`}
 				</p>
 			</AccountManagementPanel>
 		)
@@ -71,7 +74,11 @@ export function ReferredByPanel(props: {
 	return (
 		<AccountManagementPanel
 			title="Referred by"
-			description="Did someone send you to Kody? Add them within 72 hours of signing up and you both get a month of Pro after your first paid invoice."
+			description={
+				props.offersPro
+					? 'Did someone send you to Kody? Add them within 72 hours of signing up and you both get a month of Pro after your first paid invoice.'
+					: 'You can add a referrer once within 72 hours of signing up.'
+			}
 		>
 			<form
 				css={{ display: 'grid', gap: spacing.sm }}
@@ -122,16 +129,18 @@ export function ReferredByPanel(props: {
 					{error}
 				</AccountManagementStatusToast>
 			</form>
-			<Disclosure summary="Rules" tone="muted">
-				<p css={descriptionCss}>
-					Add a username, organization handle, or referral link before your
-					first paid invoice. Once you both verify your email and that invoice
-					is paid, you get one month of Pro on your personal account, and so
-					does the referrer: a username credits that person&apos;s personal
-					account, an organization handle credits that organization. It is not a
-					promo code and takes nothing off your price. It can be set once.
-				</p>
-			</Disclosure>
+			{props.offersPro && (
+				<Disclosure summary="Rules" tone="muted">
+					<p css={descriptionCss}>
+						Add a username, organization handle, or referral link before your
+						first paid invoice. Once you both verify your email and that invoice
+						is paid, you get one month of Pro on your personal account, and so
+						does the referrer: a username credits that person&apos;s personal
+						account, an organization handle credits that organization. It is not
+						a promo code and takes nothing off your price. It can be set once.
+					</p>
+				</Disclosure>
+			)}
 		</AccountManagementPanel>
 	)
 }

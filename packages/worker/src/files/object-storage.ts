@@ -28,12 +28,12 @@ export type FileObjectStore = {
 	head(key: string): Promise<Pick<FileBlobObject, 'size' | 'httpEtag'> | null>
 	put(
 		key: string,
-		bytes: Uint8Array,
-		options?: { httpMetadata?: { contentType?: string } },
+		bytes: Uint8Array | ReadableStream<Uint8Array>,
+		options?: { httpMetadata?: { contentType?: string }; sha256?: string },
 	): Promise<unknown>
 	delete(key: string | Array<string>): Promise<void>
 }
-/** Accept R2 and AWS S3 endpoints. Arbitrary hosts never receive storage credentials. */
+/** Only provider API hosts can receive signed requests. No bucket, CDN or custom hosts. */
 export function storageEndpoint(value: string) {
 	const url = new URL(value)
 	if (
@@ -47,10 +47,17 @@ export function storageEndpoint(value: string) {
 		!(
 			/^[a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com$/.test(
 				url.hostname,
-			) || /^s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname)
+			) ||
+			/^s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname) ||
+			/^s3\.[a-z]{2}-[a-z]+-\d{3}\.backblazeb2\.com$/.test(url.hostname) ||
+			/^(?:nyc3|ams3|sfo2|sfo3|sgp1|lon1|fra1|tor1|blr1|syd1|atl1|ric1|mkc1)\.digitaloceanspaces\.com$/.test(
+				url.hostname,
+			)
 		)
 	)
-		throw new Error('Use an R2 or Amazon S3 HTTPS endpoint without a path.')
+		throw new Error(
+			'Use the HTTPS endpoint for Cloudflare R2, Amazon S3, Backblaze B2 or DigitalOcean Spaces. Leave out the bucket and path.',
+		)
 	return url
 }
 export async function providerObjectStore(
@@ -140,18 +147,29 @@ export async function providerObjectStore(
 	async function request(
 		key: string,
 		method: string,
-		bytes?: Uint8Array,
+		bytes?: Uint8Array | ReadableStream<Uint8Array>,
 		headers?: HeadersInit,
 	) {
 		const url = new URL(endpoint)
 		url.pathname = `/${encodeURIComponent(config!.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
-		const response = await client.fetch(url, {
+		const streaming = bytes instanceof ReadableStream
+		const options = {
 			method,
-			body: bytes ? new Uint8Array(bytes).buffer : undefined,
+			body: bytes instanceof Uint8Array ? new Uint8Array(bytes).buffer : bytes,
 			headers,
 			redirect: 'manual',
-			signal: AbortSignal.timeout(30000),
-		})
+		} satisfies RequestInit
+		// The migration owns retries. A stream cannot be replayed by the AWS client.
+		const response = await withDeadline(
+			{
+				label: 'files.external.request',
+				timeoutMs: streaming ? 300_000 : outboundTimeoutMs.http,
+			},
+			async (signal) =>
+				streaming
+					? fetch(await client.sign(url, { ...options, signal }))
+					: client.fetch(url, { ...options, signal }),
+		)
 		if ((method === 'GET' || method === 'HEAD') && response.status === 404)
 			return null
 		if (!response.ok)
@@ -208,6 +226,7 @@ export async function providerObjectStore(
 			return request(key, 'PUT', bytes, {
 				'Content-Type':
 					options?.httpMetadata?.contentType ?? 'application/octet-stream',
+				...(options?.sha256 ? { 'X-Amz-Content-Sha256': options.sha256 } : {}),
 			})
 		},
 		async delete(keys) {

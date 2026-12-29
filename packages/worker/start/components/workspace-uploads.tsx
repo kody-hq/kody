@@ -12,18 +12,26 @@ import { useResourceLifetime } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { invalidatePageResources } from '../page-invalidation-cache.ts'
+import {
+	discardManagedUpload,
+	uploadManagedFile,
+	UploadError,
+} from './managed-file-upload.ts'
+import { managedUploadLimit } from '#universal/file-uploads.ts'
+import {
+	fileStorageQuotaError,
+	fileStorageQuotaNotice,
+} from '#universal/file-storage.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
-import {
-	fileByteLimit,
-	fileMediaTypeSchema,
-	textFileByteLimit,
-} from '#universal/files.ts'
+import { fileMediaTypeSchema, textFileByteLimit } from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { uploadFetch } from './upload-fetch.ts'
 import { renderIcon } from './icon.tsx'
 import { LoadingIndicator } from './loading-indicator.tsx'
+
+import { FileStorageSettings } from '../pages/lazy-file-storage-settings.tsx'
 
 type Status =
 	| 'queued'
@@ -34,6 +42,7 @@ type Status =
 	| 'failed'
 	| 'canceled'
 export type UploadJob = {
+	canManageStorage?: boolean
 	id: string
 	writeId: string
 	actorKey: string | null
@@ -49,6 +58,7 @@ export type UploadJob = {
 	error?: string
 }
 type Destination = {
+	canManageStorage?: boolean
 	actorKey: string | null
 	org: string
 	parentId?: string
@@ -75,6 +85,7 @@ export function WorkspaceUploads({
 	previewJobs?: Array<UploadJob>
 }) {
 	const [open, setOpen] = useState(true)
+	const [storageOrg, setStorageOrg] = useState<string>()
 	const router = useRouter()
 	const query = useQueryClient()
 	const [queue] = useState(() =>
@@ -82,7 +93,7 @@ export function WorkspaceUploads({
 			void invalidatePageResources(
 				query,
 				actorKey,
-				['loadFilesPage'],
+				['loadFilesPage', 'readFilesBatch'],
 				'active',
 				{ orgSlug: org },
 			)
@@ -127,6 +138,27 @@ export function WorkspaceUploads({
 			: complete
 				? 'Uploads complete'
 				: 'Uploads canceled'
+	function clearFinished() {
+		for (const job of jobs)
+			if (
+				job.status === 'failed' &&
+				job.file &&
+				!preview &&
+				job.size > textFileByteLimit &&
+				job.size <= managedUploadLimit
+			)
+				void discardManagedUpload(
+					job.org,
+					uploadSpec(job, detectUploadType(job)),
+				)
+		setJobs((items) =>
+			items.filter(
+				(job) =>
+					activeStatus(job.status) || (job.status === 'complete' && job.embed),
+			),
+		)
+	}
+
 	const cancel = (id: string) => {
 		queue.abort(id)
 		patch(id, { status: 'canceled' })
@@ -144,6 +176,7 @@ export function WorkspaceUploads({
 							writeId: crypto.randomUUID(),
 							actorKey: destination.actorKey,
 							org: destination.org,
+							canManageStorage: destination.canManageStorage,
 							parentId: destination.parentId,
 							destination: destination.destination,
 							embed: !!destination.embed,
@@ -164,6 +197,12 @@ export function WorkspaceUploads({
 			}}
 		>
 			{children}
+			{storageOrg && (
+				<FileStorageSettings
+					orgSlug={storageOrg}
+					onClose={() => setStorageOrg(undefined)}
+				/>
+			)}
 			{!!jobs.length && (
 				<section
 					aria-label="Uploads"
@@ -211,16 +250,7 @@ export function WorkspaceUploads({
 								type="button"
 								variant="ghost"
 								size="xs"
-								onClick={() =>
-									setJobs((items) =>
-										items.filter(
-											(job) =>
-												job.status !== 'canceled' &&
-												job.status !== 'failed' &&
-												(job.status !== 'complete' || job.embed),
-										),
-									)
-								}
+								onClick={clearFinished}
 							>
 								Clear
 							</Button>
@@ -303,7 +333,7 @@ export function WorkspaceUploads({
 										)}
 										{job.status === 'failed' &&
 											job.file &&
-											job.size <= fileByteLimit && (
+											job.size <= managedUploadLimit && (
 												<Button
 													variant="ghost"
 													size="xs"
@@ -352,7 +382,25 @@ export function WorkspaceUploads({
 												overflowWrap: 'anywhere',
 											}}
 										>
-											{job.error}
+											{job.error === fileStorageQuotaError
+												? fileStorageQuotaNotice
+												: job.error}
+											{job.error === fileStorageQuotaError &&
+												(job.canManageStorage ? (
+													<>
+														{' '}
+														<Button
+															type="button"
+															size="xs"
+															variant="ghost"
+															onClick={() => setStorageOrg(job.org)}
+														>
+															Manage storage
+														</Button>
+													</>
+												) : (
+													' Ask a workspace owner for more space.'
+												))}
 										</p>
 									)}
 									{job.status === 'uploading' && (
@@ -377,8 +425,27 @@ export function WorkspaceUploads({
 	)
 }
 
-/** A failure whose message is written for the person uploading. */
-class UploadError extends Error {}
+function detectUploadType(job: UploadJob) {
+	const mime = fileMediaTypeSchema.safeParse(job.file?.type)
+	return detectFileMediaType(
+		job.name,
+		mime.success ? mime.data : 'application/octet-stream',
+	)
+}
+
+function uploadSpec(job: UploadJob, type: ReturnType<typeof detectUploadType>) {
+	return {
+		fileId: job.id,
+		writeId: job.writeId,
+		bytes: job.size,
+		target: {
+			kind: 'create' as const,
+			name: job.name,
+			parentId: job.parentId,
+			mediaType: type,
+		},
+	}
+}
 
 /** Runs at most two uploads at a time and starts the next as each settles. */
 function createUploadQueue(onUploaded: (job: UploadJob) => void) {
@@ -419,19 +486,41 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 			void (async () => {
 				try {
 					if (!job.file) throw new UploadError('Choose this file again.')
-					if (job.size > fileByteLimit)
-						throw new UploadError('Files can be at most 16 MiB.')
+					if (job.size > managedUploadLimit)
+						throw new UploadError('Choose a file up to 5 GB.')
+					const type = detectUploadType(job)
+					if (job.size > textFileByteLimit) {
+						patch(job.id, { status: 'uploading' })
+						const uploaded = await uploadManagedFile(
+							job.org,
+							uploadSpec(job, type),
+							job.file,
+							(fraction) => {
+								if (!controller.signal.aborted)
+									patch(job.id, {
+										progress: fraction,
+										status: fraction >= 1 ? 'saving' : 'uploading',
+									})
+							},
+							controller.signal,
+						)
+						if (uploaded) {
+							patch(job.id, {
+								status: 'complete',
+								progress: 1,
+								file: undefined,
+							})
+							onUploaded(job)
+							return
+						}
+					}
 					const bytes = new Uint8Array(await job.file.arrayBuffer())
 					controller.signal.throwIfAborted()
-					const mime = fileMediaTypeSchema.safeParse(job.file.type)
-					const type = detectFileMediaType(
-						job.name,
-						mime.success ? mime.data : 'application/octet-stream',
-					)
 					let content: string | undefined
 					if (
-						type.startsWith('text/') ||
-						/\.(json|ya?ml|xml|[cm]?[jt]sx?|css)$/i.test(job.name)
+						bytes.byteLength <= textFileByteLimit &&
+						(type.startsWith('text/') ||
+							/\.(json|ya?ml|xml|[cm]?[jt]sx?|css)$/i.test(job.name))
 					) {
 						try {
 							content = new TextDecoder('utf-8', {
@@ -441,14 +530,6 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 						} catch {
 							/* Preserve original bytes. */
 						}
-					}
-					// The server's own message for this is written for agents.
-					if (content !== undefined && bytes.byteLength > textFileByteLimit) {
-						// Sending the same file again cannot work: the row offers no Retry.
-						patch(job.id, { file: undefined })
-						throw new UploadError(
-							`Text files can be at most 64 KiB, and this one is ${Math.ceil(bytes.byteLength / 1024)} KiB. Split it into smaller files, or zip it to upload it whole.`,
-						)
 					}
 					patch(job.id, { status: 'uploading', progress: 0 })
 					const result = await saveFile({

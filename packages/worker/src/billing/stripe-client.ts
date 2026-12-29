@@ -6,8 +6,16 @@
  */
 import {
 	arePaidPurchasesClosed,
+	fileStorageSalePrice,
 	paidPurchasesClosedMessage,
 } from './paid-purchases.ts'
+import {
+	createBillingLinkReference,
+	storageOrgKey,
+	type BillingEnv,
+	type BillingInterval,
+} from './billing-config.ts'
+import { maxFilePacks } from '#universal/file-storage.ts'
 import {
 	array,
 	boolean,
@@ -69,7 +77,7 @@ function readStripeErrorBody(body: unknown): {
 
 /**
  * Last line of defense under every entry point (app, API, CLI, MCP, agent
- * checkout links): no Stripe call that starts a new charge leaves Kody.
+ * checkout links). Storage has its own closed-by-default check below.
  */
 function assertPaidPurchasesOpen(): void {
 	if (arePaidPurchasesClosed()) {
@@ -129,6 +137,12 @@ const subscriptionItemSchema = object({
 
 const subscriptionFields = {
 	id: string(),
+	customer: optional(string()),
+	collection_method: optional(string()),
+	cancel_at_period_end: optional(boolean()),
+	pending_update: optional(nullable(object({}))),
+	pause_collection: optional(nullable(object({}))),
+	schedule: optional(nullable(string())),
 	status: string(),
 	cancel_at: nullable(number()),
 	current_period_end: optional(nullable(number())),
@@ -136,6 +150,7 @@ const subscriptionFields = {
 	metadata: optional(record(string(), string())),
 	items: object({
 		data: array(subscriptionItemSchema),
+		has_more: optional(boolean()),
 	}),
 }
 const subscriptionSchema = object(subscriptionFields)
@@ -144,6 +159,21 @@ const subscriptionListSchema = object({
 	data: array(subscriptionSchema),
 	has_more: optional(boolean()),
 })
+
+const storageSubscriptionSchema = object({
+	...subscriptionFields,
+	latest_invoice: nullable(
+		object({
+			status: nullable(string()),
+			billing_reason: optional(nullable(string())),
+			attempt_count: optional(number()),
+			auto_advance: optional(boolean()),
+		}),
+	),
+})
+export type StripeStorageSubscription = InferOutput<
+	typeof storageSubscriptionSchema
+>
 
 const subscriptionListMaxPages = 20
 
@@ -214,7 +244,25 @@ const creditNotePreviewSchema = object({
 })
 
 export type StripeCheckoutSession = InferOutput<typeof checkoutSessionSchema>
-export type StripeSubscription = InferOutput<typeof subscriptionSchema>
+// Stripe omits optional fields in older responses and when an item hasn't
+// been expanded. Accept missing keys as well as explicit undefined.
+type StripeFields<T> =
+	T extends Array<infer Item>
+		? Array<StripeFields<Item>>
+		: T extends object
+			? {
+					[K in keyof T as undefined extends T[K] ? never : K]: StripeFields<
+						T[K]
+					>
+				} & {
+					[K in keyof T as undefined extends T[K] ? K : never]?: StripeFields<
+						T[K]
+					>
+				}
+			: T
+export type StripeSubscription = StripeFields<
+	InferOutput<typeof subscriptionSchema>
+>
 
 /** Seat count on a subscription line item (defaults to 1). */
 export function subscriptionItemSeatQuantity(
@@ -445,10 +493,80 @@ export async function expireCheckoutSession(
 	}
 }
 
+type CheckoutInput = {
+	priceId: string
+	clientReferenceId: string
+	successUrl: string
+	cancelUrl: string
+	customerId?: string
+	customerEmail?: string
+	/** Opaque session metadata (e.g. kody_org_id for webhook lookup). */
+	metadata?: Record<string, string>
+	quantity?: number
+	/** A promotion code Kody already validated (`promo_...`). */
+	promotionCodeId?: string
+	trialEndUnix?: number
+	/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
+	expiresAtUnix?: number
+}
+
+function assertStorageSale(
+	env: BillingEnv,
+	interval: BillingInterval,
+	priceId: string,
+) {
+	if (!priceId || fileStorageSalePrice(env, interval) !== priceId)
+		throw new StripeApiError(
+			'Extra storage is unavailable for this workspace.',
+			{ status: 409 },
+		)
+}
+
+// Only the configured, non-plan price and storage attribution can reach
+// this flow. Never infer permission from caller-supplied metadata.
+export async function createStorageCheckoutSession(
+	env: StripeEnv & BillingEnv & Pick<Env, 'COOKIE_SECRET'>,
+	input: {
+		orgId: string
+		interval: BillingInterval
+		priceId: string
+		quantity: number
+		customerId?: string
+		returnUrl: string
+		expiresAtUnix: number
+		idempotencyKey: string
+	},
+) {
+	assertStorageSale(env, input.interval, input.priceId)
+	if (
+		!input.orgId ||
+		!Number.isSafeInteger(input.quantity) ||
+		input.quantity < 1 ||
+		input.quantity > maxFilePacks
+	)
+		throw new StripeApiError('Invalid storage checkout.', { status: 400 })
+	return postSubscriptionCheckout(env, {
+		priceId: input.priceId,
+		quantity: input.quantity,
+		clientReferenceId: await createBillingLinkReference(
+			env,
+			'storage:' + input.orgId,
+		),
+		customerId: input.customerId,
+		successUrl: input.returnUrl + '?storage=complete',
+		cancelUrl: input.returnUrl + '?storage=cancelled',
+		metadata: { [storageOrgKey]: input.orgId },
+		// Delayed payment methods can fail days after Checkout completes.
+		paymentMethodType: 'card',
+		expiresAtUnix: input.expiresAtUnix,
+		idempotencyKey: input.idempotencyKey,
+	})
+}
+
 /**
  * Creates a Stripe Checkout Session (mode=subscription) for an authenticated
- * subscribe flow. `success_url` must include the literal placeholder text
- * `{CHECKOUT_SESSION_ID}` so Stripe can substitute the session id on redirect.
+ * subscribe flow. To receive the session id on redirect, include the literal
+ * placeholder text `{CHECKOUT_SESSION_ID}` in `success_url`.
  *
  * URLSearchParams encodes braces as `%7B` / `%7D` in the form body
  * (`session_id=%7BCHECKOUT_SESSION_ID%7D`). That is fine: Stripe decodes form
@@ -457,24 +575,19 @@ export async function expireCheckoutSession(
  */
 export async function createCheckoutSession(
 	env: StripeEnv,
-	input: {
-		priceId: string
-		clientReferenceId: string
-		successUrl: string
-		cancelUrl: string
-		customerId?: string
-		customerEmail?: string
-		/** Opaque session metadata (e.g. kody_org_id for webhook lookup). */
-		metadata?: Record<string, string>
-		quantity?: number
-		/** A promotion code Kody already validated (`promo_...`). */
-		promotionCodeId?: string
-		trialEndUnix?: number
-		/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
-		expiresAtUnix?: number
-	},
+	input: CheckoutInput,
 ): Promise<{ id: string; url: string }> {
 	assertPaidPurchasesOpen()
+	return postSubscriptionCheckout(env, input)
+}
+
+async function postSubscriptionCheckout(
+	env: StripeEnv,
+	input: CheckoutInput & {
+		paymentMethodType?: 'card'
+		idempotencyKey?: string
+	},
+) {
 	const priceId = input.priceId.trim()
 	const clientReferenceId = input.clientReferenceId.trim()
 	const successUrl = input.successUrl.trim()
@@ -516,6 +629,8 @@ export async function createCheckoutSession(
 		'automatic_tax[enabled]': 'true',
 		'tax_id_collection[enabled]': 'true',
 	}
+	if (input.paymentMethodType)
+		form['payment_method_types[0]'] = input.paymentMethodType
 	if (input.trialEndUnix !== undefined) {
 		form['subscription_data[trial_end]'] = String(input.trialEndUnix)
 	}
@@ -562,6 +677,7 @@ export async function createCheckoutSession(
 	const body = await stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/checkout/sessions',
+		idempotencyKey: input.idempotencyKey,
 		form,
 	})
 	const parsed = parseSafe(createdCheckoutSessionSchema, body)
@@ -664,6 +780,203 @@ export async function listSubscriptions(
 	throw new StripeApiError('Stripe subscriptions listing did not finish.', {
 		status: 502,
 	})
+}
+
+const recurringPriceSchema = object({
+	id: string(),
+	active: boolean(),
+	currency: string(),
+	billing_scheme: string(),
+	transform_quantity: optional(
+		nullable(object({ divide_by: number(), round: string() })),
+	),
+	unit_amount: nullable(number()),
+	recurring: nullable(
+		object({
+			interval: string(),
+			interval_count: number(),
+			usage_type: string(),
+		}),
+	),
+})
+
+export async function getStorageRecurringPrice(
+	env: StripeEnv,
+	priceId: string,
+) {
+	const parsed = parseSafe(
+		recurringPriceSchema,
+		await stripeRequest(env, {
+			method: 'GET',
+			path: '/v1/prices/' + encodeURIComponent(priceId),
+		}),
+	)
+	if (!parsed.success || parsed.value.id !== priceId)
+		throw new StripeApiError('Unexpected Stripe price.', { status: 502 })
+	return parsed.value
+}
+
+export type StripeStorageChange = {
+	customerId: string
+	subscriptionId: string
+	storageItemId: string
+	priceId: string
+	quantity: number
+	prorationDate: number
+}
+
+function storageChangeForm(input: StripeStorageChange, preview = false) {
+	if (
+		!input.storageItemId ||
+		!Number.isSafeInteger(input.quantity) ||
+		input.quantity < 1 ||
+		input.quantity > maxFilePacks
+	)
+		throw new StripeApiError('Invalid storage quantity.', { status: 400 })
+	const field = (name: string) =>
+		preview ? `subscription_details[${name}]` : name
+	const item = field('items') + '[0]'
+	const form: Record<string, string> = {
+		[field('proration_behavior')]: 'always_invoice',
+		[field('proration_date')]: String(input.prorationDate),
+	}
+	form[item + '[id]'] = input.storageItemId
+	form[item + '[quantity]'] = String(input.quantity)
+	return form
+}
+
+const storageInvoicePreviewSchema = object({
+	currency: string(),
+	amount_due: number(),
+	total: number(),
+	lines: object({
+		has_more: boolean(),
+		data: array(
+			object({
+				price: optional(nullable(object({ id: string() }))),
+				pricing: optional(
+					nullable(
+						object({
+							price_details: optional(nullable(object({ price: string() }))),
+						}),
+					),
+				),
+				proration: optional(boolean()),
+				parent: optional(
+					nullable(
+						object({
+							subscription_item_details: optional(
+								nullable(object({ proration: boolean() })),
+							),
+						}),
+					),
+				),
+			}),
+		),
+	}),
+})
+
+export async function previewStripeStorageChange(
+	env: StripeEnv,
+	input: StripeStorageChange,
+) {
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: '/v1/invoices/create_preview',
+		form: {
+			customer: input.customerId,
+			subscription: input.subscriptionId,
+			...storageChangeForm(input, true),
+		},
+	})
+	const parsed = parseSafe(storageInvoicePreviewSchema, body)
+	if (
+		!parsed.success ||
+		parsed.value.currency !== 'usd' ||
+		!Number.isSafeInteger(parsed.value.amount_due) ||
+		!Number.isSafeInteger(parsed.value.total)
+	)
+		throw new StripeApiError('Unexpected storage invoice preview.', {
+			status: 502,
+		})
+	const { lines, amount_due: dueCents, total } = parsed.value
+	if (
+		lines.has_more ||
+		!lines.data.length ||
+		lines.data.some(
+			(line) =>
+				(line.pricing?.price_details?.price ?? line.price?.id) !==
+					input.priceId ||
+				!(line.parent?.subscription_item_details?.proration ?? line.proration),
+		)
+	)
+		throw new StripeApiError('The invoice includes other changes.', {
+			status: 409,
+			code: 'storage_invoice_changed',
+		})
+	return { dueCents, totalCents: total }
+}
+
+export async function getStripeStorageSubscription(env: StripeEnv, id: string) {
+	const parsed = parseSafe(
+		storageSubscriptionSchema,
+		await stripeRequest(env, {
+			method: 'GET',
+			query: { 'expand[]': 'latest_invoice' },
+			path: '/v1/subscriptions/' + encodeURIComponent(id),
+		}),
+	)
+	if (!parsed.success || parsed.value.id !== id)
+		throw new StripeApiError('Unexpected storage subscription.', {
+			status: 502,
+		})
+	return parsed.value
+}
+
+export async function updateStripeStorage(
+	env: StripeEnv & BillingEnv,
+	input: StripeStorageChange & {
+		action: 'stop' | 'resume' | 'change'
+		interval: BillingInterval
+		previous: number
+		dueCents: number
+		totalCents: number
+	},
+	idempotencyKey: string,
+) {
+	// A closed offer must still allow an owner to stop or reduce a bill.
+	// Only a freshly verified, no-charge reduction can skip the sale check.
+	const reduction =
+		input.action === 'change' &&
+		input.quantity < input.previous &&
+		input.dueCents === 0 &&
+		input.totalCents <= 0
+	if (input.action !== 'stop' && !reduction)
+		assertStorageSale(env, input.interval, input.priceId)
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: '/v1/subscriptions/' + encodeURIComponent(input.subscriptionId),
+		idempotencyKey,
+		form: {
+			'expand[]': 'latest_invoice',
+			...(input.action !== 'change'
+				? { cancel_at_period_end: String(input.action === 'stop') }
+				: {
+						...storageChangeForm(input),
+						payment_behavior: 'error_if_incomplete',
+					}),
+		},
+	})
+	const parsed = parseSafe(storageSubscriptionSchema, body)
+	if (
+		!parsed.success ||
+		parsed.value.id !== input.subscriptionId ||
+		parsed.value.customer !== input.customerId
+	)
+		throw new StripeApiError('Unexpected storage subscription.', {
+			status: 502,
+		})
+	return parsed.value
 }
 
 /**
@@ -1428,7 +1741,7 @@ export async function createBillingPortalSession(
 		customerId: string
 		returnUrl: string
 		configuration?: string | null
-		flowData?: BillingPortalFlowData | null
+		flowData?: BillingPortalFlowData | { type: 'payment_method_update' } | null
 	},
 ): Promise<{ url: string }> {
 	const customerId = input.customerId.trim()
@@ -1447,8 +1760,12 @@ export async function createBillingPortalSession(
 	if (configuration) {
 		form.configuration = configuration
 	}
-	if (input.flowData) {
-		// A portal update flow is a plan change; plain portal sessions stay open.
+	if (input.flowData?.type === 'payment_method_update') {
+		form['flow_data[type]'] = 'payment_method_update'
+		form['flow_data[after_completion][type]'] = 'redirect'
+		form['flow_data[after_completion][redirect][return_url]'] = returnUrl
+	} else if (input.flowData) {
+		// Card updates remain available while new plan purchases are closed.
 		assertPaidPurchasesOpen()
 		const subscriptionId = input.flowData.subscriptionId.trim()
 		const subscriptionItemId = input.flowData.subscriptionItemId.trim()

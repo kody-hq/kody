@@ -40,9 +40,9 @@ export const checkoutLinkReasons = {
 	noBillingAccess: (slug: string) =>
 		`Only owners and billing admins can manage billing for @${slug}. Ask one of them to open this link.`,
 	otherOrg: (slug: string) =>
-		`This connection works for a different organization than @${slug}. Connect to @${slug} to start its checkout, or open its billing page.`,
+		`This connection works for a different organization than @${slug}. Connect to @${slug} or open its billing page.`,
 	credentialScope: (slug: string) =>
-		`This connection is not allowed to manage billing for @${slug}. An owner or billing admin can start checkout on the billing page instead.`,
+		`This connection is not allowed to manage billing for @${slug}. An owner or billing admin can open the billing page instead.`,
 	alreadySubscribed: (slug: string, billingUrl: string) =>
 		`@${slug} already has a paid plan, so there is nothing to check out. Change or cancel it at ${billingUrl}`,
 	codeNotApplied:

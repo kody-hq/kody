@@ -528,9 +528,10 @@ test('account deletion stops before purging anything when workflow termination f
 test('account deletion purges file storage and keeps the account fenced if file cleanup fails', async () => {
 	for (const fails of [false, true]) {
 		const { db, rows } = createTestDb({ users: [{ ...userA }] })
+		let pages = 0
 		const purge = vi.fn(async () => {
 			if (fails) throw new Error('File bucket unavailable')
-			return { purged: true }
+			return { purged: ++pages > 1 }
 		})
 		const env = createSuccessfulDeletionEnv(db, {
 			FILE_STORE: {
@@ -549,6 +550,7 @@ test('account deletion purges file storage and keeps the account fenced if file 
 			expect(result.clearedDurableObjects.fileStores).toBe(1)
 			expect(rows.users).toEqual([])
 		}
-		expect(purge).toHaveBeenCalledWith('user-aaa')
+		expect(purge).toHaveBeenCalledWith('user-aaa', true)
+		expect(purge).toHaveBeenCalledTimes(fails ? 1 : 2)
 	}
 })

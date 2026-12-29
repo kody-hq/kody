@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useState } from 'react'
-import FileStorageSettings from '../pages/file-storage-settings.tsx'
+import { FileStorageSettings } from '../pages/lazy-file-storage-settings.tsx'
 import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import {

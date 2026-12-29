@@ -50,6 +50,9 @@ test('opening storage settings keeps the Files toolbar and dialog frame steady w
 		const dialogBefore = await dialog.boundingBox()
 
 		gate.resolve()
+		await expect(dialog.getByText('Advanced', { exact: true })).toBeVisible()
+		await expect(dialog.getByLabel('Bucket', { exact: true })).toHaveCount(0)
+		await dialog.getByText('Advanced', { exact: true }).click()
 		await expect(dialog.getByLabel('Bucket', { exact: true })).toBeVisible()
 		expect(await dialog.boundingBox()).toEqual(dialogBefore)
 		expect(await gear.boundingBox()).toEqual(gearBefore)
@@ -82,21 +85,35 @@ test('Files storage setup prompts target the org whose settings are open', async
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
 	await expect(page).toHaveURL(new RegExp(`/@${orgSlug}/-/home$`))
-	await page.goto(`/@${orgSlug}/-/files`)
-	await waitForClientHydration(page)
+	await page
+		.getByRole('navigation', { name: 'Workspace sections' })
+		.locator(`a[href="/@${orgSlug}/-/files"]`)
+		.click()
+	await expect(page).toHaveURL(new RegExp(`/@${orgSlug}/-/files$`))
 	await page
 		.getByRole('button', { name: 'Storage settings', exact: true })
 		.click()
 	const dialog = page.getByRole('dialog', { name: 'File storage' })
 	await expect(
-		dialog.getByRole('heading', { name: 'Included storage', exact: true }),
+		dialog.getByRole('heading', { name: 'Workspace storage', exact: true }),
 	).toBeVisible()
 	await expect(
-		dialog.getByText(/^[\d.,<]+ MiB of [\d.,]+ MiB used$/),
+		dialog.getByText(/^[\d.,<]+ [KMGT]?B of [\d.,]+ [KMGT]?B used$/),
 	).toBeVisible()
+	await dialog.getByRole('button', { name: 'Set up automatic cleanup' }).click()
+	await expect(dialog.getByText(/Existing items get 30 days/)).toBeVisible()
+	await dialog.getByRole('button', { name: 'Turn on 30-day cleanup' }).click()
+	await expect(dialog.getByText('30-day cleanup is on')).toBeVisible()
+	await dialog.getByRole('button', { name: 'Turn off cleanup' }).click()
+	await expect(
+		dialog.getByRole('button', { name: 'Set up automatic cleanup' }),
+	).toBeVisible()
+	await dialog.getByText('Advanced', { exact: true }).click()
 	for (const [label, provider] of [
 		['R2', 'Cloudflare R2'],
 		['S3', 'Amazon S3'],
+		['B2', 'Backblaze B2'],
+		['Spaces', 'DigitalOcean Spaces'],
 	]) {
 		await dialog
 			.getByRole('button', { name: `Copy ${label} setup prompt` })

@@ -30,7 +30,26 @@ import {
 	fileStorageQuotaError,
 } from '#universal/file-storage.ts'
 import { readFileStorageQuota } from './quota.ts'
-import { FileCatalog } from './catalog.ts'
+import { purgeRoomPage } from './purge.ts'
+import {
+	FileCatalog,
+	type CatalogQuery,
+	type RevisionCursor,
+} from './catalog.ts'
+import { fileTreePermission, type FileTreeEntry } from './tree-access.ts'
+import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
+import { FileRetention } from './retention.ts'
+import {
+	admitFileOperation,
+	checkCatalogCapacity,
+	type FileTraffic,
+} from './operation-limits.ts'
+import {
+	ManagedUploads,
+	type MultipartSession,
+	type UploadIdentity,
+	type UploadRequest,
+} from './uploads.ts'
 import { FileStorageMigration } from './storage-migration.ts'
 import {
 	filesTransferState,
@@ -70,7 +89,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-type StoredFile = FileMetadata & {
+export type StoredFile = FileMetadata & {
 	lastOperationFingerprint?: string
 	lastOperationId?: string
 	trashBatch?: string
@@ -78,7 +97,8 @@ type StoredFile = FileMetadata & {
 	createdProfileId: string | null
 }
 type StoredPublicLink = string | { hash: string; sealedToken: string }
-type PendingObject = {
+export type PendingObject = {
+	upload?: MultipartSession
 	storageId?: string
 	key: string
 	bytes: number
@@ -118,6 +138,7 @@ export type FileStoreRpc = Pick<
 	FileStore,
 	| 'objectProvider'
 	| 'storageStatus'
+	| 'setAutomaticCleanup'
 	| 'storageUsage'
 	| 'configureStorage'
 	| 'startStorageMigration'
@@ -125,6 +146,15 @@ export type FileStoreRpc = Pick<
 	| 'history'
 	| 'revision'
 	| 'directoryPage'
+	| 'previewPath'
+	| 'catalogPage'
+	| 'admitAutomation'
+	| 'beginUpload'
+	| 'uploadPart'
+	| 'acknowledgePart'
+	| 'completeUpload'
+	| 'commitUpload'
+	| 'cancelUpload'
 	| 'pageBacklinks'
 	| 'setPublicLink'
 	| 'assetSettings'
@@ -137,13 +167,13 @@ export type FileStoreRpc = Pick<
 	| 'reserveCollaboration'
 	| 'releaseCollaboration'
 	| 'manage'
-	| 'list'
 	| 'metadata'
 	| 'ancestors'
 	| 'read'
 	| 'write'
 	| 'remove'
 	| 'inventory'
+	| 'exportCounts'
 	| 'purge'
 	| 'exportMetadata'
 	| 'transferItemPage'
@@ -248,8 +278,10 @@ export class FileStore extends DurableObject<Env> {
 				await this.queueTransferObjectCleanup(tx, fence)
 			})
 	}
-	private async writable(ownerId: OwnerId) {
+	private async writable(ownerId: OwnerId, purging = false) {
 		await this.scope(ownerId)
+		if (!purging && (await this.ctx.storage.get('purging')))
+			throw new McpCallerError('This workspace is being deleted.')
 		await this.recoverExpiredTransfer(ownerId)
 		if (await this.ctx.storage.get('transfer-fence'))
 			throw new McpCallerError(
@@ -321,6 +353,7 @@ export class FileStore extends DurableObject<Env> {
 				await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
 			if (current) return current.id === fence.id && current.role === fence.role
 			if (await this.ctx.storage.get('purging')) return false
+			if (new FileRetention(this.ctx.storage.sql).pending().length) return false
 			await this.ctx.storage.transaction(async (tx) => {
 				await tx.put('transfer-fence', fence)
 				await scheduleFileAlarm(tx, attempt.expiresAt * 1000)
@@ -589,12 +622,23 @@ export class FileStore extends DurableObject<Env> {
 			await this.queueTransferObjectCleanup(tx, fence)
 		})
 	}
-	private async files() {
-		return this.catalog().all()
+	/** Compatibility for the previous origin and runtime during a rolling deploy.
+	 * Current readers use catalogPage, directoryPage or ancestors.
+	 * Remove when: the prior origin and runtime builds no longer serve requests. */
+	async list(ownerId: OwnerId, includeTrash = false) {
+		await this.scope(ownerId)
+		return this.catalog()
+			.all()
+			.filter(
+				(file) => file.revisionId !== null && (includeTrash || !file.trashedAt),
+			)
+			.map(publicMetadata)
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	}
 	async history(ownerId: OwnerId, fileId: string, cursor?: string) {
 		await this.scope(ownerId)
-		if (!this.catalog().get(fileId)) throw new McpCallerError('File not found.')
+		if (!this.catalog().header(fileId))
+			throw new McpCallerError('File not found.')
 		return this.catalog().history(fileId, cursor)
 	}
 	async revision(ownerId: OwnerId, fileId: string, revisionId: string) {
@@ -803,6 +847,7 @@ export class FileStore extends DurableObject<Env> {
 				!this.catalog().transferOwnsItem(fileId, transferId)
 			)
 				throw new Error('The target file is not privately staged.')
+			this.catalog().checkRevisionId(fileId, revision.id)
 			const previous = this.catalog().revision(fileId, revision.id, true)
 			if (previous && JSON.stringify(previous) !== serialized)
 				throw new Error('The staged revision does not match this transfer.')
@@ -821,14 +866,27 @@ export class FileStore extends DurableObject<Env> {
 		await this.scope(ownerId)
 		return this.catalog().transferRevisionPage(after)
 	}
+	async previewPath(
+		ownerId: OwnerId,
+		parentId: string | null,
+		names: Array<string>,
+	) {
+		await this.scope(ownerId)
+		if (!names.length || names.length > 64) return []
+		return this.catalog()
+			.previewPath(parentId, names, workspaceDirectoryMediaType)
+			.map(publicMetadata)
+	}
 	async directoryPage(
 		ownerId: OwnerId,
 		parentId: string | null,
-		cursor?: string,
+		cursor?: string | { id: string; name: string },
 		includeTrash = false,
+		publicOnly = false,
 	) {
 		await this.scope(ownerId)
-		return this.catalog().page(parentId, cursor, includeTrash)
+		const page = this.catalog().page(parentId, cursor, includeTrash, publicOnly)
+		return { ...page, files: page.files.map(publicMetadata) }
 	}
 	private async provider(id?: string) {
 		return id ? this.requireProvider(id) : null
@@ -860,38 +918,39 @@ export class FileStore extends DurableObject<Env> {
 		}
 	}
 	async transferQuota(ownerId: OwnerId, stagedTransferId?: string) {
-		return this.serial(async () => {
-			const { includedBytes, usedBytes } = await this.storageUsage(ownerId)
-			const fence = stagedTransferId
-				? await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
-				: undefined
-			const [reservations, pending] = await Promise.all([
-				this.ctx.storage.list<number>({ prefix: 'reservation:' }),
-				this.ctx.storage.list<PendingObject>({ prefix: 'pending:' }),
-			])
-			const committedBytes =
-				usedBytes +
-				Array.from(reservations).reduce(
-					(sum, [key, bytes]) =>
-						fence?.role === 'target' &&
-						fence.id === stagedTransferId &&
-						this.catalog().transferOwnsItem(
-							key.slice('reservation:'.length),
-							fence.id,
-						)
-							? sum
-							: sum + bytes,
-					0,
-				) +
-				Array.from(pending.values()).reduce(
-					(sum, item) => sum + (item.storageId ? 0 : item.bytes),
-					0,
-				)
-			return {
-				includedBytes,
-				availableBytes: Math.max(0, includedBytes - committedBytes),
-			}
-		})
+		return this.serial(() => this.availableStorage(ownerId, stagedTransferId))
+	}
+	private async availableStorage(ownerId: OwnerId, stagedTransferId?: string) {
+		const { includedBytes, usedBytes } = await this.storageUsage(ownerId)
+		const fence = stagedTransferId
+			? await this.ctx.storage.get<FilesTransferFence>('transfer-fence')
+			: undefined
+		const [reservations, pending] = await Promise.all([
+			this.ctx.storage.list<number>({ prefix: 'reservation:' }),
+			this.ctx.storage.list<PendingObject>({ prefix: 'pending:' }),
+		])
+		const committedBytes =
+			usedBytes +
+			Array.from(reservations).reduce(
+				(sum, [key, bytes]) =>
+					fence?.role === 'target' &&
+					fence.id === stagedTransferId &&
+					this.catalog().transferOwnsItem(
+						key.slice('reservation:'.length),
+						fence.id,
+					)
+						? sum
+						: sum + bytes,
+				0,
+			) +
+			Array.from(pending.values()).reduce(
+				(sum, item) => sum + (item.storageId ? 0 : item.bytes),
+				0,
+			)
+		return {
+			includedBytes,
+			availableBytes: Math.max(0, includedBytes - committedBytes),
+		}
 	}
 	async transferPendingFileIds(ownerId: OwnerId) {
 		return this.serial(async () => {
@@ -900,6 +959,16 @@ export class FileStore extends DurableObject<Env> {
 				prefix: 'pending:',
 			})
 			return [...new Set([...pending.values()].map(({ fileId }) => fileId))]
+		})
+	}
+	async setAutomaticCleanup(ownerId: OwnerId, enabled: boolean) {
+		return this.serial(async () => {
+			await this.writable(ownerId)
+			await this.ctx.storage.transaction(async (tx) => {
+				new FileRetention(this.ctx.storage.sql).setEnabled(enabled)
+				if (enabled) await scheduleFileAlarm(tx)
+			})
+			return this.storageStatus(ownerId)
 		})
 	}
 	async storageStatus(ownerId: OwnerId) {
@@ -911,6 +980,7 @@ export class FileStore extends DurableObject<Env> {
 		)
 		const activeId = await this.ctx.storage.get<string>('active-provider')
 		return {
+			automaticCleanup: !!new FileRetention(this.ctx.storage.sql).policy(),
 			active: await this.provider(activeId),
 			providers,
 			includedStorage: this.catalog().includedStorageSummary(),
@@ -1056,10 +1126,11 @@ export class FileStore extends DurableObject<Env> {
 		const expected = await this.ctx.storage.get<
 			string | { hash: string; sealedToken: string }
 		>(`public:${fileId}`)
-		return (
+		const matches =
 			!!expected &&
 			(typeof expected === 'string' ? expected : expected.hash) === tokenHash
-		)
+		if (matches) admitFileOperation(this.ctx.storage.sql, 'public')
+		return matches
 	}
 	async publicLinkSecret(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)
@@ -1103,7 +1174,7 @@ export class FileStore extends DurableObject<Env> {
 			if (!file || file.trashedAt) throw new McpCallerError('File not found.')
 			if (!file.collaboration)
 				await this.ctx.storage.transaction(async (tx) => {
-					this.catalog().put({ ...file, collaboration: true })
+					this.catalog().putMetadata({ ...file, collaboration: true })
 					await tx.put(`room:${fileId}`, true)
 				})
 		})
@@ -1117,6 +1188,7 @@ export class FileStore extends DurableObject<Env> {
 	}) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
+			checkCatalogCapacity(this.ctx.storage.sql)
 			// A room may still be finishing an edit while remove() is waiting
 			// for cleanup. Its late reservation could never be checkpointed.
 			if (await this.ctx.storage.get(`deleted:${input.fileId}`))
@@ -1174,14 +1246,34 @@ export class FileStore extends DurableObject<Env> {
 		})
 	}
 
-	async list(ownerId: OwnerId, includeTrash = false) {
+	async admitAutomation(
+		ownerId: OwnerId,
+		kind: FileTraffic,
+		actorUserId?: string,
+	) {
+		return withWriteAttribution({ actorUserId }, async () => {
+			await this.scope(ownerId)
+			admitFileOperation(this.ctx.storage.sql, kind)
+		})
+	}
+	async catalogPage(ownerId: OwnerId, query: CatalogQuery, focusId?: string) {
 		await this.scope(ownerId)
-		return (await this.files())
-			.filter(
-				(file) => file.revisionId !== null && (includeTrash || !file.trashedAt),
-			)
-			.map(publicMetadata)
-			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+		const catalog = this.catalog()
+		const page = catalog.recent(query)
+		const files = page.files.map(publicMetadata)
+		const seen = new Set(files.map((file) => file.id))
+		const context: Array<FileMetadata> = []
+		// Parents provide the permission chain, even when they fall outside the page.
+		for (let id of [focusId, ...files.map((file) => file.parentId)]) {
+			while (id && !seen.has(id)) {
+				seen.add(id)
+				const parent = catalog.header(id)
+				if (!parent) break
+				context.push(publicMetadata(parent))
+				id = parent.parentId
+			}
+		}
+		return { files, context, nextCursor: page.nextCursor }
 	}
 	async pageBacklinks(
 		ownerId: OwnerId,
@@ -1230,7 +1322,10 @@ export class FileStore extends DurableObject<Env> {
 		let cursor: string | undefined = fileId
 		while (cursor && !seen.has(cursor)) {
 			seen.add(cursor)
-			const file = this.catalog().get(cursor)
+			const file: StoredFile | null | undefined =
+				cursor === fileId
+					? this.catalog().get(cursor)
+					: this.catalog().header(cursor)
 			if (!file) break
 			files.push(publicMetadata(file))
 			cursor = file.parentId
@@ -1263,6 +1358,10 @@ export class FileStore extends DurableObject<Env> {
 			revisionId ?? file.revisionId,
 		)
 		if (!revision) throw new McpCallerError('File revision not found.')
+		if (revision.bytes > fileByteLimit)
+			throw new McpCallerError(
+				'This file is too large for an inline read. Use the download link in Files.',
+			)
 		const object = await this.readRevisionObject(ownerId, fileId, revision)
 		if (!object)
 			throw new Error(
@@ -1283,6 +1382,64 @@ export class FileStore extends DurableObject<Env> {
 			revisionId: revision.id,
 			content,
 		}
+	}
+	private uploads() {
+		return new ManagedUploads(
+			this.ctx.storage,
+			this.env.FILE_BLOBS,
+			this.catalog(),
+		)
+	}
+	#uploadWrite<T>(
+		{ ownerId, actorId }: Pick<UploadIdentity, 'ownerId' | 'actorId'>,
+		write: (uploads: ManagedUploads) => Promise<T>,
+	) {
+		return this.serial(() =>
+			withWriteAttribution({ actorUserId: actorId }, async () => {
+				await this.writable(ownerId)
+				return write(this.uploads())
+			}),
+		)
+	}
+	async beginUpload(input: UploadRequest) {
+		return this.#uploadWrite(input, async (uploads) => {
+			const result = await uploads.begin(input, async () => {
+				checkCatalogCapacity(this.ctx.storage.sql)
+				return (await this.availableStorage(input.ownerId)).availableBytes
+			})
+			return result.state === 'committed'
+				? { state: result.state, file: publicMetadata(result.file) }
+				: result
+		})
+	}
+	async uploadPart(ref: UploadIdentity, part: number, bytes: number) {
+		await this.writable(ref.ownerId)
+		return this.uploads().part(ref, part, bytes)
+	}
+	async acknowledgePart(
+		ref: UploadIdentity,
+		uploadId: string,
+		part: R2UploadedPart,
+	) {
+		return this.#uploadWrite(ref, (uploads) =>
+			uploads.acknowledge(ref, uploadId, part),
+		)
+	}
+	async completeUpload(input: UploadRequest) {
+		return this.#uploadWrite(input, async (uploads) => {
+			const result = await uploads.complete(input)
+			return result.state === 'committed'
+				? { state: result.state, file: publicMetadata(result.file) }
+				: result
+		})
+	}
+	async commitUpload(input: UploadRequest, nonce: string, sha256: string) {
+		return this.#uploadWrite(input, async (uploads) =>
+			publicMetadata(await uploads.commit(input, nonce, sha256)),
+		)
+	}
+	async cancelUpload(ref: UploadIdentity) {
+		return this.#uploadWrite(ref, (uploads) => uploads.cancel(ref))
 	}
 	async write(input: {
 		ownerId: OwnerId
@@ -1421,6 +1578,7 @@ export class FileStore extends DurableObject<Env> {
 					file.mediaType !== input.create.mediaType)
 			)
 				throw new Error('This file id is already in use.')
+			this.catalog().checkRevisionId(input.fileId, input.writeId)
 			const existing = this.catalog().revision(input.fileId, input.writeId)
 			if (existing) {
 				if (
@@ -1455,12 +1613,15 @@ export class FileStore extends DurableObject<Env> {
 				}
 			}
 
+			if (!input.collaborationState) checkCatalogCapacity(this.ctx.storage.sql)
 			const pending = await this.ctx.storage.list<PendingObject>({
 				prefix: 'pending:',
 			})
 			const retainedBytes = bytes + checkpointBytes
 			const pendingKey = `pending:${input.writeId}`
 			const intent = pending.get(pendingKey)
+			if (intent?.upload)
+				throw new McpCallerError('This write id belongs to another upload.')
 			if (intent) {
 				const hadCheckpoint =
 					!!intent.checkpointSha256 ||
@@ -1582,7 +1743,7 @@ export class FileStore extends DurableObject<Env> {
 					throw error
 				}
 			}
-			this.catalog().put(file)
+			if (!file.revisionId) this.catalog().putMetadata(file)
 			await upload(key, payload, file.mediaType)
 			const uploaded = await destination.get(key)
 			if (!uploaded || (await sha256Hex(await uploaded.arrayBuffer())) !== hash)
@@ -1624,7 +1785,8 @@ export class FileStore extends DurableObject<Env> {
 				revisions: [...file.revisions, revision],
 			}
 			await this.ctx.storage.transaction(async (transaction) => {
-				this.catalog().put(next)
+				this.catalog().putMetadata(next)
+				this.catalog().putRevision(next.id, revision)
 				// The original PUT may still land after a successful retry.
 				// Keep the guard even when this commit retires the pending row.
 				if (intent)
@@ -1667,6 +1829,7 @@ export class FileStore extends DurableObject<Env> {
 		parentId?: string | null
 		accessMode?: 'inherit' | 'restricted'
 		allowedIds: Array<string>
+		subtreeAccess?: EffectivePermissions
 		writableParents: Array<string>
 		canCreate: boolean
 	}) {
@@ -1676,9 +1839,8 @@ export class FileStore extends DurableObject<Env> {
 				() => fileIdSchema.parse(input.operationId),
 				'Operation ID must be a UUID.',
 			)
-			const files = await this.files()
-			const byId = new Map(files.map((file) => [file.id, file]))
-			const file = byId.get(input.fileId)
+			const catalog = this.catalog()
+			const file = catalog.header(input.fileId)
 			if (!file?.revisionId) throw new McpCallerError('File not found.')
 			const fingerprint = JSON.stringify([
 				input.action,
@@ -1699,40 +1861,29 @@ export class FileStore extends DurableObject<Env> {
 			const allowed = new Set(input.allowedIds)
 			if (!allowed.has(file.id))
 				throw new Error('This file operation is not permitted.')
-			const descendants = new Set([file.id])
-			for (let pass = 0; pass < files.length; pass++) {
-				const before = descendants.size
-				for (const item of files)
-					if (item.parentId && descendants.has(item.parentId))
-						descendants.add(item.id)
-				if (before === descendants.size) break
-			}
 			const now = new Date().toISOString()
-			const updates: Record<string, StoredFile> = {}
-			const update = (item: StoredFile) => {
-				const next = {
-					...item,
-					metadataVersion: (item.metadataVersion ?? 0) + 1,
-					lastOperationId: input.operationId,
-					lastOperationFingerprint: fingerprint,
-					updatedAt: now,
-				}
-				updates['file:' + item.id] = next
-				return next
+			const next = {
+				...file,
+				metadataVersion: (file.metadataVersion ?? 0) + 1,
+				lastOperationId: input.operationId,
+				lastOperationFingerprint: fingerprint,
+				updatedAt: now,
 			}
 			if (input.action === 'access') {
 				if (!input.accessMode) throw new Error('Choose an access policy.')
-				update(file).accessMode = input.accessMode
+				next.accessMode = input.accessMode
 			} else if (input.action === 'rename' || input.action === 'move') {
 				if (file.trashedAt)
 					throw new Error('This file is in trash. Restore it first.')
 				if (input.action === 'rename')
-					update(file).name = validateFileInput(
+					next.name = validateFileInput(
 						() => fileNameSchema.parse(input.name),
 						'File name must have between 1 and 200 characters.',
 					)
 				else {
-					const parent = input.parentId ? byId.get(input.parentId) : undefined
+					const parent = input.parentId
+						? catalog.header(input.parentId)
+						: undefined
 					if (
 						input.parentId &&
 						(!parent?.revisionId ||
@@ -1740,10 +1891,18 @@ export class FileStore extends DurableObject<Env> {
 							!isWorkspaceContainer(parent.mediaType))
 					)
 						throw new McpCallerError('Parent page or directory not found.')
-					if (input.parentId && descendants.has(input.parentId))
-						throw new Error(
-							'This file cannot move into itself or its descendants.',
-						)
+					const seen = new Set([file.id])
+					let ancestor = parent
+					while (ancestor) {
+						if (seen.has(ancestor.id))
+							throw new Error(
+								'This file cannot move into itself or its descendants.',
+							)
+						seen.add(ancestor.id)
+						ancestor = ancestor.parentId
+							? catalog.header(ancestor.parentId)
+							: undefined
+					}
 					if (file.parentId && !input.writableParents.includes(file.parentId))
 						throw new Error(
 							'This file cannot be moved out of its current parent.',
@@ -1754,7 +1913,6 @@ export class FileStore extends DurableObject<Env> {
 							: !input.canCreate
 					)
 						throw new Error('This file cannot be moved to that destination.')
-					const next = update(file)
 					if (input.parentId) next.parentId = input.parentId
 					else delete next.parentId
 				}
@@ -1763,65 +1921,109 @@ export class FileStore extends DurableObject<Env> {
 					return publicMetadata(file)
 				if (input.action === 'trash' && file.trashedAt)
 					return publicMetadata(file)
-				const affected = files.filter(
-					(item) =>
-						descendants.has(item.id) &&
-						(input.action === 'trash'
-							? !item.trashedAt
-							: item.trashBatch === file.trashBatch),
-				)
-				if (affected.some((item) => !allowed.has(item.id)))
-					throw new Error(
-						'This file contains items you cannot manage. Nothing was changed.',
-					)
-				for (const item of affected) {
-					const next = update(item)
-					if (input.action === 'trash') {
-						next.trashedAt = now
-						next.trashBatch = input.operationId
-					} else {
-						delete next.trashedAt
-						delete next.trashBatch
-					}
-				}
+				let detach = false
 				if (input.action === 'restore' && file.parentId) {
-					const parent = byId.get(file.parentId)
-					if (
-						parent &&
-						!parent.trashedAt &&
-						!input.writableParents.includes(parent.id)
-					)
+					const parent = catalog.header(file.parentId)
+					detach = !parent || !!parent.trashedAt
+					if (parent && !detach && !input.writableParents.includes(parent.id))
 						throw new Error(
 							'This file cannot be restored into its original parent.',
 						)
-					if (!parent || parent.trashedAt) {
-						if (!input.canCreate)
-							throw new Error(
-								'This file requires workspace create permission to restore at the root.',
-							)
-						delete updates['file:' + file.id]!.parentId
-					}
+					if (detach && !input.canCreate)
+						throw new Error(
+							'This file requires workspace create permission to restore at the root.',
+						)
 				}
+				const action = input.action
+				const access = input.subtreeAccess
+				const byId = new Map<string, FileTreeEntry>()
+				return this.ctx.storage.transactionSync(() => {
+					catalog.changeTrash(
+						{
+							id: file.id,
+							action,
+							batch: file.trashBatch,
+							operationId: input.operationId,
+							fingerprint,
+							now,
+						},
+						(item) => {
+							if (!access) return allowed.has(item.id)
+							// Reuse parent paths across siblings without retaining every folder in the tree.
+							if (byId.size > 256) byId.clear()
+							const cached = byId.has(item.id)
+							byId.set(item.id, item)
+							let id = item.parentId
+							while (id && !byId.has(id)) {
+								const parent = catalog.header(id)
+								if (!parent) break
+								byId.set(id, parent)
+								id = parent.parentId
+							}
+							const permitted =
+								fileTreePermission(access, byId, 'file:read', item.id) &&
+								fileTreePermission(access, byId, 'file:delete', item.id)
+							if (!cached) byId.delete(item.id)
+							return permitted
+						},
+					)
+					const updated = catalog.header(file.id)!
+					if (detach) {
+						delete updated.parentId
+						catalog.putMetadata(updated)
+					}
+					return publicMetadata(updated)
+				})
 			}
-			await this.ctx.storage.transaction(async () => {
-				for (const next of Object.values(updates)) this.catalog().put(next)
-			})
-			return publicMetadata(updates['file:' + file.id] ?? file)
+			catalog.putMetadata(next)
+			return publicMetadata(next)
 		})
 	}
 
-	async remove(ownerId: OwnerId, fileId: string) {
+	async remove(
+		ownerId: OwnerId,
+		fileId: string,
+		trashedVersion?: number,
+		cleanupSince?: number,
+	) {
 		const result = await this.serial(async () => {
 			await this.writable(ownerId)
 			const file = this.catalog().get(fileId)
 			if (!file) return { removed: false, collaboration: false }
-			if ((await this.files()).some((child) => child.parentId === fileId))
+			if (
+				cleanupSince !== undefined &&
+				(!new FileRetention(this.ctx.storage.sql).canRemove(
+					fileId,
+					cleanupSince,
+				) ||
+					(file.metadataVersion ?? 0) !== trashedVersion)
+			)
+				return { removed: false, collaboration: false }
+			if (
+				trashedVersion !== undefined &&
+				(!file.trashedAt || (file.metadataVersion ?? 0) !== trashedVersion)
+			)
+				throw new McpCallerError(
+					'This file changed or was restored. Refresh Trash before trying again.',
+				)
+			if (this.catalog().hasChildren(fileId))
 				throw new Error(
 					'This file contains other items. Remove its contents first.',
 				)
 			const pending = await this.ctx.storage.list<PendingObject>({
 				prefix: 'pending:',
 			})
+			if (
+				cleanupSince !== undefined &&
+				[...pending.values()].some((item) => item.fileId === fileId)
+			)
+				return { removed: false, collaboration: false }
+			if (
+				[...pending.values()].some(
+					(item) => item.upload && item.fileId === fileId,
+				)
+			)
+				await this.uploads().cleanup(fileId)
 			const external = this.externalObjects(ownerId, pending, fileId)
 			const settling = retriedUploadPrefix + fileId
 			let settlesAt = (await this.ctx.storage.get<number>(settling)) ?? 0
@@ -1892,7 +2094,7 @@ export class FileStore extends DurableObject<Env> {
 	private externalObjects(
 		ownerId: OwnerId,
 		pending: Map<string, PendingObject>,
-		fileId?: string,
+		fileId: string,
 	) {
 		const refs = this.catalog()
 			.externalRevisions(fileId)
@@ -1902,7 +2104,7 @@ export class FileStore extends DurableObject<Env> {
 				checkpoint: !!row.checkpoint_bytes,
 			}))
 		for (const item of pending.values())
-			if (item.storageId && (!fileId || item.fileId === fileId))
+			if (item.storageId && item.fileId === fileId)
 				refs.push({
 					key: item.key,
 					storageId: item.storageId,
@@ -1924,17 +2126,17 @@ export class FileStore extends DurableObject<Env> {
 		})
 		// Account purge must finish detached external deletes before clearing
 		// provider settings. Its owner-wide R2 sweep covers built-in objects.
-		const detached = await allStorageRows<DeletedFileBlob>(
-			this.ctx.storage,
-			deletedBlobPrefix,
-		)
+		const detached = await this.ctx.storage.list<DeletedFileBlob>({
+			prefix: deletedBlobPrefix,
+			limit: 8,
+		})
 		// A successful DELETE of an absent object says nothing about a PUT
 		// still in flight. Preserve locators and avoid issuing final receipts
 		// until the same grace period used for transfer copies has elapsed.
-		const retried = await allStorageRows<number>(
-			this.ctx.storage,
-			retriedUploadPrefix,
-		)
+		const retried = await this.ctx.storage.list<number>({
+			prefix: retriedUploadPrefix,
+			limit: 100,
+		})
 		const now = Date.now()
 		let settling = false
 		for (const [key, item] of pending) {
@@ -1952,10 +2154,49 @@ export class FileStore extends DurableObject<Env> {
 			Array.from(detached.values()).some((task) => (task.settlesAt ?? 0) > now)
 		)
 			throw new Error('File uploads may still be in progress. Retry the purge.')
-		for (const ref of this.externalObjects(ownerId, pending))
-			await this.deleteExternalObject(ownerId, ref)
-		for (const { external } of detached.values())
+		if (retried.size) await this.ctx.storage.delete([...retried.keys()])
+		if (retried.size === 100) return false
+		for (const [key, { external }] of detached) {
 			if (external) await this.deleteExternalObject(ownerId, external)
+			await this.ctx.storage.delete(key)
+		}
+		if (detached.size === 8) return false
+		for (const [key, item] of Array.from(pending).slice(0, 4)) {
+			if (item.upload)
+				await this.uploads().cancel({
+					...item.upload,
+					fileId: item.fileId,
+					writeId: item.writeId,
+				})
+			else {
+				if (item.storageId)
+					await this.deleteExternalObject(ownerId, {
+						key: item.key,
+						storageId: item.storageId,
+						checkpoint: !!item.checkpointBytes,
+					})
+				await this.ctx.storage.delete(key)
+			}
+		}
+		if (pending.size > 4) return false
+		const position = 'purge-external-after'
+		const after = await this.ctx.storage.get<RevisionCursor | null>(position)
+		if (after === null) return true
+		const page = this.catalog().externalRevisions(undefined, after, 4)
+		for (const row of page)
+			await this.deleteExternalObject(ownerId, {
+				key: blobKey(ownerId, row.file_id, row.id),
+				storageId: row.storage_id,
+				checkpoint: !!row.checkpoint_bytes,
+			})
+		const last = page.at(-1)
+		await this.ctx.storage.put(
+			position,
+			page.length === 4 && last
+				? { fileId: last.file_id, revisionId: last.id }
+				: null,
+		)
+		return page.length < 4
 	}
 	private async claimDeletedBlobs(ownerId: OwnerId, fileId?: string) {
 		const storage = this.ctx.storage
@@ -2056,41 +2297,60 @@ export class FileStore extends DurableObject<Env> {
 			)
 		return page.truncated ? page.cursor : undefined
 	}
-	private async deletePrefix(prefix: string) {
-		let cursor: string | undefined
-		do {
-			cursor = await this.deletePrefixPage(prefix, cursor)
-		} while (cursor)
+	async exportCounts(ownerId: OwnerId) {
+		await this.scope(ownerId)
+		const counts = this.catalog().exportCounts()
+		for (const item of (
+			await this.ctx.storage.list<PendingObject>({ prefix: 'pending:' })
+		).values())
+			counts.objects += item.checkpointBytes ? 2 : 1
+		return counts
 	}
-	async inventory(ownerId: OwnerId) {
+	async inventory(
+		ownerId: OwnerId,
+		options?: { after?: string | null; limit?: number; exact?: string },
+	) {
 		await this.scope(ownerId)
 		const pending = await this.ctx.storage.list<PendingObject>({
 			prefix: 'pending:',
 		})
-		return Array.from(
-			new Set([
-				...this.catalog()
-					.allRevisions()
-					.flatMap(({ fileId, revision }) => {
-						const key = blobKey(ownerId, fileId, revision.id)
-						return revision.collaborationBytes ? [key, `${key}/yjs`] : [key]
-					}),
-				...Array.from(pending.values()).flatMap((object) =>
-					object.checkpointBytes
-						? [object.key, `${object.key}/yjs`]
-						: [object.key],
-				),
-			]),
-		).sort()
+		const prefix = fileBlobPrefix(ownerId)
+		const position = options?.exact ?? options?.after
+		if (position && !position.startsWith(prefix)) return []
+		const [file = '', revision = ''] =
+			position?.slice(prefix.length).split('/') ?? []
+		const limit = options?.exact ? 1 : options?.limit
+		const keys = this.catalog()
+			.objectKeys(file, revision, limit ? limit + 1 : -1)
+			.flatMap((row) => {
+				const key = blobKey(ownerId, row.file_id, row.id)
+				return row.checkpoint ? [key, key + '/yjs'] : [key]
+			})
+		for (const object of pending.values()) {
+			keys.push(object.key)
+			if (object.checkpointBytes) keys.push(object.key + '/yjs')
+		}
+		return [...new Set(keys)]
+			.sort()
+			.filter((key) =>
+				options?.exact ? key === options.exact : !position || key > position,
+			)
+			.slice(0, limit)
 	}
-	async exportMetadata(ownerId: OwnerId) {
+	async exportMetadata(
+		ownerId: OwnerId,
+		page?: { after: string; limit: number },
+	) {
 		await this.scope(ownerId)
-		const history = this.catalog().allRevisions()
-		const files = (await this.files()).map((file) => ({
+		const after = page?.after ?? ''
+		const headers = this.catalog().all(after, page?.limit)
+		const history = this.catalog().exportHistory(
+			after,
+			headers.at(-1)?.id ?? after,
+		)
+		const files = headers.map((file) => ({
 			...publicMetadata(file),
-			revisions: history
-				.filter((row) => row.fileId === file.id)
-				.map((row) => row.revision),
+			revisions: history.get(file.id) ?? [],
 		}))
 		const collaboration = await Promise.all(
 			files
@@ -2109,11 +2369,13 @@ export class FileStore extends DurableObject<Env> {
 					),
 				),
 		)
-		const publicLinks = Array.from(
-			await this.ctx.storage.list<
-				string | { hash: string; sealedToken: string }
-			>({ prefix: 'public:' }),
-		)
+		const publicLinks: Array<[string, StoredPublicLink]> = []
+		for (let offset = 0; offset < files.length; offset += 128) {
+			const keys = files
+				.slice(offset, offset + 128)
+				.map((file) => 'public:' + file.id)
+			publicLinks.push(...(await this.ctx.storage.get<StoredPublicLink>(keys)))
+		}
 		const storage = await this.storageStatus(ownerId)
 		return {
 			files,
@@ -2138,6 +2400,33 @@ export class FileStore extends DurableObject<Env> {
 			await store.delete(`${fileBlobPrefix(ownerId)}connection-check/${id}`)
 			await this.ctx.storage.delete([key, `provider-probe-config:${id}`])
 		}
+	}
+	private async runRetention(ownerId: OwnerId) {
+		const storage = this.ctx.storage
+		const retention = new FileRetention(storage.sql)
+		if (!retention.policy() && !retention.pending().length) return
+		const pass = await this.serial(async () => {
+			if (await storage.get('purging')) return
+			if (
+				(await storage.get('transfer-fence')) ||
+				(await this.migration().status())?.state === 'running'
+			) {
+				await scheduleFileAlarm(storage, Date.now() + 60_000)
+				return
+			}
+			return storage.transaction(async (tx) => {
+				const result = retention.advance()
+				if (result) await scheduleFileAlarm(tx, result.next)
+				if (retention.pending().length) await scheduleFileAlarm(tx)
+				return result
+			})
+		})
+		// R2 and room cleanup can run outside the lock. The immutable revision
+		// tombstones and the transfer fence prevent key reuse during retries.
+		await retention.deleteBlobs(ownerId, this.env.FILE_BLOBS)
+		if (pass)
+			for (const item of pass.trash)
+				await this.remove(ownerId, item.id, item.version, pass.enabledAt)
 	}
 	async alarm() {
 		const owner = await this.ctx.storage.get<OwnerId>('owner')
@@ -2169,7 +2458,19 @@ export class FileStore extends DurableObject<Env> {
 			await scheduleFileAlarm(this.ctx.storage)
 		}
 		await this.catalog().initialize()
+		try {
+			await this.serial(() => this.uploads().cleanup())
+		} catch (error) {
+			reportConsumerWarning('file-store-upload-cleanup-failed', { error })
+			await scheduleFileAlarm(this.ctx.storage, Date.now() + 60_000)
+		}
 		await this.migration().alarm(owner)
+		try {
+			await this.runRetention(owner)
+		} catch (error) {
+			reportConsumerWarning('file-store-retention-failed', { error })
+			await scheduleFileAlarm(this.ctx.storage, Date.now() + 60_000)
+		}
 		const pending = await this.ctx.storage.list<boolean>({
 			prefix: 'delete-room:',
 		})
@@ -2193,43 +2494,45 @@ export class FileStore extends DurableObject<Env> {
 			}
 		}
 	}
-	async purge(ownerId: OwnerId) {
+	async purge(ownerId: OwnerId, paged = false) {
+		// Older callers expect the original one-call contract. Account deletion
+		// drains bounded pages and can resume after a timeout or a provider error.
+		do {
+			if (await this.purgePage(ownerId)) return { purged: true }
+		} while (!paged)
+		return { purged: false }
+	}
+	private async purgePage(ownerId: OwnerId) {
 		await this.serial(async () => {
-			await this.writable(ownerId)
+			await this.writable(ownerId, true)
 			await this.ctx.storage.put('purging', true)
 		})
-		const rooms = await this.ctx.storage.list<boolean>({ prefix: 'room:' })
-		const pending = await this.ctx.storage.list<boolean>({
-			prefix: 'delete-room:',
-		})
-		const ids = new Set([
-			...(await this.files()).map((file) => file.id),
-			...Array.from(rooms.keys(), (key) => key.slice(5)),
-			...Array.from(pending.keys(), (key) => key.slice('delete-room:'.length)),
-		])
-		// Keep the recovery index until every room has been purged. Never hold the
-		// catalog lock while a room may still be awaiting its catalog checkpoint.
-		for (const fileId of ids)
-			await withDeadline(
-				{
-					label: 'file_room.purge',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() => fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId),
-			)
+		// A room may still be awaiting its catalog checkpoint. Never wait on
+		// that room while holding the catalog lock.
+		if (
+			!(await purgeRoomPage(
+				this.env,
+				ownerId,
+				this.ctx.storage,
+				this.catalog(),
+			))
+		)
+			return false
 		return this.serial(async () => {
-			await this.writable(ownerId)
+			await this.writable(ownerId, true)
 			// An out-of-gate delete still owns its marker and provider config.
 			// Never clear them or allow a late receipt to recreate purged state.
 			if (this.activeCleanupKeys.size)
 				throw new Error('File deletion is still in progress. Retry the purge.')
 			await this.migration().purge(ownerId)
-			await this.deleteExternalObjects(ownerId)
-			await this.deletePrefix(fileBlobPrefix(ownerId))
+			if (!(await this.deleteExternalObjects(ownerId))) return false
+			// R2 lists are strongly consistent. Removing the first page makes
+			// the next page recoverable without a separately persisted cursor.
+			if (await this.deletePrefixPage(fileBlobPrefix(ownerId))) return false
 			await this.ctx.storage.deleteAll()
 			this.catalogIndex = undefined
 			this.storageMigration = undefined
-			return { purged: true }
+			return true
 		})
 	}
 }

@@ -148,7 +148,7 @@ control-kody applies only to real app routes.
 `packages/worker/src/files/` adds the org-owned `FileStore` DO: catalog,
 revision manifests, upload intents, deleted-id tombstones and quota decisions.
 Immutable content lives in `FILE_BLOBS` R2 by default or a configured external
-R2 / S3 bucket. `/@org/-/files`, `fileList`, `fileGet`, `fileCreate`,
+S3-compatible bucket. `/@org/-/files`, `fileList`, `fileGet`, `fileCreate`,
 `fileWrite`, `pagePatch`, `fileDelete` and `/v1/files` share one authorization
 service. `fileTreeAccess` intersects restrictions down the ancestry (missing
 file or parent is not-found; denials carry the authorizer's error); file grants
@@ -157,15 +157,45 @@ blocks (text, numbered lists, callouts, Mermaid, collapse, contents, links,
 tables, file embeds), edited by stable block ID with
 [`pagePatch`](../../guides/open-api.md#edit-a-files-page-pagepatch).
 
-- **Bounds:** 64 files per org, 64 KiB text per revision, 16 MiB per binary
-  revision. Included-storage bytes (external not counted) are checked against
-  the workspace override, then the Admin → Organizations default, then
-  `FILES_INCLUDED_BYTES`. Zero blocks new included writes; reads, exports and
-  deletion stay available. A connected bucket gets new revisions only.
-  [Storage settings](../../../packages/worker/src/files/storage-settings.ts)
-  need a current owner with `file:manage_access` and Files enabled.
+- **Catalog and quota.** The file list reads 100 headers at a time plus
+  ancestors, with an opaque cursor bound to the workspace and filters. Directory
+  pages sort by name. The signed-in and public readers check permissions on
+  every page. Folder queries use a parent and trash index. Filename searches of
+  at least three characters use an FTS5 trigram index to find rare matches.
+  Common and shorter terms use the recent index. The visibility and permission
+  checks apply to both paths. Older catalogs import in transactions of 32 files.
+  SQLite triggers maintain totals for Kody storage, including Trash, older
+  revisions and live editing checkpoints. Upload reservations also count at
+  admission. Transfers count once at cutover. External bytes do not use the
+  workspace allowance.
+  [The allowance](../../../packages/worker/src/files/quota.ts) starts with the
+  Admin → Organizations default or `FILES_INCLUDED_BYTES`. A custom workspace
+  override wins. A zero allowance blocks new writes to Kody storage and leaves
+  reads, exports and deletion available.
   [Used bytes require workspace-wide `file:read`](../../../packages/worker/src/files/service.node.test.ts).
   With only individual file access, the meter returns `usedBytes: null`.
+- **Cloudflare limits.** File contents go to object storage. The
+  [catalog guard](../../../packages/worker/src/files/operation-limits.ts) stops
+  new files and versions once the metadata database reaches 8 GB, leaving room
+  for cleanup and exports below the
+  [10 GB per-object limit](https://developers.cloudflare.com/durable-objects/platform/limits/).
+  A storage purchase only adds room for file contents. Automated reads,
+  automated writes and public link checks each allow a burst of 25,000 per
+  workspace. Reads and public link checks each recover 1,250 per hour. Writes
+  recover 100 per hour. These limits don't count signed-in browser uploads.
+- **Upload bounds.** The browser streams Kody uploads in 8 MiB parts, up to 5 GB
+  per file. The authenticated request worker sends each part to R2. The store
+  tracks the reservation, acknowledged parts and a 24-hour expiry. The request
+  worker checks the completed object's size and digest before committing the
+  revision. Inline editable text stays at 64 KiB, and inline binary writes and
+  uploads to connected storage stay at 16 MiB.
+- **Storage settings.** A current workspace owner with `file:manage_access` can
+  [connect a bucket or turn on cleanup](../../../packages/worker/src/files/storage-settings.ts).
+  The default is to keep history and Trash. With cleanup on, an alarm retires
+  eligible old versions and trashed files in batches after at least 30 days.
+  External storage and earlier HTML versions are excluded.
+  [Paid storage](./entitlements.md#file-storage) adds space to the workspace
+  independently of members and monthly usage caps.
 - **Writes** carry a unique id and expected base revision: same id and content
   returns the original revision, conflicting bases return both, deleted ids
   never reuse. Upload intents reserve capacity before R2 writes so interrupted

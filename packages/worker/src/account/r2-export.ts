@@ -393,6 +393,7 @@ async function findNextRef(input: {
 				break
 			}
 			case 'file_blob': {
+				const after = cursor.state.startAfter
 				const keys = input.env.FILE_STORE
 					? await withDeadline(
 							{
@@ -400,10 +401,12 @@ async function findNextRef(input: {
 								timeoutMs: outboundTimeoutMs.durableObject,
 							},
 							() =>
-								fileStoreRpc(input.env, input.userId).inventory(input.userId),
+								fileStoreRpc(input.env, input.userId).inventory(input.userId, {
+									after,
+									limit: 1,
+								}),
 						)
 					: []
-				const after = cursor.state.startAfter
 				const key = keys.find((key) => after === null || key > after)
 				cursor = key
 					? {
@@ -536,7 +539,10 @@ async function resolveCurrentRef(input: {
 					label: 'file_store.inventory',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
+				() =>
+					fileStoreRpc(input.env, input.userId).inventory(input.userId, {
+						exact: input.ref.key,
+					}),
 			)
 			return keys.includes(input.ref.key) ? input.ref : null
 		}
@@ -811,9 +817,10 @@ export async function countAccountR2ObjectRefs(input: {
 							label: 'file_store.inventory',
 							timeoutMs: outboundTimeoutMs.durableObject,
 						},
-						() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
+						() =>
+							fileStoreRpc(input.env, input.userId).exportCounts(input.userId),
 					)
-				).length
+				).objects
 			: 0) +
 		emailBlobs +
 		chatMedia +

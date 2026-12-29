@@ -25,7 +25,7 @@ test.beforeAll(async () => {
 					builder.onResolve(
 						{
 							filter:
-								/^(?:@tanstack\/react-router|@tanstack\/react-query|#start\/server\/files)$/,
+								/^(?:@tanstack\/react-router|@tanstack\/react-query|#start\/server\/(?:files|file-uploads)|\.\.\/pages\/lazy-file-storage-settings\.tsx)$/,
 						},
 						(args) => ({ path: args.path, namespace: 'stub' }),
 					)
@@ -35,7 +35,11 @@ test.beforeAll(async () => {
 							? `export function useRouter(){return{invalidate:async()=>{}}}export function useRouterState(){}export function createLink(component){return component}`
 							: args.path.includes('react-query')
 								? `export function useQueryClient(){return{cancelQueries:async()=>{},invalidateQueries:async()=>{}}}`
-								: `export async function saveFile({data,signal,fetch}){return (await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})).json()}`,
+								: args.path.includes('file-storage-settings')
+									? 'export function FileStorageSettings(){return null}'
+									: args.path.includes('file-uploads')
+										? `export async function changeFileUpload({data}){return data.action==='begin'?{state:'upload',parts:[]}:{state:'committed',file:{}}}`
+										: `export async function saveFile({data,signal,fetch}){return (await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})).json()}`,
 					}))
 				},
 			},
@@ -146,13 +150,18 @@ test('queue limits concurrency and canceling a queued file avoids sending it', a
 	).toHaveCount(2)
 	expect(sent).not.toContain('c.txt')
 })
-test('a text file over the limit says what happened and what to do, and is not sent', async ({
+test('large text uploads as the original bytes while small text stays editable', async ({
 	page,
 }) => {
 	const sent: Array<string> = []
 	await page.route('https://uploads.test/api/upload', async (route) => {
 		sent.push(route.request().postDataJSON().input.name)
 		await route.fulfill({ json: { ok: true } })
+	})
+	const parts: Array<number> = []
+	await page.route('https://uploads.test/file-uploads/**', async (route) => {
+		parts.push(route.request().postDataBuffer()!.length)
+		await route.fulfill({ status: 204 })
 	})
 	await page.goto('https://uploads.test/')
 	await page.getByLabel('Choose files').setInputFiles([
@@ -164,16 +173,10 @@ test('a text file over the limit says what happened and what to do, and is not s
 		{ name: 'small.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') },
 	])
 	await expect(
-		page.getByText(
-			'Text files can be at most 64 KiB, and this one is 69 KiB. Split it into smaller files, or zip it to upload it whole.',
-			{ exact: true },
-		),
-	).toBeVisible()
-	await expect(
 		page.getByRole('link', { name: 'Open', exact: true }),
-	).toHaveCount(1)
+	).toHaveCount(2)
 	expect(sent).toEqual(['small.txt'])
-	// Sending the same file again cannot work.
+	expect(parts).toEqual([70_000])
 	await expect(
 		page.getByRole('button', { name: 'Retry', exact: true }),
 	).toHaveCount(0)
@@ -197,23 +200,17 @@ test('a failed upload says why in plain words and can be cleared', async ({
 	await page.getByLabel('Choose files').setInputFiles([
 		{ name: 'offline.txt', mimeType: 'text/plain', buffer: Buffer.from('a') },
 		{ name: 'full.txt', mimeType: 'text/plain', buffer: Buffer.from('b') },
-		{
-			name: 'huge.bin',
-			mimeType: 'application/octet-stream',
-			buffer: Buffer.alloc(16 * 1024 * 1024 + 1),
-		},
 	])
 	const uploads = page.getByRole('region', { name: 'Uploads', exact: true })
-	await expect(uploads.getByText('3 uploads failed')).toBeVisible()
+	await expect(uploads.getByText('2 uploads failed')).toBeVisible()
 	await expect(uploads).toContainText(
 		'Could not upload. Check your connection and try again.',
 	)
 	await expect(uploads).not.toContainText('Failed to fetch')
 	await expect(uploads).toContainText(
-		'This workspace has reached its included file storage limit.',
+		'There isn’t enough space to save this file.',
 	)
-	await expect(uploads).toContainText('Files can be at most 16 MiB.')
-	// The oversized file cannot be retried, so Clear is its way out.
+	await expect(uploads).toContainText('Ask a workspace owner for more space.')
 	await expect(uploads.getByRole('button', { name: 'Retry' })).toHaveCount(2)
 	await uploads.getByRole('button', { name: 'Clear', exact: true }).click()
 	await expect(uploads).not.toBeVisible()

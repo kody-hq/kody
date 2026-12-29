@@ -732,27 +732,23 @@ const commandHelpTree: Array<CommandHelpNode> = [
 	},
 	{
 		name: 'billing',
-		summary: 'Get a checkout link a person opens to pay',
+		summary: 'Get a link to workspace billing',
 		usage: ['kody billing <command> [flags]'],
 		subcommands: [
 			{
 				name: 'checkout-link',
-				summary: 'Print a kody.codes link that starts Pro checkout',
+				summary: 'Check availability of Pro checkout',
 				usage: [
 					'kody billing checkout-link [--org <slug>] [--interval month|year] [--promo-code <code>] [--json]',
 				],
 				notes: [
-					'Prints a link, not a payment page. Whoever opens it signs in, needs to be an owner or billing admin of the org, and pays on Stripe. Nothing is charged until they finish.',
-					'To use a promo code, start checkout from the organization billing page.',
-					'When checkout does not apply (the org already has a paid plan, or you cannot manage its billing), prints the reason and exits 1. For an org with a paid plan, use `kody billing manage-link`.',
+					'New plan purchases are closed. If checkout is unavailable, the command prints the reason and exits 1.',
+					'Use `kody billing manage-link` to manage an existing subscription. For extra file space, owners can check Storage settings in Files.',
 				],
 				flags: [
 					orgFlag,
 					['--interval month|year', 'Billing interval (default month)'],
-					[
-						'--promo-code <code>',
-						'Legacy option. The code is left out with a note and the link still works',
-					],
+					['--promo-code <code>', 'Legacy option. No promo code is applied'],
 					jsonFlag,
 				],
 			},
@@ -761,7 +757,7 @@ const commandHelpTree: Array<CommandHelpNode> = [
 				summary: "Print the link to an org's billing page",
 				usage: ['kody billing manage-link [--org <slug>] [--json]'],
 				notes: [
-					'For an org that already has a paid plan: the person changes or cancels it on that page, including switching from an older plan to current Pro. It starts no checkout and applies no promo.',
+					'Open the link to manage an existing subscription. Only a workspace owner can change file storage.',
 					"When you cannot manage the org's billing, prints the reason and exits 1.",
 				],
 				flags: [orgFlag, jsonFlag],

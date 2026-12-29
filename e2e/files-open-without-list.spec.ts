@@ -164,3 +164,65 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(row('echo')).toBeVisible()
 	await settled()
 })
+
+test('opening an older file keeps its neighbors and search reaches past the first 100', async ({
+	page,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(120_000)
+	const username = `older-files-${randomUUID().slice(0, 8)}`
+	const owner = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await using mcp = await connectAppMcpClient(baseURL!, owner)
+	const documents = Array.from({ length: 103 }, (_, index) => ({
+		file_id: randomUUID(),
+		name: `Invoice ${String(index).padStart(3, '0')}.md`,
+	}))
+	for (let start = 0; start < documents.length; start += 16) {
+		const result = await mcp.client.callTool({
+			name: 'execute',
+			arguments: {
+				code: `import { kody } from 'kody:runtime'
+					export default async function main(input) {
+						for (const doc of input.documents)
+							await kody.fileCreate({ ...doc, write_id: crypto.randomUUID(), content:'Payment for '+doc.name })
+					}`,
+				params: { documents: documents.slice(start, start + 16) },
+			},
+		})
+		expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+	}
+	await login({ ...owner, mode: 'login' })
+	await page.goto(`/@${username}/-/files?file=${documents.at(-1)!.file_id}`)
+	await waitForClientHydration(page)
+	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
+	const invoice = (index: number) =>
+		explorer.getByRole('link', { name: documents[index]!.name, exact: true })
+	const search = page.getByRole('searchbox', { name: 'Find pages and files' })
+	await expect(invoice(3)).toBeVisible()
+	await expect(invoice(0)).toHaveCount(0)
+	await search.fill('Invoice 000')
+	await expect(invoice(0)).toBeVisible()
+	await search.clear()
+	await expect(invoice(0)).toHaveCount(0)
+	const more = page.getByRole('button', {
+		name: 'Load more files',
+		exact: true,
+	})
+	await more.click()
+	await invoice(0).click()
+	await expect(
+		page.getByText('Payment for Invoice 000.md', { exact: true }),
+	).toBeVisible()
+	await expect(invoice(1)).toBeVisible()
+	await expect(more).toHaveCount(0)
+	await invoice(1).click()
+	await expect(
+		page.getByText('Payment for Invoice 001.md', { exact: true }),
+	).toBeVisible()
+	await expect(invoice(0)).toBeVisible()
+})

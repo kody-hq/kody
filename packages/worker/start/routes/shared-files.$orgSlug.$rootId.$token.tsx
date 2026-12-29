@@ -32,7 +32,6 @@ import {
 	HtmlPreview,
 	readHtmlPreviewAsset,
 } from '../pages/file-viewers/html-file-viewer.tsx'
-import { resolveFolderPreviewFile } from '#universal/html-preview.ts'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
@@ -61,10 +60,11 @@ function searchUuid(value: unknown) {
 }
 function wellFormedLink(
 	params: { rootId: string; token: string },
-	deps: { item?: string; sessionId?: string },
+	deps: { item?: string; sessionId?: string; cursor?: string },
 ) {
 	return (
 		deps.item !== damagedId &&
+		deps.cursor !== damagedId &&
 		deps.sessionId !== damagedId &&
 		fileIdSchema.safeParse(params.rootId).success &&
 		(/^[a-f0-9]{64}$/.test(params.token) ||
@@ -80,14 +80,29 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	staleTime: 0,
 	validateSearch: (
 		search: Record<string, unknown>,
-	): { item?: string; use?: boolean; session?: string; invite?: boolean } => ({
+	): {
+		item?: string
+		use?: boolean
+		session?: string
+		invite?: boolean
+		cursor?: string
+	} => ({
 		item: searchUuid(search.item),
+		cursor:
+			search.cursor === undefined
+				? undefined
+				: typeof search.cursor === 'string' &&
+					  search.cursor.length > 0 &&
+					  search.cursor.length <= 2048
+					? search.cursor
+					: damagedId,
 		use: search.use === undefined ? undefined : Boolean(search.use),
 		session: searchUuid(search.session),
 		invite: search.invite === undefined ? undefined : Boolean(search.invite),
 	}),
 	loaderDeps: ({ search }) => ({
 		item: search.item,
+		cursor: search.cursor,
 		sessionId: search.session,
 		invite: search.invite,
 	}),
@@ -98,6 +113,7 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 					data: {
 						...params,
 						itemId: deps.item,
+						cursor: deps.cursor,
 						sessionId: deps.sessionId,
 						invite: deps.invite,
 					},
@@ -145,6 +161,8 @@ function SharedFile() {
 			scope={params}
 			file={result.file}
 			files={result.files}
+			paged={Boolean(search.cursor)}
+			nextCursor={result.nextCursor}
 			openUse={search.use}
 		>
 			{result.file.mediaType === workspacePageMediaType && (
@@ -464,7 +482,7 @@ function PublicPreview({
 				</Suspense>
 			</div>
 		)
-	if (file.mediaType === 'text/html') {
+	if (file.encoding !== 'base64' && file.mediaType === 'text/html') {
 		const metadata = result.files.find((item) => item.id === file.id)
 		return (
 			<HtmlPreview
@@ -473,21 +491,18 @@ function PublicPreview({
 				content={file.content}
 				inline={depth > 0}
 				fill={depth === 0}
-				resolveAsset={async (path) => {
-					if (!metadata) return null
-					const target = resolveFolderPreviewFile(
-						result.files,
-						metadata.parentId,
-						path,
-					)
-					return target
-						? readHtmlPreviewAsset(`${assetBase}/${target.id}`, 'omit')
+				resolveAsset={async (path) =>
+					metadata?.parentId
+						? readHtmlPreviewAsset(
+								`${src}?relative=${encodeURIComponent(path)}`,
+								'omit',
+							)
 						: null
-				}}
+				}
 			/>
 		)
 	}
-	if (file.mediaType === 'text/csv')
+	if (file.encoding !== 'base64' && file.mediaType === 'text/csv')
 		return depth ? (
 			<CsvPreview content={file.content} />
 		) : (
@@ -501,7 +516,7 @@ function PublicPreview({
 				<CsvPreview content={file.content} />
 			</div>
 		)
-	if (file.mediaType === 'text/markdown')
+	if (file.encoding !== 'base64' && file.mediaType === 'text/markdown')
 		return (
 			<article
 				css={{

@@ -27,14 +27,16 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
-Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
-carries the limits Pro had, every other plan is floored at Free, and
+Under
+[the current purchase controls](../decisions/0112-free-plan-closes-purchases.md),
+Free carries the limits Pro had, every other plan is floored at Free, and
 [the purchase gate](../../../packages/worker/src/billing/paid-purchases.ts)
 closes checkout, plan changes, transfers, top-ups and new auto-refill charges.
 The billing portal, cancellation, refunds and webhooks serve existing
 subscriptions.
 [Tests](../../../packages/worker/src/billing/paid-purchases.node.test.ts) cover
 the closed gate. Shared test setup opens it for the retained purchase flows.
+[File storage](#file-storage) has a separate switch that defaults to off.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):
@@ -127,6 +129,75 @@ so Stripe retries.
 Credit stacks from the latest of now, existing referral expiry, and the org's
 paid period end. No referrer cap. Stored in
 `orgs.referral_standard_credit_expires_at`.
+
+## File storage
+
+[Files](../../../packages/worker/src/files/quota.ts) measures retained bytes.
+The default is 10 GB per workspace regardless of member count. This allowance
+doesn't reset each month. It is separate from the
+[application data limit](#d1-payload-storage-bytes--usermeter-authority), which
+is 100 GiB on the current Free plan. Buying file space changes neither that
+limit nor any of the [monthly safety caps](#monthly-safety-caps). The default
+plus active paid storage applies unless an admin sets a workspace limit. An
+override replaces the whole allowance. An override or a zero default blocks new
+purchases.
+
+Only the [local simulator](../environment-variables.md) enables storage sales.
+The planned monthly usage allowance is $10 for new organizations and $15 for
+existing ones. Included credits renew each month without rolling over. Usage
+draws on them before prepaid credits. Buying space leaves both balances and
+auto-refill settings alone. Before opening sales, decide which Files costs count
+toward tracked usage so customers never pay twice for the same stored bytes.
+
+With sales enabled, a signed-in owner can add up to 100 units of 100 GB each, or
+10 TB. Files uses decimal bytes.
+[Checkout](../../../packages/worker/src/billing/file-storage.ts) creates a
+dedicated Stripe customer and subscription for the workspace. Both the session
+and the subscription use `kody.files.org_id`. Separate prices and metadata keep
+storage out of plan cancellations, refunds and credit grants. The
+`file_storage_billing` row holds the current checkout, customer, subscription,
+price, quantity and paid period. Changing plans or adding members leaves it
+alone.
+
+[Reconciliation](../../../packages/worker/src/billing/file-storage-plan.ts)
+checks the live Stripe session and subscription on return and on webhook
+delivery. A redirect alone never grants space. New space requires a paid
+invoice.
+[Stripe can wait about an hour to finalize renewal invoices](https://docs.stripe.com/invoicing/integration/automatic-advancement-collection).
+While a verified automatic renewal awaits its first payment attempt, the
+existing quantity can continue for up to two hours after the previous paid
+period. Replays can't extend that window. A failed charge ends it. A new
+checkout invalidates the previous link. Concurrent changes use a version check.
+For an existing subscription, a five-minute quote binds the workspace, owner,
+quantity, subscription, amount and proration date. Kody checks the preview again
+before changing the quantity. A decline keeps the previous allowance.
+
+Removing the last unit stops renewal. Owners can resume before the paid period
+ends while sales are enabled. When sales are off, owners can still update a
+card, reduce a bill or stop renewal. Billing also supports reductions if Files
+is off or a bucket is connected. After a reduction, files over the limit remain
+available to read, download and delete. Workspace deletion closes open checkouts
+and cancels storage. Hard account deletion applies the usual unused-time refund
+checks to the separate customer. See
+[Stripe setup](../environment-variables.md#stripe-billing).
+
+For cost planning, use
+[R2 Standard pricing](https://developers.cloudflare.com/r2/pricing/). At the
+announced $0.0185 per GB-month rate, a full 100 GB add-on costs $1.85 per month
+to store. The $10 monthly price leaves $8.15 before requests, compute, payment
+fees and support. Filling it with twenty 5 GB uploads uses 11,940 part writes
+plus 40 multipart starts and completions, about
+$0.054 in Class A operations at
+list price. A full 10 GB free workspace costs $0.185
+per month for bytes at that rate. Count all workspaces, including those owned by
+the same person, when estimating the cost of free storage. Many small files and
+repeated edits cost more per GB. Check the actual account rate and operation
+counts before changing prices.
+
+Track storage after downgrades separately. Trash, retained versions and files
+above the new allowance still incur costs. Cancellation doesn't delete files or
+start automatic cleanup. An override changes the limit without changing Stripe
+charges.
 
 ## Prepaid credits
 

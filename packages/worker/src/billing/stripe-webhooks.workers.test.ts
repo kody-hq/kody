@@ -1,10 +1,16 @@
-import { env } from 'cloudflare:test'
+import { env, applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
 import { createBillingLinkReference } from './billing-config.ts'
+import { readFileStorageQuota } from '#worker/files/quota.ts'
 import { buildStripeWebhookSignatureHeader } from './stripe-webhook-signature.ts'
 import { handleStripeWebhookRequest } from './stripe-webhooks.ts'
-import { readCreditWallet } from './credit-wallet.ts'
+import {
+	applyCreditPayment,
+	listCreditLedgerEntries,
+	readCreditWallet,
+	updateCreditWalletSettings,
+} from './credit-wallet.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { ensureNotificationTestSchema } from '#worker/test-support/notification-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -993,3 +999,147 @@ test('only one overlapping delivery reaches the provider and an abandoned delive
 	expect(fetchStub).toHaveBeenCalledTimes(2)
 	expect((await deliver(abandoned)).body.duplicate).toBe(true)
 })
+
+test.each(['free', 'pro'] as const)(
+	'storage webhooks leave a %s workspace’s plan and prepaid usage alone, even on replay or late delivery',
+	async (plan) => {
+		await ensureOrgsTestSchema(env.APP_DB)
+		const user = await seedUser({
+			email: `files-${crypto.randomUUID()}@example.com`,
+			stripePlan: plan === 'pro' ? 'pro' : null,
+			stripeCustomerId: plan === 'pro' ? 'cus_plan' : null,
+		})
+		await applyD1Migrations(
+			env.APP_DB,
+			(
+				env as Env & { TEST_MIGRATIONS: Array<D1Migration> }
+			).TEST_MIGRATIONS.filter(
+				(migration) => migration.name === '0293-file-storage-quotas.sql',
+			),
+		)
+		const orgId = ownerIdFromStored(user.stableUserId)
+		const account = { db: env.APP_DB, userId: orgId }
+		if (plan === 'pro') {
+			await applyCreditPayment({
+				...account,
+				kind: 'top_up',
+				amountCents: 2_000,
+				stripeReference: 'cs_prepaid',
+				paymentMethodId: 'pm_usage',
+				now,
+			})
+			await updateCreditWalletSettings({
+				...account,
+				autoRefill: {
+					enabled: true,
+					thresholdCents: 500,
+					amountCents: 1_000,
+					monthlyCapCents: 5_000,
+				},
+				notify: { autoRefilled: true, monthlyCap: true, lowBalance: true },
+				now,
+			})
+		}
+		const readUsageBilling = async () => ({
+			plan: await readUserBilling(user.id),
+			wallet: await readCreditWallet(env.APP_DB, orgId),
+			ledger: await listCreditLedgerEntries({ ...account, limit: 10 }),
+		})
+		const before = await readUsageBilling()
+		expect(before.wallet.balanceMicroUsd).toBe(plan === 'pro' ? 20_000_000 : 0)
+		const allowance = async () =>
+			(await readFileStorageQuota(env.APP_DB, 10_000_000_000, orgId))
+				.includedBytes
+		const metadata = { 'kody.files.org_id': orgId }
+		const checkout = {
+			id: `cs_files_${plan}`,
+			customer: `cus_files_${plan}`,
+			subscription: `sub_files_${plan}`,
+			metadata,
+			status: 'complete',
+			payment_status: 'paid',
+			client_reference_id: await createBillingLinkReference(
+				env,
+				'storage:' + orgId,
+			),
+		}
+		await env.APP_DB.prepare(
+			`INSERT INTO file_storage_billing(org_id,checkout_id,price_id,interval,packs,status,version)
+		VALUES (?,?,'price_files','month',1,'checkout','v1')`,
+		)
+			.bind(orgId, checkout.id)
+			.run()
+		let status = 'active'
+		using fetchStub = stubFetch((url) => {
+			const path = new URL(url).pathname
+			if (path === `/v1/checkout/sessions/${checkout.id}`)
+				return jsonResponse(checkout)
+			if (path === `/v1/subscriptions/${checkout.subscription}`)
+				return jsonResponse({
+					id: checkout.subscription,
+					customer: checkout.customer,
+					metadata,
+					status,
+					latest_invoice: { status: 'paid' },
+					currency: 'usd',
+					cancel_at: null,
+					collection_method: 'charge_automatically',
+					items: {
+						data: [
+							{
+								id: 'si_files',
+								quantity: 1,
+								current_period_end: Math.floor(Date.now() / 1000) + 86400,
+								price: {
+									id: 'price_files',
+									unit_amount: 1000,
+									recurring: { interval: 'month', interval_count: 1 },
+								},
+							},
+						],
+					},
+				})
+			throw new Error('Unexpected Stripe request ' + path)
+		})
+		const event = {
+			id: `evt_files_${plan}`,
+			type: 'checkout.session.completed',
+			data: { object: { id: checkout.id, metadata } },
+		}
+		expect((await deliver(event, 'wrong-secret')).status).toBe(400)
+		expect(fetchStub).not.toHaveBeenCalled()
+		expect(await allowance()).toBe(10_000_000_000)
+		expect((await deliver(event)).status).toBe(200)
+		expect(await allowance()).toBe(110_000_000_000)
+		expect((await deliver(event)).body).toEqual({ ok: true, duplicate: true })
+		expect(fetchStub).toHaveBeenCalledTimes(2)
+		expect(await readUsageBilling()).toEqual(before)
+		status = 'past_due'
+		expect(
+			(
+				await deliver({
+					id: `evt_storage_failed_${plan}`,
+					type: 'invoice.payment_failed',
+					data: {
+						object: { id: `in_files_${plan}`, customer: checkout.customer },
+					},
+				})
+			).status,
+		).toBe(200)
+		expect(await allowance()).toBe(10_000_000_000)
+		status = 'canceled'
+		expect(
+			(
+				await deliver({
+					id: `evt_storage_late_${plan}`,
+					type: 'customer.subscription.updated',
+					data: {
+						object: { id: checkout.subscription, status: 'active', metadata },
+					},
+				})
+			).status,
+		).toBe(200)
+		expect(await allowance()).toBe(10_000_000_000)
+		expect(await readUsageBilling()).toEqual(before)
+	},
+)

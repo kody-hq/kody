@@ -51,6 +51,7 @@ export async function fileAssetHttp({
 					request.method === 'HEAD',
 					request.headers.get('If-None-Match'),
 					request.headers.get('If-Range'),
+					url.searchParams.get('relative'),
 				)
 				const type = detectFileMediaType(file.name, file.mediaType)
 

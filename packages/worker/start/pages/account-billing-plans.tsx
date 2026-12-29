@@ -140,12 +140,11 @@ export function renderAccountBillingPlans(input: {
 	} = input
 	const retired = isRetiredPaidSubscription(billing)
 	const { personal, seats } = billing.org
-	// Nothing is sold once Kody is free, so an org on Free sees only its own
-	// plan. A subscriber keeps the Pro card until their plan is migrated.
-	const tiers =
-		billing.purchasablePlans.length === 0 && billing.effectivePlan === 'free'
-			? planTiers.filter((tier) => tier.id === 'free')
-			: planTiers
+	// Free already has a summary and usage link. Existing subscribers
+	// still need the details of their current plan.
+	if (billing.purchasablePlans.length === 0 && billing.effectivePlan === 'free')
+		return null
+	const tiers = planTiers
 	return (
 		<AccountManagementPanel title="Plans">
 			<div

@@ -1,3 +1,4 @@
+import { directoryBatch } from './directory.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
 import { preparePublicPresentation } from './presentation-compute.ts'
@@ -195,6 +196,8 @@ export async function resolvePublicFileScope(
 	rootId: string,
 	token: string,
 	itemId = rootId,
+	listing: 'item' | 'browse' | 'copy' = 'item',
+	pageCursor?: string,
 ) {
 	if (
 		!/^[a-zA-Z0-9_-]+$/.test(orgSlug) ||
@@ -219,27 +222,81 @@ export async function resolvePublicFileScope(
 		))
 	)
 		throw new Error('Shared file unavailable.')
-	const files = await withDeadline(
-		{ label: 'store.list', timeoutMs: outboundTimeoutMs.durableObject },
-		() => store.list(ownerId, false),
+	const chain = await withDeadline(
+		{ label: 'store.ancestors', timeoutMs: outboundTimeoutMs.durableObject },
+		() => store.ancestors(ownerId, itemId),
 	)
-	const byId = new Map(files.map((file) => [file.id, file]))
-	if (!filePublicParentAllows(byId, rootId))
+	const root = chain.findIndex((file) => file.id === rootId)
+	const file = chain[0]
+	if (
+		!file?.revisionId ||
+		file.id !== itemId ||
+		root < 0 ||
+		!filePublicParentAllows(
+			new Map(chain.map((item) => [item.id, item])),
+			rootId,
+		) ||
+		chain
+			.slice(0, root + 1)
+			.some(
+				(item) =>
+					!item.revisionId ||
+					item.trashedAt ||
+					(item.id !== rootId && item.accessMode === 'restricted'),
+			)
+	)
 		throw new Error('Shared file unavailable.')
-	const visible = files.filter((file) => {
-		const seen = new Set<string>()
-		let current: typeof file | undefined = file
-		while (current && !seen.has(current.id)) {
-			seen.add(current.id)
-			if (current.id === rootId) return true
-			if (current.accessMode === 'restricted') return false
-			current = current.parentId ? byId.get(current.parentId) : undefined
+	const files = chain.slice(0, root + 1)
+	let nextCursor: string | null = null
+	if (listing === 'browse' && isWorkspaceContainer(file.mediaType)) {
+		const page = await directoryBatch(env, store, ownerId, itemId, pageCursor, {
+			rootId,
+			token,
+		})
+		for (const child of page.files) {
+			if (
+				child.revisionId &&
+				child.accessMode !== 'restricted' &&
+				!child.trashedAt &&
+				child.parentId === itemId
+			)
+				files.push(child)
 		}
-		return false
-	})
-	const file = visible.find((file) => file.id === itemId)
-	if (!file) throw new Error('Shared file unavailable.')
-	return { ownerId, file, files: visible }
+		nextCursor = page.nextCursor
+	} else if (listing === 'copy' && isWorkspaceContainer(file.mediaType)) {
+		const directories = [itemId]
+		const seen = new Set(files.map((item) => item.id))
+		for (const parent of directories) {
+			let cursor: string | undefined
+			do {
+				const page = await withDeadline(
+					{
+						label: 'store.directory_page',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => store.directoryPage(ownerId, parent, cursor, false, true),
+				)
+				for (const child of page.files) {
+					if (
+						!child.revisionId ||
+						child.accessMode === 'restricted' ||
+						child.trashedAt ||
+						seen.has(child.id)
+					)
+						continue
+					seen.add(child.id)
+					files.push(child)
+					if (files.length - root > 128)
+						throw new Error(
+							'Save up to 128 items at a time. Open a smaller folder to copy it.',
+						)
+					if (isWorkspaceContainer(child.mediaType)) directories.push(child.id)
+				}
+				cursor = page.nextCursor ?? undefined
+			} while (cursor)
+		}
+	}
+	return { ownerId, file, files, nextCursor }
 }
 
 /** Reads published bytes and prepares presentation audience data; callers authorize access. */
@@ -296,6 +353,7 @@ export async function publicFileScope(
 	rootId: string,
 	token: string,
 	itemId = rootId,
+	cursor?: string,
 ) {
 	const scope = await resolvePublicFileScope(
 		env,
@@ -303,8 +361,11 @@ export async function publicFileScope(
 		rootId,
 		token,
 		itemId,
+		'browse',
+		cursor,
 	)
 	return {
+		nextCursor: scope.nextCursor,
 		ownerId: scope.ownerId,
 		file: await readScopedPublishedFile(env, scope.ownerId, scope.file),
 		files: scope.files.map(({ id, name, mediaType, parentId, encoding }) => ({

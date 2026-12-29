@@ -21,6 +21,8 @@ import {
 
 const orgSlug = z.string().regex(/^[a-zA-Z0-9_-]+$/)
 const listSchema = z.object({
+	context: z.array(fileMetadataSchema.extend({ access: fileAccessSchema })),
+	nextCursor: z.string().nullable(),
 	files: z.array(fileMetadataSchema.extend({ access: fileAccessSchema })),
 	can_create: z.boolean(),
 	writes_enabled: z.boolean(),
@@ -97,6 +99,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			orgSlug,
 			fileId: fileIdSchema.optional(),
 			includeTrash: z.literal(true).optional(),
+			focusId: fileIdSchema.optional(),
 			/** `listVersion` of the list the browser already holds. */
 			knownList: z
 				.string()
@@ -141,21 +144,29 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		const input = { env, request, user }
 		const { fileId } = data
 		const [files, { selected, unavailable }] = await Promise.all([
-			call(input, 'fileList', { include_trash: data.includeTrash }),
+			call(input, 'fileList', {
+				include_trash: data.includeTrash,
+				focus_id: fileId ?? data.focusId,
+			}),
 			// A link to a file that is gone, or that this person cannot read, opens
 			// Files with a notice instead of failing the whole page.
 			fileId
 				? readLinkedFile(
 						fileId,
 						() => previewFile(input, fileId),
-						async () =>
-							listSchema.parse(
-								await call(input, 'fileList', { include_trash: true }),
-							).files,
+						async () => {
+							const page = listSchema.parse(
+								await call(input, 'fileList', {
+									include_trash: true,
+									focus_id: fileId,
+								}),
+							)
+							return [...page.files, ...page.context]
+						},
 					)
 				: { selected: null, unavailable: undefined },
 		])
-		const list = listSchema.parse(files)
+		const { context, ...list } = listSchema.parse(files)
 		const { filesPageList } = await import('./files-page-list.ts')
 
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
@@ -165,13 +176,45 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			canManageStorage,
 			personId: user.request.actor?.userId ?? user.mcpUser.userId,
 			collaborationEnabled: true,
-			...(await filesPageList(list.files, data.knownList)),
+			...(await filesPageList(list.files, data.knownList, context)),
 			embeds: embeds.filter((file) => file !== null),
 			selected,
 			unavailable,
 			orgSlug: data.orgSlug,
 			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}
+	})
+
+export const readFilesBatch = createServerFn({ method: 'GET' })
+	.validator(
+		z.object({
+			orgSlug,
+			cursor: z.string().max(1024).optional(),
+			search: z.string().max(200).optional(),
+			trash: z.boolean().optional(),
+			parentId: fileIdSchema.nullable().optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteRead } = await import('./mutation-context.ts')
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) => {
+				const {
+					files,
+					context: parents,
+					nextCursor,
+				} = listSchema.parse(
+					await call(context, 'fileList', {
+						cursor: data.cursor,
+						search: data.search,
+						trash_only: data.trash,
+						parent_id: data.parentId,
+					}),
+				)
+				return { files: [...files, ...parents], nextCursor }
+			},
+		)
 	})
 
 /** The storage meter alone, behind the same access checks as the Files page. */
@@ -250,6 +293,20 @@ export const saveFile = createServerFn({ method: 'POST' })
 				try {
 					let input = data.input
 					if ('restore_revision_id' in input && input.restore_revision_id) {
+						const [{ websiteCapabilityContext }, { restoreBinaryRevision }] =
+							await Promise.all([
+								import('../../src/app/website-capability.ts'),
+								import('../../src/files/service.ts'),
+							])
+						const restored = await restoreBinaryRevision(
+							websiteCapabilityContext(context),
+							{
+								...input,
+								restore_revision_id: input.restore_revision_id,
+							},
+						)
+						if (restored)
+							return { ok: true as const, file: { ...restored, content: '' } }
 						const source = getSchema.parse(
 							await call(context, 'fileGet', {
 								file_id: input.file_id,
@@ -433,6 +490,38 @@ export const manageWorkspaceFile = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const deleteTrashedFile = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug,
+			fileId: fileIdSchema,
+			version: z.number().int().nonnegative(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) => {
+				try {
+					await call(context, 'fileDelete', {
+						file_id: data.fileId,
+						trashed_version: data.version,
+					})
+					return { ok: true as const }
+				} catch (error) {
+					return {
+						ok: false as const,
+						message:
+							error instanceof Error
+								? error.message
+								: 'Could not delete this file.',
+					}
+				}
+			},
+		)
+	})
+
 export const readFileHistory = createServerFn({ method: 'GET' })
 	.validator(
 		z.object({
@@ -465,7 +554,7 @@ export const readPageBacklinks = createServerFn({ method: 'GET' })
 		z.object({
 			orgSlug,
 			fileId: fileIdSchema,
-			cursor: fileIdSchema.optional(),
+			cursor: z.string().max(1024).optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -476,7 +565,7 @@ export const readPageBacklinks = createServerFn({ method: 'GET' })
 				z
 					.object({
 						pages: z.array(fileMetadataSchema.pick({ id: true, name: true })),
-						nextCursor: fileIdSchema.nullable(),
+						nextCursor: z.string().nullable(),
 					})
 					.parse(
 						await call(context, 'filePageBacklinks', {

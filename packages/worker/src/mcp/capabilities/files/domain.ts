@@ -271,7 +271,7 @@ export const filesDomain = defineDomain({
 			readOnly: true,
 			destructive: false,
 			description:
-				'Read file storage connections. Workspace owners only. Storage is hidden from the ordinary file browsing experience.',
+				'Read external storage connections. Workspace owners only. Use fileList to check file space without opening Advanced settings.',
 			inputSchema: z.object({}),
 			outputSchema: fileStorageStatusSchema,
 			handler: (_args, ctx) => getFileStorage(ctx),
@@ -283,7 +283,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Connect external storage for future revisions, or pass null to use included storage. Requires a dedicated workspace credential containing JSON accessKeyId and secretAccessKey, approved for the endpoint host. To move existing included revisions, call fileStorageMigrationStart after connecting. Workspace owners only.',
+				'Connect external storage for future revisions, or pass null to use included storage. Requires a dedicated workspace credential containing JSON accessKeyId and secretAccessKey, approved for the endpoint host. To move existing included revisions, call fileStorageMigrationStart after connecting. Connecting a bucket keeps any paid file storage subscription active. Workspace owners only.',
 			inputSchema: z.object({
 				configuration: fileStorageConfigSchema.nullable(),
 			}),
@@ -342,11 +342,11 @@ export const filesDomain = defineDomain({
 				'Read one directory in alphabetical pages of at most 100 authorized items. Omit parent_id for the workspace root. Pass nextCursor to continue, including when a page has no visible items.',
 			inputSchema: z.object({
 				parent_id: fileIdSchema.nullable().optional(),
-				cursor: fileIdSchema.optional(),
+				cursor: z.string().min(1).max(2048).optional(),
 			}),
 			outputSchema: z.object({
 				files: z.array(fileMetadataSchema),
-				nextCursor: fileIdSchema.nullable(),
+				nextCursor: z.string().nullable().nullable(),
 			}),
 			handler: (args, ctx) =>
 				listFileDirectory(ctx, args.parent_id ?? null, args.cursor),
@@ -506,15 +506,32 @@ export const filesDomain = defineDomain({
 			orgPermission: 'file:read',
 			readOnly: true,
 			destructive: false,
-			description: 'List files you can read in this workspace.',
-			inputSchema: z.object({ include_trash: z.boolean().optional() }),
+			description:
+				'List up to 100 files you can read, most recently changed first. Repeat with the same filters and nextCursor until it is null, even if a page was empty. Context contains readable ancestors and the optional focus file. Storage shows workspace file usage and the allowance, including any paid space. App data has a separate limit in usageGet.',
+			inputSchema: z.object({
+				include_trash: z.boolean().optional(),
+				trash_only: z.boolean().optional(),
+				cursor: z.string().min(1).max(1024).optional(),
+				search: z.string().trim().max(200).optional(),
+				parent_id: fileIdSchema
+					.nullable()
+					.optional()
+					.describe(
+						'Only direct children of this folder or Page. Pass null for the workspace root.',
+					),
+				focus_id: fileIdSchema.optional(),
+			}),
 			outputSchema: z.object({
 				files: z.array(fileMetadataSchema.extend({ access: fileAccessSchema })),
+				context: z.array(
+					fileMetadataSchema.extend({ access: fileAccessSchema }),
+				),
+				nextCursor: z.string().nullable(),
 				can_create: z.boolean(),
 				writes_enabled: z.boolean(),
 				storage: fileStorageUsageSchema,
 			}),
-			handler: (args, ctx) => listFiles(ctx, args.include_trash),
+			handler: (args, ctx) => listFiles(ctx, args.include_trash, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -523,14 +540,14 @@ export const filesDomain = defineDomain({
 			readOnly: true,
 			destructive: false,
 			description:
-				'List Pages you can read that link to or embed this workspace file. Results use saved Page revisions. If nextCursor is present, call again with that cursor to finish indexing older Pages. Each response includes all backlinks found so far.',
+				'List Pages you can read that link to or embed this workspace file. Results use saved Page revisions. If nextCursor is present, call again with that cursor for more results, even after an empty page.',
 			inputSchema: z.object({
 				file_id: fileIdSchema,
-				cursor: fileIdSchema.optional(),
+				cursor: z.string().max(1024).optional(),
 			}),
 			outputSchema: z.object({
 				pages: z.array(fileMetadataSchema.pick({ id: true, name: true })),
-				nextCursor: fileIdSchema.nullable(),
+				nextCursor: z.string().nullable(),
 			}),
 			handler: (args, ctx) => listPageBacklinks(ctx, args.file_id, args.cursor),
 		}),
@@ -833,9 +850,20 @@ export const filesDomain = defineDomain({
 			destructive: true,
 			description:
 				'Permanently delete a file and all its revisions. Its id cannot be reused.',
-			inputSchema: z.object({ file_id: fileIdSchema }),
+			inputSchema: z.object({
+				file_id: fileIdSchema,
+				trashed_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						'Delete only if the item is still in Trash at this metadataVersion.',
+					),
+			}),
 			outputSchema: z.object({ ok: z.literal(true) }),
-			handler: (args, ctx) => deleteFile(ctx, args.file_id),
+			handler: (args, ctx) =>
+				deleteFile(ctx, args.file_id, args.trashed_version),
 		}),
 	],
 })

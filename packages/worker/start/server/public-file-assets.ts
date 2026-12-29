@@ -1,3 +1,4 @@
+import { resolveRelativePreviewPath } from '#universal/html-preview.ts'
 import {
 	workspacePresentationMediaType,
 	readWorkspacePresentation,
@@ -25,7 +26,7 @@ export async function publicFileAssetHttp({
 	const [
 		{ getRequest },
 		{ getStartRequestEnv },
-		{ publicFileScope, resolveLivePresentationInvitation },
+		{ resolvePublicFileScope, resolveLivePresentationInvitation },
 		{ fileBlobKey },
 		{ fileObjectReader },
 		{ parseFileRange, fileAssetPolicy, inlineFileType },
@@ -89,24 +90,55 @@ export async function publicFileAssetHttp({
 				})()
 			: signed
 				? await resolveSignedAsset(env, params, query.get('signature'))
-				: await publicFileScope(
+				: await resolvePublicFileScope(
 						env,
 						params.orgSlug,
 						params.rootId,
 						params.token,
 						params.itemId,
 					)
-		const file = result.file
+		let file = result.file
+		const relative = query.get('relative')
+		if (relative != null) {
+			// A standalone HTML file never publishes its siblings. A shared
+			// folder allows only descendants of the same published parent.
+			const names = resolveRelativePreviewPath(relative)
+			if (
+				!names ||
+				signed ||
+				sessionInvite ||
+				query.has('session') ||
+				query.has('revision') ||
+				file.id === params.rootId ||
+				!file.parentId ||
+				file.mediaType !== 'text/html'
+			)
+				throw new Error('Not found')
+			const path = await fileStoreRpc(env, result.ownerId).previewPath(
+				result.ownerId,
+				file.parentId,
+				names,
+			)
+			const target = path.at(-1)
+			if (
+				!target ||
+				path.some(
+					(child) =>
+						child.accessMode === 'restricted' ||
+						child.trashedAt ||
+						!child.revisionId,
+				)
+			)
+				throw new Error('Not found')
+			file = target
+		}
 		let revision = file.revisions.find(
 			(revision) => revision.id === file.revisionId,
 		)
 		if (!signed && !sessionInvite && query.has('session')) {
 			const sessionId = z.uuid().parse(query.get('session'))
 			const deckId = z.uuid().parse(query.get('deck'))
-			const [{ resolvePublicFileScope }, { fileRoomRpc }] = await Promise.all([
-				import('../../src/files/public-links.ts'),
-				import('../../src/files/room-client.ts'),
-			])
+			const { fileRoomRpc } = await import('../../src/files/room-client.ts')
 			const { ownerId } = await resolvePublicFileScope(
 				env,
 				params.orgSlug,

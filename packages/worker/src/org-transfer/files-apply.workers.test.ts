@@ -1,3 +1,4 @@
+import type { CatalogQuery } from '#worker/files/catalog.ts'
 import {
 	applyD1Migrations,
 	env,
@@ -119,13 +120,30 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 	const f = await fixture()
 	const ids = Array.from({ length: 137 }, () => crypto.randomUUID())
 	const now = new Date().toISOString()
+	async function listed(
+		store: typeof f.fromStore,
+		ownerId: typeof f.from,
+		includeTrash = false,
+	) {
+		const files = []
+		let cursor: CatalogQuery['cursor']
+		do {
+			const page = await store.catalogPage(ownerId, {
+				cursor,
+				trash: includeTrash ? 'include' : undefined,
+			})
+			files.push(...page.files)
+			cursor = page.nextCursor ?? undefined
+		} while (cursor)
+		return files
+	}
 	const revisions = Array.from({ length: 491 }, () => crypto.randomUUID())
 	const wide = 'a'.repeat(106_167)
 	const last = 'b'.repeat(105_566)
 	const digests = await Promise.all(
 		['', wide, last].map((content) => sha256Hex(content)),
 	)
-	await f.fromStore.list(f.from)
+	await f.fromStore.catalogPage(f.from, {})
 	const stub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(f.from)),
 	)
@@ -264,7 +282,7 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 		step: workflowSteps(f.steps, {
 			before: async (name) => {
 				if (name !== 'apply') return
-				expect(await f.toStore.list(f.to, true)).toEqual([])
+				expect(await listed(f.toStore, f.to, true)).toEqual([])
 				expect(
 					await f.toStore.publicLinkMatches(
 						f.to,
@@ -272,7 +290,7 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 						await sha256Hex(token),
 					),
 				).toBe(false)
-				expect(await f.fromStore.list(f.from)).toHaveLength(135)
+				expect(await listed(f.fromStore, f.from)).toHaveLength(135)
 			},
 		}),
 	}
@@ -287,9 +305,9 @@ test('cuts over 135 live items, two trash items, and 491 revisions with exact ma
 		name.startsWith('Copy Files '),
 	)
 	expect(copySteps).toHaveLength(491)
-	expect(await f.fromStore.list(f.from, true)).toEqual([])
-	expect(await f.toStore.list(f.to)).toHaveLength(135)
-	expect(await f.toStore.list(f.to, true)).toHaveLength(137)
+	expect(await listed(f.fromStore, f.from, true)).toEqual([])
+	expect(await listed(f.toStore, f.to)).toHaveLength(135)
+	expect(await listed(f.toStore, f.to, true)).toHaveLength(137)
 	const moveBack = await reviewFilesInventory({
 		env,
 		fromOrgId: f.to,

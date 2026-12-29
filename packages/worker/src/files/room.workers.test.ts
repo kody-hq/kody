@@ -960,11 +960,32 @@ test('external revisions retain their provider through default changes, range re
 		vi.unstubAllGlobals()
 	}
 	expect(() => storageEndpoint('https://example.com')).toThrow(
-		'R2 or Amazon S3',
+		'Cloudflare R2, Amazon S3',
 	)
 	expect(() =>
 		storageEndpoint('https://' + new URL(endpoint).host + '/other'),
 	).toThrow()
+})
+
+test('bucket credentials are limited to provider endpoints', () => {
+	for (const host of [
+		's3.us-west-004.backblazeb2.com',
+		's3.eu-central-003.backblazeb2.com',
+		'nyc3.digitaloceanspaces.com',
+		's3.us-east-1.amazonaws.com',
+	])
+		expect(storageEndpoint('https://' + host).host).toBe(host)
+	for (const endpoint of [
+		'https://mybucket.nyc3.digitaloceanspaces.com',
+		'https://nyc3.cdn.digitaloceanspaces.com',
+		'https://nyc3.digitaloceanspaces.com.example.com',
+		'http://s3.us-west-004.backblazeb2.com',
+		'https://s3.us-west-004.backblazeb2.com/bucket',
+		'https://s3.us-west-004.backblazeb2.com:8888',
+		'https://example.backblazeb2.com',
+		'https://s3.us-west-004.backblazeb2.com@other.example',
+	])
+		expect(() => storageEndpoint(endpoint)).toThrow('Use the HTTPS endpoint')
 })
 
 test('binary replacements advance discussion revisions and reject CRDT byte replacement', async () => {

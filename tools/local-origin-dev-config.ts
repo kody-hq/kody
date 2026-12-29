@@ -7,6 +7,7 @@ import { parseJsonc } from './ci/resource-utils.ts'
 type JsonRecord = Record<string, unknown>
 
 const localOriginDevVarKeys = [
+	'FILE_STORAGE_PURCHASES_ENABLED',
 	'FILES_INCLUDED_BYTES',
 	'FILES_COLLABORATION_ENABLED',
 	'WRANGLER_IS_LOCAL_DEV',
@@ -53,6 +54,7 @@ export function collectLocalOriginDevVars(
 			throw new Error('E2E Stripe must use loopback')
 		vars.STRIPE_API_BASE_URL = stripe.origin
 		vars.STRIPE_SECRET_KEY = env.KODY_E2E_STRIPE_TOKEN
+		vars.STRIPE_WEBHOOK_SECRET = 'whsec_' + env.KODY_E2E_STRIPE_TOKEN
 	}
 	// Playwright e2e uses CLOUDFLARE_ENV=test. Keep SENTRY_ENVIRONMENT pinned so
 	// a developer .env cannot retag deliberate faults as production; the options

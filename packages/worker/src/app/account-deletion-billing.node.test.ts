@@ -124,6 +124,61 @@ async function expectBillingFailureRetainsAccount(
 	)
 }
 
+test('deleting a free account settles its separate storage subscription first', async () => {
+	using stripe = spyOnStripeBillingClient()
+	const user = stripeUser('owner-storage', null)
+	user.rows.file_storage_billing = [
+		{
+			org_id: 'owner-storage',
+			customer_id: 'cus_storage',
+			subscription_id: 'sub_storage',
+			status: 'active',
+		},
+	]
+	const sub = {
+		...active('sub_storage'),
+		customer: 'cus_storage',
+		metadata: { 'kody.files.org_id': 'owner-storage' },
+	}
+	stripe.listSubscriptions.mockResolvedValue([sub])
+	await user.deleteAccount()
+	expect(subscriptionIdsOf(stripe.listSubscriptions.mock.calls)).toEqual([
+		'cus_storage',
+	])
+	expect(subscriptionIdsOf(stripe.cancelSubscription.mock.calls)).toEqual([
+		'sub_storage',
+	])
+	expect(subscriptionIdsOf(stripe.deleteCustomer.mock.calls)).toEqual([
+		'cus_storage',
+	])
+})
+
+test('an unrecognized storage customer blocks account deletion without canceling another subscription', async () => {
+	using stripe = spyOnStripeBillingClient()
+	const user = stripeUser('owner-storage', null)
+	user.rows.file_storage_billing = [
+		{
+			org_id: 'owner-storage',
+			customer_id: 'cus_storage',
+			subscription_id: 'sub_storage',
+			status: 'active',
+		},
+	]
+	consoleError.mockImplementation(() => {})
+	stripe.listSubscriptions.mockResolvedValue([active('sub_other')])
+	await expect(user.deleteAccount()).rejects.toBeInstanceOf(
+		AccountDeletionBillingError,
+	)
+	expect(consoleError).toHaveBeenCalledWith(
+		'account_deletion_billing_cancel_failed',
+		expect.objectContaining({ userId: 'owner-storage' }),
+	)
+	expect(stripe.cancelSubscription).not.toHaveBeenCalled()
+	expect(stripe.deleteCustomer).not.toHaveBeenCalled()
+	expect(user.deleteVectors).not.toHaveBeenCalled()
+	expect(await user.meter.readDeletionState()).toEqual({ deletingAt: null })
+})
+
 test('account deletion cancels Stripe billing before cleanup and keeps customer deletion best-effort', async () => {
 	using stripe = spyOnStripeBillingClient()
 	stripe.listSubscriptions.mockResolvedValue([
