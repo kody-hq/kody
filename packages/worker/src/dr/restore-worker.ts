@@ -1,3 +1,7 @@
+import {
+	BoundedBodyTooLargeError,
+	readBoundedBody,
+} from '#mcp/capabilities/integrations/read-bounded-body.ts'
 import { verifyRestoreSignature } from '@kody-internal/shared/dr-restore-signature.ts'
 import { handleDrRestoreRequest } from './dr-restore.ts'
 import { handleMailboxImportRequest } from './mailbox-import-maintenance.ts'
@@ -15,7 +19,17 @@ async function dispatch(request: Request, env: RestoreEnv) {
 		return new Response(null, { status: 404 })
 	if (!request.headers.has('x-dr-signature'))
 		return new Response(null, { status: 403 })
-	const body = await request.text()
+	let body: string
+	try {
+		body = await readBoundedBody(
+			new Response(request.body, { headers: request.headers }),
+			256 * 1024,
+		)
+	} catch (error) {
+		if (error instanceof BoundedBodyTooLargeError)
+			return new Response(null, { status: 413 })
+		throw error
+	}
 	const nonce = await verifyRestoreSignature(
 		request,
 		env.RESTORE_SIGNING_KEY,

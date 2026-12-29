@@ -137,7 +137,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '16'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '17'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -1335,11 +1335,13 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          APP_ID: ${{ steps.resources.outputs.d1_database_id }}
-          BUNDLE_ID: ${{ steps.resources.outputs.bundle_artifacts_kv_id }}
+          ORIGIN_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
         working-directory: packages/worker
         run: |
           set -euo pipefail
+          config="$GITHUB_WORKSPACE/$ORIGIN_CONFIG"
+          APP_ID=$(jq -er '.env.production.d1_databases[] | select(.binding == "APP_DB").database_id' "$config")
+          BUNDLE_ID=$(jq -er '.env.production.kv_namespaces[] | select(.binding == "BUNDLE_ARTIFACTS_KV").id' "$config")
           [[ "$APP_ID" =~ ^[a-f0-9-]{36}$ && "$BUNDLE_ID" =~ ^[a-f0-9]{32}$ ]]
           sed -e "s/APP_ID/$APP_ID/" -e "s/BUNDLE_ID/$BUNDLE_ID/" restore.wrangler.jsonc > restore.generated.jsonc
           pnpm exec wrangler deploy --config restore.generated.jsonc --keep-vars

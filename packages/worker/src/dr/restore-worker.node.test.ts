@@ -23,6 +23,7 @@ test('restore-only ingress audits every call, binds method, path and body and co
 		expect((await worker.fetch(new Request(url), env)).status).toBe(404)
 		expect((await post('https://restore.example/stores')).status).toBe(403)
 		expect((await post(url, '{"owners":[]}')).status).toBe(403)
+		expect((await post(url, 'x'.repeat(256 * 1024 + 1))).status).toBe(413)
 		expect(put).not.toHaveBeenCalled()
 		const response = await post()
 		expect(await response.text()).toContain('day must be')
@@ -31,7 +32,7 @@ test('restore-only ingress audits every call, binds method, path and body and co
 			audit.mock.calls.filter(([message]) =>
 				String(message).includes('dr-restore-result'),
 			),
-		).toHaveLength(5)
+		).toHaveLength(6)
 	} finally {
 		audit.mockRestore()
 	}
