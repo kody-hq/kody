@@ -824,7 +824,7 @@ export function inviteAcceptPrompt(input: {
 	const browser = input.url
 		? ` Sign in to Kody as the invited account and open ${input.url} to accept or decline it.`
 		: ''
-	return `You are invited to the ${input.orgSlug} organization.${browser} An agent can instead call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
+	return `You are invited to the ${input.orgSlug} organization.${browser} An agent can ${input.url ? 'instead ' : ''}call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
 }
 
 export function inviteLinkAcceptPrompt(input: {
