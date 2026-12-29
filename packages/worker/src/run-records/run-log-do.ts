@@ -181,7 +181,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 28
+export const runLogSchemaVersion = 29
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -1095,18 +1095,24 @@ class RunLogBase extends DurableObject<Env> {
 			`CREATE INDEX IF NOT EXISTS idx_runs_status_started_id ON runs(status, started_at DESC, id DESC)`,
 		)
 		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_job_started`)
+		// Equality filters imply IS NOT NULL. Do not index missing dimensions
+		// on every start, finish and eviction. Replace the dense v28 indexes.
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_job_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_package_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_name_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_started_by_user_started_id`)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_job_started_id ON runs(job_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_job ON runs(job_id, started_at DESC, id DESC) WHERE job_id IS NOT NULL`,
 		)
 		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_package_started`)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_package_started_id ON runs(package_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_package ON runs(package_id, started_at DESC, id DESC) WHERE package_id IS NOT NULL`,
 		)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_name_started_id ON runs(name, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_name ON runs(name, started_at DESC, id DESC) WHERE name IS NOT NULL`,
 		)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_started_by_user_started_id ON runs(started_by_user_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_user ON runs(started_by_user_id, started_at DESC, id DESC) WHERE started_by_user_id IS NOT NULL`,
 		)
 		// Non-unique: package invocations / workflows may reuse the same
 		// idempotency key across history. Keyed execute claim/replay stays
@@ -1276,10 +1282,8 @@ class RunLogBase extends DurableObject<Env> {
 				PRIMARY KEY (day, surface, status)
 			)
 		`)
-		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_run_day_counts_day
-			ON run_day_counts(day)`,
-		)
+		// Both aggregate primary keys already start with day.
+		this.sql.exec(`DROP INDEX IF EXISTS idx_run_day_counts_day`)
 		// Durable per-UTC-day "Where runs happened" aggregate: finished top-level
 		// non-export runs by the place they finished (`cloud`, `local`, or
 		// `context:<id>`). `fallback_from` names the context a cloud run passed
@@ -1297,10 +1301,7 @@ class RunLogBase extends DurableObject<Env> {
 				PRIMARY KEY (day, ran_on, status, fallback_from, fallback_reason)
 			)
 		`)
-		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_run_location_day_counts_day
-			ON run_location_day_counts(day)`,
-		)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_run_location_day_counts_day`)
 		// One row per package event delivery in progress for this owner.
 		this.sql.exec(`
 			CREATE TABLE IF NOT EXISTS package_event_slots (
@@ -1893,13 +1894,8 @@ class RunLogBase extends DurableObject<Env> {
 			input.status,
 			remove,
 		)
-		this.sql.exec(
-			`DELETE FROM run_day_counts
-			WHERE day = ? AND surface = ? AND status = ? AND count <= 0`,
-			input.day,
-			input.surface,
-			input.status,
-		)
+		// Reuse the running bucket when sequential runs take it through
+		// zero. Dashboard reads hide empty buckets and age pruning removes them.
 	}
 
 	/**
@@ -5331,7 +5327,7 @@ class RunLogBase extends DurableObject<Env> {
 			.exec<WorkspaceRunBucket>(
 				`SELECT day, surface, status, count
 			FROM run_day_counts
-			WHERE day >= ? AND day <= ?
+			WHERE day >= ? AND day <= ? AND count > 0
 			ORDER BY day, surface, status`,
 				lowerDay,
 				untilDay,
