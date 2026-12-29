@@ -130,3 +130,47 @@ export function recordLegacyFill(input: {
 	})
 	;(input.waitUntil ?? waitUntil)(work)
 }
+
+/** Only fixed labels and attribution. Never record a header, host or token. */
+export function recordMintedToken(input: {
+	env: Env
+	orgId: string | null | undefined
+	packageId?: string | null
+	helper:
+		| 'secretJwtSign'
+		| 'credential.sign'
+		| 'oauthClientCredentials'
+		| 'endpoint'
+		| 'gateway'
+	format:
+		| 'legacy'
+		| 'structured'
+		| 'client'
+		| 'signature'
+		| 'sealed-wrapper'
+		| 'integration-wrapper'
+		| 'dual'
+	waitUntil?: (work: Promise<unknown>) => void
+}) {
+	const { orgId, helper, format } = input
+	if (!orgId) return
+	const db = auditDatabaseFromEnv(input.env)
+	if (!db) return
+	const event = {
+		orgId,
+		action:
+			helper === 'gateway'
+				? 'credential.token_wrapper'
+				: 'credential.token_response',
+		result: 'success' as const,
+	}
+	const work = logOrgAuditEvent({
+		...event,
+		db,
+		resourceId: input.packageId ?? null,
+		details: { helper, format },
+	}).catch((error: unknown) => {
+		reportOrgAuditWriteFailure('Failed to record token usage:', event, error)
+	})
+	;(input.waitUntil ?? waitUntil)(work)
+}
