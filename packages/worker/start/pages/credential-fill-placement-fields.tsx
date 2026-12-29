@@ -54,6 +54,8 @@ const warningCss = css({
 	fontSize: typography.fontSize.sm,
 })
 
+const hiddenCss = css({ visibility: 'hidden' })
+
 type CredentialFillPlacementFieldsProps = {
 	draft: FillPlacementDraft
 	onChange: (next: FillPlacementDraft) => void
@@ -99,34 +101,37 @@ export function CredentialFillPlacementFields(
 					</li>
 				))}
 			</ul>
-			{draft.query || draft.path || draft.body ? (
-				<p css={warningCss} role="note">
-					The host may store a value sent in the query, URL path, or body (for
-					example in access logs or a saved record). Allow these only when the
-					host needs the credential there. Saving here is your opt-in.
+			{/* Both blocks keep their space while hidden, so a checkbox never moves the page. */}
+			<p
+				css={[
+					warningCss,
+					draft.query || draft.path || draft.body ? null : hiddenCss,
+				]}
+				role="note"
+			>
+				The host may store a value sent in the query, URL path, or body (for
+				example in access logs or a saved record). Allow these only when the
+				host needs the credential there. Saving here is your opt-in.
+			</p>
+			<label css={[fieldCss, draft.headers ? null : hiddenCss]}>
+				<span css={fieldLabelCss}>Named headers (optional)</span>
+				<Input
+					type="text"
+					value={draft.namedHeaders}
+					disabled={disabled || !draft.headers}
+					placeholder="Authorization, X-Api-Key"
+					onInput={(event) => {
+						onChange({
+							...draft,
+							namedHeaders: event.currentTarget.value,
+						})
+					}}
+				/>
+				<p css={hintCss}>
+					Leave empty to allow any header name. Comma-separated list limits fill
+					to those names.
 				</p>
-			) : null}
-			{draft.headers ? (
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Named headers (optional)</span>
-					<Input
-						type="text"
-						value={draft.namedHeaders}
-						disabled={disabled}
-						placeholder="Authorization, X-Api-Key"
-						onInput={(event) => {
-							onChange({
-								...draft,
-								namedHeaders: event.currentTarget.value,
-							})
-						}}
-					/>
-					<p css={hintCss}>
-						Leave empty to allow any header name. Comma-separated list limits
-						fill to those names.
-					</p>
-				</label>
-			) : null}
+			</label>
 		</div>
 	)
 }

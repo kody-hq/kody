@@ -17,7 +17,7 @@ import {
 	normalizeCredentialHosts,
 	type OptInStoredCredentialKind,
 	optInStoredCredentialKinds,
-	readStoredCredentialPlacement,
+	readStoredCredentialPlacementWithApproval,
 	serializeCredentialFillPlacement,
 	updateCredentialFields,
 } from '#worker/credentials/credential-fields.ts'
@@ -29,6 +29,7 @@ import {
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { settleExpiredTemporaryGrantsForOrg } from '#worker/credentials/temporary-grants.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
 import type { SaveSecretCredential } from '#worker/secrets/service.ts'
 import type { secretScopeValues } from '#worker/secrets/types.ts'
@@ -102,6 +103,8 @@ export type OptInCredentialPlan =
 			credential: Omit<SaveSecretCredential, 'audit'>
 			auditEvent: (credentialId: string) => OrgAuditOutboxEvent
 			report: CredentialReport
+			/** The stored credential the plan was built from; null when new. */
+			checked: StoredCredentialPlan | null
 	  }
 	| {
 			/** Only provider and/or inject change; the entry itself is untouched. */
@@ -109,7 +112,12 @@ export type OptInCredentialPlan =
 			credentialId: string
 			kind: StoredKind
 			update: CredentialFieldsUpdate
+			checked: StoredCredentialPlan
 	  }
+
+type StoredCredentialPlan = NonNullable<
+	Awaited<ReturnType<typeof readStoredCredentialPlacementWithApproval>>
+>
 
 function isOptInKind(kind: StoredKind): kind is OptInStoredCredentialKind {
 	return kind !== 'secret'
@@ -126,19 +134,18 @@ export async function planOptInCredentialFields(
 	const orgId = requireMcpRequest(ctx.callerContext).org.id
 	const { inject, placement } = input.input
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
-	const existing = touchesSecurityFields
-		? await readStoredCredentialPlacement({
-				db: ctx.env.APP_DB,
-				orgId,
-				name: input.input.name.trim(),
-			})
-		: null
+	// An expired part must not count as already allowed.
+	if (touchesSecurityFields) {
+		await settleExpiredTemporaryGrantsForOrg(ctx.env.APP_DB, orgId)
+	}
 	const plan = await planOptInCredentialFieldsForOrg({
 		db: ctx.env.APP_DB,
 		orgId,
 		...input,
 	})
 	if (touchesSecurityFields && plan.mode !== 'none') {
+		// Checked against the state the plan was built from and is written over.
+		const existing = plan.checked?.placement ?? null
 		assertCredentialSecurityEditAllowed(ctx, {
 			credential: {
 				kind: 'secret',
@@ -199,11 +206,12 @@ export async function planOptInCredentialFieldsForOrg(input: {
 			'Set kind, hosts, or login_exchange together with a value: whoever supplies the value decides where it may go.',
 		)
 	}
-	const existing = await readStoredCredentialPlacement({
+	const checked = await readStoredCredentialPlacementWithApproval({
 		db: input.db,
 		orgId,
 		name,
 	})
+	const existing = checked?.placement ?? null
 	if (touchesFields && !hasValue) {
 		if (!existing) {
 			throw new McpCallerError(
@@ -223,6 +231,7 @@ export async function planOptInCredentialFieldsForOrg(input: {
 			mode: 'fields-only',
 			credentialId: existing.id,
 			kind: existing.kind,
+			checked: checked!,
 			update: {
 				...(provider !== undefined ? { provider } : {}),
 				...(inject ? { inject } : {}),
@@ -345,6 +354,7 @@ export async function planOptInCredentialFieldsForOrg(input: {
 						details: { credentialKind: 'secret', ...fieldDetails },
 					},
 		report,
+		checked,
 	}
 }
 
@@ -353,10 +363,14 @@ export function toSaveSecretCredential(
 	ctx: CapabilityContext,
 	plan: Extract<OptInCredentialPlan, { mode: 'with-value' }>,
 ): SaveSecretCredential {
-	return withCredentialAudit(
-		plan,
-		orgAuditWriterFromRequest(ctx.env, requireMcpRequest(ctx.callerContext)),
-	)
+	return {
+		...withCredentialAudit(
+			plan,
+			orgAuditWriterFromRequest(ctx.env, requireMcpRequest(ctx.callerContext)),
+		),
+		// The save is refused if the credential changed since the plan read it.
+		expectedApproval: plan.checked?.approval ?? null,
+	}
 }
 
 export function withCredentialAudit(
@@ -377,6 +391,7 @@ export async function applyCredentialFieldsOnly(
 		credentialId: plan.credentialId,
 		update: plan.update,
 		placementOrigin: 'explicit',
+		expectedPlacement: plan.checked.placement.placement,
 		audit: orgAuditWriterFromRequest(
 			ctx.env,
 			requireMcpRequest(ctx.callerContext),

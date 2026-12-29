@@ -4,6 +4,7 @@
  * `/account/credentials.json` filters, and the extra fields the website page
  * reads. Nothing here carries a credential value.
  */
+import type { TemporaryGrantView } from '#universal/temporary-change.ts'
 import {
 	type CredentialKind,
 	type CredentialListFilters,
@@ -141,6 +142,8 @@ export type AccountCredentialDetail = {
 	 * when none recorded yet. Display only.
 	 */
 	fillPlacementObservation: CredentialFillPlacementObservationView | null
+	/** Hosts, packages, and placement parts of a Key that expire. Display only. */
+	temporaryGrants?: Array<TemporaryGrantView>
 }
 
 /** Where a Key or an OAuth connection may be sent. */
