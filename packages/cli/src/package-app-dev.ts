@@ -776,9 +776,15 @@ export async function startPackageAppDev(
 
 	function isFailedPrebuildEcho(path: string): boolean {
 		const trigger = failedPrebuildTrigger
-		if (!trigger?.paths.has(path)) return false
+		if (!trigger) return false
 		try {
-			return statSync(path).mtimeMs < trigger.startedAtMs
+			const info = statSync(path)
+			// macOS can also replay changes for other files in the directory.
+			// A rename or copy with preserved mtime still has a fresh ctime.
+			return (
+				info.mtimeMs < trigger.startedAtMs &&
+				(trigger.paths.has(path) || info.ctimeMs < trigger.startedAtMs)
+			)
 		} catch {
 			return false
 		}

@@ -13,6 +13,7 @@ import { expect, test } from 'vitest'
 
 const repoRoot = path.resolve(import.meta.dirname, '../..')
 const rules = [
+	'no-bare-not-found-error',
 	'require-outbound-deadline',
 	'no-floating-promise',
 	'no-swallowed-error',
@@ -96,6 +97,34 @@ async function checkRule(
 		await rm(dir, { recursive: true, force: true })
 	}
 }
+
+test('oxlint rejects a plain Error that says something was not found', async () => {
+	expect.hasAssertions()
+	await checkRule('no-bare-not-found-error', [
+		{
+			name: 'bare errors',
+			expected: 4,
+			source: [
+				'declare const id: string',
+				'declare function getThingNotFoundMessage(id: string): string',
+				"export const a = new Error('Thing not found.')",
+				'export const b = new Error(`Thing "${id}" was not found for the current user.`)',
+				'export const c = new Error(getThingNotFoundMessage(id))',
+				"export const d = Error('Thing ' + id + ' was not found.')",
+			],
+		},
+		{
+			name: 'typed or unrelated errors',
+			expected: 0,
+			source: [
+				"import { McpCallerError } from '#worker/errors/caller-error.ts'",
+				'declare const id: string',
+				'export const a = new McpCallerError(`Thing "${id}" was not found.`)',
+				"export const b = new Error('Thing is unavailable.')",
+			],
+		},
+	])
+})
 
 test('require-outbound-deadline', async () => {
 	expect.hasAssertions()
