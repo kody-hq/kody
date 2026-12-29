@@ -637,7 +637,7 @@ test('JWT signing hydrates a fetch-only client for the selected placement', asyn
 		body: new URLSearchParams({ grant_type: 'jwt' }),
 	})
 	vi.stubGlobal('Request', class extends Request {})
-	await client.fetch(request.clone())
+	await client.fetch(request.clone() as RequestInfo)
 	expect(
 		new Headers(send.mock.calls[0]![1]?.headers).get('content-type'),
 	).toContain('application/x-www-form-urlencoded')

@@ -1,3 +1,4 @@
+import type { SealedTokenMinter } from './sealed-token.ts'
 /**
  * Signing through `resolveCredential` (`use: 'signing'`): the value is key
  * material that never leaves the host. A caller asks for a signature (a JWT
@@ -92,7 +93,7 @@ export const signingOperationTypes: ReadonlyArray<SigningOperation['type']> = [
  * the header that carries it; `headers` are the headers to add.
  */
 export type SigningResult = {
-	minter?: import('./sealed-token.ts').SealedTokenMinter
+	minter?: SealedTokenMinter
 	signature: string
 	headers?: Record<string, string>
 }
