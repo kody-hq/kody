@@ -261,10 +261,10 @@ export async function loadEnablementRunIdentity(
 	db: D1Database,
 	enablement: EnablementRecord,
 ) {
-	const enabler = await loadLiveEnabler(db, enablement.enablerUserId)
-	const binding = enabler
-		? await loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
-		: null
+	const [enabler, binding] = await Promise.all([
+		loadLiveEnabler(db, enablement.enablerUserId),
+		loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId),
+	])
 	if (!enabler || !binding) {
 		return null
 	}

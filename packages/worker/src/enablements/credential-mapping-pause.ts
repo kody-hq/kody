@@ -72,17 +72,16 @@ export async function checkEnablementMappedCredentials(input: {
 	enablement: EnablementRecord
 }): Promise<EnablementPauseInput | null> {
 	const { packageId } = input.enablement
-	const picks = await loadTriggerPicks(input.env.APP_DB, input.enablement)
-	const needs = new Map(
-		(
-			await loadPackageNeeds({
-				env: input.env,
-				orgId: input.request.org.id,
-				packageId,
-				request: input.request,
-			})
-		).map((need) => [need.key, need]),
-	)
+	const [picks, packageNeeds] = await Promise.all([
+		loadTriggerPicks(input.env.APP_DB, input.enablement),
+		loadPackageNeeds({
+			env: input.env,
+			orgId: input.request.org.id,
+			packageId,
+			request: input.request,
+		}),
+	])
+	const needs = new Map(packageNeeds.map((need) => [need.key, need]))
 	const requiredExecutorNeeds = [...needs.values()].filter(
 		(need) => need.supplier === 'executor' && need.required !== false,
 	)
@@ -91,25 +90,28 @@ export async function checkEnablementMappedCredentials(input: {
 		(pick) => pick.ids.length > 0 && needs.has(pick.needKey),
 	)
 	if (declared.length === 0 && requiredExecutorNeeds.length === 0) return null
+	const [usableRows, mappings] = await Promise.all([
+		listUsableCredentials({ ...input, packageId }),
+		requiredExecutorNeeds.length > 0
+			? loadCredentialMappings({
+					db: input.env.APP_DB,
+					orgId: input.request.org.id,
+					packageId,
+					personId: input.request.actor?.userId ?? null,
+					enablementIds: [input.enablement.id],
+					needKey: undefined,
+					request: input.request,
+				})
+			: [],
+	])
 	const usable = new Map(
-		liveUsableCredentials(
-			await listUsableCredentials({
-				...input,
-				packageId,
-			}),
-		).map((credential) => [credential.id, credential]),
+		liveUsableCredentials(usableRows).map((credential) => [
+			credential.id,
+			credential,
+		]),
 	)
 	const usableCredentials = [...usable.values()]
 	if (requiredExecutorNeeds.length > 0) {
-		const mappings = await loadCredentialMappings({
-			db: input.env.APP_DB,
-			orgId: input.request.org.id,
-			packageId,
-			personId: input.request.actor?.userId ?? null,
-			enablementIds: [input.enablement.id],
-			needKey: undefined,
-			request: input.request,
-		})
 		for (const need of requiredExecutorNeeds) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
 			const mapped = (target: 'enablement' | 'mine') =>
