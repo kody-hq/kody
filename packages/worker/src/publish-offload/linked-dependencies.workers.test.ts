@@ -1,14 +1,15 @@
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import { lockSecretToPackage, saveSecret } from '#worker/secrets/service.ts'
-import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
-import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { installFakeUpstream } from '#worker/package-runtime/package-credential-boundary.test-support.ts'
+import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { mergePublishedArtifactDependencies } from '#worker/package-runtime/module-graph-import-rewriting.ts'
 import { resolveKodyDependenciesForEntryPoint } from '#worker/package-runtime/module-graph-workspace.ts'
@@ -20,10 +21,6 @@ import {
 import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { persistPublishedBundleArtifact } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { persistPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
-import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
-import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
-import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -65,61 +62,10 @@ async function runSql(sql: string, ...values: Array<unknown>) {
 }
 
 async function ensureSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
-	await runSql(entitySourcesTableSql)
-	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
-		id TEXT PRIMARY KEY NOT NULL,
-		user_id TEXT NOT NULL,
-		name TEXT NOT NULL,
-		kody_id TEXT NOT NULL,
-		description TEXT NOT NULL,
-		tags_json TEXT NOT NULL DEFAULT '[]',
-		search_text TEXT,
-		source_id TEXT NOT NULL,
-		has_app INTEGER NOT NULL DEFAULT 0 CHECK (has_app IN (0, 1)),
-		has_skills INTEGER NOT NULL DEFAULT 0 CHECK (has_skills IN (0, 1)),
-		hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
-		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
-		is_internet_visible INTEGER NOT NULL DEFAULT 0,
-		locked_at TEXT,
-		codemods_opted_out_at TEXT,
-		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
-		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
-		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-	)`)
-	for (const column of [
-		'is_private INTEGER NOT NULL DEFAULT 1',
-		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
-		'locked_at TEXT',
-		'codemods_opted_out_at TEXT',
-		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
-	]) {
-		try {
-			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
-		} catch {
-			// Column already present on newer schemas.
-		}
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
 	}
-	await runSql(`CREATE TABLE IF NOT EXISTS published_bundle_artifacts (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		source_id TEXT NOT NULL,
-		published_commit TEXT NOT NULL,
-		artifact_kind TEXT NOT NULL,
-		artifact_name TEXT,
-		entry_point TEXT NOT NULL,
-		kv_key TEXT NOT NULL,
-		dependencies_json TEXT NOT NULL DEFAULT '[]',
-		built_in TEXT,
-		built_context_name TEXT,
-		bundle_sha256 TEXT,
-		created_at TEXT NOT NULL,
-		updated_at TEXT NOT NULL
-	)`)
-	await ensureSecretBucketsTestSchema(env.APP_DB)
-	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await applyD1Migrations(env.APP_DB, TEST_MIGRATIONS)
 }
 
 async function insertPackage(input: {
@@ -176,25 +122,30 @@ async function insertPackage(input: {
 	return { packageId, sourceId, kodyId: input.kodyId, source }
 }
 
-const notesMounts = { notesToken: { name: 'notesToken', scope: 'user' } }
-const notesTokenRef = '{{secret:notesToken|scope=user}}'
+const notesCredentials = {
+	notesToken: { kind: 'secret', description: 'Read notes' },
+}
 
-/** The dependency: published on Kody cloud by its own author. */
 async function publishNotesDependency(userId: string) {
 	const sourceFiles = {
 		'package.json': JSON.stringify({
 			name: '@kentcdodds/notes',
 			exports: { './note-list': './src/note-list.ts' },
-			kody: { id: 'notes', description: 'Notes', secretMounts: notesMounts },
+			kody: {
+				id: 'notes',
+				description: 'Notes',
+				credentials: notesCredentials,
+			},
 		}),
-		'src/note-list.ts': `import { packageSecrets, packageStorage } from 'kody:runtime'
+		'src/note-list.ts': `import { credential, packageStorage } from 'kody:runtime'
 export default async function noteList() {
 	const bucket = packageStorage()
+	const client = await credential('notesToken')
 	const result = await bucket.sql('select name from notes order by name asc')
 	return {
 		bucketId: bucket.id,
 		names: result.rows.map((row) => row.name),
-		token: await packageSecrets.get('notesToken'),
+		status: (await client.fetch('https://upstream.example.com/notes')).status,
 	}
 }`,
 	}
@@ -208,6 +159,12 @@ export default async function noteList() {
 		userId,
 		source: notes.source,
 		snapshot: { files: sourceFiles },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source: notes.source,
+		publishedCommit: notes.source.published_commit,
+		files: sourceFiles,
 	})
 	const bundle = await buildKodyImportableModuleBundle({
 		env,
@@ -244,25 +201,28 @@ export default async function noteList() {
 	]) {
 		await runner.sqlQuery({ query, writable: true })
 	}
-	await saveSecret({
+	const key = {
 		env,
 		userId: ownerIdFromStored(userId),
-		scope: 'user',
+		scope: 'package' as const,
+		storageContext: {
+			sessionId: null,
+			appId: null,
+			packageId: notes.packageId,
+			storageId: notes.packageId,
+		},
 		name: 'notesToken',
-		value: 'notes-secret-value',
 		audit: null,
-	})
-	await lockSecretToPackage({
-		env,
-		userId: ownerIdFromStored(userId),
-		name: 'notesToken',
-		packageId: notes.packageId,
-		audit: null,
+	}
+	await saveSecret({ ...key, value: 'notes-secret-value' })
+	await setSecretAllowedHosts({
+		...key,
+		allowedHosts: ['upstream.example.com'],
 	})
 	return notes
 }
 
-/** The importer: also mounts `notesToken`, to try reading it directly. */
+/** The importer: also declares `notesToken`, to try reading it directly. */
 const importerFiles = {
 	'package.json': JSON.stringify({
 		name: '@kentcdodds/reader',
@@ -271,19 +231,20 @@ const importerFiles = {
 			id: 'reader',
 			description: 'Reader',
 			dependencies: { '@kentcdodds/notes': '*' },
-			secretMounts: notesMounts,
+			credentials: notesCredentials,
 		},
 	}),
-	'src/run.ts': `import { packageSecrets, packageStorage } from 'kody:runtime'
+	'src/run.ts': `import { credential, packageStorage } from 'kody:runtime'
 import noteList from 'kody:@kentcdodds/notes/note-list'
 export default async function run() {
-	let ownToken
+	let ownStatus
 	try {
-		ownToken = await packageSecrets.get('notesToken')
+		const client = await credential('notesToken')
+		ownStatus = (await client.fetch('https://upstream.example.com/notes')).status
 	} catch (error) {
-		ownToken = { error: error instanceof Error ? error.message : String(error) }
+		ownStatus = { error: error instanceof Error ? error.message : String(error) }
 	}
-	return { ownBucketId: packageStorage().id, ownToken, notes: await noteList() }
+	return { ownBucketId: packageStorage().id, ownStatus, notes: await noteList() }
 }`,
 }
 
@@ -385,6 +346,12 @@ async function setup() {
 		userId,
 		source: reader.source,
 		snapshot: { files: importerFiles },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source: reader.source,
+		publishedCommit: reader.source.published_commit,
+		files: importerFiles,
 	})
 	return { userId, notes, reader }
 }
@@ -530,7 +497,11 @@ for (const origin of ['local', 'context'] as const) {
 	test(
 		`a ${origin} build links another author's package; its storage and secrets stay bound to it`,
 		{ timeout: 120_000 },
-		async () => {
+		async ({ onTestFinished }) => {
+			const seen = installFakeUpstream()
+			onTestFinished(() => {
+				vi.unstubAllGlobals()
+			})
 			const { userId, notes, reader } = await setup()
 			const built = await buildOffWorker(userId, reader.packageId)
 			const uploadedSources = Object.values(built.modules)
@@ -589,15 +560,20 @@ for (const origin of ['local', 'context'] as const) {
 			expect(run.error).toBeUndefined()
 			expect(run.result).toEqual({
 				ownBucketId: buildPackageStorageId(reader.packageId),
-				ownToken: {
-					error: expect.stringMatching(/not allowed for package/i),
+				ownStatus: {
+					error: expect.stringMatching(
+						/No credential you can use matches need "notesToken"/i,
+					),
 				},
 				notes: {
 					bucketId: buildPackageStorageId(notes.packageId),
 					names: ['debugging', 'writing'],
-					token: notesTokenRef,
+					status: 200,
 				},
 			})
+			expect(seen.map((request) => request.authorization)).toEqual([
+				'Bearer notes-secret-value',
+			])
 			expect(JSON.stringify(run.result)).not.toContain('notes-secret-value')
 		},
 	)
