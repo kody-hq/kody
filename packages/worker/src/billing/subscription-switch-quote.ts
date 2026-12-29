@@ -8,14 +8,10 @@ import { resolveOrgIdFromStripeMetadata } from './org-stripe-metadata.ts'
 import {
 	listCreditNotesForInvoice,
 	listPaidInvoicesForSubscription,
-	previewPlanTransferCreditNote,
 	type StripeSubscription,
 } from './stripe-client.ts'
-import {
-	computeMaxRefundMinor,
-	computeProratedRefundMinor,
-	selectRefundableInvoice,
-} from './unused-subscription-value.ts'
+import { selectRefundableInvoice } from './unused-subscription-value.ts'
+import { previewSubscriptionValue } from './subscription-value-preview.ts'
 
 // Recompute at the original quote instant. Even an invoice or seat change
 // that happens to round to the same number of cents invalidates consent.
@@ -91,40 +87,18 @@ export async function subscriptionSwitchQuote(input: {
 				line.subscription_item) === item.id && line.period.end === renewal,
 	)
 	if (selected && !lines.length) return null
-	const prorated = lines
-		.map((line) => ({
-			invoiceLineItemId: line.id,
-			amount: computeProratedRefundMinor({
-				lineAmount: line.amount,
-				periodStart: line.period.start,
-				periodEnd: line.period.end,
-				nowSeconds: seconds,
-			}),
-		}))
-		.filter((line) => line.amount > 0)
-
-	// Upgrade invoices can have a negative proration. Cap even the net
-	// preview at the unused fraction of the money actually paid.
-	const gross = invoice.lines.data.reduce(
-		(sum, line) => sum + Math.max(0, line.amount),
-		0,
+	const creditCents = await previewSubscriptionValue({
+		env,
+		invoice,
+		notes,
+		nowSeconds: seconds,
+		eligibleLines: lines,
+	})
+	if (
+		creditCents === null ||
+		!Number.isSafeInteger(creditCents * microUsdPerCent)
 	)
-	const unused = prorated.reduce((sum, line) => sum + line.amount, 0)
-	const cap = Math.min(
-		computeMaxRefundMinor(invoice, notes),
-		gross ? Math.floor((invoice.amount_paid * unused) / gross) : 0,
-	)
-	let creditCents = 0
-	if (cap > 0) {
-		const preview = await previewPlanTransferCreditNote(env, {
-			invoiceId: invoice.id,
-			lines: prorated,
-			maxCreditMinor: cap,
-		})
-		if (preview.outcome !== 'previewed') return null
-		creditCents = preview.total
-	}
-	if (!Number.isSafeInteger(creditCents * microUsdPerCent)) return null
+		return null
 	return {
 		subscriptionId: subscription.id,
 		invoiceId: invoice.id,

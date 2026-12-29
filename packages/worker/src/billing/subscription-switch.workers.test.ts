@@ -373,6 +373,27 @@ test('a refresh seeing cancellation before the webhook settles the credit before
 	await verifyCredit()
 })
 
+test('conversion adds to the existing wallet once, preserving refill preferences', async () => {
+	const { scope, preview, deliver } = await fixture()
+	const stamp = new Date().toISOString()
+	await db
+		.prepare(`INSERT INTO credit_wallets(user_id,balance_micro_usd,auto_refill_enabled,created_at,updated_at)
+		VALUES(?,3456000,1,?,?)`)
+		.bind(scope.orgId, stamp, stamp)
+		.run()
+	const quote = await preview()
+	await switchSubscription(scope, quote.quoteId)
+	await deliver()
+	expect(
+		await db
+			.prepare(
+				'SELECT balance_micro_usd,auto_refill_enabled FROM credit_wallets WHERE user_id = ?',
+			)
+			.bind(scope.orgId)
+			.first(),
+	).toEqual({ balance_micro_usd: 7456000, auto_refill_enabled: 1 })
+})
+
 test('a foreign cancellation cannot redeem a confirmed receipt', async () => {
 	const { scope, preview, behavior, subscription, deliver } = await fixture()
 	const quote = await preview()

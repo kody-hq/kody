@@ -1831,51 +1831,6 @@ export async function listRefundsForPaymentIntent(
 	return parsed.value.data
 }
 
-/**
- * Refund part of one PaymentIntent to its original payment method. The
- * idempotency key makes a retry within Stripe's key window return the first
- * refund; callers that retry later look for their metadata on the listing.
- */
-export async function createPaymentIntentRefund(
-	env: StripeEnv,
-	input: {
-		paymentIntentId: string
-		amountMinor: number
-		metadata: Record<string, string>
-		idempotencyKey: string
-	},
-): Promise<StripeRefund> {
-	const paymentIntentId = input.paymentIntentId.trim()
-	if (!paymentIntentId) {
-		throw new StripeApiError('Payment intent id is required.', { status: 400 })
-	}
-	if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
-		throw new StripeApiError('Refund amount must be a positive integer.', {
-			status: 400,
-		})
-	}
-	const form: Record<string, string> = {
-		payment_intent: paymentIntentId,
-		amount: String(input.amountMinor),
-	}
-	for (const [key, value] of Object.entries(input.metadata)) {
-		form[`metadata[${key}]`] = value
-	}
-	const body = await stripeRequest(env, {
-		method: 'POST',
-		path: '/v1/refunds',
-		form,
-		idempotencyKey: input.idempotencyKey,
-	})
-	const parsed = parseSafe(refundSchema, body)
-	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe refund shape.', {
-			status: 502,
-		})
-	}
-	return parsed.value
-}
-
 /** Include cancelled subscriptions so cancellation cannot move the cursor. */
 export async function subscriptionMigrationPage(
 	env: StripeEnv,

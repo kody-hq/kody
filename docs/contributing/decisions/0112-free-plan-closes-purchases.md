@@ -9,7 +9,8 @@
 
 Kody is moving to one Free plan with no seat pricing, unlimited organizations
 and unlimited members. Existing paid subscriptions and credit wallets still
-exist until a separate migration cancels and refunds them.
+remain in place. An owner can choose to end an individual subscription and
+convert its unused paid value to prepaid credits.
 
 ## Decision
 
@@ -21,7 +22,7 @@ floored at Free, so no org resolves below it while paid rows remain.
 checkout, plan moves, credit top-ups, auto-refill charges and added seats. The
 Stripe client refuses those calls as a last line of defense under every entry
 point. Webhooks, the billing portal, cancellation, refunds and seat decreases
-stay open so existing subscriptions can be managed and migrated.
+stay open so existing subscriptions can be managed.
 
 The free org limit and the comped seat cap no longer bind.
 
@@ -33,49 +34,31 @@ charged.
 
 ## Consequences
 
-- The paid plan names, Stripe columns and credit ledger stay in the schema until
-  the migration has run; removing them is a later cleanup.
+- Keep paid plan names, Stripe columns and the credit ledger for existing
+  subscribers and their wallet balances.
 - Tests of the retained Stripe flows reopen purchases through the shared test
   setup. Production has no way to reopen them.
 
-## Operator procedure
+## Owner-confirmed conversion
 
-After deployment, an authenticated site admin with the repo CLI built can run
+An organization owner can preview a switch from an active subscription to usage
+billing. The preview fixes the unused paid value for up to five minutes and
+expires before renewal. Confirmation rechecks ownership, eligibility and the
+billing source. The provider cancellation carries a receipt that lets a retry or
+signed webhook complete the conversion. One database transaction clears the
+subscription projection, adds the quoted amount to the existing wallet and marks
+the receipt complete.
+
+## Operator preview
+
+An authenticated site admin with the repo CLI built can run
 `pnpm exec node tools/free-plan-migration.ts` for a **dry run**. The private
-JSON report groups by Stripe customer (org when unlinked), includes subscription
-and paid-credit refunds in cents, and shows house balances and wallet totals in
-micro-USD. Do not paste the report into issue trackers or public logs.
-`adminFreePlanMigration` audits each page, including dry runs. Neither a preview
-nor deploying the tool changes Stripe, plans or wallets.
+report groups by Stripe customer (org when unlinked), includes hypothetical
+subscription and paid-credit refunds in cents, and shows house balances and
+wallet totals in micro-USD. Keep the report out of issue trackers and public
+logs.
 
-1. Verify purchase closure, cap enforcement and crossings in production. Check
-   Stripe notification settings separately. The tool sends no customer mail.
-2. Review the full preview, including wallets without subscriptions. Require an
-   empty `blockers` list. Reconcile past-due and price-only subscriptions,
-   discrepancies and in-flight payments first. Do not execute without separate
-   approval for cancellations, refunds and wallet changes.
-3. Only after approval, pass **both** `--execute` and
-   `--confirm=migrate-paid-to-free` to the same command. Run one operator at a
-   time. Each page is independent, not a fleet transaction. Stop on any error.
-   Reconcile pending Stripe operations before restarting from the beginning.
-4. Repeat the preview. Check for no blockers, remaining subscriptions, refunds
-   or balances, and confirm plan sync before releasing pricing copy. Accounts
-   are retained.
-
-The subscription pass walks Stripe in stable order including canceled rows for
-pagination. It selects active and trialing subscriptions with Kody metadata.
-Trials and zero-paid latest invoices (including fully discounted lifetime
-promos) get no credit note. The prorated note is bounded by the latest amount
-paid and previous credits. A note is marked before cancellation, so a retry can
-complete the cancellation without issuing a second refund.
-
-The wallet pass replays the entire ledger in order. Spend house grants first,
-then oldest paid funds. A later grant never replenishes spent paid funds. Only
-verified Stripe payments (top-ups and charged automatic refills) can be
-refunded. Refund whole cents per payment, clear sub-cent residue, grants and
-negative balances without charging anyone. A conditional D1 batch records refund
-reservations and clears each wallet before contacting Stripe. On restart the
-reservation and Stripe metadata identify outstanding refunds even after Stripe
-idempotency keys expire. Failed or canceled refund attempts allow a new attempt
-with the same reservation. Pending refunds require reconciliation. No new ledger
-table is needed.
+`adminFreePlanMigration` audits each page of the preview. Both the admin
+capability and the CLI reject execution requests. Existing subscriptions and
+wallets stay intact. The preview and owner switch share the same paid-value
+calculation and read-only credit note preview.
