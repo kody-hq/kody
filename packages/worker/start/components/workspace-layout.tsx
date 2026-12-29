@@ -330,7 +330,7 @@ export function WorkspaceLayout({
 									{ gap: 0 },
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"]':
 									{ paddingTop: 0, borderTop: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) :is([aria-label="Resources"], [data-rail-admin], [data-account-nav]) :is(a,button,summary)':
+								'&[data-rail-compact]:not([data-rail-expanded]) :is([aria-label="Resources"], [data-rail-admin], [data-account-nav]) :is(a,button,summary,[data-rail-placeholder])':
 									{
 										boxSizing: 'border-box',
 										position: 'relative',
@@ -388,7 +388,7 @@ export function WorkspaceLayout({
 								transition:
 									'width 240ms cubic-bezier(.22,1,.36,1), min-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), border-radius 240ms ease',
 							},
-							'& [data-account-nav] :is(a, summary)': {
+							'& [data-account-nav] :is(a, summary, [data-rail-placeholder])': {
 								paddingInline: spacing.sm,
 								'& [data-icon]': { width: 16, height: 16 },
 								whiteSpace: 'nowrap',
@@ -418,7 +418,7 @@ export function WorkspaceLayout({
 								},
 							'@media(prefers-reduced-motion:reduce)': {
 								transition: 'none',
-								'& [data-rail-header], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div':
+								'& [data-rail-header], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary, [data-rail-placeholder]), & [data-account-nav] :is(a, summary, [data-rail-placeholder]):hover, & [data-account-nav-heading] button, & > div':
 									{ transition: 'none' },
 							},
 							top: 'var(--desktop-toolbar-height, 0px)',

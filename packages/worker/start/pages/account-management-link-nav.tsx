@@ -51,6 +51,7 @@ type AccountManagementLinkNavItem = {
 
 type AccountManagementLinkNavGroup = {
 	disclosureIcon?: IconName
+	pendingRows?: number
 	note?: string
 	label: string | null
 	items: Array<AccountManagementLinkNavItem>
@@ -215,7 +216,25 @@ function renderRailGroups(
 						{group.note}
 					</p>
 				) : null}
-				{group.onReorder ? (
+				{group.pendingRows ? (
+					Array.from({ length: group.pendingRows }, (_, index) => (
+						<span
+							key={index}
+							data-rail-placeholder
+							aria-hidden="true"
+							css={[linkCss, { pointerEvents: 'none' }]}
+						>
+							<span
+								css={{
+									backgroundColor: colors.border,
+									borderRadius: radius.sm,
+									width: '60%',
+									height: '0.75em',
+								}}
+							/>
+						</span>
+					))
+				) : group.onReorder ? (
 					<ReorderableNavLinks
 						items={group.items}
 						linkCss={linkCss}
