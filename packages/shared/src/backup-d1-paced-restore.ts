@@ -11,6 +11,7 @@ import {
 	type PacedD1NightManifest,
 	type PacedD1TableManifest,
 } from './backup-d1-paced.ts'
+import { orderedPacedD1Extras } from './backup-d1-paced-schema.ts'
 import { quoteSqlIdentifier, quoteSqlString } from './sql-literals.ts'
 import { sha256Hex } from './sha256.ts'
 
@@ -428,11 +429,7 @@ export function buildPacedD1RestoreSql(state: PacedD1RestoreChainState): {
 			)
 		}
 	}
-	for (const extra of [...schema.extras].sort((a, b) => {
-		if (a.type === 'index' && b.type !== 'index') return -1
-		if (a.type !== 'index' && b.type === 'index') return 1
-		return a.name.localeCompare(b.name)
-	})) {
+	for (const extra of orderedPacedD1Extras(schema.extras)) {
 		push(`${extra.sql};`)
 	}
 

@@ -297,7 +297,8 @@ export async function discoverPacedD1Schema(
 	}
 	const extras: Array<PacedD1SchemaExtra> = []
 	for (const row of master.results) {
-		if (row.type !== 'index' && row.type !== 'trigger') continue
+		if (row.type !== 'index' && row.type !== 'trigger' && row.type !== 'view')
+			continue
 		const table = String(row.tbl_name)
 		if (pacedD1BackupSkipTables.has(table)) continue
 		extras.push({

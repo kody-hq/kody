@@ -450,60 +450,76 @@ export async function importSqlIntoD1(input: {
 		},
 		options,
 	)
-	if (
-		typeof initResult.upload_url !== 'string' ||
-		typeof initResult.filename !== 'string'
-	) {
-		throw new BackupError(
-			'import-init-malformed',
-			'D1 import init response was invalid',
-		)
-	}
+	// A repeated digest can start ingestion directly. Follow its bookmark
+	// just as Wrangler does instead of requiring another presigned upload.
+	let ingestResult = initResult
+	if ('upload_url' in initResult) {
+		if (
+			typeof initResult.upload_url !== 'string' ||
+			typeof initResult.filename !== 'string'
+		) {
+			throw new BackupError(
+				'import-init-malformed',
+				'D1 import init response was invalid',
+			)
+		}
 
-	let uploadResponse: Response
-	try {
-		uploadResponse = await fetcher(initResult.upload_url, {
-			method: 'PUT',
-			body: prepared.uploadBody,
-		})
-	} catch {
-		throw new BackupError(
-			'import-upload-failed',
-			'D1 import upload failed',
-			true,
-		)
-	}
-	if (!uploadResponse.ok) {
-		throw new BackupError(
-			'import-upload-http-error',
-			`D1 import upload returned HTTP ${uploadResponse.status}`,
-			uploadResponse.status === 429 || uploadResponse.status >= 500,
-		)
-	}
-	const uploadedEtag = uploadResponse.headers.get('etag')?.replaceAll('"', '')
-	if (
-		uploadedEtag !== undefined &&
-		uploadedEtag.toLowerCase() !== etag.toLowerCase()
-	) {
-		throw new BackupError(
-			'import-etag-mismatch',
-			'D1 import upload ETag did not match the prepared SQL digest',
-		)
-	}
+		let uploadResponse: Response
+		try {
+			uploadResponse = await fetcher(initResult.upload_url, {
+				method: 'PUT',
+				body: prepared.uploadBody,
+			})
+		} catch {
+			throw new BackupError(
+				'import-upload-failed',
+				'D1 import upload failed',
+				true,
+			)
+		}
+		if (!uploadResponse.ok) {
+			throw new BackupError(
+				'import-upload-http-error',
+				`D1 import upload returned HTTP ${uploadResponse.status}`,
+				uploadResponse.status === 429 || uploadResponse.status >= 500,
+			)
+		}
+		const uploadedEtag = uploadResponse.headers.get('etag')?.replaceAll('"', '')
+		if (
+			uploadedEtag !== undefined &&
+			uploadedEtag.toLowerCase() !== etag.toLowerCase()
+		) {
+			throw new BackupError(
+				'import-etag-mismatch',
+				'D1 import upload ETag did not match the prepared SQL digest',
+			)
+		}
 
-	const ingestResult = await apiJson(
-		url,
-		{
-			method: 'POST',
-			headers: authHeaders(input.token),
-			body: JSON.stringify({
-				action: 'ingest',
-				etag,
-				filename: initResult.filename,
-			}),
-		},
-		options,
-	)
+		ingestResult = await apiJson(
+			url,
+			{
+				method: 'POST',
+				headers: authHeaders(input.token),
+				body: JSON.stringify({
+					action: 'ingest',
+					etag,
+					filename: initResult.filename,
+				}),
+			},
+			options,
+		)
+	} else {
+		if (prepared.uploadBody instanceof ReadableStream)
+			await prepared.uploadBody.cancel()
+		if (initResult.status === 'error' || initResult.success === false)
+			throw importFailure(initResult)
+		if (isTerminalImportSuccess(initResult)) return
+		if (typeof initResult.at_bookmark !== 'string' || !initResult.at_bookmark)
+			throw new BackupError(
+				'import-init-malformed',
+				'D1 import init response was invalid',
+			)
+	}
 	if (typeof ingestResult.at_bookmark !== 'string') {
 		throw new BackupError(
 			'import-ingest-malformed',
@@ -513,7 +529,7 @@ export async function importSqlIntoD1(input: {
 
 	const maxPollAttempts = options.maxPollAttempts ?? DEFAULT_POLL_ATTEMPTS
 	const pollDelayMs = options.pollDelayMs ?? DEFAULT_POLL_DELAY_MS
-	let sawTerminalSuccess = false
+	let bookmark = ingestResult.at_bookmark
 	for (let attempt = 1; attempt <= maxPollAttempts; attempt += 1) {
 		const pollResult = await apiJson(
 			url,
@@ -522,35 +538,25 @@ export async function importSqlIntoD1(input: {
 				headers: authHeaders(input.token),
 				body: JSON.stringify({
 					action: 'poll',
-					current_bookmark: ingestResult.at_bookmark,
+					current_bookmark: bookmark,
 				}),
 			},
 			options,
 		)
-		if (isTerminalImportSuccess(pollResult)) {
-			sawTerminalSuccess = true
-			return
-		}
-		if (pollResult.status === 'error') {
-			throw new BackupError(
-				'import-failed',
-				typeof pollResult.error === 'string'
-					? pollResult.error
-					: 'D1 import failed',
-			)
-		}
+		if (pollResult.status === 'error') throw importFailure(pollResult)
 		if (
 			pollResult.success === false &&
 			pollResult.error === 'Not currently importing anything.'
 		) {
-			// Only accept this after a prior terminal-success signal in this import.
-			// Otherwise the poll window expired before completion was observed.
-			if (sawTerminalSuccess) return
 			throw new BackupError(
 				'import-result-expired',
 				'D1 import poll result expired before terminal success was observed',
 			)
 		}
+		if (pollResult.success === false) throw importFailure(pollResult)
+		if (isTerminalImportSuccess(pollResult)) return
+		if (typeof pollResult.at_bookmark === 'string' && pollResult.at_bookmark)
+			bookmark = pollResult.at_bookmark
 		await sleep(pollDelayMs)
 	}
 	throw new BackupError(
@@ -568,5 +574,12 @@ function isTerminalImportSuccess(pollResult: JsonObject): boolean {
 		isObject(pollResult.result) &&
 		typeof pollResult.result.final_bookmark === 'string' &&
 		pollResult.result.final_bookmark.length > 0
+	)
+}
+
+function importFailure(result: JsonObject) {
+	return new BackupError(
+		'import-failed',
+		typeof result.error === 'string' ? result.error : 'D1 import failed',
 	)
 }

@@ -53,7 +53,8 @@ export type PacedTargetD1 = {
 const partsPerUnit = 4
 const verifyPageRows = 500
 const verifyPagesPerStep = 40
-const maxChunkBytes = 16 * 1024 * 1024
+// Leave room for decoded parts, SQL strings, digest buffers and the PUT body.
+const maxChunkBytes = 2 * 1024 * 1024
 
 export function bucketReader(bucket: R2Bucket): PacedD1ObjectReader {
 	return {

@@ -206,3 +206,53 @@ test('a corrupt base part fails the unit instead of restoring it', async () => {
 		}),
 	).rejects.toThrow()
 })
+
+test('finish restores a legacy APP view before its INSTEAD OF trigger and is replayable', async () => {
+	const { reader } = await buildSealedPacedChain()
+	const chain = await loadVerifiedPacedD1NightChain({
+		reader,
+		source: pacedTestSource,
+		day: pacedTestTipDay,
+	})
+	const db = new DatabaseSync(':memory:')
+	db.exec(
+		'CREATE TABLE credential_mappings(id,org_id,package_id,grandfathered_json,target,updated_by_user_id)',
+	)
+	const view = 'grandfathered_mapping_rollback'
+	chain.at(-1)!.manifest.extras = [
+		{
+			type: 'trigger',
+			name: view + '_delete',
+			table: view,
+			sql: 'CREATE TRIGGER grandfathered_mapping_rollback_delete INSTEAD OF DELETE ON grandfathered_mapping_rollback BEGIN DELETE FROM credential_mappings WHERE id=OLD.id; END',
+		},
+	]
+	const finish = () =>
+		runPacedD1RestoreUnit({
+			reader,
+			source: pacedTestSource,
+			chain,
+			unit: { kind: 'finish' },
+			maxChunkBytes: 1024,
+			importChunk: async (sql) => {
+				db.exec(sql)
+			},
+		})
+	await finish()
+	await finish()
+	db.exec(
+		`INSERT INTO credential_mappings VALUES(1,2,3,'{"revision":1}','org',NULL); DELETE FROM grandfathered_mapping_rollback;`,
+	)
+	expect(db.prepare('SELECT * FROM credential_mappings').all()).toEqual([])
+	chain.at(-1)!.manifest.extras.push({
+		type: 'view',
+		name: view,
+		table: view,
+		sql: 'CREATE VIEW grandfathered_mapping_rollback AS SELECT 42 AS id',
+	})
+	await finish()
+	expect(
+		db.prepare('SELECT id FROM grandfathered_mapping_rollback').get(),
+	).toEqual({ id: 42 })
+	db.close()
+})

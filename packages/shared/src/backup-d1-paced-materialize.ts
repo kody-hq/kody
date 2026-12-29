@@ -1,7 +1,7 @@
 /**
  * Materialize a sealed paced D1 chain (full base plus deltas) into SQL for an
  * empty target database, one bounded unit at a time. Memory per unit is one
- * base part plus the rows the deltas touched since that base.
+ * base part, a SQL chunk and the keys the deltas touched since that base.
  */
 import {
 	addPacedD1Checksum,
@@ -26,6 +26,7 @@ import {
 	type PacedD1RestoreSqlStats,
 } from './backup-d1-paced-restore.ts'
 import { pacedD1KeysetPredicate } from './backup-d1-paced-walker.ts'
+import { orderedPacedD1Extras } from './backup-d1-paced-schema.ts'
 import { quoteSqlIdentifier, quoteSqlString } from './sql-literals.ts'
 
 export type PacedD1RestoreUnit =
@@ -168,17 +169,23 @@ export async function planPacedD1Restore(input: {
 	return units
 }
 
-type TouchedRow = { row: string } | null
-
-/** Key -> latest delta row (null when a later delta deleted it). */
-async function readTouchedRows(input: {
-	reader: PacedD1ObjectReader
-	source: PacedD1SourceRef
-	chain: Array<SealedPacedD1Night>
-	table: string
-}): Promise<Map<number | string, TouchedRow>> {
+// Retain only the position of the last change for each key. Row slices can
+// otherwise keep entire decoded audit parts alive across subsequent imports.
+async function walkDeltas(
+	input: {
+		reader: PacedD1ObjectReader
+		source: PacedD1SourceRef
+		chain: Array<SealedPacedD1Night>
+		table: string
+	},
+	visit: (
+		line: string,
+		key: number | string,
+		position: number,
+	) => void | Promise<void>,
+) {
 	const { deltaStart } = tableSegment(input.chain, input.table)
-	const touched = new Map<number | string, TouchedRow>()
+	let position = 0
 	for (let index = deltaStart; index < input.chain.length; index += 1) {
 		const night = input.chain[index]!.manifest
 		const manifest = night.tables[input.table]!
@@ -190,13 +197,12 @@ async function readTouchedRows(input: {
 			table: input.table,
 			tableManifest: manifest,
 			onLine: (line) => {
-				const parsed = parsePacedD1DataLine(line)
+				const parsed = parsePacedD1DataLine(line, { omitRow: true })
 				const key = pacedD1ArtifactKey(parsed.k, primaryKey)
-				touched.set(key, parsed.kind === 'D' ? null : { row: parsed.row })
+				return visit(line, key, position++)
 			},
 		})
 	}
-	return touched
 }
 
 /**
@@ -263,11 +269,7 @@ export async function runPacedD1RestoreUnit(input: {
 				)
 			}
 		}
-		for (const extra of [...tip.extras].sort((a, b) => {
-			if (a.type === 'index' && b.type !== 'index') return -1
-			if (a.type !== 'index' && b.type === 'index') return 1
-			return a.name.localeCompare(b.name)
-		})) {
+		for (const extra of orderedPacedD1Extras(tip.extras)) {
 			push(
 				`DROP ${extra.type.toUpperCase()} IF EXISTS ${quoteSqlIdentifier(extra.name)};`,
 			)
@@ -281,11 +283,15 @@ export async function runPacedD1RestoreUnit(input: {
 	if (!tableManifest) {
 		throw new Error(`paced D1 restore table ${unit.table} is not in the tip`)
 	}
-	const touched = await readTouchedRows({
+	const deltas = {
 		reader: input.reader,
 		source: input.source,
 		chain: input.chain,
 		table: unit.table,
+	}
+	const touched = new Map<number | string, number>()
+	await walkDeltas(deltas, (_line, key, position) => {
+		touched.set(key, position)
 	})
 	let rows = 0
 	const emit = (row: string) => {
@@ -300,6 +306,8 @@ export async function runPacedD1RestoreUnit(input: {
 			stats,
 		})
 		rows += 1
+		if (pending.length) return drain()
+		return undefined
 	}
 
 	if (unit.kind === 'base') {
@@ -322,14 +330,16 @@ export async function runPacedD1RestoreUnit(input: {
 				const parsed = parsePacedD1DataLine(line)
 				if (parsed.kind === 'D') return
 				if (touched.has(pacedD1ArtifactKey(parsed.k, primaryKey))) return
-				emit(parsed.row)
+				return emit(parsed.row)
 			},
 			onPart: drain,
 		})
 	} else {
-		for (const entry of touched.values()) {
-			if (entry !== null) emit(entry.row)
-		}
+		await walkDeltas(deltas, (line, key, position) => {
+			if (touched.get(key) !== position) return
+			const parsed = parsePacedD1DataLine(line)
+			if (parsed.kind === 'U') return emit(parsed.row)
+		})
 	}
 	await flush()
 	return {

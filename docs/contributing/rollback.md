@@ -34,9 +34,14 @@ utility Workers, D1, KV, R2 and Durable Object data alone. Use the separate
 Provision a production Workers Scripts edit and package zone Workers Routes read
 token as DR secret `DR_WORKER_TOKEN`. Set `PACKAGE_APP_ZONE_ID` on DR. Use a
 fresh high-entropy `DR_LEDGER_KEY` in both DR and the production CI environment,
-plus CI `DR_LEDGER_WRITE_TOKEN` scoped to object writes in the DR backup bucket.
-Enable the production variable `DR_WORKER_LEDGER=true` only once the eight
-scripts and secret sync state exist.
+and set `DR_BACKUP_ACCOUNT_ID` in CI. Mint an R2 S3 credential with Object Read
+& Write restricted to the single bucket `kody-production-backups`. Save its
+access key ID and secret access key in production CI as
+`DR_LEDGER_ACCESS_KEY_ID` and `DR_LEDGER_SECRET_ACCESS_KEY`. Deploy uses signed
+S3 PutObject requests. DR reads through its existing R2 binding. Revoke the old
+account-wide ledger token after switching credentials. Enable the production
+variable `DR_WORKER_LEDGER=true` only once the eight scripts and secret sync
+state exist.
 
 Deploy writes signed records under `dr-worker-releases/v1/` before production
 changes and after the verified release including the front. A failed write fails

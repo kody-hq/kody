@@ -54,7 +54,7 @@ export type PacedD1SqliteSequenceRow = {
 }
 
 export type PacedD1SchemaExtra = {
-	type: 'index' | 'trigger'
+	type: 'index' | 'trigger' | 'view'
 	name: string
 	table: string
 	sql: string

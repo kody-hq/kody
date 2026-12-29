@@ -178,3 +178,32 @@ test('importSqlIntoD1 fails closed on non-terminal, expired, and error polls', a
 		await assert.rejects(result, backupError(code))
 	}
 })
+
+test('a retry polls an already uploaded import and follows updated bookmarks', async () => {
+	const actions: Array<unknown> = []
+	const responses = [
+		{ status: 'active', at_bookmark: 'a' },
+		{ status: 'active', at_bookmark: 'b' },
+		{ status: 'complete', success: true },
+	]
+	await importSqlIntoD1({
+		accountId: 'example',
+		databaseId: 'target',
+		token: 'token',
+		sourceMd5Etag: SOURCE_MD5,
+		loadSqlBody: async () => SOURCE_SQL,
+		options: {
+			fetcher: async (_, init) => {
+				actions.push(JSON.parse(String(init?.body)))
+				return Response.json({ success: true, result: responses.shift() })
+			},
+			sleep: async () => undefined,
+			maxPollAttempts: 2,
+		},
+	})
+	assert.deepEqual(actions, [
+		{ action: 'init', etag: UPLOAD_MD5 },
+		{ action: 'poll', current_bookmark: 'a' },
+		{ action: 'poll', current_bookmark: 'b' },
+	])
+})

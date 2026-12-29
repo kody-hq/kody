@@ -184,8 +184,13 @@ test('rowid key compare matches sqlite binary order', () => {
 })
 
 test('discoverSchema skips ephemeral tables and pages by rowid', async () => {
-	const db = asPacedDb(seedDb())
+	const sqlite = seedDb()
+	sqlite.exec('CREATE VIEW sample_view AS SELECT 1 AS id')
+	const db = asPacedDb(sqlite)
 	const schema = await discoverPacedD1Schema(db)
+	expect(schema.extras).toContainEqual(
+		expect.objectContaining({ type: 'view', name: 'sample_view' }),
+	)
 	expect(schema.tables.map((table) => table.name).sort()).toEqual([
 		'notes',
 		'users',

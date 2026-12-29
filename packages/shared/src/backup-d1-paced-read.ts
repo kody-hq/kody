@@ -185,12 +185,18 @@ export async function loadVerifiedPacedD1NightChain(input: {
 }
 
 /** Calls `onLine` for each complete line; returns the unterminated tail. */
-function forEachCompleteLine(text: string, onLine: (line: string) => void) {
+async function forEachCompleteLine(
+	text: string,
+	onLine: (line: string) => void | Promise<void>,
+) {
 	let position = 0
 	for (;;) {
 		const newline = text.indexOf('\n', position)
 		if (newline < 0) break
-		if (newline > position) onLine(text.slice(position, newline))
+		if (newline > position) {
+			const pending = onLine(text.slice(position, newline))
+			if (pending) await pending
+		}
 		position = newline + 1
 	}
 	return text.slice(position)
@@ -206,7 +212,7 @@ export async function streamSealedPacedD1TableLines(input: {
 	day: string
 	table: string
 	tableManifest: PacedD1TableManifest
-	onLine: (line: string) => void
+	onLine: (line: string) => void | Promise<void>
 	onPart?: () => Promise<void>
 	resume?: {
 		start: number
@@ -264,18 +270,17 @@ export async function streamSealedPacedD1TableLines(input: {
 				`CORRUPT artifact ${input.table}: sha256 mismatch, refusing to restore`,
 			)
 		}
-		const lines: Array<string> = []
-		const tail = forEachCompleteLine(dataObj.text, (line) => lines.push(line))
-		if (tail.length > 0) lines.push(tail)
-		for (const line of lines) {
+		const verifyLine = async (line: string) => {
 			const parsed = parsePacedD1DataLine(line)
 			if (parsed.kind === 'U' && parsed.h !== '-') {
 				if ((await hashPacedD1RowLine(parsed.row)) !== parsed.h) {
 					throw new Error(`CORRUPT row in ${input.table}`)
 				}
 			}
-			input.onLine(line)
+			await input.onLine(line)
 		}
+		const tail = await forEachCompleteLine(dataObj.text, verifyLine)
+		if (tail.length) await verifyLine(tail)
 		await input.resume?.onPart(
 			1,
 			'',
@@ -365,14 +370,14 @@ export async function streamSealedPacedD1TableLines(input: {
 				`paced D1 data part ${partIndex} digest mismatch for ${input.source.name}.${input.table}`,
 			)
 		}
-		residual = forEachCompleteLine(
+		residual = await forEachCompleteLine(
 			residual + new TextDecoder().decode(dataBytes),
 			input.onLine,
 		)
 		if (input.resume) {
 			const done = partIndex + 1 === end
 			if (done && residual.length > 0) {
-				input.onLine(residual)
+				await input.onLine(residual)
 				residual = ''
 			}
 			if (
@@ -393,7 +398,7 @@ export async function streamSealedPacedD1TableLines(input: {
 				`paced D1 part ${end - 1} does not end at a line boundary for ${input.source.name}.${input.table}`,
 			)
 		}
-		input.onLine(residual)
+		await input.onLine(residual)
 	}
 }
 

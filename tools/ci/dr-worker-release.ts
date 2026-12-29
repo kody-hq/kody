@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { AwsClient } from 'aws4fetch'
 import { readFileSync, readdirSync } from 'node:fs'
 import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import {
@@ -132,30 +132,32 @@ async function record() {
 	const signature = createHmac('sha256', signingKey)
 		.update(key + '\n' + payload)
 		.digest('hex')
-	execFileSync(
-		'pnpm',
-		[
-			'exec',
-			'wrangler',
-			'r2',
-			'object',
-			'put',
-			'kody-production-backups/' + key,
-			'--remote',
-			'--pipe',
-		],
+	await writeLedgerObject(key, JSON.stringify({ payload, signature }))
+}
+
+export async function writeLedgerObject(key: string, body: string) {
+	const account = required('DR_BACKUP_ACCOUNT_ID')
+	if (!/^[a-f0-9]{32}$/.test(account))
+		throw new Error('Invalid DR backup account ID')
+	const client = new AwsClient({
+		service: 's3',
+		region: 'auto',
+		retries: 2,
+		accessKeyId: required('DR_LEDGER_ACCESS_KEY_ID'),
+		secretAccessKey: required('DR_LEDGER_SECRET_ACCESS_KEY'),
+	})
+	const response = await client.fetch(
+		`https://${account}.r2.cloudflarestorage.com/kody-production-backups/${key}`,
 		{
-			input: JSON.stringify({ payload, signature }),
-			stdio: ['pipe', 'inherit', 'inherit'],
-			env: {
-				PATH: process.env.PATH,
-				HOME: process.env.HOME,
-				CI: 'true',
-				CLOUDFLARE_ACCOUNT_ID: required('DR_BACKUP_ACCOUNT_ID'),
-				CLOUDFLARE_API_TOKEN: required('DR_LEDGER_WRITE_TOKEN'),
-			},
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body,
+			redirect: 'error',
+			signal: AbortSignal.timeout(30000),
 		},
 	)
+	if (!response.ok)
+		throw new Error('DR ledger upload failed (HTTP ' + response.status + ')')
 }
 
 if (isExecutedDirectly(import.meta.url)) await record()
