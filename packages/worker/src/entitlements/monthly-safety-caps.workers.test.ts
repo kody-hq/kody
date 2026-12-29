@@ -3,7 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, onTestFinished, test } from 'vitest'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { isMonthlySafetyCapError } from '#worker/entitlements/errors.ts'
@@ -51,34 +51,10 @@ type SeededOrg = { email: string; stableUserId: string; username: string }
 
 async function ensureSchema() {
 	await ensureCreditWalletTestSchema(env.APP_DB)
-	await env.APP_DB.batch([
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flags (
-	key TEXT PRIMARY KEY NOT NULL,
-	enabled INTEGER NOT NULL DEFAULT 0,
-	rollout_percent INTEGER,
-	note TEXT NOT NULL DEFAULT '',
-	audience TEXT NOT NULL DEFAULT 'everyone',
-	updated_by INTEGER,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-)`,
-		),
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
-	flag_key TEXT NOT NULL,
-	org_id TEXT NOT NULL,
-	enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-	note TEXT NOT NULL DEFAULT '',
-	updated_by TEXT,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
-	PRIMARY KEY (flag_key, org_id)
-)`,
-		),
-		env.APP_DB.prepare(
-			`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
 			 ON CONFLICT (key) DO UPDATE SET enabled = 1`,
-		),
-	])
+	).run()
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS monthly_safety_cap_crossings (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -241,6 +217,66 @@ async function caught(promise: Promise<unknown>) {
 		(error: unknown) => error,
 	)
 }
+
+test.each([
+	{ offset: 1, days: 999, cap: null },
+	{ offset: 1, days: 1000, cap: 200 },
+	{ offset: 0, days: 1499, cap: null },
+	{ offset: -1, days: 1500, cap: 300 },
+	{ offset: 0, days: 1500, cap: null, note: '2026-02-30T00:00:00.000Z' },
+	{ offset: 0, days: 1500, cap: null, note: '2026-02-28' },
+	{ offset: 0, days: 1500, cap: null, note: 'invalid' },
+])(
+	'temporary tracked cost stop %#: creation offset $offset ms and $days days',
+	async ({ offset, days, cap, note }) => {
+		const org = await seedOrg('cost-stop')
+		const key = 'temporary-tracked-cost-cap'
+		onTestFinished(async () => {
+			await env.APP_DB.prepare(
+				'DELETE FROM feature_flag_org_overrides WHERE flag_key = ?',
+			)
+				.bind(key)
+				.run()
+			await env.APP_DB.prepare('DELETE FROM feature_flags WHERE key = ?')
+				.bind(key)
+				.run()
+		})
+		const cutoff = note ?? new Date(now.getTime() - offset).toISOString()
+		await env.APP_DB.prepare(
+			'INSERT OR REPLACE INTO feature_flags (key, enabled, note) VALUES (?, 1, ?)',
+		)
+			.bind(key, cutoff)
+			.run()
+		await env.APP_DB.prepare(
+			"INSERT INTO usage_rollups (user_id, metric, month, event_count) VALUES (?, 'dynamic_worker_day', ?, ?)",
+		)
+			.bind(org.stableUserId, month, days)
+			.run()
+		const error = await caught(outboundFetch(org))
+		if (!cap) {
+			expect(error).toBeNull()
+			return
+		}
+		expect(error).toMatchObject({
+			details: { meter: 'tracked_cost_cents', cap, resetAt },
+		})
+		expect(String(error)).toContain(`$${cap / 100} monthly tracked cost limit`)
+		await outboundFetch(org, new Date(resetAt))
+		await env.APP_DB.prepare("UPDATE orgs SET stripe_plan = 'pro' WHERE id = ?")
+			.bind(org.stableUserId)
+			.run()
+		await outboundFetch(org)
+		await env.APP_DB.prepare('UPDATE orgs SET stripe_plan = NULL WHERE id = ?')
+			.bind(org.stableUserId)
+			.run()
+		await env.APP_DB.prepare(
+			'INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled) VALUES (?, ?, 0)',
+		)
+			.bind(key, org.stableUserId)
+			.run()
+		await outboundFetch(org)
+	},
+)
 
 test.each(monthlySafetyCapMeters)(
 	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
