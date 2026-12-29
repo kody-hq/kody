@@ -310,24 +310,18 @@ function prependForeignKeysOffStream(
 	prefix: Uint8Array,
 	body: ReadableStream<Uint8Array>,
 ): ReadableStream<Uint8Array> {
+	const reader = body.getReader()
 	return new ReadableStream<Uint8Array>({
-		async start(controller) {
+		start(controller) {
 			controller.enqueue(prefix)
-			const reader = body.getReader()
-			try {
-				for (;;) {
-					const { done, value } = await reader.read()
-					if (done) break
-					if (value !== undefined) controller.enqueue(value)
-				}
-				controller.close()
-			} catch (error) {
-				controller.error(error)
-				await reader.cancel(error)
-			}
+		},
+		async pull(controller) {
+			const { done, value } = await reader.read()
+			if (done) controller.close()
+			else controller.enqueue(value)
 		},
 		cancel(reason) {
-			return body.cancel(reason)
+			return reader.cancel(reason)
 		},
 	})
 }
