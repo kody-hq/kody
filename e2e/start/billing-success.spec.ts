@@ -35,7 +35,9 @@ test('existing subscribers can return from the portal but cannot buy credits', a
 	await expect(page).toHaveURL(new RegExp(`${billing}$`))
 	await page.goto(`/@${user.username}/-/usage`)
 	await waitForClientHydration(page)
-	await expect(page.getByRole('main')).toBeVisible()
+	await expect(
+		page.getByRole('link', { name: 'Manage billing', exact: true }),
+	).toHaveAttribute('href', billing)
 	await expect(
 		page.getByRole('button', { name: '$10', exact: true }),
 	).toHaveCount(0)

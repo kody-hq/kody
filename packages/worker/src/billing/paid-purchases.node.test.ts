@@ -1,6 +1,9 @@
 import { beforeEach, expect, test } from 'vitest'
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
-import { canBuyCreditsForUser } from '#worker/app/account-credits-data.ts'
+import {
+	canBuyCreditsForUser,
+	loadAccountUsageCredits,
+} from '#worker/app/account-credits-data.ts'
 import { evaluateCheckoutLink } from '#worker/billing/checkout-link.ts'
 import { runCreditAutoRefill } from '#worker/billing/credit-auto-refill.ts'
 import { paidPurchasesClosedMessage } from '#worker/billing/paid-purchases.ts'
@@ -115,6 +118,23 @@ test('nobody can buy credits once purchases are closed', () => {
 		stripeCustomerId: 'cus_test',
 	}
 	expect(canBuyCreditsForUser(input)).toBe(false)
+})
+
+test('configured Pro prices do not reopen checkout from the usage page', async () => {
+	const { credits } = await loadAccountUsageCredits({
+		env: {
+			STRIPE_SECRET_KEY: 'sk_test_usage',
+			STRIPE_PRO_PRICE_ID: 'price_test',
+		} as Env,
+		stableUserId: 'user-1',
+		entitlement: { plan: 'free', ladder: 'public', creditWallet: 'none' },
+		canBuyCredits: false,
+		hasPaidProSubscription: false,
+		computeOverage: null,
+		now: new Date(),
+		billingHref: '/billing',
+	})
+	expect(credits?.canSwitchToPro).toBe(false)
 })
 
 test('Free carries the purchasable Pro limits and nothing upgrades', () => {

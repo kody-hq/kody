@@ -188,7 +188,9 @@ export async function loadAccountUsageCredits(input: {
 	if (input.entitlement.plan === 'max') return { credits: null, wallet: null }
 	const configured = isBillingConfigured(input.env)
 	const canSwitchToPro =
-		configured && getPurchasablePlans(input.env).includes('pro')
+		!arePaidPurchasesClosed() &&
+		configured &&
+		getPurchasablePlans(input.env).includes('pro')
 	if (input.entitlement.creditWallet === 'none') {
 		return {
 			credits: {

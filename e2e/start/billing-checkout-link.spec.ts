@@ -47,7 +47,9 @@ test('billing no longer offers promo checkout', async ({
 	await login({ ...user, mode: 'login' })
 	await page.goto(`/@${user.username}/-/billing`)
 	await waitForClientHydration(page)
-	await expect(page.getByRole('main')).toBeVisible()
+	await expect(
+		page.getByRole('heading', { name: 'Current plan', exact: true }),
+	).toBeVisible()
 	await expect(
 		page.getByRole('textbox', { name: 'Promo code (optional)' }),
 	).toHaveCount(0)

@@ -414,6 +414,9 @@ export function AccountUsageCreditsSection(
 	function renderIneligible(
 		credits: Extract<AccountUsageCredits, { eligible: false }>,
 	) {
+		if (!credits.canSwitchToPro) {
+			return renderLedgerLink('See your balance and credit history')
+		}
 		return (
 			<AccountManagementPanel
 				id={creditsSectionId}
@@ -422,8 +425,8 @@ export function AccountUsageCreditsSection(
 			>
 				<p css={descriptionCss}>{proCreditRatesSummary}</p>
 				<p css={descriptionCss}>{chatRateSummary}</p>
-				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
-				{credits.canSwitchToPro && props.giftTrialCheckout ? (
+				{renderSwitchToProChoices()}
+				{props.giftTrialCheckout ? (
 					<p css={descriptionCss}>
 						{giftTrialCheckoutCopy(
 							props.giftTrialCheckout,
@@ -432,11 +435,7 @@ export function AccountUsageCreditsSection(
 					</p>
 				) : null}
 				<div css={accountActionsCss}>
-					{credits.canSwitchToPro ? (
-						renderSwitchToProButton('Switch to Pro')
-					) : (
-						<TextLink href={credits.billingHref}>Go to billing</TextLink>
-					)}
+					{renderSwitchToProButton('Switch to Pro')}
 				</div>
 				{renderMessage()}
 				{renderLedgerLink('See your balance and credit history')}
@@ -692,13 +691,15 @@ export function AccountUsageCreditsSection(
 							? 'Usage past your monthly include is charged from these credits.'
 							: credits.canBuyCredits
 								? 'With no credits left, usage past your monthly include stops. Add credits to keep going.'
-								: `With no credits left, usage past your monthly include stops. ${buyCreditsUnavailableGuidance(credits.hasPaidProSubscription)}`}
+								: 'With no credits left, usage past your monthly include stops.'}
 					</p>
 				</AccountManagementPanel>
 
 				{credits.canBuyCredits
 					? renderPurchase(credits, settings)
-					: renderPurchaseUnavailable(credits)}
+					: credits.canSwitchToPro
+						? renderPurchaseUnavailable(credits)
+						: null}
 
 				<AccountManagementPanel title="How far credits go">
 					<p css={descriptionCss}>
