@@ -86,7 +86,7 @@ export function SubscriptionSwitch({
 			description={
 				recovering
 					? 'Check whether your subscription ended and your wallet received the credit.'
-					: 'Keep your subscription or switch to $5 of included usage per organization each UTC month, with no seat fees. Unused monthly allowance expires. Further usage draws from prepaid credits and stops when they run out. Usage caps still apply.'
+					: 'Keep your subscription with unlimited members or switch to usage billing. Each organization gets $5 in credits per UTC month with no rollover. Usage costs 5 times tracked cost and draws from prepaid credits after that. Usage stops when credits run out or spending reaches $2,500 in credits for the month. Contact Enterprise for a higher cap.'
 			}
 		>
 			<div>
@@ -154,7 +154,7 @@ function SwitchConfirmation({
 			role="alertdialog"
 			title="Switch to usage billing?"
 			onClose={close}
-			description={`This ends the subscription for ${orgSlug} immediately. You can’t return to this plan. The unused paid value goes to the organization’s wallet. There is no card refund.`}
+			description={`This ends the subscription for ${orgSlug} immediately. You can’t return to this plan. Each unused dollar you paid adds $1 to the organization’s wallet. There is no card refund.`}
 		>
 			<div
 				css={{

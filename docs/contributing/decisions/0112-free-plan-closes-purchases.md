@@ -1,45 +1,48 @@
-# 0112: One Free plan, with new purchases closed
+# 0112: Usage billing with new subscriptions closed
 
 - **Status:** accepted
-- **Date:** 2026-12-28
-- **Amends:** [0065](./0065-org-seats-and-prepaid-credits.md): seats and prepaid
-  credits are no longer sold, and the two free orgs per user limit is gone
+- **Date:** 2026-12-28, amended 2026-12-29
+- **Amends:** [0065](./0065-org-seats-and-prepaid-credits.md). New subscriptions
+  and paid seats are closed. The two free organizations per user limit is gone.
 
 ## Context
 
-Kody is moving to one Free plan with no seat pricing, unlimited organizations
-and unlimited members. Existing paid subscriptions and credit wallets still
-remain in place. An owner can choose to end an individual subscription and
-convert its unused paid value to prepaid credits.
+Existing subscribers can keep their current plans indefinitely. An owner can
+choose to end an individual subscription and convert its unused paid value to
+prepaid credits.
 
 ## Decision
 
-Free carries the limits Pro had, and the monthly safety caps
-([0110](./0110-monthly-safety-caps.md)) are the stop. Every other plan table is
-floored at Free, so no org resolves below it while paid rows remain.
+The purchase closure in `billing/paid-purchases.ts` covers new subscription
+checkout, plan moves and paid seat increases. Webhooks, the billing portal,
+cancellation and seat decreases stay open for existing subscriptions. The free
+organization limit and the comped seat cap no longer bind.
 
-`billing/paid-purchases.ts` closes everything that starts a new charge: plan
-checkout, plan moves, credit top-ups, auto-refill charges and added seats. The
-Stripe client refuses those calls as a last line of defense under every entry
-point. Webhooks, the billing portal, cancellation, refunds and seat decreases
-stay open so existing subscriptions can be managed.
-
-The free org limit and the comped seat cap no longer bind.
-
-Public pricing copy (page metadata, share image, discovery listing, FAQ limits
-and the mobile pricing route) stays on the paid wording behind
-`freePricingCopyReleased` in `universal/free-plan.ts`. Turn it on with, or right
-after, the migration, so nothing public says Free while a subscriber is still
-charged.
+The prepaid exception covers wallet top-ups and customer-enabled auto-refill.
+Refill starts off. Customers can adjust its $25 threshold, $500 target and
+$2,500 UTC monthly refill maximum. Existing balances and pending grants are
+honored when new signup bonuses end.
 
 ## Consequences
 
-- Keep paid plan names, Stripe columns and the credit ledger for existing
-  subscribers and their wallet balances.
-- Tests of the retained Stripe flows reopen purchases through the shared test
-  setup. Production has no way to reopen them.
+Keep paid plan names, Stripe columns and the credit ledger for existing
+subscribers and their wallet balances. Show usage alerts at 50%, 75% and 100% in
+the product. This change sends no customer email.
 
 ## Owner-confirmed conversion
+
+Grandfathered subscriptions have unlimited members and continue until the owner
+opts in. For both monthly and annual invoices, prorate the actual amount paid
+over the service period and credit each unused dollar as $1 in the existing
+wallet. Preserve balances and refill preferences.
+
+Each organization receives
+$5 in credits per UTC month with no rollover.
+Spending uses a single rate of five times tracked cost, including attributable
+Durable Object writes. Usage draws on the monthly allowance and then prepaid
+credits. It stops at exhaustion or the $2,500
+monthly credit cap. Higher caps require an Enterprise conversation. The spending
+rate applies only to usage.
 
 An organization owner can preview a switch from an active subscription to usage
 billing. The preview fixes the unused paid value for up to five minutes and

@@ -205,6 +205,41 @@ async function fixture() {
 	}
 }
 
+test.each([
+	{ term: 'monthly', days: 31, paid: 2400 },
+	{ term: 'annual', days: 365, paid: 24000 },
+])(
+	'$term conversion credits half of the actual payment halfway through the term',
+	async ({ days, paid }) => {
+		const { scope, preview, invoice, item, notes } = await fixture()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			const now = Math.floor(Date.now() / 1000)
+			const halfTerm = (days * 86400) / 2
+			item.current_period_end = now + halfTerm
+			item.quantity = 1000
+			notes.length = 0
+			invoice.amount_paid = paid
+			// The fixture provider applies a 50% discount to the invoice line.
+			const line = invoice.lines.data[0]!
+			line.amount = 2 * paid
+			line.period = { start: now - halfTerm, end: now + halfTerm }
+			const quote = await preview()
+			expect(quote.creditCents).toBe(paid / 2)
+			vi.setSystemTime(Date.now() + 240_000)
+			expect(await switchSubscription(scope, quote.quoteId)).toEqual({
+				state: 'completed',
+				creditCents: paid / 2,
+			})
+			expect((await readCreditWallet(db, scope.orgId)).balanceMicroUsd).toBe(
+				(paid / 2) * 10_000,
+			)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
 test('owner gets a capped expiring quote, concurrent confirms and webhook credit once', async () => {
 	const { scope, preview, writes, behavior, deliver, verifyCredit } =
 		await fixture()
