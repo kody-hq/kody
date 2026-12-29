@@ -1,12 +1,12 @@
 {
-	"commit": "2d98050130217e954ea8bfa7fcb03bf9eaa9f22a",
-	"tree": "5e1d9611a8fa5517ac2c64efb101dc5d7e484ee7",
-	"recordedAt": "2026-12-29T05:57:15.126Z",
-	"runId": "52459650664",
+	"commit": "8d4b13be3f60806a570309fd105418c3263aa8c8",
+	"tree": "ecc36b10197db741306c457d16a0d277a7453735",
+	"recordedAt": "2026-12-29T06:23:59.632Z",
+	"runId": "52462926883",
 	"versions": {
-		"platform": "8b434ce6-1313-4e72-a8e7-0f4a1279fb7d",
-		"runtime": "62e1df7f-0c61-4f85-88c3-5a9d9c6992b4",
-		"origin": "f875ca4c-2dab-45da-9e91-bbc619d11007"
+		"platform": "c6300310-4be7-49d0-8f84-dfbd5dbf0e6d",
+		"runtime": "d9d7f764-9822-487d-b65b-4b4f7399c453",
+		"origin": "45fcf6e9-ecb5-4f34-8ca9-add80f404521"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "68c0c0facdf7fb2bc9339a4491e8086ea08dace1:0562-chat-sections.sql",
