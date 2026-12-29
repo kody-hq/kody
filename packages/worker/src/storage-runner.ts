@@ -1,3 +1,4 @@
+import { recordOutputUse } from '#worker/jobs/output-use.ts'
 import type { OrgHostClient } from './org-host/loader.ts'
 import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -1740,6 +1741,7 @@ export function createPackageStorageAccessDeniedMessage(packageId: string) {
  * `storageRunnerDurableObjectName` keys the durable object on this run's user id.
  */
 export function createPackageStorageKodyTools(input: {
+	consumer?: boolean
 	inspectBatchQueries?: InspectBatchQueries
 	env: Env
 	userId: OwnerId
@@ -1821,6 +1823,15 @@ export function createPackageStorageKodyTools(input: {
 		}
 		return tools
 	}
+	const readTools = async (args: unknown) => {
+		const tools = resolveTools(args)
+		if (input.consumer)
+			await recordOutputUse(
+				input.env.APP_DB,
+				String((args as { packageId: string }).packageId).trim(),
+			)
+		return tools
+	}
 	const resolveWriteTools = (args: unknown) => {
 		const tools = resolveTools(args)
 		if (isReadOnlyPackageStorageCall(args)) {
@@ -1830,11 +1841,11 @@ export function createPackageStorageKodyTools(input: {
 	}
 	return {
 		packageStorageGet: async (args: unknown) =>
-			await resolveTools(args).storageGet(args),
+			await (await readTools(args)).storageGet(args),
 		packageStorageList: async (args: unknown) =>
-			await resolveTools(args).storageList(args),
+			await (await readTools(args)).storageList(args),
 		packageStorageSql: async (args: unknown) => {
-			const tools = resolveTools(args)
+			const tools = await readTools(args)
 			if (isReadOnlyPackageStorageCall(args)) {
 				assertPackageStorageReadOnlySql((args as { query?: unknown }).query)
 				return await tools.storageSql({ ...(args as object), writable: false })

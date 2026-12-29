@@ -1,3 +1,4 @@
+import { reviewUnusedJobs } from '#worker/jobs/unused-jobs.ts'
 import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
@@ -235,6 +236,12 @@ export async function runScheduledLane(input: {
 		case 'package_preview_purge':
 			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
+			try {
+				await reviewUnusedJobs(input.env)
+			} catch (error) {
+				console.warn('unused-jobs-review-failed', error)
+				Sentry.captureException(error)
+			}
 			// The lane lease keeps other sweeps from replacing the D1 totals
 			// before settlement reads them alongside this sample's budget split.
 			// Keep member identities out of the lane result.

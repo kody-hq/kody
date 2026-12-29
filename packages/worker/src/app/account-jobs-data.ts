@@ -1,3 +1,4 @@
+import { listIdleJobs } from '#worker/jobs/idle-job-controls.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
@@ -194,7 +195,7 @@ export async function loadAccountJobList(input: {
 		userId,
 		selected ? [...jobs, selected] : jobs,
 	)
-	const [packagesById, detail] = await Promise.all([
+	const [packagesById, detail, idleJobs] = await Promise.all([
 		labels,
 		selected
 			? toJobPageDetail({
@@ -202,8 +203,10 @@ export async function loadAccountJobList(input: {
 					packagesById: labels,
 				})
 			: null,
+		listIdleJobs(input.env, input.user.request),
 	])
 	return {
+		idleJobs,
 		ok: true as const,
 		username: boundOrgSlugForUrls(input.user),
 		teamOrg: userId !== personalOrgIdForPerson(input.user.mcpUser),

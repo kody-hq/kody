@@ -3206,6 +3206,12 @@ type AccountJobsAlarm = {
 }
 
 export type AccountJobsLoaderData = {
+	idleJobs?: Array<{
+		id: string
+		name: string
+		warnedAt: string
+		pausedAt: string | null
+	}>
 	ok: true
 	username: string
 	/** True when the bound org is a team workspace (not the viewer's personal org). */

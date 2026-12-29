@@ -1,3 +1,4 @@
+import { isConsumer, recordOutputUse } from '#worker/jobs/output-use.ts'
 import {
 	billedOrgIdOf,
 	type RequestContext,
@@ -109,6 +110,10 @@ export function createPackageStaticCallMeterTools(input: {
 				if (finalized) return
 				finalized = true
 				const events = pending.splice(0, pending.length)
+				if (input.env.APP_DB && isConsumer(input.request)) {
+					for (const id of new Set(events.map((event) => event.packageId)))
+						await recordOutputUse(input.env.APP_DB, id)
+				}
 				for (const event of events) {
 					const outcome: UsageOutcome =
 						event.outcome === 'error' && !runFailed ? 'caught' : event.outcome

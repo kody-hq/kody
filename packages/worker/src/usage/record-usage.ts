@@ -1,3 +1,4 @@
+import { recordOutputUse } from '#worker/jobs/output-use.ts'
 /**
  * Per-user usage metering.
  *
@@ -471,6 +472,12 @@ export async function recordUsage(
 			return
 		}
 		emitUsageSpan(event)
+		if (
+			event.eventType === 'package_app_dispatch' &&
+			env.APP_DB &&
+			event.packageId
+		)
+			await recordOutputUse(env.APP_DB, event.packageId)
 		const timestamp = event.timestamp ?? new Date().toISOString()
 		if (
 			event.eventType === 'execute' &&

@@ -1,3 +1,4 @@
+import { isProductionRuntime } from '#app/deployment-env.ts'
 /**
  * The one gate every trigger passes before it runs (credentials plan v4,
  * section 3.3). A trigger runs once per on enablement, as that enablement's
@@ -431,6 +432,25 @@ export async function planEnablementRuns(input: {
 		triggerName: input.trigger.triggerName,
 	}
 	const enablements = await listEnablementsForInstance(instance)
+	if (
+		enablements.length &&
+		isProductionRuntime(input.env) &&
+		(await db
+			.prepare(
+				'SELECT 1 FROM saved_packages WHERE id = ? AND user_id = ? AND jobs_paused_at IS NOT NULL AND deleted_at IS NULL',
+			)
+			.bind(input.packageId, input.orgId)
+			.first())
+	) {
+		return {
+			runs: [],
+			skipped: enablements.map((row) => ({
+				enablementId: row.id,
+				enablerUserId: row.enablerUserId,
+				reason: 'paused',
+			})),
+		}
+	}
 	const runs: Array<EnablementRun> = []
 	const skipped: Array<EnablementSkip> = []
 	const access = new Map<string, EffectivePermissions>()
