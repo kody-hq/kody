@@ -209,13 +209,12 @@ function conversationKind() {
     "=1 AND (instr(c.guid,';-;')>0 OR EXISTS (SELECT 1 FROM chat_handle_join x JOIN handle y ON y.ROWID=x.handle_id WHERE x.chat_id=c.ROWID AND y.id=c.chat_identifier)) THEN 'direct' ELSE 'unknown' END)"
   );
 }
-function chatConstraints(p, person) {
+function chatConstraints(p) {
   var where = [];
   if (p.chatId) where.push('c.ROWID=' + p.chatId);
   if (p.service) where.push('c.service_name=' + sqlString(p.service));
   if (p.scope && p.scope !== 'all') where.push(conversationKind() + '=' + sqlString(p.scope));
   if (p.participant) where.push('c.ROWID IN ' + matchingChats([normalizedHandle(p.participant)]));
-  if (person) where.push('c.ROWID IN ' + matchingChats(person.handles));
   return where;
 }
 function describeChat(row, access) {

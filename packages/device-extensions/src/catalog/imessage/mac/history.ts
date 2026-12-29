@@ -71,7 +71,8 @@ function conversations(p) {
   if (person && person.status !== 'resolved') return page;
   checkHistory();
   var top = ceiling(p),
-    where = chatConstraints(p, person);
+    where = chatConstraints(p);
+  if (person) where.push('c.ROWID IN ' + matchingChats(person.handles));
   if (p.title)
     where.push(
       "instr(lower(COALESCE(NULLIF(c.display_name,''),c.chat_identifier)),lower(" +
@@ -220,7 +221,7 @@ function anchorTime(id) {
   return row.key;
 }
 function messageSelection(p, person, top) {
-  var where = chatConstraints(p, person);
+  var where = chatConstraints(p);
   var at = stamp('m'),
     byId = p.order === 'stored';
   where.push(visible('m'), 'm.ROWID<=' + top);
@@ -237,7 +238,12 @@ function messageSelection(p, person, top) {
   if (p.hasAttachments !== undefined) where.push(attachments() + (p.hasAttachments ? '>0' : '=0'));
   if (p.includeReactions === false) where.push('NOT ' + reaction());
   if (person) {
-    // Membership alone does not prove who spoke in a group.
+    // A sender may have left the group. Only incoming group messages can
+    // match without current membership, and they must match the sender below.
+    var member = 'c.ROWID IN ' + matchingChats(person.handles);
+    if (p.scope !== 'direct' && p.fromMe !== true)
+      where.push('(' + member + ' OR (m.is_from_me=0 AND ' + conversationKind() + "='group'))");
+    else where.push(member);
     where.push(
       '(m.is_from_me=1 OR m.handle_id IN ' +
         matchingHandles(person.handles) +

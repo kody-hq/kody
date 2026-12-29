@@ -120,6 +120,33 @@ test('matching a person in a group checks the sender, not just membership', asyn
 		'the number is 9',
 	)
 })
+test('group history finds a former sender without including other replies or changing membership', async () => {
+	// Chat 4 still has Jamie, but no longer lists the other participant.
+	const former = 'another@example.invalid'
+	const earlier = add(4, 'note from a former member', t, 2)
+	add(4, 'note from a current member', t + 1n)
+	add(4, 'note from me', t + 2n, 0, { outgoing: true })
+	add(4, 'note with no sender', t + 3n, 0)
+	add(5, 'note with a mismatched sender in a direct chat', t + 4n, 2)
+	const filters = { person: former, scope: 'group' }
+	assert.equal((await latest(filters)).messages[0]?.id, earlier)
+	assert.deepEqual(
+		(await search({ ...filters, scope: 'all', query: 'note' })).messages.map(
+			(m) => m.id,
+		),
+		[earlier],
+	)
+	assert.deepEqual(
+		(await messages({ ...filters, chatId: 4 })).messages.map((m) => m.id),
+		[earlier],
+	)
+	assert.deepEqual((await latest({ person: former })).messages, [])
+	assert.deepEqual((await latest({ ...filters, fromMe: true })).messages, [])
+	assert.deepEqual(
+		(await conversations(filters)).conversations.map((c) => c.id),
+		[2],
+	)
+})
 test('no match, limited access, multiple contacts or a shared number never broaden a read', async () => {
 	add(1, 'sensitive', t)
 	for (const [patch, outcome] of [
