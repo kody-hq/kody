@@ -24,7 +24,6 @@ import { fileBlobKey } from './object-keys.ts'
 import { FileCatalog } from './catalog.ts'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import { FileStore, type PendingObject } from './store.ts'
-import { flushDurableObjectUsageWrites } from '#worker/usage/durable-object-usage.ts'
 
 beforeAll(async () => {
 	await applyD1Migrations(
@@ -2047,19 +2046,20 @@ test('upload and automation writes count for their workspace and the correct per
 		await store.beginUpload(request)
 		await store.admitAutomation(ownerId, 'read', 'bob')
 		await store.cancelUpload(ref)
-		await flushDurableObjectUsageWrites()
-		for (const actor of [request.actorId, 'bob']) {
-			const event = events.find((entry) => entry.blobs?.includes(actor))
-			expect(event?.blobs).toEqual(
-				expect.arrayContaining([
-					ownerId,
-					'durable_object_rows_written',
-					'FileStore',
-					actor,
-				]),
-			)
-			expect(event?.doubles?.[2]).toBeGreaterThan(0)
-		}
+		await vi.waitFor(() => {
+			for (const actor of [request.actorId, 'bob']) {
+				const event = events.find((entry) => entry.blobs?.includes(actor))
+				expect(event?.blobs).toEqual(
+					expect.arrayContaining([
+						ownerId,
+						'durable_object_rows_written',
+						'FileStore',
+						actor,
+					]),
+				)
+				expect(event?.doubles?.[2]).toBeGreaterThan(0)
+			}
+		})
 	})
 })
 

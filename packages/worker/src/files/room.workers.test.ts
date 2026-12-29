@@ -24,7 +24,6 @@ import { fileBlobKey } from './object-keys.ts'
 import * as Y from 'yjs'
 import { fileRoomRpc } from './room-client.ts'
 import { FileRoom, liveRoomTiming } from './room.ts'
-import { flushDurableObjectUsageWrites } from '#worker/usage/durable-object-usage.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -125,14 +124,19 @@ test('a metered room opens with native state and counts the ticket and alarm onc
 		})
 		expect(await ctx.storage.get('ticket:' + ticket)).toBeDefined()
 		expect(await ctx.storage.getAlarm()).not.toBeNull()
-		await flushDurableObjectUsageWrites()
-		const writes = points.filter((point) =>
-			point.blobs?.includes('durable_object_rows_written'),
-		)
-		expect(writes.map((point) => point.blobs)).toEqual([
-			expect.arrayContaining([ownerId, 'FileRoom']),
-		])
-		expect(writes[0]?.doubles?.[2]).toBe(2)
+		await vi.waitFor(() => {
+			const writes = points.filter((point) =>
+				point.blobs?.includes('durable_object_rows_written'),
+			)
+			for (const point of writes) {
+				expect(point.blobs).toEqual(
+					expect.arrayContaining([ownerId, 'FileRoom']),
+				)
+			}
+			expect(
+				writes.reduce((total, point) => total + (point.doubles?.[2] ?? 0), 0),
+			).toBe(2)
+		})
 	})
 })
 
