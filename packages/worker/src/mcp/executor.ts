@@ -1,4 +1,8 @@
 import {
+	parseMonthlySafetyCapMessage,
+	type MonthlySafetyCapErrorDetails,
+} from '#universal/monthly-safety-caps.ts'
+import {
 	kodyMcpServerOperationDispatchName,
 	kodyMcpUnlistedToolDispatchName,
 } from '#mcp/kody-mcp-unlisted-tool.ts'
@@ -94,6 +98,7 @@ import {
 import type { SecretScope } from '#worker/secrets/types.ts'
 import {
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 	isJobIntervalFloorError,
 	parseComputeOverageLimitMessage,
@@ -1943,6 +1948,17 @@ export type ExecutionErrorDetails =
 			}
 	  }
 	| {
+			kind: 'monthly_safety_cap_reached'
+			message: string
+			nextStep: string
+			details: MonthlySafetyCapErrorDetails
+			suggestedAction: {
+				type: 'wait_for_monthly_reset'
+				meter: MonthlySafetyCapErrorDetails['meter']
+				resetAt: string
+			}
+	  }
+	| {
 			kind: 'job_interval_floor'
 			message: string
 			nextStep: string
@@ -2081,6 +2097,23 @@ export function getExecutionErrorDetails(
 
 	if (isComputeOverageLimitError(error)) {
 		return toComputeOverageExecutionErrorDetails(message, error.details)
+	}
+
+	const safetyCapDetails = isMonthlySafetyCapError(error)
+		? error.details
+		: parseMonthlySafetyCapMessage(message)
+	if (safetyCapDetails) {
+		return {
+			kind: 'monthly_safety_cap_reached',
+			message,
+			nextStep: safetyCapDetails.nextStep,
+			details: safetyCapDetails,
+			suggestedAction: {
+				type: 'wait_for_monthly_reset',
+				meter: safetyCapDetails.meter,
+				resetAt: safetyCapDetails.resetAt,
+			},
+		}
 	}
 
 	if (isJobIntervalFloorError(error)) {

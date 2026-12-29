@@ -251,7 +251,10 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 		}
 		const existingQueues = options.dryRun
 			? []
-			: await listCloudflareQueues(queueClient)
+			: await listCloudflareQueues({
+					...queueClient,
+					queueNames: [queueName, deadLetterQueueName],
+				})
 		await ensureCloudflareQueue({
 			...queueClient,
 			name: queueName,

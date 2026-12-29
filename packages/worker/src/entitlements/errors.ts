@@ -1,4 +1,11 @@
 import {
+	buildMonthlySafetyCapMessage,
+	buildMonthlySafetyCapNextStep,
+	monthlySafetyCapErrorCode,
+	monthlySafetyCaps,
+	type MonthlySafetyCapErrorDetails,
+} from '#universal/monthly-safety-caps.ts'
+import {
 	accountCreditsPath,
 	buildComputeOverageCreditsGuidance,
 	computeOverageResourceVisibility,
@@ -730,5 +737,51 @@ export function isPreRunUsageDenial(error: unknown): boolean {
 		isEntitlementLimitError(error) ||
 		isComputeOverageLimitError(error) ||
 		isBudgetLimitError(error)
+	)
+}
+
+/**
+ * A meter reached 100% of its monthly per-org safety cap
+ * (`#universal/monthly-safety-caps.ts`). The message is parseable so the
+ * denial survives Durable Object and Worker RPC.
+ */
+export class MonthlySafetyCapError extends Error {
+	readonly details: MonthlySafetyCapErrorDetails
+
+	constructor(
+		details: Pick<
+			MonthlySafetyCapErrorDetails,
+			'meter' | 'current' | 'cap' | 'month' | 'resetAt'
+		>,
+	) {
+		const definition = monthlySafetyCaps[details.meter]
+		const fullDetails: MonthlySafetyCapErrorDetails = {
+			code: monthlySafetyCapErrorCode,
+			meter: details.meter,
+			label: definition.label,
+			unit: definition.unit,
+			current: details.current,
+			cap: details.cap,
+			month: details.month,
+			resetAt: details.resetAt,
+			nextStep: buildMonthlySafetyCapNextStep(details.resetAt),
+		}
+		super(buildMonthlySafetyCapMessage(fullDetails))
+		this.name = 'MonthlySafetyCapError'
+		this.details = fullDetails
+	}
+}
+
+export function isMonthlySafetyCapError(
+	error: unknown,
+): error is MonthlySafetyCapError {
+	return (
+		error instanceof MonthlySafetyCapError ||
+		(error instanceof Error &&
+			'details' in error &&
+			typeof error.details === 'object' &&
+			error.details !== null &&
+			'code' in error.details &&
+			error.details.code === monthlySafetyCapErrorCode)
 	)
 }

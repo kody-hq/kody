@@ -4,6 +4,7 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import {
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 	isJobIntervalFloorError,
 } from '#worker/entitlements/errors.ts'
@@ -137,6 +138,7 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 	if (getErrorCauseChain(cause).some(isSearchRateLimitError)) return true
 	if (getErrorCauseChain(cause).some(isWalletGuardLimitError)) return true
 	if (getErrorCauseChain(cause).some(isComputeOverageLimitError)) return true
+	if (getErrorCauseChain(cause).some(isMonthlySafetyCapError)) return true
 	if (getErrorCauseChain(cause).some(isJobIntervalFloorError)) return true
 	// Empty, mismatched-scope, or invalid package names. Agents must use the
 	// leaf or their own "@owner/…" form. KODY-83.

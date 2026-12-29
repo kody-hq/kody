@@ -28,6 +28,7 @@ import {
 import { laterIsoTimestamp } from '#universal/referral-program.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import { countInternalUserEmailMessages } from '#worker/email/mailbox-internal-read.ts'
+import { assertWithinMonthlySafetyCaps } from './monthly-safety-caps.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import type { RepoSessionIndexEnv } from '#worker/repo/repo-session-index-client.ts'
@@ -2051,6 +2052,13 @@ async function resolveDailyEntitlementWindow(input: {
 		now,
 	})
 	// Before the counter so a stopped attempt does not spend daily quota.
+	await assertWithinMonthlySafetyCaps({
+		db: input.db,
+		orgId: input.userId,
+		entitlement: cachedEntitlement,
+		surface: 'daily_entitlement',
+		now,
+	})
 	const checkedEntitlement = isPastIncludeStopResource(resource)
 		? await assertWithinPastIncludeCredits({
 				db: input.db,
@@ -2264,6 +2272,13 @@ export async function assertWithinComputeInclude(input: {
 					),
 				}
 			: cached
+	await assertWithinMonthlySafetyCaps({
+		db: input.db,
+		orgId: input.userId,
+		entitlement: cached,
+		surface: 'compute_include',
+		now,
+	})
 	await assertWithinPastIncludeCredits({
 		db: input.db,
 		env: input.env,

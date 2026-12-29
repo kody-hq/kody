@@ -192,7 +192,10 @@ function createEntitlementsTestDb(
 					return {
 						first: async () => first(query, params),
 						async all() {
-							if (query.includes('FROM org_limit_overrides')) {
+							if (
+								query.includes('FROM org_limit_overrides') ||
+								query.includes('FROM usage_rollups')
+							) {
 								return { results: [] }
 							}
 							throw new Error(`Unsupported all query: ${query}`)

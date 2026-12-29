@@ -10,6 +10,7 @@ import type {
 } from '#universal/kody-chat.ts'
 import { colors, radius } from '#universal/styles/tokens.ts'
 import { handle } from './shared.tsx'
+import { ChatLink } from './chat-link.tsx'
 
 export function restrictedMention(room: ChatSnapshot['room'], text: string) {
 	if (
@@ -39,19 +40,9 @@ export function messageText(text: string, { links } = chatLinks(text)) {
 			if (link.start < start) continue
 			output.push(text.slice(start, link.start))
 			output.push(
-				<a
-					key={'link-' + link.start}
-					href={link.href}
-					target="_blank"
-					rel="noopener noreferrer nofollow ugc"
-					css={{
-						color: colors.primaryText,
-						textDecoration: 'underline',
-						textUnderlineOffset: '0.15em',
-					}}
-				>
+				<ChatLink key={'link-' + link.start} href={link.href}>
 					<bdi>{link.href}</bdi>
-				</a>,
+				</ChatLink>,
 			)
 			start = link.end
 		}

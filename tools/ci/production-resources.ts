@@ -786,7 +786,25 @@ async function ensureProductionResources(options: CliOptions) {
 	)
 	const existingQueues = options.dryRun
 		? []
-		: await listCloudflareQueues(queueClient)
+		: await listCloudflareQueues({
+				...queueClient,
+				queueNames: [
+					bindings.emailDeliveryQueueName,
+					bindings.emailDeliveryDeadLetterQueueName,
+					bindings.artifactsRepoEventsQueueName,
+					bindings.artifactsRepoEventsDeadLetterQueueName,
+					bindings.platformFeedbackDispatchQueueName,
+					bindings.platformFeedbackDispatchDeadLetterQueueName,
+					bindings.communityActivityDispatchQueueName,
+					bindings.communityActivityDispatchDeadLetterQueueName,
+					bindings.communityListingPublishedDispatchQueueName,
+					bindings.communityListingPublishedDispatchDeadLetterQueueName,
+					bindings.packageEventsDispatchQueueName,
+					bindings.packageEventsDispatchDeadLetterQueueName,
+					bindings.webhookDispatchQueueName,
+					bindings.webhookDispatchDeadLetterQueueName,
+				],
+			})
 	const emailDeliveryQueue = await ensureCloudflareQueue({
 		...queueClient,
 		name: bindings.emailDeliveryQueueName,
