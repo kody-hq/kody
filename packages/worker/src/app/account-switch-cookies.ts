@@ -398,9 +398,9 @@ export async function clearAddAccountIntent(request: Request, secret: string) {
 
 const switchMarkerLifetimeSeconds = 45
 
-// A dropped response can leave a retired cookie in the browser. Only a new
-// visit to the sign-in page can start another attempt from that same state.
-// This cookie carries no account permissions and never replaces kody_session.
+// A dropped response can leave a retired visit or saved list in the browser.
+// Sign-in, OAuth consent and device approval recovery can issue a signed
+// attempt number for that source. It carries no account permissions.
 export async function readAccountChangeAttempt(
 	request: Request,
 	secret: string,
