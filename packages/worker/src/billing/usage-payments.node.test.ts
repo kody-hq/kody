@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { defaultUsageRefill } from '#universal/usage-refill.ts'
 import {
 	applyCreditTopUpFromCheckoutSession,
@@ -44,6 +45,7 @@ beforeEach(() => {
 	sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	env = {
+		...createInMemoryUserMeterEnv().env,
 		APP_DB: createD1FromSqlite(sqlite),
 		COOKIE_SECRET: 'fixture',
 		STRIPE_SECRET_KEY: 'sk_test_fixture',
@@ -357,7 +359,8 @@ test('declines require new authorization and an in-flight payment never starts a
 test('the debit sweep calls usage refill for free wallets at the exact threshold', async () => {
 	card()
 	await optIn()
-	await runCreditDebits({ env, now })
+	const result = await runCreditDebits({ env, now })
+	expect(result).toMatchObject({ failed: 0, autoRefilled: 1 })
 	expect(balance()).toBe(25000000)
 })
 
