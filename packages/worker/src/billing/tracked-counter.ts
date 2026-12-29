@@ -89,7 +89,7 @@ async function funding(db: D1Database, org: string, month: string) {
 			strftime('%Y-%m', max(julianday(o.created_at), julianday(s.started_at),
 				COALESCE((SELECT MAX(julianday(completed_at)) FROM org_subscription_switches WHERE org_id = o.id), 0)
 			)) AS firstMonth,
-			CASE WHEN o.plan = 'free' AND o.stripe_plan IS NULL THEN MAX(s.started_at,
+			CASE WHEN o.plan = 'free' AND o.stripe_plan IS NULL THEN MAX(s.started_at, o.created_at,
 				COALESCE((SELECT MAX(completed_at) FROM org_subscription_switches WHERE org_id = o.id), ''),
 				COALESCE(o.second_agent_standard_gift_expires_at, ''),
 				COALESCE(o.referral_standard_credit_expires_at, '')
