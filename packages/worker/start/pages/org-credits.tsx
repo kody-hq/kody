@@ -1,5 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { allowanceCopy, creditLimitCopy } from './usage-credit-copy.ts'
+import { usageCreditMultiplier } from '#universal/tracked-pricing.ts'
+import {
+	allowanceCopy,
+	creditLimitCopy,
+	runCopy,
+	runRate,
+} from './usage-credit-copy.ts'
 import { UsageCreditControls } from './usage-credit-controls.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -83,7 +89,7 @@ function renderBalance(
 			title="Balance"
 			description={
 				usage
-					? `${allowanceCopy} Usage costs 5 times tracked cost, including attributable Durable Object writes. ${creditLimitCopy}`
+					? `${allowanceCopy} Usage costs ${usageCreditMultiplier} times tracked cost. Runs cost ${runRate}. ${runCopy} ${creditLimitCopy}`
 					: wallet.creditsEligible
 						? 'Your prepaid balance covers compute past the monthly include and Chat attachments.'
 						: 'Credits pay for usage past the Pro monthly include. This organization is not on Pro, so the balance is kept until it is.'

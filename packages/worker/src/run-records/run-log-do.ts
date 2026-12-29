@@ -152,6 +152,7 @@ import {
 } from './external-writes.ts'
 import { runLocationFromMetadata, runLocationKey } from './run-location.ts'
 import { recordDurableObjectPlatformRowsRead } from '#worker/usage/durable-object-rows.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	RunLogSqlStats,
 	type RunLogSqlStatsSnapshot,
@@ -2002,6 +2003,22 @@ class RunLogBase extends DurableObject<Env> {
 			this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
 	}
 
+	// Count a committed insert, including terminal-only deliveries. Retried
+	// claims, lease renewals and finishes of existing runs do not create runs.
+	private recordRunCreated(run: RunLogRowInput) {
+		const userId = this.ctx.id.name
+		if (!this.env.USAGE_EVENTS || !userId || run.surface === 'app_fetch') return
+		this.ctx.waitUntil(
+			recordUsage(this.env, {
+				userId,
+				eventType: 'run_created',
+				entityId: run.id,
+				actorUserId: run.startedBy?.userId,
+				outcome: 'success',
+			}),
+		)
+	}
+
 	private insertRunningRun(run: RunLogRowInput, staleAfter?: string | null) {
 		if (this.runExists(run.id)) {
 			if (staleAfter != null) this.holdRunningUntil(run.id, staleAfter)
@@ -2014,6 +2031,7 @@ class RunLogBase extends DurableObject<Env> {
 		)
 		if (!inserted) return
 		this.adjustRunCount(1)
+		this.recordRunCreated(run)
 		this.applyRunDayCountTransition({ previousStatus: null, run })
 		// A new row may need an earlier wake.
 		this.retentionIdleConfirmed = false
@@ -3768,6 +3786,7 @@ class RunLogBase extends DurableObject<Env> {
 				run: run,
 			})
 		})
+		if (!existed) this.recordRunCreated(run)
 		// Any write invalidates idle. Keep `retentionAlarmArmed` so repeated
 		// finishes inside an already-scheduled window stay off alarm storage;
 		// terminal rows only push age deadlines later.
@@ -3966,7 +3985,7 @@ class RunLogBase extends DurableObject<Env> {
 		// Alarm scheduling stays outside.
 		let ledgerUpdated = false
 		let current: PackageInvocationLedgerRecord | null = null
-		this.transactionSyncWithMetaCache(() => {
+		const created = this.transactionSyncWithMetaCache(() => {
 			current = this.getInvocationLedgerRowById(input.invocationId)
 			ledgerUpdated =
 				current != null &&
@@ -4021,8 +4040,11 @@ class RunLogBase extends DurableObject<Env> {
 					previousStatus,
 					run: input.run,
 				})
+				return !existed
 			}
+			return false
 		})
+		if (created && input.run) this.recordRunCreated(input.run)
 		// A terminal ledger row creates future age-prune work even when no run
 		// row was written, so a stale idle conclusion must be cleared.
 		this.retentionIdleConfirmed = false
@@ -4078,7 +4100,7 @@ class RunLogBase extends DurableObject<Env> {
 				record: current,
 			}
 		}
-		this.transactionSyncWithMetaCache(() => {
+		const created = this.transactionSyncWithMetaCache(() => {
 			this.sql.exec(
 				`UPDATE package_invocation_ledger
 				SET response_json = ?, updated_at = ?
@@ -4104,9 +4126,12 @@ class RunLogBase extends DurableObject<Env> {
 					previousStatus,
 					run: input.run,
 				})
+				return !existed
 			}
+			return false
 		})
 		if (input.run) {
+			if (created) this.recordRunCreated(input.run)
 			this.retentionIdleConfirmed = false
 			this.invalidateReadMemos()
 			this.resetRetentionEmptyBackoff()
@@ -4270,6 +4295,7 @@ class RunLogBase extends DurableObject<Env> {
 						run: releasedRun,
 					})
 				})
+				if (!existed) this.recordRunCreated(releasedRun)
 				runFinished = true
 				this.retentionIdleConfirmed = false
 				this.invalidateReadMemos()

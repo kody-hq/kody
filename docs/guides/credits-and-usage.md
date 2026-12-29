@@ -27,9 +27,15 @@ spends included credit first. At the start of each UTC month, included credit
 resets to the full allowance. Unused included credit expires. The reset leaves
 purchased and other credit balances untouched.
 
-Usage consumes credits at 5x tracked cost, including attributable Durable Object
-writes. For example, $2 of tracked cost uses $10 in credits. After the
-allowance, usage draws from purchased or other credit.
+Usage consumes credits at 5x tracked cost. For example,
+$2 of tracked cost uses
+$10 in credits. After the allowance, usage draws from
+purchased or other credit.
+
+**Runs** cost $0.02 of credit per 1,000 runs. Each execute, job, trigger or
+webhook that creates a run record counts as one run. Package app HTTP requests
+are billed separately for requests and worker time. Storage and app state writes
+by your code also use credits.
 
 Usage stops when credits run out. The $2,500 usage cap per organization per UTC
 month counts the allowance and all prepaid credits used, including manual

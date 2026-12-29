@@ -502,6 +502,7 @@ export function AccountUsagePage({
 						{usageBilling ? (
 							<UsageCreditBalances
 								balances={usage.creditBalances}
+								monthlyRuns={usage.monthlyRuns}
 								prepaidMicroUsd={usage.credits?.balanceMicroUsd ?? 0}
 							/>
 						) : null}

@@ -827,6 +827,7 @@ export type AdminUsageMetric =
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
 	| 'durable_object_rows_written'
+	| 'durable_object_platform_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'
@@ -957,6 +958,7 @@ export type AdminInsightsUsageMonth = {
 	month: string
 	/** Sampled estimate at list price before the usage credit multiplier. */
 	estimatedWriteCostUsd: number
+	estimatedPlatformWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
@@ -4221,6 +4223,8 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	credits: AccountUsageCredits | null
 	/** Present when usage billing can report the current included balance. */
 	creditBalances?: CreditBalances
+	/** Run records created for this organization in the current UTC month. */
+	monthlyRuns?: number
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
 	notice?: string
 	error?: string

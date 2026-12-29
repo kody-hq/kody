@@ -45,6 +45,7 @@ const accountActivityLabels = {
 } as const satisfies Record<AccountActivityMetric, string>
 
 export type AccountActivity = {
+	monthlyRuns?: number
 	/** UTC month the counts cover (`YYYY-MM`). */
 	month: string
 	metrics: Array<{
@@ -156,7 +157,7 @@ export function presentIncludedComputeMeter(input: {
 		return {
 			...base,
 			tone: 'calm',
-			status: 'Informational · never charged on Free',
+			status: 'Monthly usage',
 		}
 	}
 	if (!pastInclude) {
@@ -218,7 +219,7 @@ export function includedComputeSummary(input: {
 	meters: ReadonlyArray<IncludedComputeMeter>
 }): string {
 	if (input.meters.some((meter) => meter.informational)) {
-		return 'How Kody measures the infrastructure behind your runs. On Free it never charges you or stops runs; execute caps are your limit.'
+		return 'See how your runs use workers, CPU time and storage reads this month.'
 	}
 	const onCredits = input.meters.reduce(
 		(total, meter) => total + meter.onCreditsMicroUsd,

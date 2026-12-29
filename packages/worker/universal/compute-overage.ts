@@ -278,7 +278,7 @@ export function buildComputeOverageCreditsGuidance(
 		case 'none':
 			if (plan === 'max') return ''
 			return plan === 'free'
-				? 'On Free this is informational: it never charges you or stops runs. Execute caps are your limit.'
+				? 'Check Usage for your monthly allowance and available credits.'
 				: `Usage above the include is not charged on your plan. Switch to Pro at ${accountCreditsPath} to add credits.`
 		default: {
 			const exhaustive: never = creditWallet
