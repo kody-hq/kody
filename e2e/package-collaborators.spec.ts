@@ -199,7 +199,7 @@ INSERT INTO saved_packages (
 	const prompt = page.getByTestId('package-collaborators-prompt')
 	await expect(prompt).toBeHidden()
 	await ready.getByText('Details', { exact: true }).click()
-	await expect(prompt).toContainText('Call inviteAccept with this token:')
+	await expect(prompt).toContainText('call inviteAccept with this token:')
 
 	const invites = page.getByTestId('package-collaborator-invite')
 	const pending = invites.filter({ hasText: `@${friend.username}` })

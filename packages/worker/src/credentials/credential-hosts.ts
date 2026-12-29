@@ -226,7 +226,7 @@ export async function updateCredentialHosts(input: {
 			? input.db
 					.prepare(
 						`UPDATE user_integrations SET required_hosts_json = ?, updated_at = ?
-						WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+						WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND platform_app_slug IS NULL`,
 					)
 					.bind(JSON.stringify(after), now, credential.id, input.orgId)
 			: input.db

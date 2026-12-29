@@ -158,6 +158,12 @@ export const adminNavItems = [
 		id: 'community-reports',
 	},
 	{
+		href: routes.adminPartners.href(),
+		label: 'Partners',
+		icon: 'inbox',
+		id: 'partners',
+	},
+	{
 		href: routes.adminPlatformFeedback.href(),
 		label: 'Platform feedback',
 		icon: 'message',

@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 /**
  * Sandbox source for the `credential()` / `credentials()` scoped clients
  * (ADR 0068), shared by hosted runs (prelude) and CLI `--local` (runtime
@@ -26,6 +27,7 @@ export const credentialClientToolNames = {
 export function createCredentialClientRuntimeSource() {
 	return `
 function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
+  ${mintedClientSource}
   const protectClient = __kodyCredentialOptions?.protectClients
     ? __kodyIgnoreInheritedCredentialThen
     : (client) => client;
@@ -261,6 +263,9 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
             host: host ?? (httpSignature ? urlHostname(rest.url) : firstExactHost(opened.hosts)),
             operation: rest,
           });
+          if (rest.type === 'jwt' && rest.tokenFormat === 'client') {
+            return __kodyMintedClient(result?.jwt_handle, __kodyCredentialFetch ?? globalThis.fetch, rest.placement);
+          }
           return httpSignature ? result?.headers : result?.signature;
         }, true);
       }

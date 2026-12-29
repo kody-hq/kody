@@ -513,22 +513,21 @@ cannot save a sealed access token; without Login, mint and use it per run.
 
 For a
 [sealed JWT](../../packages/worker/src/mcp/capabilities/secrets/jwt-sign.ts) in
-place of a plaintext signature, call `secretJwtSign` and pass its `jwt_handle`
-to scoped `fetch`:
+place of a plaintext signature, request a client. It supplies Bearer
+authorization by default. For a form assertion, specify the placement when
+signing.
 
 ```ts
-const { jwt_handle } = await kody.secretJwtSign({
+const client = await kody.secretJwtSign({
+	tokenFormat: 'client',
+	placement: { kind: 'form', field: 'assertion' },
 	private_key_secret_name: 'example-signing-key',
 	claims: { iss: 'example-client', aud: 'https://auth.example.com/token' },
 })
-const grantResponse = await fetch('https://auth.example.com/token', {
+const grantResponse = await client.fetch('https://auth.example.com/token', {
 	method: 'POST',
 	headers: {
 		'x-kody-oauth-grant': 'structured',
-		'x-kody-credential-client': JSON.stringify({
-			handle: jwt_handle,
-			placement: { kind: 'form', field: 'assertion' },
-		}),
 	},
 	body: new URLSearchParams({
 		grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -559,10 +558,10 @@ replaces non-empty top-level `access_token`, `refresh_token`, and `id_token`
 strings with opaque handles
 ([token sealing code](../../packages/worker/src/credentials/sealed-token.ts)).
 Pass one back to scoped fetch in the same `x-kody-credential-client` envelope.
-When using the `oauthClientCredentials` runtime helper, pass
-`tokenFormat: 'structured'`; the helper checks the gateway acknowledgment for
-you. The helper defaults to sealed placeholder strings
-(`x-kody-oauth-grant: 1`).
+Prefer `oauthClientCredentials({ ...options, tokenFormat: 'client' })` and
+`client.fetch(url, init)`. Kody checks the acknowledgment and keeps the handle
+inside the client. The default sealed strings are deprecated. The same opt-in
+works for `credential(key)` signing clients with `sign({ type: 'jwt', ... })`.
 
 In structured mode, the
 [gateway redacts echoes of substituted credentials](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)
@@ -578,15 +577,15 @@ so you do not need to re-kind a webhook consumer secret as `signing`.
 
 ```ts
 const appleMusic = await credential('apple-music')
-const token = await appleMusic.sign({
+const client = await appleMusic.sign({
+	tokenFormat: 'client',
+	host: 'api.music.apple.com',
 	type: 'jwt',
 	algorithm: 'ES256',
 	header: { kid: keyId },
 	claims: { iss: teamId, iat: now, exp: now + 3600 },
 })
-await fetch('https://api.music.apple.com/v1/catalog/us/songs/203709340', {
-	headers: { Authorization: `Bearer ${token}` },
-})
+await client.fetch('https://api.music.apple.com/v1/catalog/us/songs/203709340')
 ```
 
 ```ts

@@ -1,3 +1,7 @@
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
@@ -630,8 +634,9 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 }
 
 class UserMeterBase extends DurableObject<Env> {
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	constructor(original: DurableObjectState, env: Env) {
+		super(original, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'UserMeter')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})
@@ -2651,6 +2656,14 @@ class UserMeterBase extends DurableObject<Env> {
 	async checkBudgetAndRecord(
 		input: UserMeterBudgetCheckInput,
 	): Promise<UserMeterBudgetCheckResult> {
+		return withWriteAttribution({ actorUserId: input.actorUserId }, () =>
+			this.#checkBudgetAndRecord(input),
+		)
+	}
+
+	#checkBudgetAndRecord(
+		input: UserMeterBudgetCheckInput,
+	): UserMeterBudgetCheckResult {
 		const month = assertUtcMonthKey(input.month)
 		const delta = Math.max(0, Math.floor(Number(input.deltaMicroUsd ?? 0)))
 		const orgSlug = input.orgSlug?.trim() || 'org'

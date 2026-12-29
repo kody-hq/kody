@@ -1,3 +1,4 @@
+import { meterSessionWrites } from '#worker/usage/write-scope.ts'
 import type {
 	IsolatedCredentialStampFleetPackageRequest,
 	IsolatedCredentialStampFleetPackageResult,
@@ -540,11 +541,16 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 }
 
 class RepoSessionBase extends DurableObject<Env> {
-	constructor(ctx: DurableObjectState, env: Env) {
+	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+
+	constructor(original: DurableObjectState, env: Env) {
 		super(
-			ctx,
-			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+			original,
+			withPackageAppAdmissionWrites(env, (work) => original.waitUntil(work)),
 		)
+		const meter = meterSessionWrites(this.ctx, env, 'RepoSession')
+		this.ctx = meter.ctx
+		this.#writeMeter = meter
 	}
 
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
@@ -564,13 +570,19 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	async updatePackageServing(update: PackageServingUpdate) {
+	async #servingQueue() {
 		const { PackageServingUpdateQueue } =
 			await import('./package-serving-update.ts')
-		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue(
+		return (this.packageServingUpdateQueue ??= new PackageServingUpdateQueue(
 			this.ctx.storage,
-		)
-		const result = await this.packageServingUpdateQueue.run(this.env, update)
+			undefined,
+			this.#writeMeter.bind,
+		))
+	}
+
+	async updatePackageServing(update: PackageServingUpdate) {
+		const queue = await this.#servingQueue()
+		const result = await queue.run(this.env, update)
 		if (update.kind === 'advance' && result.advanced && result.packageId) {
 			const { packageId } = result
 			this.ctx.waitUntil(
@@ -765,6 +777,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				getCachedSessionStateStorageKey(sessionId),
 			)) ?? null
 		if (persisted) {
+			this.#writeMeter.bind(persisted.sessionRow.user_id)
 			this.inMemorySessionState.set(sessionId, persisted)
 		}
 		return persisted
@@ -773,6 +786,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	private async writeCachedSessionState(
 		state: CachedRepoSessionState,
 	): Promise<void> {
+		this.#writeMeter.bind(state.sessionRow.user_id)
 		this.inMemorySessionState.set(state.sessionRow.id, state)
 		await this.ctx.storage.put(
 			getCachedSessionStateStorageKey(state.sessionRow.id),
@@ -826,6 +840,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(sessionId),
 			)
 		}
+		this.#writeMeter.bind(sessionRow.user_id)
 		const allowedStatuses = options.allowedStatuses ?? ['active']
 		if (!allowedStatuses.includes(sessionRow.status)) {
 			throw new McpCallerError(
@@ -2035,6 +2050,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					`Source "${input.sourceId}" was not found for this user.`,
 				)
 			}
+			this.#writeMeter.bind(source.user_id)
 			const baseCommit =
 				source.entity_kind === 'repo'
 					? await resolveLiveSourceHeadCommit(this.env, source)
@@ -2312,6 +2328,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				`Source "${source.id}" already has a published commit. Use repo sessions for later edits.`,
 			)
 		}
+		this.#writeMeter.bind(source.user_id)
 		const remoteSetup = await pushServerTiming(
 			serverTiming,
 			'bootstrap-artifact-remote',
@@ -2612,6 +2629,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		this.#writeMeter.bind(sessionRow.user_id)
 		repoSessionState.parse(
 			repoSessionState.is(sessionRow.status) ? 'discarded' : sessionRow.status,
 		)
@@ -2643,6 +2661,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		if (sessionRow) this.#writeMeter.bind(sessionRow.user_id)
 		this.sessionFinalization().stopForPurge()
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
@@ -2684,6 +2703,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		this.#writeMeter.bind(sessionRow.user_id)
 		const sessionBranch = sessionRow.session_branch
 		// Remote branch delete is best-effort. Cron selects the same expired
 		// rows every tick until the catalog row is removed; a sticky remote
@@ -4966,6 +4986,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			this.ctx.storage,
 			this.env,
 			(record) => this.closeTrackedPackageSession(record),
+			this.#writeMeter.bind,
 		))
 	}
 
@@ -5009,12 +5030,8 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	async alarm() {
 		await this.sessionFinalization().alarm()
-		const { PackageServingUpdateQueue } =
-			await import('./package-serving-update.ts')
-		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue(
-			this.ctx.storage,
-		)
-		await this.packageServingUpdateQueue.retryPendingJobSync(this.env)
+		const queue = await this.#servingQueue()
+		await queue.retryPendingJobSync(this.env)
 	}
 
 	private async writeLastPublish(value: RepoSessionLastPublish) {

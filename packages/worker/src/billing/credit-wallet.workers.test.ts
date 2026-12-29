@@ -685,6 +685,7 @@ test('only hosted customer CPU beyond the monthly include costs credits, once pe
 	await setCpuRollup(id, 100_000_000, 'capability_proxy_cpu')
 	await setCpuRollup(id, 100_000_000, 'api_call')
 	await setCpuRollup(id, 100_000_000, 'durable_object_platform_rows_read')
+	await setCpuRollup(id, 100_000_000, 'durable_object_rows_written')
 	await setCpuRollup(id, 50_000_000)
 	await debit()
 	expect(await balance(id)).toBe(10_000_000)

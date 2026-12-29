@@ -119,6 +119,7 @@ test('credential sign() produces signatures the webhook verifier accepts for str
 				payload: { type: 'url.form-sorted', url, body: rawBody, formFields },
 			},
 		})
+		if (!('signature' in signed)) throw new Error('Expected HMAC signature')
 		const body = buildWebhookUrlFormSortedPayload({
 			url,
 			body: encode(rawBody),
@@ -150,6 +151,7 @@ test('credential sign() produces signatures the webhook verifier accepts for str
 			payload: { type: 'timestamp.body', timestamp, body: { base64: '/wo=' } },
 		},
 	})
+	if (!('signature' in signed)) throw new Error('Expected HMAC signature')
 	for (const timestampToken of [timestamp, '1700000001']) {
 		await expect(
 			verifyWebhookHmacSignature({

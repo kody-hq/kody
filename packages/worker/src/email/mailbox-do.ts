@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -85,8 +86,10 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 	private readonly graphCommits: MailboxGraphCommitCommands
 	private readonly inbound: MailboxInboundCommands
 
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	constructor(original: DurableObjectState, env: Env) {
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'Mailbox')
+		this.ctx = ctx
 		this.store = new MailboxStore(ctx.storage)
 		this.maintenance = new MailboxMaintenanceCommands(ctx, env, this.store)
 		this.graphCommits = new MailboxGraphCommitCommands(

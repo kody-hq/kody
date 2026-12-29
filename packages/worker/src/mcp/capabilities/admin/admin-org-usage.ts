@@ -24,6 +24,7 @@ const usageMetricSchema = z.enum([
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 ])
 
 const entitlementResourceSchema = z.enum([
