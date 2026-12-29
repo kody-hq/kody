@@ -375,7 +375,11 @@ export function buildMonthlySafetyCapNextStep(resetAt: string): string {
 export function buildMonthlySafetyCapMessage(
 	details: Omit<MonthlySafetyCapErrorDetails, 'code' | 'label' | 'nextStep'>,
 ): string {
-	return `Monthly safety cap reached (${details.meter}): ${details.current} of ${details.cap} ${details.unit} used in ${details.month}. Resets at ${details.resetAt}. ${buildMonthlySafetyCapNextStep(details.resetAt)}`
+	const explanation =
+		details.meter === 'tracked_cost_cents'
+			? `This organization reached its $${details.cap / 100} monthly tracked cost limit. `
+			: ''
+	return `Monthly safety cap reached (${details.meter}): ${details.current} of ${details.cap} ${details.unit} used in ${details.month}. Resets at ${details.resetAt}. ${explanation}${buildMonthlySafetyCapNextStep(details.resetAt)}`
 }
 
 export function parseMonthlySafetyCapMessage(
