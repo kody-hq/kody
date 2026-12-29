@@ -96,7 +96,11 @@ function roomFor(session: ChatSession) {
 	return room
 }
 
-export function useLiveTimeline(
+export const useLiveTimeline: typeof useClientLiveTimeline = import.meta.env.SSR
+	? (_session, initial) => initial
+	: useClientLiveTimeline
+
+function useClientLiveTimeline(
 	session: ChatSession,
 	initial: Array<ChatEvent>,
 ) {
@@ -112,7 +116,12 @@ export function useLiveTimeline(
 	)
 }
 
-export function useLiveParticipants(
+export const useLiveParticipants: typeof useClientLiveParticipants = import.meta
+	.env.SSR
+	? (_session, initial) => orderParticipants(initial)
+	: useClientLiveParticipants
+
+function useClientLiveParticipants(
 	session: ChatSession,
 	initial: Array<ChatParticipant>,
 ) {
@@ -127,5 +136,9 @@ export function useLiveParticipants(
 	})
 	return isReady
 		? data.map((row) => row.participant)
-		: initial.slice().sort((a, b) => Number(b.online) - Number(a.online))
+		: orderParticipants(initial)
+}
+
+function orderParticipants(initial: Array<ChatParticipant>) {
+	return initial.slice().sort((a, b) => Number(b.online) - Number(a.online))
 }

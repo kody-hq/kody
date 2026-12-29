@@ -234,7 +234,11 @@ export function inboxSource(client: QueryClient, person: string | null) {
 }
 
 const databases = new WeakMap<QueryClient, DbClient>()
-export function useInboxRooms(
+export const useInboxRooms: typeof useClientInboxRooms = import.meta.env.SSR
+	? (_person, initial) => initial ?? []
+	: useClientInboxRooms
+
+function useClientInboxRooms(
 	person: string | null,
 	initial: Array<ChatInboxRoom> | undefined,
 ) {

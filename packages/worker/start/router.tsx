@@ -32,11 +32,9 @@ export function getRouter() {
 			mutations: { retry: false },
 		},
 	})
-	if (typeof document !== 'undefined') readDocumentActor()
+	if (!import.meta.env.SSR) readDocumentActor()
 	const bindMobileHistory =
-		typeof document !== 'undefined' && isInMobileApp()
-			? observeMobileHistory()
-			: undefined
+		!import.meta.env.SSR && isInMobileApp() ? observeMobileHistory() : undefined
 	const router = createRouter({
 		ssr: { nonce },
 		routeTree,
@@ -76,7 +74,7 @@ export function getRouter() {
 		queryClient,
 		dehydrateOptions: { shouldDehydrateQuery: shouldDehydrateAppQuery },
 	})
-	if (typeof document !== 'undefined') {
+	if (!import.meta.env.SSR) {
 		// Client-side transitions never reach Electron's will-navigate guard.
 		const sections =
 			window.kodyDesktop?.navigation.initialState?.browserSections

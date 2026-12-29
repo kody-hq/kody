@@ -22,11 +22,13 @@ import { isInMobileApp, isPurchasePath } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { Stack } from './layout.tsx'
 
-const MobileAppTabBar = lazy(() =>
-	import('./mobile-app-tabs.tsx').then((module) => ({
-		default: module.MobileAppTabBar,
-	})),
-)
+const MobileAppTabBar = import.meta.env.SSR
+	? () => null
+	: lazy(() =>
+			import('./mobile-app-tabs.tsx').then((module) => ({
+				default: module.MobileAppTabBar,
+			})),
+		)
 
 const subscribeClientOnly = () => () => {}
 
@@ -88,7 +90,7 @@ export function useMobileApp(person: string | null) {
 	const router = useRouter()
 	const client = useQueryClient()
 	useResourceLifetime(() => {
-		if (!isInMobileApp()) return () => {}
+		if (import.meta.env.SSR || !isInMobileApp()) return () => {}
 		let stop: (() => void) | undefined
 		let ended = false
 		import('../mobile-app-events.ts').then(
