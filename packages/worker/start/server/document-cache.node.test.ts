@@ -10,9 +10,6 @@ const state = vi.hoisted(() => ({
 	/** `false`: the matched route opted out of the stale window. */
 	staleWindow: undefined as false | undefined,
 	pending: [] as Array<Promise<unknown>>,
-	/** The global row of the `anonymous-html-stale-refresh` flag. */
-	flagRow: null as { enabled: number; rollout_percent: number | null } | null,
-	flagReads: 0,
 }))
 vi.mock('@tanstack/react-start', () => ({
 	getGlobalStartContext: () => state.context,
@@ -42,16 +39,6 @@ vi.mock('./request-env.ts', () => ({
 	getStartRequestEnv: () => ({
 		APP_BASE_URL: 'https://kody.test',
 		CF_VERSION_METADATA: { id: 'test-version' },
-		APP_DB: {
-			prepare: () => ({
-				bind: () => ({
-					first: async () => {
-						state.flagReads += 1
-						return state.flagRow
-					},
-				}),
-			}),
-		},
 	}),
 }))
 vi.mock('../../src/deferred-work.ts', () => ({
@@ -67,8 +54,6 @@ const handleRequest = vi.hoisted(() =>
 vi.mock('../http-entry.ts', () => ({ handleRequest }))
 import { serveNativeDocument } from './document-cache.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
-import { anonymousHtmlStaleRefreshEnabled } from '../../src/app/anonymous-html-stale-refresh-flag.ts'
-import { getStartRequestEnv } from './request-env.ts'
 import { transferResponseBodyOwnership } from '@tanstack/react-start/server'
 const stored = new Map<string, Response>()
 beforeEach(() => {
@@ -79,8 +64,6 @@ beforeEach(() => {
 	state.staleWindow = undefined
 	state.context = { nonce: 'requestnonce', documentFailure: undefined }
 	state.pending = []
-	state.flagRow = null
-	state.flagReads = 0
 	resetIsolateState()
 	vi.stubGlobal('caches', {
 		default: {
@@ -95,16 +78,6 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 const document = () =>
 	new Response('index', { headers: { 'Content-Type': 'text/plain' } })
-/** Turn the flag on and let this isolate's background read land. */
-async function turnStaleRefreshOn() {
-	state.flagRow = { enabled: 1, rollout_percent: null }
-	anonymousHtmlStaleRefreshEnabled(
-		getStartRequestEnv(),
-		new Request('https://kody.test/'),
-	)
-	await Promise.all(state.pending)
-	state.pending = []
-}
 test('native middleware secures its response and serves GET/HEAD hits before loaders', async () => {
 	const request = new Request('https://kody.test/llms.txt')
 	const source = document()
@@ -207,7 +180,6 @@ test('routes without explicit public policy and session requests always run the 
 test("a stale document is replaced through the HTTP boundary by a request with none of the visitor's headers", async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
-		await turnStaleRefreshOn()
 		const url = 'https://kody.test/llms.txt'
 		const next = vi.fn(async () => document())
 		await (await serveNativeDocument(new Request(url), next)).text()
@@ -257,118 +229,95 @@ test("a stale document is replaced through the HTTP boundary by a request with n
 	}
 })
 
-test('a page that opted out of the stale window is stored and served with the flag on exactly as with it off', async () => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		const url = 'https://kody.test/community'
-		const visit = async (body: string) => {
-			const response = await serveNativeDocument(
-				new Request(url),
-				async () =>
-					new Response(body, { headers: { 'Content-Type': 'text/plain' } }),
-			)
-			const seen = {
-				lookup: response.headers.get('X-Kody-Cache'),
-				cacheControl: response.headers.get('Cache-Control'),
-				age: response.headers.get('Age'),
-				body: await response.text(),
+test.each([
+	[
+		'a marketing page that opted out of the stale window',
+		{ policy: 'marketing', staleWindow: false },
+		'public, max-age=60, stale-while-revalidate=300',
+	],
+	[
+		'a visibility page',
+		{ policy: 'visibility', staleWindow: undefined },
+		'public, max-age=60',
+	],
+] as const)(
+	'%s is never served stale or rendered in the background',
+	async (_, page, cacheControl) => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			const url = 'https://kody.test/community'
+			const visit = async (body: string) => {
+				const response = await serveNativeDocument(
+					new Request(url),
+					async () =>
+						new Response(body, { headers: { 'Content-Type': 'text/plain' } }),
+				)
+				const seen = {
+					lookup: response.headers.get('X-Kody-Cache'),
+					cacheControl: response.headers.get('Cache-Control'),
+					age: response.headers.get('Age'),
+					body: await response.text(),
+				}
+				await Promise.all(state.pending)
+				state.pending = []
+				return seen
 			}
-			await Promise.all(state.pending)
-			state.pending = []
-			return seen
-		}
-		const storedEntry = () => {
-			const [entry] = [...stored.values()]
-			return {
-				cacheControl: entry?.headers.get('Cache-Control'),
-				renderedAt: entry?.headers.get('X-Kody-Rendered-At'),
+			const storedEntry = () => {
+				const [entry] = [...stored.values()]
+				return {
+					cacheControl: entry?.headers.get('Cache-Control'),
+					renderedAt: entry?.headers.get('X-Kody-Rendered-At'),
+				}
 			}
+			/** A render, then the same URL 30 and 70 seconds later. */
+			const run = async () => {
+				stored.clear()
+				const miss = await visit('with a listing')
+				const entry = storedEntry()
+				vi.setSystemTime(Date.now() + 30_000)
+				const fresh = await visit('never rendered')
+				// The Cache API drops the plain copy at its declared 60 seconds.
+				vi.setSystemTime(Date.now() + 40_000)
+				if (entry.cacheControl?.includes('max-age=60')) stored.clear()
+				const later = await visit('listing delisted')
+				return { miss, entry, fresh, later }
+			}
+			state.policy = page.policy
+			state.staleWindow = page.staleWindow
+			const outside = await run()
+			// No render time is stored, so there is nothing to serve stale from:
+			// at 70 seconds the visitor gets a render that reflects the delisting.
+			expect(outside.entry).toEqual({ cacheControl, renderedAt: null })
+			expect(outside.fresh).toMatchObject({
+				lookup: 'HIT',
+				age: null,
+				body: 'with a listing',
+			})
+			expect(outside.later).toMatchObject({
+				lookup: 'MISS',
+				body: 'listing delisted',
+			})
+			expect(handleRequest).not.toHaveBeenCalled()
+
+			// The same visits on a page inside the window are served stale.
+			state.policy = 'marketing'
+			state.staleWindow = undefined
+			handleRequest.mockResolvedValue(new Response(null, { status: 204 }))
+			const admitted = await run()
+			expect(admitted.later).toMatchObject({
+				lookup: 'STALE',
+				body: 'with a listing',
+			})
+		} finally {
+			vi.useRealTimers()
+			handleRequest.mockReset()
 		}
-		/** A render, then the same URL 30 and 70 seconds later. */
-		const run = async () => {
-			stored.clear()
-			const miss = await visit('with a listing')
-			const entry = storedEntry()
-			vi.setSystemTime(Date.now() + 30_000)
-			const fresh = await visit('never rendered')
-			// The Cache API drops the plain copy at its declared 60 seconds.
-			vi.setSystemTime(Date.now() + 40_000)
-			if (entry.cacheControl?.includes('max-age=60')) stored.clear()
-			const later = await visit('listing delisted')
-			return { miss, entry, fresh, later }
-		}
-		state.staleWindow = false
-		const off = await run()
-		// Past the flag's read interval, so the switch is read however recently
-		// this isolate last read it.
-		vi.setSystemTime(Date.now() + 31_000)
-		await turnStaleRefreshOn()
-		expect(
-			anonymousHtmlStaleRefreshEnabled(getStartRequestEnv(), new Request(url)),
-		).toBe(true)
-		const on = await run()
-		expect(on).toEqual(off)
-		// No render time is stored, so there is nothing to serve stale from: at
-		// 70 seconds the visitor gets a render that reflects the delisting.
-		expect(on.entry).toEqual({
-			cacheControl: 'public, max-age=60, stale-while-revalidate=300',
-			renderedAt: null,
-		})
-		expect(on.later).toMatchObject({ lookup: 'MISS', body: 'listing delisted' })
-		expect(handleRequest).not.toHaveBeenCalled()
-
-		// The same visits on a page inside the window are served stale.
-		state.staleWindow = undefined
-		handleRequest.mockResolvedValue(new Response(null, { status: 204 }))
-		const admitted = await run()
-		expect(admitted.later).toMatchObject({
-			lookup: 'STALE',
-			body: 'with a listing',
-		})
-	} finally {
-		vi.useRealTimers()
-		handleRequest.mockReset()
-	}
-})
-
-test('with the flag off, which is the default, nothing is served stale or rendered in the background', async () => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		const url = 'https://kody.test/llms.txt'
-		const next = vi.fn(async () => document())
-		const miss = await serveNativeDocument(new Request(url), next)
-		await miss.text()
-		await Promise.all(state.pending)
-		// The stored copy is the plain one: no render time, the declared policy.
-		const [entry] = [...stored.values()]
-		expect(entry?.headers.get('X-Kody-Rendered-At')).toBeNull()
-		expect(entry?.headers.get('Cache-Control')).toBe(
-			'public, max-age=60, stale-while-revalidate=300',
-		)
-
-		// Whatever the cache still returns is a plain hit, as before the stale
-		// window existed. (This stub never expires an entry; the Cache API
-		// drops it at 60 seconds and the request is a miss.)
-		vi.setSystemTime(Date.now() + 70_000)
-		const later = await serveNativeDocument(new Request(url), next)
-		expect(later.headers.get('X-Kody-Cache')).toBe('HIT')
-		expect(later.headers.get('Age')).toBeNull()
-		expect(later.headers.get('Cache-Control')).toBe(
-			miss.headers.get('Cache-Control'),
-		)
-		await Promise.all(state.pending)
-		expect(handleRequest).not.toHaveBeenCalled()
-		// The flag was read in the background, not once per request.
-		expect(state.flagReads).toBe(2)
-	} finally {
-		vi.useRealTimers()
-	}
-})
+	},
+)
 
 test('a request with a cookie pending on its response, or a signed-in visitor, never receives a stale copy', async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
-		await turnStaleRefreshOn()
 		const url = 'https://kody.test/login'
 		const page = (body: string) =>
 			new Response(body, { headers: { 'Content-Type': 'text/plain' } })

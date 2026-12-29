@@ -129,58 +129,6 @@ Values: `everyone` (default) | `experiments_opt_in`.
 **Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
 exercised. Experiments are removed by deleting the definition and every gate.
 
-**`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
-page whose shared copy is older than 60 seconds is rendered again while the
-visitor waits. On: a copy 60 to 120 seconds old is served at once and one
-background render replaces it
-([anonymous marketing HTML cache](./request-lifecycle.md#anonymous-marketing-html-cache)).
-
-In the stale window: pages whose content ships with the deploy or is written by
-the Kody team (home, pricing, solutions, use cases, comparisons, `/for/*`,
-`/with/*`, integrations, FAQ, about, contact, brand guide, case studies, docs,
-blog, onboarding, login, signup, `/llms.txt`, `/docs/llms.txt`).
-
-The
-[Community index opts out of the Worker's stale window](../../../packages/worker/start/server/document-cache.node.test.ts),
-including searches and filters, because it shows member listings that can be
-delisted or unpublished. It still sends the marketing cache directive
-`public, max-age=60, stale-while-revalidate=300`, which downstream caches can
-honor. Marketing routes whose content follows a moderation or visibility
-decision set `staticData.anonymousDocumentStaleWindow: false`. Profile, package
-and listing pages use `anonymousDocumentCache: 'visibility'` instead, with
-`public, max-age=60` and no stale window.
-
-Anonymous pages answer without a database read, so
-`app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
-only, in the background, at most once every 30 seconds in each isolate, started
-by a document request. Audience and user or org overrides never apply.
-`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
-audience for this key, and it restricts nothing: an enabled row limited to
-`experiments_opt_in` is on for every anonymous visitor to a page in the stale
-window, so do not set one to limit the flag to opted-in users. A rollout percent
-selects pages by path, so a page is in or out for every visitor. It is off until
-the first read lands, after a failed read, while a read has gone unanswered for
-over 10 seconds, and when the last good read is over 5 minutes old.
-
-- Try on some pages:
-  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
-- Turn on: the same call without `rolloutPercent`.
-- Roll back:
-  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
-  An isolate that serves pages without a pause stops within 40 seconds: it
-  starts a read 30 seconds after the last one, and a read that fails, or has not
-  answered after 10 seconds, means off. One that serves them less often answers
-  the old way only until the read its next document request starts has landed or
-  has been out for 10 seconds, and never later than 5 minutes after the switch.
-  From then on a copy older than 60 seconds is a miss, including copies stored
-  while the flag was on.
-
-Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
-`MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,
-by a visitor's miss or a background render, in the same location. A hit does not
-restart that window: after a render at 0 seconds and a hit at 59, a visit at 125
-is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
-
 ## Success metrics
 
 `successMetric` states in code review what the flag should move:
