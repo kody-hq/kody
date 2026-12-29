@@ -11,7 +11,6 @@ import {
 	deferAuditEvent,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
-import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import {
 	getEffectiveUsernameValidationError,
@@ -304,7 +303,7 @@ export async function convertGuestInPlace(
 					.prepare(
 						`UPDATE orgs
 					 SET slug = ?, display_name = COALESCE(?, display_name), profile_visibility = 'public',
-					     signup_welcome_credits_pending = 1, updated_at = ?
+					     updated_at = ?
 					 WHERE id = ? AND deleted_at IS NULL AND changes() > 0
 					   AND EXISTS (
 					     SELECT 1 FROM users
@@ -367,7 +366,6 @@ export async function convertGuestInPlace(
 					'This guest account was already claimed.',
 				)
 			}
-			await maybeGrantSignupWelcomeCredits({ db, env, userId: orgId })
 			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',

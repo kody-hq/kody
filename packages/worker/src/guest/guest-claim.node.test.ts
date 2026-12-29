@@ -138,9 +138,12 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 		email: 'claimer@example.test',
 		guest_expires_at: null,
 	})
-	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledWith(
-		expect.objectContaining({ userId: created.personalOrgId }),
-	)
+	expect(maybeGrantSignupWelcomeCredits).not.toHaveBeenCalled()
+	expect(
+		sqlite
+			.prepare('SELECT signup_welcome_credits_pending FROM orgs WHERE id = ?')
+			.get(created.personalOrgId),
+	).toEqual({ signup_welcome_credits_pending: 0 })
 	const overrides = sqlite
 		.prepare('SELECT COUNT(*) AS n FROM org_limit_overrides WHERE org_id = ?')
 		.get(created.personalOrgId) as { n: number }
@@ -244,7 +247,7 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 			.all(created.personalOrgId),
 	).toEqual([{ handle: 'first-claimer' }])
 	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
-	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
+	expect(maybeGrantSignupWelcomeCredits).not.toHaveBeenCalled()
 })
 
 test('a successful guest conversion never shows another account as the new owner', async () => {

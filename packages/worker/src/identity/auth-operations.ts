@@ -90,10 +90,7 @@ import {
 } from '#universal/referral-cookie.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
-import {
-	maybeGrantSignupWelcomeCredits,
-	reconcileSignupWelcomeCreditsIfPending,
-} from '#worker/billing/signup-welcome-credits.ts'
+import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { attributeReferralAtSignup } from '#worker/entitlements/referral-program.ts'
 import {
 	mintPersonalOrgIdForSignup,
@@ -573,7 +570,6 @@ async function runWebsiteAuthentication({
 				username: normalizedUsername,
 				createdAt: signupCreatedAt,
 				plan: resolvePlanWrite(null),
-				signupWelcomeCreditsPending: 1,
 			})
 		} catch (error) {
 			console.error('Failed to provision personal org at signup:', error)
@@ -804,11 +800,6 @@ async function runWebsiteAuthentication({
 			},
 			source: 'signup',
 			attribution: signupAttribution,
-		})
-		await maybeGrantSignupWelcomeCredits({
-			env,
-			db: env.APP_DB,
-			userId: record.personalOrgId,
 		})
 		try {
 			await attributeReferralAtSignup({

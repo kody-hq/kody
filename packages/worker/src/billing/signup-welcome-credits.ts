@@ -1,17 +1,8 @@
 /**
- * One-shot $5 welcome credits for newly created person accounts. Lives
- * outside `credit-wallet.ts` so the debit/auto-refill graph (runtime worker)
- * does not carry signup-only grant code.
- *
- * Personal-org provisioning sets `orgs.signup_welcome_credits_pending = 1`
- * in the same signup that creates the account, so a later D1 failure during the
- * grant cannot erase the retry signal. Creation-time grants are best-effort
- * (`maybeGrantSignupWelcomeCredits`) so signup still succeeds when D1 blips;
- * success clears the flag. Login and wallet-touch call
- * `reconcileSignupWelcomeCreditsIfPending` to retry. The ledger id is
- * deterministic (`signup_welcome:{stableUserId}`), so retries never
- * double-grant. Migration default is 0, so pre-ship accounts are not
- * backfilled.
+ * Recover legacy welcome credits promised before the monthly allowance.
+ * Only the pending flag permits a retry. The deterministic ledger id
+ * prevents a second grant if clearing the flag failed.
+ * Remove when: no org has signup_welcome_credits_pending set.
  */
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -72,8 +63,7 @@ async function isSignupWelcomeCreditsPending(
 /**
  * House-funded welcome credits via the `admin_grant` ledger path, with a
  * deterministic entry id so retries never double-grant. `granted_by_user_id`
- * is null (platform signup, not an admin actor). Does not unlock spend —
- * Free and non-eligible accounts hold the balance until credit-eligible Pro.
+ * is null (platform signup, not an admin actor).
  */
 export async function grantSignupWelcomeCredits(input: {
 	env?: UserMeterEnv
@@ -147,13 +137,7 @@ export async function grantSignupWelcomeCredits(input: {
 	}
 }
 
-/**
- * Best-effort wrapper for account-creation sites. Signup must not fail when
- * the welcome grant cannot run (fake test DBs, transient D1 errors); the
- * deterministic ledger id still makes a later retry safe. Personal-org
- * provisioning already sets `signup_welcome_credits_pending = 1`; this clears it on
- * success and re-asserts it on failure as belt-and-suspenders.
- */
+/** Retry the promised grant and clear its pending flag after success. */
 export async function maybeGrantSignupWelcomeCredits(input: {
 	env?: UserMeterEnv
 	db: D1Database

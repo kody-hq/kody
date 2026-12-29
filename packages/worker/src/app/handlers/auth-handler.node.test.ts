@@ -767,15 +767,7 @@ test('password signup reads first-touch attribution from the kody_first_touch co
 	})
 	expect(
 		welcomeCreditMocks.maybeGrantSignupWelcomeCredits,
-	).toHaveBeenCalledWith({
-		env: expect.objectContaining({ APP_DB: expect.anything() }),
-		db: expect.anything(),
-		userId: expect.stringMatching(/^[a-f0-9]{64}$/),
-	})
-	expect(
-		welcomeCreditMocks.maybeGrantSignupWelcomeCredits.mock.calls[0]?.[0]
-			?.userId,
-	).not.toBe(plainStableUserId)
+	).not.toHaveBeenCalled()
 
 	const email = 'attributed@example.com'
 	const response = await context.signup(
