@@ -10,9 +10,14 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 		.replaceAll(/<script[\s\S]*?<\/script>/g, ' ')
 		.replaceAll(/<[^>]+>/g, ' ')
 		.replaceAll(/\s+/g, ' ')
-	expect(text).toContain('Free up to $5 a month, then credits')
+	expect(text).toContain('Free up to $10 a month for new accounts')
 	expect(text).toContain('Try Kody without an account or card')
-	expect(text).toContain('$5 in free credits each UTC calendar month')
+	expect(text).toContain(
+		'New organizations get $10 in free credits each UTC calendar month',
+	)
+	expect(text).toContain(
+		'organizations that existed at launch get $15 each UTC calendar month',
+	)
 	expect(text).toContain('in-app alerts at 50%, 75% and 100% of the allowance')
 	expect(text).toContain('Unused allowance doesn’t roll over')
 	expect(text).toContain('When the balance runs out, new runs stop')

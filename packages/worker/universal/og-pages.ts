@@ -4,7 +4,10 @@ import {
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
-import { monthlyFreeAllowance } from '#universal/public-pricing-copy.ts'
+import {
+	monthlyFreeAllowance,
+	earlyAdopterMonthlyAllowance,
+} from '#universal/public-pricing-copy.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
 const homeOgImageSubtitle =
@@ -209,10 +212,10 @@ export const publicOgPages = {
 		path: '/with/tanstack',
 	},
 	pricing: {
-		imageTitle: `Free up to ${monthlyFreeAllowance} a month, then credits`,
-		imageSubtitle: 'Per organization. No seat fees. Start without a card.',
+		imageTitle: `Free up to ${monthlyFreeAllowance} a month for new accounts`,
+		imageSubtitle: `${earlyAdopterMonthlyAllowance} a month for organizations that existed at launch. No seat fees.`,
 		ogTitle: 'Pricing | Kody',
-		ogDescription: `Free up to ${monthlyFreeAllowance} a month, then credits. Each organization gets ${monthlyFreeAllowance} in free credits per UTC calendar month. Usage costs 5x tracked cost. No seat fees.`,
+		ogDescription: `Free up to ${monthlyFreeAllowance} a month for new accounts. Organizations that existed at launch get ${earlyAdopterMonthlyAllowance} in credits each UTC month. No rollover. Then use prepaid credits.`,
 		path: '/pricing',
 	},
 	faq: {

@@ -5,6 +5,7 @@ import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
 import { publicSignupHref } from '#universal/public-signup-copy.ts'
 import {
+	monthlyAllowanceCopy,
 	monthlyCreditCapCopy,
 	monthlyFreeAllowance,
 	prepaidUsageCopy,
@@ -152,18 +153,16 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Kody is free up to {monthlyFreeAllowance} a month, then credits cover
-					further usage. Each organization gets {monthlyFreeAllowance} in free
-					credits each UTC calendar month. Unused allowance doesn’t roll over.
+					Kody is free up to {monthlyFreeAllowance} a month for new accounts,
+					then prepaid credits cover further usage. {monthlyAllowanceCopy}{' '}
 					Create unlimited organizations and invite unlimited members without
 					seat fees.
 				</p>
 				<p>{prepaidUsageCopy}</p>
 				<p>
 					Try Kody without an account or card. After the allowance, new runs
-					stop when prepaid credits run out. {monthlyCreditCapCopy}
-					Active subscriptions continue unless the owner opts into prepaid
-					pricing.
+					stop when prepaid credits run out. {monthlyCreditCapCopy} Active
+					subscriptions continue unless the owner opts into prepaid pricing.
 				</p>
 				<p>
 					<SiteLink href={routes.pricing.href()}>

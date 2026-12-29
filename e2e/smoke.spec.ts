@@ -233,8 +233,13 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 			: null
 	await waitForClientHydration(page)
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-		'Free up to $5 a month, then credits',
+		'Free up to $10 a month for new accounts',
 	)
+	await expect(
+		page.getByText(
+			/organizations that existed at launch get \$15 each UTC calendar month/,
+		),
+	).toBeVisible()
 	await expect(
 		page.getByText('Unlimited organizations and members. No seat fees.'),
 	).toBeVisible()

@@ -8,7 +8,7 @@ import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
 import {
 	monthlyCreditCapCopy,
-	monthlyFreeAllowance,
+	monthlyAllowanceCopy,
 	prepaidUsageCopy,
 } from '#universal/public-pricing-copy.ts'
 import {
@@ -360,7 +360,7 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			`Each organization gets ${monthlyFreeAllowance} in free credits each UTC calendar month. Unused allowance doesn’t roll over. Further usage draws from the prepaid wallet.`,
+			monthlyAllowanceCopy,
 			prepaidUsageCopy,
 			monthlyCreditCapCopy,
 		],
@@ -375,7 +375,8 @@ const entityExplainerDefinitions = [
 		id: 'credits',
 		question: 'What are credits?',
 		paragraphs: [
-			'Credits are your organization’s shared prepaid balance. Once you use your monthly allowance, new runs stop if you run out of credits.',
+			monthlyAllowanceCopy,
+			'After the allowance, usage draws from your organization’s shared prepaid balance. New runs stop if you run out of credits.',
 			prepaidUsageCopy,
 			'The ledger lists every credit added (purchases, auto-refills, grants) and every usage charge. Budgets cap how much one person or automation can spend each month.',
 		],

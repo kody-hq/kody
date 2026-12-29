@@ -260,12 +260,15 @@ picks your only org or asks you to choose. For the CLI, use
 
 ## Organization limits
 
-Each organization gets a free credit allowance per UTC calendar month on prepaid
-pricing. Unused allowance does not roll over. Further usage draws from the org's
-wallet. Across all billable meters, free and prepaid usage share a single $2,500
-credit ceiling per organization per UTC calendar month. At that ceiling, new
-runs stop until the monthly reset. Contact Kody about Enterprise for a higher
-ceiling.
+On prepaid pricing, new organizations get
+$10 in free credits each UTC calendar
+month. As a thank you to early adopters, organizations that existed at launch
+get $15
+in free credits each UTC calendar month. Unused allowance does not roll over.
+Further usage draws from the org's wallet. Across all billable meters, free and
+prepaid usage share a single $2,500 credit ceiling per organization per UTC
+calendar month. At that ceiling, new runs stop until the monthly reset. Contact
+Kody about Enterprise for a higher ceiling.
 
 Open **Usage** in the organization or call `usageGet` with that org connected to
 check its limits and remaining capacity. See

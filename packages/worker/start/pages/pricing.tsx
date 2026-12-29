@@ -2,6 +2,7 @@
 import type { CSSObject } from '@emotion/react'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
+	monthlyAllowanceCopy,
 	monthlyCreditCapCopy,
 	monthlyFreeAllowance,
 	prepaidUsageCopy,
@@ -33,11 +34,12 @@ export function PricingPage() {
 		<section data-pricing-page css={pricingCss}>
 			<header css={heroCss}>
 				<h1>
-					<strong>Free up to {monthlyFreeAllowance}</strong> a month, then
-					credits
+					<strong>Free up to {monthlyFreeAllowance}</strong> a month for new
+					accounts
 				</h1>
 				<p>
-					Per organization. Unlimited organizations and members. No seat fees.
+					Then pay with prepaid credits. Unlimited organizations and members. No
+					seat fees.
 				</p>
 				{!session && (
 					<p>Try Kody without an account or card. Claim your work later.</p>
@@ -52,10 +54,8 @@ export function PricingPage() {
 					<Stack gap="sm">
 						<h2>Prepaid credits</h2>
 						<p>
-							Each organization gets{' '}
-							<strong>{monthlyFreeAllowance} in free credits</strong> each UTC
-							calendar month. Unused allowance doesn’t roll over. Kody shows
-							in-app alerts at 50%, 75% and 100% of the allowance.
+							{monthlyAllowanceCopy} Kody shows in-app alerts at 50%, 75% and
+							100% of the allowance.
 						</p>
 						<p>{prepaidUsageCopy}</p>
 						<p>

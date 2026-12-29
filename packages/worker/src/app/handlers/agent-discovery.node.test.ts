@@ -19,10 +19,13 @@ const env = { APP_BASE_URL: 'https://kody.example' } as Env
 test('agent discovery names the free credit allowance, rate and safety cap', () => {
 	const home = buildHomeMarkdown(env.APP_BASE_URL!)
 	expect(home).toContain(
-		'[Pricing](https://kody.example/pricing): Free up to $5 a month, then credits.',
+		'[Pricing](https://kody.example/pricing): Free up to $10 a month for new accounts.',
 	)
 	expect(home).toContain(
-		'$5 in free credits per UTC calendar month without rollover',
+		'New organizations get $10 in free credits each UTC calendar month.',
+	)
+	expect(home).toContain(
+		'organizations that existed at launch get $15 each UTC calendar month. Unused allowance doesn’t roll over.',
 	)
 	expect(home).toContain('5x tracked cost')
 	expect(home).toContain('attributable Durable Object writes')

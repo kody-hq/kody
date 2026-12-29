@@ -1,4 +1,5 @@
 import {
+	earlyAdopterMonthlyAllowanceCents,
 	monthlyCreditCapCents,
 	monthlyFreeAllowanceCents,
 } from '#universal/usage-credit-policy.ts'
@@ -12,6 +13,11 @@ const dollars = new Intl.NumberFormat('en-US', {
 export const monthlyFreeAllowance = dollars.format(
 	monthlyFreeAllowanceCents / 100,
 )
+export const earlyAdopterMonthlyAllowance = dollars.format(
+	earlyAdopterMonthlyAllowanceCents / 100,
+)
+export const monthlyAllowanceCopy = `New organizations get ${monthlyFreeAllowance} in free credits each UTC calendar month. As a thank you to early adopters, organizations that existed at launch get ${earlyAdopterMonthlyAllowance} each UTC calendar month. Unused allowance doesn’t roll over.`
+
 const monthlyCreditCap = dollars.format(monthlyCreditCapCents / 100)
 export const monthlyCreditCapCopy = `Each organization has one combined limit of ${monthlyCreditCap} in usage credits per UTC calendar month across all billable meters.`
 

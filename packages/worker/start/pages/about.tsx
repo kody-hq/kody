@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
 import type { CSSObject } from '@emotion/react'
-import { monthlyFreeAllowance } from '#universal/public-pricing-copy.ts'
+import { monthlyAllowanceCopy } from '#universal/public-pricing-copy.ts'
 import {
 	descriptionCss,
 	pageDescriptionCss,
@@ -55,9 +55,8 @@ export function AboutRoute() {
 				>
 					GitHub
 				</TextLink>
-				. Kody is free up to {monthlyFreeAllowance} a month, then credits cover
-				additional usage per organization. See prepaid credit options and the
-				monthly cap on{' '}
+				. {monthlyAllowanceCopy} See prepaid credit options and the monthly cap
+				on{' '}
 				<TextLink tone="prose" href="/pricing">
 					Pricing
 				</TextLink>
