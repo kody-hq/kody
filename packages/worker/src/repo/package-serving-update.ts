@@ -240,6 +240,8 @@ export class PackageServingUpdateQueue {
 		const outcome = await next
 		if (!outcome) return false
 		const { pending, recovered } = outcome
+		// Settlement can re-enter the queue. Restore the pending actor inside
+		// each continuation after checking that the record is still current.
 		this.activeRecoveryPackageId = recovered.packageId
 		try {
 			const { settleServingCommitProjection } =
@@ -273,6 +275,7 @@ export class PackageServingUpdateQueue {
 					current.commit === pending.commit &&
 					current.scheduledAt === pending.scheduledAt
 				) {
+					this.bindOwner?.(current.userId, current.actor?.userId)
 					await this.rescheduleOrExhaust(storage, current, error)
 				}
 			})
@@ -297,6 +300,7 @@ export class PackageServingUpdateQueue {
 				current.commit === pending.commit &&
 				current.scheduledAt === pending.scheduledAt
 			) {
+				this.bindOwner?.(current.userId, current.actor?.userId)
 				await storage.delete(pendingServingJobSyncStorageKey)
 			}
 		})
