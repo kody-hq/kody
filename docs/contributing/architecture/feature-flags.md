@@ -129,41 +129,6 @@ Values: `everyone` (default) | `experiments_opt_in`.
 **Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
 exercised. Experiments are removed by deleting the definition and every gate.
 
-**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` tries one of
-`executeBundlePoolSize` build instances per org for a module that imports a
-saved or npm package (`package-runtime/isolated-execute-bundle.ts`). New source
-can use a bundler that has already started. If all slots are busy or a pool call
-resets, fails before returning an outcome, or returns an invalid reply, the
-build falls back to the instance named for its source. A pool call deadline is
-surfaced immediately; an accepted build that returns an error is not retried.
-Off: every build runs on the instance named for its source.
-
-It is evaluated with `isOrgRoutingFeatureEnabled` against the request org, in
-this order, and audience and user overrides never apply:
-
-1. Global row off → off for every org, org overrides included.
-2. Org override → its value.
-3. Global row on → on, or the rollout percent bucketed by org.
-4. No global row → off.
-
-Each isolate caches settled answers for 30 seconds unless evicted. Concurrent
-misses for one org can read separately. A failed read, or one slower than 2
-seconds, means off.
-
-- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
-- Roll out:
-  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: true, rolloutPercent: 10 })`.
-- Roll back:
-  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`.
-  Within 30 seconds every new build in every org runs on the instance named for
-  its source, whatever org overrides exist. A build already running on a pool
-  instance is not stopped: it finishes there and answers its caller, and the
-  instance gets no further builds.
-
-To dogfood again after a rollback, set the global row on with
-`rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
-`bundle` entry of execute's `serverTiming` for calls with new source.
-
 **`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
 page whose shared copy is older than 60 seconds is rendered again while the
 visitor waits. On: a copy 60 to 120 seconds old is served at once and one

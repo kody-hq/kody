@@ -1348,13 +1348,14 @@ export default async function main() { return z.string().parse('ok') }`,
 	expect(saved.error).toBeUndefined()
 	expect(npm.error).toBeUndefined()
 	expect(reExport.error).toBeUndefined()
+	// Three builds, one after the other, on the org's first pool instance.
 	expect(isolateNames).toHaveLength(3)
-	expect(new Set(isolateNames).size).toBe(3)
+	expect(new Set(isolateNames).size).toBe(1)
 	expect(vi.mocked(moduleGraph.buildKodyModuleBundle)).toHaveBeenCalledWith(
 		expect.objectContaining({ attachPublishedArtifacts: true }),
 	)
 	for (const name of isolateNames) {
-		expect(name).toMatch(/^isolated-execute-bundle-/)
+		expect(name).toMatch(/^isolated-execute-bundle-pool-/)
 	}
 })
 

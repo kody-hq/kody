@@ -19,7 +19,7 @@ vi.mock('./module-graph.ts', async () => {
 
 const poolPrefix = 'isolated-execute-bundle-pool-'
 const importLine = `import status from 'kody:@acme/factory/status'`
-const flagOn = { enabled: 1, rollout_percent: null, audience: null }
+const poolBusyReply = { pool: 'execute-bundle-pool-1', busy: true }
 
 function freshCode(label: string) {
 	return `// ${label}\n${importLine}\nexport default async () => status()`
@@ -57,26 +57,21 @@ type Isolate = (
 
 /**
  * `REPO_SESSION` whose instances run the real isolate side behind a
- * structured-clone boundary, and an `APP_DB` that answers the pool flag read
- * with `flagRow` (the pool is on unless a test says otherwise). Each instance
- * name gets its own isolate, as when the platform places instances apart;
- * `isolates: 'shared'` puts every instance in one isolate, which the platform
- * may also do.
+ * structured-clone boundary. Each instance name gets its own isolate, as when
+ * the platform places instances apart; `isolates: 'shared'` puts every
+ * instance in one isolate, which the platform may also do. `poolBusy` makes
+ * every pool instance answer that it is busy.
  */
 function createEnv(options?: {
 	isolate?: Isolate
 	isolates?: 'separate' | 'shared'
-	flagRow?: Record<string, unknown> | null | Error | Promise<never>
+	poolBusy?: boolean
 }) {
 	const calls: Array<{
 		name: string
 		method: Method
 		input: IsolatedExecuteBundleRequest
 	}> = []
-	const flagReads: Array<Array<unknown>> = []
-	const state = {
-		flagRow: options && 'flagRow' in options ? options.flagRow : flagOn,
-	}
 	const shared = createExecuteBundleBuildIsolate()
 	const isolates = new Map<
 		string,
@@ -91,6 +86,9 @@ function createEnv(options?: {
 	const run = async (name: string, method: Method, input: unknown) => {
 		const cloned = structuredClone(input) as IsolatedExecuteBundleRequest
 		calls.push({ name, method, input: cloned })
+		if (options?.poolBusy && method === 'pooled') {
+			return structuredClone(poolBusyReply)
+		}
 		if (options?.isolate) {
 			return structuredClone(await options.isolate(name, cloned, method))
 		}
@@ -101,21 +99,6 @@ function createEnv(options?: {
 		)
 	}
 	const env = {
-		APP_DB: {
-			prepare() {
-				return {
-					bind(...values: Array<unknown>) {
-						return {
-							async first() {
-								flagReads.push(values)
-								if (state.flagRow instanceof Error) throw state.flagRow
-								return await state.flagRow
-							},
-						}
-					},
-				}
-			},
-		},
 		REPO_SESSION: {
 			idFromName: (name: string) => name,
 			get(name: string) {
@@ -128,7 +111,7 @@ function createEnv(options?: {
 			},
 		},
 	} as unknown as Env
-	return { env, calls, flagReads, state }
+	return { env, calls }
 }
 
 function routes(calls: Array<{ name: string; method: Method }>) {
@@ -525,10 +508,8 @@ test('a failed build reports the same error from the pool as from its own instan
 		},
 	)
 	const pooled = createEnv()
-	const unpooled = createEnv({ flagRow: { enabled: 0 } })
+	const unpooled = createEnv({ poolBusy: true })
 
-	// One org each: the flag read is cached per org, so sharing an org would
-	// send the second call down the first call's path.
 	const failureOf = async (env: Env, org: string) => {
 		try {
 			await build(env, { org, code: failing })
@@ -544,6 +525,8 @@ test('a failed build reports the same error from the pool as from its own instan
 		{ name: poolName('org-failure-pooled', 0), method: 'pooled' },
 	])
 	expect(routes(unpooled.calls)).toEqual([
+		{ name: poolName('org-failure-own', 0), method: 'pooled' },
+		{ name: poolName('org-failure-own', 1), method: 'pooled' },
 		{ name: await perSourceName('org-failure-own', failing), method: 'own' },
 	])
 	expect(fromPool).toBeInstanceOf(McpCallerError)
@@ -560,135 +543,38 @@ test('a failed build reports the same error from the pool as from its own instan
 	}
 })
 
-test.each([
-	['no flag rows (the default)', null],
-	['the global row off', { enabled: 0, rollout_percent: null, audience: null }],
-	['the global row off and the org row on', { enabled: 0, org_enabled: 1 }],
-	['the global row on and the org row off', { enabled: 1, org_enabled: 0 }],
-	['a rollout of 0 percent', { enabled: 1, rollout_percent: 0 }],
-	['a flag read that fails', new Error('D1 is unavailable')],
-	['a flag read that never answers', new Promise<never>(() => {})],
-] as const)(
-	'with %s, every build makes exactly the call it made before the pool',
-	async (label, flagRow) => {
-		buildsEchoTheirSource()
-		const org = `org-off-${label.replaceAll(' ', '-')}`
-		const { env, calls } = createEnv({ flagRow })
-		vi.spyOn(console, 'warn').mockImplementation(() => {})
-		const codes = [0, 1, 2].map((index) => freshCode(`${org}-${index}`))
-
-		for (const code of codes) await build(env, { org, code })
-
-		// The instance name, the method and the whole request of the code
-		// before the pool: nothing more is sent and no pool instance is asked.
-		expect(calls).toEqual(
-			await Promise.all(
-				codes.map(async (code) => ({
-					name: await perSourceName(org, code),
-					method: 'own',
-					input: {
-						userId: org,
-						baseUrl: 'https://heykody.dev',
-						sourceFiles: sourceFilesFor(code),
-						request: null,
-					},
-				})),
-			),
-		)
-	},
-)
-
-test.each([
-	['the global row on', flagOn],
-	['no global row and the org row on', { enabled: null, org_enabled: 1 }],
-	[
-		'a rollout of 0 percent and the org row on',
-		{ enabled: 1, rollout_percent: 0, org_enabled: 1 },
-	],
-	['a rollout of 100 percent', { enabled: 1, rollout_percent: 100 }],
-	[
-		'the global row on for the experiments audience',
-		{ enabled: 1, rollout_percent: null, audience: 'experiments_opt_in' },
-	],
-] as const)('with %s, a build runs on the pool', async (label, flagRow) => {
+test('a build no pool instance takes makes exactly the call it made before the pool', async () => {
 	buildsEchoTheirSource()
-	const org = `org-on-${label.replaceAll(' ', '-')}`
-	const { env, calls } = createEnv({ flagRow })
+	const org = 'org-all-busy'
+	const { env, calls } = createEnv({ poolBusy: true })
+	const codes = [0, 1, 2].map((index) => freshCode(`${org}-${index}`))
 
-	await build(env, { org, code: freshCode(org) })
+	for (const code of codes) await build(env, { org, code })
 
-	expect(routes(calls)).toEqual([{ name: poolName(org, 0), method: 'pooled' }])
-})
-
-test('the flag is read once per org in 30 seconds; switched off, the next read sends every build the way it went before the pool, and a build running on the pool finishes there', async () => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		const org = 'org-flag'
-		const { env, calls, flagReads, state } = createEnv()
-		buildsEchoTheirSource()
-		for (let index = 0; index < 5; index += 1) {
-			await build(env, { org, code: freshCode(`flag-${index}`) })
-		}
-		expect(flagReads).toEqual([['execute-warm-bundler-pool', org]])
-
-		// A build is running on the pool when the flag is switched off, with
-		// an org row left on.
-		const builds = buildsWaitToBeReleased(calls)
-		const runningCode = freshCode('running-at-the-switch')
-		const running = build(env, { org, code: runningCode })
-		await builds.started('running-at-the-switch')
-		state.flagRow = { enabled: 0, org_enabled: 1 }
-
-		// Until the cached read expires, a build still asks the pool. Slot 0
-		// is busy, so it runs on slot 1.
-		vi.setSystemTime(Date.now() + 29_000)
-		let before = calls.length
-		const cached = build(env, { org, code: freshCode('within-the-cache') })
-		await builds.started('within-the-cache')
-		builds.release('within-the-cache')
-		await cached
-		expect(flagReads).toHaveLength(1)
-		expect(routes(calls.slice(before))).toEqual([
-			{ name: poolName(org, 0), method: 'pooled' },
-			{ name: poolName(org, 1), method: 'pooled' },
-		])
-
-		// The cached read expires mid-sequence. From this call on, no pool
-		// instance is asked, although slot 1 is free.
-		vi.setSystemTime(Date.now() + 2_000)
-		for (const label of ['after-the-switch-0', 'after-the-switch-1']) {
-			before = calls.length
-			const code = freshCode(label)
-			const pending = build(env, { org, code })
-			await builds.started(label)
-			builds.release(label)
-			await pending
-			expect(calls.slice(before)).toEqual([
-				{
-					name: await perSourceName(org, code),
-					method: 'own',
-					input: {
-						userId: org,
-						baseUrl: 'https://heykody.dev',
-						sourceFiles: sourceFilesFor(code),
-						request: null,
-					},
+	// The instance name, the method and the whole request of the code before
+	// the pool: nothing more is sent to the instance named for the source.
+	expect(calls.filter((call) => call.method === 'own')).toEqual(
+		await Promise.all(
+			codes.map(async (code) => ({
+				name: await perSourceName(org, code),
+				method: 'own',
+				input: {
+					userId: org,
+					baseUrl: 'https://heykody.dev',
+					sourceFiles: sourceFilesFor(code),
+					request: null,
 				},
-			])
-		}
-		expect(flagReads).toHaveLength(2)
-
-		// The build that was running on the pool was not stopped.
-		builds.release('running-at-the-switch')
-		expect((await running).modules['main.js']).toBe(runningCode)
-	} finally {
-		vi.useRealTimers()
-	}
+			})),
+		),
+	)
+	expect(calls.filter((call) => call.method === 'pooled')).toHaveLength(
+		codes.length * executeBundlePoolSize,
+	)
 })
 
-test('a module with no package imports is built in place and never reads the flag', async () => {
+test('a module with no package imports is built in place', async () => {
 	buildsEchoTheirSource()
-	const { env, calls, flagReads } = createEnv()
+	const { env, calls } = createEnv()
 
 	await buildExecuteModuleBundle({
 		env,
@@ -700,5 +586,4 @@ test('a module with no package imports is built in place and never reads the fla
 	})
 
 	expect(calls).toEqual([])
-	expect(flagReads).toEqual([])
 })
