@@ -18,6 +18,7 @@ import {
 import type { AdminOrgLimits } from '#universal/loader-data.ts'
 import {
 	listOrgLimitOverrides,
+	snapshotMonthlyCapsBeforeChange,
 	type OrgLimitOverrideRecord,
 } from '#worker/entitlements/limit-overrides.ts'
 import {
@@ -240,6 +241,7 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 				appDb: input.db,
 				audit: input.audit,
 				statements: [
+					...snapshotMonthlyCapsBeforeChange(input.db, org.id, now, change),
 					input.db
 						.prepare(
 							`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
@@ -275,6 +277,7 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 			appDb: input.db,
 			audit: input.audit,
 			statements: [
+				...snapshotMonthlyCapsBeforeChange(input.db, org.id, now, change),
 				input.db
 					.prepare(
 						`INSERT INTO org_limit_overrides (

@@ -860,7 +860,11 @@ caches usage and flag decisions separately for one minute.
 - **Crossings:** after each hourly rollup the `usage_aggregation` lane records
   the first time an org passes 25, 50, 75 or 100 percent of a meter in D1
   `monthly_safety_cap_crossings`, unique per
-  `(org_id, meter, threshold, month)`.
+  `(org_id, meter, threshold, month)`. On the first UTC day, a second sweep
+  covers late rollups for the previous month. The first edit or removal of each
+  existing cap saves its month-end value, ceiling flag and expiry in
+  `monthly_safety_cap_snapshots` in the same D1 batch. The sweep uses these rows
+  for changed keys and includes orgs whose lower ceilings were removed.
 - **Admin primitives:** `adminMonthlySafetyCapUtilization` (one org, every
   meter), `adminMonthlySafetyCapHeavyOrgs` (top orgs by percent of cap or
   tracked cost), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`,
