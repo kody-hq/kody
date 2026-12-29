@@ -1,12 +1,12 @@
 {
-	"commit": "9f39eb7dfd4681756d0bc3e07901da7e0a34d034",
-	"tree": "7a565b547b83b560e5fef9888a7c301eb21f65a8",
-	"recordedAt": "2026-12-29T07:13:43.532Z",
-	"runId": "52470040504",
+	"commit": "2757887109074dcf84bbb7d1d2689af44230471c",
+	"tree": "b17940722a8301526e74433e1c3095d5c0e513c9",
+	"recordedAt": "2026-12-29T08:25:04.031Z",
+	"runId": "52480403275",
 	"versions": {
-		"platform": "41814a73-015f-4348-9a2d-c08d726ae7d2",
-		"runtime": "4f0107c9-ad7f-4f89-811b-258cdda34ad8",
-		"origin": "e5d64327-2539-40f9-8753-bb02099b8ce4"
+		"platform": "39d86a07-d1f6-41c7-80b2-98748c30a53e",
+		"runtime": "e3e849da-13a1-4c3f-abbe-70246ac75309",
+		"origin": "8d3d49c9-19e6-4458-9878-367d3bac720a"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "9c8a188c01c971a7e59783e98fe0845bb3045983:0568-account-device-sign-out-links.sql",
