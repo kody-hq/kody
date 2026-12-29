@@ -63,6 +63,8 @@ function stubClientEnvironment({
 }
 
 async function loadMobileAppWithSpy() {
+	// Select the same Vite build as the React snapshot simulated above.
+	vi.stubEnv('SSR', snapshotMode === 'server')
 	let tabBarLoads = 0
 	vi.doMock('./mobile-app-tabs.tsx', () => {
 		tabBarLoads += 1
@@ -98,6 +100,7 @@ async function renderHtml(element: React.ReactElement) {
 afterEach(() => {
 	snapshotMode = 'client'
 	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
 	vi.doUnmock('./mobile-app-tabs.tsx')
 	vi.resetModules()
 })
