@@ -206,10 +206,11 @@ rewrites supported direct requests in non-app packages. For scoped
 declarations. The `legacy-credential-placement` host fact supplies
 [`checkLegacyCredentialPlacement`](../../packages/worker/src/package-codemods/legacy-credential-placement.ts),
 which checks the proposed mappings and the request's host and placement against
-saved credentials. It also proposes sealed bearer handles for supported JWT
-signing and OAuth token exchange patterns. Unsupported or unverifiable uses
-produce manual findings. If adding the first needs would leave unresolved legacy
-uses, the transform returns the original files for manual review
+saved credentials. It also migrates single-use Bearer strings and structured
+handles from JWT signing and OAuth grants to `tokenFormat: 'client'` and
+`client.fetch()`. Unsupported or unverifiable uses produce manual findings. If
+adding the first needs would leave unresolved legacy uses, the transform returns
+the original files for manual review
 ([transform tests](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.node.test.ts)).
 
 Run `adminPackageCodemodDryRun` with this codemod ID and review the findings and

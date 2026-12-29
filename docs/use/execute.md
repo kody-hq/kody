@@ -320,14 +320,16 @@ placeholder API host and generic client credential secret names:
 import { oauthClientCredentials } from 'kody:runtime'
 
 export default async function main() {
-	const token = await oauthClientCredentials({
+	const client = await oauthClientCredentials({
+		tokenFormat: 'client',
 		tokenUrl: 'https://api.example.com/oauth/token',
 		clientIdSecret: 'exampleClientId',
 		clientSecretSecret: 'exampleClientSecret',
 		scope: 'user',
 	})
 
-	return { tokenType: token.token_type, hasAccessToken: !!token.access_token }
+	const response = await client.fetch('https://api.example.com/invoices')
+	return response.json()
 }
 ```
 
@@ -337,8 +339,8 @@ the worked example in [Secrets and host approval](./secrets-and-values.md).
 Kody resolves both saved secrets server-side, requires the token endpoint host
 to be approved for both secrets, and only sends the derived Basic header in the
 outbound request. The token request runs on Kody, for both hosted and local
-runs. By default the helper returns sealed placeholder strings: pass an access
-token as `Authorization: Bearer ${token.access_token}`. With
+runs. Use `tokenFormat: 'client'` to receive a fetch client bound to this run.
+The default sealed strings are deprecated. For raw grants with
 `tokenFormat: 'structured'`, use the
 [explicit sealed-handle fetch](../guides/credentials.md#signing). The
 [gateway tests](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)

@@ -1,3 +1,5 @@
+import { scanMintedCalls } from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
+import { forEachScannableModule } from './module-placeholder-scan.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -45,7 +47,7 @@ function decideLegacyPlaceholderPublish(
 	}
 }
 
-export async function checkLegacyPlaceholderPublish(input: {
+async function checkPlaceholders(input: {
 	env: Env
 	source: EntitySourceRow
 	files: Record<string, string>
@@ -132,4 +134,32 @@ export function legacyPlaceholderPublishNotice(
 ) {
 	if (result?.block) throw new McpCallerError(result.message)
 	return result?.message ?? null
+}
+
+export async function checkLegacyPlaceholderPublish(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+	nextCommit?: string
+}) {
+	const result = await checkPlaceholders(input)
+	if (result?.block || input.source.entity_kind !== 'package') return result
+	const { files } = packageSourceFiles(input)
+	let legacy = false
+	await forEachScannableModule(files, (_path, ast) => {
+		if (ast)
+			scanMintedCalls(ast, (_offset, isLegacy) => {
+				legacy ||= isLegacy
+			})
+	})
+	if (!legacy) return result
+	return {
+		block: false,
+		message: [
+			result?.message,
+			"Sealed token strings are deprecated. Use tokenFormat: 'client' and client.fetch().",
+		]
+			.filter(Boolean)
+			.join(' '),
+	}
 }

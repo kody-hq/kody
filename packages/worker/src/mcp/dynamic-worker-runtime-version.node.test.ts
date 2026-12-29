@@ -37,7 +37,7 @@ type RuntimeFileDigestMismatch = {
 const securityRelevantRuntimeFiles: ReadonlyArray<RuntimeFileDigest> = [
 	{
 		path: 'packages/worker/src/package-runtime/runtime-source-modules.ts',
-		sha256: '407520f83fd1217bfe2b69fb5ba94faf7df948cf7eee8114c386f675766b3b4d',
+		sha256: '3acf8e73cdbdccd2d8ddb27481f9d849824fc31995dc5504ffcd7641054eaccd',
 	},
 	{
 		path: 'packages/worker/src/mcp/sandbox-rpc-outcome.ts',

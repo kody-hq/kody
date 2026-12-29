@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 import {
 	assertGeneratedExecutorSourceIsBundleSafe,
 	kodyRemoteProxyFactorySource,
@@ -66,6 +67,7 @@ export function createKodyProviderProxySource(input: { providerName: string }) {
 	})
 	const mcpFlatNamePrefix = kodyCapabilityNamespaceConfigs.mcp.flatNamePrefix
 	const source = `    ${runtimeCallErrorFromWireSource}
+    ${mintedClientSource}
     const __kodyCreateRemoteProxy = ${kodyRemoteProxyFactorySource};
     const ${kodyCallDispatcherName} = async (dispatchName, args) => {
       // Generic dispatcher: never carries package secret authority. A
@@ -105,7 +107,11 @@ export function createKodyProviderProxySource(input: { providerName: string }) {
         if (normalizedToolName.startsWith('${mcpFlatNamePrefix}')) {
           throw new Error(\`${mcpFlatNameMessage}\`);
         }
-        return async (args) => await ${kodyCallDispatcherName}(normalizedToolName, args);
+        const call = async (args) => await ${kodyCallDispatcherName}(normalizedToolName, args);
+        if (normalizedToolName === 'secretJwtSign') {
+          return args => __kodyMintJwt(args, call, fetch);
+        }
+        return call;
       },
       has: (_, toolName) => toolName === 'mcp',
       ownKeys: () => ['mcp'],
