@@ -1,6 +1,7 @@
 import { profilePackageClientFilterParams } from '#universal/profile-search.ts'
 import {
-	monthlyCreditCap,
+	monthlyCreditCapCopy,
+	monthlyFreeAllowance,
 	prepaidUsageCopy,
 } from '#universal/public-pricing-copy.ts'
 import {
@@ -465,7 +466,7 @@ export function buildHomeMarkdown(origin: string): string {
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,
 		`- [Connect a provider](${origin}/docs/connect.md) — Discord, GitHub, Google, and more`,
 		`- [Get started](${origin}/onboarding)`,
-		`- [Pricing](${origin}/pricing): Free up to $5 a month, then credits. Each organization gets $5 in free credits per UTC calendar month without rollover. ${prepaidUsageCopy} After the allowance, new runs stop when prepaid credits run out. Monthly safety caps include ${monthlyCreditCap} in credits. Contact us about Enterprise for higher caps. Try without a card. Unlimited organizations and members, no seat fees. Active subscriptions continue unless the owner opts in.`,
+		`- [Pricing](${origin}/pricing): Free up to ${monthlyFreeAllowance} a month, then credits. Each organization gets ${monthlyFreeAllowance} in free credits per UTC calendar month without rollover. ${prepaidUsageCopy} After the allowance, new runs stop when prepaid credits run out. ${monthlyCreditCapCopy} Contact us about Enterprise for a higher cap. Try without a card. Unlimited organizations and members, no seat fees. Active subscriptions continue unless the owner opts in.`,
 		`- [FAQ](${origin}/faq)`,
 		`- [Public packages](${origin}/community)`,
 		'',

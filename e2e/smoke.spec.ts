@@ -241,11 +241,14 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 	for (const name of [
 		'Prepaid credits',
 		'Optional auto-refill',
-		'Monthly safety caps',
+		'Monthly safety cap',
 		'Enterprise',
 	]) {
 		await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
 	}
+	await expect(
+		page.getByText(/one combined limit of \$2,500 in usage credits/),
+	).toBeVisible()
 	await expect(
 		page.getByRole('link', { name: 'Contact us', exact: true }),
 	).toHaveAttribute('href', '/contact')

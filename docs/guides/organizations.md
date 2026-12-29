@@ -260,25 +260,17 @@ picks your only org or asks you to choose. For the CLI, use
 
 ## Organization limits
 
-Personal and team orgs each get $5 in free credits per UTC calendar month on
-prepaid pricing. Unused allowance does not roll over. Further usage draws from
-the org's wallet. Open **Usage** in the organization or call `usageGet` with
-that org connected to check its limits and remaining capacity. See
-[Credits and usage](./credits-and-usage.md) for monthly meters and safety caps.
+Each organization gets a free credit allowance per UTC calendar month on prepaid
+pricing. Unused allowance does not roll over. Further usage draws from the org's
+wallet. Across all billable meters, free and prepaid usage share a single $2,500
+credit ceiling per organization per UTC calendar month. At that ceiling, new
+runs stop until the monthly reset. Contact Kody about Enterprise for a higher
+ceiling.
 
-| Resource                              |                  Default Free limit |
-| ------------------------------------- | ----------------------------------: |
-| Saved packages                        |                              10,000 |
-| Repos                                 |                              10,000 |
-| Scheduled jobs                        | 5,000 (fastest interval 15 minutes) |
-| Execute (unique workers) / day · week |                         500 · 1,200 |
-| Outbound fetches / day · week         |                     15,000 · 40,000 |
-| Job runs / day                        |                               1,500 |
-| Automation invocations / day          |                              10,000 |
-| Secrets                               |                              10,000 |
-| Storage                               |                             100 GiB |
-| Concurrent workflows                  |                                 200 |
-| Active repo sessions                  |                              20,000 |
+Open **Usage** in the organization or call `usageGet` with that org connected to
+check its limits and remaining capacity. See
+[Pricing](https://kody.codes/pricing) for the allowance and
+[Credits and usage](./credits-and-usage.md) for the meters.
 
 ## Paid seats
 

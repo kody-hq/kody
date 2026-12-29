@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { PricingPage } from './pages/pricing.tsx'
 import { renderStartPage } from './test-support/render-start-page.ts'
 
-test('public pricing explains the allowance, wallet and absolute monthly caps', async () => {
+test('public pricing explains the allowance, wallet and one combined monthly cap', async () => {
 	const html = await renderStartPage(jsx(PricingPage, {}), '/pricing', null)
 	const text = html
 		.replaceAll(/<style[\s\S]*?<\/style>/g, ' ')
@@ -19,7 +19,6 @@ test('public pricing explains the allowance, wallet and absolute monthly caps', 
 	expect(text).toContain(
 		'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.',
 	)
-	expect(text.split('Monthly safety caps')[0]).not.toMatch(/duration/i)
 	expect(text).toContain('Auto-refill is off by default')
 	expect(text).toContain(
 		'At or below $25 Refill to $500 Monthly maximum $2,500',
@@ -31,10 +30,13 @@ test('public pricing explains the allowance, wallet and absolute monthly caps', 
 	expect(text).toContain(
 		'monthly or annual term and adds it to your existing credit balance',
 	)
-	expect(text).toContain('Credit usage $2,500')
-	expect(text).toContain('Durable Object duration 2,800,000 GB-s')
-	expect(text).toContain('Customer code CPU 75,000,000 CPU-ms')
-	expect(text).toContain('Outbound fetches 20,000,000')
+	expect(text).toContain(
+		'one combined limit of $2,500 in usage credits per UTC calendar month across all billable meters',
+	)
+	expect(text).toContain(
+		'At the cap, new runs stop until the monthly reset, even with credits left',
+	)
+	expect(text).not.toMatch(/GB-s|CPU-ms|Durable Object duration/)
 	expect(text).toContain('pay in arrears')
 	expect(text).not.toMatch(/Pro|\$12\/month|paid seat/)
 	expect(html).toContain('href="/signup"')

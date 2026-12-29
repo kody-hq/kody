@@ -38,9 +38,10 @@ per UTC day. Identity follows actor, storage context, code, and your modules
 zero unless they fall back. `execute` reports `ranOn.workerUnits`.
 
 See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. On prepaid
-pricing, usage draws on the organization's $5 monthly credit allowance first,
-then its prepaid credits. Daily, weekly and monthly safety limits still apply.
-See [Credits and usage](./credits-and-usage.md#when-credits-run-out).
+pricing, usage draws on the organization's monthly credit allowance first, then
+its prepaid credits. All meters share a single $2,500 usage credit ceiling per
+organization per UTC calendar month. See
+[Credits and usage](./credits-and-usage.md#when-credits-run-out).
 
 ### Usage warnings
 

@@ -4,7 +4,11 @@ import type { CSSObject } from '@emotion/react'
 import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
 import { publicSignupHref } from '#universal/public-signup-copy.ts'
-import { prepaidUsageCopy } from '#universal/public-pricing-copy.ts'
+import {
+	monthlyCreditCapCopy,
+	monthlyFreeAllowance,
+	prepaidUsageCopy,
+} from '#universal/public-pricing-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import {
@@ -148,21 +152,22 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Kody is free up to $5 a month, then credits cover further usage. Each
-					organization gets $5 in free credits each UTC calendar month. Unused
-					allowance doesn’t roll over. Create unlimited organizations and invite
-					unlimited members without seat fees.
+					Kody is free up to {monthlyFreeAllowance} a month, then credits cover
+					further usage. Each organization gets {monthlyFreeAllowance} in free
+					credits each UTC calendar month. Unused allowance doesn’t roll over.
+					Create unlimited organizations and invite unlimited members without
+					seat fees.
 				</p>
 				<p>{prepaidUsageCopy}</p>
 				<p>
 					Try Kody without an account or card. After the allowance, new runs
-					stop when prepaid credits run out. Monthly safety caps always apply.
+					stop when prepaid credits run out. {monthlyCreditCapCopy}
 					Active subscriptions continue unless the owner opts into prepaid
 					pricing.
 				</p>
 				<p>
 					<SiteLink href={routes.pricing.href()}>
-						Pricing and safety caps
+						Pricing and the monthly cap
 					</SiteLink>
 				</p>
 			</>

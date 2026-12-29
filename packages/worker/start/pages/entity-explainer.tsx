@@ -6,7 +6,11 @@ import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
-import { prepaidUsageCopy } from '#universal/public-pricing-copy.ts'
+import {
+	monthlyCreditCapCopy,
+	monthlyFreeAllowance,
+	prepaidUsageCopy,
+} from '#universal/public-pricing-copy.ts'
 import {
 	colors,
 	radius,
@@ -128,7 +132,7 @@ const entityExplainerDefinitions = [
 		paragraphs: [
 			'Billing manages this organization’s payment method, invoices and any existing subscription.',
 		],
-		learnMore: [{ href: '/pricing', label: 'Pricing and safety caps' }],
+		learnMore: [{ href: '/pricing', label: 'Pricing and the monthly cap' }],
 	},
 	{
 		id: 'secret-providers',
@@ -356,8 +360,9 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			'Each organization gets $5 in free credits each UTC calendar month. Unused allowance doesn’t roll over. Further usage draws from the prepaid wallet.',
+			`Each organization gets ${monthlyFreeAllowance} in free credits each UTC calendar month. Unused allowance doesn’t roll over. Further usage draws from the prepaid wallet.`,
 			prepaidUsageCopy,
+			monthlyCreditCapCopy,
 		],
 		learnMore: [
 			{

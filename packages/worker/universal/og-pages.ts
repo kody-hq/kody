@@ -4,6 +4,7 @@ import {
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
+import { monthlyFreeAllowance } from '#universal/public-pricing-copy.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
 const homeOgImageSubtitle =
@@ -208,11 +209,10 @@ export const publicOgPages = {
 		path: '/with/tanstack',
 	},
 	pricing: {
-		imageTitle: 'Free up to $5 a month, then credits',
+		imageTitle: `Free up to ${monthlyFreeAllowance} a month, then credits`,
 		imageSubtitle: 'Per organization. No seat fees. Start without a card.',
 		ogTitle: 'Pricing | Kody',
-		ogDescription:
-			'Free up to $5 a month, then credits. Each organization gets $5 in free credits per UTC calendar month. Usage costs 5x tracked cost. No seat fees.',
+		ogDescription: `Free up to ${monthlyFreeAllowance} a month, then credits. Each organization gets ${monthlyFreeAllowance} in free credits per UTC calendar month. Usage costs 5x tracked cost. No seat fees.`,
 		path: '/pricing',
 	},
 	faq: {

@@ -1,14 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
-import {
-	monthlySafetyCapMeters,
-	monthlySafetyCapPlanLimits,
-	monthlySafetyCaps,
-	type MonthlySafetyCapMeter,
-} from '#universal/monthly-safety-caps.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
-	monthlyCreditCap,
+	monthlyCreditCapCopy,
+	monthlyFreeAllowance,
 	prepaidUsageCopy,
 } from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
@@ -24,17 +19,6 @@ import { TextLink } from '../components/text-link.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { useShellData } from '../routes/__root.tsx'
 
-const number = new Intl.NumberFormat('en-US')
-
-function capValue(meter: MonthlySafetyCapMeter) {
-	if (meter === 'tracked_cost_cents') return monthlyCreditCap
-	const { field, unit } = monthlySafetyCaps[meter]
-	const value = monthlySafetyCapPlanLimits[field]
-	if (unit === 'CPU-ms' || unit === 'GB-s')
-		return `${number.format(value)} ${unit}`
-	return number.format(value)
-}
-
 export function PricingPage() {
 	const { session } = useShellData()
 	const personal = session?.organizations?.find((org) => org.personal)
@@ -49,7 +33,8 @@ export function PricingPage() {
 		<section data-pricing-page css={pricingCss}>
 			<header css={heroCss}>
 				<h1>
-					<strong>Free up to $5</strong> a month, then credits
+					<strong>Free up to {monthlyFreeAllowance}</strong> a month, then
+					credits
 				</h1>
 				<p>
 					Per organization. Unlimited organizations and members. No seat fees.
@@ -67,13 +52,14 @@ export function PricingPage() {
 					<Stack gap="sm">
 						<h2>Prepaid credits</h2>
 						<p>
-							Each organization gets <strong>$5 in free credits</strong> each
-							UTC calendar month. Unused allowance doesn’t roll over. Kody shows
+							Each organization gets{' '}
+							<strong>{monthlyFreeAllowance} in free credits</strong> each UTC
+							calendar month. Unused allowance doesn’t roll over. Kody shows
 							in-app alerts at 50%, 75% and 100% of the allowance.
 						</p>
 						<p>{prepaidUsageCopy}</p>
 						<p>
-							After the first $5, usage draws from your organization’s shared
+							After the allowance, usage draws from your organization’s shared
 							prepaid wallet. When the balance runs out, new runs stop until you
 							add credits or the next month starts.
 						</p>
@@ -118,24 +104,12 @@ export function PricingPage() {
 				</Stack>
 
 				<Stack as="section" gap="sm">
-					<h2>Monthly safety caps</h2>
+					<h2>Monthly safety cap</h2>
 					<p>
-						Each organization can use up to {monthlyCreditCap} in credits per
-						UTC calendar month. Reaching any cap stops new runs until the
-						monthly reset, even with credits left.
+						{monthlyCreditCapCopy} Both free and prepaid usage count toward it.
+						At the cap, new runs stop until the monthly reset, even with credits
+						left.
 					</p>
-					<dl css={capsCss}>
-						{monthlySafetyCapMeters.map((meter) => (
-							<div key={meter}>
-								<dt>
-									{meter === 'tracked_cost_cents'
-										? 'Credit usage'
-										: monthlySafetyCaps[meter].label}
-								</dt>
-								<dd>{capValue(meter)}</dd>
-							</div>
-						))}
-					</dl>
 				</Stack>
 
 				<Stack as="section" gap="sm">
@@ -144,8 +118,8 @@ export function PricingPage() {
 						<TextLink href="/contact" tone="prose">
 							Contact us
 						</TextLink>{' '}
-						for higher safety caps. With Enterprise you can set your own spend
-						limits and pay in arrears for actual usage.
+						for a higher cap. With Enterprise you can set your own spend limits
+						and pay in arrears for actual usage.
 					</p>
 				</Stack>
 			</Stack>
@@ -249,17 +223,4 @@ const defaultsCss: CSSObject = {
 		},
 		'& dd': { fontSize: typography.fontSize.lg },
 	},
-}
-
-const capsCss: CSSObject = {
-	fontSize: typography.fontSize.base,
-	'& div': {
-		display: 'flex',
-		justifyContent: 'space-between',
-		flexWrap: 'wrap',
-		columnGap: spacing.md,
-		paddingBlock: spacing.sm,
-		borderBottom: `1px solid ${colors.border}`,
-	},
-	'& dd': { marginLeft: 'auto', fontWeight: typography.fontWeight.semibold },
 }

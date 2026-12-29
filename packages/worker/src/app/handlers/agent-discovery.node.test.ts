@@ -26,7 +26,9 @@ test('agent discovery names the free credit allowance, rate and safety cap', () 
 	)
 	expect(home).toContain('5x tracked cost')
 	expect(home).toContain('attributable Durable Object writes')
-	expect(home).toContain('Monthly safety caps include $2,500 in credits')
+	expect(home).toContain(
+		'one combined limit of $2,500 in usage credits per UTC calendar month',
+	)
 })
 
 test('robots excludes profile facets in any query position, but not clean profiles', () => {

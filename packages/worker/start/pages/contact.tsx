@@ -36,7 +36,7 @@ export function ContactRoute() {
 			</p>
 
 			<p css={descriptionCss}>
-				For Enterprise, higher safety caps or billing in arrears, email{' '}
+				For Enterprise, a higher monthly cap or billing in arrears, email{' '}
 				<TextLink tone="prose" href="mailto:kody@kody.codes">
 					kody@kody.codes
 				</TextLink>
