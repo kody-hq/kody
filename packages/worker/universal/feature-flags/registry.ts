@@ -196,6 +196,14 @@ export const featureFlagDefinitions = [
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
 	},
 	{
+		key: 'temporary-tracked-cost-cap',
+		removeWhen: 'Remove when exact usage credit enforcement ships.',
+		reviewBy: '2027-01-15',
+		defaultEnabled: false,
+		description:
+			'Temporary monthly tracked cost limit. Set the global note to the first deployment timestamp in UTC ISO format. Use disabled org overrides for exemptions. Keep the timestamp on edits. Evaluated per org, ignoring user audience.',
+	},
+	{
 		key: 'monthly-safety-cap-enforce',
 		removeWhen:
 			'The monthly safety caps have run for two months with no stop that had to be switched off; delete the flag and its read.',
