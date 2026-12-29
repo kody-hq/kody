@@ -119,7 +119,7 @@ function EnabledChat({
 	// Badge fan-out never blocks history, the composer or the initial render.
 	const directory = usePageQuery({
 		...badgeQuery(actorKey, { orgSlug }),
-		initialData: { rooms: data.rooms },
+		initialData: { rooms: data.rooms, layout: data.layout },
 		initialDataUpdatedAt: dataUpdatedAt,
 		refetchInterval: 30_000,
 	})
@@ -147,10 +147,10 @@ function EnabledChat({
 			worker?.removeEventListener('message', receive)
 		}
 	}, [refresh])
-	const rooms =
+	const { rooms, layout } =
 		directory.data && directory.dataUpdatedAt >= dataUpdatedAt
-			? directory.data.rooms
-			: data.rooms
+			? directory.data
+			: data
 	// Leaving keeps read access. Don't automatically rejoin the room on exit.
 	const first =
 		rooms.find((item) => item.id !== left && item.kind === 'room') ??
@@ -183,6 +183,7 @@ function EnabledChat({
 			orderedRooms(
 				rooms.filter((item) => item.kind === 'room' && item.id !== left),
 				readRoomOrder(orderKey),
+				layout,
 			)[0] ??
 			first
 		void navigate({
@@ -190,7 +191,7 @@ function EnabledChat({
 			replace: true,
 			resetScroll: false,
 		})
-	}, [roomId, key, orderKey, rooms, first, left, navigate])
+	}, [roomId, key, orderKey, rooms, layout, first, left, navigate])
 	return (
 		<ChatPage
 			key={actorKey}
@@ -206,6 +207,11 @@ function EnabledChat({
 			opening={!roomId && !!first}
 			focus={focus}
 			initialRooms={rooms}
+			initialLayout={layout}
+			refreshDirectory={async () => {
+				await invalidateRooms()
+				await refresh({ throwOnError: true })
+			}}
 			canCreate={data.canCreate}
 			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}

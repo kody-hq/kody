@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useState, type DragEvent } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
+import type { ChatLayout } from '#universal/chat-sections.ts'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { colors } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
@@ -12,11 +13,13 @@ import {
 	saveRoomOrder,
 } from '../../chat-order.ts'
 import { orderedRooms } from '#universal/chat-order.ts'
-import { useResourceLifetime } from '../../lib/primitives.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 
 export function useRoomOrder<T extends ChatRoomSummary>(
 	key: string | null,
 	items: Array<T>,
+	layout?: ChatLayout,
 ) {
 	const hydrated = useHydrated()
 	const [saved, setSaved] = useState(() => readRoomOrder(key))
@@ -27,14 +30,14 @@ export function useRoomOrder<T extends ChatRoomSummary>(
 		window.addEventListener('storage', sync)
 		return () => window.removeEventListener('storage', sync)
 	}, [key])
-	const rooms = orderedRooms(items, hydrated ? saved : [])
+	const rooms = orderedRooms(items, hydrated ? saved : [], layout)
 	const [dropTarget, setDropTarget] = useState<number | null>(null)
 	const [dragged, setDragged] = useState<string | null>(null)
 	function move(from: number, to: number) {
 		if (from < 0 || from === to || to < 0 || to >= rooms.length) return
 		// Reapply the move by identity if another tab saved before its event arrived.
 		const latest = key ? readRoomOrder(key) : saved
-		const ids = orderedRooms(items, latest).map((room) => room.id)
+		const ids = orderedRooms(items, latest, layout).map((room) => room.id)
 		const source = ids.indexOf(rooms[from]!.id)
 		const target = ids.indexOf(rooms[to]!.id)
 		ids.splice(target, 0, ...ids.splice(source, 1))
@@ -42,7 +45,20 @@ export function useRoomOrder<T extends ChatRoomSummary>(
 		setSaved(next)
 		if (key) saveRoomOrder(key, next)
 	}
-	function dragProps(index: number) {
+	function section(id: string) {
+		return layout?.rooms[id]?.sectionId ?? null
+	}
+	function clearDrag() {
+		setDragged(null)
+		setDropTarget(null)
+	}
+	function dragProps(
+		index: number,
+		transfer?: (source: T, target: T, moved: () => void) => void,
+	) {
+		const target = rooms[index]!
+		const cross = dragged && section(dragged) !== section(target.id)
+		const allowed = dragged && (!cross || transfer)
 		const from =
 			dropTarget === index ? rooms.findIndex((room) => room.id === dragged) : -1
 		return {
@@ -59,27 +75,44 @@ export function useRoomOrder<T extends ChatRoomSummary>(
 				event.dataTransfer.setData('text/plain', rooms[index]!.name)
 			},
 			onDragEnd() {
-				setDragged(null)
-				setDropTarget(null)
+				clearDrag()
 			},
 			onDragOver(event: DragEvent) {
-				if (!dragged) return
+				if (!allowed) return
 				event.preventDefault()
 				setDropTarget(index)
 			},
-			onDrop(event: DragEvent) {
-				if (!dragged) return
-				event.preventDefault()
-				move(
-					rooms.findIndex((room) => room.id === dragged),
-					index,
+			onDragLeave(event: DragEvent) {
+				if (
+					dropTarget === index &&
+					!(
+						event.relatedTarget instanceof Node &&
+						event.currentTarget.contains(event.relatedTarget)
+					)
 				)
-				setDragged(null)
-				setDropTarget(null)
+					setDropTarget(null)
+			},
+			onDrop(event: DragEvent) {
+				if (!allowed) return
+				event.preventDefault()
+				event.stopPropagation()
+				const origin = rooms.findIndex((room) => room.id === dragged)
+				if (origin >= 0) {
+					if (cross)
+						transfer?.(rooms[origin]!, target, () => move(origin, index))
+					else move(origin, index)
+				}
+				clearDrag()
 			},
 		}
 	}
-	return { rooms, move, dragProps }
+	return {
+		rooms,
+		move,
+		dragProps,
+		dragged: rooms.find((room) => room.id === dragged),
+		clearDrag,
+	}
 }
 
 export function ReorderButton({
@@ -110,11 +143,27 @@ export function MoveButtons({
 	order,
 	index,
 }: {
-	order: ReturnType<typeof useRoomOrder>
+	order: {
+		rooms: Array<{ name: string }>
+		move: (from: number, to: number) => void
+	}
 	index: number
 }) {
+	const [requested, setRequested] = useState<number>()
+	const trigger = useRef<HTMLElement | null>(null)
+	// Reordering a keyed DOM node can drop keyboard focus on the document.
+	// Never take it back if the person has moved on while waiting for a save.
+	useLayoutMeasure(() => {
+		if (requested === index && document.activeElement === document.body)
+			trigger.current?.focus()
+	}, [requested, index])
 	return (
 		<Inline gap="xs" wrap={false}>
+			<span role="status" css={visuallyHiddenCss}>
+				{requested === index
+					? `${order.rooms[index]!.name} moved to position ${index + 1} of ${order.rooms.length}.`
+					: null}
+			</span>
 			{(['up', 'down'] as const).map((direction) => {
 				const target = index + (direction === 'up' ? -1 : 1)
 				const label = `Move ${order.rooms[index]!.name} ${direction}`
@@ -127,7 +176,12 @@ export function MoveButtons({
 						aria-label={label}
 						title={label}
 						aria-disabled={target < 0 || target >= order.rooms.length}
-						onClick={() => order.move(index, target)}
+						onClick={(event) => {
+							if (target < 0 || target >= order.rooms.length) return
+							trigger.current = event.detail === 0 ? event.currentTarget : null
+							setRequested(target)
+							order.move(index, target)
+						}}
 					>
 						{renderIcon(direction === 'up' ? 'chevron-up' : 'chevron-down')}
 					</Button>

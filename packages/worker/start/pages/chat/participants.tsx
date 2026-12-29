@@ -207,10 +207,12 @@ export function BotDialog({
 }
 
 export function InviteDialog({
+	initialPreset = 'contribute',
 	finalFocus,
 	session,
 	onClose,
 }: {
+	initialPreset?: 'read' | 'use' | 'contribute'
 	finalFocus?: DialogProps['finalFocus']
 	session: ChatSession
 	onClose: () => void
@@ -218,7 +220,7 @@ export function InviteDialog({
 	const task = useChatTask()
 	const [username, setUsername] = useState('')
 	const [preset, setPreset] = useState<'read' | 'use' | 'contribute'>(
-		'contribute',
+		initialPreset,
 	)
 	const [link, setLink] = useState('')
 	return (

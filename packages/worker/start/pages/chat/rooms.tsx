@@ -1,6 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState } from 'react'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
+import { readRoomOrder, saveRoomOrder } from '../../chat-order.ts'
+import { useHydrated } from '../../components/use-hydrated.ts'
+import type { ChatLayout, ChatSection } from '#universal/chat-sections.ts'
+import type { ChatEditor, SaveSettings } from './settings-model.ts'
+import { useSectionOrder } from './section-order.ts'
+import { RoomPlacement } from './placement.tsx'
 import { Badge } from '../../components/badge.tsx'
 import { Button } from '../../components/button.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
@@ -30,6 +36,11 @@ type Kind = ChatRoomSummary['kind']
 
 export function ConversationList({
 	order,
+	orderKey,
+	layout,
+	edit,
+	save,
+	refreshError,
 	orgSlug,
 	rooms,
 	hasDraft,
@@ -42,14 +53,19 @@ export function ConversationList({
 	onClose,
 }: {
 	order: ReturnType<typeof useRoomOrder>
+	orderKey: string | null
+	layout: ChatLayout
+	edit: (value: ChatEditor) => void
+	save: SaveSettings
+	refreshError: boolean
 	orgSlug: string
 	rooms: Array<ChatRoomSummary>
 	hasDraft: (room: ChatRoomSummary) => boolean
 	roomId?: string
 	canCreate: boolean
 	canDirect: boolean
-	onRefresh: (rooms: Array<ChatRoomSummary>) => void
-	onCreate: (kind: Kind) => void
+	onRefresh: (rooms: Array<ChatRoomSummary>, layout?: ChatLayout) => void
+	onCreate: (kind: Kind, section?: ChatSection) => void
 	onSelect: (id: string) => void
 	onClose?: () => void
 }) {
@@ -57,12 +73,31 @@ export function ConversationList({
 	const [onlyUnread, setOnlyUnread] = useState(false)
 	const unread = rooms.filter((room) => room.unreadCount)
 	const [filter, setFilter] = useState('')
-	const [collapsed, setCollapsed] = useState<Partial<Record<Kind, boolean>>>({})
+	const hydrated = useHydrated()
+	const collapseKey = orderKey ? orderKey + '.collapsed' : null
+	const [collapsed, setCollapsed] = useState(() => readRoomOrder(collapseKey))
+	function toggle(key: string) {
+		const next = collapsed.includes(key)
+			? collapsed.filter((id) => id !== key)
+			: [...collapsed, key]
+		if (collapseKey) saveRoomOrder(collapseKey, next)
+		setCollapsed(next)
+	}
 	const list = useRef<HTMLDivElement>(null)
 	const standalone = !roomId && !onClose
 	const Heading = standalone ? 'h1' : 'h2'
 	const task = useChatTask()
 	const query = filter.trim().toLowerCase()
+	const full = !query && !onlyUnread
+	const { sections, canOrganize } = layout
+	const sectionOrder = useSectionOrder(layout, order, save, edit, full)
+	const arranging = full && editing
+	const sectionOf = (id: string) => layout.rooms[id]?.sectionId ?? null
+	const sectionNames = new Map(sections.map((s) => [s.id, s.name]))
+	const roomIndexes = new Map(
+		order.rooms.map((room, index) => [room.id, index]),
+	)
+	const error = task.error ?? sectionOrder.task.error
 	// Reveal the current room when opening the drawer or finishing a search.
 	// Directory refreshes must not pull the list back while someone browses.
 	useLayoutMeasure(() => {
@@ -71,9 +106,23 @@ export function ConversationList({
 			?.querySelector('[aria-current="page"]')
 			?.scrollIntoView({ block: 'nearest' })
 	}, [roomId, query])
-	const matches = (onlyUnread ? unread : rooms).filter((room) =>
-		`${room.name} @${room.orgSlug}`.toLowerCase().includes(query),
-	)
+	const groups = new Map<string, Array<ChatRoomSummary>>()
+	for (const room of onlyUnread ? unread : rooms) {
+		const sectionId = sectionOf(room.id)
+		if (query) {
+			const text = [
+				room.name,
+				handle(room.orgSlug),
+				sectionNames.get(sectionId ?? ''),
+				layout.rooms[room.id]?.topic,
+			]
+			if (!text.join(' ').toLowerCase().includes(query)) continue
+		}
+		const key = room.kind === 'direct' ? 'direct' : (sectionId ?? 'room')
+		const group = groups.get(key)
+		if (group) group.push(room)
+		else groups.set(key, [room])
+	}
 	return (
 		<nav
 			aria-label="Conversations"
@@ -106,20 +155,17 @@ export function ConversationList({
 						title="Refresh conversations"
 						pending={task.pending}
 						onClick={() =>
-							void task.run(async () =>
-								onRefresh(
-									(
-										await listChat({
-											data: {
-												orgSlug,
-												order: order.rooms
-													.slice(0, workspaceBadgeLimit)
-													.map((room) => room.id),
-											},
-										})
-									).rooms,
-								),
-							)
+							void task.run(async () => {
+								const result = await listChat({
+									data: {
+										orgSlug,
+										order: order.rooms
+											.slice(0, workspaceBadgeLimit)
+											.map((room) => room.id),
+									},
+								})
+								onRefresh(result.rooms, result.layout)
+							})
 						}
 					>
 						{renderIcon('refresh', { size: '14px' })}
@@ -136,8 +182,17 @@ export function ConversationList({
 					) : null}
 				</Inline>
 			</Inline>
-			{task.error ? (
-				<ChatError message={task.error} dismiss={() => task.setError(null)} />
+			{error ? (
+				<ChatError
+					message={error}
+					dismiss={() => {
+						task.setError(null)
+						sectionOrder.task.setError(null)
+					}}
+				/>
+			) : null}
+			{refreshError ? (
+				<ChatError message="Saved. Refresh conversations to see the changes." />
 			) : null}
 			{unread.length || onlyUnread ? (
 				<Inline css={{ paddingInline: spacing.sm, paddingTop: spacing.sm }}>
@@ -152,7 +207,9 @@ export function ConversationList({
 					</Button>
 				</Inline>
 			) : null}
-			{rooms.length > (standalone || onClose ? 1 : 6) || filter ? (
+			{rooms.length > (standalone || onClose ? 1 : 6) ||
+			filter ||
+			sections.length > 0 ? (
 				<div css={{ padding: spacing.sm, paddingBottom: 0 }}>
 					<Input
 						type="search"
@@ -191,54 +248,98 @@ export function ConversationList({
 					<p role="status" css={{ ...muted, padding: spacing.sm }}>
 						No unread conversations
 					</p>
-				) : query && !matches.length ? (
+				) : query && !groups.size ? (
 					<p role="status" css={{ ...muted, padding: spacing.sm }}>
 						No matching conversations
 					</p>
 				) : null}
-				{(['room', 'direct'] as const).map((kind) => {
-					const direct = kind === 'direct'
-					const label = direct ? 'New direct message' : 'Create room'
-					const group = matches.filter((room) => room.kind === kind)
-					const canAdd = direct ? canDirect : canCreate
-					const title = direct ? 'Direct messages' : 'Rooms'
-					if (!group.length)
-						return !query && !onlyUnread && canAdd ? (
+				{[null, ...sections, 'direct' as const].map((entry) => {
+					const direct = entry === 'direct'
+					const section = entry === 'direct' ? null : entry
+					const key = section?.id ?? (direct ? 'direct' : 'room')
+					const title = direct ? 'Direct messages' : (section?.name ?? 'Rooms')
+					const label = direct
+						? 'New direct message'
+						: section
+							? 'Create room in ' + section.name
+							: 'Create room'
+					const group = groups.get(key) ?? []
+					const canAdd = direct
+						? canDirect
+						: section
+							? canCreate && canOrganize
+							: canCreate
+					if (
+						!group.length &&
+						(!full ||
+							(!canAdd &&
+								(!canOrganize || direct) &&
+								(entry !== null || order.rooms.length < 2)))
+					)
+						return null
+					if (!group.length && direct)
+						return (
 							<Button
-								key={kind}
+								key={key}
 								variant="ghost"
 								css={{
 									justifyContent: 'start',
 									paddingInline: spacing.sm,
 									color: colors.textMuted,
 								}}
-								onClick={() => onCreate(kind)}
+								onClick={() => onCreate('direct')}
 							>
 								{renderIcon('plus', { size: '14px' })}
 								{label}
 							</Button>
-						) : null
-					const collapsible = !query && group.length > 1
-					const folded = collapsible && collapsed[kind]
-					const reorderable = !direct && collapsible && !folded && !onlyUnread
+						)
+					const collapsible =
+						full && !!group.length && (group.length > 1 || !!section)
+					const folded =
+						collapsible && hydrated && !arranging && collapsed.includes(key)
+					const canReorder =
+						!direct &&
+						full &&
+						!folded &&
+						(group.length > 1 || (canOrganize && sections.length > 0))
 					const visible = folded
 						? group.filter(
 								(item) =>
 									item.id === roomId || item.unreadCount || hasDraft(item),
 							)
 						: group
+					const index = section ? sections.indexOf(section) : -1
 					return (
-						<Stack as="section" key={kind} gap="xs">
+						<Stack
+							as="section"
+							key={key}
+							gap="xs"
+							data-chat-section={key}
+							{...(direct ? {} : sectionOrder.dropZone(section?.id ?? null))}
+						>
 							<Inline
 								justify="between"
+								gap="xs"
 								wrap={false}
-								css={{ paddingInlineStart: collapsible ? 0 : spacing.sm }}
+								css={{ minWidth: 0 }}
 							>
 								<h3
+									{...(section ? sectionOrder.handle(section.id) : {})}
+									title={title}
 									css={{
 										...heading,
+										...clipped,
+										flex: 1,
 										color: colors.textMuted,
 										fontSize: typography.fontSize.sm,
+										paddingInlineStart: collapsible ? 0 : spacing.sm,
+										...(section && canOrganize && full && sections.length > 1
+											? {
+													cursor: 'grab',
+													'& button': { cursor: 'grab' },
+													'&:active': { cursor: 'grabbing' },
+												}
+											: {}),
 									}}
 								>
 									{collapsible ? (
@@ -246,52 +347,99 @@ export function ConversationList({
 											variant="ghost"
 											size="xs"
 											aria-expanded={!folded}
-											onClick={() =>
-												setCollapsed((current) => ({
-													...current,
-													[kind]: !current[kind],
-												}))
-											}
+											onClick={() => toggle(key)}
 											css={{
-												// Match the heading of a section that cannot fold.
+												maxWidth: '100%',
 												color: 'inherit',
 												font: 'inherit',
 												letterSpacing: 'inherit',
 												paddingInline: spacing.xs,
+												gap: spacing.xs,
 											}}
 										>
 											{renderIcon(folded ? 'chevron-right' : 'chevron-down', {
 												size: '10px',
 											})}
-											{title}
+											<bdi css={clipped}>{title}</bdi>
 										</Button>
 									) : (
-										title
+										<bdi>{title}</bdi>
 									)}
 								</h3>
-								<Inline gap="xs" wrap={false}>
-									{reorderable ? (
+								<Inline gap="xs" wrap={false} css={{ flexShrink: 0, gap: 0 }}>
+									{!entry &&
+									full &&
+									(order.rooms.length > 1 ||
+										(canOrganize && sections.length > 1)) ? (
 										<ReorderButton
 											label="Reorder rooms"
 											active={editing}
 											toggle={() => setEditing(!editing)}
 										/>
 									) : null}
-									{canAdd ? (
+									{!entry && canOrganize && full && !arranging ? (
+										<Button
+											variant="ghost"
+											size="xs"
+											iconOnly
+											aria-label="Create section"
+											title="Create section"
+											onClick={() => edit({ type: 'section' })}
+										>
+											{renderIcon('folder', { size: '14px' })}
+										</Button>
+									) : null}
+									{section && canOrganize && !arranging ? (
+										<Button
+											variant="ghost"
+											size="xs"
+											iconOnly
+											aria-label={'Section settings for ' + title}
+											title="Section settings"
+											onClick={() => edit({ type: 'section', section })}
+										>
+											{renderIcon('settings', { size: '14px' })}
+										</Button>
+									) : null}
+									{!import.meta.env.SSR &&
+									arranging &&
+									section &&
+									canOrganize &&
+									sections.length > 1 ? (
+										<MoveButtons order={sectionOrder} index={index} />
+									) : null}
+									{canAdd && !arranging ? (
 										<Button
 											variant="ghost"
 											size="xs"
 											iconOnly
 											aria-label={label}
 											title={label}
-											onClick={() => onCreate(kind)}
+											onClick={() =>
+												onCreate(
+													direct ? 'direct' : 'room',
+													section ?? undefined,
+												)
+											}
 										>
 											{renderIcon('plus', { size: '14px' })}
 										</Button>
 									) : null}
 								</Inline>
 							</Inline>
-							{visible.map((room, index) => {
+							{!group.length && section ? (
+								<p
+									css={{
+										...muted,
+										paddingInline: spacing.sm,
+										fontSize: typography.fontSize.xs,
+									}}
+								>
+									No rooms
+								</p>
+							) : null}
+							{visible.map((room, localIndex) => {
+								const index = roomIndexes.get(room.id) ?? -1
 								const external = room.orgSlug !== orgSlug
 								const selected = !external && room.id === roomId
 								const draft = !external && hasDraft(room)
@@ -345,7 +493,7 @@ export function ConversationList({
 										) : null}
 									</>
 								)
-								const layout = {
+								const rowStyle = {
 									fontWeight: room.unreadCount || selected ? 650 : 450,
 									color: room.unreadCount ? colors.text : colors.textMuted,
 									width: '100%',
@@ -364,7 +512,7 @@ export function ConversationList({
 										key={room.id}
 										href={room.href}
 										variant="ghost"
-										css={layout}
+										css={rowStyle}
 										title={room.name}
 									>
 										{content}
@@ -374,7 +522,7 @@ export function ConversationList({
 										data-conversation=""
 										key={room.id}
 										variant="ghost"
-										css={layout}
+										css={rowStyle}
 										aria-current={selected ? 'page' : undefined}
 										aria-description={draft ? 'Unsent draft' : undefined}
 										title={room.name}
@@ -386,20 +534,63 @@ export function ConversationList({
 										{content}
 									</Button>
 								)
-								if (!reorderable) return row
+								if (direct) return row
+								const canEdit = room.canManage && !external && !arranging
+								const arrows = arranging && group.length > 1
 								return (
 									<div
 										key={room.id}
-										{...order.dragProps(index)}
+										{...(canReorder
+											? order.dragProps(index, sectionOrder.transfer)
+											: {})}
 										css={{
 											display: 'grid',
 											gridTemplateColumns: 'minmax(0,1fr) auto',
 											alignItems: 'center',
+											position: 'relative',
+											...(selected && !arrows
+												? {
+														background: colors.primarySoft,
+														borderRadius: 'var(--button-radius, 6px)',
+														'& [aria-current=page]': {
+															background: 'transparent',
+														},
+													}
+												: {}),
+											'@media (hover:hover) and (pointer:fine) and (min-width: 44rem)':
+												{
+													'&:not(:hover):not(:focus-within) [data-room-settings]':
+														{ opacity: 0 },
+												},
 										}}
 									>
 										{row}
-										{!import.meta.env.SSR && editing ? (
-											<MoveButtons order={order} index={index} />
+										{canEdit ? (
+											<Button
+												variant="ghost"
+												size="xs"
+												data-room-settings=""
+												iconOnly
+												aria-label={'Room settings for ' + room.name}
+												title="Room settings"
+												onClick={() => edit({ type: 'room', room })}
+												css={{ color: colors.textMuted }}
+											>
+												{renderIcon('settings', { size: '14px' })}
+											</Button>
+										) : null}
+										{!import.meta.env.SSR && arrows ? (
+											<MoveButtons
+												order={{
+													rooms: group,
+													move: (from, to) =>
+														order.move(
+															roomIndexes.get(group[from]!.id)!,
+															roomIndexes.get(group[to]!.id)!,
+														),
+												}}
+												index={localIndex}
+											/>
 										) : null}
 									</div>
 								)
@@ -413,17 +604,27 @@ export function ConversationList({
 }
 
 export function RoomDialog({
+	teamNames,
+	sections,
+	initialSection,
+	save,
 	orgSlug,
 	kind,
 	onClose,
 	onCreated,
 }: {
 	orgSlug: string
+	sections?: Array<ChatSection>
+	teamNames?: Record<string, string>
+	initialSection?: ChatSection
+	save?: SaveSettings
 	kind: Kind
 	onClose: () => void
 	onCreated: (room: ChatRoomSummary) => void
 }) {
 	const direct = kind === 'direct'
+	const [section, choose] = useState(initialSection)
+	const [synced, sync] = useState(!!initialSection)
 	const [name, setName] = useState('')
 	const task = useChatTask()
 	return (
@@ -444,6 +645,18 @@ export function RoomDialog({
 				onSubmit={(event) => {
 					event.preventDefault()
 					void task.run(async () => {
+						if (!direct && section && save) {
+							await save({
+								type: 'createRoom',
+								name: name.trim(),
+								placement: {
+									id: section.id,
+									revision: section.revision,
+									synced,
+								},
+							})
+							return
+						}
 						const result = await performChatAction(orgSlug, {
 							type: 'create',
 							kind,
@@ -469,6 +682,17 @@ export function RoomDialog({
 						onChange={(event) => setName(event.currentTarget.value)}
 					/>
 				</Field>
+				{!direct && sections?.length ? (
+					<RoomPlacement
+						teamNames={teamNames}
+						sections={sections}
+						section={section}
+						choose={choose}
+						sync={sync}
+						synced={synced}
+						creating
+					/>
+				) : null}
 				{task.error ? <ChatError message={task.error} /> : null}
 				<DialogActions>
 					<Button

@@ -1,3 +1,6 @@
+import { orderedRooms } from '#universal/chat-order.ts'
+import type { ChatLayout } from '#universal/chat-sections.ts'
+import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
 export function roomOrderKey(actor: string | null, workspace?: string) {
@@ -49,8 +52,19 @@ export function preferredRoomIds(
 	const saved = readRoomOrder(
 		roomOrderKey(typeof actor === 'string' ? actor : null, workspace),
 	)
-	const cached = client.getQueryData<{ rooms: Array<{ id: string }> }>(queryKey)
+	const cached = client.getQueryData<{
+		rooms: Array<ChatRoomSummary>
+		layout?: ChatLayout
+	}>(queryKey)
 	if (!cached) return saved.slice(0, limit)
+	if (cached.layout?.sections.length)
+		return orderedRooms(
+			cached.rooms.filter((room) => room.kind === 'room'),
+			saved,
+			cached.layout,
+		)
+			.slice(0, limit)
+			.map((room) => room.id)
 	const current = new Set(cached.rooms.map((room) => room.id))
 	return saved.filter((id) => current.has(id)).slice(0, limit)
 }

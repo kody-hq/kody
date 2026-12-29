@@ -1941,3 +1941,56 @@ test('fallback selection can read the latest move when storage refuses writes', 
 	saveRoomOrder('quota-test', ['new', 'old'])
 	expect(readRoomOrder('quota-test')).toEqual(['new', 'old'])
 })
+
+test('section order comes first, then manual room order, then new rooms at the bottom of each section', () => {
+	const rooms = Array.from({ length: 36 }, (_, i) => ({
+		...roomWith('read'),
+		id: String(i),
+		createdAt: new Date(Date.parse(at) + i * 1000).toISOString(),
+	}))
+	const layout = {
+		canOrganize: true,
+		sections: ['alpha', 'beta'].map((id) => ({
+			id,
+			name: id,
+			invitePreset: 'read' as const,
+			revision: 1,
+		})),
+		rooms: Object.fromEntries(
+			rooms.slice(1).map((room) => [
+				room.id,
+				{
+					sectionId: Number(room.id) % 2 ? 'alpha' : 'beta',
+					topic: '',
+					synced: true,
+					revision: 1,
+				},
+			]),
+		),
+	}
+	const saved = ['2', '4', '3', 'missing', '1']
+	const displayed = orderedRooms(rooms, saved, layout)
+	expect(displayed.slice(0, 6).map((room) => room.id)).toEqual([
+		'0',
+		'3',
+		'1',
+		'5',
+		'7',
+		'9',
+	])
+	expect(displayed.slice(18, 22).map((room) => room.id)).toEqual([
+		'35',
+		'2',
+		'4',
+		'6',
+	])
+	expect(workspaceBadgeRooms(rooms, saved, layout)).toEqual(
+		displayed.slice(0, 32),
+	)
+	const reordered = { ...layout, sections: layout.sections.toReversed() }
+	expect(
+		orderedRooms(rooms, saved, reordered)
+			.slice(0, 5)
+			.map((room) => room.id),
+	).toEqual(['0', '2', '4', '6', '8'])
+})

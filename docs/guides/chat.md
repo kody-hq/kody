@@ -27,20 +27,21 @@ completed recordings rather than every stream part.
 ## Start a conversation
 
 Choose **Create room** or the **+** beside **Rooms**. Select the room name and
-choose **Invite people** to give another Kody username **Contribute** access,
-including earlier history. A partner can open the room in the hosting workspace
-without becoming a member of that organization. Share the room link with them.
-For view-only access, choose **Read** or pass `--preset read` to
-`kody chat invite`. A
-[repeat invitation](../../packages/worker/src/chat/directory.ts) keeps an
+choose **Invite people** to share the room with another Kody username. Check the
+access level before inviting them. It includes earlier history and defaults to
+**Contribute** unless the room syncs with a section that has a different
+invitation default. A partner can open the room in the hosting workspace without
+becoming a member of that organization. Share the room link with them. For
+view-only access, choose **Read** or pass `--preset read` to `kody chat invite`.
+A [repeat invitation](../../packages/worker/src/chat/directory.ts) keeps an
 unexpired direct grant if it includes `chat:read`, and rejects the invitation if
 that grant excludes `chat:read`. If there is no current direct grant, Kody
-issues one using the requested preset. Use the workspace access editor to change
-existing grants.
+issues one using the requested preset. Choose **Room settings → Permissions** to
+change existing grants.
 
-New rooms appear at the bottom of **Rooms**. Drag a room to move it, or choose
-**Reorder rooms** and use the arrows. Each workspace saves your order in this
-browser. The **Chats** list across workspaces has its own order. Choose
+New rooms appear at the bottom of their section. Drag a room to move it, or
+choose **Reorder rooms** and use the arrows. Each workspace saves your order in
+this browser. The **Chats** list across workspaces has its own order. Choose
 **Reorder conversations** there to move rooms and direct messages.
 
 Choose **New direct message** or the **+** beside **Direct messages** for a
@@ -63,12 +64,44 @@ Select the conversation name and choose **Leave conversation** to go offline and
 mute it. Reopening it rejoins without changing your notification preference. If
 you lack `chat:presence`, reopening stays passive until your next post. An agent
 returning after Leave or Allow must rejoin explicitly and can do so silently.
-Other participants keep their access. To remove someone's access, revoke their
-grant.
+Other participants keep their access. To remove someone’s access, check both
+their direct grants and their section permissions.
 
 With `chat:delete`, open the same menu and choose **Delete conversation** or
 call `chatDelete`. Confirming removes the conversation for everyone and queues
 permanent cleanup of the history, files and recordings. This can't be undone.
+
+## Organize rooms and manage access
+
+Workspace owners and admins can choose **Create section** beside **Rooms**, then
+drag a section heading or use **Reorder rooms** and the arrow buttons. Section
+order is shared across the workspace. Your order inside each section stays
+personal. Collapse a section to keep just the current room, unread rooms and
+drafts in view. Only owners and admins see empty sections.
+
+Choose the **+** beside a section to create a room there. To move an existing
+room, drag it onto the section or open **Room settings → Overview**. Review
+**Sync permissions with this section** before saving. Anyone who gains access
+can read earlier messages. Direct messages stay outside sections.
+
+In **Section settings → Permissions**, choose default access for everyone in the
+workspace or for specific teams. A synced room follows later changes to these
+defaults and to team membership. You can also choose the starting access level
+for invitations from the website. In a personal workspace, use this default and
+invite people to individual rooms.
+
+Room managers can edit a room’s name and topic, add people or teams, set an
+expiration and choose individual actions under **Custom**. Open the room name
+and choose **Room settings** or **Room details**, then **Your access**, to see
+what you can do.
+
+[Access adds up](../../packages/worker/src/authorization/access-compile.ts).
+Giving someone **Read** directly won’t take away **Contribute** from a team. To
+add an action only while someone can already read the room, choose **Custom**
+and leave **Read room details and message history** unchecked. Turning off sync
+removes inherited access and keeps direct grants. Deleting a section moves its
+rooms back to **Rooms** and ends inherited access. It keeps the rooms, messages
+and direct grants.
 
 ## Write and find messages
 

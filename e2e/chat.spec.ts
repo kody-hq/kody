@@ -7,6 +7,7 @@ import {
 	observeLayoutShifts,
 	waitForAnimationsToSettle,
 } from './page-settle.ts'
+import { findAxeViolations } from './ui-verify/checks.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -1153,8 +1154,10 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 	const rooms = nav.getByRole('button', { name: 'Rooms', exact: true })
 	await rooms.click()
 	await expect(rooms).toHaveAttribute('aria-expanded', 'false')
-	await expect(nav.getByRole('button', { name: 'Harbor' })).toBeVisible()
-	const lantern = nav.getByRole('button', { name: 'Lantern Cove' })
+	await expect(
+		nav.getByRole('button', { name: 'Harbor', exact: true }),
+	).toBeVisible()
+	const lantern = nav.getByRole('button', { name: 'Lantern Cove', exact: true })
 	await expect(lantern).toHaveAccessibleDescription('Unsent draft')
 	await expect(nav).not.toContainText('Draft for the room')
 	await rooms.click()
@@ -1458,7 +1461,7 @@ test('Chat restores the selected conversation and independent panel sizes', asyn
 	}
 	const first = await nav.locator('[data-conversation]').first().innerText()
 	const other = first.includes('Slate') ? 'Copper' : 'Slate'
-	await nav.getByRole('button', { name: other }).click()
+	await nav.getByRole('button', { name: other, exact: true }).click()
 	await expect(composer).toHaveAttribute('placeholder', 'Message #' + other)
 	const selected = page.url()
 	const separator = (name: string) =>
@@ -1604,4 +1607,269 @@ test('Chat keeps manual room order and appends new rooms', async ({
 	await chats.getByRole('button', { name: 'Reorder conversations' }).click()
 	await chats.getByRole('button', { name: 'Move Copper up' }).click()
 	await expect(chats.getByRole('listitem').first()).toContainText('Copper')
+})
+
+test('Chat sections share order, support drag and keyboard moves, and keep room settings across reloads', async ({
+	page,
+	browser,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(120_000)
+	const suffix = randomUUID().slice(0, 8)
+	const username = 'sections-' + suffix
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	const peer = await seedE2eUser({
+		username: 'peer-' + suffix,
+		email: 'peer-' + suffix + '@example.com',
+	})
+	const orgId = 'org-' + suffix
+	const slug = 'studio-' + suffix
+	const now = new Date().toISOString()
+	const ownerId = seedStableUserIdFromEmail(owner.email)
+	const peerId = seedStableUserIdFromEmail(peer.email)
+	executeE2eD1Command(`
+ UPDATE users SET experiments_opt_in=1 WHERE stable_user_id IN ('${ownerId}','${peerId}');
+ INSERT INTO orgs (id, slug, display_name, created_by_user_id, created_at, updated_at)
+ VALUES ('${orgId}', '${slug}', 'Studio', '${ownerId}', '${now}', '${now}');
+ INSERT INTO org_memberships(org_id,user_id,role,created_at) VALUES ('${orgId}','${ownerId}','owner','${now}'),('${orgId}','${peerId}','member','${now}');
+ INSERT INTO teams(id,org_id,slug,name,created_at,updated_at) VALUES ('team-${suffix}','${orgId}','editors','Editors','${now}','${now}');
+ INSERT INTO team_members(team_id,user_id,created_at) VALUES ('team-${suffix}','${peerId}','${now}');
+ `)
+	await login({ ...owner, mode: 'login' })
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await page.goto('/@' + slug + '/-/chat')
+	await waitForClientHydration(page)
+	const nav = page.getByRole('navigation', { name: 'Conversations' })
+	const dialog = page.getByRole('dialog')
+	const headings = nav.locator('[data-chat-section] h3')
+	const button = (name: string) =>
+		page.getByRole('button', { name, exact: true })
+	const dialogButton = (name: string) =>
+		dialog.getByRole('button', { name, exact: true })
+	await button('Create section').click()
+	await dialog.getByLabel('Section name').fill('Engineering')
+	await dialogButton('Permissions').click()
+	await dialog.getByLabel('Add a default').selectOption({ label: 'Editors' })
+	await dialog
+		.getByRole('combobox', { name: 'Access for Editors' })
+		.selectOption('contribute')
+	await dialog
+		.getByLabel('Default access for new invitations')
+		.selectOption('read')
+	await waitForAnimationsToSettle(page)
+	expect(await findAxeViolations(page, { include: '[role="dialog"]' })).toEqual(
+		[],
+	)
+	await dialogButton('Create section').click()
+	await expect(headings).toHaveText(['Rooms', 'Engineering'])
+	await button('Create room in Engineering').click()
+	await dialog.getByLabel('Room name').fill('Builds')
+	await expect(
+		dialog.getByLabel('Sync permissions with this section'),
+	).toBeChecked()
+	await dialogButton('Create room').click()
+	await expect(page).toHaveURL(/\?room=/)
+	await expect(
+		nav.getByRole('button', { name: 'Builds', exact: true }),
+	).toBeVisible()
+	await button('Create section').click()
+	await dialog.getByLabel('Section name').fill('Design')
+	await dialogButton('Create section').click()
+	await expect(headings).toHaveText(['Rooms', 'Engineering', 'Design'])
+	await headings.last().dragTo(headings.nth(1))
+	await expect(headings).toHaveText(['Rooms', 'Design', 'Engineering'])
+	await button('Reorder rooms').click()
+	await button('Move Engineering up').press('Enter')
+	await expect(headings).toHaveText(['Rooms', 'Engineering', 'Design'])
+	await expect(button('Move Engineering up')).toBeFocused()
+	await expect(
+		nav
+			.getByRole('status')
+			.filter({ hasText: 'Engineering moved to position 1 of 2.' }),
+	).toHaveCount(1)
+	await button('Done reordering').click()
+	await button('Create room').click()
+	await dialog.getByLabel('Room name').fill('Design reviews')
+	await dialogButton('Create room').click()
+	const row = nav
+		.locator('[data-conversation]')
+		.filter({ hasText: 'Design reviews' })
+	await expect(row).toHaveAttribute('aria-current', 'page')
+	await row.dragTo(headings.last())
+	await expect(dialog).toContainText('Move to Design?')
+	await dialogButton('Move room').click()
+	const design = nav
+		.locator('[data-chat-section]')
+		.filter({ has: page.getByRole('heading', { name: 'Design', exact: true }) })
+	await expect(design.locator('[data-conversation] bdi')).toHaveText(
+		'Design reviews',
+	)
+	await button('Room settings for Design reviews').click()
+	await dialog.getByLabel('Room name').fill('Critique')
+	await dialog
+		.getByLabel('Room topic')
+		.fill('Share mockups and ask for feedback')
+
+	await dialogButton('Save changes').click()
+	await expect(button('Conversation options for Critique')).toBeVisible()
+	await expect(
+		page.getByText('Share mockups and ask for feedback'),
+	).toBeVisible()
+	await button('Conversation options for Critique').click()
+	await page.getByRole('menuitem', { name: 'Room settings' }).click()
+	await dialogButton('Permissions').click()
+	await dialogButton('Add access').click()
+	await dialog
+		.getByRole('textbox', { name: 'Username', exact: true })
+		.fill(peer.username!)
+	await dialog
+		.getByRole('combobox', { name: 'Access', exact: true })
+		.selectOption('custom')
+	await dialog.getByLabel('Post top-level messages.').uncheck()
+	await dialog.getByLabel('Read room details and message history.').uncheck()
+	await expect(dialog.getByText(/need access to room history/)).toBeVisible()
+	await page.keyboard.press('Escape')
+	await page
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Keep editing' })
+		.click()
+	await expect(
+		dialog.getByLabel('Read room details and message history.'),
+	).not.toBeChecked()
+	await waitForAnimationsToSettle(page)
+	expect(await findAxeViolations(page, { include: '[role="dialog"]' })).toEqual(
+		[],
+	)
+	await dialogButton('Grant access').click()
+	await expect(dialog.getByText('@' + peer.username)).toBeVisible()
+
+	await dialogButton('Edit access for @' + peer.username).click()
+	await expect(dialog.getByLabel('Post top-level messages.')).not.toBeChecked()
+	await expect(
+		dialog.getByLabel('Read room details and message history.'),
+	).not.toBeChecked()
+	await dialog
+		.getByRole('combobox', { name: 'Expires', exact: true })
+		.selectOption('7')
+	await dialogButton('Save access').click()
+	await dialogButton('Edit access for @' + peer.username).click()
+	await expect(
+		dialog.getByLabel('Read room details and message history.'),
+	).not.toBeChecked()
+	await dialogButton('Remove access').click()
+	await dialogButton('Remove grant').click()
+	await expect(dialog.getByText('No direct grants.')).toBeVisible()
+	await dialogButton('Close settings').click()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(design.locator('[data-conversation] bdi')).toHaveText('Critique')
+	await expect(headings).toHaveText(['Rooms', 'Engineering', 'Design'])
+
+	await button('Builds').click()
+	await button('Conversation options for Builds').click()
+	await page.getByRole('menuitem', { name: 'Invite people' }).click()
+	await expect(dialog.getByLabel('Access for new guests')).toHaveValue('read')
+	await page.keyboard.press('Escape')
+	const other = await browser.newContext({
+		baseURL,
+		viewport: { width: 1280, height: 760 },
+		colorScheme: 'dark',
+	})
+	try {
+		const signedIn = await other.request.post('/auth', {
+			data: { email: peer.email, password: peer.password, mode: 'login' },
+		})
+		expect(signedIn.ok()).toBe(true)
+		const member = await other.newPage()
+		await member.goto('/@' + slug + '/-/chat')
+		await waitForClientHydration(member)
+		const list = member.getByRole('navigation', { name: 'Conversations' })
+		await expect(list.locator('[data-conversation] bdi')).toHaveText(['Builds'])
+		await expect(list).not.toContainText('Design')
+		await expect(
+			list.getByRole('button', {
+				name: /Create section|Section settings|Room settings/,
+			}),
+		).toHaveCount(0)
+		const composer = member.getByRole('textbox', {
+			name: 'Message',
+			exact: true,
+		})
+		await composer.fill('I can post through the Editors team.')
+		await composer.press('Enter')
+		await expect(page.getByRole('log')).toContainText(
+			'I can post through the Editors team.',
+		)
+		await member
+			.getByRole('button', { name: 'Conversation options for Builds' })
+			.click()
+		await member.getByRole('menuitem', { name: 'Room details' }).click()
+		await member
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Your access' })
+			.click()
+		await expect(member.getByRole('dialog')).toContainText(
+			'Post top-level messages.',
+		)
+		await expect(member.getByRole('dialog')).not.toContainText('Delete a room.')
+		await waitForAnimationsToSettle(member)
+		expect(
+			await findAxeViolations(member, { include: '[role="dialog"]' }),
+		).toEqual([])
+		await member.keyboard.press('Escape')
+		await button('Section settings for Engineering').click()
+		await dialogButton('Permissions').click()
+		await dialog
+			.getByRole('combobox', { name: 'Access for Editors' })
+			.selectOption('read')
+		await dialogButton('Save changes').click()
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Apply permissions' })
+			.click()
+		await expect(dialog).toHaveCount(0)
+		await list.getByRole('button', { name: 'Refresh conversations' }).click()
+		await expect(composer).toHaveCount(0)
+		await expect(member.getByRole('log')).toContainText(
+			'I can post through the Editors team.',
+		)
+	} finally {
+		await other.close()
+		clearAuthRateLimitsInE2eDatabase()
+	}
+	await page.setViewportSize({ width: 390, height: 760 })
+	await button('Show conversations').click()
+	const drawer = page.getByRole('dialog', { name: 'Conversations' })
+	await expect(drawer).toBeVisible()
+
+	await drawer
+		.getByRole('button', { name: 'Section settings for Engineering' })
+		.click()
+	const settings = page.getByRole('dialog', { name: 'Section settings' })
+	await settings
+		.getByRole('button', { name: 'Permissions', exact: true })
+		.click()
+	await expect(
+		settings.getByRole('combobox', { name: 'Access for Editors' }),
+	).toHaveValue('read')
+	await waitForAnimationsToSettle(page)
+	expect(
+		await findAxeViolations(page, {
+			include: '[role="dialog"][aria-label="Section settings"]',
+		}),
+	).toEqual([])
+	await settings.getByRole('button', { name: 'Overview' }).click()
+	await settings.getByRole('button', { name: 'Delete section' }).click()
+	await page
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Delete section' })
+		.click()
+	await expect(
+		drawer.locator('[data-chat-section="room"] [data-conversation] bdi'),
+	).toHaveText('Builds')
 })
