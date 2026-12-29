@@ -1,32 +1,25 @@
 /**
- * One D1 round trip for the checks an API-token request makes before its
- * operation runs, behind the `api-token-one-batch-signin` flag.
+ * Batch predictable D1 reads before an API-token operation runs, behind
+ * the `api-token-one-batch-signin` flag.
  *
- * Today's path reads the token row, the user row, roles, the workspace
+ * With the flag off, the checks read the token row, user row, roles, workspace
  * binding, the access epoch, the access cache row and the account state one
  * after the other: up to eight sequential waits on D1 before the first read
- * of real work. Every one of those reads is decided by the row before it
- * only in which ids it binds, and for one token and one `?org=` those ids
- * are the same on every request.
+ * of real work. For one token and one `?org=`, successive requests often
+ * bind the same ids.
  *
  * So this module does not re-implement any check. It:
  *
- * 1. remembers, per isolate, which read statements (SQL text and bound
- *    values) the unchanged checks sent on the last request with this bearer
- *    and `?org=` that reached its operation;
- * 2. sends those statements in one `batch` when the next request with the
- *    same bearer and `?org=` arrives;
- * 3. hands the unchanged checks a database that answers a statement from
- *    that batch when its SQL text and bound values are identical, and sends
- *    anything else to D1 as before.
+ * 1. builds a per-isolate plan of eligible reads as requests with this
+ *    bearer and `?org=` reach their operations (see {@link nextPlan});
+ * 2. sends the planned reads in one batch at preflight start unless in
+ *    backoff, binding that start time for recognized expiry comparisons;
+ * 3. matches SQL, clock positions and other bound values via {@link readKey}.
+ *    A check's expiry clock may range from preflight start through
+ *    {@link clockSkewMs} later. Unmatched reads go directly to D1.
  *
- * What is remembered is only which questions to ask, never a row and never
- * the bearer: see {@link Plan} for exactly what is kept and for how long.
- * Every answer a check sees was read from D1 during the request that uses
- * it, and the code that decides on it is the code that runs with the flag
- * off. A revoked token, a removed member, a changed grant or a suspended
- * account changes the rows the batch returns, and so the decision, on the
- * next request.
+ * See {@link Plan} for what is kept and for how long. Each request reads
+ * fresh rows from D1 and applies the same checks as with the flag off.
  *
  * Freshness. The batch reads every row as the request starts, where the
  * one-by-one checks read each row when they reach it. So a check decides on
@@ -48,14 +41,13 @@
  *
  * When the guess is wrong (another org, a rotated token, a changed personal
  * org), the checks ask for statements the batch did not carry and those go
- * to D1 one by one, as today. When the batch fails or has not answered
+ * to D1 one by one. When the batch fails or has not answered
  * within {@link answerWindowMs}, every statement does, and the bearer's
  * next requests send no batch for a while: see {@link batchBackoffMs}.
  * A request that ends before its operation starts (a check or a gate refused
  * it) forgets the statements of its bearer and `?org=`, and a request that
  * overlapped it cannot put them back, so a refused bearer sent again gets no
- * batch. Nothing here can turn a refusal into an allow: it has no decision
- * to make.
+ * batch until a request reaches its operation again.
  */
 import {
 	parseApiToken,
@@ -162,8 +154,8 @@ type PlannedRead = {
  * Everything kept between requests for one bearer and `?org=`: the read
  * statements to send ahead (SQL text and bound values: the token id, person
  * and org ids, the `?org=` slug, the time of a check) and when they were
- * saved. No row a
- * statement returned is kept, and neither is the bearer or its secret: the
+ * saved. The plan tracks unused reads and SQL with changing binds.
+ * It keeps no result rows, bearer or token secret. The
  * entry is filed under {@link planKeyOf}, the token's public id and a
  * SHA-256 digest. It also holds until when no batch is sent after one failed.
  *
@@ -683,8 +675,8 @@ function withDatabase(env: Env, db: D1Database): Env {
 
 /**
  * Start the preflight for a request, or return null when it does not apply:
- * the flag is off for this token, or the request does not carry a Kody API
- * token. With null the caller's code path is exactly today's.
+ * an execution-context run, missing token or database, or a flag that is
+ * off or unknown for this token. With null the caller reads D1 directly.
  */
 export function beginApiTokenPreflight(input: {
 	request: Request
@@ -807,7 +799,7 @@ export function beginApiTokenPreflight(input: {
 				return results
 			})
 			.catch((error: unknown) => {
-				// The checks then send every statement themselves, as today. What
+				// The checks then send every statement themselves. What
 				// they send says nothing about the remembered statements, which
 				// stay as they are; no batch is sent for them until `retryAt`.
 				console.warn('api-token-preflight-batch-failed', String(error))
