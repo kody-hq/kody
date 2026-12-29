@@ -636,9 +636,13 @@ without an entry here):
 
 ### Mock package secrets
 
-`packageSecrets.get(alias)` returns a placeholder naming the alias and `has`
-returns `true`. The local runtime never reads the secret store here, even with
-the local-read toggle on. Assert on the placeholder in `.kody/mocks.ts`.
+For new code, declare a need in `kody.credentials` and use
+[`credential(key)`](./credentials.md#scoped-clients-credentialkey).
+
+For older bundles, `packageSecrets.get(alias)` returns a placeholder naming the
+alias and `has` returns `true`. The local runtime never reads the secret store
+here, even with the local-read toggle on. Assert on the placeholder in
+`.kody/mocks.ts`.
 
 ### Email outbox
 
@@ -691,9 +695,8 @@ nulled or refused without being listed as an open gap or a won't-do (none are
 open).
 
 This does not apply to code imported from a published package. It uses that
-package's hosted storage for reads and writes and can access its mounted secrets
-with `packageSecrets.get()` and `.has()`, subject to the caller's permissions.
-`packageSecrets` has no write methods. See
+package's hosted storage for reads and writes and resolves its declared needs
+through `credential(key)`, subject to the caller's permissions. See
 [Running from a package checkout](./local-execute.md#running-from-a-package-checkout).
 
 ### Capabilities outside the guarded surface

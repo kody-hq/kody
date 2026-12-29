@@ -865,7 +865,8 @@ caches usage and flag decisions separately for one minute.
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,
   [the gate](../../../packages/worker/src/entitlements/monthly-safety-caps.ts)
-  rechecks active overrides before enforcing a stop.
+  uses live overrides before enforcing a stop or allowing work at or above a
+  default cap. It reuses overrides already read for the request.
 - **Crossings:** after each hourly rollup the `usage_aggregation` lane records
   the first time an org passes 25, 50, 75 or 100 percent of a meter in D1
   `monthly_safety_cap_crossings`, unique per

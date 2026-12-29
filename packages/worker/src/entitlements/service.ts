@@ -2056,6 +2056,7 @@ async function resolveDailyEntitlementWindow(input: {
 		db: input.db,
 		orgId: input.userId,
 		entitlement: cachedEntitlement,
+		overridesLive: isLimitOverrideResource(resource),
 		surface: 'daily_entitlement',
 		now,
 	})
@@ -2259,8 +2260,7 @@ export async function assertWithinComputeInclude(input: {
 		userId: input.userId,
 		email: null,
 	})
-	// Only an empty wallet can stop here, so only it pays the live read of
-	// the monthly cap overrides.
+	// An empty wallet needs live include limits. Share that read with the safety gate.
 	const entitlement =
 		cached.creditWallet === 'empty' && cached.limitOverrides !== undefined
 			? {
@@ -2275,7 +2275,8 @@ export async function assertWithinComputeInclude(input: {
 	await assertWithinMonthlySafetyCaps({
 		db: input.db,
 		orgId: input.userId,
-		entitlement: cached,
+		entitlement,
+		overridesLive: cached.creditWallet === 'empty',
 		surface: 'compute_include',
 		now,
 	})

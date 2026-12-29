@@ -334,14 +334,14 @@ test('a reached cap stops every gated entry point, and last month does not count
 			now,
 		}),
 	]
-	for (const attempt of attempts()) {
-		expect(isMonthlySafetyCapError(await caught(attempt))).toBe(false)
+	for (const error of await Promise.all(attempts().map(caught))) {
+		expect(isMonthlySafetyCapError(error)).toBe(false)
 	}
 
 	const stopped = await seedOrg('cap-surfaces-stopped')
 	await setUsage(stopped, 'executes', 1)
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
-	for (const attempt of [
+	const stoppedAttempts = [
 		outboundFetch(stopped),
 		consumeExecuteUniqueWorkerDay({
 			db: env.APP_DB,
@@ -364,8 +364,8 @@ test('a reached cap stops every gated entry point, and last month does not count
 			actorUserId: null,
 			now,
 		}),
-	]) {
-		const error = await caught(attempt)
+	]
+	for (const error of await Promise.all(stoppedAttempts.map(caught))) {
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (isMonthlySafetyCapError(error)) {
 			expect(error.details.meter).toBe('executes')
@@ -402,6 +402,62 @@ test('an admin override raises one org past the cap right away, and only that or
 	expect(await caught(outboundFetch(org))).toBeNull()
 	const error = await caught(outboundFetch(other))
 	expect(isMonthlySafetyCapError(error)).toBe(true)
+})
+
+function raiseExecuteCap(org: SeededOrg, at: Date, reason: string) {
+	return applyAdminOrgLimitOverrideChanges({
+		db: env.APP_DB,
+		audit: {
+			appDb: env.APP_DB,
+			db: env.APP_DB,
+			actorUserId: adminId,
+			actorUsername: 'caps-admin',
+			credentialKind: null,
+			credentialId: null,
+		},
+		target: { orgId: org.stableUserId },
+		changes: [
+			{
+				key: 'executes_safety_cap_per_month',
+				value: monthlySafetyCapPlanLimits[monthlySafetyCaps.executes.field] * 4,
+			},
+		],
+		reason,
+		now: at,
+	})
+}
+
+test('compute stops when another isolate removes a cached raised cap', async () => {
+	const org = await seedOrg('cap-removed')
+	await setUsage(org, 'executes', 1.5)
+	await raiseExecuteCap(org, now, 'temporary increase')
+	const check = () =>
+		assertWithinComputeInclude({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(org.stableUserId),
+			now,
+		})
+	expect(await caught(check())).toBeNull()
+	// A write in another isolate leaves this isolate's entitlement cache warm.
+	await env.APP_DB.prepare(
+		"DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = 'executes_safety_cap_per_month'",
+	)
+		.bind(org.stableUserId)
+		.run()
+	expect(isMonthlySafetyCapError(await caught(check()))).toBe(true)
+})
+
+test('editing only the reason keeps the prior month cap for late rollups', async () => {
+	const org = await seedOrg('cap-reason')
+	await raiseExecuteCap(org, now, 'temporary increase')
+	await setUsage(org, 'executes', 1.2)
+	await raiseExecuteCap(org, new Date('2027-01-01T00:05:00Z'), 'updated reason')
+	await recordMonthlySafetyCapCrossings({
+		db: env.APP_DB,
+		now: new Date('2027-01-01T00:10:00Z'),
+	})
+	expect(await crossingsFor(org)).toEqual(['executes:25'])
 })
 
 async function crossingsFor(org: SeededOrg) {
@@ -487,26 +543,11 @@ test('the first day of a month also records crossings for the month that just en
 	await setUsage(org, 'executes', 0.3)
 	const newYear = new Date('2027-01-01T00:10:00.000Z')
 	// An override set after the month ended does not rewrite that month.
-	await applyAdminOrgLimitOverrideChanges({
-		db: env.APP_DB,
-		audit: {
-			appDb: env.APP_DB,
-			db: env.APP_DB,
-			actorUserId: adminId,
-			actorUsername: 'caps-admin',
-			credentialKind: null,
-			credentialId: null,
-		},
-		target: { orgId: org.stableUserId },
-		changes: [
-			{
-				key: 'executes_safety_cap_per_month',
-				value: monthlySafetyCapPlanLimits[monthlySafetyCaps.executes.field] * 4,
-			},
-		],
-		reason: 'raised in the new month',
-		now: new Date('2027-01-01T00:05:00.000Z'),
-	})
+	await raiseExecuteCap(
+		org,
+		new Date('2027-01-01T00:05:00.000Z'),
+		'raised in the new month',
+	)
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 
