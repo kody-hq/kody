@@ -566,6 +566,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		applyDoMigrations(this.ctx.storage.sql, sessionDoMigrations)
 	}
 
+	#extensionOperationsClosed() {
+		// The registration goes away with its operator. A delayed call must
+		// not recreate a signing key, receipt or run after account cleanup.
+		return (
+			this.ctx.storage.sql
+				.exec(
+					"SELECT 1 FROM meta WHERE key IN ('revoked', 'operator-purged') LIMIT 1",
+				)
+				.toArray().length > 0
+		)
+	}
+
 	async extensionOperation(
 		scope: OperationScope,
 		operation: ExtensionOperation,
@@ -573,7 +585,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const snapshot = this.#snapshot()
 		if (
 			!snapshot ||
-			this.#revokedReason() ||
+			this.#extensionOperationsClosed() ||
 			snapshot.ecid !== scope.contextId ||
 			snapshot.orgId !== scope.orgId ||
 			snapshot.operatorUserId !== scope.userId
@@ -1267,6 +1279,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		outcome: RunHistoryOutcome | null
 		dispatchedAt: number
 	}) {
+		// A pending offer can be answered after its requester was purged.
+		if (
+			input.lease.privateResultLimit !== undefined &&
+			this.#extensionOperationsClosed()
+		)
+			return
 		this.ctx.storage.sql.exec(
 			`INSERT OR REPLACE INTO history
 			 (run_id, attempt, requester_user_id, requester_handle, run_org_id,
@@ -1350,6 +1368,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return { outcome: 'aborted' }
 			}
 		}
+		if (
+			lease.privateResultLimit !== undefined &&
+			this.#extensionOperationsClosed()
+		)
+			return { outcome: 'aborted' }
 		const now = Date.now()
 		const attempt =
 			this.ctx.storage.sql
@@ -2696,12 +2719,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const { privateResultLimit } = JSON.parse(
 			run.lease_json,
 		) as ExecutionContextLease
-		let boundedResult =
-			privateResultLimit !== undefined
-				? limitExecutionContextRunResult(result, privateResultLimit, {
+		let boundedResult = result
+		if (privateResultLimit !== undefined) {
+			// Daemon errors can quote command input. Discard those details
+			// before history and Activity record their failure summaries.
+			boundedResult = result.isError
+				? {
+						isError: true,
+						content: [],
+						structuredContent: { error: 'The device command failed.' },
+					}
+				: limitExecutionContextRunResult(result, privateResultLimit, {
 						structuredOnly: true,
 					})
-				: result
+		}
 		let resultJson = JSON.stringify(boundedResult)
 		let resultBytes = new TextEncoder().encode(resultJson).byteLength
 		const limit = maxRunOutcomeBytes
@@ -2734,7 +2765,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
 		if (finalResult.isError && body.cancelReason === 'deadline') {
 			const ended = this.#finishRun(runId, 'cancelled', {
-				resultJson,
+				// A cancelled caller can only collect timing. Never persist a
+				// private error payload, even when nobody comes back for it.
+				resultJson:
+					privateResultLimit === undefined
+						? resultJson
+						: JSON.stringify({ timing }),
 				cancelReason: 'deadline',
 				failureReason: 'deadline',
 				errorSummary: cancelledSummary(
@@ -3364,6 +3400,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		orgId?: string
 		reason: EcpCancelReason
 	}) {
+		return this.#endMatchingLeases(
+			input.reason,
+			(lease) =>
+				(!input.userIds || input.userIds.includes(lease.requester.userId)) &&
+				(!input.orgId || lease.orgId === input.orgId),
+		)
+	}
+
+	async #endMatchingLeases(
+		reason: EcpCancelReason,
+		matches: (lease: ExecutionContextLease) => boolean,
+	) {
 		const rows = this.ctx.storage.sql
 			.exec<{ run_id: string; lease_json: string; state: string }>(
 				`SELECT run_id, lease_json, state FROM runs WHERE state IN ('committed', 'dispatched')`,
@@ -3373,24 +3421,22 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const offers: Array<{ run_id: string }> = []
 		for (const row of rows) {
 			const lease = JSON.parse(row.lease_json) as ExecutionContextLease
-			if (input.userIds && !input.userIds.includes(lease.requester.userId)) {
-				continue
-			}
-			if (input.orgId && lease.orgId !== input.orgId) continue
-			// An offer can commit while cancel awaits the socket. Fence every
-			// pending offer before sending the first cancellation.
+			if (!matches(lease)) continue
 			if (row.state === 'dispatched') {
 				this.#setRunState(row.run_id, 'aborted')
 				offers.push(row)
 			} else committed.push(row.run_id)
 		}
-		await this.#releaseOffers(offers)
-		let ended = 0
-		for (const runId of committed) {
-			const result = await this.cancel({ runId, reason: input.reason })
-			if (result.cancelled) ended += 1
-		}
-		return { ended }
+		// cancel marks a run terminal before its first await. Start all of
+		// them before yielding so no later reply can race the first send.
+		const cancellations = committed.map((runId) =>
+			this.cancel({ runId, reason }),
+		)
+		const [results] = await Promise.all([
+			Promise.all(cancellations),
+			this.#releaseOffers(offers),
+		])
+		return { ended: results.filter((result) => result.cancelled).length }
 	}
 
 	async revoke(input: { reason: string }) {
@@ -3399,8 +3445,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			input.reason,
 		)
+		const ending = this.endLeases({ reason: 'revoked' })
 		this.#clearExtensionOperations()
-		await this.endLeases({ reason: 'revoked' })
+		await ending
 		await this.#failAllQueued(
 			'The execution context this run was queued for was revoked, so it did not run (execution_context_unavailable).',
 			'ExecutionContextUnavailable',
@@ -3857,8 +3904,19 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	async purgeRequester(input: { userId: string }) {
-		if (this.#snapshot()?.operatorUserId === input.userId)
+		if (this.#snapshot()?.operatorUserId === input.userId) {
+			this.ctx.storage.sql.exec(
+				"INSERT OR IGNORE INTO meta (key, value) VALUES ('operator-purged', '1')",
+			)
+			const ending = this.#endMatchingLeases(
+				'revoked',
+				(lease) =>
+					lease.requester.userId === input.userId &&
+					lease.privateResultLimit !== undefined,
+			)
 			this.#clearExtensionOperations()
+			await ending
+		}
 		this.ctx.storage.sql.exec(
 			`DELETE FROM queued_outcomes WHERE requester_user_id = ?`,
 			input.userId,

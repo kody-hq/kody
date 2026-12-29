@@ -309,11 +309,8 @@ export const executeCapability = defineDomainCapability(
 					code: args.code,
 					params: args.params,
 					conversationId,
-					// Internal calls only consume the structured result. The machine
-					// grant can still impose a smaller limit.
-					...(ctx.privateMachineRun && args.responseLimit !== undefined
-						? { privateResultLimit: args.responseLimit }
-						: {}),
+					responseLimit: args.responseLimit,
+					...(ctx.privateMachineRun ? { privateResult: true } : {}),
 					credentials: null,
 					waitMs: defaultExecutorTimeoutMs,
 					signal: getInboundRequestSignal(),

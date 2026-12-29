@@ -65,10 +65,12 @@ do. Never retry automatically.
 The receipt table holds only the extension ID, random operation ID, state and
 update time. It prunes entries older than seven days on use. The internal
 machine run omits the raw command result from Activity. The machine session
-clears its copy when the caller collects the result. Revoking a machine or
-deleting its operator's account clears uncollected results, receipts and the
-signing key. An agent's enclosing run can save anything it returns, so return
-only what the person needs.
+clears its copy when the caller collects the result. Private command failures
+use a generic error in history and Activity. A timeout keeps only timing data.
+Revoking a machine or deleting its operator's account cancels pending private
+runs and clears uncollected results, receipts and the signing key. An agent's
+enclosing run can save anything it returns, so return only what the person
+needs.
 
 ## Rollout and rollback
 

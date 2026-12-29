@@ -353,23 +353,9 @@ async function seedDeviceCaller() {
 	return { userId, orgId, ctx, createdAt }
 }
 
-test('the device pilot dispatches to the chosen Mac without keeping its raw result in Activity', async () => {
-	const {
-		deviceExtensionCallCapability: call,
-		deviceExtensionListCapability: list,
-	} = await import('#mcp/capabilities/execution-contexts/device-extensions.ts')
+async function connectDeviceCaller() {
 	const { userId, orgId, ctx, createdAt } = await seedDeviceCaller()
-	const outside = await seedDeviceCaller()
 	const ecid = 'ec_' + crypto.randomUUID().replaceAll('-', '')
-	const selector = { extension: 'imessage', action: 'status', context: ecid }
-	await expect(call.handler(selector, outside.ctx())).rejects.toThrow(
-		/required feature flag "device-extensions"/,
-	)
-	await env.APP_DB.prepare(
-		`INSERT INTO feature_flag_user_overrides(flag_key,user_id,enabled) SELECT 'device-extensions',id,1 FROM users WHERE stable_user_id=?`,
-	)
-		.bind(userId)
-		.run()
 	const grant = {
 		...ecpDefaultGrant,
 		commands: { enabled: true },
@@ -397,6 +383,60 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 	)
 	const { stub, next, send, ws } = await connect(ecid, { capabilities }, mac)
 	onTestFinished(() => ws.close())
+	return { userId, ctx, ecid, grant, stub, next, send }
+}
+
+test('public machine execution forwards responseLimit and keeps a replayable display result', async () => {
+	const { executeCapability } =
+		await import('#mcp/capabilities/meta/execute.ts')
+	const { ctx, ecid, stub, next, send } = await connectDeviceCaller()
+	const responseLimit = 200_000
+	const action = executeCapability.handler(
+		{
+			context: ecid,
+			code: "export default function main() { return 'x'.repeat(180000) }",
+			responseLimit,
+		},
+		ctx(),
+	)
+	const offer = await next('run.request')
+	const runId = String(offer.body.runId)
+	await send('run.accept', { runId }, { re: offer.seq })
+	await next('run.commit')
+	const value = 'x'.repeat(180_000)
+	const result = {
+		isError: false,
+		content: [{ type: 'text', text: value }],
+		structuredContent: { result: value },
+	}
+	await send('run.result', { runId, ...result })
+	await next('run.result.ack')
+	expect(await action).toMatchObject({ ok: true, result: value })
+	expect(offer.body.responseLimit).toBe(responseLimit)
+	expect(offer.body).not.toHaveProperty('structuredResultOnly')
+	expect(await stub.awaitResult({ runId, waitMs: 0 })).toMatchObject({
+		state: 'succeeded',
+		result,
+	})
+})
+
+test('the device pilot dispatches to the chosen Mac without keeping its raw result in Activity', async () => {
+	const {
+		deviceExtensionCallCapability: call,
+		deviceExtensionListCapability: list,
+	} = await import('#mcp/capabilities/execution-contexts/device-extensions.ts')
+	const { userId, ctx, ecid, grant, stub, next, send } =
+		await connectDeviceCaller()
+	const outside = await seedDeviceCaller()
+	const selector = { extension: 'imessage', action: 'status', context: ecid }
+	await expect(call.handler(selector, outside.ctx())).rejects.toThrow(
+		/required feature flag "device-extensions"/,
+	)
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flag_user_overrides(flag_key,user_id,enabled) SELECT 'device-extensions',id,1 FROM users WHERE stable_user_id=?`,
+	)
+		.bind(userId)
+		.run()
 	expect(await list.handler({}, ctx())).toMatchObject({
 		machines: [{ id: ecid, commands: true, acceptingRuns: true }],
 	})
@@ -518,57 +558,67 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 	})
 })
 
-test('device operations stay on the registered machine and disappear when the operator is purged', async () => {
-	const context = snapshot('ec_extension_ops')
-	const stub = env.EXECUTION_CONTEXT_SESSION.get(
-		env.EXECUTION_CONTEXT_SESSION.idFromName(context.ecid),
-	)
-	const scope = {
-		contextId: context.ecid,
-		userId: context.operatorUserId,
-		orgId: context.orgId,
-		extension: 'example',
-	}
-	const id = crypto.randomUUID()
-	const claim = { kind: 'claim' as const, id }
-	await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
-		ok: false,
-		code: 'not_operator',
-	})
-	await stub.issueConnectTicket({
-		snapshot: context,
-		nonce: crypto.randomUUID(),
-	})
-	for (const field of ['userId', 'orgId', 'contextId']) {
-		await expect(
-			stub.extensionOperation({ ...scope, [field]: 'other' }, claim),
-		).resolves.toEqual({ ok: false, code: 'not_operator' })
-	}
-	const proof = await stub.extensionOperation(scope, {
-		kind: 'sign',
-		fingerprint: 'opaque',
-	})
-	if (!('signature' in proof)) throw new Error('Missing signature')
-	const verify = {
-		kind: 'verify' as const,
-		fingerprint: 'opaque',
-		signature: proof.signature,
-	}
-	expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: true })
-	const results = await Promise.all([
-		stub.extensionOperation(scope, claim),
-		stub.extensionOperation(scope, claim),
-	])
-	expect(results).toContainEqual({ receipt: null })
-	expect(results).toContainEqual({
-		receipt: expect.objectContaining({ state: 'pending' }),
-	})
-	await stub.purgeRequester({ userId: 'another' })
-	expect(
-		await stub.extensionOperation(scope, { kind: 'receipt', id }),
-	).toMatchObject({ receipt: { state: 'pending' } })
-	const expectCleared = () =>
-		runInDurableObject(stub, (_instance, state) => {
+test.each(['purge', 'revoke'])(
+	'device operations stay on the registered machine and cannot reappear after %s',
+	async (mode) => {
+		const context = snapshot('ec_extension_ops_' + mode)
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(context.ecid),
+		)
+		const scope = {
+			contextId: context.ecid,
+			userId: context.operatorUserId,
+			orgId: context.orgId,
+			extension: 'example',
+		}
+		const id = crypto.randomUUID()
+		const claim = { kind: 'claim' as const, id }
+		await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
+			ok: false,
+			code: 'not_operator',
+		})
+		await stub.issueConnectTicket({
+			snapshot: context,
+			nonce: crypto.randomUUID(),
+		})
+		for (const field of ['userId', 'orgId', 'contextId']) {
+			await expect(
+				stub.extensionOperation({ ...scope, [field]: 'other' }, claim),
+			).resolves.toEqual({ ok: false, code: 'not_operator' })
+		}
+		const proof = await stub.extensionOperation(scope, {
+			kind: 'sign',
+			fingerprint: 'opaque',
+		})
+		if (!('signature' in proof)) throw new Error('Missing signature')
+		const verify = {
+			kind: 'verify' as const,
+			fingerprint: 'opaque',
+			signature: proof.signature,
+		}
+		expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: true })
+		const results = await Promise.all([
+			stub.extensionOperation(scope, claim),
+			stub.extensionOperation(scope, claim),
+		])
+		expect(results).toContainEqual({ receipt: null })
+		expect(results).toContainEqual({
+			receipt: expect.objectContaining({ state: 'pending' }),
+		})
+		await stub.purgeRequester({ userId: 'another' })
+		expect(
+			await stub.extensionOperation(scope, { kind: 'receipt', id }),
+		).toMatchObject({ receipt: { state: 'pending' } })
+		if (mode === 'purge')
+			await stub.purgeRequester({ userId: context.operatorUserId })
+		else await stub.revoke({ reason: 'revoked_by_user' })
+		for (const operation of [verify, claim, { kind: 'receipt' as const, id }]) {
+			await expect(stub.extensionOperation(scope, operation)).resolves.toEqual({
+				ok: false,
+				code: 'not_operator',
+			})
+		}
+		await runInDurableObject(stub, (_instance, state) => {
 			expect(
 				state.storage.sql.exec('SELECT * FROM extension_operations').toArray(),
 			).toEqual([])
@@ -578,20 +628,8 @@ test('device operations stay on the registered machine and disappear when the op
 					.toArray(),
 			).toEqual([])
 		})
-	await stub.purgeRequester({ userId: context.operatorUserId })
-	await expectCleared()
-	expect(await stub.extensionOperation(scope, { kind: 'receipt', id })).toEqual(
-		{ receipt: null },
-	)
-	expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: false })
-	await stub.extensionOperation(scope, claim)
-	await stub.revoke({ reason: 'revoked_by_user' })
-	await expectCleared()
-	await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
-		ok: false,
-		code: 'not_operator',
-	})
-})
+	},
+)
 
 test('tickets are single use, a dispatch with no socket is offline, and nothing starts before commit', async () => {
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
@@ -2049,22 +2087,191 @@ test.each([
 	},
 )
 
-test('structured results honor the selected grant and the full outcome budget independently', async () => {
-	const ecid = 'ec_structured_budget'
+async function connectPrivateRuns(ecid: string) {
 	const { stub, next, send, ws } = await connect(ecid)
 	onTestFinished(() => ws.close())
-	for (const extraLogs of [false, true]) {
-		const runId = 'run_structured_' + extraLogs
-		const dispatching = stub.dispatch({
+	const userId = snapshot(ecid).operatorUserId
+	const dispatch = (runId: string) =>
+		stub.dispatch({
 			request: runRequest(runId),
-			lease: { ...lease(ecid, runId), privateResultLimit: 1024 },
+			lease: {
+				...lease(ecid, runId),
+				requester: { userId, handle: null },
+				sharedRun: false,
+				privateResultLimit: 1024,
+			},
 			runRecord: null,
 			position: 1,
 		})
+	const commit = async (runId: string) => {
+		const dispatching = dispatch(runId)
 		const offer = await next('run.request')
 		await send('run.accept', { runId }, { re: offer.seq })
 		expect(await dispatching).toEqual({ outcome: 'committed' })
 		await next('run.commit')
+	}
+	return { stub, next, send, dispatch, commit, userId }
+}
+
+test.each(['purge', 'revoke'])(
+	'%s fences every private run before waiting for the machine',
+	async (mode) => {
+		const { stub, next, send, commit, userId } = await connectPrivateRuns(
+			'ec_private_' + mode,
+		)
+		const finish = async (runId: string) => {
+			await send('run.result', {
+				runId,
+				isError: false,
+				structuredContent: { result: 'uncollected text' },
+			})
+			await next('run.result.ack')
+		}
+		await commit('uncollected')
+		await finish('uncollected')
+		await commit('first')
+		await commit('second')
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			expect(
+				sql
+					.exec('SELECT result_json FROM runs WHERE run_id = ?', 'uncollected')
+					.one().result_json,
+			).toContain('uncollected text')
+			const ending =
+				mode === 'purge'
+					? instance.purgeRequester({ userId })
+					: instance.revoke({ reason: 'revoked_by_user' })
+			const active = sql
+				.exec("SELECT run_id FROM runs WHERE state = 'committed'")
+				.toArray()
+			await ending
+			expect(active).toEqual([])
+		})
+		const cancelled = [
+			(await next('run.cancel')).body.runId,
+			(await next('run.cancel')).body.runId,
+		]
+		expect(cancelled.sort()).toEqual(['first', 'second'])
+		if (mode === 'purge') await finish('second')
+		await runInDurableObject(stub, (_instance, state) => {
+			expect(
+				state.storage.sql
+					.exec('SELECT run_id FROM runs WHERE result_json IS NOT NULL')
+					.toArray(),
+			).toEqual([])
+		})
+	},
+)
+
+test('operator purge aborts a private offer without interrupting a shared run', async () => {
+	const ecid = 'ec_private_offer'
+	const { stub, next, send, dispatch, userId } = await connectPrivateRuns(ecid)
+	const shared = stub.dispatch({
+		request: runRequest('shared'),
+		lease: lease(ecid, 'shared'),
+		runRecord: null,
+		position: 1,
+	})
+	const request = await next('run.request')
+	await send('run.accept', { runId: 'shared' }, { re: request.seq })
+	expect(await shared).toEqual({ outcome: 'committed' })
+	await next('run.commit')
+	const offering = dispatch('private')
+	const offer = await next('run.request')
+	await stub.purgeRequester({ userId })
+	expect((await next('run.abort')).body.runId).toBe('private')
+	await send('run.accept', { runId: 'private' }, { re: offer.seq })
+	expect(await offering).toEqual({ outcome: 'aborted' })
+	await runInDurableObject(stub, (_instance, state) => {
+		expect(
+			state.storage.sql
+				.exec('SELECT run_id FROM history WHERE requester_user_id = ?', userId)
+				.toArray(),
+		).toEqual([])
+	})
+	expect(await dispatch('late')).toMatchObject({ outcome: 'aborted' })
+	await send('run.result', {
+		runId: 'shared',
+		isError: false,
+		structuredContent: { result: 1 },
+	})
+	await next('run.result.ack')
+	expect(
+		await stub.awaitResult({ runId: 'shared', waitMs: 1000 }),
+	).toMatchObject({
+		state: 'succeeded',
+		result: { structuredContent: { result: 1 } },
+	})
+})
+
+test('a private failure keeps command details out of machine history', async () => {
+	const { stub, next, send, commit } =
+		await connectPrivateRuns('ec_private_error')
+	const runId = 'run_private_error'
+	await commit(runId)
+	await send('run.result', {
+		runId,
+		isError: true,
+		content: [{ type: 'text', text: 'sensitive display' }],
+		structuredContent: {
+			error: 'sensitive error',
+			errorCode: 'sensitive code',
+		},
+	})
+	await next('run.result.ack')
+	const outcome = await stub.awaitResult({ runId, waitMs: 1000 })
+	expect(outcome.state).toBe('failed')
+	await runInDurableObject(stub, (_instance, state) => {
+		const row = state.storage.sql
+			.exec('SELECT * FROM history WHERE run_id = ?', runId)
+			.one()
+		expect(row.outcome).toBe('failed')
+		expect(JSON.stringify(row)).not.toContain('sensitive')
+	})
+})
+
+test('a private deadline keeps only timing even if the caller disconnects', async () => {
+	const { stub, next, send, commit } = await connectPrivateRuns(
+		'ec_private_deadline',
+	)
+	const runId = 'run_deadline'
+	await commit(runId)
+	const timing = { daemonMs: 100, hopCount: 0, hopMs: 0 }
+	await send('run.result', {
+		runId,
+		isError: true,
+		cancelReason: 'deadline',
+		content: [{ type: 'text', text: 'private display' }],
+		structuredContent: { error: 'private error' },
+		timing,
+	})
+	await next('run.result.ack')
+	await runInDurableObject(stub, (_instance, state) => {
+		const stored = state.storage.sql
+			.exec<{ result_json: string }>(
+				'SELECT result_json FROM runs WHERE run_id = ?',
+				runId,
+			)
+			.one()
+		expect(JSON.parse(stored.result_json)).toEqual({
+			timing: expect.objectContaining(timing),
+		})
+	})
+	expect(await stub.awaitResult({ runId, waitMs: 1000 })).toEqual({
+		state: 'cancelled',
+		reason: 'deadline',
+		timing: expect.objectContaining(timing),
+	})
+})
+
+test('structured results honor the selected grant and the full outcome budget independently', async () => {
+	const { stub, next, send, commit } = await connectPrivateRuns(
+		'ec_structured_budget',
+	)
+	for (const extraLogs of [false, true]) {
+		const runId = 'run_structured_' + extraLogs
+		await commit(runId)
 		await send('run.result', {
 			runId,
 			isError: false,
