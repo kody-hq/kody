@@ -15,12 +15,16 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-On usage billing, each organization gets
-$5 in credits per UTC month. The unused monthly allowance
-expires. Usage consumes credits at 5x tracked cost, including attributable
-Durable Object writes. For example, $1
-of tracked cost uses $5 in credits. After the allowance, usage draws from the
-organization's prepaid balance. Unused prepaid credits carry forward.
+Usage is free up to
+$10 a month in credits for new organizations.
+As a thank you to early adopters, organizations that existed at launch get
+$15
+in credits every UTC month. Unused monthly credits expire at month end.
+
+Usage consumes credits at 5x tracked cost, including attributable Durable Object
+writes. For example, $2 of tracked cost uses $10 in credits. After the
+allowance, usage draws from the organization's prepaid balance. Unused prepaid
+credits carry forward.
 
 Usage stops when credits run out. The $2,500 monthly safety cap in credits
 applies even with a positive balance. Contact us about Enterprise for higher

@@ -231,9 +231,10 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 	)
 	expect(text).toContain('Activity this month')
 	expect(text).toContain('Code executions')
-	expect(text).toContain(
-		'Free up to $5 in credits a month, then prepaid credits',
-	)
+	expect(text).toContain('Free up to $10 a month for new organizations')
+	expect(text).toContain('organizations that existed at launch get $15 a month')
+	expect(text).toContain('expire at the end of each UTC month')
+	expect(text).toContain('monthly safety cap is $2,500 in credits')
 	expect(text).toContain('Behind the scenes')
 	expect(text).toContain('517 unique worker-days this month')
 	expect(text).toContain('Informational · never charged on Free')

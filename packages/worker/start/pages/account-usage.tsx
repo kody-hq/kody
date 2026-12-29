@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { allowanceCopy, creditLimitCopy } from './usage-credit-copy.ts'
 import {
 	loadUsageAttribution,
 	loadUsageLimits,
@@ -501,7 +502,7 @@ export function AccountUsagePage({
 						{renderActivityStrip(usage.activity, {
 							note:
 								usage.plan === 'free'
-									? 'Free up to $5 in credits a month, then prepaid credits. Usage stops when credits run out. Contact us about Enterprise for a higher monthly safety cap than $2,500 in credits.'
+									? `${allowanceCopy} ${creditLimitCopy}`
 									: undefined,
 						})}
 					</AccountManagementPanel>
