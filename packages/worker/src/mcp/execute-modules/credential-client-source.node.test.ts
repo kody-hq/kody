@@ -632,6 +632,14 @@ test('JWT signing hydrates a fetch-only client for the selected placement', asyn
 		placement,
 	})) as { fetch: typeof fetch }
 	expect(JSON.stringify(client)).toBe('{}')
-	await client.fetch('https://api.example.com/token', { method: 'POST' })
+	const request = new Request('https://api.example.com/token', {
+		method: 'POST',
+		body: new URLSearchParams({ grant_type: 'jwt' }),
+	})
+	vi.stubGlobal('Request', class extends Request {})
+	await client.fetch(request.clone())
+	expect(
+		new Headers(send.mock.calls[0]![1]?.headers).get('content-type'),
+	).toContain('application/x-www-form-urlencoded')
 	expect(send).toHaveBeenCalledOnce()
 })

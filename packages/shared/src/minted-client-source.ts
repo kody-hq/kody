@@ -9,7 +9,7 @@ function __kodyMintedClient(handle, send, placement = {kind: 'bearer'}) {
   return Object.freeze({
     __proto__: null,
     async fetch(input, init) {
-      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      const headers = new Headers(init?.headers ?? input?.headers);
       if (headers.has('authorization') || headers.has('x-kody-credential-client')) {
         throw new Error('A minted credential client supplies its own authorization.');
       }
