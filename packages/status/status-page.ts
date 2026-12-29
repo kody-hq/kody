@@ -58,97 +58,167 @@ function escapeHtml(value: string): string {
 const pageStyles = `
 :root {
 	color-scheme: light dark;
-	--bg: #f8fafc;
+	--bg: #fafbfc;
 	--card: #ffffff;
-	--text: #0f172a;
-	--muted: #475569;
-	--border: #e2e8f0;
-	--ok: #15803d;
-	--down: #dc2626;
-	--unknown: #475569;
-	--partial: #d97706;
+	--text: #18232e;
+	--muted: #526171;
+	--border: #dfe5eb;
+	--ok: #08785b;
+	--down: #bf3441;
+	--unknown: #586574;
+	--partial: #c77b0e;
+	--healthy: #228b71;
+	--fault: var(--down);
+	--gutter: clamp(0.875rem, 3vw, 1.5rem);
 }
 @media (prefers-color-scheme: dark) {
 	:root {
-		--bg: #0b1120;
-		--card: #111a2e;
-		--text: #e2e8f0;
-		--muted: #94a3b8;
-		--border: #1e2a44;
+		--bg: #101418;
+		--card: #171d23;
+		--text: #eef3f7;
+		--muted: #abb8c6;
+		--border: #303941;
+		--healthy: #4dbb97;
+		--fault: #ff808a;
+		--partial: #edb358;
 	}
 }
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; scroll-padding-top: 1rem; }
 body {
 	margin: 0;
-	font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+	font-family: system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
 	background: var(--bg);
 	color: var(--text);
 	line-height: 1.5;
+	overflow-wrap: anywhere;
 }
-main { max-width: 720px; margin: 0 auto; padding: 2rem 1rem 4rem; }
-[data-refresh-part="reports"] { display: contents; }
-.status-controls { display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem; font-size:0.875rem; }
-.status-controls a { color:inherit; }
-.status-controls button { color:inherit; background:var(--card); padding:0.35rem 0.6rem; font:inherit; border:1px solid var(--border); border-radius:0.5rem; cursor:pointer; }
-header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-h1 { font-size: 1.5rem; margin: 0; }
+main { max-width: 50rem; margin: auto; padding: 0 1rem 4rem; }
+a { color: inherit; text-underline-offset: 0.2em; }
+:focus-visible { outline: 2px solid light-dark(#2360bf, #89bdff); outline-offset: 3px; border-radius: 3px; }
+[data-refresh-part="reports"], .status-controls { display: contents; }
+header:has(.status-controls) {
+	display: grid;
+	grid-template-columns: 1fr auto 8.5rem;
+	align-items: center;
+	gap: 0.5rem;
+	padding-block: 1.75rem;
+	border-bottom: 1px solid var(--border);
+}
+h1 { display: flex; align-items: center; gap: 0.6rem; font-size: 1.25rem; letter-spacing: -0.04em; margin: 0; }
+h1 img { border-radius: 24%; }
+.status-controls :is(a, button) {
+	display: inline-grid;
+	place-items: center;
+	height: 2.375rem;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 0.55rem;
+	color: inherit;
+	font: 500 0.8125rem system-ui, sans-serif;
+	padding: 0 0.75rem;
+	text-decoration: none;
+	cursor: pointer;
+}
+.status-controls a { grid-column: 2; }
+.status-controls button { grid-column: 3; width: 8.5rem; }
+.status-controls :is(a, button):hover { border-color: var(--muted); }
+.overview { display: grid; grid-template-columns: 1fr 16rem; align-items: center; gap: 0.4rem 1rem; padding-block: 2rem; }
 .banner {
-	margin: 1.25rem 0;
-	padding: 1rem 1.25rem;
-	border-radius: 0.75rem;
-	font-weight: 600;
-	color: #ffffff;
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+	font-size: clamp(1.15rem, 4vw, 1.75rem);
+	font-weight: 650;
+	letter-spacing: -0.035em;
+	--signal: var(--muted);
 }
-.banner.ok { background: var(--ok); }
-.banner.down { background: var(--down); }
-.banner.unknown { background: var(--unknown); }
+main > header:not(:has(.status-controls)) { padding-top: 2rem; }
+main > .banner { margin-block: 1.5rem; }
+.banner.ok { --signal: var(--healthy); }
+.banner.down { --signal: var(--fault); }
+.banner::before {
+	content: "";
+	flex: none;
+	width: 0.875rem;
+	height: 0.875rem;
+	margin-left: 0.375rem;
+	border-radius: 50%;
+	background: var(--signal);
+	box-shadow: 0 0 0 0.375rem color-mix(in srgb, var(--signal) 14%, transparent);
+}
+.overview a { justify-self: end; font-size: 0.875rem; font-weight: 550; }
+body[data-overall-status="down"] .overview a { color: var(--fault); }
+[data-refresh-part="time"], .feedback { color: var(--muted); font-size: 0.8125rem; }
+[data-refresh-part="time"] { padding-left: 2.25rem; }
+.feedback { display: grid; text-align: right; }
+.feedback > * { grid-area: 1 / 1; }
+.feedback:not(:has([aria-live]:empty)) .cadence { visibility: hidden; }
+.feedback [aria-live] { color: var(--text); }
 .card {
 	background: var(--card);
 	border: 1px solid var(--border);
-	border-radius: 0.75rem;
-	padding: 1rem 1.25rem;
-	margin-bottom: 1rem;
-	overflow: hidden;
+	border-radius: 0.875rem;
+	padding: 1.125rem var(--gutter);
 	min-width: 0;
 }
-.component { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
-.component-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-.component-name { font-weight: 600; }
-.component-meta { color: var(--muted); font-size: 0.85rem; }
-.dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: 0.5rem; vertical-align: baseline; }
-.dot.operational { background: var(--ok); }
-.dot.down { background: var(--down); }
-.dot.unknown { background: var(--unknown); }
+.component { display: flex; flex-direction: column; gap: 0.5rem; }
+.component p { margin: 0; }
+.service:has(+ .service) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.service + .service { border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; }
+.component-header, .section-title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.component-name { font-weight: 600; letter-spacing: -0.015em; }
+.component-meta, .section-title span { color: var(--muted); font-size: 0.8125rem; }
+.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.5rem; vertical-align: 0.1em; background: var(--muted); }
+.dot.operational { background: var(--healthy); }
+.dot.down { background: var(--fault); }
+.component-header:has(.down) .component-meta { color: var(--fault); font-weight: 600; }
+.section-title { margin-bottom: 0.75rem; }
+.section-title h2 { margin: 0; }
+@media (max-width: 43rem) {
+	.overview { grid-template-columns: 1fr; padding-block: 1.5rem; gap: 0.25rem; }
+	.overview a { grid-row: 4; justify-self: start; }
+	.feedback { text-align: left; }
+	[data-refresh-part="time"] { padding: 0; }
+}
+@media (max-width: 30rem) {
+	header:has(.status-controls) { padding-block: 1rem; grid-template-columns: auto 1fr; }
+	h1 { grid-column: 1 / -1; margin-bottom: 0.375rem; }
+	.status-controls a { grid-column: 1; }
+	.status-controls button { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 26rem) {
+	.section-title { flex-wrap: wrap; }
+	.component-header { flex-direction: column; align-items: start; gap: 0.125rem; }
+}
 /* 90 day bars: allow shrink below 2px so the row fits phone content widths
  * (iPhone ~321px after padding; min-width:2px + gaps overflowed). */
 .bars {
 	display: grid;
 	grid-template-columns: repeat(${uptimeWindowDays}, minmax(0, 1fr));
-	gap: 2px;
-	height: 2rem;
+	gap: clamp(1px, 0.25vw, 2px);
+	height: 1.375rem;
 	min-width: 0;
 	overflow: hidden;
 }
 .bar {
-	border-radius: 1px;
-	background: var(--ok);
+	border-radius: 2px;
+	background: var(--healthy);
 	min-width: 0;
 }
-.bar.empty { background: var(--border); }
+.bar-vacant, .bar.empty { background: var(--border); }
 .bar.partial { background: var(--partial); }
-.bar.bad { background: var(--down); }
-.bars-legend {
-	display: flex;
-	justify-content: space-between;
-	gap: 0.5rem;
-	color: var(--muted);
-	font-size: 0.75rem;
-	min-width: 0;
-}
-.bars-legend span { min-width: 0; overflow-wrap: anywhere; }
-.daily-history { font-size: 0.875rem; }
-.daily-history > summary { cursor: pointer; padding-block: 0.375rem; }
+.bar.bad { background: var(--fault); }
+.daily-history { font-size: 0.8125rem; }
+summary { cursor: pointer; }
+summary:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+.daily-history > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-height: 1.5rem; color: var(--muted); }
+.daily-history > summary::before { content: ""; width: 0.35rem; height: 0.35rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin-right: 0.25rem; }
+.daily-history[open] > summary::before { transform: rotate(45deg); }
+.daily-history > summary span { margin-left: auto; color: var(--text); font-weight: 500; }
 .daily-history-scroll { overflow-x: auto; }
+
 .daily-history table { width: 100%; border-collapse: collapse; overflow-wrap: anywhere; }
 .daily-history caption { padding: 0.25rem; color: var(--muted); text-align: left; }
 .daily-history th, .daily-history td {
@@ -160,33 +230,14 @@ h1 { font-size: 1.5rem; margin: 0; }
 .daily-history tbody th { font-weight: normal; }
 .daily-history time { white-space: nowrap; }
 .daily-history a { color: inherit; }
-@media (max-width: 420px) {
-	.component-header:has(+ .component-description) {
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 0;
-	}
-}
-@media (max-width: 380px) {
-	.bars-legend {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		row-gap: 0;
-	}
-	.bars-legend span:nth-child(2) {
-		grid-area: 2 / 1 / 3 / 3;
-		text-align: center;
-	}
-	.bars-legend span:last-child { text-align: right; }
-}
-.incident { border-left: 3px solid var(--down); padding-left: 0.75rem; margin: 0.75rem 0; }
-.incident.resolved { border-left-color: var(--ok); }
+.incident { padding: 0.875rem 0; border-bottom: 1px solid var(--border); font-size: 0.9375rem; }
 .incident-title { font-weight: 600; }
-.incident-meta { color: var(--muted); font-size: 0.85rem; }
-.incident > summary { cursor: pointer; overflow-wrap: anywhere; }
-.incident > summary .incident-meta { display: block; }
-.incident-history > .incident { margin-bottom: 0; }
-.incident-history-title { margin: 0; }
+.incident-meta { color: var(--muted); font-size: 0.8125rem; }
+.incident > summary::marker { color: var(--muted); }
+.incident:not(.resolved) .incident-title { color: var(--fault); }
+.incident > summary .incident-meta { display: block; padding-left: 1rem; margin-top: 0.25rem; }
+.incident-history-title { margin: 0.5rem 0 0; font-size: 0.875rem; }
+.incident-history .incident:last-child { border: 0; padding-bottom: 0; }
 .retrospective-section { margin: 0.6rem 0 0; }
 .retrospective-section h3 {
 	margin: 0 0 0.2rem;
@@ -201,9 +252,9 @@ h1 { font-size: 1.5rem; margin: 0; }
 .provider-section {
 	margin: 2rem 0 1rem;
 	padding: 1rem 1.25rem;
-	border: 1px dashed var(--border);
+	border: 1px solid var(--border);
 	border-radius: 0.75rem;
-	background: color-mix(in srgb, var(--card) 85%, var(--partial));
+	background: color-mix(in srgb, var(--card) 95%, var(--partial));
 }
 .provider-section h2 { margin: 0 0 0.35rem; }
 .provider-lead { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.75rem; }
@@ -218,23 +269,13 @@ h1 { font-size: 1.5rem; margin: 0; }
 .provider-incident-meta { color: var(--muted); font-size: 0.85rem; }
 .provider-incident a { color: inherit; }
 h2 { font-size: 1.1rem; margin: 2rem 0 0.75rem; }
-footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85rem; }
-footer a { color: inherit; }
-.play-button {
-	display: block;
-	width: 100%;
-	margin: -0.25rem 0 1.25rem;
-	padding: 0.7rem 1rem;
-	border: 1px dashed var(--muted);
-	border-radius: 0.75rem;
-	background: var(--card);
-	color: var(--text);
-	font: inherit;
-	font-weight: 600;
-	cursor: pointer;
-}
-.play-button:hover { border-style: solid; }
-.play-button[hidden] { display: none; }
+footer { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.8125rem; }
+footer > * { display: block; margin-bottom: 0.5rem; }
+footer form[hidden] { display: none; }
+footer input { max-width: 100%; }
+footer nav { min-height: 1.5rem; }
+.play-button { margin-left: 0.75rem; }
+.play-button,
 .footer-play {
 	padding: 0;
 	border: 0;
@@ -258,7 +299,7 @@ html.breakout-active main {
 	transform-origin: top left;
 }
 html.breakout-active main > * { margin: 0; }
-html.breakout-active main > :is(header, .banner, h2, footer, p, .provider-section) { grid-column: 1 / -1; }
+html.breakout-active main > :is(header, .overview, .section-title, #incident-log, h2, footer, p, .provider-section) { grid-column: 1 / -1; }
 html.breakout-active .bars { gap: 1px; }
 .breakout-canvas { position: fixed; inset: 0; z-index: 10; touch-action: none; cursor: none; }
 .breakout-hud {
@@ -324,9 +365,9 @@ function bannerFor(snapshot: StatusSnapshot): { label: string; kind: string } {
 		case 'operational':
 			return { label: 'All systems operational', kind: 'ok' }
 		case 'down':
-			return { label: 'Some systems are experiencing problems', kind: 'down' }
+			return { label: 'Service disruption', kind: 'down' }
 		case 'unknown':
-			return { label: 'Status data is not available yet', kind: 'unknown' }
+			return { label: 'Status not available yet', kind: 'unknown' }
 		default: {
 			snapshot.overallStatus satisfies never
 			throw new Error(
@@ -334,6 +375,19 @@ function bannerFor(snapshot: StatusSnapshot): { label: string; kind: string } {
 			)
 		}
 	}
+}
+
+const utcDate = new Intl.DateTimeFormat('en-US', {
+	timeZone: 'UTC',
+	month: 'short',
+	day: 'numeric',
+	year: 'numeric',
+})
+
+function renderTime(value: string) {
+	const date = new Date(value)
+	if (!Number.isFinite(date.getTime())) return escapeHtml(value)
+	return `<time datetime="${escapeHtml(value)}">${utcDate.format(date)} · ${date.toISOString().slice(11, 19)} UTC</time>`
 }
 
 function dailyIncidentTitles(record: DailyStatusRecord): string {
@@ -362,6 +416,7 @@ function renderDayBars(records: ReadonlyArray<DailyStatusRecord>): string {
 function renderDailyHistory(
 	component: ComponentSnapshot,
 	records: ReadonlyArray<DailyStatusRecord>,
+	uptime: string,
 ): string {
 	const rows = records
 		.map((record) => {
@@ -381,7 +436,7 @@ function renderDailyHistory(
 		})
 		.join('\n')
 	return `<details class="daily-history" id="daily-history-${component.id}">
-	<summary>View daily history</summary>
+	<summary>Daily history <span>${escapeHtml(uptime)}</span></summary>
 	<div class="daily-history-scroll">
 		<table>
 			<caption>${escapeHtml(component.name)} daily history (UTC)</caption>
@@ -406,7 +461,7 @@ function renderExecuteHealth(executeHealth: ExecuteHealthSnapshot): string {
 	const verified =
 		executeHealth.lastVerifiedAt === null
 			? 'Last verified time is unknown'
-			: `Last verified ${escapeHtml(executeHealth.lastVerifiedAt)}`
+			: `Last verified ${renderTime(executeHealth.lastVerifiedAt)}`
 	return `<div class="card component">
 	<div class="component-header">
 		<span class="component-name"><span class="dot ${executeHealth.status === 'recent' ? 'operational' : 'unknown'}"></span>MCP execute</span>
@@ -437,17 +492,14 @@ function renderComponent(
 			? ` · ${component.latencyMs}ms`
 			: ''
 	const records = dailyStatusRecords(component, windowDates, attachments)
-	const firstDay = records.at(0)?.date ?? ''
-	const lastDay = records.at(-1)?.date ?? ''
-	return `<div class="card component">
+	return `<div class="card component service">
 	<div class="component-header">
 		<span class="component-name"><span class="dot ${component.status}"></span>${escapeHtml(component.name)}</span>
 		<span class="component-meta">${escapeHtml(statusLabel)}${latency}</span>
 	</div>
 	${component.description ? `<p class="component-meta component-description">${escapeHtml(component.description)}</p>` : ''}
 	${renderDayBars(records)}
-	<div class="bars-legend"><span>${escapeHtml(firstDay)}</span><span>${escapeHtml(uptime)}</span><span>${escapeHtml(lastDay)}</span></div>
-	${renderDailyHistory(component, records)}
+	${renderDailyHistory(component, records, uptime)}
 	${
 		attachments.length
 			? `<section class="incident-history" id="incident-history-${component.id}" aria-label="${escapeHtml(component.name)} incident history">
@@ -465,7 +517,7 @@ function renderRetrospective(incident: IncidentView): string {
 	const timeline = retrospective.timeline
 		.map(
 			(entry) =>
-				`<li><span class="incident-meta">${escapeHtml(entry.at)}</span>: ${escapeHtml(entry.note)}</li>`,
+				`<li><span class="incident-meta">${renderTime(entry.at)}</span>: ${escapeHtml(entry.note)}</li>`,
 		)
 		.join('')
 	return `<div class="retrospective">
@@ -487,8 +539,8 @@ function renderIncident(incident: IncidentView): string {
 			? 'Outage (resolved)'
 			: 'Outage (ongoing)'
 	const timing = resolved
-		? `${escapeHtml(incident.startedAt)} → ${escapeHtml(incident.resolvedAt ?? '')}`
-		: `since ${escapeHtml(incident.startedAt)}`
+		? `${renderTime(incident.startedAt)} → ${renderTime(incident.resolvedAt ?? '')}`
+		: `since ${renderTime(incident.startedAt)}`
 	return `<details class="incident${resolved ? ' resolved' : ''}" id="probe-incident-${incident.id}">
 	<summary><span class="incident-title">${escapeHtml(incident.componentName)} ${incident.excludedReason ? 'probe incident (resolved)' : resolved ? 'outage (resolved)' : 'is down'}</span>
 	<span class="incident-meta">${impact} · ${timing}</span></summary>
@@ -510,7 +562,7 @@ function renderManualIncidentContent(incident: ManualIncident): string {
 	const timeline = incident.updates
 		.map(
 			({ at, action, note }) =>
-				`<li>${escapeHtml(at)}: ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
+				`<li>${renderTime(at)}: ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
 		)
 		.join('')
 	return `${renderIncidentMarkdown(incident.bodyMarkdown)}
@@ -520,11 +572,14 @@ function renderManualIncidentContent(incident: ManualIncident): string {
 function renderAttachedIncident(attachment: AttachedStatusIncident): string {
 	const { incident, windows } = attachment
 	const timing = windows
-		.map(({ startedAt, resolvedAt }) => `${startedAt} → ${resolvedAt}`)
+		.map(
+			({ startedAt, resolvedAt }) =>
+				`${renderTime(startedAt)} → ${renderTime(resolvedAt)}`,
+		)
 		.join(' · ')
 	return `<details class="incident resolved" id="manual-incident-${incident.id}">
 	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
-	<span class="incident-meta">${manualIncidentImpact(incident.impact)} · ${escapeHtml(timing)}</span></summary>
+	<span class="incident-meta">${manualIncidentImpact(incident.impact)} · ${timing}</span></summary>
 	${renderManualIncidentContent(incident)}
 </details>`
 }
@@ -533,11 +588,11 @@ function renderManualIncident(incident: ManualIncident): string {
 	const resolved = incident.resolvedAt !== null
 	const components = incident.components.map(statusComponentName).join(', ')
 	const timing = resolved
-		? `${incident.startedAt} → ${incident.resolvedAt}`
-		: `since ${incident.startedAt}`
+		? `${renderTime(incident.startedAt)} → ${renderTime(incident.resolvedAt ?? '')}`
+		: `since ${renderTime(incident.startedAt)}`
 	return `<details class="incident${resolved ? ' resolved' : ''}" id="manual-incident-${incident.id}">
 	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
-	<span class="incident-meta">${manualIncidentImpact(incident.impact)}${resolved ? ' (resolved)' : ''}${components ? ` · ${escapeHtml(components)}` : ''} · ${escapeHtml(timing)}</span></summary>
+	<span class="incident-meta">${manualIncidentImpact(incident.impact)}${resolved ? ' (resolved)' : ''}${components ? ` · ${escapeHtml(components)}` : ''} · ${timing}</span></summary>
 	${renderManualIncidentContent(incident)}
 </details>`
 }
@@ -551,7 +606,7 @@ function renderProviderIncident(incident: ProviderIncident): string {
 	return `<div class="provider-incident">
 	<div class="provider-incident-title">${escapeHtml(incident.name)}</div>
 	<div class="provider-incident-meta">${escapeHtml(incident.status)} · ${escapeHtml(incident.impact)} impact${components}</div>
-	<div class="provider-incident-meta"><a href="${escapeHtml(href)}">Cloudflare status</a> · updated ${escapeHtml(incident.updatedAt)}</div>
+	<div class="provider-incident-meta"><a href="${escapeHtml(href)}">Cloudflare status</a> · updated ${renderTime(incident.updatedAt)}</div>
 </div>`
 }
 
@@ -576,7 +631,7 @@ function renderProductionCommits(snapshot: StatusSnapshot): string {
 		parts.push(`jobs ${productionCommitLink(snapshot.jobsCommit)}`)
 	}
 	if (parts.length === 0) return ''
-	return `Production ${parts.join(' · ')} · `
+	return `Production ${parts.join(' · ')}`
 }
 
 function renderProviderIncidentsSection(
@@ -650,7 +705,9 @@ export function renderStatusPage(snapshot: StatusSnapshot): string {
 		...snapshot.recentIncidents.map(renderIncident),
 	]
 	const openIncidents =
-		open.length > 0 ? `<h2>Open incidents</h2>${open.join('\n')}` : ''
+		open.length > 0
+			? `<h2 id="open-incidents">Open incidents</h2>${open.join('\n')}`
+			: ''
 	const providerIncidents = renderProviderIncidentsSection(
 		snapshot.providerIncidents,
 	)
@@ -658,18 +715,21 @@ export function renderStatusPage(snapshot: StatusSnapshot): string {
 		resolved.length > 0
 			? `<h2>Past incidents</h2>${resolved.join('\n')}`
 			: '<h2>Past incidents</h2><p class="component-meta">No incidents recorded in the last 90 days.</p>'
-	const reports = `${renderExecuteHealth(snapshot.executeHealth)}
+	const reports = `<div class="section-title"><h2>Services</h2><span>${utcDate.formatRange(new Date(windowDates[0]!), new Date(windowDates.at(-1)!))} · UTC</span></div>
     ${components}
-    ${openIncidents}
+    <h2>Execution activity</h2>
+    ${renderExecuteHealth(snapshot.executeHealth)}
+    <section id="incident-log">${openIncidents}
     ${providerIncidents}
-    ${recentIncidents}`
-	return renderStatusDocument(banner, reports, snapshot)
+    ${recentIncidents}</section>`
+	return renderStatusDocument(banner, reports, snapshot, open.length)
 }
 
 function renderStatusDocument(
 	banner: ReturnType<typeof bannerFor>,
 	reports: string,
 	snapshot?: StatusSnapshot,
+	openCount = 0,
 ) {
 	const status = snapshot?.overallStatus ?? 'unknown'
 	return `<!doctype html>
@@ -688,14 +748,22 @@ ${renderFaviconLinks(status)}
 <body data-overall-status="${status}">
 <main>
 	<header>
-		<h1>kody status</h1>
-		<span class="component-meta" data-refresh-part="time">${snapshot ? 'Updated ' + escapeHtml(snapshot.generatedAt) : ''}</span>
-      <span class="status-controls">${statusRefreshControl('/', snapshot ? 60 : 30)}</span>
+		<h1><img src="/status-icon.svg" alt="" width="30" height="30">kody status</h1>
+		<span class="status-controls">${statusRefreshControl('/', snapshot ? 60 : 30)}</span>
 	</header>
-	<div class="banner ${banner.kind}" data-refresh-part="banner" data-refresh-summary>${escapeHtml(banner.label)}</div>
-	<button type="button" class="play-button" data-breakout-start hidden>Play while you wait</button>
-  <div data-refresh-part="reports">${reports}</div>
+	<div class="overview">
+		<div class="banner ${banner.kind}" data-refresh-part="banner" data-refresh-summary>${escapeHtml(banner.label)}</div>
+		<a href="#incident-log"><span data-refresh-part="incident-link">${openCount ? `${openCount} open incident${openCount === 1 ? '' : 's'}` : 'Incident history'} ↓</span></a>
+		<span data-refresh-part="time">${snapshot ? 'Updated ' + renderTime(snapshot.generatedAt) : 'Waiting for status data'}</span>
+		<span class="feedback"><span class="cadence" data-refresh-part="cadence">Updates every ${snapshot ? 'minute' : '30 seconds'}</span><span data-refresh-notice="Could not refresh. Data may be stale."></span></span>
+	</div>
+	<div data-refresh-part="reports">${reports || '<p id="incident-log" class="component-meta">Incident history is temporarily unavailable.</p>'}</div>
 	<footer>
+		<span data-refresh-part="commits">${snapshot ? renderProductionCommits(snapshot) : ''}</span>
+		<span>Probes run every minute from an independently deployed worker.</span>
+		<nav><a href="https://kody.codes">kody.codes</a> · <a href="/status.json">JSON</a>
+		<span data-breakout-footer-start hidden> · <button type="button" class="footer-play">Play Breakout</button></span>
+		<button type="button" class="play-button" data-breakout-start hidden>Play while you wait</button></nav>
 		<form data-ops-notifications hidden>
 			<details>
 				<summary>Ops notifications (Kody admins)</summary>
@@ -706,10 +774,6 @@ ${renderFaviconLinks(status)}
 				<p data-ops-result role="status"></p>
 			</details>
 		</form>
-		<span data-refresh-part="commits">${snapshot ? renderProductionCommits(snapshot) : ''}</span>Probes run every minute from an independently deployed worker.
-		<a href="https://kody.codes">kody.codes</a> ·
-		<a href="/status.json">JSON</a><span data-breakout-footer-start hidden>
-		· <button type="button" class="footer-play">Play Breakout</button></span>
 	</footer>
 </main>
 ${statusRefreshScript}
