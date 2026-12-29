@@ -45,7 +45,7 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 		'monthly or annual term and adds it to your existing credit balance',
 	)
 	expect(text).toContain(
-		'one combined limit of $2,500 in usage credits per UTC calendar month across all billable meters',
+		'one combined limit of $2,500 in usage credits per UTC calendar month across all usage',
 	)
 	expect(text).toContain('free credits, manual purchases or auto-refills')
 	expect(text).toContain(
