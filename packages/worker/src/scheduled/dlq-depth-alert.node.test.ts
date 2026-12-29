@@ -611,3 +611,57 @@ test('a non-Cloudflare error reading one queue still fails the lane', async () =
 	)
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
 })
+
+test('queues created or deleted during the check never make a DLQ look missing, but a deleted DLQ does', async () => {
+	const { kv } = memoryKv()
+	installQueues()
+	const metrics = mocks.rawRequest.getMockImplementation()
+	const churning = Array.from(
+		{ length: 100 },
+		(_, index) => `kody-pr-1-${String(index).padStart(3, '0')}`,
+	)
+	let account: Array<string> = []
+	mocks.rawRequest.mockImplementation(
+		async (input: {
+			path: string
+			query?: { name?: ReadonlyArray<string>; page?: string }
+		}) => {
+			if (input.path.endsWith('/metrics')) return await metrics?.(input)
+			const names = input.query?.name
+			const matching = account
+				.filter((name) => !names || names.includes(name))
+				.sort()
+			const start = (Number(input.query?.page ?? 1) - 1) * 100
+			const totalPages = Math.ceil(account.length / 100)
+			// A preview teardown lands right after each list request.
+			account = account.filter((name) => !churning.includes(name))
+			return {
+				status: 200,
+				body: {
+					success: true,
+					result: matching.slice(start, start + 100).map((name) => ({
+						queue_id: `id-${name}`,
+						queue_name: name,
+					})),
+					result_info: { total_pages: totalPages },
+				},
+			}
+		},
+	)
+
+	account = [...churning, ...productionDeadLetterQueueNames]
+	await expect(
+		checkDlqDepthAndAlert({ env: productionEnv(kv), now }),
+	).resolves.toMatchObject({
+		status: 'checked',
+		healthy: productionDeadLetterQueueNames.length,
+	})
+
+	account = [
+		...churning,
+		...productionDeadLetterQueueNames.filter((name) => name !== stuckQueue),
+	]
+	await expect(
+		checkDlqDepthAndAlert({ env: productionEnv(kv), now }),
+	).rejects.toThrow(`DLQ depth alert failed for ${stuckQueue} (not found).`)
+})

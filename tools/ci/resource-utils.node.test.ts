@@ -609,6 +609,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 		created: true,
 	})
 	expect(queueFetch).toHaveBeenNthCalledWith(
+		1,
+		`${accountApi}/queues?page=1&per_page=100&name=kody-email-delivery`,
+		expect.anything(),
+	)
+	expect(queueFetch).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/queues`,
 		expect.objectContaining({

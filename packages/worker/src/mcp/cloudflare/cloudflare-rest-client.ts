@@ -130,7 +130,7 @@ export class CloudflareRestClient {
 	async rawRequest(input: {
 		method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 		path: string
-		query?: Record<string, string>
+		query?: Record<string, string | ReadonlyArray<string>>
 		body?: unknown
 	}): Promise<{
 		status: number
@@ -142,7 +142,9 @@ export class CloudflareRestClient {
 		const url = new URL(`${this.baseUrl}${pathPart}`)
 		if (input.query) {
 			for (const [key, value] of Object.entries(input.query)) {
-				url.searchParams.set(key, value)
+				for (const item of typeof value === 'string' ? [value] : value) {
+					url.searchParams.append(key, item)
+				}
 			}
 		}
 
