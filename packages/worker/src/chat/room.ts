@@ -210,6 +210,14 @@ export class ChatRoom extends DurableObject<Env> {
 	// The room only signals a change. Each browser reads its own authorized
 	// projection, including unread counts and any access changes.
 	private notifyInboxes(extra: Array<string> = [], only?: string) {
+		if (!this.scope) return
+		const { orgId, roomId } = this.scope
+		// A read receipt changes the preview without advancing the message cursor.
+		const kv = this.ctx.storage.kv
+		this.ctx.storage.kv.put(
+			'inboxRevision',
+			(kv.get<number>('inboxRevision') ?? 0) + 1,
+		)
 		const watchers = this.history.sql
 			.exec<{ person: string }>(
 				'SELECT person FROM inbox_watchers WHERE expires>?' +
@@ -223,7 +231,10 @@ export class ChatRoom extends DurableObject<Env> {
 		this.ctx.waitUntil(
 			mapWithConcurrency([...people], 8, async (person) => {
 				try {
-					await this.env.DESKTOP_ALERTS.getByName(person).inboxChanged()
+					await this.env.DESKTOP_ALERTS.getByName(person).inboxChanged(
+						orgId,
+						roomId,
+					)
 				} catch (error) {
 					reportHandledError('chat-inbox-notify', error)
 				}
@@ -512,6 +523,7 @@ export class ChatRoom extends DurableObject<Env> {
 			const { events } = this.history.page({ limit: 10, transcript: true })
 			const message = events.findLast((event) => event.type === 'message')
 			return {
+				inboxRevision: this.ctx.storage.kv.get<number>('inboxRevision') ?? 0,
 				cursor: this.history.head,
 				notificationMode: this.history.inbox.preference(viewer).mode,
 				unreadCount: this.history.inbox.unread(viewer),

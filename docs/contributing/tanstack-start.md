@@ -61,10 +61,13 @@ Chat uses TanStack DB collections for the room transcript, participant roster
 and inbox. Room sockets deliver events and presence. ChatSession fills gaps
 before the collection publishes a new message window. The inbox and badge share
 one collection per account. The person's notification Durable Object sends a
-content-free refresh signal over a separate WebSocket. The browser coalesces
-signals and reads the authorized inbox through Query. Room preview reads renew a
-90-second watch. Reads on reconnect and periodic reconciliation cover missed
-signals and changes outside the preview window.
+short-lived opaque change ID over a separate WebSocket. The browser batches IDs
+and reads only the changed rooms. The server verifies the account and current
+room access for each read. TanStack DB applies the resulting rows without
+resetting the freshness of other rooms. Room revisions order updates even when
+read receipts leave the message cursor unchanged. Preview reads renew a
+90-second watch. Query reconciles the directory on reconnect, expired IDs,
+access changes and periodic refresh.
 
 In the phone app, the Chats tab keeps the signed-in person's inbox query active
 for unread badges. Returning to Chats can reuse that successful result for one

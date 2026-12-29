@@ -3120,7 +3120,14 @@ test('the inbox lists every workspace a person can chat in, newest conversation 
 			}),
 		)
 		await event('host', { type: 'send', text: 'New private preview' })
-		expect(await wake).toBe('refresh')
+		const change = await wake
+		expect(change).toMatch(/^[a-f0-9-]{36}$/)
+		expect(
+			await env.DESKTOP_ALERTS.getByName(host.userId).changedRoom(change),
+		).toBeNull()
+		expect(await hub.changedRoom(change)).toMatchObject({
+			roomId: shared.rooms[0]?.id,
+		})
 		expect((await inbox(partner)).rooms[0]?.latest?.text).toBe(
 			'New private preview',
 		)

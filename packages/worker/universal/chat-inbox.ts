@@ -2,6 +2,7 @@ import type { ChatNotificationMode, ChatRoomSummary } from './kody-chat.ts'
 
 /** The newest message in a room, for one line under its name. */
 export type ChatRoomGlance = {
+	inboxRevision?: number
 	cursor?: number
 	notificationMode?: ChatNotificationMode
 	unreadCount: number

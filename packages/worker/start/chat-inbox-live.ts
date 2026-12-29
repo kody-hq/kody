@@ -9,38 +9,48 @@ import {
 	useQueryClient,
 	type QueryClient,
 } from '@tanstack/react-query'
+import { readInboxChanges } from '#start/server/chat-inbox'
 import type { ChatInboxRoom } from '#universal/chat-inbox.ts'
 import { chatInboxQuery } from './chat-inbox-query.ts'
 
-// A signal contains no room identity, text or counts. Query remains the only
-// way to obtain an authorized projection. Collapse bursts without losing a
-// change committed after the current read began.
-function followInbox(client: QueryClient, person: string) {
-	const options = chatInboxQuery(person, {})
+// One serialized batch at a time. A notification received during a read
+// belongs to the next batch. Reconcile after gaps or expired change IDs.
+function followInbox(
+	client: QueryClient,
+	person: string,
+	apply: (rooms: Array<ChatInboxRoom>) => void,
+) {
+	const { queryKey } = chatInboxQuery(person, {})
 	let socket: WebSocket | undefined
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let delay = 1000
 	let running = false
-	let dirty = false
 	let stopped = false
-	async function refresh() {
-		dirty = true
+	let reconcile = false
+	const ids = new Set<string>()
+	async function receive(id?: string) {
+		if (!id || id === 'refresh' || ids.size >= 32) reconcile = true
+		else ids.add(id)
 		if (running) return
 		running = true
 		try {
-			while (dirty && !stopped) {
-				dirty = false
-				const pending = client
-					.getQueryCache()
-					.find({ queryKey: options.queryKey, exact: true })?.promise
-				if (pending && client.isFetching({ queryKey: options.queryKey }))
-					await pending.catch(() => {})
+			while (!stopped && (ids.size || reconcile)) {
+				const batch = [...ids]
+				ids.clear()
+				if (reconcile) {
+					reconcile = false
+					await client.refetchQueries({ queryKey, exact: true, type: 'active' })
+					continue
+				}
+				const changes = await readInboxChanges({
+					data: { person, ids: batch },
+				}).catch(() => null)
 				if (stopped) return
-				dirty = false
-				await client.refetchQueries(
-					{ queryKey: options.queryKey, exact: true, type: 'active' },
-					{ cancelRefetch: false },
-				)
+				if (!changes || changes.some((room) => !room)) {
+					reconcile = true
+					continue
+				}
+				apply(changes.filter((room) => room !== null))
 			}
 		} finally {
 			running = false
@@ -79,14 +89,14 @@ function followInbox(client: QueryClient, person: string) {
 				clearTimeout(timer)
 				delay = 1000
 				ping()
-				void refresh()
+				void receive()
 			}
 			current.onmessage = (e) => {
 				if (current !== socket) return
 				if (e.data === 'pong') {
 					clearTimeout(timer)
 					timer = setTimeout(ping, 45000)
-				} else if (e.data === 'refresh') void refresh()
+				} else if (typeof e.data === 'string') void receive(e.data)
 			}
 			current.onclose = () => {
 				if (current === socket) retry()
@@ -106,7 +116,7 @@ function followInbox(client: QueryClient, person: string) {
 	}
 }
 
-type Row = { id: string; position: number; room: ChatInboxRoom }
+type Row = { id: string; activity: string; room: ChatInboxRoom }
 function inboxSource(client: QueryClient, person: string | null) {
 	const key = chatInboxQuery(person, {}).queryKey
 	const hash = hashKey(key)
@@ -117,23 +127,50 @@ function inboxSource(client: QueryClient, person: string | null) {
 		sync: {
 			sync: ({ begin, write, commit, markReady }) => {
 				let last: Array<ChatInboxRoom> | undefined
+				const current = new Map<string, ChatInboxRoom>()
+				function publish(rooms: Array<ChatInboxRoom>, snapshot = false) {
+					begin()
+					if (snapshot) {
+						const keep = new Set(rooms.map((room) => room.id))
+						for (const key of current.keys())
+							if (!keep.has(key)) {
+								write({ type: 'delete', key })
+								current.delete(key)
+							}
+					}
+					for (const room of rooms) {
+						const previous = current.get(room.id)
+						if (
+							previous === room ||
+							(room.inboxRevision !== undefined &&
+								(previous?.inboxRevision ?? -1) > room.inboxRevision)
+						)
+							continue
+						current.set(room.id, room)
+						write({
+							type: previous ? 'update' : 'insert',
+							value: {
+								id: room.id,
+								activity: room.latest?.at ?? room.createdAt,
+								room,
+							},
+						})
+					}
+					commit()
+				}
 				let stop: (() => void) | undefined
 				function update() {
 					const state = client.getQueryState(key)
 					const data = state?.status === 'success' ? state.data : undefined
 					if (person && data?.enabled && !stop)
-						stop = followInbox(client, person)
+						stop = followInbox(client, person, publish)
 					if (!data?.enabled) {
 						stop?.()
 						stop = undefined
 					}
 					if (data?.rooms === last) return
 					last = data?.rooms
-					begin({ snapshot: true })
-					last?.forEach((room, position) =>
-						write({ type: 'insert', value: { id: room.id, position, room } }),
-					)
-					commit()
+					publish(last ?? [], true)
 				}
 				const unsubscribe = client.getQueryCache().subscribe((event) => {
 					if (
@@ -168,7 +205,7 @@ export function useInboxRooms(
 	const { data, isReady } = useLiveQuery({
 		client: db,
 		query: (q) =>
-			q.from({ row: source }).orderBy(({ row }) => row.position, 'asc'),
+			q.from({ row: source }).orderBy(({ row }) => row.activity, 'desc'),
 	})
 	return isReady ? data.map((row) => row.room) : (initial ?? [])
 }

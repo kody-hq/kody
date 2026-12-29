@@ -1,3 +1,4 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { DurableObject } from 'cloudflare:workers'
 
@@ -77,10 +78,33 @@ export class DesktopAlerts extends DurableObject<Env> {
 			.filter((socket) => !this.ctx.getTags(socket).includes('inbox'))
 	}
 
-	inboxChanged() {
-		for (const socket of this.ctx.getWebSockets('inbox')) {
-			if (socket.readyState === WebSocket.OPEN) socket.send('refresh')
+	// Keep only a short-lived lookup, never the private preview. All tabs for
+	// this person can redeem the same change. Hibernation drops the lookup,
+	// in which case the reader reconciles from its authorized snapshot.
+	private readonly changes = new Map<
+		string,
+		{ orgId: OwnerId; roomId: string; expires: number }
+	>()
+	inboxChanged(orgId: OwnerId, roomId: string) {
+		const sockets = this.ctx.getWebSockets('inbox')
+		if (!sockets.length) return
+		const now = Date.now()
+		for (const [id, item] of this.changes) {
+			if (item.expires > now && this.changes.size < 256) break
+			this.changes.delete(id)
 		}
+		const id = crypto.randomUUID()
+		this.changes.set(id, { orgId, roomId, expires: now + 30000 })
+		for (const socket of sockets) {
+			if (socket.readyState === WebSocket.OPEN) socket.send(id)
+		}
+	}
+
+	changedRoom(id: string) {
+		const item = this.changes.get(id)
+		return item && item.expires > Date.now()
+			? { orgId: item.orgId, roomId: item.roomId }
+			: null
 	}
 
 	override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {

@@ -509,11 +509,20 @@ test('a room message updates the open inbox without a notification or a poll', a
 			}),
 		)
 	await post('chatJoin', { name: 'Guide' })
+	// A live room change must not reload the inbox or any other page query.
+	const reads: Array<string> = []
+	page.on('request', (request) => {
+		if (request.method() === 'GET' && request.url().includes('/_serverFn/'))
+			reads.push(request.url().split('?')[0]!)
+	})
 	const signal = connection.waitForEvent('framereceived', {
-		predicate: (frame) => frame.payload === 'refresh',
+		predicate: (frame) =>
+			typeof frame.payload === 'string' &&
+			/^[a-f0-9-]{36}$/.test(frame.payload),
 		timeout: 5000,
 	})
 	await post('chatSend', { text: 'The trail is open' })
 	await signal
 	await expect(row).toContainText('The trail is open', { timeout: 5000 })
+	expect(reads).toEqual([])
 })
