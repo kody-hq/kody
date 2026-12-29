@@ -1,5 +1,5 @@
 /**
- * D1-only launch signals for `/admin/insights`. Every query is a COUNT or
+ * D1-only launch signals for the insights app. Every query is a COUNT or
  * GROUP BY — the page never pages users or fans out per-account reads.
  */
 

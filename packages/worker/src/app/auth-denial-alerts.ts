@@ -1,4 +1,5 @@
 import { joinAppUrl } from '#worker/app-base-url.ts'
+import { adminInsightsPath } from '#universal/admin-insights-url.ts'
 import { dispatchAuthBurstSubscriptionEvent } from './auth-denial-package-subscriptions.ts'
 import {
 	authDenialBurstTopic,
@@ -11,7 +12,7 @@ import {
 
 /**
  * Hourly MCP auth-denial burst check. Denials are already recorded in
- * `audit_events` and charted on `/admin/insights`; this lane fans
+ * `audit_events` and charted on the insights app; this lane fans
  * `auth.denial.burst` when the last hour crosses a threshold so a probe
  * is not only visible in charts.
  */
@@ -227,7 +228,7 @@ async function checkAuthBurstAndNotify(
 			count,
 			threshold,
 			windowMinutes,
-			insightsUrl: joinAppUrl({ env: input.env, path: '/admin/insights' }),
+			insightsUrl: joinAppUrl({ env: input.env, path: adminInsightsPath }),
 			observedAt: now.toISOString(),
 		}
 		await dispatchAuthBurstSubscriptionEvent({

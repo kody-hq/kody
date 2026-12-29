@@ -761,8 +761,8 @@ type D1ReplicaReadAlertEvent = {
 
 An hourly check alerts at 20 shared sending-domain bounce or complaint outcomes
 in the last hour, with six-hour cooldown. Use the Email delivery health chart at
-`/admin/insights` for triage. No Queue or DLQ. For one paused sender use
-`user.email_outbound.paused`.
+[Admin insights](https://admin-insights--kody-ops.kody.run/) for triage. No
+Queue or DLQ. For one paused sender use `user.email_outbound.paused`.
 [Payload builder](../../packages/worker/src/app/email-delivery-burst-subscription-event.ts).
 
 ```ts

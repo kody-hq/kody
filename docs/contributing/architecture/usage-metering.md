@@ -869,9 +869,10 @@ repeats do not re-emit. Dataset `kody_onboarding_funnel_events`, binding
 | `blob4`   | sanitized OAuth client id (hostname when the id is a URL)         |
 | `double1` | `1`                                                               |
 
-No email, prompt, secret or free-text error. `/admin/insights` reads unique
-users per stage over 7 and 28 days (`count(DISTINCT index1)`, sampled, so a
-floor); empty locally or without credentials.
+No email, prompt, secret or free-text error.
+[Admin insights](https://admin-insights--kody-ops.kody.run/) reads unique users
+per stage over 7 and 28 days (`count(DISTINCT index1)`, sampled, so a floor);
+empty locally or without credentials.
 
 ```sql
 SELECT
@@ -928,13 +929,14 @@ GROUP BY username, package, disposition
   prefix `derived-cache:v1:`, owner + month), falling back to D1. Rows show
   `caughtCount` beside `errorCount`. One account per view, so reads stay O(1);
   per-package caught detail stays in AE (`blob3` + `blob4 = 'caught'`).
-- **Fleet visibility** (`/admin/insights`, `admin/fleet-usage-insights.ts`):
-  `LIMIT`-bounded current-month SQL over `usage_rollups`: top-10 runtime
-  duration (execute + job_run + workflow_run), top-10 event counts (excluding
-  `dynamic_worker_invoke` and DO meters), per-metric duration leaders, and an
-  entitlement-pressure panel (`readAdminEntitlementConsumption` for the top ~15
-  by those counts, with `orgs.entitlement_ladder` so legacy Standard/Pro uses
-  `legacyPlanLimits`).
+- **Fleet visibility**
+  ([Admin insights](https://admin-insights--kody-ops.kody.run/),
+  `admin/fleet-usage-insights.ts`): `LIMIT`-bounded current-month SQL over
+  `usage_rollups`: top-10 runtime duration (execute + job_run + workflow_run),
+  top-10 event counts (excluding `dynamic_worker_invoke` and DO meters),
+  per-metric duration leaders, and an entitlement-pressure panel
+  (`readAdminEntitlementConsumption` for the top ~15 by those counts, with
+  `orgs.entitlement_ladder` so legacy Standard/Pro uses `legacyPlanLimits`).
 - **Launch signals** (`admin/launch-signals.ts`): counts over indexed `users`
   columns and `platform_feedback.status`. Rough MRR maps `orgs.stripe_price_id`
   through the Standard/Pro catalog (public $12 / $120 and $49 / $480, plus
