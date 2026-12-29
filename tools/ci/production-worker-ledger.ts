@@ -1,3 +1,4 @@
+import { assertRollbackRuntimeCompatibility as assertFleetCompatibility } from '../../packages/shared/src/dr-release.ts'
 import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -255,13 +256,20 @@ async function readServingFrontBindings(account: {
 	return version.resources.bindings
 }
 
-export async function assertRollbackRuntimeCompatibility(input: {
-	live: VersionTuple
-	targetRuntime: string
-	readWildcardOwner: () => typeof runtimeRouteOwner | typeof frontRouteOwner
-	readFrontBindings: () => Promise<Array<FrontBinding>>
-	readRecords: () => Iterable<ReleaseRecord>
-}) {
+export async function assertRollbackRuntimeCompatibility(
+	input:
+		| Parameters<typeof assertFleetCompatibility>[0]
+		| {
+				live: VersionTuple
+				targetRuntime: string
+				readWildcardOwner: () =>
+					| typeof runtimeRouteOwner
+					| typeof frontRouteOwner
+				readFrontBindings: () => Promise<Array<FrontBinding>>
+				readRecords: () => Iterable<ReleaseRecord>
+		  },
+) {
+	if ('servingFront' in input) return assertFleetCompatibility(input)
 	if (
 		input.targetRuntime === input.live.runtime ||
 		input.readWildcardOwner() === runtimeRouteOwner
