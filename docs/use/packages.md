@@ -30,10 +30,10 @@ when those three look interchangeable.
 A package (exports, apps, subscriptions, jobs, webhooks) is the saved-entity
 unit across search, execute, repo editing and hosting: a repo with the package
 extension. State is **source** (`package.json` is the source of truth; Artifacts
-plus D1 `entity_sources`), **config** (`package.json#kody` and package-scoped
-secrets mounted via `kody.secretMounts`), **storage** (`packageStorage()`, for
-durable data and non-secret knobs) and **jobs** (`kody.jobs`; D1 rows plus a
-job-scoped scratch bucket). Credentials go in package secrets; realtime app
+plus D1 `entity_sources`), **config** (`package.json#kody`, including declared
+needs in `kody.credentials`), **storage** (`packageStorage()`, for durable data
+and non-secret knobs) and **jobs** (`kody.jobs`; D1 rows plus a job-scoped
+scratch bucket). Open a scoped client with `credential(key)`. Realtime app
 facets are internals, not persistence.
 
 **Package page.** Everyone with access sees **Repo** and **Files**
@@ -567,11 +567,10 @@ transitively through imported exports). Code cannot claim another id. Inline
 A, which imports B, keeps B's code on B's bucket; unrelated exports of A grant
 nothing.
 
-**Secrets** follow the same stamp: an export reading a secret locked to its
-package (or in `kody.secretMounts`) keeps that authority when imported, without
-the importer's own `allowed_packages` grant, while the importer's own code still
-cannot read it (even via `kody.packageSecretGet` / `Has` with the declaring id;
-[Package approval](./secrets-and-values.md#package-approval)). The
+**Credentials** follow the same stamp. When A imports B, B's `credential(key)`
+resolves against B's declared needs. If B uses a Key stored on B, declaring the
+same need on A does not grant A that Key. See
+[Package approval](./secrets-and-values.md#package-approval). The
 [publish and save warning](../../packages/worker/src/credentials/credential-allowed-packages-publish-warning.node.test.ts)
 checks declared untyped or secret needs against user-scope credentials by exact
 name or declared prefix. It warns when a match has a non-empty

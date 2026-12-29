@@ -354,11 +354,12 @@ primitives:
     group: auth
     name: Stripe billing
     summary:
-      Purchase closure, Stripe webhooks, customer linking, cancellation, refunds
-      and subscription plan sync for existing customers.
+      Purchase closure, Stripe webhooks, customer linking, cancellation,
+      refunds, subscription sync and the admin migration to Free.
     code:
       - packages/worker/src/billing/
       - packages/worker/src/app/handlers/stripe-webhook.ts
+      - tools/free-plan-migration.ts
     docs:
       - docs/contributing/architecture/entitlements.md
     adrs:
