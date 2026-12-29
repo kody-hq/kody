@@ -214,6 +214,32 @@ test('one burst writes one monthly row, including replay protection', async () =
 	).toBeNull()
 })
 
+test('a Free org without a wallet recovers its stop without per-event D1 writes', async () => {
+	const { userId, reads, check } = await seed()
+	const checkpoint = () =>
+		db
+			.prepare(
+				'SELECT covered_nanos FROM tracked_usage_checkpoints WHERE org_id=? AND month=?',
+			)
+			.bind(userId, month)
+			.first('covered_nanos')
+	await reads(1_000_000_000)
+	await reads(999_999_999)
+	expect(await checkpoint()).toBe(1_000_000_000)
+	await reads(3_000_000_001)
+	expect(await checkpoint()).toBe(5_000_000_000)
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec('DELETE FROM tracked_usage')
+	})
+	consoleWarn.mockImplementation(() => {})
+	await expect(check()).rejects.toThrow('allowance exhausted')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'tracked-usage-restoring-checkpoint',
+		{ month },
+	)
+})
+
 test('a lost reply can be replayed after a burst larger than the inline id buffer', async () => {
 	const { userId } = await seed()
 	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))

@@ -26,7 +26,9 @@ sweep reads cumulative totals and posts only whole microdollars above the
 allowance that the ledger has yet to debit. The ledger entry, wallet debit and
 checkpoint commit together. On retry the ledger determines the amount already
 paid. A lagging checkpoint catches up from UserMeter and a restored UserMeter
-recovers at least the last committed checkpoint.
+recovers at least the last committed checkpoint. Organizations without a wallet
+fall outside the sweep. UserMeter saves their covered usage to D1 when they
+cross a whole dollar of allowance, at most five times per month.
 
 Excess consumes the organization's prepaid balance. Stop new work when the
 allowance and balance are exhausted. Keep the existing wallet, micro-dollar

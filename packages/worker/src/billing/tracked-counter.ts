@@ -26,7 +26,7 @@ type MonthRow = TrackedSnapshot & {
 type Funding = {
 	slug: string
 	eligibleFrom: string
-	balance: number
+	balance: number | null
 	month: string | null
 	cost: number
 	covered: number
@@ -54,7 +54,7 @@ async function funding(db: D1Database, org: string, month: string) {
 				COALESCE(o.second_agent_standard_gift_expires_at, ''),
 				COALESCE(o.referral_standard_credit_expires_at, '')
 			) AS eligibleFrom,
-			COALESCE(w.balance_micro_usd, 0) AS balance,
+			w.balance_micro_usd AS balance,
 			p.month, p.cost_nanos AS cost, p.covered_nanos AS covered, p.paid_micro AS paid
 		FROM orgs o CROSS JOIN tracked_usage_start s
 		LEFT JOIN credit_wallets w ON w.user_id = o.id
@@ -140,7 +140,7 @@ export class TrackedUsageCounter {
 		done: Promise<void>
 	}
 	private last?: Promise<void>
-	private checkedMonth?: string
+	private checked?: { month: string; covered: number }
 
 	private readonly sql: SqlStorage
 	private readonly db: D1Database
@@ -207,7 +207,7 @@ export class TrackedUsageCounter {
 			recent.push(delta.id)
 			cost += delta.nanos
 		}
-		if (!cost) return
+		if (!cost) return this.checkpointWithoutWallet(row, checkpoints)
 		const included = Math.max(0, allowanceNanos - row.covered)
 		const funds = cost > included ? available(this.sql, month, checkpoints) : 0
 		row.cost += cost
@@ -226,7 +226,32 @@ export class TrackedUsageCounter {
 		}
 		row.recent = JSON.stringify(recent)
 		store(this.sql, row)
-		this.checkedMonth = month
+		this.checked = { month, covered: row.covered }
+		await this.checkpointWithoutWallet(row, checkpoints)
+	}
+
+	// Orgs without wallets are absent from the hourly sweep. Save a recovery
+	// point per whole dollar of allowance, at most five writes per UTC month.
+	// If D1 fails, the RPC retry sees the persisted IDs and retries only this
+	// checkpoint. A concurrent first purchase must never reset paid_micro.
+	private async checkpointWithoutWallet(
+		row: MonthRow,
+		checkpoints: Array<Funding>,
+	) {
+		if (checkpoints[0]?.balance !== null) return
+		const prior = checkpoints.find((item) => item.month === row.month)
+		const dollars = (nanos: number) => Math.floor(nanos / 1_000_000_000)
+		if (dollars(row.covered) <= dollars(prior?.covered ?? 0)) return
+		await this.db
+			.prepare(`INSERT INTO tracked_usage_checkpoints
+				(org_id, month, cost_nanos, covered_nanos, paid_micro)
+				VALUES (?, ?, ?, ?, 0)
+				ON CONFLICT(org_id, month) DO UPDATE SET
+					cost_nanos=MAX(cost_nanos, excluded.cost_nanos),
+					covered_nanos=excluded.covered_nanos
+				WHERE covered_nanos < excluded.covered_nanos`)
+			.bind(this.org, row.month, row.cost, row.covered)
+			.run()
 	}
 
 	async snapshot(month: string): Promise<TrackedSnapshot> {
@@ -243,16 +268,16 @@ export class TrackedUsageCounter {
 		await this.last
 		const month = at.slice(0, 7)
 		// Reconcile before the first admission after a cold start or restore.
-		if (
-			this.checkedMonth === month &&
-			readMonth(this.sql, month).covered < allowanceNanos
-		)
-			return null
+		if (this.checked?.month === month) {
+			const { covered } = readMonth(this.sql, month)
+			if (covered >= this.checked.covered && covered < allowanceNanos)
+				return null
+		}
 		const checkpoints = await funding(this.db, this.org, month)
 		const account = checkpoints[0]
 		if (!account || at < account.eligibleFrom) return null
 		const row = reconcile(this.sql, month, checkpoints)
-		this.checkedMonth = month
+		this.checked = { month, covered: row.covered }
 		if (row.covered < allowanceNanos) return null
 		return available(this.sql, month, checkpoints) > 0 ? null : account.slug
 	}
