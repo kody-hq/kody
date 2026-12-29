@@ -684,6 +684,8 @@ export async function listCreditLedgerPage(input: {
 function describeLedgerEntry(entry: CreditLedgerEntry): string {
 	switch (entry.kind) {
 		case 'top_up':
+			if (entry.id.startsWith('subscription-switch:'))
+				return 'Unused subscription credit'
 			return 'Added credits'
 		case 'auto_refill':
 			return 'Auto-refill'

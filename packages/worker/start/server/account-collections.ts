@@ -642,12 +642,14 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			{ loadDocumentHead },
 			{ orgBillingPath },
 			{ checkoutLinkReasons },
+			{ subscriptionSwitchAvailability },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/handlers/org-billing.ts'),
 			import('./document-head.ts'),
 			import('../../universal/org-pages.ts'),
 			import('../../src/billing/checkout-link.ts'),
+			import('../../src/billing/subscription-switch.ts'),
 		])
 		const pathname = orgBillingPath(data.orgSlug)
 		const params = new URLSearchParams()
@@ -673,20 +675,27 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			setResponseStatus(access.status)
 			throw new PermissionDeniedError(access.error)
 		}
-		const loaded = await loadOrgBillingPageData({
-			env: bindings,
-			user,
-			org: access.org,
-			errorCode: data.error,
-			noticeCode: data.billing,
-		})
+		const [loaded, switchAvailability] = await Promise.all([
+			loadOrgBillingPageData({
+				env: bindings,
+				user,
+				org: access.org,
+				errorCode: data.error,
+				noticeCode: data.billing,
+			}),
+			subscriptionSwitchAvailability({
+				env: bindings,
+				orgId: access.org.id,
+				actorUserId: user.mcpUser.userId,
+			}),
+		])
 		if (!loaded) throw notFound()
 		const payload =
 			data.code && !loaded.notice
 				? { ...loaded, notice: checkoutLinkReasons.codeNotApplied }
 				: loaded
 		return {
-			payload,
+			payload: { ...payload, switchAvailability },
 			head: loadDocumentHead(
 				'orgBilling',
 				pathname,
