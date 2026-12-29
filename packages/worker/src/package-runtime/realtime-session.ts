@@ -61,6 +61,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 const includeUsedUpCloseReason = 'include-used-up'
+const monthlySafetyCapCloseReason = 'monthly-safety-cap'
 
 // Pre-per-socket layout: one record holding the binding and every session.
 const legacySessionStateStorageKey = 'package-realtime-state'
@@ -2135,7 +2136,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				)
 			}
 			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
+				this.closeAllSockets(
+					1008,
+					isMonthlySafetyCapError(error)
+						? monthlySafetyCapCloseReason
+						: includeUsedUpCloseReason,
+				)
 				return Response.json(
 					{
 						ok: false,
@@ -2348,7 +2354,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				return
 			}
 			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
+				this.closeAllSockets(
+					1008,
+					isMonthlySafetyCapError(error)
+						? monthlySafetyCapCloseReason
+						: includeUsedUpCloseReason,
+				)
 				return
 			}
 			if (!isAccountSuspendedError(error)) throw error

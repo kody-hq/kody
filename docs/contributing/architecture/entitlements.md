@@ -168,7 +168,8 @@ to Free.
   entry for a 10 s cooldown; then one half-open probe per isolate re-checks
   uncached. Threshold `PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT` (default 100).
   Refusals are HTTP `429` "Monthly include used up" or socket close
-  `include-used-up`. An unreadable deny entry checks before serving.
+  `include-used-up`; a monthly safety cap stop is `429` or socket close
+  `monthly-safety-cap`. An unreadable deny entry checks before serving.
 - Email caps and the job interval floor stay on the Pro include and do not scale
   with seats (nor do the monthly includes yet).
 

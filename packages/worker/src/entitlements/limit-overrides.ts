@@ -59,8 +59,10 @@ function toRecord(
 export const ceilingLimitOverrideReason = 'guest_account'
 
 /**
- * Unexpired overrides for one org. Keys this build does not know (rolled
- * back after a newer build added one) are ignored.
+ * Overrides in effect for one org at `now`: unexpired and not set after it,
+ * so a sweep of an ended month does not apply an override set since. Keys
+ * this build does not know (rolled back after a newer build added one) are
+ * ignored.
  */
 export async function readActiveOrgLimitOverrides(
 	db: D1Database,
@@ -70,9 +72,10 @@ export async function readActiveOrgLimitOverrides(
 	const rows = await db
 		.prepare(
 			`SELECT limit_key, limit_value, reason, expires_at FROM org_limit_overrides
-			 WHERE org_id = ? AND (expires_at IS NULL OR expires_at > ?)`,
+			 WHERE org_id = ? AND (expires_at IS NULL OR expires_at > ?)
+			   AND updated_at <= ?`,
 		)
-		.bind(orgId, now.toISOString())
+		.bind(orgId, now.toISOString(), now.toISOString())
 		.all<
 			Pick<
 				OrgLimitOverrideRow,

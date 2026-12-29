@@ -484,6 +484,27 @@ test('the first day of a month also records crossings for the month that just en
 	// The last hour of December lands in the rollups after midnight.
 	await setUsage(org, 'executes', 0.3)
 	const newYear = new Date('2027-01-01T00:10:00.000Z')
+	// An override set after the month ended does not rewrite that month.
+	await applyAdminOrgLimitOverrideChanges({
+		db: env.APP_DB,
+		audit: {
+			appDb: env.APP_DB,
+			db: env.APP_DB,
+			actorUserId: adminId,
+			actorUsername: 'caps-admin',
+			credentialKind: null,
+			credentialId: null,
+		},
+		target: { orgId: org.stableUserId },
+		changes: [
+			{
+				key: 'executes_safety_cap_per_month',
+				value: monthlySafetyCapPlanLimits[monthlySafetyCaps.executes.field] * 4,
+			},
+		],
+		reason: 'raised in the new month',
+		now: new Date('2027-01-01T00:05:00.000Z'),
+	})
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 
