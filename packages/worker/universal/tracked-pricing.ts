@@ -7,7 +7,7 @@ import { usageRollupMetric, type UsageEventType } from './usage-event-types.ts'
 
 // Apply markup once, at accrual. Deposits and subscription conversions are
 // already denominated in credits and never pass through this calculation.
-export const usageCreditMultiplier = 5
+const usageCreditMultiplier = 5
 export const nanosPerDollar = 1_000_000_000
 export const writeUsdPerMillion = 1
 
