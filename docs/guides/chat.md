@@ -80,9 +80,10 @@ personal. Collapse a section to keep just the current room, unread rooms and
 drafts in view. Only owners and admins see empty sections.
 
 Choose the **+** beside a section to create a room there. To move an existing
-room, drag it onto the section or open **Room settings → Overview**. Review
-**Sync permissions with this section** before saving. Anyone who gains access
-can read earlier messages. Direct messages stay outside sections.
+room, drag it onto the section or open **Room settings → Overview**. With **Sync
+permissions with this section** checked, expand a team or **Everyone in this
+workspace** to see what they can do before saving. Anyone who gains access can
+read earlier messages. Direct messages stay outside sections.
 
 In **Section settings → Permissions**, choose default access for everyone in the
 workspace or for specific teams. A synced room follows later changes to these

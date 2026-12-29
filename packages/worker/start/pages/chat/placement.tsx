@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import type { ChatSection, ChatAccessLevel } from '#universal/chat-sections.ts'
+import { chatPermissionDescriptions } from '#universal/chat-permissions.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { Checkbox } from '../../components/choice-controls.tsx'
+import { Disclosure } from '../../components/disclosure.tsx'
 import { Field } from '../../components/field.tsx'
 import { Select } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -24,24 +29,40 @@ export function SectionAudience({
 	section: ChatSection
 	teamNames?: Record<string, string>
 }) {
-	if (!section.rules) return null
+	if (!section.rules?.length) return null
 	return (
 		<Stack gap="xs">
-			{section.rules.map(({ teamId, access }) => (
-				<Inline
-					key={teamId ?? 'everyone'}
-					justify="between"
-					gap="xs"
-					css={{ ...muted, overflowWrap: 'anywhere' }}
-				>
-					<bdi>
-						{teamId
-							? (teamNames?.[teamId] ?? 'Unavailable team')
-							: 'Everyone in this workspace'}
-					</bdi>
-					<strong>{accessLabel(access)}</strong>
-				</Inline>
-			))}
+			{section.rules.map(({ teamId, access }) => {
+				const permissions =
+					typeof access === 'string'
+						? permissionsForGrantPreset('chat', access)
+						: access
+				return (
+					<Disclosure
+						key={teamId ?? 'everyone'}
+						tone="muted"
+						css={{ overflowWrap: 'anywhere', '& > summary': { width: '100%' } }}
+						summary={
+							<Inline as="span" justify="between" gap="xs" css={{ flex: 1 }}>
+								<bdi>
+									{teamId
+										? (teamNames?.[teamId] ?? 'Unavailable team')
+										: 'Everyone in this workspace'}
+								</bdi>
+								<strong>{accessLabel(access)}</strong>
+							</Inline>
+						}
+					>
+						<ul css={{ ...muted, paddingInlineStart: spacing.lg }}>
+							{chatRoomPermissions
+								.filter((action) => permissions.includes(action))
+								.map((action) => (
+									<li key={action}>{chatPermissionDescriptions[action]}</li>
+								))}
+						</ul>
+					</Disclosure>
+				)
+			})}
 		</Stack>
 	)
 }

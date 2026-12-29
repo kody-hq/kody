@@ -1655,9 +1655,10 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	await dialog.getByLabel('Section name').fill('Engineering')
 	await dialogButton('Permissions').click()
 	await dialog.getByLabel('Add a default').selectOption({ label: 'Editors' })
-	await dialog
-		.getByRole('combobox', { name: 'Access for Editors' })
-		.selectOption('contribute')
+	const editors = dialog.getByRole('combobox', { name: 'Access for Editors' })
+	await editors.selectOption('contribute')
+	await editors.selectOption('custom')
+	await dialog.getByLabel('React with emoji.').uncheck()
 	await dialog
 		.getByLabel('Default access for new invitations')
 		.selectOption('read')
@@ -1700,6 +1701,15 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 		.locator('[data-conversation]')
 		.filter({ hasText: 'Design reviews' })
 	await expect(row).toHaveAttribute('aria-current', 'page')
+	await row.dragTo(headings.nth(1))
+	await expect(dialog).toContainText('Move to Engineering?')
+	const audience = dialog.locator('summary').filter({ hasText: 'Editors' })
+	await expect(audience).toContainText('Custom')
+	await audience.press('Enter')
+	await expect(dialog.getByText('Post top-level messages.')).toBeVisible()
+	await expect(dialog).not.toContainText('React with emoji.')
+	await expect(dialog).not.toContainText('Delete a room.')
+	await dialogButton('Cancel').click()
 	await row.dragTo(headings.last())
 	await expect(dialog).toContainText('Move to Design?')
 	await dialogButton('Move room').click()
@@ -1815,6 +1825,9 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 			.click()
 		await expect(member.getByRole('dialog')).toContainText(
 			'Post top-level messages.',
+		)
+		await expect(member.getByRole('dialog')).not.toContainText(
+			'React with emoji.',
 		)
 		await expect(member.getByRole('dialog')).not.toContainText('Delete a room.')
 		await waitForAnimationsToSettle(member)
