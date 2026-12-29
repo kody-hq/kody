@@ -49,6 +49,7 @@ export function SiteFooter(props: SiteFooterProps) {
 					<SiteLink href="/discord">Discord</SiteLink>
 					<SiteLink href="/docs">Docs</SiteLink>
 					<SiteLink href="/use-cases">Use cases</SiteLink>
+					<SiteLink href="/partners">Partners</SiteLink>
 					<SiteLink href="/pricing">Pricing</SiteLink>
 					<SiteLink href="/faq">FAQ</SiteLink>
 					<SiteLink href="/about">About</SiteLink>

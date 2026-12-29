@@ -591,6 +591,8 @@ const routeDocumentHeads = {
 		),
 		description: publicOgPages['internal-tools'].ogDescription,
 	},
+	partners: publicPageHead('partners', 'Become a Kody Partner'),
+	adminPartners: titleOnly('Kody Partners'),
 	pricing: publicPageHead('pricing', 'Pricing'),
 	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
 	faq: publicPageHead('faq', 'FAQ'),

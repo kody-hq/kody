@@ -7,6 +7,7 @@ const pageNavigationItems = [
 	'codemods',
 	'collaborators',
 	'community-reports',
+	'partners',
 	'connected-apps',
 	'connections',
 	'chat',
