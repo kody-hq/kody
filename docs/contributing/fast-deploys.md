@@ -8,10 +8,11 @@ started cold. Keep the approval rules in
 
 ## While the change is under review
 
-Run `pnpm run validate` while editing. Keep local-only work local. Once a push
-is authorized, start review and GitHub checks together as soon as the change
-settles. Keep related edits in one reviewable PR when practical. Never hold a
-requested ship to fill a batch.
+Run [focused checks](./setup/checks.md) while editing. Keep local-only work
+local. Once authorized, push a reviewable change so CI and review can run
+together. Follow [ship-pr](../../.agents/skills/ship-pr/SKILL.md) for approvals.
+Leave full validation to CI. Skip preparation for jobs already running. Never
+hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
@@ -86,8 +87,10 @@ event time after a restart. Record failures too.
 
 On each GitHub update, sync and continue the existing run. A ready result
 requires the exact projected tree, trusted CI run and archive, current reviews,
-migration prefixes and no freeze. For high risk the fast path requires Kent's
-approval of the exact head.
+migration prefixes and no freeze. For high risk, either Tanner or Kent can
+approve the exact head. One approval is enough. For an explicit ship
+instruction, follow [ship-pr](../../.agents/skills/ship-pr/SKILL.md) and pass
+the original `--approved-head` SHA to both readiness and reservation checks.
 
 If GitHub never assigns a Mac runner, it marks the host commands job cancelled.
 The Mac fallback and Validate must both pass on the same run that stamped the

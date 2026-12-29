@@ -29,11 +29,9 @@ Use `pnpm run dev` instead of `dev:ensure` for an interactive session. More:
 
 ## Verify a change
 
-```bash
-pnpm run validate
-```
-
-The single authoritative gate: format, lint, typecheck, unit, Playwright and MCP
+Run [focused local checks](./setup/checks.md) for the changed behavior and keep
+hooks enabled. CI runs full validation. To reproduce the full gate locally, use
+`pnpm run validate`. It covers format, lint, typecheck, unit, Playwright and MCP
 E2E, dry-run builds of every worker, structure checks (`docs:check`,
 `deps:check`, `knip`, ratchets), `audit:prod`, then `worker-startup-time:check`.
 Machines with at most 8 cores or under 48 GiB RAM run legs one at a time. CI

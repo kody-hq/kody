@@ -3,6 +3,27 @@
 Husky hooks, `pnpm run validate`, and the test commands that gate commits and
 pushes. See the [setup index](./index.md) for the other setup pages.
 
+## Local checks
+
+Run the smallest set that exercises the change, including regression tests and
+any required UI or manual checks. Keep hooks enabled. Let CI run the full suite.
+Run the root `pnpm run validate` locally only on explicit request or when
+diagnosing a failure that needs the full suite. Report what remains unverified
+if CI is unavailable.
+
+Use separate worktrees for concurrent runs. Choose an unused `PLAYWRIGHT_PORT`
+per browser server. Playwright uses it to select D1 state. Leave
+`PLAYWRIGHT_BASE_URL` unset unless deliberately testing your own server. The E2E
+server keeps its Cloudflare registry alongside that port's state. If you set
+`CLOUDFLARE_DEV_REGISTRY_PATH` yourself or start Cloudflare processes outside
+that server, use an absolute directory unique to the run. Share it only between
+processes that need to discover each other.
+
+Keep reports and logs in the worktree. Clean up only your own processes and
+temporary files after they stop. Never clear shared state to fix a collision.
+
+## Git hooks and full validation
+
 - `git commit` runs lint-staged: `oxlint --fix` on staged JavaScript/TypeScript,
   then `oxfmt` on staged code, JSON, Markdown, CSS and YAML (including
   workflows). For non-docs changes, `node tools/git-hook-checks.ts pre-commit`
@@ -78,24 +99,23 @@ pushes. See the [setup index](./index.md) for the other setup pages.
 - Push-time hooks intentionally stop short of `pnpm run validate`; Playwright
   E2E, MCP E2E, and repo-wide format checks remain explicit checks because they
   are heavier than the push gate.
-- `pnpm run validate` is the single authoritative local gate. It is read-only.
-  `prevalidate` runs `install:check`, then builds the worker-bundler and
-  guide-catalog modules, so a snapshot whose `node_modules` lags
-  `pnpm-lock.yaml` fails with `run pnpm install --frozen-lockfile` instead of
-  type/bundle errors, and validate sees current generated catalog sources. The
-  check list lives in `tools/validate-gate.ts` and `tools/run-validate.ts` runs
-  it. Sibling checks are not aborted on the first failure. Suite legs
-  (typecheck, node unit, workers unit, Playwright, MCP) are sized like a
-  dedicated CI job. On a machine with at most 8 cores, or with less than 48 GiB
-  of RAM, the gate runs one suite leg and one build leg (worker dry-runs, knip)
-  at a time. Starting all of them together exhausts a 4-core 16GB VM (#3147).
-  Larger machines run independent checks together. The MCP and production
-  startup builds share Vite's project lock, so they run one at a time on every
-  machine. They share the suite slot on smaller machines.
-  `worker-startup-time:check` reuses the checked production bundle after the
-  other checks finish, keeping CPU measurements free of build contention (#2475,
-  #2759). The unit-test and Playwright legs set `CI=1` so timeouts, worker
-  limits, and Nx cache hashes match GitHub Actions.
+- `pnpm run validate` runs the full gate locally. It is read-only. `prevalidate`
+  runs `install:check`, then builds the worker-bundler and guide-catalog
+  modules, so a snapshot whose `node_modules` lags `pnpm-lock.yaml` fails with
+  `run pnpm install --frozen-lockfile` instead of type/bundle errors, and
+  validate sees current generated catalog sources. The check list lives in
+  `tools/validate-gate.ts` and `tools/run-validate.ts` runs it. Sibling checks
+  are not aborted on the first failure. Suite legs (typecheck, node unit,
+  workers unit, Playwright, MCP) are sized like a dedicated CI job. On a machine
+  with at most 8 cores, or with less than 48 GiB of RAM, the gate runs one suite
+  leg and one build leg (worker dry-runs, knip) at a time. Starting all of them
+  together exhausts a 4-core 16GB VM (#3147). Larger machines run independent
+  checks together. The MCP and production startup builds share Vite's project
+  lock, so they run one at a time on every machine. They share the suite slot on
+  smaller machines. `worker-startup-time:check` reuses the checked production
+  bundle after the other checks finish, keeping CPU measurements free of build
+  contention (#2475, #2759). The unit-test and Playwright legs set `CI=1` so
+  timeouts, worker limits, and Nx cache hashes match GitHub Actions.
 - GitHub Actions requires one `✅ Validate` verdict. To limit demand on free
   runners, lint, typecheck and MCP share a job, and the Linux CLI job covers
   desktop, host commands and any required dev-runtime tests. Windows CLI and

@@ -365,6 +365,40 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 		).toBeTruthy()
 })
 
+test.each(['kentcdodds', 'TannerLinsley'])(
+	'one founder can approve the current head: %s',
+	(login) => {
+		const pr = { ...approvedPull(), reviews: [], reviewDecision: '' }
+		const approve = {
+			author: { login },
+			state: 'APPROVED',
+			commit: { oid: head },
+		}
+		const check = (reviews: Array<typeof approve>) =>
+			reviewState({ ...pr, reviews }, { head, base }, true)
+		expect(check([approve])).toBeNull()
+		expect(check([approve, { ...approve, state: 'DISMISSED' }])).toBeTruthy()
+		expect(check([{ ...approve, commit: { oid: base } }])).toBeTruthy()
+		expect(check([{ ...approve, author: { login: 'other' } }])).toBeTruthy()
+		const direct = (
+			approval: { login: string; head: string },
+			reviewDecision = '',
+		) =>
+			reviewState(
+				{ ...pr, reviewDecision },
+				{ head, base },
+				true,
+				undefined,
+				approval,
+			)
+		expect(direct({ login, head })).toBeNull()
+		expect(direct({ login, head: base })).toBeTruthy()
+		expect(direct({ login: 'other', head })).toBeTruthy()
+		expect(direct({ login, head }, 'REVIEW_REQUIRED')).toBeTruthy()
+		expect(direct({ login, head }, 'CHANGES_REQUESTED')).toBeTruthy()
+	},
+)
+
 test('only a successful Mac fallback and gate on the stamped run cover an abandoned job', () => {
 	const run = `https://github.com/${repository}/actions/runs/42`
 	const job = (name: string, id: number, conclusion = 'SUCCESS') => ({

@@ -18,7 +18,7 @@ Prefer [local control-kody](../control-kody/SKILL.md). When you need a PR
 preview,
 [request it first](../../../docs/contributing/setup/preview-deploys.md#request-a-pr-preview).
 Use the CLI's discovery and seed flow, not PR-comment scraping, preview-targeted
-local E2E, or raw D1 writes. Keep `pnpm run validate`.
+local E2E, or raw D1 writes. Keep focused local checks and CI validation.
 
 ## Data and accounts
 

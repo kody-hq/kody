@@ -7,6 +7,34 @@ description: >
   to be shepherded to done.
 ---
 
+## Local checks and review
+
+Run [focused checks](../../../docs/contributing/setup/checks.md) in isolation.
+Keep hooks enabled. Push a reviewable change as soon as authorized so CI and
+review run together. Leave full validation to CI. Reuse checks in progress.
+Reproduce failures narrowly and rerun only affected jobs when possible. Group
+related fixes and leave unrelated improvements for separate work.
+
+Check required reviews, approvals and pending requests when the PR is ready. For
+high risk, either Tanner Linsley or Kent C. Dodds can approve the current head.
+One is enough, including on their own PR. Accept a GitHub approval or a direct
+instruction from either founder to ship this revision. A request to implement,
+an authenticated account alone or silence does not grant approval.
+
+For a direct instruction, record the PR and full head SHA at approval time. When
+GitHub CLI is signed in as that founder, add `--approved-head "$approved_sha"`
+to both `ready` and `reserve`. Never refresh that value after a push without
+fresh approval. Honor withdrawals. Always respect GitHub review requirements and
+unresolved change requests.
+
+If approval is missing, tell the requester immediately and link the PR. Only
+send a review request when explicitly authorized and still needed. Check for
+existing requests first. Once authorized, reserve and merge as soon as the
+required checks and reviews pass and valid feedback is handled. Do not wait for
+duplicate validation or a second go-ahead.
+
+## Shipping commands
+
 [Prepare checks](../../../docs/contributing/fast-deploys.md) while the change is
 under review. Keep local-only work local. On an authorized PR, use one request
 ID across restarts. In the examples, set `pr`, `risk` and `id` to the PR number,
@@ -109,7 +137,7 @@ summaries to Discord.
 - **Risk:** pick `low`, `medium`, or `high` yourself. High means auth, secrets,
   billing, data migrations, destructive changes, or anything hard to undo.
 - **Merge:** auto-merge low and medium once CI is green and valid reviewer
-  feedback is handled. High waits for Kent unless he explicitly said to merge.
+  feedback is handled. High requires approval from either founder as above.
 - **Migrations:** right before merging a PR that adds files under
   `packages/worker/migrations/`, run
   `git fetch origin main && node tools/check-migration-prefix-against-main.ts`.

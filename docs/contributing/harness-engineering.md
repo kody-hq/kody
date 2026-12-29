@@ -26,8 +26,7 @@ Run this loop for features, fixes, and refactors:
 4. Capture what was learned in docs, tests, or tooling.
 5. Promote repeated guidance into mechanical enforcement.
 
-For this repo, the default evaluation step is `pnpm run validate` (read-only;
-use `pnpm run validate:fix` when you want mutating auto-fixes applied).
+Use [focused checks](./setup/checks.md) locally. CI runs full validation.
 
 ## Promote learning into enforcement
 
