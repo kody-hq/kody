@@ -143,12 +143,10 @@ Usage:
   installs the verified new version, and relaunches once runs and background
   commands finish. \`kody daemon auto-update off\` turns it off on this machine.
 
-  kody context, chain, and daemon need execution contexts, an experiment.
-  Turn it on at https://kody.codes/account/experiments (guide:
-  https://kody.codes/docs/execution-contexts).
+  Execution contexts guide: https://kody.codes/docs/execution-contexts.
 
   Profiles (scoped identities for your agents and sub-agents) are an
-  experiment too: turn it on at https://kody.codes/account/experiments, then
+  experiment: turn it on at https://kody.codes/account/experiments, then
   \`kody execute\` a module that calls \`profileCreate\`, \`profileList\`, or
   \`profileRevoke\`, and share a package with one through
   \`packageCollaboratorSet\` with \`profile_id\` (guide:
@@ -369,12 +367,12 @@ ${orgBlock}
              package stay unavailable locally (no package secret authority).
 
   --remote   Run via Kody using your default chain, or Kody cloud if no chain
-             is configured or execution contexts are disabled. Routing flags
+             is configured. Routing flags
              (--context, --chain, --fallback, --requires) also opt into remote
              execution. Mock runs cannot use --remote or routing flags.
   --context <id|name>
              Run on one execution context (no fallback unless
-             \`--fallback chain\`). Behind the execution-contexts flag.
+             \`--fallback chain\`).
   --requires fs,lan
              Skip targets that lack local files (fs) or the local network
              (lan); Kody cloud never satisfies either.
@@ -509,6 +507,9 @@ ${orgBlock}
              the run. Build Git-ignored \`kody.app.assets\` before checking.
              Check sends their paths, sizes and SHA-256 hashes. Publish
              uploads the files and verifies the pushed commit.
+             \`--build local\` builds the publish targets locally with the
+             publish-offload builder and runs the online publish checks while
+             skipping the cloud artifact rebuild (matching \`package publish --build local\`).
              \`--offline\` skips the server checks and prints a warning.
              \`--debug\` prints the publish checks
              call to stderr: HTTP status, server error code, request id,

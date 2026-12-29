@@ -390,7 +390,8 @@ async function deletePublishedBundleArtifactRowIfStillStale(input: {
 						AND source.id = published_bundle_artifacts.source_id
 						AND published_bundle_artifacts.published_commit IN (
 							source.published_commit,
-							source.serving_commit
+							source.serving_commit,
+							source.previous_serving_commit
 						)
 				)
 				AND NOT EXISTS (
@@ -503,7 +504,8 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 					AND source.id = artifact.source_id
 					AND artifact.published_commit IN (
 						source.published_commit,
-						source.serving_commit
+						source.serving_commit,
+						source.previous_serving_commit
 					)
 			)
 			AND NOT EXISTS (
@@ -567,8 +569,8 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			})
 		}
 	}
-	// A pruned row already satisfied the safety conditions (commit neither
-	// published nor serving for any entity_sources row, not pinned by an active community listing, no
+	// A pruned row already satisfied the safety conditions (commit not
+	// published, serving, or previously serving for any entity_sources row, not pinned by an active community listing, no
 	// active repo session), so the source snapshot KV keys for that commit are
 	// stale too.
 	for (const pair of prunedSnapshotPairs.values()) {

@@ -1,3 +1,4 @@
+import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
@@ -299,13 +300,13 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 	}
 
 	protected async findVisitorGrant(visitor: RuntimePackageAppVisitor) {
-		const { orgSlug, kodyId } = this.ctx.props
+		const { orgSlug, kodyId, appId } = this.ctx.props
 		if (!orgSlug) return null
 		return await findLivePackageAppOauthGrant({
 			db: this.env.APP_DB,
 			personId: visitor.userId,
 			orgUsername: orgSlug.toLowerCase(),
-			kodyId,
+			kodyId: buildPackageAppAuthSlug({ kodyId, appId }),
 		})
 	}
 

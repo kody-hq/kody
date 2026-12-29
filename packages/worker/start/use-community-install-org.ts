@@ -58,19 +58,17 @@ export function useCommunityInstallOrg(
 	const match = requested
 		? owners.find((owner) => owner.slug.toLowerCase() === requested)
 		: undefined
-	// Until the options load, trust the URL; the server authorizes it anyway.
-	const org = query.data
-		? match && !match.personal
-			? match.slug
-			: null
-		: requested
+	// A browser may be signed into a different account from the app that
+	// opened the link. Keep an unavailable slug until the user picks another.
+	const org = match ? (match.personal ? null : match.slug) : requested
 	const pickerState = {
 		org,
 		loadOwners,
 		pickerPending: query.isPending,
 		pickerError: query.isError,
 	}
-	if (owners.length < 2) return { ...pickerState, picker: null }
+	if (!owners.length || (owners.length === 1 && (!requested || match)))
+		return { ...pickerState, picker: null }
 	return {
 		...pickerState,
 		picker: {

@@ -1,4 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test } from 'vitest'
+import { parse } from 'yaml'
 import { checkWorkflowSource } from './check-workflow-refs.ts'
 
 test('checks shared conditions and steps in the job using them', () => {
@@ -68,4 +71,44 @@ test.each([
 		`jobs:\n  check:\n    ${body}\n`,
 	)
 	expect(errors.length).toBeGreaterThan(0)
+})
+
+const pnpmSetupActions = [
+	'pnpm/action-setup',
+	'./.github/actions/pnpm-install',
+	'./.github/actions/setup-validate',
+	'./.github/actions/host-commands',
+	'./.github/actions/cli-windows',
+]
+
+test('every workflow job that runs pnpm sets up pnpm first', () => {
+	const workflowsDir = path.resolve(import.meta.dirname, '../.github/workflows')
+	const missing: Array<string> = []
+	for (const file of readdirSync(workflowsDir).filter((name) =>
+		name.endsWith('.yml'),
+	)) {
+		const doc = parse(readFileSync(path.join(workflowsDir, file), 'utf8')) as {
+			jobs?: Record<
+				string,
+				{ steps?: Array<{ name?: string; uses?: string; run?: string }> }
+			>
+		}
+		for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+			let hasPnpmSetup = false
+			for (const step of job.steps ?? []) {
+				const uses = step.uses ?? ''
+				if (pnpmSetupActions.some((action) => uses.includes(action))) {
+					hasPnpmSetup = true
+				}
+				const executableRun = (step.run ?? '')
+					.split('\n')
+					.filter((line) => !line.trimStart().startsWith('#'))
+					.join('\n')
+				if (/\bpnpm\b/.test(executableRun) && !hasPnpmSetup) {
+					missing.push(`${file} -> ${jobName} -> ${step.name ?? '(unnamed)'}`)
+				}
+			}
+		}
+	}
+	expect(missing).toEqual([])
 })

@@ -10,7 +10,20 @@ export function createMemoryKvNamespace(initial?: Record<string, string>) {
 	)
 	const defaultListLimit = 1000
 	const namespace = {
-		async get(key: string, options?: string | { type?: string }) {
+		async get(
+			key: string | Array<string>,
+			options?: string | { type?: string },
+		): Promise<unknown> {
+			// A bulk read: one call, a Map with null for each key not stored.
+			if (Array.isArray(key)) {
+				return new Map(
+					await Promise.all(
+						key.map(
+							async (one) => [one, await namespace.get(one, options)] as const,
+						),
+					),
+				)
+			}
 			const raw = store.get(key)
 			if (raw === undefined) return null
 			const type = typeof options === 'string' ? options : options?.type

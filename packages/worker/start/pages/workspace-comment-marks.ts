@@ -132,10 +132,37 @@ export function workspaceCommentMarks(
 		addProseMirrorPlugins() {
 			return [
 				new Plugin({
+					state: {
+						init: () => null,
+						// Carry the marks across each edit: see `decorations` for when
+						// they are used instead of a fresh decode.
+						apply(transaction) {
+							if (transaction.docChanged && cached?.doc === transaction.before)
+								cached = {
+									...cached,
+									doc: transaction.doc,
+									set: cached.set.map(transaction.mapping, transaction.doc),
+								}
+							return null
+						},
+					},
 					props: {
 						decorations(state) {
 							const positions = pageEditorPositions(state)
 							const data = current()
+							// A local edit reaches the shared Page only after the editor
+							// draws it, so positions decoded now would be one edit behind
+							// and the highlight would sit a character off its words.
+							if (
+								cached &&
+								positions &&
+								cached.doc === state.doc &&
+								cached.threads === data.threads &&
+								cached.activeThreadId === data.activeThreadId &&
+								cached.draftAnchor === data.draftAnchor &&
+								!positions.current(state.doc)
+							)
+								return cached.set
 							// Selection-only updates reuse the marks; they depend on the
 							// document, the shared positions and the discussions alone.
 							if (

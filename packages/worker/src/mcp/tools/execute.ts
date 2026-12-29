@@ -27,7 +27,6 @@ import {
 	formatComputeIncludeHeadsUp,
 } from '#mcp/compute-include-heads-up.ts'
 import { orgResourcePath, orgUsagePath } from '#universal/org-pages.ts'
-import { executionContextsFlagKey } from '#worker/execution-contexts/flag.ts'
 import {
 	type ExecuteRoutingArgs,
 	executeRoutingInputFields,
@@ -172,6 +171,12 @@ import {
 	recordExecuteFailure,
 	type ExecuteStartEvidence,
 } from '#mcp/execute-failure.ts'
+import { kodyAppShellToolMeta } from '#mcp/app-shell/register.ts'
+import {
+	resolveKodyAppPayload,
+	splitKodyAppMarker,
+	withoutKodyAppMarker,
+} from '#mcp/app-shell/app-result.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -252,6 +257,12 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe("The module default export's return value (arbitrary JSON)."),
+	kodyApp: z
+		.unknown()
+		.optional()
+		.describe(
+			'App view for hosts that render MCP Apps: data, buttons, and actions for the Kody app shell. Present when the module returned __kodyApp.',
+		),
 	error: z
 		.string()
 		.optional()
@@ -351,12 +362,6 @@ const executeCodeFieldDescription =
 
 export async function registerExecuteTool(agent: McpRegistrationAgent) {
 	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-	const featureFlags = await resolveCallerFeatureFlags(
-		agent.getEnv(),
-		agent.getCallerContext(),
-	)
-	const executionContextsEnabled =
-		featureFlags[executionContextsFlagKey] === true
 	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
 		agent.getEnv(),
 		agent.getCallerContext(),
@@ -367,6 +372,8 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 			title: executeTool.title,
 			description: executeTool.description,
 			outputSchema: { ...executeToolOutputSchema, org: mcpWorkspaceField },
+			// Predeclares the one app shell every Kody app renders through.
+			_meta: kodyAppShellToolMeta,
 			...(icons ? { icons } : {}),
 			inputSchema: z.object({
 				org: mcpWorkspaceField,
@@ -398,7 +405,7 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 						'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
 					),
 				credentials: credentialCallMapSchema.optional(),
-				...(executionContextsEnabled ? executeRoutingInputFields : {}),
+				...executeRoutingInputFields,
 			}),
 			annotations: executeTool.annotations,
 		},
@@ -848,9 +855,8 @@ async function runExecuteToolCallUnobserved(input: {
 		}
 
 		// Re-read caller flags per call so a kill-switch applies on the
-		// next call even when the tool was registered earlier. Plan lookup overlaps that read. The daily counter is spent
-		// only after the read succeeds — an evaluation failure is
-		// fail-closed and must not consume quota.
+		// next call even when the tool was registered earlier. Plan lookup overlaps
+		// that read. An evaluation failure must not consume quota.
 		const liveFlagsPromise = resolveCallerFeatureFlags(env, callerContext)
 		const entitlementPrefetch =
 			callerContext.user?.userId && storageOwnerId
@@ -863,7 +869,7 @@ async function runExecuteToolCallUnobserved(input: {
 						() => {},
 					)
 				: null
-		const liveFlags = await liveFlagsPromise
+		await liveFlagsPromise
 		const flagFailure = await callerFeatureFlagEvaluationFailure(
 			env,
 			callerContext,
@@ -923,7 +929,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// Runs on an execution context never count toward hosted quota, so
 		// when routing is possible admission waits until routing picks cloud.
 		const deferAdmission =
-			Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
+			Boolean(claimWorkerDay) && Boolean(callerContext.request?.actor)
 		const startAdmission = async () => {
 			if (!claimWorkerDay || !storageOwnerId) return null
 			input.executeTrace?.phase('admission')
@@ -1137,10 +1143,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 		}
 		const mayDispatchToContext =
-			!taskDispatch &&
-			liveFlags[executionContextsFlagKey] === true &&
-			callerContext.request?.actor &&
-			claimedRunHandle
+			!taskDispatch && callerContext.request?.actor && claimedRunHandle
 		if (mayDispatchToContext) startEvidence.started = null
 		input.executeTrace?.phase('route')
 		const routed = taskDispatch
@@ -1149,7 +1152,6 @@ async function runExecuteToolCallUnobserved(input: {
 					env,
 					callerContext,
 					args: input.args,
-					enabled: liveFlags[executionContextsFlagKey] === true,
 					runRecord: claimedRunHandle,
 					code: moduleCode,
 					params,
@@ -1227,10 +1229,32 @@ async function runExecuteToolCallUnobserved(input: {
 				callerContext,
 				ranOnContext.ranOnFields.ranOn,
 			)
+			// Same app view as a hosted run: `__kodyApp` in the module's return
+			// value becomes the app shell's payload. It is split before the
+			// result is limited, so a large view does not truncate the result,
+			// and never from a downstream MCP passthrough result.
+			const contextRaw = routed.result.structuredContent as
+				| Record<string, unknown>
+				| undefined
+			const { extractMcpPassthrough } =
+				await import('#worker/mcp/downstream-mcp-result.ts')
+			const contextAppSplit =
+				routed.result.isError || extractMcpPassthrough(contextRaw?.result)
+					? null
+					: splitKodyAppMarker(contextRaw?.result)
 			const boundedResult = limitExecutionContextRunResult(
-				routed.result,
+				contextAppSplit
+					? withoutKodyAppMarker(routed.result, contextAppSplit.rest)
+					: routed.result,
 				responseLimit ?? defaultExecutionResponseLimitBytes,
 			)
+			const contextApp = contextAppSplit
+				? await resolveKodyAppPayload({
+						env,
+						callerContext,
+						marker: contextAppSplit.marker,
+					})
+				: null
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
 					...(boundedResult.content as Array<ContentBlock>),
@@ -1238,6 +1262,10 @@ async function runExecuteToolCallUnobserved(input: {
 				]),
 				structuredContent: {
 					...boundedResult.structuredContent,
+					...(contextApp &&
+						('payload' in contextApp
+							? { kodyApp: contextApp.payload }
+							: { warnings: [contextApp.error] })),
 					conversationId: resolvedConversationId,
 					timing,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
@@ -1630,7 +1658,6 @@ async function runExecuteToolCallUnobserved(input: {
 			const durationMs = timing.durationMs
 			const cloudPinNotices: Array<string> = []
 			if (
-				liveFlags[executionContextsFlagKey] === true &&
 				input.args.context?.trim() === 'cloud' &&
 				!input.args.requires?.length &&
 				callerContext.request?.actor &&
@@ -1900,8 +1927,26 @@ async function runExecuteToolCallUnobserved(input: {
 				}
 			}
 
+			// A module that returns `__kodyApp` asks for UI: the marker leaves
+			// the model-visible result and becomes the app shell's payload.
+			const kodyAppSplit = passthrough
+				? null
+				: splitKodyAppMarker(result.result)
+			const kodyApp = kodyAppSplit
+				? await resolveKodyAppPayload({
+						env,
+						callerContext,
+						marker: kodyAppSplit.marker,
+					})
+				: null
+			const kodyAppFields =
+				kodyApp && 'payload' in kodyApp
+					? { kodyApp: kodyApp.payload }
+					: kodyApp
+						? { warnings: [...rawFetchHostNudges, kodyApp.error] }
+						: {}
 			const limitedResult = limitExecutionResultValue(
-				result.result,
+				kodyAppSplit ? kodyAppSplit.rest : result.result,
 				responseLimitBytes,
 			)
 			const markerOnlyPassthrough =
@@ -1959,6 +2004,7 @@ async function runExecuteToolCallUnobserved(input: {
 					...(rawFetchHostNudges.length > 0
 						? { warnings: rawFetchHostNudges }
 						: {}),
+					...kodyAppFields,
 					...buildMemoryStructuredContent(surfacedMemories),
 				},
 				isError,

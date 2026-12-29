@@ -1,7 +1,14 @@
 import { grantTableForResource } from '#worker/repos/grants.ts'
 import type { OrgResourceType } from '@kody-internal/shared/org-permissions.ts'
-import { type GrantResourceType, upsertGrant } from './access-writes.ts'
-import { grantProfileCreatorAccess } from '#worker/profiles/creator-grants.ts'
+import {
+	type GrantResourceType,
+	planGrantUpsert,
+	upsertGrant,
+} from './access-writes.ts'
+import {
+	grantProfileCreatorAccess,
+	planProfileCreatorGrants,
+} from '#worker/profiles/creator-grants.ts'
 import { orgAuditWriterForPerson, type OrgAuditWriter } from './org-audit.ts'
 
 export type CreatedResource = {
@@ -76,7 +83,7 @@ async function grantPersonCreatorAccess(input: {
 		orgId: input.orgId,
 		userId: creatorUserId,
 	})
-	if (role == null || role === 'owner' || role === 'admin') {
+	if (!needsPersonCreatorGrant(role)) {
 		return { granted: 0 }
 	}
 	const audit =
@@ -114,6 +121,68 @@ async function grantPersonCreatorAccess(input: {
 		}
 	}
 	return { granted }
+}
+
+function needsPersonCreatorGrant(role: string | null) {
+	return role != null && role !== 'owner' && role !== 'admin'
+}
+
+/** Only for a fresh resource ID allocated for an insert in the same D1 batch. */
+export async function planNewResourceCreatorAccess(input: {
+	db: D1Database
+	orgId: string
+	resource: CreatedResource
+	creatorUserId: string
+	creatorProfileId?: string | null
+}) {
+	const { db, orgId, resource, creatorUserId, creatorProfileId } = input
+	const role = await findMemberRole(db, { orgId, userId: creatorUserId })
+	const profile = creatorProfileId
+		? await planProfileCreatorGrants({
+				db,
+				orgId,
+				profileId: creatorProfileId,
+				createdByUserId: creatorUserId,
+				resources: [resource],
+				neverRegrant: true,
+			})
+		: []
+	const person = !needsPersonCreatorGrant(role)
+		? null
+		: await planGrantUpsert({
+				db,
+				orgId,
+				...resource,
+				subject: { type: 'user', id: creatorUserId },
+				preset: 'manage',
+				permissions: null,
+				createdByUserId: creatorUserId,
+				origin: 'created',
+			})
+	if (person && person.event.action !== 'grant.created')
+		throw new Error('A new resource cannot already have a creator grant.')
+	return {
+		event: person?.event,
+		statements: [
+			// The immediately preceding guarded creation audit must have been
+			// inserted. Abort this whole transaction on a stale create or role.
+			db
+				.prepare(
+					`SELECT CASE WHEN changes() = 1 AND (
+					SELECT role FROM org_memberships
+					WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL
+				) IS ? THEN 1 ELSE json(?) END`,
+				)
+				.bind(
+					orgId,
+					creatorUserId,
+					role,
+					'creator grant requires a fresh resource',
+				),
+			...profile.flat(),
+			...(person?.statements ?? []),
+		],
+	}
 }
 
 export async function findMemberRole(

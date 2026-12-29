@@ -242,7 +242,10 @@ function createMcpProxy(
 		entries,
 		entityLabel: 'MCP server',
 		callTool,
-	}) as Record<string, Record<string, (args: unknown) => Promise<unknown>>>
+	}) as Record<
+		string,
+		Record<string, Record<string, (args: unknown) => Promise<unknown>>>
+	>
 }
 
 test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capability errors clearly', async () => {
@@ -259,7 +262,9 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 		},
 	)
 
-	await expect(mcp['home']?.set_pin?.({ pin: '1234' })).resolves.toEqual({
+	await expect(
+		mcp['home']?.$tools?.set_pin?.({ pin: '1234' }),
+	).resolves.toEqual({
 		ok: true,
 	})
 	expect(calls).toEqual([
@@ -273,19 +278,21 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 	// A tool the saved list does not have goes to Kody, which asks the server
 	// for its current tools once before calling it or saying it is unknown.
 	calls.length = 0
-	await expect(mcp['home']?.new_tool?.({ volume: 3 })).resolves.toEqual({
-		ok: true,
-	})
+	await expect(mcp['home']?.$tools?.new_tool?.({ volume: 3 })).resolves.toEqual(
+		{
+			ok: true,
+		},
+	)
 	expect(calls).toEqual([
 		{
 			dispatchName: 'mcpUnlistedToolCall',
 			args: { server: 'home', tool: 'new_tool', args: { volume: 3 } },
 		},
 	])
-	expect(() => mcp['lights']?.set_pin).toThrow(notConnected('lights'))
+	expect(() => mcp['lights']?.$tools?.set_pin).toThrow(notConnected('lights'))
 	// A connected server with no saved tools yet is asked for its first tool.
 	calls.length = 0
-	await mcp['fresh']?.first_tool?.({})
+	await mcp['fresh']?.$tools?.first_tool?.({})
 	expect(calls).toEqual([
 		{
 			dispatchName: 'mcpUnlistedToolCall',
@@ -297,10 +304,23 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 	expect(Object.keys(mcp).sort()).toEqual(['fresh', 'home', 'lights'])
 	const { home } = mcp
 	if (!home) throw new Error('Expected home MCP server proxy')
-	await expect(home.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
-	expect(Object.keys(home)).toEqual(['set_pin'])
-	const { missing_tool } = home
+	const tools = home.$tools as Record<string, (args?: unknown) => unknown>
+	await expect(tools.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
+	expect(Object.keys(tools)).toEqual(['set_pin'])
+	const { missing_tool } = tools
 	expect(typeof missing_tool).toBe('function')
+	expect(Object.keys(home)).toEqual([
+		'$tools',
+		'$prompts',
+		'$resources',
+		'$changes',
+		'$tasks',
+		'$events',
+		'set_pin',
+	])
+	// The direct call still works until saved packages use $tools.
+	const direct = home as unknown as Record<string, (args?: unknown) => unknown>
+	await expect(direct.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
 
 	// Disconnected servers still enumerate advertised tools but never dispatch.
 	const disconnected = createMcpProxy(
@@ -309,7 +329,9 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 			throw new Error('disconnected servers must not dispatch')
 		},
 	)
-	const disconnectedHome = disconnected.home
+	const disconnectedHome = disconnected.home?.$tools as
+		| Record<string, (args?: unknown) => unknown>
+		| undefined
 	if (!disconnectedHome) throw new Error('Expected home MCP server proxy')
 	expect(Object.keys(disconnectedHome)).toEqual(['sonos_list_players'])
 	expect(Object.entries(disconnectedHome).map(([name]) => name)).toEqual([
@@ -404,13 +426,16 @@ test('generated kody provider source wires mcp proxy dispatch', async () => {
 				],
 			},
 		) as {
-			mcp: Record<string, Record<string, (args?: unknown) => Promise<unknown>>>
+			mcp: Record<
+				string,
+				Record<string, Record<string, (args?: unknown) => Promise<unknown>>>
+			>
 			[key: string]: unknown
 		}
 
-		await expect(kody.mcp['home']?.set_pin?.({ pin: '1234' })).resolves.toEqual(
-			{ ok: true },
-		)
+		await expect(
+			kody.mcp['home']?.$tools?.set_pin?.({ pin: '1234' }),
+		).resolves.toEqual({ ok: true })
 		// GHSA-5fv3: a planted Symbol.for getter is ignored; generic
 		// dispatch carries no authority field (the host binds identity).
 		expect(calls).toEqual([
@@ -421,7 +446,7 @@ test('generated kody provider source wires mcp proxy dispatch', async () => {
 		])
 		calls.length = 0
 		await expect(
-			kody.mcp['home']?.set_pin?.({
+			kody.mcp['home']?.$tools?.set_pin?.({
 				pin: '1',
 				__kodySecretAuthorityPackageId: 'pkg-forged',
 			}),
@@ -430,7 +455,9 @@ test('generated kody provider source wires mcp proxy dispatch', async () => {
 			{ name: 'mcphomeset_pin', argsJson: JSON.stringify({ pin: '1' }) },
 		])
 		calls.length = 0
-		await expect(kody.mcp['home']?.set_pin?.()).resolves.toEqual({ ok: true })
+		await expect(kody.mcp['home']?.$tools?.set_pin?.()).resolves.toEqual({
+			ok: true,
+		})
 		expect(calls).toEqual([
 			{ name: 'mcphomeset_pin', argsJson: JSON.stringify({}) },
 		])
@@ -440,7 +467,7 @@ test('generated kody provider source wires mcp proxy dispatch', async () => {
 		expect('mcp' in kody).toBe(true)
 		const { home } = kody.mcp
 		if (!home) throw new Error('Expected home MCP server proxy')
-		await expect(home.set_pin?.({ pin: '5678' })).resolves.toEqual({
+		await expect(home.$tools?.set_pin?.({ pin: '5678' })).resolves.toEqual({
 			ok: true,
 		})
 		expect(() => kody.mcp['missing']).toThrow(
@@ -1825,16 +1852,14 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 		),
 	).toMatchObject({
 		kind: 'package_build_limit',
-		nextStep: expect.stringContaining('https://kody.codes/account/experiments'),
+		nextStep: expect.stringContaining(
+			'package publish <package> --build local',
+		),
 		suggestedAction: {
 			type: 'publish_local_build',
 			command:
 				'npx -y @kodycodes/cli@latest package publish <package> --build local',
-			requires: [
-				'node>=22.19',
-				'kody_cli_signed_in',
-				'execution_contexts_experiment',
-			],
+			requires: ['node>=22.19', 'kody_cli_signed_in'],
 		},
 	})
 	const timeoutCases: Array<[string | Error, number | null]> = [

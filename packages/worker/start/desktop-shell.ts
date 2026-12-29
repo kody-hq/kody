@@ -116,7 +116,9 @@ export type DesktopShell = {
 		supportsCliLogin?: boolean
 	}
 	navigation: {
-		initialState?: DesktopNavigationState | null
+		initialState?:
+			| (DesktopNavigationState & { browserSections?: Array<string> })
+			| null
 		getState: () => Promise<DesktopNavigationState>
 		back: () => Promise<DesktopNavigationState>
 		forward: () => Promise<DesktopNavigationState>
@@ -126,6 +128,10 @@ export type DesktopShell = {
 		onChange: (callback: (state: DesktopNavigationState) => void) => () => void
 	}
 }
+export function desktopAlerts(): DesktopShell['alerts'] | undefined {
+	return typeof window === 'undefined' ? undefined : window.kodyDesktop?.alerts
+}
+
 declare global {
 	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Window {

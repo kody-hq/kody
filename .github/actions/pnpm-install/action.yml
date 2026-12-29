@@ -3,16 +3,21 @@ description: >-
   Installs the pnpm version root package.json pins in packageManager, restores
   the pnpm store from the Actions cache (keyed on pnpm-lock.yaml), and runs pnpm
   install --frozen-lockfile. pnpm links node_modules from the store, so a warm
-  store makes the install mostly linking. Run after actions/checkout and
+  store makes the install mostly linking. macOS skips the cache because
+  unpacking the store there is slow. Run after actions/checkout and
   actions/setup-node.
 
 inputs:
   cache:
     description: >-
-      Restore and save the pnpm store in the Actions cache. Skipped when
-      VALIDATE_NO_CACHE is true.
+      Restore and save the pnpm store in the Actions cache. Skipped on macOS and
+      when VALIDATE_NO_CACHE is true.
     required: false
     default: 'true'
+  production:
+    description: Keep the production store separate from validation jobs.
+    required: false
+    default: 'false'
   retry:
     description: >-
       Run pnpm install through tools/ci/pnpm-install-with-retry.ts so registry
@@ -33,16 +38,55 @@ runs:
       env:
         CACHE: ${{ inputs.cache }}
       run: |
-        if [ "$CACHE" = true ] && [ "${VALIDATE_NO_CACHE:-false}" != true ]; then
+        if [ "$CACHE" = true ] && [ "${VALIDATE_NO_CACHE:-false}" != true ] &&
+          [ "$RUNNER_OS" != macOS ]; then
           echo "cache=true" >> "$GITHUB_OUTPUT"
         else
           echo "cache=false" >> "$GITHUB_OUTPUT"
         fi
 
     - name: 📦 Setup pnpm
-      uses: pnpm/action-setup@v6.1.1
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        npm install --prefix pnpm-bootstrap --no-package-lock --no-audit --no-fund corepack@0.37.0
+        bin_dir="$PWD/pnpm-bootstrap/node_modules/.bin"
+        (cd "$GITHUB_WORKSPACE" && "$bin_dir/pnpm" --version)
+        node -p 'require("node:path").resolve("pnpm-bootstrap", "node_modules", ".bin")' >> "$GITHUB_PATH"
+        # The cache version includes the store path used by pnpm/action-setup.
+        echo "PNPM_HOME=$(node -p 'require("node:path").join(require("node:os").homedir(), "setup-pnpm", "node_modules", ".bin")')" >> "$GITHUB_ENV"
+
+    - name: Locate pnpm store
+      if: steps.mode.outputs.cache == 'true'
+      id: store
+      shell: bash
+      run: |
+        echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+
+    - name: Restore pnpm store
+      if: steps.mode.outputs.cache == 'true' && inputs.production != 'true'
+      id: restore
+      uses: actions/cache/restore@v5.0.3
       with:
-        cache: ${{ steps.mode.outputs.cache }}
+        path: ${{ steps.store.outputs.path }}
+        key:
+          pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-${{
+          hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-
+
+    # Deploys use a separate key and never fall back to a validation store.
+    - name: Restore production pnpm store
+      if: steps.mode.outputs.cache == 'true' && inputs.production == 'true'
+      id: restore-production
+      uses: actions/cache/restore@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key:
+          production-v1-pnpm-${{ runner.os }}-${{ runner.arch }}-${{
+          hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+          'patches/**') }}
 
     - name: 📥 pnpm install
       shell: bash
@@ -58,3 +102,21 @@ runs:
           # shellcheck disable=SC2086
           pnpm install --frozen-lockfile $ARGS
         fi
+
+    - name: Save pnpm store
+      if:
+        steps.restore.outputs.cache-primary-key != '' &&
+        steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    - name: Save production pnpm store
+      if:
+        steps.restore-production.outputs.cache-primary-key != '' &&
+        steps.restore-production.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ steps.restore-production.outputs.cache-primary-key }}

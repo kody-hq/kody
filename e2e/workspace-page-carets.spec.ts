@@ -66,3 +66,28 @@ test('remote carets follow selections and keyboard focus does not edit the page'
 	await page.keyboard.press('Tab')
 	await expect(caret).not.toBeFocused()
 })
+
+test('Enter in a page title moves the caret into the page', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser({
+		username: `title-${randomUUID().slice(0, 8)}`,
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto(`/@${user.username}/-/files`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
+	await page.getByRole('menuitem', { name: 'New page', exact: true }).click()
+	const title = page.getByRole('textbox', { name: 'Page title' })
+	await title.fill('Trip plan')
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await expect(editor).toHaveAttribute('contenteditable', 'true')
+	await title.press('Enter')
+	// Focus used to fall to the document, so the next words went nowhere.
+	await expect(editor).toBeFocused()
+	await page.keyboard.insertText('Book the flights')
+	await expect(editor).toContainText('Book the flights')
+	await expect(title).toHaveValue('Trip plan')
+})

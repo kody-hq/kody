@@ -18,7 +18,10 @@ function displayText(value, limit = 100) {
 
 function fallbackName(slug) {
 	return slug
-		.replace(/(?:^|-)([a-z0-9])/g, (_, initial) => ` ${initial.toUpperCase()}`)
+		.replace(
+			/(?:^|[-@])([a-z0-9])/g,
+			(_, initial) => ` ${initial.toUpperCase()}`,
+		)
 		.trim()
 }
 

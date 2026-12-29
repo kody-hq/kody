@@ -8,16 +8,10 @@ import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { resolvePersonId } from '#mcp/capabilities/access/shared.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
-import {
-	getOrgBySlug,
-	loadOrgBindingForSlug,
-	type OrgBinding,
-} from '#worker/orgs/repo.ts'
+import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { listGrantableProfiles } from '#worker/profiles/package-grants.ts'
 import type { AutomationExecutionSettingView } from '#universal/automation-execution.ts'
-import { executionContextsFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	type ExecutionChain,
 	type ExecutionChainEntry,
@@ -129,13 +123,6 @@ export async function loadExecutionContextsScope(input: {
 		personal: await isPersonalOrg(input.env.APP_DB, binding.org.id),
 		binding,
 	}
-}
-
-async function executionContextsCapabilitiesAvailable() {
-	const registry = await getStaticRegistry()
-	return Object.values(executionContextCapabilityNames).every(
-		(name) => name in registry.capabilityMap,
-	)
 }
 
 async function callCapability(
@@ -404,101 +391,79 @@ export async function loadExecutionContextsPageData(input: {
 	contextId: string | null
 	cursor: string | null
 }): Promise<ExecutionContextsPageData | { notFound: true }> {
-	const { env, user } = input
-	const pageOrgId =
-		input.orgBinding?.org.id ??
-		(await getOrgBySlug(env.APP_DB, input.orgSlug))?.id
-	const enabled =
-		(await isFeatureEnabled(
-			env.APP_DB,
-			executionContextsFlagKey,
-			user.userId,
-			pageOrgId ? { orgId: pageOrgId } : null,
-		)) && (await executionContextsCapabilitiesAvailable())
-	if (!enabled) return { enabled: false, orgSlug: input.orgSlug }
 	const scope = await loadExecutionContextsScope(input)
 	if (!scope) return { notFound: true }
-	try {
-		const [listResult, chainResult, selectedResult] = await Promise.all([
-			callCapability(
-				scope,
-				executionContextCapabilityNames.list,
-				input.cursor ? { cursor: input.cursor } : {},
+	const [listResult, chainResult, selectedResult] = await Promise.all([
+		callCapability(
+			scope,
+			executionContextCapabilityNames.list,
+			input.cursor ? { cursor: input.cursor } : {},
+		),
+		callCapability(scope, executionContextCapabilityNames.chainGet, {}),
+		input.contextId
+			? callCapability(scope, executionContextCapabilityNames.get, {
+					id: input.contextId,
+				}).catch((error: unknown) => {
+					const failure = readExecutionContextFailure(error)
+					if (failure?.error === 'not_found' || failure?.status === 404)
+						return null
+					throw error
+				})
+			: Promise.resolve(null),
+	])
+	const orgSlug = scope.org.slug ?? input.orgSlug
+	const contexts = visibleContexts(readContexts(listResult), Date.now())
+	const selected = selectedResult ? readContext(selectedResult) : null
+	const chain = parseChain(record(chainResult.chain) ?? chainResult)
+	const listed = new Set(contexts.map((context) => context.id))
+	const chainContexts = (
+		await Promise.all(
+			normalizeChain(chain.entries).flatMap((entry) =>
+				entry.kind !== 'context' || listed.has(entry.id)
+					? []
+					: [
+							entry.id === selected?.id
+								? Promise.resolve(selected)
+								: callCapability(scope, executionContextCapabilityNames.get, {
+										id: entry.id,
+									})
+										.then(readContext)
+										.catch((error: unknown) => {
+											reportHandledError(
+												'load-execution-contexts-page-context-read',
+												error,
+											)
+											return null
+										}),
+						],
 			),
-			callCapability(scope, executionContextCapabilityNames.chainGet, {}),
-			input.contextId
-				? callCapability(scope, executionContextCapabilityNames.get, {
-						id: input.contextId,
-					}).catch((error: unknown) => {
-						const failure = readExecutionContextFailure(error)
-						if (failure?.error === 'not_found' || failure?.status === 404)
-							return null
-						throw error
-					})
-				: Promise.resolve(null),
-		])
-		const orgSlug = scope.org.slug ?? input.orgSlug
-		const contexts = visibleContexts(readContexts(listResult), Date.now())
-		const selected = selectedResult ? readContext(selectedResult) : null
-		const chain = parseChain(record(chainResult.chain) ?? chainResult)
-		const listed = new Set(contexts.map((context) => context.id))
-		const chainContexts = (
-			await Promise.all(
-				normalizeChain(chain.entries).flatMap((entry) =>
-					entry.kind !== 'context' || listed.has(entry.id)
-						? []
-						: [
-								entry.id === selected?.id
-									? Promise.resolve(selected)
-									: callCapability(scope, executionContextCapabilityNames.get, {
-											id: entry.id,
-										})
-											.then(readContext)
-											.catch((error: unknown) => {
-												reportHandledError(
-													'load-execution-contexts-page-context-read',
-													error,
-												)
-												return null
-											}),
-							],
-				),
-			)
-		).filter((context) => context !== null)
-		if (selected?.openShell) {
-			const use = await loadShellUse(scope, selected.id)
-			if (use) selected.openShell.use = use
-		}
-		return {
-			enabled: true,
-			orgSlug,
-			personalOrg: scope.personal,
-			contexts: selected
-				? contexts.map((context) =>
-						context.id === selected.id ? { ...context, ...selected } : context,
-					)
-				: contexts,
-			cursor: input.cursor,
-			nextCursor:
-				typeof listResult.nextCursor === 'string'
-					? listResult.nextCursor
-					: null,
-			chain,
-			chainContexts,
-			unutilized:
-				parseUnutilized(listResult.unutilized) ??
-				parseUnutilized(chainResult.unutilized),
-			selected,
-			selectedMissing:
-				input.contextId !== null &&
-				!selected &&
-				!contexts.some((context) => context.id === input.contextId),
-		}
-	} catch (error) {
-		if (readExecutionContextFailure(error)?.error === 'feature_disabled') {
-			return { enabled: false, orgSlug: input.orgSlug }
-		}
-		throw error
+		)
+	).filter((context) => context !== null)
+	if (selected?.openShell) {
+		const use = await loadShellUse(scope, selected.id)
+		if (use) selected.openShell.use = use
+	}
+	return {
+		orgSlug,
+		personalOrg: scope.personal,
+		contexts: selected
+			? contexts.map((context) =>
+					context.id === selected.id ? { ...context, ...selected } : context,
+				)
+			: contexts,
+		cursor: input.cursor,
+		nextCursor:
+			typeof listResult.nextCursor === 'string' ? listResult.nextCursor : null,
+		chain,
+		chainContexts,
+		unutilized:
+			parseUnutilized(listResult.unutilized) ??
+			parseUnutilized(chainResult.unutilized),
+		selected,
+		selectedMissing:
+			input.contextId !== null &&
+			!selected &&
+			!contexts.some((context) => context.id === input.contextId),
 	}
 }
 
@@ -1012,10 +977,7 @@ async function readMachineAccess(
 	return {
 		canGrant: result.canGrant === true,
 		capabilities,
-		profiles: profiles.map((profile) => ({
-			id: profile.id,
-			name: profile.name,
-		})),
+		profiles,
 	}
 }
 

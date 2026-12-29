@@ -2,14 +2,13 @@
  * The scopes a provider actually granted on a token, as opposed to the
  * scopes a connection requested. Users can grant fewer scopes than requested
  * and a provider can keep scopes a narrower request left out, so Kody reads
- * the grant back after every connect instead of trusting the request.
+ * the grant back on connect and when the provider reports it on renewal.
  *
  * GitHub reports the grant on any API response in `X-OAuth-Scopes`, which is
  * the authoritative check for one token. Other providers fall back to the
  * RFC 6749 token-response `scope` field when present; otherwise the grant is
  * unknown. Nothing here revokes a token or an app authorization.
  */
-import { isGithubOauthApp } from '#worker/integrations/upstream-revoke.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const grantedScopesSourceValues = [
@@ -36,13 +35,23 @@ export function parseScopeList(value: unknown): Array<string> | null {
 	const raw =
 		typeof value === 'string'
 			? value.split(/[\s,]+/)
-			: Array.isArray(value)
-				? value.filter((entry): entry is string => typeof entry === 'string')
+			: Array.isArray(value) &&
+				  value.every((entry): entry is string => typeof entry === 'string')
+				? value
 				: null
 	if (!raw) return null
 	return Array.from(
 		new Set(raw.map((scope) => scope.trim()).filter(Boolean)),
 	).sort()
+}
+
+/** An explicit empty scope is a known empty grant. Malformed data is unknown. */
+export function tokenResponseGrant(
+	scope: unknown,
+	checkedAt = new Date().toISOString(),
+): GrantedScopes | null {
+	const scopes = parseScopeList(scope)
+	return scopes ? { scopes, source: 'token-response', checkedAt } : null
 }
 
 export function compareRequestedAndGrantedScopes(
@@ -68,6 +77,7 @@ async function readGithubTokenScopes(input: {
 	try {
 		const response = await input.fetchImpl('https://api.github.com/user', {
 			method: 'GET',
+			redirect: 'manual',
 			headers: {
 				Accept: 'application/vnd.github+json',
 				Authorization: `Bearer ${input.accessToken}`,
@@ -93,7 +103,9 @@ export async function readGrantedScopes(input: {
 	now?: () => Date
 }): Promise<GrantedScopes | null> {
 	const checkedAt = (input.now?.() ?? new Date()).toISOString()
-	if (isGithubOauthApp({ ...input.app, clientId: '' })) {
+	// A name alone does not identify the issuer of a credential. Only check
+	// the external scope header for the public GitHub OAuth token endpoint.
+	if (input.app.tokenUrl === 'https://github.com/login/oauth/access_token') {
 		const scopes = await readGithubTokenScopes({
 			accessToken: input.accessToken,
 			fetchImpl: input.fetchImpl ?? fetch,
@@ -102,7 +114,5 @@ export async function readGrantedScopes(input: {
 			return { scopes, source: 'github-x-oauth-scopes', checkedAt }
 		}
 	}
-	const fromResponse = parseScopeList(input.tokenRecord.scope)
-	if (!fromResponse) return null
-	return { scopes: fromResponse, source: 'token-response', checkedAt }
+	return tokenResponseGrant(input.tokenRecord.scope, checkedAt)
 }

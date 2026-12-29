@@ -1,7 +1,9 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import type {
 	OwnerId,
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { packageAppStateId } from '@kody-internal/shared/package-app-id.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import {
 	packageAppRunConsentRequiredHeader,
@@ -14,24 +16,37 @@ import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 export async function needsPackageAppRunConsent(input: {
 	db: D1Database
 	packageId: string
+	/** The app of the package being run; omitted is its `default` app. */
+	appId?: string | null
 	visitor: Pick<RuntimePackageAppVisitor, 'userId' | 'role'> | null
 }) {
 	const { db, packageId, visitor } = input
 	if (!visitor || visitor.role !== null) return false
 	// Read from D1 on each outside visit, including visits with a cached access
 	// ticket. Removing approval takes effect on the next request.
-	const approved = await db
-		.prepare(
-			'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
-		)
-		.bind(visitor.userId, packageId)
-		.first()
+	const appId = packageAppStateId(input.appId)
+	const approved = await retryAuthorizationRead(() =>
+		appId
+			? db
+					.prepare(
+						'SELECT 1 FROM package_named_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
+					)
+					.bind(visitor.userId, packageId, appId)
+					.first()
+			: db
+					.prepare(
+						'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+					)
+					.bind(visitor.userId, packageId)
+					.first(),
+	)
 	return approved === null
 }
 
 export async function needsPackageAppRunConsentForPerson(input: {
 	db: D1Database
 	packageId: string | null
+	appId?: string | null
 	ownerId: OwnerId
 	personId: PersonId
 }) {
@@ -41,6 +56,7 @@ export async function needsPackageAppRunConsentForPerson(input: {
 	return needsPackageAppRunConsent({
 		db,
 		packageId,
+		appId: input.appId,
 		visitor: { userId: personId, role: binding?.role ?? null },
 	})
 }
@@ -49,27 +65,48 @@ export function approvePackageAppRun(
 	db: D1Database,
 	personId: PersonId,
 	packageId: string,
+	appId?: string | null,
 ) {
-	return db
-		.prepare(
-			`INSERT INTO package_app_run_consents (person_id, package_id, approved_at)
-			 VALUES (?, ?, ?) ON CONFLICT (person_id, package_id) DO NOTHING`,
-		)
-		.bind(personId, packageId, new Date().toISOString())
-		.run()
+	const namedAppId = packageAppStateId(appId)
+	const approvedAt = new Date().toISOString()
+	// The `default` app keeps the table it always had; named apps have their own.
+	return namedAppId
+		? db
+				.prepare(
+					`INSERT INTO package_named_app_run_consents (person_id, package_id, app_id, approved_at)
+					 VALUES (?, ?, ?, ?) ON CONFLICT (person_id, package_id, app_id) DO NOTHING`,
+				)
+				.bind(personId, packageId, namedAppId, approvedAt)
+				.run()
+		: db
+				.prepare(
+					`INSERT INTO package_app_run_consents (person_id, package_id, approved_at)
+					 VALUES (?, ?, ?) ON CONFLICT (person_id, package_id) DO NOTHING`,
+				)
+				.bind(personId, packageId, approvedAt)
+				.run()
 }
 
 export function removePackageAppRunApproval(
 	db: D1Database,
 	personId: PersonId,
 	packageId: string,
+	appId?: string | null,
 ) {
-	return db
-		.prepare(
-			'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
-		)
-		.bind(personId, packageId)
-		.run()
+	const namedAppId = packageAppStateId(appId)
+	return namedAppId
+		? db
+				.prepare(
+					'DELETE FROM package_named_app_run_consents WHERE person_id = ? AND package_id = ? AND app_id = ?',
+				)
+				.bind(personId, packageId, namedAppId)
+				.run()
+		: db
+				.prepare(
+					'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+				)
+				.bind(personId, packageId)
+				.run()
 }
 
 export async function listPackageAppRunApprovals(
@@ -78,17 +115,25 @@ export async function listPackageAppRunApprovals(
 ) {
 	const { results } = await db
 		.prepare(
-			`SELECT p.id AS packageId, p.name AS name, o.slug AS publisher,
+			`SELECT p.id AS packageId, c.app_id AS appId, p.name AS name, o.slug AS publisher,
 			        COALESCE(NULLIF(trim(o.display_name), ''), o.slug) AS publisherName
-			 FROM package_app_run_consents c
+			 FROM (
+			   SELECT person_id, package_id, '' AS app_id, approved_at
+			   FROM package_app_run_consents
+			   UNION ALL
+			   SELECT person_id, package_id, app_id, approved_at
+			   FROM package_named_app_run_consents
+			 ) c
 			 JOIN saved_packages p ON p.id = c.package_id${andLiveDeletedAtSql('p')}
 			 JOIN orgs o ON o.id = p.user_id${andLiveDeletedAtSql('o')}
 			 WHERE c.person_id = ?
-			 ORDER BY c.approved_at DESC, p.id`,
+			 ORDER BY c.approved_at DESC, p.id, c.app_id`,
 		)
 		.bind(personId)
 		.all<{
 			packageId: string
+			/** `''` for the package's `default` app. */
+			appId: string
 			name: string
 			publisher: string
 			publisherName: string
@@ -99,7 +144,12 @@ export async function listPackageAppRunApprovals(
 export function packageAppRunConsentResponse(input: {
 	request: Request
 	baseUrl: string
-	packagePath: { username: string; kodyId: string; restPath: string }
+	packagePath: {
+		username: string
+		kodyId: string
+		appId?: string | null
+		restPath: string
+	}
 	/** Force a 403 instead of redirecting an otherwise eligible GET navigation. */
 	noRedirect?: boolean
 	fromAppHost?: boolean

@@ -2,6 +2,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isExternalAssetDirectory } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	getPackageAppAssetsDeclaration,
+	listPackageAppManifests,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import {
@@ -118,10 +119,15 @@ function checkedAssetDirectory(value: unknown, files: Record<string, string>) {
 		const manifest = parseAuthoredPackageJson({
 			content: files['package.json'] ?? '',
 		})
-		const declaration = getPackageAppAssetsDeclaration(manifest)
+		// One external directory per publish; it may belong to any app.
+		const declarations = listPackageAppManifests(manifest).map((app) =>
+			getPackageAppAssetsDeclaration(app.manifest),
+		)
 		if (
 			!isExternalAssetDirectory(assets.directory) ||
-			!matchesAssetDeclaration(assets, declaration)
+			!declarations.some((declaration) =>
+				matchesAssetDeclaration(assets, declaration),
+			)
 		) {
 			throw new PackageCheckUploadError(
 				'The external asset directory and immutable prefixes must match package.json#kody.app.assets.',

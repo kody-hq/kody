@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import {
@@ -36,7 +41,10 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import type { CSSObject } from '@emotion/react'
 import { useQuery, type QueryKey } from '@tanstack/react-query'
-import { loadOrgPendingMemberInvites } from '#start/server/org-management'
+import {
+	loadOrgInviteTeamOptions,
+	loadOrgPendingMemberInvites,
+} from '#start/server/org-management'
 import { createPageQuery } from '../page-query.ts'
 import { usePageSectionVisibility } from '../components/page-section.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -52,7 +60,10 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
-import { OrgMembersInviteLinks } from './org-members-invite-links.tsx'
+import {
+	OrgMembersInviteLinks,
+	useMemberInviteLinks,
+} from './org-members-invite-links.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
 import {
 	ListWindowMore,
@@ -60,6 +71,12 @@ import {
 	useListWindow,
 } from './org-list-window.tsx'
 import { Input, Select } from '../components/input.tsx'
+import { Inline, Stack } from '../components/layout.tsx'
+import { Disclosure } from '../components/disclosure.tsx'
+import {
+	InviteTeamChecklist,
+	PendingInviteAccess,
+} from './org-members-invite-access.tsx'
 const adminLimitsCopy =
 	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
 function memberName(member: OrgMembersPageMember) {
@@ -71,6 +88,10 @@ function memberName(member: OrgMembersPageMember) {
 const pendingMemberInvitesQuery = createPageQuery(
 	'loadOrgPendingMemberInvites',
 	loadOrgPendingMemberInvites,
+)
+const inviteTeamOptionsQuery = createPageQuery(
+	'loadOrgInviteTeamOptions',
+	loadOrgInviteTeamOptions,
 )
 
 export function OrgMembersPage(props: {
@@ -111,18 +132,31 @@ function OrgMembersContent({
 	} | null>(null)
 	const [invitee, setInvitee] = useState(''),
 		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
-		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
+		[inviteTeamIds, setInviteTeamIds] = useState<Array<string>>([]),
 		[confirmed, setConfirmed] = useState<string | null>(null)
+	const [inviteFeedback, setInviteFeedback] = useState<
+		{ emailSent: boolean; prompt: string } | { error: string } | null
+	>(null)
+	const returnToList = useReturnToList()
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
 	)
-	const { actorKey } = useMatchedPageScope()
+	const { actorKey, pageLocation } = useMatchedPageScope()
+	const inviteLinks = useMemberInviteLinks(data.org.slug, data.canManage)
+	const inviteId = new URLSearchParams(pageLocation.searchStr).get('invite')
+	const listHref = recordHref(pageLocation.href, 'invite', null)
+	const inviteTeams = useQuery({
+		...inviteTeamOptionsQuery(actorKey, { slug: data.org.slug }),
+		enabled: data.canManage,
+	})
+	const teams = inviteTeams.data ?? data.teams
 	const { observeSection, shouldLoad } = usePageSectionVisibility()
 	const [requestedInvites, setRequestedInvites] = useState(false)
 	const pendingInvites = useQuery({
 		...pendingMemberInvitesQuery(actorKey, { slug: data.org.slug }),
-		enabled: data.canManage && (shouldLoad || requestedInvites),
+		enabled:
+			data.canManage && (shouldLoad || requestedInvites || Boolean(inviteId)),
 	})
 	const inviteRows = pendingInvites.data ?? data.invites
 	const invites = useListWindow(inviteRows, (invite) =>
@@ -133,6 +167,33 @@ function OrgMembersContent({
 	}
 	const viewerIsOwner = !roleLocked('owner')
 	const viewerHasOwnerAuthority = !roleLocked('admin')
+	async function sendInvite() {
+		if (inviteMutation.isPending || !invitee.trim()) return
+		const active = capture()
+		setInviteFeedback(null)
+		try {
+			const result = await inviteMutation.mutateAsync({
+				...args,
+				invitee,
+				role: inviteRole,
+				teamIds: inviteTeamIds,
+			})
+			if (!active()) return
+			setInvitee('')
+			setInviteTeamIds([])
+			setInviteFeedback({
+				emailSent: result.emailSent,
+				prompt: result.invite.prompt,
+			})
+			setRequestedInvites(true)
+		} catch (error) {
+			if (active())
+				setInviteFeedback({
+					error:
+						error instanceof Error ? error.message : 'Unable to send invite.',
+				})
+		}
+	}
 	async function post<T>(
 		perform: () => Promise<T>,
 		success: string,
@@ -155,6 +216,43 @@ function OrgMembersContent({
 		}
 	}
 
+	if (inviteId && data.canManage) {
+		const invite = inviteRows.find((row) => row.id === inviteId)
+		return (
+			<AccountManagementShell layout="detail" currentHref={pageLocation.href}>
+				<RecordBackLink href={listHref}>Back to members</RecordBackLink>
+				{invite?.kind === 'membership' ? (
+					<>
+						<h1 css={{ margin: 0, overflowWrap: 'anywhere' }}>
+							{invite.inviteeEmail ??
+								(invite.inviteeUsername
+									? `@${invite.inviteeUsername}`
+									: 'Pending invite')}
+						</h1>
+						<PendingInviteAccess
+							key={invite.id}
+							invite={invite}
+							slug={data.org.slug}
+							queryKey={queryKey}
+							teams={teams}
+							teamsLoading={inviteTeams.isLoading}
+							teamsError={inviteTeams.isError}
+							roleLocked={roleLocked}
+							onDone={() => void returnToList(listHref)}
+						/>
+					</>
+				) : pendingInvites.isPending ? (
+					<p role="status">Loading invite…</p>
+				) : (
+					<h1>
+						{pendingInvites.isError
+							? 'Could not load invite'
+							: 'Invite not found'}
+					</h1>
+				)}
+			</AccountManagementShell>
+		)
+	}
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -170,11 +268,6 @@ function OrgMembersContent({
 				<AccountManagementMessage tone={message.tone}>
 					{message.text}
 				</AccountManagementMessage>
-			) : null}
-			{invitePrompt ? (
-				<pre css={promptCss} data-testid="invite-prompt">
-					{invitePrompt}
-				</pre>
 			) : null}
 			<AccountManagementPanel title="People" ariaLabel="Organization members">
 				{data.canManage && !viewerIsOwner ? (
@@ -316,82 +409,94 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
+					inviteLinks={inviteLinks}
 					slug={data.org.slug}
 					queryKey={queryKey}
-					onMessage={(text, tone) => setMessage({ text, tone })}
 					emailTabContent={
-						<form
-							data-testid="org-invite-form"
-							css={formCss}
-							onSubmit={(event) => {
-								event.preventDefault()
-								setInvitePrompt(null)
-								post(
-									() =>
-										inviteMutation.mutateAsync({
-											...args,
-											invitee,
-											role: inviteRole,
-										}),
-									'Invite created. Send this prompt to them.',
-									(result) => {
-										// The list refetch settles first; keep anything typed meanwhile.
-										setInvitee((current) =>
-											current === invitee ? '' : current,
-										)
-										setInvitePrompt(result.invite?.prompt ?? null)
-										setRequestedInvites(true)
-									},
-								)
-							}}
-						>
-							<Field
-								label="Email or username"
-								description="It waits on their Waiting page, or they can paste the invite prompt into their agent."
+						<Stack>
+							{inviteFeedback &&
+								('error' in inviteFeedback ? (
+									<AccountManagementMessage tone="error">
+										{inviteFeedback.error}
+									</AccountManagementMessage>
+								) : (
+									<InviteConfirmation
+										{...inviteFeedback}
+										onDismiss={() => setInviteFeedback(null)}
+									/>
+								))}
+							<form
+								data-testid="org-invite-form"
+								css={formCss}
+								onSubmit={(event) => {
+									event.preventDefault()
+									void sendInvite()
+								}}
 							>
-								<Input
-									value={invitee}
-									required
-									autoComplete="off"
-									onChange={(event) => setInvitee(event.currentTarget.value)}
+								<Field
+									label="Email or username"
+									description="It waits on their Waiting page, or they can paste the invite prompt into their agent."
+								>
+									<Input
+										value={invitee}
+										required
+										disabled={inviteMutation.isPending}
+										autoComplete="off"
+										onChange={(event) => setInvitee(event.currentTarget.value)}
+									/>
+								</Field>
+								<label css={fieldCss}>
+									<span css={fieldLabelCss}>Role</span>
+									<Select
+										value={inviteRole}
+										disabled={inviteMutation.isPending}
+										css={selectCss}
+										onChange={(event) =>
+											setInviteRole(
+												event.currentTarget.value as typeof inviteRole,
+											)
+										}
+									>
+										{orgRoles.map((role) => (
+											<option
+												key={role}
+												value={role}
+												disabled={roleLocked(role)}
+											>
+												{orgRoleLabel(role)}
+											</option>
+										))}
+									</Select>
+									<p
+										css={fieldDescriptionCss}
+										data-testid="org-invite-admin-note"
+									>
+										{adminLimitsCopy}
+										{viewerIsOwner
+											? null
+											: ' Only an Owner can invite an Owner.'}
+									</p>
+								</label>
+								<InviteTeamChecklist
+									teams={teams}
+									selected={inviteTeamIds}
+									disabled={inviteMutation.isPending}
+									loading={inviteTeams.isLoading}
+									error={inviteTeams.isError}
+									onChange={setInviteTeamIds}
 								/>
-							</Field>
-							<label css={fieldCss}>
-								<span css={fieldLabelCss}>Role</span>
-								<Select
-									value={inviteRole}
-									css={selectCss}
-									onChange={(event) =>
-										setInviteRole(
-											event.currentTarget.value as typeof inviteRole,
-										)
-									}
-								>
-									{orgRoles.map((role) => (
-										<option key={role} value={role} disabled={roleLocked(role)}>
-											{orgRoleLabel(role)}
-										</option>
-									))}
-								</Select>
-								<p
-									css={fieldDescriptionCss}
-									data-testid="org-invite-admin-note"
-								>
-									{adminLimitsCopy}
-									{viewerIsOwner ? null : ' Only an Owner can invite an Owner.'}
-								</p>
-							</label>
-							<div css={accountActionsCss}>
-								<Button
-									type="submit"
-									disabled={pending || invitee.trim().length === 0}
-									variant="primary"
-								>
-									{renderIcon('plus', { size: '1.05rem' })}
-									{inviteMutation.isPending ? 'Inviting…' : 'Send invite'}
-								</Button>
-							</div>
-						</form>
+								<div css={accountActionsCss}>
+									<Button
+										type="submit"
+										disabled={pending || invitee.trim().length === 0}
+										variant="primary"
+									>
+										{renderIcon('plus', { size: '1.05rem' })}
+										{inviteMutation.isPending ? 'Inviting…' : 'Send invite'}
+									</Button>
+								</div>
+							</form>
+						</Stack>
 					}
 				/>
 			) : null}
@@ -428,29 +533,59 @@ function OrgMembersContent({
 													· Pending · Expires{' '}
 													{formatTimestampDate(invite.expiresAt)}
 												</span>
+												{invite.kind === 'membership' ? (
+													<Inline as="span" gap="xs">
+														{invite.teamNames.length ? (
+															invite.teamNames.map((name, index) => (
+																<Badge key={`${name}:${index}`}>{name}</Badge>
+															))
+														) : (
+															<span css={rowDetailCss}>No teams</span>
+														)}
+														<span css={rowDetailCss}>
+															{invite.stagedGrants.length} staged{' '}
+															{invite.stagedGrants.length === 1
+																? 'grant'
+																: 'grants'}
+														</span>
+													</Inline>
+												) : null}
 											</span>
 											{invite.kind === 'membership' ? (
-												<Button
-													type="button"
-													disabled={pending}
-													data-testid="org-invite-revoke"
-													variant="danger"
-													onClick={() =>
-														post(
-															() =>
-																revokeMutation.mutateAsync({
-																	...args,
-																	inviteId: invite.id,
-																}),
-															'Invite revoked.',
-														)
-													}
-												>
-													{revokeMutation.isPending &&
-													revokeMutation.variables?.inviteId === invite.id
-														? 'Revoking…'
-														: 'Revoke'}
-												</Button>
+												<Inline>
+													<Button
+														href={recordHref(listHref, 'invite', invite.id)}
+														data-record-link
+														resetScroll
+														size="sm"
+														variant="secondary"
+													>
+														Teams &amp; access
+													</Button>
+													<Button
+														type="button"
+														disabled={pending}
+														data-testid="org-invite-revoke"
+														variant="danger"
+														onClick={() =>
+															post(
+																() =>
+																	revokeMutation.mutateAsync({
+																		...args,
+																		inviteId: invite.id,
+																	}),
+																'Invite revoked.',
+															)
+														}
+														pending={
+															revokeMutation.isPending &&
+															revokeMutation.variables?.inviteId === invite.id
+														}
+														pendingLabel="Revoking…"
+													>
+														Revoke
+													</Button>
+												</Inline>
 											) : null}
 										</div>
 									</li>
@@ -462,6 +597,51 @@ function OrgMembersContent({
 				</div>
 			) : null}
 		</AccountManagementShell>
+	)
+}
+function InviteConfirmation({
+	emailSent,
+	prompt,
+	onDismiss,
+}: {
+	emailSent: boolean
+	prompt: string
+	onDismiss: () => void
+}) {
+	const [copyStatus, setCopyStatus] = useState('')
+	return (
+		<Stack gap="sm" css={confirmationCss}>
+			<p role="status">
+				<strong>Invite created.</strong>{' '}
+				{emailSent ? 'Email sent.' : 'No email was sent.'} The invite is on
+				their Waiting page when they sign in.
+			</p>
+			<Inline>
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={async () => {
+						try {
+							await navigator.clipboard.writeText(prompt)
+							setCopyStatus('Agent prompt copied.')
+						} catch {
+							setCopyStatus(
+								'Could not copy. Open the prompt below to copy it manually.',
+							)
+						}
+					}}
+				>
+					Copy agent prompt
+				</Button>
+				<Button variant="ghost" size="sm" onClick={onDismiss}>
+					Dismiss
+				</Button>
+			</Inline>
+			{copyStatus ? <p role="status">{copyStatus}</p> : null}
+			<Disclosure summary="View agent prompt" tone="muted">
+				<pre css={promptCss}>{prompt}</pre>
+			</Disclosure>
+		</Stack>
 	)
 }
 const listCss: CSSObject = {
@@ -582,4 +762,9 @@ const promptCss: CSSObject = {
 	fontSize: typography.fontSize.sm,
 	whiteSpace: 'pre-wrap' as const,
 	overflowWrap: 'anywhere' as const,
+}
+const confirmationCss: CSSObject = {
+	padding: spacing.md,
+	border: `1px solid ${colors.border}`,
+	borderRadius: radius.card,
 }

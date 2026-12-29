@@ -7,6 +7,7 @@ import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from './menu.tsx'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { WorkspaceBreadcrumbs } from '../pages/workspace-breadcrumbs.tsx'
+import { WorkspaceEmptyPreview } from '../pages/workspace-empty-folder.tsx'
 import { WorkspaceFileBrowser } from '../pages/workspace-file-browser.tsx'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { FileGlyph } from './file-glyph.tsx'
@@ -437,6 +438,9 @@ function PackageFilesExplorerContent({
 												setFullPath(file.id)
 										}}
 										fullPreview
+										emptyPreview={
+											fullView ? undefined : <WorkspaceEmptyPreview />
+										}
 										renderPreview={
 											fullView
 												? undefined

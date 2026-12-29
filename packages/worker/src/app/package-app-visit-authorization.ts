@@ -16,12 +16,14 @@ import {
 	type AppVisitAuthorization,
 } from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
 
 /**
  * The one access decision for a signed-in package-app visit session, shared
- * by every HTTP request on a package-app host and by realtime sockets opened
- * from those requests while they stay open.
+ * by HTTP requests on a package-app host and by realtime sockets opened from
+ * those requests while they stay open. A browser session's request that holds
+ * a valid access ticket is served from the ticket instead.
  */
 
 export type AuthorizedPackageAppServe =
@@ -69,6 +71,8 @@ export async function authorizePackageAppVisitorForOrg(
 		handle: string
 		/** Package slug so app:execute is checked on that app, not any grant. */
 		kodyId?: string
+		/** Named app of the package; omitted is its `default` app. */
+		packageAppId?: string | null
 		/** The agent credential the visit session carries, when it has one. */
 		credential?: AppVisitSessionCredential | null
 	},
@@ -106,6 +110,7 @@ export async function authorizePackageAppVisitorForOrg(
 			callerRequest: visitSessionRequestFor(viewer, credential),
 			ownerHandle: input.handle,
 			appSlug: input.kodyId,
+			packageAppId: input.packageAppId,
 		})
 	}
 	let visit: AppVisitAuthorization
@@ -114,6 +119,7 @@ export async function authorizePackageAppVisitorForOrg(
 			viewerUserId,
 			input.handle,
 			input.kodyId,
+			input.packageAppId ?? null,
 			credential,
 		])
 		let pending = authorizations.get(key)
@@ -164,6 +170,7 @@ export function packageAppVisitSessionFor(input: {
 	parsed: ParsedPackageAppSession
 	handle: string
 	kodyId: string
+	packageAppId?: string | null
 }): RuntimePackageAppVisitSession {
 	const { parsed } = input
 	return {
@@ -172,8 +179,50 @@ export function packageAppVisitSessionFor(input: {
 		expiresAt: parsed.expiresAt,
 		handle: input.handle,
 		kodyId: input.kodyId,
+		...(input.packageAppId ? { packageAppId: input.packageAppId } : {}),
 		credential: parsed.session.credential ?? null,
 	}
+}
+
+const inFlightAssetAuthorizations =
+	createPromiseLruCacheByBinding<AuthorizedPackageAppServe>({
+		retainSettled: false,
+		// Joiners share the owner's answer, including an overload error it
+		// already retried. Only an ended owner request hands the read over.
+		retryInFlightRejection: 'ended-request',
+	})
+
+/**
+ * {@link authorizePackageAppVisitorForOrg} for a static `/_assets` read. One
+ * page load asks for many assets at once and each needs the same decision, so
+ * concurrent reads of one visit session share a single access check. The
+ * credential itself is read for every request, so a check that began
+ * while a token was live never admits a read made after its revocation. Nothing is kept after the check
+ * settles.
+ */
+export async function authorizePackageAppAssetVisitorForOrg(
+	input: Parameters<typeof authorizePackageAppVisitorForOrg>[0],
+): Promise<AuthorizedPackageAppServe> {
+	const [credentialIsLive, authorized] = await Promise.all([
+		input.credential
+			? packageAppSessionCredentialIsLive({
+					env: input.env,
+					stableUserId: input.stableUserId,
+					credential: input.credential,
+				})
+			: true,
+		inFlightAssetAuthorizations.for(input.env.APP_DB).getOrCreate({
+			cacheKey: JSON.stringify([
+				input.stableUserId,
+				input.issuedAt,
+				input.handle,
+				input.kodyId ?? null,
+				input.credential ?? null,
+			]),
+			create: () => authorizePackageAppVisitorForOrg(input),
+		}),
+	])
+	return credentialIsLive ? authorized : { kind: 'session-required' }
 }
 
 export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'
@@ -201,6 +250,7 @@ export async function checkPackageAppVisitSession(input: {
 			issuedAt: session.issuedAt,
 			handle: session.handle,
 			kodyId: session.kodyId,
+			packageAppId: session.packageAppId,
 			credential: session.credential ?? null,
 		},
 		input.authorizations,

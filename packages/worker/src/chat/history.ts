@@ -26,11 +26,11 @@ type Stored = { event: string }
 const maxPageBytes = 512 * 1024
 const encoder = new TextEncoder()
 
-// Send retries compare the original payload. History projects the latest
-// text before measuring the page, preserving the original sequence and author.
+// Edits leave the send payload intact for retries; deletion redacts it.
 const originalEvent = `CASE WHEN e.kind='media' THEN coalesce(
  (SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
  e.event) ELSE e.event END`
+// Project the latest text before measuring the page, keeping sequence and author.
 export const recordedEvent = `CASE WHEN e.kind='message' THEN coalesce(
  (SELECT json_patch(e.event,patch) FROM message_edits WHERE target=e.sequence), e.event)
  ELSE ${originalEvent} END AS event`
@@ -275,9 +275,9 @@ export class ChatHistory {
 		const root = input.thread_id
 		const context = root ? this.readRoot(root, viewer) : undefined
 		const transcript = input.transcript && !forward && !filter
-		// A notice identifies the original message, even when an agent reads
-		// it after an edit. Event consumers receive corrections at their own
-		// sequences. Only website transcripts fold them into the original row.
+		// Event reads keep the original wording unless the message was deleted.
+		// Corrections have their own sequences; transcript reads project them onto
+		// the original message.
 		const projection = input.transcript
 			? recordedEvent
 			: originalEvent + ' AS event'

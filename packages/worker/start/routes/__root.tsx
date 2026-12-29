@@ -1,9 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { useHomeHref } from '../components/use-home-href.ts'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
 import { isPlainDocumentSearch } from '#universal/limited-browser.ts'
 import { homeSoftwareApplicationJsonLdScriptText } from '#universal/home-json-ld.ts'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
 import { publicAsset } from '../public-assets.ts'
+import bootAssetRecovery from '../boot-asset-recovery.js?raw'
 import { pageNavigationForMatches } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import { requiresSessionVerification } from '../session-verification-policy.ts'
@@ -239,7 +241,7 @@ export const Route = createRootRouteWithContext<{
 					<h1>Unauthorized</h1>
 					<p>{documentForbiddenMessage}</p>
 					<UnauthorizedAgentPrompt />
-					<SiteLink href="/">Go home</SiteLink>
+					<HomeLink />
 				</section>
 			) : (
 				<RouteErrorPage error={error} />
@@ -518,6 +520,13 @@ function DocumentShell({ children }: { children: ReactNode }) {
 					{...documentThemeColors.dark}
 					suppressHydrationWarning
 				/>
+				{plainDocument ? null : (
+					<script
+						nonce={nonce}
+						data-boot-asset-recovery=""
+						dangerouslySetInnerHTML={{ __html: bootAssetRecovery }}
+					/>
+				)}
 				<script src={publicAsset('/page-init.js')} />
 				<link
 					rel="preload"
@@ -564,6 +573,10 @@ function DocumentShell({ children }: { children: ReactNode }) {
 			</body>
 		</html>
 	)
+}
+
+function HomeLink() {
+	return <SiteLink href={useHomeHref()}>Go home</SiteLink>
 }
 
 function UnauthorizedAgentPrompt() {

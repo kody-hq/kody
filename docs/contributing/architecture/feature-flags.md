@@ -37,7 +37,7 @@ registry keys).
 
 ## Evaluation precedence
 
-1. Per-user override (wins over everything, including audience; explicit off
+1. Per-user override (wins over the audience and the rules below; explicit off
    works).
 2. Org row for the org context (`feature_flag_org_overrides`, stable `orgs.id`),
    on or off, over global and audience; only for live members of an active org
@@ -49,6 +49,11 @@ registry keys).
 5. **Audience gate:** if the result is on and the effective audience (global
    row, else `defaultAudience`) is `experiments_opt_in`, the user needs
    `users.experiments_opt_in = 1`, else off with the same assignment source.
+
+For [opt-in-only flags](../../../packages/worker/src/feature-flags/service.ts)
+such as `mcp-tasks`, an explicit global off takes precedence over both user and
+org overrides. Otherwise the flag uses those overrides and stays off if neither
+applies: global on, percentage rollout and registry defaults do not enable it.
 
 Evaluation failures for authenticated users **fail closed** (all off), so a
 default-on flag never bypasses a kill switch when D1 is down.
@@ -97,9 +102,9 @@ Values: `everyone` (default) | `experiments_opt_in`.
 
 - **Admin UI** `/admin/feature-flags` (server functions in
   `admin-mutations.ts`): admin-role gated, audited via `logAuditEvent`
-  (`feature_flag_*`). Searchable `RecordTable` with rollout and metric status;
-  expanded rows hold the global form, metric panel, org overrides (by handle),
-  user overrides and guarded stale deletion.
+  (`feature_flag_*`). The searchable table shows rollout and metric status. Open
+  a flag to see its metric panel, edit the global rollout, set org or user
+  overrides, or delete a stale flag.
 - **MCP:** `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
   `{ key, org }` with `enabled` and optional `note`, or `clear: true`),
@@ -124,28 +129,285 @@ Values: `everyone` (default) | `experiments_opt_in`.
 **Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
 exercised. Experiments are removed by deleting the definition and every gate.
 
-**`mcp-events-extension`** (default **off**,
-`defaultAudience: experiments_opt_in`;
-[ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),
-[ADR 0087](../decisions/0087-mcp-events-no-client-declaration.md)), webhook
-delivery only. On for an OAuth caller on the stateless lane: `server/discover`
-advertises `capabilities.events` and `events/list`, `events/subscribe`,
-`events/unsubscribe` answer, listing only `kody.emits` topics with `mcp: true`;
-clients declare nothing. Off or non-OAuth: nothing registered and existing
-subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
-(per-user override). Metric: `execute` event count, increase; exposures use
-`exposureRecording: mcp-events-clients` (written only by `registerMcpEvents`
-`events/*` handlers).
+**`execute-bundle-message-batching`** (default **off**). Hosted `execute` builds
+a module that imports npm packages with that build's messages to the bundler
+delivered in batches that start in microtasks
+(`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
+built modules are the same bytes either way; only the waiting between messages
+goes. Off: the bundler calls `setTimeout` for every message. Other builds
+(publish, saved packages, an execute module with no npm import) never read this
+flag; publish builds have `publish-bundle-message-batching`, below.
 
-- Hosts like Claude Code, Codex and Cursor never call `events/*`, so
-  `adminFeatureFlagList` adds `clientSupportReadout` from
-  `kody_mcp_protocol_events` (blob9 = client declared events): month-to-date
-  users split into `doesNotAdvertise`, `advertisesNotSubscribed` (declared or
-  called `events/*`, never subscribed) and `subscribed`, total and per client.
-- Ending criteria (#3686): judge adoption among advertising users
-  (`advertisesNotSubscribed + subscribed`) only. Remove if they stay below 10
-  for the window or almost none subscribe. Enable for members with
-  `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
+global row that is off is off for every org, whatever its org overrides say;
+otherwise an org override wins, then the global row (on, or its rollout percent
+bucketed by org), then the registry default. Audience and user overrides never
+apply: a global row limited to `experiments_opt_in` counts as on.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: do not set one to limit the
+flag to opted-in users. A failed read, or one slower than 2 seconds, means off.
+
+What the flag promises:
+
+- **Each build goes by its own org.** The answer is taken once, when a build
+  starts, and holds for that build. The bundler is one service for every build
+  in an isolate, but a build with the flag off sets one timer for each of its
+  messages even while a build with the flag on runs beside it, and a build with
+  the flag on is batched even while a plain build runs beside it. Their messages
+  can reach the bundler in a different order from the one they were sent in; the
+  messages of one build always keep their order.
+- **How long after a change.** An isolate keeps an org's answer for 30 seconds
+  and overlapping builds share one read, so a build that starts up to 30 seconds
+  after the change can still use the old answer. A build that started batched
+  stays batched until it ends. After that, no build of that org is batched.
+- **Reads.** Each isolate caches answers for 30 seconds in 256 entries shared by
+  the execute and publish flags, keyed by flag and org. Eviction can cause
+  another read before the TTL expires. So can an in-flight read that has not
+  settled by the wait deadline.
+- **The event loop.** A batched build gives the event loop a turn after every 64
+  messages. On a laptop that left other work in the isolate waiting as long as
+  it waits with the flag off (longest wait 72 to 92 ms either way, set by one
+  long step inside the bundler).
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: false })`.
+  That is complete on its own: org overrides that are on stop applying.
+
+Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
+source that import an npm package with many files (`date-fns`, `lodash-es`).
+
+**`publish-bundle-message-batching`** (default **off**). The same delivery for
+the builds of a package publish: the artifact builds of the publish rebuild
+(`RepoSession`'s `publishedPackageArtifactBuilders` and its one-target rebuild)
+and the bundle check (`validatePackageBundles`, which `packageCheck` and session
+publish run in `RepoSession` objects of their own). The stored artifacts are the
+same bytes either way. It is a flag of its own so that publish, which writes
+durable artifacts, can be turned on and off apart from execute; neither flag
+batches the other's builds. Evaluation, the 30 second cache, the read deadline
+and the promises above are those of `execute-bundle-message-batching`. The flag
+is asked as each target's build starts, not once for a publish: the targets of a
+rebuild or a bundle check are built one after another, and a target that starts
+more than 30 seconds after the flag was turned off is built plain. The esbuild
+builds one target starts (its own, and a shared npm module it is first to need)
+follow that target's answer, and each is batched or not as a whole. Asking again
+reuses a cached answer when available. Builds that never read it: the publish
+builder the CLI runs (`publish-offload/builder-entry.ts`), a saved package's
+first build on a call, previews, jobs and the import probe.
+
+Each batched build has a queue and a turn timer of its own, so two builds that
+overlap in two Durable Objects of one isolate each deliver their messages from
+their own object.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: false })`.
+
+Judge it by `rebuild_ms` in the `phase_timings` of a publish result, for a
+package with npm dependencies, against the same publish from an org with the
+flag off. An ordinary publish checks its bundles inside the rebuild, so its
+result has no `checks_bundle_ms`; that field appears only when the bundle check
+runs as its own phase.
+
+**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` tries one of
+`executeBundlePoolSize` build instances per org for a module that imports a
+saved or npm package (`package-runtime/isolated-execute-bundle.ts`). New source
+can use a bundler that has already started. If all slots are busy or a pool call
+resets, fails before returning an outcome, or returns an invalid reply, the
+build falls back to the instance named for its source. A pool call deadline is
+surfaced immediately; an accepted build that returns an error is not retried.
+Off: every build runs on the instance named for its source.
+
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org, in
+this order, and audience and user overrides never apply:
+
+1. Global row off → off for every org, org overrides included.
+2. Org override → its value.
+3. Global row on → on, or the rollout percent bucketed by org.
+4. No global row → off.
+
+Each isolate caches settled answers for 30 seconds unless evicted. Concurrent
+misses for one org can read separately. A failed read, or one slower than 2
+seconds, means off.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`.
+  Within 30 seconds every new build in every org runs on the instance named for
+  its source, whatever org overrides exist. A build already running on a pool
+  instance is not stopped: it finishes there and answers its caller, and the
+  instance gets no further builds.
+
+To dogfood again after a rollback, set the global row on with
+`rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
+`bundle` entry of execute's `serverTiming` for calls with new source.
+
+**`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
+page whose shared copy is older than 60 seconds is rendered again while the
+visitor waits. On: a copy 60 to 120 seconds old is served at once and one
+background render replaces it
+([anonymous marketing HTML cache](./request-lifecycle.md#anonymous-marketing-html-cache)).
+
+In the stale window: pages whose content ships with the deploy or is written by
+the Kody team (home, pricing, solutions, use cases, comparisons, `/for/*`,
+`/with/*`, integrations, FAQ, about, contact, brand guide, case studies, docs,
+blog, onboarding, login, signup, `/llms.txt`, `/docs/llms.txt`).
+
+The
+[Community index opts out of the Worker's stale window](../../../packages/worker/start/server/document-cache.node.test.ts),
+including searches and filters, because it shows member listings that can be
+delisted or unpublished. It still sends the marketing cache directive
+`public, max-age=60, stale-while-revalidate=300`, which downstream caches can
+honor. Marketing routes whose content follows a moderation or visibility
+decision set `staticData.anonymousDocumentStaleWindow: false`. Profile, package
+and listing pages use `anonymousDocumentCache: 'visibility'` instead, with
+`public, max-age=60` and no stale window.
+
+Anonymous pages answer without a database read, so
+`app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
+only, in the background, at most once every 30 seconds in each isolate, started
+by a document request. Audience and user or org overrides never apply.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: an enabled row limited to
+`experiments_opt_in` is on for every anonymous visitor to a page in the stale
+window, so do not set one to limit the flag to opted-in users. A rollout percent
+selects pages by path, so a page is in or out for every visitor. It is off until
+the first read lands, after a failed read, while a read has gone unanswered for
+over 10 seconds, and when the last good read is over 5 minutes old.
+
+- Try on some pages:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
+- Turn on: the same call without `rolloutPercent`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
+  An isolate that serves pages without a pause stops within 40 seconds: it
+  starts a read 30 seconds after the last one, and a read that fails, or has not
+  answered after 10 seconds, means off. One that serves them less often answers
+  the old way only until the read its next document request starts has landed or
+  has been out for 10 seconds, and never later than 5 minutes after the switch.
+  From then on a copy older than 60 seconds is a miss, including copies stored
+  while the flag was on.
+
+Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
+`MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,
+by a visitor's miss or a background render, in the same location. A hit does not
+restart that window: after a render at 0 seconds and a hit at 59, a visit at 125
+is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
+
+**`api-token-one-batch-signin`** (default **off**). An Open API request with an
+API or CLI token runs its sign-in, authorization and account checks one database
+wait after another. On: `open-api/api-token-preflight.ts` sends the read
+statements those checks sent on the last request with the same bearer and
+`?org=` that reached its operation, in one batch as the request starts, and the
+unchanged checks take their rows from that batch. Every row is read on the
+request it decides, so a revoked token, a removed member, a changed role or a
+suspended account is refused on the next request.
+
+What differs from the flag being off is when a row is read. Off, each check
+reads its row one database wait before it decides. On, the sign-in and
+authorization checks of every request, and the account check (account or
+personal workspace being deleted) of a read that has no body, decide on rows the
+batch read as the request started: up to 250 ms earlier, and 40 to 43 ms earlier
+when a database wait takes 40 ms. A change committed inside that time, such as a
+deletion marker, is not seen by a request already under way, which gets the
+answer a request arriving just before the change gets with the flag off. A
+request whose batch is sent after the change sees it. A write, a read with a
+body and a streamed gateway call read the account rows again after the batch,
+the write and the gateway call on the env's own database.
+
+Between requests the isolate keeps, per bearer and `?org=`, those statements and
+nothing else: SQL text and bound values (token, person and org ids, the `?org=`
+value, the time of the check) and when they were saved. It keeps no row, no
+bearer and no token secret: an entry is filed under the token's id and a SHA-256
+digest of the bearer and `?org=`. An entry is dropped:
+
+- 10 minutes after the last request that saved it. Older statements are never
+  sent, and the isolate's next request that uses the batch sweeps them out (at
+  most once a minute).
+- When a flag read says off, fails or runs out of time: every entry. When the
+  flag is off for one token only (an override, the rollout percent): that
+  token's entries, on its next request.
+- When a request with that bearer and `?org=` ends before its operation.
+- When 500 newer entries exist, and with the isolate.
+
+A check takes its rows from the batch only when its statement and bound values
+are the batch's, and only while all of these hold. Otherwise it reads the
+database itself, as with the flag off:
+
+- At most 250 ms have passed since the batch was sent, both when the check asks
+  and when the batch's rows reach it. The batch has the same 250 ms to answer,
+  so no check waits for it longer and no check decides on a row read more than
+  250 ms earlier.
+- Nothing has started to read the request body. How long a body takes is the
+  client's choice, so the account check of a read that has a body always reads
+  the database after the body arrives.
+- The request has not written, and the batch did not fail.
+
+After a batch that fails or does not answer within 250 ms, the requests of that
+bearer and `?org=` send no batch for 60 seconds and their checks read the
+database themselves. Then one batch is tried. Each failure in a row doubles the
+wait, up to 15 minutes, and a batch that answers in time ends it. Where a
+database wait takes longer than 250 ms the flag saves nothing, and costs one
+unused batch per wait.
+
+The batch reads the primary. Statements are saved as the operation starts, once
+every check and gate has passed: sign-in, authorization, the CPU budget and
+guest gates, reading the input, and the account check, including the one inside
+a write lease and the streamed gateway call's own. A request that ends before
+that forgets the statements of its bearer and `?org=`, and a request that
+overlapped it does not save, so the same refused bearer sent again gets no
+batch.
+
+Only those checks read through the batch. Writes a request does not wait for
+(client version telemetry, the token's last-used time) and the operation use the
+env's own database.
+
+The module reads the flag itself, in this order. Org overrides and audience
+never apply:
+
+1. Global row off → off for every token, user overrides included.
+2. User override → its value, for that person's API tokens.
+3. Global row on → on, or the rollout percent bucketed by token.
+4. No global row → off.
+
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: a global on row limited to
+`experiments_opt_in` is on for the tokens its rollout percent selects, and a
+global on row with no rollout percent is on for every token. Do not set an
+audience to limit the flag to opted-in users.
+
+A request under way when a flag read lands does not save its statements, so one
+that began before the flag turned off for its token cannot save afterwards.
+
+The flag is read in the background, never on a request's path. An isolate sends
+one read at a time, at most one every 30 seconds, and gives each 10 seconds to
+answer. A request uses the batch only when the isolate's last read that answered
+was sent at most 60 seconds earlier. Until the first read lands, after a read
+that failed or ran out of time, and past those 60 seconds, the flag is off. The
+read returns at most 2,000 override rows, "off" rows first: when "off" rows may
+have been cut, the flag is off for everyone.
+
+- Dogfood: `adminFeatureFlagOverride` on for one person, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: false })`.
+  No request that starts more than 60 seconds after the change uses the batch,
+  in any isolate, whether or not its flag reads answer. With reads answering it
+  is 30 seconds plus one read.
+
+Judge it by the `auth`, `authorize` and `accountState` entries of the Open API
+`Server-Timing` header, which drop to about one wait in total (`preflight_batch`
+is the batch itself; a read with a body keeps one wait in `accountState`), and
+watch for `api-token-preflight-batch-failed` (a batch that failed or answered
+after 250 ms) and `api-token-preflight-flag-read-failed` warnings and a change
+in 401, 403 or 5xx rates.
 
 ## Success metrics
 
@@ -180,13 +442,13 @@ Current state cannot reconstruct past rollouts, so measured flags record
   caller resolver (on load, at most **once per 15 s TTL per isolate**; stateless
   `/mcp` requests in that window share one write). Lower counts are expected and
   more accurate. Kill switches and overrides can lag by the TTL.
-  `mcp-events-clients` flags write only on `events/*` calls.
 - Evaluation failures are not cached, fail closed without a write, and execute
   refuses before loading a worker with `Error('Feature flag evaluation failed')`
   (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.
-- Storage mirrors usage metering and never throws: `FLAG_EXPOSURES` Analytics
-  Engine in production/preview; D1 `feature_flag_exposure_rollups` (90-day
-  retention) locally and in tests.
+- Storage mirrors usage metering and never throws: Analytics Engine with the
+  `FLAG_EXPOSURES` binding outside local Wrangler dev; otherwise D1
+  `feature_flag_exposure_rollups` (90-day retention), one row per flag, user,
+  day, enabled state and assignment source.
 - Sources `default` / `global` / `rollout` / `override` / `org`: `override` and
   `org` users are hand-picked and excluded from on/off (shown as override and
   org cohorts); `rollout` users are deterministic.
@@ -197,9 +459,11 @@ Current state cannot reconstruct past rollouts, so measured flags record
 the UTC month to date and aggregates event count, error rate and average
 duration per cohort. Override exposures go to `override`, org exposures (no user
 override) to `orgOverride`, users who saw both fair values to `mixedUsers`; all
-excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to every
-measured flag; the keep-or-kill call stays human. Production uses two Analytics
-Engine SQL queries; `max()` on a String column rejects the whole query (HTTP
-422), so use `max(timestamp)`, never `max(blob5)`
-(`success-metric-readout.node.test.ts`). Failures degrade to
-`status: 'unavailable'` with the error in `reason`.
+excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to measured,
+non-stale flags; the keep-or-kill call stays human. The readout uses two
+Analytics Engine SQL queries when the binding is active and D1 otherwise.
+`max()` on an Analytics Engine String column rejects the whole query (HTTP 422),
+so use `max(timestamp)`, never `max(blob5)`
+(`success-metric-readout.node.test.ts`). Missing SQL credentials when the
+binding is active, or a query failure, returns `status: 'unavailable'` with the
+error in `reason`.

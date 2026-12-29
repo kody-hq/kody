@@ -84,7 +84,9 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   uses native `unzip` for the `browsers.json` revision; elsewhere it uses
   `playwright install`. The Validate E2E job restores `~/.cache/ms-playwright`
   from Actions cache and calls the same ensure script, so a matching Playwright
-  revision does not download or run `apt-get`.
+  revision does not download or run `apt-get`. `warm-browser-caches.yml` saves
+  that cache and the migrated e2e D1 from main, because pull requests can share
+  only what main saved.
 - `pnpm run test:e2e:ui` and plain `pnpm exec playwright test` assume Playwright
   browsers are already installed.
 - Playwright sets `CLOUDFLARE_ENV=test`; Wrangler loads `packages/worker/.env`

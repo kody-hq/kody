@@ -1,6 +1,7 @@
 # 0028: List/detail records expand inside the table
 
-- **Status:** accepted
+- **Status:** superseded by the
+  [RecordTable guide](../ui-components.md#recordtable-datagrid)
 - **Date:** 2026-08-20
 - **Supersedes:** [0010](./0010-account-record-table.md) mode assignment
   (`expand` for read-only records, `pane` for editors)

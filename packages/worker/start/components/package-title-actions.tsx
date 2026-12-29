@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Fragment } from 'react'
 import { Tooltip } from './tooltip.tsx'
 import { Button } from './button.tsx'
 /** @jsxRuntime automatic */
@@ -124,6 +125,29 @@ export function renderPackageRepoActions(
 					css={packageActionCss}
 				/>
 			) : null}
+			{actions.packageNamedApps?.map((app) => (
+				<Fragment key={app.appId}>
+					{app.install ? (
+						<PackageAppInstallControl
+							install={app.install}
+							openHref={app.openHref}
+							label={`Install ${app.appId}`}
+							appId={app.appId}
+							css={packageActionCss}
+						/>
+					) : null}
+					<Button
+						href={app.openHref}
+						data-testid={`open-package-app-${app.appId}`}
+						reloadDocument
+						variant="secondary"
+						css={packageActionCss}
+					>
+						{renderIcon('share', { size: actionIconSize })}
+						<span>Open {app.appId}</span>
+					</Button>
+				</Fragment>
+			))}
 			{actions.packageAppHref ? (
 				<Button
 					href={actions.packageAppHref}

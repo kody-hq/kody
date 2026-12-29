@@ -19,6 +19,7 @@ import {
 	accessFixtureOrigin,
 	packageAppAccessAuditRows,
 	packageAppSessionCookieFor,
+	seedAgentApiToken,
 	seedPackageAppAccessFixture,
 	type AccessFixturePerson,
 } from '#worker/test-support/package-app-access-fixture.ts'
@@ -268,28 +269,7 @@ test('the visit keeps the scopes of the credential that minted the link', async 
 
 test('revoking the API token ends the visit its link opened', async () => {
 	const userId = testStableUserIdFromEmail(accessFixture.people.owner.email)
-	const token = { id: 'open-link-agent-token' }
-	await env.APP_DB.prepare(
-		`CREATE TABLE IF NOT EXISTS api_tokens (
-			id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, org_id TEXT NOT NULL,
-			org_binding TEXT NOT NULL DEFAULT 'org', name TEXT NOT NULL,
-			token_hash TEXT NOT NULL, scopes_json TEXT NOT NULL,
-			idle_ttl_seconds INTEGER NOT NULL, expires_at TEXT NOT NULL,
-			max_expires_at TEXT NOT NULL, created_via TEXT NOT NULL,
-			created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_used_at TEXT,
-			rotated_at TEXT, revoked_at TEXT, profile_id TEXT, deleted_at TEXT
-		)`,
-	).run()
-	const nowIso = new Date().toISOString()
-	const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
-	await env.APP_DB.prepare(
-		`INSERT OR REPLACE INTO api_tokens (
-			id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds,
-			expires_at, max_expires_at, created_via, created_at, updated_at
-		) VALUES (?, ?, ?, 'open-link-agent', 'hash', '["app:execute"]', 3600, ?, ?, 'api', ?, ?)`,
-	)
-		.bind(token.id, userId, userId, expiresAt, expiresAt, nowIso, nowIso)
-		.run()
+	const token = await seedAgentApiToken('owner')
 	const opened = await open(
 		await mintLink({
 			person: 'owner',

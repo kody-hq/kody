@@ -6,9 +6,7 @@ import {
 	loadOnePackageUnmappableCredentials,
 	unmappableCredentialOwnerNotice,
 } from '#worker/credentials/package-unmappable-credentials.ts'
-import { findPackageJobIntervalFloorViolation } from '#worker/jobs/package-job-interval-floor.ts'
 import { resolveOwnedPackageSource } from '#mcp/capabilities/packages/resolve-package-source.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	deferredBundleCheckMessage,
@@ -58,8 +56,8 @@ export type PackageCheckRunSummary = {
 export type PackageCheckRunParams = {
 	upload_id: string
 	owner_scope: string
-	owner_email: string | null
 	base_url: string
+	skip_artifact_build?: boolean
 }
 
 export function readPackageCheckRunParams(
@@ -72,12 +70,13 @@ export function readPackageCheckRunParams(
 		}
 		return value
 	}
-	const email = params?.['owner_email']
 	return {
 		upload_id: read('upload_id'),
 		owner_scope: read('owner_scope'),
-		owner_email: typeof email === 'string' && email ? email : null,
 		base_url: read('base_url'),
+		...(params?.skip_artifact_build === true
+			? { skip_artifact_build: true }
+			: {}),
 	}
 }
 
@@ -125,34 +124,6 @@ async function findExistingPackage(input: {
 	}
 }
 
-async function findJobIntervalFloorViolation(input: {
-	env: Env
-	userId: OwnerId
-	params: PackageCheckRunParams
-	manifestContent: string | null
-	sourceId?: string
-}) {
-	if (input.manifestContent === null) return null
-	let jobs
-	try {
-		jobs = parseAuthoredPackageJson({
-			content: input.manifestContent,
-			expectedPackageScope: input.params.owner_scope,
-		}).kody.jobs
-	} catch {
-		// The manifest check reports the parse error.
-		return null
-	}
-	if (!jobs) return null
-	return await findPackageJobIntervalFloorViolation({
-		env: input.env,
-		userId: input.userId,
-		email: input.params.owner_email,
-		...(input.sourceId ? { sourceId: input.sourceId } : {}),
-		jobs,
-	})
-}
-
 /**
  * A durable `packageCheck` run: what a git-push publish does after its clone,
  * saving nothing. Each phase is its own durable step and the heavy ones run in
@@ -173,7 +144,8 @@ export async function runPackageCheckWorkflow(input: {
 	const { env, userId, params, step } = input
 	const bucket = env.REPO_SESSION_BLOBS
 	const uploadKey = packageCheckUploadKey(userId, params.upload_id)
-	const workRunner = createIsolatedPublishWorkRunner(env)
+	const skipArtifactBuild = params.skip_artifact_build === true
+	const workRunner = createIsolatedPublishWorkRunner(env, skipArtifactBuild)
 	if (!workRunner) {
 		throw new Error(
 			'packageCheck needs the REPO_SESSION and BUNDLE_ARTIFACTS_KV bindings.',
@@ -264,9 +236,10 @@ export async function runPackageCheckWorkflow(input: {
 					? { externalAssetDirectory: prepared.externalAssetDirectory }
 					: {}),
 				...(existing ? { sourceId: existing.source.id } : {}),
-				...(prepared.artifactStagingKey
+				...(prepared.artifactStagingKey || skipArtifactBuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
+				...(skipArtifactBuild ? { typecheckRanOffWorker: true } : {}),
 			})
 			return { ok: result.ok, results: result.results }
 		})
@@ -277,7 +250,14 @@ export async function runPackageCheckWorkflow(input: {
 				result.kind === 'bundle' &&
 				result.message === deferredBundleCheckMessage,
 		)
-		if (
+		if (deferredIndex !== -1 && skipArtifactBuild) {
+			results[deferredIndex] = {
+				kind: 'bundle',
+				ok: true,
+				message:
+					'Skipped cloud artifact rebuild (offloaded build). Publishing with `--build local` or `--build context` uploads the built artifacts and Kody serves them without rebuilding in cloud.',
+			}
+		} else if (
 			ok &&
 			deferredIndex !== -1 &&
 			artifactRunner &&
@@ -326,15 +306,7 @@ export async function runPackageCheckWorkflow(input: {
 		const checksError = ok ? null : createRepoChecksError(results)
 		if (checksError instanceof RepoChecksPlatformError) throw checksError
 		await progress({ phase: 'finish', message: 'Collecting notices.' })
-		const wrapUp = await step('job floor and notices', async () => {
-			// Publish refuses these only after its checks, when it syncs jobs.
-			const jobFloorMessage = await findJobIntervalFloorViolation({
-				env,
-				userId,
-				params,
-				manifestContent: prepared.manifestContent,
-				...(existing ? { sourceId: existing.source.id } : {}),
-			})
+		const notices = await step('collect notices', async () => {
 			const unmappable = existing
 				? knownUnmappableCredentials(
 						await loadOnePackageUnmappableCredentials({
@@ -345,31 +317,19 @@ export async function runPackageCheckWorkflow(input: {
 						}),
 					)
 				: []
-			return {
-				jobFloorMessage,
-				notices:
-					existing && unmappable.length > 0
-						? [
-								unmappableCredentialOwnerNotice({
-									packageLabel: `Package "${existing.name}"`,
-									credentials: unmappable,
-								}),
-							]
-						: [],
-			}
+			return existing && unmappable.length > 0
+				? [
+						unmappableCredentialOwnerNotice({
+							packageLabel: `Package "${existing.name}"`,
+							credentials: unmappable,
+						}),
+					]
+				: []
 		})
-		if (wrapUp.jobFloorMessage) {
-			results.push({
-				kind: 'manifest',
-				ok: false,
-				message: wrapUp.jobFloorMessage,
-			})
-			ok = false
-		}
 		return await finish({
 			ok,
 			package_name: prepared.packageName,
-			notices: wrapUp.notices,
+			notices,
 			checks: results.map((result) => ({
 				kind: result.kind,
 				ok: result.ok,

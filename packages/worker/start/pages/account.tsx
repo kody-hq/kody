@@ -431,6 +431,13 @@ export function AccountPage({
 							emailChangeMessage: emailClaims.emailChangeMessage,
 							emailChangeTone: emailClaims.emailChangeTone,
 							emailChangeOpen: emailClaims.emailChangeOpen,
+							canRequestDeletedAccountRelease:
+								emailClaims.canRequestDeletedAccountRelease,
+							isSendingDeletedAccountRelease:
+								emailClaims.isSendingDeletedAccountRelease,
+							onDeletedAccountRelease: () => {
+								void accountEmailClaims.handleDeletedAccountRelease()
+							},
 							onProfileSubmit: handleProfileSubmit,
 							onEmailChangeSubmit: (event) => {
 								void accountEmailClaims.handleEmailChangeSubmit(event, email)
@@ -458,6 +465,7 @@ export function AccountPage({
 							label="Get started with Kody"
 							minBlockSize={1}
 							placeholder={null}
+							reserveSpace={false}
 							loadWhenVisible
 						>
 							{(data) =>

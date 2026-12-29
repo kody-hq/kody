@@ -39,6 +39,14 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
+import {
 	ConnectSecretsOrg,
 	connectSecretsCredentialsHref,
 } from './connect-secrets-org.tsx'
@@ -137,6 +145,8 @@ export function ConnectSecretsPlacementApproval({
 	const capture = useSubmitterScope()
 	const [message, setMessage] = useState<string | null>(null)
 	const [completed, setCompleted] = useState<Step | null>(null)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
+	const [expirationError, setExpirationError] = useState<string | null>(null)
 	const view = data.placementApproval ?? null
 	const pageInput = connectSecretsHrefInput(href)
 	const orgSlug = pageInput.orgSlug
@@ -206,6 +216,16 @@ export function ConnectSecretsPlacementApproval({
 
 	async function approve() {
 		if (submitting || !view) return
+		let expiresAt: string | null
+		try {
+			expiresAt = temporaryChangeExpiresAt(expiration)
+			setExpirationError(null)
+		} catch (caught) {
+			setExpirationError(
+				caught instanceof Error ? caught.message : 'Pick an expiration.',
+			)
+			return
+		}
 		const isCurrent = capture()
 		setMessage(null)
 		try {
@@ -221,6 +241,7 @@ export function ConnectSecretsPlacementApproval({
 						names,
 						parts: view.parts,
 						credentialId: pageInput.placementCredentialId,
+						expiresAt,
 						...(pageInput.approval.scope === 'package'
 							? {
 									target: {
@@ -234,7 +255,7 @@ export function ConnectSecretsPlacementApproval({
 			}
 			if (pendingHosts.length > 0) {
 				await approveHosts.mutateAsync({
-					data: { orgSlug, refresh: pageInput },
+					data: { orgSlug, refresh: pageInput, expiresAt },
 				})
 			}
 			await refresh()
@@ -451,6 +472,20 @@ export function ConnectSecretsPlacementApproval({
 					</div>
 
 					{canApprove ? (
+						<div css={{ display: 'grid', gap: spacing.xs }}>
+							<TemporaryChangeField
+								draft={expiration}
+								onChange={(next) => {
+									setExpiration(next)
+									setExpirationError(null)
+								}}
+								disabled={submitting}
+								subject="request parts and hosts"
+							/>
+							<ReservedMessage error={expirationError} />
+						</div>
+					) : null}
+					{canApprove ? (
 						<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
 							<Button
 								type="button"
@@ -461,13 +496,13 @@ export function ConnectSecretsPlacementApproval({
 								variant="primary"
 								size="md"
 								data-testid="connect-secrets-placement-approve"
+								pending={submitting}
+								pendingLabel="Allowing…"
 							>
-								{submitting
-									? 'Allowing…'
-									: approveLabel({
-											parts: pendingParts,
-											hostCount: pendingHosts.length,
-										})}
+								{approveLabel({
+									parts: pendingParts,
+									hostCount: pendingHosts.length,
+								})}
 							</Button>
 							<Button
 								type="button"

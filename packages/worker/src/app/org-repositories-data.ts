@@ -1,3 +1,4 @@
+import { listSavedPackageNamedAppIds } from '#worker/package-registry/repo.ts'
 import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
@@ -199,6 +200,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		}),
 	])
 	const executableApps = new Set<string>()
+	const packageIds = new Map<string, string>()
 	const apps = []
 	const seen = new Set<string>()
 	for (const pkg of packages) {
@@ -216,6 +218,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		)
 			continue
 		if (mayRun) executableApps.add(pkg.kodyId)
+		packageIds.set(pkg.kodyId, pkg.packageId)
 		apps.push(orgPackageItem(pkg, access, orgId, username))
 	}
 	apps.sort(
@@ -223,7 +226,17 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 			right.updatedAt.localeCompare(left.updatedAt) ||
 			left.kodyId.localeCompare(right.kodyId),
 	)
-	return { username, apps, executableApps }
+	const namedByPackageId =
+		apps.length > 0
+			? await listSavedPackageNamedAppIds(input.env.APP_DB, orgId)
+			: new Map<string, Array<string>>()
+	/** Named apps per listed kodyId; a package with only `default` is absent. */
+	const namedAppIds = new Map<string, Array<string>>()
+	for (const [kodyId, packageId] of packageIds) {
+		const named = namedByPackageId.get(packageId)
+		if (named?.length) namedAppIds.set(kodyId, named)
+	}
+	return { username, apps, executableApps, namedAppIds }
 }
 
 /**

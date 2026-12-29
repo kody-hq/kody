@@ -1,4 +1,13 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	temporaryListGrantStatements,
+	type TemporaryChange,
+} from '#worker/credentials/temporary-grants.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -27,14 +36,16 @@ import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
 	recordCredentialAudit,
-	sameStringSet,
-	type CredentialDetailField,
 } from '#worker/credentials/credential-audit.ts'
+import {
+	integrationAuditChange,
+	oauthAppAuditShape,
+} from './connection-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
-	getDiscoverablePlatformOauthApp,
-	getPlatformOauthAppBySlug,
+	getConnectablePlatformOauthApp,
 	listDiscoverablePlatformOauthApps,
+	type PlatformDeviceRegistration,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
@@ -61,6 +72,7 @@ import {
 	upsertIntegrationConnection,
 	updateMemberIntegrationConnection,
 	upsertOauthApp,
+	type SignInApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -376,20 +388,6 @@ async function refreshPlatformIntegrationRequiredHosts(
 	}
 }
 
-/** Comparable OAuth app settings, without timestamps or connection counts. */
-function oauthAppAuditShape(app: JoinedIntegration['app'] | null) {
-	if (!app) return null
-	const settings: Record<string, unknown> = { ...app }
-	delete settings['createdAt']
-	delete settings['updatedAt']
-	delete settings['connectionCount']
-	return JSON.stringify(
-		Object.keys(settings)
-			.sort()
-			.map((key) => [key, settings[key]]),
-	)
-}
-
 /**
  * Audits an OAuth connection save: created for a new connection, otherwise
  * a detail edit naming the fields that changed. Token writes audit
@@ -412,61 +410,45 @@ async function auditIntegrationUpsert(input: {
 	})
 	const after = joined?.connection
 	if (!joined || !after) return
-	const credential = {
-		id: after.credentialId,
-		kind: 'integration' as const,
-		name: after.name,
-	}
-	if (!input.before) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.orgId,
-			credential,
-			action: credentialAuditActions.created,
-			details: { fields: [] },
-		})
-		return
-	}
-	const fields: Array<CredentialDetailField> = []
-	if (input.before.description !== after.description) fields.push('description')
-	if (input.before.accountLabel !== after.accountLabel) {
-		fields.push('account_label')
-	}
-	if (!sameStringSet(input.before.scopes, after.scopes)) fields.push('scopes')
-	if (!sameStringSet(input.before.requiredHosts, after.requiredHosts)) {
-		fields.push('hosts')
-	}
-	if (
-		input.beforeApp !== undefined &&
-		oauthAppAuditShape(input.beforeApp) !== oauthAppAuditShape(joined.app)
-	) {
-		// Names the field only. App settings never go into audit details.
-		fields.push('config')
-	}
-	if (fields.length === 0) return
-	await recordCredentialAudit(input.audit, {
+	const change = integrationAuditChange({
 		orgId: input.orgId,
-		credential,
-		action: credentialAuditActions.detailsUpdated,
-		details: { fields },
+		before: input.before,
+		after,
+		configChanged:
+			input.beforeApp !== undefined &&
+			oauthAppAuditShape(input.beforeApp) !== oauthAppAuditShape(joined.app),
 	})
+	if (change) await recordCredentialAudit(input.audit, change)
 }
 
+type UpsertIntegrationInput = {
+	env: IntegrationWriteEnv
+	userId: string
+	config: IntegrationConfig
+	appSlug?: string | null
+	connecting?: boolean
+	signIn?: ConnectionSignIn
+	/** A device-only client can request scopes without an authorize URL. */
+	deviceScopes?: Array<string>
+	clientSecret?: string | null
+	description?: string | null
+	accountLabel?: string | null
+	audit: OrgAuditWriter | null
+	/** Website saves: refuse to swap a live connection's app unconfirmed. */
+	liveConnectionGuard?: LiveConnectionGuard
+	authorizeAppWrite?: () => Promise<void>
+} & LogoWriteInput
+
+// Sign-ins only need the confirmed name. Settings editors need the saved configuration.
+export function upsertIntegration(
+	input: UpsertIntegrationInput & { signIn: ConnectionSignIn },
+): Promise<Pick<IntegrationConfig, 'name'>>
+export function upsertIntegration(
+	input: UpsertIntegrationInput & { signIn?: undefined },
+): Promise<IntegrationConfig>
 export async function upsertIntegration(
-	input: {
-		env: IntegrationWriteEnv
-		userId: string
-		config: IntegrationConfig
-		appSlug?: string | null
-		connecting?: boolean
-		clientSecret?: string | null
-		description?: string | null
-		accountLabel?: string | null
-		audit: OrgAuditWriter | null
-		/** Website saves: refuse to swap a live connection's app unconfirmed. */
-		liveConnectionGuard?: LiveConnectionGuard
-		authorizeAppWrite?: () => Promise<void>
-	} & LogoWriteInput,
-): Promise<IntegrationConfig> {
+	input: UpsertIntegrationInput,
+): Promise<Pick<IntegrationConfig, 'name'>> {
 	const parsed = integrationConfigSchema.parse(input.config)
 	const config = normalizeIntegrationConfig(parsed)
 	const now = new Date().toISOString()
@@ -483,7 +465,29 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	if (
+		existing?.lane === 'platform' &&
+		existing.app.tokenOptions?.requireExactScopes
+	)
+		throw new OauthConnectionNameTakenError(config.name)
 	const appConfig = oauthAppWriteConfigFromIntegration(config)
+	// A device-only app has no authorization URL to carry scopes through
+	// integrationGet / integrationSave. Preserve them for the same client.
+	const priorDeviceScopes =
+		existing?.lane === 'user' &&
+		existing.app.flow === 'device' &&
+		existing.app.tokenUrl === config.tokenUrl &&
+		existing.app.clientId === config.clientId &&
+		existing.app.deviceAuthorizationUrl === config.deviceAuthorizationUrl
+			? existing.connection.scopes
+			: []
+	const requestedScopes =
+		config.authorization?.scopes ??
+		(config.flow === 'device'
+			? (input.deviceScopes ?? priorDeviceScopes)
+					.map((scope) => scope.trim())
+					.filter(Boolean)
+			: [])
 	const member =
 		existing?.lane === 'user'
 			? await input.env.APP_DB.prepare(
@@ -503,6 +507,7 @@ export async function upsertIntegration(
 		}
 		if (
 			!input.authorizeAppWrite ||
+			input.signIn ||
 			input.appSlug ||
 			input.connecting ||
 			input.clientSecret ||
@@ -531,7 +536,7 @@ export async function upsertIntegration(
 				input.description === undefined
 					? existing.connection.description
 					: (input.description?.trim() ?? ''),
-			scopes: config.authorization?.scopes ?? [],
+			scopes: requestedScopes,
 			requiredHosts: normalizeAllowedHosts(config.requiredHosts ?? []),
 			now,
 		})
@@ -559,21 +564,35 @@ export async function upsertIntegration(
 			existing.app.clientId !== config.clientId),
 	)
 
-	const { appSlug } = await resolveOrCreateOauthApp({
-		env: input.env,
-		userId: input.userId,
-		config: appConfig,
-		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
-		appSlug: input.appSlug,
-		connecting: input.connecting,
-		clientSecret: input.clientSecret,
-		resetRefreshToken,
-		authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
-	})
+	// Reuse is an authorization decision. Do not resolve it a second time
+	// after the provider call or fall back to creating or editing an app.
+	const reuse = input.signIn?.reuseApp
+	if (
+		reuse &&
+		(input.clientSecret?.trim() ||
+			input.logoBase64 !== undefined ||
+			(input.appSlug && canonicalizeOauthAppSlug(input.appSlug) !== reuse.slug))
+	)
+		throw new IntegrationConnectConflictError()
+	const { appSlug, signInApp } = reuse
+		? { appSlug: reuse.slug, signInApp: { previous: reuse } }
+		: await resolveOrCreateOauthApp({
+				env: input.env,
+				userId: input.userId,
+				config: appConfig,
+				deferAppWrite: Boolean(input.signIn),
+				existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+				appSlug: input.appSlug,
+				connecting: input.connecting,
+				clientSecret: input.clientSecret,
+				resetRefreshToken,
+				authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
+			})
 
 	// Repoint only after clearing the old app's refresh token. In-place app
 	// edits instead clear it atomically with the app write.
 	if (
+		!input.signIn &&
 		resetRefreshToken &&
 		(existing?.lane !== 'user' || existing.app.slug !== appSlug)
 	) {
@@ -585,6 +604,10 @@ export async function upsertIntegration(
 	}
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		signIn: input.signIn,
+		signInAudit: input.audit,
+		signInApp,
+		resetRefreshToken,
 		row: {
 			user_id: input.userId,
 			name: config.name,
@@ -598,7 +621,7 @@ export async function upsertIntegration(
 				input.description === undefined
 					? (existing?.connection.description ?? '')
 					: (input.description?.trim() ?? ''),
-			scopes_json: JSON.stringify(config.authorization?.scopes ?? []),
+			scopes_json: JSON.stringify(requestedScopes),
 			required_hosts_json: JSON.stringify(
 				normalizeAllowedHosts(config.requiredHosts ?? []),
 			),
@@ -624,24 +647,27 @@ export async function upsertIntegration(
 		)
 	}
 
-	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
-		await deleteOauthAppIfNoConnections({
-			env: input.env,
-			userId: input.userId,
-			appSlug: existing.app.slug,
-		})
+	if (
+		!reuse &&
+		existing &&
+		existing.lane === 'user' &&
+		existing.app.slug !== appSlug
+	) {
+		await cleanupReplacedOauthApp(input, existing.app.slug)
 	}
 
 	if (existing && input.logoBase64 !== undefined)
 		await input.authorizeAppWrite?.()
-	await applyUserOauthAppLogoWrite({
-		env: input.env,
-		userId: input.userId,
-		slug: appSlug,
-		logoBase64: input.logoBase64,
-		waitUntil: input.waitUntil,
-	})
+	if (!reuse)
+		await applyUserOauthAppLogoWrite({
+			env: input.env,
+			userId: input.userId,
+			slug: appSlug,
+			logoBase64: input.logoBase64,
+			waitUntil: input.waitUntil,
+		})
 
+	if (input.signIn) return { name: config.name }
 	const saved = await getIntegration({
 		env: input.env,
 		userId: input.userId,
@@ -769,21 +795,61 @@ export async function deleteIntegration(input: {
  * user's own; only the app registration (client id + endpoints + shared
  * secret) is operator-owned.
  */
-export async function upsertPlatformIntegration(input: {
+type UpsertPlatformIntegrationInput = {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
+	/** The server-selected registration from this sign-in. */
+	browserApp?: PlatformOauthApp
+	deviceRegistration?: PlatformDeviceRegistration
+	signIn?: ConnectionSignIn
 	name?: string | null
 	scopes: Array<string>
 	accountLabel?: string | null
 	description?: string | null
 	audit: OrgAuditWriter | null
-}): Promise<IntegrationConfig> {
-	const app = await getPlatformOauthAppBySlug({
-		db: input.env.APP_DB,
-		slug: input.platformAppSlug,
-	})
-	if (!app) {
+}
+
+export function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput & { signIn: ConnectionSignIn },
+): Promise<Pick<IntegrationConfig, 'name'>>
+export function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput & { signIn?: undefined },
+): Promise<IntegrationConfig>
+export async function upsertPlatformIntegration(
+	input: UpsertPlatformIntegrationInput,
+): Promise<Pick<IntegrationConfig, 'name'>> {
+	const selected = input.browserApp
+	const device = input.deviceRegistration
+	if (
+		device &&
+		(!input.signIn?.deviceCompletionKey ||
+			device.app !== selected ||
+			device.app.slug !== input.platformAppSlug ||
+			device.app.visibility !== 'published')
+	)
+		throw new IntegrationConnectConflictError()
+	// The device registration was read together with the approved client secret.
+	// Its grant settings are checked again in the write, even across a new label.
+	const app =
+		device?.app ??
+		(await getConnectablePlatformOauthApp({
+			db: input.env.APP_DB,
+			slug: input.platformAppSlug,
+			connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
+		}))
+	if (
+		!app ||
+		(selected &&
+			(app.slug !== selected.slug ||
+				app.visibility !== selected.visibility ||
+				app.updatedAt !== selected.updatedAt ||
+				app.registrationRevision !== selected.registrationRevision ||
+				app.clientId !== selected.clientId ||
+				app.preview?.expiresAt !== selected.preview?.expiresAt ||
+				app.preview?.orgId !== selected.preview?.orgId))
+	) {
+		if (selected && input.signIn) throw new IntegrationConnectConflictError()
 		throw new Error(
 			`Platform integration "${input.platformAppSlug}" is not available.`,
 		)
@@ -804,10 +870,20 @@ export async function upsertPlatformIntegration(input: {
 		name,
 	})
 	assertLocallyManagedIntegration(existing)
-	if (
+	const resetRefreshToken = Boolean(
 		existing &&
-		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
-	) {
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug),
+	)
+	// Previews and exact grants may reconnect only their own registration.
+	if (
+		resetRefreshToken &&
+		(app.visibility === 'draft' ||
+			app.tokenOptions?.requireExactScopes ||
+			(existing?.lane === 'platform' &&
+				existing.app.tokenOptions?.requireExactScopes))
+	)
+		throw new OauthConnectionNameTakenError(name)
+	if (!input.signIn && resetRefreshToken) {
 		await clearIntegrationRefreshToken({
 			db: input.env.APP_DB,
 			userId: input.userId,
@@ -817,6 +893,17 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		platformGuard: {
+			until:
+				app.visibility === 'draft' ? (app.preview?.expiresAt ?? null) : null,
+			updatedAt: app.updatedAt,
+			revision: app.registrationRevision ?? null,
+			devicePolicy: device?.policy,
+			requireExactScopes: app.tokenOptions?.requireExactScopes,
+		},
+		signIn: input.signIn,
+		signInAudit: input.audit,
+		resetRefreshToken,
 		row: {
 			user_id: input.userId,
 			name,
@@ -858,13 +945,10 @@ export async function upsertPlatformIntegration(input: {
 	// its old app row behind when it was the sole connection; clean it up the
 	// same way a user-lane app switch does.
 	if (existing?.lane === 'user') {
-		await deleteOauthAppIfNoConnections({
-			env: input.env,
-			userId: input.userId,
-			appSlug: existing.app.slug,
-		})
+		await cleanupReplacedOauthApp(input, existing.app.slug)
 	}
 
+	if (input.signIn) return { name }
 	const saved = await getIntegration({
 		env: input.env,
 		userId: input.userId,
@@ -921,11 +1005,32 @@ export async function listAvailablePlatformApps(input: {
 export async function getAvailablePlatformApp(input: {
 	env: Pick<Env, 'APP_DB'>
 	slug: string
+	/** Explicit browser connections only. Never infer this from a URL. */
+	connectOrgId?: string
 }): Promise<PlatformOauthApp | null> {
-	return getDiscoverablePlatformOauthApp({
+	return getConnectablePlatformOauthApp({
 		db: input.env.APP_DB,
 		slug: input.slug,
+		connectOrgId: input.connectOrgId,
 	})
+}
+
+async function cleanupReplacedOauthApp(
+	input: Pick<UpsertIntegrationInput, 'env' | 'userId' | 'signIn'>,
+	appSlug: string,
+) {
+	try {
+		await deleteOauthAppIfNoConnections({
+			env: input.env,
+			userId: input.userId,
+			appSlug,
+		})
+	} catch (error) {
+		// A sign-in has already committed the new connection, tokens and audits.
+		// Settings edits and explicit removals still report cleanup failures.
+		if (!input.signIn) throw error
+		reportHandledError('connect-oauth-cleanup-previous-app', error)
+	}
 }
 
 async function deleteOauthAppIfNoConnections(input: {
@@ -1472,6 +1577,7 @@ export async function findOauthAppReusedByConfig(input: {
 	userId: string
 	config: OauthAppConfigInput
 	appSlug?: string | null
+	preferredSlug?: string
 }): Promise<UserOauthApp | null> {
 	let config: OauthAppWriteConfig
 	try {
@@ -1484,6 +1590,7 @@ export async function findOauthAppReusedByConfig(input: {
 		userId: input.userId,
 		config,
 		appSlug: input.appSlug,
+		preferredSlug: input.preferredSlug,
 	})
 }
 
@@ -1544,8 +1651,9 @@ async function resolveOrCreateOauthApp(input: {
 	newApp?: boolean
 	clientSecret?: string | null
 	resetRefreshToken?: boolean
+	deferAppWrite?: boolean
 	authorizeAppWrite?: (() => Promise<void>) | undefined
-}): Promise<{ appSlug: string }> {
+}): Promise<{ appSlug: string; signInApp?: SignInApp }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
 	const clientSecret = input.clientSecret?.trim()
@@ -1574,6 +1682,7 @@ async function resolveOrCreateOauthApp(input: {
 				: undefined
 		const row = buildRow(slug, app)
 		if (reuse && app) {
+			row.provider = app.provider
 			row.api_base_url = app.apiBaseUrl
 			row.flow = app.flow
 			row.use_pkce = app.usePkce == null ? null : Number(app.usePkce)
@@ -1583,6 +1692,16 @@ async function resolveOrCreateOauthApp(input: {
 			row.auth_failure_detection_json = serializeAuthFailureDetectionRule(
 				app.authFailureDetection,
 			)
+		}
+		if (input.deferAppWrite) {
+			return {
+				appSlug: slug,
+				signInApp: {
+					previous: app ?? null,
+					write: { row, clientSecretEncrypted },
+					requireUnshared: Boolean(app && !reuse),
+				},
+			}
 		}
 		await upsertOauthApp({
 			db,
@@ -1654,11 +1773,13 @@ async function resolveOrCreateOauthApp(input: {
 		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
 
 	if (matchedApp && !needsSecretForRematch(matchedApp)) {
-		// Additive reuse: attach/return only. Do not rewrite slug-derived
-		// identity (provider), label, created_at, or updated_at on the app.
-		if (clientSecret)
-			return save(matchedApp.slug, matchedApp, Boolean(selected))
-		return { appSlug: matchedApp.slug }
+		// Only explicit secret replacement writes the matching app. Preserve
+		// its existing client settings even when adding an account under an alias.
+		if (clientSecret) return save(matchedApp.slug, matchedApp, true)
+		return {
+			appSlug: matchedApp.slug,
+			signInApp: input.deferAppWrite ? { previous: matchedApp } : undefined,
+		}
 	}
 	if (input.appSlug) {
 		throw new Error(
@@ -1924,6 +2045,8 @@ export async function setIntegrationUsage(input: {
 	allowedPackageIds?: Array<string>
 	pinned?: { id: string; appOwnerId: string }
 	audit: OrgAuditWriter | null
+	/** Set when the person gave the packages this adds an expiration. */
+	temporary?: TemporaryChange | null
 }): Promise<UserIntegrationConnection | null> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return null
@@ -1953,6 +2076,18 @@ export async function setIntegrationUsage(input: {
 		usageMode,
 		allowedPackageIds,
 		pinned: input.pinned,
+		// In the same batch, so a package never stays without its expiration.
+		around:
+			input.temporary && allowedPackageIds.length > 0
+				? temporaryListGrantStatements({
+						db: input.env.APP_DB,
+						kind: 'integration',
+						credential: existing.connection.credentialId,
+						dimension: 'package',
+						values: allowedPackageIds,
+						temporary: input.temporary,
+					})
+				: null,
 	})
 	if (!updated) return null
 	const saved = await getJoinedIntegrationByName({
@@ -1975,44 +2110,62 @@ export async function grantIntegrationPackage(input: {
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
+	/** Set when the person gave this package an expiration. */
+	temporary?: TemporaryChange | null
 }): Promise<UserIntegrationConnection | null> {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
 	if (!name || !packageId) return null
-	const existing = await getJoinedIntegrationByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	if (!existing || !isLocallyManagedIntegration(existing)) return null
-	if (existing.connection.usageMode === 'any') return existing.connection
-	if (existing.connection.allowedPackageIds.includes(packageId)) {
-		return existing.connection
+	// The list is built from a read, so it is written only over that same
+	// list. When it changed in between, for example because a temporary
+	// package expired, read again instead of bringing the old list back.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const existing = await getJoinedIntegrationByName({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+		if (!existing || !isLocallyManagedIntegration(existing)) return null
+		if (existing.connection.usageMode === 'any') return existing.connection
+		if (existing.connection.allowedPackageIds.includes(packageId)) {
+			return existing.connection
+		}
+		const updated = await updateIntegrationUsage({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+			usageMode: 'packages',
+			allowedPackageIds: normalizeAllowedPackages([
+				...existing.connection.allowedPackageIds,
+				packageId,
+			]),
+			previousPackageIds: existing.connection.allowedPackageIds,
+			around: input.temporary
+				? temporaryListGrantStatements({
+						db: input.env.APP_DB,
+						kind: 'integration',
+						credential: existing.connection.credentialId,
+						dimension: 'package',
+						values: [packageId],
+						temporary: input.temporary,
+					})
+				: null,
+		})
+		if (!updated) continue
+		const saved = await getJoinedIntegrationByName({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+		await auditIntegrationUsage({
+			audit: input.audit,
+			orgId: input.userId,
+			before: existing.connection,
+			after: saved?.connection ?? null,
+		})
+		return saved?.connection ?? null
 	}
-	const allowedPackageIds = normalizeAllowedPackages([
-		...existing.connection.allowedPackageIds,
-		packageId,
-	])
-	const updated = await updateIntegrationUsage({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-		usageMode: 'packages',
-		allowedPackageIds,
-	})
-	if (!updated) return null
-	const saved = await getJoinedIntegrationByName({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
-	})
-	await auditIntegrationUsage({
-		audit: input.audit,
-		orgId: input.userId,
-		before: existing.connection,
-		after: saved?.connection ?? null,
-	})
-	return saved?.connection ?? null
+	return null
 }
 
 /**

@@ -597,7 +597,9 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 			expect.objectContaining({
 				kind: 'credentials',
 				ok: false,
-				message: expect.stringContaining('ran out of memory or CPU time'),
+				message: expect.stringContaining(
+					'ran out of CPU time in the check runner',
+				),
 			}),
 		],
 	})
@@ -842,4 +844,54 @@ test('a checks reset reads the recorded step through a new stub, not the broken 
 	expect(result.results[0]?.kind).toBe('credentials')
 	expect(result.results[0]?.message).toContain('declared credential stamp')
 	expect(result.results[0]?.message).not.toContain('staging the package files')
+})
+
+test('isolated publish work runner records coordinator steps for clone and work ops', async () => {
+	const kv = createFakeKv()
+	const recorded: Array<string> = []
+	const namespace = {
+		idFromName: (name: string) => ({ name }),
+		get: () => ({
+			runIsolatedExternalRefClone: async () => ({
+				stagingKey: 'staged-key',
+				headCommit: 'abc123',
+				isFastForward: true,
+				phaseTimings: {},
+			}),
+			runIsolatedPublishWork: async () => ({
+				ok: true,
+				results: [],
+				manifest: null,
+			}),
+		}),
+	}
+	const runner = createIsolatedPublishWorkRunner(
+		{
+			REPO_SESSION: namespace,
+			BUNDLE_ARTIFACTS_KV: kv,
+		} as unknown as Env,
+		false,
+		async (step) => {
+			recorded.push(step)
+		},
+	)
+	await runner!.cloneExternalRef({
+		userId,
+		source: {} as never,
+		commit: 'abc123',
+		previousCommit: null,
+	})
+	await runner!.run({
+		op: 'checks',
+		stagingKey: 'staged-key',
+		userId,
+		input: {} as never,
+	})
+	await runner!.run({
+		op: 'write-snapshot',
+		stagingKey: 'staged-key',
+		userId,
+		input: {} as never,
+	})
+	expect(recorded).toEqual(['clone', 'package-checks', 'source-snapshot'])
 })

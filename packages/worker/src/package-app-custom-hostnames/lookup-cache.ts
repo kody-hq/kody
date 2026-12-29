@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import { lookupPackageAppCustomHostname } from '#worker/package-app-custom-hostnames/lookup.ts'
 import type { PackageAppCustomHostnameLookup } from '#worker/package-app-custom-hostnames/types.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
@@ -29,7 +30,8 @@ export async function lookupCachedPackageAppCustomHostname(input: {
 	if (!key) return null
 	return await lookupCaches.for(input.db).getOrCreate({
 		cacheKey: key,
-		create: () => lookupPackageAppCustomHostname(input),
+		create: () =>
+			retryAuthorizationRead(() => lookupPackageAppCustomHostname(input)),
 	})
 }
 

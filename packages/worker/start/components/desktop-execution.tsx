@@ -20,7 +20,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { setExperiment } from '#start/server/experiment-opt-in'
 import {
 	loadExecutionContextsPage,
 	putDesktopExecutionFirst,
@@ -60,8 +59,6 @@ const DesktopMachineContext = createContext<null | {
 
 export const oneRunnerCopy =
 	'One runner per machine: this app and the kody CLI share this machine’s registration and its runner.'
-
-type SetupData = Extract<ExecutionContextsPageData, { enabled: true }>
 
 function SetupStageList({
 	stages,
@@ -145,7 +142,7 @@ export function DesktopExecutionProvider({
 
 	const [editedName, setEditedName] = useState('')
 	const [replace, setReplace] = useState('')
-	const [setup, setSetup] = useState<SetupData | null>(null)
+	const [setup, setSetup] = useState<ExecutionContextsPageData | null>(null)
 	// Team org this machine should become available to after personal registration.
 	const [target, setTarget] = useState<string | null>(null)
 	const [attached, setAttached] = useState(false)
@@ -166,7 +163,6 @@ export function DesktopExecutionProvider({
 	const error = operation.status === 'error' ? operation.message : null
 	const client = useQueryClient()
 	const router = useRouter()
-	const enable = useServerFn(setExperiment)
 	const loadSetup = useServerFn(loadExecutionContextsPage)
 	const putFirst = useServerFn(putDesktopExecutionFirst)
 	const machine = useQuery({
@@ -294,9 +290,6 @@ export function DesktopExecutionProvider({
 	async function prepare() {
 		if (!bridge || !orgSlug) return
 		await run(async () => {
-			await enable({
-				data: { experiment: 'execution-contexts', enabled: true },
-			})
 			const signedIn =
 				machine.data?.cliReady || machine.data?.contextId
 					? machine.data
@@ -304,8 +297,6 @@ export function DesktopExecutionProvider({
 			const page = await loadSetup({
 				data: { orgSlug: target ?? orgSlug, search: [] },
 			})
-			if (!page.payload.enabled)
-				throw new Error('Execution contexts could not be enabled. Try again.')
 			// A native stop can land while the chain is loading.
 			const current = signedIn?.contextId ? await bridge.getState() : signedIn
 			client.setQueryData(['desktop-machine', actorKey], current)
@@ -396,7 +387,7 @@ export function DesktopExecutionProvider({
 				const current = await loadSetup({
 					data: { orgSlug: target ?? orgSlug, search: [] },
 				})
-				if (current.payload.enabled) setSetup(current.payload)
+				setSetup(current.payload)
 				setReplace('')
 				throw error
 			}
@@ -428,7 +419,7 @@ export function DesktopExecutionProvider({
 				const current = await loadSetup({
 					data: { orgSlug: target, search: [] },
 				})
-				if (current.payload.enabled) setSetup(current.payload)
+				setSetup(current.payload)
 				setReplace('')
 				throw error
 			}
@@ -525,6 +516,18 @@ export function DesktopExecutionProvider({
 					: step === 'register'
 						? 'Register this device personally'
 						: 'Run Kody on this machine'
+	const registerLabel = existingContext
+		? 'Use this machine’s existing registration'
+		: machine.data?.contextId
+			? target
+				? 'Continue'
+				: 'Enable this machine'
+			: 'Register this device'
+	// The machine data updates before the operation ends. Holding the label
+	// while busy keeps the button's reserved width from changing mid-run.
+	const [heldRegisterLabel, setHeldRegisterLabel] = useState(registerLabel)
+	if (!busy && heldRegisterLabel !== registerLabel)
+		setHeldRegisterLabel(registerLabel)
 	return (
 		<DesktopMachineContext value={value}>
 			{children}
@@ -684,16 +687,10 @@ export function DesktopExecutionProvider({
 									(!target && !!needsReplacement && !replace)
 								}
 								onClick={() => void registerMachine()}
+								pending={busy}
+								pendingLabel="Registering…"
 							>
-								{busy
-									? 'Registering…'
-									: existingContext
-										? 'Use this machine’s existing registration'
-										: machine.data?.contextId
-											? target
-												? 'Continue'
-												: 'Enable this machine'
-											: 'Register this device'}
+								{heldRegisterLabel}
 							</Button>
 						</>
 					) : step === 'attach' && target ? (
@@ -729,8 +726,10 @@ export function DesktopExecutionProvider({
 								variant="primary"
 								disabled={busy || (!!needsReplacement && !replace)}
 								onClick={() => void attachMachine()}
+								pending={busy}
+								pendingLabel="Adding…"
 							>
-								{busy ? 'Adding…' : `Make available to @${target}`}
+								{`Make available to @${target}`}
 							</Button>
 						</>
 					) : (

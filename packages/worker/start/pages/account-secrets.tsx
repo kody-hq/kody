@@ -1,4 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { credentialRedirectFor } from '#universal/credential-redirects.ts'
+import {
+	listSearchParams,
+	RecordBackLink,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { connectSecretsInput } from '../connect-input.ts'
 import type { ListDetailSelection } from '#client/list-detail-route.ts'
@@ -18,12 +24,21 @@ import { buildAccountSecretPath } from '@kody-internal/shared/account-secret-rou
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
+import { spacing } from '#universal/styles/tokens.ts'
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { secretMutationOptions } from '../secret-mutation.ts'
 import { secretsSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -110,10 +125,19 @@ export function AccountSecretsPage({
 	const queryClient = useQueryClient()
 	const { actorKey, orgSlug, pageLocation } = useMatchedPageScope()
 	const router = useRouter()
-	const navigate = (href: string) =>
+	const returnToList = useReturnToList()
+	const listSearch = listSearchParams(currentHref, ['q', 'scope', 'package'])
+	const legacyHref = relocateAccountHref(
+		buildBaseSecretsHref(listSearch),
+		currentHref,
+	)
+	const listHref =
+		credentialRedirectFor(new URL(legacyHref, 'https://kody.local')) ??
+		legacyHref
+	const navigate = (href: string, replace = false) =>
 		void router.navigate({
 			to: relocateAccountHref(href, currentHref),
-			resetScroll: false,
+			replace,
 		})
 	const editor = useSecretEditor({
 		actorKey,
@@ -129,10 +153,16 @@ export function AccountSecretsPage({
 		getSearch: getCurrentSearch,
 		onSaved: (secret, wasCreating) => {
 			if (secret)
-				navigate(buildSecretHref(secret, wasCreating ? '' : getCurrentSearch()))
+				navigate(
+					buildSecretHref(
+						secret,
+						wasCreating ? listSearch : getCurrentSearch(),
+					),
+					true,
+				)
 		},
 		onSaveRefused: navigate,
-		onDeleted: () => navigate(buildBaseSecretsHref(getCurrentSearch())),
+		onDeleted: () => void returnToList(listHref),
 	})
 	const {
 		editorState,
@@ -140,7 +170,9 @@ export function AccountSecretsPage({
 		savedEditorState,
 		setSavedEditorState,
 		message,
+		messageStatus,
 		setMessage,
+		setErrorMessage,
 		hideSecretValue,
 		setDeleteArmed,
 		setDisconnectArmed,
@@ -167,6 +199,8 @@ export function AccountSecretsPage({
 			rejectSecretAccess,
 		),
 	)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
+	const [expirationError, setExpirationError] = useState<string | null>(null)
 	const submittingApprovalAction = approve.isPending
 		? 'approve'
 		: reject.isPending
@@ -253,9 +287,13 @@ export function AccountSecretsPage({
 			setEditorState(freshEditor)
 			setSavedEditorState(freshEditor)
 		}
-		setMessage(
-			readAccountSecretsSaveWarning(payload) ??
-				nextMessage ??
+		const warning = readAccountSecretsSaveWarning(payload)
+		if (!warning && nextMessage) {
+			setMessage(nextMessage)
+			return
+		}
+		setErrorMessage(
+			warning ??
 				payload.approvalError ??
 				(selection.selectedId && !payload.selectedSecret && !payload.approval
 					? 'Secret not found.'
@@ -270,7 +308,36 @@ export function AccountSecretsPage({
 			: `Unknown package (${packageId})`
 	}
 
+	function approvalExpirationField(subject: string) {
+		return (
+			<div css={{ display: 'grid', gap: spacing.xs }}>
+				<TemporaryChangeField
+					draft={expiration}
+					onChange={(next) => {
+						setExpiration(next)
+						setExpirationError(null)
+					}}
+					disabled={submittingApprovalAction != null}
+					subject={subject}
+				/>
+				<ReservedMessage error={expirationError} />
+			</div>
+		)
+	}
+
 	async function submitApproval(action: ApprovalAction) {
+		let expiresAt: string | null = null
+		if (action === 'approve') {
+			try {
+				expiresAt = temporaryChangeExpiresAt(expiration)
+				setExpirationError(null)
+			} catch (caught) {
+				setExpirationError(
+					caught instanceof Error ? caught.message : 'Pick an expiration.',
+				)
+				return
+			}
+		}
 		if (!runExclusiveActor.getSnapshot().can({ type: 'SUBMIT' })) return
 		runExclusiveActor.send({ type: 'SUBMIT' })
 		try {
@@ -293,7 +360,7 @@ export function AccountSecretsPage({
 					}
 					const outcome =
 						action === 'approve'
-							? await approve.mutateAsync(input)
+							? await approve.mutateAsync({ ...input, expiresAt })
 							: await reject.mutateAsync(input)
 					if (!isCurrent()) return
 					resetMutations()
@@ -343,7 +410,7 @@ export function AccountSecretsPage({
 					approve.reset()
 					reject.reset()
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to process approval.',
@@ -431,6 +498,7 @@ export function AccountSecretsPage({
 			onSubmit: (action) => {
 				void submitApproval(action)
 			},
+			expiration: approvalExpirationField('packages'),
 		})
 	}
 
@@ -447,31 +515,37 @@ export function AccountSecretsPage({
 		!alreadyAddedNotice?.packageAlreadyAdded
 			? approval
 			: null
+	const isDetail = selection.isCreating || activeSecretId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="secrets"
-				title="Secrets"
-				description="Passwords and tokens Kody can use for you."
-				currentHref={currentHref}
-				actions={
-					<Button
-						type="button"
-						disabled={isMutating}
-						onClick={() => {
-							if (isMutating) return
-							navigate(buildNewSecretHref(getCurrentSearch()))
-						}}
-						variant="primary"
-					>
-						New secret
-					</Button>
-				}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref}>Back to secrets</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="secrets"
+					title="Secrets"
+					description="Passwords and tokens Kody can use for you."
+					currentHref={currentHref}
+					actions={
+						<Button
+							type="button"
+							disabled={isMutating}
+							onClick={() => {
+								if (isMutating) return
+								navigate(buildNewSecretHref(getCurrentSearch()))
+							}}
+							variant="primary"
+						>
+							New secret
+						</Button>
+					}
+				/>
+			)}
 
 			{approvalCard
 				? renderSecretApprovalCard({
@@ -479,161 +553,147 @@ export function AccountSecretsPage({
 						packagesById,
 						disabled: isMutating || isRefreshingForLocationChange,
 						onSubmit: (action) => void submitApproval(action),
+						expiration: approvalExpirationField(
+							approvalCard.requestedPackageId ? 'packages' : 'hosts',
+						),
 					})
 				: null}
 			{alreadyAddedNotice
 				? renderAlreadyAddedNotice(alreadyAddedNotice.items)
 				: null}
 
-			{message ? (
-				<AccountManagementMessage tone={'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={messageStatus?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 
-			<RecordTable
-				mode="expand"
-				ariaLabel="Saved secrets"
-				selectedId={activeSecretId}
-				recordLoading={Boolean(
-					selection.selectedId &&
-					!selection.isCreating &&
-					selectedSecret == null &&
-					isRefreshingForLocationChange,
-				)}
-				countLabel={`${filteredSecrets.length} of ${secrets.length} shown`}
-				collectionEmpty={
-					secrets.length === 0 &&
-					!filters.search &&
-					filters.scope === 'all' &&
-					!filters.packageId
-				}
-				emptyLabel={
-					secrets.length === 0
-						? 'No secrets yet. Create one to get started.'
-						: 'No secrets match the current filters.'
-				}
-				toolbar={
-					<>
-						<RecordTableSearch
-							label="Search secrets"
-							placeholder="Search secrets"
-							value={secretsSearch(pageLocation.search).q ?? ''}
-							onInput={(value) => {
-								return updateFilters({ search: value })
-							}}
-						/>
-						<RecordTableSelect
-							label="Filter secrets by scope"
-							value={filters.scope}
-							onChange={(value) => {
-								const nextScope = value as SecretFilterScope
-								updateFilters({ scope: nextScope })
-							}}
-						>
-							<option value="all">All scopes</option>
-							<option value="user">User</option>
-							<option value="package">Package</option>
-						</RecordTableSelect>
-						{packageOptions.length > 0 ? (
-							<span css={packageFilterSlotCss}>
-								<Combobox
-									key={`secret-package-filter:${filters.packageId}`}
-									id="secret-package-filter"
-									label="Filter secrets by package"
-									hideLabel
-									placeholder="All packages"
-									value={filters.scope === 'user' ? '' : filters.packageId}
-									disabled={filters.scope === 'user'}
-									options={filterPackageOptions}
-									onChange={(packageId) => {
-										updateFilters({ packageId })
-									}}
-								/>
-							</span>
-						) : null}
-					</>
-				}
-				columns={[
-					{ key: 'name', label: 'Secret', primary: true },
-					{ key: 'scope', label: 'Scope' },
-					{ key: 'package', label: 'Package' },
-					{ key: 'description', label: 'Description' },
-					{ key: 'ttl', label: 'Expires' },
-				]}
-				dataControls={{
-					// The expanded record must stay on screen, so the list never pages.
-					pageSize: false,
-					visibilityKey: 'secrets',
-					exportName: 'secrets',
-				}}
-				createRow={
-					selection.isCreating
-						? {
-								href: isMutating
-									? undefined
-									: buildNewSecretHref(getCurrentSearch()),
-								label: 'New secret',
-							}
-						: undefined
-				}
-				rows={filteredSecrets.map((secret) => ({
-					id: secret.id,
-					// A save or delete is in flight; the expanded editor owns
-					// the selection until it settles.
-					href: isMutating
-						? undefined
-						: relocateAccountHref(
-								buildSecretHref(secret, getCurrentSearch()),
-								currentHref,
+			{isDetail ? (
+				showEditor ? (
+					<SecretEditor
+						{...editor.editorProps}
+						isCreating={selection.isCreating}
+						selectedSecret={selectedSecret}
+						packageOptions={packageOptions}
+						packageSelectOptions={packageSelectOptions}
+						canCreatePackageSecrets={canCreatePackageSecrets}
+						isMutating={isMutating}
+						secretValueAutofocusKey={secretValueAutofocusKey}
+						disconnected={selectedSecret?.disconnected === true}
+					/>
+				) : (
+					<h1>Secret not found</h1>
+				)
+			) : (
+				<RecordTable
+					ariaLabel="Saved secrets"
+					countLabel={`${filteredSecrets.length} of ${secrets.length} shown`}
+					collectionEmpty={
+						secrets.length === 0 &&
+						!filters.search &&
+						filters.scope === 'all' &&
+						!filters.packageId
+					}
+					emptyLabel={
+						secrets.length === 0
+							? 'No secrets yet. Create one to get started.'
+							: 'No secrets match the current filters.'
+					}
+					toolbar={
+						<>
+							<RecordTableSearch
+								label="Search secrets"
+								placeholder="Search secrets"
+								value={secretsSearch(pageLocation.search).q ?? ''}
+								onInput={(value) => {
+									return updateFilters({ search: value })
+								}}
+							/>
+							<RecordTableSelect
+								label="Filter secrets by scope"
+								value={filters.scope}
+								onChange={(value) => {
+									const nextScope = value as SecretFilterScope
+									updateFilters({ scope: nextScope })
+								}}
+							>
+								<option value="all">All scopes</option>
+								<option value="user">User</option>
+								<option value="package">Package</option>
+							</RecordTableSelect>
+							{packageOptions.length > 0 ? (
+								<span css={packageFilterSlotCss}>
+									<Combobox
+										key={`secret-package-filter:${filters.packageId}`}
+										id="secret-package-filter"
+										label="Filter secrets by package"
+										hideLabel
+										placeholder="All packages"
+										value={filters.scope === 'user' ? '' : filters.packageId}
+										disabled={filters.scope === 'user'}
+										options={filterPackageOptions}
+										onChange={(packageId) => {
+											updateFilters({ packageId })
+										}}
+									/>
+								</span>
+							) : null}
+						</>
+					}
+					columns={[
+						{ key: 'name', label: 'Secret', primary: true },
+						{ key: 'scope', label: 'Scope' },
+						{ key: 'package', label: 'Package' },
+						{ key: 'description', label: 'Description' },
+						{ key: 'ttl', label: 'Expires' },
+					]}
+					dataControls={{
+						pageSize: false,
+						visibilityKey: 'secrets',
+						exportName: 'secrets',
+					}}
+					rows={filteredSecrets.map((secret) => ({
+						id: secret.id,
+						href: isMutating
+							? undefined
+							: relocateAccountHref(
+									buildSecretHref(secret, getCurrentSearch()),
+									currentHref,
+								),
+						cells: {
+							name: (
+								<span css={clampedCellCss}>
+									{secret.name}
+									{secret.disconnected ? ' (disconnected)' : ''}
+								</span>
 							),
-					cells: {
-						name: (
-							<span css={clampedCellCss}>
-								{secret.name}
-								{secret.disconnected ? ' (disconnected)' : ''}
-							</span>
-						),
-						scope: getScopeLabel(secret.scope),
-						package: (
-							<span css={clampedCellCss}>{secret.packageTitle || '—'}</span>
-						),
-						description: (
-							<span css={clampedCellCss}>{secret.description || '—'}</span>
-						),
-						ttl: (
-							<span css={recordStampCss}>
-								{secret.disconnected
-									? 'Disconnected'
-									: formatRelativeTtl(secret.ttlMs)}
-							</span>
-						),
-					},
-					values: {
-						name: secret.name,
-						package: secret.packageTitle ?? '',
-						description: secret.description,
-						ttl: secret.disconnected
-							? 'Disconnected'
-							: (secret.expiresAt ?? ''),
-					},
-				}))}
-				record={
-					showEditor ? (
-						<SecretEditor
-							{...editor.editorProps}
-							isCreating={selection.isCreating}
-							selectedSecret={selectedSecret}
-							packageOptions={packageOptions}
-							packageSelectOptions={packageSelectOptions}
-							canCreatePackageSecrets={canCreatePackageSecrets}
-							isMutating={isMutating}
-							secretValueAutofocusKey={secretValueAutofocusKey}
-							disconnected={selectedSecret?.disconnected === true}
-						/>
-					) : null
-				}
-			/>
+							scope: getScopeLabel(secret.scope),
+							package: (
+								<span css={clampedCellCss}>{secret.packageTitle || '—'}</span>
+							),
+							description: (
+								<span css={clampedCellCss}>{secret.description || '—'}</span>
+							),
+							ttl: (
+								<span css={recordStampCss}>
+									{secret.disconnected
+										? 'Disconnected'
+										: formatRelativeTtl(secret.ttlMs)}
+								</span>
+							),
+						},
+						values: {
+							name: secret.name,
+							package: secret.packageTitle ?? '',
+							description: secret.description,
+							ttl: secret.disconnected
+								? 'Disconnected'
+								: (secret.expiresAt ?? ''),
+						},
+					}))}
+				/>
+			)}
 		</AccountManagementShell>
 	)
 }

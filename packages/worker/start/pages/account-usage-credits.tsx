@@ -609,8 +609,14 @@ export function AccountUsageCreditsSection(
 						)}
 					</fieldset>
 					<div>
-						<Button type="submit" disabled={saving} variant="primary">
-							{saving ? 'Saving…' : 'Save'}
+						<Button
+							type="submit"
+							disabled={saving}
+							variant="primary"
+							pending={saving}
+							pendingLabel="Saving…"
+						>
+							Save
 						</Button>
 					</div>
 				</AccountManagementPanel>
@@ -700,7 +706,6 @@ export function AccountUsageCreditsSection(
 						the second column, and stops when credits run out.
 					</p>
 					<RecordTable
-						mode="none"
 						ariaLabel="Included limits and how far credits go"
 						scrollHeight="none"
 						stackWhenNarrow

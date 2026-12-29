@@ -88,6 +88,12 @@ test('Files storage setup prompts target the org whose settings are open', async
 		.getByRole('button', { name: 'Storage settings', exact: true })
 		.click()
 	const dialog = page.getByRole('dialog', { name: 'File storage' })
+	await expect(
+		dialog.getByRole('heading', { name: 'Included storage', exact: true }),
+	).toBeVisible()
+	await expect(
+		dialog.getByText(/^[\d.,<]+ MiB of [\d.,]+ MiB used$/),
+	).toBeVisible()
 	for (const [label, provider] of [
 		['R2', 'Cloudflare R2'],
 		['S3', 'Amazon S3'],

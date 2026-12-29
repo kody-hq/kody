@@ -7,7 +7,6 @@ import {
 	getAutomationExecutionSchema,
 	parseAutomationExecution,
 } from '#worker/execution-contexts/automation-execution-schema.ts'
-import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { isoTimestampDayKey } from '@kody-internal/shared/date-keys.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import {
@@ -1444,12 +1443,10 @@ async function resolveWorkflowPayload(input: {
 	const body = input.body as PackageWorkflowCreateInput &
 		Record<string, unknown>
 	const { code, exportName } = assertWorkflowCreateBodyShape(input.body)
-	const execution = await resolveWorkflowExecution({
-		db: input.env.APP_DB,
+	const execution = resolveWorkflowExecution({
 		raw: body.execution,
 		code,
 		lineage: input.lineage,
-		orgId: input.userId,
 	})
 	if (code) {
 		return createInlineWorkflowPayload({
@@ -1514,15 +1511,13 @@ async function resolveWorkflowPayload(input: {
 
 /**
  * `workflows.create({ execution })`: same rules as an automation's setting.
- * Checked at enqueue so a flag-off or malformed setting fails up front.
+ * Checked at enqueue so a malformed setting fails up front.
  */
-async function resolveWorkflowExecution(input: {
-	db: D1Database
+function resolveWorkflowExecution(input: {
 	raw: unknown
 	code: string | null | undefined
 	lineage: RequestLineage
-	orgId: string
-}): Promise<AutomationExecution | null> {
+}): AutomationExecution | null {
 	if (input.raw === undefined || input.raw === null) return null
 	if (input.code) {
 		throw new Error(
@@ -1540,13 +1535,9 @@ async function resolveWorkflowExecution(input: {
 			'workflows.create execution cannot use whenOffline: "queue": a workflow step needs its result before the next step runs. Omit whenOffline so an offline context fails the step.',
 		)
 	}
-	const actorId = input.lineage.actor?.userId ?? null
-	if (
-		!actorId ||
-		!(await isExecutionContextsEnabledFor(input.db, actorId, input.orgId))
-	) {
+	if (!input.lineage.actor?.userId) {
 		throw new Error(
-			'workflows.create execution needs the execution-contexts feature, which is not enabled for you. Omit execution to run on Kody cloud.',
+			'workflows.create execution needs a signed-in person. Omit execution to run on Kody cloud.',
 		)
 	}
 	return parsed.data

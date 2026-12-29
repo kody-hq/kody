@@ -9,7 +9,7 @@ import {
 	mobileShell,
 } from './mobile-shell.ts'
 
-/** Answers the phone's events for one signed-in person until stopped. */
+/** Handles the phone's events until stopped; foreground alerts require a signed-in person. */
 export function startMobileApp(
 	router: AnyRouter,
 	person: string | null,

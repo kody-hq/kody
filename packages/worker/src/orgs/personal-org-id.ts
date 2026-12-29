@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import {
 	brandPersonKeyedOwner,
 	mintPersonId,
@@ -125,7 +126,8 @@ async function loadPersonalOrgIdForPersonInflight(
 ): Promise<OwnerId> {
 	return inflightPersonalOrgIds.for(db).getOrCreate({
 		cacheKey: personId,
-		create: () => readPersonalOrgIdForPerson(db, personId),
+		create: () =>
+			retryAuthorizationRead(() => readPersonalOrgIdForPerson(db, personId)),
 	})
 }
 

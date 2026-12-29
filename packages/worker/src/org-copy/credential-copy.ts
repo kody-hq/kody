@@ -1,3 +1,7 @@
+import {
+	withoutTemporaryListSql,
+	withoutTemporaryPlacementSql,
+} from '#worker/credentials/temporary-grants.ts'
 import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import {
 	ownerIdFromStored,
@@ -187,11 +191,15 @@ async function readCopyableSecret(
 	id: string,
 ) {
 	const now = new Date().toISOString()
+	// A copy never carries a temporary host, package, or placement part.
 	return await db
 		.prepare(
 			`SELECT e.id, e.name, e.description, e.kind, e.provider, e.config_json,
-		        e.inject_json, e.encrypted_value, e.expires_at, e.placement_json,
-		        e.allowed_hosts, e.allowed_packages, b.scope, b.binding_key,
+		        e.inject_json, e.encrypted_value, e.expires_at,
+		        ${withoutTemporaryPlacementSql('e.placement_json', 'e.id')} AS placement_json,
+		        ${withoutTemporaryListSql('e.allowed_hosts', 'e.id', 'host')} AS allowed_hosts,
+		        ${withoutTemporaryListSql('e.allowed_packages', 'e.id', 'package')} AS allowed_packages,
+		        b.scope, b.binding_key,
 		        CASE WHEN e.kind = 'login' AND json_valid(e.config_json)
 		             THEN json_type(e.config_json, '$.refreshToken') = 'object'
 		             ELSE 0 END AS rotating_login

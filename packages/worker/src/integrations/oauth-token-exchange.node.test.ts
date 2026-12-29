@@ -6,8 +6,34 @@ import {
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
+	parseOAuthTokenPayload,
 	resolveTokenExchangeStyle,
 } from './oauth-token-exchange.ts'
+
+test('exact token responses distinguish top-level fields from nested data and strings', () => {
+	const grant = {
+		access_token: 'outer',
+		metadata: [{ scope: 'other', access_token: 'nested' }],
+		detail: 'an example "scope":"other"',
+		scope: 'events.read',
+	}
+	expect(parseOAuthTokenPayload(JSON.stringify(grant), true)).toEqual(grant)
+	const repeated = '{"scope":"other","scope":"events.read"}'
+	expect(parseOAuthTokenPayload(repeated, true)).toBeNull()
+	expect(parseOAuthTokenPayload(repeated)).toEqual({ scope: 'events.read' })
+})
+
+test('exact token responses must be strict JSON objects', () => {
+	for (const body of [
+		'null',
+		'[]',
+		'{"scope":',
+		'{"scope":"read",}',
+		'{/* note */"scope":"read"}',
+	]) {
+		expect(parseOAuthTokenPayload(body, true)).toBeNull()
+	}
+})
 
 const redirectUri = 'https://example.com/connect/oauth'
 const basicFormError =
@@ -181,6 +207,23 @@ test('token exchange builds basic-json and form request shapes and the failure p
 		'Token exchange failed: invalid_grant (code [redacted] unknown for secret [redacted])',
 	)
 	expect(oauthTokenExchangeFailureHttpStatus()).toBe(502)
+})
+
+test('a failed exchange never echoes issued credentials in its reason or log fields', () => {
+	const failure = buildOAuthTokenExchangeFailurePayload({
+		providerStatus: 200,
+		sentCredentials: ['sample-code'],
+		payload: {
+			ok: false,
+			error: 'invalid sample-access',
+			error_description: 'sample-refresh sample-identity sample-code',
+			access_token: 'sample-access',
+			refresh_token: 'sample-refresh',
+			id_token: 'sample-identity',
+		},
+	})
+	expect(failure.error).toContain('invalid [redacted]')
+	expect(JSON.stringify(failure)).not.toContain('sample-')
 })
 
 test('basic-form keeps PKCE code_verifier alongside Basic client auth and requires a confidential client', () => {

@@ -164,6 +164,8 @@ tables, file embeds), edited by stable block ID with
   deletion stay available. A connected bucket gets new revisions only.
   [Storage settings](../../../packages/worker/src/files/storage-settings.ts)
   need a current owner with `file:manage_access` and Files enabled.
+  [Used bytes require workspace-wide `file:read`](../../../packages/worker/src/files/service.node.test.ts).
+  With only individual file access, the meter returns `usedBytes: null`.
 - **Writes** carry a unique id and expected base revision: same id and content
   returns the original revision, conflicting bases return both, deleted ids
   never reuse. Upload intents reserve capacity before R2 writes so interrupted

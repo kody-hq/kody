@@ -485,7 +485,7 @@ export function AccountBillingPage({
 						})}
 						label="Referrals"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="clamp(32rem, calc(46.8rem - 16.3vw), 43rem)"
 						placeholder={<AccountManagementPanel title="Refer a friend" />}
 					>
 						{(referralProgram) =>
@@ -617,7 +617,7 @@ export function AccountBillingPage({
 
 					{billing.cancelAt ? (
 						<AccountManagementPanel
-							title="Before you go"
+							title="Cancellation feedback"
 							description="What led you to cancel? A sentence or two goes straight to the operator and shapes what gets fixed."
 						>
 							{cancellationFeedbackSent ? (
@@ -661,10 +661,10 @@ export function AccountBillingPage({
 											disabled={cancellationFeedbackPending}
 											onClick={() => void submitCancellationFeedback()}
 											variant="secondary"
+											pending={cancellationFeedbackPending}
+											pendingLabel="Sending…"
 										>
-											{cancellationFeedbackPending
-												? 'Sending…'
-												: 'Send feedback'}
+											Send feedback
 										</Button>
 									</div>
 								</div>

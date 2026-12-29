@@ -209,12 +209,17 @@ function ExperimentCatalog({
 		if (mutation.isPending) return
 		const isCurrent = capture()
 		try {
-			await mutation.mutateAsync({ experiment: experiment.id, enabled })
+			const result = await mutation.mutateAsync({
+				experiment: experiment.id,
+				enabled,
+			})
 			if (!isCurrent()) return
 			onMessage(
-				enabled
-					? `${experiment.title} is on for your account.`
-					: `${experiment.title} is off for your account.`,
+				enabled && !result.enabled
+					? `Your preference was saved, but ${experiment.title} is currently disabled.`
+					: result.enabled
+						? `${experiment.title} is on for your account.`
+						: `${experiment.title} is off for your account.`,
 				'info',
 			)
 		} catch (error) {

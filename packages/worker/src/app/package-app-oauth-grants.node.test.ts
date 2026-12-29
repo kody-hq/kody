@@ -4,6 +4,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	findPackageAppGrantCredentialMapping,
 	findLivePackageAppOauthGrant,
+	findLivePackageAppOauthGrantForApp,
 	notePackageAppOauthGrantUse,
 	hasCredentialMappingOutsidePackageAppRevoke,
 	revokePackageAppOauthGrantsForPersonApp,
@@ -476,4 +477,29 @@ test('a signed-in visit records last use at most once a minute', async () => {
 		now: new Date('2026-01-01T00:07:00.000Z'),
 	})
 	expect((await grantOf())?.lastUsedAt).toBe('2026-01-01T00:07:00.000Z')
+})
+
+test("an owner finds a grant of any app of the package, never another package's", async () => {
+	const { db } = createGrantDatabase()
+	const grant = async (kodyId: string) =>
+		await upsertPackageAppOauthGrant({
+			db,
+			personId: 'person-a',
+			orgUsername: 'acme',
+			kodyId,
+			scopes: ['profile'],
+		})
+	const find = async (grantId: string) =>
+		(
+			await findLivePackageAppOauthGrantForApp({
+				db,
+				orgUsername: 'acme',
+				kodyId: 'board',
+				grantId,
+			})
+		)?.kodyId ?? null
+	expect(await find(await grant('board'))).toBe('board')
+	expect(await find(await grant('board@admin'))).toBe('board@admin')
+	expect(await find(await grant('boardroom'))).toBeNull()
+	expect(await find(await grant('boardroom@admin'))).toBeNull()
 })

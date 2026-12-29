@@ -1,5 +1,6 @@
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { z } from 'zod'
+import { isoTimestampFilterSchema } from '#mcp/capabilities/runs/shared.ts'
 import { workflowRunRetry } from '#worker/package-runtime/workflow-statuses.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -140,12 +141,10 @@ export const workflowRunListInputSchema = z
 				.describe(
 					'Optional saved package id: lists runs of its exports and inline runs launched for it (such as packagePublishExternalPush).',
 				),
-			since: z
-				.string()
-				.min(1)
+			since: isoTimestampFilterSchema
 				.optional()
 				.describe(
-					'Optional ISO 8601 lower bound on created_at (inclusive), for example 2026-07-01T00:00:00.000Z.',
+					'Optional ISO 8601 timestamp with timezone lower bound on created_at (inclusive), for example 2026-07-01T00:00:00.000Z.',
 				),
 			limit: z
 				.number()

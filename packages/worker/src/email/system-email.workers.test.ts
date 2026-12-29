@@ -382,7 +382,7 @@ test('refundSystemEmailDailyReceive decrements local/day counter and floors at z
 })
 
 test('system inbox R2/D1 failures and retries keep one durable quota charge', async () => {
-	silenceIncidentalRuntimeWarnings()
+	silenceIncidentalRuntimeWarnings(['inbound-email-storage-deferred'])
 	const r2FailingEnv = createInboundEnv({
 		EMAIL_BLOBS: proxyWith(env.EMAIL_BLOBS, {
 			put: async () => {
@@ -421,6 +421,65 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 		expect(await readSystemDailyReceiveCount('abuse')).toBe(1)
 		expect(await listSystemMessages()).toHaveLength(1)
 	}
+})
+
+test('retention that runs before the first message insert keeps the new thread', async () => {
+	await ensureEmailTestSchema(env.APP_DB)
+	await ensureUsageRollupsTestSchema(env.APP_DB)
+	let retentionRuns = 0
+	const racingEnv = createInboundEnv({
+		APP_DB: proxyWith(env.APP_DB, {
+			batch: async (statements: Array<D1PreparedStatement>) => {
+				const results = await env.APP_DB.batch(statements)
+				const emptyThread = await env.APP_DB.prepare(
+					`SELECT id FROM system_email_threads
+					WHERE id NOT IN (
+						SELECT thread_id FROM system_email_messages
+						WHERE thread_id IS NOT NULL
+					)`,
+				).first()
+				if (emptyThread) {
+					retentionRuns += 1
+					await pruneSystemEmailRetention({
+						db: env.APP_DB,
+						blobs: env.EMAIL_BLOBS,
+					})
+				}
+				return results
+			},
+		}),
+	})
+
+	expect(await deliver({ to: `team@${systemDomain}` }, racingEnv)).toBeNull()
+	expect(retentionRuns).toBeGreaterThan(0)
+	expect(await listSystemMessages()).toHaveLength(1)
+})
+
+test('a message insert without its thread names the missing thread, not the lease', async () => {
+	await ensureEmailTestSchema(env.APP_DB)
+	await ensureUsageRollupsTestSchema(env.APP_DB)
+	consoleWarn.mockImplementation(() => {})
+	const threadDeletingEnv = createInboundEnv({
+		APP_DB: proxyWith(env.APP_DB, {
+			batch: async (statements: Array<D1PreparedStatement>) => {
+				const results = await env.APP_DB.batch(statements)
+				await env.APP_DB.prepare(
+					`DELETE FROM system_email_threads WHERE id NOT IN (
+						SELECT thread_id FROM system_email_messages
+						WHERE thread_id IS NOT NULL
+					)`,
+				).run()
+				return results
+			},
+		}),
+	})
+	const input = { to: `team@${systemDomain}`, messageId: 'missing-thread' }
+
+	await expect(
+		handleInboundEmail(buildInboundMessage(input), threadDeletingEnv),
+	).rejects.toThrow('System email thread was missing at message insert.')
+	expect(await deliver(input)).toBeNull()
+	expect(await listSystemMessages()).toHaveLength(1)
 })
 
 test('admin delete tombstones the inbound fingerprint so SMTP redelivery stays discarded', async () => {

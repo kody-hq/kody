@@ -4,6 +4,7 @@
  * Invalidation must resolve soft-deleted users by id; resolve still refuses
  * tombstoned owners via `users.deleted_at` below.
  */
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import { isSessionInvalidatedByStoredPasswordChange } from '#app/request-auth-cache.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import { resolveDisplayName } from '#worker/identity/username.ts'
@@ -138,7 +139,9 @@ export async function resolvePackageAppOrgOwnerByHandle(input: {
 				: packageAppOrgOwnerCache.getOrCreate({
 						cacheKey,
 						create: async () => {
-							const org = await loadPackageAppOrgOwner(input)
+							const org = await retryAuthorizationRead(() =>
+								loadPackageAppOrgOwner(input),
+							)
 							if (!org) packageAppOrgOwnerCache.delete(cacheKey)
 							return org
 						},
@@ -227,9 +230,11 @@ async function loadPackageAppOwnerRowWithCache(input: {
 		cacheKey,
 		create: async () => {
 			const db = createDb(input.env.APP_DB)
-			const userRecord = await db.findOne(usersTable, {
-				where: { stable_user_id: input.stableUserId },
-			})
+			const userRecord = await retryAuthorizationRead(() =>
+				db.findOne(usersTable, {
+					where: { stable_user_id: input.stableUserId },
+				}),
+			)
 			if (!userRecord) {
 				// Do not retain misses: a just-created user must be visible on the
 				// next lookup instead of after the TTL.

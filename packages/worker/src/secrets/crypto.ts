@@ -542,6 +542,7 @@ export function openFileShareValue(
  */
 export type PlatformSecretPurpose =
 	| 'mcp-client-oauth-storage'
+	| 'mcp-client-event-webhook'
 	| 'totp-secret'
 	| 'guest-claim-code'
 	| 'integration-device-session'

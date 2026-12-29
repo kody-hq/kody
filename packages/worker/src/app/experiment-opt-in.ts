@@ -4,6 +4,7 @@ import {
 	getRequestIp,
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
+import { getFeatureFlagEvaluationsForUser } from '#worker/feature-flags/service.ts'
 import { setSelfServeExperimentForUser } from '#worker/feature-flags/self-serve-experiments.ts'
 import type { SelfServeExperimentId } from '#universal/feature-flags/experiments.ts'
 
@@ -20,6 +21,11 @@ export async function setWebsiteExperiment(input: {
 		id: experiment,
 		enabled,
 	})
+	const evaluations = await getFeatureFlagEvaluationsForUser(
+		env.APP_DB,
+		user.userId,
+	)
+	const effectiveEnabled = evaluations[definition.flagKey].enabled
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
@@ -30,5 +36,5 @@ export async function setWebsiteExperiment(input: {
 		path: '/account/experiments',
 		reason: `key=${definition.flagKey}`,
 	})
-	return { ok: true as const, enabled }
+	return { ok: true as const, enabled: effectiveEnabled, saved: enabled }
 }

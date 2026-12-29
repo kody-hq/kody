@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-virtual'
 import { useRef, useState, type ReactNode } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
+import { serverWindow } from '../components/virtual-collection.tsx'
 
 /**
  * Workspaces up to this size render every row, so the browser's own find,
@@ -71,8 +72,7 @@ function WindowedRows<Row extends ExplorerRow>({
 		gap: rowGap,
 		scrollMargin: listTop,
 		overscan: 8,
-		// The server and the first client render share this size.
-		initialRect: { width: 232, height: 1000 },
+		initialRect: { ...serverWindow, width: 232 },
 		// Start from where the reader scrolled before hydration, not the top.
 		observeElementOffset: (instance, report) => {
 			const stop = observeElementOffset(instance, report)

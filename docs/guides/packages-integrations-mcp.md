@@ -35,6 +35,10 @@ workspace and select a service under **Tools hosted by providers**. For your
 personal workspace, open [Integrations](/account/integrations) or use a provider
 link below. Switching workspaces during setup clears the provider details.
 
+Under **Credentials**, select **Add a credential** and search by service or
+task. Direct sign-in options appear first. A package that asks for hosted tools
+can open the reviewed setup page using the provider's name.
+
 Check the workspace in the heading and the server address, then choose **Add
 server**. These providers support sign-in without a bearer token or a developer
 account.
@@ -45,12 +49,53 @@ authorize. Select **Authorize** for the server, sign in on the provider’s page
 and review the requested permissions. Cancel if the requested access is broader
 than you want.
 
+To find a server from code, read `integrationPlatformAppList({})`. Use `apps`
+for direct connections. Each published entry in `hostedMcp` includes a
+description and a setup link for the current workspace when available. Keep the
+user's permission review in the loop. After the user chooses a listing, a setup
+tool can also pass its exact reference to `mcpServerAdd`.
+
+```ts
+await kody.mcpServerAdd({
+	name: localName,
+	hosted: { name: listing.name, revision: listing.revision },
+})
+```
+
+Use a free local name and the current published revision. Omit custom headers,
+tokens, permissions and URLs. If the listing changes, read it again and confirm
+the new terms. Complete consent using the returned Kody authorization link.
+Check a harmless authenticated operation before using a connection. Some
+providers advertise their tools before requiring access.
+
+For a saved package using hosted tools, declare `kind: "mcp"` and use the
+listing's `name` as the credential's `provider`. Call `callTool()` on that
+credential. A custom URL or local alias alone never selects a published listing.
+Kody includes the reviewed revision in new package setup links. If the listing
+changes before setup finishes, choose it again and review its permissions.
+Changing a listing leaves existing connections in place.
+
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.
 
-If you already added the address, choose **Open server** to manage it. If a
-different address uses the same name, choose **Choose another name**. Confirm
-the prefilled address and leave the bearer token empty.
+One service may offer several choices at the same address. Check the task
+description and expand **Requested permissions** and **Tools allowed in Kody**
+when available. A choice for viewing information can have its own sign-in
+alongside a connection for edits.
+
+An allowed tool list
+[limits which tools Kody can call](../../packages/worker/src/mcp-client/hub-tool-limit.node.test.ts)
+on this connection. It also blocks new tools the provider adds. A single tool
+may perform several actions. Check those actions and the provider’s consent
+screen. Cancel if the provider requests more access than you want.
+
+If a connection was added from the same listing and still matches its address,
+requested permissions and allowed tools, choose **Open server** to manage it. A
+custom server stays separate even if you give it the same provider label.
+Changing that label does not change which listing you used. If the name is
+already taken, Kody shows an unused name for the new connection. Check the name
+and address before choosing **Add server**. Your existing connection stays
+unchanged.
 
 - [Jira and Confluence](/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
   Choose the site. For a lookup, clear **Write** and **Search**, expand **Read**
@@ -97,11 +142,30 @@ the prefilled address and leave the bearer token empty.
   prefixes, so include the full path. Choose **Limited access** for read-only
   lookups and confirm the summary shows zero writes.
 
-To manage a team server, open **MCP servers** in the team workspace. For a
-personal server, open [MCP servers](/account/mcp-servers) in your personal
-workspace. You can [restrict it to a saved package](./locked-mcp-server.md). If
-a package needs direct API access through `credential(key).fetch`, use
+## Manage a hosted connection
+
+Open **Credentials** in the same workspace, select the server and choose
+**Manage server**. If you closed the sign-in page or the provider left you on an
+error page, choose **Reconnect** for a fresh link. Review the permissions again
+before approving.
+
+To discard an unfinished setup, choose **Remove**, then **Confirm remove**. This
+removes the server for everyone in the workspace. Check which packages use it
+first. If you granted access, check the provider’s connected apps and revoke any
+access you no longer want.
+
+You can [restrict a server to a saved package](./locked-mcp-server.md). If a
+package needs direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.
+
+### If a tool needs sign-in after setup
+
+Some services show a list of tools before sign-in. Test a small read that needs
+the selected account. If Kody shows **Sign-in blocked**, it could not verify the
+provider’s OAuth sign-in settings. Public tools may still work. Refreshing the
+tool list cannot confirm access to a private account. Check the provider’s setup
+instructions or choose an available direct connection for that task. Keep
+credentials out of chat.
 
 ## One example that uses all three
 

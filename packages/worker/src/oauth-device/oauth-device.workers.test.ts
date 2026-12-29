@@ -635,8 +635,8 @@ test('profile approval survives device exchange and refresh, with live authoriza
 			orgs: [
 				{
 					profiles: [
-						{ id: rootId, depth: 0, grantCount: 1 },
-						{ id: profileId, depth: 1, grantCount: 1 },
+						{ id: rootId, parentProfileId: null, grantCount: 1 },
+						{ id: profileId, parentProfileId: rootId, grantCount: 1 },
 					],
 				},
 			],

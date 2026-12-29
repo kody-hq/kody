@@ -26,7 +26,7 @@ import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { Table } from '../components/table.tsx'
 import { orgDomainMutationOptions } from './org-domain-mutation.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
 
@@ -119,11 +119,12 @@ export function OrgSettingsBuildProviders({
 			}
 		>
 			<Stack data-testid="org-settings-build-providers">
-				{message ? (
-					<AccountManagementMessage tone={message.tone}>
-						{message.text}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
+					{message?.text}
+				</AccountManagementStatusToast>
 				{targets.map((target) => {
 					const bindings = groups.get(target) ?? []
 					return (
@@ -306,8 +307,10 @@ export function OrgSettingsBuildProviders({
 								},
 							)
 						}}
+						pending={unbind.isPending}
+						pendingLabel="Removing…"
 					>
-						{unbind.isPending ? 'Removing…' : 'Remove'}
+						Remove
 					</Button>
 				</DialogActions>
 			</Dialog>
@@ -564,16 +567,20 @@ function AddProviderDialog({
 							type="submit"
 							disabled={!approved || pending || Boolean(duplicate)}
 							data-testid="build-providers-bind"
+							pending={bind.isPending}
+							pendingLabel="Approving…"
 						>
-							{bind.isPending ? 'Approving…' : 'Approve provider'}
+							Approve provider
 						</Button>
 					) : (
 						<Button
 							type="submit"
 							disabled={!providerPackageId || pending || Boolean(duplicate)}
 							data-testid="build-providers-review-button"
+							pending={reviewMutation.isPending}
+							pendingLabel="Checking…"
 						>
-							{reviewMutation.isPending ? 'Checking…' : 'Review commit'}
+							Review commit
 						</Button>
 					)}
 				</DialogActions>

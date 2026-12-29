@@ -7,9 +7,10 @@
  * attaches it to every bridge and gateway call. The ticket is HMAC-signed with a
  * host-held key package code never sees, bound to one request nonce, and
  * stamped with an expiry. Verification requires a valid HMAC and matching
- * audience. Eager visits check a live nonce on the D1 primary. Lazy anonymous
- * visits activate there on first use and keep a tombstone through their signed
- * expiry, which is also the fixed visit lifetime cap.
+ * audience. Eager visits require a live nonce row on the D1 primary. Lazy
+ * anonymous visits can check liveness there without a row. Opening a credential
+ * client or registering tracked work activates the nonce; response completion
+ * leaves a tombstone through the signed expiry, the fixed visit lifetime cap.
  *
  * A ticket records the live grant and scopes observed at serve time. Visitor
  * credential access checks the grant again before each use.
@@ -27,6 +28,7 @@ import {
 	bytesToBase64Url,
 	utf8ToBase64Url,
 } from '@kody-internal/shared/base64.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	isOrgPermission,
@@ -445,6 +447,37 @@ function deleteExpiredPackageAppVisits(db: D1Database) {
 	)
 }
 
+export async function endPackageAppVisits(
+	db: D1Database,
+	nonces: ReadonlyArray<string>,
+) {
+	const uniqueNonces = [...new Set(nonces.filter(Boolean))]
+	if (!uniqueNonces.length) return
+	try {
+		await runOnD1Primary(() =>
+			db.batch(
+				chunkArray(uniqueNonces, 50).flatMap((chunk) => {
+					const placeholders = chunk.map(() => '?').join(', ')
+					return [
+						db
+							.prepare(
+								`UPDATE package_app_visits SET response_done = 1 WHERE nonce IN (${placeholders}) AND work_pending = 1 AND response_done = 0`,
+							)
+							.bind(...chunk),
+						db
+							.prepare(
+								`DELETE FROM package_app_visits WHERE nonce IN (${placeholders}) AND work_pending = 0`,
+							)
+							.bind(...chunk),
+					]
+				}),
+			),
+		)
+	} catch (error) {
+		reportHandledError('package-app-visit-delete', error)
+	}
+}
+
 /**
  * Mark the response complete on the D1 primary. Lazy tickets must leave a
  * tombstone even if no work ever activated their nonce.
@@ -455,39 +488,23 @@ export async function endPackageAppVisit(
 	options?: { lazy?: boolean; exp?: number },
 ) {
 	if (!nonce) return
+	if (!options?.lazy) return endPackageAppVisits(db, [nonce])
 	try {
-		if (options?.lazy) {
-			await runOnD1Primary(async () => {
-				const deadline = options.exp ?? Date.now() + packageAppVisitLiveHoldMs
-				const tombstone = db
-					.prepare(
-						`INSERT INTO package_app_visits (nonce, live_until, response_done)
+		await runOnD1Primary(async () => {
+			const deadline = options.exp ?? Date.now() + packageAppVisitLiveHoldMs
+			const tombstone = db
+				.prepare(
+					`INSERT INTO package_app_visits (nonce, live_until, response_done)
 					 SELECT ?, ?, 1 WHERE ? > ${visitDatabaseNow}
 					 ON CONFLICT(nonce) DO UPDATE SET response_done = 1`,
-					)
-					.bind(nonce, deadline, deadline)
-				if (Math.random() < 0.01) {
-					await db.batch([deleteExpiredPackageAppVisits(db), tombstone])
-				} else {
-					await tombstone.run()
-				}
-			})
-			return
-		}
-		await runOnD1Primary(() =>
-			db.batch([
-				db
-					.prepare(
-						'UPDATE package_app_visits SET response_done = 1 WHERE nonce = ?',
-					)
-					.bind(nonce),
-				db
-					.prepare(
-						'DELETE FROM package_app_visits WHERE nonce = ? AND work_pending = 0',
-					)
-					.bind(nonce),
-			]),
-		)
+				)
+				.bind(nonce, deadline, deadline)
+			if (Math.random() < 0.01) {
+				await db.batch([deleteExpiredPackageAppVisits(db), tombstone])
+			} else {
+				await tombstone.run()
+			}
+		})
 	} catch (error) {
 		reportHandledError('package-app-visit-delete', error)
 	}

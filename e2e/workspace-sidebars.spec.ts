@@ -8,10 +8,10 @@ const stubs: Record<string, string> = {
 	'workspace-uploads.tsx': `export function WorkspaceUploads({children}){return children}`,
 	// Re-exports the real router so a new import in the layout still bundles;
 	// only the hooks the layout calls without a RouterProvider are faked.
-	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
+	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useLoaderData(){return {desktopHomeHref:'/@jane/-/home'}}export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
 	'__root.tsx': `export function useShellData(){return {session:{username:'jane',email:'jane@example.com',roles:[],organizations:[],featureFlags:{}}}}`,
 	'workspace-layout-policy.ts': `export function workspaceLayoutNavigation(){return {rail:'workspace'}}`,
-	'organization-rail.tsx': `export const organizationRailWidth=60,organizationRailMq='@media(min-width:1280px)';export function OrganizationRail(){return null}export function OrganizationTitle(){return null}`,
+	'organization-rail.tsx': `export const organizationRailWidth=60,organizationRailNarrowWidth=48;export function OrganizationRail({homeHref}){return <nav><a href={homeHref} aria-label="Kody home">K</a></nav>}export function OrganizationTitle(){return null}`,
 	'account-management-components.tsx': `export function pageRail(){return {workspaceSwitcher:{organizations:[]}}}import{ExperimentBadge}from'./packages/worker/start/components/experiment-badge.tsx';export const noticeCardCss={};export function ShellWorkspaceSwitcher(){return <div style={{height:48,padding:'0 16px'}}><span>J</span><span data-rail-label>@jane</span></div>}export function ShellNavigation(){return <nav data-account-nav><a href="#" style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px'}}><svg data-testid="rail-icon" width="16" height="16"><path d="M0 0h16v16H0z"/></svg><span data-rail-label>Overview</span></a><a href="#execution-contexts"><span data-rail-label>Execution contexts</span><ExperimentBadge id="experiment-rail"/></a></nav>}`,
 	'account-management-link-nav.tsx': `export const accountManagementNarrowMq='@media(max-width:600px)'`,
 	'brand-context-menu.tsx': `export function BrandContextMenu({children}){return children}`,
@@ -184,6 +184,21 @@ for (const width of [390, 800, 1000]) {
 		},
 	)
 }
+
+test('the workspace logo opens the personal dashboard only on Mac', async ({
+	page,
+}) => {
+	const logo = page.getByRole('link', { name: 'Kody home', exact: true })
+	await page.goto('https://sidebars.test/?outer')
+	await expect(logo).toHaveAttribute('href', '/')
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'kodyDesktop', {
+			value: { navigation: { initialState: { platform: 'darwin' } } },
+		})
+	})
+	await page.reload()
+	await expect(logo).toHaveAttribute('href', '/@jane/-/home')
+})
 
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,

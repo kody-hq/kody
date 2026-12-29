@@ -1,13 +1,14 @@
 /** @jsxImportSource @emotion/react */
 import { setMacNotificationDevice } from '#start/server/notification-settings'
 import { useState, useSyncExternalStore } from 'react'
+import { desktopAlerts } from '../desktop-shell.ts'
 import { useHydrated } from './use-hydrated.ts'
 import { Inline, Stack } from './layout.tsx'
 import { Switch } from './choice-controls.tsx'
 import { toast } from '#client/toast.ts'
 
 export function useMacAlerts() {
-	return useHydrated() ? window.kodyDesktop?.alerts : undefined
+	return useHydrated() ? desktopAlerts() : undefined
 }
 
 const changed = 'kody:mac-alert-settings'

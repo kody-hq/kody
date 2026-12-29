@@ -12,6 +12,7 @@ export async function ensurePackageAppCustomHostnamesTestSchema() {
 			hostname TEXT NOT NULL,
 			binding_kind TEXT NOT NULL CHECK (binding_kind IN ('app', 'org')),
 			package_id TEXT,
+			app_id TEXT,
 			org_id TEXT,
 			cloudflare_hostname_id TEXT,
 			cloudflare_zone_id TEXT,

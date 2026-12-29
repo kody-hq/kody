@@ -256,7 +256,6 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 						</p>
 					) : (
 						<RecordTable
-							mode="none"
 							dense
 							surface="plain"
 							ariaLabel="Paid subscriptions by plan and interval"
@@ -395,7 +394,6 @@ export function renderOnboardingFunnelSummary(
 				</p>
 			</div>
 			<RecordTable
-				mode="none"
 				dense
 				surface="plain"
 				ariaLabel="Unique users by onboarding stage"

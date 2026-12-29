@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { sessionBroadcastCapability } from '#mcp/capabilities/apps/session-broadcast.ts'
 import { sessionEmitCapability } from '#mcp/capabilities/apps/session-emit.ts'
 import { sessionListCapability } from '#mcp/capabilities/apps/session-list.ts'
@@ -724,6 +724,57 @@ test('realtime message hooks mint and end a visit only when they use a visit cap
 			db.prepare('DROP TABLE realtime_visit_audit'),
 		])
 	}
+})
+
+test('realtime visit endings share a batch and drain arrivals during a flush', async () => {
+	await runInDurableObject(getStub(createBinding()), async (instance) => {
+		const realtime = instance as unknown as {
+			env: Env
+			scheduleVisitEnd(nonce: string): Promise<void>
+		}
+		const db = realtime.env.APP_DB
+		const nonces = Array.from({ length: 3 }, () => crypto.randomUUID())
+		await db.batch(
+			nonces.map((nonce) =>
+				db
+					.prepare(
+						'INSERT INTO package_app_visits (nonce, live_until) VALUES (?, ?)',
+					)
+					.bind(nonce, Date.now() + 60_000),
+			),
+		)
+		const started = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const executeBatch = db.batch.bind(db)
+		const batch = vi
+			.spyOn(db, 'batch')
+			.mockImplementationOnce(async (statements) => {
+				started.resolve()
+				await release.promise
+				return await executeBatch(statements)
+			})
+		try {
+			const first = realtime.scheduleVisitEnd(nonces[0]!)
+			const second = realtime.scheduleVisitEnd(nonces[1]!)
+			await started.promise
+			const third = realtime.scheduleVisitEnd(nonces[2]!)
+			release.resolve()
+			await Promise.all([first, second, third])
+			expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual(
+				[2, 2],
+			)
+			const remaining = await db
+				.prepare(
+					'SELECT COUNT(*) AS count FROM package_app_visits WHERE nonce IN (?, ?, ?)',
+				)
+				.bind(...nonces)
+				.first<number>('count')
+			expect(remaining).toBe(0)
+		} finally {
+			release.resolve()
+			batch.mockRestore()
+		}
+	})
 })
 
 test('package realtime session broadcast and disconnect paths tolerate partial delivery and socket close errors', async () => {

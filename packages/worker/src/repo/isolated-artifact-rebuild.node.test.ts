@@ -138,15 +138,26 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	)
 	const resetOutcome = await runner.run(runInput)
 	expect(resetOutcome.ok).toBe(false)
-	expect(resetOutcome.message).toContain('memory or CPU limits')
+	expect(resetOutcome.message).toContain(
+		"The build exceeded the isolated rebuild runner's memory limit even on its own (Cloudflare resets the isolate without reporting peak memory usage or the numeric limit).",
+	)
 	expect(resetOutcome.message).toContain(
 		'search({ entity: "guide:heavy_work_offload" })',
 	)
-	expect(resetOutcome.message).toContain('even on its own')
 	expect(resetOutcome.results).toEqual([
 		expect.objectContaining({ ok: false, target }),
 	])
 	expect(resetOutcome).not.toHaveProperty('retrySmallerBatch')
+
+	runIsolatedArtifactRebuild.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	const cpuResetOutcome = await runner.run(runInput)
+	expect(cpuResetOutcome.ok).toBe(false)
+	expect(cpuResetOutcome.message).toContain(
+		"The build exceeded the isolated rebuild runner's CPU time limit even on its own (Cloudflare resets the isolate without reporting CPU time used or the numeric limit).",
+	)
+	expect(cpuResetOutcome).not.toHaveProperty('retrySmallerBatch')
 
 	// Several builds shared the isolate, so none is "too large on its own".
 	runIsolatedArtifactRebuild.mockRejectedValueOnce(
@@ -608,6 +619,10 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		new Error('Durable Object exceeded its CPU time limit and was reset.'),
 	)
 	await expect(
-		runner.persistUploaded(multiple, 'batch too big'),
-	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
+		runner.persistUploaded(multiple, (kind) => `batch too big (${kind})`),
+	).resolves.toMatchObject({
+		ok: false,
+		message: 'batch too big (cpu)',
+		retrySmallerBatch: true,
+	})
 })

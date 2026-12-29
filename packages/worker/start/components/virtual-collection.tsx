@@ -2,6 +2,14 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { useSidebarPreferences } from './sidebar-preferences.tsx'
+
+/**
+ * A fixed initial size for the server and first client render. The generous
+ * estimate reduces the chance that measuring the list during hydration adds
+ * rows with no server HTML to adopt.
+ */
+export const serverWindow = { width: 2600, height: 1600 }
 
 /** Window rows while retaining the focused item, including across resize. */
 export function VirtualCollection({
@@ -22,7 +30,12 @@ export function VirtualCollection({
 	label?: string
 }) {
 	const root = useRef<HTMLDivElement>(null)
-	const [columns, setColumns] = useState(1)
+	// Estimate initial grid columns from the saved viewport to reduce hydration
+	// mismatches before measuring the container.
+	const { viewport } = useSidebarPreferences()
+	const [columns, setColumns] = useState(
+		grid ? Math.max(1, Math.floor((viewport + 12) / (itemWidth + 12))) : 1,
+	)
 	const [focused, setFocused] = useState<string | null>(activeKey ?? null)
 	const focusTarget = useRef<string | null>(activeKey ?? null)
 	const pending = useRef<string | null>(null)
@@ -33,7 +46,7 @@ export function VirtualCollection({
 		estimateSize: () => rowHeight,
 		getItemKey: (index) => keys[index * columns]!,
 		overscan: 5,
-		initialRect: { width: 800, height: 600 },
+		initialRect: serverWindow,
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range)
 			if (focusedIndex >= 0) indexes.push(Math.floor(focusedIndex / columns))

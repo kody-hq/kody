@@ -1,12 +1,13 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
-	getPackageAppClientExternals,
+	getPackageClientExternalsForEntry,
 	normalizePackageWorkspacePath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
+import { batchEsbuildMessagesOfBuildWithPlugin } from './esbuild-message-batching.ts'
 import { throwUnresolvedBarePackageImportsError } from './bare-package-import-declarations.ts'
 import {
 	collectLiteralImportNodes,
@@ -329,6 +330,12 @@ async function buildKodyAppClientBundleLocal(input: {
 	rootManifest?: AuthoredPackageJson
 	/** Reads `kody.wasm` externals with a browser target from `PACKAGE_WASM`. */
 	env?: Env
+	/**
+	 * Publish builds: deliver this build's esbuild messages in batches. The
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
+	 */
+	batchEsbuildMessages?: boolean
 }): Promise<RuntimeBundle> {
 	const bundleLabel = `Saved package app client "${normalizePackageWorkspacePath(
 		input.entryPoint,
@@ -363,17 +370,28 @@ async function buildKodyAppClientBundleLocal(input: {
 		bundleLabel,
 	})
 	// Externals come from the manifest in the files being built (not a cached
-	// manifest) so a republish that changes them rebuilds against itself.
+	// manifest) so a republish that changes them rebuilds against itself. The
+	// manifest names the declared entry, which may differ from the resolved
+	// source file (`src/admin.js` backed by `src/admin.ts`).
 	const externals = rootPackage
-		? getPackageAppClientExternals(rootPackage.manifest)
+		? getPackageClientExternalsForEntry(rootPackage.manifest, input.entryPoint)
 		: []
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
 	const wasmModules = new Map<string, BundledWasmModule>()
 	const bundle = await bundleWithInstalledNpmDependencies({
 		bundleLabel,
-		build: () =>
-			createWorker({
+		build: () => {
+			// Made for this one esbuild build, so it can also be what marks
+			// the build as batched (see esbuild-message-batching.ts).
+			const unsupportedImportsPlugin = createUnsupportedImportsPlugin({
+				files,
+				side: 'client',
+			})
+			if (input.batchEsbuildMessages === true) {
+				batchEsbuildMessagesOfBuildWithPlugin(unsupportedImportsPlugin)
+			}
+			return createWorker({
 				files,
 				entryPoint,
 				bundle: true,
@@ -392,10 +410,11 @@ async function buildKodyAppClientBundleLocal(input: {
 							bundleLabel,
 						}),
 					}),
-					createUnsupportedImportsPlugin({ files, side: 'client' }),
+					unsupportedImportsPlugin,
 					createNodeModulesResolutionPlugin(files),
 				],
-			}),
+			})
+		},
 	})
 	const bundledModule = bundle.modules[bundle.mainModule]
 	const source =

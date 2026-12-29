@@ -42,14 +42,36 @@ const { cloneExternalPublishWorkspace } =
 	await import('./external-publish-clone.ts')
 
 const gitAvailable =
-	spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0
+	spawnSync('git', ['--version'], { stdio: 'ignore', timeout: 5_000 })
+		.status === 0
 // Set to a file path to append peak live memory per scenario. Run node with
 // `--expose-gc` so samples exclude garbage.
 const memoryReportPath = process.env.KODY_PUBLISH_CLONE_MEMORY_REPORT
+const gitFixtureTimeoutMs = 30_000
 
 function git(cwd: string, args: Array<string>, input?: string | Uint8Array) {
-	const result = spawnSync('git', args, { cwd, encoding: 'utf8', input })
-	if (result.status !== 0) throw new Error(result.stderr)
+	const result = spawnSync('git', args, {
+		cwd,
+		encoding: 'utf8',
+		input,
+		timeout: gitFixtureTimeoutMs,
+		killSignal: 'SIGKILL',
+	})
+	if (result.error) {
+		const code = (result.error as NodeJS.ErrnoException).code
+		const detail =
+			code === 'ETIMEDOUT'
+				? `timed out after ${gitFixtureTimeoutMs}ms`
+				: result.error.message
+		throw new Error(
+			`git fixture command failed (${detail}): git ${args.join(' ')} (cwd: ${cwd}, signal: ${result.signal ?? 'none'}, stderr: ${result.stderr?.trim() || 'none'})`,
+		)
+	}
+	if (result.status !== 0) {
+		throw new Error(
+			`git fixture command exited ${result.status ?? 'null'} (signal: ${result.signal ?? 'none'}): git ${args.join(' ')} (cwd: ${cwd}, stderr: ${result.stderr?.trim() || 'none'})`,
+		)
+	}
 	return result.stdout.trim()
 }
 
@@ -386,11 +408,9 @@ test.skipIf(!gitAvailable)(
 		server.refusePinnedWant = false
 		// Reuse the fixture's 18 MiB tree without changing its worktree or main.
 		const base = git(repo, ['rev-parse', 'main^{tree}'])
-		const blob = git(
-			repo,
-			['hash-object', '-w', '--stdin'],
-			randomBytes(4 * 1024 * 1024),
-		)
+		const blobPath = path.join(root, 'oversized-history-blob.bin')
+		await writeFile(blobPath, randomBytes(4 * 1024 * 1024))
+		const blob = git(repo, ['hash-object', '-w', '--no-filters', blobPath])
 		const tree = git(
 			repo,
 			['mktree'],

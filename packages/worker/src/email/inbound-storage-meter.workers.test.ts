@@ -122,7 +122,7 @@ function createFailingEmailBlobs() {
 test(
 	'inbound storage reservation is UserMeter-authoritative',
 	async () => {
-		silenceIncidentalRuntimeWarnings()
+		silenceIncidentalRuntimeWarnings(['inbound-email-storage-deferred'])
 		await ensureEmailTestSchema(env.APP_DB)
 		await ensureUsageRollupsTestSchema(env.APP_DB)
 

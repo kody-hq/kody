@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceWelcome } from './workspace-navigation-guide.tsx'
 import { articleMeasure } from '#universal/styles/style-primitives.ts'
+import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
 import {
 	orgResourcePath,
@@ -9,7 +10,12 @@ import {
 } from '#universal/org-pages.ts'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, spacing, radius } from '#universal/styles/tokens.ts'
+import { colors, spacing, radius, shadows } from '#universal/styles/tokens.ts'
+import {
+	resolveWithAgentOrder,
+	withAgentIconSrc,
+	type WithAgent,
+} from '#universal/with-agents.ts'
 import { loadOrgOverviewUpcomingJobs } from '#start/server/org-management'
 import { createPageQuery } from '../page-query.ts'
 import { PageSection } from '../components/page-section.tsx'
@@ -55,6 +61,146 @@ const starters = [
 	},
 ] as const
 
+const agentIcons = resolveWithAgentOrder(['chatgpt', 'claude'])
+const agentStep = '8.5rem'
+const agentStepMs = 2200
+const agentSettleMs = 1650
+const agentCycleMs = agentIcons.length * agentStepMs
+const agentScroll = keyframes(
+	Object.fromEntries([
+		...agentIcons.flatMap((_, index) => {
+			const elapsed = index * agentStepMs
+			const translate = {
+				transform: `translateY(calc(${-index} * ${agentStep}))`,
+			}
+			return [
+				[`${(elapsed / agentCycleMs) * 100}%`, translate],
+				[
+					`${((elapsed + agentSettleMs) / agentCycleMs) * 100}%`,
+					{
+						...translate,
+						animationTimingFunction: 'cubic-bezier(0.55, 0, 0.2, 1.17)',
+					},
+				],
+			]
+		}),
+		[
+			'100%',
+			{ transform: `translateY(calc(${-agentIcons.length} * ${agentStep}))` },
+		],
+	]),
+)
+
+const motionOk = '@media (prefers-reduced-motion: no-preference)'
+const compactCallout = '@media(max-width:760px)'
+const agentPlate: CSSObject = {
+	background: colors.surface,
+	border: `1px solid ${colors.border}`,
+	borderRadius: radius.xl,
+	boxShadow: shadows.sm,
+}
+
+function CalloutAgentMark({ agent }: { agent: WithAgent }) {
+	return (
+		<span
+			data-agent={agent.slug}
+			css={{
+				display: 'block',
+				width: 'var(--callout-agent-size)',
+				height: 'var(--callout-agent-size)',
+				backgroundColor: colors.text,
+				mask: `url("${publicAsset(withAgentIconSrc(agent))}") center / contain no-repeat`,
+			}}
+		/>
+	)
+}
+
+function CalloutAgentIcons() {
+	const [paused, setPaused] = useState(false)
+	return (
+		<div
+			css={{
+				position: 'relative',
+				display: 'grid',
+				placeItems: 'center',
+				width: '9.5rem',
+				height: '8rem',
+				justifySelf: 'center',
+				[compactCallout]: { width: 'min(100%, 15rem)', height: '5.75rem' },
+			}}
+		>
+			<div
+				aria-hidden="true"
+				css={{
+					...agentPlate,
+					'--callout-agent-size': '1rem',
+					display: 'grid',
+					gridTemplateColumns: 'repeat(6, 1rem)',
+					gap: spacing.xs,
+					padding: spacing.sm,
+					[compactCallout]: { gridTemplateColumns: 'repeat(8, 1rem)' },
+					[motionOk]: { display: 'none' },
+				}}
+			>
+				{agentIcons.map((agent) => (
+					<CalloutAgentMark key={agent.slug} agent={agent} />
+				))}
+			</div>
+			<div
+				aria-hidden="true"
+				css={{
+					...agentPlate,
+					'--callout-agent-size': '2.75rem',
+					display: 'none',
+					position: 'relative',
+					width: '5rem',
+					height: '4.5rem',
+					overflow: 'clip',
+					[motionOk]: { display: 'block' },
+					[compactCallout]: { alignSelf: 'start' },
+				}}
+			>
+				<div
+					data-agent-scroll=""
+					css={{
+						position: 'absolute',
+						insetInline: 0,
+						top: `calc(50% - ${agentStep} / 2)`,
+						animation: `${agentScroll} ${agentCycleMs}ms linear infinite`,
+						animationPlayState: paused ? 'paused' : 'running',
+					}}
+				>
+					{[...agentIcons, agentIcons[0]!].map((agent, index) => (
+						<div
+							key={index === agentIcons.length ? 'wrap' : agent.slug}
+							css={{ display: 'grid', height: agentStep, placeItems: 'center' }}
+						>
+							<CalloutAgentMark agent={agent} />
+						</div>
+					))}
+				</div>
+			</div>
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				iconOnly
+				aria-label={paused ? 'Resume agent icons' : 'Pause agent icons'}
+				onClick={() => setPaused(!paused)}
+				css={{
+					display: 'none',
+					position: 'absolute',
+					insetInlineEnd: 0,
+					insetBlockEnd: 0,
+					[motionOk]: { display: 'inline-flex' },
+				}}
+			>
+				{renderIcon(paused ? 'play' : 'pause')}
+			</Button>
+		</div>
+	)
+}
+
 function FirstProject({
 	slug,
 	data,
@@ -83,8 +229,8 @@ function FirstProject({
 			<div
 				css={{
 					display: 'grid',
-					gridTemplateColumns: 'minmax(0,1fr) minmax(6rem,29%)',
-					alignItems: 'end',
+					gridTemplateColumns: 'minmax(0,1fr) minmax(9.5rem,29%)',
+					alignItems: 'center',
 					background:
 						'linear-gradient(115deg,' +
 						colors.surface +
@@ -94,9 +240,8 @@ function FirstProject({
 					border: '1px solid ' + colors.border,
 					borderRadius: radius.card,
 					overflow: 'hidden',
-					'@media(max-width:760px)': {
+					[compactCallout]: {
 						gridTemplateColumns: '1fr',
-						position: 'relative',
 					},
 				}}
 			>
@@ -106,8 +251,6 @@ function FirstProject({
 					css={{
 						padding: spacing.xl,
 						'@media(max-width:600px)': { padding: spacing.lg },
-						position: 'relative',
-						zIndex: 1,
 					}}
 				>
 					<h1
@@ -147,18 +290,7 @@ function FirstProject({
 						</Button>
 					)}
 				</Stack>
-				<img
-					src={publicAsset('/images/kody-connect-callout.webp')}
-					width={320}
-					height={320}
-					alt=""
-					css={{
-						display: 'block',
-						width: '100%',
-						height: 'auto',
-						'@media(max-width:760px)': { display: 'none' },
-					}}
-				/>
+				<CalloutAgentIcons />
 			</div>
 			<Stack gap="md">
 				<Inline justify="between">

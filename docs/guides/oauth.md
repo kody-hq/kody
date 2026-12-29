@@ -15,17 +15,39 @@ workspace if prompted. A built-in app lets you connect without creating a
 developer account or pasting a client ID or secret.
 
 1. Choose the service. If you see **Reconnect**, check which account it names.
-   Reconnecting replaces that account's authorization.
+   Reconnecting replaces the tokens Kody saved for that connection.
 2. Review the access requested. Choose only the permissions you need. Some
    providers bundle read and write access even for a task that only reads data.
-3. Continue to the provider, check the signed-in account and approve access.
-   When Kody confirms the connection, return to the app or package that needs
-   it.
+3. Continue to the provider and check the signed-in account. Decline access
+   there to cancel. If you approve, Kody starts saving the built-in connection
+   automatically when you return. Wait for confirmation before closing the tab.
+
+Leaving during the save can still connect the account. If you missed the
+confirmation, open **Credentials** in the original workspace in the same tab.
+Choose **Check sign-in** if it appears. This option lasts up to an hour and
+checks whether Kody saved that attempt. If there’s no confirmation yet, wait a
+moment and check again. Review the current connection before starting over. If
+you granted access but Kody couldn't save the connection, remove any unused
+approval in the provider's connected apps settings.
+
+Some built-ins require the provider to confirm exactly the permissions you
+selected. If Kody cannot verify that grant, it stops before saving the new
+tokens. Check the account and the access shown in the provider's connected apps
+settings before you try again. The provider may still have approved access.
+Removing that approval can affect other connections.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
-disconnect**. To revoke the grant at the provider, remove Kody in the provider's
-connected apps settings.
+disconnect**. Some built-in apps also
+[request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
+To end access at the provider too, remove the app's approval in the provider's
+connected apps settings. Some providers group approvals together, so you may
+need to sign in again on other connections.
+
+If a renewal failed, the provider may have issued a newer token that Kody
+couldn't save. Remove the old approval before reconnecting. A successful sign-in
+or disconnect can leave that earlier approval active. If Kody reminds you to
+review access after signing in, check the previous account.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
@@ -45,8 +67,7 @@ even if the link specifies a different app.
 For example, a package can declare `provider: "linear"` and use the built-in app
 `linear-platform`. If that name is taken, choose another available name, such as
 [`linear-work`](/connect/oauth?provider=linear-work&platform=linear-platform).
-For a team, append `&org=<destination>` with the workspace slug. Built-in apps
-limit scopes to the app's menu.
+For a team, append `&org=<destination>` with the workspace slug.
 
 For a user-registered app, use
 `/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`. The hosted browser
@@ -58,8 +79,11 @@ Include `org=<slug>` for a team org. Non-members or an empty `org=` are
 rejected. Without it, a single-org user saves to their personal org; a multi-org
 user chooses first, with personal as the default. App and provider prefill
 lookups are confined to the selected org. Saving or rotating a team app requires
-`integration:write`; deleting one requires `integration:delete`. Members can
-connect through existing apps.
+`integration:write`. Deleting one requires `integration:delete`.
+
+To add a shared connection, you need `integration:create` in the destination
+workspace. To reconnect an existing account, you need `integration:write` on
+that connection. These permissions apply even when Kody supplies the OAuth app.
 
 <a id="connect-your-own-account-through-an-orgs-app"></a>
 
@@ -87,14 +111,18 @@ If there is no matching browser sign-in app, ask an Owner to set one up or send
 you the app's **Connect your own account** link. If you already connected
 through the app, use your existing credential, reconnect to sign in again, or
 disconnect from the team org. None of these actions changes the shared
-connection, the app settings, or its client secret. This credential does not
-appear in your personal workspace and cannot be granted to another org.
+connection, the app settings, or its client secret. Your connection
+[does not appear as a personal credential or accept a grant to another org](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L689).
 
-This credential belongs to you and works only in your own runs in that team org.
-Owners can list and revoke it, but never use it or read its tokens. Revoking,
-leaving the org, or deleting the app wipes the connection. GitHub and RFC 7009
-providers also revoke it upstream; otherwise remove it from the provider's
-authorized-app list manually.
+You can use the connection in the team org. Other members and Owners
+[need an explicit Use grant from you](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L560).
+Org admins can
+[list and revoke member connections without seeing tokens in the list](../../packages/worker/src/integrations/pinned-connections.node.test.ts#L728).
+Revoking, leaving the org, or deleting the app wipes the local connection and
+[attempts upstream revocation](../../packages/worker/src/integrations/upstream-revoke.ts#L184)
+for GitHub (when a client secret is present) and supported RFC 7009 providers.
+Upstream revocation is best-effort and may be unsupported or fail; remove the
+grant from the provider's authorized-app list manually if needed.
 
 ## Token refresh
 
@@ -170,13 +198,19 @@ When those URLs are unknown, look them up in the provider's official docs before
 building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
-The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when setting up a connection. For an existing OAuth
-connection, send the **Edit hosts** link from the error or use
+The token endpoint host is included for host approval. For custom OAuth setup,
+add more API hosts with `allowedHosts`. For an existing OAuth connection, send
+the **Edit hosts** link from the error or use
 `/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
 connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
+
+For built-in apps, use `org` to select the workspace and `loginHint` and
+`scopes` to suggest the login and requested access. The
+[built-in configuration](../../packages/worker/start/connect-oauth-provider-guides.node.test.ts)
+uses the registered setup and filters requested scopes to the app's menu. The
+other setup parameters below apply to custom apps.
 
 | Param                       | Purpose                                                                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -208,6 +242,14 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+If saving fails temporarily, keep the same page open so Kody can retry the
+approval. If Kody says the connection changed, stop retrying that sign-in and
+check **Credentials**. Kody tries to clear that pending sign-in when it finds a
+built-in app disabled or unpublished. If cleanup fails and the app becomes
+available again before the code expires, another check can still save the
+approval. Remove any unused approval in the provider's connected apps settings
+before starting a new sign-in.
+
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the
 token exchange style. Saving a different app does not copy an existing secret.
@@ -234,6 +276,13 @@ Reconnect with `/connect/oauth?provider=<integration-name>`. `integrationGet`
 and `integrationList` expose saved authorize URL, scopes, separator, and extra
 authorization params for reconnects. Include them again if the existing record
 lacks them.
+
+Check **Granted scopes** on the connection or read `grantedScopes` from
+`integrationGet`. Compare `missing` and `extra` with the permissions the task
+needs. A provider can return a different set when it renews access. If it omits
+scopes on renewal, Kody keeps the last report and its original `checkedAt` time.
+A new sign-in replaces that report. If the grant is unknown, verify access with
+the provider before relying on it.
 
 ## Integration naming convention
 

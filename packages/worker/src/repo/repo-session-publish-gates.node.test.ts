@@ -129,6 +129,7 @@ vi.mock('@cloudflare/shell/git', () => ({
 	createGit: vi.fn(() => mockModule.git),
 }))
 
+vi.mock('./stage-workspace-changes.ts', () => mockModule.stageModule)
 vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: async () => ({
 		git: {
@@ -302,6 +303,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (
 		...args: Parameters<typeof SavedPackageRepo.getSavedPackageById>
 	) => mockModule.getSavedPackageById(...args),
+}))
+
+// The env here has an `APP_DB` without `prepare`; no feature flag is read.
+vi.mock('#worker/package-runtime/esbuild-message-batching-flag.ts', () => ({
+	publishBundleMessageBatchingOption: async () => ({}),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')

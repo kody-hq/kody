@@ -87,7 +87,9 @@ for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
 
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
-`idempotencyKey` appear only if the API returned them.
+`idempotencyKey` appear only if the API returned them. A rate-limit error also
+carries `retry_after_seconds` and, when the server names it, the limit `scope`,
+`limit`, and `window_seconds`.
 
 ## Chat with people and agents
 
@@ -436,12 +438,18 @@ server serves these files directly from disk at `/_assets/`. Set
 `dev check` checks bundles and snapshot membership and contacts the publish
 checker. The CLI sends generated asset paths, sizes, and SHA-256 hashes to the
 checker. Publish uploads the generated files. `--offline` skips the server
-checks. `--debug` shows the HTTP status, error code, and request ID.
+checks. `--debug` shows the HTTP status, error code, and request ID. Retry
+notices for transient HTTP 502/503/504 publish-check errors also include the
+request ID when available.
 
 `package publish --dry-run` measures a depth-one Git pack of HEAD separately
 from the working tree's filtered source, encoded check upload, and generated
 assets. A push can be smaller when the remote already has some objects, or
-larger when it includes history. Publish reads the filtered Git tree.
+larger when it includes history. Publish reads the filtered Git tree. When
+polling a dispatched publish workflow hits transient HTTP 5xx, 408, 429, or
+connection errors, `package publish` retries the read-only poll and, if
+confirmation still fails, checks `packageGet` so an already live commit is
+reported as published rather than a failed write.
 
 `--reset-storage` on mock `dev`, `execute`, or `search` removes the local
 session and, in a package checkout, that package's local state. Stop any process
@@ -522,10 +530,9 @@ hosted compute; calls to Kody capabilities still go through CapabilityProxy and
 can be metered. Local failures never fall back to hosted execution.
 
 Use `--remote` to run through Kody using your default execution chain, or Kody
-cloud when no chain is set or execution contexts are disabled. Passing
-`--context`, `--chain`, `--fallback`, or `--requires` also opts into remote
-execution. Neither `--target mock` (including `KODY_TARGET=mock`) nor
-`--allow-private-network` works with remote execution.
+cloud when no chain is set. Passing `--context`, `--chain`, `--fallback`, or
+`--requires` also opts into remote execution. Neither `--target mock` (including
+`KODY_TARGET=mock`) nor `--allow-private-network` works with remote execution.
 
 When upgrading from an older CLI, remove `--local` from local commands and add
 `--remote` to commands that relied on the previous remote default.
@@ -542,10 +549,14 @@ The default API origin is `https://api.kody.codes`; override with `--api-url` or
 `KODY_API_URL`. Use the API host, not the app host, for a PR preview. The CLI
 sends the bearer only over HTTPS or localhost HTTP. Set
 `KODY_CAPABILITY_PROXY_TIMEOUT_MS` to override the seven-minute connection idle
-timeout. Use `--use-env-proxy` or `NODE_USE_ENV_PROXY=1` to honor `HTTP_PROXY`,
-`HTTPS_PROXY`, and `NO_PROXY` on a supported Node version. Outbound sandbox
-fetch allows only public addresses unless you pass `--allow-private-network`;
-that flag does not change the CapabilityProxy bridge.
+timeout. The CLI raises Node's per-address Happy Eyeballs attempt timeout
+(`autoSelectFamilyAttemptTimeout`) to 2500ms unless `NODE_OPTIONS` sets
+`--network-family-autoselection-attempt-timeout`, lists tried addresses and IP
+families on connect timeouts, and retries a pre-send connect timeout once within
+a daemon run. Use `--use-env-proxy` or `NODE_USE_ENV_PROXY=1` to honor
+`HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` on a supported Node version.
+Outbound sandbox fetch allows only public addresses unless you pass
+`--allow-private-network`; that flag does not change the CapabilityProxy bridge.
 
 See
 [local execute](https://kody.codes/docs/local-execute#running-from-a-package-checkout)

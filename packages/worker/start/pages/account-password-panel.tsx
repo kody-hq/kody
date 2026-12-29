@@ -208,12 +208,10 @@ export function AccountPasswordPanel(props: {
 								type="submit"
 								disabled={!hydrated || isSaving || !canSubmit}
 								variant="primary"
+								pending={isSaving}
+								pendingLabel="Saving..."
 							>
-								{isSaving
-									? 'Saving...'
-									: hasUsablePassword
-										? 'Update password'
-										: 'Set password'}
+								{hasUsablePassword ? 'Update password' : 'Set password'}
 							</Button>
 						</div>
 						{message ? (

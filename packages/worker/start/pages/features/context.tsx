@@ -70,15 +70,17 @@ export function ContextFeature() {
 					</p>
 					<FeatureCtaLink href="/onboarding">Connect your agent</FeatureCtaLink>
 					<FeatureAvailability>
-						Execution contexts are an early access experiment. Turn them on at{' '}
-						<SiteLink href="/account/experiments">Experiments</SiteLink>.
+						<SiteLink href="/docs/execution-contexts">
+							Set up an execution context
+						</SiteLink>
+						.
 					</FeatureAvailability>
 				</div>
 				<div>
 					<span className="example">Example machine named my-laptop</span>
 					<FeatureExample
 						title="Execution contexts"
-						state="Early access"
+						state="Available"
 						tabsLabel="Execution context example"
 						tabs={[
 							{

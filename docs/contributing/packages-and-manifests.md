@@ -55,7 +55,7 @@ Use `package.json` as the canonical source of truth for saved package metadata.
   exports (see [`docs/use/webhooks.md`](../use/webhooks.md))
 - `kody.jobs` — optional package-owned schedules
 
-The validation schema (`authoredPackageJsonSchema` in
+The validation schema (`getAuthoredPackageJsonSchema` in
 `packages/worker/src/package-registry/types.ts`) is authoritative when this list
 and the code disagree.
 
@@ -590,10 +590,11 @@ versus the previous published snapshot, and copies those artifacts onto the new
 commit key so the identity row never points at a hole. Shared modules, stale
 captured `kody:@` dependency commits, missing prior artifacts, first publish,
 force, and mismatched `already_published` snapshot rewrites still rebuild. The
-same tip with a current `publishChecksVersion` skips checks unless an explicit
-app publish requests a profile refresh or an admin repair resumes finalize. The
-same tip with a missing or older checker version re-runs authoring checks,
-refreshes the credential stamp, writes the current checks version, and returns
+same tip with a seal for the current published pointer attempt and a current
+`publishChecksVersion` skips checks unless an explicit app publish requests a
+profile refresh or an admin repair resumes finalize. A missing or outdated seal
+or a seal for a different attempt re-runs authoring checks, refreshes the
+credential stamp, writes the current checks version, and returns
 `already_published` with `checks_rerun: true` (no tip move, no follower notify).
 Check failures before promotion return the failed checks and do not mutate D1,
 KV snapshots, published bundle artifacts, package projections, or vectors. A

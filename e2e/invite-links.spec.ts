@@ -264,7 +264,12 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	expect(linkReads).toBe(0)
 	expect(pendingInviteReads).toBe(0)
 
-	// Create an org member invite link from the default Invite link tab:
+	await expect(
+		page.getByRole('tab', { name: 'Email or username' }),
+	).toHaveAttribute('aria-selected', 'true')
+	await expect.poll(() => teamReads).toBe(1)
+	await page.getByRole('tab', { name: 'Invite link' }).click()
+	// Create an org member invite link:
 	// opening focuses Role, Cancel returns focus to Create invite link, and an
 	// email invite does not clear the one-time URL until the link is revoked.
 	const openCreateButton = page.getByTestId('org-invite-link-open-create')
@@ -279,7 +284,7 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await openCreateButton.click()
 	await expect(linkForm.getByLabel('Invite link role')).toBeFocused()
 	await linkForm.getByLabel('Label (optional)').fill('Onboarding link')
-	expect(teamReads).toBe(0)
+	expect(teamReads).toBe(1)
 	await linkForm.getByText('Teams, domains, and use limit').click()
 	await linkForm.getByRole('checkbox', { name: 'Writers' }).check()
 	expect(teamReads).toBe(1)
@@ -294,13 +299,42 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 
 	await page.getByRole('tab', { name: 'Email or username' }).click()
 	const form = page.getByTestId('org-invite-form')
+	const people = page.getByRole('region', { name: 'Organization members' })
+	const peopleY = () =>
+		people.evaluate((el) => el.getBoundingClientRect().top + window.scrollY)
+	const beforeInvite = await peopleY()
+	await form.getByRole('checkbox', { name: 'Writers' }).check()
 	for (const invitee of [recipient.email, `nobody-${runId}@example.com`]) {
 		await form.getByLabel('Email or username').fill(invitee)
 		await form.getByRole('button', { name: 'Send invite' }).click()
 		await expect(
+			page.getByText('The invite is on their Waiting page', { exact: false }),
+		).toBeVisible()
+		expect(await peopleY()).toBe(beforeInvite)
+		await expect(
 			page.getByTestId('org-invite').filter({ hasText: invitee }),
 		).toContainText('Pending')
 	}
+	const recipientRow = page
+		.getByTestId('org-invite')
+		.filter({ hasText: recipient.email })
+	await expect(recipientRow).toContainText('Writers')
+	await recipientRow.getByRole('link', { name: 'Teams & access' }).click()
+	await expect(recipientRow).toHaveCount(0)
+	const access = page.getByRole('form', { name: 'Teams & access' })
+	await expect(access.getByRole('checkbox', { name: 'Writers' })).toBeChecked()
+	await access.getByText('Organization permissions', { exact: true }).click()
+	await access.getByRole('checkbox', { name: 'org:read', exact: true }).check()
+	await access.getByText('Add resource grant', { exact: true }).click()
+	await access
+		.getByRole('combobox', { name: 'Resource', exact: true })
+		.selectOption({ label: `addressed-pkg-${runId}` })
+	await access
+		.getByRole('combobox', { name: 'Access preset' })
+		.selectOption('use')
+	await access.getByRole('button', { name: 'Stage grant' }).click()
+	await access.getByRole('button', { name: 'Save changes' }).click()
+	await expect(recipientRow).toContainText('2 staged grants')
 
 	await page.getByRole('tab', { name: 'Invite link' }).click()
 	await expect(page.getByTestId('invite-link-url')).toBeVisible()
@@ -370,4 +404,53 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await page.goto(`/@${recipient.username}/-/waiting`)
 	await waitForClientHydration(page)
 	await expect(page.getByTestId('waiting-invite')).toHaveCount(0)
+})
+
+test('opening inherited permissions preserves both grant tables', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const runId = Date.now()
+	const owner = await seedE2eUser({ username: `grant-owner-${runId}` })
+	const ownerId = seedStableUserIdFromEmail(owner.email)
+	const packageName = `grant-pkg-${runId}`
+	const { orgSlug } = seedTeamOrg({ runId, ownerId, packageName })
+	const orgId = `org-links-${runId}`
+	const teamId = `team-links-${runId}`
+	executeE2eD1Command(`
+		INSERT INTO grants
+			(id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at)
+		VALUES
+			('direct-${runId}', '${orgId}', 'package', 'pkg-links-${runId}', 'team', '${teamId}', 'use', '${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+			('inherited-${runId}', '${orgId}', 'package', 'pkg-links-${runId}', 'org', '${orgId}', NULL, '${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('direct-${runId}', 'package:read'),
+			('direct-${runId}', 'package:execute'),
+			('inherited-${runId}', 'package:read');
+	`)
+	await login({ ...owner, mode: 'login' })
+	const path = `/@${orgSlug}/-/grants/team/${teamId}`
+	await page.goto(path)
+	await waitForClientHydration(page)
+	const direct = page.getByTestId('access-direct')
+	const selected = direct.getByRole('checkbox', {
+		name: new RegExp(packageName),
+	})
+	await selected.check()
+	const inherited = page.getByTestId('access-inherited')
+	const search = inherited.getByRole('searchbox', { name: 'Search grants' })
+	await search.fill('grant-pkg')
+	const permissions = inherited.getByTestId('access-grant-permissions')
+	await permissions.click()
+	await expect(inherited).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { level: 1, name: new RegExp(packageName) }),
+	).toBeVisible()
+	await expect(page.getByText('package:read', { exact: true })).toBeVisible()
+	await page.getByRole('link', { name: 'Access for Writers' }).click()
+	await expect(page).toHaveURL(path)
+	await expect(permissions).toBeFocused()
+	await expect(selected).toBeChecked()
+	await expect(search).toHaveValue('grant-pkg')
 })

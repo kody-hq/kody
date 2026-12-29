@@ -359,6 +359,48 @@ test('plain repo depth discovery stops at the framed flush, even across chunks',
 	}
 })
 
+test('plain repo depth replies regain the flush of an omitted shallow list', async () => {
+	resetMocks()
+	seedPlainRepo()
+	const oid = '0'.repeat(39) + '1'
+	const pack = '0008NAK\nPACK'
+	const encoder = new TextEncoder()
+	using _upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
+		async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						for (const byte of pack) controller.enqueue(encoder.encode(byte))
+						controller.close()
+					},
+				}),
+				{ headers: { 'Content-Length': String(pack.length) } },
+			),
+	)
+	const post = (extra: string) =>
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+				{
+					method: 'POST',
+					headers: { Authorization: `Bearer ${artifactToken}` },
+					body:
+						encodeGitPktLine(`want ${oid}\n`) +
+						encodeGitPktLine('deepen 30\n') +
+						'0000' +
+						extra,
+				},
+			),
+			testEnv(),
+		)
+	const discovery = await post('')
+	expect(discovery!.headers.has('content-length')).toBe(false)
+	expect(await discovery!.text()).toBe('0000')
+	expect(await (await post(encodeGitPktLine('done\n')))!.text()).toBe(
+		'0000' + pack,
+	)
+})
+
 test('the headers deadline cancels a stalled upload-pack negotiation read', async () => {
 	resetMocks()
 	seedPlainRepo()

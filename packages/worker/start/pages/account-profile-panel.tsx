@@ -53,6 +53,9 @@ export type AccountProfilePanelProps = {
 	emailChangeMessage: string | null
 	emailChangeTone: 'error' | 'info'
 	emailChangeOpen: boolean
+	canRequestDeletedAccountRelease: boolean
+	isSendingDeletedAccountRelease: boolean
+	onDeletedAccountRelease: () => void
 	onProfileSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onEmailChangeSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onAvatarSelected: (event: FormEvent<HTMLElement>) => void
@@ -83,6 +86,9 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 		emailChangeMessage,
 		emailChangeTone,
 		emailChangeOpen,
+		canRequestDeletedAccountRelease,
+		isSendingDeletedAccountRelease,
+		onDeletedAccountRelease,
 		onProfileSubmit,
 		onEmailChangeSubmit,
 		onAvatarSelected,
@@ -169,10 +175,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 									onClick={() => {
 										void onRemoveAvatar()
 									}}
+									pending={avatarStatus === 'removing'}
+									pendingLabel="Removing..."
 								>
-									{avatarStatus === 'removing'
-										? 'Removing...'
-										: 'Remove avatar'}
+									Remove avatar
 								</Button>
 							) : null}
 						</p>
@@ -260,8 +266,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						type="submit"
 						disabled={isSaving || profileUnchanged}
 						variant="primary"
+						pending={isSaving}
+						pendingLabel="Saving..."
 					>
-						{isSaving ? 'Saving...' : 'Save profile'}
+						Save profile
 					</Button>
 				</div>
 			</form>
@@ -328,8 +336,10 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 									normalizedDraftEmail === email.trim().toLowerCase()
 								}
 								variant="secondary"
+								pending={isSendingEmailChange}
+								pendingLabel="Sending..."
 							>
-								{isSendingEmailChange ? 'Sending...' : 'Send verification link'}
+								Send verification link
 							</Button>
 						</div>
 						{emailChangeMessage ? (
@@ -343,6 +353,22 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 							>
 								{emailChangeMessage}
 							</p>
+						) : null}
+						{emailChangeMessage && canRequestDeletedAccountRelease ? (
+							<div>
+								<Button
+									data-testid="account-change-email-release-button"
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={isSendingDeletedAccountRelease}
+									onClick={onDeletedAccountRelease}
+								>
+									{isSendingDeletedAccountRelease
+										? 'Sending...'
+										: 'Send release email'}
+								</Button>
+							</div>
 						) : null}
 					</form>
 				</details>

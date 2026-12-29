@@ -8,10 +8,7 @@
  * Flags should declare a `successMetric`: the usage metric the flag is
  * expected to move, reviewed in the same PR that creates the flag. Flags
  * with one get exposure recording and an on/off cohort readout on the admin
- * surfaces (see `docs/contributing/architecture/feature-flags.md`). Optional
- * `exposureRecording` selects the write site (`evaluation` chokepoints by
- * default, or `mcp-events-clients` for MCP clients that call `events/*`
- * only). The
+ * surfaces (see `docs/contributing/architecture/feature-flags.md`). The
  * `successMetric` field stays optional for flags that are genuinely
  * unmeasurable (such as the permanent `demo-indicator`), and the admin UI and
  * MCP list surface a notice strongly recommending one everywhere else.
@@ -47,15 +44,6 @@ export type FeatureFlagSuccessMetric = {
 	target?: number
 }
 
-/**
- * Where success-metric exposures are written for a measured flag.
- *
- * - `evaluation` (default): app session cache + MCP caller flag resolver.
- * - `mcp-events-clients`: only from the `registerMcpEvents` `events/*`
- *   handlers; execute and other MCP callers stay out.
- */
-export type FeatureFlagExposureRecording = 'evaluation' | 'mcp-events-clients'
-
 /** Calendar date in `YYYY-MM-DD` form. */
 type FeatureFlagReviewDate = `${number}-${number}-${number}`
 
@@ -86,11 +74,6 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 	 */
 	defaultAudience?: FeatureFlagAudience
 	successMetric?: FeatureFlagSuccessMetric
-	/**
-	 * Exposure write site for measured flags. Omit for `evaluation`.
-	 * Only meaningful when `successMetric` is set.
-	 */
-	exposureRecording?: FeatureFlagExposureRecording
 }
 
 export const featureFlagDefinitions = [
@@ -147,6 +130,17 @@ export const featureFlagDefinitions = [
 		// fields per region, which no usage event stream records.
 	},
 	{
+		key: 'anonymous-html-stale-refresh',
+		removeWhen:
+			'Anonymous marketing pages answer `X-Kody-Cache: STALE` in place of `MISS` for two weeks at 100 percent with no report of an out-of-date page; make the stale window unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'An anonymous visitor to a marketing page (home, pricing, docs, blog, login, signup, llms.txt) whose cached copy is 60 to 120 seconds old gets that copy at once while one background render replaces it. Off (the default): a copy older than 60 seconds is rendered again while the visitor waits, as before. The Community index (/community) and profile and package pages are never served stale, so a delisted or unpublished item leaves them within 60 seconds. Only the global switch and rollout percent apply (the percent selects pages by path; audience and per-user or per-org overrides are ignored). A change reaches a Worker instance that serves pages without a pause within 40 seconds, and one that serves them less often within 40 seconds plus the gap between its pages, 5 minutes at most: it reads the flag every 30 seconds, and a read that fails or takes longer than 10 seconds counts as off.',
+		// Intentionally no successMetric: judged by the `X-Kody-Cache` response
+		// header of anonymous page loads, which no usage event stream records.
+	},
+	{
 		key: 'demo-indicator',
 		reviewBy: '2027-05-19',
 		defaultEnabled: false,
@@ -155,24 +149,6 @@ export const featureFlagDefinitions = [
 		// Intentionally no successMetric: this permanent flag exists to
 		// exercise the flag system itself (including the "no success metric"
 		// admin notice), not to move a product metric.
-	},
-	{
-		key: 'mcp-events-extension',
-		removeWhen:
-			'The MCP Events experiment ends; delete the flag and gate sites.',
-		reviewBy: '2027-01-15',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			'MCP Events extension (draft, webhook delivery only) on the stateless /mcp lane: advertise the events capability and serve events/list, events/subscribe, and events/unsubscribe for package kody.emits topics that opt in with mcp: true. OAuth callers only; clients declare nothing. Off by default; enable with audience experiments_opt_in. Signed-in users can also turn it on from /docs/mcp-events. Delete the flag and gate sites when the experiment ends.',
-		exposureRecording: 'mcp-events-clients',
-		successMetric: {
-			eventType: 'execute',
-			measure: 'event_count',
-			goal: 'increase',
-			hypothesis:
-				'Experimenters whose MCP clients subscribe to package events run more event-driven execute calls than comparable flag-off users.',
-		},
 	},
 	{
 		key: 'mcp-tasks',
@@ -185,23 +161,6 @@ export const featureFlagDefinitions = [
 			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Self-serve experiment that requires a user or org override; global disable overrides every opt-in.',
 	},
 	{
-		key: 'execution-contexts',
-		removeWhen:
-			'Execution contexts ship to everyone; delete the flag and gate sites.',
-		reviewBy: '2027-02-01',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			'Execution contexts: run execute on a machine the user registered (their laptop or a build server) instead of Kody cloud, with package-style sharing and a per-user chain. Off by default; enable with audience experiments_opt_in. Delete the flag and gate sites when the feature ships.',
-		successMetric: {
-			eventType: 'dynamic_worker_day',
-			measure: 'event_count',
-			goal: 'decrease',
-			hypothesis:
-				'Runs that go to a registered execution context do not start a cloud Dynamic Worker, so experiment users burn fewer unique worker-days.',
-		},
-	},
-	{
 		key: 'build-providers',
 		defaultEnabled: false,
 		reviewBy: '2027-03-01',
@@ -209,16 +168,6 @@ export const featureFlagDefinitions = [
 			'Remove after build providers and sandboxed team commands are generally available.',
 		description:
 			'Owner-approved build providers, static asset uploads and sandboxed host commands for non-personal execution context runs.',
-	},
-	{
-		key: 'publish-offload',
-		removeWhen:
-			'Publish offload ships to everyone; delete the flag and gate sites.',
-		reviewBy: '2027-02-01',
-		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
-		description:
-			"Publish offload: build a package on the CLI machine or an execution context the publisher runs, upload the bundles, and let the server verify them before it serves the commit. Off by default. Publishing on an execution context (by chain, a named context, or a package's kody.publish.execution.context binding) also needs execution-contexts; `--build local` needs only this flag. Product choices live in #worker/publish-offload/policy.ts.",
 	},
 	{
 		key: 'ci-oidc-exchange',
@@ -249,6 +198,28 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
+		key: 'execute-bundle-message-batching',
+		removeWhen:
+			'The `bundle` Server-Timing entry of hosted execute calls with new source and an npm import stays lower for two weeks at 100 percent with no rise in execute bundle errors; batch every bundler build and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Hosted execute builds a module that imports npm packages with the messages of that build to the bundler delivered in batches from microtasks, not one timer each, so a build of a package with many files stops waiting between timers. The built code is the same. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
+		// Intentionally no successMetric: judged by the execute `bundle`
+		// Server-Timing entry, which no usage event stream records.
+	},
+	{
+		key: 'publish-bundle-message-batching',
+		removeWhen:
+			'The `rebuild_ms` and `checks_bundle_ms` phase timings of package publishes stay lower for two weeks at 100 percent with no rise in publish build failures or artifact rebuilds; batch every bundler build and delete the flag and its read. Not before `execute-bundle-message-batching` is on for everyone.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'A package publish builds its artifacts, and a package check bundles its targets, with the messages of each build to the bundler delivered in batches from microtasks, not one timer each, so a build that reaches many files (npm packages above all) stops waiting between timers. The stored artifacts are the same bytes. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
+		// Intentionally no successMetric: judged by the publish phase timings
+		// in the publish result, which no usage event stream records.
+	},
+	{
 		key: 'capability-proxy-cpu-budget-enforce',
 		removeWhen:
 			'Remove after the proxy CPU policy decision and any rollout are complete (wi_ba579457583f427b).',
@@ -257,7 +228,42 @@ export const featureFlagDefinitions = [
 		description:
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
 	},
+	{
+		key: 'execute-warm-bundler-pool',
+		removeWhen:
+			'The `bundle` Server-Timing entry of hosted execute calls with new source and a package import stays low for two weeks at 100 percent with no rise in execute bundle resource-limit errors; make the pool unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Hosted execute bundles a module that imports a saved or npm package on one of a few build instances kept per org, so new source reaches a bundler that has already started. A pool instance runs one build at a time; a build it does not take runs on the instance named for its source. Off (the default): every build runs on the instance named for its source. A global row that is off turns it off for every org, org overrides included. Otherwise an org override applies, then the rollout percent (by org). Audience and user overrides are ignored. A change takes up to 30 seconds to reach every Worker instance. Dogfood with org overrides.',
+		// Intentionally no successMetric: judged by the execute `bundle`
+		// Server-Timing entry, which no usage event stream records.
+	},
+	{
+		key: 'api-token-one-batch-signin',
+		removeWhen:
+			'The `auth`, `authorize` and `accountState` Server-Timing entries of API-token requests stay low for two weeks at 100 percent with no rise in Open API 401, 403 or 5xx rates; make the batch unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Open API requests made with an API or CLI token send the reads of their sign-in, authorization and account checks in one database batch, then run the unchanged checks on those rows. Off (the default): the checks read one after the other. A global row that is off turns it off for everyone, user overrides included. Otherwise a user override applies, then the rollout percent (by token); a global on row with no percent is on for every token. Audience and org overrides are ignored. The checks of a request already under way decide on rows read up to 250 ms earlier; writes, reads with a body and streamed gateway calls read the account rows again. A change takes up to 60 seconds to reach every Worker instance. Dogfood with user overrides.',
+		// Intentionally no successMetric: judged by the Open API `auth`,
+		// `authorize` and `accountState` Server-Timing entries, which no usage
+		// event stream records.
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const executeWarmBundlerPoolFlagKey =
+	'execute-warm-bundler-pool' satisfies FeatureFlagKey
+
+export const executeBundleMessageBatchingFlagKey =
+	'execute-bundle-message-batching' satisfies FeatureFlagKey
+
+export const publishBundleMessageBatchingFlagKey =
+	'publish-bundle-message-batching' satisfies FeatureFlagKey
+
+export const apiTokenOneBatchSigninFlagKey =
+	'api-token-one-batch-signin' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
@@ -269,16 +275,12 @@ export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
 
 export const chatFlagKey = 'kody-chat' as const satisfies FeatureFlagKey
 
-export const mcpEventsExtensionFlagKey =
-	'mcp-events-extension' satisfies FeatureFlagKey
-
-export const executionContextsFlagKey =
-	'execution-contexts' satisfies FeatureFlagKey
-
 export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
-export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
+
+export const anonymousHtmlStaleRefreshFlagKey =
+	'anonymous-html-stale-refresh' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)
@@ -351,31 +353,5 @@ export function getFeatureFlagDefaultAudience(
 ): FeatureFlagAudience {
 	return (
 		getFeatureFlagDefinition(key).defaultAudience ?? defaultFeatureFlagAudience
-	)
-}
-
-/**
- * Where exposures are written for a measured flag. Unmeasured flags never
- * record exposures; measured flags default to the evaluation chokepoints.
- */
-export function getFeatureFlagExposureRecording(
-	key: FeatureFlagKey,
-): FeatureFlagExposureRecording {
-	const definition = getFeatureFlagDefinition(key)
-	if (!definition.successMetric) return 'evaluation'
-	return definition.exposureRecording ?? 'evaluation'
-}
-
-/**
- * True when the app/MCP evaluation chokepoints should write an exposure for
- * this measured flag. Flags with a dedicated recording site (for example
- * events-capable MCP clients) return false here and record only on that path.
- */
-export function recordsFeatureFlagExposureAtEvaluation(
-	key: FeatureFlagKey,
-): boolean {
-	return (
-		measuredFeatureFlagKeys.has(key) &&
-		getFeatureFlagExposureRecording(key) === 'evaluation'
 	)
 }

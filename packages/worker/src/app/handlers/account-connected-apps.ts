@@ -1,3 +1,8 @@
+import {
+	buildPackageAppMountSegment,
+	parsePackageAppAuthSlug,
+} from '@kody-internal/shared/public-urls.ts'
+import { selectPackageApp } from '#worker/package-registry/manifest.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -79,12 +84,19 @@ export async function loadConnectedAppRunApprovals({
 		env.APP_DB,
 		user.mcpUser.userId,
 	)
-	return approvals.map(({ packageId, name, publisher, publisherName }) => ({
-		packageId,
-		appName: getPackageNameLeaf(name),
-		publisher,
-		publisherName,
-	}))
+	return approvals.map(
+		({ packageId, appId, name, publisher, publisherName }) => ({
+			packageId,
+			appId,
+			// A named app reads as `package@app`, the form its address uses.
+			appName: buildPackageAppMountSegment({
+				kodyId: getPackageNameLeaf(name),
+				appId,
+			}),
+			publisher,
+			publisherName,
+		}),
+	)
 }
 
 export async function loadConnectedAppSignIns(input: ConnectedAppsRead) {
@@ -152,6 +164,8 @@ async function describeAppGrant(
 		handle: string,
 	) => ReturnType<typeof resolvePackageAppOrgOwnerByHandle>,
 ): Promise<AccountConnectedAppView> {
+	// A grant for a named app is keyed `leaf@app`.
+	const grantApp = parsePackageAppAuthSlug(grant.kodyId)
 	let appName = grant.kodyId
 	let publisherName = grant.orgUsername
 	let iconUrl: string | null = null
@@ -166,14 +180,17 @@ async function describeAppGrant(
 				slug: grant.kodyId,
 			})
 			if (lookup) {
-				appName = getPackageNameLeaf(lookup.savedPackage.name)
+				appName = buildPackageAppMountSegment({
+					kodyId: getPackageNameLeaf(lookup.savedPackage.name),
+					appId: grantApp?.appId,
+				})
 				const source = await getEntitySourceById(
 					env.APP_DB,
 					lookup.savedPackage.sourceId,
 				)
 				iconUrl = resolvePackageListIconUrl({
 					username: grant.orgUsername,
-					kodyId: grant.kodyId,
+					kodyId: grantApp?.kodyId ?? grant.kodyId,
 					listingId: null,
 					listingIconCommit: null,
 					publishedCommit: source?.published_commit ?? null,
@@ -185,7 +202,8 @@ async function describeAppGrant(
 						sourceId: lookup.savedPackage.sourceId,
 					})
 					for (const [key, need] of Object.entries(
-						manifest.kody.app?.visitorNeeds ?? {},
+						selectPackageApp(manifest, grantApp?.appId)?.kody.app
+							?.visitorNeeds ?? {},
 					)) {
 						needDescriptions[key] = need.description
 					}

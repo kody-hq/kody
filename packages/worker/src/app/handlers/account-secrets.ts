@@ -1,6 +1,14 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	recordConnectGrantedScopes,
+	isPlatformScopeSelection,
+	scopeGrantRefusal,
+} from '#worker/integrations/platform-scope-check.ts'
+import type { IntegrationConnectTarget } from '#worker/integrations/repo.ts'
+import { IntegrationConnectConflictError } from '#worker/integrations/credentials.ts'
+import {
+	persistConnectOauthTokens,
 	resolveTokenEndpointClientSecret,
 } from '#worker/integrations/connect-oauth-persist.ts'
 import {
@@ -27,7 +35,6 @@ import {
 	toPackageOptions,
 } from '#app/account-secrets-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { buildConnectOauthNextSteps } from '#worker/integrations/connect-oauth-next-steps.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
 	authorizeSecret,
@@ -35,11 +42,7 @@ import {
 	type SecretAuthorizationContext,
 } from '#mcp/capabilities/secrets/authorize-secret.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
-import {
-	canonicalIntegrationName,
-	integrationConfigSchema,
-	normalizeIntegrationConfig,
-} from '#mcp/capabilities/integrations/integration-shared.ts'
+import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	planOptInCredentialFieldsForOrg,
 	withCredentialAudit,
@@ -82,7 +85,6 @@ import {
 } from '#worker/credentials/fill-placement.ts'
 import type { CredentialPlacementOrigin } from '#worker/credentials/placement-origin.ts'
 import type { LoginExchange } from '#worker/credentials/login-resolver.ts'
-import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import {
 	pollIntegrationDeviceConnect,
 	startIntegrationDeviceConnect,
@@ -93,31 +95,26 @@ import {
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
+	parseOAuthTokenPayload,
 	resolveTokenExchangeStyle,
 	type TokenExchangeStyle,
 } from '#worker/integrations/oauth-token-exchange.ts'
-import { dispatchIntegrationAuthSucceededSubscriptionEvents } from '#worker/integrations/package-subscriptions.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
-import { inferIntegrationRefreshPolicy } from '#worker/integrations/refresh-policy.ts'
+import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
 import {
 	assertSafeDeviceAuthorizationUrl,
 	assertSafeTokenUrl,
 } from '#worker/integrations/device-flow.ts'
 import {
-	assertScopesAllowedForPlatformApp,
 	getAvailablePlatformApp,
 	assertOauthAppReplaceConfirmed,
-	getJoinedIntegration,
 	LiveOauthAppReplaceError,
-	type LiveConnectionGuard,
-	upsertIntegration,
+	OauthConnectionNameTakenError,
+	type PlatformOauthApp,
+	assertScopesAllowedForPlatformApp,
 	upsertOauthAppWithoutConnection,
-	upsertPlatformIntegration,
 } from '#worker/integrations/service.ts'
-import {
-	orgAuditWriterFromRequest,
-	type OrgAuditWriter,
-} from '#worker/orgs/org-audit.ts'
+import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	credentialAuditActions,
 	recordCredentialAudit,
@@ -128,12 +125,13 @@ import {
 	requireWebsitePermission,
 	requireWebsiteIntegrationPermission,
 	requireWebsiteOauthAppConnectAccess,
+	requireWebsiteConnectionAccess,
+	recheckWebsitePlatformAccess,
 } from '#app/handlers/website-integration-access.ts'
 import {
 	buildAccountSecretId,
 	parseAccountSecretId,
 } from '@kody-internal/shared/account-secret-route.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { normalizeSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { waitUntil } from 'cloudflare:workers'
@@ -297,14 +295,46 @@ export async function saveAccountOAuthApp(input: {
 	}
 }
 
-export async function connectAccountOAuth(input: {
+type AccountOAuthConnectInput = {
 	request: Request
 	refresh: SecretRefresh
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: ConnectOAuthInput
-}) {
+}
+
+export async function connectAccountOAuth(input: AccountOAuthConnectInput) {
+	try {
+		return await saveAccountOAuthConnection(input)
+	} catch (error) {
+		if (
+			error instanceof IntegrationConnectConflictError ||
+			error instanceof OauthConnectionNameTakenError
+		) {
+			return operationResult({ ok: false, error: error.message }, 409)
+		}
+		throw error
+	}
+}
+
+async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
+	const platformCode = input.fields.platformCode
+	if (
+		platformCode &&
+		(pinnedAppSlug ||
+			!input.fields.platformAppSlug?.trim() ||
+			input.fields.tokenPayload !== undefined ||
+			input.fields.clientSecret != null)
+	) {
+		return operationResult(
+			{
+				ok: false,
+				error: 'Use one built-in registration with its authorization code.',
+			},
+			400,
+		)
+	}
 	if (pinnedAppSlug) {
 		const target = await resolvePinnedConnectTarget({
 			env: input.env,
@@ -345,7 +375,11 @@ export async function connectAccountOAuth(input: {
 	const provider = input.fields.provider?.trim() || null
 	const platformAppSlug = input.fields.platformAppSlug?.trim() ?? null
 	const platformApp = platformAppSlug
-		? await getAvailablePlatformApp({ env: input.env, slug: platformAppSlug })
+		? await getAvailablePlatformApp({
+				env: input.env,
+				slug: platformAppSlug,
+				connectOrgId: input.user.request.org.id,
+			})
 		: null
 	if (platformAppSlug && !platformApp) {
 		return operationResult(
@@ -389,7 +423,9 @@ export async function connectAccountOAuth(input: {
 	const scopes = input.fields.scopes ?? []
 	const scopeSeparator = input.fields.scopeSeparator ?? null
 	const extraAuthorizeParams = input.fields.extraAuthorizeParams ?? {}
-	const tokenPayload = input.fields.tokenPayload
+	let tokenPayload = input.fields.tokenPayload
+	let connectTarget: IntegrationConnectTarget | null | undefined
+	let platformAccess
 
 	if (!provider) {
 		return operationResult({ ok: false, error: 'Provider is required.' }, 400)
@@ -415,208 +451,176 @@ export async function connectAccountOAuth(input: {
 	if (!clientId) {
 		return operationResult({ ok: false, error: 'Client ID is required.' }, 400)
 	}
+	if (platformApp) {
+		// The platform owns the OAuth client. The workspace still controls the connection.
+		const connectionName = canonicalIntegrationName(provider)
+		if (!/[a-z0-9]/.test(connectionName))
+			return operationResult(
+				{ ok: false, error: 'Provider must contain letters or numbers.' },
+				400,
+			)
+		try {
+			assertScopesAllowedForPlatformApp(platformApp, scopes)
+		} catch {
+			return operationResult(
+				{
+					ok: false,
+					error: 'Requested scopes are not allowed for this integration.',
+				},
+				400,
+			)
+		}
+		const exact = platformApp.tokenOptions?.requireExactScopes
+		if (exact && (!platformCode || !isPlatformScopeSelection(scopes))) {
+			return operationResult(
+				{
+					ok: false,
+					error:
+						'Choose permissions and sign in again to verify this connection.',
+				},
+				400,
+			)
+		}
+		if (!platformCode && platformApp.visibility === 'draft')
+			return restartPlatformSignIn()
+		connectTarget = await requireWebsiteConnectionAccess({
+			env: input.env,
+			user: input.user,
+			name: connectionName,
+		})
+		if (
+			(platformApp.visibility === 'draft' || exact) &&
+			connectTarget &&
+			connectTarget.platformAppSlug !== platformApp.slug
+		)
+			throw new OauthConnectionNameTakenError(connectionName)
+		if (platformCode) {
+			const redirectUri = new URL('/connect/oauth', input.request.url).href
+			const requiresVerifier =
+				usePkce ??
+				(flow === 'pkce' ||
+					oauthTokenEndpointDefaults(tokenUrl).confidentialWithPkce)
+			if (
+				platformCode.redirectUri !== redirectUri ||
+				input.fields.clientId !== clientId ||
+				!platformCode.code ||
+				flow === 'device' ||
+				(requiresVerifier && !platformCode.verifier)
+			) {
+				return operationResult(
+					{
+						ok: false,
+						error: 'The sign-in details changed. Start the connection again.',
+					},
+					400,
+				)
+			}
+			const params = new URLSearchParams({
+				grant_type: 'authorization_code',
+				code: platformCode.code,
+				redirect_uri: redirectUri,
+			})
+			if (platformCode.verifier)
+				params.set('code_verifier', platformCode.verifier)
+			const exchanged = await exchangeSelectedPlatformCode({
+				env: input.env,
+				connectOrgId: input.user.request.org.id,
+				platformApp,
+				paramsRaw: params.toString(),
+			})
+			if (exchanged.status < 200 || exchanged.status >= 300) {
+				const reason = exchanged.data.error
+				return operationResult(
+					{
+						ok: false,
+						error:
+							typeof reason === 'string'
+								? reason
+								: 'The provider could not complete sign-in. Start the connection again.',
+					},
+					exchanged.status,
+				)
+			}
+			platformAccess = await recheckWebsitePlatformAccess({
+				env: input.env,
+				user: input.user,
+				name: connectionName,
+				target: connectTarget,
+			})
+			tokenPayload = exchanged.data
+		}
+	}
 	if (!tokenPayload || typeof tokenPayload !== 'object') {
 		return operationResult(
 			{ ok: false, error: 'Token payload is required.' },
 			400,
 		)
 	}
-	if (!platformApp) {
-		await requireWebsiteOauthAppConnectAccess({
-			env: input.env,
-			user: input.user,
-			appSlug: input.fields.appSlug,
-			clientSecret: input.fields.clientSecret,
-			config: {
-				name: provider,
-				tokenUrl,
-				apiBaseUrl,
-				flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
-				usePkce,
-				clientId,
-				tokenExchangeStyle: resolveTokenExchangeStyle({
-					tokenUrl,
-					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
-				}),
-				deviceAuthorizationUrl,
-				authorization: authorizeUrl
-					? { authorizeUrl, scopes, scopeSeparator, extraAuthorizeParams }
-					: null,
-			},
-		})
-	}
-	const tokenRecord = tokenPayload as Record<string, unknown>
-	const accessToken = readTokenField(tokenRecord, 'access_token')
-	const refreshToken = readTokenField(tokenRecord, 'refresh_token')
-	if (!accessToken) {
-		return operationResult(
-			{ ok: false, error: 'Token payload did not include an access_token.' },
-			400,
-		)
-	}
-	// Scope validation must precede token persistence: a rejected scope set
-	// must not leave orphan token rows behind.
-	if (platformApp) {
-		try {
-			assertScopesAllowedForPlatformApp(platformApp, scopes)
-		} catch (error) {
-			return operationResult(
-				{
-					ok: false,
-					error:
-						error instanceof Error
-							? error.message
-							: 'Requested scopes are not allowed.',
-				},
-				400,
-			)
-		}
-	}
-	const integrationName = platformApp
-		? (
-				await upsertPlatformIntegration({
-					env: input.env,
-					userId: input.user.request.org.id,
-					platformAppSlug: platformApp.slug,
-					name: provider,
-					scopes,
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				})
-			).name
-		: await saveIntegrationConfig({
+	const authorizedReuse = platformApp
+		? undefined
+		: await requireWebsiteOauthAppConnectAccess({
 				env: input.env,
-				liveConnectionGuard: {
-					confirmed: input.fields.replaceLiveConnection === true,
-				},
-				userId: input.user.request.org.id,
-				provider,
+				user: input.user,
 				appSlug: input.fields.appSlug,
-				tokenUrl,
-				apiBaseUrl,
-				flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
-				usePkce,
-				clientId,
-				clientSecret: input.fields.clientSecret,
-				tokenExchangeStyle: resolveTokenExchangeStyle({
+				writesClientSecret: Boolean(input.fields.clientSecret?.trim()),
+				config: {
+					name: provider,
 					tokenUrl,
-					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
-				}),
-				allowedHosts,
-				...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
-				authorization: authorizeUrl
-					? {
-							authorizeUrl,
-							scopes,
-							scopeSeparator,
-							extraAuthorizeParams,
-						}
-					: null,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+					apiBaseUrl,
+					flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
+					usePkce,
+					clientId,
+					tokenExchangeStyle: resolveTokenExchangeStyle({
+						tokenUrl,
+						tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
+					}),
+					deviceAuthorizationUrl,
+					authorization: authorizeUrl
+						? { authorizeUrl, scopes, scopeSeparator, extraAuthorizeParams }
+						: null,
+				},
 			})
-	const ownerId = input.user.request.org.id
-	await persistIntegrationTokens({
+	const saved = await persistConnectOauthTokens({
+		connectTarget,
+		platformAccess,
+		browserAttemptId: platformCode?.attemptId,
+		authorizedReuse,
 		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		accessToken,
-		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	const connected = await getJoinedIntegration({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-	})
-	const scopeGrant = await recordConnectGrantedScopes({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		app: {
-			provider: platformApp?.provider ?? connected?.app.provider ?? null,
-			tokenUrl,
-		},
-		accessToken,
-		tokenRecord,
-		requestedScopes: connected?.connection.scopes ?? scopes,
-	})
-
-	const nextSteps = buildConnectOauthNextSteps({
-		integrationName,
-		integration: {
-			name: integrationName,
-			tokenUrl,
-			apiBaseUrl: apiBaseUrl ?? null,
-			requiredHosts: allowedHosts,
-			authorization: authorizeUrl
-				? {
-						authorizeUrl,
-						scopes,
-					}
-				: null,
+		request: input.user.request,
+		mcpUser: input.user.mcpUser,
+		provider,
+		platformApp,
+		tokenUrl,
+		apiBaseUrl,
+		authorizeUrl,
+		deviceAuthorizationUrl,
+		appSlug: input.fields.appSlug,
+		flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
+		usePkce,
+		clientId,
+		clientSecret: input.fields.clientSecret,
+		tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
+		allowedHosts,
+		scopes,
+		scopeSeparator,
+		extraAuthorizeParams,
+		tokenRecord: tokenPayload as Record<string, unknown>,
+		liveConnectionGuard: {
+			confirmed: input.fields.replaceLiveConnection === true,
 		},
 	})
-
-	await emitConnectOauthAuthSucceeded({
-		env: input.env,
-		userId: ownerId,
-		integration: {
-			name: integrationName,
-			lane: platformApp ? 'platform' : 'user',
-			account_label: connected?.connection.accountLabel ?? null,
-			description: connected?.connection.description ?? null,
-			provider: platformApp?.provider ?? null,
-			platform_app_slug: platformApp?.slug ?? null,
-			scopes,
-			connected_at: connected?.connection.connectedAt ?? null,
-			token_refreshed_at: connected?.connection.tokenRefreshedAt ?? null,
-		},
-	})
-
+	if (!saved.ok)
+		return operationResult({ ok: false, error: saved.error }, saved.status)
 	return operationResult({
 		ok: true,
 		accessTokenSaved: true,
-		refreshTokenSaved: Boolean(refreshToken),
-		allowedHosts,
-		integrationName,
-		nextSteps,
-		scopeGrant,
+		refreshTokenSaved: saved.refreshTokenSaved,
+		allowedHosts: saved.allowedHosts,
+		integrationName: saved.integrationName,
+		nextSteps: saved.nextSteps,
+		scopeGrant: saved.scopeGrant,
+		...(saved.reviewPreviousGrant ? { reviewPreviousGrant: true } : {}),
 	})
-}
-
-async function emitConnectOauthAuthSucceeded(input: {
-	env: Env
-	userId: OwnerId
-	integration: {
-		name: string
-		lane: 'user' | 'platform'
-		account_label: string | null
-		description: string | null
-		provider: string | null
-		platform_app_slug: string | null
-		scopes: Array<string>
-		connected_at: string | null
-		token_refreshed_at: string | null
-	}
-}) {
-	try {
-		await dispatchIntegrationAuthSucceededSubscriptionEvents({
-			env: input.env,
-			userId: input.userId,
-			eventId: crypto.randomUUID(),
-			occurredAt: new Date().toISOString(),
-			integration: input.integration,
-			source: 'oauth_connect',
-		})
-	} catch (error) {
-		console.warn(
-			'integration.auth.succeeded package subscription dispatch failed',
-			{
-				integrationName: input.integration.name,
-				error,
-			},
-		)
-	}
 }
 
 /**
@@ -687,17 +691,19 @@ export async function startAccountDeviceConnect(input: {
 }) {
 	const deviceTokenUrl = input.fields.tokenUrl?.trim()
 	const deviceClientId = input.fields.clientId?.trim()
-	if (
-		!input.fields.platformAppSlug?.trim() &&
-		deviceTokenUrl &&
-		deviceClientId
-	) {
+	if (input.fields.platformAppSlug?.trim()) {
+		await requireWebsiteConnectionAccess({
+			env: input.env,
+			user: input.user,
+			name: input.fields.provider,
+		})
+	} else if (deviceTokenUrl && deviceClientId) {
 		const authorizeUrl = input.fields.authorizeUrl?.trim() || null
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
 			appSlug: input.fields.appSlug,
-			clientSecret: input.fields.clientSecret,
+			writesClientSecret: Boolean(input.fields.clientSecret?.trim()),
 			config: {
 				name: input.fields.provider,
 				tokenUrl: deviceTokenUrl,
@@ -781,15 +787,27 @@ export async function pollAccountDeviceConnect(input: {
 		return operationResult({ ok: false, error: 'Session id is required.' }, 400)
 	}
 	const polled = await pollIntegrationDeviceConnect({
+		waitUntil,
 		env: input.env,
 		request: input.user.request,
 		mcpUser: input.user.mcpUser,
 		sessionId,
-		authorizePersist: (session) =>
-			requireWebsiteOauthAppConnectAccess({
+		authorizePersist: async (session) => {
+			if (session.platformAppSlug) {
+				return {
+					platformAccess: await recheckWebsitePlatformAccess({
+						env: input.env,
+						user: input.user,
+						name: session.provider,
+						target: session.connectTarget,
+					}),
+				}
+			}
+			return requireWebsiteOauthAppConnectAccess({
 				env: input.env,
 				user: input.user,
 				appSlug: session.appSlug,
+				writesClientSecret: session.clientSecretFromInput === true,
 				config: {
 					name: session.provider,
 					tokenUrl: session.tokenUrl,
@@ -811,7 +829,8 @@ export async function pollAccountDeviceConnect(input: {
 							}
 						: null,
 				},
-			}),
+			})
+		},
 	})
 	if (!polled.ok) {
 		return operationResult(
@@ -868,6 +887,8 @@ export async function exchangeAccountOAuthToken(input: {
 	if (platformAppSlug) {
 		return handlePlatformOAuthExchange({
 			env: input.env,
+			user: input.user,
+			connectionName: input.fields.provider?.trim() || platformAppSlug,
 			paramsRaw,
 			platformAppSlug,
 		})
@@ -998,17 +1019,20 @@ async function handlePinnedOAuthExchange(input: {
 /**
  * Every exchange input comes from the operator-provisioned app row, never
  * from the request body, so a caller cannot point the decrypted shared client
- * secret at an arbitrary token URL. Only discoverable (enabled + published)
- * apps exchange; drafts keep refreshing existing connections server-side.
+ * secret at an arbitrary token URL. A private preview also requires the
+ * authenticated workspace, at both app selection and secret resolution.
  */
 async function handlePlatformOAuthExchange(input: {
 	env: Env
+	user: WebsiteUser
+	connectionName: string
 	paramsRaw: string
 	platformAppSlug: string
 }) {
 	const platformApp = await getAvailablePlatformApp({
 		env: input.env,
 		slug: input.platformAppSlug,
+		connectOrgId: input.user.request.org.id,
 	})
 	if (!platformApp) {
 		return operationResult(
@@ -1016,18 +1040,70 @@ async function handlePlatformOAuthExchange(input: {
 			400,
 		)
 	}
+	// Older browser tabs may finish a published connection. A draft must
+	// exchange and save through one server-selected registration.
+	if (platformApp.tokenOptions?.requireExactScopes)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Restart sign-in to verify the permissions for this connection.',
+			},
+			400,
+		)
+	if (platformApp.visibility === 'draft') return restartPlatformSignIn()
+	await requireWebsiteConnectionAccess({
+		env: input.env,
+		user: input.user,
+		name: input.connectionName,
+	})
+	return exchangeSelectedPlatformCode({
+		env: input.env,
+		connectOrgId: input.user.request.org.id,
+		paramsRaw: input.paramsRaw,
+		platformApp,
+	})
+}
+
+function restartPlatformSignIn() {
+	return operationResult(
+		{
+			ok: false,
+			error: 'Reload Kody and restart sign-in to use this private preview.',
+		},
+		409,
+	)
+}
+
+async function exchangeSelectedPlatformCode(input: {
+	env: Env
+	connectOrgId: string
+	platformApp: PlatformOauthApp
+	paramsRaw: string
+}) {
+	const { platformApp } = input
 	let clientSecret: string | null = null
 	if (platformApp.flow === 'confidential') {
+		if (!platformApp.hasClientSecret) {
+			return operationResult(
+				{ ok: false, error: 'Platform client secret is not configured.' },
+				500,
+			)
+		}
 		clientSecret = await getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
 			env: input.env,
 			slug: platformApp.slug,
 			expectedApp: platformApp,
+			connectOrgId: input.connectOrgId,
 		})
 		if (!clientSecret) {
 			return operationResult(
-				{ ok: false, error: 'Platform client secret is not configured.' },
-				500,
+				{
+					ok: false,
+					error:
+						'Platform integration is no longer available. Please restart sign-in.',
+				},
+				409,
 			)
 		}
 	}
@@ -1058,6 +1134,7 @@ async function handlePlatformOAuthExchange(input: {
 		flow: platformApp.flow === 'confidential' ? 'confidential' : 'pkce',
 		clientSecret,
 		jsonBody: platformApp.tokenOptions?.jsonBody,
+		requireTopLevelGrant: platformApp.tokenOptions?.requireExactScopes,
 		style: resolveTokenExchangeStyle({
 			tokenUrl: platformApp.tokenUrl,
 			tokenExchangeStyle: platformApp.tokenExchangeStyle,
@@ -1072,6 +1149,7 @@ async function exchangeOAuthToken(input: {
 	clientSecret: string | null
 	style: TokenExchangeStyle
 	jsonBody?: boolean
+	requireTopLevelGrant?: boolean
 }) {
 	let exchangeRequest: { headers: Record<string, string>; body: string }
 	try {
@@ -1134,17 +1212,13 @@ async function exchangeOAuthToken(input: {
 			oauthTokenExchangeFailureHttpStatus(),
 		)
 	}
-	const text = await response.text()
-	let payload: unknown = null
-	try {
-		payload = JSON.parse(text)
-	} catch {
-		payload = null
+	const payloadRecord = parseOAuthTokenPayload(
+		await response.text(),
+		input.requireTopLevelGrant,
+	)
+	if (response.ok && input.requireTopLevelGrant && !payloadRecord) {
+		return operationResult({ ok: false, error: scopeGrantRefusal }, 400)
 	}
-	const payloadRecord =
-		payload && typeof payload === 'object' && !Array.isArray(payload)
-			? (payload as Record<string, unknown>)
-			: null
 	if (
 		!response.ok ||
 		!payloadRecord ||
@@ -1177,77 +1251,15 @@ async function exchangeOAuthToken(input: {
 	return operationResult(
 		z
 			.record(z.string(), z.json())
-			.parse(normalizeOAuthTokenExchangePayload(payloadRecord)),
+			// For an exact grant the access token and scope must come from
+			// the same top-level response. Nested grants can differ.
+			.parse(
+				input.requireTopLevelGrant
+					? payloadRecord
+					: normalizeOAuthTokenExchangePayload(payloadRecord),
+			),
 		response.status,
 	)
-}
-
-async function saveIntegrationConfig(input: {
-	env: Env
-	liveConnectionGuard: LiveConnectionGuard
-	userId: OwnerId
-	provider: string
-	appSlug?: string | null
-	tokenUrl: string
-	apiBaseUrl: string | null
-	flow: 'pkce' | 'confidential' | 'device'
-	usePkce: boolean | null
-	clientId: string
-	clientSecret?: string | null
-	tokenExchangeStyle: TokenExchangeStyle | null
-	allowedHosts: Array<string>
-	deviceAuthorizationUrl?: string | null
-	authorization: {
-		authorizeUrl: string
-		scopes: Array<string>
-		scopeSeparator: string | null
-		extraAuthorizeParams: Record<string, string>
-	} | null
-	audit: OrgAuditWriter | null
-}) {
-	const providerKey = canonicalIntegrationName(input.provider)
-	if (!providerKey) {
-		throw new Error('Provider must contain letters or numbers.')
-	}
-	const parsed = integrationConfigSchema.safeParse({
-		name: input.provider,
-		tokenUrl: input.tokenUrl,
-		apiBaseUrl: input.apiBaseUrl,
-		flow: input.flow,
-		...(input.usePkce == null ? {} : { usePkce: input.usePkce }),
-		clientId: input.clientId,
-		requiredHosts: input.allowedHosts,
-		...(input.tokenExchangeStyle
-			? { tokenExchangeStyle: input.tokenExchangeStyle }
-			: {}),
-		...(input.deviceAuthorizationUrl
-			? { deviceAuthorizationUrl: input.deviceAuthorizationUrl }
-			: {}),
-		...(input.authorization ? { authorization: input.authorization } : {}),
-	})
-	if (!parsed.success) {
-		throw new Error('OAuth integration configuration is invalid.')
-	}
-	const integration = await upsertIntegration({
-		env: input.env,
-		userId: input.userId,
-		config: normalizeIntegrationConfig(parsed.data),
-		appSlug: input.appSlug,
-		connecting: true,
-		clientSecret: input.clientSecret,
-		liveConnectionGuard: input.liveConnectionGuard,
-		waitUntil,
-		audit: input.audit,
-	})
-	return integration.name
-}
-
-function readTokenField(
-	payload: Record<string, unknown>,
-	field: string,
-): string | null {
-	const value = payload[field]
-	return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
 type WebsiteUser = NonNullable<
@@ -1327,8 +1339,19 @@ async function handleApprovalAction(input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	action: SecretApprovalAction
+	/** When set, the hosts or packages this approval adds expire then. */
+	expiresAt?: string | null
 }) {
 	try {
+		const expiresAt =
+			input.action === 'approve'
+				? parseTemporaryExpiresAt(input.expiresAt)
+				: null
+		const temporary = expiresAt
+			? {
+					expiresAt,
+				}
+			: null
 		const fields = input.refresh.approval
 		const classifiedHosts = classifyBulkApprovalHosts(
 			fields.hosts.flatMap((value) => value.split(',')),
@@ -1404,6 +1427,7 @@ async function handleApprovalAction(input: {
 				const updates: Array<{
 					name: string
 					allowedPackages: Array<string>
+					previousPackages: Array<string>
 				}> = []
 				for (const name of approval.names) {
 					const secret = byName.get(name)
@@ -1417,6 +1441,7 @@ async function handleApprovalAction(input: {
 						allowedPackages: Array.from(
 							new Set([...secret.allowedPackages, approval.packageId]),
 						),
+						previousPackages: secret.allowedPackages,
 					})
 				}
 				if (missingNames.length === approval.names.length) {
@@ -1436,6 +1461,7 @@ async function handleApprovalAction(input: {
 				if (updates.length > 0) {
 					await setSecretsAllowedPackages({
 						env: input.env,
+						temporary,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
 						userId: input.user.request.org.id,
 						scope: 'user',
@@ -1488,6 +1514,7 @@ async function handleApprovalAction(input: {
 				if (refused) return refused
 				await setSecretAllowedPackages({
 					env: input.env,
+					temporary,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
 					userId: input.user.request.org.id,
 					name: approval.name,
@@ -1541,6 +1568,7 @@ async function handleApprovalAction(input: {
 				if (refused) return refused
 				await setSecretAllowedHosts({
 					env: input.env,
+					temporary,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
 					userId: input.user.request.org.id,
 					name: approval.name,
@@ -1617,6 +1645,7 @@ async function handleApprovalAction(input: {
 				if (updates.length > 0) {
 					await setSecretsAllowedHosts({
 						env: input.env,
+						temporary,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
 						userId: input.user.request.org.id,
 						scope: approval.scope,
@@ -1655,7 +1684,18 @@ export async function saveAccountSecretAccess(input: {
 	credentialId: string
 	name: string
 	allowedPackages: Array<string>
+	/** When set, the packages this save adds expire then. */
+	expiresAt?: string | null
 }) {
+	let expiresAt: string | null
+	try {
+		expiresAt = parseTemporaryExpiresAt(input.expiresAt)
+	} catch (error) {
+		if (error instanceof McpCallerError) {
+			return operationResult({ ok: false, error: error.message }, 400)
+		}
+		throw error
+	}
 	const target = {
 		name: input.name,
 		scope: 'user' as const,
@@ -1670,6 +1710,11 @@ export async function saveAccountSecretAccess(input: {
 		userId: input.user.request.org.id,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 		scope: 'user',
+		temporary: expiresAt
+			? {
+					expiresAt,
+				}
+			: null,
 		expectedCredentialId: input.credentialId,
 		updates: [
 			{

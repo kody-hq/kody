@@ -1,3 +1,4 @@
+import { useListState } from './record-navigation.tsx'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -12,9 +13,6 @@ import {
 	createSortedRowModel,
 	createPaginatedRowModel,
 	filterFn_includesString,
-	sortFn_alphanumeric,
-	sortFn_text,
-	sortFn_basic,
 	tableFeatures,
 	useTable,
 	functionalUpdate,
@@ -99,11 +97,6 @@ const recordTableFeatures = tableFeatures({
 	sortedRowModel: createSortedRowModel(),
 	paginatedRowModel: createPaginatedRowModel(),
 	filterFns: { includesString: filterFn_includesString },
-	sortFns: {
-		alphanumeric: sortFn_alphanumeric,
-		text: sortFn_text,
-		basic: sortFn_basic,
-	},
 })
 const emptySelection: RowSelectionState = {}
 const emptyState: Partial<RecordTableState> = {}
@@ -140,20 +133,23 @@ export function useRecordTableModel(
 	}
 	const enabled = Boolean(options)
 	const paged = options?.pageSize !== false
-	const [owned, setOwned] = useState<RecordTableState>(() => ({
-		sorting: [],
-		columnFilters: [],
-		globalFilter: '',
-		...options?.initialState,
-		pagination: {
-			pageIndex: 0,
-			pageSize:
-				typeof options?.pageSize === 'number'
-					? options.pageSize
-					: recordTableDefaultPageSize,
-			...options?.initialState?.pagination,
-		},
-	}))
+	const [owned, setOwned] = useListState<RecordTableState>(
+		options?.visibilityKey && `grid:${options.visibilityKey}`,
+		() => ({
+			sorting: [],
+			columnFilters: [],
+			globalFilter: '',
+			...options?.initialState,
+			pagination: {
+				pageIndex: 0,
+				pageSize:
+					typeof options?.pageSize === 'number'
+						? options.pageSize
+						: recordTableDefaultPageSize,
+				...options?.initialState?.pagination,
+			},
+		}),
+	)
 	const controlled = options?.state ?? emptyState
 	const state: RecordTableState = {
 		sorting: controlled.sorting ?? owned.sorting,
@@ -167,7 +163,7 @@ export function useRecordTableModel(
 			setOwned((current) => ({ ...current, ...patch }))
 			onStateChange?.(patch)
 		},
-		[onStateChange],
+		[onStateChange, setOwned],
 	)
 	const defs = useMemo<
 		Array<ColumnDef<typeof recordTableFeatures, RecordTableRow>>
@@ -181,7 +177,7 @@ export function useRecordTableModel(
 				sortFn:
 					column.sortType === 'number'
 						? (a, b, id) => compareRecordNumbers(a.getValue(id), b.getValue(id))
-						: 'auto',
+						: (a, b, id) => compareRecordText(a.getValue(id), b.getValue(id)),
 				enableHiding: !column.primary && column.hideable !== false,
 				enableGlobalFilter: column.searchable !== false,
 				filterFn: column.filter
@@ -204,9 +200,7 @@ export function useRecordTableModel(
 		autoResetPageIndex: false,
 		enableSortingRemoval: false,
 		enableRowSelection: options?.selection
-			? (row) =>
-					row.original.id !== '__new__' &&
-					(options.selection?.canSelect?.(row.original) ?? true)
+			? (row) => options.selection?.canSelect?.(row.original) ?? true
 			: false,
 		state: {
 			...(options ? state : null),
@@ -281,6 +275,29 @@ export function recordTableCellValue(row: RecordTableRow, key: string) {
 		row.values?.[key] ??
 		(typeof cell === 'string' || typeof cell === 'number' ? cell : '')
 	)
+}
+
+const recordTextCollator = new Intl.Collator(undefined, {
+	numeric: true,
+	sensitivity: 'base',
+})
+
+/**
+ * Natural order, as file managers sort names: case does not matter, digits
+ * come before letters, and "file2" comes before "file10".
+ */
+export function compareNaturalText(a: string, b: string) {
+	return recordTextCollator.compare(a, b)
+}
+
+/** Numbers and booleans compare by value; everything else as natural text. */
+export function compareRecordText(a: unknown, b: unknown) {
+	if (
+		(typeof a === 'number' && typeof b === 'number') ||
+		(typeof a === 'boolean' && typeof b === 'boolean')
+	)
+		return a === b ? 0 : a < b ? -1 : 1
+	return compareNaturalText(String(a ?? ''), String(b ?? ''))
 }
 
 /** Placeholders such as "n/a" rank together below every number. */

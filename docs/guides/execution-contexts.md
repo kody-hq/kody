@@ -14,8 +14,7 @@ audience: agents
 
 Run `kody connect` on a laptop or server to run code there instead of in Kody
 cloud. Use a machine when work needs local files, LAN access, or tools installed
-on that host. [Enable the experiment](#how-to-turn-it-on), then
-[add the machine](#set-up-a-machine) and
+on that host. [Add the machine](#set-up-a-machine) and
 [choose fallback](#the-chain-and-cloud-fallback).
 
 ## What changes on a machine
@@ -46,8 +45,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
 
 ## Set up a machine
 
-1. Turn the experiment on ([How to turn it on](#how-to-turn-it-on)).
-2. Install the CLI and sign in on the machine:
+1. Install the CLI and sign in on the machine:
 
    ```sh
    npm install -g @kodycodes/cli
@@ -59,7 +57,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    approve**). Closing the window cancels. Otherwise the CLI opens the system
    browser, or use `kody login --device` / `--no-browser` on a remote machine.
 
-3. Register the machine, give it a name, and install the daemon as a background
+2. Register the machine, give it a name, and install the daemon as a background
    service so it keeps running after reboots and crashes:
 
    ```sh
@@ -70,7 +68,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    `--no-install` to skip the service and run `kody daemon` in a terminal
    instead, or `--yes` to accept the defaults without prompts.
 
-4. Optional: allow folders runs may use (read-only unless you pass `rw`). A
+3. Optional: allow folders runs may use (read-only unless you pass `rw`). A
    folder needs both layers, so run both commands:
 
    ```sh
@@ -97,7 +95,7 @@ operations with `sql`. For scratch storage, use `kody dev` or
    same paths (`C:\...` or `C:/...`, and UNC shares like `\\server\share`);
    matching ignores case.
 
-5. Add it to your chain so runs go there first:
+4. Add it to your chain so runs go there first:
 
    ```sh
    kody chain add my-laptop
@@ -251,6 +249,13 @@ is in the OS trust store (Keychain on macOS, the Windows certificate store, or
 The daemon trusts the same CAs as Node for both its own Kody connection and the
 fetches runs make. For local CLI runs, set the same variable in your shell. An
 expired or wrong-host certificate has to be fixed on the server or proxy.
+
+On networks that advertise IPv6 without routing it, the CLI raises Node's
+per-address family-autoselection attempt timeout to 2500ms by default and
+retries a pre-send connect timeout once within a daemon run. If your network
+needs a higher limit or IPv4-only dialing, set
+`NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000` (or
+`--no-network-family-autoselection`) with `kody daemon env set`.
 
 Revoking a context stops its daemon for good: it does not reconnect, and the
 service disables itself instead of restarting. Remove the leftover service with
@@ -551,11 +556,9 @@ for every rule.
 ## Sharing a context
 
 You can share a context with people or teams in your org. Their runs use the
-grant you set (egress, limits), but never your host folders or host commands:
-those are only for your own runs, because they act as your machine. Someone you
-share with can use the context only after they opt in to it: the "Opt into
-<name>?" dialog on the context's page, `executionContextOptIn`
-(`executionContextOptOut` to leave), or
+grant you set (egress, limits). Someone you share with can use the context only
+after they opt in to it: the "Opt into <name>?" dialog on the context's page,
+`executionContextOptIn` (`executionContextOptOut` to leave), or
 `POST /v1/execution-contexts/{id}/opt-in` (from the CLI,
 `kody api executionContextOptIn`). Until then the context is skipped for their
 runs (`not_opted_in`) and the run moves down their chain; a run that names the
@@ -570,19 +573,20 @@ the credential values stay in Kody cloud and never reach the machine. Their runs
 cannot start workflows there, and Kody APIs kept for Kody cloud refuse them
 (`context_run_denied`). The context's runtime allowlist narrows their runs too.
 
-Shares never include host commands or host folders. Granting `fs` paths still
-only mounts them for the operator's own runs: shared runs get `fs_operator_only`
-if they `requires: ["fs"]`, and the sharing UI labels those paths as
-operator-only. A share with `commands: true` fails with
-`commands_operator_only`, and legacy command shares stay listed but confer
-nothing. If you leave the org, your context stops taking other people's runs
+Host folders and host commands are operator-only. A shared run that requests
+`requires: ["fs"]`
+[gets `fs_operator_only`](../../packages/worker/src/execution-contexts/routing.node.test.ts#L381);
+the sharing UI labels these paths operator-only. A share with `commands: true`
+[fails with `commands_operator_only`, and legacy command shares confer no access](../../packages/worker/src/execution-contexts/commands.node.test.ts#L323).
+If you leave the org, your context stops taking other people's runs
 (`operator_left`).
 
-Host folders never expose credential stores, even inside a folder you allow: the
-Kody CLI config folder (your login and context keys), `~/.ssh`, `~/.gnupg`, git
-credential files, cloud CLI logins (`~/.aws`, `~/.azure`, gcloud, `gh`,
-`~/.kube`, Docker), package-manager tokens (`.npmrc`, `.pypirc`, Cargo), and OS
-keyring files.
+The
+[host-folder denylist blocks configured credential-store paths even inside an allowed folder](../../packages/cli/test/fs-access.test.ts#L450-L507).
+It covers the Kody CLI config folder (login and context keys), `~/.ssh`,
+`~/.gnupg`, Git credential files, cloud CLI logins (`~/.aws`, `~/.azure`,
+gcloud, `gh`, `~/.kube`, Docker), package-manager tokens (`.npmrc`, `.pypirc`,
+Cargo), and OS keyring files.
 
 ### Shared-box best practices
 
@@ -633,24 +637,7 @@ If no target can take an explicitly routed run, it fails by default. With
 `whenOffline: "queue"`, Kody can queue the run on an offline or busy machine,
 even when it is the only target. A reachable later target, including Kody cloud,
 takes the run instead. The queue waits for up to `queueMinutes` (default 60, max
-1440). Before a queued run starts, Kody checks access, the grant, and the flag
-again.
-
-## How to turn it on
-
-Pick one:
-
-- **Experiments page.** Go to
-  [kody.codes/account/experiments](https://kody.codes/account/experiments) and
-  turn on **Execution contexts**. The **Execution contexts** link in your
-  workspace navigation, marked _Experiment_, leads to the same switch.
-- **Ask your agent.** Over Kody MCP, `experimentList` shows every experiment and
-  whether it is on; `experimentSet` with
-  `{ "experiment": "execution-contexts", "enabled": true }` turns it on for you.
-- **CLI.** When it is off, `kody context`, `kody chain`, and `kody daemon` print
-  the link above and stop.
-
-Turn it off the same way. It is only for your account.
+1440). Before a queued run starts, Kody rechecks access and the grant.
 
 ## Related
 
@@ -669,8 +656,7 @@ the existing expiry. See
 
 ## Try publishing from a context
 
-After [enabling the experiment](#how-to-turn-it-on) and running `kody connect`
-on the build machine:
+After running `kody connect` on the build machine:
 
 ```sh
 kody package publish @you/pkg --context my-box
@@ -684,16 +670,15 @@ the package to a machine, set this in `package.json`:
 ```
 
 A bound publish fails if the machine is unavailable or its build fails. Without
-a name or binding, publish follows the operator's chain. With the experiment
-off, builds run on cloud. For a local build of pushed HEAD, use
-`kody package publish @you/pkg --build local`. See
-[Publish large packages](./publish-large-packages.md).
+a name or binding, publish follows the publisher's chain. If there is no usable
+context and the chain allows cloud fallback, the build runs on Kody cloud. For a
+local build of pushed HEAD, use `kody package publish @you/pkg --build local`.
+See [Publish large packages](./publish-large-packages.md).
 
 ## Publish builds
 
-With `publish-offload` enabled, `kody package publish <package> --build context`
-uses an execution context to bundle the pushed commit. Kody verifies the upload
-and handles publication.
+`kody package publish <package> --build context` uses an execution context to
+bundle the pushed commit. Kody verifies the upload and handles publication.
 
 See [Where a publish builds](./publish-large-packages.md#where-a-publish-builds)
 for context selection and cloud fallback, and

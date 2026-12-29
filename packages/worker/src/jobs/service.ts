@@ -1,4 +1,5 @@
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
+import { reconcileMcpPackageWatches } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
@@ -153,7 +154,7 @@ import {
 } from '#worker/orgs/repo.ts'
 import {
 	assertJobScheduleIntervalFloor,
-	packageJobNeedsIntervalFloor,
+	findPackageJobScheduleRefusal,
 } from './package-job-interval-floor.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
@@ -643,6 +644,8 @@ export async function syncPublishedPackageJobs(input: {
 		actorCredential: input.actorCredential ?? null,
 	})
 	if (input.checkOnly) return false
+	// A saved package may have added or dropped a remote MCP server topic.
+	await reconcileMcpPackageWatches({ env: input.env, userId: input.userId })
 	// A prior attempt can write the rows and fail before syncing the alarm.
 	// Confirm the alarm even when those rows already match on retry.
 	if (changed || Object.keys(loaded.manifest.kody.jobs ?? {}).length > 0) {
@@ -729,35 +732,14 @@ export async function syncPackageJobsForPackage(input: {
 						),
 				})
 			}
-			const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
+			const refusal = await findPackageJobScheduleRefusal({
+				db: input.env.APP_DB,
 				userId: input.userId,
 				email: entitlementEmailForOwner(callerContext, input.userId),
+				jobs: desiredJobs,
+				existingJobs: packageRows,
 			})
-			const plan = entitlement.plan
-			for (const [jobName, definition] of Object.entries(desiredJobs)) {
-				const existing = existingByName.get(jobName)
-				const schedule = normalizeJobSchedule(definition.schedule)
-				const timezone = normalizeJobTimezone(definition.timezone)
-				if (
-					packageJobNeedsIntervalFloor({
-						existingSchedule: existing?.record.schedule,
-						existingTimezone: existing?.record.timezone,
-						schedule,
-						timezone,
-					})
-				) {
-					assertJobScheduleIntervalFloor({
-						plan,
-						ladder: entitlement.ladder,
-						creditWallet: entitlement.creditWallet,
-						schedule,
-						timezone,
-					})
-					// A schedule that cannot be placed is refused here, before
-					// any row is written and before its commit serves.
-					computeNextRunAt({ schedule, timezone })
-				}
-			}
+			if (refusal) throw refusal.error
 			if (input.checkOnly) return false
 			const now = new Date().toISOString()
 			let schedulerStateChanged = false
@@ -828,19 +810,6 @@ export async function syncPackageJobsForPackage(input: {
 							})
 							continue
 						}
-						if (
-							JSON.stringify(existing.record.schedule) !==
-								JSON.stringify(schedule) ||
-							existing.record.timezone !== timezone
-						) {
-							assertJobScheduleIntervalFloor({
-								plan,
-								ladder: entitlement.ladder,
-								creditWallet: entitlement.creditWallet,
-								schedule,
-								timezone,
-							})
-						}
 						const updated: JobRecord = {
 							...existing.record,
 							name: jobName,
@@ -886,13 +855,6 @@ export async function syncPackageJobsForPackage(input: {
 						continue
 					}
 
-					assertJobScheduleIntervalFloor({
-						plan,
-						ladder: entitlement.ladder,
-						creditWallet: entitlement.creditWallet,
-						schedule,
-						timezone,
-					})
 					const jobId = buildPackageJobId(input.packageId, jobName)
 					const created: JobRecord = {
 						version: 1,

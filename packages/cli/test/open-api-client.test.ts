@@ -760,6 +760,44 @@ test('callOpenApiOperation preserves rate limit errors from the operation itself
 	assert.deepEqual(calls, ['/openapi.json', '/v1/account/usage'])
 })
 
+test('Open API operation and schema edge refusals report the 429 policy and retry interval', async () => {
+	const message = 'Too many requests for this IP (600 per 60s).'
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	const apiUrl = 'https://api.openapi-edge-refusal.test'
+	const fetchFn = async () =>
+		Response.json(
+			{ error: { code: 'rate_limited', message } },
+			{
+				status: 429,
+				headers: { 'Retry-After': '60', 'RateLimit-Policy': policy },
+			},
+		)
+	const diagnostics = `(Retry-After: 60; RateLimit-Policy: ${policy})`
+	await assert.rejects(
+		openApiRequest({
+			token: 'tok',
+			apiUrl,
+			method: 'GET',
+			path: 'v1/me',
+			fetchFn,
+		}),
+		{
+			status: 429,
+			code: 'rate_limited',
+			retryAfterSeconds: 60,
+			message: `${message} ${diagnostics}`,
+		},
+	)
+	await assert.rejects(
+		loadOpenApiOperations({ apiUrl, fetchFn, bustCache: true }),
+		{
+			status: 429,
+			retryAfterSeconds: 60,
+			message: `Could not load OpenAPI from ${apiUrl}/openapi.json (HTTP 429 ${diagnostics}).`,
+		},
+	)
+})
+
 test('openApiRequest keeps the status, error code, reason and request id of a server failure', async () => {
 	const events: Array<OpenApiHttpDebugEvent> = []
 	const fetchFn = (async () =>
@@ -877,4 +915,48 @@ test('searchWithApiToken reports profile_grant without a mint-token hint', async
 			return true
 		},
 	)
+})
+
+test('openApiRequest and loadOpenApiOperations fall back to x-request-id and cf-ray headers', async () => {
+	for (const [header, value] of [
+		['x-request-id', 'req-123'],
+		['cf-ray', '8f00aa11bb22cc33-SJC'],
+	] as const) {
+		const fetchFn = (async () =>
+			new Response('Bad Gateway', {
+				status: 502,
+				headers: { [header]: value },
+			})) as typeof fetch
+		await assert.rejects(
+			() =>
+				openApiRequest({
+					token: 'tok',
+					apiUrl: 'https://api.kody.codes',
+					method: 'POST',
+					path: 'v1/packages/check',
+					body: {},
+					fetchFn,
+				}),
+			(error: unknown) => {
+				assert.ok(error instanceof OpenApiError)
+				assert.equal(error.status, 502)
+				assert.equal(error.requestId, value)
+				return true
+			},
+		)
+		await assert.rejects(
+			() =>
+				loadOpenApiOperations({
+					apiUrl: 'https://api.kody.codes',
+					fetchFn,
+					bustCache: true,
+				}),
+			(error: unknown) => {
+				assert.ok(error instanceof OpenApiError)
+				assert.equal(error.status, 502)
+				assert.equal(error.requestId, value)
+				return true
+			},
+		)
+	}
 })

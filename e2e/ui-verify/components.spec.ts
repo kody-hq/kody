@@ -96,6 +96,18 @@ test('gallery video opens the custom view and keeps native fullscreen available'
 	await page.evaluate(() => document.exitFullscreen())
 })
 
+test('gallery rail links home to the personal dashboard while a team is selected', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await page.goto('/dev/ui#workspace-switcher')
+	await waitForClientHydration(page)
+	const rail = page.locator('[data-ui-gallery-section="workspace-switcher"]')
+	await expect(
+		rail.getByRole('link', { name: 'Kody home', exact: true }),
+	).toHaveAttribute('href', '/@gallery-member/-/home')
+})
+
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)
@@ -454,5 +466,43 @@ test.describe('Tabs', () => {
 		await expect(page.getByRole('tabpanel', { name: 'Details' })).toHaveText(
 			'Type, modified date, and location.',
 		)
+	})
+})
+
+test('gallery profile picker keeps the focused row in view', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui')
+	await waitForClientHydration(page)
+	const section = page.locator('[data-ui-gallery-section="profile-picker"]')
+	const tree = section.getByRole('tree').last()
+	const release = tree.getByRole('treeitem', { name: 'Release' })
+
+	await test.step('inside a branch taller than the list', async () => {
+		await release.evaluate((element) => {
+			element.style.minHeight = '20rem'
+			element.focus({ preventScroll: true })
+			const list = element.closest('[role="tree"]')!.parentElement!
+			list.scrollTop = element.clientHeight
+		})
+		await page.keyboard.press('ArrowLeft')
+		const parent = tree.getByRole('treeitem', { name: 'CI', exact: true })
+		await expect(parent).toBeFocused()
+		await expect(parent.getByText('CI', { exact: true })).toBeInViewport({
+			ratio: 1,
+		})
+	})
+
+	await test.step('below the sticky site header', async () => {
+		// The gallery page has no header of its own, so use the sample's height.
+		await tree.evaluate((element) => {
+			window.scrollBy(0, element.getBoundingClientRect().top + 60)
+		})
+		await page.keyboard.press('Home')
+		const first = tree.getByRole('treeitem', { name: 'Automation' })
+		await expect(first).toBeFocused()
+		const header = await page.locator('.site-header').first().boundingBox()
+		const row = await first.boundingBox()
+		expect(row!.y).toBeGreaterThanOrEqual(header!.height)
 	})
 })

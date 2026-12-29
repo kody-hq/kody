@@ -38,6 +38,11 @@ that grant excludes `chat:read`. If there is no current direct grant, Kody
 issues one using the requested preset. Use the workspace access editor to change
 existing grants.
 
+New rooms appear at the bottom of **Rooms**. Drag a room to move it, or choose
+**Reorder rooms** and use the arrows. Each workspace saves your order in this
+browser. The **Chats** list across workspaces has its own order. Choose
+**Reorder conversations** there to move rooms and direct messages.
+
 Choose **New direct message** or the **+** beside **Direct messages** for a
 conversation between two accounts. Starting another DM with the same person in
 this workspace reopens that conversation. Both accounts can participate without
@@ -71,6 +76,8 @@ Choose **@** beside the message field to mention a person, bot or team. Choose
 **+** to attach files, ask a question or record a clip. The choices depend on
 your access. On a keyboard, Shift+Enter adds a line. On a touchscreen, tap the
 arrow to send. Select an attached image or clip to preview it before sending.
+You can also paste files or images directly into the message field. Plain text
+that exceeds the space left in the field becomes a text attachment.
 
 Text appears in the conversation as soon as you send it. A clock beside the
 message means Chat is confirming delivery. You can keep typing and sending.
@@ -81,6 +88,11 @@ message means Chat is confirming delivery. You can keep typing and sending.
 - **Send unconfirmed** means the message may have reached the room. Choose
   **Retry** to check the original receipt and send only if needed. **Discard**
   removes the local copy and leaves any delivered message in the room.
+
+For a sent message in the browser, use **Edit message** to change its text or
+**Delete message** to remove its content. With permission to post there, you can
+edit or delete
+[your own messages, except questions and deleted messages](../../packages/worker/src/chat/commands.ts).
 
 On wider screens, threads open beside the room. Each pane has its own draft. Tap
 a name in the thread to mention someone in your reply. Escape dismisses mention
@@ -96,6 +108,15 @@ phone app keeps them until it closes or reloads.
 Hover over a message, tab to its actions or tap **…** to reply, start a thread,
 react or copy a link to that exact message. Opening a link still requires access
 to the conversation.
+
+To revise a sent message, choose **Edit message** from its actions. On a
+keyboard, press Up Arrow in an empty composer to edit the latest editable
+message in that conversation or thread. Choose **Save** to apply the edit, or
+press Escape to cancel.
+
+Select a sent image or video to open the media viewer. Browse images and videos
+from the conversation or thread, zoom in on images, or download the current
+item. Video plays on the active slide; audio attachments play inline.
 
 Select the conversation name and choose **Find messages**. Search by text,
 sender or filename. Filter by files, questions or threads. **Load older
@@ -124,8 +145,8 @@ The agent checks whether its host supports
 [MCP Events](./mcp-events.md#kody-chat). If so, it uses the host's controls to
 subscribe to `chat.mention` for this room. For example, a ChatGPT plugin may
 offer `subscribe_to_events`. The host handles the callback and signing secret.
-Enable Chat and MCP Events. On the OAuth approval page, select the room's
-workspace and choose the bot's profile under **Connect as**. Grant
+Enable Chat. On the OAuth approval page, select the room's workspace and choose
+the bot's profile under **Connect as**. Grant
 [`chat:read` and `chat:events` in the same room](../../packages/worker/src/chat/notice-audience.node.test.ts).
 For spoken callouts, also grant `chat:read_stream` in that room.
 `chat:subscribe` only controls personal notifications. If mentions are missing
@@ -267,6 +288,14 @@ events to stay within 100 KiB. When a page is too large, `omitted` lists the
 details trimmed or left out. A shortened `threadTranscripts` keeps the newest
 parts that fit. Use the CLI or HTTP API for the full page. Never assume that an
 MCP host supports incoming events.
+
+On the event feed, an edit has `type: "edit"` and points to the original message
+by `target`. Apply edits in cursor order. In the browser transcript and
+`threadRoot`, edited messages carry the latest text, `editedAt`, and a
+`revision` equal to the edit event's sequence. A deleted message keeps its
+sequence with `deleted: true`, empty text, and no attachments; its thread
+replies remain. See the
+[message history tests](../../packages/worker/src/chat/room.workers.test.ts).
 
 To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message
@@ -458,9 +487,11 @@ request work, `botMentions` must include your `self.id` as `participant_id`.
 Take requests for private data to a trusted private session before looking
 anything up. Keep that data out of the room.
 
-The website shows the latest wording. The event at the notice sequence keeps the
-original text and mentions. Corrections arrive as separate `edit` events with
-their own sequence and a `target` pointing to the message. Treat them as
+The website shows the latest wording. For edits, the event at the notice
+sequence keeps the original text and mentions. Corrections arrive as separate
+`edit` events with their own sequence and a `target` pointing to the message.
+[Deleting a message](../../packages/worker/src/chat/history.ts) clears its text
+and mentions from room history, including prior edits. Treat corrections as
 context. Ask for a new request before acting on changed instructions.
 
 - **Only mine** allows direct requests from the inviter's exact website actor ID
@@ -561,9 +592,11 @@ the browser. New replies behave like any other message.
 
 Attach a photo or file, record a clip, or choose **Go live**. A live broadcast
 publishes successive parts of one recording. Other participants can follow it
-and replay it later. Chat uses the Files player for audio and video. A paused
-room, a stopped sender or 90 seconds without a new part ends an interrupted
-recording. Each room supports up to 16 simultaneous broadcasts.
+and replay it later. Chat uses the Files player for audio and video. Select a
+video attachment's picture to open the media viewer, or use the inline playback
+controls without opening it. A paused room, a stopped sender or 90 seconds
+without a new part ends an interrupted recording. Each room supports up to 16
+simultaneous broadcasts.
 
 **Share a tab** opens your browser's picker on supported desktop browsers.
 Select a single tab and choose whether to include tab audio. Windows and whole

@@ -13,26 +13,13 @@ import {
 	RecordSelectionCheckbox,
 } from './record-table-data-controls.tsx'
 import { nestedSurfaceDarkCss } from '#universal/styles/surface.ts'
-import { keyframes, type CSSObject } from '@emotion/react'
-import {
-	documentDeepLinkFocus,
-	recordHighlightMs,
-	revealCreateRecord,
-	revealDeepLinkedRecord,
-} from './record-deep-link.ts'
-import {
-	memo,
-	useCallback,
-	useId,
-	useRef,
-	useMemo,
-	useState,
-	type ReactNode,
-	type MouseEvent,
-} from 'react'
+import type { CSSObject } from '@emotion/react'
+import { useListState } from './record-navigation.tsx'
+import { memo, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { serverWindow } from '../components/virtual-collection.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	ContextMenuButton,
@@ -67,16 +54,7 @@ export {
 } from './record-table-controls.tsx'
 
 /*
- * The account and admin list/detail screens, as one table.
- *
- * Decision 0010: the record gets the whole content column instead of the
- * 434px right half of a split, and `mode` chooses where it renders rather
- * than which component the screen composes. Rows stay real anchors built
- * from `createListDetailLinks`, so the selected record stays in the URL and
- * scroll-preserving navigation continues to work. The selected row (or the
- * off-window pane) carries `data-record-focus` so a deep link can scroll to
- * it instead of leaving the reader at the top of the list.
- *
+ * List rows link to separate record pages.
  * Sizing is answered by container queries, not viewport breakpoints: these
  * tables live inside a 200px-railed shell. Rows scroll horizontally by
  * default; the toolbar offers an explicit stacked layout.
@@ -129,7 +107,7 @@ export type RecordTableRow = {
 	values?: Record<string, string | number | boolean | null>
 	selectionLabel?: string
 	id: string
-	/** Omitted for `mode: 'none'`, and while a mutation is in flight. */
+	/** Omit for non-navigable rows. */
 	href?: string
 	/** Keyed by column key; a missing key renders an empty cell. */
 	cells: Record<string, Slot>
@@ -138,52 +116,6 @@ export type RecordTableRow = {
 	 * the primary cell in `<SiteLink>`; keep buttons out of that link.
 	 */
 	primaryAccessory?: Slot
-}
-
-/** Synthetic row id for a `/new` create flow unfolded inside the table. */
-const recordTableCreateId = '__new__'
-
-/**
- * A create flow (`/new`) has no real row to expand under. Screens pass this
- * instead of building a one-off placeholder row and selected id.
- *
- * When `createRow` is set it always wins over `selectedId`: the synthetic
- * create row is the selection. Callers pass `createRow` only on `/new`.
- */
-type RecordTableCreateRow = {
-	href?: string
-	label: string
-}
-
-function resolveRecordTableSelection({
-	columns,
-	rows,
-	selectedId,
-	createRow,
-}: {
-	columns: Array<RecordTableColumn>
-	rows: Array<RecordTableRow>
-	selectedId?: string | null
-	createRow?: RecordTableCreateRow
-}): {
-	rows: Array<RecordTableRow>
-	selectedId?: string | null
-} {
-	if (!createRow) {
-		return { rows, selectedId }
-	}
-	const primary = columns.find((column) => column.primary) ?? columns[0]
-	return {
-		rows: [
-			{
-				id: recordTableCreateId,
-				href: createRow.href,
-				cells: primary ? { [primary.key]: createRow.label } : {},
-			},
-			...rows,
-		],
-		selectedId: recordTableCreateId,
-	}
 }
 
 type RecordTableProps = {
@@ -195,13 +127,6 @@ type RecordTableProps = {
 	rowGroup?: (row: RecordTableRow) => string
 	dense?: boolean
 	/**
-	 * `expand` unfolds the record inside the table under its own row,
-	 * `pane` renders it below the table, `none` is a table with no selection.
-	 * List/detail screens use `expand`, including editors (decision 0028).
-	 * `pane` remains for the off-window selection fallback.
-	 */
-	mode: 'expand' | 'pane' | 'none'
-	/**
 	 * Names both the region and the table for assistive tech; there is no
 	 * visible caption. The region carries it too because an empty collection
 	 * renders no table, and the toolbar and count would otherwise sit in an
@@ -210,20 +135,6 @@ type RecordTableProps = {
 	ariaLabel: string
 	columns: Array<RecordTableColumn>
 	rows: Array<RecordTableRow>
-	selectedId?: string | null
-	/**
-	 * When set, prepends a selected create row and unfolds `record` under it.
-	 * `/new` has no entity id, so without this the editor has nowhere to go
-	 * in `expand` (and an empty collection would hide the table entirely).
-	 */
-	createRow?: RecordTableCreateRow
-	/**
-	 * The already-built record for `selectedId`. It is a prop rather than a
-	 * `renderRecord(row)` callback because every one of these screens loads
-	 * the record separately from the list — the detail is a different payload
-	 * than the row, not a richer view of it.
-	 */
-	record?: Slot
 	/**
 	 * What a reader can do to one row without opening it. Shows a trailing menu
 	 * button, and the same menu on right-click, long press, and Shift+F10. Rows
@@ -240,12 +151,6 @@ type RecordTableProps = {
 	 * everything below it on every keystroke of a search that refetches.
 	 */
 	busy?: boolean
-	/**
-	 * The selected record is still being fetched. Off-window selections have
-	 * no row to mark, so this keeps `data-record-focus-pending` until the
-	 * pane exists. Not-found results must pass false (or omit it).
-	 */
-	recordLoading?: boolean
 	emptyLabel?: string
 	emptyContent?: ReactNode
 	/**
@@ -266,9 +171,7 @@ type RecordTableProps = {
 	 * before the loader answers.
 	 */
 	onNavigate?: (rowId: string) => void
-	/**
-	 * Scroll cap for `pane` and `none`. `expand` ignores it — see below.
-	 */
+	/** Scroll cap for tables without data controls. */
 	scrollHeight?: string
 	/**
 	 * Stack rows as cards below 620px instead of scrolling sideways, for
@@ -377,8 +280,7 @@ const cellCss: CSSObject = {
 const cardFallbackCss: CSSObject = {
 	'& thead': { display: 'none' },
 	'& table, & tbody, & tr, & td': { display: 'block', width: 'auto' },
-	'& tbody tr[data-record-row]': { padding: 0 },
-	'& tbody tr:not([data-record-row])': {
+	'& tbody tr': {
 		borderBottom: `1px solid ${colors.borderSubtle}`,
 		padding: `${spacing.sm} ${spacing.md}`,
 	},
@@ -420,28 +322,11 @@ const cardFallbackCss: CSSObject = {
 		padding: 0,
 	},
 	'& tr[data-row-menu] > td[data-primary]': { paddingRight: spacing['2xl'] },
-	'& tr[data-record-row] > td': { padding: 0 },
-	'& tr[data-record-row] > td::before': { content: 'none' },
 	'& tbody th[scope="rowgroup"]': {
 		display: 'block',
 		padding: 0,
 		borderBottom: 0,
 		backgroundColor: 'transparent',
-	},
-}
-
-const recordHighlight = keyframes({
-	from: { backgroundColor: colors.primarySoftStrong },
-	to: { backgroundColor: colors.primarySoftest },
-})
-
-/** The brief flash on a record a deep link opened; static under reduced motion. */
-const recordHighlightCss: CSSObject = {
-	animation: `${recordHighlight} ${recordHighlightMs}ms ease-out`,
-	'@media (prefers-reduced-motion: reduce)': {
-		animation: 'none',
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '-2px',
 	},
 }
 
@@ -459,7 +344,6 @@ const rowCss: CSSObject = {
 		backgroundColor: colors.background,
 		boxShadow: `inset 3px 0 0 ${colors.border}`,
 	},
-	'&[data-record-highlight]': recordHighlightCss,
 	[hoverMq]: {
 		'&:not([data-selected]):hover': { backgroundColor: colors.background },
 	},
@@ -524,28 +408,6 @@ const primaryCellContentCss: CSSObject = {
 	minWidth: 0,
 }
 
-const recordRowCss: CSSObject = {
-	'& > td': {
-		padding: 0,
-		backgroundColor: colors.background,
-		boxShadow: `inset 3px 0 0 ${colors.primary}`,
-		borderBottom: `1px solid ${colors.borderSubtle}`,
-		// The editor (datetime-local, combobox, long help text) must not
-		// contribute min-content width back into the table.
-		minWidth: 0,
-	},
-	// Rows scroll sideways when the columns need more room than the card has,
-	// but the open record is read top to bottom. Pin it to the visible part
-	// of the scroller so a phone never has to scroll sideways to read it.
-	'& > td > *': {
-		position: 'sticky',
-		left: 0,
-		// The card's 1px border sits inside the container query box.
-		maxWidth: 'calc(100cqi - 2px)',
-		boxSizing: 'border-box',
-	},
-}
-
 const emptyCss: CSSObject = {
 	margin: 0,
 	padding: spacing.lg,
@@ -566,9 +428,11 @@ const emptyActionsCss: CSSObject = {
 	gap: spacing.sm,
 }
 
-/** Padding and rhythm for whatever a screen renders as its record. */
+/** Shared layout for record pages and editors. */
 export const recordBodyCss: CSSObject = {
-	padding: spacing.lg,
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	overflowWrap: 'anywhere',
+	'& h1': { margin: 0, fontSize: typography.fontSize['2xl'], lineHeight: 1.2 },
 	display: 'grid',
 	gap: spacing.lg,
 	minWidth: 0,
@@ -588,10 +452,7 @@ function columnCss(column: RecordTableColumn) {
 const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	row: RecordTableRow
 	columns: Array<RecordTableColumn>
-	mode: RecordTableProps['mode']
 	selected: boolean
-	expanded: boolean
-	recordRowId: string
 	virtualIndex?: number
 	measureElement?: (element: Element | null) => void
 	tabIndex?: number
@@ -605,10 +466,7 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	const {
 		row,
 		columns,
-		mode,
 		selected,
-		expanded,
-		recordRowId,
 		virtualIndex,
 		measureElement,
 		tabIndex,
@@ -628,7 +486,6 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 			ref={measureElement}
 			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
 			data-selected={selected ? 'true' : undefined}
-			data-record-focus={selected ? 'true' : undefined}
 			css={[
 				rowCss,
 				virtualMode &&
@@ -646,14 +503,11 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 						<SiteLink
 							href={rowHref}
 							data-browser-item={virtualMode ? row.id : undefined}
+							data-record-link={virtualMode ? undefined : true}
 							tabIndex={tabIndex}
 							onFocus={onFocusRow ? () => onFocusRow(row.id) : undefined}
-							resetScroll={false}
+							resetScroll={!virtualMode}
 							aria-current={selected ? 'true' : undefined}
-							aria-expanded={
-								mode === 'expand' ? (expanded ? 'true' : 'false') : undefined
-							}
-							aria-controls={expanded ? recordRowId : undefined}
 							css={[
 								rowLinkCss,
 								virtualMode && {
@@ -741,24 +595,16 @@ function rowLinkActions(href: string): Array<ContextAction> {
 }
 
 export function RecordTable(props: RecordTableProps) {
-	const id = useId()
-	const [stacked, setStacked] = useState(false)
+	const listKey = props.dataControls?.visibilityKey
+	const [stacked, setStacked] = useListState(
+		listKey && `stacked:${listKey}`,
+		false,
+	)
 
 	{
-		const { mode, onNavigate } = props
-		const resolved = useMemo(
-			() =>
-				resolveRecordTableSelection({
-					columns: props.columns,
-					rows: props.rows,
-					selectedId: props.selectedId,
-					createRow: props.createRow,
-				}),
-			[props.columns, props.rows, props.selectedId, props.createRow],
-		)
 		const model = useRecordTableModel(
 			props.columns,
-			resolved.rows,
+			props.rows,
 			props.dataControls,
 		)
 		const visibleColumns = props.columns.filter((column) =>
@@ -768,14 +614,7 @@ export function RecordTable(props: RecordTableProps) {
 			visibleColumns.length === props.columns.length
 				? props.columns
 				: visibleColumns
-		const sortedRows = model.getRowModel().rows
-		// An open create form stays first, whatever the sort.
-		const modelRows = props.createRow
-			? [
-					...sortedRows.filter((row) => row.id === recordTableCreateId),
-					...sortedRows.filter((row) => row.id !== recordTableCreateId),
-				]
-			: sortedRows
+		const modelRows = model.getRowModel().rows
 		const rows = modelRows.map((row) => row.original)
 		const virtualMode = props.dataControls?.scrollMode === 'virtual'
 		const scrollElement = useRef<HTMLDivElement>(null)
@@ -789,7 +628,7 @@ export function RecordTable(props: RecordTableProps) {
 			estimateSize: () => (props.dense ? 38 : 48),
 			getItemKey: (index) => rows[index]!.id,
 			overscan: 8,
-			initialRect: { width: 1000, height: 600 },
+			initialRect: serverWindow,
 			rangeExtractor: (range) =>
 				[
 					...new Set([
@@ -835,7 +674,6 @@ export function RecordTable(props: RecordTableProps) {
 			}
 		}, [renderedRows])
 
-		const selectedId = resolved.selectedId
 		const hasSelection = Boolean(props.dataControls?.selection)
 		const rowActions = props.rowActions
 		const colSpan =
@@ -860,57 +698,6 @@ export function RecordTable(props: RecordTableProps) {
 				...actions.filter((action) => action.danger),
 			]
 		}
-		const selectable = mode !== 'none'
-		// `expand` must not cap the list: the record renders inside the
-		// scroller, so a max-height traps it in a nested scroll you have to
-		// fight to read. `pane` and `none` keep the cap, which is what keeps
-		// the record below reachable without a long scroll first.
-		const capped = mode !== 'expand'
-		const selectedRowVisible =
-			selectedId != null && rows.some((row) => row.id === selectedId)
-		// `expand` puts the record inside the row it belongs to, which only works
-		// while that row is on screen. A deep link, a filter, paging, or a
-		// not-found selection leaves a loaded record with no row to unfold under
-		// — so it falls back to a pane below the table rather than disappearing.
-		const expandedInTable = Boolean(
-			mode === 'expand' && props.record && selectedRowVisible,
-		)
-		const orphanedRecord = Boolean(
-			mode === 'expand' && props.record && !expandedInTable,
-		)
-		// Retry scroll restoration only while an off-window selection is still
-		// loading. An in-list row already carries `data-record-focus`; a
-		// not-found id must not keep the restorer spinning.
-		const focusPending = Boolean(
-			selectable &&
-			selectedId != null &&
-			!props.record &&
-			!selectedRowVisible &&
-			(props.recordLoading || props.busy),
-		)
-
-		const sectionRef = useCallback(
-			(section: HTMLElement | null) => {
-				if (!section) return
-				const target = section.querySelector<HTMLElement>('[data-record-focus]')
-				if (
-					documentDeepLinkFocus({
-						// A fragment (such as #fill-placement) owns the landing spot.
-						spaNavigated:
-							document.documentElement.hasAttribute('data-spa-nav') ||
-							window.location.hash !== '',
-						// A create form (`/new`) is not a record a link points at.
-						hasTarget: Boolean(target) && selectedId !== recordTableCreateId,
-					}) &&
-					target
-				) {
-					revealDeepLinkedRecord(target)
-				}
-			},
-			// oxlint-disable-next-line react/exhaustive-deps -- re-check the deep link when the record moves in or out of the table
-			[selectedId, expandedInTable, orphanedRecord],
-		)
-
 		const table = (
 			// oxlint-disable-next-line kody-custom/no-raw-table -- RecordTable owns its responsive card layout, sorting, and row selection.
 			<table
@@ -947,6 +734,7 @@ export function RecordTable(props: RecordTableProps) {
 								<th
 									key={column.key}
 									scope="col"
+									data-column={column.key}
 									aria-sort={
 										sorted === 'asc'
 											? 'ascending'
@@ -977,7 +765,15 @@ export function RecordTable(props: RecordTableProps) {
 											}}
 										>
 											{column.label}{' '}
-											<span aria-hidden="true">
+											<span
+												aria-hidden="true"
+												css={{
+													// The three arrows differ in width.
+													display: 'inline-block',
+													inlineSize: '1em',
+													textAlign: 'center',
+												}}
+											>
 												{sorted === 'desc' ? '↓' : sorted === 'asc' ? '↑' : '↕'}
 											</span>
 										</button>
@@ -1000,17 +796,7 @@ export function RecordTable(props: RecordTableProps) {
 				{bodies.map((body) => (
 					<tbody key={body.key}>
 						{body.rows.flatMap(({ row, rowIndex }) => {
-							const selected = virtualMode
-								? row.id === focusedId
-								: selectable && row.id === selectedId
-							const recordRowId = `${id}-record-${row.id}`
-							// A selected row with no record yet (still loading, or the detail
-							// 404'd) renders no record row, so the link must not claim an
-							// expanded region that is not in the DOM.
-							const expanded = Boolean(
-								selected && mode === 'expand' && props.record,
-							)
-
+							const selected = virtualMode && row.id === focusedId
 							const virtualPosition = virtualRows.findIndex(
 								(item) => item.index === rowIndex,
 							)
@@ -1045,10 +831,7 @@ export function RecordTable(props: RecordTableProps) {
 									key={row.id}
 									row={row}
 									columns={columns}
-									mode={mode}
 									selected={selected}
-									expanded={expanded}
-									recordRowId={recordRowId}
 									virtualIndex={virtualMode ? rowIndex : undefined}
 									measureElement={
 										virtualMode ? virtual.measureElement : undefined
@@ -1062,11 +845,9 @@ export function RecordTable(props: RecordTableProps) {
 									}
 									onFocusRow={virtualMode ? setFocusedId : undefined}
 									pointerHover={props.pointerHover}
-									onNavigate={onNavigate}
+									onNavigate={props.onNavigate}
 									menuLabel={
-										rowActions && row.id !== recordTableCreateId
-											? `Actions for ${rowName(row)}`
-											: undefined
+										rowActions ? `Actions for ${rowName(row)}` : undefined
 									}
 									selectionCell={
 										hasSelection ? (
@@ -1083,23 +864,6 @@ export function RecordTable(props: RecordTableProps) {
 										) : undefined
 									}
 								/>,
-								expanded ? (
-									<tr
-										key={`${row.id}-record`}
-										id={recordRowId}
-										data-record-row="true"
-										// The function itself, so the ref is stable and the form
-										// is revealed once, when it mounts.
-										ref={
-											row.id === recordTableCreateId
-												? revealCreateRecord
-												: undefined
-										}
-										css={recordRowCss}
-									>
-										<td colSpan={colSpan}>{props.record}</td>
-									</tr>
-								) : null,
 							]
 						})}
 						{virtualMode && (
@@ -1130,7 +894,7 @@ export function RecordTable(props: RecordTableProps) {
 		 * protect, and there the reserved space strands the last filter on a
 		 * line of its own, so the controls collapse.
 		 */
-		const gridEmpty = !virtualMode && resolved.rows.length === 0
+		const gridEmpty = !virtualMode && props.rows.length === 0
 		const emptyControlsCss = gridEmpty
 			? { visibility: 'hidden' as const }
 			: undefined
@@ -1144,7 +908,7 @@ export function RecordTable(props: RecordTableProps) {
 			props.toolbar ||
 			props.countLabel ||
 			// An empty grid with no toolbar of its own has nothing to control.
-			(props.dataControls && (virtualMode || resolved.rows.length > 0)) ||
+			(props.dataControls && (virtualMode || props.rows.length > 0)) ||
 			rows.length > 0 ? (
 				<div
 					key="record-table-toolbar"
@@ -1168,7 +932,7 @@ export function RecordTable(props: RecordTableProps) {
 				>
 					{props.toolbar}
 					{props.dataControls?.search &&
-					resolved.rows.length > 0 &&
+					props.rows.length > 0 &&
 					props.dataControls.state?.globalFilter === undefined ? (
 						<RecordTableSearch
 							label={props.dataControls.search.label}
@@ -1263,11 +1027,9 @@ export function RecordTable(props: RecordTableProps) {
 
 		return (
 			<section
-				ref={sectionRef}
 				aria-label={props.ariaLabel}
 				data-record-table=""
 				aria-busy={props.busy ? 'true' : undefined}
-				data-record-focus-pending={focusPending ? 'true' : undefined}
 				css={[
 					shellCss,
 					virtualMode && {
@@ -1378,7 +1140,7 @@ export function RecordTable(props: RecordTableProps) {
 								</div>
 							) : (
 								<p css={emptyCss}>
-									{props.dataControls?.search && resolved.rows.length > 0
+									{props.dataControls?.search && props.rows.length > 0
 										? 'No rows match.'
 										: (props.emptyLabel ?? 'Nothing to show yet.')}
 								</p>
@@ -1388,6 +1150,7 @@ export function RecordTable(props: RecordTableProps) {
 								role="region"
 								aria-label={`${props.ariaLabel} rows`}
 								ref={scrollElement}
+								data-scroll-restoration-id={listKey && `table-${listKey}`}
 								onKeyDownCapture={(event) => {
 									if (
 										!virtualMode ||
@@ -1435,7 +1198,7 @@ export function RecordTable(props: RecordTableProps) {
 									...(virtualMode
 										? { flex: 1, minHeight: 0, overflowY: 'auto' as const }
 										: {}),
-									...(capped && !props.dataControls
+									...(!props.dataControls
 										? {
 												maxHeight: props.scrollHeight ?? defaultScrollHeight,
 												overflowY: 'auto' as const,
@@ -1471,18 +1234,6 @@ export function RecordTable(props: RecordTableProps) {
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
 				</div>
-				{(mode === 'pane' || orphanedRecord) && props.record ? (
-					<div
-						data-record-focus={orphanedRecord ? 'true' : undefined}
-						css={{
-							...paneCss,
-							scrollMarginTop: '5.5rem',
-							'&[data-record-highlight]': recordHighlightCss,
-						}}
-					>
-						{props.record}
-					</div>
-				) : null}
 			</section>
 		)
 	}

@@ -16,7 +16,6 @@ import {
 	loadBuildProvider,
 	resolveBuildBindings,
 } from './provider-binding.ts'
-import { isPublishOffloadEnabledFor } from './flag.ts'
 
 const providerRejectGuard = sqlSourcesOf(publishBuildState, 'REJECT', [
 	'uploading',
@@ -51,10 +50,6 @@ export async function dispatchProvider(input: {
 	}
 	for (const binding of bindings) {
 		if (binding.provider_package_id === packageId) continue
-		if (!(await isPublishOffloadEnabledFor(db, request.actor.userId, orgId))) {
-			if (!task.assetDirectory) return null
-			throw new McpCallerError('This build provider needs publish-offload.')
-		}
 		const provider = await loadBuildProvider(
 			env,
 			input.baseUrl,

@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	useListState,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Switch } from '../components/choice-controls.tsx'
@@ -653,6 +658,7 @@ function FlagDetail(props: {
 
 	return (
 		<Stack gap="lg" css={recordBodyCss}>
+			<h1>{flag.key}</h1>
 			{flag.stale ? (
 				<p css={descriptionCss}>
 					This key has database rows but is absent from the code registry.
@@ -745,8 +751,14 @@ function FlagDetail(props: {
 								disabled={isMutating}
 							/>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-global' ? 'Saving...' : 'Save'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-global'}
+							pendingLabel="Saving..."
+						>
+							Save
 						</Button>
 					</div>
 					{flag.global ? (
@@ -831,10 +843,10 @@ function FlagDetail(props: {
 											onClick={() =>
 												props.onRemoveOrgOverride(orgOverrideRow.slug)
 											}
+											pending={actionState === 'clearing-org-override'}
+											pendingLabel="Removing..."
 										>
-											{actionState === 'clearing-org-override'
-												? 'Removing...'
-												: 'Remove'}
+											Remove
 										</Button>
 									)}
 								</div>
@@ -882,10 +894,14 @@ function FlagDetail(props: {
 								disabled={isMutating}
 							/>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-org-override'
-								? 'Adding...'
-								: 'Add org override'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-org-override'}
+							pendingLabel="Adding..."
+						>
+							Add org override
 						</Button>
 					</form>
 				)}
@@ -929,10 +945,10 @@ function FlagDetail(props: {
 													override.username,
 												)
 											}
+											pending={actionState === 'clearing-override'}
+											pendingLabel="Removing..."
 										>
-											{actionState === 'clearing-override'
-												? 'Removing...'
-												: 'Remove'}
+											Remove
 										</Button>
 									)}
 								</div>
@@ -970,8 +986,14 @@ function FlagDetail(props: {
 								<option value="false">Off</option>
 							</Select>
 						</Field>
-						<Button type="submit" disabled={isMutating} variant="primary">
-							{actionState === 'saving-override' ? 'Adding...' : 'Add override'}
+						<Button
+							type="submit"
+							disabled={isMutating}
+							variant="primary"
+							pending={actionState === 'saving-override'}
+							pendingLabel="Adding..."
+						>
+							Add override
 						</Button>
 					</form>
 				)}
@@ -1020,8 +1042,10 @@ function FlagDetail(props: {
 							variant="danger"
 							disabled={isMutating}
 							onClick={props.onConfirmDelete}
+							pending={actionState === 'deleting-stale'}
+							pendingLabel="Deleting..."
 						>
-							{actionState === 'deleting-stale' ? 'Deleting...' : 'Delete flag'}
+							Delete flag
 						</Button>
 					</DialogActions>
 				</Dialog>
@@ -1077,9 +1101,15 @@ export function AdminFeatureFlagsPage({
 	})
 
 	const featureFlags = payload.featureFlags
-	const [searchQuery, setSearchQuery] = useState('')
-	const [rolloutFilter, setRolloutFilter] = useState<'all' | RolloutKind>('all')
-	const [metricFilter, setMetricFilter] = useState<'all' | MetricKind>('all')
+	const [searchQuery, setSearchQuery] = useListState('flags:query', '')
+	const [rolloutFilter, setRolloutFilter] = useListState<'all' | RolloutKind>(
+		'flags:rollout',
+		'all',
+	)
+	const [metricFilter, setMetricFilter] = useListState<'all' | MetricKind>(
+		'flags:metric',
+		'all',
+	)
 	const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
@@ -1262,7 +1292,7 @@ export function AdminFeatureFlagsPage({
 
 	const selectedKey = parseSelectedFlagKey(currentHref)
 	const selectedFlag =
-		visibleFlags.find((flag) => flag.key === selectedKey) ?? null
+		featureFlags.find((flag) => flag.key === selectedKey) ?? null
 	const selectedMetric = selectedFlag
 		? (metricByKey.get(selectedFlag.key) ??
 			summarizeFeatureFlagMetric(selectedFlag))
@@ -1293,17 +1323,26 @@ export function AdminFeatureFlagsPage({
 		},
 	]
 
+	const returnToList = useReturnToList()
+	const isDetail = selectedKey != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={isMutating}
 		>
-			<AdminPageHeader
-				title="Admin feature flags"
-				description="Search and filter flags, see the rollout, who it is on for, and whether the success metric is on track versus off or its target."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={buildFeatureFlagHref(currentHref, null)}>
+					Back to feature flags
+				</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Admin feature flags"
+					description="Search and filter flags, see the rollout, who it is on for, and whether the success metric is on track versus off or its target."
+					currentHref={currentHref}
+				/>
+			)}
 
 			{message ? (
 				<AccountManagementMessage tone={messageTone}>
@@ -1311,191 +1350,191 @@ export function AdminFeatureFlagsPage({
 				</AccountManagementMessage>
 			) : null}
 
-			<div css={flagsTableCss}>
-				<RecordTable
-					mode="expand"
-					stackWhenNarrow
-					busy={isMutating}
-					ariaLabel="Feature flags"
-					selectedId={selectedFlag?.key ?? null}
-					onNavigate={() => {
-						setConfirmDeleteKey(null)
-					}}
-					countLabel={`${visibleFlags.length} ${visibleFlags.length === 1 ? 'flag' : 'flags'} · ${statusCounts.overrides} with overrides · ${statusCounts.stale} stale`}
-					emptyLabel="No flags match this search or filter."
-					toolbar={
-						<Stack gap="sm" css={{ flex: '1 1 16rem', minWidth: 0 }}>
-							<Inline gap="sm">
-								<RecordTableSearch
-									label="Search flags"
-									placeholder="Search flags, orgs, or users"
-									value={searchQuery}
-									onInput={setSearchQuery}
-								/>
-								<div
-									role="toolbar"
-									aria-label="Filter flags"
-									css={filterChipCss}
-								>
-									{rolloutFilterItems.map((item) => {
-										const selected = item.id === rolloutFilter
-										return (
-											<Button
-												key={item.id}
-												type="button"
-												size="sm"
-												variant={selected ? 'primary' : 'secondary'}
-												aria-pressed={selected}
-												onClick={() => setRolloutFilter(item.id)}
-											>
-												{item.label}
-											</Button>
-										)
-									})}
-								</div>
-							</Inline>
-							<Inline gap="xs">
-								<span
-									css={{
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-										fontWeight: typography.fontWeight.medium,
-									}}
-								>
-									Metric
-								</span>
-								<div
-									role="toolbar"
-									aria-label="Filter by metric"
-									css={filterChipCss}
-								>
-									{metricFilterItems.map((item) => {
-										const selected = item.id === metricFilter
-										return (
-											<Button
-												key={item.id}
-												type="button"
-												size="sm"
-												variant={selected ? 'primary' : 'secondary'}
-												aria-pressed={selected}
-												onClick={() => setMetricFilter(item.id)}
-											>
-												{item.label}
-											</Button>
-										)
-									})}
-								</div>
-							</Inline>
-						</Stack>
-					}
-					columns={[
-						{ key: 'flag', label: 'Flag', primary: true, searchable: true },
-						{ key: 'rollout', label: 'Rollout' },
-						{ key: 'metric', label: 'Metric' },
-						{ key: 'overrides', label: 'Overrides', sortType: 'number' },
-						{ key: 'updated', label: 'Updated' },
-					]}
-					rows={visibleFlags.map((flag) => {
-						const updated = lastUpdated(flag)
-						const metric =
-							metricByKey.get(flag.key) ?? summarizeFeatureFlagMetric(flag)
-						const isSelected = selectedFlag?.key === flag.key
-						return {
-							id: flag.key,
-							href: isMutating
-								? undefined
-								: buildFeatureFlagHref(
-										currentHref,
-										isSelected ? null : flag.key,
-									),
-							selectionLabel: flag.key,
-							cells: {
-								flag: <FlagNameCell flag={flag} />,
-								rollout: <RolloutBadge flag={flag} />,
-								metric: <MetricCell metric={metric} />,
-								overrides: <OverrideCell flag={flag} />,
-								updated: (
-									<span css={recordStampCss}>
-										{updated ? formatTimestampDate(updated) : 'Never'}
-									</span>
-								),
-							},
-							values: {
-								flag: flag.key,
-								rollout: summarizeRollout(flag).label,
-								metric: metric.label,
-								overrides: flag.orgOverrides.length + flag.overrides.length,
-								updated,
-							},
+			{isDetail ? (
+				selectedFlag && selectedMetric ? (
+					<FlagDetail
+						key={`${selectedFlag.key}:${selectedFlag.global?.updatedAt ?? 'none'}:${selectedFlag.global?.audience ?? 'everyone'}:${selectedFlag.overrides.length}:${selectedFlag.orgOverrides.length}`}
+						flag={selectedFlag}
+						metric={selectedMetric}
+						actionState={actionState}
+						isMutating={isMutating}
+						confirmDelete={confirmDeleteKey === selectedFlag.key}
+						onRequestDelete={() => setConfirmDeleteKey(selectedFlag.key)}
+						onCancelDelete={() => setConfirmDeleteKey(null)}
+						onConfirmDelete={() => {
+							const key = selectedFlag.key
+							void submitAdminAction(
+								() =>
+									deleteStaleMutation.mutateAsync({
+										data: { key },
+									}),
+								`Deleted stale flag ${key}.`,
+							).then((ok) => {
+								if (ok) {
+									setConfirmDeleteKey(null)
+									void returnToList(buildFeatureFlagHref(currentHref, null))
+								}
+							})
+						}}
+						onSaveGlobal={(event, enabled) =>
+							handleSaveGlobalSubmit(event, selectedFlag.key, enabled)
 						}
-					})}
-					dataControls={{
-						// Expand mode: paging could hide the selected flag's row.
-						pageSize: false,
-						visibilityKey: 'admin-feature-flags',
-						exportName: 'feature-flags',
-					}}
-					record={
-						selectedFlag && selectedMetric ? (
-							<FlagDetail
-								key={`${selectedFlag.key}:${selectedFlag.global?.updatedAt ?? 'none'}:${selectedFlag.global?.audience ?? 'everyone'}:${selectedFlag.overrides.length}:${selectedFlag.orgOverrides.length}`}
-								flag={selectedFlag}
-								metric={selectedMetric}
-								actionState={actionState}
-								isMutating={isMutating}
-								confirmDelete={confirmDeleteKey === selectedFlag.key}
-								onRequestDelete={() => setConfirmDeleteKey(selectedFlag.key)}
-								onCancelDelete={() => setConfirmDeleteKey(null)}
-								onConfirmDelete={() => {
-									const key = selectedFlag.key
-									void submitAdminAction(
-										() =>
-											deleteStaleMutation.mutateAsync({
-												data: { key },
-											}),
-										`Deleted stale flag ${key}.`,
-									).then((ok) => {
-										if (ok) setConfirmDeleteKey(null)
-									})
-								}}
-								onSaveGlobal={(event, enabled) =>
-									handleSaveGlobalSubmit(event, selectedFlag.key, enabled)
-								}
-								onAddOrgOverride={(event) =>
-									handleAddOrgOverrideSubmit(event, selectedFlag.key)
-								}
-								onRemoveOrgOverride={(orgSlug) =>
-									void submitAdminAction(
-										() =>
-											clearOrgOverrideMutation.mutateAsync({
-												data: {
-													key: selectedFlag.key,
-													orgSlug,
-												},
-											}),
-										`Removed org override for @${orgSlug}.`,
-									)
-								}
-								onAddUserOverride={(event) =>
-									handleAddOverrideSubmit(event, selectedFlag.key)
-								}
-								onRemoveUserOverride={(stableUserId, username) =>
-									void submitAdminAction(
-										() =>
-											clearOverrideMutation.mutateAsync({
-												data: {
-													key: selectedFlag.key,
-													stableUserId,
-												},
-											}),
-										`Removed override for ${username}.`,
-									)
-								}
-							/>
-						) : null
-					}
-				/>
-			</div>
+						onAddOrgOverride={(event) =>
+							handleAddOrgOverrideSubmit(event, selectedFlag.key)
+						}
+						onRemoveOrgOverride={(orgSlug) =>
+							void submitAdminAction(
+								() =>
+									clearOrgOverrideMutation.mutateAsync({
+										data: {
+											key: selectedFlag.key,
+											orgSlug,
+										},
+									}),
+								`Removed org override for @${orgSlug}.`,
+							)
+						}
+						onAddUserOverride={(event) =>
+							handleAddOverrideSubmit(event, selectedFlag.key)
+						}
+						onRemoveUserOverride={(stableUserId, username) =>
+							void submitAdminAction(
+								() =>
+									clearOverrideMutation.mutateAsync({
+										data: {
+											key: selectedFlag.key,
+											stableUserId,
+										},
+									}),
+								`Removed override for ${username}.`,
+							)
+						}
+					/>
+				) : (
+					<h1>Feature flag not found</h1>
+				)
+			) : (
+				<div css={flagsTableCss}>
+					<RecordTable
+						stackWhenNarrow
+						busy={isMutating}
+						ariaLabel="Feature flags"
+						onNavigate={() => {
+							setConfirmDeleteKey(null)
+						}}
+						countLabel={`${visibleFlags.length} ${visibleFlags.length === 1 ? 'flag' : 'flags'} · ${statusCounts.overrides} with overrides · ${statusCounts.stale} stale`}
+						emptyLabel="No flags match this search or filter."
+						toolbar={
+							<Stack gap="sm" css={{ flex: '1 1 16rem', minWidth: 0 }}>
+								<Inline gap="sm">
+									<RecordTableSearch
+										label="Search flags"
+										placeholder="Search flags, orgs, or users"
+										value={searchQuery}
+										onInput={setSearchQuery}
+									/>
+									<div
+										role="toolbar"
+										aria-label="Filter flags"
+										css={filterChipCss}
+									>
+										{rolloutFilterItems.map((item) => {
+											const selected = item.id === rolloutFilter
+											return (
+												<Button
+													key={item.id}
+													type="button"
+													size="sm"
+													variant={selected ? 'primary' : 'secondary'}
+													aria-pressed={selected}
+													onClick={() => setRolloutFilter(item.id)}
+												>
+													{item.label}
+												</Button>
+											)
+										})}
+									</div>
+								</Inline>
+								<Inline gap="xs">
+									<span
+										css={{
+											color: colors.textMuted,
+											fontSize: typography.fontSize.sm,
+											fontWeight: typography.fontWeight.medium,
+										}}
+									>
+										Metric
+									</span>
+									<div
+										role="toolbar"
+										aria-label="Filter by metric"
+										css={filterChipCss}
+									>
+										{metricFilterItems.map((item) => {
+											const selected = item.id === metricFilter
+											return (
+												<Button
+													key={item.id}
+													type="button"
+													size="sm"
+													variant={selected ? 'primary' : 'secondary'}
+													aria-pressed={selected}
+													onClick={() => setMetricFilter(item.id)}
+												>
+													{item.label}
+												</Button>
+											)
+										})}
+									</div>
+								</Inline>
+							</Stack>
+						}
+						columns={[
+							{ key: 'flag', label: 'Flag', primary: true, searchable: true },
+							{ key: 'rollout', label: 'Rollout' },
+							{ key: 'metric', label: 'Metric' },
+							{ key: 'overrides', label: 'Overrides', sortType: 'number' },
+							{ key: 'updated', label: 'Updated' },
+						]}
+						rows={visibleFlags.map((flag) => {
+							const updated = lastUpdated(flag)
+							const metric =
+								metricByKey.get(flag.key) ?? summarizeFeatureFlagMetric(flag)
+
+							return {
+								id: flag.key,
+								href: isMutating
+									? undefined
+									: buildFeatureFlagHref(currentHref, flag.key),
+								selectionLabel: flag.key,
+								cells: {
+									flag: <FlagNameCell flag={flag} />,
+									rollout: <RolloutBadge flag={flag} />,
+									metric: <MetricCell metric={metric} />,
+									overrides: <OverrideCell flag={flag} />,
+									updated: (
+										<span css={recordStampCss}>
+											{updated ? formatTimestampDate(updated) : 'Never'}
+										</span>
+									),
+								},
+								values: {
+									flag: flag.key,
+									rollout: summarizeRollout(flag).label,
+									metric: metric.label,
+									overrides: flag.orgOverrides.length + flag.overrides.length,
+									updated,
+								},
+							}
+						})}
+						dataControls={{
+							pageSize: false,
+							visibilityKey: 'admin-feature-flags',
+							exportName: 'feature-flags',
+						}}
+					/>
+				</div>
+			)}
 		</AccountManagementShell>
 	)
 }

@@ -60,20 +60,17 @@ type NpmVersion = {
 
 function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	const spec = `${name}@${version}`
-	const result = spawnSync(
-		'npm',
-		[
-			'view',
-			spec,
-			'version',
-			'gitHead',
-			'dist',
-			'--json',
-			'--prefer-online',
-			'--loglevel=silent',
-		],
-		{ cwd: repoRoot, encoding: 'utf8' },
-	)
+	const { args, cwd } = npmWorkspaceInvocation([
+		'view',
+		spec,
+		'version',
+		'gitHead',
+		'dist',
+		'--json',
+		'--prefer-online',
+		'--loglevel=silent',
+	])
+	const result = spawnSync('npm', args, { cwd, encoding: 'utf8' })
 	if (result.error) throw result.error
 	type Metadata = {
 		version?: string
@@ -177,8 +174,11 @@ function latestCliTag(dryRun: boolean) {
 }
 
 /**
- * The repo uses pnpm workspaces, so npm has no `-w`. Release commands keep the
- * `-w <name>` form and run npm in that package's directory instead.
+ * The repo uses pnpm workspaces and enforces `devEngines.packageManager = pnpm`
+ * at the root, so npm 11 has no `-w` and rejects any command run at the repo
+ * root (`EBADDEVENGINES`). Package-scoped commands (`-w <name>`) run in that
+ * package's directory, and registry-only commands (`view`, `dist-tag`) run from
+ * `tmpdir()`.
  */
 function workspaceDir(name: string) {
 	const config = parseYaml(
@@ -198,7 +198,7 @@ function workspaceDir(name: string) {
 
 export function npmWorkspaceInvocation(args: Array<string>) {
 	const flag = args.indexOf('-w')
-	if (flag === -1) return { args, cwd: repoRoot }
+	if (flag === -1) return { args, cwd: tmpdir() }
 	const name = args[flag + 1]
 	if (!name) throw new Error(`npm ${args.join(' ')} names no workspace.`)
 	return {

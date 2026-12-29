@@ -1,9 +1,11 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildMcpOAuthBlockedSignInError } from './oauth-token-recovery.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 
 const repo = vi.hoisted(() => ({
+	getHostedMcpSetupName: vi.fn(async ({ name }: { name: string }) => name),
 	listEnabledMcpServerSettingRows: vi.fn(),
 	getMcpServerSettingRowById: vi.fn(),
 	getMcpServerSettingRowByName: vi.fn(),
@@ -17,10 +19,14 @@ const repo = vi.hoisted(() => ({
 }))
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
+	isIntegrationNameTaken: vi.fn(async () => false),
 	hubClient: { addServer: vi.fn(), removeServer: vi.fn() },
 }))
 
 vi.mock('./settings-repo.ts', () => repo)
+vi.mock('#worker/integrations/repo.ts', () => ({
+	isIntegrationNameTaken: mockModule.isIntegrationNameTaken,
+}))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: mockModule.getSavedPackageById,
@@ -28,6 +34,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 
 vi.mock('./hub-client.ts', () => ({
 	createMcpClientHubClient: () => mockModule.hubClient,
+	reconcileMcpPackageWatches: async () => {},
 }))
 
 const {
@@ -236,6 +243,46 @@ test('addMcpServer refuses a private address as McpCallerError without contactin
 	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
 })
 
+test('a limited sign-in is exclusive with static credentials and failed setup removes its new server', async () => {
+	const input = {
+		env,
+		userId: ownerIdFromStored('user-1'),
+		name: 'lists',
+		url: 'https://lists.example/mcp',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+		oauthScopes: ['lists:read'],
+		allowedTools: ['list_tasks'],
+	}
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	mockModule.hubClient.addServer.mockClear()
+	mockModule.hubClient.removeServer.mockResolvedValueOnce(undefined)
+	await expect(
+		addMcpServer({ ...input, bearerToken: 'sample' }),
+	).rejects.toThrow(McpCallerError)
+	await expect(addMcpServer({ ...input, oauthScopes: [] })).rejects.toThrow(
+		McpCallerError,
+	)
+	await expect(addMcpServer({ ...input, allowedTools: ['*'] })).rejects.toThrow(
+		McpCallerError,
+	)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
+	mockModule.hubClient.addServer.mockRejectedValueOnce(
+		new Error('registration failed'),
+	)
+	await expect(addMcpServer(input)).rejects.toThrow(/registration failed/)
+	expect(mockModule.hubClient.addServer).toHaveBeenCalledWith(
+		expect.objectContaining({
+			oauthScopes: input.oauthScopes,
+			allowedTools: input.allowedTools,
+		}),
+	)
+	const newId = mockModule.hubClient.addServer.mock.calls[0]![0].serverId
+	expect(mockModule.hubClient.removeServer).toHaveBeenCalledWith({
+		serverId: newId,
+	})
+})
+
 test('addMcpServer keeps connection failures as plain Errors for Sentry', async () => {
 	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
 	mockModule.hubClient.addServer.mockRejectedValueOnce(
@@ -377,6 +424,18 @@ test('persistMcpServerLastErrorIfChanged writes token-recovery errors, skips unc
 	expect(lastWrite()).toMatchObject({
 		id: 'server-1',
 		lastError: expect.stringContaining('"phase":"token exchange"'),
+	})
+	const blocked = buildMcpOAuthBlockedSignInError()
+	await persistMcpServerLastErrorIfChanged({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		id: 'server-1',
+		state: 'ready',
+		lastError: blocked,
+	})
+	expect(lastWrite()).toMatchObject({
+		id: 'server-1',
+		lastError: expect.stringContaining('could not verify'),
 	})
 	for (const state of ['ready', 'authenticating'] as const) {
 		repo.updateMcpServerSettingLastErrorRow.mockClear()
@@ -534,4 +593,52 @@ test('setMcpServerEnabled audits a real toggle with its before and after, and sk
 		enabled: { before: true, after: false },
 		fields: ['enabled'],
 	})
+})
+
+test('the reviewed name is used for provider matching and stays out of transport settings', async () => {
+	const userId = ownerIdFromStored('studio')
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	repo.insertMcpServerSettingRow.mockResolvedValue(undefined)
+	mockModule.hubClient.addServer.mockResolvedValue({
+		serverId: 'x',
+		state: 'ready',
+		authorizationPending: false,
+		error: null,
+		toolCount: 3,
+	})
+	await addMcpServer({
+		env,
+		userId,
+		name: 'boards-2',
+		url: 'https://tools.example.org/mcp',
+		hostedProvider: 'boards',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+	})
+	expect(repo.insertMcpServerSettingRow).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			hostedProvider: 'boards',
+			row: expect.objectContaining({ name: 'boards-2' }),
+		}),
+	)
+	expect(mockModule.hubClient.addServer.mock.lastCall?.[0]).not.toHaveProperty(
+		'hostedProvider',
+	)
+})
+
+test('a hosted add refuses a newly occupied OAuth alias before registering a server', async () => {
+	mockModule.hubClient.addServer.mockClear()
+	repo.getHostedMcpSetupName.mockResolvedValueOnce('boards-2-2')
+	await expect(
+		addMcpServer({
+			env,
+			userId: ownerIdFromStored('studio'),
+			name: 'boards-2',
+			url: 'https://tools.example.org/mcp',
+			hostedProvider: 'boards',
+			baseUrl: 'https://kody.codes',
+			audit: null,
+		}),
+	).rejects.toThrow(/already in use/)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
 })

@@ -83,8 +83,16 @@ function toAccountIntegrationRecord(
 	}
 }
 
+function platformConnectDescription(app: PlatformOauthApp) {
+	return app.visibility === 'draft'
+		? ['Private preview for this workspace.', app.description]
+				.filter(Boolean)
+				.join(' ')
+		: app.description
+}
+
 /**
- * Connect-flow payload for a discoverable (enabled + published) platform app
+ * Connect-flow payload for a published app or a workspace preview
  * the user is connecting under `requestedName`. No client secret appears:
  * the operator owns the app registration and token exchange runs host-side.
  */
@@ -123,7 +131,7 @@ function toPlatformAppPrefillRecord(
 		platform: true,
 		platformAllowedScopes: app.allowedScopes,
 		platformLogoPath: buildPlatformOauthAppLogoPath(app),
-		platformDescription: app.description,
+		platformDescription: platformConnectDescription(app),
 		createdAt: app.createdAt,
 		updatedAt: app.updatedAt,
 	}
@@ -575,16 +583,15 @@ async function resolveAccountIntegrationByName(
 		 */
 		appSlug?: string
 		/**
-		 * Built-in intent from a discovery surface (`platform=<slug>`):
-		 * connect that platform app under `name`. Only enabled + published
-		 * apps resolve; any other slug falls through to bring-your-own.
+		 * Explicit built-in intent (`platform=<slug>`). Only a published app or
+		 * an active preview for this workspace may resolve here.
 		 */
 		platformSlug?: string
 	},
 ): Promise<AccountIntegrationRecord | null> {
 	// 1. Existing connection (reconnect) — connection name, not app slug.
 	// Platform-lane rows reconnect through the built-in only while it is
-	// discoverable; draft or disabled built-ins reconnect bring-your-own.
+	// discoverable or on a matching explicit preview. Otherwise use bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
 	const joined = await getManagedJoinedIntegration({
@@ -601,6 +608,18 @@ async function resolveAccountIntegrationByName(
 			joined.lane === 'platform' &&
 			!isPlatformOauthAppDiscoverable(joined.app)
 		) {
+			if (options?.platformSlug === joined.app.slug && joined.app.enabled) {
+				const direct = await getAvailablePlatformApp({
+					env,
+					slug: joined.app.slug,
+					connectOrgId: user.request.org.id,
+				})
+				if (direct)
+					return {
+						...record,
+						platformDescription: platformConnectDescription(direct),
+					}
+			}
 			return toBringYourOwnReconnectRecord(record)
 		}
 		return record
@@ -610,6 +629,7 @@ async function resolveAccountIntegrationByName(
 		const platformApp = await getAvailablePlatformApp({
 			env,
 			slug: options.platformSlug,
+			connectOrgId: user.request.org.id,
 		})
 		if (platformApp) return toPlatformAppPrefillRecord(platformApp, name)
 	}

@@ -57,7 +57,7 @@ export function WorkspaceCreateMenu({
 					<MenuLinkItem
 						href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
 					>
-						New directory
+						New folder
 					</MenuLinkItem>
 					{onCreatePageFromTemplate && (
 						<MenuItem onClick={onCreatePageFromTemplate}>

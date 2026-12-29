@@ -22,7 +22,8 @@ Docs for people and agents changing this repository. Served product docs live in
 - [Environment variables](./environment-variables.md),
   [setup manifest](./setup-manifest.md),
   [optional Cloudflare offerings](./cloudflare-offerings.md),
-  [Nx remote cache](../../packages/nx-cache/readme.md)
+  [Nx remote cache](../../packages/nx-cache/readme.md),
+  [prepare checks and verify a release](./fast-deploys.md)
 - Previews: [manual PR preview testing](./preview-manual-testing.md),
   [execution context e2e](./execution-context-e2e.md),
   [preview migration rehearsal](./preview-migration-rehearsal.md)

@@ -262,7 +262,7 @@ export function approvedCapabilitiesPrompt(
 				case 'realtime':
 					return `Anonymous realtime: ${anonymousRealtimeSummary(entry)}`
 				case 'profile-grant':
-					return `App access: ${describeCapabilityReviewAppAccess(entry.profileGrant)}.`
+					return `App access: ${describeCapabilityReviewAppAccess(entry.profileGrant, entry.name)}.`
 			}
 		}),
 		...payload.unboundNeeds.map(
@@ -344,7 +344,7 @@ export function approveCapabilitiesPageCopy(
 		const reasons = payload.appAccessReview.reasons.join(' ')
 		return {
 			title: 'Approve app access',
-			description: `Kody could not check statically what this app calls${reasons ? `: ${reasons}` : '.'} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. It does not make the app internet-visible. ${credentialValuesNote}`,
+			description: `This app asks for new access that requires approval. ${reasons ? `${reasons} ` : ''}Approving lets the app act for its publisher with this access. It does not make the app internet-visible. ${credentialValuesNote}`,
 			mentionInternet: true,
 		}
 	}

@@ -278,9 +278,8 @@ Open these before proposing a new primitive, surface, or storage home.
   — per-automation `execution` (context or own chain), offline fails or queues
   (default 60 min, max 24 h), runs use the automation actor's access
 - [0087: MCP Events need no client declaration](./0087-mcp-events-no-client-declaration.md)
-  The OAuth gate and the `mcp-events-extension` flag gate advertising and
-  subscribing; clients declare nothing, matching the OpenAI profile (supersedes
-  0059's client-declaration gate)
+  OAuth gates advertising and subscribing; clients declare nothing, matching the
+  OpenAI profile. The experiment flag has since been retired.
 - [0088: Team orgs have a public page at `/@slug`](./0088-public-team-org-pages.md)
   Public by default with a create-time choice; owners toggle it; lists only
   public packages, never members; private orgs 404 like unknown handles
@@ -373,7 +372,8 @@ Do not treat this list as homework. History stays; it is not silently deleted.
 - [0027 — No invocation-token source allowlist](./0027-no-invocation-token-source-allowlist.md)
   — superseded by 0048; HTTP tokens fully removed
 - [0028 — List/detail records expand inside the table](./0028-list-detail-expand.md)
-  — UI mode assignment (supersedes 0010)
+  — superseded by the
+  [RecordTable guide](../ui-components.md#recordtable-datagrid)
 - [0029 — Discord social login and official guild role](./0029-discord-social-login-and-guild-role.md)
   — superseded by 0030; invite-only membership is no longer the product path
 - [0030 — Join the official Discord during social login](./0030-discord-guilds-join-on-social-login.md)

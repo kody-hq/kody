@@ -1,10 +1,7 @@
 # Execution contexts
 
 An execution context is a machine running `kody daemon` that registered with
-Kody so execute runs can go there instead of Kody cloud. Flag
-`execution-contexts` (off, audience `experiments_opt_in`): when off, management
-routes answer `403 { error: "feature_disabled" }` and `context`, `fallback` or
-`requires` fail with `feature_disabled`. Protocol:
+Kody so execute runs can go there instead of Kody cloud. Protocol:
 [ECP v1](./execution-context-protocol.md). Performance and hop recordings:
 [execution-context performance](../execution-context-performance.md) (the
 [daemon config service](../../../packages/worker/src/execution-contexts/service.ts)
@@ -332,9 +329,9 @@ KODY_API_TOKEN=<token with execution_context:create, execution_context:execute, 
   pnpm run e2e:context-commands --api-url https://api.kody.codes
 ```
 
-The account needs the `execution-contexts` experiment on. PR previews sign with
-the committed test key set; set `KODY_ECP_TRUST_TEST_ROOT=1` to run it against a
-preview (see the TEST ONLY rule below).
+PR previews sign with the committed test key set; set
+`KODY_ECP_TRUST_TEST_ROOT=1` to run it against a preview (see the TEST ONLY rule
+below).
 
 ## Rules that matter
 
@@ -350,8 +347,9 @@ preview (see the TEST ONLY rule below).
 - Server frames are signed with `ECP_FRAME_SIGNING_KEYS`; daemons trust only
   `/v1/execution-contexts/server-keys` signed by a root pinned in
   `server-keys.ts` (test set only when the signer is a test key). Without the
-  secret the session refuses to connect: set it through the Deploy workflow,
-  never by hand, before enabling the flag.
+  secret the
+  [session cannot sign server frames](../../../packages/worker/src/execution-contexts/session-do.ts).
+  Set it through the Deploy workflow, never by hand.
 - **TEST ONLY:** previews and local dev serve keys signed by `root-test-1`,
   whose private key is public. The CLI trusts it only with
   `KODY_ECP_TRUST_TEST_ROOT=1` and an https `*.workers.dev` or `localhost` API

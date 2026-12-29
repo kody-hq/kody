@@ -1,4 +1,7 @@
-import type { HopDiagnosticOwner } from './hop-diagnostic.ts'
+import type {
+	HopDiagnosticOwner,
+	LeaseRunDiagnostic,
+} from './hop-diagnostic.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
@@ -102,7 +105,6 @@ import {
 	parseCapabilities,
 	parseGrant,
 } from './store.ts'
-import { isExecutionContextsEnabledFor } from './flag.ts'
 import {
 	asksBeforeWholeNetwork,
 	wholeNetworkDaemonUpgradeMessage,
@@ -322,6 +324,37 @@ type RunRow = {
 	result_json: string | null
 	cancel_reason: string | null
 	started_at: number | null
+	ended_at: number | null
+}
+
+function leaseRunDiagnostic(
+	run: Pick<RunRow, 'state' | 'cancel_reason' | 'ended_at' | 'deadline'> | null,
+	now: number,
+): LeaseRunDiagnostic {
+	const endedAt =
+		run?.state === 'succeeded' ||
+		run?.state === 'failed' ||
+		run?.state === 'cancelled' ||
+		run?.state === 'lost'
+			? run.ended_at
+			: null
+	const cancelReason =
+		ecpCancelReasons.find((reason) => reason === run?.cancel_reason) ?? null
+	return {
+		rowMissing: run === null,
+		outcome: run?.state ?? null,
+		cancelReason,
+		// A failed run's stored error code can come from its result payload.
+		failureReason:
+			run?.state === 'lost'
+				? 'execution_context_lost'
+				: run?.state === 'failed'
+					? 'run_error'
+					: cancelReason,
+		endedAt: endedAt === null ? null : new Date(endedAt).toISOString(),
+		deadline: run ? new Date(run.deadline).toISOString() : null,
+		msSinceEndedAt: endedAt === null ? null : Math.max(0, now - endedAt),
+	}
 }
 
 type Waiter<T> = { resolve: (value: T) => void }
@@ -1371,7 +1404,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			 ON CONFLICT(run_id) DO UPDATE SET state = 'dispatched',
 			   lease_json = excluded.lease_json, deadline = excluded.deadline,
 			   accept_by = excluded.accept_by,
-			   run_record_json = excluded.run_record_json
+			   run_record_json = excluded.run_record_json, ended_at = NULL
 			 WHERE runs.state IN ${redispatchGuard}`,
 			lease.runId,
 			JSON.stringify(lease),
@@ -1696,17 +1729,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		name: string,
 		reason: string | null,
 	) {
-		this.ctx.storage.transactionSync(() => {
-			this.ctx.storage.sql.exec(
+		const endedAt = Date.now()
+		const staged = this.ctx.storage.transactionSync(() => {
+			const inserted = this.ctx.storage.sql.exec(
 				`INSERT INTO queued_failures (run_id, run_record_json, message, name, reason, ended_at)
 				 SELECT run_id, run_record_json, ?, ?, ?, ? FROM queued WHERE run_id = ?
 				 ON CONFLICT(run_id) DO NOTHING`,
 				message,
 				name,
 				reason,
-				Date.now(),
+				endedAt,
 				runId,
-			)
+			).rowsWritten
 			// Keep a bounded outcome for a parent that has not arrived yet.
 			// No request, credentials or record handles outlive settlement.
 			this.ctx.storage.sql.exec(
@@ -1718,7 +1752,22 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				runId,
 			)
 			this.ctx.storage.sql.exec('DELETE FROM queued WHERE run_id = ?', runId)
+			return inserted > 0
 		})
+		if (staged) {
+			this.#logRunTerminal(runId, {
+				outcome:
+					reason === 'queue_expired'
+						? 'expired'
+						: reason === 'user_cancelled'
+							? 'cancelled'
+							: 'failed',
+				failureReason: reason,
+				cancelReason: reason === 'user_cancelled' ? reason : null,
+				endedAt: new Date(endedAt).toISOString(),
+				deadline: null,
+			})
+		}
 	}
 
 	// The handle stays durable through notification handoff. If a remote
@@ -1892,21 +1941,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				'ExecutionContextUnavailable',
 			)
 		}
-		const [member, enabled] = await Promise.all([
-			this.env.APP_DB.prepare(
-				`SELECT 1 AS ok FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-			)
-				.bind(lease.orgId, lease.requester.userId)
-				.first(),
-			isExecutionContextsEnabledFor(
-				this.env.APP_DB,
-				lease.requester.userId,
-				lease.orgId,
-			),
-		])
-		if (!member || !enabled) {
+		const member = await this.env.APP_DB.prepare(
+			`SELECT 1 AS ok FROM org_memberships m JOIN users u ON u.stable_user_id = m.user_id
+			 WHERE m.org_id = ? AND m.user_id = ? AND m.deleted_at IS NULL AND u.deleted_at IS NULL`,
+		)
+			.bind(lease.orgId, lease.requester.userId)
+			.first()
+		if (!member) {
 			return await fail(
-				`${row.name} reconnected, but the person this run acts as is no longer in the org or no longer has execution contexts, so it did not run (execution_context_access_lost).`,
+				`${row.name} reconnected, but the person this run acts as no longer has an active membership in the org, so it did not run (execution_context_access_lost).`,
 				'ExecutionContextAccessLost',
 			)
 		}
@@ -2077,7 +2120,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			this.ctx.storage.sql
 				.exec<RunRow>(
 					`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
-					   result_json, cancel_reason, started_at
+					   result_json, cancel_reason, started_at, ended_at
 					 FROM runs WHERE run_id = ?`,
 					runId,
 				)
@@ -2141,7 +2184,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return this.ctx.storage.sql
 			.exec<RunRow>(
 				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
-				   result_json, cancel_reason, started_at
+				   result_json, cancel_reason, started_at, ended_at
 				 FROM runs
 				 WHERE state = 'committed' AND ready_sid IS NOT NULL
 				   AND ready_at IS NULL AND ${where}`,
@@ -2225,18 +2268,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		})
 		const now = Date.now()
 		const changed = this.ctx.storage.sql
-			.exec(
+			.exec<{ deadline: number }>(
 				`UPDATE runs SET state = ?, ended_at = ?,
 				   result_json = COALESCE(?, result_json),
 				   cancel_reason = COALESCE(?, cancel_reason)
-				 WHERE run_id = ? AND state IN ${finishDispatchGuard} RETURNING run_id`,
+				 WHERE run_id = ? AND state IN ${finishDispatchGuard} RETURNING deadline`,
 				state,
 				now,
 				extra.resultJson ?? null,
 				extra.cancelReason ?? null,
 				runId,
 			)
-			.toArray().length
+			.toArray()[0]
 		if (!changed) return false
 		this.ctx.storage.sql.exec(
 			`UPDATE history SET outcome = ?, ended_at = ?, cancel_reason = ?,
@@ -2249,12 +2292,49 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			extra.errorSummary ?? null,
 			runId,
 		)
+		this.#logRunTerminal(
+			runId,
+			leaseRunDiagnostic(
+				{
+					state,
+					cancel_reason: extra.cancelReason ?? null,
+					ended_at: now,
+					deadline: changed.deadline,
+				},
+				now,
+			),
+		)
 		for (const waiter of this.#resultWaiters.get(runId) ?? []) {
 			waiter.resolve(true)
 		}
 		this.#resultWaiters.delete(runId)
 		this.ctx.waitUntil(this.#endRunWriteLease(runId))
 		return true
+	}
+
+	#logRunTerminal(
+		runId: string,
+		{
+			outcome,
+			failureReason,
+			cancelReason,
+			endedAt,
+			deadline,
+		}: Pick<
+			LeaseRunDiagnostic,
+			'outcome' | 'failureReason' | 'cancelReason' | 'endedAt' | 'deadline'
+		>,
+	) {
+		console.info({
+			event: 'execution_context_run_terminal',
+			runId,
+			executionContextId: this.#snapshot()?.ecid ?? null,
+			outcome,
+			failureReason,
+			cancelReason,
+			endedAt,
+			deadline,
+		})
 	}
 
 	/** Ends the write lease the run's hops shared (it lapses on its own otherwise). */
@@ -2543,7 +2623,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const committed = this.ctx.storage.sql
 			.exec<RunRow>(
 				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
-				   result_json, cancel_reason, started_at
+				   result_json, cancel_reason, started_at, ended_at
 				 FROM runs WHERE state = 'committed'`,
 			)
 			.toArray()
@@ -3434,6 +3514,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				ok: false
 				code: 'lease_ended'
 				normalCompletion: boolean
+				leaseRun: LeaseRunDiagnostic
 				owner?: HopDiagnosticOwner
 		  }
 	> {
@@ -3466,16 +3547,22 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'replay' }
 		}
 		const run = this.#run(input.runId)
-		if (!run) return { ok: false, code: 'lease_ended', normalCompletion: false }
-		if (run.state !== 'committed' || now > run.deadline) {
-			if (run.started_at === null) {
-				return { ok: false, code: 'lease_ended', normalCompletion: false }
+		if (!run || run.state !== 'committed' || now > run.deadline) {
+			const leaseRun = leaseRunDiagnostic(run, Date.now())
+			if (!run || run.started_at === null) {
+				return {
+					ok: false,
+					code: 'lease_ended',
+					normalCompletion: false,
+					leaseRun,
+				}
 			}
 			const lease = JSON.parse(run.lease_json) as ExecutionContextLease
 			return {
 				ok: false,
 				code: 'lease_ended',
 				normalCompletion: run.state === 'succeeded' || run.state === 'failed',
+				leaseRun,
 				owner: {
 					runId: lease.runId,
 					orgId: lease.orgId,
@@ -3771,7 +3858,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const stale = this.ctx.storage.sql
 			.exec<RunRow>(
 				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
-				   result_json, cancel_reason, started_at
+				   result_json, cancel_reason, started_at, ended_at
 				 FROM runs WHERE state = 'committed' AND deadline <= ?`,
 				now - ecpLostAfterDeadlineMs,
 			)

@@ -20,8 +20,8 @@ by default. Update any project-installed CLI before running them. If you stay on
 an older CLI, add `--local` to those `execute` commands.
 
 Pass `--remote` to use Kody's routing instead. With no routing flags, it uses
-your default chain, or Kody cloud if you have no chain or execution contexts are
-disabled. Local failures do not retry remotely.
+your default chain, or Kody cloud if you have no chain. Local failures do not
+retry remotely.
 
 The CPU on your machine and Kody’s proxy CPU use no credits. Calls that start
 hosted work or read package storage can still count toward your
@@ -103,10 +103,18 @@ hosted). Older CLIs fail at import time; upgrade `@kodycodes/cli`.
 An uncaught error with a code is reported by `execute --json` as an object in
 `structuredContent.error`, for both `--file` and `--invoke`. For example, a
 CapabilityProxy rate limit appears as
-`{ "code": "rate_limited", "message": "Too many requests. Retry after a minute." }`.
-Check the code, not the message, to decide whether to back off. An error without
-a code still appears as a string. Human-readable output shows the message in
-both cases.
+`{ "code": "rate_limited", "message": "Too many requests. Retry after a minute.", "retry_after_seconds": 60 }`.
+Check the code, not the message, to decide whether to back off, and wait
+`retry_after_seconds` when it is present. An error without a code still appears
+as a string. Human-readable output shows the message in both cases.
+
+Every `--json` error for a rate limit (HTTP 429) carries the same fields, next
+to `code` (in `structuredContent.error` for `execute`, at the top level for
+other commands), when the server reports them: `retry_after_seconds` (from the
+`Retry-After` header, else the response body), `scope` (which limit was hit,
+such as `ip` or `token`), `limit`, and `window_seconds`. A `gatewayFetchStream`
+call that returns a 429 `Response` instead of throwing keeps the `Retry-After`
+header on that response.
 
 A `fetch` that carries a placeholder runs on origin with the same 5-minute
 overall deadline as cloud fetches. The deadline starts when origin sends the
@@ -133,7 +141,12 @@ capabilities. When it runs out, the module fails with a
 Kody. `@kodycodes/cli` below 1.13.1 hits Node's default 300-second wait
 (`UND_ERR_HEADERS_TIMEOUT`) instead. With `NODE_USE_ENV_PROXY=1` or
 `--use-env-proxy`, these requests still go through `HTTP_PROXY` / `HTTPS_PROXY`.
-A `fetch` without placeholders, and a multipart upload that does not need fill,
+The CLI also raises Node's per-address Happy Eyeballs attempt timeout
+(`autoSelectFamilyAttemptTimeout`) to 2500ms unless `NODE_OPTIONS` sets
+`--network-family-autoselection-attempt-timeout`, so a brief stall does not
+abandon a working IPv4 connection for an unrouted IPv6 address; if a connect
+timeout still happens, the error lists the tried addresses and IP families. A
+`fetch` without placeholders, and a multipart upload that does not need fill,
 goes straight from local workerd and is not subject to this deadline.
 
 ## Running from a package checkout

@@ -1,0 +1,877 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
+import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
+import {
+	softDeleteGrant,
+	updateOrgMemberRole,
+	upsertGrant,
+} from '#worker/orgs/access-writes.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { integrationDeviceConnectStartCapability } from '#mcp/capabilities/integrations/integration-device-connect-start.ts'
+import { integrationDeviceConnectPollCapability } from '#mcp/capabilities/integrations/integration-device-connect-poll.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
+import { readBrowserCompletion } from '#worker/integrations/browser-completion.ts'
+import { readIntegrationConnectTarget } from '#worker/integrations/repo.ts'
+import { connectOAuthSchema } from '#universal/secret-mutations.ts'
+import {
+	expectDenied,
+	setup,
+	type WebsiteUser,
+} from './website-integration-access.test-support.ts'
+import {
+	connectAccountOAuth,
+	exchangeAccountOAuthToken,
+	pollAccountDeviceConnect,
+	startAccountDeviceConnect,
+} from './account-secrets.ts'
+
+afterEach(() => vi.unstubAllGlobals())
+
+async function platform(visibility: 'draft' | 'published' = 'draft') {
+	const team = await setup()
+	const { db, teamId, sqlite } = team
+	const env = { ...team.env, OAUTH_KV: createMemoryKvNamespace().kv } as Env
+	const app = {
+		slug: 'calendar',
+		provider: 'planner',
+		clientId: 'planner-id',
+		flow: 'confidential' as const,
+		visibility,
+		tokenUrl: 'https://accounts.example.com/token',
+		authorizeUrl: 'https://accounts.example.com/authorize',
+		deviceAuthorizationUrl: 'https://accounts.example.com/device',
+		apiBaseUrl: 'https://api.example.com',
+		allowedScopes: ['events.read'],
+		usePkce: true,
+		preview:
+			visibility === 'draft'
+				? {
+						orgId: teamId,
+						expiresAt: new Date(Date.now() + 600000).toISOString(),
+					}
+				: null,
+	}
+	const saveApp = () =>
+		upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, clientSecret: 'test-shared-secret' },
+		})
+	await saveApp()
+	const provider = 'calendar-one'
+	const selected = {
+		provider,
+		platformAppSlug: app.slug,
+		scopes: ['events.read'],
+		clientId: app.clientId,
+	}
+	const grant = {
+		code: 'sample-code',
+		redirectUri: 'https://kody.local/connect/oauth',
+		verifier: 'v'.repeat(64),
+	}
+	const connect = (
+		user: WebsiteUser,
+		fields: Record<string, unknown> = { platformCode: grant },
+	) =>
+		connectAccountOAuth({
+			request: new Request('https://kody.local/_serverFn/connect'),
+			refresh: {} as never,
+			env,
+			user,
+			fields: connectOAuthSchema.parse({ ...selected, ...fields }),
+		})
+	const exchange = (user: WebsiteUser) =>
+		exchangeAccountOAuthToken({
+			user,
+			env,
+			fields: {
+				...selected,
+				params: 'grant_type=authorization_code&code=sample-code',
+			},
+		})
+	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+		if (url === app.deviceAuthorizationUrl)
+			return Response.json({
+				device_code: 'test-device',
+				user_code: 'example',
+				verification_uri: 'https://accounts.example.com/verify',
+				expires_in: 600,
+				interval: 1,
+			})
+		expect(url).toBe(app.tokenUrl)
+		expect(init?.method).toBe('POST')
+		return Response.json({
+			access_token: 'provider-access',
+			refresh_token: 'provider-refresh',
+			scope: 'events.read',
+		})
+	})
+	vi.stubGlobal('fetch', fetchMock)
+	const setCreation = (credentials: boolean) =>
+		updateOrgMemberCreation(db, {
+			orgId: teamId,
+			credentials,
+			audit: createTestOrgAuditWriter({ appDb: db }),
+		})
+	const member = () => team.userFor('member', { id: teamId, role: 'member' })
+	const target = () =>
+		readIntegrationConnectTarget({ db, userId: teamId, name: provider })
+	const snapshot = () =>
+		sqlite
+			.prepare('SELECT * FROM user_integrations WHERE user_id=? ORDER BY name')
+			.all(teamId)
+	return {
+		...team,
+		env,
+		selected,
+		app,
+		saveApp,
+		grant,
+		connect,
+		exchange,
+		fetchMock,
+		setCreation,
+		turnOffCreation: () => setCreation(false),
+		member,
+		target,
+		snapshot,
+	}
+}
+
+test.each(['draft', 'published'] as const)(
+	'a %s registration does not grant permission to create or replace a team connection',
+	async (visibility) => {
+		const {
+			connect,
+			teamOwner,
+			turnOffCreation,
+			member,
+			snapshot,
+			fetchMock,
+			target,
+			grant,
+		} = await platform(visibility)
+		await turnOffCreation()
+		await expectDenied(connect(member()), 'integration:create')
+		expect(fetchMock).not.toHaveBeenCalled()
+		expect(await target()).toBeNull()
+		const created = await connect(teamOwner)
+		expect(created.status).toBe(200)
+		expect(created.data).toMatchObject({
+			ok: true,
+			accessTokenSaved: true,
+			refreshTokenSaved: true,
+			scopeGrant: { granted: ['events.read'] },
+		})
+		expect(JSON.stringify(created.data)).not.toMatch(
+			/provider-access|provider-refresh|test-shared-secret/,
+		)
+		const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body))
+		expect(Object.fromEntries(sent)).toEqual({
+			grant_type: 'authorization_code',
+			client_id: 'planner-id',
+			client_secret: 'test-shared-secret',
+			redirect_uri: grant.redirectUri,
+			code: grant.code,
+			code_verifier: grant.verifier,
+		})
+		const before = snapshot()
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		await expectDenied(
+			connect(member(), { platformCode: grant, provider: ' CALENDAR-ONE ' }),
+			'integration:write',
+		)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(snapshot()).toEqual(before)
+		expect((await connect(teamOwner)).status).toBe(200)
+		expect((await target())?.grantVersion).toBe(2)
+	},
+)
+
+test('a member can reconnect just the credential they were granted, even with creation off', async () => {
+	const {
+		db,
+		teamId,
+		member,
+		connect,
+		teamOwner,
+		target,
+		grant,
+		fetchMock,
+		turnOffCreation,
+	} = await platform()
+	await turnOffCreation()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const second = { platformCode: grant, provider: 'calendar-two' }
+	expect((await connect(teamOwner, second)).status).toBe(200)
+	const first = await target()
+	if (!first) throw Error('Missing first connection')
+	await upsertGrant({
+		db,
+		orgId: teamId,
+		resourceType: 'credential',
+		resourceId: first.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: member().mcpUser.userId },
+		preset: null,
+		permissions: ['integration:write'],
+		createdByUserId: teamOwner.mcpUser.userId,
+		audit: createTestOrgAuditWriter({ appDb: db }),
+	})
+	expect((await connect(member())).status).toBe(200)
+	expect(await target()).toMatchObject({
+		credentialId: first.credentialId,
+		grantVersion: 2,
+	})
+	await expectDenied(connect(member(), second), 'integration:write')
+	expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+function duringExchange(
+	team: Awaited<ReturnType<typeof platform>>,
+	edit: () => Promise<unknown>,
+) {
+	team.fetchMock.mockImplementationOnce(async () => {
+		await edit()
+		return Response.json({ access_token: 'new-token', scope: 'events.read' })
+	})
+}
+
+test.each(['draft', 'published'] as const)(
+	'a %s callback rechecks membership and creation access after provider exchange',
+	async (visibility) => {
+		const t = await platform(visibility)
+		const member = t.teamMember
+		duringExchange(t, t.turnOffCreation)
+		await runWithRequestContext(
+			new Request('https://kody.local/connect/oauth'),
+			async () => {
+				await expectDenied(t.connect(member), 'integration:create')
+			},
+		)
+		await t.setCreation(true)
+		duringExchange(t, async () => {
+			t.sqlite
+				.prepare(
+					'UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.run(new Date().toISOString(), t.teamId, member.mcpUser.userId)
+		})
+		await expectDenied(t.connect(t.member()), 'integration:create')
+		expect(t.snapshot()).toEqual([])
+		expect(t.fetchMock).toHaveBeenCalledTimes(2)
+	},
+)
+
+test('a callback cannot use the earlier role or a revoked grant to replace the captured credential', async () => {
+	const t = await platform()
+	const { db, teamId: orgId, teamAdmin, teamOwner, teamMember } = t
+	const audit = createTestOrgAuditWriter({ appDb: db })
+	expect((await t.connect(teamOwner)).status).toBe(200)
+	const before = t.snapshot()
+	duringExchange(t, async () => {
+		await updateOrgMemberRole({
+			db,
+			orgId,
+			userId: teamAdmin.mcpUser.userId,
+			role: 'member',
+			audit,
+		})
+	})
+	await expectDenied(t.connect(teamAdmin), 'integration:write')
+	const target = await t.target()
+	if (!target) throw Error('Missing test credential')
+	const grant = await upsertGrant({
+		db,
+		orgId,
+		resourceType: 'credential',
+		resourceId: target.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: teamMember.mcpUser.userId },
+		preset: null,
+		permissions: ['integration:write'],
+		createdByUserId: teamOwner.mcpUser.userId,
+		audit,
+	})
+	duringExchange(t, async () => {
+		await softDeleteGrant({ db, orgId, grantId: grant.id, audit })
+	})
+	await runWithRequestContext(
+		new Request('https://kody.local/connect/oauth'),
+		async () => {
+			await expectDenied(t.connect(teamMember), 'integration:write')
+		},
+	)
+	expect(t.snapshot()).toEqual(before)
+	expect(t.fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test.each([
+	{ change: 'epoch', reconnect: false },
+	{ change: 'epoch', reconnect: true },
+	{ change: 'suspension', reconnect: false },
+	{ change: 'removal', reconnect: true },
+])(
+	'the credential transaction rejects $change after authorization (reconnect $reconnect)',
+	async ({ change, reconnect }) => {
+		const t = await platform('published')
+		if (reconnect) expect((await t.connect(t.teamOwner)).status).toBe(200)
+		const before = t.snapshot()
+		const batch = t.db.batch.bind(t.db)
+		duringExchange(t, async () => {
+			vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+				if (change === 'removal') {
+					t.sqlite
+						.prepare(
+							'UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?',
+						)
+						.run(new Date().toISOString(), t.teamId, t.teamOwner.mcpUser.userId)
+				} else if (change === 'suspension') {
+					t.sqlite
+						.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
+						.run(new Date().toISOString(), t.teamId)
+				} else {
+					t.sqlite
+						.prepare(
+							'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+						)
+						.run(t.teamId)
+				}
+				return batch(statements)
+			})
+		})
+		expect(
+			(
+				await t.connect(t.teamOwner, {
+					platformCode: { ...t.grant, attemptId: crypto.randomUUID() },
+				})
+			).status,
+		).toBe(409)
+		expect(t.snapshot()).toEqual(before)
+		expect(
+			t.sqlite.prepare('SELECT * FROM oauth_authorization_code_claims').all(),
+		).toEqual([])
+	},
+)
+
+test.each([false, true])(
+	'a submitted callback can confirm a late commit without another exchange (reconnect %s)',
+	async (reconnect) => {
+		const t = await platform()
+		if (reconnect) expect((await t.connect(t.teamOwner)).status).toBe(200)
+		const attemptId = crypto.randomUUID()
+		const identity = {
+			actorId: t.teamOwner.mcpUser.userId,
+			orgId: t.teamId,
+			name: t.selected.provider,
+			platformAppSlug: t.app.slug,
+			attemptId,
+		}
+		const check = (changes: Partial<typeof identity> = {}) =>
+			readBrowserCompletion(t.db, { ...identity, ...changes }).then(
+				(r) => r.saved,
+			)
+		const started = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		duringExchange(t, () => {
+			started.resolve()
+			return release.promise
+		})
+		const pending = t.connect(t.teamOwner, {
+			platformCode: { ...t.grant, attemptId },
+		})
+		await started.promise
+		try {
+			expect(await check()).toBe(false)
+		} finally {
+			release.resolve()
+		}
+		expect((await pending).status).toBe(200)
+		expect(await check()).toBe(true)
+		expect(await check({ actorId: t.teamMember.mcpUser.userId })).toBe(false)
+		expect(await check({ orgId: t.memberPersonal.request.org.id })).toBe(false)
+		expect(await check({ name: 'other' })).toBe(false)
+		expect(await check({ platformAppSlug: 'other' })).toBe(false)
+		expect(await check({ attemptId: crypto.randomUUID() })).toBe(false)
+		const rows = t.sqlite
+			.prepare('SELECT * FROM oauth_authorization_code_claims')
+			.all()
+		expect(rows).toHaveLength(1)
+		expect(JSON.stringify(rows)).not.toMatch(
+			/calendar|test-team|sample-code|new-token|secret|fixture/,
+		)
+		expect(JSON.stringify(rows)).not.toContain(attemptId)
+		expect(t.fetchMock).toHaveBeenCalledTimes(reconnect ? 2 : 1)
+		t.sqlite.exec(
+			"UPDATE oauth_authorization_code_claims SET expires_at='2001-01-01'",
+		)
+		expect(await check()).toBe(false)
+	},
+)
+
+async function exactReconnect() {
+	const t = await platform('published')
+	await upsertPlatformOauthApp({
+		db: t.db,
+		env: t.env,
+		app: { ...t.app, tokenOptions: { requireExactScopes: true } },
+	})
+	const first = await t.connect(t.teamOwner)
+	expect(first.status).toBe(200)
+	expect(first.data).not.toHaveProperty('reviewPreviousGrant', true)
+	const attemptId = crypto.randomUUID()
+	const reconnect = () =>
+		t.connect(t.teamOwner, {
+			platformCode: { ...t.grant, attemptId },
+		})
+	const check = () =>
+		readBrowserCompletion(t.db, {
+			actorId: t.teamOwner.mcpUser.userId,
+			orgId: t.teamId,
+			name: t.selected.provider,
+			platformAppSlug: t.app.slug,
+			attemptId,
+		})
+	const replacements = async () => {
+		const { results } = await t.env.AUDIT_DB.prepare(
+			"SELECT details_json FROM org_audit_events WHERE action='credential.value_replaced' AND org_id=?",
+		)
+			.bind(t.teamId)
+			.all<{ details_json: string }>()
+		return results.map(
+			({ details_json }) => JSON.parse(details_json) as unknown,
+		)
+	}
+	return { ...t, reconnect, check, replacements }
+}
+
+const repeatedGrantFields = [
+	['scope', '"scope":"events.read events.write"'],
+	['escaped scope', '"sc\\u006fpe":"events.write"'],
+	['identical scope', '"scope":"events.read"'],
+	['access token', '"access_token":"another-access"'],
+	['refresh token', '"refresh_token":"another-refresh"'],
+] as const
+
+// Use the wire representation. Serializing an object would erase the duplicate.
+function repeatedGrant(field: string) {
+	return new Response(
+		`{${field},"access_token":"private-access","refresh_token":"private-refresh","scope":"events.read"}`,
+		{ headers: { 'Content-Type': 'application/json' } },
+	)
+}
+
+test.each(repeatedGrantFields)(
+	'an exact callback refuses a repeated %s field',
+	async (_, field) => {
+		const t = await exactReconnect()
+		const before = t.snapshot()
+		t.fetchMock.mockResolvedValueOnce(repeatedGrant(field))
+		const saved = await t.reconnect()
+		expect(saved.status).toBe(400)
+		expect(saved.data).toMatchObject({
+			error: expect.stringContaining('exactly'),
+		})
+		expect(JSON.stringify(saved.data)).not.toMatch(/private-|another-/)
+		expect(t.snapshot()).toEqual(before)
+		expect(await t.check()).toEqual({
+			saved: false,
+			reviewPreviousGrant: false,
+		})
+		expect(await t.replacements()).toEqual([])
+	},
+)
+
+async function expectRefusedRenewal(response: Response) {
+	const t = await exactReconnect()
+	const before = t.snapshot()[0]!
+	t.fetchMock.mockResolvedValueOnce(response)
+	await expect(
+		refreshIntegrationTokens({
+			env: t.env,
+			userId: t.teamOwner.request.org.id,
+			name: t.selected.provider,
+		}),
+	).rejects.toThrow(/exactly/)
+	expect(t.snapshot()[0]).toMatchObject({
+		access_token_encrypted: before.access_token_encrypted,
+		refresh_token_encrypted: before.refresh_token_encrypted,
+		granted_scopes_json: before.granted_scopes_json,
+		granted_scopes_checked_at: before.granted_scopes_checked_at,
+		oauth_grant_version: before.oauth_grant_version,
+		token_refresh_lease_id: null,
+		refresh_rotation_uncertain: 1,
+		auth_failed_reason: 'provider_rejected',
+	})
+	expect(JSON.stringify(t.snapshot())).not.toMatch(/private-|another-/)
+}
+
+test.each(repeatedGrantFields)(
+	'an exact renewal refuses a repeated %s field',
+	async (_, field) => expectRefusedRenewal(repeatedGrant(field)),
+)
+
+test('an interrupted exact renewal response keeps the previous grant and records uncertainty', async () => {
+	const interrupted = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.error(new Error('Interrupted token response'))
+		},
+	})
+	await expectRefusedRenewal(new Response(interrupted))
+})
+
+test('a reconnect without a new refresh token hands off cleanup of a refused rotation', async () => {
+	const t = await exactReconnect()
+	const previous = await t.target()
+	t.fetchMock.mockResolvedValueOnce(
+		Response.json({
+			access_token: 'discarded-access',
+			refresh_token: 'discarded-refresh',
+			scope: 'events.read events.write',
+		}),
+	)
+	await expect(
+		refreshIntegrationTokens({
+			env: t.env,
+			userId: t.teamOwner.request.org.id,
+			name: t.selected.provider,
+		}),
+	).rejects.toThrow(/exactly/)
+	expect(t.snapshot()[0]).toMatchObject({ refresh_rotation_uncertain: 1 })
+	duringExchange(t, async () => {})
+	const saved = await t.reconnect()
+	expect(saved.data).toMatchObject({
+		ok: true,
+		reviewPreviousGrant: true,
+		refreshTokenSaved: false,
+	})
+	expect(t.snapshot()[0]).toMatchObject({
+		refresh_rotation_uncertain: 0,
+		refresh_token_encrypted: null,
+		auth_failed_at: null,
+	})
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+	const audits = await t.replacements()
+	expect(audits).toEqual([
+		expect.objectContaining({
+			fields: ['value'],
+			previousGrantVersion: previous!.grantVersion,
+			previousGrantRevocation: 'unconfirmed',
+		}),
+	])
+	expect(JSON.stringify([saved.data, audits])).not.toMatch(
+		/provider-refresh|discarded-|new-token|test-shared-secret/,
+	)
+	// A clean subsequent replacement leaves the original reminder on its own event.
+	expect((await t.connect(t.teamOwner)).data).not.toHaveProperty(
+		'reviewPreviousGrant',
+		true,
+	)
+	expect(
+		(await t.replacements()).filter((r) =>
+			Object.hasOwn(r as object, 'previousGrantRevocation'),
+		),
+	).toHaveLength(1)
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+})
+
+test.each([
+	'refresh_rotation_uncertain=1',
+	"token_refresh_lease_id='active'",
+	"pending_source_id='pending'",
+	'refresh_rotation_uncertain=0',
+])(
+	'the exact reconnect uses the state at commit when %s during exchange',
+	async (change) => {
+		const t = await exactReconnect()
+		duringExchange(t, async () =>
+			t.sqlite.exec(`UPDATE user_integrations SET ${change}`),
+		)
+		const saved = await t.reconnect()
+		const review = change !== 'refresh_rotation_uncertain=0'
+		expect(saved.status).toBe(200)
+		expect(await t.check()).toEqual({
+			saved: true,
+			reviewPreviousGrant: review,
+		})
+		const audits = await t.replacements()
+		expect(audits).toHaveLength(1)
+		if (review)
+			expect(audits[0]).toHaveProperty('previousGrantRevocation', 'unconfirmed')
+		else expect(audits[0]).not.toHaveProperty('previousGrantRevocation')
+	},
+)
+
+test('a lost reconnect acknowledgement preserves the reminder through audit delivery and receipt expiry', async () => {
+	const t = await exactReconnect()
+	t.sqlite.exec('UPDATE user_integrations SET refresh_rotation_uncertain=1')
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		await batch(statements)
+		throw new Error('batch response unavailable')
+	})
+	await expect(t.reconnect()).rejects.toThrow('batch response unavailable')
+	expect(await t.check()).toEqual({ saved: true, reviewPreviousGrant: true })
+	expect(await t.replacements()).toEqual([])
+	await expect(drainOrgAuditOutbox({ env: t.env })).resolves.toMatchObject({
+		delivered: 1,
+		remaining: 0,
+	})
+	t.sqlite.exec(
+		"UPDATE oauth_authorization_code_claims SET expires_at='2001-01-01'",
+	)
+	expect(await t.check()).toEqual({ saved: false, reviewPreviousGrant: false })
+	expect(await t.replacements()).toEqual([
+		expect.objectContaining({ previousGrantRevocation: 'unconfirmed' }),
+	])
+})
+
+test('a stale reconnect cannot enqueue a reminder for a different grant', async () => {
+	const t = await exactReconnect()
+	t.sqlite.exec('UPDATE user_integrations SET refresh_rotation_uncertain=1')
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		t.sqlite.exec(
+			'UPDATE user_integrations SET oauth_grant_version=oauth_grant_version+1',
+		)
+		return batch(statements)
+	})
+	expect((await t.reconnect()).status).toBe(409)
+	expect(t.snapshot()[0]).toMatchObject({ refresh_rotation_uncertain: 1 })
+	expect(await t.check()).toEqual({ saved: false, reviewPreviousGrant: false })
+	expect(await t.replacements()).toEqual([])
+	expect(t.sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual([])
+})
+
+test.each(['org_audit_outbox', 'oauth_authorization_code_claims'])(
+	'a failed insert into %s preserves the previous grant without a receipt or reminder',
+	async (table) => {
+		const t = await exactReconnect()
+		t.sqlite.exec(`UPDATE user_integrations SET refresh_rotation_uncertain=1;
+		CREATE TRIGGER stop_cleanup BEFORE INSERT ON ${table}
+		BEGIN SELECT RAISE(ABORT,'insert unavailable'); END;`)
+		const before = t.snapshot()
+		await expect(t.reconnect()).rejects.toThrow('insert unavailable')
+		expect(t.snapshot()).toEqual(before)
+		expect(await t.check()).toEqual({
+			saved: false,
+			reviewPreviousGrant: false,
+		})
+		expect(await t.replacements()).toEqual([])
+		expect(t.sqlite.prepare('SELECT id FROM org_audit_outbox').all()).toEqual(
+			[],
+		)
+	},
+)
+
+test('a rejected save cannot leave a successful browser receipt', async () => {
+	const t = await platform()
+	duringExchange(t, t.saveApp)
+	const saved = await t.connect(t.teamOwner, {
+		platformCode: { ...t.grant, attemptId: crypto.randomUUID() },
+	})
+	expect(saved.status).toBe(409)
+	expect(t.snapshot()).toEqual([])
+	expect(
+		t.sqlite.prepare('SELECT * FROM oauth_authorization_code_claims').all(),
+	).toEqual([])
+})
+
+test('a preview rejects a different app at the selected name before exchanging a code', async () => {
+	const { db, env, app, connect, teamOwner, grant, snapshot, fetchMock } =
+		await platform()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const before = snapshot()
+	await upsertPlatformOauthApp({
+		db,
+		env,
+		app: { ...app, slug: 'another-app', clientSecret: 'other-fixture' },
+	})
+	const attempt = await connect(teamOwner, {
+		platformCode: grant,
+		platformAppSlug: 'another-app',
+	})
+	expect(attempt.status).toBe(409)
+	expect(attempt.data).toMatchObject({
+		ok: false,
+		error: expect.stringMatching(/another name/),
+	})
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(snapshot()).toEqual(before)
+})
+
+test('a preview accepts only a fresh code for the registered client and redirect', async () => {
+	const { teamOwner, exchange, connect, fetchMock, grant, snapshot } =
+		await platform()
+	const tokenPayload = { access_token: 'fixture' }
+	expect((await exchange(teamOwner)).status).toBe(409)
+	expect((await connect(teamOwner, { tokenPayload })).status).toBe(409)
+	for (const fields of [
+		{ platformCode: grant, provider: '!!!' },
+		{ platformCode: grant, provider: '.._' },
+		{ platformCode: grant, tokenPayload },
+		{ platformCode: grant, clientSecret: 'untrusted' },
+		{ platformCode: grant, clientId: 'other' },
+		{
+			platformCode: {
+				...grant,
+				redirectUri: 'https://different.example.com/connect/oauth',
+			},
+		},
+		{ platformCode: { ...grant, verifier: undefined } },
+		{ platformCode: grant, scopes: ['other'] },
+	]) {
+		expect((await connect(teamOwner, fields)).status).toBe(400)
+	}
+	expect(fetchMock).not.toHaveBeenCalled()
+	expect(snapshot()).toEqual([])
+})
+
+test('a public built-in follows the operator PKCE setting and its flow default', async () => {
+	const { app, db, env, grant, connect, teamOwner, fetchMock } =
+		await platform('published')
+	const configure = (usePkce: boolean | null) =>
+		upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...app, flow: 'pkce', clientSecret: null, usePkce },
+		})
+	const fields = { platformCode: { ...grant, verifier: undefined } }
+	await configure(null)
+	expect((await connect(teamOwner, fields)).status).toBe(400)
+	expect(fetchMock).not.toHaveBeenCalled()
+	await configure(false)
+	expect((await connect(teamOwner, fields)).status).toBe(200)
+	const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body))
+	expect(sent.has('code_verifier')).toBe(false)
+	expect(sent.has('client_secret')).toBe(false)
+})
+
+test('a published registration also checks workspace permission on older browser requests', async () => {
+	const {
+		turnOffCreation,
+		member,
+		exchange,
+		connect,
+		teamOwner,
+		fetchMock,
+		snapshot,
+	} = await platform('published')
+	const payload = { tokenPayload: { access_token: 'legacy-token' } }
+	await turnOffCreation()
+	await expectDenied(exchange(member()), 'integration:create')
+	await expectDenied(connect(member(), payload), 'integration:create')
+	expect((await connect(teamOwner, payload)).status).toBe(200)
+	const before = snapshot()
+	await expectDenied(exchange(member()), 'integration:write')
+	await expectDenied(connect(member(), payload), 'integration:write')
+	expect(snapshot()).toEqual(before)
+	expect(fetchMock).not.toHaveBeenCalled()
+})
+
+test('a renewed preview during exchange rejects the old response without touching the grant', async () => {
+	const { teamOwner, connect, fetchMock, saveApp, snapshot } = await platform()
+	expect((await connect(teamOwner)).status).toBe(200)
+	const before = snapshot()
+	fetchMock.mockImplementationOnce(async () => {
+		await saveApp()
+		return Response.json({ access_token: 'stale-token', scope: 'events.read' })
+	})
+	const saved = await connect(teamOwner)
+	expect(saved.status).toBe(409)
+	expect(saved.data).toMatchObject({ ok: false })
+	expect(snapshot()).toEqual(before)
+	expect((await connect(teamOwner)).status).toBe(200)
+})
+
+test('a member authorized to create cannot replace a grant created during the provider exchange', async () => {
+	const { member, teamOwner, connect, fetchMock, target } = await platform()
+	fetchMock.mockImplementationOnce(async () => {
+		expect((await connect(teamOwner)).status).toBe(200)
+		return Response.json({ access_token: 'out-of-date', scope: 'events.read' })
+	})
+	expect((await connect(member())).status).toBe(409)
+	expect((await target())?.grantVersion).toBe(1)
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+test.each(['before poll', 'during exchange'])(
+	'website device sign-in checks creation access withdrawn %s',
+	async (when) => {
+		const t = await platform('published')
+		const {
+			member,
+			otherMember,
+			setCreation,
+			env,
+			selected,
+			fetchMock,
+			snapshot,
+		} = t
+		const start = (user: WebsiteUser) =>
+			startAccountDeviceConnect({ env, user, fields: selected })
+		const started = await start(member())
+		if (!('sessionId' in started.data)) throw Error('Session not started')
+		const sessionId = started.data.sessionId
+		if (when === 'during exchange') duringExchange(t, t.turnOffCreation)
+		else await setCreation(false)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		await expectDenied(
+			pollAccountDeviceConnect({ env, user: member(), fields: { sessionId } }),
+			'integration:create',
+		)
+		expect(snapshot()).toEqual([])
+		await expectDenied(start(member()), 'integration:create')
+		await setCreation(true)
+		const approved = await pollAccountDeviceConnect({
+			env,
+			user: member(),
+			fields: { sessionId },
+		})
+		expect(approved.data).toMatchObject({ ok: true, status: 'approved' })
+		await expectDenied(start(otherMember), 'integration:write')
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+	},
+)
+
+test.each(['before poll', 'during exchange'])(
+	'MCP device sign-in checks creation access withdrawn %s',
+	async (when) => {
+		const t = await platform('published')
+		const { member, setCreation, env, selected, fetchMock, snapshot } = t
+		const ctx = () => {
+			const user = member()
+			return {
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.local',
+					user: user.mcpUser,
+					orgBinding: { org: user.request.org, role: 'member' },
+				}),
+			}
+		}
+		const { sessionId } = await integrationDeviceConnectStartCapability.handler(
+			selected,
+			ctx(),
+		)
+		const poll = () =>
+			integrationDeviceConnectPollCapability.handler({ sessionId }, ctx())
+		if (when === 'during exchange') duringExchange(t, t.turnOffCreation)
+		else await setCreation(false)
+		await expect(poll()).rejects.toThrow(AuthorizationError)
+		expect(snapshot()).toEqual([])
+		await setCreation(true)
+		await expect(poll()).resolves.toMatchObject({
+			ok: true,
+			status: 'approved',
+		})
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+	},
+)

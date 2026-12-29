@@ -81,9 +81,10 @@ export async function registerMcpTasks(input: {
 	const envelope = (input.parsedBody as { params?: { _meta?: unknown } } | null)
 		?.params?._meta
 	const wantsTask = method === 'tools/call' && declaresTasks(envelope)
+	const isTaskRequest = method?.startsWith('tasks/') === true
 	if (
 		!input.grant ||
-		!(method === 'server/discover' || wantsTask || method?.startsWith('tasks/'))
+		!(method === 'server/discover' || wantsTask || isTaskRequest)
 	)
 		return
 	const db = input.env.APP_DB
@@ -112,11 +113,6 @@ export async function registerMcpTasks(input: {
 	async function flagOrgId() {
 		if (!callerContext.orgRouting) return boundOrgId
 		const params = (input.parsedBody as { params?: unknown } | null)?.params
-		if (method?.startsWith('tasks/')) {
-			const task = z.object({ taskId: z.string() }).safeParse(params)
-			const orgId = task.success && (await authorizedOrgId(task.data.taskId))
-			return orgId || boundOrgId
-		}
 		const call = z
 			.object({
 				arguments: z.object({
@@ -141,6 +137,10 @@ export async function registerMcpTasks(input: {
 		}
 	}
 	// Primary reads, so a global disable or an opt-out applies at once.
+	// Already-issued tasks remain pollable/cancellable after a personal opt-out
+	// or workspace override removal so clients still receive terminal results
+	// (such as an opt-out confirmation), while a global disable blocks all task
+	// methods per ADR 0005.
 	const selected = await runOnD1Primary(async () => {
 		const user = await db
 			.prepare(
@@ -149,6 +149,13 @@ export async function registerMcpTasks(input: {
 			.bind(grant.userId)
 			.first<{ id: number }>()
 		if (!user) return false
+		if (isTaskRequest) {
+			const globalRow = await db
+				.prepare(`SELECT enabled FROM feature_flags WHERE key = ?`)
+				.bind(flag)
+				.first<{ enabled: number }>()
+			return globalRow?.enabled !== 0
+		}
 		const orgId = await flagOrgId()
 		return isFeatureEnabled(db, flag, user.id, orgId ? { orgId } : null)
 	}).catch((error: unknown) => {
@@ -157,9 +164,11 @@ export async function registerMcpTasks(input: {
 	})
 	if (!selected) return
 
-	input.server.server.registerCapabilities({
-		extensions: { [mcpTasksExtensionId]: {} },
-	})
+	if (!isTaskRequest) {
+		input.server.server.registerCapabilities({
+			extensions: { [mcpTasksExtensionId]: {} },
+		})
+	}
 	if (wantsTask) recordTasksEvent(input.env, 'declared')
 	const grantExists = () =>
 		oauthGrantExists(input.env, grant.userId, grant.grantId)

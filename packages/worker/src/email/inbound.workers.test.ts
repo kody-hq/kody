@@ -9,12 +9,12 @@ import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 import { ensureDefaultEmailInbox } from './default-inbox.ts'
 import { createUserInboundDeliveryAuthority } from './inbound-delivery-authority.ts'
 import { buildInboundDelivery } from './inbound-delivery.ts'
+import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { handleInboundEmail } from './inbound.ts'
 import { mailboxRpc } from './mailbox-client.ts'
 import {
 	getEmailMessageWithAttachmentsById,
 	loadEmailAttachmentContent,
-	RetryableInboundStorageError,
 } from './service.ts'
 import { listSystemEmailMessages } from './system-email-graph-store.ts'
 import {
@@ -258,6 +258,7 @@ test('preclaim USER rejection audit is bounded in Mailbox without D1 graph rows'
 }, 30_000)
 
 test('USER inbound R2 failure retries idempotently without a second quota charge', async () => {
+	silenceIncidentalRuntimeWarnings(['inbound-email-storage-deferred'])
 	const { userId, address } = await seedAccount('inbound-r2')
 	const input = {
 		address,
@@ -278,7 +279,10 @@ test('USER inbound R2 failure retries idempotently without a second quota charge
 	const first = inboundMessage(input)
 	await expect(
 		handleInboundEmail(first, inboundEnv({ EMAIL_BLOBS: failingBlobs })),
-	).rejects.toBeInstanceOf(RetryableInboundStorageError)
+	).rejects.toMatchObject({
+		name: 'FirstInboundStorageDeferralError',
+		message: expect.stringContaining('simulated R2 outage'),
+	})
 	expect(first.rejectedReason).toBeNull()
 	expect(await readDailyReceives(userId)).toMatchObject({
 		outcome: 'ready',

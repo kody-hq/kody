@@ -81,9 +81,7 @@ export function renderAccountEmailDestinationsPanel(
 								<Badge>Account email</Badge>
 							) : null}
 							{destination.isDefault ? <Badge>Default</Badge> : null}
-							{destination.verified ? (
-								<Badge tone="accent">Verified</Badge>
-							) : (
+							{destination.verified ? null : (
 								<Badge tone="warning">Unverified</Badge>
 							)}
 						</div>
@@ -102,10 +100,10 @@ export function renderAccountEmailDestinationsPanel(
 										onSetDefault(destination.id)
 									}}
 									variant="primary"
+									pending={pendingId === destination.id && isSending}
+									pendingLabel="Saving…"
 								>
-									{pendingId === destination.id && isSending
-										? 'Saving…'
-										: 'Set as default'}
+									Set as default
 								</Button>
 							) : null}
 							{!destination.verified && destination.kind === 'additional' ? (
@@ -116,10 +114,10 @@ export function renderAccountEmailDestinationsPanel(
 										onResend(destination.id)
 									}}
 									variant="secondary"
+									pending={pendingId === destination.id && isSending}
+									pendingLabel="Sending…"
 								>
-									{pendingId === destination.id && isSending
-										? 'Sending…'
-										: 'Resend verification'}
+									Resend verification
 								</Button>
 							) : null}
 							{destination.canRemove ? (
@@ -130,10 +128,10 @@ export function renderAccountEmailDestinationsPanel(
 										onRemove(destination.id)
 									}}
 									variant="secondary"
+									pending={pendingId === destination.id && isSending}
+									pendingLabel="Removing…"
 								>
-									{pendingId === destination.id && isSending
-										? 'Removing…'
-										: 'Remove'}
+									Remove
 								</Button>
 							) : null}
 						</div>
@@ -176,10 +174,10 @@ export function renderAccountEmailDestinationsPanel(
 						variant="primary"
 						mobileFullWidth
 						css={{ justifySelf: 'start' }}
+						pending={isSending && pendingId === null}
+						pendingLabel="Sending…"
 					>
-						{isSending && pendingId === null
-							? 'Sending…'
-							: 'Send verification link'}
+						Send verification link
 					</Button>
 				</form>
 			) : (

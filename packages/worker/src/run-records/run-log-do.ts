@@ -373,7 +373,7 @@ export type PackageInvocationClaimResult =
 	| { outcome: 'existing'; record: PackageInvocationLedgerRecord }
 
 type ListRunsInput = {
-	omitChildRuns?: boolean
+	includeChildRuns?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null
@@ -3589,7 +3589,7 @@ class RunLogBase extends DurableObject<Env> {
 	 *
 	 * Only job_id is used: other surfaces do not all have an equally strong,
 	 * immutable identity, so name-based auto-triage would risk hiding unrelated
-	 * failures. The per-user count cap bounds this single UPDATE to 2,000 rows.
+	 * failures. The per-user count cap bounds these UPDATEs to 2,000 rows.
 	 */
 	private maybeAutoResolvePriorJobErrors(input: {
 		previousStatus: RunStatus | null
@@ -3606,25 +3606,40 @@ class RunLogBase extends DurableObject<Env> {
 		if (!jobId) return
 		const triagedAt =
 			input.run.finishedAt ?? input.run.updatedAt ?? new Date().toISOString()
-		this.sql.exec(
-			`UPDATE runs
+		const resolve = `UPDATE runs
 			SET error_triage = 'resolved',
 				triage_note = 'auto-resolved: later success of the same job',
 				triaged_at = ?,
 				triaged_by = 'system:auto-resolve',
 				updated_at = ?
 			WHERE status = 'error'
-				AND error_triage IS NULL
+				AND error_triage IS NULL`
+		const resolved = this.sql
+			.exec<{ id: string }>(
+				`${resolve}
 				AND surface = 'job'
 				AND job_id = ?
 				AND id != ?
-				AND COALESCE(finished_at, updated_at) < ?`,
-			triagedAt,
-			input.run.updatedAt,
-			jobId,
-			input.run.id,
-			triagedAt,
-		)
+				AND COALESCE(finished_at, updated_at) < ?
+			RETURNING id`,
+				triagedAt,
+				input.run.updatedAt,
+				jobId,
+				input.run.id,
+				triagedAt,
+			)
+			.toArray()
+		// Context child records carry no job_id. Left open, they would outlast
+		// their handled parent under the retention cap.
+		for (const chunk of chunkArray(resolved, maxD1BoundParameters - 2)) {
+			this.sql.exec(
+				`${resolve}
+				AND parent_run_id IN (${chunk.map(() => '?').join(', ')})`,
+				triagedAt,
+				input.run.updatedAt,
+				...chunk.map((row) => row.id),
+			)
+		}
 	}
 
 	async finishRun(input: {
@@ -5054,7 +5069,7 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
 		const clauses: Array<string> = ['1 = 1']
 		const params: Array<SqlStorageValue> = []
-		if (input.omitChildRuns) clauses.push('r.parent_run_id IS NULL')
+		if (!input.includeChildRuns) clauses.push('r.parent_run_id IS NULL')
 		if (input.surface) {
 			clauses.push('r.surface = ?')
 			params.push(input.surface)
@@ -5337,10 +5352,10 @@ class RunLogBase extends DurableObject<Env> {
 
 	async summarize(input: {
 		since: string
-		omitChildRuns?: boolean
+		includeChildRuns?: boolean
 	}): Promise<RunRecordSummary> {
 		const since = input.since
-		const cacheKey = `${this.summarizeCacheKey(since)}:${input.omitChildRuns === true}`
+		const cacheKey = `${this.summarizeCacheKey(since)}:${input.includeChildRuns === true}`
 		if (this.summarizeMemo?.cacheKey === cacheKey) {
 			return { ...this.summarizeMemo.summary, since }
 		}
@@ -5365,7 +5380,7 @@ class RunLogBase extends DurableObject<Env> {
 				SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
 			FROM runs
 			WHERE started_at >= ?
-				${input.omitChildRuns ? 'AND parent_run_id IS NULL' : ''}
+				${input.includeChildRuns ? '' : 'AND parent_run_id IS NULL'}
 			GROUP BY surface
 			ORDER BY surface ASC`,
 				since,
@@ -6402,7 +6417,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	}>
 	summarize: (input: {
 		since: string
-		omitChildRuns?: boolean
+		includeChildRuns?: boolean
 	}) => Promise<RunRecordSummary>
 	listStorageIds: () => Promise<Array<string>>
 	exportRuns: (input: ExportRunsInput) => Promise<ExportRunsResult>

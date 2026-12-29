@@ -11,6 +11,7 @@ import {
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
+import { canGrantOrgPermission } from '#mcp/capabilities/access/shared.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type {
@@ -39,10 +40,20 @@ import {
 	filterChatGrants,
 } from '#worker/orgs/chat-grant-targets.ts'
 import { chatEnabled } from '#worker/chat/feature.ts'
-import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
+import {
+	listOrgGrantsForView,
+	type ListedOrgGrant,
+} from '#worker/orgs/org-grants-view.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
-import { countOrgMembers, grantRevokeAllowed } from './org-grants.ts'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
+import { isGrantablePermission } from '@kody-internal/shared/grant-presets.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
+import {
+	countOrgMembers,
+	grantRevokeAllowed,
+	loadGrantRevokeTargets,
+} from './org-grants.ts'
 
 const maxPackageOptions = 200
 const maxCredentialOptions = 200
@@ -155,6 +166,19 @@ async function loadAccessTeam(db: D1Database, orgId: string, teamId: string) {
 }
 
 /**
+ * The credentials that a subject's direct grants name, read in one round trip
+ * for their revoke checks. Reads nothing when no direct grant names one.
+ */
+async function loadDirectRevokeTargets(
+	input: { env: Env; user: AuthenticatedAppUser },
+	directGrants: ReadonlyArray<ListedOrgGrant>,
+) {
+	return directGrants.some((grant) => grant.resourceType === 'credential')
+		? await loadGrantRevokeTargets(input.env, input.user, directGrants)
+		: undefined
+}
+
+/**
  * One subject's access in this organization: for a person, grants made to
  * them directly, through a team, or to everyone in the organization; for a
  * team, its own grants plus what everyone in the organization has; for the
@@ -192,9 +216,8 @@ export async function loadOrgSubjectAccessData(input: {
 		}),
 		team ? 0 : countOrgMembers(db, input.org.id),
 	])
-	const grants: Array<OrgSubjectAccessGrant> = []
-	for (const grant of allGrants) {
-		const via = team
+	const viaFor = (grant: ListedOrgGrant) =>
+		team
 			? grant.subjectType === 'team' && grant.subjectId === team.id
 				? 'direct'
 				: grant.subjectType === 'org'
@@ -203,13 +226,25 @@ export async function loadOrgSubjectAccessData(input: {
 			: grant.subjectType === 'org'
 				? 'direct'
 				: null
+	const revokeTargets = await loadDirectRevokeTargets(
+		input,
+		canManage ? allGrants.filter((grant) => viaFor(grant) === 'direct') : [],
+	)
+	const grants: Array<OrgSubjectAccessGrant> = []
+	for (const grant of allGrants) {
+		const via = viaFor(grant)
 		if (!via) continue
 		grants.push({
 			...grant,
 			via,
 			canRevoke:
 				via === 'direct' && canManage
-					? await grantRevokeAllowed(input.env, input.user, grant)
+					? await grantRevokeAllowed(
+							input.env,
+							input.user,
+							grant,
+							revokeTargets,
+						)
 					: false,
 		})
 	}
@@ -255,23 +290,33 @@ async function loadPersonAccess(input: {
 			request: input.user.request,
 		}),
 	])
+	const viaFor = (grant: ListedOrgGrant) =>
+		grant.subjectType === 'user' && grant.subjectId === subject.userId
+			? 'direct'
+			: grant.subjectType === 'team' && teamIds.has(grant.subjectId)
+				? 'team'
+				: grant.subjectType === 'org' && subject.role
+					? 'everyone'
+					: null
+	const revokeTargets = await loadDirectRevokeTargets(
+		input,
+		canManage ? allGrants.filter((grant) => viaFor(grant) === 'direct') : [],
+	)
 	const grants: Array<OrgSubjectAccessGrant> = []
 	for (const grant of allGrants) {
-		const via =
-			grant.subjectType === 'user' && grant.subjectId === subject.userId
-				? 'direct'
-				: grant.subjectType === 'team' && teamIds.has(grant.subjectId)
-					? 'team'
-					: grant.subjectType === 'org' && subject.role
-						? 'everyone'
-						: null
+		const via = viaFor(grant)
 		if (!via) continue
 		grants.push({
 			...grant,
 			via,
 			canRevoke:
 				via === 'direct' && canManage
-					? await grantRevokeAllowed(input.env, input.user, grant)
+					? await grantRevokeAllowed(
+							input.env,
+							input.user,
+							grant,
+							revokeTargets,
+						)
 					: false,
 		})
 	}
@@ -319,6 +364,26 @@ export async function loadOrgSubjectGrantOptions(input: {
 	if (!target.ok) return null
 	const direct = await listGrants({ db, orgId: input.org.id, ...target })
 	return loadGrantOptions(input, direct)
+}
+
+export async function loadPendingInviteGrantOptions(input: AccessViewer) {
+	const [resources, access, canUseChat] = await Promise.all([
+		loadGrantOptions(input, []),
+		computeEffectivePermissions({
+			env: input.env,
+			request: input.user.request,
+		}),
+		chatEnabled(input.env.APP_DB, input.user.request),
+	])
+	return {
+		...resources,
+		orgPermissions: orgPermissions.filter(
+			(permission) =>
+				isGrantablePermission('org', permission) &&
+				canGrantOrgPermission(access, permission) &&
+				(canUseChat || !isChatPermission(permission)),
+		),
+	}
 }
 
 /** Resources in this organization the viewer may share. */

@@ -345,6 +345,22 @@ export function createCredentialRuntime(
 	)
 }
 
+/** Adds `app: true` to every storage call when the app's own bucket is asked for. */
+function appScopedStorageBridge(runtimeBridge: SettledBridge, app: boolean) {
+	if (!app) return runtimeBridge
+	return new Proxy(runtimeBridge, {
+		get(target, name) {
+			const method = Reflect.get(target, name) as unknown
+			if (typeof method !== 'function') return method
+			return (input: unknown) =>
+				(method as (input: unknown) => unknown).call(target, {
+					...(input as object),
+					app: true,
+				})
+		},
+	})
+}
+
 export function createRuntime(
 	runtimeBridge: SettledBridge,
 	packageContext: PackageContext | null,
@@ -379,7 +395,12 @@ export function createRuntime(
 			createPackageSecretsProxy(runtimeBridge),
 		__kodyPackageStorage: (
 			storagePackageId: string,
-			storageOptions: { readOnly?: boolean } = {},
+			storageOptions: { readOnly?: boolean; app?: boolean } = {},
+			// `app`: the serving app's private bucket; the host picks the app.
+			storageBridge = appScopedStorageBridge(
+				runtimeBridge,
+				storageOptions.app === true,
+			),
 		) =>
 			storageOptions.readOnly === true
 				? {
@@ -387,20 +408,20 @@ export function createRuntime(
 						readOnly: true,
 						get: async (key: unknown) =>
 							(
-								(await runtimeBridge.packageStorageGet({
+								(await storageBridge.packageStorageGet({
 									packageId: storagePackageId,
 									key,
 									readOnly: true,
 								})) as { value: unknown }
 							).value,
 						list: async (options: Options = {}) =>
-							await runtimeBridge.packageStorageList({
+							await storageBridge.packageStorageList({
 								...options,
 								packageId: storagePackageId,
 								readOnly: true,
 							}),
 						sql: async (query: unknown, params: unknown = []) =>
-							await runtimeBridge.packageStorageSql({
+							await storageBridge.packageStorageSql({
 								packageId: storagePackageId,
 								query,
 								params,
@@ -412,41 +433,41 @@ export function createRuntime(
 						id: 'package:' + encodeURIComponent(storagePackageId),
 						get: async (key: unknown) =>
 							(
-								(await runtimeBridge.packageStorageGet({
+								(await storageBridge.packageStorageGet({
 									packageId: storagePackageId,
 									key,
 								})) as { value: unknown }
 							).value,
 						list: async (options: Options = {}) =>
-							await runtimeBridge.packageStorageList({
+							await storageBridge.packageStorageList({
 								...options,
 								packageId: storagePackageId,
 							}),
 						sql: async (query: unknown, params: unknown = []) =>
-							await runtimeBridge.packageStorageSql({
+							await storageBridge.packageStorageSql({
 								packageId: storagePackageId,
 								query,
 								params,
 								writable: true,
 							}),
 						sqlBatch: async (statements: unknown) =>
-							await runtimeBridge.packageStorageSqlBatch({
+							await storageBridge.packageStorageSqlBatch({
 								packageId: storagePackageId,
 								statements,
 							}),
 						set: async (key: unknown, value: unknown) =>
-							await runtimeBridge.packageStorageSet({
+							await storageBridge.packageStorageSet({
 								packageId: storagePackageId,
 								key,
 								value,
 							}),
 						delete: async (key: unknown) =>
-							await runtimeBridge.packageStorageDelete({
+							await storageBridge.packageStorageDelete({
 								packageId: storagePackageId,
 								key,
 							}),
 						clear: async () =>
-							await runtimeBridge.packageStorageClear({
+							await storageBridge.packageStorageClear({
 								packageId: storagePackageId,
 							}),
 					},

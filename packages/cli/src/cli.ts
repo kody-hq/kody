@@ -62,6 +62,7 @@ import {
 	assertNodeEngine,
 	localExecuteNodeEngine,
 } from './node-engine.js'
+import { configureDefaultAutoSelectFamilyAttemptTimeout } from './network-error.js'
 import {
 	isPackageCollaboratorAction,
 	packageCollaboratorUsage,
@@ -84,6 +85,7 @@ import {
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { rateLimitOf, type RateLimit } from './rate-limit.js'
 import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
@@ -441,6 +443,7 @@ export async function runCli(
 		isTTY?: boolean
 	} = {},
 ): Promise<number> {
+	configureDefaultAutoSelectFamilyAttemptTimeout()
 	const write = io.stdout ?? writeStdout
 	const writeErr = io.stderr ?? ((text: string) => process.stderr.write(text))
 	// Best-effort: upgrade stale git helper pins (major-only / ephemeral /
@@ -561,7 +564,7 @@ export function argvIncludesJsonFlag(argv: Array<string>): boolean {
 	return argv.includes('--json')
 }
 
-type CliErrorJson = {
+type CliErrorJson = RateLimit & {
 	error: true
 	message: string
 	status?: number
@@ -601,7 +604,7 @@ export function formatCliErrorJson(error: Error): CliErrorJson {
 	if (typeof record.idempotencyKey === 'string') {
 		body.idempotencyKey = record.idempotencyKey
 	}
-	return body
+	return { ...body, ...rateLimitOf(error) }
 }
 
 async function dispatch(
@@ -1688,8 +1691,14 @@ async function dispatch(
 							...(org ? { org } : {}),
 						})))
 					: null
-				const runLocal = async () =>
-					await (
+				const runLocal = async () => {
+					const packageGraphCache =
+						target === 'mock'
+							? null
+							: (
+									await import('./execution-context/package-graph-cache.js')
+								).createPackageGraphCache()
+					return await (
 						await import('./local-execute.js')
 					).runLocalExecute({
 						code: args.code as string,
@@ -1701,19 +1710,16 @@ async function dispatch(
 						apiUrl,
 						target,
 						...(org ? { org } : {}),
-						...(target === 'mock'
-							? {}
-							: {
-									packageGraphCache: (
-										await import('./execution-context/package-graph-cache.js')
-									)
-										.createPackageGraphCache()
-										.slot({
+						...(packageGraphCache
+							? {
+									packageGraphCache: (imports: ReadonlyArray<string>) =>
+										packageGraphCache.slot({
 											apiUrl,
 											requester: org ?? '',
-											code: args.code as string,
+											imports,
 										}),
-								}),
+								}
+							: {}),
 						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
 						...(packageRootForMocks
 							? { packageRoot: packageRootForMocks }
@@ -1723,6 +1729,7 @@ async function dispatch(
 							parsed.values['allow-private-network'] === true,
 						onStatus: (message) => writeErr(`${message}\n`),
 					})
+				}
 				const result = local
 					? await reportLocalRun(localToken!, runLocal)
 					: cloudToken
@@ -2084,7 +2091,7 @@ async function dispatch(
 					...(offline
 						? {}
 						: {
-								runPublishChecks: async (tree) => {
+								runPublishChecks: async (tree, options) => {
 									const [
 										{ formatOpenApiHttpDebugLine },
 										{ parsePackageCheckResult, PublishChecksAuthError },
@@ -2118,6 +2125,9 @@ async function dispatch(
 										return parsePackageCheckResult(
 											await runDurablePackageCheck({
 												tree,
+												...(options?.skipArtifactBuild
+													? { skipArtifactBuild: true }
+													: {}),
 												token,
 												apiUrl: prodApiUrl,
 												...(org ? { org } : {}),
@@ -2688,9 +2698,14 @@ async function dispatch(
 				abortOnInterrupt,
 				followPackageRun,
 				formatPackageRunProgress,
-				PackageRunFailedError,
 				readDispatchedWorkflowId,
+				reconcilePublishRunFailure,
 			} = await import('./package-run.js')
+			let trackedPackageId =
+				typeof publishTarget.package_id === 'string' && publishTarget.package_id
+					? publishTarget.package_id
+					: null
+			let trackedCommit: string | null = null
 			// Publish always runs as a durable workflow: a publish call is
 			// followed to the run's end, so its answer is the final result
 			// (the build-here offer after a compute limit reads it too).
@@ -2700,7 +2715,31 @@ async function dispatch(
 				operationParams,
 			) => {
 				const dispatched = await call(operationId, operationParams)
+				if (
+					operationId === 'packagePublishBuildCreate' &&
+					dispatched &&
+					typeof dispatched === 'object'
+				) {
+					const created = dispatched as {
+						package_id?: unknown
+						commit?: unknown
+					}
+					if (typeof created.package_id === 'string' && created.package_id) {
+						trackedPackageId = created.package_id
+					}
+					if (typeof created.commit === 'string' && created.commit) {
+						trackedCommit = created.commit
+					}
+					return dispatched
+				}
 				if (operationId !== 'packagePublishExternalPush') return dispatched
+				if (
+					!trackedPackageId &&
+					typeof operationParams.package_id === 'string' &&
+					operationParams.package_id
+				) {
+					trackedPackageId = operationParams.package_id
+				}
 				const publishWorkflowId = readDispatchedWorkflowId(dispatched)
 				if (!publishWorkflowId) return dispatched
 				writeErr(
@@ -2720,17 +2759,37 @@ async function dispatch(
 							),
 					})
 				} catch (error) {
-					if (!(error instanceof PackageRunFailedError)) throw error
-					// A run Kody itself failed stores no result: report its
-					// last error.
-					return {
-						status: 'failed',
-						workflow_id: error.workflowId,
-						run_status: error.runStatus,
-						message: error.reason,
-						retryable: error.retryHint !== null,
-						retry_hint: error.retryHint,
-					}
+					const hasAssetChanges = Boolean(
+						operationParams.assets_build_id ||
+						operationParams.assets_manifest_digest,
+					)
+					const reconciled = await reconcilePublishRunFailure({
+						error,
+						workflowId: publishWorkflowId,
+						packageId: trackedPackageId,
+						intendedCommit: trackedCommit,
+						hasAssetChanges,
+						readPackageState: async (packageId) => {
+							const pkg = await call('packageGet', { package_id: packageId })
+							if (!pkg || typeof pkg !== 'object') return null
+							const record = pkg as {
+								published_commit?: unknown
+								serving_commit?: unknown
+							}
+							return {
+								published_commit:
+									typeof record.published_commit === 'string'
+										? record.published_commit
+										: null,
+								serving_commit:
+									typeof record.serving_commit === 'string'
+										? record.serving_commit
+										: null,
+							}
+						},
+					})
+					if (reconciled) return reconciled
+					throw error
 				} finally {
 					interrupt.dispose()
 				}
@@ -2757,6 +2816,17 @@ async function dispatch(
 					: null
 			if (typeof unmappableNotice === 'string' && unmappableNotice) {
 				writeErr(`Notice: ${unmappableNotice}\n`)
+			}
+			const partialFollowUpNotice =
+				result &&
+				typeof result === 'object' &&
+				(result as { partial_follow_up?: unknown }).partial_follow_up ===
+					true &&
+				typeof (result as { message?: unknown }).message === 'string'
+					? (result as { message: string }).message
+					: null
+			if (partialFollowUpNotice) {
+				writeErr(`Notice: ${partialFollowUpNotice}\n`)
 			}
 			const code = publishCliExitCode(result)
 			const deduplication = publishDeduplicationMessage(result)

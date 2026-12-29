@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildMcpOAuthBlockedSignInError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
 
@@ -104,13 +105,59 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 	await expect(missing).rejects.not.toThrow('secret-vendor-prod')
 })
 
+test('a rejected tool sign-in is distinct from discovery, expired access and permission to authorize', () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	const blocked = buildMcpServerStatusView({
+		setting: setting(),
+		snapshot: snapshot({ authorizationPending: true, lastError }),
+		authorizeLink,
+	})
+	expect(blocked).toMatchObject({
+		state: 'authorization_failed',
+		connected: false,
+		toolCount: 1,
+		tools: ['ping'],
+		authUrl: null,
+		error: lastError.message,
+	})
+	const cold = buildMcpServerStatusView({
+		setting: setting({ lastError: lastError.message }),
+		snapshot: snapshot({ state: 'unknown', lastError }),
+		authorizeLink,
+	})
+	expect(cold).toMatchObject({
+		state: 'unknown',
+		connected: false,
+		error: lastError.message,
+	})
+	const recovered = buildMcpServerStatusView({
+		setting: setting({ lastError: lastError.message }),
+		snapshot: snapshot({}),
+		authorizeLink,
+	})
+	expect(recovered).toMatchObject({
+		state: 'ready',
+		connected: true,
+		error: null,
+	})
+})
+
 test('status views omit OAuth client ids and surface durable connection errors', () => {
 	const view = buildMcpServerStatusView({
 		setting: setting(),
-		snapshot: snapshot({ oauthClientId: 'Iv1.github-app-client' }),
+		snapshot: snapshot({
+			oauthClientId: 'Iv1.github-app-client',
+			oauthScopes: { requested: ['read', 'write'], granted: ['read'] },
+			allowedTools: ['list_tasks'],
+		}),
 		authorizeLink,
 	})
 	expect(JSON.stringify(view)).not.toContain('Iv1.github-app-client')
+	expect(view.allowedTools).toEqual(['list_tasks'])
+	expect(view.oauthScopes).toEqual({
+		requested: ['read', 'write'],
+		granted: ['read'],
+	})
 
 	const lastError =
 		"Authorization completed at the identity provider, but tool discovery didn't finish (phase server/discover, id attempt-1)."

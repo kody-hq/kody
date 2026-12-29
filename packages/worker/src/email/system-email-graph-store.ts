@@ -394,7 +394,24 @@ export async function insertSystemEmailMessage(
 		statements,
 	})
 	if (Number(insertResult?.meta.changes ?? 0) === 0) {
-		if (fence) {
+		const conditions = await input.db
+			.prepare(
+				`SELECT
+					(? IS NULL OR EXISTS (
+						SELECT 1 FROM system_email_threads WHERE id = ?
+					)) AS thread_present,
+					${deliveryFenceSql} AS lease_held`,
+			)
+			.bind(
+				row.thread_id,
+				row.thread_id,
+				...(fence ? systemInboundDeliveryFenceBinds(fence) : []),
+			)
+			.first<{ thread_present: number; lease_held: number }>()
+		if (conditions?.thread_present === 0) {
+			throw new Error('System email thread was missing at message insert.')
+		}
+		if (conditions?.lease_held === 0) {
 			throw new Error(
 				'Inbound delivery storage lease was lost before system message insert.',
 			)
@@ -592,12 +609,18 @@ export async function updateSystemEmailMessageClassification(input: {
 	return Number(updateResult?.meta.changes ?? 0) > 0
 }
 
+/** Inbound storage creates a thread before its first message. */
+const emptySystemEmailThreadGraceMs = 48 * 60 * 60 * 1000
+
 export async function deleteEmptySystemEmailThreads(input: {
 	db: D1Database
-	before: string
+	now: Date
 	limit: number
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
+	const before = new Date(
+		input.now.getTime() - emptySystemEmailThreadGraceMs,
+	).toISOString()
 	const rows = await input.db
 		.prepare(
 			`SELECT thread.id
@@ -610,7 +633,7 @@ export async function deleteEmptySystemEmailThreads(input: {
 			ORDER BY thread.created_at ASC, thread.id ASC
 			LIMIT ?`,
 		)
-		.bind(input.before, input.limit)
+		.bind(before, input.limit)
 		.all<{ id: string }>()
 	const ids = (rows.results ?? []).map((row) => row.id)
 	if (ids.length === 0) return 0

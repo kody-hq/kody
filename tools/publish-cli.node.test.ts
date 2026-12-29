@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { expect, test } from 'vitest'
 import { npmWorkspaceInvocation } from './publish-cli.ts'
@@ -25,10 +27,32 @@ test('npm release commands run in the named pnpm workspace package', () => {
 	})
 })
 
-test('npm commands without a workspace run at the repo root', () => {
-	expect(
-		npmWorkspaceInvocation(['dist-tag', 'add', 'x@1.0.0', 'latest']),
-	).toEqual({ args: ['dist-tag', 'add', 'x@1.0.0', 'latest'], cwd: repoRoot })
+test('registry-only npm commands run outside the repo root so devEngines pnpm does not reject them', () => {
+	const invocation = npmWorkspaceInvocation([
+		'dist-tag',
+		'add',
+		'x@1.0.0',
+		'latest',
+	])
+	expect(invocation).toEqual({
+		args: ['dist-tag', 'add', 'x@1.0.0', 'latest'],
+		cwd: tmpdir(),
+	})
+
+	for (const cwd of [
+		invocation.cwd,
+		npmWorkspaceInvocation(['publish', '-w', '@kodycodes/cli']).cwd,
+		npmWorkspaceInvocation(['publish', '-w', '@kodycodes/dev-runtime']).cwd,
+	]) {
+		const result = spawnSync('npm', ['prefix'], {
+			cwd,
+			encoding: 'utf8',
+			shell: process.platform === 'win32',
+		})
+		expect(result.error).toBeUndefined()
+		expect(result.status, result.stderr).toBe(0)
+		expect(result.stderr).not.toContain('EBADDEVENGINES')
+	}
 })
 
 test('an unknown workspace name fails before npm runs', () => {

@@ -239,8 +239,8 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
     const client = { name: opened.name, scope: opened.scope, kind: opened.kind, hosts: [...opened.hosts] };
     if (opened.hint) __kodyDefineCredentialValue(client, 'hint', opened.hint, true);
     if (opened.kind === 'mcp') {
-      __kodyDefineCredentialValue(client, 'callTool', async (tool, args) =>
-        await invoke(${JSON.stringify(credentialClientToolNames.callTool)}, { handle: opened.handle, tool, args: args ?? {} }), true);
+      __kodyDefineCredentialValue(client, 'callTool', async (tool, args, options) =>
+        await invoke(${JSON.stringify(credentialClientToolNames.callTool)}, { handle: opened.handle, tool, args: args ?? {}, resume: options?.resume, responses: options?.responses }), true);
     } else {
       // Keys (secret kind) keep fetch and also expose HMAC sign() so webhook
       // CRC / signature helpers work without re-kinding the Key as signing.

@@ -226,7 +226,7 @@ test('native account and session reads batch user/role, flag, and organization r
 			{ role_name: 'user', action: 'read', entity: 'user', access: 'own' },
 		],
 		flags: [{ key: 'demo-indicator', enabled: 1, rollout_percent: null }],
-		overrides: [{ flag_key: 'execution-contexts', enabled: 1 }],
+		overrides: [{ flag_key: 'files-workspace', enabled: 1 }],
 	})
 
 	const response = await getAccount(env, {
@@ -239,16 +239,16 @@ test('native account and session reads batch user/role, flag, and organization r
 	expect(body.session?.roles).toEqual(['user'])
 	expect(body.session?.permissions).toEqual(['read:user:own'])
 	expect(body.session?.featureFlags).toEqual(
-		featureFlagMap({ 'demo-indicator': true, 'execution-contexts': true }),
+		featureFlagMap({ 'demo-indicator': true, 'files-workspace': true }),
 	)
 	expect(Object.keys(response.payloads).sort()).toEqual([
 		'accountConnections',
 		'accountProfile',
 	])
 	// Session batches: users+roles+session revocation, then flags+overrides+experiments_opt_in
-	// alongside the organization list (memberships+grants). The workspace
-	// switcher reads invites when opened.
-	expect(counts.batchSizes).toEqual([3, 3, 2])
-	expect(counts.prepare).toBe(9)
+	// alongside the organization list (memberships+grants+saved tile order).
+	// The workspace switcher reads invites when opened.
+	expect(counts.batchSizes).toEqual([3, 3, 3])
+	expect(counts.prepare).toBe(10)
 	expect(counts.batch).toBe(3)
 })

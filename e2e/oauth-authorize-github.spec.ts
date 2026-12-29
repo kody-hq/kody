@@ -171,7 +171,7 @@ VALUES
 	] as const) {
 		await page.goto(path)
 		await waitForClientHydration(page)
-		const profiles = page.getByRole('radio')
+		const profiles = page.getByRole('treeitem')
 		await expect(
 			page.getByRole('tab', { name: 'All workspaces' }),
 		).toHaveAttribute('aria-selected', 'true')
@@ -225,11 +225,33 @@ VALUES
 		const filter = page.getByRole('searchbox', {
 			name: 'Find an agent profile',
 		})
+		const parent = page.getByRole('treeitem', { name: /^Automation/ })
+		const child = page.getByRole('treeitem', { name: /^Release/ })
+		await expect(parent).toHaveAttribute('aria-expanded', 'true')
+		await expect(
+			parent.getByRole('treeitem', { name: /^Release/ }),
+		).toHaveCount(1)
+		await parent.focus()
+		await page.keyboard.press('ArrowLeft')
+		await expect(parent).toHaveAttribute('aria-expanded', 'false')
+		await expect(child).toHaveCount(0)
+		await filter.fill('release')
+		await expect(profiles).toHaveCount(2)
+		await expect(parent).toHaveAttribute('aria-expanded', 'true')
+		await expect(child).toBeVisible()
+		await filter.clear()
+		await expect(child).toHaveCount(0)
 		await filter.fill(team)
 		await expect(profiles).toHaveCount(1)
-		await expect(page.getByRole('radio', { name: /Build/ })).toBeVisible()
+		await expect(page.getByRole('treeitem', { name: /^Build/ })).toBeVisible()
 		await filter.clear()
-		await page.getByRole('radio', { name: /Release/ }).check()
+		await parent.focus()
+		await page.keyboard.press('ArrowRight')
+		await page.keyboard.press('ArrowRight')
+		await expect(child).toBeFocused()
+		await page.keyboard.press('Space')
+		await expect(child).toHaveAttribute('aria-selected', 'true')
+		await expect(page.locator('input[name="profile_id"]')).toHaveValue(leaf)
 		const approvalUrl = page.url()
 		await filter.press('Enter')
 		await expect(page).toHaveURL(approvalUrl)
@@ -297,8 +319,13 @@ VALUES
 		const group = page.getByTestId('connected-agent-group').filter({
 			has: page.getByText(label, { exact: true }),
 		})
-		await group.locator('summary').click()
-		const connection = group.getByTestId('connected-agent-connection')
+		const host = group.getByRole('link', { name: new RegExp(label) })
+		await host.click()
+		await expect(
+			page.getByRole('heading', { name: label, exact: true }),
+		).toBeVisible()
+		await expect(group).toHaveCount(0)
+		const connection = page.getByTestId('connected-agent-connection')
 		await expect(connection.getByText(scope, { exact: true })).toBeVisible()
 		await expect(connection.getByText(/^Profile:/)).toHaveText(
 			profile ? [profile] : [],
@@ -323,8 +350,21 @@ VALUES
 			`Confirm revoke${revokeScope}`,
 		)
 		await confirm.blur()
+		await page.getByRole('link', { name: 'Back to agents' }).click()
+		await expect(host).toBeFocused()
 	}
 	await captureWorkspaceConsent(page, 'connected-agents')
+
+	// Revoking the last connection for a host returns to the other hosts.
+	const selected = page.getByTestId('connected-agent-group').filter({
+		hasText: 'Demo Selected',
+	})
+	await selected.getByRole('link', { name: /Demo Selected/ }).click()
+	const connection = page.getByTestId('connected-agent-connection')
+	await connection.getByRole('button', { name: /^Revoke/ }).click()
+	await connection.getByRole('button', { name: /^Confirm revoke/ }).click()
+	await expect(page.getByTestId('connected-agent-group').first()).toBeVisible()
+	await expect(selected).toHaveCount(0)
 })
 
 test('GitHub sign-in from authorize returns with OAuth params intact', async ({

@@ -18,6 +18,7 @@ import { ChatFrame, ChatSplitter } from './chat/panels.tsx'
 import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
+import { useRoomOrder } from './chat/room-order.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
 	ChatEmpty,
@@ -56,6 +57,7 @@ export function ChatExperiment() {
 }
 
 type ChatPageProps = {
+	orderKey?: string | null
 	orgSlug: string
 	roomId?: string
 	opening?: boolean
@@ -77,6 +79,7 @@ export function ChatPage(props: ChatPageProps) {
 }
 
 function ChatWorkspace({
+	orderKey = null,
 	orgSlug,
 	roomId,
 	opening,
@@ -122,11 +125,19 @@ function ChatWorkspace({
 			}
 		})
 	}, [])
+	const order = useRoomOrder(
+		orderKey,
+		listing.rooms.filter((item) => item.kind === 'room'),
+	)
 	const navigation = {
+		order,
 		canCreate,
 		canDirect,
 		orgSlug,
-		rooms: listing.rooms,
+		rooms: [
+			...order.rooms,
+			...listing.rooms.filter((item) => item.kind === 'direct'),
+		],
 		hasDraft: (item: ChatRoomSummary) =>
 			item.id !== room && drafts.hasDraft(item),
 		roomId: room,

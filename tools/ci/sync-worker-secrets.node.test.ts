@@ -1,7 +1,12 @@
+import { createPrivateKey, createPublicKey } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import {
+	TEST_OIDC_SIGNING_KEY_ID,
+	TEST_OIDC_SIGNING_PRIVATE_KEY_PEM,
+} from '#worker/oidc/test-signing-key.ts'
 import { isRetryableDeployFailure } from './retry-classifiers.ts'
 import {
 	buildSecrets,
@@ -28,6 +33,55 @@ const baseOptions = {
 	includeEmpty: false,
 	emptyAsSpace: false,
 }
+
+test('preview OIDC generation replaces the fixture and produces a unique RSA key pair', async () => {
+	const options = {
+		...baseOptions,
+		generateOidcSigningKey: true,
+		dotenvPaths: ['packages/worker/.env.example'],
+	}
+	const first = await buildSecrets(options)
+	const second = await buildSecrets(options)
+	const firstKid = first.get('OIDC_SIGNING_KEY_ID')
+	const secondKid = second.get('OIDC_SIGNING_KEY_ID')
+	expect(firstKid).toMatch(/^kody-oidc-preview-/)
+	expect(secondKid).toMatch(/^kody-oidc-preview-/)
+	expect(firstKid).not.toBe(secondKid)
+	expect(firstKid).not.toBe(TEST_OIDC_SIGNING_KEY_ID)
+
+	const firstPem = first.get('OIDC_SIGNING_PRIVATE_KEY_PEM') ?? ''
+	const secondPem = second.get('OIDC_SIGNING_PRIVATE_KEY_PEM') ?? ''
+	expect(firstPem).toMatch(/^-----BEGIN PRIVATE KEY-----/)
+	const firstKey = createPrivateKey(firstPem)
+	const secondKey = createPrivateKey(secondPem)
+	expect(firstKey.asymmetricKeyType).toBe('rsa')
+	expect(firstKey.asymmetricKeyDetails?.modulusLength).toBe(2048)
+	const modulus = createPublicKey(firstKey).export({ format: 'jwk' }).n
+	expect(modulus).not.toBe(
+		createPublicKey(secondKey).export({ format: 'jwk' }).n,
+	)
+	expect(modulus).not.toBe(
+		createPublicKey(createPrivateKey(TEST_OIDC_SIGNING_PRIVATE_KEY_PEM)).export(
+			{
+				format: 'jwk',
+			},
+		).n,
+	)
+})
+
+test('OIDC generation is opt-in and works without dotenv inputs', async () => {
+	const withoutGeneration = await buildSecrets(baseOptions)
+	expect(withoutGeneration.has('OIDC_SIGNING_KEY_ID')).toBe(false)
+	expect(withoutGeneration.has('OIDC_SIGNING_PRIVATE_KEY_PEM')).toBe(false)
+	const generated = await buildSecrets({
+		...baseOptions,
+		generateOidcSigningKey: true,
+	})
+	expect(generated.get('OIDC_SIGNING_KEY_ID')).toMatch(/^kody-oidc-preview-/)
+	expect(generated.get('OIDC_SIGNING_PRIVATE_KEY_PEM')).toMatch(
+		/^-----BEGIN PRIVATE KEY-----/,
+	)
+})
 
 test('toSecretBulkJson stages JSON, PEM, and backslash values verbatim for wrangler secret bulk', () => {
 	const frameKeys = JSON.stringify([

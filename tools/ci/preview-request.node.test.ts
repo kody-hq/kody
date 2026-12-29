@@ -224,3 +224,18 @@ test('preview Workers receive Artifacts credentials only from the required repos
 		])
 	}
 })
+
+test('preview workflow routes and groups preview-test labels with the PR preview', () => {
+	const workflow = readFileSync(
+		new URL('../../.github/workflows/preview.yml', import.meta.url),
+		'utf8',
+	)
+	const concurrencyBlock = workflow.split('jobs:')[0] ?? ''
+	const routeBlock = workflow.split('  route:')[1]?.split('  deploy:')[0] ?? ''
+	expect(concurrencyBlock).toContain(
+		"!startsWith(github.event.label.name, 'preview-test:')",
+	)
+	expect(routeBlock).toContain(
+		"startsWith(github.event.label.name, 'preview-test:')",
+	)
+})

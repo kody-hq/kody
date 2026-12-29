@@ -535,8 +535,8 @@ async function seedOAuthCopy(
 	}
 	t.sqlite
 		.prepare(`INSERT INTO user_integrations (user_id, id, name, app_slug, platform_app_slug, provider,
-		account_label, scopes_json, granted_scopes_json, granted_scopes_source, required_hosts_json)
-		VALUES (?, ?, ?, ?, ?, 'example', 'Provider user', '["read","write"]', '["read"]', 'token-response', '["example.com"]')`)
+		account_label, scopes_json, required_hosts_json)
+		VALUES (?, ?, ?, ?, ?, 'example', 'Provider user', '["read","write"]', '["example.com"]')`)
 		.run(
 			t.source,
 			id,
@@ -557,6 +557,11 @@ async function seedOAuthCopy(
 			name,
 			accessToken: access,
 			refreshToken: refresh,
+			grantedScopes: {
+				scopes: ['read'],
+				source: 'token-response',
+				checkedAt: '2026-01-01T00:00:00.000Z',
+			},
 			refreshPolicy: 'required',
 			audit: null,
 		})
@@ -591,6 +596,34 @@ async function seedOAuthCopy(
 		args,
 	}
 }
+
+test('an OAuth copy leaves temporary sites and packages out', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	t.sqlite
+		.prepare(`UPDATE user_integrations SET usage_mode = 'packages',
+		required_hosts_json = '["example.com","temp.example.com"]',
+		allowed_packages_json = '["pkg-temp"]' WHERE id = ?`)
+		.run(oauth.id)
+	for (const [dimension, value, mode] of [
+		['host', 'temp.example.com', null],
+		['package', 'pkg-temp', 'any'],
+	] as const) {
+		t.sqlite
+			.prepare(`INSERT INTO credential_temporary_grants
+			(id, credential_id, dimension, value, expires_at, created_at, previous_usage_mode)
+			VALUES (?, ?, ?, ?, '2999-01-01T00:00:00.000Z', '2026-12-01', ?)`)
+			.run(`grant-${dimension}`, oauth.id, dimension, value, mode)
+	}
+	const plan = await oauth.dryRun()
+	expect(plan.findings).toEqual([])
+	expect((await oauth.apply(plan.fingerprint)).outcome).toBe('applied')
+	expect(oauth.row(t.target)).toMatchObject({
+		required_hosts_json: '["example.com"]',
+		usage_mode: 'any',
+		allowed_packages_json: '[]',
+	})
+})
 
 test.each(['platform', 'byo'] as const)(
 	'%s OAuth copy preserves grant metadata and app configuration without exposing values',
@@ -724,6 +757,28 @@ test('finalize refuses a source mapping saved after dependency review', async ()
 	}
 })
 
+test('finalize carries forward a rotation warning recorded on the source after copy', async () => {
+	const t = await setup()
+	const oauth = await seedOAuthCopy(t, 'platform')
+	expect((await oauth.apply((await oauth.dryRun()).fingerprint)).outcome).toBe(
+		'applied',
+	)
+	t.sqlite
+		.prepare(
+			'UPDATE user_integrations SET refresh_rotation_uncertain = 1 WHERE id = ?',
+		)
+		.run(oauth.id)
+	const ready = await oauth.dryRun('finalize-dry-run')
+	expect((await oauth.apply(ready.fingerprint, 'finalize-apply')).outcome).toBe(
+		'applied',
+	)
+	expect(oauth.row()).toBeUndefined()
+	expect(oauth.row(t.target)).toMatchObject({
+		refresh_rotation_uncertain: 1,
+		pending_source_id: null,
+	})
+})
+
 test('a rotating grant uses only the original until explicit finalize and does not revoke upstream', async () => {
 	const t = await setup()
 	const oauth = await seedOAuthCopy(t, 'platform')
@@ -773,6 +828,7 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		return Response.json({
 			access_token: `rotated-access-${serial}`,
 			refresh_token: expected,
+			scope: serial === 1 ? 'read write' : 'write',
 		})
 	})
 	vi.stubGlobal('fetch', fetchMock)
@@ -784,6 +840,11 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		expect(
 			await resolveIntegrationAccessToken(oauth.tokenArgs(t.target)),
 		).toMatchObject({ accessToken: 'rotated-access-1' })
+		expect(oauth.row(t.target)).toMatchObject({
+			granted_scopes_json: '["read","write"]',
+			granted_scopes_source: 'token-response',
+			granted_scopes_checked_at: oauth.row()?.['granted_scopes_checked_at'],
+		})
 		expect(await resolveIntegrationRefreshToken(oauth.tokenArgs())).toBe(
 			'rotated-refresh-1',
 		)
@@ -809,6 +870,7 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		expect(
 			await resolveIntegrationRefreshToken(oauth.tokenArgs(t.target)),
 		).toBe('rotated-refresh-2')
+		expect(oauth.row(t.target)?.['granted_scopes_json']).toBe('["write"]')
 		expect(
 			await refreshIntegrationTokens(oauth.tokenArgs(t.target)),
 		).toMatchObject({ refreshed: true })

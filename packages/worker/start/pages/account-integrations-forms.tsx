@@ -8,7 +8,6 @@ import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import {
 	addAccountAnchorId,
-	nextSuggestedConnectionName,
 	resolveAddAccountConnectionName,
 } from '#client/routes/integration-provider-catalog.ts'
 import { rotateOauthAppCredentials } from '#start/server/account-mutations'
@@ -16,7 +15,10 @@ import type {
 	AccountIntegrationListItem,
 	AccountOauthAppListItem,
 } from '#universal/loader-data.ts'
-import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
+import {
+	buildConnectOauthHref,
+	nextSuggestedConnectionName,
+} from '#universal/oauth-connect.ts'
 import {
 	descriptionCss,
 	fieldCss,
@@ -26,6 +28,8 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import { loadIntegrationUsagePackages } from '#start/server/account-collections'
 import { createPageQuery } from '../page-query.ts'
+import { noTemporaryChange } from '#universal/temporary-change.ts'
+import { TemporaryChangeField } from './temporary-change-field.tsx'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -197,6 +201,7 @@ export function ConnectionUsageForm(props: {
 						onDraftChange({
 							usageMode: 'any',
 							allowedPackageIds: [],
+							expiration: draft.expiration,
 						})
 					}
 				/>
@@ -219,6 +224,7 @@ export function ConnectionUsageForm(props: {
 						onDraftChange({
 							usageMode: 'packages',
 							allowedPackageIds: draft.allowedPackageIds,
+							expiration: draft.expiration,
 						})
 					}
 				/>
@@ -266,6 +272,7 @@ export function ConnectionUsageForm(props: {
 															(id) => id !== savedPackage.id,
 														)
 													: [...draft.allowedPackageIds, savedPackage.id],
+												expiration: draft.expiration,
 											})
 										}
 									/>
@@ -276,14 +283,22 @@ export function ConnectionUsageForm(props: {
 					</div>
 				)
 			) : null}
+			<TemporaryChangeField
+				draft={draft.expiration ?? noTemporaryChange}
+				onChange={(expiration) => onDraftChange({ ...draft, expiration })}
+				disabled={saving}
+				subject="packages"
+			/>
 			<Button
 				type="button"
 				data-testid="save-integration-usage"
 				disabled={saving}
 				onClick={onSave}
 				variant="primary"
+				pending={saving}
+				pendingLabel="Saving…"
 			>
-				{saving ? 'Saving…' : 'Save usage'}
+				Save usage
 			</Button>
 		</section>
 	)
@@ -488,8 +503,10 @@ export function RotateCredentialsForm(props: {
 						type="submit"
 						disabled={status === 'saving' || !confirmed}
 						variant="danger"
+						pending={status === 'saving'}
+						pendingLabel="Rotating..."
 					>
-						{status === 'saving' ? 'Rotating...' : 'Rotate credentials'}
+						Rotate credentials
 					</Button>
 				</div>
 			</form>

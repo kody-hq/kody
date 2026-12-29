@@ -20,7 +20,7 @@ import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { RecordTable } from './record-table.tsx'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -82,11 +82,12 @@ export function AdminSessionInsightsRoute({
 				description={`How agent sessions go across organizations that turned on session analytics. Combined totals only. The opt-in count, category names and statuses, and category name checks always show; other session counts and rates show once they have ${minimum}.`}
 				currentHref={currentHref}
 			/>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			<AccountManagementPanel title={`Last ${data.windowDays} days`}>
 				<MetadataGrid
 					items={[
@@ -129,7 +130,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No stuck pattern is over the minimum yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						stackWhenNarrow
 						ariaLabel="Stuck patterns"
 						columns={[
@@ -215,7 +215,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No client is over the minimum yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						ariaLabel="Sessions by client"
 						columns={[
 							{ key: 'client', label: 'Client', primary: true },
@@ -313,7 +312,6 @@ export function AdminSessionInsightsRoute({
 					<p css={mutedCss}>No categories yet.</p>
 				) : (
 					<RecordTable
-						mode="none"
 						stackWhenNarrow
 						ariaLabel="Categories"
 						columns={[

@@ -24,11 +24,15 @@ export function dismissOpenPopoverPanel(panel: Element | null) {
 }
 
 /**
- * Show a popover panel. Older browsers lack `showPopover` when the Popover API
- * is unavailable (Chrome < 114, Safari < 17), so this no-ops there.
+ * Show a popover panel if it is not already open. Older browsers lack
+ * `showPopover` when the Popover API is unavailable (Chrome < 114,
+ * Safari < 17), and early Popover implementations (before Chrome 116) throw
+ * `InvalidStateError` when `showPopover()` runs on an already-open popover.
  */
 export function showPopoverPanel(panel: Element | null) {
 	if (!panel || typeof (panel as HTMLElement).showPopover !== 'function') return
 	const element = panel as HTMLElement
-	element.showPopover()
+	if (!isPopoverOpen(element)) {
+		element.showPopover()
+	}
 }

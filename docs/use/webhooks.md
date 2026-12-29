@@ -251,6 +251,10 @@ across retries:
 - **Latency.** Usually seconds; the queue is shared, so `accepted` can last
   minutes under load. Ack is at-least-once and eventual; use `sync` when the
   caller needs the result.
+- **Execution context.** Activity updates the running delivery row as routing
+  changes. When the export queues on a machine, follow its attached run record
+  for the machine outcome. The terminal delivery row does not attribute the
+  export to a machine that only queued it.
 - **Per-account limit.** 4 concurrent ack deliveries; extras wait (a few seconds
   up to 5 minutes between checks) without using retries or delaying others.
 - **Retries.** Failures before the export (payload storage, package load, crash,

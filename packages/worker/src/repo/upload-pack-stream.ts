@@ -1,4 +1,48 @@
 /**
+ * Every stateless reply to a depth request starts with the shallow list and
+ * its flush. Artifacts omits both when the list is empty (a depth that
+ * reaches past the root), and Git fails with "expected shallow/unshallow,
+ * got NAK". Restore the flush when the reply opens with NAK or ACK.
+ */
+export function withShallowListFlush(upstream: Response) {
+	// The first payload byte follows the four-byte pkt-line length.
+	const payloadOffset = 4
+	const held: Array<Uint8Array> = []
+	let seen = 0
+	const body = upstream.body?.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				if (seen > payloadOffset) {
+					controller.enqueue(chunk)
+					return
+				}
+				held.push(chunk)
+				if (seen + chunk.byteLength > payloadOffset) {
+					const first = String.fromCharCode(chunk[payloadOffset - seen]!)
+					if (first === 'N' || first === 'A') {
+						controller.enqueue(new TextEncoder().encode('0000'))
+					}
+					for (const part of held) controller.enqueue(part)
+				}
+				seen += chunk.byteLength
+			},
+			flush(controller) {
+				if (seen <= payloadOffset) {
+					for (const part of held) controller.enqueue(part)
+				}
+			},
+		}),
+	)
+	const headers = new Headers(upstream.headers)
+	headers.delete('content-length')
+	return new Response(body, {
+		status: upstream.status,
+		statusText: upstream.statusText,
+		headers,
+	})
+}
+
+/**
  * A stateless depth discovery request expects just shallow/unshallow
  * pkt-lines and a flush. Artifacts can append NAK and the entire pack to
  * this first response. Git would read that NAK as the start of its next

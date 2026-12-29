@@ -27,13 +27,14 @@ const binding = {
 } as never
 
 function pkg(kodyId: string, hasApp: boolean) {
-	return { kodyId, name: kodyId, hasApp }
+	return { kodyId, name: kodyId, hasApp, appId: null as string | null }
 }
 
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.loadOrgAppListData.mockResolvedValue({
 		username: 'acme',
+		namedAppIds: new Map(),
 		executableApps: new Set(['newest-app', 'older-app']),
 		apps: [
 			pkg('newest-app', true),
@@ -107,6 +108,7 @@ test('the Overview list stops resolving links once it is full', async () => {
 test('the Overview list puts apps the viewer opened first, newest open first', async () => {
 	mocks.loadOrgAppListData.mockResolvedValue({
 		username: 'acme',
+		namedAppIds: new Map(),
 		executableApps: new Set([
 			'newest-app',
 			'middle-app',
@@ -161,5 +163,25 @@ test('opened apps the viewer can no longer see or open stay off the Overview lis
 	expect(result.apps.map((app) => app.kodyId)).toEqual([
 		'older-app',
 		'newest-app',
+	])
+})
+
+test('a package with named apps lists each app with its own link', async () => {
+	mocks.loadOrgAppListData.mockResolvedValue({
+		username: 'acme',
+		executableApps: new Set(['newsletter']),
+		namedAppIds: new Map([['newsletter', ['admin']]]),
+		apps: [{ kodyId: 'newsletter', name: 'newsletter', hasApp: true }],
+	})
+	mocks.resolvePackageAppLinks.mockImplementation(
+		async ({ kodyId, appId }: { kodyId: string; appId: string | null }) => ({
+			packageAppHref: `/open/${kodyId}${appId ? `@${appId}` : ''}`,
+			packageAppOriginHref: null,
+		}),
+	)
+	const result = await loadOrgAppsData({ env, user, binding })
+	expect(result.apps.map((app) => [app.name, app.appId, app.appHref])).toEqual([
+		['newsletter', null, '/open/newsletter'],
+		['newsletter (admin)', 'admin', '/open/newsletter@admin'],
 	])
 })

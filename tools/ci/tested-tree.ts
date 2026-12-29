@@ -25,6 +25,7 @@ export type TreeKey = {
 	baseTree: string
 	githubTree: string
 	ciRunner: string
+	rehearsalRunner?: string
 	nodeVersion: string
 }
 
@@ -34,6 +35,7 @@ export function treeStampDescription(key: TreeKey) {
 			JSON.stringify({
 				github: key.githubTree,
 				runner: key.ciRunner,
+				rehearsal: key.rehearsalRunner ?? key.ciRunner,
 				node: key.nodeVersion,
 			}),
 		)
@@ -228,6 +230,7 @@ function readTreeKey(base: string): TreeKey {
 		baseTree: base ? git('rev-parse', `${base}^{tree}`) : '',
 		githubTree: git('rev-parse', 'HEAD:.github'),
 		ciRunner: requireEnv('VALIDATE_RUNNER'),
+		rehearsalRunner: process.env.REHEARSAL_RUNNER,
 		nodeVersion: process.version,
 	}
 }

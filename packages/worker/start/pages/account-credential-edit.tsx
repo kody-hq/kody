@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
+import { useReturnToList } from './record-navigation.tsx'
 import { useState } from 'react'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -64,7 +64,7 @@ export function CredentialEditAction(props: {
 	if (!editsInline(props.credential.kind)) {
 		return (
 			<div>
-				<Button href={props.manageHref} variant="secondary">
+				<Button data-record-link href={props.manageHref} variant="secondary">
 					{props.label}
 				</Button>
 			</div>
@@ -127,7 +127,7 @@ function CredentialSecretEditor(props: {
 					Kody could not load this secret for editing.
 				</AccountManagementMessage>
 				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-					<Button href={props.manageHref} variant="secondary">
+					<Button data-record-link href={props.manageHref} variant="secondary">
 						Open it on the Secrets page
 					</Button>
 					<Button type="button" variant="secondary" onClick={props.onClose}>
@@ -155,7 +155,7 @@ function LoadedCredentialSecretEditor(props: {
 	listHref: string
 	onClose: () => void
 }) {
-	const router = useRouter()
+	const returnToList = useReturnToList()
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const { payload, secret } = props
@@ -178,7 +178,7 @@ function LoadedCredentialSecretEditor(props: {
 				saved &&
 				(saved.scope !== secret.scope || saved.packageId !== secret.packageId)
 			) {
-				void router.navigate({ to: props.listHref, resetScroll: false })
+				void returnToList(props.listHref)
 				return
 			}
 			props.onClose()
@@ -186,7 +186,7 @@ function LoadedCredentialSecretEditor(props: {
 		onSaveRefused: () => {},
 		onDeleted: () => {
 			void refreshCredentials()
-			void router.navigate({ to: props.listHref, resetScroll: false })
+			void returnToList(props.listHref)
 		},
 	})
 	const kodyIds = new Map(payload.packages.map((pkg) => [pkg.id, pkg.kodyId]))

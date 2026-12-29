@@ -8,7 +8,9 @@ import { getAutomationExecutionSchema } from '#worker/execution-contexts/automat
 import { communityPackageCategories } from '#universal/community-categories.ts'
 import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+import { fileIdSchema, fileNameSchema } from '#universal/files.ts'
 import { lazyInitializer } from '#worker/lazy-initializer.ts'
+import { getPackageAppIdError } from '@kody-internal/shared/package-app-id.ts'
 
 export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 
@@ -97,7 +99,7 @@ const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 const mcpToolCapabilitySegment = '[A-Za-z0-9_]{1,137}'
 
 /**
- * An MCP server tool as `kody.mcp[server][tool](...)` calls it:
+ * An MCP server tool as `kody.mcp[server].$tools[tool](...)` calls it:
  * `mcp:<server>:<tool>`, where `<server>` is the connected server's name
  * (`mcpServerNamePattern`).
  */
@@ -189,8 +191,51 @@ const getPackageAppAssetsPathSchema = lazyInitializer(() =>
 	}),
 )
 
+const getPackageAppIdSchema = lazyInitializer(() =>
+	z.string().superRefine((appId, ctx) => {
+		const message = getPackageAppIdError(appId)
+		if (message) ctx.addIssue({ code: 'custom', message })
+	}),
+)
+
+const getPackageAppClientSchema = lazyInitializer(() =>
+	z.union([z.string().trim().min(1), getPackageAppClientDefinitionSchema()]),
+)
+
+const getPackageAppAssetsSchema = lazyInitializer(() =>
+	z.union([
+		z.string().trim().min(1),
+		z.object({
+			directory: getPackageAppAssetsPathSchema(),
+			immutable: z.array(getPackageAppAssetsPathSchema()).min(1),
+		}),
+	]),
+)
+
+/**
+ * `type: "mcp"`: an app that renders inside an MCP host through Kody's one
+ * predeclared shell (`ui://kody/app-shell`). It is client only: there is no
+ * server entry, no hosted URL, and nothing is server rendered. Tool results
+ * carry its data and actions, and a click asks the host to call a Kody tool.
+ */
+const getPackageMcpAppDefinitionSchema = lazyInitializer(() =>
+	z.strictObject({
+		type: z.literal('mcp'),
+		/** Browser entry bundled to one ESM module the shell imports. */
+		client: getPackageAppClientSchema(),
+		/** Static files the client may load from the app's asset path. */
+		assets: getPackageAppAssetsSchema().optional(),
+		title: z.string().trim().min(1).max(100).optional(),
+		description: z.string().trim().min(1).max(500).optional(),
+		/** Kody capabilities the app's actions may call, shown for approval. */
+		capabilities: getPackageCapabilityDeclarationsSchema().optional(),
+	}),
+)
+
 export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 	z.object({
+		/** Omitted or `"web"`: a server app with a fetch handler. */
+		type: z.literal('web').optional(),
 		prewarm: z.boolean().optional(),
 		/**
 		 * Server entry bundled for the package-app isolate. The default export
@@ -240,6 +285,19 @@ export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 		 * never runs with that person's authority.
 		 */
 		capabilities: getPackageCapabilityDeclarationsSchema().optional(),
+		files: z
+			.strictObject({
+				readFolders: z
+					.array(
+						z.strictObject({
+							id: fileIdSchema,
+							name: fileNameSchema.optional(),
+						}),
+					)
+					.max(20)
+					.optional(),
+			})
+			.optional(),
 		/**
 		 * What the app may do with a signed-in visitor's own data, by key. Each
 		 * key is its own Sign in with Kody consent scope (`need:<key>`), shown to
@@ -1388,7 +1446,20 @@ const getAuthoredPackageKodySchema = lazyInitializer(() =>
 		emits: z
 			.record(z.string().min(1), getPackageEmittedEventDefinitionSchema())
 			.optional(),
+		/**
+		 * Authored as one app definition (the implicit `default` app) or a hash
+		 * of app id to definition. The parser rewrites both shapes: `app` is the
+		 * primary server app, `apps` every server app by id, and `mcpApps` every
+		 * `type: "mcp"` app by id.
+		 */
 		app: getPackageAppDefinitionSchema().optional(),
+		appId: getPackageAppIdSchema().optional(),
+		apps: z
+			.record(getPackageAppIdSchema(), getPackageAppDefinitionSchema())
+			.optional(),
+		mcpApps: z
+			.record(getPackageAppIdSchema(), getPackageMcpAppDefinitionSchema())
+			.optional(),
 		jobs: z
 			.record(z.string().min(1), getPackageJobDefinitionSchema())
 			.optional(),
@@ -1440,6 +1511,13 @@ export type AuthoredPackageJson = Omit<
 	'kody'
 > & {
 	kody: AuthoredPackageKody
+}
+
+export function declaredAppReadFolders(
+	manifest: Pick<AuthoredPackageJson, 'kody'>,
+) {
+	const folders = manifest.kody.app?.files?.readFolders ?? []
+	return [...new Map(folders.map((folder) => [folder.id, folder])).values()]
 }
 
 export type SavedPackageRow = {

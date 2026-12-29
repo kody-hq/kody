@@ -567,6 +567,20 @@ export type SearchEntityDetailStructured =
 				toolName: string
 				usage: string
 			}>
+			prompts: Array<{ name: string; description: string; usage: string }>
+			resources: Array<{
+				uri: string
+				name: string
+				description: string
+				usage: string
+			}>
+			resourcesTruncated: boolean
+			resource_templates: Array<{
+				uriTemplate: string
+				name: string
+				description: string
+				usage: string
+			}>
 			wrappingPackage: {
 				kodyId: string
 				name: string
@@ -645,6 +659,20 @@ export type SearchEntityDetail =
 				entityRef: string
 				description: string
 				toolName: string
+				usage: string
+			}>
+			prompts: Array<{ name: string; description: string; usage: string }>
+			resources: Array<{
+				uri: string
+				name: string
+				description: string
+				usage: string
+			}>
+			resourcesTruncated: boolean
+			resource_templates: Array<{
+				uriTemplate: string
+				name: string
+				description: string
 				usage: string
 			}>
 			wrappingPackage: {

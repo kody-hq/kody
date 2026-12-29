@@ -146,8 +146,10 @@ export function AdminReservedUsernamesPage(props: {
 					disabled={isMutating}
 					variant="primary"
 					css={{ justifySelf: 'start' }}
+					pending={actionState === 'adding'}
+					pendingLabel="Adding…"
 				>
-					{actionState === 'adding' ? 'Adding…' : 'Add'}
+					Add
 				</Button>
 			</AccountManagementPanel>
 			<section css={cardCss}>
@@ -240,8 +242,10 @@ export function AdminReservedUsernamesPage(props: {
 									)
 								}
 								variant="secondary"
+								pending={actionState === 'removing'}
+								pendingLabel="Removing…"
 							>
-								{actionState === 'removing' ? 'Removing…' : 'Remove'}
+								Remove
 							</Button>
 						</div>
 					))}
@@ -315,7 +319,6 @@ export function AdminReservedUsernamesPage(props: {
 					built-ins.
 				</p>
 				<RecordTable
-					mode="none"
 					ariaLabel="Built-in reserved usernames"
 					countLabel={`${builtIn.length} names`}
 					emptyLabel={builtIn.length ? 'No names match.' : 'No built-in names.'}

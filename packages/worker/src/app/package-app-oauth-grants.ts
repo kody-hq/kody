@@ -213,12 +213,25 @@ type ConnectedGrantRow = GrantRow & {
 	profile_visibility: string | null
 }
 
+/**
+ * Matches the grants of every app of one package: the default app's slug is
+ * the bare leaf and a named app's is `leaf@app`. Binds the leaf, then
+ * `packageAppGrantSlugGlob(leaf)`.
+ */
+export const packageAppGrantSlugMatchSql = '(kody_id = ? OR kody_id GLOB ?)'
+
+export function packageAppGrantSlugGlob(kodyId: string) {
+	return `${kodyId}@*`
+}
+
 const connectedGrantFrom = `FROM package_app_oauth_grants g
 	 INNER JOIN users u ON u.stable_user_id = g.person_id AND u.deleted_at IS NULL
-	 WHERE g.org_username = ? AND g.kody_id = ? AND g.revoked_at IS NULL`
+	 WHERE g.org_username = ? AND (g.kody_id = ? OR g.kody_id GLOB ?)
+	   AND g.revoked_at IS NULL`
 
 /**
- * Live grants for one package app (`org_username`/`kody_id`, both lowercase),
+ * Live grants for every app of one package (`org_username`/`kody_id`, both
+ * lowercase),
  * most recently used first; never-used grants sort by when they connected.
  * Grants of deleted accounts are left out.
  */
@@ -241,11 +254,17 @@ export async function listLivePackageAppOauthGrantsForApp(input: {
 				 ORDER BY COALESCE(g.last_used_at, g.created_at) DESC, g.id ASC
 				 LIMIT ? OFFSET ?`,
 			)
-			.bind(orgUsername, kodyId, input.limit, input.offset)
+			.bind(
+				orgUsername,
+				kodyId,
+				packageAppGrantSlugGlob(kodyId),
+				input.limit,
+				input.offset,
+			)
 			.all<ConnectedGrantRow>(),
 		input.db
 			.prepare(`SELECT COUNT(*) AS total ${connectedGrantFrom}`)
-			.bind(orgUsername, kodyId)
+			.bind(orgUsername, kodyId, packageAppGrantSlugGlob(kodyId))
 			.first<{ total: number }>(),
 	])
 	return {
@@ -260,7 +279,7 @@ export async function listLivePackageAppOauthGrantsForApp(input: {
 	}
 }
 
-/** One live grant of this app by id, or null when it is gone or not this app's. */
+/** One live grant of this package's apps by id, or null when it is gone or another package's. */
 export async function findLivePackageAppOauthGrantForApp(input: {
 	db: D1Database
 	orgUsername: string
@@ -271,12 +290,14 @@ export async function findLivePackageAppOauthGrantForApp(input: {
 		.prepare(
 			`SELECT ${grantColumns}
 			 FROM package_app_oauth_grants
-			 WHERE id = ? AND org_username = ? AND kody_id = ? AND revoked_at IS NULL`,
+			 WHERE id = ? AND org_username = ? AND ${packageAppGrantSlugMatchSql}
+			   AND revoked_at IS NULL`,
 		)
 		.bind(
 			input.grantId,
 			input.orgUsername.toLowerCase(),
 			input.kodyId.toLowerCase(),
+			packageAppGrantSlugGlob(input.kodyId.toLowerCase()),
 		)
 		.first<GrantRow>()
 	return row ? toGrant(row) : null

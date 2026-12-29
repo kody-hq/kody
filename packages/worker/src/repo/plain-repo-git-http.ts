@@ -26,6 +26,7 @@ import { summarizeUploadPackRequest } from './git-pkt-line.ts'
 import {
 	readStreamWithCap,
 	shallowDiscoveryResponse,
+	withShallowListFlush,
 	streamPrefixThenReader,
 } from './upload-pack-stream.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -642,6 +643,7 @@ async function proxyArtifactsGitRequest(input: {
 		plainRepoGitHttpHeadersTimeoutMs,
 	)
 	const signal = AbortSignal.any([input.request.signal, controller.signal])
+	let depthRequested = false
 	let shallowDiscovery = false
 	let upstream: Response
 	try {
@@ -655,9 +657,9 @@ async function proxyArtifactsGitRequest(input: {
 				signal,
 			)
 			if (request.kind === 'complete') {
-				shallowDiscovery = summarizeUploadPackRequest(
-					request.bytes,
-				).shallowDiscovery
+				const summary = summarizeUploadPackRequest(request.bytes)
+				depthRequested = summary.depthRequested
+				shallowDiscovery = summary.shallowDiscovery
 				init.body = Uint8Array.from(request.bytes)
 			} else {
 				init.body = streamPrefixThenReader(request.prefix, request.reader)
@@ -669,6 +671,7 @@ async function proxyArtifactsGitRequest(input: {
 	} finally {
 		clearTimeout(timeout)
 	}
+	if (upstream.ok && depthRequested) upstream = withShallowListFlush(upstream)
 	if (upstream.ok && shallowDiscovery) {
 		return shallowDiscoveryResponse(
 			upstream,

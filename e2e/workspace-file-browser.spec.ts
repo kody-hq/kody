@@ -422,6 +422,16 @@ test('thumbnail size changes virtual grid density without losing keyboard access
 	await page.locator('[data-browser-item="large-4999"]').press('Home')
 	await expect(page.locator('[data-browser-item="a"]')).toBeFocused()
 })
+test('the gallery says to pick a file while none is selected', async ({
+	page,
+}) => {
+	await page.goto('https://browser.test/')
+	await page.getByRole('button', { name: 'Gallery', exact: true }).click()
+	await expect(page.getByLabel('Gallery preview', { exact: true })).toHaveText(
+		'Pick a file.',
+	)
+})
+
 test('gallery filmstrip restores selection, virtualizes, and supports horizontal keyboard navigation', async ({
 	page,
 }) => {

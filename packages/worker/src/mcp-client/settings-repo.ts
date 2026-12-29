@@ -1,7 +1,10 @@
+import { nextHostedMcpName } from '#universal/hosted-mcp-presets.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
 } from '#worker/secrets/allowed-packages.ts'
+import { parseMcpServerExposure, type McpServerExposure } from './exposure.ts'
 import type {
 	McpServerLogoSource,
 	McpServerSettingRow,
@@ -14,7 +17,7 @@ import {
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const selectColumns =
-	'id, user_id, name, url, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
+	'id, user_id, name, url, hosted_listing, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error, exposure_json'
 
 export async function listMcpServerSettingRows(input: {
 	db: D1Database
@@ -101,7 +104,33 @@ export async function getMcpServerSettingRowByName(input: {
 	return row ? mapMcpServerSettingRow(row) : null
 }
 
+// Match isIntegrationNameTaken. OAuth rows retain their primary key after
+// soft deletion. Only return the suggestion to clients, never this full list.
+export async function listReservedConnectionNames(input: {
+	db: D1Database
+	userId: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT name FROM user_integrations WHERE user_id = ?
+		UNION ALL
+		SELECT name FROM mcp_server_settings WHERE user_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.userId)
+		.all<{ name: string }>()
+	return results.map((row) => row.name)
+}
+
+export async function getHostedMcpSetupName(input: {
+	db: D1Database
+	userId: string
+	name: string
+}) {
+	return nextHostedMcpName(input.name, await listReservedConnectionNames(input))
+}
+
 export async function insertMcpServerSettingRow(input: {
+	hostedProvider?: string
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
@@ -109,12 +138,16 @@ export async function insertMcpServerSettingRow(input: {
 	}
 }): Promise<void> {
 	const now = new Date().toISOString()
-	await input.db
+	// A new OAuth account can claim the suggested alias while the hub connects.
+	const available = input.hostedProvider
+		? `WHERE NOT EXISTS (SELECT 1 FROM user_integrations WHERE user_id = ? AND name = ? COLLATE NOCASE)`
+		: ''
+	const result = await input.db
 		.prepare(
 			`INSERT INTO mcp_server_settings (
 				id, user_id, name, url, enabled, created_at, updated_at,
-				usage_mode, allowed_packages_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				usage_mode, allowed_packages_json, provider, hosted_listing
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${available}`,
 		)
 		.bind(
 			input.row.id,
@@ -126,10 +159,20 @@ export async function insertMcpServerSettingRow(input: {
 			input.row.updated_at ?? now,
 			input.row.usage_mode,
 			stringifyAllowedPackages(input.row.allowedPackageIds),
+			// The provider label is editable. Only a checked directory add can
+			// set the identity that permits reuse from the service picker.
+			input.hostedProvider ?? null,
+			input.hostedProvider ?? null,
+			...(input.hostedProvider ? [input.row.user_id, input.row.name] : []),
 		)
 		.run()
+	if (input.hostedProvider && !result.meta.changes)
+		throw new McpCallerError(
+			'This connection name is already in use. Reload setup to choose another name.',
+		)
 }
 
+// Enabling or disabling must never replay a stale URL under a reviewed provider.
 export async function updateMcpServerSettingRow(input: {
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
@@ -140,17 +183,38 @@ export async function updateMcpServerSettingRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE mcp_server_settings
-			SET url = ?,
-				enabled = ?,
+			SET enabled = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
-			input.row.url,
 			input.row.enabled ? 1 : 0,
 			input.row.updated_at ?? now,
 			input.row.user_id,
 			input.row.id,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function updateMcpServerExposureRow(input: {
+	db: D1Database
+	userId: string
+	id: string
+	exposure: McpServerExposure | null
+}): Promise<boolean> {
+	const result = await input.db
+		.prepare(
+			`UPDATE mcp_server_settings
+			SET exposure_json = ?,
+				updated_at = ?
+			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.exposure ? JSON.stringify(input.exposure) : null,
+			new Date().toISOString(),
+			input.userId,
+			input.id,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -257,6 +321,9 @@ function mapMcpServerSettingRow(
 		user_id: String(row['user_id']),
 		name: String(row['name']),
 		url: String(row['url']),
+		...(typeof row['hosted_listing'] === 'string'
+			? { hostedListing: row['hosted_listing'] }
+			: {}),
 		enabled: Boolean(Number(row['enabled'])),
 		created_at: String(row['created_at']),
 		updated_at: String(row['updated_at']),
@@ -279,5 +346,6 @@ function mapMcpServerSettingRow(
 				: String(row['allowed_packages_json']),
 		),
 		last_error: row['last_error'] == null ? null : String(row['last_error']),
+		exposure: parseMcpServerExposure(row['exposure_json']),
 	}
 }

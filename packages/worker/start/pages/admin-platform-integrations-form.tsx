@@ -66,9 +66,9 @@ export function IntegrationForm(input: {
 				}}
 			>
 				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
-					<h2 css={cardTitleCss}>
+					<h1 css={cardTitleCss}>
 						{isEditing ? 'Edit integration' : 'Create integration'}
-					</h2>
+					</h1>
 					<p css={descriptionCss}>
 						Save creates or updates a platform OAuth app. Omitted write-only
 						fields retain stored values.
@@ -96,13 +96,13 @@ export function IntegrationForm(input: {
 							disabled={actionState !== 'idle'}
 							onClick={() => input.onToggleEnabled(editingApp)}
 							variant="secondary"
+							pending={
+								actionState === 'toggling-enabled' &&
+								pendingSlug === editingApp.slug
+							}
+							pendingLabel="Saving…"
 						>
-							{actionState === 'toggling-enabled' &&
-							pendingSlug === editingApp.slug
-								? 'Saving…'
-								: editingApp.enabled
-									? 'Disable'
-									: 'Enable'}
+							{editingApp.enabled ? 'Disable' : 'Enable'}
 						</Button>
 						<Button
 							type="button"
@@ -110,23 +110,27 @@ export function IntegrationForm(input: {
 							data-testid="platform-integration-toggle-visibility"
 							onClick={() => input.onToggleVisibility(editingApp)}
 							variant="secondary"
+							pending={
+								actionState === 'toggling-visibility' &&
+								pendingSlug === editingApp.slug
+							}
+							pendingLabel="Saving…"
 						>
-							{actionState === 'toggling-visibility' &&
-							pendingSlug === editingApp.slug
-								? 'Saving…'
-								: editingApp.visibility === 'published'
-									? 'Move to draft'
-									: 'Publish'}
+							{editingApp.visibility === 'published'
+								? 'Move to draft'
+								: 'Publish'}
 						</Button>
 						<Button
 							type="button"
 							disabled={actionState !== 'idle'}
 							onClick={() => input.onDelete(editingApp)}
 							variant="danger"
+							pending={
+								actionState === 'deleting' && pendingSlug === editingApp.slug
+							}
+							pendingLabel="Deleting…"
 						>
-							{actionState === 'deleting' && pendingSlug === editingApp.slug
-								? 'Deleting…'
-								: 'Delete'}
+							Delete
 						</Button>
 					</div>
 				) : null}
@@ -419,12 +423,10 @@ export function IntegrationForm(input: {
 						type="submit"
 						disabled={actionState !== 'idle'}
 						variant="primary"
+						pending={actionState === 'saving-form'}
+						pendingLabel="Saving…"
 					>
-						{actionState === 'saving-form'
-							? 'Saving…'
-							: isEditing
-								? 'Save changes'
-								: 'Create integration'}
+						{isEditing ? 'Save changes' : 'Create integration'}
 					</Button>
 					{isEditing ? (
 						<Button

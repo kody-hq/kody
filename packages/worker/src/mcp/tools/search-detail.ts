@@ -24,6 +24,7 @@ import {
 import { collectIntegrationPackageSuggestions } from './integration-package-suggestions.ts'
 import { parseEntityRef } from './search-format.ts'
 import {
+	buildMcpServerCatalogIndex,
 	buildMcpServerToolIndex,
 	findSynthesizedMcpServer,
 	findWrappingPackageForMcpServer,
@@ -71,6 +72,7 @@ export async function resolveEntityDetail(input: {
 			instructions: server.instructions,
 			usage: mcpServerUsage(server.kodyName),
 			tools: buildMcpServerToolIndex(server),
+			...buildMcpServerCatalogIndex(server),
 			wrappingPackage: findWrappingPackageForMcpServer(
 				server,
 				input.searchRows.packageRows,

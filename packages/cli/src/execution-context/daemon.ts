@@ -5,6 +5,7 @@ import {
 	readHopTransportTiming,
 	type CapabilityProxyRequestInit,
 } from '../capability-proxy.js'
+import { isConnectTimeoutError } from '../network-error.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
 import {
@@ -52,8 +53,6 @@ import {
 	isPermanentContextRefusal,
 	requestConnectTicket,
 	signedFetch,
-	experimentOffError,
-	isExperimentOffError,
 } from './client.js'
 
 export type ContextRunExecutor = (input: {
@@ -444,7 +443,14 @@ export function runScopedFetch(input: {
 		let response: Response | undefined
 		try {
 			const sendStartedAt = Date.now()
-			response = await sendHop()
+			try {
+				response = await sendHop()
+			} catch (error) {
+				if (!isConnectTimeoutError(error) || signal.aborted) throw error
+				// Connect-phase timeout occurred before any request bytes left the
+				// machine, so one retry within the run is safe for reads and writes.
+				response = await sendHop()
+			}
 			if (
 				url.pathname === `/${capabilityProxyCallPath}` &&
 				Date.now() - sendStartedAt > ecpHttpClockSkewMs &&
@@ -1658,8 +1664,6 @@ async function reconnectLoop(
 			}
 		} catch (error) {
 			if (stopping()) return 'shutdown'
-			// Retrying cannot help until the person turns the experiment on.
-			if (isExperimentOffError(error)) throw experimentOffError(input.apiUrl)
 			if (isPermanentContextRefusal(error)) {
 				input.log(
 					`Kody refused this context: ${error instanceof Error ? error.message : String(error)} Stopping for good.`,

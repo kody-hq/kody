@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
 import { routes } from '#universal/routes.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -49,6 +54,8 @@ import type {
 import type { RoleName } from '#universal/permissions.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
+	useStatusMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -167,7 +174,7 @@ export function AdminUsersPage(props: {
 		})
 	}
 
-	const [message, setMessage] = useState<string | null>(null)
+	const { status, setMessage, setErrorMessage } = useStatusMessage()
 	const runExclusiveActor = useActorRef(submissionGateState)
 	const actionState: AdminUsersActionState = write.isPending
 		? (write.variables?.action ?? 'idle')
@@ -280,7 +287,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update user roles.',
@@ -334,7 +341,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update verification.',
@@ -381,7 +388,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update the account.',
@@ -428,7 +435,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error ? error.message : 'Unable to create user.',
 					)
 				}
@@ -526,226 +533,228 @@ export function AdminUsersPage(props: {
 			},
 		}
 	}
+	const listHref = recordHref(
+		`/admin/users${pageLocation.searchStr}`,
+		'selected',
+		null,
+	)
+	const returnToList = useReturnToList()
+	const isDetail = selectedStableUserId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={pending}
 		>
-			<AdminPageHeader
-				title="Admin users"
-				description="Review account metadata and manage role assignments. Plans and billing live on organizations. User content is never shown here."
-				currentHref={currentHref}
-			/>
-			{message ? (
-				<AccountManagementMessage tone="info">
-					{message}
-				</AccountManagementMessage>
-			) : null}
-			{props.payload.deletionReviews?.length ? (
-				<AccountManagementPanel title="Your pending deletion requests">
-					{props.payload.deletionReviews.map((request) => (
-						<div key={request.id}>
-							<SiteLink
-								href={routes.adminAccountDeletion.href({
-									approvalId: request.id,
-								})}
-							>
-								Review deletion of @{request.username}
-							</SiteLink>
-							{' · '}
-							<TimestampValue value={request.createdAt} />
-						</div>
-					))}
-				</AccountManagementPanel>
-			) : null}
-			{usersSnapshot.error ? (
-				<AccountManagementMessage tone="error">
-					{usersSnapshot.error}
-				</AccountManagementMessage>
-			) : null}
-			{
-				<AdminCreateUserPanel
-					{...{
-						actionState,
-						createdUser,
-						isMutating,
-						onSubmit: submitCreateUser,
-					}}
+			{isDetail ? (
+				<RecordBackLink href={listHref}>Back to users</RecordBackLink>
+			) : (
+				<AdminPageHeader
+					title="Admin users"
+					description="Review account metadata and manage role assignments. Plans and billing live on organizations. User content is never shown here."
+					currentHref={currentHref}
 				/>
-			}
-			<RecordTable
-				mode="expand"
-				busy={pending}
-				ariaLabel="User accounts"
-				selectedId={selectedStableUserId}
-				// Unconditional: the snapshot keeps the previous window during a
-				// refetch, and dropping the slot mid-refetch resized the search
-				// field the reader is typing into.
-				countLabel={`${users.length} of ${totalCount} ${totalCount === 1 ? 'account' : 'accounts'}`}
-				emptyLabel={
-					hasActiveFilters
-						? 'No users match the current filters.'
-						: 'No users found.'
-				}
-				toolbar={
-					<>
-						<RecordTableSearch
-							label="Search users"
-							placeholder="Search by username or email"
-							value={adminUsersSearch(pageLocation.search).q ?? ''}
-							onInput={(value) => {
-								return updateFilters({ search: value })
-							}}
-						/>
-						<RecordTableSelect
-							label="Filter users by status"
-							value={filters.status}
-							onChange={(value) => {
-								updateFilters({
-									status: value === 'deleted' ? 'deleted' : 'live',
-								})
-							}}
-						>
-							<option value="live">Live</option>
-							<option value="deleted">Deleted</option>
-						</RecordTableSelect>
-						<RecordTableSelect
-							label="Filter users by role"
-							value={filters.role}
-							onChange={(value) => {
-								updateFilters({ role: value })
-							}}
-						>
-							<option value="">All roles</option>
-							{availableRoles.map((role) => (
-								<option key={role} value={role}>
-									{role}
-								</option>
+			)}
+			<AccountManagementStatusToast
+				tone={status?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{status?.text}
+			</AccountManagementStatusToast>
+
+			{isDetail ? (
+				selectedUser ? (
+					<AdminUserDetail
+						key={selectedUser.stableUserId}
+						{...{
+							selectedUser,
+							orgs: props.payload.selectedUserOrgs,
+							availableRoles,
+							actionState,
+							selectedRoleToAssign,
+							mintedVerifyUrl,
+							mintedVerifyUrlForStableUserId,
+							usageStatus:
+								selectedUsage || usageFailedForStableUserId === selectedUsageId
+									? usageStatus
+									: 'loading',
+							usageMessage,
+							usageFailedForStableUserId,
+							selectedUsage,
+							onRoleToAssignChange: (role) => {
+								setSelectedRoleToAssign(role)
+							},
+							onSubmitRoleAction: (action) => void submitRoleAction(action),
+							onSubmitVerificationAction: (action) =>
+								void submitVerificationAction(action),
+							onSubmitModerationAction: (action) =>
+								void submitModerationAction(action),
+							onAccountDeleted: (handle, handleReleased) => {
+								setMessage(
+									handleReleased
+										? `Deleted @${handle}. The handle was released.`
+										: `Deleted @${handle}. The handle is still reserved.`,
+								)
+								void invalidatePages()
+								void returnToList(listHref)
+							},
+						}}
+					/>
+				) : (
+					<h1>User not found</h1>
+				)
+			) : (
+				<>
+					{props.payload.deletionReviews?.length ? (
+						<AccountManagementPanel title="Your pending deletion requests">
+							{props.payload.deletionReviews.map((request) => (
+								<div key={request.id}>
+									<SiteLink
+										href={routes.adminAccountDeletion.href({
+											approvalId: request.id,
+										})}
+									>
+										Review deletion of @{request.username}
+									</SiteLink>
+									{' · '}
+									<TimestampValue value={request.createdAt} />
+								</div>
 							))}
-						</RecordTableSelect>
-						<RecordTableSelect
-							label="Filter users by verification"
-							value={filters.verification}
-							onChange={(value) => {
-								updateFilters({
-									verification: value === 'stalled' ? 'stalled' : '',
-								})
-							}}
-						>
-							<option value="">All verification</option>
-							<option value="stalled">Stalled accepted</option>
-						</RecordTableSelect>
-					</>
-				}
-				columns={[
-					{ key: 'username', label: 'Username', primary: true },
-					{ key: 'email', label: 'Email' },
-					{ key: 'roles', label: 'Roles', sortable: false },
-					{ key: 'joined', label: 'Joined' },
-					{ key: 'active', label: 'Last active' },
-				]}
-				rows={users.map(userRow)}
-				dataControls={{
-					// The server filters and sorts; more rows load on scroll.
-					manual: true,
-					pageSize: false,
-					state: { sorting: listFilters.sort ? [listFilters.sort] : [] },
-					onStateChange: ({ sorting }) => {
-						const sort = readAdminListSort(
-							{ sort: sorting?.[0]?.id, desc: sorting?.[0]?.desc },
-							adminUserSortKeys,
-						)
-						if (sort) void updateFilters({ sort })
-					},
-					visibilityKey: 'admin-users',
-					exportName: 'admin-users',
-					exportRows: async () =>
-						(
-							await readEveryPage(
-								async (page) => {
-									const data = await readAdminUsersPage({
-										data: { ...listFilters, page, pageSize: 100 },
-									})
-									return { rows: data.users, total: data.total }
-								},
-								(user) => user.stableUserId,
-							)
-						).map(userRow),
-				}}
-				footer={
-					hasMore ? (
-						<div ref={sentinelRef}>
-							<Button
-								type="button"
-								disabled={isLoadingMore}
-								onClick={() => void loadMoreUsers()}
-								variant="secondary"
-								css={{ width: '100%' }}
-							>
-								{isLoadingMore ? (
-									<LoadingIndicator inline label="Loading more…" />
-								) : (
-									'Load more'
-								)}
-							</Button>
-						</div>
-					) : null
-				}
-				record={
-					selectedUser ? (
-						<AdminUserDetail
-							key={selectedUser.stableUserId}
-							{...{
-								selectedUser,
-								orgs: props.payload.selectedUserOrgs,
-								availableRoles,
-								actionState,
-								selectedRoleToAssign,
-								mintedVerifyUrl,
-								mintedVerifyUrlForStableUserId,
-								usageStatus:
-									selectedUsage ||
-									usageFailedForStableUserId === selectedUsageId
-										? usageStatus
-										: 'loading',
-								usageMessage,
-								usageFailedForStableUserId,
-								selectedUsage,
-								onRoleToAssignChange: (role) => {
-									setSelectedRoleToAssign(role)
-								},
-								onSubmitRoleAction: (action) => void submitRoleAction(action),
-								onSubmitVerificationAction: (action) =>
-									void submitVerificationAction(action),
-								onSubmitModerationAction: (action) =>
-									void submitModerationAction(action),
-								onAccountDeleted: (handle, handleReleased) => {
-									setMessage(
-										handleReleased
-											? `Deleted @${handle}. The handle was released.`
-											: `Deleted @${handle}. The handle is still reserved.`,
-									)
-									void invalidatePages()
-									void router.navigate({
-										to: '/admin/users',
-										search: {
-											q: undefined,
-											role: undefined,
-											verification: undefined,
-											status: 'live',
-											selected: undefined,
-											pageSize: 20,
-											sort: undefined,
-											desc: undefined,
+						</AccountManagementPanel>
+					) : null}
+					{usersSnapshot.error ? (
+						<AccountManagementMessage tone="error">
+							{usersSnapshot.error}
+						</AccountManagementMessage>
+					) : null}
+					<AdminCreateUserPanel
+						{...{
+							actionState,
+							createdUser,
+							isMutating,
+							onSubmit: submitCreateUser,
+						}}
+					/>
+					<RecordTable
+						busy={pending}
+						ariaLabel="User accounts"
+						// Unconditional: the snapshot keeps the previous window during a
+						// refetch, and dropping the slot mid-refetch resized the search
+						// field the reader is typing into.
+						countLabel={`${users.length} of ${totalCount} ${totalCount === 1 ? 'account' : 'accounts'}`}
+						emptyLabel={
+							hasActiveFilters
+								? 'No users match the current filters.'
+								: 'No users found.'
+						}
+						toolbar={
+							<>
+								<RecordTableSearch
+									label="Search users"
+									placeholder="Search by username or email"
+									value={adminUsersSearch(pageLocation.search).q ?? ''}
+									onInput={(value) => {
+										return updateFilters({ search: value })
+									}}
+								/>
+								<RecordTableSelect
+									label="Filter users by status"
+									value={filters.status}
+									onChange={(value) => {
+										updateFilters({
+											status: value === 'deleted' ? 'deleted' : 'live',
+										})
+									}}
+								>
+									<option value="live">Live</option>
+									<option value="deleted">Deleted</option>
+								</RecordTableSelect>
+								<RecordTableSelect
+									label="Filter users by role"
+									value={filters.role}
+									onChange={(value) => {
+										updateFilters({ role: value })
+									}}
+								>
+									<option value="">All roles</option>
+									{availableRoles.map((role) => (
+										<option key={role} value={role}>
+											{role}
+										</option>
+									))}
+								</RecordTableSelect>
+								<RecordTableSelect
+									label="Filter users by verification"
+									value={filters.verification}
+									onChange={(value) => {
+										updateFilters({
+											verification: value === 'stalled' ? 'stalled' : '',
+										})
+									}}
+								>
+									<option value="">All verification</option>
+									<option value="stalled">Stalled accepted</option>
+								</RecordTableSelect>
+							</>
+						}
+						columns={[
+							{ key: 'username', label: 'Username', primary: true },
+							{ key: 'email', label: 'Email' },
+							{ key: 'roles', label: 'Roles', sortable: false },
+							{ key: 'joined', label: 'Joined' },
+							{ key: 'active', label: 'Last active' },
+						]}
+						rows={users.map(userRow)}
+						dataControls={{
+							// The server filters and sorts; more rows load on scroll.
+							manual: true,
+							pageSize: false,
+							state: { sorting: listFilters.sort ? [listFilters.sort] : [] },
+							onStateChange: ({ sorting }) => {
+								const sort = readAdminListSort(
+									{ sort: sorting?.[0]?.id, desc: sorting?.[0]?.desc },
+									adminUserSortKeys,
+								)
+								if (sort) void updateFilters({ sort })
+							},
+							visibilityKey: 'admin-users',
+							exportName: 'admin-users',
+							exportRows: async () =>
+								(
+									await readEveryPage(
+										async (page) => {
+											const data = await readAdminUsersPage({
+												data: { ...listFilters, page, pageSize: 100 },
+											})
+											return { rows: data.users, total: data.total }
 										},
-									})
-								},
-							}}
-						/>
-					) : null
-				}
-			/>
+										(user) => user.stableUserId,
+									)
+								).map(userRow),
+						}}
+						footer={
+							hasMore ? (
+								<div ref={sentinelRef}>
+									<Button
+										type="button"
+										disabled={isLoadingMore}
+										onClick={() => void loadMoreUsers()}
+										variant="secondary"
+										css={{ width: '100%' }}
+									>
+										{isLoadingMore ? (
+											<LoadingIndicator inline label="Loading more…" />
+										) : (
+											'Load more'
+										)}
+									</Button>
+								</div>
+							) : null
+						}
+					/>
+				</>
+			)}
 		</AccountManagementShell>
 	)
 }

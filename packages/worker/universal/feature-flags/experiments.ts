@@ -1,9 +1,6 @@
 import {
 	chatFlagKey,
-	executionContextsFlagKey,
 	featureFlagDefinitions,
-	mcpEventsExtensionFlagKey,
-	publishOffloadFlagKey,
 	type FeatureFlagKey,
 } from './registry.ts'
 
@@ -32,11 +29,6 @@ export type SelfServeExperiment = {
 	 * when it has a page of its own.
 	 */
 	orgSection?: string
-	/**
-	 * Flags the same toggle turns on and off with it, so one opt-in covers a
-	 * feature split across flags.
-	 */
-	linkedFlagKeys?: ReadonlyArray<FeatureFlagKey>
 }
 
 export const selfServeExperiments = [
@@ -52,27 +44,6 @@ export const selfServeExperiments = [
 		orgSection: 'chat',
 	},
 	{
-		id: 'execution-contexts',
-		flagKey: executionContextsFlagKey,
-		title: 'Execution contexts',
-		summary:
-			'Run execute and automations on your own machine or a build server instead of Kody cloud, with access to the folders and local network you allow. Credentials stay in Kody cloud.',
-		docsSlug: 'execution-contexts',
-		stage:
-			'Early access: register a machine, set a chain, and fall back to Kody cloud.',
-		orgSection: 'execution-contexts',
-		linkedFlagKeys: [publishOffloadFlagKey],
-	},
-	{
-		id: 'mcp-events',
-		flagKey: mcpEventsExtensionFlagKey,
-		title: 'MCP Events',
-		summary:
-			'Let MCP clients such as ChatGPT subscribe to events your packages emit, so the agent wakes up when something happens.',
-		docsSlug: 'mcp-events',
-		stage: 'Draft MCP extension: webhook delivery only.',
-	},
-	{
 		id: 'files',
 		flagKey: 'files-workspace',
 		title: 'Files',
@@ -80,7 +51,7 @@ export const selfServeExperiments = [
 			'Keep documents, pages, spreadsheets and folders in your workspace. You and your agents can edit them, comment and see who else is there, with agent tools for every file.',
 		docsSlug: 'files',
 		stage:
-			'Early access. Public share links also need Files turned on for the whole workspace. Turning Files off keeps your stored files, which still count toward the workspace’s storage.',
+			'Early access. Public share links and signed asset URLs also need Files turned on for the whole workspace; only Kody can turn that on (there is no workspace owner setting, ask via /support or metaPlatformFeedbackSubmit). Turning Files off keeps your stored files, which still count toward the workspace’s storage.',
 		orgSection: 'files',
 	},
 	{
@@ -133,8 +104,6 @@ export const notSelfServeExperimentFlags: Partial<
 > = {
 	'ci-oidc-exchange':
 		'Gates a credential authority boundary (CI tokens become profile tokens), so orgs are enrolled deliberately rather than self-serve.',
-	'publish-offload':
-		'Turned on and off with the execution-contexts experiment (its linkedFlagKeys), so publishing from a context needs no second opt-in.',
 }
 
 export function getSelfServeExperimentForDoc(

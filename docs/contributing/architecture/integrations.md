@@ -4,8 +4,9 @@ An **OAuth app** (client credentials and provider endpoints) plus one or more
 **connections** (connected accounts sharing it). Apps are **user lane**
 (`user_oauth_apps`, registered by the user) or **platform lane**
 (operator-provisioned `platform_oauth_apps`,
-[below](#platform-built-in-oauth-apps)); new built-in connects require enabled +
-published apps, everything else is bring-your-own.
+[below](#platform-built-in-oauth-apps)). General sign-in requires an enabled,
+published app. Operators can also
+[test a draft in one workspace](#test-a-draft-in-one-workspace).
 
 Tokens are ciphertext on the connection (`access_token_encrypted`,
 `refresh_token_encrypted`); user-lane client secrets on the app
@@ -69,19 +70,25 @@ flow options, scope menu, `required_hosts_json`, `enabled`, `visibility`.
   needing an enabled app stop resolving.
 - `visibility` (`draft` | `published`, `0075-platform-oauth-app-visibility.sql`,
   default `draft`): only **enabled + published** apps
-  (`listDiscoverablePlatformOauthApps`, `getDiscoverablePlatformOauthApp`,
-  `isPlatformOauthAppDiscoverable` in `platform-apps.ts`) appear on onboarding
-  Step 2, Integrations **Connect with Kody**, the `/connect/oauth` chooser and
-  `integrationPlatformAppList`, and accept new, in-lane reconnect and
-  add-account connects.
+  (`listDiscoverablePlatformOauthApps` and `isPlatformOauthAppDiscoverable` in
+  `platform-apps.ts`) appear on onboarding Step 2, Integrations **Connect with
+  Kody**, the `/connect/oauth` chooser and `integrationPlatformAppList`. Only
+  these apps accept general sign-in, reconnect and add-account requests.
 
-Drafts keep serving existing connections (fetch, refresh) but are hidden and
-reconnect is bring-your-own. **Never disable to hide**; move to draft.
-Onboarding features an ordered allowlist
-(`onboardingFeaturedPlatformIntegrationSlugs`,
+Drafts keep serving existing connections (fetch, refresh). Ordinary reconnects
+require your own app credentials. **Use draft visibility to hide a
+registration** and leave it enabled for existing users. Onboarding features an
+ordered allowlist (`onboardingFeaturedPlatformIntegrationSlugs`,
 `app/platform-integration-catalog.ts`), still subject to published + enabled;
-the account catalog shows every discoverable app. Both drop apps already
-connected or whose slug is already a connection name.
+the account catalog shows every discoverable app that has not been connected. If
+an unrelated connection has the same name, the catalog and OAuth chooser keep
+the platform slug and suggest an unused name for the new account.
+
+For package credential needs, the
+[built-in default lookup](../../../packages/worker/src/integrations/platform-apps.ts)
+considers enabled, published apps for the named provider. It prefers an app
+whose slug matches the provider; otherwise it preselects an app only if there is
+exactly one match.
 
 ### Shared client secret stays server-side
 
@@ -90,14 +97,67 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `decryptPlatformOauthClientSecret`, `secrets/crypto.ts`), deliberately outside
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
-**Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
-only decrypt accessor. Host-side callers handle refresh
-(`integrationTokenRefresh`), device and browser exchanges, and required
-revocation on disconnect. The browser exchange takes every input from the app
-row, pins `client_id` and drops any caller `client_secret`, so the secret cannot
-be aimed at another token URL. The value never appears in outputs, loader
-payloads or logs; projections (`platform-app-shared.ts`) expose at most
-`hasClientSecret`.
+Host-side refresh, device start, browser exchange and configured revocation read
+the secret through
+[`getPlatformOauthAppClientSecret`](../../../packages/worker/src/integrations/platform-apps.ts).
+The same module checks the secret against the sealed device approval in
+`getPublishedDeviceRegistration` and re-encrypts it under the new slug during a
+rename. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+uses the registered token URL and client ID and drops any caller-supplied
+`client_secret`. The
+[public app projection](../../../packages/worker/src/mcp/capabilities/integrations/platform-app-shared.ts)
+omits the shared secret, token options and internal registration revision.
+
+The built-in callback sends the authorization code, redirect URI and any PKCE
+verifier to `connectOAuth`. The host validates the request, selects the
+registration and snapshots the connection **before** exchanging the code. A
+connection change during exchange causes a conflict. The host saves the grant in
+the same request and returns a connection summary.
+
+Approval authorizes the save. After submission the Worker can finish even if the
+user leaves the callback. The
+[callback](../../../packages/worker/start/pages/connect-oauth.tsx) refreshes the
+original workspace's credential views when the request settles, including after
+in-app navigation or a lost response. Only an active callback updates its status
+or clears the browser's workspace selection.
+
+For up to one hour, **Check sign-in** can confirm a submitted save after a lost
+response or navigation away from the callback. A successful response clears the
+pending check only when the active callback displays the success screen. The
+original tab keeps the last ten pending attempts per person and workspace in
+session storage. Each entry contains a random ID, connection name, app slug and
+deadline. The grant transaction inserts a
+[receipt](../../../packages/worker/src/integrations/browser-completion.ts) in
+`oauth_authorization_code_claims` under a separate `browser-connect:` prefix.
+Its key binds the attempt, workspace, person, name and slug by digest. The
+authenticated check reads the primary database and returns whether the save
+committed and whether to review a previous authorization. The receipt records
+this reminder with a fixed label. It contains no account details or audit ID. An
+absent receipt can mean the save is still pending or the record expired. A
+receipt cannot establish current access, trigger another exchange or restore a
+removed connection.
+
+Every registration save or rename assigns a fresh `registration_revision`, even
+within a single millisecond. Existing registrations start with a null revision.
+For a built-in browser sign-in, the secret lookup and the transaction that
+writes the connection and grant both check the selected revision.
+
+Workspace permission is separate from app availability. Creating a connection
+requires `integration:create`. Replacing a grant requires `integration:write` on
+the selected credential. After provider approval the combined browser callback
+and both built-in device poll handlers
+[reload workspace access](../../../packages/worker/src/integrations/platform-connection-access.ts)
+on the primary database and recheck that permission on the original target. The
+credential transaction checks that the workspace is still active, the role and
+access epoch match and the permission decision has not expired. It also checks
+the same credential ID and grant version or requires the name to remain unused
+for a new connection.
+
+Older browser tabs can use separate exchange and save requests only for
+published apps without exact scope checks. Both requests check workspace
+permission. Previews and exact scope checks require the combined callback.
+Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -108,6 +168,25 @@ them. A supplied object replaces all options. If a concurrent edit changes the
 registration during a save, reload its settings before retrying. The following
 settings are independent.
 
+- `requireExactScopes: true` requires PKCE, a nonempty list of individual
+  allowed scope names and a registration with no existing connections when
+  turning the check on or off or replacing the client ID or OAuth endpoints on
+  an exact registration. Kody rechecks the source registration at the write,
+  including during a rename. Use a dedicated client whose token endpoint reports
+  a top-level access token and a space-delimited `scope` field for that token.
+  At sign-in and renewal, Kody
+  [rejects repeated top-level JSON field names](../../../packages/worker/src/app/handlers/platform-sign-in.node.test.ts)
+  in the token response. At sign-in, the provider must report each requested
+  permission exactly once and no others. Order may differ. The device flow is
+  unavailable on this client. A reconnect cannot inherit a previous refresh
+  token on this path. Before using the access token, Kody reads the saved grant
+  and current registration with its ciphertext. A change to the requested
+  permissions or removal of an allowed permission requires fresh consent. A
+  renewal can omit `scope` only when its stored token-response grant still
+  matches the requested and allowed permissions. A reported change stops renewal
+  before token replacement. Kody does not revoke the provider's grant on
+  rejection. This checks the grant at sign-in and renewal. Packages still need
+  appropriate host and operation limits.
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
   selects body authentication. For HTTP Basic with JSON use `basic-json`.
@@ -117,10 +196,15 @@ settings are independent.
   enables an RFC 7009 request on disconnect. Use `body` for form credentials.
   Use `prefer-refresh` when an access token is also acceptable as a fallback.
 
-These paths stay on the token URL’s HTTPS origin. They cannot specify a host,
-query or fragment. No option is read from a connect link, copied into the
-authorization query or sent to the public catalog. Credential requests reject
-redirects. Existing registrations need no changes.
+The
+[path validator and endpoint builder](../../../packages/worker/src/integrations/platform-token-options.ts)
+accept paths without a host, query or fragment and keep the token URL's HTTPS
+origin. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+reads token options from the app registration. It does not follow redirects, and
+neither do [refresh](../../../packages/worker/src/integrations/token-refresh.ts)
+nor [revocation](../../../packages/worker/src/integrations/upstream-revoke.ts)
+requests. These options are optional.
 
 Disconnect removes the connection and its grants in one batch. For configured
 revocation, the batch matches the credential and its OAuth grant version. A
@@ -131,15 +215,69 @@ submitting the removed token.
 
 The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
 the submitted token is invalid (`token_invalidated`). Other tokens may still be
-valid. If a refresh lease remains at deletion, a 200 is `unconfirmed` because a
-successor token may exist. For that outcome or a failed request, remove Kody in
-the provider's connected apps settings to ensure the grant has ended. Moving a
-connection between organizations does not revoke it.
+valid. Kody records `unconfirmed` for a 200 if a refresh lease remains at
+deletion. For exact grants, this also applies while a transfer depends on its
+source or a renewal may have issued a successor that Kody could not save.
+
+For example, the provider can rotate a refresh token and return different
+permissions. Kody discards the response and records the uncertainty when it
+releases the lease. Taking over an abandoned lease preserves the warning too.
+The flag follows the grant through retries and transfer. Moving a connection
+between organizations does not revoke it.
+
+A reconnect starts a separate grant. Before clearing the previous grant's state,
+the
+[replacement audit](../../../packages/worker/src/integrations/connection-sign-in.ts)
+checks for an uncertain rotation, a refresh lease or a pending transfer in the
+same transaction. If any applies, the `credential.value_replaced` event records
+`previousGrantVersion` and `previousGrantRevocation: "unconfirmed"`. The success
+screen and **Check sign-in** both direct the owner to review the previous
+account's connected apps. Disconnect can revoke only the saved replacement. A
+later successful revocation says nothing about the previous grant.
 
 Keep these options unset until all Workers support them and deployment health
 checks pass. Once configured, follow the
 [rollback handoff](../rollback.md#3-when-path-a-is-not-safe) before reverting
 any Worker that handles connections.
+
+### Test a draft in one workspace
+
+An operator can test a confidential registration before publication. Set
+`preview` on `adminPlatformOauthAppSave` with the test workspace's stable
+`orgId` and an ISO 8601 UTC `expiresAt` within the next 24 hours. Keep the app
+enabled and in draft. Check both values in `adminPlatformOauthAppList`. The
+admin audit records the target workspace and deadline.
+
+1. In the test workspace, open
+   `/connect/oauth?provider=<available-name>&platform=<slug>&org=<workspace-slug>`.
+   Check the workspace and the private preview note. Use an unused name or
+   reconnect a test connection to the same app. The server checks the signed-in
+   workspace ID when loading, exchanging the code and saving the connection.
+   Enrollment gives members no extra permission to create or replace
+   credentials.
+2. Use a test account and synthetic data. Check cancellation, consent, the
+   requested permissions, a saved app or trigger and token renewal. The normal
+   scope menu, host rules, package permissions and provider policies still
+   apply. Catalogs, onboarding, package discovery and device authorization stay
+   unchanged.
+3. Disconnect the test connection and verify provider revocation where
+   supported. Save the registration with `preview: null` and verify the link no
+   longer offers a built-in sign-in. Omitting `preview` on a registration save
+   also closes enrollment. A successful rename clears it unless the edit
+   explicitly renews it. **Expiration only closes enrollment.** Existing
+   connections can still refresh after the deadline until explicitly
+   disconnected. Disabling the registration blocks new sign-ins. Check
+   revocation separately at the provider.
+
+If the registration or connection changes during exchange or save, check its
+settings before restarting sign-in. The provider can issue a grant before the
+local transaction fails. Check for that grant at the provider and remove it even
+if Kody has no saved connection.
+
+Open previews only after all Workers support the migration. Clear enrollment and
+check the link before a rollback. Earlier Workers hide drafts but can retain
+preview settings on edit. After recovery, check the workspace and deadline again
+before resuming tests.
 
 ### Scope menu
 
@@ -147,11 +285,58 @@ any Worker that handles connections.
 edit menu); `default_scopes_json` is the minimal onboarding request. Saves fold
 defaults into allowed.
 
+The token write stores the provider's reported scopes, source and observation
+time together. A new sign-in without reported scopes clears the old report. A
+refresh that omits `scope` preserves the previous observation, including its
+timestamp. An explicit empty list means no scopes, and malformed data clears the
+observation. The requested set stays independent, including for device clients
+without a browser authorization URL. A refresh lease guards renewal. Pending
+transfers copy the report with the access token during sync and finalization.
+
+Browser flows that exchange and save in separate requests snapshot the
+connection at save time, after the token response arrives. These include
+workspace apps, pinned connections and older tabs using published built-ins. The
+[combined built-in callback](#shared-client-secret-stays-server-side) takes its
+snapshot before exchange. Device sign-ins take it when authorization starts.
+Pinned connections use the same provider scope check as other sign-ins.
+
+One D1 batch saves app changes, connection settings and the encrypted grant. For
+built-in and workspace-managed sign-ins, the batch also queues the credential
+creation or changed fields in the organization audit outbox. A token replacement
+has its own event. The
+[sign-in transaction](../../../packages/worker/src/integrations/repo.ts)
+compares the guarded snapshot with the fields it writes. A new connection and
+its audit share a host-generated UUID.
+[An enqueue failure](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
+rolls back the grant and any completion receipt. If delivery to the audit
+database fails, the scheduled drain retries the queued events.
+
+An existing connection must still match the snapshot's identity, grant version,
+app references, requested scopes, hosts, account label and description. The
+guard also checks member ownership where applicable. A new connection requires
+the name to remain available.
+
+A website sign-in authorized to reuse a workspace app keeps the approved app and
+connection snapshot through the provider check. It cannot create, edit or remove
+an app. The first write checks the app's slug, timestamps, client ID, endpoints,
+provider, label, flow, PKCE, exchange style, scope separator, extra
+authorization parameters and failure detection rule. An edit within the same
+millisecond can therefore still cause a conflict. A new app requires a free
+slug. A rewrite that depends on being the sole connection stops if another
+connection has attached. Replacing a shared client secret on the website
+requires permission to edit the organization's apps.
+
+A conflict in the guarded write aborts the save without emitting a success
+event. For a device-only client, omitting scopes on a settings edit keeps the
+previous request. An explicit empty list clears it.
+
 ### Host-side token refresh
 
 `integrationTokenRefresh` (`refreshIntegrationTokens`,
 `integrations/token-refresh.ts`) resolves refresh token and client secret
-server-side, POSTs the token URL, persists rotations and returns only
+server-side, POSTs to the token URL or the
+[configured same-origin refresh endpoint](../../../packages/worker/src/integrations/oauth-token-exchange.ts),
+persists rotations and returns only
 `{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }`. Platform
 connections must use it; user-lane may. It enforces `requiredHosts` against the
 token host. `integrationSave` cannot add hosts or retarget `tokenUrl` to an
@@ -296,8 +481,8 @@ See
 
 ## `/connect/oauth` and authenticated fetch
 
-`/connect/oauth` runs authorize → callback → exchange in the browser session,
-stores token ciphertext and upserts app + connection.
+`/connect/oauth` starts authorization in the browser. The host exchanges the
+code, stores token ciphertext and saves the connection.
 
 - No `provider`: a chooser of saved connections startable by name, then
   undiscovered built-ins.
@@ -305,20 +490,92 @@ stores token ciphertext and upserts app + connection.
   is available. A saved name takes precedence and opens a reconnect in the
   selected workspace, even if the app slug differs. The connect page shows the
   registered label and permission notes while preserving the connection name.
-  The link can suggest a login and scopes from the approved menu. The browser,
-  `oauth_exchange` and `connect_oauth` use the app's registered endpoints and
-  hosts. The server rechecks scopes and rejects draft or disabled apps.
-- Connections on discoverable apps reconnect in-lane; on draft or disabled apps
-  they stay listed and refreshing, but reconnect is bring-your-own
+  The link can suggest a login and scopes from the approved menu. The host
+  selects the registered endpoints and hosts with
+  `getConnectablePlatformOauthApp` and rechecks scopes. Disabled apps cannot
+  connect. A draft needs an explicit, active
+  [workspace preview](#test-a-draft-in-one-workspace).
+- Connections on discoverable apps reconnect in-lane. Hidden apps without an
+  active preview still appear in saved connections. Reconnect is bring-your-own
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- **Device authorization** (RFC 8628): browser `/connect/oauth?flow=device`
-  (`startDeviceConnect` / `pollDeviceConnect`) and MCP
-  `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
-  `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
-  and client secret never leave the server; callers see an opaque session id,
-  `user_code` and verification URI. `device_authorization_url` is additive.
+- Browser sign-in confirms the saved credential ID and returns the grant summary
+  from the approved sign-in. When creating a workspace connection, Kody saves
+  any eligible creator access and queues the audits in the same transaction.
+  Reconnecting never restores revoked creator access. If the database response
+  is lost, the host cannot confirm success even if the save committed. For a
+  built-in app, use **Check sign-in** before restarting.
+- After a confirmed save, Kody looks up optional notification details. A later
+  connection with the same name cannot receive the earlier event. When switching
+  apps, Kody also checks whether any connections still use the old workspace app
+  before removing it. A failed check or removal is logged and may leave the old
+  app in place. Neither cleanup nor the notification lookup can undo the
+  confirmed sign-in.
+- When a member connects their own account through an organization's app, the
+  pinned connection must still match the saved ID. Kody checks live membership
+  and the creator grant before notifying packages. A failed lookup or audit
+  write can leave a saved connection without a creator grant or success event.
+  Check the saved connection and have the same member reconnect through the same
+  app. This can repair a missing creator grant without restoring a revoked one.
+- **Device authorization** (RFC 8628) uses the same implementation in
+  `integrations/device-connect.ts` and `connect-oauth-persist.ts` for the
+  website (`startDeviceConnect` / `pollDeviceConnect`) and MCP
+  (`integrationDeviceConnectStart` / `integrationDeviceConnectPoll`). Callers
+  receive an opaque session ID, `user_code` and verification URI. The server
+  keeps the device code, client secret and starting connection snapshot in a
+  sealed session. Both entry points check permission at start and again against
+  the original credential before saving. A transient save failure allows a
+  retry.
+- For a published device app, the host verifies the client secret on the same
+  registration row it uses to check the approved settings. The
+  [transaction](../../../packages/worker/src/integrations/repo.ts) compares all
+  grant settings including the encrypted secret. The label, description, logo,
+  revision, update timestamp and response failure rule do not affect this check.
+  The rule applies to API responses after sign-in. Saving an identical secret
+  under the same slug keeps its ciphertext. Reordering keys in an equivalent
+  settings map preserves the stored JSON. Array order still matters. Display
+  edits and these equivalent saves leave the approval usable. If Kody cannot
+  read or decrypt the registration, poll the same session again before the code
+  expires.
+- If a poll or the grant transaction sees the app disabled or unpublished, Kody
+  checks for a committed receipt. If none exists, it tries to delete the sealed
+  session from KV and returns `invalid_session`. If deletion fails, Kody logs
+  the error and returns the same status. Restoring the app before expiry can
+  then let a later poll save the cached approval if the grant settings, access
+  and original target still match. A change between checks can go unobserved. If
+  those approvals should lapse, let outstanding polls finish and device codes
+  expire before restoring the app. Check for an unused approval at the provider
+  and remove it before starting again.
+  [Device sign-in tests](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
+  cover both creation and replacement.
+- New sessions use the `integration-device-session-v2:` KV prefix so a
+  rolled-back Worker cannot apply a cached approval twice. Current Workers can
+  read completed receipts under the previous prefix. Unfinished sessions under
+  that prefix must restart. For v2 sessions without a registration digest, the
+  host checks the client, endpoints, exchange settings and allowed hosts sealed
+  at start.
+- The encrypted grant and a one-hour completion record commit in one D1 batch. A
+  hash of the owner and session selects a distinct key in
+  `oauth_authorization_code_claims`. The result records whether Kody saved a
+  refresh token. A known commit returns `approved` even during a notification
+  outage. A receipt replaces sensitive fields in KV for at least five minutes
+  after the save, including when the provider code has expired. If the receipt
+  write or response is lost, a matching sealed session can recover the result
+  from D1 without rewriting the credential or clearing a later failure.
+- While delivery is pending, the record also holds opaque event and credential
+  IDs, a digest of the grant identity and a 30-second delivery lease. The
+  request starts delivery in the background. A later poll or the
+  `oauth_purge_expired` maintenance lane retries incomplete discovery and
+  transient invocation failures with the original event time and per-package
+  idempotency keys. The request hash uses the event, owner and credential IDs so
+  changes to display details or the account URL cannot block a retry. Handlers
+  receive current metadata. Every five minutes, maintenance can attempt up to
+  ten due records without KV. A terminal handler response ends that delivery
+  attempt. Kody skips deleted, renamed, failed or superseded grants.
+  Acknowledgement leaves only the refresh-token result. Cleanup can remove
+  expired events before the first
+  [rollback check](../rollback.md#oauth-delivery-and-scope-reports).
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.
@@ -360,6 +617,20 @@ or `/@<slug>/-/integrations/built-in`.
   delayed-commit undoable: `disconnectIntegration` / `deleteOauthApp` run after
   the undo window or on leave. Built-ins cannot be deleted.
 
+### Hosted tool listings
+
+Integrations and credential creation use the same published directory and
+workspace-bound setup links. Direct apps come first. A declared MCP need looks
+up a published listing by exact provider name. An unspecified kind still
+requires a fetch-capable credential.
+
+The website and API pass `hosted: { name, revision }` to `mcpServerAdd`. The
+capability resolves the current published row before opening a connection. A
+stale revision, different URL, bearer token or scope override fails. The saved
+credential records the provider name from the listing even when its local alias
+differs. It follows existing MCP usage and package permissions. A provider is a
+matching hint. It proves neither tool availability nor consent.
+
 ## Capability surface
 
 Domain `integrations` (`mcp/capabilities/integrations/domain.ts`):
@@ -371,7 +642,7 @@ Domain `integrations` (`mcp/capabilities/integrations/domain.ts`):
 | `integrationOauthAppList`                        | Apps with connection counts and sibling connection names                                            |
 | `integrationOauthAppDelete`                      | Delete a user-lane app and every connection on it                                                   |
 | `integrationOauthAppRotateCredentials`           | Rotate shared app `clientId` / client-secret name                                                   |
-| `integrationPlatformAppList`                     | Discoverable (enabled + published) built-ins; operators use the admin list                          |
+| `integrationPlatformAppList`                     | Published direct apps and hosted MCP listings with workspace setup paths                            |
 | `integrationTokenRefresh`                        | Host-side OAuth refresh; returns metadata only, never token values                                  |
 | `integrationDeviceConnectStart` / `_Poll`        | RFC 8628 device grant; credentials persist server-side; no token/`device_code` out                  |
 

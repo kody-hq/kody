@@ -123,7 +123,8 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 🧾 Resolve deploy SHA and ensure production moves forward
         id: sha_guard
@@ -136,7 +137,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '14'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '16'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -335,6 +336,22 @@ jobs:
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
+
+      # A normal install builds the CLI in prepare. Ensure it exists before
+      # a manual lookup, without compiling twice on a warm store.
+      - name: Build CLI for manual Validate lookup
+        if: >-
+          steps.sha_guard.outputs.should_deploy == 'true' && github.event_name
+          == 'workflow_dispatch' && inputs.validate_run_id == ''
+        run: |
+          if [[ ! -f packages/cli/dist/bin.js ]]; then
+            pnpm --filter @kodycodes/cli run build
+          fi
 
       - name: Desktop sign-in contract
         if: steps.sha_guard.outputs.deploy_main == 'true'
@@ -451,6 +468,7 @@ jobs:
           steps.sha_guard.outputs.deploy_platform == 'true' ||
           steps.sha_guard.outputs.deploy_runtime == 'true'
         env:
+          KODY_RELEASE_TIMING: '1'
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -1441,10 +1459,16 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
 
       - name: 🧭 Force-reindex every vector kind
         env:
@@ -1490,10 +1514,16 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
 
       - name: ☁️ Deploy status worker
         env:
@@ -1639,10 +1669,16 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
 
       - name: ☁️ Deploy API worker
         env:
@@ -1663,6 +1699,7 @@ jobs:
               --config packages/api-worker/wrangler.jsonc \
               --name kody-api \
               --env production \
+              --var "APP_DEPLOYMENT_ID:${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}" \
               --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee api-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
@@ -1695,7 +1732,16 @@ jobs:
             if curl --fail --silent --show-error --max-time 10 \
               --header "Accept: application/json" \
               "$API_URL/health" > api-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('api-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.ok !== true || json?.commit !== expected) { console.error('api-healthcheck-unexpected-response', { expected, json }); process.exit(1); } console.log('api-healthcheck-ok', json);" && \
+              node -e "
+                const json = JSON.parse(require('node:fs').readFileSync('api-health.json', 'utf8'));
+                const expected = process.env.EXPECTED_COMMIT_SHA;
+                const deployment = process.env.GITHUB_RUN_ID + '.' + process.env.GITHUB_RUN_ATTEMPT;
+                if (json?.ok !== true || json?.commit !== expected || json?.deployment !== deployment) {
+                  console.error('api-healthcheck-unexpected-response', { expected, deployment, json });
+                  process.exit(1);
+                }
+                console.log('api-healthcheck-ok', json);
+              " && \
               curl --fail --silent --show-error --max-time 20 \
                 --header "Accept: application/json" \
                 "$API_URL/openapi.json" > api-openapi.json && \
@@ -1741,10 +1787,16 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
 
       - name: ☁️ Deploy API docs worker
         env:
@@ -1834,10 +1886,16 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
         uses: ./.github/actions/pnpm-install
+        with:
+          production: 'true'
+          cache:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          retry: 'true'
 
       - name: 🔒 Reconcile DR backup retention policies when authorized
         env:
@@ -1950,7 +2008,8 @@ jobs:
           ref: ${{ needs.deploy.outputs.deploy_sha }}
       - uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: Advance checkpoint
         env:
           HUSKY: '0'

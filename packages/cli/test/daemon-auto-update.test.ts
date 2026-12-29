@@ -714,13 +714,14 @@ test('the idle deadline forces the update and says so', async () => {
 test('a lock whose pid now belongs to another process, or predates boot, is taken over', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'kody-lock-'))
 	const path = lock.lockPathFor(join(dir, 'daemon.json'))
+	const pid = process.pid === 4242 ? 4243 : 4242
 	const holder = {
-		pid: 4242,
+		pid,
 		version: '3.16.1',
 		launcher: 'launchd' as const,
 		startedAt: new Date().toISOString(),
 	}
-	const alive = { isAlive: (pid: number) => pid === 4242 }
+	const alive = { isAlive: (candidate: number) => candidate === pid }
 	writeFileSync(path, JSON.stringify(holder))
 	assert.equal(
 		lock.runnerLockHolder(path, { ...alive, commandOf: () => '/usr/bin/vim' }),
@@ -731,7 +732,7 @@ test('a lock whose pid now belongs to another process, or predates boot, is take
 		...alive,
 		commandOf: () => 'node kody daemon --context ec',
 	}
-	assert.equal(lock.runnerLockHolder(path, asDaemon)?.pid, 4242)
+	assert.equal(lock.runnerLockHolder(path, asDaemon)?.pid, pid)
 	assert.equal(
 		lock.acquireRunnerLock(
 			path,

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
@@ -111,6 +111,7 @@ export type CliOptions = {
 	setFromEnv: Array<string>
 	setFromEnvOptional: Array<string>
 	generateCookieSecret: boolean
+	generateOidcSigningKey?: boolean
 	includeEmpty: boolean
 	emptyAsSpace: boolean
 }
@@ -184,6 +185,10 @@ function parseArgs(argv: Array<string>): CliOptions {
 			}
 			case '--generate-cookie-secret': {
 				options.generateCookieSecret = true
+				break
+			}
+			case '--generate-oidc-signing-key': {
+				options.generateOidcSigningKey = true
 				break
 			}
 			case '--include-empty': {
@@ -386,6 +391,16 @@ export async function buildSecrets(options: CliOptions) {
 		// GitHub Actions log masking (no-op elsewhere).
 		console.log(`::add-mask::${cookieSecret}`)
 		secrets.set('COOKIE_SECRET', cookieSecret)
+	}
+
+	if (options.generateOidcSigningKey) {
+		const { privateKey } = generateKeyPairSync('rsa', {
+			modulusLength: 2048,
+			privateKeyEncoding: { format: 'pem', type: 'pkcs8' },
+			publicKeyEncoding: { format: 'pem', type: 'spki' },
+		})
+		secrets.set('OIDC_SIGNING_KEY_ID', `kody-oidc-preview-${randomUUID()}`)
+		secrets.set('OIDC_SIGNING_PRIVATE_KEY_PEM', privateKey)
 	}
 
 	if (!options.includeEmpty) {

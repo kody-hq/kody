@@ -1,3 +1,5 @@
+import { parsePackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -100,7 +102,7 @@ export async function resolveSavedPackage(input: {
  * URL slug is retired so the host can permanent-308 to the canonical path.
  * Live-only {@link resolveSavedPackage} stays redirect-blind for invoke paths.
  */
-export async function resolveSavedPackageForPackageAppSlug(input: {
+export async function resolveSavedPackageForPackageAppSlug(rawInput: {
 	db: D1Database
 	userId: string
 	slug: string
@@ -108,6 +110,11 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 	load?: () => Promise<PackageAppSlugLookup | null>
 	retainLoaded?: () => boolean
 }): Promise<PackageAppSlugLookup | null> {
+	// Sign-in names a package's named app as `leaf@app`; the package is the leaf.
+	const input = {
+		...rawInput,
+		slug: parsePackageAppAuthSlug(rawInput.slug)?.kodyId ?? rawInput.slug,
+	}
 	// Routing, visit authorization, and serving each resolve the slug; the
 	// request memo shares one lookup, miss included, which the freshness cache
 	// deliberately does not retain.
@@ -127,12 +134,14 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 				load:
 					input.load ??
 					(async () => {
-						const savedPackage = await resolveSavedPackageRef(input.db, {
-							userId: input.userId,
-							ref: input.slug,
-							match: 'slug',
-							followRedirects: true,
-						})
+						const savedPackage = await retryAuthorizationRead(() =>
+							resolveSavedPackageRef(input.db, {
+								userId: input.userId,
+								ref: input.slug,
+								match: 'slug',
+								followRedirects: true,
+							}),
+						)
 						if (!savedPackage) return null
 						return {
 							savedPackage,

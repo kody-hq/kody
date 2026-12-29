@@ -3,9 +3,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import { embeddedTypescriptLibMapSource } from './embedded-typescript-libs.mjs'
+import { esbuildMessageSchedulerKey } from '../packages/worker/src/package-runtime/esbuild-message-batching.ts'
 import {
 	ensureWorkerBundlerModules,
 	leftoverSrcGeneratedBundlerNames,
+	routeEsbuildMessageHopThroughScheduler,
 	workerBundlerGeneratedDir,
 	workerBundlerWranglerDir,
 } from './build-worker-bundler-modules.ts'
@@ -45,6 +47,46 @@ test('both compiler builds fail closed when the upstream pin or loader changes',
 			'Set the root devDependency',
 		)
 	}
+})
+
+test('the bundler module routes esbuild message hops and build starts through the scheduler the Worker installs', async () => {
+	const hop = 'postMessage: (data) => setTimeout(() => {'
+	const buildStart =
+		'function buildOrContextImpl(callName, buildKey, sendRequest, sendResponse, refs, streamIn, requestCallbacks, options, isTTY, defaultWD, callback) {'
+	const scheduler = `globalThis[Symbol.for("${esbuildMessageSchedulerKey}")]`
+	const routed = routeEsbuildMessageHopThroughScheduler(
+		`${buildStart} build() } worker = { ${hop} deliver(data) }) }; after`,
+	)
+	expect(routed).toBe(
+		`${buildStart}
+  if (${scheduler}) [sendRequest, sendResponse] = ${scheduler}.sendsForBuild(options, sendRequest, sendResponse); build() } worker = { postMessage: (data) => (${scheduler}?.schedule ?? setTimeout)(() => { deliver(data) }) }; after`,
+	)
+	// An esbuild-wasm whose hop or build start changed fails the build; it
+	// is not skipped.
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler(
+			`${buildStart} postMessage: (data) => later()`,
+		),
+	).toThrow('Expected one message hop')
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler(`${buildStart}${hop}${hop}`),
+	).toThrow('found 2')
+	expect(() => routeEsbuildMessageHopThroughScheduler(hop)).toThrow(
+		'Expected one build start',
+	)
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler(`${buildStart}${buildStart}${hop}`),
+	).toThrow('found 2')
+
+	await ensureWorkerBundlerModules()
+	const bundler = await readFile(
+		path.join(workerBundlerGeneratedDir, 'worker-bundler.mjs'),
+		'utf8',
+	)
+	// One hop, and with no scheduler installed it is still `setTimeout`.
+	expect(bundler.split(`(${scheduler}?.schedule??setTimeout)(`)).toHaveLength(2)
+	// One build start, which leaves the send functions alone with no scheduler.
+	expect(bundler.split(`${scheduler}.sendsForBuild(`)).toHaveLength(2)
 })
 
 test('ensureWorkerBundlerModules writes bundler artifacts outside the src watch root', async () => {

@@ -6,8 +6,8 @@ import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 import {
-	errorCauseChainIncludes,
 	getErrorCauseChain,
+	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { findOrgHostError, type OrgHostError } from './org-host/error.ts'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
@@ -33,6 +33,10 @@ import {
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
 } from './repo/source-retry-messages.ts'
+import {
+	isFirstInboundStorageDeferral,
+	isRetryableInboundStorageError,
+} from './email/inbound-storage-retry.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
 export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -654,6 +658,24 @@ function isDurableObjectStorageObjectResetMessage(message: string) {
 	)
 }
 
+export type ThrowawayIsolateResourceLimitKind = 'memory' | 'cpu'
+
+function durableObjectIsolateResourceLimitKindForMessage(
+	message: string,
+): ThrowawayIsolateResourceLimitKind | null {
+	const normalized = normalizeDurableObjectIsolateResetMessage(message)
+	if (
+		normalized === durableObjectIsolateMemoryResetMessage ||
+		normalized === durableObjectSqliteOutOfMemoryMessage
+	) {
+		return 'memory'
+	}
+	if (normalized === durableObjectIsolateCpuResetMessage) {
+		return 'cpu'
+	}
+	return null
+}
+
 /**
  * Memory/CPU isolate resets and DO SQLite SQLITE_NOMEM only. Isolated
  * throwaway runners remap these to actionable "package too large" outcomes;
@@ -663,24 +685,29 @@ function isDurableObjectStorageObjectResetMessage(message: string) {
 export function isDurableObjectIsolateResourceLimitResetMessage(
 	message: string,
 ) {
-	const normalized = normalizeDurableObjectIsolateResetMessage(message)
-	return (
-		normalized === durableObjectIsolateMemoryResetMessage ||
-		normalized === durableObjectIsolateCpuResetMessage ||
-		normalized === durableObjectSqliteOutOfMemoryMessage
-	)
+	return durableObjectIsolateResourceLimitKindForMessage(message) !== null
 }
 
-/** Use at throwaway isolate RPC boundaries, not to filter host-side errors. */
-export function isThrowawayIsolateResourceLimitError(error: unknown) {
-	return errorCauseChainIncludes(
-		error,
-		(message) =>
-			isDurableObjectIsolateResourceLimitResetMessage(message) ||
-			/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(
-				message.trim(),
-			),
-	)
+/**
+ * Returns which resource limit reset a throwaway isolate ('memory' or 'cpu'),
+ * or null when the error is not a throwaway isolate resource-limit reset.
+ * Cloudflare does not include usage measurements or numeric limits on these
+ * reset errors, only which resource tripped.
+ */
+export function throwawayIsolateResourceLimitKind(
+	error: unknown,
+): ThrowawayIsolateResourceLimitKind | null {
+	for (const entry of getErrorCauseChain(error)) {
+		const message = getErrorMessage(entry)
+		const kind = durableObjectIsolateResourceLimitKindForMessage(message)
+		if (kind !== null) return kind
+		if (
+			/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(message.trim())
+		) {
+			return 'memory'
+		}
+	}
+	return null
 }
 
 export function isDurableObjectIsolateResetMessage(message: string) {
@@ -1054,6 +1081,12 @@ export function filterSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	const orgHostError = findOrgHostError(hint?.originalException)
 	if (orgHostError) {
 		return sanitizeOrgHostSentryEvent(event, orgHostError)
+	}
+	// Before the platform-blip filters: they would also drop a repeated inbound
+	// storage failure whose cause is a platform error.
+	if (isFirstInboundStorageDeferral(hint?.originalException)) return null
+	if (isRetryableInboundStorageError(hint?.originalException)) {
+		return redactKodyCredentialsInSentryEvent(event)
 	}
 	// Marker first: primary mechanism for user-authored failures.
 	if (filterUserCodeErrorSentryEvent(event, hint) === null) return null

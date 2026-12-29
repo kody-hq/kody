@@ -223,6 +223,8 @@ export type CredentialListItem = {
 	name: string
 	scope: CredentialScope
 	provider: string | null
+	/** Exact built-in registration, independent of the local name or provider label. */
+	platformAppSlug?: string
 	description: string
 	hosts: Array<string>
 	inject: CredentialInjectView | null

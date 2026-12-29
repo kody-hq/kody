@@ -240,7 +240,7 @@ export function PublicShareActions({
 								minWidth: 0,
 							}}
 						>
-							<ShareIcon kind="file" />
+							<ShareIcon kind={downloadUrl ? 'file' : 'folder'} />
 							<strong css={{ overflowWrap: 'anywhere' }}>{name}</strong>
 						</div>
 						{done && plan ? (

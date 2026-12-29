@@ -131,7 +131,7 @@ export type ExecutionContextMachineAccess = {
 	canGrant: boolean
 	capabilities: Array<ExecutionContextMachineAccessEntry>
 	/** The viewer's own active profiles in this org. */
-	profiles: Array<{ id: string; name: string }>
+	profiles: Array<{ id: string; name: string; parentProfileId: string | null }>
 }
 
 export const machineAccessKindLabels: Record<
@@ -373,24 +373,21 @@ export function daemonRunsAsLabel(
 	return 'Terminal (not a background service)'
 }
 
-export type ExecutionContextsPageData =
-	| { enabled: false; orgSlug: string }
-	| {
-			enabled: true
-			orgSlug: string
-			personalOrg: boolean
-			contexts: Array<ExecutionContextListItem>
-			/** The page's cursor; null on the first page. */
-			cursor: string | null
-			/** Cursor for the next page; null when this page is the last. */
-			nextCursor: string | null
-			chain: ExecutionChain
-			unutilized: ExecutionContextUnutilized | null
-			/** Resolved context details for chain entries outside this page. */
-			chainContexts: Array<ExecutionContextListItem>
-			selected: ExecutionContextListItem | null
-			selectedMissing: boolean
-	  }
+export type ExecutionContextsPageData = {
+	orgSlug: string
+	personalOrg: boolean
+	contexts: Array<ExecutionContextListItem>
+	/** The page's cursor; null on the first page. */
+	cursor: string | null
+	/** Cursor for the next page; null when this page is the last. */
+	nextCursor: string | null
+	chain: ExecutionChain
+	unutilized: ExecutionContextUnutilized | null
+	/** Resolved context details for chain entries outside this page. */
+	chainContexts: Array<ExecutionContextListItem>
+	selected: ExecutionContextListItem | null
+	selectedMissing: boolean
+}
 
 export function isUnusableReason(
 	value: unknown,

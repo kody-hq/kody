@@ -4,7 +4,6 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 /**
  * KV cache of package-app access decisions, consulted when a visitor's access
@@ -50,17 +49,6 @@ function decisionKey(input: {
 	profileId: string | null
 }) {
 	return `${decisionKeyPrefix}:${input.orgId}:${input.epoch}:${input.visitorId}:${input.appId ?? '-'}:${input.profileId ?? '-'}`
-}
-
-/** Live org `access_epoch`, or null when the org is gone. */
-export async function readOrgAccessEpoch(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(
-			`SELECT access_epoch FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<{ access_epoch: number }>()
-	return row ? Number(row.access_epoch) || 0 : null
 }
 
 /**

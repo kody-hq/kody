@@ -1,3 +1,5 @@
+const notZip = 'This file is not a valid ZIP archive.'
+
 /** Read ZIP32's central directory without inflating file bodies. ZIP64, split,
  * and encrypted archives require a different reader and are rejected explicitly. */
 export function zipDirectory(bytes: ArrayBuffer) {
@@ -17,7 +19,7 @@ export function zipDirectory(bytes: ArrayBuffer) {
 			break
 		}
 	}
-	if (end < 0) throw new Error('Invalid ZIP archive.')
+	if (end < 0) throw new Error(notZip)
 	const count = view.getUint16(end + 10, true),
 		size = view.getUint32(end + 12, true),
 		start = view.getUint32(end + 16, true)
@@ -31,7 +33,7 @@ export function zipDirectory(bytes: ArrayBuffer) {
 	)
 		throw new Error('This archive format is not supported.')
 	if (count > 4000 || start + size > end)
-		throw new Error('Archive exceeds preview limits.')
+		throw new Error('This archive is too large to preview.')
 	const entries: Array<{
 		name: string
 		bytes: number
@@ -44,7 +46,7 @@ export function zipDirectory(bytes: ArrayBuffer) {
 			cursor + 46 > start + size ||
 			view.getUint32(cursor, true) !== 0x02014b50
 		)
-			throw new Error('Invalid ZIP directory.')
+			throw new Error(notZip)
 		const flags = view.getUint16(cursor + 8, true),
 			compressedBytes = view.getUint32(cursor + 20, true),
 			bytes = view.getUint32(cursor + 24, true),
@@ -64,10 +66,10 @@ export function zipDirectory(bytes: ArrayBuffer) {
 			length > 4096 ||
 			cursor + 46 + length + extra + comment > start + size
 		)
-			throw new Error('Invalid ZIP entry.')
+			throw new Error(notZip)
 		total += bytes
 		if (bytes > 32 * 1024 * 1024 || total > 64 * 1024 * 1024)
-			throw new Error('Archive exceeds preview limits.')
+			throw new Error('This archive is too large to preview.')
 		const name = new TextDecoder().decode(
 			data.subarray(cursor + 46, cursor + 46 + length),
 		)

@@ -9,11 +9,21 @@ import { useLayoutMeasure } from '../lib/primitives.ts'
 import { FileAnchorContext } from './file-anchor-context.ts'
 import { FileAnchorMarker } from './file-anchor-markers.tsx'
 import { Button } from '../components/button.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { WorkspaceFileStatus } from './workspace-file-status.tsx'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 const clamp = (value: number) => Math.min(16, Math.max(0.02, value))
 
-export function ImageViewer({ src, name }: { src: string; name: string }) {
+export function ImageViewer({
+	src,
+	name,
+	download,
+}: {
+	src: string
+	name: string
+	download?: string
+}) {
 	const comments = useContext(FileAnchorContext)
 	const [showMarkers, setShowMarkers] = useState(true)
 	const pins = new Map<string, { x: number; y: number }>()
@@ -34,7 +44,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	const [fullscreen, setFullscreen] = useState(false)
 	const returnFocusToButton = useRef(false)
 	const focusAfterFullscreenChange = useRef(false)
-	const [error, setError] = useState('')
+	const [error, setError] = useState(false)
 	const points = useRef(new Map<number, { x: number; y: number }>())
 	const anchor = useRef<{
 		x: number
@@ -184,6 +194,14 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		viewport.current?.scrollTo(0, 0)
 	}
 
+	// A broken image has nothing to zoom or pan, so the tools go with it.
+	if (error)
+		return (
+			<WorkspaceFileStatus
+				message="Could not load this image."
+				action={download ? { label: 'Download', href: download } : undefined}
+			/>
+		)
 	const viewer = (
 		<ContextMenuSurface
 			resolve={(target, point) => {
@@ -329,11 +347,6 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 						</svg>
 					</Button>
 				</div>
-				{error && (
-					<p role="status" css={{ margin: spacing.sm }}>
-						{error}
-					</p>
-				)}
 				<div
 					ref={viewportRef}
 					role="region"
@@ -416,17 +429,14 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 							height: `max(100%, ${size.height * scale + 48}px)`,
 						}}
 					>
+						{!size.width && <LoadingIndicator label="Loading image" />}
 						<div css={{ position: 'relative' }}>
 							<img
 								ref={imageRef}
 								src={src}
 								alt={name}
 								draggable={false}
-								onError={() =>
-									setError(
-										'This image could not be opened. You can download the original file.',
-									)
-								}
+								onError={() => setError(true)}
 								onLoad={(event) =>
 									setSize({
 										width: event.currentTarget.naturalWidth,
@@ -435,12 +445,19 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 								}
 								css={{
 									display: 'block',
-									width: size.width ? size.width * scale : undefined,
-									height: size.height ? size.height * scale : undefined,
+									width: size.width ? size.width * scale : 1,
+									height: size.height ? size.height * scale : 1,
 									maxWidth: 'none',
 									objectFit: 'contain',
 									WebkitTouchCallout: 'none',
 									boxShadow: '0 2px 14px #0001',
+									// Until it has loaded its size is unknown: it would paint at
+									// full size from the top and then jump to fit.
+									visibility: size.width ? undefined : 'hidden',
+									// Shows through transparent pixels only. Always light, so
+									// dark artwork stays visible on the dark theme.
+									background:
+										'#fff repeating-conic-gradient(#e9e9e9 0% 25%, transparent 0% 50%) 50% / 16px 16px',
 								}}
 							/>
 							{showMarkers &&

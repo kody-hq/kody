@@ -13,14 +13,28 @@ const retryAfterSeconds = '5'
 
 export function resolveRuntimeStorageUnavailable(
 	error: unknown,
+	request: Request,
 ): Response | null {
 	if (!isRetryableD1StorageUnavailabilityError(error)) return null
+	const errorClass = classifyRetryableD1Error(error) ?? 'unknown'
+	const attempts = readD1RetryAttempts(error)
+	const { hostname, pathname } = new URL(request.url)
+	console.warn(
+		JSON.stringify({
+			event: 'runtime_storage_unavailable',
+			method: request.method,
+			hostname,
+			route: pathname,
+			errorClass,
+			attempts,
+		}),
+	)
 	deferWork('runtime-worker-storage-hiccup-report-failed', () =>
 		reportInfraHiccup({
 			kind: 'd1_transient',
 			operation: 'runtime_worker_fetch',
-			attempts: readD1RetryAttempts(error),
-			errorClass: classifyRetryableD1Error(error) ?? 'unknown',
+			attempts,
+			errorClass,
 		}),
 	)
 	return new Response(transientDatabaseUnavailableMessage, {
@@ -41,12 +55,13 @@ export function resolveRuntimeStorageUnavailable(
  * forward. Every other error still throws.
  */
 export async function respondToRuntimeStorageUnavailable(
+	request: Request,
 	run: () => Promise<Response>,
 ): Promise<Response> {
 	try {
 		return await run()
 	} catch (error) {
-		const response = resolveRuntimeStorageUnavailable(error)
+		const response = resolveRuntimeStorageUnavailable(error, request)
 		if (!response) throw error
 		return response
 	}

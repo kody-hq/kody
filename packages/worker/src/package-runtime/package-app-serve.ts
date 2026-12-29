@@ -1,3 +1,12 @@
+import {
+	buildPackageAppAuthSlug,
+	buildPackageAppCustomHostnamePath,
+	buildPackageAppPath,
+	buildPackageAppSubdomainPath,
+	packageAppOpenPathSegment,
+	parsePackageAppMountSegment,
+	type PackageAppMount,
+} from '@kody-internal/shared/public-urls.ts'
 import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
@@ -22,13 +31,6 @@ import {
 import { isKodyDevStack } from '#worker/package-runtime/kody-dev-simulation.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
-import {
-	buildPackageAppCustomHostnamePath,
-	buildPackageAppPath,
-	buildPackageAppSubdomainPath,
-	packageAppOpenPathSegment,
-	type PackageAppMount,
-} from '@kody-internal/shared/public-urls.ts'
 import {
 	isPackageAppHostNonLeafFirstSegment,
 	isPackageAppHostProbeFirstSegment,
@@ -99,6 +101,7 @@ import {
 	getPackageAppAnonymousRealtimeMode,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppEntryPath,
+	selectPackageApp,
 } from '#worker/package-registry/manifest.ts'
 import {
 	loadPackageManifestForSource,
@@ -198,6 +201,11 @@ export type PackageAppServeOwner = {
 export type PackageAppPath = {
 	username: string
 	kodyId: string
+	/**
+	 * The named app this request addresses. Omitted or null is the package's
+	 * primary app. On a path mount it comes from a `{kodyId}@{app}` segment.
+	 */
+	appId?: string | null
 	restPath: string
 	mount: PackageAppMount
 	/**
@@ -233,12 +241,16 @@ export function parsePackageAppPath(pathname: string): PackageAppPath | null {
 		return null
 	}
 	if (getUsernameFormatValidationError(username)) return null
+	const segment = parsePackageAppMountSegment(kodyId)
+	if (!segment) return null
+	kodyId = segment.kodyId
 	const afterLeaf = parts.slice(3)
 	const openHandoff = afterLeaf[0] === packageAppOpenPathSegment
 	const restParts = openHandoff ? afterLeaf.slice(1) : afterLeaf
 	return {
 		username,
 		kodyId,
+		...(segment.appId && { appId: segment.appId }),
 		restPath: packageAppRestPath(restParts, pathname),
 		mount: 'username-path',
 		...(openHandoff ? { openHandoff: true } : {}),
@@ -272,9 +284,12 @@ export function parsePackageAppSubdomainPath(input: {
 		return null
 	}
 	if (!legacyMount && isPackageAppHostNonLeafFirstSegment(kodyId)) return null
+	const segment = parsePackageAppMountSegment(kodyId)
+	if (!segment) return null
 	return {
 		username: input.username,
-		kodyId,
+		kodyId: segment.kodyId,
+		...(segment.appId && { appId: segment.appId }),
 		restPath: packageAppRestPath(parts.slice(leafIndex + 1), input.pathname),
 		mount: 'user-subdomain',
 	}
@@ -289,12 +304,14 @@ export function parsePackageAppCustomHostnamePath(input: {
 	pathname: string
 	username: string
 	kodyId: string
+	appId?: string | null
 }): PackageAppPath {
 	const pathname = input.pathname.trim()
 	const parts = pathname.split('/').filter(Boolean)
 	return {
 		username: input.username,
 		kodyId: input.kodyId,
+		...(input.appId && { appId: input.appId }),
 		restPath: packageAppRestPath(parts, pathname),
 		mount: 'custom-hostname',
 	}
@@ -304,14 +321,19 @@ function packageAppBasePath(input: {
 	mount: PackageAppMount
 	username: string
 	kodyId: string
+	appId?: string | null
 }): string {
 	switch (input.mount) {
 		case 'user-subdomain':
-			return buildPackageAppSubdomainPath({ kodyId: input.kodyId })
+			return buildPackageAppSubdomainPath({
+				kodyId: input.kodyId,
+				appId: input.appId,
+			})
 		case 'username-path':
 			return buildPackageAppPath({
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 			})
 		case 'custom-hostname':
 			return ''
@@ -326,18 +348,21 @@ function packageAppLocationPath(input: {
 	mount: PackageAppMount
 	username: string
 	kodyId: string
+	appId?: string | null
 	restPath?: string | null
 }): string {
 	switch (input.mount) {
 		case 'user-subdomain':
 			return buildPackageAppSubdomainPath({
 				kodyId: input.kodyId,
+				appId: input.appId,
 				restPath: input.restPath,
 			})
 		case 'username-path':
 			return buildPackageAppPath({
 				username: input.username,
 				kodyId: input.kodyId,
+				appId: input.appId,
 				restPath: input.restPath,
 			})
 		case 'custom-hostname':
@@ -541,7 +566,7 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			cause: input.error.message,
 		})
 	}
-	return resolveRuntimeStorageUnavailable(input.error)
+	return resolveRuntimeStorageUnavailable(input.error, input.request)
 }
 
 type PackageAppFailureKind =
@@ -1255,7 +1280,18 @@ async function servePreviewPackageApp(
 	const baseUrl = getAppBaseUrl({ env })
 	const relativePath = parsePackageAppAssetRequestPath(packagePath.restPath)
 	let response: Response
-	if (relativePath !== null) {
+	const { servePreviewAppShell } =
+		await import('#mcp/app-shell/preview-host.ts')
+	const shellResponse = await servePreviewAppShell({
+		env,
+		request,
+		restPath: packagePath.restPath,
+		manifest: preview.manifest,
+		sourceFiles,
+	})
+	if (shellResponse) {
+		response = shellResponse
+	} else if (relativePath !== null) {
 		response = await servePackageAppAssetRequest({
 			request,
 			env,
@@ -1519,6 +1555,11 @@ async function servePackageAppRequestWithId(input: {
 		)
 	}
 	const savedPackage = slugLookup.savedPackage
+	// Each app of a package holds its own connected-app grants.
+	const grantAuthSlug = buildPackageAppAuthSlug({
+		kodyId: savedPackage.kodyId,
+		appId: packagePath.appId,
+	})
 	if (slugLookup.retired) {
 		// Location must use the name leaf (Kent: slug = package name leaf), not
 		// savedPackage.kodyId — those can diverge until Phase 2's single writer,
@@ -1528,6 +1569,7 @@ async function servePackageAppRequestWithId(input: {
 			mount: packagePath.mount,
 			username: packagePath.username,
 			kodyId: currentSlug,
+			appId: packagePath.appId,
 			restPath:
 				forwardedPackageRestPath === '/' ? null : forwardedPackageRestPath,
 		})
@@ -1576,6 +1618,7 @@ async function servePackageAppRequestWithId(input: {
 		await needsPackageAppRunConsent({
 			db: env.APP_DB,
 			packageId: savedPackage.id,
+			appId: packagePath.appId,
 			visitor,
 		})
 	) {
@@ -1716,7 +1759,7 @@ async function servePackageAppRequestWithId(input: {
 			})
 			return attachPackageAppServerTiming(filtered.response, serverTiming)
 		} catch (error) {
-			const unavailable = resolveRuntimeStorageUnavailable(error)
+			const unavailable = resolveRuntimeStorageUnavailable(error, request)
 			if (unavailable) {
 				return attachPackageAppServerTiming(unavailable, serverTiming)
 			}
@@ -1780,6 +1823,7 @@ async function servePackageAppRequestWithId(input: {
 			mount: packagePath.mount,
 			username: packagePath.username,
 			kodyId: urlSlug,
+			appId: packagePath.appId,
 		})
 		try {
 			const refusal = refuseUnapprovedAnonymousServe({
@@ -1801,7 +1845,12 @@ async function servePackageAppRequestWithId(input: {
 						}),
 					}),
 			)
-			if (!getPackageAppEntryPath(packageManifest.manifest)) {
+			// Each app has its own client bundle and assets directory.
+			const appManifest = selectPackageApp(
+				packageManifest.manifest,
+				packagePath.appId,
+			)
+			if (!appManifest || !getPackageAppEntryPath(appManifest)) {
 				return attachPackageAppServerTiming(
 					new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 					serverTiming,
@@ -1813,7 +1862,7 @@ async function servePackageAppRequestWithId(input: {
 						request,
 						env,
 						userId: owner.userId,
-						manifest: packageManifest.manifest,
+						manifest: appManifest,
 						savedPackage: {
 							id: savedPackage.id,
 							kodyId: savedPackage.kodyId,
@@ -1924,12 +1973,27 @@ async function servePackageAppRequestWithId(input: {
 			commit: anonymousCommit,
 			resolvedSource: input.resolvedManifestSource,
 		})
-		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
-			loadPackageManifestForSource({
-				env,
-				userId: owner.userId,
-				source: await sourceRead,
-			}),
+		const manifestRead = pushServerTiming(
+			serverTiming,
+			'manifest',
+			async () => {
+				const loaded = await loadPackageManifestForSource({
+					env,
+					userId: owner.userId,
+					source: await sourceRead,
+				})
+				if (!packagePath.appId) return loaded
+				// A named app sees the manifest with `kody.app` set to itself.
+				// An id the package does not declare leaves no app, which 404s below.
+				const manifest = selectPackageApp(
+					loaded.manifest,
+					packagePath.appId,
+				) ?? {
+					...loaded.manifest,
+					kody: { ...loaded.manifest.kody, app: undefined },
+				}
+				return { ...loaded, manifest }
+			},
 		)
 		const startBuildRead = (publishedCommit: string | null) =>
 			publishedCommit
@@ -1949,6 +2013,7 @@ async function servePackageAppRequestWithId(input: {
 							servingUsername: packagePath.username,
 							hostedOrigin: requestUrl.origin,
 							mount: packagePath.mount,
+							appId: packagePath.appId,
 						},
 					})
 				: undefined
@@ -2044,7 +2109,7 @@ async function servePackageAppRequestWithId(input: {
 							db: env.APP_DB,
 							personId: identity.userId,
 							orgUsername: packagePath.username.toLowerCase(),
-							kodyId: savedPackage.kodyId,
+							kodyId: grantAuthSlug,
 						}),
 					)
 				: null
@@ -2074,7 +2139,11 @@ async function servePackageAppRequestWithId(input: {
 		const consentUrl = () => {
 			const loginUrl = buildPackageAppLoginUrl({
 				requestUrl: request.url,
-				appLeaf: getPackageNameLeaf(savedPackage.name),
+				// `leaf@app` for a named app, so consent grants that app.
+				appLeaf: buildPackageAppAuthSlug({
+					kodyId: getPackageNameLeaf(savedPackage.name),
+					appId: packagePath.appId,
+				}),
 			})
 			loginUrl.searchParams.set(
 				'scope',
@@ -2162,7 +2231,7 @@ async function servePackageAppRequestWithId(input: {
 						},
 						grantScope: {
 							orgSlug: packagePath.username,
-							kodyId: savedPackage.kodyId,
+							kodyId: grantAuthSlug,
 						},
 						visitorRequest: await createPackageAppVisitorPersonalRequest({
 							db: env.APP_DB,
@@ -2226,7 +2295,7 @@ async function servePackageAppRequestWithId(input: {
 				db: env.APP_DB,
 				personId: consentPerson.userId,
 				orgUsername: packagePath.username.toLowerCase(),
-				kodyId: savedPackage.kodyId,
+				kodyId: grantAuthSlug,
 			}))
 		) {
 			return consentRedirect()
@@ -2271,6 +2340,7 @@ async function servePackageAppRequestWithId(input: {
 					servingUsername: packagePath.username,
 					hostedOrigin: requestUrl.origin,
 					mount: packagePath.mount,
+					appId: packagePath.appId,
 					executorVisit,
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
@@ -2508,6 +2578,7 @@ async function servePackageAppRequestWithId(input: {
 				mount: packagePath.mount,
 				username: packagePath.username,
 				kodyId: appName,
+				appId: packagePath.appId,
 			})}/`,
 		})
 		// One pass for cookie scrub/filter/HttpOnly and timing; inside the

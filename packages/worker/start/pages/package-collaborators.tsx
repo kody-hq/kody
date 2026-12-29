@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { PageSection } from '../components/page-section.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -340,26 +341,12 @@ export function PackageCollaboratorsRoute({
 						css={formCss}
 						onSubmit={(event) => void addProfile(event, profiles)}
 					>
-						<Field label="Profile">
-							<Select
-								aria-label="Profile"
-								value={profileId}
-								required
-								css={selectCss}
-								onChange={(event) => {
-									setProfileId((event.currentTarget as HTMLSelectElement).value)
-								}}
-							>
-								<option value="">Choose a profile</option>
-								{profiles.map((profile) => (
-									<option key={profile.id} value={profile.id}>
-										{profile.depth > 1
-											? `${profile.name} (sub-profile, depth ${profile.depth})`
-											: profile.name}
-									</option>
-								))}
-							</Select>
-						</Field>
+						<ProfilePicker
+							label="Profile"
+							profiles={profiles}
+							value={profileId}
+							onChange={setProfileId}
+						/>
 						{renderPresetField({
 							label: 'Access for the profile',
 							value: profilePreset,

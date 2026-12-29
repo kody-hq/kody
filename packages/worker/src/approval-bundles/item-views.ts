@@ -8,6 +8,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { describeCapabilityReviewAppAccess } from '#universal/capability-review-app-access.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -587,6 +588,9 @@ function describeCapabilityEntry(entry: CapabilitySetEntry) {
 			: 'Package storage'
 	}
 	if (entry.kind === 'profile-grant') {
+		if (entry.profileGrant?.resourceType === 'file') {
+			return describeCapabilityReviewAppAccess(entry.profileGrant, entry.name)
+		}
 		return `The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}`
 	}
 	if (entry.kind === 'realtime') return describeAnonymousRealtime(entry)
@@ -696,14 +700,13 @@ async function capabilitiesSecurityAudit(
 }
 
 /**
- * A private app whose publish scan was uncertain: the access it asks for
- * beyond what its profile holds waits for an owner (ADR 0104).
+ * New access that a private app needs an owner to review (ADR 0104).
  */
 function appAccessCopy(review: PackageAppProfileReview) {
-	const why = review.reasons.length > 0 ? `: ${review.reasons.join(' ')}` : '.'
+	const why = review.reasons.join(' ')
 	return {
 		title: 'Approve app access',
-		summary: `Kody could not check statically what this app's latest version calls${why} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. Denying keeps its current access, and calls that need more fail with an error.`,
+		summary: `This app asks for new access that requires approval. ${why ? `${why} ` : ''}Approving lets the app act for its publisher with this access. Denying keeps its current access, and calls that need more fail with an error.`,
 	}
 }
 

@@ -386,6 +386,7 @@ async function gittyUploadPackResponse(body: Uint8Array) {
 	if (lines.some((line) => line.startsWith('deepen '))) {
 		// Live gitty also appends NAK and a pack on the initial shallow
 		// discovery POST. Reproduce it with Git's actual pack and boundaries.
+		// It also omits the flush of an empty shallow list.
 		const probe = !hasDone && haves.length === 0
 		const { stdout } = await runGit(
 			['upload-pack', '--stateless-rpc', bareRepo],
@@ -393,7 +394,9 @@ async function gittyUploadPackResponse(body: Uint8Array) {
 				input: probe ? Buffer.concat([body, Buffer.from('0009done\n')]) : body,
 			},
 		)
-		return stdout
+		return stdout.subarray(0, 4).toString() === '0000'
+			? stdout.subarray(4)
+			: stdout
 	}
 	let common: string | null = null
 	const knownHaves: Array<string> = []
@@ -1285,6 +1288,33 @@ test.skipIf(!gitAvailable)(
 					expect(await git('rev-list', '--max-parents=0', 'HEAD')).toBe(root)
 					expect(await git('show', root + ':file.txt')).toBe('root')
 					await git('fsck', '--full')
+
+					const deep = dest + '-deep'
+					await runGit(
+						clientArgs(protocol, [
+							'clone',
+							'--depth',
+							'30',
+							cloneUrl(port, authenticated),
+							deep,
+						]),
+						{ env },
+					)
+					const deepGit = async (...args: Array<string>) =>
+						(
+							await runGit(clientArgs(protocol, ['-C', deep, ...args]), { env })
+						).stdout
+							.toString()
+							.trim()
+					expect(await deepGit('rev-parse', '--is-shallow-repository')).toBe(
+						'false',
+					)
+					const next = await makeCommit('next', tip)
+					publishedCommit = next
+					await repository('update-ref', 'refs/heads/main', next)
+					await deepGit('fetch', '--depth=30', 'origin')
+					expect(await deepGit('rev-parse', 'origin/main')).toBe(next)
+					await deepGit('fsck', '--full')
 				}
 			}
 		} finally {

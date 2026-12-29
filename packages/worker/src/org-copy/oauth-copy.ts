@@ -1,6 +1,11 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import { userOauthAppCredentialContext } from '#worker/secrets/crypto.ts'
+import {
+	liveGrantValuesSql,
+	withoutTemporaryListSql,
+	withoutTemporaryPlacementSql,
+} from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from '#worker/integrations/oauth-token-exchange.ts'
 import {
 	type OAuthTransferTokens,
@@ -27,7 +32,6 @@ type OAuthConnectionRow = OrgTransferRow &
 		account_label: string | null
 		provider: string | null
 		scopes_json: string
-		granted_scopes_json: string | null
 		usage_mode: 'any' | 'packages'
 		allowed_packages_json: string
 		connected_at: string | null
@@ -136,7 +140,11 @@ export async function readOAuthCopySource(
 ) {
 	return db
 		.prepare(
-			`SELECT rowid AS __rowid, * FROM user_integrations
+			// The copy is planned without temporary packages. The later columns
+			// replace the stored ones of the same name.
+			`SELECT rowid AS __rowid, *, ${copiedUsageModeSql} AS usage_mode,
+			${withoutTemporaryListSql('allowed_packages_json', connectionId, 'package')} AS allowed_packages_json
+		FROM user_integrations
 		WHERE user_id = ? AND id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
 		)
 		.bind(owner, id)
@@ -336,8 +344,9 @@ export async function prepareOAuthCopy(input: {
 		SELECT ?, ?, name, app_slug, platform_app_slug,
 			CASE WHEN app_slug IS NOT NULL THEN ? END, account_label, description,
 			scopes_json, granted_scopes_json, granted_scopes_source, granted_scopes_checked_at,
-			required_hosts_json, connected_at, token_refreshed_at, ?, usage_mode, ?,
-			refresh_policy, provider, inject_json, source_json, placement_json, ?, ?, user_id, id,
+			${withoutTemporaryListSql('required_hosts_json', connectionId, 'host')}, connected_at, token_refreshed_at, ?, ${copiedUsageModeSql},
+			${withoutTemporaryPackagesSql('?')},
+			refresh_policy, provider, inject_json, source_json, ${withoutTemporaryPlacementSql('placement_json', connectionId)}, ?, ?, user_id, id,
 			oauth_grant_version, ?
 		FROM user_integrations
 		WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
@@ -357,6 +366,18 @@ export async function prepareOAuthCopy(input: {
 	)
 	return statements
 }
+
+const connectionId = 'user_integrations.id'
+
+const withoutTemporaryPackagesSql = (packages: string) =>
+	`(SELECT json_group_array(p.value) FROM json_each(${packages}) p
+	WHERE p.value NOT IN (${liveGrantValuesSql(connectionId, 'package')}))`
+
+/** A list that only a temporary package turned on copies as any package. */
+const copiedUsageModeSql = `CASE WHEN usage_mode = 'packages'
+	AND ${withoutTemporaryListSql('allowed_packages_json', connectionId, 'package')} = '[]'
+	AND EXISTS (${liveGrantValuesSql(connectionId, 'package')} AND g.previous_usage_mode = 'any')
+	THEN 'any' ELSE usage_mode END`
 
 export async function prepareOAuthFinalize(
 	env: Env,
@@ -409,6 +430,10 @@ export async function prepareOAuthFinalize(
 		db
 			.prepare(
 				`UPDATE user_integrations SET access_token_encrypted = ?, refresh_token_encrypted = ?,
+				granted_scopes_json = ?, granted_scopes_source = ?, granted_scopes_checked_at = ?,
+				refresh_rotation_uncertain = (SELECT source.refresh_rotation_uncertain
+					FROM user_integrations AS source WHERE source.id = user_integrations.pending_source_id
+					AND source.user_id = user_integrations.pending_source_org_id AND source.deleted_at IS NULL),
 				refresh_policy = ?, token_refreshed_at = ?, updated_at = ?,
 				pending_source_org_id = NULL, pending_source_id = NULL, pending_source_grant_version = NULL,
 				pending_source_access_revision = NULL
@@ -417,6 +442,9 @@ export async function prepareOAuthFinalize(
 			.bind(
 				sealed.access,
 				sealed.refresh,
+				source.granted_scopes_json,
+				source.granted_scopes_source,
+				source.granted_scopes_checked_at,
 				source.refresh_policy,
 				source.token_refreshed_at,
 				now,

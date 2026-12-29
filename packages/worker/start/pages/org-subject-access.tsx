@@ -1,4 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import {
+	RecordBackLink,
+	recordHref,
+	useListState,
+} from './record-navigation.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import {
 	orgRoleAccessDescription,
@@ -77,42 +83,10 @@ import {
 } from './record-table.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { orgResourcePresetChoices as presetChoices } from './org-resource-preset-choices.ts'
 
 type Preset = GrantPreset
 type Message = { tone: 'info' | 'error'; text: string }
-
-const presetChoices: Record<
-	OrgSubjectAccessItem['resourceType'],
-	ReadonlyArray<{ value: Preset; label: string }>
-> = {
-	package: [
-		{ value: 'read', label: 'Read: see and fork the source' },
-		{ value: 'use', label: 'Use: run it' },
-		{ value: 'contribute', label: 'Contribute: run and change it' },
-		{ value: 'manage', label: 'Manage: also publish, delete, and share' },
-	],
-	app: [
-		{ value: 'use', label: 'Use: open the app' },
-		{ value: 'manage', label: 'Manage: also share the app' },
-	],
-	credential: [
-		{ value: 'use', label: 'Use: runs can use it, value stays hidden' },
-		{ value: 'contribute', label: 'Contribute: use and update it' },
-		{ value: 'manage', label: 'Manage: also delete and share it' },
-	],
-	chat: [
-		{ value: 'read', label: 'Read messages, streams, and attachments' },
-		{ value: 'use', label: 'Use presence, alerts, trust, and events' },
-		{
-			value: 'contribute',
-			label: 'Contribute messages, replies, and approvals',
-		},
-		{
-			value: 'manage',
-			label: 'Manage access, moderation, imports, and deletion',
-		},
-	],
-}
 
 function isEditableType(
 	resourceType: string,
@@ -237,7 +211,7 @@ function OrgSubjectAccessContent({
 }) {
 	const [message, setMessage] = useState<Message | null>(null)
 	const subject = data.subject
-	const { actorKey } = useMatchedPageScope()
+	const { actorKey, pageLocation } = useMatchedPageScope()
 	const { observeSection, shouldLoad } = usePageSectionVisibility()
 	const canAddAccess =
 		data.canManage &&
@@ -280,6 +254,18 @@ function OrgSubjectAccessContent({
 	}
 	const title =
 		subject.kind === 'org' ? 'Access for everyone' : `Access for ${label}`
+	const grantId = new URLSearchParams(pageLocation.searchStr).get('grant')
+	if (grantId) {
+		const grant = data.grants.find((item) => item.id === grantId)
+		return (
+			<AccountManagementShell layout="detail" currentHref={pageLocation.href}>
+				<RecordBackLink href={recordHref(pageLocation.href, 'grant', null)}>
+					{title}
+				</RecordBackLink>
+				{grant ? <GrantPermissions grant={grant} /> : <h1>Grant not found</h1>}
+			</AccountManagementShell>
+		)
+	}
 	return (
 		<AccountManagementShell layout="list" currentHref={href}>
 			<AccountPageHeader
@@ -433,10 +419,13 @@ function AccessGrantTable(props: {
 	const { data, setMessage } = props
 	const inherited = props.testId === 'access-inherited'
 	const capture = useSubmitterScope()
-	const [query, setQuery] = useState('')
-	const [type, setType] = useState('')
-	const [page, setPage] = useState(0)
-	const [selection, setSelection] = useState<RowSelectionState>({})
+	const [query, setQuery] = useListState(props.testId + ':query', '')
+	const [type, setType] = useListState(props.testId + ':type', '')
+	const [page, setPage] = useListState(props.testId + ':page', 0)
+	const [selection, setSelection] = useListState<RowSelectionState>(
+		props.testId + ':selected',
+		{},
+	)
 	const [armed, setArmed] = useState(false)
 	const bulk = useOrgPeopleMutation(props.queryKey, revokeOrganizationGrants)
 	const columns = useMemo(() => accessColumns(inherited), [inherited])
@@ -487,7 +476,6 @@ function AccessGrantTable(props: {
 	return (
 		<div data-testid={props.testId} css={accessTableCss}>
 			<RecordTable
-				mode="none"
 				dense
 				stackWhenNarrow
 				ariaLabel={props.ariaLabel}
@@ -496,6 +484,7 @@ function AccessGrantTable(props: {
 				rowGroup={(row) => typeGroupLabel(String(row.values?.type ?? ''))}
 				emptyLabel="No grants match these filters."
 				dataControls={{
+					visibilityKey: props.testId,
 					state: {
 						globalFilter: query.trim(),
 						columnFilters: type ? [{ id: 'resource', value: type }] : [],
@@ -643,6 +632,7 @@ function GrantAccessCell({
 	labelFor: (result: OrgSubjectAccessWriteResult) => string
 }) {
 	const capture = useSubmitterScope()
+	const { pageLocation } = useMatchedPageScope()
 	const change = useOrgPeopleMutation(queryKey, grantOrganizationSubjectAccess)
 	const [custom, setCustom] = useState<Set<string> | null>(null)
 	const resourceType = grant.resourceType
@@ -763,8 +753,10 @@ function GrantAccessCell({
 										),
 									})
 								}
+								pending={change.isPending}
+								pendingLabel="Saving…"
 							>
-								{change.isPending ? 'Saving…' : 'Save permissions'}
+								Save permissions
 							</Button>
 						</DialogActions>
 					</Dialog>
@@ -772,17 +764,34 @@ function GrantAccessCell({
 			</Inline>
 		)
 	}
-	const groups =
-		grant.presetLabel || grant.permissions.length === 0
-			? []
-			: grant.resourceType === 'org'
-				? orgPermissionGroups(grant.permissions)
-				: [{ label: 'Permissions', items: [...grant.permissions] }]
 	const summary = grantAccessSummary(grant)
-	if (groups.length === 0) return <span>{summary}</span>
+	if (grant.presetLabel || !grant.permissions.length)
+		return <span>{summary}</span>
 	return (
-		<details css={permissionDetailsCss} data-testid="access-grant-permissions">
-			<summary>{summary}</summary>
+		<TextLink
+			data-record-link
+			resetScroll
+			href={recordHref(pageLocation.href, 'grant', grant.id)}
+			data-testid="access-grant-permissions"
+		>
+			{summary}
+		</TextLink>
+	)
+}
+
+function GrantPermissions({ grant }: { grant: OrgSubjectAccessGrant }) {
+	const groups =
+		grant.resourceType === 'org'
+			? orgPermissionGroups(grant.permissions)
+			: [{ label: 'Permissions', items: [...grant.permissions] }]
+	return (
+		<>
+			<h1 css={{ margin: 0, overflowWrap: 'anywhere' }}>
+				{grant.resourceLabel}
+			</h1>
+			<p css={{ margin: 0 }}>
+				{resourceTypeLabel(grant.resourceType)} · {viaLabel(grant)}
+			</p>
 			<dl css={permissionListCss}>
 				{groups.map((group) => (
 					<div key={group.label}>
@@ -791,7 +800,7 @@ function GrantAccessCell({
 					</div>
 				))}
 			</dl>
-		</details>
+		</>
 	)
 }
 
@@ -1264,14 +1273,6 @@ const cellTextCss = {
 const cellNameCss = {
 	fontWeight: 650,
 	overflowWrap: 'anywhere' as const,
-}
-
-const permissionDetailsCss = {
-	minWidth: 0,
-	'& > summary': {
-		cursor: 'pointer',
-		overflowWrap: 'anywhere' as const,
-	},
 }
 
 const permissionListCss = {

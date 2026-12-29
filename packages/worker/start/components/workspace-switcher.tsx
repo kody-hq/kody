@@ -52,8 +52,8 @@ export type WorkspaceSwitcherData = {
 }
 
 /**
- * Desktop rail heading or the narrow rail drawer. Both render on every page
- * (CSS shows one), so each needs its own panel id and anchor name.
+ * Sidebar heading or narrow navigation drawer. Each placement has its own
+ * trigger and panel IDs.
  */
 export type WorkspaceSwitcherPlacement = 'rail' | 'drawer'
 
@@ -77,7 +77,7 @@ export function switcherOrganizations(data: WorkspaceSwitcherData) {
 	if (current) return { current, organizations: data.organizations }
 	// Stale session lists can omit the URL org on `/@slug/-/…`. Show a
 	// member-shaped row for it so it can still be seen and re-selected,
-	// without inventing Owner-only (Billing) links.
+	// without assuming a role that shows billing links.
 	const fallback: OrganizationSummary = {
 		slug: data.currentSlug,
 		displayName: null,

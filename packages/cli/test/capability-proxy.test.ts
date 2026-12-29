@@ -7,6 +7,8 @@ import {
 import {
 	connect,
 	createServer as createTcpServer,
+	getDefaultAutoSelectFamilyAttemptTimeout,
+	setDefaultAutoSelectFamilyAttemptTimeout,
 	Socket,
 	type AddressInfo,
 } from 'node:net'
@@ -136,6 +138,35 @@ test('openCapabilityProxySession explains rejected login OAuth and names the pla
 			assert.equal(error.message.includes(oauth), false)
 			return true
 		},
+	)
+})
+
+test('capability proxy session and call report edge 429 headers', async () => {
+	const message = 'Too many requests for this API token (300 per 60s).'
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	const input = {
+		apiUrl: 'https://api.kody.codes',
+		token,
+		fetchFn: async () =>
+			Response.json(
+				{ error: { code: 'rate_limited', message } },
+				{
+					status: 429,
+					headers: { 'Retry-After': '60', 'RateLimit-Policy': policy },
+				},
+			),
+	}
+	const expected = {
+		name: 'CapabilityProxyError',
+		status: 429,
+		code: 'rate_limited',
+		message: `${message} (Retry-After: 60; RateLimit-Policy: ${policy})`,
+		rateLimit: { retry_after_seconds: 60 },
+	}
+	await assert.rejects(openCapabilityProxySession(input), expected)
+	await assert.rejects(
+		callCapabilityProxy({ ...input, path: ['example'], args: [] }),
+		expected,
 	)
 })
 
@@ -1022,4 +1053,180 @@ test('callCapabilityProxy does not suggest a grant for an inactive profile', asy
 			return true
 		},
 	)
+})
+
+test('autoSelectFamily attempt timeout survives a 650ms stall on the first address with a dead second address for both CapabilityProxy and global fetch', async (t) => {
+	const server = createServer((request, response) => {
+		request.resume()
+		response.writeHead(200, { 'content-type': 'application/json' })
+		response.end(JSON.stringify({ result: { ok: true } }))
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const { port } = server.address() as AddressInfo
+	const previousAttemptTimeout = getDefaultAutoSelectFamilyAttemptTimeout()
+	const originalSocketConnect = Socket.prototype.connect
+
+	const stallOnce = () => {
+		let stalled = false
+		return (socket: Socket) => {
+			socket.on('connectionAttempt', () => {
+				if (stalled) return
+				stalled = true
+				// Block after connectionAttempt so Node's per-address timer is already armed.
+				process.nextTick(() => {
+					const until = Date.now() + 650
+					while (Date.now() < until) {}
+				})
+			})
+		}
+	}
+
+	let attachStall = stallOnce()
+	Socket.prototype.connect = function patchedConnect(...args: Array<unknown>) {
+		const opts = (Array.isArray(args[0]) ? args[0][0] : args[0]) as Record<
+			string,
+			unknown
+		> | null
+		if (
+			opts &&
+			typeof opts === 'object' &&
+			opts.host === 'kody-autoselect.test'
+		) {
+			opts.lookup = (
+				_host: string,
+				lookupOpts: unknown,
+				cb?: (...cbArgs: Array<unknown>) => void,
+			) => {
+				const callback =
+					typeof lookupOpts === 'function'
+						? (lookupOpts as (...cbArgs: Array<unknown>) => void)
+						: cb!
+				setImmediate(() => {
+					callback(null, [
+						{ address: '127.0.0.1', family: 4 },
+						{ address: '192.0.2.1', family: 4 },
+					])
+				})
+			}
+			attachStall(this)
+		}
+		return originalSocketConnect.apply(
+			this,
+			args as Parameters<typeof originalSocketConnect>,
+		)
+	}
+
+	t.after(async () => {
+		Socket.prototype.connect = originalSocketConnect
+		setDefaultAutoSelectFamilyAttemptTimeout(previousAttemptTimeout)
+		server.closeAllConnections()
+		await new Promise<void>((resolve) => server.close(() => resolve()))
+	})
+
+	// 1. Reproduce the failing case with Node's default 500ms per-attempt cap.
+	setDefaultAutoSelectFamilyAttemptTimeout(500)
+	attachStall = stallOnce()
+	await assert.rejects(
+		() =>
+			new Promise<void>((resolve, reject) => {
+				const agent = new HttpAgent({ keepAlive: true })
+				const req = httpRequest(
+					{
+						hostname: 'kody-autoselect.test',
+						port,
+						path: '/v1/local-execute/package-graph',
+						agent,
+					},
+					(res) => {
+						res.resume()
+						res.on('end', () => {
+							clearTimeout(timer)
+							agent.destroy()
+							resolve()
+						})
+					},
+				)
+				const timer = setTimeout(() => {
+					req.destroy(new Error('did not connect within 1200ms'))
+				}, 1_200)
+				req.on('error', (error) => {
+					clearTimeout(timer)
+					agent.destroy()
+					reject(error)
+				})
+				req.end()
+			}),
+		/did not connect within 1200ms/,
+	)
+
+	// 2. CapabilityProxy raises the shared default to 2500ms, so the same 650ms stall succeeds.
+	setDefaultAutoSelectFamilyAttemptTimeout(500)
+	attachStall = stallOnce()
+	const proxyFetch = createCapabilityProxyFetch({
+		connectTimeoutMs: 2_000,
+		useEnvProxy: false,
+	})
+	const proxyResult = await callCapabilityProxy({
+		apiUrl: `http://kody-autoselect.test:${port}`,
+		token,
+		fetchFn: proxyFetch,
+		path: ['kody', 'ping'],
+		args: [],
+	})
+	assert.deepEqual(proxyResult, { ok: true })
+	assert.equal(getDefaultAutoSelectFamilyAttemptTimeout(), 2_500)
+
+	// 3. Global fetch (undici) inherits the same shared default and also succeeds.
+	attachStall = stallOnce()
+	const globalRes = await fetch(`http://kody-autoselect.test:${port}/ping`, {
+		signal: AbortSignal.timeout(2_000),
+	})
+	assert.equal(globalRes.status, 200)
+	await globalRes.text()
+})
+
+test('CapabilityProxy connect timeout names tried IPv4 and IPv6 addresses and gives IPv6/IPv4 advice', async (t) => {
+	const pendingSockets: Array<Socket> = []
+	t.mock.method(HttpAgent.prototype, 'createConnection', () => {
+		const socket = new Socket()
+		Object.defineProperty(socket, 'connecting', {
+			configurable: true,
+			writable: true,
+			value: true,
+		})
+		setImmediate(() => {
+			socket.emit('connectionAttempt', '192.0.2.1', 443, 4)
+			socket.emit('connectionAttempt', '2001:db8::1', 443, 6)
+		})
+		pendingSockets.push(socket)
+		return socket
+	})
+	try {
+		await assert.rejects(
+			() =>
+				callCapabilityProxy({
+					apiUrl: 'http://127.0.0.1:9',
+					token,
+					fetchFn: createCapabilityProxyFetch({
+						timeoutMs: 60_000,
+						connectTimeoutMs: 200,
+						useEnvProxy: false,
+					}),
+					path: ['kody', 'emailSend'],
+					args: [{}],
+				}),
+			(error: Error) => {
+				assert.match(error.message, /did not connect within 200ms/)
+				assert.match(
+					error.message,
+					/tried 192\.0\.2\.1 \(IPv4\), 2001:db8::1 \(IPv6\)/,
+				)
+				assert.match(error.message, /Both IPv4 and IPv6 addresses were tried/)
+				assert.match(error.message, /The request was not sent/)
+				return true
+			},
+		)
+	} finally {
+		for (const socket of pendingSockets) socket.destroy()
+	}
 })

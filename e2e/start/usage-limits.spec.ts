@@ -95,7 +95,7 @@ VALUES
 		}
 		await waitForClientHydration(page)
 		const row = page.locator(`[data-where-it-went-row="pkg-${id}"]`)
-		const summary = row.locator('summary')
+		const summary = row.getByRole('link')
 		await expect(summary).toContainText('Sample package')
 		const section = page.locator('#where-it-went')
 		const pageWidths = () =>
@@ -107,22 +107,23 @@ VALUES
 		expect(collapsedWidths.scrollWidth).toBeLessThanOrEqual(
 			collapsedWidths.clientWidth,
 		)
-		const collapsed = await summary.boundingBox()
+		await summary.scrollIntoViewIfNeeded()
+		const before = await page.evaluate(() => scrollY)
 		await summary.click()
-		const split = row.locator('[data-where-it-went-split]')
+		await expect(section).toHaveCount(0)
+		const split = page.locator('[data-where-it-went-split]')
 		await expect(split).toBeVisible()
 		await expect(split).toContainText('Unique worker-days: 20')
 		await expect(split).toContainText('Rows read: 15,000')
 		await expect(split).toContainText('CPU time (ms): 1,500')
-		const expanded = await summary.boundingBox()
-		expect(expanded?.x).toBe(collapsed?.x)
-		expect(expanded?.width).toBe(collapsed?.width)
-		expect(expanded?.height).toBe(collapsed?.height)
-		const expandedWidths = await pageWidths()
-		expect(expandedWidths.scrollWidth).toBeLessThanOrEqual(
-			expandedWidths.clientWidth,
+		const detailWidths = await pageWidths()
+		expect(detailWidths.scrollWidth).toBeLessThanOrEqual(
+			detailWidths.clientWidth,
 		)
-		expect(expandedWidths.scrollWidth).toBe(collapsedWidths.scrollWidth)
+		await page.getByRole('link', { name: 'Back to usage', exact: true }).click()
+		await expect(summary).toBeFocused()
+		await expect(summary).toBeInViewport()
+		await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(before, 0)
 		expect(
 			await section.evaluate(
 				(element) => element.scrollWidth - element.clientWidth,

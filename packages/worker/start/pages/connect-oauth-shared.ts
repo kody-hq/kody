@@ -1,4 +1,11 @@
 import { useServerFn } from '@tanstack/react-start'
+import { isBrowserFetchNetworkError } from '#client/browser-fetch-network-error.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
+import {
+	beginSubmission,
+	forgetSubmission,
+	type SubmissionScope,
+} from '../platform-submissions.ts'
 import {
 	readConnectIntegration,
 	readConnectChooser,
@@ -95,6 +102,11 @@ export type ConnectOauthDevicePollResult =
 
 type OAuthExchangeResult =
 	| { ok: true; data: Record<string, unknown>; status: number }
+	| {
+			ok: true
+			saved: ReturnType<typeof readSavedConnection>
+			attemptId?: string
+	  }
 	| { ok: false; status: number; error: string }
 
 type SaveOauthAppResult =
@@ -251,6 +263,7 @@ async function saveConnectOauthConnection(input: {
 	callbackUrl: string
 	tokenPayload: Record<string, unknown>
 	orgSlug: string | null
+	onSaveSettled?: () => void
 }): Promise<
 	| {
 			ok: true
@@ -258,6 +271,7 @@ async function saveConnectOauthConnection(input: {
 			refreshTokenSaved: boolean
 			nextSteps: unknown
 			scopeGrant: ConnectOauthScopeGrantView | null
+			reviewPreviousGrant?: true
 	  }
 	| { ok: false; error: string }
 > {
@@ -294,14 +308,21 @@ async function saveConnectOauthConnection(input: {
 					: {}),
 			},
 		},
-	})) as Record<string, unknown>
+	}).finally(input.onSaveSettled)) as Record<string, unknown>
 
+	return readSavedConnection(payload)
+}
+
+function readSavedConnection(payload: Record<string, unknown>) {
 	return {
-		ok: true,
+		ok: true as const,
 		accessTokenSaved: payload.accessTokenSaved === true,
 		refreshTokenSaved: payload.refreshTokenSaved === true,
 		nextSteps: payload.nextSteps,
 		scopeGrant: parseScopeGrant(payload.scopeGrant),
+		...(payload.reviewPreviousGrant === true
+			? { reviewPreviousGrant: true as const }
+			: {}),
 	}
 }
 
@@ -578,6 +599,8 @@ async function exchangeConnectOauthCode(
 	code: string,
 	redirectUri: string,
 	orgSlug: string | null = null,
+	onSaveSettled?: () => void,
+	confirmation?: SubmissionScope,
 ): Promise<OAuthExchangeResult> {
 	const params = new URLSearchParams()
 	params.set('grant_type', 'authorization_code')
@@ -597,6 +620,53 @@ async function exchangeConnectOauthCode(
 		}
 		params.set('code_verifier', verifier)
 	}
+	if (nextConfig.platformAppSlug && !nextConfig.pinnedAppSlug) {
+		// The host exchanges the code and stores the result in one request.
+		// The browser receives only a connection summary.
+		const verifier = params.get('code_verifier')
+		const attemptId =
+			confirmation &&
+			beginSubmission(
+				confirmation,
+				nextConfig.provider,
+				nextConfig.platformAppSlug,
+			)
+		const saved = await connectOAuth({
+			data: {
+				orgSlug: orgSlug ?? undefined,
+				fields: {
+					provider: nextConfig.provider,
+					platformAppSlug: nextConfig.platformAppSlug,
+					clientId,
+					scopes: nextConfig.scopes,
+					platformCode: {
+						code,
+						redirectUri,
+						...(attemptId ? { attemptId } : {}),
+						...(verifier ? { verifier } : {}),
+					},
+				},
+			},
+		})
+			.catch((error: unknown) => {
+				if (attemptId && confirmation && isPermissionDeniedError(error))
+					forgetSubmission(confirmation, attemptId)
+				if (attemptId && isBrowserFetchNetworkError(error))
+					throw new Error(
+						'Connection interrupted. Check Credentials before starting another sign-in.',
+						{ cause: error },
+					)
+				throw error
+			})
+			.finally(onSaveSettled)
+		if (saved.ok === false) {
+			if (attemptId && confirmation) forgetSubmission(confirmation, attemptId)
+			return saved
+		}
+		// The caller may have left while the host saved the grant. Only a
+		// callback that displays the result can acknowledge a successful save.
+		return { ok: true, saved: readSavedConnection(saved), attemptId }
+	}
 	const payload = (await exchangeOAuthToken({
 		data: {
 			orgSlug: orgSlug ?? undefined,
@@ -608,9 +678,6 @@ async function exchangeConnectOauthCode(
 				provider: nextConfig.provider,
 				appSlug: nextConfig.appSlug,
 				allowedHosts: nextConfig.allowedHosts,
-				...(nextConfig.platformAppSlug
-					? { platformAppSlug: nextConfig.platformAppSlug }
-					: {}),
 				...(nextConfig.pinnedAppSlug
 					? { pinnedAppSlug: nextConfig.pinnedAppSlug }
 					: {}),

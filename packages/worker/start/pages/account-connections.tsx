@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { BackLink } from '../components/back-link.tsx'
+import { RecordBackLink } from './record-navigation.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { orgScopedMcpUrl } from '#universal/org-copy.ts'
@@ -99,6 +99,17 @@ export function AccountConnectionsPage({
 	const connectedAgents = useAccountConnectedAgents(
 		view?.kind === 'list' ? payload : (agentList.data?.payload ?? payload),
 	)
+	const host =
+		view?.kind === 'list'
+			? new URL(currentHref, 'https://kody.local').searchParams.get('host')
+			: null
+	if (host !== null) {
+		return (
+			<AccountManagementShell layout="detail" currentHref={currentHref}>
+				{connectedAgents.renderGroup(host)}
+			</AccountManagementShell>
+		)
+	}
 	const usageState: ConnectionUsageState = usage.data
 		? { kind: 'ready', usage: usage.data }
 		: usage.isError
@@ -109,7 +120,6 @@ export function AccountConnectionsPage({
 			<AccountPageHeader
 				entity="connections"
 				title="Agents"
-				description="The agents connected to this Kody account, and how to connect another."
 				currentHref={currentHref}
 			/>
 			{renderReadyView({
@@ -127,12 +137,12 @@ export function AccountConnectionsPage({
 
 function renderBackToConnections(currentHref: string) {
 	return (
-		<BackLink
+		<RecordBackLink
 			href={accountConnectionsListHref(currentHref)}
 			data-testid="account-connections-back"
 		>
 			Back to agents
-		</BackLink>
+		</RecordBackLink>
 	)
 }
 
@@ -173,7 +183,7 @@ function renderReadyView(input: {
 						query={input.usageQuery}
 						label="Agent usage"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="clamp(10rem, calc(12.7rem - 3vw), 12rem)"
 						placeholder={null}
 					>
 						{(usage) => (

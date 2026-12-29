@@ -2,12 +2,16 @@ import { expect, test } from 'vitest'
 import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	type ProfileItem,
+	ancestorIds,
 	buildProfileTree,
 	canEditProfile,
 	canRevokeProfile,
 	descendantCount,
 	expiryChangeProblem,
+	filterProfileTree,
 	findTreeNode,
+	initialCollapsedProfiles,
+	profileTreeExpandAllLimit,
 	profileTokenScopes,
 	subProfileBlock,
 	subProfileGrantOptions,
@@ -219,4 +223,42 @@ test('sub-profile grant options only offer what the whole chain still holds', ()
 		},
 	])
 	expect(subProfileGrantOptions(child, [child])).toEqual([])
+})
+
+test('search keeps the ancestor path of a match and drops everything else', () => {
+	const tree = buildProfileTree([
+		profile('ops', null, 1),
+		profile('ops-ci', 'ops', 2),
+		profile('nightly', 'ops-ci', 3),
+		profile('ops-docs', 'ops', 2),
+		profile('other', null, 1),
+	])
+	const found = filterProfileTree(tree, ({ id }) => id === 'nightly')
+	expect(visibleTreeIds(found, new Set())).toEqual(['ops', 'ops-ci', 'nightly'])
+	expect(ancestorIds(tree, 'nightly')).toEqual(['ops', 'ops-ci'])
+	expect(filterProfileTree(tree, () => false)).toEqual([])
+})
+
+test('a picker opens short lists fully and long lists only along the selected path', () => {
+	const roots = Array.from({ length: profileTreeExpandAllLimit - 3 }, (_, i) =>
+		profile(`root-${String(i).padStart(2, '0')}`, null, 1),
+	)
+	const branches = [
+		profile('a', null, 1),
+		profile('a-child', 'a', 2),
+		profile('a-leaf', 'a-child', 3),
+	]
+	const short = buildProfileTree([...branches, ...roots])
+	expect(initialCollapsedProfiles(short, '')).toEqual(new Set())
+
+	const long = buildProfileTree([
+		...branches,
+		...roots,
+		profile('b', null, 1),
+		profile('b-child', 'b', 2),
+	])
+	expect(initialCollapsedProfiles(long, '')).toEqual(
+		new Set(['a', 'a-child', 'b']),
+	)
+	expect(initialCollapsedProfiles(long, 'a-leaf')).toEqual(new Set(['b']))
 })

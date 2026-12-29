@@ -87,15 +87,22 @@ export const workspaceMarkdownCss: CSSObject = {
 		borderTop: `1px solid ${colors.border}`,
 		margin: `${spacing.md} 0`,
 	},
+	// A table is as wide as its content needs and scrolls sideways past the
+	// column, so a narrow screen never breaks a word across lines.
 	'& table': {
+		display: 'block',
 		borderCollapse: 'collapse',
-		width: '100%',
+		width: 'max-content',
+		maxWidth: '100%',
+		overflowX: 'auto',
 		marginBlock: spacing.xs,
 	},
 	'& th, & td': {
 		border: `1px solid ${colors.border}`,
 		padding: `${spacing.sm} ${spacing.sm}`,
 		textAlign: 'start',
+		overflowWrap: 'break-word',
+		maxWidth: '48ch',
 	},
 	'& a': { color: colors.primary, textUnderlineOffset: 3 },
 }

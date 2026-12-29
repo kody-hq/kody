@@ -4,10 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, type Mock } from 'vitest'
 import { recordFeatureFlagExposures } from './exposure.ts'
-import {
-	executionContextsFlagKey,
-	mcpEventsExtensionFlagKey,
-} from '#universal/feature-flags/registry.ts'
+import { chatFlagKey } from '#universal/feature-flags/registry.ts'
 
 function exposureEnv(writeDataPoint: Mock) {
 	return {
@@ -44,33 +41,18 @@ test('skips exposure recording without measured flags or a stable user id', asyn
 	expect(writeDataPoint).not.toHaveBeenCalled()
 })
 
-test('evaluation chokepoint skips dedicated-site flags; dedicated site records them', async () => {
+test('evaluation records only flags with a success metric', async () => {
 	const writeDataPoint = vi.fn()
 	await recordFeatureFlagExposures(exposureEnv(writeDataPoint), {
 		stableUserId: ownerIdFromStored('a').repeat(64),
 		evaluations: {
-			[mcpEventsExtensionFlagKey]: { enabled: true, source: 'global' },
-			[executionContextsFlagKey]: { enabled: true, source: 'global' },
+			'demo-indicator': { enabled: true, source: 'global' },
+			[chatFlagKey]: { enabled: true, source: 'global' },
 		},
-		recordingSite: 'evaluation',
 		timestamp: '2026-09-20T00:00:00.000Z',
 	})
 	expect(writeDataPoint).toHaveBeenCalledTimes(1)
 	expect(writeDataPoint.mock.calls[0]?.[0]).toMatchObject({
-		blobs: expect.arrayContaining([executionContextsFlagKey, 'on']),
-	})
-
-	writeDataPoint.mockClear()
-	await recordFeatureFlagExposures(exposureEnv(writeDataPoint), {
-		stableUserId: ownerIdFromStored('a').repeat(64),
-		evaluations: {
-			[mcpEventsExtensionFlagKey]: { enabled: true, source: 'global' },
-		},
-		recordingSite: 'dedicated',
-		timestamp: '2026-09-20T00:00:00.000Z',
-	})
-	expect(writeDataPoint).toHaveBeenCalledTimes(1)
-	expect(writeDataPoint.mock.calls[0]?.[0]).toMatchObject({
-		blobs: expect.arrayContaining([mcpEventsExtensionFlagKey, 'on', 'global']),
+		blobs: expect.arrayContaining([chatFlagKey, 'on']),
 	})
 })

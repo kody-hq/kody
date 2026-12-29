@@ -411,7 +411,7 @@ test('kody dev check prints the unmappable-credential lock notice as a warning',
 	})
 })
 
-test('kody dev check retries the publish checks after a compute limit or response timeout, as publish does', async () => {
+test('kody dev check retries transient timeouts, does not retry deterministic compute limits, and skips offload advice for --build local', async () => {
 	await withPackage(async (root) => {
 		const limited: PackageCheckResult = {
 			ok: false,
@@ -420,7 +420,18 @@ test('kody dev check retries the publish checks after a compute limit or respons
 					kind: 'bundle',
 					ok: false,
 					message:
-						'The publish checks ran out of memory or CPU time in the check runner during bundle validation before they finished.',
+						"The build exceeded the isolated rebuild runner's memory limit even on its own (Cloudflare resets the isolate without reporting peak memory usage or the numeric limit).",
+				},
+			],
+		}
+		const cpuLimited: PackageCheckResult = {
+			ok: false,
+			checks: [
+				{
+					kind: 'bundle',
+					ok: false,
+					message:
+						"The build exceeded the isolated rebuild runner's CPU time limit even on its own (Cloudflare resets the isolate without reporting CPU time used or the numeric limit).",
 				},
 			],
 		}
@@ -443,8 +454,7 @@ test('kody dev check retries the publish checks after a compute limit or respons
 			publishChecksRetryDelayMs: 0,
 			runPublishChecks: async () => {
 				calls += 1
-				if (calls === 1) return limited
-				if (calls === 2) {
+				if (calls <= 2) {
 					throw new OpenApiError(
 						"The Kody API at https://api.kody.codes accepted the request but sent no answer within the CLI's wait (UND_ERR_HEADERS_TIMEOUT, about 5 minutes).",
 					)
@@ -458,21 +468,29 @@ test('kody dev check retries the publish checks after a compute limit or respons
 		assert.match(stderr, /attempt 2 of 3/)
 		assert.match(stderr, /retrying, as publish does/)
 
-		const exhausted = capture()
-		await runDevCheck({
-			target: 'mock',
-			cwd: root,
-			io: exhausted.io,
-			publishChecksRetryDelayMs: 0,
-			runPublishChecks: async () => limited,
-		})
-		assert.match(exhausted.stdout, /build outside Kody cloud/)
-		assert.match(exhausted.stdout, /package publish <package> --build local/)
-		assert.match(exhausted.stdout, /--context <name>/)
+		for (const resourceLimit of [limited, cpuLimited]) {
+			const exhausted = capture()
+			let limitCalls = 0
+			const limitCode = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: exhausted.io,
+				publishChecksRetryDelayMs: 0,
+				runPublishChecks: async () => {
+					limitCalls += 1
+					return resourceLimit
+				},
+			})
+			assert.equal(limitCode, 1)
+			assert.equal(limitCalls, 1)
+			assert.match(exhausted.stdout, /build outside Kody cloud/)
+			assert.match(exhausted.stdout, /package publish <package> --build local/)
+			assert.match(exhausted.stdout, /--context <name>/)
+		}
 
 		const credentialLimited = capture()
 		const credentialLimitMessage =
-			'The credential stamp scan of the executable module "app.js" exceeded the isolated check runner\'s memory or CPU limits even on its own. Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
+			'The credential stamp scan of the executable module "app.js" exceeded the isolated check runner\'s memory limit even on its own. Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
 		let credentialCalls = 0
 		const credentialCode = await runDevCheck({
 			target: 'mock',
@@ -490,7 +508,7 @@ test('kody dev check retries the publish checks after a compute limit or respons
 			},
 		})
 		assert.equal(credentialCode, 1)
-		assert.equal(credentialCalls, 3)
+		assert.equal(credentialCalls, 1)
 		assert.ok(credentialLimited.stdout.includes(credentialLimitMessage))
 		assert.doesNotMatch(
 			credentialLimited.stdout,
@@ -509,5 +527,147 @@ test('kody dev check retries the publish checks after a compute limit or respons
 			},
 		})
 		assert.equal(refusedCalls, 1)
+	})
+})
+
+test('kody dev check --build local asks packageCheck to skip cloud artifact rebuild and omits redundant --build local advice', async () => {
+	await withPackage(async (root) => {
+		const seenOptions: Array<{ skipArtifactBuild?: boolean } | undefined> = []
+		const out = capture()
+		await runDevCheck({
+			target: 'mock',
+			cwd: root,
+			io: out.io,
+			localBuild: { apiUrl: 'http://127.0.0.1:1' },
+			publishChecksRetryDelayMs: 0,
+			runPublishChecks: async (_tree, options) => {
+				seenOptions.push(options)
+				return {
+					ok: false,
+					checks: [
+						{
+							kind: 'typecheck',
+							ok: false,
+							message:
+								"The TypeScript typecheck exceeded the isolated check runner's memory limit even on its own.",
+						},
+					],
+				}
+			},
+		})
+		assert.deepEqual(seenOptions, [{ skipArtifactBuild: true }])
+		assert.match(out.stdout, /cloud artifact rebuild skipped/)
+		assert.doesNotMatch(out.stdout, /build outside Kody cloud/)
+	})
+})
+
+test('kody dev check includes request id in HTTP 502/503/504 retry notices when present and keeps final failure id', async () => {
+	await withPackage(async (root) => {
+		const passing: PackageCheckResult = {
+			ok: true,
+			checks: [{ kind: 'manifest', ok: true, message: 'Validated.' }],
+		}
+
+		for (const status of [502, 503, 504]) {
+			let calls = 0
+			let stderr = ''
+			const out = capture()
+			const code = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: {
+					stdout: out.io.stdout,
+					stderr: (text) => {
+						stderr += text
+					},
+				},
+				publishChecksRetryDelayMs: 0,
+				runPublishChecks: async () => {
+					calls += 1
+					if (calls === 1) {
+						throw new OpenApiError('unavailable', {
+							status,
+							requestId: `example-${status}`,
+						})
+					}
+					return passing
+				},
+			})
+			assert.equal(calls, 2)
+			assert.equal(code, 0)
+			assert.equal(
+				stderr,
+				`kody dev check: the server publish checks failed with HTTP ${status}, request id example-${status} (attempt 1 of 3). CPU and memory use vary between runs, so a retry can pass; retrying, as publish does.\n`,
+			)
+		}
+
+		for (const requestId of [undefined, '   ']) {
+			let calls = 0
+			let stderr = ''
+			const out = capture()
+			const code = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: {
+					stdout: out.io.stdout,
+					stderr: (text) => {
+						stderr += text
+					},
+				},
+				publishChecksRetryDelayMs: 0,
+				runPublishChecks: async () => {
+					calls += 1
+					if (calls === 1) {
+						throw Object.assign(new Error('unavailable'), {
+							status: 503,
+							...(requestId !== undefined ? { requestId } : {}),
+						})
+					}
+					return passing
+				},
+			})
+			assert.equal(calls, 2)
+			assert.equal(code, 0)
+			assert.equal(
+				stderr,
+				'kody dev check: the server publish checks failed with HTTP 503 (attempt 1 of 3). CPU and memory use vary between runs, so a retry can pass; retrying, as publish does.\n',
+			)
+		}
+
+		let exhaustedCalls = 0
+		let exhaustedStderr = ''
+		const exhaustedOut = capture()
+		const exhaustedCode = await runDevCheck({
+			target: 'mock',
+			cwd: root,
+			io: {
+				stdout: exhaustedOut.io.stdout,
+				stderr: (text) => {
+					exhaustedStderr += text
+				},
+			},
+			publishChecksRetryDelayMs: 0,
+			runPublishChecks: async () => {
+				exhaustedCalls += 1
+				throw Object.assign(new Error('unavailable'), {
+					status: 503,
+					requestId: `ray-${exhaustedCalls}`,
+				})
+			},
+		})
+		assert.equal(exhaustedCalls, 3)
+		assert.equal(exhaustedCode, 1)
+		assert.match(
+			exhaustedStderr,
+			/failed with HTTP 503, request id ray-1 \(attempt 1 of 3\)/,
+		)
+		assert.match(
+			exhaustedStderr,
+			/failed with HTTP 503, request id ray-2 \(attempt 2 of 3\)/,
+		)
+		assert.match(
+			exhaustedOut.stdout,
+			/could not run: unavailable \(HTTP 503, request id ray-3\)/,
+		)
 	})
 })

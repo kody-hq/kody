@@ -1,3 +1,5 @@
+import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
 import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
@@ -62,6 +64,7 @@ import { aggregateConnectionUsageDaily } from '#worker/usage/connection-usage-ro
 import { aggregateCreditAttributionDaily } from '#worker/usage/credit-attribution.ts'
 import { runDurableObjectDurationAttribution } from '#worker/usage/durable-object-duration-attribution.ts'
 import { runCreditDebits } from '#worker/billing/credit-debits.ts'
+import { sweepExpiredTemporaryGrants } from '#worker/credentials/temporary-grants.ts'
 import { drainOrgAuditOutbox } from '#worker/orgs/org-audit-outbox.ts'
 import { checkWebhookAuthRegressionsAndAlert } from '#worker/webhooks/auth-regression-alert.ts'
 import { reconcilePackageAppCustomHostnames } from '#worker/package-app-custom-hostnames/reconcile.ts'
@@ -173,15 +176,29 @@ export async function runScheduledLane(input: {
 		case 'oauth_purge_expired': {
 			const id = input.env.OAUTH_PURGE_COORDINATOR.idFromName('global')
 			const stub = input.env.OAUTH_PURGE_COORDINATOR.get(id)
-			return withDeadline(
-				{
-					label: 'stub.run',
-					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-				},
-				() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
-			)
+			const [purged] = await Promise.all([
+				withDeadline(
+					{
+						label: 'stub.run',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
+				),
+				drainDeviceNotifications(input.env).catch((error: unknown) => {
+					reportHandledError('oauth-device-notification-maintenance', error)
+				}),
+			])
+			return purged
 		}
 		case 'org_audit_outbox':
+			// Expired temporary grants queue their audit events in the outbox,
+			// so sweep them first. Secret reads settle their own, so a failed
+			// sweep delays only the cleanup of secrets nobody reads.
+			await sweepExpiredTemporaryGrants(input.env.APP_DB).catch(
+				(error: unknown) => {
+					reportHandledError('temporary-grants-sweep', error)
+				},
+			)
 			return drainOrgAuditOutbox({
 				env: input.env,
 				now: input.scheduledAt,

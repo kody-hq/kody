@@ -106,7 +106,6 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						]}
 					/>
 					<RecordTable
-						mode="none"
 						ariaLabel="Seat sync history"
 						emptyLabel="No seat changes recorded."
 						columns={[
@@ -144,8 +143,10 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 				css={secondaryButtonCss}
 				disabled={stripe.isPending}
 				onClick={() => stripe.mutate(0)}
+				pending={stripe.isPending}
+				pendingLabel="Comparing…"
 			>
-				{stripe.isPending ? 'Comparing…' : 'Compare with Stripe'}
+				Compare with Stripe
 			</Button>
 			{stripe.isError ? (
 				<AccountManagementMessage tone="error">
@@ -163,7 +164,6 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						]}
 					/>
 					<RecordTable
-						mode="none"
 						ariaLabel="Stripe seat mismatches"
 						emptyLabel="No seat mismatches."
 						columns={[
@@ -265,8 +265,14 @@ function AdminOrgPlanForm(props: { orgId: string; manualPlan: PlanName }) {
 					disabled={mutation.isPending}
 				/>
 			</Field>
-			<Button type="submit" variant="primary" disabled={mutation.isPending}>
-				{mutation.isPending ? 'Saving…' : 'Save'}
+			<Button
+				type="submit"
+				variant="primary"
+				disabled={mutation.isPending}
+				pending={mutation.isPending}
+				pendingLabel="Saving…"
+			>
+				Save
 			</Button>
 			{message ? (
 				<div css={{ gridColumn: '1 / -1' }}>
@@ -354,8 +360,14 @@ function AdminOrgCompedSeatsForm(props: {
 					disabled={mutation.isPending}
 				/>
 			</Field>
-			<Button type="submit" variant="primary" disabled={mutation.isPending}>
-				{mutation.isPending ? 'Saving…' : 'Save'}
+			<Button
+				type="submit"
+				variant="primary"
+				disabled={mutation.isPending}
+				pending={mutation.isPending}
+				pendingLabel="Saving…"
+			>
+				Save
 			</Button>
 			{message ? (
 				<div css={{ gridColumn: '1 / -1' }}>
@@ -454,8 +466,14 @@ function AdminOrgCreditsForms(props: {
 						disabled={grant.isPending}
 					/>
 				</Field>
-				<Button type="submit" variant="primary" disabled={grant.isPending}>
-					{grant.isPending ? 'Granting…' : 'Grant'}
+				<Button
+					type="submit"
+					variant="primary"
+					disabled={grant.isPending}
+					pending={grant.isPending}
+					pendingLabel="Granting…"
+				>
+					Grant
 				</Button>
 				{grantMessage ? (
 					<div css={{ gridColumn: '1 / -1' }}>
@@ -515,8 +533,10 @@ function AdminOrgCreditsForms(props: {
 					type="submit"
 					variant="primary"
 					disabled={eligibility.isPending}
+					pending={eligibility.isPending}
+					pendingLabel="Saving…"
 				>
-					{eligibility.isPending ? 'Saving…' : 'Save eligibility'}
+					Save eligibility
 				</Button>
 				{eligibilityMessage ? (
 					<div css={{ gridColumn: '1 / -1' }}>
@@ -631,7 +651,6 @@ export function AdminOrgsPage(props: {
 			/>
 			<AdminFileStorageQuota />
 			<RecordTable
-				mode="none"
 				ariaLabel="Organizations"
 				countLabel={`${props.payload.items.length} of ${props.payload.total} organizations`}
 				emptyLabel="No organizations match the current filters."
@@ -921,7 +940,6 @@ export function AdminOrgDetailPage(props: {
 					]}
 				/>
 				<RecordTable
-					mode="none"
 					ariaLabel="Per-user budget overrides"
 					emptyLabel="No per-user budget overrides."
 					columns={[
@@ -973,7 +991,6 @@ export function AdminOrgDetailPage(props: {
 					{data.wallet.unlocked ? 'Unlocked' : 'Locked'}
 				</p>
 				<RecordTable
-					mode="none"
 					ariaLabel="Recent credit ledger"
 					columns={[
 						{ key: 'type', label: 'Type', primary: true },
@@ -1032,7 +1049,6 @@ export function AdminOrgDetailPage(props: {
 function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
 	return (
 		<RecordTable
-			mode="none"
 			ariaLabel="Organization members"
 			emptyLabel={props.members.length ? 'No members match.' : 'No members.'}
 			columns={[

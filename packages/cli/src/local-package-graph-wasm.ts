@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { capabilityProxyUrl } from './capability-proxy.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { parseJson, readRateLimit } from './rate-limit.js'
 import { userCacheDir } from './workerd-binary.js'
 
 /** A package-graph Wasm module before its bytes are loaded. */
@@ -62,8 +63,12 @@ export async function loadPackageGraphWasm(input: {
 			headers: { ...cliApiHeaders(), [packageWasmGrantHeader]: ref.grant },
 		})
 		if (!response.ok) {
-			throw new Error(
-				`Could not download WebAssembly module ${ref.sha256} (${response.status}): ${await response.text().catch(() => '')}`,
+			const text = await response.text().catch(() => '')
+			throw Object.assign(
+				new Error(
+					`Could not download WebAssembly module ${ref.sha256} (${response.status}): ${text}`,
+				),
+				{ rateLimit: readRateLimit(response, parseJson(text)) },
 			)
 		}
 		const bytes = checked(ref, new Uint8Array(await response.arrayBuffer()))

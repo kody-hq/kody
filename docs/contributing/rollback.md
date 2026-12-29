@@ -5,7 +5,11 @@ Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 
 1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
    attempted [automatic recovery](#ci-only-production-deploys), check whether it
-   restored service before rolling back manually.
+   restored service before rolling back manually. If it restored an origin
+   without device notification recovery, check
+   [OAuth delivery](#oauth-delivery-and-scope-reports) immediately, even if
+   health is green. Check [saved MCP permissions](#saved-mcp-permissions) for a
+   platform rollback or automatic recovery.
 2. Use
    [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
    the live schema, bindings, and secrets are compatible with the rollback
@@ -134,7 +138,10 @@ gh run list --workflow=validate.yml --branch main --limit 5
    abort Path A if it landed a DO, D1 or secrets change).
 4. **Do not cancel**: `gh run cancel` races the run leaving `queued` and can
    land after jobs or highlight go live or a D1 migration applies.
-5. Confirm nothing is queued or running before rolling back.
+5. Confirm nothing is queued or running before rolling back. Check
+   [OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) before
+   switching to Workers without those capabilities. Verify the
+   [MCP permission checks](#saved-mcp-permissions) before rolling platform.
 
 ### Commands
 
@@ -191,6 +198,45 @@ Origin binds platform and runtime DOs (`script_name`) plus `RUNTIME_WORKER`,
 Cross-script RPC changes keep the previous shape for one deploy, so rolling the
 caller first leaves new callees serving the old caller. Re-check health after
 each script.
+
+### Saved MCP permissions
+
+Deploy the enforcing `McpClientHub` on `kody-platform` **before** enabling a
+setup path for limited servers. Record the successful production release and
+platform version ID from the deploy ledger. Verify the deployed source handles
+`addScopedServer` and `addToolLimitedServer`, including restoration, token
+renewal, tool calls and transfer. Check that the version automatic recovery
+would restore has these protections before enabling either caller.
+
+Once a caller can create a limited connection, keep that enforcing platform
+version or a verified compatible successor. An earlier hub ignores saved limits
+during use and can omit them from transfers. Removing setup options or hiding a
+directory entry leaves existing connections, pending approvals and staged
+transfers intact. A count of directory rows cannot establish safety. If the
+target lacks enforcement or compatibility is uncertain, choose
+[Path B](#4-path-b--forward-fix-via-main). Keep the compatible hub in service
+even when rolling back a caller.
+
+Pause directory edits during rollback. After migration 0535, keep both directory
+tables and all three transition triggers. Workers reading the original table can
+still offer unchanged listings. They cannot save edits or see new choices.
+Saving a replacement hides the old listing from those readers. Before resuming
+edits, verify the published list and individual setup links on every serving
+version. Follow
+[the cleanup checks](https://github.com/kody-hq/kody/issues/7035) before
+retiring the original table.
+
+Pause transfers during mixed versions. A current destination refuses an older
+export without an explicit declaration of both limits. Retry with compatible
+hubs after checking the [transfer journal](#staged-org-transfers). A legacy
+stage may finish only with both limits absent.
+
+After unexpected recovery to an incompatible platform, stop new limited setup
+and transfers, restore an enforcing version immediately and account for calls,
+grants and ownership changes during the interval. Reconcile every affected
+connection against its original limits, including any in transit. Revoke
+uncertain grants at the provider and reconnect with the intended permissions
+before resuming use. Check an allowed and a denied tool with a test connection.
 
 ### Staged org transfers
 
@@ -263,6 +309,88 @@ is the Deploy **run id** plus the version ids it uploaded.
 `versions list` shows only the 10 newest (`--json` too, no paging); older ones
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
+
+### Exact OAuth permissions
+
+Before rolling back any Worker to a version without exact scope checks, inspect
+all registrations with `adminPlatformOauthAppList`, including disabled apps and
+drafts. If any registration uses `tokenOptions.requireExactScopes`, keep a
+version that enforces it and preserves `refresh_rotation_uncertain` on renewal
+and disconnect. Reconnects must also preserve the previous grant's warning in
+the replacement audit. Use [Path B](#4-path-b--forward-fix-via-main). Older code
+can ignore the setting and use a saved grant without checking it. Disabling
+sign-in alone leaves existing credentials in place.
+
+To retire the feature, disable the affected registrations, stop in-flight
+sign-ins and renewals, and coordinate revocation and removal of every affected
+connection with its owner. If a renewal may have rotated the token, confirm
+removal in the provider's connected apps settings even after a successful
+revocation request. Check previous approvals when a `credential.value_replaced`
+event shows `previousGrantRevocation` as `unconfirmed`. Check with owners even
+if audit delivery is pending or history has expired. Confirm there are no
+remaining grants or pending callbacks before removing the setting. Check again
+before rollback. Leave the additive column from
+`0552-oauth-refresh-uncertainty.sql` in place.
+
+### OAuth delivery and scope reports
+
+An approved device poll confirms the save. Package delivery can still be
+pending. Before switching origin to a version without device notification
+recovery, check `APP_DB` for unacknowledged events, including leased ones. If
+Deploy automatically restored such a version, run this check immediately.
+
+```sql
+SELECT count(*) AS outstanding, min(expires_at) AS first_expiry
+FROM oauth_authorization_code_claims
+WHERE code_hash GLOB 'device:*' AND state = 'consumed'
+  AND claim_id NOT IN ('device-access', 'device-refresh');
+```
+
+**Zero alone never proves delivery, even on the first check.** Records expire
+one hour after the save. An unrelated OAuth exchange can delete expired records
+before the query runs. Accept zero as drained only with evidence that no pending
+event expired. For example, verify that less than an hour has elapsed since a
+confirmed drain and that no earlier saves were still in flight.
+
+If expiry cannot be ruled out, record possible missed events and the affected
+UTC interval. Start at the last verified drain or, if none exists, the first
+deployment that could save these events. Compare subscriber state and package
+run outcomes with saved connections for that interval. Reconcile gaps before a
+manual rollback or immediately after automatic recovery. Restoring code cannot
+replay expired events. Avoid repeating side effects that already ran.
+
+- **Manual rollback.** Keep a compatible origin serving `JobsHost` while events
+  drain. Use [Path B](#4-path-b--forward-fix-via-main) if events remain, the
+  count or reconciliation is uncertain, or new saves can race the switch.
+  Freezing deploys leaves sign-ins live.
+- **Automatic recovery.** Record when the candidate began accepting sign-ins and
+  when Deploy restored the starting versions. Include in-flight saves. If events
+  remain, restore compatible recovery through CI in time to finish delivery
+  before `first_expiry`. If that deadline has passed, reconcile possible misses
+  while restoring delivery for unexpired events. Verify subscriber state even if
+  the count later falls to zero.
+
+Allow time for queue delays and the 15-minute wait to reclaim an interrupted
+package invocation. The jobs cron schedules `oauth_purge_expired` every five
+minutes. Each run attempts up to ten due records.
+
+Preserve the D1 records and sealed sessions. A Worker without the
+`integration-device-session-v2:` KV prefix cannot resume those sign-ins. Check
+the saved connection before restarting. See
+[device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
+
+Record the UTC window in which older Workers could refresh tokens without
+recording reported scopes. Include in-flight requests. After cutover, check live
+`user_integrations` rows with `token_refreshed_at` **or** `updated_at` in that
+window. An interrupted refresh can save a token before it stamps
+`token_refreshed_at`. A later refresh can move both timestamps but preserve the
+old report if the provider omits `scope`.
+
+If checking late, also include rows with either timestamp after cutover and no
+`granted_scopes_checked_at` after the window. This can include unrelated edits.
+Keep only opaque connection IDs in the incident record. Verify affected grants
+with the provider or ask the owner to reconnect before relying on **Granted
+scopes**.
 
 ## 3. When Path A is not safe
 
@@ -546,9 +674,12 @@ inconclusive Globalping result only warns if no regional failure was detected.
 After a failure, every affected probe location must report the expected commit.
 If a retry cannot confirm recovery, Deploy attempts to freeze production merges
 and restore the starting Worker versions. Verify that those versions are live
-and healthy before following the manual rollback procedure. Roll back manually
-only if automatic recovery did not restore service or a further rollback is
-needed.
+and healthy. Check
+[OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) if the
+restored Workers lack those capabilities. Check
+[saved MCP permissions](#saved-mcp-permissions) on the restored platform. Roll
+back manually only if automatic recovery did not restore service or a further
+rollback is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

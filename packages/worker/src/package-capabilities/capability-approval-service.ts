@@ -283,6 +283,11 @@ export async function approvePackageCapabilitySet(input: {
 			"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
 		)
 	}
+	if (applied.status === 'superseded') {
+		throw new CapabilityApprovalError(
+			'A newer publish superseded these app permissions while you were approving them. Reload, review the current version, and approve again.',
+		)
+	}
 
 	const existing = await findPackageCapabilityApprovalByFingerprint(
 		input.env.APP_DB,

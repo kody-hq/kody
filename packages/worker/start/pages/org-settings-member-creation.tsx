@@ -30,7 +30,7 @@ import {
 	type MemberCreation,
 } from './org-settings-member-creation-draft.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	accountActionsCss,
 } from './account-management-components.tsx'
@@ -157,20 +157,23 @@ export function OrgSettingsMemberCreation({
 						create access on{' '}
 						<TextLink href={orgGrantsPath(data.org.slug)}>Grants</TextLink>.
 					</p>
-					{message ? (
-						<AccountManagementMessage tone={message.tone}>
-							{message.text}
-						</AccountManagementMessage>
-					) : null}
+					<AccountManagementStatusToast
+						tone={message?.tone}
+						onDismiss={() => setMessage(null)}
+					>
+						{message?.text}
+					</AccountManagementStatusToast>
 					<div css={accountActionsCss}>
 						<Button
 							type="submit"
 							data-testid="org-settings-member-creation-save"
 							disabled={unchanged || mutation.isPending}
 							variant="primary"
+							pending={mutation.isPending}
+							pendingLabel="Saving…"
 						>
 							{renderIcon('check', { size: '1.05rem' })}
-							{mutation.isPending ? 'Saving…' : 'Save member permissions'}
+							Save member permissions
 						</Button>
 					</div>
 				</form>

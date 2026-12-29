@@ -1,7 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { Stack } from '../components/layout.tsx'
-import { TextLink } from '../components/text-link.tsx'
 import { useDesktopMachine } from '../components/desktop-execution.tsx'
 import { DesktopMachinePanel } from '../components/desktop-machine-panel.tsx'
 import { css } from '@emotion/react'
@@ -21,8 +19,6 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
-import { routes } from '#universal/routes.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementMessage,
@@ -60,7 +56,7 @@ const statusFilters = [
 
 function accessLabel(
 	context: ExecutionContextListItem,
-	chain: Extract<ExecutionContextsPageData, { enabled: true }>['chain'],
+	chain: ExecutionContextsPageData['chain'],
 ) {
 	const cell = contextAccessCell(context, chain)
 	switch (cell.kind) {
@@ -87,64 +83,6 @@ function chainCell(context: ExecutionContextListItem) {
 
 export function ExecutionContextsRoute(props: {
 	payload: ExecutionContextsPageData
-	selectedId: string | null
-	currentHref: string
-}) {
-	const { payload, currentHref } = props
-	const desktop = useDesktopMachine()
-	if (!payload.enabled) {
-		return (
-			// One explainer panel, not a list: keep it at reading width.
-			<AccountManagementShell layout="detail" currentHref={currentHref}>
-				<AccountPageHeader
-					entity="execution-contexts"
-					title="Execution contexts"
-					description="Run execute on your own machines and shared servers, in the order you choose."
-					currentHref={currentHref}
-				/>
-				<DesktopMachinePanel />
-				{!desktop ? (
-					<AccountManagementPanel>
-						<Stack
-							gap="sm"
-							data-testid="execution-contexts-flag-off"
-							data-flag="execution-contexts"
-						>
-							<p css={{ margin: 0 }}>
-								Execution contexts are an experiment. Turn them on and run{' '}
-								<code>kody daemon</code> on a laptop or build server, and{' '}
-								<code>execute</code> and automations can run there with the
-								folders and local network you allow. Credentials stay in Kody
-								cloud and never reach the machine. When the machine is offline
-								or busy, runs fall back to Kody cloud.
-							</p>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								Read the{' '}
-								<TextLink
-									href={routes.docDetail.href({ slug: 'execution-contexts' })}
-								>
-									execution contexts guide
-								</TextLink>
-								, or manage every experiment on{' '}
-								<TextLink href={routes.accountExperiments.href()}>
-									Experiments
-								</TextLink>
-								.
-							</p>
-							<ExperimentOptIn experiment="execution-contexts">
-								Try execution contexts
-							</ExperimentOptIn>
-						</Stack>
-					</AccountManagementPanel>
-				) : null}
-			</AccountManagementShell>
-		)
-	}
-	return <EnabledPage {...props} payload={payload} />
-}
-
-function EnabledPage(props: {
-	payload: Extract<ExecutionContextsPageData, { enabled: true }>
 	selectedId: string | null
 	currentHref: string
 }) {
@@ -251,7 +189,6 @@ function EnabledPage(props: {
 				</AccountManagementMessage>
 			) : null}
 			<RecordTable
-				mode="none"
 				ariaLabel="Execution contexts"
 				countLabel={`${filtered.length} of ${contexts.length} shown`}
 				collectionEmpty={contexts.length === 0 && !q && !status}

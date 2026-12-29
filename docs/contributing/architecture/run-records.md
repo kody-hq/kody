@@ -177,11 +177,14 @@ retention; readers heal only rows they loaded (`getRun`, keyed lookup,
 Interrupted `scheduled-job:` occurrences, keyed subscription deliveries and
 keyed exports get `error_triage=ignored` because their caller retries the same
 unit; manual jobs and keyed execute stay open. A later finish replaces the row.
-Local CLI `execute` runs extend `stale_after` with `localExecuteRunHeartbeat`
-while alive so long local runs stay `running` past the 3-minute short-lived TTL;
-if the CLI dies, they still reconcile to `platform_interrupted`, and
-`localExecuteRunFinish` accepts a late finish on a `platform_interrupted` local
-row to replace it with the final outcome.
+Local CLI `execute` runs extend `stale_after` with `localExecuteRunHeartbeat`.
+The heartbeat calls
+[`holdRunRecordRunningUntil`](../../../packages/worker/src/run-records/service.ts),
+which updates the lease on an existing `running` row. This lets long local runs
+stay `running` past the 3-minute short-lived TTL; if the CLI dies, they still
+reconcile to `platform_interrupted`, and `localExecuteRunFinish` accepts a late
+finish on a `platform_interrupted` local row to replace it with the final
+outcome.
 
 ## Keyed package-invocation idempotency ledger
 
@@ -343,6 +346,11 @@ otherwise.
   7-day summary, logs); `/@<slug>/-/jobs` links into it.
 - MCP `runs` domain: `runList` (filter by `started_by`), `runGet`, `runSummary`,
   `runUpdate`, `runUpdateBulk`.
+  [`runHistoryRanOn`](../../../packages/worker/src/run-records/run-location.ts)
+  supplies `metadata.ranOn` for execute, job, subscription, webhook, and
+  workflow records returned by `runList`, `runGet`, and `runUpdate`. It reports
+  local for a stamped CLI run, otherwise cloud or an execution context from the
+  routing metadata, and `null` when a queued run expires before it starts.
 - Export section `run_records`; deletion `clearAll` (every table, then schema).
 - Run records are excluded from `storage_bytes`: history, not content.
 

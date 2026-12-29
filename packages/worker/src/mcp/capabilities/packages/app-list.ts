@@ -1,4 +1,8 @@
-import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
+import {
+	buildPackageAppMountSegment,
+	resolveHostedPackageAppLocation,
+} from '@kody-internal/shared/public-urls.ts'
+import { packageAppDefaultId } from '@kody-internal/shared/package-app-id.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { appVisitRequest } from '#worker/app-visit/authorize.ts'
@@ -13,7 +17,10 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackageNamedAppIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 
 const appListCapabilityName = 'appList'
 
@@ -21,10 +28,19 @@ const appListDefaultLimit = 100
 const appListMaxLimit = 200
 
 const appListItemSchema = z.object({
-	app: z.string().describe('The app address to pass to appFetch: @org/app.'),
+	app: z
+		.string()
+		.describe(
+			'The app address to pass to appFetch: @org/app, or @org/app@name for a named app of a package.',
+		),
 	owner: z.string().describe('Handle of the org that owns the app.'),
 	name: z.string().describe('Package name of the app.'),
 	package_id: z.string(),
+	app_id: z
+		.string()
+		.describe(
+			'Which app of the package this is. A package with one app has only `default`.',
+		),
 	description: z.string(),
 	hosted_url: z
 		.string()
@@ -131,6 +147,7 @@ export const appListCapability = defineDomainCapability(
 					const packages = await listSavedPackagesByUserId(db, {
 						userId: org.id,
 					})
+					const namedAppIds = await listSavedPackageNamedAppIds(db, orgId)
 					return packages
 						.filter(
 							(saved) =>
@@ -141,26 +158,31 @@ export const appListCapability = defineDomainCapability(
 									orgId,
 								}).allowed,
 						)
-						.map((saved) => {
+						.flatMap((saved) => {
 							const leaf = getPackageNameLeaf(saved.name)
-							return {
-								app: `@${org.slug}/${leaf}`,
-								owner: org.slug,
-								name: saved.name,
-								package_id: saved.id,
-								description: saved.description,
-								hosted_url: resolveHostedPackageAppLocation({
-									packageAppBaseUrl,
-									appBaseUrl: ctx.callerContext.baseUrl,
-									username: org.slug,
-									kodyId: leaf,
-									restPath: null,
-								}).hostedUrl,
-								visibility: saved.isInternetVisible
-									? ('public' as const)
-									: ('private' as const),
-								shared: binding.role === null,
-							}
+							// The `default` app first, then each named app.
+							return [null, ...(namedAppIds.get(saved.id) ?? [])].map(
+								(appId) => ({
+									app: `@${org.slug}/${buildPackageAppMountSegment({ kodyId: leaf, appId })}`,
+									owner: org.slug,
+									name: saved.name,
+									package_id: saved.id,
+									app_id: appId ?? packageAppDefaultId,
+									description: saved.description,
+									hosted_url: resolveHostedPackageAppLocation({
+										packageAppBaseUrl,
+										appBaseUrl: ctx.callerContext.baseUrl,
+										username: org.slug,
+										kodyId: leaf,
+										appId,
+										restPath: null,
+									}).hostedUrl,
+									visibility: saved.isInternetVisible
+										? ('public' as const)
+										: ('private' as const),
+									shared: binding.role === null,
+								}),
+							)
 						})
 				}),
 			)

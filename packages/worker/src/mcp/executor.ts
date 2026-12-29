@@ -1,4 +1,12 @@
-import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	kodyMcpServerOperationDispatchName,
+	kodyMcpUnlistedToolDispatchName,
+} from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	createKodyMcpServerNamespaces,
+	isMcpResumeOptions,
+	kodyMcpServerNamespaceNames,
+} from '#mcp/kody-mcp-server-namespaces.ts'
 import {
 	captureReportedCallerSource,
 	reportedCallerHeader,
@@ -45,7 +53,6 @@ import {
 	isExecuteBundleTooLargeMessage,
 } from '#mcp/execute-bundle-limit-messages.ts'
 import {
-	executionContextsExperimentUrl,
 	hasPublishOutsideCloudAdvice,
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
@@ -700,33 +707,98 @@ export function createKodyRemoteProxy(input: {
 			},
 		)
 
+	const operate =
+		(server: string) => async (operation: Record<string, unknown>) =>
+			await input.callTool(kodyMcpServerOperationDispatchName, {
+				server,
+				operation,
+			})
+
+	const callRemoteTool = async (
+		connector: ConnectorEntry,
+		connectorName: string,
+		toolName: string,
+		args: unknown,
+		options: unknown,
+	) => {
+		const capability = connector.capabilitiesByName.get(toolName)
+		if (
+			!connector.status.connected ||
+			(capability && connector.status.toolCount === 0)
+		) {
+			throw new Error(connector.status.unavailableMessage)
+		}
+		// Answering a request for input repeats the call with the token
+		// Kody returned.
+		if (isMcpResumeOptions(options)) {
+			return await operate(connectorName)({
+				type: 'tools.call',
+				tool: toolName,
+				args: args ?? {},
+				resume: options.resume,
+				responses: options.responses,
+			})
+		}
+		if (capability) return await input.callTool(capability.dispatchName, args)
+		// The saved tool list can be older than the server. Kody asks the
+		// server once and calls the tool, or says it is unknown.
+		return await input.callTool(kodyMcpUnlistedToolDispatchName, {
+			server: connectorName,
+			tool: toolName,
+			args,
+		})
+	}
+
+	const getRemoteTool = (
+		connector: ConnectorEntry,
+		connectorName: string,
+		toolName: string,
+	) => {
+		if (
+			!connector.capabilitiesByName.has(toolName) &&
+			!connector.status.connected
+		) {
+			throw new Error(connector.status.unavailableMessage)
+		}
+		return (args: unknown, options?: unknown) =>
+			callRemoteTool(connector, connectorName, toolName, args, options)
+	}
+
+	const createToolsProxy = (connector: ConnectorEntry, connectorName: string) =>
+		createReflectingProxy(
+			connector.capabilities.map((capability) => capability.name),
+			(toolName) => getRemoteTool(connector, connectorName, toolName),
+		)
+
 	const createCapabilityProxy = (
 		connector: ConnectorEntry,
 		connectorName: string,
 	) =>
 		createReflectingProxy(
-			connector.capabilities.map((capability) => capability.name),
-			(capabilityName) => {
-				const capability = connector.capabilitiesByName.get(capabilityName)
-				if (!capability) {
-					if (!connector.status.connected) {
-						throw new Error(connector.status.unavailableMessage)
-					}
-					// The saved tool list can be older than the server. Kody asks
-					// the server once and calls the tool, or says it is unknown.
-					return async (args: unknown) =>
-						await input.callTool(kodyMcpUnlistedToolDispatchName, {
-							server: connectorName,
-							tool: capabilityName,
-							args,
-						})
+			[
+				...kodyMcpServerNamespaceNames,
+				...connector.capabilities.map((capability) => capability.name),
+			],
+			(name): unknown => {
+				if (name === '$tools') return createToolsProxy(connector, connectorName)
+				// The direct call kody.mcp[server].tool(args) from before $tools.
+				// Remove when: package codemod 0023-mcp-tools-namespace scans show
+				// no saved package calls a tool directly.
+				if (!name.startsWith('$')) {
+					return getRemoteTool(connector, connectorName, name)
 				}
-				return async (args: unknown) => {
-					if (!connector.status.connected || connector.status.toolCount === 0) {
-						throw new Error(connector.status.unavailableMessage)
-					}
-					return await input.callTool(capability.dispatchName, args)
+				const namespace = (
+					createKodyMcpServerNamespaces(operate(connectorName)) as Record<
+						string,
+						unknown
+					>
+				)[name]
+				if (!namespace) {
+					throw new Error(
+						`Unknown ${entityLabel} namespace "${name}". Available: ${formatNames([...kodyMcpServerNamespaceNames])}.`,
+					)
 				}
+				return namespace
 			},
 		)
 
@@ -2077,15 +2149,11 @@ export function getExecutionErrorDetails(
 		return {
 			kind: 'package_build_limit',
 			message,
-			nextStep: `Retrying the same build on Kody cloud is likely to hit the same limit. Build and publish from the package's checkout on this machine, naming the package, with \`${publishLocalBuildCommand}\`, which needs the Execution contexts experiment (${executionContextsExperimentUrl}). To stay on Kody cloud, shrink what the package's entry points import.`,
+			nextStep: `Retrying the same build on Kody cloud is likely to hit the same limit. Build and publish from the package's checkout on this machine, naming the package, with \`${publishLocalBuildCommand}\`. To stay on Kody cloud, shrink what the package's entry points import.`,
 			suggestedAction: {
 				type: 'publish_local_build',
 				command: publishLocalBuildCommand,
-				requires: [
-					'node>=22.19',
-					'kody_cli_signed_in',
-					'execution_contexts_experiment',
-				],
+				requires: ['node>=22.19', 'kody_cli_signed_in'],
 			},
 		}
 	}

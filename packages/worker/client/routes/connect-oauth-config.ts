@@ -456,11 +456,9 @@ function resolveConnectOauthScopes(input: {
 
 /**
  * Parses the sessionStorage config persisted before redirecting to the
- * provider. Validation is deliberately strict with no back-compat for older
- * shapes: the snapshot lives for a single authorize round trip, so a stale
- * shape can only exist for a flow in-flight across a deploy, and the recovery
- * is simply restarting the connect flow from its URL.
- * Permanent: stored data or clients from before this change still exist.
+ * provider. Required fields must match the current shape; missing optional
+ * fields such as the built-in label fall back to defaults. If a snapshot is
+ * rejected, restart the connect flow from its URL.
  */
 export function parseSessionConnectOauthConfig(
 	raw: string,

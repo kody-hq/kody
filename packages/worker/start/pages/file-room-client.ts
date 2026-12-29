@@ -75,6 +75,8 @@ function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
 		},
 	}
 }
+/** How long a socket may stay in CONNECTING before it is closed and retried. */
+const connectTimeoutMs = 10_000
 async function openCache() {
 	return new Promise<IDBDatabase>((resolve, reject) => {
 		const request = indexedDB.open('kody-file-collaboration', 1)
@@ -134,6 +136,7 @@ export class FileRoomClient {
 	private cache: IDBDatabase | null = null
 	private disposed = false
 	private reconnect: ReturnType<typeof setTimeout> | undefined
+	private connecting: ReturnType<typeof setTimeout> | undefined
 	private heartbeat: ReturnType<typeof setInterval> | undefined
 	private presentingSlideId: string | undefined
 	private presentingFragment: number | undefined
@@ -314,6 +317,12 @@ export class FileRoomClient {
 		url.searchParams.set('session', this.sessionId)
 		const socket = new WebSocket(url)
 		this.socket = socket
+		// A socket can hang while connecting (a proxy that never answers) and
+		// then reports nothing. Closing it runs onclose, which retries.
+		if (this.connecting) clearTimeout(this.connecting)
+		this.connecting = setTimeout(() => {
+			if (socket.readyState === WebSocket.CONNECTING) socket.close()
+		}, connectTimeoutMs)
 		socket.onmessage = (e) => {
 			try {
 				this.receive(JSON.parse(e.data) as RoomServerMessage)
@@ -325,6 +334,7 @@ export class FileRoomClient {
 			}
 		}
 		socket.onclose = (e) => {
+			if (this.socket === socket) clearTimeout(this.connecting)
 			for (const pending of this.awaiting.values()) pending.resolve()
 			this.awaiting.clear()
 			this.awareness.setLocalStateField('cursor', null)
@@ -345,6 +355,9 @@ export class FileRoomClient {
 						if (!this.disposed) {
 							this.receive({ type: 'snapshot', snapshot })
 							this.set({ status: 'offline' })
+							// The copy read over HTTP only shows the file meanwhile.
+							// Keep trying, or its edits wait for a reload to sync.
+							this.reconnect = setTimeout(() => this.connect(), this.retryMs)
 						}
 					},
 					() => {
@@ -485,28 +498,42 @@ export class FileRoomClient {
 		} else if (message.type === 'presence')
 			this.presence(message.presence, message.recent)
 		else {
+			const waiting = message.operationId
+				? this.awaiting.get(message.operationId)
+				: undefined
 			if (message.operationId) {
-				this.awaiting
-					.get(message.operationId)
-					?.reject(new Error(message.message))
+				waiting?.reject(new Error(message.message))
 				this.awaiting.delete(message.operationId)
 			}
-			const rejectedDecision = this.pendingComments.some(
-				(command) =>
-					command.operationId === message.operationId &&
-					command.kind === 'decide-suggestion',
+			const rejected = this.pendingComments.find(
+				(command) => command.operationId === message.operationId,
 			)
-			if (rejectedDecision) {
+			if (
+				rejected &&
+				(rejected.kind === 'decide-suggestion' || message.code !== 'forbidden')
+			) {
+				// The room refused this command, so it would fail the same way on
+				// every reconnect. Kept in the queue it holds the file in an error
+				// state, and document edits stop syncing.
 				this.pendingComments = this.pendingComments.filter(
 					(command) => command.operationId !== message.operationId,
 				)
-				this.set({
-					status:
-						this.pending.size || this.pendingComments.length
-							? 'pending'
-							: 'saved',
-					message: '',
-				})
+				// A document edit that failed earlier keeps its own error.
+				if (this.value.status !== 'error' && this.value.status !== 'forbidden')
+					this.set({
+						status:
+							this.pending.size || this.pendingComments.length
+								? 'pending'
+								: 'saved',
+						// Nobody is waiting on a command queued while offline, so say
+						// here that it was dropped.
+						message:
+							waiting ||
+							rejected.kind === 'read' ||
+							rejected.kind === 'decide-suggestion'
+								? ''
+								: `A comment change made while offline was not saved. ${message.message}`,
+					})
 			} else {
 				this.set({
 					status: message.code === 'forbidden' ? 'forbidden' : 'error',
@@ -714,10 +741,11 @@ export class FileRoomClient {
 			throw new Error('Comment access is required.')
 		}
 		this.pendingComments.push(command)
-		this.set({
-			status:
-				this.socket?.readyState === WebSocket.OPEN ? 'pending' : 'offline',
-		})
+		const open = this.socket?.readyState === WebSocket.OPEN
+		// Opening a discussion marks it read. That is not a save the reader
+		// made, so it does not show as "Saving…".
+		if (command.kind !== 'read' || !open)
+			this.set({ status: open ? 'pending' : 'offline' })
 		await this.persist()
 		if (this.socket?.readyState === WebSocket.OPEN) {
 			await new Promise<void>((resolve, reject) => {
@@ -771,6 +799,7 @@ export class FileRoomClient {
 		this.editListeners.clear()
 		this.finishStagedUpdate()
 		if (this.reconnect) clearTimeout(this.reconnect)
+		if (this.connecting) clearTimeout(this.connecting)
 		if (this.heartbeat) clearInterval(this.heartbeat)
 		if (this.presenceTimer) clearTimeout(this.presenceTimer)
 		if (this.persistTimer) clearTimeout(this.persistTimer)

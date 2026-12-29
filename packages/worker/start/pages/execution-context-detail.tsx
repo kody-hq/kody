@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Table } from '../components/table.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -86,6 +87,7 @@ import { UndoToast } from '../components/undo-toast.tsx'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -415,11 +417,12 @@ function DeleteControls(props: {
 					chain, share and org it was in. You cannot undo this. Past runs still
 					show it in their history.
 				</p>
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
+					{error}
+				</AccountManagementStatusToast>
 				<DialogActions>
 					<Button
 						type="button"
@@ -436,8 +439,10 @@ function DeleteControls(props: {
 						size="sm"
 						disabled={busy}
 						onClick={() => void remove()}
+						pending={busy}
+						pendingLabel="Deleting…"
 					>
-						{busy ? 'Deleting…' : 'Delete permanently'}
+						Delete permanently
 					</Button>
 				</DialogActions>
 			</Dialog>
@@ -833,11 +838,12 @@ function useDaemonControls(props: {
 
 	const messages = (
 		<>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{notice ? (
 				<AccountManagementMessage>{notice}</AccountManagementMessage>
 			) : null}
@@ -1179,11 +1185,12 @@ function CommandsPanel(props: {
 						) : null}
 					</p>
 				)}
-				{error ? (
-					<AccountManagementMessage tone="error">
-						{error}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
+					{error}
+				</AccountManagementStatusToast>
 				{on && canTurnOff && confirming ? (
 					<Inline gap="sm" align="center">
 						<span>
@@ -1313,11 +1320,12 @@ function OptInControls(props: {
 	if (control.leftLocally !== leftLocally) setLeftLocally(control.leftLocally)
 	return (
 		<section css={sectionCss} aria-label="Your access">
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{control.kind === 'opted-in' ? (
 				<div
 					css={{
@@ -1602,11 +1610,12 @@ function SharingPanel(props: {
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{sharing.allMembers ? (
 				<p css={{ margin: 0 }}>
 					Everyone in @{props.orgSlug}, {presetLabels.use}{' '}
@@ -1839,11 +1848,12 @@ function MachineAccessPanel(props: {
 					? `What ${context.name} lets a run do on the machine itself. The machine defines each entry; you choose who else can use it. Your own runs can use all of them.`
 					: `What your profiles can use on ${context.name}.`}
 			</p>
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 			{access.capabilities.length === 0 ? (
 				<p css={mutedCss} data-testid="context-machine-access-empty">
 					This machine defines no named commands or local network destinations
@@ -2078,20 +2088,14 @@ function MachineAccessGrantForm(props: {
 					</Select>
 				</label>
 				{kind === 'org' ? null : kind === 'profile' ? (
-					<label css={{ display: 'grid', gap: 2 }}>
-						Profile
-						<Select
+					<div css={{ flex: '1 1 100%', minWidth: 0 }}>
+						<ProfilePicker
+							label="Profile"
+							profiles={access.profiles}
 							value={profileId}
-							css={[target, selectCss]}
-							onChange={(event) => setProfileId(event.target.value)}
-						>
-							{access.profiles.map((profile) => (
-								<option key={profile.id} value={profile.id}>
-									{profile.name}
-								</option>
-							))}
-						</Select>
-					</label>
+							onChange={setProfileId}
+						/>
+					</div>
 				) : (
 					<label css={{ display: 'grid', gap: 2 }}>
 						{kind === 'user' ? 'Username' : 'Team slug'}
@@ -2117,11 +2121,12 @@ function MachineAccessGrantForm(props: {
 					They also need {context.name} itself shared with them under Sharing.
 				</p>
 			)}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
+				{error}
+			</AccountManagementStatusToast>
 		</form>
 	)
 }

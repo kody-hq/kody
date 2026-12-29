@@ -29,6 +29,7 @@ protocol contract without sending website mutations through its HTTP adapter.
 | GET    | `/health`                                                     | Deployment and uptime checks                                            |
 | GET    | `/health/components`                                          | Deployment and uptime checks                                            |
 | POST   | `/sentry-tunnel`                                              | Browser error-reporting protocol                                        |
+| GET    | `/mcp-app-client/$`                                           | MCP app client module the app shell imports (signed URL)                |
 | GET    | `/og/:page.png`                                               | Browser assets and previews                                             |
 | GET    | `/blog/rss.xml`                                               | Discovery, crawlers, feeds, or machine-readable documentation           |
 | GET    | `/blog/:slug.md`                                              | Discovery, crawlers, feeds, or machine-readable documentation           |

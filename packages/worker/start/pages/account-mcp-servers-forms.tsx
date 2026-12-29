@@ -116,7 +116,7 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 			css={[recordBodyCss, { scrollMarginTop: spacing.md }]}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>Add MCP server</h2>
+				<h1 css={cardTitleCss}>Add MCP server</h1>
 				<p css={descriptionCss}>
 					Name the server and paste its MCP endpoint. Remote servers use https,
 					and Kody discovers their tools as soon as it connects.
@@ -127,6 +127,7 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 				<span css={fieldLabelCss}>Server name</span>
 				<Input
 					name="name"
+					autoFocus
 					type="text"
 					value={addName}
 					placeholder="linear"
@@ -193,8 +194,10 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 					disabled={isMutating}
 					variant="primary"
 					mobileFullWidth
+					pending={isBusy}
+					pendingLabel="Adding..."
 				>
-					{isBusy ? 'Adding...' : 'Add server'}
+					Add server
 				</Button>
 			</div>
 		</form>

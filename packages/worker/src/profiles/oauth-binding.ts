@@ -79,7 +79,7 @@ export async function addOAuthConsentProfiles(
 					profiles.push({
 						id: row.id,
 						name: row.name,
-						depth: parent.length,
+						parentProfileId: row.parent_profile_id,
 						grantCount: grants.get(row.id)?.length ?? 0,
 						expiresAt: chainExpiry(chain),
 					})

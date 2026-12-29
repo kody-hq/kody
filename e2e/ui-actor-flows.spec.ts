@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.ts'
+import { listE2eCloudflareMockMessages } from './cloudflare-mock.ts'
 import { requestHasMutationDataFields } from './server-function-requests.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -14,12 +15,21 @@ test('password reset feedback supports a successful request and retries a reject
 	await page
 		.getByRole('button', { name: 'Send reset link', exact: true })
 		.click()
-	await expect(page.locator('form [aria-live="polite"]')).toContainText(
-		/reset link|reset email|inbox/i,
-	)
+	await expect(
+		page.getByRole('heading', { name: 'Check your inbox' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('If the account exists, a reset email has been sent.'),
+	).toBeVisible()
+	await expect(page.getByLabel('Email', { exact: true })).toHaveCount(0)
+	await expect(page.locator('.kody-turnstile')).toHaveCount(0)
 	await expect(
 		page.getByRole('button', { name: 'Send reset link', exact: true }),
-	).toBeEnabled()
+	).toHaveCount(0)
+	await expect(
+		page.getByRole('link', { name: 'Back to sign in' }),
+	).toBeVisible()
+	await expect(page.getByRole('link', { name: 'Back home' })).toBeVisible()
 	await page.goto('/reset-password?token=invalid-e2e-token')
 	await waitForClientHydration(page)
 	await page
@@ -39,6 +49,48 @@ test('password reset feedback supports a successful request and retries a reject
 		/invalid|expired/i,
 	)
 	await expect(submit).toBeEnabled()
+})
+
+test('password reset signs in the account from the reset email', async ({
+	page,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await page.goto('/reset-password')
+	await waitForClientHydration(page)
+	await page.getByLabel('Email', { exact: true }).fill(user.email)
+	await page.getByRole('button', { name: 'Send reset link' }).click()
+	await expect(
+		page.getByRole('heading', { name: 'Check your inbox' }),
+	).toBeVisible()
+
+	let resetPath: string | undefined
+	await expect
+		.poll(async () => {
+			const { messages } = await listE2eCloudflareMockMessages()
+			const email = messages.find(
+				(message) =>
+					message.subject === 'Reset your Kody password' &&
+					message.to_json.includes(user.email),
+			)
+			resetPath = email?.text?.match(/\/reset-password\?token=[a-f0-9]+/i)?.[0]
+			return Boolean(resetPath)
+		})
+		.toBe(true)
+
+	await page.goto(resetPath!)
+	await waitForClientHydration(page)
+	await page
+		.getByLabel('New password', { exact: true })
+		.fill('new-test-password')
+	await page.getByRole('button', { name: 'Update password' }).click()
+	await expect(page).toHaveURL(/\/account$/)
+	await expect(page.getByText(`Email: ${user.email}`)).toBeVisible()
+	await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0)
+	await expect(page.locator('.kody-turnstile')).toHaveCount(0)
+	await expect(
+		page.getByRole('button', { name: 'Update password' }),
+	).toHaveCount(0)
 })
 
 test('password change retries a rejected password and persists a successful update', async ({
@@ -176,7 +228,9 @@ test('an admin can complete and repeat an empty dry-run', async ({
 	await login({ ...user, mode: 'login' })
 	await page.goto('/admin/codemods')
 	await waitForClientHydration(page)
-	await page.getByLabel('User IDs filter', { exact: true }).fill(randomUUID())
+	const userFilter = page.getByLabel('User IDs filter', { exact: true })
+	const scope = randomUUID()
+	await userFilter.fill(scope)
 	await page
 		.getByRole('combobox', { name: 'Mode', exact: true })
 		.selectOption('dry-run')
@@ -196,6 +250,19 @@ test('an admin can complete and repeat an empty dry-run', async ({
 	})
 	await expect(submit).toBeEnabled()
 	expect(submissions).toBe(1)
+	const history = page.getByRole('table', { name: 'Codemod run history' })
+	const run = history.getByRole('link').first()
+	const id = await run.locator('code').getAttribute('title')
+	await run.click()
+	await expect(history).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { level: 1, name: `Codemod run ${id}` }),
+	).toBeVisible()
+	await expect(page.getByText('No items for this run.')).toBeVisible()
+	await expect(page.getByText('dry-run', { exact: true })).toBeVisible()
+	await page.getByRole('link', { name: 'Back to codemods' }).click()
+	await expect(run).toBeFocused()
+	await expect(userFilter).toHaveValue(scope)
 	await submit.click()
 	await expect.poll(() => submissions).toBe(2)
 	await expect(submit).toBeEnabled({ timeout: 30_000 })

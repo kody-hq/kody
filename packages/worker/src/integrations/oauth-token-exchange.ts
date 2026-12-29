@@ -1,3 +1,4 @@
+import { visit } from 'jsonc-parser'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
 import {
@@ -8,8 +9,8 @@ import {
 /**
  * Outbound integration token-exchange request styles for `/connect/oauth`.
  *
- * - `form`: application/x-www-form-urlencoded body; confidential clients put
- *   `client_secret` in the body (GitHub/Slack-style).
+ * - `form`: body credentials for confidential clients. The body is form-encoded
+ *   by default, or JSON if configured for a built-in app.
  * - `basic-json`: HTTP Basic (client_id:client_secret) + JSON body without
  *   credentials in the body (Notion-style).
  * - `basic-form`: HTTP Basic (client_id:client_secret) +
@@ -187,6 +188,41 @@ function formUrlEncodeBasicCredential(value: string) {
 	return encodeURIComponent(value).replace(/%20/g, '+')
 }
 
+// JSON.parse keeps only the last value of a repeated key. For an exact grant,
+// check decoded top-level names (including escapes) before that information is lost.
+export function parseOAuthTokenPayload(
+	text: string,
+	requireUniqueFields = false,
+) {
+	try {
+		if (requireUniqueFields) {
+			const names = new Set<string>()
+			visit(
+				text,
+				{
+					onObjectProperty(name, _offset, _length, _line, _column, path) {
+						if (path().length !== 0) return
+						if (names.has(name))
+							throw new Error('Repeated token response field')
+						names.add(name)
+					},
+					onError() {
+						throw new Error('Invalid token response')
+					},
+				},
+				{ disallowComments: true },
+			)
+		}
+		const payload: unknown = JSON.parse(text)
+		return payload && typeof payload === 'object' && !Array.isArray(payload)
+			? (payload as Record<string, unknown>)
+			: null
+	} catch {
+		// Parser diagnostics can include token values.
+		return null
+	}
+}
+
 const hoistedAuthedUserFields = [
 	'access_token',
 	'refresh_token',
@@ -263,14 +299,14 @@ function readTrimmedString(value: unknown): string | null {
 	return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/** Replace anything this request sent as a credential, in case a provider echoes it back. */
-function redactSentCredentials(
+/** Remove sent and returned credentials if the provider repeats them in its error. */
+function redactCredentials(
 	text: string | null,
-	sentCredentials: ReadonlyArray<string | null | undefined>,
+	credentials: ReadonlyArray<string | null | undefined>,
 ): string | null {
 	if (!text) return text
 	let redacted = text
-	for (const credential of sentCredentials) {
+	for (const credential of credentials) {
 		if (credential) redacted = redacted.replaceAll(credential, '[redacted]')
 	}
 	return redacted
@@ -280,8 +316,7 @@ function redactSentCredentials(
  * `error` is the message the connect page shows, so it carries the provider's
  * own reason. Without one it names the HTTP status and whether the body was
  * JSON, which is all that is known. The provider's raw body is never echoed,
- * and `sentCredentials` (client secret, authorization code, PKCE verifier) are
- * removed from the reason because it is also logged.
+ * and credentials are removed from the reason because it is also logged.
  */
 export function buildOAuthTokenExchangeFailurePayload(input: {
 	providerStatus: number
@@ -294,15 +329,24 @@ export function buildOAuthTokenExchangeFailurePayload(input: {
 	error_description?: string
 	providerStatus: number
 } {
+	const issued = input.payload
+		? normalizeOAuthTokenExchangePayload(input.payload)
+		: null
+	const credentials = [
+		...input.sentCredentials,
+		readTrimmedString(issued?.access_token),
+		readTrimmedString(issued?.refresh_token),
+		readTrimmedString(issued?.id_token),
+	]
 	const providerError =
-		redactSentCredentials(
+		redactCredentials(
 			readTrimmedString(input.payload?.error),
-			input.sentCredentials,
+			credentials,
 		)?.slice(0, providerErrorCodeMaxLength) ?? null
 	const errorDescription =
-		redactSentCredentials(
+		redactCredentials(
 			readTrimmedString(input.payload?.error_description),
-			input.sentCredentials,
+			credentials,
 		)?.slice(0, providerErrorDescriptionMaxLength) ?? null
 	const reason =
 		providerError && errorDescription

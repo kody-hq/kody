@@ -14,6 +14,7 @@ import { packageAppHostEntryQueryParam } from '@kody-internal/shared/public-urls
 import {
 	approvePackageAppRun,
 	listPackageAppRunApprovals,
+	needsPackageAppRunConsent,
 	removePackageAppRunApproval,
 } from '#app/package-app-run-consent.ts'
 import {
@@ -32,6 +33,7 @@ import {
 	accessFixture,
 	accessFixtureOrigin,
 	packageAppSessionCookieFor,
+	seedAgentApiToken,
 	seedPackageAppAccessFixture,
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -40,6 +42,7 @@ import {
 	ensureRbacTestSchema,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
+import { revokeApiToken } from '#worker/api-tokens/service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
@@ -797,6 +800,35 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	).resolves.toEqual([
 		expect.objectContaining({ packageId: privateApp.id, publisher: orgSlug }),
 	])
+	// Consent is per app: the default app's approval does not cover a named app.
+	const adminVisit = {
+		db: env.APP_DB,
+		packageId: privateApp.id,
+		appId: 'admin',
+		visitor: { userId: personId, role: null },
+	}
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(true)
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id, 'admin')
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id, 'admin')
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(false)
+	await expect(
+		listPackageAppRunApprovals(env.APP_DB, personId),
+	).resolves.toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ packageId: privateApp.id, appId: '' }),
+			expect.objectContaining({ packageId: privateApp.id, appId: 'admin' }),
+		]),
+	)
+	await removePackageAppRunApproval(
+		env.APP_DB,
+		personId,
+		privateApp.id,
+		'admin',
+	)
+	await expect(needsPackageAppRunConsent(adminVisit)).resolves.toBe(true)
+	await expect(
+		needsPackageAppRunConsent({ ...adminVisit, appId: null }),
+	).resolves.toBe(false)
 	const handoff = new URL((await navigate()).headers.get('Location') ?? '')
 	expect(handoff.origin).toBe(
 		`https://${privateApp.slug}--${orgSlug}.packages.isolated.test`,
@@ -2295,6 +2327,145 @@ test('an admission snapshot read before approval invalidation cannot restore the
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
 	} finally {
 		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+/**
+ * Every statement fails with the production overload error for `durationMs`
+ * from the first visit token read.
+ */
+function overloadedD1(db: D1Database, durationMs: number) {
+	let endsAt: number | null = null
+	let refused = 0
+	const guard =
+		<Args extends Array<unknown>, Result>(
+			sql: string,
+			call: (...args: Args) => Promise<Result>,
+		) =>
+		async (...args: Args) => {
+			if (sql.includes('FROM api_tokens')) endsAt ??= Date.now() + durationMs
+			if (endsAt !== null && Date.now() < endsAt) {
+				refused++
+				throw new Error(
+					'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+				)
+			}
+			return await call(...args)
+		}
+	const wrapStatement = (
+		sql: string,
+		statement: D1PreparedStatement,
+	): D1PreparedStatement =>
+		({
+			...statement,
+			bind: (...values: Array<unknown>) =>
+				wrapStatement(sql, statement.bind(...values)),
+			first: guard(sql, (column: string) => statement.first(column)),
+			all: guard(sql, () => statement.all()),
+			run: guard(sql, () => statement.run()),
+		}) as D1PreparedStatement
+	return {
+		db: {
+			...db,
+			prepare: (sql: string) => wrapStatement(sql, db.prepare(sql)),
+		} as D1Database,
+		refused: () => refused,
+	}
+}
+
+test('a burst of asset reads on an agent visit survives a short D1 overload with one access check, which never admits a revoked token', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { orgSlug, publicApp, wildcard, asset, invalidate } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const stableUserId = testStableUserIdFromEmail(
+		accessFixture.people.owner.email,
+	)
+	const token = await seedAgentApiToken('owner')
+	// Private, so a refused visit never falls back to the anonymous serve.
+	const setInternetVisible = (visible: 0 | 1) =>
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET is_internet_visible = ? WHERE id = ?',
+		)
+			.bind(visible, publicApp.id)
+			.run()
+	await setInternetVisible(0)
+	const [setCookie] = await createPackageAppSessionCookie({
+		env,
+		session: {
+			stableUserId,
+			username: orgSlug,
+			credential: { kind: 'api-token', id: token.id, scopes: ['app:execute'] },
+			host: new URL(wildcard).host,
+		},
+		slug: publicApp.slug,
+		secure: true,
+		expiresAt: Date.now() + 60 * 60 * 1000,
+	})
+	const Cookie = setCookie?.split(';')[0] ?? ''
+	const counted = createCountingD1(env.APP_DB)
+	const tokenReads = () =>
+		counted.statements.filter((sql) => sql.includes('FROM api_tokens'))
+	const accessChecks = () =>
+		counted.statements.filter((sql) => sql.includes('SELECT access_epoch'))
+	const overload = overloadedD1(counted.db, 400)
+	const bindings = { ...env, APP_DB: overload.db }
+	const fetchAsset = (requestEnv: Env) =>
+		handlePackageAppOriginRequest(
+			new Request(wildcard + asset, { headers: { Cookie } }),
+			requestEnv,
+		)
+	try {
+		invalidatePackageAppOwnerCache({ stableUserId })
+		const burst = await Promise.all(
+			Array.from({ length: 64 }, () => fetchAsset(bindings)),
+		)
+		expect(new Set(burst.map((response) => response?.status))).toEqual(
+			new Set([200]),
+		)
+		await expect(burst[0]?.json()).resolves.toMatchObject({
+			publishedCommit: commit,
+		})
+		expect(overload.refused()).toBeGreaterThan(0)
+		expect(accessChecks()).toHaveLength(1)
+
+		// A check that began while the token was live is still pending when the
+		// token is revoked. It does not admit a read that arrives afterwards.
+		counted.reset()
+		const reached = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const paused = {
+			...counted.db,
+			prepare(sql: string) {
+				const statement = counted.db.prepare(sql)
+				if (!sql.includes('SELECT access_epoch')) return statement
+				return {
+					bind: (...values: Array<unknown>) => ({
+						async first() {
+							reached.resolve()
+							await release.promise
+							return await statement.bind(...values).first()
+						},
+					}),
+				}
+			},
+		} as unknown as D1Database
+		const pausedBindings = { ...env, APP_DB: paused }
+		const before = fetchAsset(pausedBindings)
+		await reached.promise
+		await revokeApiToken({
+			db: env.APP_DB,
+			userId: stableUserId,
+			tokenId: token.id,
+		})
+		const after = fetchAsset(pausedBindings)
+		await vi.waitFor(() => expect(tokenReads()).toHaveLength(3))
+		release.resolve()
+		expect((await before)?.status).toBe(200)
+		expect((await after)?.status).toBe(403)
+		expect(accessChecks()).toHaveLength(1)
+	} finally {
+		await setInternetVisible(1)
 		invalidate()
 	}
 })

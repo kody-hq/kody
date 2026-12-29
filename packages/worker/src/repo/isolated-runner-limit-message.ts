@@ -19,17 +19,8 @@ export const publishSourceSizeLimitBuildAdvice =
 	'For private apps, keep generated kody.app.assets output in a Git-ignored directory and run `kody package publish` on the machine with the files. ' +
 	`Neither --build local nor an execution context bypasses source limits. See ${publishLargePackagesDocsUrl}.`
 
-/**
- * How to publish when Kody cloud runs out of room: build on this machine or
- * on an execution context you operate. Not flag-gated: the docs page says
- * when those builds are available.
- */
 const executionContextPublishDocsUrl =
 	'https://kody.codes/docs/execution-contexts#try-publishing-from-a-context'
-
-/** `--build local` and `--context` publishes need this experiment on; `dev check --build local` does not. */
-export const executionContextsExperimentUrl =
-	'https://kody.codes/account/experiments'
 
 /**
  * The long-term path for packages that hit Kody cloud's compute limits:
@@ -53,12 +44,10 @@ export function publishOutsideCloudAdvice() {
 		`${publishOutsideCloudAdviceLead} Build it on your machine with ` +
 		`\`${publishLocalBuildCommand}\`, or on an execution context with ` +
 		'`kody package publish --build context --context <name>`. Kody serves that build as is and ' +
-		'does not build it again. Finalization still runs on Kody under its own compute limits. Both of ' +
-		'those publish commands need the Execution contexts experiment: turn it ' +
-		`on at ${executionContextsExperimentUrl} ` +
-		`(docs: ${executionContextPublishDocsUrl}). ` +
-		'`kody dev check --build local` runs the same build on your machine ' +
-		'before you publish, and works without the experiment. ' +
+		'does not build it again. Finalization still runs on Kody under its own compute limits. ' +
+		`Guide: ${executionContextPublishDocsUrl}. ` +
+		'`kody dev check --build local` validates that local-build publish path ' +
+		'(local build plus Kody online checks, skipping the cloud rebuild) before you publish. ' +
 		`More: ${publishLargePackagesDocsUrl}`
 	)
 }
@@ -81,17 +70,76 @@ export function cloudBuildRuntimeSourceTooLargeMessage(input: {
 	)
 }
 
-const isolatedCheckRunnerLimitPhrase =
-	"exceeded the isolated check runner's memory or CPU limits"
-const authoringCheckRunnerLimitPhrase =
-	'ran out of memory or CPU time in the check runner'
+export type IsolateResourceLimitKind = 'memory' | 'cpu'
 
-export function isolatedCheckRunnerLimitMessage(phaseLabel: string) {
-	return `${phaseLabel} ${isolatedCheckRunnerLimitPhrase} even on its own.`
+function isolateResourceLimitPhrase(
+	kind: IsolateResourceLimitKind | null | undefined,
+) {
+	if (kind === 'memory') return 'memory limit'
+	if (kind === 'cpu') return 'CPU time limit'
+	return 'memory or CPU limits'
 }
 
-export function authoringCheckRunnerLimitLead(where: string) {
-	return `The publish checks ${authoringCheckRunnerLimitPhrase}${where} before they finished.`
+function isolateResourceLimitMetricsNote(
+	kind: IsolateResourceLimitKind | null | undefined,
+) {
+	if (kind === 'memory') {
+		return 'Cloudflare resets the isolate without reporting peak memory usage or the numeric limit'
+	}
+	if (kind === 'cpu') {
+		return 'Cloudflare resets the isolate without reporting CPU time used or the numeric limit'
+	}
+	return 'Cloudflare resets the isolate without reporting resource usage or the numeric limit'
+}
+
+const isolatedCheckRunnerLimitPattern =
+	/exceeded the isolated (?:check |rebuild )?runner's (?:memory or CPU limits|memory limit|CPU time limit)/
+const authoringCheckRunnerLimitPattern =
+	/ran out of (?:memory or CPU time|memory|CPU time) in the check runner/
+
+export function isolatedRebuildRunnerLimitMessage(
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`The build exceeded the isolated rebuild runner's ${isolateResourceLimitPhrase(kind)} ` +
+		`even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function isolatedReuseScanLimitMessage(
+	entryPoint: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`Comparing ${entryPoint} with the published commit exceeded the isolated runner's ` +
+		`${isolateResourceLimitPhrase(kind)} even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function isolatedCheckRunnerLimitMessage(
+	phaseLabel: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	return (
+		`${phaseLabel} exceeded the isolated check runner's ${isolateResourceLimitPhrase(kind)} ` +
+		`even on its own (${isolateResourceLimitMetricsNote(kind)}).`
+	)
+}
+
+export function authoringCheckRunnerLimitLead(
+	where: string,
+	kind: IsolateResourceLimitKind | null = null,
+) {
+	const resource =
+		kind === 'memory'
+			? 'memory'
+			: kind === 'cpu'
+				? 'CPU time'
+				: 'memory or CPU time'
+	return (
+		`The publish checks ran out of ${resource} in the check runner${where} ` +
+		`before they finished (${isolateResourceLimitMetricsNote(kind)}).`
+	)
 }
 
 const inIsolateMemoryLimitPattern = /exceeded (?:its )?memory limits?\b/i
@@ -126,8 +174,8 @@ const credentialScanSizeLimitPhrase =
  */
 export function isRepoCheckResourceLimitMessage(message: string) {
 	return (
-		message.includes(isolatedCheckRunnerLimitPhrase) ||
-		message.includes(authoringCheckRunnerLimitPhrase) ||
+		isolatedCheckRunnerLimitPattern.test(message) ||
+		authoringCheckRunnerLimitPattern.test(message) ||
 		message.includes(credentialScanSizeLimitPhrase)
 	)
 }
@@ -295,15 +343,21 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 export function externalPublishResourceLimitMessage(
 	step: RepoCheckStep | null = null,
 	offloadedBuild = false,
+	lastObservedStep: string | null = null,
 ) {
 	const manifestStep = step === 'credentials' || step === 'notices'
 	const where = step
 		? `during ${repoCheckStepLabel(step)}`
 		: 'while cloning, checking, or rebuilding this package'
+	const observedStep = !step ? lastObservedStep?.trim() || null : null
+	const lastObservedNote = observedStep
+		? `Last observed step before the limit: ${observedStep} (the exact failing step could not be confirmed). `
+		: ''
 	return (
 		'packagePublishExternalPush hit the Durable Object isolate memory or ' +
 		`CPU limit ${where}, so the publish stopped instead of retrying the ` +
 		'same limit. ' +
+		lastObservedNote +
 		(manifestStep ? '' : resourceLimitVarianceNote + ' ') +
 		`${repoCheckStepResourceLimitAdvice(step, offloadedBuild)}` +
 		(offloadedBuild || manifestStep
@@ -319,14 +373,21 @@ export function externalPublishResourceLimitMessage(
  * size. Nothing is built in that step, so building outside Kody cloud is not
  * the way out.
  */
-const uploadedBuildPersistLimitPhrase =
-	'Kody ran out of CPU time or memory while storing this uploaded build'
+const uploadedBuildPersistLimitPattern =
+	/Kody ran out of (?:CPU time or memory|memory|CPU time) while storing this uploaded build/
 
 export function uploadedBuildPersistLimitMessage(input: {
 	/** The failed batch's targets and the bytes uploaded for each. */
 	batch: Array<LargePathHint>
 	distinctBuilds: number
+	kind?: IsolateResourceLimitKind | null
 }) {
+	const resource =
+		input.kind === 'memory'
+			? 'memory'
+			: input.kind === 'cpu'
+				? 'CPU time'
+				: 'CPU time or memory'
 	const largest = [...input.batch].sort((a, b) => b.bytes - a.bytes).slice(0, 6)
 	const remaining = input.batch.length - largest.length
 	const scope =
@@ -336,7 +397,7 @@ export function uploadedBuildPersistLimitMessage(input: {
 				? 'This target hit the limit on its own'
 				: 'One build shared by these targets hit the limit on its own'
 	return [
-		`${uploadedBuildPersistLimitPhrase}, so the publish stopped.`,
+		`Kody ran out of ${resource} while storing this uploaded build (${isolateResourceLimitMetricsNote(input.kind)}), so the publish stopped.`,
 		'Your build was not rebuilt. Finalization still runs on Kody for local and execution context builds.',
 		`${scope} (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
 		input.distinctBuilds === 1
@@ -387,7 +448,7 @@ export function publishComputeLimitMessage(
 export function isPublishComputeLimitMessage(message: string) {
 	return (
 		message.includes(publishComputeLimitPhrase) ||
-		message.includes(uploadedBuildPersistLimitPhrase) ||
+		uploadedBuildPersistLimitPattern.test(message) ||
 		message.includes(
 			'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
 		)
@@ -397,7 +458,7 @@ export function isPublishComputeLimitMessage(message: string) {
 const publishUserComputeLimitLead = new RegExp(
 	`^(?:(?:[\\w$]*Error|Failed while [^:]+|Publish workflow|kody-terminal): )*(?:${[
 		`This publish ${publishComputeLimitPhrase}`,
-		uploadedBuildPersistLimitPhrase,
+		uploadedBuildPersistLimitPattern.source,
 		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
 	].join('|')})`,
 )

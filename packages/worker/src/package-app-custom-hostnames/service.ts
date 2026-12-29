@@ -3,6 +3,13 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { parseStoredPlanName } from '#universal/plans.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
+import {
+	isPrimaryPackageApp,
+	listPackageAppIds,
+	resolvePackageAppId,
+} from '#worker/package-registry/manifest.ts'
+import { normalizePackageAppId } from '@kody-internal/shared/package-app-id.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	CloudflareCustomHostnamesClient,
@@ -64,6 +71,8 @@ export type PackageAppCustomHostnamePublic = {
 	hostname: string
 	binding_kind: PackageAppCustomHostnameBindingKind
 	package_id: string | null
+	/** Named app this domain serves; null is the package's primary app. */
+	app_id: string | null
 	org_id: string | null
 	hostname_status: string
 	ssl_status: string
@@ -88,6 +97,7 @@ type CustomHostnameRowSql = {
 	hostname: string
 	binding_kind: string
 	package_id: string | null
+	app_id?: string | null
 	org_id: string | null
 	cloudflare_hostname_id: string | null
 	cloudflare_zone_id: string | null
@@ -188,6 +198,7 @@ function rowFromSql(row: CustomHostnameRowSql): PackageAppCustomHostnameRow {
 		hostname: row.hostname,
 		bindingKind: row.binding_kind as PackageAppCustomHostnameBindingKind,
 		packageId: row.package_id,
+		appId: row.app_id ?? null,
 		orgId: row.org_id,
 		cloudflareHostnameId: row.cloudflare_hostname_id,
 		cloudflareZoneId: row.cloudflare_zone_id,
@@ -229,6 +240,7 @@ function publicRow(
 		hostname: row.hostname,
 		binding_kind: row.bindingKind,
 		package_id: row.packageId,
+		app_id: row.appId,
 		org_id: row.orgId,
 		hostname_status: row.hostnameStatus,
 		ssl_status: row.sslStatus,
@@ -473,6 +485,7 @@ async function insertCustomHostnameRow(input: {
 	hostname: string
 	bindingKind: PackageAppCustomHostnameBindingKind
 	packageId: string | null
+	appId: string | null
 	orgId: string | null
 	cloudflareHostnameId: string
 	cloudflareZoneId: string | null
@@ -503,19 +516,20 @@ async function insertCustomHostnameRow(input: {
 	}
 	await input.env.APP_DB.prepare(
 		`INSERT INTO package_app_custom_hostnames (
-				id, hostname, binding_kind, package_id, org_id,
+				id, hostname, binding_kind, package_id, app_id, org_id,
 				cloudflare_hostname_id, cloudflare_zone_id,
 				hostname_status, ssl_status,
 				ownership_verification_json, ssl_validation_records_json,
 				created_by_user_id, created_at, updated_at,
 				check_window_started_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	)
 		.bind(
 			input.id,
 			input.hostname,
 			input.bindingKind,
 			input.packageId,
+			input.appId,
 			input.orgId,
 			input.cloudflareHostnameId,
 			input.cloudflareZoneId,
@@ -703,6 +717,37 @@ async function applyCloudflareStatus(input: {
 	return updated
 }
 
+/**
+ * The stored app id for an app binding: null for the package's primary app
+ * (the app on the bare host), the id for any other declared app.
+ */
+async function resolveCustomHostnameAppId(input: {
+	env: Env
+	saved: { userId: string; sourceId: string }
+	appId?: string | null
+}) {
+	const requested = normalizePackageAppId(input.appId)
+	if (requested === null) return null
+	const { manifest } = await loadPackageManifestBySourceId({
+		env: input.env,
+		baseUrl: '',
+		userId: input.saved.userId,
+		sourceId: input.saved.sourceId,
+	})
+	const appId = resolvePackageAppId(manifest, requested)
+	if (appId === null) {
+		const declared = listPackageAppIds(manifest)
+		throw new PackageAppCustomHostnameError(
+			`This package has no app "${requested}". ${
+				declared.length > 0
+					? `Its apps: ${declared.join(', ')}.`
+					: 'It declares no app.'
+			}`,
+		)
+	}
+	return isPrimaryPackageApp(manifest, appId) ? null : appId
+}
+
 export async function addPackageAppCustomHostname(input: {
 	env: Env
 	orgId: string
@@ -710,6 +755,8 @@ export async function addPackageAppCustomHostname(input: {
 	bindingKind: PackageAppCustomHostnameBindingKind
 	hostname: string
 	packageId?: string
+	/** Named app to serve; omitted or the primary app's id binds the primary app. */
+	appId?: string | null
 	sslMethod?: CustomHostnameSslMethod
 }) {
 	await requirePaidOrgForCustomDomains(input.env.APP_DB, input.orgId)
@@ -731,6 +778,7 @@ export async function addPackageAppCustomHostname(input: {
 	const id = crypto.randomUUID()
 	const sslMethod = input.sslMethod ?? 'http'
 	let packageId: string | null = null
+	let appId: string | null = null
 	let orgId: string | null = null
 
 	// Validate binding before consuming the add rate-limit slot so bad
@@ -753,6 +801,11 @@ export async function addPackageAppCustomHostname(input: {
 				)
 			}
 			packageId = resolvedPackageId
+			appId = await resolveCustomHostnameAppId({
+				env: input.env,
+				saved,
+				appId: input.appId,
+			})
 			orgId = null
 			break
 		}
@@ -797,6 +850,7 @@ export async function addPackageAppCustomHostname(input: {
 			hostname,
 			bindingKind: input.bindingKind,
 			packageId,
+			appId,
 			orgId,
 			cloudflareHostnameId: cf.id,
 			cloudflareZoneId,

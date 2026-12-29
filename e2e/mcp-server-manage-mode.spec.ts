@@ -35,8 +35,8 @@ test('manage mode belongs to one server, and Close or Escape leave it without an
 	const betaId = await addMcpServerThroughUi(page, user.username, betaName)
 	const credentialsPath = `/@${user.username}/-/credentials`
 
-	async function manageAlpha() {
-		await page.goto(`${credentialsPath}/${alphaId}?kind=mcp`)
+	async function manageAlpha(query = '') {
+		await page.goto(`${credentialsPath}/${alphaId}?kind=mcp${query}`)
 		await waitForClientHydration(page)
 		await page
 			.getByRole('region', { name: `${alphaName} details` })
@@ -52,13 +52,19 @@ test('manage mode belongs to one server, and Close or Escape leave it without an
 
 	// Managing one server and then picking another opens the other read-only.
 	await manageAlpha()
+	await expect(
+		page.getByRole('region', { name: 'Connected MCP servers' }),
+	).toHaveCount(0)
+	await page.getByRole('link', { name: 'Back to MCP servers' }).click()
 	await page
-		.getByRole('region', { name: 'Connected MCP servers' })
+		.getByRole('table', { name: 'Credentials', exact: true })
 		.getByRole('link', { name: new RegExp(betaName) })
 		.click()
 	await expect(page).toHaveURL(new RegExp(`/credentials/${betaId}\\?kind=mcp$`))
 	const beta = page.getByRole('region', { name: `${betaName} details` })
 	await expect(beta.getByRole('link', { name: 'Manage server' })).toBeVisible()
+	await expect(beta.getByText('Ready', { exact: true })).toHaveCount(0)
+	await expect(beta.getByText(/Open Manage server to check/)).toBeVisible()
 	await expect(page.getByRole('button', { name: 'Reconnect' })).toHaveCount(0)
 	await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0)
 
@@ -82,17 +88,17 @@ test('manage mode belongs to one server, and Close or Escape leave it without an
 	tracker.stop()
 	expect(tracker.writes).toEqual([])
 
-	// Escape does the same.
-	manage = await manageAlpha()
+	// Escape returns to the same filtered credential and the control that opened Manage.
+	manage = await manageAlpha('&q=alpha')
 	tracker = trackWrites(page)
 	await manage.getByRole('button', { name: 'Reconnect' }).focus()
 	await page.keyboard.press('Escape')
 	await expect(page).toHaveURL(
-		new RegExp(`/credentials/${alphaId}\\?kind=mcp$`),
+		new RegExp(`/credentials/${alphaId}\\?kind=mcp&q=alpha$`),
 	)
 	await expect(
 		alphaView.getByRole('link', { name: 'Manage server' }),
-	).toBeVisible()
+	).toBeFocused()
 	tracker.stop()
 	expect(tracker.writes).toEqual([])
 

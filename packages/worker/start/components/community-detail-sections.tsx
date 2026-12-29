@@ -152,12 +152,10 @@ export function renderAdminFeatureSection(props: AdminFeatureSectionProps) {
 					aria-busy={props.featureState.status === 'submitting'}
 					variant="secondary"
 					onClick={props.onToggleFeature}
+					pending={props.featureState.status === 'submitting'}
+					pendingLabel="Saving…"
 				>
-					{props.featureState.status === 'submitting'
-						? 'Saving…'
-						: props.featured
-							? 'Remove from onboarding'
-							: 'Feature in onboarding'}
+					{props.featured ? 'Remove from onboarding' : 'Feature in onboarding'}
 				</Button>
 			</div>
 			{('message' in props.featureState ? props.featureState.message : null) ? (
@@ -203,10 +201,10 @@ export function renderReportDisclosure(props: ReportDisclosureProps) {
 						variant="secondary"
 						onClick={props.onSubmitReport}
 						aria-busy={props.reportState.status === 'submitting'}
+						pending={props.reportState.status === 'submitting'}
+						pendingLabel="Submitting…"
 					>
-						{props.reportState.status === 'submitting'
-							? 'Submitting…'
-							: 'Submit report'}
+						Submit report
 					</Button>
 					{(
 						'message' in props.reportState ? props.reportState.message : null

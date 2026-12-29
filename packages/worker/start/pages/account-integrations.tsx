@@ -1,8 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
+import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
-import { createPageQuery } from '../page-query.ts'
-import { loadIntegrationPlatformCatalog } from '#start/server/account-collections'
+import { integrationCatalogQuery } from '../integration-catalog-query.ts'
 import {
 	setIntegrationUsage,
 	approveIntegrationPackage,
@@ -35,7 +43,8 @@ import { useCallback, useState, useRef, useMemo } from 'react'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
 import { UndoToast } from '../components/undo-toast.tsx'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
+	useStatusMessage,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -60,16 +69,14 @@ import {
 	renderNamedProvider,
 } from './account-integrations-detail.tsx'
 import {
-	renderApprovalCard,
 	renderIntegrationsPlatformCatalog,
+	renderIntegrationCatalogs,
+} from './platform-integration-catalog.tsx'
+import {
+	renderApprovalCard,
 	renderIntegrationsSetupSections,
 	renderRecordNotFound,
 } from './account-integrations-sections.tsx'
-
-const integrationCatalogQuery = createPageQuery(
-	'loadIntegrationPlatformCatalog',
-	loadIntegrationPlatformCatalog,
-)
 
 export function AccountIntegrationsPage({
 	payload,
@@ -127,12 +134,28 @@ export function AccountIntegrationsPage({
 		new Map<string, IntegrationUsageDraft>(),
 	)
 	const [usageSavingName, setUsageSavingName] = useState<string | null>(null)
+	// The draft belongs to one approval: a new target starts without one.
+	const approvalTarget = approval
+		? `${approval.name}\n${approval.packageId}`
+		: null
+	const [approvalDraft, setApprovalDraft] = useState({
+		target: approvalTarget,
+		draft: noTemporaryChange,
+	})
+	const approvalExpiration =
+		approvalDraft.target === approvalTarget
+			? approvalDraft.draft
+			: noTemporaryChange
+	const setApprovalExpiration = (draft: typeof noTemporaryChange) =>
+		setApprovalDraft({ target: approvalTarget, draft })
+	const [approvalExpirationError, setApprovalExpirationError] = useState<
+		string | null
+	>(null)
 	const [approvalSubmitting, setApprovalSubmitting] = useState(false)
-	const [message, setMessage] = useState<string | null>(null)
+	const { status, setMessage, setErrorMessage } = useStatusMessage()
 
 	const router = useRouter()
-	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
+	const returnToList = useReturnToList()
 	const [deleteArmed, setDeleteArmed] = useState(false)
 	const [disconnectArmed, setDisconnectArmed] = useState<string | null>(null)
 	const deleteAppConfirmation = {
@@ -187,7 +210,7 @@ export function AccountIntegrationsPage({
 		setHoldingOptimisticRemoval(false)
 		if (!mounted.current || getCurrentHref() !== currentHref) return
 		if (currentSelectionMissing()) {
-			navigate(listHref())
+			void returnToList(listHref())
 			return
 		}
 	}
@@ -211,7 +234,19 @@ export function AccountIntegrationsPage({
 	async function submitUsage(connection: AccountIntegrationListItem) {
 		if (usageSavingName) return
 		const isCurrent = capture()
+		setMessage(null)
 		const draft = usageDraftFor(connection)
+		let expiresAt: string | null
+		try {
+			expiresAt = temporaryChangeExpiresAt(
+				draft.expiration ?? noTemporaryChange,
+			)
+		} catch (error) {
+			setErrorMessage(
+				error instanceof Error ? error.message : 'Pick an expiration.',
+			)
+			return
+		}
 		setUsageSavingName(connection.name)
 		try {
 			await mutation.mutateAsync({
@@ -226,6 +261,7 @@ export function AccountIntegrationsPage({
 								usageMode: draft.usageMode,
 								allowedPackageIds:
 									draft.usageMode === 'packages' ? draft.allowedPackageIds : [],
+								expiresAt,
 							},
 						},
 					}),
@@ -239,7 +275,7 @@ export function AccountIntegrationsPage({
 			setMessage(`Updated usage for ${connectionLabel(connection)}.`)
 		} catch (error) {
 			if (!isCurrent()) return
-			setMessage(
+			setErrorMessage(
 				error instanceof Error
 					? error.message
 					: 'Unable to update integration usage.',
@@ -252,6 +288,17 @@ export function AccountIntegrationsPage({
 	async function submitApproval() {
 		if (!approval || approvalSubmitting) return
 		const isCurrent = capture()
+		setMessage(null)
+		let expiresAt: string | null
+		try {
+			expiresAt = temporaryChangeExpiresAt(approvalExpiration)
+			setApprovalExpirationError(null)
+		} catch (error) {
+			setApprovalExpirationError(
+				error instanceof Error ? error.message : 'Pick an expiration.',
+			)
+			return
+		}
 		setApprovalSubmitting(true)
 		try {
 			await mutation.mutateAsync({
@@ -264,16 +311,17 @@ export function AccountIntegrationsPage({
 							input: {
 								name: approval.name,
 								packageId: approval.packageId,
+								expiresAt,
 							},
 						},
 					}),
 			})
 			if (!isCurrent()) return
 			if (getCurrentHref() !== currentHref) return
-			navigate(relocateAccountHref('/account/integrations', currentHref))
+			void returnToList(listHref())
 		} catch (error) {
 			if (!isCurrent()) return
-			setMessage(
+			setErrorMessage(
 				error instanceof Error
 					? error.message
 					: 'Unable to approve that package.',
@@ -288,6 +336,7 @@ export function AccountIntegrationsPage({
 		accountLabel?: string | null
 	}) {
 		const isCurrent = capture()
+		setMessage(null)
 		let decide!: (commit: boolean) => void
 		const decision = new Promise<boolean>((resolve) => {
 			decide = resolve
@@ -318,7 +367,7 @@ export function AccountIntegrationsPage({
 				} catch (error) {
 					if (!isCurrent()) return
 					setHoldingOptimisticRemoval(false)
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to disconnect that account.',
@@ -336,6 +385,7 @@ export function AccountIntegrationsPage({
 
 	async function startDeleteApp(app: AccountOauthAppListItem) {
 		const isCurrent = capture()
+		setMessage(null)
 		const title = oauthAppTitle(app)
 		const connectionCount = app.connections.length
 		let decide!: (commit: boolean) => void
@@ -369,7 +419,7 @@ export function AccountIntegrationsPage({
 				} catch (error) {
 					if (!isCurrent()) return
 					setHoldingOptimisticRemoval(false)
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to delete that integration.',
@@ -448,35 +498,42 @@ export function AccountIntegrationsPage({
 			) ?? null)
 		: null
 
+	const isDetail = selectedApp != null || missingKind != null
+
 	return (
 		<AccountManagementShell
 			ref={trackShell}
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="integrations"
-				title="Integrations"
-				description="Search for a service to connect or manage a saved connection."
-				currentHref={currentHref}
-				actions={
-					orgSlug ? (
-						<Button
-							href={credentialsConnectionsHref(orgSlug)}
-							variant="secondary"
-						>
-							Connections in Credentials
-						</Button>
-					) : null
-				}
-			/>
+			{isDetail ? (
+				<RecordBackLink href={listHref()}>Back to integrations</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="integrations"
+					title="Integrations"
+					description="Search for a service to connect or manage a saved connection."
+					currentHref={currentHref}
+					actions={
+						orgSlug ? (
+							<Button
+								href={credentialsConnectionsHref(orgSlug)}
+								variant="secondary"
+							>
+								Connections in Credentials
+							</Button>
+						) : null
+					}
+				/>
+			)}
 
-			{message ? (
-				<AccountManagementMessage tone="info">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={status?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{status?.text}
+			</AccountManagementStatusToast>
 
 			{approval
 				? renderApprovalCard({
@@ -484,21 +541,55 @@ export function AccountIntegrationsPage({
 						approval,
 						submitting: approvalSubmitting,
 						onApprove: () => void submitApproval(),
+						expiration: (
+							<>
+								<TemporaryChangeField
+									draft={approvalExpiration}
+									onChange={(next) => {
+										setApprovalExpiration(next)
+										setApprovalExpirationError(null)
+									}}
+									disabled={approvalSubmitting}
+									subject="packages"
+								/>
+								<ReservedMessage error={approvalExpirationError} />
+							</>
+						),
 					})
 				: null}
 
-			{
+			{isDetail ? (
+				selectedApp ? (
+					renderIntegrationRecord({
+						canWriteShared: payload.canWriteShared ?? false,
+						selectedApp,
+						integrations,
+						apps,
+						managedConnectionName,
+						managedConnection,
+						currentHref,
+						currentSearch: getCurrentSearch(),
+						deleteAppConfirmation,
+						getDisconnectConfirmation,
+						startDeleteApp,
+						startDisconnect,
+						usageDraftFor,
+						setUsageDraft,
+						submitUsage,
+						usageSavingName,
+						onRotated: applyRotatedApp,
+						orgSlug,
+					})
+				) : showConnectionNotFound ? (
+					renderRecordNotFound('connection')
+				) : showIntegrationNotFound ? (
+					renderRecordNotFound('integration')
+				) : null
+			) : (
 				<>
 					<RecordTable
-						mode="expand"
 						stackWhenNarrow
 						ariaLabel="Integrations"
-						selectedId={selectedApp ? integrationListId(selectedApp) : null}
-						recordLoading={Boolean(
-							missingKind &&
-							!showIntegrationNotFound &&
-							!showConnectionNotFound,
-						)}
 						countLabel={`${filteredApps.length} of ${apps.length} saved integrations`}
 						emptyLabel={
 							apps.length === 0
@@ -526,7 +617,6 @@ export function AccountIntegrationsPage({
 							},
 						]}
 						dataControls={{
-							// The expanded record must stay on screen, so the list never pages.
 							pageSize: false,
 							visibilityKey: 'integrations',
 							exportName: 'integrations',
@@ -552,54 +642,28 @@ export function AccountIntegrationsPage({
 								accounts: app.connectionCount,
 							},
 						}))}
-						record={
-							selectedApp
-								? renderIntegrationRecord({
-										canWriteShared: payload.canWriteShared ?? false,
-										selectedApp,
-										integrations,
-										apps,
-										managedConnectionName,
-										managedConnection,
-										currentHref,
-										currentSearch: getCurrentSearch(),
-										deleteAppConfirmation,
-										getDisconnectConfirmation,
-										startDeleteApp,
-										startDisconnect,
-										usageDraftFor,
-										setUsageDraft,
-										submitUsage,
-										usageSavingName,
-										onRotated: applyRotatedApp,
-										orgSlug,
-									})
-								: showConnectionNotFound
-									? renderRecordNotFound('connection')
-									: showIntegrationNotFound
-										? renderRecordNotFound('integration')
-										: null
-						}
 					/>
-				</>
-			}
 
-			{renderIntegrationsSetupSections(
-				search,
-				orgSlug,
-				orgSlug ? (
-					<PageSection
-						query={integrationCatalogQuery(actorKey, { orgSlug })}
-						label="Built-in integrations"
-						loadWhenVisible
-						minBlockSize="1px"
-						placeholder={null}
-					>
-						{(items) => renderIntegrationsPlatformCatalog(items, search)}
-					</PageSection>
-				) : (
-					renderIntegrationsPlatformCatalog(platformCatalog, search)
-				),
+					{renderIntegrationsSetupSections(
+						search,
+						orgSlug,
+						orgSlug ? (
+							<PageSection
+								query={integrationCatalogQuery(actorKey, { orgSlug })}
+								label="Built-in integrations"
+								loadWhenVisible
+								minBlockSize="1px"
+								placeholder={null}
+							>
+								{({ apps, hosted }) =>
+									renderIntegrationCatalogs(apps, hosted, search, orgSlug)
+								}
+							</PageSection>
+						) : (
+							renderIntegrationsPlatformCatalog(platformCatalog, search)
+						),
+					)}
+				</>
 			)}
 
 			{undoable.pending ? (

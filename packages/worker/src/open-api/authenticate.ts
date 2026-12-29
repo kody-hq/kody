@@ -68,7 +68,10 @@ import {
 	sha256Base64Url,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
-import type { HopDiagnosticBinding } from '#worker/execution-contexts/hop-diagnostic.ts'
+import type {
+	HopDiagnosticBinding,
+	LeaseRunDiagnostic,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
 import { isOperatorContextRun } from '#worker/execution-contexts/credential-grant.ts'
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
@@ -255,6 +258,7 @@ async function authenticateWithApiToken(input: {
 	token: string
 	request: Request
 	env: Env
+	backgroundEnv?: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	orgHint?: string | null
@@ -394,6 +398,7 @@ async function authenticateWithApiToken(input: {
 			: null)
 	const used = await recordApiTokenUse({
 		db: input.env.APP_DB,
+		...(input.backgroundEnv ? { deferredDb: input.backgroundEnv.APP_DB } : {}),
 		record,
 		waitUntil: input.waitUntil,
 		deferredErrorLabel: 'api_token.touch',
@@ -711,6 +716,9 @@ function classifyLeaseValidationError(
 	}
 }
 
+const reportedEndedRunLimit = 512
+const reportedEndedRuns = new Set<string>()
+
 function reportExecutionContextHopLeaseRejection(input: {
 	reason: string
 	message: string
@@ -718,7 +726,16 @@ function reportExecutionContextHopLeaseRejection(input: {
 	ecid?: string
 	path: string
 	cause?: unknown
+	leaseRun?: LeaseRunDiagnostic
 }) {
+	if (input.reason === 'lease_ended') {
+		if (reportedEndedRuns.has(input.runId)) return
+		reportedEndedRuns.add(input.runId)
+		if (reportedEndedRuns.size > reportedEndedRunLimit) {
+			const oldest = reportedEndedRuns.values().next().value
+			if (oldest !== undefined) reportedEndedRuns.delete(oldest)
+		}
+	}
 	const rawCause =
 		input.cause instanceof Error
 			? input.cause.message
@@ -733,12 +750,25 @@ function reportExecutionContextHopLeaseRejection(input: {
 	Sentry.withScope((scope) => {
 		scope.setTag('execution_context_hop_rejection', input.reason)
 		if (input.ecid) scope.setTag('execution_context_id', input.ecid)
+		if (input.leaseRun) {
+			scope.setTag('execution_context_run_missing', input.leaseRun.rowMissing)
+			if (input.leaseRun.outcome) {
+				scope.setTag('execution_context_run_outcome', input.leaseRun.outcome)
+			}
+			if (input.leaseRun.failureReason) {
+				scope.setTag(
+					'execution_context_run_failure_reason',
+					input.leaseRun.failureReason,
+				)
+			}
+		}
 		scope.setContext('execution_context_hop', {
 			ecid: input.ecid ?? null,
 			runId: input.runId,
 			path: input.path,
 			reason: input.reason,
 			rawCause,
+			...input.leaseRun,
 		})
 		Sentry.captureException(sentryError)
 	})
@@ -840,14 +870,21 @@ async function authenticateWithExecutionContextLease(input: {
 		})
 	}
 	if (!verdict.ok) {
-		if (
-			verdict.code === 'lease_ended' &&
-			verdict.owner?.runId === input.runId
-		) {
-			input.onHopDiagnostic?.({
-				owner: verdict.owner,
-				leaseRejection: verdict.code,
-			})
+		if (verdict.code === 'lease_ended') {
+			if (verdict.owner?.runId === input.runId && input.onHopDiagnostic) {
+				input.onHopDiagnostic({
+					owner: verdict.owner,
+					leaseRejection: verdict.code,
+					leaseRun: verdict.leaseRun,
+				})
+			} else {
+				console.info({
+					event: 'execution_context_hop_lease_ended',
+					runId: input.runId,
+					executionContextId: signature.ec,
+					leaseRun: verdict.leaseRun,
+				})
+			}
 		}
 		const message = leaseRejectionMessage(verdict.code)
 		if (verdict.code === 'clock_skew') {
@@ -865,6 +902,7 @@ async function authenticateWithExecutionContextLease(input: {
 				runId: input.runId,
 				ecid: signature.ec,
 				path: url.pathname,
+				...(verdict.code === 'lease_ended' && { leaseRun: verdict.leaseRun }),
 			})
 		}
 		throw leaseDenied(message)
@@ -1011,7 +1049,7 @@ export async function authenticateApiRequest(
 	const ctx = await authenticateApiRequestInternal(input)
 	input.waitUntil(
 		recordClientVersion({
-			env: input.env,
+			env: input.backgroundEnv ?? input.env,
 			headers: input.request.headers,
 			surface: 'api',
 			userId: () => ctx.callerContext.user.userId,
@@ -1023,6 +1061,15 @@ export async function authenticateApiRequest(
 async function authenticateApiRequestInternal(input: {
 	request: Request
 	env: Env
+	/**
+	 * The env for writes the request does not wait for (client version
+	 * telemetry, an API token's deferred last-used time), when `env` carries a
+	 * database made for this request's checks. Such a database stops serving
+	 * the checks once it has written, and the telemetry recorder remembers
+	 * what it wrote by database, so both need the one that outlives the
+	 * request.
+	 */
+	backgroundEnv?: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	/**
@@ -1063,6 +1110,7 @@ async function authenticateApiRequestInternal(input: {
 			token,
 			request: input.request,
 			env: input.env,
+			...(input.backgroundEnv ? { backgroundEnv: input.backgroundEnv } : {}),
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,
 			orgHint,

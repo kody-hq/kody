@@ -45,8 +45,29 @@ test('insight tabs support keyboard selection and deep links', async ({
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(page.getByText('$178.47', { exact: true })).toBeVisible()
-	await page.getByText('11 areas · estimated').click()
+	const smallerAreas = page
+		.locator('details')
+		.filter({ hasText: /See all .* smaller areas/ })
+	await smallerAreas.locator('summary').click()
+	const search = page.getByRole('searchbox', { name: 'Search line items' })
+	await search.fill('Durable Objects')
+	const areas = page.getByText('11 areas · estimated')
+	await areas.scrollIntoViewIfNeeded()
+	await expect(areas).toBeInViewport()
+	const listScroll = await page.evaluate(() => scrollY)
+	await areas.press('Enter')
 	await expect(page.getByText('$23.6093', { exact: true })).toBeVisible()
+	await expect(page.getByRole('main')).toBeFocused()
+	await expect(periods).toHaveCount(0)
+	await page.getByRole('link', { name: 'Back to cost', exact: true }).click()
+	await expect(
+		periods.getByRole('tab', { name: 'Current period' }),
+	).toHaveAttribute('aria-selected', 'true')
+	await expect(areas).toBeInViewport()
+	await expect(areas).toBeFocused()
+	await expect(search).toHaveValue('Durable Objects')
+	await expect(smallerAreas).toHaveJSProperty('open', true)
+	await expect.poll(() => page.evaluate(() => scrollY)).toBe(listScroll)
 	await expect(
 		page.getByRole('link', { name: 'Client versions' }),
 	).toHaveAttribute('href', '/admin/insights/client-versions')

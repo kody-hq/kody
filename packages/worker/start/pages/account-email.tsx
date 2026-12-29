@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -35,7 +36,7 @@ import type {
 	AccountEmailDestinationsLoaderData,
 	AccountEmailMessageDetail,
 } from '#universal/loader-data.ts'
-import { orgGrantsPath, relocateAccountHref } from '#universal/org-pages.ts'
+import { orgGrantsPath } from '#universal/org-pages.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	useMutation,
@@ -187,11 +188,7 @@ export function AccountEmailPage({
 			invalidateShellQueries(queryClient, actorKey),
 		])
 	const router = useRouter()
-	const navigate = (href: string) =>
-		void router.navigate({
-			to: relocateAccountHref(href, currentHref),
-			resetScroll: false,
-		})
+	const returnToList = useReturnToList()
 
 	function getCurrentHref() {
 		return currentHref
@@ -423,7 +420,7 @@ export function AccountEmailPage({
 			if (!isCurrentSubmitter()) return
 			setDeleteArmedId(null)
 			setMessage('Message deleted.')
-			navigate(listHref)
+			void returnToList(listHref)
 		} catch (error) {
 			if (!isCurrentSubmitter()) return
 			setDeleteArmedId(null)
@@ -498,7 +495,8 @@ export function AccountEmailPage({
 				orgSlug: org,
 			})
 			toast.success('Message deleted.')
-			if (messageId === selectedId && isCurrentSubmitter()) navigate(listHref)
+			if (messageId === selectedId && isCurrentSubmitter())
+				void returnToList(listHref)
 		} catch (error) {
 			toast.error(getErrorMessage(error))
 		}
@@ -547,353 +545,372 @@ export function AccountEmailPage({
 	const viewFilter = emailSearch(pageLocation.search).view
 	const showUnverified = !data.emailVerified
 
+	const isDetail = !showUnverified && selectedMessageId != null
+
 	return (
 		<AccountManagementShell
-			layout="list"
+			layout={isDetail ? 'detail' : 'list'}
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
 			busy={false}
 		>
-			<AccountPageHeader
-				entity="email"
-				title="Email inbox"
-				description="Mail to and from your Kody inbox. Agents compose and reply; emailSend may only write to the addresses listed below."
-				currentHref={currentHref}
-			/>
+			{isDetail ? (
+				<RecordBackLink
+					href={emailRoute.buildListHref(getCurrentSearch(), currentHref)}
+				>
+					Back to email inbox
+				</RecordBackLink>
+			) : (
+				<AccountPageHeader
+					entity="email"
+					title="Email inbox"
+					description="Mail to and from your Kody inbox. Agents compose and reply; emailSend may only write to the addresses listed below."
+					currentHref={currentHref}
+				/>
+			)}
 
-			{message ||
-			(data.emailVerified && selectedMessageId && !selectedMessage) ? (
-				<AccountManagementMessage tone={message ? 'info' : 'error'}>
-					{message ?? 'Message not found.'}
+			{message ? (
+				<AccountManagementMessage tone="info">
+					{message}
 				</AccountManagementMessage>
 			) : null}
-			{!showUnverified ? (
-				<>
-					{data.outboundDeliveryPausedAt ? (
-						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								padding: spacing.md,
-								border: `1px solid ${colors.border}`,
-								borderRadius: '8px',
-								background: colors.primarySoftest,
-							}}
-							data-testid="outbound-email-paused"
-						>
-							<p css={{ margin: 0 }}>
-								Outbound email is paused after repeated delivery failures.
-								Resume once the destination can receive mail from kody.codes
-								again.
-							</p>
-							<Button
-								type="button"
-								variant="secondary"
-								disabled={resumeMutation.isPending}
-								data-testid="resume-outbound-email"
-								onClick={() => void resumeOutbound()}
-							>
-								{resumeMutation.isPending
-									? 'Resuming…'
-									: 'Resume outbound email'}
-							</Button>
-						</div>
-					) : null}
-					{data.inboxAddress ? (
-						<p
-							css={{
-								margin: 0,
-								color: colors.text,
-								display: 'flex',
-								flexWrap: 'wrap',
-								alignItems: 'center',
-								gap: spacing.sm,
-							}}
-						>
-							<span>
-								Inbox address:{' '}
-								<code css={{ overflowWrap: 'anywhere' }}>
-									{data.inboxAddress}
-								</code>
-							</span>
-							<CopyTextButton
-								variant="chip"
-								value={data.inboxAddress}
-								title="Copy inbox address"
-							/>
-						</p>
-					) : null}
-					<RecordTable
-						mode="expand"
-						busy={false}
-						ariaLabel="Inbox messages"
-						selectedId={selectedMessageId}
-						countLabel={`${data.total} ${data.total === 1 ? 'message' : 'messages'}`}
-						emptyLabel={
-							searchQuery || viewFilter !== defaultEmailMessageView
-								? 'No messages match the current filters.'
-								: 'No messages in your inbox yet.'
-						}
-						toolbar={
-							<>
-								<RecordTableSearch
-									label="Search messages"
-									placeholder="Search subject or from"
-									value={
-										new URL(currentHref, 'http://localhost').searchParams.get(
-											'q',
-										) ?? ''
-									}
-									onInput={(value) => {
-										return updateFilters({ query: value })
-									}}
-								/>
-								<RecordTableSelect
-									label="Filter messages by view"
-									value={viewFilter}
-									onChange={(value) => {
-										setBlockOfferId(null)
-										updateFilters({
-											view: isEmailMessageView(value)
-												? value
-												: defaultEmailMessageView,
-										})
-									}}
-								>
-									{emailViewOptions}
-								</RecordTableSelect>
-							</>
-						}
-						columns={[
-							{ key: 'subject', label: 'Subject', primary: true },
-							{ key: 'from', label: 'From' },
-							{ key: 'direction', label: 'Direction' },
-							{ key: 'status', label: 'Status' },
-							{ key: 'date', label: 'Date' },
-						]}
-						dataControls={{
-							// The server pages this list, so sorting would only
-							// reorder the loaded rows.
-							sorting: false,
-							pageSize: false,
-							visibilityKey: 'inbox',
-							exportName: 'inbox',
-						}}
-						rowActions={(row) => listedMessageActions(row.id)}
-						rows={data.messages.map((emailMessage) => ({
-							id: emailMessage.id,
-							href: emailRoute.buildDetailHref(
-								emailMessage.id,
-								getCurrentSearch(),
-								currentHref,
+			{isDetail ? (
+				selectedMessage ? (
+					renderAccountEmailDetail({
+						actorKey,
+						org,
+						onNavigate: (href) => {
+							void router.navigate({ to: href })
+						},
+						selectedMessage,
+						classifyState,
+						deleteState,
+						deleteArmed,
+						onDeleteArm: () => setDeleteArmedId(selectedMessage.id),
+						onDeleteReset: () => setDeleteArmedId(null),
+						onTriage: (input) => {
+							void triageSelectedMessage(input)
+						},
+						blockOffer: blockOfferId === selectedMessage.id,
+						blockState: blockMutation.isPending ? 'blocking' : 'idle',
+						onBlockSender: () => {
+							blockSelectedSender()
+						},
+						onDismissBlockOffer: () => setBlockOfferId(null),
+						narrowState: {
+							pendingId:
+								ownNarrow && narrowMutation.isPending
+									? (narrowMutation.variables?.enablementId ?? null)
+									: null,
+							error:
+								ownNarrow && narrowMutation.error
+									? narrowMutation.error.message
+									: null,
+						},
+						narrowArmedId:
+							narrowArmed?.messageId === selectedMessage.id
+								? narrowArmed.enablementId
+								: null,
+						onNarrowArm: (enablementId) =>
+							setNarrowArmed(
+								enablementId
+									? { messageId: selectedMessage.id, enablementId }
+									: null,
 							),
-							cells: {
-								subject: (
-									<span css={subjectCellCss}>
-										<span css={truncatedTextCss}>
-											{emailMessage.subject || '(no subject)'}
-										</span>
-										<EmailTriageBadges
-											classification={emailMessage.classification}
-											classificationReason={emailMessage.classification_reason}
-											archivedAt={emailMessage.archived_at}
-										/>
-									</span>
-								),
-								from: (
-									<span css={subjectCellCss}>
-										<span css={truncatedTextCss}>
-											{emailMessage.from_address ??
-												emailMessage.envelope_from ??
-												'Unknown sender'}
-										</span>
-										{senderClassificationLabel(
-											emailMessage.sender_classification,
-										) ? (
-											<Badge
-												title={
-													emailMessage.sender_classification_reason ?? undefined
-												}
-											>
-												{senderClassificationLabel(
-													emailMessage.sender_classification,
-												)}
-											</Badge>
-										) : null}
-									</span>
-								),
-								direction: directionLabel(emailMessage.direction),
-								status: statusLabel(emailMessage),
-								date: (
-									<span css={recordStampCss}>
-										{formatNullableTimestamp(
-											messageDate(emailMessage),
-											'Unknown',
-										)}
-									</span>
-								),
-							},
-							values: {
-								subject: emailMessage.subject ?? '',
-								from:
-									emailMessage.from_address ?? emailMessage.envelope_from ?? '',
-								date: messageDate(emailMessage) ?? '',
-							},
-						}))}
-						footer={
-							totalPages > 1 ? (
+						onNarrowCatchAll: (rule) => {
+							const enableSender = selectedMessage.enable_sender
+							if (!enableSender || narrowMutation.isPending) return
+							narrowMutation.mutate({
+								messageId: selectedMessage.id,
+								username: enableSender.org_slug,
+								kodyId: rule.kodyId,
+								enablementId: rule.enablementId,
+								topic: enableSender.topic,
+								sender: enableSender.sender,
+							})
+						},
+						onDelete: () => {
+							void deleteSelectedMessage()
+						},
+					})
+				) : (
+					<h1>Message not found</h1>
+				)
+			) : (
+				<>
+					{!showUnverified ? (
+						<>
+							{data.outboundDeliveryPausedAt ? (
 								<div
 									css={{
-										display: 'flex',
+										display: 'grid',
 										gap: spacing.sm,
-										alignItems: 'center',
-										justifyContent: 'center',
+										padding: spacing.md,
+										border: `1px solid ${colors.border}`,
+										borderRadius: '8px',
+										background: colors.primarySoftest,
 									}}
+									data-testid="outbound-email-paused"
 								>
-									<Button
-										type="button"
-										disabled={currentPage <= 1}
-										onClick={() => {
-											updateFilters({ pageDelta: -1 })
-										}}
-										variant="secondary"
-									>
-										Previous
-									</Button>
-									<p
-										css={{
-											margin: 0,
-											color: colors.textMuted,
-											fontSize: typography.fontSize.xs,
-										}}
-									>
-										Page {currentPage} of {totalPages}
+									<p css={{ margin: 0 }}>
+										Outbound email is paused after repeated delivery failures.
+										Resume once the destination can receive mail from kody.codes
+										again.
 									</p>
 									<Button
 										type="button"
-										disabled={currentPage >= totalPages}
-										onClick={() => {
-											updateFilters({ pageDelta: 1 })
-										}}
 										variant="secondary"
+										disabled={resumeMutation.isPending}
+										data-testid="resume-outbound-email"
+										onClick={() => void resumeOutbound()}
+										pending={resumeMutation.isPending}
+										pendingLabel="Resuming…"
 									>
-										Next
+										Resume outbound email
 									</Button>
 								</div>
-							) : null
-						}
-						record={
-							selectedMessage
-								? renderAccountEmailDetail({
-										actorKey,
-										org,
-										onNavigate: (href) => {
-											void router.navigate({ to: href })
-										},
-										selectedMessage,
-										classifyState,
-										deleteState,
-										deleteArmed,
-										onDeleteArm: () => setDeleteArmedId(selectedMessage.id),
-										onDeleteReset: () => setDeleteArmedId(null),
-										onTriage: (input) => {
-											void triageSelectedMessage(input)
-										},
-										blockOffer: blockOfferId === selectedMessage.id,
-										blockState: blockMutation.isPending ? 'blocking' : 'idle',
-										onBlockSender: () => {
-											blockSelectedSender()
-										},
-										onDismissBlockOffer: () => setBlockOfferId(null),
-										narrowState: {
-											pendingId:
-												ownNarrow && narrowMutation.isPending
-													? (narrowMutation.variables?.enablementId ?? null)
-													: null,
-											error:
-												ownNarrow && narrowMutation.error
-													? narrowMutation.error.message
-													: null,
-										},
-										narrowArmedId:
-											narrowArmed?.messageId === selectedMessage.id
-												? narrowArmed.enablementId
-												: null,
-										onNarrowArm: (enablementId) =>
-											setNarrowArmed(
-												enablementId
-													? { messageId: selectedMessage.id, enablementId }
-													: null,
-											),
-										onNarrowCatchAll: (rule) => {
-											const enableSender = selectedMessage.enable_sender
-											if (!enableSender || narrowMutation.isPending) return
-											narrowMutation.mutate({
-												messageId: selectedMessage.id,
-												username: enableSender.org_slug,
-												kodyId: rule.kodyId,
-												enablementId: rule.enablementId,
-												topic: enableSender.topic,
-												sender: enableSender.sender,
-											})
-										},
-										onDelete: () => {
-											void deleteSelectedMessage()
-										},
-									})
-								: null
-						}
-					/>
-					<EmailDeleteDialog
-						request={deleteRequest}
-						disabled={pendingActions.some(
-							(action) => action.messageId === deleteRequest?.id,
-						)}
-						onClose={() => setDeleteRequest(null)}
-						onDelete={(messageId) => void deleteListedMessage(messageId)}
-					/>
-					<PageSection
-						query={emailUsageQuery(actorKey, org)}
-						label="Email usage"
-						loadWhenVisible
-						minBlockSize="1.25rem"
-						placeholder={null}
-					>
-						{(usage) =>
-							usage && !('missingGrant' in usage) ? (
+							) : null}
+							{data.inboxAddress ? (
 								<p
 									css={{
 										margin: 0,
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
+										color: colors.text,
+										display: 'flex',
+										flexWrap: 'wrap',
+										alignItems: 'center',
+										gap: spacing.sm,
 									}}
 								>
-									Plan {usage.plan}: {usage.stored_messages.count}/
-									{usage.stored_messages.limit} stored ·{' '}
-									{usage.receives_today.count}/{usage.receives_today.limit}{' '}
-									received today · {usage.sends_today.count}/
-									{usage.sends_today.limit} sent today
+									<span>
+										Inbox address:{' '}
+										<code css={{ overflowWrap: 'anywhere' }}>
+											{data.inboxAddress}
+										</code>
+									</span>
+									<CopyTextButton
+										variant="chip"
+										value={data.inboxAddress}
+										title="Copy inbox address"
+									/>
 								</p>
-							) : null
-						}
-					</PageSection>
-					<PageSection
-						query={emailDestinationsQuery(actorKey)}
-						label="Email destinations"
-						id="email-destinations"
-						loadWhenVisible
-						minBlockSize="8rem"
-						placeholder={null}
-					>
-						{(destinations) => (
-							<EmailDestinations
-								destinations={destinations}
-								actorKey={actorKey}
+							) : null}
+							<RecordTable
+								busy={false}
+								ariaLabel="Inbox messages"
+								countLabel={`${data.total} ${data.total === 1 ? 'message' : 'messages'}`}
+								emptyLabel={
+									searchQuery || viewFilter !== defaultEmailMessageView
+										? 'No messages match the current filters.'
+										: 'No messages in your inbox yet.'
+								}
+								toolbar={
+									<>
+										<RecordTableSearch
+											label="Search messages"
+											placeholder="Search subject or from"
+											value={
+												new URL(
+													currentHref,
+													'http://localhost',
+												).searchParams.get('q') ?? ''
+											}
+											onInput={(value) => {
+												return updateFilters({ query: value })
+											}}
+										/>
+										<RecordTableSelect
+											label="Filter messages by view"
+											value={viewFilter}
+											onChange={(value) => {
+												setBlockOfferId(null)
+												updateFilters({
+													view: isEmailMessageView(value)
+														? value
+														: defaultEmailMessageView,
+												})
+											}}
+										>
+											{emailViewOptions}
+										</RecordTableSelect>
+									</>
+								}
+								columns={[
+									{ key: 'subject', label: 'Subject', primary: true },
+									{ key: 'from', label: 'From' },
+									{ key: 'direction', label: 'Direction' },
+									{ key: 'status', label: 'Status' },
+									{ key: 'date', label: 'Date' },
+								]}
+								dataControls={{
+									// The server pages this list, so sorting would only
+									// reorder the loaded rows.
+									sorting: false,
+									pageSize: false,
+									visibilityKey: 'inbox',
+									exportName: 'inbox',
+								}}
+								rowActions={(row) => listedMessageActions(row.id)}
+								rows={data.messages.map((emailMessage) => ({
+									id: emailMessage.id,
+									href: emailRoute.buildDetailHref(
+										emailMessage.id,
+										getCurrentSearch(),
+										currentHref,
+									),
+									cells: {
+										subject: (
+											<span css={subjectCellCss}>
+												<span css={truncatedTextCss}>
+													{emailMessage.subject || '(no subject)'}
+												</span>
+												<EmailTriageBadges
+													classification={emailMessage.classification}
+													classificationReason={
+														emailMessage.classification_reason
+													}
+													archivedAt={emailMessage.archived_at}
+												/>
+											</span>
+										),
+										from: (
+											<span css={subjectCellCss}>
+												<span css={truncatedTextCss}>
+													{emailMessage.from_address ??
+														emailMessage.envelope_from ??
+														'Unknown sender'}
+												</span>
+												{senderClassificationLabel(
+													emailMessage.sender_classification,
+												) ? (
+													<Badge
+														title={
+															emailMessage.sender_classification_reason ??
+															undefined
+														}
+													>
+														{senderClassificationLabel(
+															emailMessage.sender_classification,
+														)}
+													</Badge>
+												) : null}
+											</span>
+										),
+										direction: directionLabel(emailMessage.direction),
+										status: statusLabel(emailMessage),
+										date: (
+											<span css={recordStampCss}>
+												{formatNullableTimestamp(
+													messageDate(emailMessage),
+													'Unknown',
+												)}
+											</span>
+										),
+									},
+									values: {
+										subject: emailMessage.subject ?? '',
+										from:
+											emailMessage.from_address ??
+											emailMessage.envelope_from ??
+											'',
+										date: messageDate(emailMessage) ?? '',
+									},
+								}))}
+								footer={
+									totalPages > 1 ? (
+										<div
+											css={{
+												display: 'flex',
+												gap: spacing.sm,
+												alignItems: 'center',
+												justifyContent: 'center',
+											}}
+										>
+											<Button
+												type="button"
+												disabled={currentPage <= 1}
+												onClick={() => {
+													updateFilters({ pageDelta: -1 })
+												}}
+												variant="secondary"
+											>
+												Previous
+											</Button>
+											<p
+												css={{
+													margin: 0,
+													color: colors.textMuted,
+													fontSize: typography.fontSize.xs,
+												}}
+											>
+												Page {currentPage} of {totalPages}
+											</p>
+											<Button
+												type="button"
+												disabled={currentPage >= totalPages}
+												onClick={() => {
+													updateFilters({ pageDelta: 1 })
+												}}
+												variant="secondary"
+											>
+												Next
+											</Button>
+										</div>
+									) : null
+								}
 							/>
-						)}
-					</PageSection>
+							<EmailDeleteDialog
+								request={deleteRequest}
+								disabled={pendingActions.some(
+									(action) => action.messageId === deleteRequest?.id,
+								)}
+								onClose={() => setDeleteRequest(null)}
+								onDelete={(messageId) => void deleteListedMessage(messageId)}
+							/>
+							<PageSection
+								query={emailUsageQuery(actorKey, org)}
+								label="Email usage"
+								loadWhenVisible
+								// One line of copy; it wraps to two below 30rem.
+								minBlockSize="clamp(1.25rem, calc((30rem - 100vw) * 1000), 2.25rem)"
+								placeholder={null}
+							>
+								{(usage) =>
+									usage && !('missingGrant' in usage) ? (
+										<p
+											css={{
+												margin: 0,
+												color: colors.textMuted,
+												fontSize: typography.fontSize.sm,
+											}}
+										>
+											Plan {usage.plan}: {usage.stored_messages.count}/
+											{usage.stored_messages.limit} stored ·{' '}
+											{usage.receives_today.count}/{usage.receives_today.limit}{' '}
+											received today · {usage.sends_today.count}/
+											{usage.sends_today.limit} sent today
+										</p>
+									) : null
+								}
+							</PageSection>
+							<PageSection
+								query={emailDestinationsQuery(actorKey)}
+								label="Email destinations"
+								id="email-destinations"
+								loadWhenVisible
+								minBlockSize="18.8rem"
+								placeholder={null}
+							>
+								{(destinations) => (
+									<EmailDestinations
+										destinations={destinations}
+										actorKey={actorKey}
+									/>
+								)}
+							</PageSection>
+						</>
+					) : null}
 				</>
-			) : null}
+			)}
 			{showUnverified ? (
 				<>
 					{data.inboxAddress ? (

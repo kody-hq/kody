@@ -268,8 +268,8 @@ export async function readPackageAppRunsAs(
 /**
  * {@link readPackageAppRunsAs} for many live apps of one org, for listing
  * their status, never for authorizing a run. One read whatever the number of
- * apps, plus one when any app's profile is nested. The ids travel as one JSON
- * parameter, so D1's bound parameter cap does not apply.
+ * apps, plus one if a candidate needs a nested profile chain. The ids travel
+ * as one JSON parameter instead of one bound parameter per id.
  *
  * Uncached and not written to the runs-as cache, whose size a large org would
  * overflow. Rejects when the shared read fails; an app that fails on its own

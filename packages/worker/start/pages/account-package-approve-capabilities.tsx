@@ -47,6 +47,7 @@ import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementShell,
 	AccountManagementHeader,
 	IdValue,
@@ -542,11 +543,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 				title={pageCopy.title}
 				description={pageCopy.description}
 			/>
-			{message ? (
-				<AccountManagementMessage tone="error">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
+				{message}
+			</AccountManagementStatusToast>
 			{publishWorkflowId ? (
 				<AccountManagementMessage>
 					Approval received. Check the workflow for the publish result.{' '}
@@ -911,7 +913,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
-											{`${describeCapabilityReviewAppAccess(entry.profileGrant)}.`}
+											{`${describeCapabilityReviewAppAccess(entry.profileGrant, entry.name)}.`}
 										</p>
 									</CapabilityCard>
 								))}

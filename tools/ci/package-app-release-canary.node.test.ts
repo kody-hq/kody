@@ -269,7 +269,7 @@ test.skipIf(!root).each([true, false])(
 					APP_COMPUTE.importPowerPoint(fileId, new Response('invalid').body!),
 				).resolves.toEqual({
 					ok: false,
-					message: 'Invalid ZIP archive.',
+					message: 'This file is not a valid ZIP archive.',
 				})
 				const hyperframes = await APP_COMPUTE.importHyperFrames(
 					fileId,

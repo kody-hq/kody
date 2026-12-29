@@ -29,6 +29,8 @@ export type MobileShell = {
  * link) with a cancelable `kody:open` event. Unhandled ones load normally.
  */
 export const mobileOpenEvent = 'kody:open'
+
+/** A non-cancelable notification arrival, not a tap that opens a link. */
 export const mobileNotificationEvent = 'kody:notification'
 
 /** Android's back button, before it leaves the page. Cancel it when handled. */

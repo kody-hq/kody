@@ -288,18 +288,20 @@ export async function listGrantableProfiles(input: {
 	db: D1Database
 	orgId: string
 	actingUserId: string
-}): Promise<Array<{ id: string; name: string; depth: number }>> {
+}): Promise<
+	Array<{ id: string; name: string; parentProfileId: string | null }>
+> {
 	const now = new Date().toISOString()
 	const result = await input.db
 		.prepare(
-			`SELECT id, name, depth FROM profiles
+			`SELECT id, name, parent_profile_id AS parentProfileId FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
 			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)
 			 ORDER BY depth ASC, name ASC`,
 		)
 		.bind(input.orgId, input.actingUserId, now)
-		.all<{ id: string; name: string; depth: number }>()
+		.all<{ id: string; name: string; parentProfileId: string | null }>()
 	const inactive = await inactiveProfileChains(input.db, {
 		orgId: input.orgId,
 		profileIds: result.results.map((row) => row.id),

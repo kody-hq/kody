@@ -1,7 +1,11 @@
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authSession from '#app/auth-session.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as authorizeModule from '#worker/authorization/authorize.ts'
+import type * as pinnedPolicy from '#worker/authorization/pinned-connection-policy.ts'
 import type * as ProviderMarks from '#worker/integrations/provider-marks.ts'
 import type * as hubClient from '#worker/mcp-client/hub-client.ts'
 import type { McpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -9,6 +13,7 @@ import type * as settingsRepo from '#worker/mcp-client/settings-repo.ts'
 import type * as settingsService from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
 import type { McpServerLastError } from '#worker/mcp-client/types.ts'
+import { buildMcpOAuthBlockedSignInError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import type * as orgsRepo from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
@@ -147,6 +152,13 @@ const mockModule = await vi.hoisted(async () => {
 				lastError: null,
 			}),
 		),
+		refreshServer: vi.fn<McpClientHubClient['refreshServer']>(async () => ({
+			serverId: 'server-1',
+			state: 'ready',
+			authorizationPending: false,
+			error: null,
+			toolCount: 2,
+		})),
 		reconnectServer: vi.fn<McpClientHubClient['reconnectServer']>(async () => ({
 			serverId: 'server-1',
 			state: 'authenticating',
@@ -268,9 +280,7 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 vi.mock(
 	'#worker/authorization/pinned-connection-policy.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/authorization/pinned-connection-policy.ts')
-		>()),
+		...(await importOriginal<typeof pinnedPolicy>()),
 		loadPinnedConnectionPermissions: async () => new Map(),
 	}),
 )
@@ -288,13 +298,7 @@ vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 			reconnectServer: (
 				...args: Parameters<McpClientHubClient['reconnectServer']>
 			) => mockModule.reconnectServer(...args),
-			refreshServer: vi.fn(async () => ({
-				serverId: 'server-1',
-				state: 'ready',
-				authorizationPending: false,
-				error: null,
-				toolCount: 2,
-			})),
+			refreshServer: mockModule.refreshServer,
 		}
 	},
 }))
@@ -364,6 +368,103 @@ function createCallbackClient() {
 	}
 }
 
+test('hosted identity comes from server settings even before discovery finishes', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const custom = await mockModule.getMcpServerSettingById({
+		env,
+		userId: user.request.org.id,
+		id: 'server-1',
+	})
+	if (!custom) throw new Error('Missing test setting')
+	const labeledCustom = { ...custom, provider: 'linear' }
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([
+		labeledCustom,
+		{ ...custom, id: 'alias', name: 'linear-2', hostedListing: 'linear' },
+	])
+	const { servers } = await loadAccountMcpServersData({
+		env,
+		user,
+		includeStatus: false,
+		packageOptions: {},
+	})
+	expect(servers[0]).not.toHaveProperty('hostedListing')
+	expect(servers[1]).toMatchObject({
+		name: 'linear-2',
+		hostedListing: 'linear',
+		url: custom.url,
+	})
+})
+
+test('the page preserves a blocked sign-in state and keeps discovered tools visible', async () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	mockModule.getCachedMcpClientHubReadSnapshot.mockResolvedValueOnce({
+		servers: [
+			{
+				serverId: 'server-1',
+				name: 'linear',
+				url: 'https://mcp.example.com/mcp',
+				state: 'ready',
+				error: lastError.message,
+				lastError,
+				authorizationPending: false,
+				instructions: null,
+				tools: [{ name: 'list_issues', inputSchema: { type: 'object' } }],
+			},
+		],
+	})
+	const response = await createApiClient().get()
+	expect(response.data).toMatchObject({
+		servers: [
+			{
+				state: 'authorization_failed',
+				connected: false,
+				authUrl: null,
+				error: lastError.message,
+				tools: ['list_issues'],
+				toolCount: 1,
+			},
+		],
+	})
+})
+
+test('a failed status refresh cannot replace the last known permissions', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const read = mockModule.getCachedMcpClientHubReadSnapshot
+	read.mockClear()
+	read.mockRejectedValueOnce(new Error('internal hub read failed'))
+
+	// The initial page and a workspace with no visible servers need no hub.
+	const initial = await loadAccountMcpServersData({
+		env,
+		user,
+		includeStatus: false,
+	})
+	expect(initial.servers).toHaveLength(1)
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([])
+	const refresh = () =>
+		loadAccountMcpServersData({ env, user, includeStatus: true })
+	expect((await refresh()).servers).toEqual([])
+	expect(read).not.toHaveBeenCalled()
+
+	await expect(refresh()).rejects.toThrow('Could not load MCP server status.')
+	// A valid but empty snapshot is different from a failed request.
+	read.mockResolvedValueOnce({ servers: [] })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'unknown' })
+	expect((await refresh()).servers[0]).toMatchObject({ state: 'ready' })
+})
+
 test('the MCP Servers page only reads the package named by an approval link', async () => {
 	const { loadAccountMcpServersData } =
 		await import('#app/account-mcp-servers-data.ts')
@@ -421,6 +522,80 @@ test('MCP approval links trim the package ID before looking it up', async () => 
 	})
 })
 
+test('listed server adds recheck the reviewed address and revision before contacting the provider', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const testEnv = { ...env, APP_DB: createD1FromSqlite(sqlite) }
+	const request = new Request(apiUrl, { method: 'POST' })
+	const user = await mockModule.readAuthenticatedAppUser(request, testEnv)
+	if (!user) throw new Error('Missing test user')
+	const { addAccountMcpServer } = await import('./account-mcp-servers.ts')
+	const params = {
+		env: testEnv,
+		user,
+		request,
+		name: 'notion',
+		url: 'https://mcp.notion.example.com/mcp',
+		hostedRevision: 1,
+	}
+	sqlite
+		.prepare(`INSERT INTO platform_hosted_mcp_choices (name,label,url,description,visibility,oauth_scopes,scope_set,tool_set)
+	VALUES (?, 'Test planner', ?, 'Check write access.', 'published', 'tasks:read tasks:write','tasks:read tasks:write','create_task list_tasks')`)
+		.run(params.name, params.url)
+	mockModule.addMcpServer.mockClear()
+	for (const change of [
+		{ hostedRevision: 2 },
+		{ name: 'changed' },
+		{ url: params.url + '?other=1' },
+		{ bearerToken: 'not-allowed' },
+	]) {
+		expect((await addAccountMcpServer({ ...params, ...change })).status).toBe(
+			409,
+		)
+	}
+	expect(mockModule.addMcpServer).not.toHaveBeenCalled()
+	// Stale or untrusted form fields cannot override the reviewed list.
+	const form = {
+		...params,
+		oauthScopes: ['publish'],
+		allowedTools: ['delete_task'],
+	}
+	const added = await addAccountMcpServer(form)
+	expect(added.status).toBe(200)
+	expect(added.data).toMatchObject({ ok: true, selectedServerId: 'server-2' })
+	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
+	expect(mockModule.addMcpServer.mock.calls[0]?.[0].bearerToken).toBeUndefined()
+	expect(mockModule.addMcpServer).toHaveBeenCalledWith(
+		expect.objectContaining({
+			oauthScopes: ['tasks:read', 'tasks:write'],
+			allowedTools: ['create_task', 'list_tasks'],
+		}),
+	)
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp_choices SET oauth_scopes = 'tasks:read', scope_set = 'tasks:read', revision = revision + 1 WHERE name = ?",
+		)
+		.run(params.name)
+	expect((await addAccountMcpServer(params)).status).toBe(409)
+	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
+	const alternate = { ...params, name: 'notion-2', hostedName: params.name }
+	expect((await addAccountMcpServer(alternate)).status).toBe(409)
+	expect(
+		(await addAccountMcpServer({ ...alternate, hostedRevision: undefined }))
+			.status,
+	).toBe(409)
+	expect(
+		(await addAccountMcpServer({ ...alternate, hostedRevision: 2 })).status,
+	).toBe(200)
+	expect(mockModule.addMcpServer).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			name: 'notion-2',
+			hostedProvider: 'notion',
+			oauthScopes: ['tasks:read'],
+		}),
+	)
+})
+
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {
 	const { get, post } = createApiClient()
 
@@ -453,6 +628,7 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 				usageMode: 'any',
 				allowedPackageIds: [],
 				oauthClientId: null,
+				exposable: { prompts: [], resources: [], resourceTemplates: [] },
 			},
 		],
 		savedPackages: [{ id: 'pkg-drafts', kodyId: 'gmail-drafts' }],
@@ -569,6 +745,44 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 		toolCount: 0,
 	})
 })
+
+test.each(['refresh', 'reconnect'] as const)(
+	'%s preserves a blocked sign-in even when the tool list was refreshed',
+	async (action) => {
+		const { post } = createApiClient()
+		const lastError = buildMcpOAuthBlockedSignInError()
+		const operation =
+			action === 'refresh'
+				? mockModule.refreshServer
+				: mockModule.reconnectServer
+		operation.mockResolvedValueOnce({
+			serverId: 'server-1',
+			state: 'ready',
+			authorizationPending: false,
+			error: lastError.message,
+			toolCount: 2,
+			lastError,
+		})
+		const result = await post({ action, id: 'server-1' })
+		expect(result.status).toBe(200)
+		expect(result.data).toMatchObject({
+			state: 'authorization_failed',
+			authUrl: null,
+			toolCount: 2,
+			error: lastError.message,
+		})
+		expect(
+			mockModule.persistMcpServerLastErrorIfChanged,
+		).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				...userScope,
+				id: 'server-1',
+				state: 'ready',
+				lastError,
+			}),
+		)
+	},
+)
 
 test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcome', async () => {
 	const callback = createCallbackClient()
@@ -796,4 +1010,59 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 
 	mockModule.getMcpServerOwnerId.mockResolvedValue(null)
 	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
+})
+
+test('the add capability resolves a reviewed reference without a caller URL or secret, and custom connections stay unlabelled', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const testEnv = { ...env, APP_DB: createD1FromSqlite(sqlite) }
+	const request = new Request(apiUrl, { method: 'POST' })
+	const user = await mockModule.readAuthenticatedAppUser(request, testEnv)
+	if (!user) throw new Error('Missing test user')
+	const { websiteCapabilityContext } =
+		await import('#app/website-capability.ts')
+	const { mcpServerAddCapability } =
+		await import('#mcp/capabilities/mcp-servers/mcp-server-add.ts')
+	const ctx = websiteCapabilityContext({ env: testEnv, user, request })
+	const add = (args: Record<string, unknown>) =>
+		mcpServerAddCapability.handler(args, ctx)
+	const name = 'tasks',
+		url = 'https://tasks.example.com/remote'
+	const args = { name: 'work-tasks', hosted: { name, revision: 3 } }
+	sqlite
+		.prepare(
+			"INSERT INTO platform_hosted_mcp_choices (name,label,url,description,visibility,revision,oauth_scopes,scope_set) VALUES (?, 'Task lists',?,'Choose your workspace.','published',3,'lists:read','lists:read')",
+		)
+		.run(name, url)
+	mockModule.addMcpServer.mockClear()
+	await expect(add({ name })).rejects.toThrow(/URL/)
+	for (const input of [
+		{ ...args, hosted: { name, revision: 2 } },
+		{ ...args, hosted: { name: 'another', revision: 3 } },
+		{ ...args, url: url + '/other' },
+		{ ...args, bearerToken: 'wrong' },
+		{ ...args, oauthScopes: ['lists:write'] },
+	])
+		await expect(add(input)).rejects.toThrow(/listing changed/)
+	expect(mockModule.addMcpServer).not.toHaveBeenCalled()
+	await add(args)
+	expect(mockModule.addMcpServer).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			name: 'work-tasks',
+			url,
+			hostedProvider: 'tasks',
+			oauthScopes: ['lists:read'],
+		}),
+	)
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp_choices SET visibility='draft' WHERE name=?",
+		)
+		.run(name)
+	await expect(add(args)).rejects.toThrow(/listing changed/)
+	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
+	await add({ name, url })
+	expect(mockModule.addMcpServer.mock.lastCall?.[0]).not.toHaveProperty(
+		'hostedProvider',
+	)
 })

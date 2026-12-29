@@ -97,7 +97,6 @@ function renderCostVsPayTable(input: {
 	}
 	return (
 		<RecordTable
-			mode="none"
 			dense
 			surface="plain"
 			ariaLabel={input.ariaLabel}

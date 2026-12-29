@@ -314,6 +314,26 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 			?.operationId,
 	).toBe('packagePublishExternalPushByPath')
 
+	const bodyOnlyCustomHostnameSync =
+		document.paths['/v1/orgs/package-app-custom-hostnames/sync']?.['post']
+	expect(bodyOnlyCustomHostnameSync?.operationId).toBe(
+		'packageAppCustomHostnameSync',
+	)
+	expect(bodyOnlyCustomHostnameSync?.parameters ?? []).toEqual([])
+	expect(
+		bodyOnlyCustomHostnameSync?.requestBody?.content['application/json']
+			?.schema,
+	).toMatchObject({
+		properties: expect.objectContaining({
+			hostname: expect.anything(),
+			id: expect.anything(),
+		}),
+	})
+	expect(
+		document.paths['/v1/orgs/package-app-custom-hostnames/{id}/sync']?.['post']
+			?.operationId,
+	).toBe('packageAppCustomHostnameSyncByPath')
+
 	const serialized = JSON.stringify(document)
 	expect(serialized).not.toContain('"$schema"')
 	expect(serialized).not.toContain('#/$defs/')

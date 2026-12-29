@@ -1,3 +1,4 @@
+import { temporaryExpiresAtSchema } from '#universal/temporary-change.ts'
 import {
 	saveSecretSchema,
 	deleteSecretSchema,
@@ -14,6 +15,7 @@ import {
 	approvePackageSchema,
 } from '#universal/integration-mutations.ts'
 import { connectSecretsSchema } from '../connect-schemas.ts'
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import { emailClassificationValues } from '#universal/email-message-view.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -61,6 +63,7 @@ export const saveSecretAccess = createServerFn({ method: 'POST' })
 			credentialId: z.string().min(1),
 			name: z.string().trim().min(1),
 			allowedPackages: z.array(z.string().trim().min(1)),
+			expiresAt: temporaryExpiresAtSchema,
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -167,7 +170,9 @@ export const disconnectSecret = createServerFn({ method: 'POST' })
 	})
 
 export const approveSecretAccess = createServerFn({ method: 'POST' })
-	.validator(secretMutationScope)
+	.validator(
+		secretMutationScope.extend({ expiresAt: temporaryExpiresAtSchema }),
+	)
 	.handler(async ({ data }) => {
 		const [
 			{ withWebsiteMutation },
@@ -258,10 +263,24 @@ export const connectOAuth = createServerFn({ method: 'POST' })
 		])
 		return withWebsiteMutation(
 			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await connectAccountOAuth({ ...context, ...data }),
-				),
+			async (context) => {
+				const result = await connectAccountOAuth({ ...context, ...data })
+				// A known rejection ends this attempt. Transport errors and failures
+				// after a possible commit must leave the confirmation available.
+				if (
+					data.fields.platformCode?.attemptId &&
+					!result.data.ok &&
+					result.status >= 400 &&
+					result.status < 500
+				) {
+					return {
+						ok: false as const,
+						error: result.data.error,
+						status: result.status,
+					}
+				}
+				return requireOperationResult(result)
+			},
 		)
 	})
 
@@ -906,6 +925,8 @@ export const addMcpServer = createServerFn({ method: 'POST' })
 			name: z.string(),
 			url: z.string(),
 			bearerToken: z.string().optional(),
+			hostedRevision: z.number().int().positive().optional(),
+			hostedName: z.string().min(1).max(64).optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -1042,6 +1063,36 @@ export const setMcpServerUsage = createServerFn({ method: 'POST' })
 			async (context) =>
 				requireOperationResult(
 					await setAccountMcpServerUsage({ ...context, ...data }),
+				),
+		)
+	})
+
+export const setMcpServerExposure = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z
+				.string()
+				.regex(/^[a-zA-Z0-9_-]+$/)
+				.optional(),
+			id: z.string(),
+			exposure: mcpServerExposureSchema,
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ setAccountMcpServerExposure },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/account-mcp-servers.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation(
+			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+			async (context) =>
+				requireOperationResult(
+					await setAccountMcpServerExposure({ ...context, ...data }),
 				),
 		)
 	})
@@ -1527,6 +1578,29 @@ export const updateExperiments = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const updateOrganizationOrder = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			slugs: z.array(z.string().trim().min(1).max(100)).max(500),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ saveOrganizationOrder },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/organization-order.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation({}, async (context) =>
+			requireOperationResult(
+				await saveOrganizationOrder({ ...context, slugs: data.slugs }),
+			),
+		)
+	})
+
 export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -1555,7 +1629,12 @@ export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	})
 
 export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
-	.validator(z.object({ packageId: z.string().trim().min(1).max(300) }))
+	.validator(
+		z.object({
+			packageId: z.string().trim().min(1).max(300),
+			appId: z.string().trim().max(64).optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const [{ withWebsiteMutation }, { removePackageAppRunApproval }] =
 			await Promise.all([
@@ -1567,6 +1646,7 @@ export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
 				env.APP_DB,
 				user.mcpUser.userId,
 				data.packageId,
+				data.appId,
 			)
 			return { ok: true as const }
 		})

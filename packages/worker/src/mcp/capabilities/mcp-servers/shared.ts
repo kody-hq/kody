@@ -1,3 +1,4 @@
+import { mcpServerExposureSchema } from '#worker/mcp-client/exposure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { normalizeMcpServerName } from '@kody-internal/shared/mcp-servers.ts'
@@ -13,7 +14,10 @@ import {
 	listMcpServerSettings,
 } from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
-import { isMcpOAuthMissingRefreshGrantLastError } from '#worker/mcp-client/oauth-token-recovery.ts'
+import {
+	isMcpOAuthReadyWarning,
+	mcpServerDisplayState,
+} from '#worker/mcp-client/oauth-token-recovery.ts'
 import type { McpServerReadSnapshot } from '#worker/mcp-client/types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
@@ -28,10 +32,18 @@ export const mcpServerStatusSchema = z.object({
 	authUrl: z.string().nullable(),
 	error: z.string().nullable(),
 	hasRefreshToken: z.boolean(),
+	oauthScopes: z
+		.object({
+			requested: z.array(z.string()),
+			granted: z.array(z.string()).nullable(),
+		})
+		.optional(),
 	tools: z.array(z.string()),
+	allowedTools: z.array(z.string()).optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	usageMode: z.enum(['any', 'packages']),
+	exposure: mcpServerExposureSchema.optional(),
 	allowedPackageIds: z.array(z.string()),
 })
 
@@ -56,7 +68,7 @@ export function mcpServerCallerOrgSlug(callerContext: {
 }
 
 /**
- * The error a status card shows: a ready server's missing-refresh warning, or
+ * A status card can show an OAuth warning even after discovery, or
  * the live / durable connection error, with OAuth origin hints when known.
  */
 export function mcpServerStatusError(input: {
@@ -67,9 +79,7 @@ export function mcpServerStatusError(input: {
 	oauthClientMetadataUrl?: string | null
 }) {
 	const { setting, snapshot } = input
-	const readyWarning = isMcpOAuthMissingRefreshGrantLastError(
-		snapshot?.lastError ?? null,
-	)
+	const readyWarning = isMcpOAuthReadyWarning(snapshot?.lastError ?? null)
 		? snapshot?.lastError?.message
 		: null
 	const rawError =
@@ -94,29 +104,34 @@ export function buildMcpServerStatusView(input: {
 	oauthClientMetadataUrl?: string | null
 }): McpServerStatusView {
 	const { setting, snapshot } = input
-	const connected = snapshot?.state === 'ready'
-	const hasDiscovery = connected || snapshot?.state === 'unknown'
+	const state = snapshot ? mcpServerDisplayState(snapshot) : 'disconnected'
+	const hasDiscovery =
+		snapshot?.state === 'ready' || snapshot?.state === 'unknown'
 	const error = mcpServerStatusError(input)
 	return {
 		id: setting.id,
 		name: setting.name,
 		url: setting.url,
 		enabled: setting.enabled,
-		state: snapshot?.state ?? 'disconnected',
-		connected,
+		state,
+		connected: state === 'ready',
 		toolCount: hasDiscovery ? (snapshot?.tools.length ?? 0) : 0,
-		authUrl: snapshot?.authorizationPending
-			? buildMcpServerAuthorizeUrl({
-					...input.authorizeLink,
-					serverId: setting.id,
-				})
-			: null,
+		authUrl:
+			state !== 'authorization_failed' && snapshot?.authorizationPending
+				? buildMcpServerAuthorizeUrl({
+						...input.authorizeLink,
+						serverId: setting.id,
+					})
+				: null,
 		error,
 		hasRefreshToken: snapshot?.hasRefreshToken ?? false,
+		...(snapshot?.oauthScopes ? { oauthScopes: snapshot.oauthScopes } : {}),
+		...(snapshot?.allowedTools ? { allowedTools: snapshot.allowedTools } : {}),
 		tools: hasDiscovery ? (snapshot?.tools.map((tool) => tool.name) ?? []) : [],
 		createdAt: setting.createdAt,
 		updatedAt: setting.updatedAt,
 		usageMode: setting.usageMode === 'packages' ? 'packages' : 'any',
+		...(setting.exposure ? { exposure: setting.exposure } : {}),
 		allowedPackageIds: [...(setting.allowedPackageIds ?? [])],
 	}
 }

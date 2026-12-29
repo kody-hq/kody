@@ -3,7 +3,11 @@ import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
 import { useCallback, useId, useRef, useState, type RefObject } from 'react'
-import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import {
 	useHotkey,
 	useHotkeys,
@@ -20,6 +24,7 @@ import {
 	type FileNotification,
 	type FileThread,
 } from '#universal/file-collaboration.ts'
+import { useNow } from '../lib/use-now.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Button } from '../components/button.tsx'
@@ -121,6 +126,8 @@ function Avatar({ actor }: { actor: CollaborationActor }) {
 		</span>
 	)
 }
+// A mention starts a word, so the "@example" in jane@example.com is not one.
+const commentTokens = /((?<![\w.@-])@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g
 function CommentBody({ body }: { body: string }) {
 	return (
 		<div
@@ -131,7 +138,7 @@ function CommentBody({ body }: { body: string }) {
 				fontSize: 13,
 			}}
 		>
-			{body.split(/(@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g).map((part, index) =>
+			{body.split(commentTokens).map((part, index) =>
 				part.startsWith('@') ? (
 					<span
 						key={index}
@@ -330,6 +337,21 @@ function CommentComposer({
 			enabled: !!mention && candidates.length > 0,
 		},
 	)
+	// Escape in an edit ends the edit and leaves the panel open. The text stays
+	// in the draft, so opening the edit again continues it.
+	useHotkey(
+		'Escape',
+		(event) => {
+			event.preventDefault()
+			event.stopPropagation()
+			onCancel?.()
+		},
+		{
+			target: input,
+			ignoreInputs: false,
+			enabled: !!onCancel && !(mention && candidates.length > 0),
+		},
+	)
 	return (
 		<form
 			onSubmit={(event) => {
@@ -374,7 +396,9 @@ function CommentComposer({
 					value={value}
 					maxLength={8000}
 					onBlur={() => setMention(null)}
-					disabled={sending}
+					// Read-only, not disabled: a disabled field drops focus to the page
+					// and the keyboard loses the panel.
+					readOnly={sending}
 					rows={1}
 					onChange={(event) =>
 						change(event.target.value, event.target.selectionStart)
@@ -475,7 +499,14 @@ function CommentComposer({
 				>
 					@
 				</Button>
-				<span css={{ fontSize: 10, color: colors.textMuted }}>
+				<span
+					css={{
+						fontSize: 10,
+						color: colors.textMuted,
+						// A touch keyboard has no modifier key to press.
+						'@media (hover: none)': { display: 'none' },
+					}}
+				>
 					{formatForDisplay('Mod+Enter')}
 				</span>
 				<span css={{ flex: 1 }} />
@@ -642,6 +673,26 @@ export function FileComments({
 	const [notice, setNotice] = useState<{ id: string; name: string } | null>(
 		null,
 	)
+	// A resolve sent while offline is only queued, and the room may still
+	// refuse it. The notice waits until the discussion really is resolved.
+	const resolvedNotice =
+		notice &&
+		threads.some((thread) => thread.id === notice.id && thread.resolvedAt)
+			? notice
+			: null
+	const noticeRow = useRef<HTMLDivElement>(null)
+	const resolvedNoticeId = resolvedNotice?.id
+	useResourceLifetime(() => {
+		if (!resolvedNoticeId) return () => {}
+		// Long enough to read and reach Undo. It stays while Undo is in use.
+		const timer = setInterval(() => {
+			const row = noticeRow.current
+			if (row?.matches(':hover') || row?.contains(document.activeElement))
+				return
+			setNotice(null)
+		}, 8000)
+		return () => clearInterval(timer)
+	}, [resolvedNoticeId])
 	const [offset, setOffset] = useState(0)
 	const [loading, setLoading] = useState(false)
 	const [resolving, setResolving] = useState(false)
@@ -653,6 +704,8 @@ export function FileComments({
 	}>()
 	const pending = useRef(false)
 	const focusCreated = useRef<string | null>(null)
+	// Keeps "Now", "5m" and "2h" moving while the panel stays open.
+	useNow(30_000)
 	const selected = threads.find((thread) => thread.id === activeId)
 	const hasSelected = !!selected
 	useExternalInstanceSync(() => {
@@ -1036,8 +1089,9 @@ export function FileComments({
 					<CommentIcon kind="close" />
 				</Button>
 			</div>
-			{notice && (
+			{resolvedNotice && (
 				<div
+					ref={noticeRow}
 					role="status"
 					css={{
 						display: 'flex',
@@ -1048,13 +1102,15 @@ export function FileComments({
 						color: colors.textMuted,
 					}}
 				>
-					{notice.name}
+					{resolvedNotice.name}
 					<Button
 						variant="ghost"
 						size="xs"
 
 						onClick={() => {
-							const thread = threads.find((thread) => thread.id === notice.id)
+							const thread = threads.find(
+								(thread) => thread.id === resolvedNotice.id,
+							)
 							if (thread)
 								void execute({
 									kind: 'resolve',
@@ -1348,7 +1404,14 @@ export function FileComments({
 									)}
 								</div>
 							)}
-						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
+						<div
+							css={{
+								display: 'grid',
+								// A long link or unbroken word must not widen every row.
+								gridTemplateColumns: 'minmax(0, 1fr)',
+								gap: `calc(${spacing.xs} * 3 / 4)`,
+							}}
+						>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1436,6 +1499,7 @@ export function FileComments({
 												marginTop: spacing.xs,
 												lineHeight: 1.5,
 												overflow: 'hidden',
+												overflowWrap: 'anywhere',
 												display: '-webkit-box',
 												WebkitLineClamp: 2,
 												WebkitBoxOrient: 'vertical',
@@ -1560,6 +1624,24 @@ function ThreadComments({
 	const [clipboardError, setClipboardError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const lock = useRef(false)
+	const list = useRef<HTMLDivElement>(null)
+	const edited = useRef<string | null>(null)
+	useExternalInstanceSync(() => {
+		if (editing) {
+			edited.current = editing
+			return
+		}
+		const id = edited.current
+		edited.current = null
+		// Saving or cancelling removes the focused editor. Hand focus to the
+		// comment's menu so the keyboard keeps its place in the thread.
+		if (id && document.activeElement === document.body)
+			list.current
+				?.querySelector<HTMLElement>(
+					`[data-comment-id="${CSS.escape(id)}"] [aria-haspopup="menu"]`,
+				)
+				?.focus({ preventScroll: true })
+	}, [editing])
 	async function change(command: CommentCommand) {
 		if (lock.current) return false
 		lock.current = true
@@ -1616,7 +1698,7 @@ function ThreadComments({
 	}
 	return (
 		<ContextMenuSurface resolve={actions}>
-			<div>
+			<div ref={list}>
 				{[...comments]
 					.sort(
 						(a, b) =>
@@ -1652,7 +1734,10 @@ function ThreadComments({
 											display: 'flex',
 											gap: spacing.xs,
 											alignItems: 'center',
-											margin: `2px 0 ${spacing.sm}`,
+											// As tall as the avatar, so the name sits level with it
+											// whatever the height of the buttons (taller on touch).
+											height: 26,
+											marginBottom: spacing.sm,
 											fontSize: 11,
 										}}
 									>
@@ -1758,7 +1843,19 @@ function ThreadComments({
 						</article>
 					))}
 			</div>
-			{clipboardError && <p role="alert">{clipboardError}</p>}
+			{clipboardError && (
+				<p
+					role="alert"
+					css={{
+						margin: `0 ${spacing.md}`,
+						color: colors.danger,
+						fontSize: 12,
+						lineHeight: 1.5,
+					}}
+				>
+					{clipboardError}
+				</p>
+			)}
 		</ContextMenuSurface>
 	)
 }

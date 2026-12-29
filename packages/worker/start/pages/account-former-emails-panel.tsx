@@ -149,8 +149,10 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 							type="submit"
 							disabled={isSending || !releaseEmail.trim() || !releasePassword}
 							variant="secondary"
+							pending={isSending}
+							pendingLabel="Sending..."
 						>
-							{isSending ? 'Sending...' : 'Send release link'}
+							Send release link
 						</Button>
 					</div>
 					{releaseMessage ? (

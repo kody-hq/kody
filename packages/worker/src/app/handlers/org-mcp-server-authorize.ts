@@ -42,7 +42,7 @@ type ConsentContext = {
 	pending: McpServerPendingAuthorization | null
 }
 
-type ConsentRefusal =
+export type ConsentRefusal =
 	| { kind: 'signed-out' }
 	| { kind: 'not-found'; title: string }
 	| { kind: 'forbidden'; title: string }
@@ -53,6 +53,35 @@ export async function loadConsentContext(input: {
 	params: AuthorizeParams
 	user?: AuthenticatedAppUser
 }): Promise<ConsentContext | ConsentRefusal> {
+	const page = await loadMcpServerPageContext({
+		...input,
+		permission: 'integration:write',
+		forbiddenTitle: 'MCP server authorization unavailable',
+	})
+	if ('kind' in page) return page
+	const hub = createMcpClientHubClient({
+		env: input.env,
+		userId: page.user.request.org.id,
+		waitUntil,
+	})
+	const pending = await hub.readPendingAuthorization({
+		serverId: page.setting.id,
+	})
+	return { ...page, pending }
+}
+
+/**
+ * The signed-in member, their organization and the saved server behind an
+ * MCP server page, or why the page may not be shown.
+ */
+export async function loadMcpServerPageContext(input: {
+	env: Env
+	request: Request
+	params: AuthorizeParams
+	user?: AuthenticatedAppUser
+	permission: 'integration:write' | 'integration:use'
+	forbiddenTitle: string
+}): Promise<Omit<ConsentContext, 'pending'> | ConsentRefusal> {
 	const { env, request, params } = input
 	const authenticated =
 		input.user ??
@@ -95,23 +124,20 @@ export async function loadConsentContext(input: {
 	try {
 		await authorize(
 			{ env, request: user.request },
-			'integration:write',
+			input.permission,
 			setting
 				? credentialResource(orgId, setting)
 				: missingCredentialResource(orgId, params.serverId),
 		)
 	} catch (error) {
 		if (!(error instanceof AuthorizationError)) throw error
-		return { kind: 'forbidden', title: 'MCP server authorization unavailable' }
+		return { kind: 'forbidden', title: input.forbiddenTitle }
 	}
 	if (!setting) return { kind: 'not-found', title: 'MCP server not found' }
-	const hub = createMcpClientHubClient({ env, userId: ownerId, waitUntil })
-	const pending = await hub.readPendingAuthorization({ serverId: setting.id })
 	return {
 		user,
 		orgSlug: resolution.org.slug ?? params.orgSlug,
 		setting,
-		pending,
 	}
 }
 
@@ -155,6 +181,10 @@ async function buildConsentLoaderData(input: {
 			? {
 					authorizationServerHost: new URL(pending.authorizationUrl).host,
 					clientMode: pending.clientMode,
+					...(pending.oauthScopes ? { oauthScopes: pending.oauthScopes } : {}),
+					...(pending.allowedTools
+						? { allowedTools: pending.allowedTools }
+						: {}),
 					csrfToken: await createMcpServerAuthorizeConsentToken({
 						secret: env.COOKIE_SECRET,
 						binding: consentTokenBinding(context, pending),

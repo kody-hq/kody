@@ -1,7 +1,4 @@
-import {
-	ownerIdFromStored,
-	personIdFromStored,
-} from '@kody-internal/shared/owner-person-ids.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	Client,
 	type ClientCapabilities,
@@ -12,25 +9,12 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
-import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
 import { registerMcpEvents } from './register-mcp-events.ts'
 
 const mocks = vi.hoisted(() => ({
-	resolveCallerFeatureFlagEvaluations: vi.fn(),
-	recordMcpEventsClientsFlagExposure: vi.fn(),
 	listMcpEventSources: vi.fn(),
 	subscribeMcpEvent: vi.fn(),
 	unsubscribeMcpEvent: vi.fn(),
-}))
-
-vi.mock('#mcp/capabilities/access-control.ts', () => ({
-	resolveCallerFeatureFlagEvaluations: (...args: Array<unknown>) =>
-		mocks.resolveCallerFeatureFlagEvaluations(...args),
-}))
-
-vi.mock('#worker/feature-flags/mcp-events-clients-exposure.ts', () => ({
-	recordMcpEventsClientsFlagExposure: (...args: Array<unknown>) =>
-		mocks.recordMcpEventsClientsFlagExposure(...args),
 }))
 
 vi.mock('./subscribe.ts', async (importOriginal) => ({
@@ -79,13 +63,6 @@ const subscribeResultSchema = z.object({ id: z.string() }).loose()
 const eventsListResultSchema = z.object({
 	events: z.array(z.object({ name: z.string() }).loose()),
 })
-
-function evaluations(enabled: boolean) {
-	return {
-		'demo-indicator': { enabled: false, source: 'default' },
-		'mcp-events-extension': { enabled, source: 'default' },
-	} as Record<FeatureFlagKey, { enabled: boolean; source: 'default' }>
-}
 
 async function connectModernClient(input: {
 	clientCapabilities?: ClientCapabilities
@@ -182,8 +159,6 @@ async function expectMethodNotFound(promise: Promise<unknown>) {
 }
 
 afterEach(() => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockReset()
-	mocks.recordMcpEventsClientsFlagExposure.mockReset()
 	mocks.listMcpEventSources.mockReset()
 	mocks.subscribeMcpEvent.mockReset()
 	mocks.unsubscribeMcpEvent.mockReset()
@@ -213,8 +188,7 @@ function expectNothingAdvertised(connection: {
 	}
 }
 
-test('OAuth caller with the flag on and no client declaration gets events advertised, listed, and subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+test('OAuth caller without an experiment setup or client declaration gets events advertised, listed, and subscribable', async () => {
 	mocks.listMcpEventSources.mockResolvedValue(
 		new Map([
 			[
@@ -235,7 +209,6 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 	expect(connection.discoverCapabilities.at(-1)).toMatchObject({
 		events: {},
 	})
-	expect(mocks.recordMcpEventsClientsFlagExposure).not.toHaveBeenCalled()
 
 	await expect(connection.listEvents()).resolves.toEqual({
 		events: [discordMessageCreated],
@@ -244,12 +217,6 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 		env: expect.anything(),
 		callerContext,
 	})
-	expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledWith(
-		expect.objectContaining({
-			stableUserId: ownerIdFromStored('stable-user-1'),
-			evaluation: expect.objectContaining({ enabled: true }),
-		}),
-	)
 
 	await expect(connection.subscribe()).resolves.toMatchObject({
 		id: 'sub_fake',
@@ -261,7 +228,6 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 })
 
 test('events/list carries the optional Chat room filter and payload schema over MCP', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
 	const definition = {
 		name: 'chat.mention',
 		description: 'A participant mentioned you.',
@@ -285,7 +251,7 @@ test('events/list carries the optional Chat room filter and payload schema over 
 	})
 })
 
-test('events/list evaluates the flag in the requested workspace', async () => {
+test('events/list resolves the requested workspace and ignores a stale off override', async () => {
 	const { db, sqlite, userId } = await createOpenApiTestHarness()
 	sqlite.exec(`
 		INSERT INTO orgs (id, slug, created_at, updated_at)
@@ -297,10 +263,10 @@ test('events/list evaluates the flag in the requested workspace', async () => {
 		VALUES ('events-team', ?, 'member', CURRENT_TIMESTAMP)
 	`)
 		.run(userId)
-	mocks.resolveCallerFeatureFlagEvaluations.mockImplementation(
-		async (_env, caller: typeof callerContext) =>
-			evaluations(caller.request?.org.slug === 'events-team'),
-	)
+	sqlite
+		.prepare(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+			SELECT 'mcp-events-extension', id, 0 FROM users WHERE stable_user_id = ?`)
+		.run(userId)
 	mocks.listMcpEventSources.mockResolvedValue(new Map())
 	await using connection = await connectModernClient({
 		db,
@@ -311,18 +277,26 @@ test('events/list evaluates the flag in the requested workspace', async () => {
 			orgRouting: { mode: 'all' },
 		}),
 	})
-	expect(connection.discoverCapabilities.at(-1)).not.toHaveProperty('events')
+	expect(connection.discoverCapabilities.at(-1)).toMatchObject({ events: {} })
 	await expect(connection.listEvents('events-team')).resolves.toEqual({
 		events: [],
 	})
-	await expectMethodNotFound(connection.listEvents('api-user'))
-	expect(mocks.listMcpEventSources).toHaveBeenCalledTimes(1)
+	expect(mocks.listMcpEventSources).toHaveBeenCalledWith({
+		env: expect.anything(),
+		callerContext: expect.objectContaining({
+			request: expect.objectContaining({
+				org: expect.objectContaining({ slug: 'events-team' }),
+			}),
+		}),
+	})
+	await expect(connection.listEvents('api-user')).resolves.toEqual({
+		events: [],
+	})
+	expect(mocks.listMcpEventSources).toHaveBeenCalledTimes(2)
 })
 
-test('events/subscribe as the first events call records exposure before subscribing', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+test('events/subscribe works as the first events call', async () => {
 	mocks.subscribeMcpEvent.mockImplementation(async () => {
-		expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
 		return {
 			id: 'sub_fake',
 			refreshBefore: null,
@@ -339,10 +313,8 @@ test('events/subscribe as the first events call records exposure before subscrib
 	expect(mocks.listMcpEventSources).not.toHaveBeenCalled()
 })
 
-test('events/unsubscribe as the first events call records exposure before unsubscribing', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+test('events/unsubscribe works as the first events call', async () => {
 	mocks.unsubscribeMcpEvent.mockImplementation(async () => {
-		expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
 		return {}
 	})
 	await using connection = await connectModernClient({})
@@ -354,7 +326,6 @@ test('events/unsubscribe as the first events call records exposure before unsubs
 })
 
 test('a client that still declares events support keeps working', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
 	mocks.listMcpEventSources.mockResolvedValue(new Map())
 	await using connection = await connectModernClient({
 		clientCapabilities: legacyEventsDeclaration,
@@ -366,50 +337,12 @@ test('a client that still declares events support keeps working', async () => {
 	await expect(connection.listEvents()).resolves.toEqual({ events: [] })
 })
 
-test('flag off: nothing advertised, listed, or subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(
-		evaluations(false),
-	)
-	await using connection = await connectModernClient({})
-
-	expectNothingAdvertised(connection)
-	await expectMethodNotFound(connection.listEvents())
-	await expectMethodNotFound(connection.subscribe())
-	expect(mocks.listMcpEventSources).not.toHaveBeenCalled()
-	expect(mocks.subscribeMcpEvent).not.toHaveBeenCalled()
-	expect(mocks.recordMcpEventsClientsFlagExposure).not.toHaveBeenCalled()
-})
-
-test('flag off ignores a client events declaration', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(
-		evaluations(false),
-	)
-	await using connection = await connectModernClient({
-		clientCapabilities: legacyEventsDeclaration,
-	})
-
-	expectNothingAdvertised(connection)
-	await expectMethodNotFound(connection.listEvents())
-	expect(mocks.listMcpEventSources).not.toHaveBeenCalled()
-})
-
-test('flag evaluation failure fails closed', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(null)
-	await using connection = await connectModernClient({})
-
-	expectNothingAdvertised(connection)
-	await expectMethodNotFound(connection.listEvents())
-	await expectMethodNotFound(connection.subscribe())
-	expect(mocks.recordMcpEventsClientsFlagExposure).not.toHaveBeenCalled()
-})
-
-test('non-OAuth caller with the flag on: nothing advertised, listed, or subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+test('non-OAuth caller: nothing advertised, listed, or subscribable', async () => {
 	await using connection = await connectModernClient({ oauthClientId: null })
 
 	expectNothingAdvertised(connection)
 	await expectMethodNotFound(connection.listEvents())
 	await expectMethodNotFound(connection.subscribe())
-	expect(mocks.resolveCallerFeatureFlagEvaluations).not.toHaveBeenCalled()
+	await expectMethodNotFound(connection.unsubscribe())
 	expect(mocks.subscribeMcpEvent).not.toHaveBeenCalled()
 })

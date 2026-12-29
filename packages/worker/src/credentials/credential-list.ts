@@ -40,6 +40,7 @@ import {
 } from './credential-fields.ts'
 import { isCredentialPlacementOrigin } from './placement-origin.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
+import { readWithOrgGrantsSettled } from './temporary-grants.ts'
 
 function readPlacementOriginView(
 	value: string | null | undefined,
@@ -236,6 +237,7 @@ async function loadSecretRows(input: {
 
 type IntegrationRow = {
 	id: string
+	platform_app_slug: string | null
 	name: string
 	provider: string | null
 	description: string
@@ -261,7 +263,7 @@ async function loadIntegrationRows(input: {
 	const rows = await queryByIds('i.id', input.ids, 2, async (filter) => {
 		const result = await input.db
 			.prepare(
-				`SELECT i.id, i.name, COALESCE(i.provider, p.provider, a.provider) AS provider,
+				`SELECT i.id, i.name, i.platform_app_slug, COALESCE(i.provider, p.provider, a.provider) AS provider,
 				i.description, i.required_hosts_json,
 				p.required_hosts_json AS app_hosts_json,
 				CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
@@ -289,6 +291,9 @@ async function loadIntegrationRows(input: {
 			family: 'integration',
 			id: row.id,
 			kind: 'oauth',
+			...(row.platform_app_slug
+				? { platformAppSlug: row.platform_app_slug }
+				: {}),
 			name: row.name,
 			provider: row.provider,
 			description: row.description,
@@ -388,11 +393,15 @@ async function loadOwnerRows(input: {
 	runOrgId?: string
 }) {
 	if (input.ids?.length === 0) return []
-	const groups = await Promise.all([
-		loadSecretRows(input),
-		loadIntegrationRows(input),
-		loadMcpRows(input),
-	])
+	// These reads skip the secret and connection repos, so they must not
+	// return an expired temporary item.
+	const groups = await readWithOrgGrantsSettled(input.db, input.ownerId, () =>
+		Promise.all([
+			loadSecretRows(input),
+			loadIntegrationRows(input),
+			loadMcpRows(input),
+		]),
+	)
 	return groups.flat()
 }
 

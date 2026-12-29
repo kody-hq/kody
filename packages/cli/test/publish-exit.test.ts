@@ -300,3 +300,199 @@ test('kody package publish exits 1 and writes the refusal message to stderr', as
 	assert.match(held.stdout, /"status": "held_for_approval"/)
 	assert.match(held.stdout, /"serving_commit": "aaa"/)
 })
+
+test('kody package publish --build context --json handles post-promotion 503 when commit is live, pre-promotion 503, and idempotent retry', async () => {
+	const intendedCommit = '1'.repeat(40)
+	const previousCommit = '0'.repeat(40)
+
+	async function runContextPublish(scenario: {
+		dispatchStatus?: number
+		runStatus?: string
+		runResult?: unknown
+		runLastError?: string
+		liveCommits?: { published_commit: string; serving_commit: string }
+		args?: Array<string>
+	}) {
+		clearOpenApiRouteCache()
+		const previousFetch = globalThis.fetch
+		globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+			const url = new URL(String(input))
+			const json = (payload: unknown, status = 200) =>
+				new Response(JSON.stringify(payload), {
+					status,
+					headers: {
+						'content-type': 'application/json',
+						...(status === 503 ? { 'x-request-id': 'a70cce41190f55b5' } : {}),
+					},
+				})
+			if (url.pathname === '/openapi.json') {
+				return json({
+					paths: {
+						'/v1/packages/{package_id}/publish-builds': {
+							post: { operationId: 'packagePublishBuildCreate' },
+						},
+						'/v1/packages/{package_id}/external-push': {
+							post: { operationId: 'packagePublishExternalPush' },
+						},
+						'/v1/packages/runs/{workflow_id}': {
+							get: { operationId: 'packageRunResult' },
+						},
+						'/v1/packages/{package_id}': {
+							get: { operationId: 'packageGet' },
+						},
+					},
+				})
+			}
+			if (url.pathname === '/v1/packages/pkg-1/publish-builds') {
+				return json({
+					build_id: 'build-1',
+					package_id: 'pkg-1',
+					commit: intendedCommit,
+					upload_path: '/v1/publish-builds/build-1/upload',
+					context_name: 'dev',
+				})
+			}
+			if (url.pathname === '/v1/packages/pkg-1/external-push') {
+				if (scenario.dispatchStatus === 503) {
+					return json(
+						{
+							error: {
+								code: 'internal_error',
+								message:
+									'Kody storage was briefly unavailable. Retry in a few seconds.',
+							},
+						},
+						503,
+					)
+				}
+				return json({ status: 'dispatched', workflow_id: 'wf-ctx' })
+			}
+			if (url.pathname === '/v1/packages/runs/wf-ctx') {
+				return json({
+					...(scenario.runResult === null || scenario.runResult === undefined
+						? { available: false, kind: null, result: null }
+						: {
+								available: true,
+								kind: 'packagePublishExternalPush',
+								result: scenario.runResult,
+							}),
+					status: scenario.runStatus ?? 'complete',
+					last_error: scenario.runLastError ?? null,
+					progress: {
+						phase: 'rebuild',
+						message: 'Rebuilding published artifacts and indexing dependents.',
+					},
+				})
+			}
+			if (url.pathname === '/v1/packages/pkg-1') {
+				return json({
+					package_id: 'pkg-1',
+					published_commit:
+						scenario.liveCommits?.published_commit ?? previousCommit,
+					serving_commit:
+						scenario.liveCommits?.serving_commit ?? previousCommit,
+				})
+			}
+			throw new Error(`Unexpected URL: ${url.pathname}`)
+		}) as typeof fetch
+
+		let stdout = ''
+		let stderr = ''
+		try {
+			const code = await runCli(
+				scenario.args ?? [
+					'package',
+					'publish',
+					'--params',
+					'{"package_id":"pkg-1"}',
+					'--build',
+					'context',
+					'--json',
+					'--token',
+					'kody_at_test',
+					'--api-url',
+					'https://api.kody.codes',
+				],
+				{
+					stdout: (text) => {
+						stdout += text
+					},
+					stderr: (text) => {
+						stderr += text
+					},
+				},
+			)
+			return { code, stdout, stderr }
+		} finally {
+			globalThis.fetch = previousFetch
+			clearOpenApiRouteCache()
+		}
+	}
+
+	// 1. 503 after promotion with the intended commit already live in packageGet -> exit 0, machine-readable JSON, no retry advice.
+	const postPromo = await runContextPublish({
+		runStatus: 'errored',
+		runResult: null,
+		runLastError:
+			'Kody storage was briefly unavailable. Retry in a few seconds.',
+		liveCommits: {
+			published_commit: intendedCommit,
+			serving_commit: intendedCommit,
+		},
+	})
+	assert.equal(postPromo.code, 0)
+	const postPromoJson = JSON.parse(postPromo.stdout) as Record<string, unknown>
+	assert.equal(postPromoJson.status, 'published')
+	assert.equal(postPromoJson.partial_follow_up, true)
+	assert.equal(postPromoJson.published_commit, intendedCommit)
+	assert.equal(postPromoJson.serving_commit, intendedCommit)
+	assert.equal(postPromoJson.workflow_id, 'wf-ctx')
+	assert.match(String(postPromoJson.message), /published and serving/)
+	assert.match(String(postPromoJson.message), /No retry is needed/)
+	assert.match(postPromo.stderr, /Notice:.*published and serving/)
+
+	// 2a. 503 before promotion (dispatch fails) -> real failure, exit 1, --json error payload.
+	const prePromoDispatch = await runContextPublish({ dispatchStatus: 503 })
+	assert.equal(prePromoDispatch.code, 1)
+	const prePromoDispatchJson = JSON.parse(prePromoDispatch.stdout) as Record<
+		string,
+		unknown
+	>
+	assert.equal(prePromoDispatchJson.error, true)
+	assert.equal(prePromoDispatchJson.status, 503)
+
+	// 2b. 503 before promotion (workflow errored while packageGet still shows old commit) -> real failure, exit 1.
+	const prePromoRun = await runContextPublish({
+		runStatus: 'errored',
+		runResult: null,
+		runLastError:
+			'Kody storage was briefly unavailable. Retry in a few seconds.',
+		liveCommits: {
+			published_commit: previousCommit,
+			serving_commit: previousCommit,
+		},
+	})
+	assert.equal(prePromoRun.code, 1)
+	const prePromoRunJson = JSON.parse(prePromoRun.stdout) as Record<
+		string,
+		unknown
+	>
+	assert.equal(prePromoRunJson.status, 'failed')
+
+	// 3. Idempotent retry after an uncertain result -> server returns already_published, exit 0, valid --json.
+	const idempotentRetry = await runContextPublish({
+		runStatus: 'complete',
+		runResult: {
+			status: 'already_published',
+			published_commit: intendedCommit,
+			artifacts_rebuilt: false,
+		},
+	})
+	assert.equal(idempotentRetry.code, 0)
+	const retryJson = JSON.parse(idempotentRetry.stdout) as Record<
+		string,
+		unknown
+	>
+	assert.equal(retryJson.status, 'already_published')
+	assert.equal(retryJson.published_commit, intendedCommit)
+})

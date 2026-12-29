@@ -778,6 +778,7 @@ test('integrations API sets usage, returns approval payload, and grants a packag
 			name: 'google',
 			usageMode: 'packages',
 			allowedPackageIds: ['pkg-mail'],
+			temporary: null,
 		}),
 	)
 	expect(usageResponse.data).toEqual({

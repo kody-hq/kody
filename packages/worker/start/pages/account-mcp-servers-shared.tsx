@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { recordCellClamp } from './record-table.tsx'
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -61,36 +62,9 @@ export function renderNamedServer(input: {
 	)
 }
 
-export type McpServerListItem = {
-	id: string
-	name: string
-	url: string
-	enabled: boolean
-	state: string
-	connected: boolean
-	toolCount: number
-	authUrl: string | null
-	error: string | null
-	hasRefreshToken: boolean
-	tools: Array<string>
-	createdAt: string
-	updatedAt: string
-	autoLogoPath: string | null
-	catalogLogoPath: string | null
-	usageMode: 'any' | 'packages'
-	allowedPackageIds: Array<string>
-	oauthClientId: string | null
-}
+export type McpServerListItem = AccountMcpServersLoaderData['servers'][number]
 
-export type AccountMcpServersPayload = {
-	ok: true
-	email: string
-	username: string
-	oauthClientOrigin: string
-	oauthCallbackUrl: string
-	oauthClientMetadataUrl: string | null
-	servers: Array<McpServerListItem>
-	savedPackages: Array<{ id: string; kodyId: string }>
+export type AccountMcpServersPayload = AccountMcpServersLoaderData & {
 	selectedServerId?: string
 }
 
@@ -99,15 +73,6 @@ export type MessageTone = 'info' | 'error'
 export type McpServerUsageDraft = {
 	usageMode: 'any' | 'packages'
 	allowedPackageIds: Array<string>
-}
-
-/** The add-server form's starting `name` and `url`, from a credential creation link. */
-export function readAddServerPrefill(href: string) {
-	const params = new URL(href, 'http://localhost').searchParams
-	return {
-		name: params.get('name')?.trim() ?? '',
-		url: params.get('url')?.trim() ?? '',
-	}
 }
 
 export function filterServers(
@@ -125,6 +90,15 @@ export function filterServers(
 	)
 }
 
+/** Discovery can finish before sign-in fails. A known count does not imply access. */
+export function discoveredToolCount(
+	server: Pick<McpServerListItem, 'connected' | 'state' | 'toolCount'>,
+) {
+	return server.connected || server.state === 'authorization_failed'
+		? server.toolCount
+		: null
+}
+
 export function stateLabel(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {
@@ -137,6 +111,8 @@ export function stateLabel(
 			return 'Status unknown'
 		case 'ready':
 			return 'Connected'
+		case 'authorization_failed':
+			return 'Sign-in blocked'
 		case 'authenticating':
 			return 'Authorization required'
 		case 'connecting':
@@ -155,7 +131,11 @@ export function stateColor(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {
 	if (!server.enabled) return colors.textMuted
-	if (isIncompleteToolDiscovery(server) || server.state === 'failed') {
+	if (
+		isIncompleteToolDiscovery(server) ||
+		server.state === 'failed' ||
+		server.state === 'authorization_failed'
+	) {
 		return colors.error
 	}
 	switch (server.state) {

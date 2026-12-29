@@ -1,5 +1,4 @@
 import { refreshContextNotices, refreshOpenShellNotice } from './box-notices.ts'
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import {
 	ecpSignatureHeader,
 	ed25519JwkThumbprint,
@@ -13,7 +12,6 @@ import {
 	ecpDefaultGrant,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { isExecutionContextsEnabledFor } from './flag.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
@@ -72,14 +70,6 @@ export function isExecutionContextKeyRoute(method: string, pathname: string) {
 		pathname === `${executionContextsBasePath}/login` ||
 		pathname === `${executionContextsBasePath}/server-keys`
 	)
-}
-
-function featureDisabled() {
-	return new ApiError({
-		status: 403,
-		code: 'feature_disabled',
-		message: experimentOffMessage('execution-contexts'),
-	})
 }
 
 function json(body: unknown, init: ResponseInit = {}) {
@@ -308,11 +298,6 @@ export async function handleExecutionContextKeyRoute(input: {
 	const caller = api.callerContext.request
 	if (!caller?.actor) throw signatureError('person_required', 403)
 	const userId = caller.actor.userId
-	if (
-		!(await isExecutionContextsEnabledFor(env.APP_DB, userId, caller.org.id))
-	) {
-		throw featureDisabled()
-	}
 	if (path === `${executionContextsBasePath}/login`) {
 		if (request.method !== 'POST') throw methodNotAllowed('POST')
 		return json(await recordLoginFromMachine({ request, url, env, caller }))

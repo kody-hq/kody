@@ -14,6 +14,7 @@ import { PublishedCredentialNeedsMissingError } from '#worker/credentials/creden
 import {
 	consoleError,
 	consoleWarn,
+	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
@@ -1452,6 +1453,7 @@ test.each([
 	'D1 overload during host setup returns a retryable 503 for $method',
 	async ({ method, restPath, accept }) => {
 		seedFixture()
+		silenceExpectedConsoleWarns([/"event":"runtime_storage_unavailable"/])
 		mockModule.buildPackageAppWorker.mockRejectedValueOnce(
 			new Error(d1OverloadMessage),
 		)
@@ -1476,6 +1478,7 @@ test.each([
 
 test('D1 overload during realtime connect returns a retryable 503', async () => {
 	seedFixture()
+	silenceExpectedConsoleWarns([/"event":"runtime_storage_unavailable"/])
 	mockModule.packageRealtimeConnect.mockRejectedValueOnce(
 		new Error(d1OverloadMessage),
 	)

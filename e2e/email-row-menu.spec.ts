@@ -163,6 +163,7 @@ test('inbox rows can be triaged from the keyboard alone', async ({
 	// The menu opens on the focused row, and its row stays current afterwards.
 	await page.keyboard.press('.')
 	await expect(menu).toBeVisible()
+	await expect(menu).toBeFocused()
 	await page.keyboard.press('Escape')
 	await expect(menu).toBeHidden()
 	await expect(
@@ -210,5 +211,15 @@ test('inbox rows can be triaged from the keyboard alone', async ({
 	// Enter opens the focused row.
 	await links.nth(0).focus()
 	await page.keyboard.press('Enter')
-	await expect(links.nth(0)).toHaveAttribute('aria-expanded', 'true')
+	await expect(table).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { level: 1, name: /Oldest|Newest/ }),
+	).toBeVisible()
+	await expect(page.getByRole('region', { name: 'Message body' })).toHaveText(
+		'Hello.',
+	)
+	await expect(page.getByRole('tablist', { name: 'Email body' })).toHaveCount(0)
+	await page.getByRole('link', { name: 'Back to email inbox' }).click()
+	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
+	await expect(links.nth(0)).toBeFocused()
 })

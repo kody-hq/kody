@@ -18,9 +18,11 @@ test('orphan-thread retention respects its deadline and one bounded batch', asyn
 			id, subject_normalized, last_message_at, created_at, updated_at
 		)
 		SELECT printf('bounded-orphan-%02d', value), 'orphan',
-			CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+			?1, ?1, ?1
 		FROM sequence`,
-	).run()
+	)
+		.bind(new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString())
+		.run()
 	const expired = await pruneSystemEmailRetention({
 		db: env.APP_DB,
 		blobs: env.EMAIL_BLOBS,

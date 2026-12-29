@@ -22,8 +22,10 @@ review open errors and recommend whether to ignore, resolve, or fix them.
 The MCP **`runs`** domain reads and triages the same data:
 
 - **`runSummary`** - “is anything broken?” open-error totals (plus ignored /
-  resolved counts) and per-surface breakdown
-- **`runList`** - filtered history (by surface, status, job, package, time,
+  resolved counts) and per-surface breakdown. Optional `since` accepts an ISO
+  8601 timestamp with timezone (for example `2026-07-01T00:00:00.000Z`).
+- **`runList`** - filtered history (by surface, status, job, package, `since`
+  ISO 8601 timestamp with timezone such as `2026-07-01T00:00:00.000Z`,
   `error_triage`, and optional `started_by` person id; defaults to **open**,
   hiding ignored/resolved). Pass `status` `success` (or omit `status` with
   `error_triage` `all`) to inspect what ran. Each run includes `started_by`
@@ -41,6 +43,11 @@ When a scheduled job later succeeds, Kody automatically marks earlier **open**
 errors for that same `job_id` resolved. Their execution status remains `error`,
 their error details and logs remain inspectable, and errors you explicitly
 ignored are not overwritten.
+
+A run that uses an execution context also keeps a child record. Lists and error
+counts in Activity, Overview, Waiting, `runList`, and `runSummary` count that
+fire once, and the automatic resolve covers the child record too. Open the child
+with `runGet` if you have its id.
 
 Search for “runs”, “failures”, “ignore this error”, or “why did my job stop
 working” if your host does not surface those names yet.

@@ -125,7 +125,9 @@ The package page tabs are **Repo** (details), **Files**, and **Settings**
 `master`), a SHA, or another branch. `HEAD` and leftover `/files` URLs 301 to
 `/tree/{defaultBranch}` (`main` when lookup misses). Private packages use the
 same tree URL; unauthenticated visitors get 404. Owner settings are
-`/@handle/:name/settings`. The package home (Repo tab) renders the README.
+`/@handle/:name/settings`. The Repo tab renders the README when there is one.
+Otherwise it shows “This package has no README yet.” For a repository without a
+package, the empty state says “This repository has no README yet.”
 
 The catalog defaults to **Best**. **Newest** orders by last community publish.
 **Featured** is editorial placement only — not a safety badge. There is no
@@ -287,16 +289,20 @@ names the current stage.
 
 ### Choosing an org
 
-With only your personal workspace to fork into, **Fork** forks straight into it.
-When you can create packages in more than one org, **Fork** opens a **Fork
-into** dialog instead: it lists only orgs where you hold `package:create`,
-defaults to your personal workspace, and forks when you confirm (Escape or
-**Cancel** closes it). The org rides in the page URL as `?org=<slug>` (personal
-drops it), so the **Installed**, **Forked**, **Fork outdated**, and **Fork
-ahead** badges and the open-fork link show that org; a fork into another org
-switches the URL to it. `/community` shows a **Fork into** picker and keeps
-`?org=` on catalog card, category, and sort links. Each org's **Repositories**
-page has a **Fork a community package** button that opens
+If a link names a workspace you can’t fork into with your current account,
+**Fork** asks you to confirm another destination, even if only one is available.
+You can also cancel and switch accounts.
+
+Otherwise, with only your personal workspace available, **Fork** forks straight
+into it. When you can create packages in more than one org, **Fork** opens a
+**Fork into** dialog instead: it lists only orgs where you hold
+`package:create`, defaults to your personal workspace, and forks when you
+confirm (Escape or **Cancel** closes it). The org rides in the page URL as
+`?org=<slug>` (personal drops it), so the **Installed**, **Forked**, **Fork
+outdated**, and **Fork ahead** badges and the open-fork link show that org; a
+fork into another org switches the URL to it. `/community` shows a **Fork into**
+picker and keeps `?org=` on catalog card, category, and sort links. Each org's
+**Repositories** page has a **Fork a community package** button that opens
 `/community?org=<slug>` with that org preselected.
 
 The install endpoint takes the same choice as an optional body field:

@@ -160,17 +160,125 @@ const full = [...linux, 'host_commands_macos', 'cli_windows']
 test.each(['', 'custom-linux'])(
 	'the tested-tree stamp tracks the suite runner with CI_RUNNER=%s',
 	(CI_RUNNER) => {
-		const context = { vars: { CI_RUNNER } }
+		const context = { vars: { CI_RUNNER }, github: { event_name: 'push' } }
 		const runner = evaluate(env.VALIDATE_RUNNER!, context)
 		expect(runner).toBe(CI_RUNNER || 'ubuntu-24.04')
 		for (const id of [...linux, 'workers_retry', 'deploy_rehearsal']) {
-			expect(evaluate(jobs[id]!['runs-on'], context), id).toBe(runner)
+			expect(evaluate(jobs[id]!['runs-on'], context)).toBe(runner)
 		}
 		for (const id of ['tested_tree', 'e2e_report', 'validate']) {
-			expect(jobs[id]!['runs-on'], id).toBe('ubuntu-24.04')
+			expect(jobs[id]!['runs-on']).toBe('ubuntu-24.04')
 		}
 	},
 )
+
+test('manual and emergency cold runs disable both caches and any trusted tree shortcut', () => {
+	const secrets = {
+		NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN: 'reader',
+		NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'writer',
+	}
+	const fork = (value: boolean, full_name = 'kody-hq/kody') => ({
+		event_name: 'pull_request',
+		repository: 'kody-hq/kody',
+		event: { pull_request: { head: { repo: { fork: value, full_name } } } },
+	})
+	for (const [github, expected] of [
+		[{ event_name: 'push', ref: 'refs/heads/main' }, 'writer'],
+		[fork(false), 'writer'],
+		[fork(true), 'reader'],
+		[fork(false, 'different/owner'), 'reader'],
+		[
+			{
+				event_name: 'pull_request',
+				repository: 'kody-hq/kody',
+				event: { pull_request: { head: { repo: null } } },
+			},
+			'reader',
+		],
+		[{ event_name: 'merge_group' }, 'reader'],
+	] as const) {
+		const normal = { github, vars: {}, inputs: {}, secrets }
+		const token = env.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN!
+		expect(evaluate(token, normal)).toBe(expected)
+		if (expected === 'reader')
+			expect(
+				evaluate(token, {
+					...normal,
+					secrets: { ...secrets, NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN: '' },
+				}),
+			).toBe('')
+		for (const override of [
+			{ vars: { VALIDATE_NO_CACHE: 'true' } },
+			{ inputs: { no_cache: true } },
+		]) {
+			const context = { ...normal, ...override }
+			expect(evaluate(env.VALIDATE_NO_CACHE!, context)).toBe('true')
+			expect(evaluate(env.NX_SKIP_NX_CACHE!, context)).toBe('true')
+			expect(evaluate(token, context)).toBe('')
+			const lookup = jobs.tested_tree!.steps.filter((step) =>
+				step.run?.includes('tested-tree.ts lookup'),
+			)
+			expect(lookup).toHaveLength(2)
+			for (const step of lookup)
+				expect(
+					evaluate(step.if!, { github, env: { VALIDATE_NO_CACHE: 'true' } }),
+				).toBe(false)
+		}
+	}
+})
+
+test('cold runs still publish the PR evidence required to reserve a merge', () => {
+	const repository = 'kody-hq/kody'
+	const context = {
+		github: {
+			event_name: 'pull_request',
+			repository,
+			event: { pull_request: { head: { repo: { full_name: repository } } } },
+		},
+		env: { VALIDATE_NO_CACHE: 'true' },
+		vars: { VALIDATE_NO_CACHE: 'true' },
+		steps: {
+			passed: { outcome: 'success' },
+			worker_bundles: { outcome: 'success' },
+		},
+		needs: { static: { outputs: { skew_checked_base: 'true' } } },
+	}
+	const archive = jobs.static!.steps.find((step) =>
+		String(step.with?.name).startsWith('worker-release-'),
+	)
+	const stamp = jobs.validate!.steps.find(
+		(step) => step.run === 'node tools/ci/tested-tree.ts stamp',
+	)
+	expect(evaluate(archive!.if!, context)).toBe(true)
+	expect(evaluate(stamp!.if!, context)).toBe(true)
+	context.needs.static.outputs.skew_checked_base = 'false'
+	expect(evaluate(stamp!.if!, context)).toBe(false)
+})
+
+test('the validation pool never receives forks, queued trees or deploy credentials', () => {
+	const vars = { VALIDATE_RUNNER: 'validation', CI_RUNNER: 'deploy' }
+	const pr = (fork: boolean, full_name = 'kody-hq/kody') => ({
+		vars,
+		github: {
+			event_name: 'pull_request',
+			repository: 'kody-hq/kody',
+			event: { pull_request: { head: { repo: { fork, full_name } } } },
+		},
+	})
+	expect(evaluate(env.VALIDATE_RUNNER!, pr(false))).toBe('validation')
+	expect(evaluate(env.VALIDATE_RUNNER!, pr(false, 'different/owner'))).toBe(
+		'ubuntu-24.04',
+	)
+	expect(evaluate(env.VALIDATE_RUNNER!, pr(true))).toBe('ubuntu-24.04')
+	expect(
+		evaluate(env.VALIDATE_RUNNER!, {
+			vars,
+			github: { event_name: 'merge_group' },
+		}),
+	).toBe('ubuntu-24.04')
+	expect(evaluate(jobs.deploy_rehearsal!['runs-on'], pr(false))).toBe('deploy')
+	expect(jobs.validate!['runs-on']).toBe('ubuntu-24.04')
+})
 
 test('Validate and Desktop binaries fit together on GitHub Free for a native PR', () => {
 	// Both workflows fan out after one planning job. The rehearsal, retries
@@ -255,6 +363,15 @@ test('PR skew and migration checks use the base of the checked-out merge tree', 
 	)
 	for (const event_name of ['pull_request', 'merge_group'])
 		expect(evaluate(contract!.if!, { github: { event_name } })).toBe(true)
+})
+
+test('Playwright merges cached and fresh reports against the same test directory', () => {
+	const merge = jobs.e2e_report!.steps.find((step) =>
+		step.run?.includes('playwright merge-reports'),
+	)
+	expect(merge?.run).toMatch(
+		/playwright merge-reports .*--config (?:\.\/)?playwright\.config\.ts\b/,
+	)
 })
 
 test('every verification job reaches the required gate and a failed job blocks it', () => {
@@ -401,6 +518,26 @@ test('Nightly can start every nested job even when its condition will be false',
 	}
 })
 
+test.each([
+	['deploy', 'candidate_probe'],
+	['validate', 'rehearse'],
+	['worker-release-rehearsal', 'Exercise the candidate-only release path'],
+])(
+	'only the real candidate step in %s emits release metrics',
+	(file, expected) => {
+		const config = workflow(file)
+		expect(config.env?.KODY_RELEASE_TIMING).toBeUndefined()
+		const timed = []
+		for (const job of Object.values(config.jobs)) {
+			expect(job.env?.KODY_RELEASE_TIMING).toBeUndefined()
+			for (const step of job.steps ?? [])
+				if (step.env?.KODY_RELEASE_TIMING === '1')
+					timed.push(step.id ?? step.name)
+		}
+		expect(timed).toEqual([expected])
+	},
+)
+
 test('only a trusted PR can use the rehearsal write permission', () => {
 	const repository = 'kody-hq/kody'
 	const rehearsal = jobs.deploy_rehearsal!
@@ -505,6 +642,33 @@ test('Nightly freezes on a failed gate or Windows Arm suite', () => {
 			},
 		}),
 	)
+})
+
+test('manual Deploy builds the CLI before lookup even after a cached install', () => {
+	const steps = workflow('deploy').jobs.deploy!.steps
+	const install = steps.findIndex(
+		(s) => s.uses === './.github/actions/pnpm-install',
+	)
+	const build = steps.findIndex((s) =>
+		s.run?.includes('pnpm --filter @kodycodes/cli run build'),
+	)
+	const lookup = steps.findIndex((s) =>
+		s.run?.includes('node packages/cli/dist/bin.js'),
+	)
+	expect(install).toBeGreaterThanOrEqual(0)
+	expect(build).toBeGreaterThan(install)
+	expect(build).toBeLessThan(lookup)
+	expect(steps[build]!.run).toContain('if [[ ! -f packages/cli/dist/bin.js ]]')
+	const needsCli = (event: string, id: string, deploy = 'true') =>
+		evaluate(steps[build]!.if!, {
+			github: { event_name: event },
+			steps: { sha_guard: { outputs: { should_deploy: deploy } } },
+			inputs: { validate_run_id: id },
+		})
+	expect(needsCli('workflow_dispatch', '')).toBe(true)
+	expect(needsCli('workflow_dispatch', '123')).toBe(false)
+	expect(needsCli('workflow_dispatch', '', 'false')).toBe(false)
+	expect(needsCli('workflow_run', '')).toBe(false)
 })
 
 test('only same-repo PRs can stamp a tree and deploy rechecks the freeze before the release', () => {

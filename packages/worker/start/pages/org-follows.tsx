@@ -1,5 +1,10 @@
 /** @jsxImportSource @emotion/react */
-import { nativeDisclosureCss } from '#universal/styles/style-primitives.ts'
+import {
+	RecordBackLink,
+	recordHref,
+	useReturnToList,
+} from './record-navigation.tsx'
+import { recordBodyCss } from './record-table.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -30,6 +35,7 @@ import { routes } from '#universal/routes.ts'
 
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	typography,
@@ -52,7 +58,7 @@ import {
 	FollowUnhandledNotice,
 } from '../components/follow-recent-updates.tsx'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -69,6 +75,12 @@ export function OrgFollowsPage({
 	currentHref: string
 }) {
 	const client = useQueryClient()
+	const selectedId = new URL(
+		currentHref,
+		'https://kody.local',
+	).searchParams.get('follow')
+	const listHref = recordHref(currentHref, 'follow', null)
+	const returnToList = useReturnToList()
 	const { actorKey } = useMatchedPageScope()
 	const captureSubmitter = useSubmitterScope()
 	const [message, setMessage] = useState<{
@@ -104,7 +116,7 @@ export function OrgFollowsPage({
 	const busy = useIsMutating(mutationFilter) > 0
 	const warnings = useQuery({
 		...orgFollowWarningsQuery(actorKey, data.orgSlug),
-		enabled: data.follows.length > 0,
+		enabled: selectedId === null && data.follows.length > 0,
 	})
 	const unhandledEvents = normalizeFollowEvents(
 		data.follows.flatMap((follow) =>
@@ -133,8 +145,9 @@ export function OrgFollowsPage({
 				{
 					...callbacks,
 					onSuccess: () => {
-						if (isCurrent())
-							setMessage({ text: `Unfollowed ${follow.name}.`, tone: 'info' })
+						if (!isCurrent()) return
+						setMessage({ text: `Unfollowed ${follow.name}.`, tone: 'info' })
+						if (selectedId === follow.id) void returnToList(listHref)
 					},
 				},
 			)
@@ -157,20 +170,43 @@ export function OrgFollowsPage({
 			)
 		}
 	}
+	const feedback = (
+		<AccountManagementStatusToast
+			tone={message?.tone}
+			onDismiss={() => setMessage(null)}
+		>
+			{message?.text}
+		</AccountManagementStatusToast>
+	)
+	if (selectedId !== null) {
+		const follow = data.follows.find((item) => item.id === selectedId)
+		return (
+			<AccountManagementShell layout="detail" currentHref={currentHref}>
+				<RecordBackLink href={listHref}>Back to follows</RecordBackLink>
+				{feedback}
+				{follow ? (
+					<FollowDetails
+						key={follow.id}
+						follow={follow}
+						busy={busy}
+						onUnfollow={() => mutate(follow, 'unfollow')}
+						onResume={() => mutate(follow, 'resume')}
+					/>
+				) : (
+					<h1>Follow not found</h1>
+				)}
+			</AccountManagementShell>
+		)
+	}
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader
 				entity="follows"
 				title="Follows"
-				description="Packages and repositories this workspace follows. Updates no package handles land in Recent updates."
 				currentHref={currentHref}
 			/>
-			{message ? (
-				<AccountManagementMessage tone={message.tone}>
-					{message.text}
-				</AccountManagementMessage>
-			) : null}
-			<AccountManagementPanel title="Following" ariaLabel="Follows">
+			{feedback}
+			<AccountManagementPanel ariaLabel="Follows">
 				<FollowUnhandledNotice events={unhandledEvents} where="below" />
 				{data.follows.length === 0 ? (
 					<p css={mutedCopyCss} data-testid="org-follows-empty">
@@ -183,6 +219,7 @@ export function OrgFollowsPage({
 					<ul css={listCss} data-testid="org-follows">
 						{data.follows.map((follow) => (
 							<FollowRow
+								href={recordHref(currentHref, 'follow', follow.id)}
 								key={follow.id}
 								follow={follow}
 								busy={busy}
@@ -224,23 +261,17 @@ export function OrgFollowsPage({
 	)
 }
 
-function FollowRow({
-	follow,
-	busy,
-	onUnfollow,
-	onResume,
-}: {
+type FollowProps = {
 	follow: OrgFollowRow
 	busy: boolean
 	onUnfollow(): void
 	onResume(): void
-}) {
-	const [armed, setArmed] = useState(false)
-	const paused = describePausedFollow(follow)
-	const skipped = followSkipReasonCopy(follow.lastDeliverySkipReason)
+}
+
+function FollowRow({ href, ...props }: FollowProps & { href: string }) {
+	const { follow } = props
 	return (
 		<li
-			key={follow.id}
 			data-testid="org-follow"
 			data-follow-status={follow.status}
 			css={rowItemCss}
@@ -260,120 +291,145 @@ function FollowRow({
 						) : (
 							<span css={rowNameCss}>{follow.name}</span>
 						)}
-						<Badge
-							data-testid="org-follow-status"
-							tone={follow.status === 'paused' ? 'neutral' : 'accent'}
-						>
-							{follow.status === 'paused' ? 'Paused' : 'Active'}
-						</Badge>
+						{follow.status === 'paused' ? (
+							<Badge data-testid="org-follow-status">Paused</Badge>
+						) : null}
 					</span>
-					<span css={rowDetailCss}>
-						{follow.kind === 'repo' ? 'Repository' : 'Package'} ·{' '}
-						{describeFollowEvents(follow.events)}
-					</span>
-					{paused ? (
-						<span data-testid="org-follow-paused" css={rowWarningCss}>
-							{paused}
-							{follow.deleteAt ? (
-								<>
-									{' '}
-									It will be deleted on {formatTimestampDate(
-										follow.deleteAt,
-									)}{' '}
-									unless access comes back and you resume it.
-								</>
-							) : null}
-						</span>
-					) : null}
-					{skipped ? (
-						<span data-testid="org-follow-skipped" css={rowWarningCss}>
-							{skipped}
-						</span>
-					) : null}
+					<FollowStatus follow={follow} />
 				</span>
-				<span css={rowActionsCss}>
-					{follow.status === 'paused' ? (
-						<Button
-							type="button"
-							data-testid="org-follow-resume"
-							disabled={busy}
-							variant="secondary"
-							onClick={onResume}
-						>
-							{renderIcon('play', { size: '1.05rem' })}
-							Resume
-						</Button>
-					) : null}
-					<Button
-						type="button"
-						data-testid="org-follow-unfollow"
-						disabled={busy}
-						variant="danger"
-						onBlur={() => setArmed(false)}
-						onClick={() => {
-							if (!armed) {
-								setArmed(true)
-								return
-							}
-							setArmed(false)
-							onUnfollow()
-						}}
-					>
-						{renderIcon('close', { size: '1.05rem' })}
-						{armed ? 'Confirm unfollow' : 'Unfollow'}
-					</Button>
-				</span>
+				<TextLink
+					href={href}
+					resetScroll
+					data-record-link
+					aria-label={`Details for ${follow.name}`}
+				>
+					Details
+				</TextLink>
+				<FollowActions {...props} />
 			</div>
-			<details
-				css={{
-					...nativeDisclosureCss,
-					paddingInline: spacing.md,
-					paddingBottom: spacing.xs,
+		</li>
+	)
+}
+
+function FollowStatus({ follow }: { follow: OrgFollowRow }) {
+	const paused = describePausedFollow(follow)
+	const skipped = followSkipReasonCopy(follow.lastDeliverySkipReason)
+	return (
+		<>
+			<span css={rowDetailCss}>
+				{follow.kind === 'repo' ? 'Repository' : 'Package'} ·{' '}
+				{describeFollowEvents(follow.events)}
+			</span>
+			{paused ? (
+				<span data-testid="org-follow-paused" css={rowWarningCss}>
+					{paused}
+					{follow.deleteAt ? (
+						<>
+							{' '}
+							It will be deleted on {formatTimestampDate(follow.deleteAt)}{' '}
+							unless access comes back and you resume it.
+						</>
+					) : null}
+				</span>
+			) : null}
+			{skipped ? (
+				<span data-testid="org-follow-skipped" css={rowWarningCss}>
+					{skipped}
+				</span>
+			) : null}
+		</>
+	)
+}
+
+function FollowActions({ follow, busy, onUnfollow, onResume }: FollowProps) {
+	const [armed, setArmed] = useState(false)
+	return (
+		<span css={rowActionsCss}>
+			{follow.status === 'paused' ? (
+				<Button
+					type="button"
+					data-testid="org-follow-resume"
+					disabled={busy}
+					variant="secondary"
+					onClick={onResume}
+				>
+					{renderIcon('play', { size: '1.05rem' })}
+					Resume
+				</Button>
+			) : null}
+			<Button
+				type="button"
+				data-testid="org-follow-unfollow"
+				disabled={busy}
+				variant="danger"
+				onBlur={() => setArmed(false)}
+				onClick={() => {
+					if (!armed) {
+						setArmed(true)
+						return
+					}
+					setArmed(false)
+					onUnfollow()
 				}}
 			>
-				<summary>Details</summary>
-				<div>
-					<MetadataGrid
-						items={[
-							{
-								label: 'Follow ID',
-								value: <IdValue value={follow.id} label="follow ID" />,
-							},
-							{
-								label: 'Following since',
-								value: <TimestampValue value={follow.createdAt} />,
-							},
-							{
-								label: 'Event topics',
-								value: follow.events.length
-									? follow.events
-											.map((event) => followEventCopy[event].topic)
-											.join(', ')
-									: 'None',
-							},
-							...(follow.pausedAt
-								? [
-										{
-											label: 'Paused',
-											value: <TimestampValue value={follow.pausedAt} />,
-										},
-									]
-								: []),
-							...(follow.lastDeliverySkipAt
-								? [
-										{
-											label: 'Last skipped delivery',
-											value: (
-												<TimestampValue value={follow.lastDeliverySkipAt} />
-											),
-										},
-									]
-								: []),
-						]}
-					/>
-				</div>
-			</details>
-		</li>
+				{renderIcon('close', { size: '1.05rem' })}
+				{armed ? 'Confirm unfollow' : 'Unfollow'}
+			</Button>
+		</span>
+	)
+}
+
+function FollowDetails(props: FollowProps) {
+	const { follow } = props
+	return (
+		<div css={recordBodyCss}>
+			<h1>{follow.name}</h1>
+			<div css={rowTextCss}>
+				<FollowStatus follow={follow} />
+				{follow.href ? (
+					<TextLink href={follow.href}>
+						View {follow.kind === 'repo' ? 'repository' : 'package'}
+					</TextLink>
+				) : null}
+			</div>
+			<MetadataGrid
+				items={[
+					{
+						label: 'Follow ID',
+						value: <IdValue value={follow.id} label="follow ID" />,
+					},
+					{
+						label: 'Following since',
+						value: <TimestampValue value={follow.createdAt} />,
+					},
+					{
+						label: 'Event topics',
+						value: follow.events.length
+							? follow.events
+									.map((event) => followEventCopy[event].topic)
+									.join(', ')
+							: 'None',
+					},
+					...(follow.pausedAt
+						? [
+								{
+									label: 'Paused',
+									value: <TimestampValue value={follow.pausedAt} />,
+								},
+							]
+						: []),
+					...(follow.lastDeliverySkipAt
+						? [
+								{
+									label: 'Last skipped delivery',
+									value: <TimestampValue value={follow.lastDeliverySkipAt} />,
+								},
+							]
+						: []),
+				]}
+			/>
+			<FollowActions {...props} />
+		</div>
 	)
 }
 
@@ -411,7 +467,7 @@ const rowCss = {
 	flexWrap: 'wrap' as const,
 	gap: spacing.md,
 	minWidth: 0,
-	padding: `${spacing.md} ${spacing.md} 0`,
+	padding: spacing.md,
 }
 
 const rowTextCss = {
@@ -454,6 +510,7 @@ const rowActionsCss = {
 }
 
 const iconCss = {
+	[mq.mobile]: { display: 'none' },
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',

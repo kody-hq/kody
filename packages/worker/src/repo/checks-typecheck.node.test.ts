@@ -203,9 +203,10 @@ test('publish typecheck gives kody.mcp server tools callable types', async () =>
 		'src/index.ts': `import { kody } from 'kody:runtime'
 export async function callTools() {
   const { home } = kody.mcp
-  await kody.mcp['home'].court_set_rotosphere({ action: 'x' })
-  await kody.mcp.home.tool({})
-  await home.tool({})
+  await kody.mcp['home'].$tools.court_set_rotosphere({ action: 'x' })
+  await kody.mcp.home.$tools.tool({})
+  await home.$tools.tool({})
+  await home.$tasks.wait('t', { timeoutMs: 10 })
   await kody.someCapability({ action: 'x' })
 }
 `,

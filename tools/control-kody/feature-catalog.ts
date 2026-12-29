@@ -377,6 +377,7 @@ const exemptRoutePrefixes: ReadonlyArray<{
 }> = [
 	{ prefix: '/health', reason: 'ops probe; use control-kody health' },
 	{ prefix: '/sentry-tunnel', reason: 'Sentry ingest tunnel' },
+	{ prefix: '/mcp-app-client/', reason: 'MCP app client module asset' },
 	{ prefix: '/.well-known', reason: 'discovery / ACME / security txt' },
 	{ prefix: '/og/', reason: 'Open Graph image asset' },
 	{ prefix: '/youtube-thumb/', reason: 'thumbnail proxy asset' },

@@ -10,11 +10,24 @@ import { useCredentialMutation } from '../credential-mutation.ts'
 import type { CredentialHostSettings } from '#universal/credentials-list.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Input } from '../components/input.tsx'
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+	type TemporaryGrantView,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+	TemporaryGrantsNote,
+} from './temporary-change-field.tsx'
 type CredentialHostsEditorProps = {
 	credentialId: string
 	credentialName: string
 	settings: CredentialHostSettings
 	orgSlug: string
+	/** Keys can take a host that expires. */
+	allowExpiration?: boolean
+	temporaryGrants?: ReadonlyArray<TemporaryGrantView>
 }
 const listCss = css({
 	margin: 0,
@@ -50,12 +63,6 @@ const addFormCss = css({
 	alignItems: 'center',
 })
 
-const errorCss = css({
-	margin: 0,
-	color: colors.error,
-	fontSize: typography.fontSize.sm,
-})
-
 /** Lowercases and drops `https://` and a trailing slash; the server validates. */
 function normalizeTypedHost(raw: string) {
 	return raw
@@ -72,6 +79,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 	const [typed, setTyped] = useState('')
 	const [error, setError] = useState<string | null>(null)
 	const [status, setStatus] = useState<string | null>(null)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
 	const [saved, setSaved] = useState<{
 		settings: CredentialHostSettings
 		from: CredentialHostSettings
@@ -80,11 +88,11 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		saved && saved.from === props.settings ? saved.settings : props.settings
 	const mutation = useCredentialMutation(
 		{ orgSlug: props.orgSlug },
-		(hosts: Array<string>) => {
+		(next: { hosts: Array<string>; expiresAt: string | null }) => {
 			const orgSlug = props.orgSlug
 			if (!orgSlug) throw new Error('Organization not found.')
 			return saveCredentialHosts({
-				data: { orgSlug, credentialId: props.credentialId, hosts },
+				data: { orgSlug, credentialId: props.credentialId, ...next },
 			})
 		},
 	)
@@ -93,6 +101,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		setEditing(true)
 		setDraft([...settings.hosts])
 		setTyped('')
+		setExpiration(noTemporaryChange)
 		setError(null)
 		setStatus(null)
 	}
@@ -128,9 +137,12 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		setError(null)
 		const pending = normalizeTypedHost(typed)
 		try {
-			const result = await mutation.mutateAsync(
-				pending ? [...draft, pending] : draft,
-			)
+			const result = await mutation.mutateAsync({
+				hosts: pending ? [...draft, pending] : draft,
+				expiresAt: props.allowExpiration
+					? temporaryChangeExpiresAt(expiration)
+					: null,
+			})
 			setSaved({
 				settings: { hosts: result.hosts, fixedHosts: result.fixedHosts },
 				from: props.settings,
@@ -161,6 +173,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 						Edit sites
 					</Button>
 				</div>
+				<TemporaryGrantsNote grants={props.temporaryGrants} dimension="host" />
 				{status ? (
 					<p role="status" css={css(fieldDescriptionCss)}>
 						{status}
@@ -222,11 +235,15 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					Add site
 				</Button>
 			</form>
-			{error ? (
-				<p role="alert" css={errorCss}>
-					{error}
-				</p>
+			{props.allowExpiration ? (
+				<TemporaryChangeField
+					draft={expiration}
+					onChange={setExpiration}
+					disabled={saving}
+					subject="sites"
+				/>
 			) : null}
+			<ReservedMessage error={error} />
 			<div css={css(accountActionsCss)}>
 				<Button
 					type="button"
@@ -234,8 +251,10 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					disabled={saving}
 					variant="primary"
 					onClick={() => void save()}
+					pending={saving}
+					pendingLabel="Saving…"
 				>
-					{saving ? 'Saving…' : 'Save sites'}
+					Save sites
 				</Button>
 				<Button
 					type="button"

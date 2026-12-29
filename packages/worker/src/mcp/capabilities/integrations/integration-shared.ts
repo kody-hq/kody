@@ -110,9 +110,9 @@ export const integrationConfigSchema = z.object({
 	/** Stable credential id for accessGrant. Output-only; save ignores it. */
 	credentialId: z.string().optional(),
 	/**
-	 * What the provider actually granted on the stored token, read back after
-	 * the last connect. `missing` were requested but not granted; `extra` were
-	 * granted but not requested. Absent until a connect records the grant.
+	 * The last grant reported on sign-in or renewal. A refresh that omits
+	 * scope keeps the original checkedAt. Missing and extra permissions are
+	 * relative to this connection's requested set. Absent when unknown.
 	 * Output-only; save ignores it.
 	 */
 	grantedScopes: z

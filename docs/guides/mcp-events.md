@@ -4,24 +4,22 @@ title: MCP Events from packages and Kody Chat
 summary:
   Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP
   clients) can subscribe. Delivery reuses the same package event bus as
-  kody.subscriptions. Behind the mcp-events-extension flag.
+  kody.subscriptions.
 category: platform
 audience: agents
 ---
 
 # MCP Events from packages and Kody Chat
 
-To wake a connected MCP client on package or Chat activity, turn on
-`mcp-events-extension` at `/account/experiments` or call
-`experimentSet({ experiment: "mcp-events", enabled: true })`. MCP Events uses
-signed webhook delivery. For internal handlers see
+MCP Events wakes a connected MCP client on package or Chat activity using signed
+webhook delivery. No experiment opt-in is needed. For internal handlers see
 [package subscriptions](./package-subscriptions.md).
 
 ## What you get
 
-With the flag and OAuth, `server/discover` advertises `events`. Clients call
-`events/list`, `events/subscribe`, and `events/unsubscribe`. Kody posts signed
-webhooks for matching subscriptions.
+With OAuth on the stateless MCP endpoint, `server/discover` advertises `events`.
+Clients call `events/list`, `events/subscribe`, and `events/unsubscribe`. Kody
+posts signed webhooks for matching subscriptions.
 
 ## Clients that consume it
 
@@ -172,15 +170,13 @@ In a personal org, events go to the owner's matching subscriptions. In a team
 org, connect the MCP client to that org and subscribe there.
 [Team delivery](../../packages/worker/src/mcp/events/fan-out.node.test.ts)
 checks that the subscription is scoped to the emitting org, the subscriber is
-still a member, the experiment is enabled for them there, and their connection
-can read the emitting package. Subscribe again in the team org if your
-subscription has no team scope.
+still a member, and their connection can read the emitting package. Subscribe
+again in the team org if your subscription has no team scope.
 
 A team event considers up to 50 active, verified subscriptions for its topic,
-including those that fail the flag or read check. It checks and delivers up to
-five at a time. If more candidates remain, Kody logs a warning and skips the
-rest for that event. The per-client subscription limit is 100 per person in each
-org.
+including those that fail the read check. It checks and delivers up to five at a
+time. If more candidates remain, Kody logs a warning and skips the rest for that
+event. The per-client subscription limit is 100 per person in each org.
 
 ## Subscribe and delivery
 
@@ -228,16 +224,14 @@ on a later `events/subscribe`.
 
 ## Try it
 
-1. Turn the flag on with the button on this page (or opt into experiments and
-   wait for the experiments audience enable).
-2. Publish the package above with `packageSave` (or push it through the git
+1. Publish the package above with `packageSave` (or push it through the git
    lane). Include a non-empty root `README.md` and `AGENTS.md`. `packageSave`
    rejects the package without them.
-3. Connect ChatGPT (or another events-capable host) to your Kody MCP server with
+2. Connect ChatGPT (or another events-capable host) to your Kody MCP server with
    OAuth. Its `server/discover` includes `events: {}`, and `events/list` returns
    `@you/ping.ready`.
-4. Ask the host to monitor `@you/ping.ready` and say what to do when it fires.
-5. Trigger the app route. From `execute`, call `appFetch` with the package id:
+3. Ask the host to monitor `@you/ping.ready` and say what to do when it fires.
+4. Trigger the app route. From `execute`, call `appFetch` with the package id:
 
    ```json
    {

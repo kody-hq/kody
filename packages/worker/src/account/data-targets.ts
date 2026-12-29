@@ -134,6 +134,18 @@ export const accountOperatorOwnedD1Surfaces = [
 			'Dedicated operator-owned system email delivery events are permanently stored in D1 and excluded from user account deletion/export.',
 	},
 	{
+		table: 'platform_hosted_mcp',
+		surface: 'platform_hosted_mcp',
+		reason:
+			'Platform-owned directory for older deployments. It contains public connection metadata and no workspace credentials.',
+	},
+	{
+		table: 'platform_hosted_mcp_choices',
+		surface: 'platform_hosted_mcp_choices',
+		reason:
+			'Platform-owned directory of hosted MCP servers. Workspace connections and credentials have separate account export and deletion targets.',
+	},
+	{
 		table: 'platform_oauth_apps',
 		surface: 'platform_oauth_apps',
 		reason:
@@ -270,6 +282,11 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{
 		kind: 'user_columns',
+		table: 'package_named_app_run_consents',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
 		table: 'revoked_auth_sessions',
 		columns: ['person_id'],
 		includeInExport: false,
@@ -351,6 +368,11 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'user_columns',
 		table: 'app_push_devices',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
+		table: 'person_org_order',
 		columns: ['person_id'],
 	},
 	{ kind: 'user_id', table: 'credit_debit_progress' },
@@ -1103,7 +1125,18 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'user_columns',
 		table: 'invites',
-		columns: ['invited_by_user_id', 'accepted_by_user_id'],
+		columns: [
+			'invited_by_user_id',
+			'accepted_by_user_id',
+			'role_authorized_by_user_id',
+		],
+	},
+	{
+		kind: 'replace_user_id_in_json_column',
+		table: 'invites',
+		column: 'staged_grants_json',
+		value: 'deleted-user',
+		includeInExport: false,
 	},
 	// Pending and consumed admin hard-delete approvals name both the target
 	// person and the requesting admin. Either account's deletion removes them.
@@ -1660,7 +1693,11 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	credential_inventory_runs: ['initiated_by_user_id'],
 	grants: ['created_by_user_id'],
 	chat_grants: ['created_by_user_id'],
-	invites: ['invited_by_user_id', 'accepted_by_user_id'],
+	invites: [
+		'invited_by_user_id',
+		'accepted_by_user_id',
+		'role_authorized_by_user_id',
+	],
 	org_invite_links: ['created_by_user_id'],
 	org_memberships: ['invited_by_user_id'],
 	org_user_budgets: ['set_by_user_id'],

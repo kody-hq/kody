@@ -162,7 +162,7 @@ export type PackageCollaboratorSubjectType = 'user' | 'team' | 'org' | 'profile'
 export type PackageCollaboratorProfileOption = {
 	id: string
 	name: string
-	depth: number
+	parentProfileId: string | null
 }
 
 type PackageCollaboratorMemberOption = {

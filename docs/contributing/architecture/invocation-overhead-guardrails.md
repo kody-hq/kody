@@ -168,6 +168,15 @@ caches come in two tiers with different correctness arguments (see
   writes invalidate eagerly (admin suspend/unsuspend, deletion fence, password
   stamp, username/email change, user hard-delete). Cache misses (unknown user)
   are never retained.
+- **Asset visit authorization**: an agent visit session (`appOpenLink`) has no
+  access ticket, so each request checks access live. Concurrent `/_assets/*`
+  reads of one visit session share one in-flight membership, epoch and
+  permission check (`authorizePackageAppAssetVisitorForOrg`), so a membership or
+  grant change made during that check applies to the reads after it settles. The
+  [API token is read for every request](../../../packages/worker/src/app/package-app-origin.workers.test.ts),
+  so a pending check never admits a read made after its token is revoked.
+  Nothing is retained. The reads retry a transient D1 failure through
+  `retryAuthorizationRead`.
 - **Runtime D1 metadata** — package-app admission reads from primary because the
   same query checks public visibility and selects the approved serving commit. A
   replica could return pre-revocation data after local invalidation. The build
@@ -248,3 +257,15 @@ defect.
 Failure-path writes (error run records) and keyed-mode writes (ledger claim,
 eager run records) are already part of their respective budgets and do not need
 per-PR justification.
+
+## Telling package-app failures apart in Worker logs
+
+| Response                                                     | Worker log                                                                                                           |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `503` with `X-Kody-Transient-Overload: d1` and `Retry-After` | JSON warning with `event: "runtime_storage_unavailable"`, `method`, `hostname`, `route`, `errorClass` and `attempts` |
+| `429` (write rate limit or include used up)                  | Request line only                                                                                                    |
+| `503` without that header                                    | `package-app-http-error` with `phase` `not-published`, `runtime-bundle-pending` or `credential-needs-missing`        |
+| `500` from host setup of an asset                            | `Package app asset handler failed:` with the error, plus `package-app-http-error` with `phase: 'host-setup'`         |
+
+`errorClass` comes from `classifyRetryableD1Error`, for example `overloaded`.
+`attempts` is null when the failing read had no retry.

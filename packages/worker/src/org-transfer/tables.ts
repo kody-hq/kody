@@ -29,6 +29,7 @@ const incidentEmailStays =
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	browser_push_subscriptions: keep(personOwned),
 	app_push_devices: keep(personOwned),
+	person_org_order: keep(personOwned),
 	notification_preferences: keep(personOwned),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
@@ -92,6 +93,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	package_app_run_consents: keep(
 		'Approval belongs to the consenting person and the stable package id.',
+	),
+	package_named_app_run_consents: keep(
+		'Approval belongs to the consenting person, the stable package id and the app id.',
 	),
 	package_app_last_opened: keep(
 		'Last-opened times belong to the person in the source org. Reads require the package to still belong to that org, so rows for moved packages never match.',

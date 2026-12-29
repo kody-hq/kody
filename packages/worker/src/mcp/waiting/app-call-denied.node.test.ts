@@ -153,9 +153,40 @@ test("owners see a private app's pending access until it is approved or denied",
 		expect.objectContaining({
 			kind: 'app-access-approval',
 			title: '@acme/app waits for you to approve its access',
+			why: 'The latest version asks for new app access that requires approval. Until then, its calls that need that access fail.',
 			severity: 'block',
 		}),
 	])
+
+	const folderReason =
+		'Requests read access to Kody Files folder "Projects / Reports" (c8ca5a9d-2409-414c-a708-773864db6a68), including files added later and descendants that inherit access. An org owner must approve it.'
+	sqlite
+		.prepare(
+			`UPDATE package_app_authority SET profile_grants_review_reasons_json = ?
+			 WHERE package_id = 'pkg-app'`,
+		)
+		.run(
+			JSON.stringify([
+				'The scan could not follow a computed import.',
+				folderReason,
+			]),
+		)
+	expect(await pending()).toEqual([
+		{
+			id: 'pkg-app',
+			name: '@acme/app',
+			kodyId: 'app',
+			folderReasons: [folderReason],
+		},
+	])
+	expect(
+		buildWaitingItems(await collectWaitingSignals({ env, user, now }), 'acme'),
+	).toContainEqual(
+		expect.objectContaining({
+			kind: 'app-access-approval',
+			why: `${folderReason} Until then, its calls that need that access fail.`,
+		}),
+	)
 
 	// Members cannot approve, so nothing waits for them.
 	mocks.role = 'member'

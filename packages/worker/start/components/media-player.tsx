@@ -66,7 +66,7 @@ function usePlayerHasKeyboard(
 
 export function releaseMedia(node: HTMLMediaElement) {
 	if (!node.paused) node.pause()
-	// Release buffered private media and stop live requests on removal.
+	// Reset the media source on removal to discard the buffer and stop loading.
 	// Strict Mode can reattach the very same element before this runs.
 	queueMicrotask(() => {
 		if (node.isConnected) return
@@ -508,35 +508,31 @@ export function MediaPlayer({
 						type="button"
 						variant="ghost"
 						size="xs"
-						iconOnly={!primary}
+						iconOnly
 						onClick={toggleMuted}
 						aria-label={muteLabel}
 						title={muteLabel}
 					>
-						{primary ? (
-							muteLabel
-						) : (
-							<svg
-								aria-hidden="true"
-								width="16"
-								height="16"
-								viewBox="0 0 20 20"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.7"
-								strokeLinecap="round"
-								strokeLinejoin="round"
-							>
-								<path d="M2 7h3l5-4v14l-5-4H2z" />
-								<path
-									d={
-										muted
-											? 'M14 8l4 4m0-4-4 4'
-											: 'M13 7a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12'
-									}
-								/>
-							</svg>
-						)}
+						<svg
+							aria-hidden="true"
+							width="16"
+							height="16"
+							viewBox="0 0 20 20"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="1.7"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+						>
+							<path d="M2 7h3l5-4v14l-5-4H2z" />
+							<path
+								d={
+									muted
+										? 'M14 8l4 4m0-4-4 4'
+										: 'M13 7a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12'
+								}
+							/>
+						</svg>
 					</Button>
 					{extras?.controls}
 					{!audio && (
@@ -544,28 +540,24 @@ export function MediaPlayer({
 							type="button"
 							variant="ghost"
 							size="xs"
-							iconOnly={!primary}
+							iconOnly
 							onClick={toggleFullscreen}
 							aria-label="Fullscreen"
 							title="Fullscreen"
 						>
-							{primary ? (
-								'Fullscreen'
-							) : (
-								<svg
-									aria-hidden="true"
-									width="16"
-									height="16"
-									viewBox="0 0 20 20"
-									fill="none"
-									stroke="currentColor"
-									strokeWidth="1.8"
-									strokeLinecap="round"
-									strokeLinejoin="round"
-								>
-									<path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4" />
-								</svg>
-							)}
+							<svg
+								aria-hidden="true"
+								width="16"
+								height="16"
+								viewBox="0 0 20 20"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.8"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							>
+								<path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4" />
+							</svg>
 						</Button>
 					)}
 				</Inline>

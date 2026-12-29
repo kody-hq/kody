@@ -74,6 +74,7 @@ function createRetentionDb() {
 			repo_id TEXT NOT NULL,
 			published_commit TEXT,
 			serving_commit TEXT,
+			previous_serving_commit TEXT,
 			deleted_at TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
@@ -840,7 +841,7 @@ test('published bundle retention keeps artifacts while entity_sources are soft-d
 	])
 })
 
-test('published bundle retention keeps the serving commit while a newer publish is unfinished', async () => {
+test('published bundle retention keeps the serving commit and the one before it while a newer publish is unfinished', async () => {
 	const { sqlite, db } = createRetentionDb()
 	const kvDelete = vi.fn(async () => undefined)
 	const env = {
@@ -856,7 +857,7 @@ test('published bundle retention keeps the serving commit while a newer publish 
 	])
 	sqlite
 		.prepare(
-			`UPDATE entity_sources SET serving_commit = 'commit-serving' WHERE id = 'source-unfinished'`,
+			`UPDATE entity_sources SET serving_commit = 'commit-serving', previous_serving_commit = 'commit-previous' WHERE id = 'source-unfinished'`,
 		)
 		.run()
 	const stale = publishedBundleArtifactRetentionDays + 1
@@ -865,6 +866,12 @@ test('published bundle retention keeps the serving commit while a newer publish 
 			'artifact-serving',
 			'source-unfinished',
 			'commit-serving',
+			stale,
+		),
+		artifactRow(
+			'artifact-previous',
+			'source-unfinished',
+			'commit-previous',
 			stale,
 		),
 		artifactRow('artifact-old', 'source-unfinished', 'commit-old', stale),
@@ -889,7 +896,12 @@ test('published bundle retention keeps the serving commit while a newer publish 
 	expect(kvDelete).not.toHaveBeenCalledWith(
 		'source-snapshot:v1:source-unfinished:commit-serving',
 	)
+	// Restoring the previous version is recognized by comparing its snapshot.
+	expect(kvDelete).not.toHaveBeenCalledWith(
+		'source-snapshot:v1:source-unfinished:commit-previous',
+	)
 	expect(selectColumn(sqlite, 'published_bundle_artifacts', 'id')).toEqual([
+		'artifact-previous',
 		'artifact-serving',
 	])
 })

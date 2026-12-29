@@ -104,6 +104,41 @@ function queueAuthenticatingPeek() {
 	mocks.peekConnectionEvents.mockResolvedValueOnce([event])
 }
 
+test('a scoped connection cannot fall back to an older unscoped worker', async () => {
+	const env = createEnv()
+	const stub = env.MCP_CLIENT_HUB.get(
+		env.MCP_CLIENT_HUB.idFromName('scope-test'),
+	)
+	const addServer = vi.fn()
+	Object.assign(stub, { addServer })
+	const hub = createMcpClientHubClient({
+		env,
+		userId: ownerIdFromStored('scope-test'),
+	})
+	await expect(
+		hub.addServer({
+			serverId: 'new-id',
+			name: 'lists',
+			url: 'https://example.com/mcp',
+			callbackUrl: 'https://kody.codes/callback',
+			oauthScopes: ['read'],
+		}),
+	).rejects.toThrow(/addScopedServer/)
+	for (const oauthScopes of [undefined, ['read']]) {
+		await expect(
+			hub.addServer({
+				serverId: 'limited-id',
+				name: 'tasks',
+				url: 'https://example.com/mcp',
+				callbackUrl: 'https://kody.codes/callback',
+				oauthScopes,
+				allowedTools: ['show_tasks'],
+			}),
+		).rejects.toThrow(/addToolLimitedServer/)
+	}
+	expect(addServer).not.toHaveBeenCalled()
+})
+
 test('waiting peek dispatches a queued mcp.server.disconnected before ack', async () => {
 	resetHub()
 	queueAuthenticatingPeek()

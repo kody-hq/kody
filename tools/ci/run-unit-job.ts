@@ -5,6 +5,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
+import { markUnitReport } from './unit-report.ts'
+import { suiteEnvironment, suiteScripts } from './validation-suite.ts'
 import { parseCiShard } from '../ci-shard.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
@@ -83,10 +85,17 @@ if (isExecutedDirectly(import.meta.url)) {
 					`${timeoutSeconds}s`,
 					'pnpm',
 					'run',
-					'test:workers',
+					suiteScripts.workers,
 				]
-			: ['run', 'test:node'],
-		{ stdio: 'inherit' },
+			: ['run', suiteScripts.node],
+		{
+			stdio: 'inherit',
+			env: suiteEnvironment(
+				suite,
+				`${shard.current}/${shard.total}`,
+				process.env,
+			),
+		},
 	)
 	if (result.error) throw result.error
 	const elapsed = now() - start
@@ -100,6 +109,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		retry: process.env.WORKERS_ATTEMPT === '2',
 		event: process.env.GITHUB_EVENT_NAME ?? '',
 	})
+	if (outcome === 'pass') markUnitReport(suite, shard.current)
 	if (suite === 'workers' && process.env.GITHUB_OUTPUT)
 		appendFileSync(
 			process.env.GITHUB_OUTPUT,

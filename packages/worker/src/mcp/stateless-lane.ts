@@ -18,7 +18,11 @@
 
 import type { exports as workerExports } from 'cloudflare:workers'
 import { invariant } from '@epic-web/invariant'
-import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
+import {
+	McpServer,
+	ResourceTemplate,
+	createMcpHandler,
+} from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { assembleMcpServerInstructionsForCaller } from './assemble-mcp-server-instructions.ts'
@@ -152,6 +156,8 @@ function createStatelessRegistrationAgent(input: {
 			return baseUrl
 		},
 		getLoopbackExports: () => input.ctx.exports as typeof workerExports,
+		createResourceTemplate: (uriTemplate) =>
+			new ResourceTemplate(uriTemplate, { list: undefined }),
 		waitUntil: (promise) => input.ctx.waitUntil(promise),
 		detachedWorkLimitMs: detachedExecuteWorkLimitMs,
 	}

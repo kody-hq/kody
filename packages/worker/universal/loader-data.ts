@@ -23,9 +23,15 @@ import type {
 	PublicProfilePackageItem,
 	ViewerListingInstall,
 } from '#universal/community-public-types.ts'
-import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import type {
+	McpOAuthClientMode,
+	McpOAuthScopeSummary,
+} from '@kody-internal/shared/mcp-servers.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgSubjectAccessItem } from './org-people-mutations.ts'
+import type {
+	OrgSubjectAccessItem,
+	StagedInviteGrant,
+} from './org-people-mutations.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
@@ -774,7 +780,7 @@ export type AdminCodemodRunListItem = {
 	updatedAt: string
 }
 
-export type AdminCodemodRunItemListItem = {
+type AdminCodemodRunItemListItem = {
 	id: string
 	runId: string
 	userId: string
@@ -1518,6 +1524,9 @@ export type OrgInviteView = {
 	kind: string
 	role: OrgRole | null
 	roleLabel: string | null
+	teamIds: Array<string>
+	teamNames: Array<string>
+	stagedGrants: Array<StagedInviteGrant>
 	inviteeEmail: string | null
 	inviteeUsername: string | null
 	expiresAt: string
@@ -2389,6 +2398,7 @@ export type ConnectOauthLoaderData = {
 
 type AccountMcpServerListItem = {
 	id: string
+	hostedListing?: string
 	name: string
 	url: string
 	enabled: boolean
@@ -2399,6 +2409,8 @@ type AccountMcpServerListItem = {
 	authUrl: string | null
 	error: string | null
 	hasRefreshToken: boolean
+	oauthScopes?: McpOAuthScopeSummary | null
+	allowedTools?: Array<string> | null
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string
@@ -2408,6 +2420,18 @@ type AccountMcpServerListItem = {
 	catalogLogoPath: string | null
 	usageMode: 'any' | 'packages'
 	allowedPackageIds: Array<string>
+	/** What this server publishes on Kody's own /mcp endpoint. */
+	exposure?: {
+		prompts?: 'all' | Array<string>
+		resources?: 'all' | Array<string>
+		resourceTemplates?: 'all' | Array<string>
+	}
+	/** Prompt names, resource URIs and URI templates the server lists. */
+	exposable?: {
+		prompts: Array<string>
+		resources: Array<string>
+		resourceTemplates: Array<string>
+	}
 	/**
 	 * Public id of the pre-registered OAuth client, or null. The client
 	 * secret is never sent to the browser.
@@ -2441,9 +2465,22 @@ export type McpServerAuthorizeLoaderData = {
 	pending: {
 		authorizationServerHost: string
 		clientMode: McpOAuthClientMode
+		oauthScopes?: Array<string>
+		allowedTools?: Array<string>
 		csrfToken: string
 	} | null
 	error: string | null
+}
+
+/** The page a remote MCP server sends a person to when it needs a URL visit. */
+export type McpServerInputLoaderData = {
+	ok: true
+	orgSlug: string
+	serverId: string
+	serverName: string
+	serverHref: string
+	/** Null when the request expired or was already answered. */
+	target: { url: string; host: string; message: string } | null
 }
 
 /**
@@ -3506,7 +3543,7 @@ export type AuthProvidersLoaderData = {
 export type OAuthConsentProfile = {
 	id: string
 	name: string
-	depth: number
+	parentProfileId: string | null
 	grantCount: number
 	expiresAt: string | null
 }
@@ -4153,6 +4190,8 @@ export type AccountConnectedAppsLoaderData = {
 	apps: Array<AccountConnectedAppView>
 	runApprovals: Array<{
 		packageId: string
+		/** `''` for the package's `default` app, else the named app. */
+		appId: string
 		appName: string
 		publisher: string
 		publisherName: string

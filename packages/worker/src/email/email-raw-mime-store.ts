@@ -1,14 +1,20 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
+/** The message includes the cause so logs and Sentry titles name the failure. */
 export class RetryableInboundStorageError extends Error {
 	override name = 'RetryableInboundStorageError'
 	constructor(message: string, cause?: unknown) {
-		super(message, { cause })
+		const causeMessage =
+			cause === undefined || cause instanceof RetryableInboundStorageError
+				? ''
+				: ` Cause: ${getErrorMessage(cause)}`
+		super(`${message}${causeMessage}`, { cause })
 	}
 }
 

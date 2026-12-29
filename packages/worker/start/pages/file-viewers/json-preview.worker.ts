@@ -15,8 +15,9 @@ self.onmessage = async (event: MessageEvent<JsonRequest>) => {
 		if (request.type === 'load') {
 			let source = request.content
 			if (source === undefined) {
-				const response = await fetch(request.src)
-				if (!response.ok) throw new Error('Could not load JSON.')
+				// A dropped connection rejects with the browser's own "Failed to fetch".
+				const response = await fetch(request.src).catch(() => null)
+				if (!response?.ok) throw new Error('Could not load JSON.')
 				source = await response.text()
 			}
 			const lines = jsonSourceLines(source)

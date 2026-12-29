@@ -66,6 +66,7 @@ export async function seedPackageAppAccessFixture() {
 		TEST_MIGRATIONS.filter(
 			({ name }) =>
 				name.endsWith('-package-app-run-consents.sql') ||
+				name.endsWith('-package-named-app-run-consents.sql') ||
 				name.includes('-package-preview'),
 		),
 	)
@@ -235,4 +236,37 @@ export async function packageAppSessionCookieFor(
 		expiresAt: Date.now() + 60 * 60 * 1000,
 	})
 	return setCookies[0]?.split(';')[0] ?? ''
+}
+
+/** Seeds an `app:execute`-scoped token row and returns its ID; app access is checked separately. */
+export async function seedAgentApiToken(person: AccessFixturePerson) {
+	const token = { id: `agent-token-${person}` }
+	await run(
+		`CREATE TABLE IF NOT EXISTS api_tokens (
+			id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, org_id TEXT NOT NULL,
+			org_binding TEXT NOT NULL DEFAULT 'org', name TEXT NOT NULL,
+			token_hash TEXT NOT NULL, scopes_json TEXT NOT NULL,
+			idle_ttl_seconds INTEGER NOT NULL, expires_at TEXT NOT NULL,
+			max_expires_at TEXT NOT NULL, created_via TEXT NOT NULL,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_used_at TEXT,
+			rotated_at TEXT, revoked_at TEXT, profile_id TEXT, deleted_at TEXT
+		)`,
+	)
+	const userId = testStableUserIdFromEmail(accessFixture.people[person].email)
+	const nowIso = new Date().toISOString()
+	const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+	await run(
+		`INSERT OR REPLACE INTO api_tokens (
+			id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds,
+			expires_at, max_expires_at, created_via, created_at, updated_at
+		) VALUES (?, ?, ?, 'agent', 'hash', '["app:execute"]', 3600, ?, ?, 'api', ?, ?)`,
+		token.id,
+		userId,
+		userId,
+		expiresAt,
+		expiresAt,
+		nowIso,
+		nowIso,
+	)
+	return token
 }

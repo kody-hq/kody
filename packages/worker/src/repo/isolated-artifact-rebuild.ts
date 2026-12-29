@@ -7,7 +7,7 @@ import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/packag
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
-import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
+import { throwawayIsolateResourceLimitKind } from '#worker/sentry-options.ts'
 import {
 	deleteStagedValue,
 	putStagedJson,
@@ -15,8 +15,11 @@ import {
 } from './chunked-kv-staging.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
+	isolatedRebuildRunnerLimitMessage,
+	isolatedReuseScanLimitMessage,
 	isolatedRunnerResourceLimitAdvice,
 	publishOutsideCloudAdvice,
+	type IsolateResourceLimitKind,
 } from './isolated-runner-limit-message.ts'
 import {
 	outboundTimeoutMs,
@@ -209,7 +212,7 @@ export type IsolatedArtifactRebuildRunner = {
 	 */
 	persistUploaded(
 		request: IsolatedUploadedBuildPersistRequest,
-		limitMessage: string,
+		limitMessage: string | ((kind: IsolateResourceLimitKind) => string),
 	): Promise<IsolatedArtifactRebuildOutcome>
 	/** Stage `sourceFiles` for {@link buildCheck}; returns the staging key. */
 	stage(input: {
@@ -261,19 +264,23 @@ export function createIsolatedArtifactRebuildRunner(
 		call: (
 			stub: IsolatedArtifactRebuildStub,
 		) => Promise<IsolatedArtifactRebuildOutcome>,
-		limitMessage?: string,
+		limitMessage?: string | ((kind: IsolateResourceLimitKind) => string),
 	): Promise<IsolatedArtifactRebuildOutcome> {
 		const stub = throwawayStub(request.userId)
 		try {
 			return await call(stub)
 		} catch (error) {
-			if (isThrowawayIsolateResourceLimitError(error)) {
+			const limitKind = throwawayIsolateResourceLimitKind(error)
+			if (limitKind !== null) {
 				// Several builds shared the isolate: the caller retries them in
 				// smaller batches, so only a lone build reports the limit.
+				const resolvedLimitMessage =
+					typeof limitMessage === 'function'
+						? limitMessage(limitKind)
+						: limitMessage
 				const message =
-					limitMessage ??
-					"The build exceeded the isolated rebuild runner's memory or CPU " +
-						`limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+					resolvedLimitMessage ??
+					`${isolatedRebuildRunnerLimitMessage(limitKind)} ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
 					message,
@@ -370,13 +377,13 @@ export function createIsolatedArtifactRebuildRunner(
 							}),
 					)
 				} catch (error) {
-					if (!isThrowawayIsolateResourceLimitError(error)) throw error
+					const limitKind = throwawayIsolateResourceLimitKind(error)
+					if (limitKind === null) throw error
 					if (chunk.length === 1) {
 						return {
 							ok: false,
 							message:
-								`Comparing ${chunk[0]!.target.entryPoint} with the published commit ` +
-								"exceeded the isolated runner's memory or CPU limits even on its own. " +
+								`${isolatedReuseScanLimitMessage(chunk[0]!.target.entryPoint, limitKind)} ` +
 								`${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
 						}
 					}

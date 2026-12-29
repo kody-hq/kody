@@ -239,8 +239,17 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		],
 		[
 			'POST',
-			'/v1/orgs/package-app-custom-hostnames/{id}/sync',
+			'/v1/orgs/package-app-custom-hostnames/sync',
 			'packageAppCustomHostnameSync',
+			{
+				// Preferred body-only path so CLI/OpenAPI can pass `hostname` or
+				// `id` without a path param. Legacy path stays as an HTTP alias
+				// (and a distinct OpenAPI operationId) so existing
+				// `/v1/orgs/package-app-custom-hostnames/{id}/sync` callers keep
+				// working.
+				// Remove when: request logs show no caller on the legacy path alias.
+				aliasPaths: ['/v1/orgs/package-app-custom-hostnames/{id}/sync'],
+			},
 		],
 		[
 			'DELETE',
@@ -665,6 +674,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/mcp-servers', 'mcpServerAdd'],
 		['DELETE', '/v1/mcp-servers/{server}', 'mcpServerRemove'],
 		['PUT', '/v1/mcp-servers/{server}/enabled', 'mcpServerSetEnabled'],
+		['PUT', '/v1/mcp-servers/{server}/exposure', 'mcpServerSetExposure'],
 		['POST', '/v1/mcp-servers/{server}/reconnect', 'mcpServerReconnect'],
 		['POST', '/v1/mcp-servers/{server}/refresh', 'mcpServerRefresh'],
 		[

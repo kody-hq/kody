@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Alert } from '../components/alert.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import {
@@ -30,6 +31,7 @@ import { Field } from '../components/field.tsx'
 import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
+import { PageSection } from '../components/page-section.tsx'
 import { MediaPlayer } from '../components/media-player.tsx'
 import { YouTubeLightPlayer } from '../components/youtube-light-player.tsx'
 import samplePoster from '../../../../e2e/fixtures/files/mark.svg?url&no-inline'
@@ -75,15 +77,13 @@ import {
 	WorkspaceUploads,
 	type UploadJob,
 } from '../components/workspace-uploads.tsx'
-import {
-	OrganizationRail,
-	organizationRailMq,
-} from '../components/organization-rail.tsx'
+import { OrganizationRail } from '../components/organization-rail.tsx'
 import {
 	WorkspaceSwitcher,
 	type WorkspaceSwitcherData,
 } from '../components/workspace-switcher.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
+import { workspaceStartPath } from '#universal/org-pages.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	gradePackageSecurityAuditCriteria,
@@ -94,7 +94,6 @@ import {
 import {
 	getAccentCalloutCss,
 	getCardCss,
-	getInsetCardCss,
 	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
@@ -200,6 +199,14 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 // Exercise image errors locally without a network request.
 const unreadableImage = 'data:image/png;base64,AA=='
 
+// Never resolves, so the gallery shows the loading state.
+function galleryPendingQuery(name: string) {
+	return {
+		queryKey: ['ui-gallery', 'page-section', name] as const,
+		queryFn: () => new Promise<null>(() => {}),
+	}
+}
+
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
@@ -220,6 +227,20 @@ const uiGallerySections: ReadonlyArray<{
 				createPromptOrg: 'example-team',
 				promptOpen: true,
 			}),
+	},
+	{
+		id: 'profile-picker',
+		title: 'Profile picker',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Short list, open">
+					<GalleryProfilePicker selected="release" />
+				</GalleryRow>
+				<GalleryRow label="Long list, open along the selected path">
+					<GalleryProfilePicker selected="release" extraRoots={12} />
+				</GalleryRow>
+			</Stack>
+		),
 	},
 	{
 		id: 'allowed-packages',
@@ -367,6 +388,9 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="Without device sign-in">
 					<HumanCheckHelp deviceSignIn={false} hidden={false} />
 				</GalleryRow>
+				<GalleryRow label="Hidden with space reserved">
+					<HumanCheckHelp deviceSignIn={false} />
+				</GalleryRow>
 			</Stack>
 		),
 	},
@@ -406,6 +430,20 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="pending">
 					<Button type="button" pending pendingLabel="Saving…">
 						Save
+					</Button>
+				</GalleryRow>
+				<GalleryRow label="pending width held">
+					<Button type="button" pendingLabel="Saving…">
+						Save
+					</Button>
+					<Button type="button" pending pendingLabel="Saving…">
+						Save
+					</Button>
+					<Button type="button" pendingLabel="Adding…">
+						Add to the organization
+					</Button>
+					<Button type="button" pending pendingLabel="Adding…">
+						Add to the organization
 					</Button>
 				</GalleryRow>
 			</>
@@ -684,17 +722,14 @@ const uiGallerySections: ReadonlyArray<{
 						<WorkspaceSwitcher {...galleryWorkspace} placement="drawer" />
 					</details>
 				</GalleryRow>
-				<div
-					css={{ display: 'none', [organizationRailMq]: { display: 'block' } }}
-				>
-					<GalleryRow label="wide screen">
-						<div css={{ height: 300 }}>
-							<OrganizationRail
-								data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
-							/>
-						</div>
-					</GalleryRow>
-				</div>
+				<GalleryRow label="tile strip">
+					<div css={{ height: 300 }}>
+						<OrganizationRail
+							homeHref={workspaceStartPath(galleryWorkspace.username)}
+							data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
+						/>
+					</div>
+				</GalleryRow>
 			</>
 		),
 	},
@@ -964,6 +999,43 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'page-section',
+		title: 'PageSection',
+		render: () => (
+			<>
+				<GalleryRow label="loading, space reserved">
+					<Stack gap="sm">
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('reserved')}
+							label="Reserved gallery section"
+							minBlockSize="4rem"
+							placeholder={<Alert role="status">Loading section…</Alert>}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below keeps its place</p>
+					</Stack>
+				</GalleryRow>
+				<GalleryRow label="loading, no space reserved">
+					<div>
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('unreserved')}
+							label="Unreserved gallery section"
+							minBlockSize="4rem"
+							placeholder={null}
+							reserveSpace={false}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below sits directly under it</p>
+					</div>
+				</GalleryRow>
+			</>
+		),
+	},
+	{
 		id: 'disclosure',
 		title: 'Disclosure',
 		render: () => (
@@ -991,28 +1063,13 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
-		id: 'accent-edge',
-		title: 'Accent edge',
+		id: 'tone-outline',
+		title: 'Tone outline',
 		render: () => (
 			<>
-				<GalleryRow label="sides">
-					{accentEdgeSides.map((side) => (
-						<div
-							key={side}
-							css={getInsetCardCss({ accentEdge: { side, tone: 'accent' } })}
-						>
-							{side}
-						</div>
-					))}
-				</GalleryRow>
 				<GalleryRow label="tones">
-					{accentEdgeTones.map((tone) => (
-						<div
-							key={tone}
-							css={getCardCss({
-								accentEdge: { side: 'left', tone, width: 'lg' },
-							})}
-						>
+					{outlineTones.map((tone) => (
+						<div key={tone} css={getCardCss({ outlineTone: tone })}>
 							{tone}
 						</div>
 					))}
@@ -1170,14 +1227,7 @@ const uiGallerySections: ReadonlyArray<{
 ]
 
 const badgeTones = ['neutral', 'accent', 'warning', 'danger'] as const
-const accentEdgeSides = ['left', 'right', 'top', 'bottom'] as const
-const accentEdgeTones = [
-	'neutral',
-	'muted',
-	'accent',
-	'warning',
-	'danger',
-] as const
+const outlineTones = ['neutral', 'accent', 'warning', 'danger'] as const
 
 function MenuDemo() {
 	const [wrap, setWrap] = useState(true)
@@ -1447,6 +1497,36 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+const galleryProfiles = [
+	{ id: 'automation', name: 'Automation', parentProfileId: null },
+	{ id: 'ci', name: 'CI', parentProfileId: 'automation' },
+	{ id: 'release', name: 'Release', parentProfileId: 'ci' },
+	{ id: 'support', name: 'Support', parentProfileId: null },
+	{ id: 'triage', name: 'Triage', parentProfileId: 'support' },
+]
+
+function GalleryProfilePicker(props: {
+	selected: string
+	extraRoots?: number
+}) {
+	const [value, setValue] = useState(props.selected)
+	return (
+		<ProfilePicker
+			label="Connect as"
+			profiles={[
+				...galleryProfiles,
+				...Array.from({ length: props.extraRoots ?? 0 }, (_, index) => ({
+					id: `team-${index + 1}`,
+					name: `Team ${index + 1}`,
+					parentProfileId: null,
+				})),
+			]}
+			value={value}
+			onChange={setValue}
+		/>
 	)
 }
 

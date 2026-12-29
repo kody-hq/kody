@@ -77,7 +77,7 @@ export const packageCheckCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: "dispatched", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. A real publish also checks the Git ref and history, applying .kodyignore before fetching source blobs. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.',
+			'Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Pass skip_artifact_build: true when artifacts are built outside Kody cloud (used by `kody dev check --build local`) to validate online checks without running the cloud artifact rebuild. Returns { status: "dispatched", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds publish artifacts in throwaway isolates unless skip_artifact_build is true. A real publish also checks the Git ref and history, applying .kodyignore before fetching source blobs. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.',
 		keywords: [
 			'package',
 			'check',
@@ -103,6 +103,12 @@ export const packageCheckCapability = defineDomainCapability(
 				.optional()
 				.describe(
 					'Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required.',
+				),
+			skip_artifact_build: z
+				.boolean()
+				.optional()
+				.describe(
+					'Skip the cloud artifact rebuild step when artifacts are built locally or on an execution context (used by `kody dev check --build local`). Online publish checks still run on Kody.',
 				),
 			files: z
 				.unknown()
@@ -162,6 +168,7 @@ export const packageCheckCapability = defineDomainCapability(
 					'v1',
 					upload.etag,
 					args.upload_id,
+					...(args.skip_artifact_build === true ? ['skip-build'] : []),
 				],
 				workflowName: packageCheckWorkflowName,
 				// A finished check is never replayed: its answer depends on the
@@ -171,8 +178,10 @@ export const packageCheckCapability = defineDomainCapability(
 				durableParams: {
 					upload_id: args.upload_id,
 					owner_scope: owner.ownerScope,
-					owner_email: packageOwnerEntitlementEmail(owner) ?? null,
 					base_url: ctx.callerContext.baseUrl,
+					...(args.skip_artifact_build === true
+						? { skip_artifact_build: true }
+						: {}),
 				},
 			})
 			if (outcome.kind === 'failed') {

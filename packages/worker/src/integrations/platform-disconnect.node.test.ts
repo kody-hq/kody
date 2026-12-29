@@ -20,6 +20,7 @@ import {
 	getJoinedIntegration,
 	upsertPlatformIntegration,
 } from './service.ts'
+import { refreshIntegrationTokens } from './token-refresh.ts'
 
 afterEach(() => {
 	vi.useRealTimers()
@@ -61,6 +62,18 @@ const basicAuth = {
 	} as const,
 }
 
+const exactApp = {
+	usePkce: true,
+	defaultScopes: ['drafts:create'],
+	tokenOptions: { ...bodyAuth.tokenOptions, requireExactScopes: true },
+}
+
+const exactGrant = {
+	scopes: exactApp.defaultScopes,
+	source: 'token-response' as const,
+	checkedAt: '2026-12-01T00:00:00Z',
+}
+
 async function setup(
 	options: {
 		app?: Partial<PlatformOauthAppSaveInput>
@@ -77,7 +90,11 @@ async function setup(
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	}
 	const audit = createTestOrgAuditWriter({ db: auditDb, appDb: db })
-	const app = { ...bodyAuth, ...options.app }
+	const app: PlatformOauthAppSaveInput = {
+		...bodyAuth,
+		visibility: 'published',
+		...options.app,
+	}
 	await upsertPlatformOauthApp({ db, env, app })
 	const connect = async (name: string) => {
 		await upsertPlatformIntegration({
@@ -85,7 +102,7 @@ async function setup(
 			userId,
 			platformAppSlug: app.slug,
 			name,
-			scopes: [],
+			scopes: app.defaultScopes ?? [],
 			audit: null,
 		})
 		await persistIntegrationTokens({
@@ -98,6 +115,7 @@ async function setup(
 					? 'fixture-refresh-' + name
 					: options.refreshToken,
 			refreshPolicy: 'required',
+			grantedScopes: app.tokenOptions?.requireExactScopes ? exactGrant : null,
 			audit: null,
 		})
 	}
@@ -127,6 +145,8 @@ async function setup(
 		calls,
 		connections,
 		details,
+		refresh: () =>
+			refreshIntegrationTokens({ env: env as Env, userId, name: 'newsletter' }),
 		args: { env, userId, name: 'newsletter', audit },
 	}
 }
@@ -159,6 +179,149 @@ test('a configured disconnect revokes just the removed grant after local deletio
 		upstreamStatus: 200,
 	})
 	expect(JSON.stringify(row)).not.toContain('fixture-')
+})
+
+test('disconnect after a refused rotation cannot confirm revocation with the obsolete token', async () => {
+	const { sqlite, calls, args, details, connections, refresh } = await setup({
+		app: exactApp,
+	})
+	const tokens = () =>
+		sqlite
+			.prepare(
+				'SELECT access_token_encrypted, refresh_token_encrypted, token_refresh_lease_id FROM user_integrations',
+			)
+			.get()
+	const original = tokens()
+	vi.spyOn(globalThis, 'fetch')
+		.mockResolvedValueOnce(
+			Response.json({
+				access_token: 'rejected-access',
+				refresh_token: 'rejected-refresh',
+				scope: 'drafts:create mail:send',
+			}),
+		)
+		.mockResolvedValueOnce(
+			Response.json({ error: 'invalid_grant' }, { status: 400 }),
+		)
+	await expect(refresh()).rejects.toThrow(/exactly/)
+	expect(tokens()).toEqual(original)
+	// Another failure replaces the display snapshot after the lease has cleared.
+	await expect(refresh()).rejects.toThrow(/invalid_grant/)
+	expect(tokens()).toEqual(original)
+	expect(await deleteIntegration(args)).toBe(true)
+	expect(connections()).toEqual([])
+	expect(calls).toHaveLength(1)
+	expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+		'fixture-refresh-newsletter',
+	)
+	const audit = await details()
+	expect(audit).toMatchObject({
+		upstreamRevocation: 'unconfirmed',
+		upstreamStatus: 200,
+	})
+	expect(JSON.stringify(audit)).not.toContain('rejected-')
+})
+
+test.each([
+	'clean',
+	'abandoned lease',
+	'incomplete response',
+	'timeout',
+] as const)(
+	'a verified renewal preserves any earlier uncertainty on the same grant (%s)',
+	async (prior) => {
+		const { sqlite, calls, args, details, refresh } = await setup({
+			app: exactApp,
+		})
+		const endpoint = vi.spyOn(globalThis, 'fetch')
+		if (prior === 'timeout') {
+			endpoint.mockRejectedValueOnce(
+				new DOMException('timeout', 'TimeoutError'),
+			)
+			await expect(refresh()).rejects.toThrow(/timed out/)
+		}
+		if (prior === 'abandoned lease') {
+			sqlite.exec(`UPDATE user_integrations SET token_refresh_lease_id='expired',
+				token_refresh_lease_expires_at='2000-01-01T00:00:00Z'`)
+		}
+		if (prior === 'incomplete response') {
+			endpoint.mockResolvedValueOnce(
+				Response.json({ refresh_token: 'discarded' }),
+			)
+			await expect(refresh()).rejects.toThrow(/access_token/)
+		}
+		endpoint.mockResolvedValueOnce(
+			Response.json({
+				access_token: 'verified-access',
+				refresh_token: 'verified-refresh',
+				scope: 'drafts:create',
+			}),
+		)
+		await expect(refresh()).resolves.toMatchObject({ refreshed: true })
+		expect(await deleteIntegration(args)).toBe(true)
+		expect(calls).toHaveLength(1)
+		expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+			'verified-refresh',
+		)
+		expect(await details()).toMatchObject({
+			upstreamRevocation:
+				prior === 'clean' ? 'token_invalidated' : 'unconfirmed',
+		})
+	},
+)
+
+test('an exact transfer with only the copied access token cannot confirm revocation of its source', async () => {
+	const { sqlite, calls, args, details } = await setup({
+		app: exactApp,
+		refreshToken: null,
+	})
+	sqlite.exec(`UPDATE user_integrations SET pending_source_id='source-credential',
+		pending_source_org_id='source-org', pending_source_grant_version=1`)
+	expect(await deleteIntegration(args)).toBe(true)
+	expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+		'fixture-access-newsletter',
+	)
+	expect(await details()).toMatchObject({ upstreamRevocation: 'unconfirmed' })
+})
+
+test('a fresh sign-in clears the old warning and a late refusal cannot restore it', async () => {
+	const { sqlite, calls, args, details, refresh } = await setup({
+		app: exactApp,
+	})
+	sqlite.exec('UPDATE user_integrations SET refresh_rotation_uncertain = 1')
+	vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+		await persistIntegrationTokens({
+			...args,
+			accessToken: 'new-access',
+			refreshToken: 'new-refresh',
+			refreshPolicy: 'required',
+			grantedScopes: exactGrant,
+			audit: null,
+		})
+		return Response.json({
+			access_token: 'late',
+			refresh_token: 'discarded',
+			scope: 'mail:send',
+		})
+	})
+	await expect(refresh()).rejects.toThrow(/exactly/)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT auth_failed_at, refresh_rotation_uncertain FROM user_integrations',
+			)
+			.get(),
+	).toEqual({
+		auth_failed_at: null,
+		refresh_rotation_uncertain: 0,
+	})
+	expect(await deleteIntegration(args)).toBe(true)
+	expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+		'new-refresh',
+	)
+	expect(await details()).toMatchObject({
+		upstreamRevocation: 'token_invalidated',
+	})
 })
 
 test('a stale disconnect leaves the replacement connection and its grants intact', async () => {

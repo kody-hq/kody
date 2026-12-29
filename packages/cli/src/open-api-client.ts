@@ -26,7 +26,13 @@ import {
 } from './network-error.js'
 import type { ToolCallResult } from './tool-result.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 import { userCacheDir } from './workerd-binary.js'
+import {
+	readRateLimit,
+	readRetryAfterSeconds,
+	type RateLimit,
+} from './rate-limit.js'
 
 /** One Open API HTTP exchange, reported to `onHttpDebug` (`--debug`). */
 export type OpenApiHttpDebugEvent = {
@@ -89,6 +95,7 @@ export class OpenApiError extends Error {
 	readonly status: number | null
 	readonly code: string | null
 	readonly retryAfterSeconds?: number
+	readonly rateLimit?: RateLimit
 	/** `X-Kody-Request-Id` from the failed response, when there was one. */
 	readonly requestId: string | null
 	/** `error.details.reason` from the failed response, when there was one. */
@@ -111,6 +118,7 @@ export class OpenApiError extends Error {
 			status?: number | null
 			code?: string | null
 			retryAfterSeconds?: number
+			rateLimit?: RateLimit
 			requestId?: string | null
 			reason?: string | null
 			runId?: string | null
@@ -123,6 +131,7 @@ export class OpenApiError extends Error {
 		this.status = options.status ?? null
 		this.code = options.code ?? null
 		this.retryAfterSeconds = options.retryAfterSeconds
+		this.rateLimit = options.rateLimit
 		this.requestId = options.requestId ?? null
 		this.reason = options.reason ?? null
 		this.runId = options.runId ?? null
@@ -331,7 +340,7 @@ export async function openApiRequest(
 				)
 			}
 			const parsedBody = await readJson(res)
-			const reqId = res.headers.get(apiRequestIdHeader)?.trim() || null
+			const reqId = readApiResponseRequestId(res.headers)
 			const failure = res.ok ? null : readErrorBody(parsedBody)
 			input.onHttpDebug?.({
 				...debugBase,
@@ -352,19 +361,22 @@ export async function openApiRequest(
 		options: input.cpuBudgetRetry,
 	})
 	if (!response.ok) {
-		throw describeOpenApiFailure(
-			response.status,
-			responseBody,
-			url,
-			requestId,
-			readRetryAfterSeconds(response.headers.get('retry-after')) ?? undefined,
-		)
+		throw describeOpenApiFailure(response, responseBody, url, requestId)
 	}
 	return responseBody
 }
 
 /** Response header naming one API request (set by the `api.kody.codes` edge). */
 const apiRequestIdHeader = 'x-kody-request-id'
+
+function readApiResponseRequestId(headers: Headers): string | null {
+	return (
+		headers.get(apiRequestIdHeader)?.trim() ||
+		headers.get('x-request-id')?.trim() ||
+		headers.get('cf-ray')?.trim() ||
+		null
+	)
+}
 
 /**
  * Call one Open API operation by `operationId` + flat `params`, matching the
@@ -482,29 +494,6 @@ function apiOperationUsesQueryInputs(method: string): boolean {
 	return upper === 'GET' || upper === 'DELETE'
 }
 
-function readRetryAfterSeconds(value: string | null): number | null {
-	if (value === null) return null
-	if (/^\d+$/.test(value)) {
-		const seconds = Number(value)
-		return Number.isSafeInteger(seconds) ? seconds : null
-	}
-	const [, day] =
-		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/.exec(
-			value,
-		) ??
-		/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/.exec(
-			value,
-		) ??
-		/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}| [1-9]) \d{2}:\d{2}:\d{2} \d{4}$/.exec(
-			value,
-		) ??
-		[]
-	if (!day) return null
-	const at = Date.parse(value.endsWith(' GMT') ? value : `${value} GMT`)
-	if (Number.isNaN(at) || new Date(at).getUTCDate() !== Number(day)) return null
-	return Math.max(0, Math.ceil((at - Date.now()) / 1000))
-}
-
 export async function loadOpenApiOperations(input: {
 	apiUrl?: string
 	fetchFn?: typeof fetch
@@ -572,7 +561,11 @@ export async function loadOpenApiOperations(input: {
 		: null
 	const status = `HTTP ${response.status}`
 	const failure =
-		retryAfter === null ? status : `${status}; retry after ${retryAfter}s`
+		rateLimited && response.headers.has('RateLimit-Policy')
+			? appendEdgeRateLimitHeaders(status, response.headers)
+			: retryAfter === null
+				? status
+				: `${status}; retry after ${retryAfter}s`
 	if ((rateLimited || response.status >= 500) && persisted) {
 		await response.body?.cancel().catch(() => undefined)
 		return usePersisted(persisted.operations, failure)
@@ -581,7 +574,12 @@ export async function loadOpenApiOperations(input: {
 	if (!response.ok) {
 		throw new OpenApiError(
 			`Could not load OpenAPI from ${url.href} (${failure}).`,
-			{ status: response.status, retryAfterSeconds: retryAfter ?? undefined },
+			{
+				status: response.status,
+				retryAfterSeconds: retryAfter ?? undefined,
+				requestId: readApiResponseRequestId(response.headers),
+				rateLimit: readRateLimit(response, body),
+			},
 		)
 	}
 	const entry = {
@@ -860,24 +858,36 @@ function readErrorBody(body: unknown): ErrorBody | null {
 }
 
 function describeOpenApiFailure(
-	status: number,
+	response: Response,
 	body: unknown,
 	url: URL,
 	requestId: string | null = null,
-	retryAfterSeconds?: number,
 ): OpenApiError {
+	const { status, headers } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const meta = {
 		status,
 		code,
-		retryAfterSeconds,
+		retryAfterSeconds:
+			readRetryAfterSeconds(headers.get('retry-after')) ?? undefined,
+		rateLimit: readRateLimit(response, body),
 		requestId,
 		reason: failure?.reason ?? null,
 		runId: failure?.runId ?? null,
 		idempotencyKey: failure?.idempotencyKey ?? null,
 	}
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
+	if (status === 429 && headers.has('RateLimit-Policy')) {
+		return new OpenApiError(
+			appendEdgeRateLimitHeaders(
+				failure?.message ||
+					`Kody API request failed with HTTP ${status} (${url.pathname}).`,
+				headers,
+			),
+			meta,
+		)
+	}
 	if (status === 401) {
 		return new OpenApiError(rejectedApiTokenMessage(detail), meta)
 	}

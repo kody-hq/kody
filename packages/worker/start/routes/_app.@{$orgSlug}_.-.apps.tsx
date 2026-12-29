@@ -206,7 +206,7 @@ function Page() {
 				>
 					{apps.map((app) =>
 						view === 'icons' ? (
-							<li key={app.kodyId} css={iconTileCss}>
+							<li key={`${app.kodyId}@${app.appId ?? ''}`} css={iconTileCss}>
 								{app.appHref ? (
 									<a href={app.appHref} css={iconTileLinkCss}>
 										<IdentityIconMark
@@ -244,7 +244,7 @@ function Page() {
 							</li>
 						) : (
 							<li
-								key={app.kodyId}
+								key={`${app.kodyId}@${app.appId ?? ''}`}
 								css={[cardCss, view === 'list' && listCardCss]}
 							>
 								<div css={[artCss, view !== 'cards' && compactArtCss]}>

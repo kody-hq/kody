@@ -70,6 +70,15 @@ export async function loadAccountMcpServersData(input: {
 					loadMcpClientHubReadSnapshotOrNull({ env: input.env, userId }),
 				])
 			: [[], null]
+	// Only the separate status query requires a snapshot. Reject that refresh
+	// so the query retains matching details and setup can exclude stale data.
+	if (
+		input.includeStatus === true &&
+		settings.length > 0 &&
+		snapshot === null
+	) {
+		throw new Error('Could not load MCP server status.')
+	}
 	const snapshotsByServer = new Map(
 		snapshot?.servers.map((server) => [server.serverId, server]),
 	)
@@ -96,9 +105,28 @@ export async function loadAccountMcpServersData(input: {
 						oauthClientOrigin: oauth.clientOrigin,
 						oauthClientMetadataUrl: oauth.clientMetadataUrl,
 					}),
-					state: server?.state ?? 'unknown',
+					// A live view can report blocked sign-in even on a ready transport.
+					...(server ? {} : { state: 'unknown' }),
+					...(setting.hostedListing
+						? { hostedListing: setting.hostedListing }
+						: {}),
+					// Preserve explicit absence on website status. Public capability
+					// results keep their original optional fields.
+					oauthScopes: server?.oauthScopes,
+					allowedTools: server?.allowedTools,
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
+					...(server
+						? {
+								exposable: {
+									prompts: (server.prompts ?? []).map((item) => item.name),
+									resources: (server.resources ?? []).map((item) => item.uri),
+									resourceTemplates: (server.resourceTemplates ?? []).map(
+										(item) => item.uriTemplate,
+									),
+								},
+							}
+						: {}),
 				},
 				marks,
 			)

@@ -48,8 +48,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import {
-	addOrgMember,
-	addTeamMember,
+	acceptMembershipInvite,
 	createInvite,
 	getInviteById,
 	getInviteByTokenHash,
@@ -59,8 +58,13 @@ import {
 	markInviteRevoked,
 	upsertGrant,
 	type GrantResourceType,
+	type StagedInviteGrant,
 	type StoredInvite,
 } from '#worker/orgs/access-writes.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 import {
 	credentialPermissionFamily,
 	getOrgCredential,
@@ -70,6 +74,8 @@ import {
 	assertCompedSeatAvailable,
 } from '#worker/orgs/billing.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { sendOrgInviteEmail } from '#worker/orgs/invite-email.ts'
+import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
 import { chatAudience } from '#worker/chat/feature.ts'
 import { isChatPermission } from '#universal/chat-permissions.ts'
@@ -95,6 +101,7 @@ import {
 	orgRoleSchema,
 	readPermissionList,
 	requireLiveOrg,
+	canGrantOrgPermission,
 	requireOrgPermission,
 	requirePresetOrPermissions,
 	resolveAuthorizedGrantPermissions,
@@ -188,11 +195,12 @@ async function inviterAccess(
 	db: D1Database,
 	invite: StoredInvite,
 	role: string | null,
+	userId = invite.invitedByUserId,
 ) {
 	return await compileAccessForActor({
 		db,
 		orgId: ownerIdFromStored(invite.orgId),
-		userId: invite.invitedByUserId,
+		userId,
 		role: role as OrgRole | null,
 	})
 }
@@ -257,6 +265,10 @@ async function assertInviterStillValid(
 	db: D1Database,
 	invite: StoredInvite,
 ) {
+	const authorizer =
+		invite.kind === 'membership'
+			? (invite.roleAuthorizedByUserId ?? invite.invitedByUserId)
+			: invite.invitedByUserId
 	const requireOwner = invite.kind === 'membership' && isOwnerRole(invite.role)
 	const requireOwnerAuthority =
 		invite.kind === 'membership' &&
@@ -268,7 +280,7 @@ async function assertInviterStillValid(
 			`SELECT role FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
 		)
-		.bind(invite.orgId, invite.invitedByUserId)
+		.bind(invite.orgId, authorizer)
 		.first<{ role: string }>()
 	if (requireOwner) {
 		if (!isOwnerRole(inviter?.role)) {
@@ -296,14 +308,14 @@ async function assertInviterStillValid(
 				'This invite is no longer valid because the inviter no longer has access.',
 			)
 		}
-		const access = await inviterAccess(db, invite, inviter.role)
+		const access = await inviterAccess(db, invite, inviter.role, authorizer)
 		if (
 			!hasOwnerAuthority(access) &&
 			!access.orgPermissions.has('member:write')
 		) {
 			throw noLongerAllowed()
 		}
-		return
+		return access.validUntil
 	}
 	// A grant invite stays valid only while its inviter could still make it:
 	// they hold the permission that manages access to that resource today.
@@ -343,6 +355,48 @@ async function assertInviterStillValid(
 			'This invite is no longer valid because the inviter no longer has access.',
 		)
 	}
+}
+
+async function assertStagedGrantAuthority(
+	db: D1Database,
+	invite: StoredInvite,
+	target: GrantInviteTarget,
+	userId: string,
+	permissions: ReadonlyArray<OrgPermission>,
+) {
+	const membership = await db
+		.prepare(
+			`SELECT role FROM org_memberships
+			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+		)
+		.bind(invite.orgId, userId)
+		.first<{ role: OrgRole }>()
+	const access = await inviterAccess(
+		db,
+		invite,
+		membership?.role ?? null,
+		userId,
+	)
+	const permission =
+		target.family === 'org'
+			? 'member:write'
+			: manageAccessPermission(target.family)
+	if (
+		(target.family === 'org' &&
+			permissions.some(
+				(permission) => !canGrantOrgPermission(access, permission),
+			)) ||
+		(!hasOwnerAuthority(access) &&
+			!access.orgPermissions.has(permission) &&
+			!access.resourcePermissions
+				.get(resourceGrantKey(target.resourceType, target.resourceId))
+				?.has(permission))
+	) {
+		throw new McpCallerError(
+			'This invite is no longer valid because a staged grant authorizer can no longer grant this access.',
+		)
+	}
+	return access.validUntil
 }
 
 /**
@@ -412,6 +466,50 @@ type GrantInviteTarget = {
 	family: OrgResourceType | 'org'
 }
 
+async function resolveStagedInviteTarget(
+	db: D1Database,
+	orgId: string,
+	grant: StagedInviteGrant,
+): Promise<GrantInviteTarget | null> {
+	const { resourceType } = grant
+	const resourceId = grant.resourceId ?? (resourceType === 'org' ? orgId : null)
+	if (!resourceId) return null
+	switch (resourceType) {
+		case 'org':
+			if (resourceId !== orgId) return null
+			break
+		case 'package':
+		case 'app': {
+			const row = await db
+				.prepare(
+					`SELECT id FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(resourceId, orgId)
+				.first<{ id: string }>()
+			if (!row) return null
+			break
+		}
+		case 'credential': {
+			const credential = await getOrgCredential(
+				db,
+				ownerIdFromStored(orgId),
+				resourceId,
+			)
+			if (!credential?.live) return null
+			return {
+				resourceType,
+				resourceId,
+				family: credentialPermissionFamily(credential.kind),
+			}
+		}
+		case 'chat':
+			if (!(await chatGrantTargets(db, orgId, [resourceId])).has(resourceId))
+				return null
+			break
+	}
+	return { resourceType, resourceId, family: resourceType }
+}
+
 async function assertInviteTargetsStillValid(
 	env: Env,
 	db: D1Database,
@@ -462,12 +560,41 @@ async function acceptStoredInvite(input: {
 	audit: OrgAuditWriter
 }) {
 	const { invite } = input
-	if (!(await isOrgActive(input.db, invite.orgId))) {
+	const org =
+		invite.kind === 'membership'
+			? await input.db
+					.prepare(
+						`SELECT o.access_epoch FROM orgs o WHERE o.id = ?${andActiveOrgSql('o')}`,
+					)
+					.bind(invite.orgId)
+					.first<{ access_epoch: number }>()
+			: null
+	if (
+		invite.kind === 'membership'
+			? !org
+			: !(await isOrgActive(input.db, invite.orgId))
+	) {
 		throw new McpCallerError(
 			'This invite is no longer valid because the organization is not active.',
 		)
 	}
-	await assertInviterStillValid(input.env, input.db, invite)
+	let authorityExpiresAt =
+		(await assertInviterStillValid(input.env, input.db, invite)) ?? null
+	const checkStagedAuthority = async (
+		target: GrantInviteTarget,
+		authorizer: string,
+		permissions: ReadonlyArray<OrgPermission>,
+	) => {
+		const expiry = await assertStagedGrantAuthority(
+			input.db,
+			invite,
+			target,
+			authorizer,
+			permissions,
+		)
+		if (expiry && (!authorityExpiresAt || expiry < authorityExpiresAt))
+			authorityExpiresAt = expiry
+	}
 	if (
 		invite.resourceType === 'chat' ||
 		invite.permissions?.some(isChatPermission)
@@ -488,6 +615,51 @@ async function acceptStoredInvite(input: {
 		input.db,
 		invite,
 	)
+	const stagedGrants = []
+	if (invite.kind === 'membership') {
+		for (const grant of invite.stagedGrants) {
+			const target = await resolveStagedInviteTarget(
+				input.db,
+				invite.orgId,
+				grant,
+			)
+			if (!target) continue
+			const authorizedByUserId =
+				grant.authorizedByUserId ?? invite.invitedByUserId
+			const permissions = resolveGrantPermissions({
+				family: target.family,
+				preset: grant.preset ?? null,
+				permissions: grant.permissions ?? null,
+			})
+			if (permissions.some(isChatPermission)) {
+				const enabled = await chatAudience(input.db, invite.orgId, [
+					input.acceptedByUserId,
+					authorizedByUserId,
+				])
+				if (
+					!enabled.has(input.acceptedByUserId) ||
+					!enabled.has(authorizedByUserId)
+				) {
+					const nonChatPermissions = permissions.filter(
+						(permission) => !isChatPermission(permission),
+					)
+					if (nonChatPermissions.length === 0) continue
+					await checkStagedAuthority(
+						target,
+						authorizedByUserId,
+						nonChatPermissions,
+					)
+					stagedGrants.push({
+						target,
+						grant: { ...grant, preset: null, permissions: nonChatPermissions },
+					})
+					continue
+				}
+			}
+			await checkStagedAuthority(target, authorizedByUserId, permissions)
+			stagedGrants.push({ grant, target })
+		}
+	}
 	if (invite.kind === 'membership' && isOwnerRole(invite.role)) {
 		await assertCanAcceptFreeOrgOwnership({
 			db: input.db,
@@ -501,6 +673,31 @@ async function acceptStoredInvite(input: {
 			invite.orgId,
 			input.acceptedByUserId,
 		)
+	}
+	if (invite.kind === 'membership') {
+		if (!org) throw new Error('Missing active organization.')
+		await acceptMembershipInvite({
+			db: input.db,
+			invite,
+			userId: input.acceptedByUserId,
+			accessEpoch: org.access_epoch,
+			authorityExpiresAt,
+			grants: stagedGrants.map(({ grant, target }) => ({
+				...target,
+				preset: grant.preset ?? null,
+				permissions: grant.permissions ?? null,
+				createdByUserId: grant.authorizedByUserId ?? invite.invitedByUserId,
+			})),
+			audit: input.audit,
+		})
+		if (isSeatRole(invite.role ?? 'member')) {
+			await syncSeatsAfterMembershipChange({
+				db: input.db,
+				env: input.env,
+				orgId: invite.orgId,
+			})
+		}
+		return
 	}
 	// Block redeem of pending team-memory grants created before personal-only.
 	if (invite.kind === 'grant' && grantTarget?.resourceType === 'memory') {
@@ -526,60 +723,21 @@ async function acceptStoredInvite(input: {
 		}
 		throw error
 	}
-	const kind = invite.kind
-	switch (kind) {
-		case 'membership': {
-			const role: OrgRole = invite.role ?? 'member'
-			await addOrgMember({
-				db: input.db,
-				orgId: invite.orgId,
-				userId: input.acceptedByUserId,
-				role,
-				invitedByUserId: invite.invitedByUserId,
-				audit: input.audit,
-			})
-			for (const teamId of invite.teamIds) {
-				await addTeamMember({
-					db: input.db,
-					orgId: invite.orgId,
-					teamId,
-					userId: input.acceptedByUserId,
-					addedByUserId: invite.invitedByUserId,
-					audit: input.audit,
-				})
-			}
-			if (isSeatRole(role)) {
-				await syncSeatsAfterMembershipChange({
-					db: input.db,
-					env: input.env,
-					orgId: invite.orgId,
-				})
-			}
-			break
-		}
-		case 'grant': {
-			if (!grantTarget) {
-				throw new McpCallerError('This grant invite is missing a resource.')
-			}
-			await upsertGrant({
-				db: input.db,
-				orgId: invite.orgId,
-				resourceType: grantTarget.resourceType,
-				resourceId: grantTarget.resourceId,
-				family: grantTarget.family,
-				subject: { type: 'user', id: input.acceptedByUserId },
-				preset: invite.preset,
-				permissions: invite.permissions,
-				createdByUserId: invite.invitedByUserId,
-				audit: input.audit,
-			})
-			break
-		}
-		default: {
-			const exhaustive: never = kind
-			throw new Error(`Unknown invite kind: ${String(exhaustive)}`)
-		}
+	if (!grantTarget) {
+		throw new McpCallerError('This grant invite is missing a resource.')
 	}
+	await upsertGrant({
+		db: input.db,
+		orgId: invite.orgId,
+		resourceType: grantTarget.resourceType,
+		resourceId: grantTarget.resourceId,
+		family: grantTarget.family,
+		subject: { type: 'user', id: input.acceptedByUserId },
+		preset: invite.preset,
+		permissions: invite.permissions,
+		createdByUserId: invite.invitedByUserId,
+		audit: input.audit,
+	})
 	await recordOrgAuditEvent(input.audit, {
 		orgId: invite.orgId,
 		action: 'invite.accepted',
@@ -710,6 +868,7 @@ export const inviteCreateCapability = defineDomainCapability(
 				const kind = args.kind
 				let role: OrgRole | null = null
 				let teamIds: Array<string> | null = null
+				let teamNames: Array<string> = []
 				let resourceType: GrantResourceType | null = null
 				let resourceId: string | null = null
 				let preset: GrantPreset | null = null
@@ -744,6 +903,9 @@ export const inviteCreateCapability = defineDomainCapability(
 						const ids = args.team_ids ?? []
 						await assertTeamsInOrg(db, request.org.id, ids)
 						teamIds = ids.length > 0 ? ids : null
+						teamNames = (await listTeams(db, request.org.id, ids)).map(
+							(team) => team.name,
+						)
 						break
 					}
 					case 'grant': {
@@ -815,6 +977,17 @@ export const inviteCreateCapability = defineDomainCapability(
 					inviteId: created.id,
 				})
 				if (!invite) throw new Error('Invite was not saved.')
+				if (kind === 'membership' && role) {
+					await sendOrgInviteEmail({
+						env: ctx.env,
+						inviteeEmail: email ?? null,
+						inviteeUsername: username ?? null,
+						orgName: org.display_name || org.slug,
+						role,
+						teamNames,
+						expiresAt: invite.expiresAt,
+					})
+				}
 				const warnings =
 					invite.kind === 'grant' &&
 					invite.resourceType === 'package' &&

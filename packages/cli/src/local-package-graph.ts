@@ -29,6 +29,8 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { rateLimitOf, readRateLimit, type RateLimit } from './rate-limit.js'
+import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 import {
 	loadPackageGraphWasm,
 	type PackageGraphWasmRef,
@@ -462,6 +464,7 @@ export class LocalPackageGraphError extends Error {
 	readonly status: number | null
 	readonly code: string | null
 	readonly details: Record<string, unknown> | null
+	readonly rateLimit?: RateLimit
 	readonly sent?: RequestSentStatus
 
 	constructor(
@@ -470,6 +473,7 @@ export class LocalPackageGraphError extends Error {
 			status?: number | null
 			code?: string | null
 			details?: Record<string, unknown> | null
+			rateLimit?: RateLimit
 			sent?: RequestSentStatus
 		} = {},
 	) {
@@ -478,6 +482,7 @@ export class LocalPackageGraphError extends Error {
 		this.status = options.status ?? null
 		this.code = options.code ?? null
 		this.details = options.details ?? null
+		this.rateLimit = options.rateLimit
 		if (options.sent !== undefined) this.sent = options.sent
 	}
 }
@@ -508,6 +513,7 @@ export function packageGraphErrorToolResult(error: LocalPackageGraphError): {
 				...(error.status !== null ? { status: error.status } : {}),
 				...(error.sent !== undefined ? { sent: error.sent } : {}),
 				...error.details,
+				...error.rateLimit,
 			},
 		},
 	}
@@ -1031,7 +1037,7 @@ export async function fetchLocalPackageGraph(
 	}
 	if (!response.ok) {
 		throw describePackageGraphFailure(
-			response.status,
+			response,
 			body,
 			url,
 			required,
@@ -1057,9 +1063,12 @@ export async function fetchLocalPackageGraph(
 				})),
 			)
 		} catch (error) {
+			const rateLimit = rateLimitOf(error)
 			throw new LocalPackageGraphError(
 				error instanceof Error ? error.message : String(error),
-				{ code: 'invalid_package_graph' },
+				rateLimit
+					? { status: 429, code: 'rate_limited', rateLimit }
+					: { code: 'invalid_package_graph' },
 			)
 		}
 	}
@@ -1195,16 +1204,28 @@ function parseStringRecord(value: unknown): Record<string, string> {
 }
 
 function describePackageGraphFailure(
-	status: number,
+	response: Response,
 	body: unknown,
 	url: URL,
 	imports: Array<string>,
 	token: string,
 ): LocalPackageGraphError {
+	const { status } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
 	const importList = imports.join(', ')
+
+	if (status === 429) {
+		return new LocalPackageGraphError(
+			appendEdgeRateLimitHeaders(
+				failure?.message ||
+					`Kody package-graph request failed with HTTP ${status} (${url.pathname}).`,
+				response.headers,
+			),
+			{ status, code, rateLimit: readRateLimit(response, body) },
+		)
+	}
 
 	if (status === 404) {
 		return new LocalPackageGraphError(

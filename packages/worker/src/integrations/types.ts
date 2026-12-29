@@ -40,7 +40,7 @@ const userOauthAppSchema = z.object({
 export type UserOauthApp = z.infer<typeof userOauthAppSchema>
 
 const userIntegrationConnectionSchema = z.object({
-	/** Stable credential id, assigned by the database on insert. */
+	/** Stable credential id assigned when the connection is created. */
 	credentialId: z.string().min(1),
 	userId: z.string().min(1),
 	name: z.string().min(1),
@@ -65,7 +65,7 @@ export type UserIntegrationConnection = z.infer<
 > & {
 	lastAuthFailure?: IntegrationAuthFailureSnapshot | null
 	refreshPolicy?: IntegrationRefreshPolicy | null
-	/** What the provider granted on the stored token; null when unknown. */
+	/** Last grant reported at sign-in or renewal. Null when unknown. */
 	grantedScopes?: GrantedScopes | null
 }
 

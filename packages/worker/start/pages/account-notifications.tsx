@@ -13,13 +13,14 @@ import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { showAlerts } from '../mobile-alerts.ts'
+import { desktopAlerts } from '../desktop-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -395,7 +396,7 @@ export function AccountNotificationsPage({
 	// Push permission and this browser's subscription live in the browser,
 	// not the loader, so read them once after hydration.
 	useResourceLifetime(() => {
-		if (window.kodyDesktop?.alerts || inApp) return () => {}
+		if (desktopAlerts() || inApp) return () => {}
 		let active = true
 		setSupport(browserPushSupport())
 		currentBrowserPushEndpoint()
@@ -563,11 +564,12 @@ export function AccountNotificationsPage({
 				currentHref={currentHref}
 			/>
 			<Stack gap="lg">
-				{feedback ? (
-					<AccountManagementMessage tone={feedback.tone}>
-						{feedback.message}
-					</AccountManagementMessage>
-				) : null}
+				<AccountManagementStatusToast
+					tone={feedback?.tone}
+					onDismiss={() => setFeedback(null)}
+				>
+					{feedback?.message}
+				</AccountManagementStatusToast>
 				{mac ? <MacNotifications person={actorKey} /> : null}
 				{notificationCategories.map((category) => {
 					if (category.id === 'chat' && !showChat) return null
