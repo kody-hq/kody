@@ -3,6 +3,15 @@ import { monthlyCreditCapCents } from './usage-credit-policy.ts'
 import { expect, test } from 'vitest'
 import { nanosPerDollar, usageCreditNanos } from './tracked-pricing.ts'
 
+test('run records cost two cents per thousand, independently of request events', () => {
+	expect(usageCreditNanos({ eventType: 'run_created' })).toBe(20_000)
+	expect(usageCreditNanos({ eventType: 'run_created', eventCount: 1000 })).toBe(
+		20_000_000,
+	)
+	expect(usageCreditNanos({ eventType: 'package_app_dispatch' })).toBe(0)
+	expect(usageCreditNanos({ eventType: 'execute' })).toBe(0)
+})
+
 test('the same five credits buy one dollar of each attributable input', () => {
 	const allowance = 5 * nanosPerDollar
 	expect(usageCreditNanos({ eventType: 'dynamic_worker_day' }) * 500).toBe(

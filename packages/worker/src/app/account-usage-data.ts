@@ -286,6 +286,7 @@ export async function loadAccountUsageData(input: {
 		canBuyCredits,
 		...story,
 		...creditSummary,
+		monthlyRuns: story.activity.monthlyRuns,
 		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),

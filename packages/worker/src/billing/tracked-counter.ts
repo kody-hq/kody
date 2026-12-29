@@ -32,6 +32,7 @@ export type TrackedDelta = {
 	id: string
 	at: string
 	nanos: number
+	overhead?: boolean
 }
 
 type TrackedTotals = {
@@ -267,7 +268,11 @@ export class TrackedUsageCounter {
 			ids.add(delta.id)
 			recent.push(delta.id)
 			cost += delta.nanos
-			if (account.eligibleFrom && delta.at >= account.eligibleFrom)
+			if (
+				!delta.overhead &&
+				account.eligibleFrom &&
+				delta.at >= account.eligibleFrom
+			)
 				billable += delta.nanos
 		}
 		if (!cost) return this.checkpointIfNeeded(row, checkpoints)

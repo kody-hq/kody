@@ -425,7 +425,7 @@ test('unconfigured billing does not blame a missing Stripe customer', async () =
 	expect(html).not.toContain('>Start a Pro subscription<')
 })
 
-test('Free sees one short credits CTA with no balance or purchase UI', async () => {
+test('Free links to prepaid credits with subscription purchases closed or open', async () => {
 	const { html, text } = await renderUsagePage(
 		usage({
 			plan: 'free',
@@ -446,11 +446,10 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 		}),
 	)
 	expect(html).toContain('id="credits"')
-	expect(text).toContain('Credits are available on Pro.')
-	expect(html).toContain('>Switch to Pro<')
-	// A Pro trial pays here too: pick the interval and enter a promo code.
-	expect(text).toContain('Promo code (optional)')
-	expect(text).toContain('Annual')
+	expect(html).toContain('href="/@jane/-/credits"')
+	expect(text).toContain('Buy prepaid credits or manage auto-refill')
+	expect(html).not.toContain('>Switch to Pro<')
+	expect(text).not.toContain('Promo code (optional)')
 	// A subscriber switching plans keeps its subscription, so no promo code.
 	const subscriber = await renderUsagePage(
 		usage({
@@ -469,7 +468,6 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 	expect(
 		[
 			'data-credits-balance',
-			'Add credits',
 			'Custom amount',
 			'Auto-refill',
 			'How far credits go',
@@ -481,6 +479,7 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 
 	const { html: noCheckout } = await renderUsagePage(
 		usage({
+			stripePlan: null,
 			plan: 'free',
 			canBuyCredits: false,
 			credits: {
@@ -490,7 +489,7 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 			},
 		}),
 	)
-	expect(noCheckout).toMatch(/href="\/account\/billing"[^>]*>Go to billing</)
+	expect(noCheckout).toContain('href="/@jane/-/credits"')
 	expect(noCheckout).not.toContain('>Switch to Pro<')
 })
 

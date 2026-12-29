@@ -555,12 +555,59 @@ test('late pre-launch and pre-switch events cannot consume a new allowance', asy
 	})
 })
 
+test('bookkeeping writes reach the cap without spending included or prepaid credits', async () => {
+	const { userId, usageEnv, check, settle } = await seed(30_000_000)
+	const base = {
+		userId,
+		outcome: 'success',
+		timestamp: now.toISOString(),
+	} as const
+	const writes = (entityId: string, eventCount: number) =>
+		recordUsage(usageEnv, {
+			...base,
+			eventType: 'durable_object_rows_written',
+			entityId,
+			eventCount,
+		})
+	for (const source of [
+		'RunLog',
+		'ExecutionContext',
+		'UserMeter',
+		'McpClientHub',
+		'NewBookkeeping',
+	]) {
+		await writes(source, 10_000_000)
+	}
+	expect(
+		(await readUsageCreditSummary(env, userId, month))?.creditBalances,
+	).toEqual({
+		allowanceCents: 1000,
+		remainingCents: 1000,
+		prepaidMicroUsd: 30_000_000,
+	})
+	await writes('StorageRunner', 2_000_000)
+	await recordUsage(usageEnv, {
+		...base,
+		eventType: 'run_created',
+		eventCount: 1000,
+	})
+	await writes('RunLog', 447_995_999)
+	await check()
+	await writes('RunLog', 1)
+	await expect(check()).rejects.toMatchObject({
+		details: { meter: 'tracked_cost_cents', cap: 250_000 },
+	})
+	expect(await settle()).toBe(20_000)
+	expect(await settle()).toBe(0)
+})
+
 test('attributable writes stop at the credit ceiling even with a funded wallet', async () => {
 	const { userId, usageEnv, check, settle } = await seed(3_000_000_000)
 	const writes = (eventCount: number) =>
 		recordUsage(usageEnv, {
 			userId,
 			eventType: 'durable_object_rows_written',
+			entityId: 'StorageRunner',
 			eventCount,
 			outcome: 'success',
 			timestamp: now.toISOString(),
@@ -611,6 +658,7 @@ test('reads and writes share the last credit even when neither reaches its singl
 	await recordUsage(usageEnv, {
 		userId,
 		eventType: 'durable_object_rows_written',
+		entityId: 'StorageRunner',
 		eventCount: 250_000_000,
 		outcome: 'success',
 		timestamp: now.toISOString(),

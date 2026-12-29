@@ -10,6 +10,23 @@ export async function ensureCreditWalletTestSchema(db: D1Database) {
 	await ensureEntitlementTestSchema(db)
 	await ensureUsageRollupsTestSchema(db)
 	const statements = [
+		`CREATE TABLE IF NOT EXISTS usage_credit_payments (
+	id TEXT PRIMARY KEY NOT NULL,
+	org_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('top_up', 'auto_refill')),
+	amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+	month TEXT NOT NULL,
+	customer_id TEXT,
+	payment_method_id TEXT,
+	return_url TEXT,
+	checkout_version INTEGER,
+	stripe_reference TEXT UNIQUE,
+	status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed')),
+	created_at TEXT NOT NULL,
+	UNIQUE (org_id, checkout_version)
+)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_credit_pending
+	ON usage_credit_payments (org_id) WHERE status = 'pending'`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_ledger_entries_stripe_reference
 	ON credit_ledger_entries (stripe_reference)
 	WHERE stripe_reference IS NOT NULL`,

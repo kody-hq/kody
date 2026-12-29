@@ -307,6 +307,11 @@ test('usage reads never apply a checkout even when legacy return parameters are 
 test('a confirmed Stripe return lands on the Credits section with the added notice', async () => {
 	const env = createEnv()
 	signInAs('ada')
+	mocks.applyCreditTopUpFromCheckoutSession.mockResolvedValueOnce({
+		applied: true,
+		orgId: ownerIdFromStored('person-ada'),
+		balanceMicroUsd: 25000000,
+	})
 	const response = await complete(
 		env,
 		'/@ada/-/usage?topup=success&session_id=cs_123',
@@ -320,6 +325,25 @@ test('a confirmed Stripe return lands on the Credits section with the added noti
 	expect(response.status).toBe(302)
 	expect(response.headers.get('Location')).toBe(
 		'https://example.com/@ada/-/usage?credits=added#credits',
+	)
+})
+
+test('a usage top-up returns to the organization Credits page even after a webhook replay', async () => {
+	const env = createEnv()
+	signInAs('ada')
+	mocks.applyCreditTopUpFromCheckoutSession.mockResolvedValueOnce({
+		applied: false,
+		orgId: ownerIdFromStored('person-ada'),
+		balanceMicroUsd: 25000000,
+		usage: true,
+	})
+	const response = await complete(
+		env,
+		'/@ada/-/usage?topup=success&session_id=cs_usage',
+	)
+	expect(response.status).toBe(302)
+	expect(response.headers.get('Location')).toBe(
+		'https://example.com/@ada/-/credits',
 	)
 })
 

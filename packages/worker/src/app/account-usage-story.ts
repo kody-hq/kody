@@ -32,7 +32,7 @@ export async function readAccountActivity(input: {
 			 FROM usage_rollups
 			 WHERE user_id = ?
 				AND month = ?
-				AND metric IN (${placeholders})`,
+				AND metric IN ('run_created', ${placeholders})`,
 		)
 		.bind(input.stableUserId, input.month, ...accountActivityMetrics)
 		.all<{ metric: string; event_count: number }>()
@@ -44,7 +44,11 @@ export async function readAccountActivity(input: {
 			counts[row.metric as AccountActivityMetric] = Number(row.event_count)
 		}
 	}
-	return toAccountActivity({ month: input.month, counts })
+	const runs = rows.results?.find((row) => row.metric === 'run_created')
+	return {
+		...toAccountActivity({ month: input.month, counts }),
+		...(runs ? { monthlyRuns: Number(runs.event_count) } : {}),
+	}
 }
 
 /**

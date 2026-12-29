@@ -10,6 +10,7 @@
  * so this module stays out of that code path. Debits live in
  * `credit-debits.ts`.
  */
+import { prepareOrgBillingUpdate } from '#worker/orgs/org-billing-columns.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { chatDebitLabel, chatDebitMeter } from '#universal/chat-pricing.ts'
 import {
@@ -314,32 +315,59 @@ export async function applyCreditPayment(input: {
 	amountCents: number
 	stripeReference: string
 	paymentMethodId?: string | null
+	usagePayment?: { id: string; customerId: string; month: string }
 	now: Date
 }): Promise<CreditTopUpResult> {
 	const nowIso = input.now.toISOString()
 	const amountMicroUsd = input.amountCents * microUsdPerCent
 	const paymentMethodId = input.paymentMethodId?.trim() || null
-	await forgiveBeforeFunding(input)
+	const payment = input.usagePayment
+	// Permanent: Usage settlement owns progress. Unlock forgiveness must never run
+	// on a replay of a usage payment.
+	if (!payment) await forgiveBeforeFunding(input)
+	const checkout = payment && input.kind === 'top_up'
+	const claim = payment
+		? input.db
+				.prepare(
+					`UPDATE usage_credit_payments SET status = 'paid', stripe_reference = ?
+		 WHERE id = ? AND org_id = ? AND kind = ? AND amount_cents = ? AND month = ?
+		   AND status = 'pending' AND (stripe_reference IS NULL OR stripe_reference = ?)
+		   AND (customer_id = ? OR (kind = 'top_up' AND customer_id IS NULL))
+		   AND EXISTS (SELECT 1 FROM orgs WHERE id = ? AND deleted_at IS NULL AND deleting_at IS NULL)`,
+				)
+				.bind(
+					input.stripeReference,
+					payment.id,
+					input.userId,
+					input.kind,
+					input.amountCents,
+					payment.month,
+					input.stripeReference,
+					payment.customerId,
+					input.userId,
+				)
+		: null
 	try {
-		await input.db.batch([
+		const results = await input.db.batch([
 			input.db
 				.prepare(
 					`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
 					 VALUES (?, ?, ?)`,
 				)
 				.bind(input.userId, nowIso, nowIso),
+			...(claim ? [claim] : []),
 			input.db
 				.prepare(
 					`INSERT INTO credit_ledger_entries
 						(id, user_id, kind, amount_micro_usd, month, stripe_reference, created_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					 SELECT ?, ?, ?, ?, ?, ?, ? ${claim ? 'WHERE changes() = 1' : ''}`,
 				)
 				.bind(
 					crypto.randomUUID(),
 					input.userId,
 					input.kind,
 					amountMicroUsd,
-					utcMonthKey(input.now),
+					payment?.month ?? utcMonthKey(input.now),
 					input.stripeReference,
 					nowIso,
 				),
@@ -348,20 +376,45 @@ export async function applyCreditPayment(input: {
 					`UPDATE credit_wallets
 					 SET balance_micro_usd = balance_micro_usd + ?,
 					     auto_refill_payment_method_id = COALESCE(?, auto_refill_payment_method_id),
+					     ${
+									checkout
+										? `usage_checkout_version = usage_checkout_version + 1,
+						 usage_refill_version = lower(hex(randomblob(16))),
+						 usage_refill_customer_id = CASE WHEN auto_refill_payment_method_id IS ? THEN usage_refill_customer_id END,`
+										: paymentMethodId
+											? 'usage_refill_customer_id = NULL, usage_refill_version = lower(hex(randomblob(16))),'
+											: ''
+								}
 					     auto_refill_failed_at = CASE WHEN ? = 'auto_refill' THEN NULL ELSE auto_refill_failed_at END,
 					     updated_at = ?
-					 WHERE user_id = ?`,
+					 WHERE user_id = ? AND changes() = 1`,
 				)
 				.bind(
 					amountMicroUsd,
 					paymentMethodId,
+					...(checkout ? [paymentMethodId] : []),
 					input.kind,
 					nowIso,
 					input.userId,
 				),
+			...(checkout
+				? [
+						prepareOrgBillingUpdate(
+							input.db,
+							input.userId,
+							'stripe_customer_id = ?, updated_at = ?',
+							[payment.customerId, nowIso],
+							' AND stripe_customer_id IS NULL AND changes() = 1',
+						),
+					]
+				: []),
 		])
+		if (claim && results[1]?.meta.changes !== 1) {
+			const wallet = await readCreditWallet(input.db, input.userId)
+			return { applied: false, balanceMicroUsd: wallet.balanceMicroUsd }
+		}
 	} catch (error) {
-		if (!isUniqueConstraintError(error)) throw error
+		if (claim || !isUniqueConstraintError(error)) throw error
 		const wallet = await readCreditWallet(input.db, input.userId)
 		return { applied: false, balanceMicroUsd: wallet.balanceMicroUsd }
 	}

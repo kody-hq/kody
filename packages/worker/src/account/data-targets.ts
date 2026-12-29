@@ -397,6 +397,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{ kind: 'user_id', table: 'credit_ledger_entries' },
+	{ kind: 'org_id', table: 'usage_credit_payments' },
 	{ kind: 'user_id', table: 'credit_wallets' },
 	{ kind: 'user_id', table: 'billing_promo_claims' },
 	{

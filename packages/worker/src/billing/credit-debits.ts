@@ -59,6 +59,7 @@ import {
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { isUsageOrg } from './usage-payments.ts'
 import { runCreditAutoRefill } from './credit-auto-refill.ts'
 import { sendCreditLowBalanceEmail } from '#app/user-account-emails.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
@@ -345,6 +346,15 @@ async function debitOneWallet(input: {
 			now: input.now,
 		})
 		debitedMicroUsd += outcome.debitedMicroUsd
+	}
+	if (isUsageOrg(input.row, input.now)) {
+		const refill = await runCreditAutoRefill({
+			usage: true,
+			env: input.env,
+			userId,
+			now: input.now,
+		})
+		return { debitedMicroUsd, autoRefilled: refill === 'charged' }
 	}
 	if (entitlement.creditWallet === 'none') {
 		return { debitedMicroUsd, autoRefilled: false }

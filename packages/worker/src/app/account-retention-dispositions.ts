@@ -124,6 +124,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per person and per org monthly recap summaries (counts, active days, own package and integration names) feed the yearly recap and are kept until account deletion. The raw activity behind them lives in the RECAP_ARCHIVE R2 bucket for the current calendar year only.',
 		},
 		{
+			table: 'usage_credit_payments',
+			kind: 'durable_forever',
+			reason:
+				'Payment reservations and their outcomes prevent duplicate credit purchases and are removed at account deletion.',
+		},
+		{
 			table: 'credit_wallets',
 			kind: 'durable_forever',
 			reason:

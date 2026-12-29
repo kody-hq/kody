@@ -814,16 +814,19 @@ refresh stays an error so the caller or Stripe retries.
 
 Usage billing has one
 $2,500 credit ceiling per organization per UTC month.
-UserMeter counts the monthly allowance and prepaid usage together. At 5x, the
-ceiling represents $500
-at list prices. One input alone reaches it at 250,000 worker days, 25 billion
-verified CPU milliseconds, 500 billion customer or platform rows read, or 500
-million attributable writes. The shared rate and list prices determine the
-equivalent thresholds in `packages/worker/universal/monthly-safety-caps.ts`. The
-sampled rollup meters are diagnostic for these organizations. Guest trials
-retain explicit limits until claim.
+UserMeter counts usage covered by the allowance and prepaid credits, internal
+write costs and legacy overage debits together. Legacy debits count at face
+value. At 5x, $500
+in tracked cost alone reaches the ceiling. One input alone reaches it at 250,000
+worker days, 25 billion verified CPU milliseconds, 500 billion customer or
+platform rows read, 500 million attributable writes or 125 million runs. The
+shared rate and list prices determine the equivalent thresholds in
+`packages/worker/universal/monthly-safety-caps.ts`. The sampled rollup meters
+are diagnostic for these organizations. Guest trials retain explicit limits
+until claim.
 
-Existing subscription plans keep the following monthly stops.
+The following rollup limits apply to fallback checks without a UserMeter
+binding. Guest ceilings can lower them.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
@@ -856,9 +859,13 @@ caches usage and flag decisions separately for one minute.
   million rows. The estimate covers SQL cursor writes including indexes,
   successful key changes and alarm operations. A bulk reset counts once. Session
   objects wait for verified ownership. Preview buckets, preview deployments,
-  global objects and implicit runtime writes are excluded. Usage pricing counts
-  attributable writes at 5x list price before analytics sampling. Exclude the
-  counter's own bookkeeping to prevent recursive charges.
+  global objects and implicit runtime writes are excluded. StorageRunner writes
+  use credits at 5x list price. All other attributed writes count only toward
+  the combined cap. The counter bypasses its own observer to avoid recursion.
+- **Runs:** RunLog records one event per new run, including a terminal record
+  with no prior start. Retries and package app HTTP requests add no runs. The
+  rate is $0.004 per thousand runs before the 5x multiplier. UserMeter accrues
+  before analytics sampling.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and

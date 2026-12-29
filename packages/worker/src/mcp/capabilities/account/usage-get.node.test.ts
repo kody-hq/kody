@@ -213,7 +213,7 @@ test('usageGet lists Free Unique worker-days as informational, never as a warnin
 		current: 2_050,
 		limit: 2_000,
 		howToReduce: expect.stringContaining(
-			'On Free this is informational: it never charges you or stops runs. Execute caps are your limit.',
+			'Check Usage for your monthly allowance and available credits.',
 		),
 	})
 	expect(

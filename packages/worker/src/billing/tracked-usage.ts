@@ -17,6 +17,7 @@ import {
 	outboundTimeoutMs,
 } from '@kody-internal/shared/with-deadline.ts'
 import { usageCreditNanos } from '#universal/tracked-pricing.ts'
+import { customerWriteClass } from '#universal/usage-event-types.ts'
 import { monthlyCreditCapCents } from '#universal/usage-credit-policy.ts'
 import type { UsageEvent } from '#worker/usage/record-usage.ts'
 
@@ -32,6 +33,11 @@ export async function accrueTrackedUsage(
 	const delta = {
 		at: new Date(timestamp).toISOString(),
 		nanos,
+		// Only StorageRunner writes come from customer code. Keep unclassified
+		// and bookkeeping writes in the safety cap alone.
+		overhead:
+			event.eventType === 'durable_object_rows_written' &&
+			event.entityId !== customerWriteClass,
 		id: crypto.randomUUID(),
 	}
 	const send = () =>

@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
 	orgBillingPath,
+	orgCreditsPath,
 	orgIdentity,
 	workspaceStartPath,
 } from '#universal/org-pages.ts'
@@ -357,7 +358,9 @@ export function AccountBillingPage({
 							and manage billing in Stripe.
 						</AccountManagementMessage>
 					) : null}
-					{billing.configured && billing.hasStripeCustomer ? (
+					{billing.configured &&
+					billing.hasStripeCustomer &&
+					billing.stripePlan ? (
 						<p css={descriptionCss}>
 							Stripe customer linked. Use Manage subscription for payment
 							methods, invoices, and cancellation.
@@ -449,7 +452,13 @@ export function AccountBillingPage({
 								to keep Pro.
 							</p>
 						) : null}
-						{billing.creditsEligible && billing.creditsHref ? (
+						{billing.effectivePlan === 'free' && !billing.stripePlan ? (
+							<p css={{ margin: 0 }}>
+								<TextLink href={orgCreditsPath(billing.org.slug)}>
+									Buy prepaid credits or manage auto-refill
+								</TextLink>
+							</p>
+						) : billing.creditsEligible && billing.creditsHref ? (
 							<p css={{ margin: 0 }}>
 								<TextLink href={billing.creditsHref}>Manage credits</TextLink>
 							</p>

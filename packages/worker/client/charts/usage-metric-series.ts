@@ -63,6 +63,11 @@ export const usageMetricSeries: Array<UsageMetricSeries> = [
 		label: 'Durable Object rows written',
 		color: chartColor.cyan,
 	},
+	{
+		metric: 'durable_object_platform_rows_written',
+		label: 'Of which, platform writes',
+		color: chartColor.violet,
+	},
 ]
 
 const monthShortNames = [
