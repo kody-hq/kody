@@ -44,7 +44,12 @@ export function AccountInboxPage({
 					?.items ?? []),
 			]),
 		}))
-		.filter((workspace) => workspace.items.length || workspace.approvals.length)
+		.filter(
+			(workspace) =>
+				workspace.items.length ||
+				workspace.approvals.length ||
+				workspace.incomplete,
+		)
 	const empty = workspaces.length === 0 && payload.invites.length === 0
 
 	return (
@@ -98,6 +103,12 @@ export function AccountInboxPage({
 								: workspace.displayName?.trim() || `@${workspace.slug}`}
 						</SiteLink>
 					</h2>
+					{workspace.incomplete ? (
+						<AccountManagementMessage tone="error">
+							Some of this workspace could not load. Open its Waiting page to
+							see everything.
+						</AccountManagementMessage>
+					) : null}
 					{workspace.approvals.length ? (
 						<AccountManagementPanel title="Recent approval requests">
 							{workspace.approvals.map((link) => (

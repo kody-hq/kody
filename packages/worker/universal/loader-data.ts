@@ -4235,6 +4235,8 @@ export type PersonWaitingLoaderData = {
 		approvals: Array<{ id: string; note: string | null; createdAt: string }>
 		/** Older requests exist; the workspace's own Waiting page lists them. */
 		moreApprovals: boolean
+		/** Part of this workspace failed to load, so the list may be short. */
+		incomplete: boolean
 	}>
 	invites: Array<AccountPendingInvite>
 }

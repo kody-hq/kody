@@ -72,7 +72,7 @@ test('phone tabs follow workspace membership and the app menu works by keyboard'
 	const member = tabs.first()
 	await expect(member.getByRole('link')).toHaveText([
 		'Chats',
-		'Waiting',
+		'Inbox',
 		'Apps',
 		'Workspace',
 		'You',
@@ -82,7 +82,7 @@ test('phone tabs follow workspace membership and the app menu works by keyboard'
 	await expect(apps).toHaveAttribute('aria-current', 'page')
 	await expect(tabs.last().getByRole('link')).toHaveText([
 		'Chats',
-		'Waiting',
+		'Inbox',
 		'Workspace',
 		'You',
 	])

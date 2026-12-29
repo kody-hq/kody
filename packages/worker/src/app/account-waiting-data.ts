@@ -151,7 +151,9 @@ export async function loadPersonWaitingData(input: {
 		waitingWorkspaces(env, input.user).then((list) =>
 			mapWithConcurrency(list, workspaceReads, async (workspace) => {
 				const { actor, org } = workspace.user.request
-				const [items, approvals] = await Promise.all([
+				// One workspace failing to load must not hide the others, and must
+				// not read as "nothing waiting": the page says what is missing.
+				const [items, approvals] = await Promise.allSettled([
 					deriveWaitingItems({
 						env,
 						user: waitingActor(workspace.user),
@@ -169,13 +171,29 @@ export async function loadPersonWaitingData(input: {
 							})
 						: { links: [], nextCursor: null },
 				])
+				for (const read of [items, approvals]) {
+					if (read.status === 'rejected') {
+						console.error('inbox-workspace-read-failed', {
+							orgSlug: workspace.slug,
+							error: read.reason,
+						})
+					}
+				}
 				return {
 					slug: workspace.slug,
 					displayName: workspace.displayName,
 					personal: workspace.personal,
-					items: workspaceItems(workspace, items),
-					approvals: approvals.links,
-					moreApprovals: approvals.nextCursor !== null,
+					items:
+						items.status === 'fulfilled'
+							? workspaceItems(workspace, items.value)
+							: [],
+					approvals:
+						approvals.status === 'fulfilled' ? approvals.value.links : [],
+					moreApprovals:
+						approvals.status === 'fulfilled' &&
+						approvals.value.nextCursor !== null,
+					incomplete:
+						items.status === 'rejected' || approvals.status === 'rejected',
 				}
 			}),
 		),
@@ -218,7 +236,17 @@ function workspaceItems(
 	)
 }
 
-/** A card about the person, not a workspace, shows once: under the first. */
+/** Cards about the person's own account, the same in every workspace. */
+const personCardKinds: ReadonlySet<WaitingItem['kind']> = new Set([
+	'verify-email',
+	'email-change',
+])
+
+/**
+ * A card about the person, not a workspace, shows once: under the first.
+ * Every other card belongs to its workspace and stays, even when two
+ * workspaces share an id (such as each one's "more are paused" summary).
+ */
 function withoutRepeats<Workspace extends { items: Array<WaitingItem> }>(
 	workspaces: Array<Workspace>,
 ) {
@@ -226,9 +254,9 @@ function withoutRepeats<Workspace extends { items: Array<WaitingItem> }>(
 	return workspaces.map((workspace) => ({
 		...workspace,
 		items: workspace.items.filter((item) => {
-			const key = `${item.id}\n${item.href}`
-			if (seen.has(key)) return false
-			seen.add(key)
+			if (!personCardKinds.has(item.kind)) return true
+			if (seen.has(item.id)) return false
+			seen.add(item.id)
 			return true
 		}),
 	}))
