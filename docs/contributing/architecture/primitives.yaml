@@ -348,13 +348,14 @@ primitives:
       - docs/contributing/decisions/0065-org-seats-and-prepaid-credits.md
       - docs/contributing/decisions/0109-bill-customer-code-cpu.md
       - docs/contributing/decisions/0110-monthly-safety-caps.md
+      - docs/contributing/decisions/0112-free-plan-closes-purchases.md
 
   - id: billing
     group: auth
     name: Stripe billing
     summary:
-      Authenticated Checkout Session creation, Stripe webhooks, customer
-      linking, and subscription→plan sync with per-user activity-driven alarms.
+      Purchase closure, Stripe webhooks, customer linking, cancellation, refunds
+      and subscription plan sync for existing customers.
     code:
       - packages/worker/src/billing/
       - packages/worker/src/app/handlers/stripe-webhook.ts
@@ -364,6 +365,7 @@ primitives:
       - docs/contributing/decisions/0051-include-credits-stop.md
       - docs/contributing/decisions/0065-org-seats-and-prepaid-credits.md
       - docs/contributing/decisions/0109-bill-customer-code-cpu.md
+      - docs/contributing/decisions/0112-free-plan-closes-purchases.md
 
   - id: feature-flags
     group: auth
@@ -866,7 +868,7 @@ primitives:
       EMAIL_EVENTS Analytics Engine stream for role-gated platform aggregates.
     code:
       - packages/worker/src/email/reporting-events.ts
-      - packages/worker/src/app/admin-insights-data.ts
+      - packages/worker/src/admin/admin-insights-data.ts
     docs:
       - docs/contributing/architecture/data-storage.md
     adrs:

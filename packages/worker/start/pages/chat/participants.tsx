@@ -21,6 +21,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { useLiveParticipants } from './live-room.ts'
 import type { ChatSession } from './session.ts'
 import {
 	Avatar,
@@ -324,9 +325,7 @@ export function Participants({
 	const task = useChatTask()
 	const { participants, room, self, trustedActorIds } = snapshot
 	const canTrust = self.kind === 'human' && room.actions.includes('trust')
-	const ordered = participants
-		.slice()
-		.sort((a, b) => Number(b.online) - Number(a.online))
+	const ordered = useLiveParticipants(session, participants)
 	function control(
 		action: 'trust' | 'untrust' | 'stop' | 'allow',
 		participant_id: string,

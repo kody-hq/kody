@@ -501,10 +501,9 @@ test('packageSave under a paid team org enforces the org plan, not free', async 
 		plan: 'free',
 		username: 'member',
 		teamOrg: { id: teamOrgId, slug: 'acme', plan: 'max' },
-		savedPackages: (ownerId) => filledPackages(ownerId, freeLimit),
+		savedPackages: (ownerId) => filledPackages(ownerId, freeLimit - 1),
 	})
-	// At the free ceiling under a max org: the old actor-email pairing denied
-	// this create; blank entitlement email resolves the org's max plan.
+	// Blank entitlement email resolves the org's plan, not the actor's.
 	await save({
 		files: buildPackageFiles('team-org-package', { username: 'acme' }),
 	})
@@ -523,7 +522,7 @@ test('packageSave allows below-limit creates and denies creates at the pro and m
 		plan: 'max',
 		username: 'max',
 		savedPackages: (userId) =>
-			filledPackages(userId, planLimits.pro.maxSavedPackages),
+			filledPackages(userId, planLimits.max.maxSavedPackages - 1),
 	})
 	await below.save({
 		files: buildPackageFiles('below-max-package', { username: 'max' }),

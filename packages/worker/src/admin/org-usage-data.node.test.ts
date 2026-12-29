@@ -1,3 +1,4 @@
+import { planLimits } from '#universal/plans.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -180,8 +181,8 @@ test('loadAdminOrgUsageData scores inboundReceive against base plan under Pro ov
 	const packages = usage?.entitlementConsumption.find(
 		(item) => item.resource === 'saved_packages',
 	)
-	expect(receives?.limit).toBe(10)
-	expect(packages?.limit).toBe(200)
+	expect(receives?.limit).toBe(1_000)
+	expect(packages?.limit).toBe(planLimits.pro.maxSavedPackages)
 })
 
 test('loadAdminOrgUsageData keeps unit list MRR for retired prices (seat-sync skips them)', async () => {

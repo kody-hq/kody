@@ -1,3 +1,4 @@
+import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -136,59 +137,75 @@ test('runCreditAutoRefill heals an idempotency mismatch from the PaymentIntent l
 	}
 })
 
-test('runCreditAutoRefill applies an unledgered succeeded PaymentIntent from listing', async () => {
-	const { db } = createDb()
-	await seedWallet(db)
-	const env = createTestEnv(db)
-	const orphanIntent = {
-		id: 'pi_orphan_succeeded',
-		status: 'succeeded',
-		amount: amountCents,
-		currency: 'usd',
-		metadata: {
-			[refillMetadataKey]: '1',
-			kody_org_id: userId,
-		},
-	}
-	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-		const method = init?.method ?? 'GET'
-		if (method === 'GET' && url.includes('/v1/payment_intents?')) {
-			return jsonResponse({ data: [orphanIntent] })
+test.each([true, false])(
+	'recovers a paid refill from the listing with purchases closed: %s',
+	async (closed) => {
+		setPaidPurchasesClosed(closed)
+		const { db } = createDb()
+		await seedWallet(db)
+		const env = createTestEnv(db)
+		const orphanIntent = {
+			id: 'pi_orphan_succeeded',
+			status: 'succeeded',
+			amount: amountCents,
+			currency: 'usd',
+			metadata: {
+				[refillMetadataKey]: '1',
+				kody_org_id: userId,
+			},
 		}
-		if (method === 'POST') {
-			return idempotencyMismatchResponse()
+		const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+			const method = init?.method ?? 'GET'
+			if (method === 'GET' && url.includes('/v1/payment_intents?')) {
+				return jsonResponse({ data: [orphanIntent] })
+			}
+			if (method === 'POST') {
+				return idempotencyMismatchResponse()
+			}
+			throw new Error(`Unexpected fetch: ${method} ${url}`)
+		})
+		vi.stubGlobal('fetch', fetchMock)
+		try {
+			expect(
+				await runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			).toBe('charged')
+			const ledger = await db
+				.prepare(
+					`SELECT stripe_reference FROM credit_ledger_entries WHERE user_id = ?`,
+				)
+				.bind(userId)
+				.first<{ stripe_reference: string }>()
+			expect(ledger?.stripe_reference).toBe('pi_orphan_succeeded')
+			if (closed) {
+				expect(
+					await runCreditAutoRefill({
+						env,
+						userId,
+						email: 'user@example.com',
+						stripeCustomerId: customerId,
+						now,
+					}),
+				).toBe('skipped')
+				setPaidPurchasesClosed(false)
+			}
+			expect(
+				fetchMock.mock.calls.some(
+					([requestUrl, requestInit]) =>
+						(requestInit?.method ?? 'GET') === 'POST' &&
+						String(requestUrl).includes('/v1/payment_intents'),
+				),
+			).toBe(false)
+		} finally {
+			vi.unstubAllGlobals()
 		}
-		throw new Error(`Unexpected fetch: ${method} ${url}`)
-	})
-	vi.stubGlobal('fetch', fetchMock)
-	try {
-		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
-		).toBe('charged')
-		const ledger = await db
-			.prepare(
-				`SELECT stripe_reference FROM credit_ledger_entries WHERE user_id = ?`,
-			)
-			.bind(userId)
-			.first<{ stripe_reference: string }>()
-		expect(ledger?.stripe_reference).toBe('pi_orphan_succeeded')
-		expect(
-			fetchMock.mock.calls.some(
-				([requestUrl, requestInit]) =>
-					(requestInit?.method ?? 'GET') === 'POST' &&
-					String(requestUrl).includes('/v1/payment_intents'),
-			),
-		).toBe(false)
-	} finally {
-		vi.unstubAllGlobals()
-	}
-})
+	},
+)
 
 test('runCreditAutoRefill heals an orphan whose amount differs from current settings', async () => {
 	const { db } = createDb()

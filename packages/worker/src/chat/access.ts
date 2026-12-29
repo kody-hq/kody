@@ -69,6 +69,8 @@ export type ChatSession = {
 	expiresAt: number
 	/** Revocation identifiers only. Never retain a signed cookie or bearer. */
 	sessionId?: string
+	/** The browser visit that opened this socket, poll or download. */
+	activationId?: string
 	oauthGrantId?: string
 }
 /** These grants can expose additional data or advertise presence while a
@@ -383,19 +385,27 @@ async function checkDelivery(
 	const { userId } = request.actor
 	const { credential } = request
 	const oauth = credential.kind === 'mcp-oauth' || credential.kind === 'cli'
+	// Older sockets have no visit ID. Any account change in that sign-in
+	// requires them to reconnect so we can identify the current visit.
 	const [binding, person, valid, enabled] = await Promise.all([
 		loadLiveOrgBindingForOrg(env.APP_DB, userId, request.org.id),
 		env.APP_DB.prepare(`SELECT u.password_changed_at FROM users u
 			JOIN chat_rooms r ON r.org_id=? AND r.id=? AND r.deleted_at IS NULL
 			WHERE u.stable_user_id=? AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.deleting_at IS NULL
 			AND (r.kind='room' OR u.stable_user_id=r.created_by OR u.stable_user_id=r.direct_user_id)
-			AND NOT EXISTS (SELECT 1 FROM revoked_auth_sessions s WHERE s.person_id=u.stable_user_id AND s.session_id=?)
+			AND NOT EXISTS (
+				SELECT 1 FROM revoked_auth_sessions s WHERE s.person_id=u.stable_user_id
+				AND s.session_id IN (?, 'activation:' || ?)
+				AND (s.requires_visit_check=0 OR ? IS NULL)
+			)
 			AND NOT EXISTS (SELECT 1 FROM user_mcp_oauth_clients c WHERE c.client_id=? AND c.revoked_at IS NOT NULL)`)
 			.bind(
 				request.org.id,
 				roomId,
 				userId,
 				session.sessionId ?? null,
+				session.activationId ?? session.sessionId ?? null,
+				session.activationId ?? null,
 				oauth ? credential.id : null,
 			)
 			.first<{ password_changed_at: string | null }>(),

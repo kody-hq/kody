@@ -9,6 +9,7 @@ export const oauthDeliveryRollbackRunbookUrl =
 	'https://github.com/kody-hq/kody/blob/main/docs/contributing/rollback.md#oauth-delivery-and-scope-reports'
 
 export type PromotionOperations = {
+	canRestoreOrigin: boolean
 	readLive: () => Promise<VersionTuple>
 	upload: (worker: ReleaseWorker, liveVersion: string) => Promise<string>
 	probe: (phase: 'before' | 'after', tuple: VersionTuple) => Promise<void>
@@ -129,6 +130,15 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 			await operations.freeze()
 		} catch (freezeError) {
 			repairs.push(freezeError)
+		}
+		// A promotion can start serving before the command reports an error.
+		// Check before restoring any member of the release, to keep the
+		// runtime and platform compatible with the origin left in service.
+		if (attempted.includes('origin') && !operations.canRestoreOrigin) {
+			throw new AggregateError(
+				[error, ...repairs],
+				'Freeze attempted. The previous origin cannot verify browser visits. Automatic rollback stopped. Use the forward fix in docs/contributing/rollback.md.',
+			)
 		}
 		let restoring = false
 		let originRestoreAttemptedAt: Date | null = null

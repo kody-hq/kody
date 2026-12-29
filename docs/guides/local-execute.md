@@ -31,7 +31,7 @@ Linux, macOS, and Windows are supported (x64 and arm64; Windows on Arm uses x64
 workerd). Docker is not required. Local clocks advance during CPU work, unlike
 [hosted timing](../use/execute.md#server-timing-phases).
 
-Local runs except `--target mock` appear in Activity, Overview, and `runList` /
+Local runs except `--target mock` appear in Activity, Home, and `runList` /
 `runGet` (`metadata.ranOn`) as Local CLI. While running, the CLI heartbeats its
 run record so long local runs stay `running` past the 3-minute hosted execute
 cutoff; a dead CLI still heals to `platform_interrupted`, and a late finish

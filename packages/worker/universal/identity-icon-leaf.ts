@@ -11,6 +11,12 @@ export function identityIconLeafName(name: string) {
 	return trimmed
 }
 
+export function workspaceWorkName(name: string) {
+	const leaf = identityIconLeafName(name)
+	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(leaf)) return leaf
+	return leaf.charAt(0).toUpperCase() + leaf.slice(1).replaceAll('-', ' ')
+}
+
 export function identityIconMonogramLetter(name: string) {
 	const leaf = identityIconLeafName(name)
 	for (const character of leaf) {

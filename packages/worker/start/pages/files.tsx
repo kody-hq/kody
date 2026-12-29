@@ -104,6 +104,7 @@ import {
 	useResourceLifetime,
 } from '../lib/primitives.ts'
 import { isNotFound, useBlocker, useRouter } from '@tanstack/react-router'
+import { createClientOnlyFn } from '@tanstack/react-start'
 import { loadWorkspaceRepoFiles } from '#start/server/package-files'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -127,7 +128,7 @@ import {
 	readFilePreview,
 	readPageLinkTitle,
 } from '#start/server/files'
-import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
+import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
 import { routes } from '#universal/routes.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
@@ -171,8 +172,9 @@ import { CsvPreview } from './file-viewers/csv-file-viewer.tsx'
 import { FileViewer } from './file-viewers/file-viewer.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { resolveFolderPreviewFile } from '#universal/html-preview.ts'
+// The server renders “Connecting to file” until the browser hydrates.
 const CollaborativeFileView = lazy(
-	() => import('./collaborative-file-view.tsx'),
+	createClientOnlyFn(() => import('./collaborative-file-view.tsx')),
 )
 const WorkspacePageEditor = lazy(() =>
 	import('./workspace-page-editor.tsx').then((module) => ({
@@ -3767,6 +3769,8 @@ function WorkspaceRepoBrowser({
 	const selectedRepo = query.isError
 		? undefined
 		: repos.find((item) => item.kodyId === repo)
+	const appHref = selectedRepo?.appHref
+	const launch = useWorkspaceAppLink(owner, selectedRepo?.kodyId, appHref)
 	const tree = useQuery({
 		queryKey: ['workspace-repo-tree', actorKey, owner, repo],
 		enabled: !!selectedRepo,
@@ -3953,16 +3957,14 @@ function WorkspaceRepoBrowser({
 					opened: folder ? undefined : active,
 					actions: selectedRepo && (
 						<>
-							{selectedRepo.hasApp && (
+							{appHref && (
 								<Button
 									variant="secondary"
 									size="lg"
 									css={button}
 									reloadDocument
-									href={buildPackageAppOpenPath({
-										username: owner,
-										kodyId: selectedRepo.kodyId,
-									})}
+									href={appHref}
+									{...launch}
 								>
 									Open app
 								</Button>

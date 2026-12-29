@@ -36,13 +36,7 @@ for (const width of [390, 1280]) {
 			await reveal('Runs & activity')
 			if (width === 390)
 				await page.screenshot({ path: testInfo.outputPath('menu.png') })
-			for (const path of [
-				'jobs',
-				'activity',
-				'workflows',
-				'waiting',
-				'overview',
-			])
+			for (const path of ['jobs', 'activity', 'workflows', 'waiting'])
 				await expect(
 					rail.locator('a[href="' + base + path + '"]'),
 				).toBeVisible()
@@ -274,8 +268,15 @@ test('Open app from Home records a queued first visit and Recent rechecks access
 	await page.goto(base + 'home')
 	await waitForClientHydration(page)
 	await expect(
-		page.getByRole('heading', { name: 'Recently updated' }),
+		page.getByRole('tab', { name: 'Recently updated', selected: true }),
 	).toBeVisible()
+	await page.getByRole('tab', { name: 'Apps' }).click()
+	await expect(page.getByRole('list', { name: 'Recent apps' })).toBeVisible()
+	await page.getByRole('tab', { name: 'Repositories' }).click()
+	await expect(
+		page.getByRole('link', { name: 'All repositories' }),
+	).toHaveAttribute('href', base + 'repositories')
+	await page.getByRole('tab', { name: 'Recently updated' }).click()
 	const open = page.locator('main#main').getByRole('link', { name: 'Open app' })
 	const app = new URL((await open.getAttribute('href'))!, page.url()).href
 	await page.route(app, (route) =>
@@ -350,9 +351,12 @@ test('a first project leads into a real library, including tools without apps', 
 	await expect(
 		main.getByRole('heading', { name: 'Start with your AI agent' }),
 	).toBeVisible()
+	await expect(
+		main.getByRole('link', { name: 'View repositories' }),
+	).toHaveAttribute('href', base + 'repositories')
 	await expect(rail.getByText('Pinned')).toHaveCount(0)
 	const welcome = main.getByRole('region', { name: 'Meet your new workspace' })
-	await expect(welcome).toHaveCount(0)
+	await expect(welcome).toBeVisible()
 	await expect(rail.getByText('Recent')).toHaveCount(0)
 	await expect(
 		main.getByRole('link', { name: 'Connect an agent' }),
@@ -364,7 +368,7 @@ test('a first project leads into a real library, including tools without apps', 
 	await runs.click()
 	await expect(
 		rail.getByRole('link', { name: 'Overview', exact: true }),
-	).toBeVisible()
+	).toHaveCount(0)
 	await page.mouse.move(1000, 730)
 	await page.screenshot({ path: testInfo.outputPath('navigation.png') })
 	await runs.click()
@@ -601,7 +605,7 @@ for (const width of [390, 800, 1280]) {
 			await page.setViewportSize({ width, height: 844 })
 			await login({ ...user, mode: 'login' })
 			const base = '/@' + user.username + '/-/'
-			const first = await page.goto(base + 'overview')
+			const first = await page.goto(base + 'home')
 			expect(await first?.text()).toContain(
 				'aria-label="Meet your new workspace"',
 			)

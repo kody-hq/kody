@@ -393,7 +393,7 @@ test('credits carry rates beyond your included amount up to 50×; stock stays Ma
 	expect(await limitsFor(user, resources)).toEqual([500, 10_000, 200, 200])
 })
 
-test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funded runs on; Free is unchanged', async () => {
+test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funded runs on; Free stops at 501 with no credit offer', async () => {
 	const empty = await seedPro('credits-empty-daily')
 	expect((await entitlementFor(empty)).creditWallet).toBe('empty')
 	await consumeThroughExecuteBoundary(empty, 500)
@@ -423,13 +423,13 @@ test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funde
 	).toBe(501)
 
 	const free = await seedUser({ label: 'credits-free-daily' })
-	await consumeThroughExecuteBoundary(free, 150)
+	await consumeThroughExecuteBoundary(free, 500)
 	const freeDenied = await catchError(
 		consume(free, 'execute_unique_workers_per_day'),
 	)
 	expect(isEntitlementLimitError(freeDenied)).toBe(true)
 	if (!isEntitlementLimitError(freeDenied)) return
-	expect(freeDenied.details).toMatchObject({ plan: 'free', limit: 150 })
+	expect(freeDenied.details).toMatchObject({ plan: 'free', limit: 500 })
 	expect(freeDenied.message).not.toContain('add credits')
 }, 60_000)
 

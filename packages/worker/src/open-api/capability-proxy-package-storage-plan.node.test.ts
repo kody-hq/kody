@@ -239,13 +239,6 @@ test('inventory timing keeps SQL metadata and distinguishes application and bind
 	)
 })
 
-test('a member running a Free org package locally stays on the Free limit', async () => {
-	const { result } = await setFromLocalRun('free')
-	await expect(result).rejects.toThrow(
-		/"free" plan allows at most 16777216 storage bytes/,
-	)
-})
-
 test('the capability proxy attributes SQL batch inspection CPU to the team org', async () => {
 	const { env } = createEnv(createDb('pro'))
 	const callerContext = memberInTeamOrg()

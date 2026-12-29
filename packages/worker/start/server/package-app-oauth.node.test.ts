@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
 	host: vi.fn(),
 	mutation: vi.fn(),
 	header: vi.fn(),
+	responseHeaders: new Headers(),
 	request: new Request('https://kody.test/_serverFn/consent', {
 		headers: { Origin: 'https://kody.test', Cookie: 'session=actor' },
 	}),
@@ -28,6 +29,7 @@ vi.mock('@tanstack/react-start', () => ({
 }))
 vi.mock('@tanstack/react-start/server', () => ({
 	getRequest: () => state.request,
+	getResponseHeaders: () => state.responseHeaders,
 	setResponseHeader: state.header,
 	setResponseStatus: vi.fn(),
 }))
@@ -72,6 +74,7 @@ import {
 } from './package-app-oauth-protocol.ts'
 beforeEach(() => {
 	vi.clearAllMocks()
+	state.responseHeaders = new Headers()
 	state.dedicatedHost = ''
 	state.limit.mockReset().mockResolvedValue({ allowed: true })
 	state.resolve.mockReset().mockResolvedValue({ consent: { ok: true } })
@@ -140,6 +143,29 @@ test('native decisions use the website write boundary and preserve protocol fiel
 		decidePackageAppOauthConsent({ data: { fields: {}, decision: 'deny' } }),
 	).rejects.toThrow('Cross-origin')
 })
+
+test.each(['approve', 'deny'] as const)(
+	'a device decision keeps the completion cookie alongside a session renewal (%s)',
+	async (decision) => {
+		const location =
+			'/device?result=' +
+			(decision === 'approve' ? 'approved' : 'denied') +
+			'&kind=package_app'
+		const renewal = 'kody_renewal=renewed; Path=/; HttpOnly'
+		const completion = 'kody_flow_done=done; Path=/; HttpOnly'
+		state.responseHeaders.append('Set-Cookie', renewal)
+		state.resolve.mockResolvedValue(
+			new Response(null, {
+				status: 303,
+				headers: { Location: location, 'Set-Cookie': completion },
+			}),
+		)
+		await expect(
+			decidePackageAppOauthConsent({ data: { fields: {}, decision } }),
+		).rejects.toEqual({ redirect: { href: location, reloadDocument: true } })
+		expect(state.responseHeaders.getSetCookie()).toEqual([renewal, completion])
+	},
+)
 
 test('a plain consent POST that lands on the app host continues with a page', async () => {
 	state.resolve.mockResolvedValue(

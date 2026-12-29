@@ -30,3 +30,11 @@ export const accountDeviceSignInPath = '/login/device'
 /** Device-code cookie for a browser signing in to a full Kody account. */
 export const accountDeviceSignInCookieName = '__Host-kody_account_device'
 export const accountDeviceSignInCookieNameInsecure = 'kody_account_device'
+
+/** A code, a group for requesting codes, or a sign-out reservation. The
+ * separate renewal key is only used when signing out. */
+export function hasAccountDeviceSignInCookie(request: Request) {
+	return /(?:^|;\s*)(?:__Host-)?kody_account_device(?:_signed_out|_browser(?:_[a-f0-9-]{36})?)?=/.test(
+		request.headers.get('Cookie') ?? '',
+	)
+}

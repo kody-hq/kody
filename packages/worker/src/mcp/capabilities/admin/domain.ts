@@ -20,6 +20,7 @@ import { adminOrgCreditEligibilitySetCapability } from './admin-org-credit-eligi
 import { adminOrgLimitsGetCapability } from './admin-org-limits-get.ts'
 import { adminOrgGetCapability } from './admin-org-get.ts'
 import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-report.ts'
+import { adminInsightsGetCapability } from './admin-insights-get.ts'
 import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
@@ -357,6 +358,7 @@ export const adminDomain = defineDomain({
 		adminOrgLimitsGetCapability,
 		adminOrgGetCapability,
 		adminOrgSeatQuantityReportCapability,
+		adminInsightsGetCapability,
 		adminClientVersionReportCapability,
 		adminRecapRollupReportCapability,
 		adminOrgLimitOverridesSetCapability,

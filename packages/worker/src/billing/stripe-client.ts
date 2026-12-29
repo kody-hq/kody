@@ -5,6 +5,10 @@
  * needs are parsed.
  */
 import {
+	arePaidPurchasesClosed,
+	paidPurchasesClosedMessage,
+} from './paid-purchases.ts'
+import {
 	array,
 	boolean,
 	nullable,
@@ -60,6 +64,16 @@ function readStripeErrorBody(body: unknown): {
 	return {
 		code: parsed.value.error.code ?? null,
 		message: parsed.value.error.message ?? null,
+	}
+}
+
+/**
+ * Last line of defense under every entry point (app, API, CLI, MCP, agent
+ * checkout links): no Stripe call that starts a new charge leaves Kody.
+ */
+function assertPaidPurchasesOpen(): void {
+	if (arePaidPurchasesClosed()) {
+		throw new StripeApiError(paidPurchasesClosedMessage, { status: 409 })
 	}
 }
 
@@ -459,6 +473,7 @@ export async function createCheckoutSession(
 		expiresAtUnix?: number
 	},
 ): Promise<{ id: string; url: string }> {
+	assertPaidPurchasesOpen()
 	const priceId = input.priceId.trim()
 	const clientReferenceId = input.clientReferenceId.trim()
 	const successUrl = input.successUrl.trim()
@@ -1420,6 +1435,8 @@ export async function createBillingPortalSession(
 		form.configuration = configuration
 	}
 	if (input.flowData) {
+		// A portal update flow is a plan change; plain portal sessions stay open.
+		assertPaidPurchasesOpen()
 		const subscriptionId = input.flowData.subscriptionId.trim()
 		const subscriptionItemId = input.flowData.subscriptionItemId.trim()
 		const priceId = input.flowData.priceId.trim()
@@ -1508,6 +1525,7 @@ export async function createCreditTopUpCheckoutSession(
 		metadata: Record<string, string>
 	},
 ): Promise<{ id: string; url: string }> {
+	assertPaidPurchasesOpen()
 	const customerId = input.customerId.trim()
 	if (!customerId) {
 		throw new StripeApiError('Customer id is required.', { status: 400 })
@@ -1603,6 +1621,7 @@ export async function createOffSessionPaymentIntent(
 		metadata: Record<string, string>
 	},
 ): Promise<StripePaymentIntent> {
+	assertPaidPurchasesOpen()
 	const customerId = input.customerId.trim()
 	const paymentMethodId = input.paymentMethodId.trim()
 	if (!customerId || !paymentMethodId) {

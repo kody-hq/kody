@@ -31,7 +31,7 @@ export const appHotkeys = defineAppHotkeys({
 		options: { requireReset: true },
 	},
 	'search.focus': { hotkey: '/', meta: { name: 'Search' } },
-	'nav.overview': { hotkey: ['G', 'O'], meta: { name: 'Go to overview' } },
+	'nav.overview': { hotkey: ['G', 'O'], meta: { name: 'Go to home' } },
 	'nav.repositories': {
 		hotkey: ['G', 'R'],
 		meta: { name: 'Go to repositories' },
@@ -418,7 +418,7 @@ function menuResultHotkeys() {
 }
 
 export const navigationHotkeys = [
-	['nav.overview', 'Overview'],
+	['nav.overview', 'Home'],
 	['nav.repositories', 'Repositories'],
 	['nav.jobs', 'Jobs'],
 	['nav.credentials', 'Credentials'],

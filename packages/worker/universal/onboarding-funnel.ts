@@ -11,7 +11,6 @@ import { onboardingChecklistItems } from './onboarding-process.ts'
 import { waitingFirstUseIds } from './waiting.ts'
 
 export {
-	onboardingFunnelStageLabels,
 	sanitizeFunnelClientId,
 	sanitizeMcpConnectErrorClass,
 	sanitizeOnboardingFunnelPlan,

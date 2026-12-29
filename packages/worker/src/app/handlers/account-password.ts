@@ -3,11 +3,8 @@ import {
 	applyPasswordChange,
 	type ApplyPasswordChangeResult,
 } from '#app/apply-password-change.ts'
-import {
-	createAuthCookie,
-	isSecureRequest,
-	readParsedAuthSession,
-} from '#app/auth-session.ts'
+import { readParsedAuthSession } from '#app/auth-session.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
 import { checkRateLimit } from '#app/rate-limit.ts'
 import {
 	auditDatabaseFromEnv,
@@ -74,7 +71,7 @@ export async function changeAccountPassword({
 }): Promise<{
 	status: number
 	payload: { ok: boolean; error?: string; message?: string; code?: string }
-	sessionCookie?: string
+	sessionCookies?: Array<string>
 	retryAfter?: string
 }> {
 	const db = createDb(env.APP_DB)
@@ -227,16 +224,21 @@ export async function changeAccountPassword({
 
 	const sessionUserId = user.sessionUserId
 	const sessionEmail = user.email
-	async function sessionCookieForChange() {
+	async function sessionCookiesForChange() {
 		const parsedSession = await readParsedAuthSession(request)
-		return createAuthCookie(
-			{
-				stableUserId: sessionUserId,
-				email: sessionEmail,
-				rememberMe: parsedSession?.session.rememberMe ?? false,
-			},
-			isSecureRequest(request),
-			passwordChangeIssuedAt(result),
+		// The password was already changed. If another tab has switched
+		// accounts in the meantime, leave its newer session alone.
+		return (
+			(await replaceBrowserSession(
+				request,
+				env,
+				{
+					stableUserId: sessionUserId,
+					email: sessionEmail,
+					rememberMe: parsedSession?.session.rememberMe ?? false,
+				},
+				{ issuedAt: passwordChangeIssuedAt(result) },
+			)) ?? undefined
 		)
 	}
 
@@ -266,7 +268,7 @@ export async function changeAccountPassword({
 				ok: false,
 				error: 'Unable to update your password right now.',
 			},
-			sessionCookie: await sessionCookieForChange(),
+			sessionCookies: await sessionCookiesForChange(),
 		}
 	}
 
@@ -287,6 +289,6 @@ export async function changeAccountPassword({
 				? 'Password updated. Other sessions and connected MCP hosts need to sign in again.'
 				: 'Password saved. You can sign in with email and password, and other sessions and connected MCP hosts need to sign in again.',
 		},
-		sessionCookie: await sessionCookieForChange(),
+		sessionCookies: await sessionCookiesForChange(),
 	}
 }

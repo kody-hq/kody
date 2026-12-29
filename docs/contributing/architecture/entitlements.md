@@ -27,6 +27,11 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
+Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
+carries the limits Pro had, every other plan is floored at Free, and nothing new
+is sold (`billing/paid-purchases.ts`). The paid plan, seat and credit sections
+below describe existing subscriptions until the migration has run.
+
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):
 
@@ -841,15 +846,15 @@ wallet. The table, the usage mapping and the error text are in
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
 | `tracked_cost_cents`                | $150           |
-| `worker_compute_days`               | 50,000         |
+| `worker_compute_days`               | 60,000         |
 | `dynamic_worker_cpu_ms`             | 100,000,000    |
 | `customer_code_cpu_ms`              | 75,000,000     |
 | `durable_object_gb_seconds`         | 2,800,000      |
-| `durable_object_rows_read`          | 5,000,000,000  |
-| `durable_object_platform_rows_read` | 10,000,000,000 |
+| `durable_object_rows_read`          | 20,000,000,000 |
+| `durable_object_platform_rows_read` | 11,000,000,000 |
 | `executes`                          | 1,000,000      |
 | `job_runs`                          | 500,000        |
-| `package_exports`                   | 500,000        |
+| `package_exports`                   | 600,000        |
 | `outbound_fetches`                  | 20,000,000     |
 
 Each cap is about ten times the busiest org's use of that meter in December

@@ -127,8 +127,8 @@ personal registry is out of scope. Decision:
 
 ## Read metrics
 
-The Skills page (and an Overview widget) shows 30 days of instruction reads,
-supporting-file reads, distinct people, top skills and recent readers.
+The Skills page and the Skills section on Home show 30 days of instruction
+reads, supporting-file reads, distinct people, top skills and recent readers.
 
 - **Counted:** authenticated org reads via MCP skill resources, search file
   results, `repoReadFile` (draft reads log a digest, no commit), the Skills

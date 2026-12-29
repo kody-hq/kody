@@ -271,7 +271,7 @@ test('the execute usage readout reads overrides live, like the counted check', a
 		`INSERT INTO org_limit_overrides (
 			org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 			created_at, updated_at
-		) VALUES (?, 'execute_unique_workers_per_day', 400, 'other isolate', NULL, ?, ?, ?)`,
+		) VALUES (?, 'execute_unique_workers_per_day', 900, 'other isolate', NULL, ?, ?, ?)`,
 	)
 		.bind(org.stableUserId, adminId, now.toISOString(), now.toISOString())
 		.run()
@@ -284,11 +284,11 @@ test('the execute usage readout reads overrides live, like the counted check', a
 	})
 	// Execute responses build structuredContent.usage from this readout, so
 	// limit and remaining must be the effective override, not the plan cap.
-	expect(usage).toMatchObject({ used: 0, limit: 400 })
+	expect(usage).toMatchObject({ used: 0, limit: 900 })
 	expect(buildExecuteUsageReport(usage, now).day).toEqual({
 		used: 0,
-		limit: 400,
-		remaining: 400,
+		limit: 900,
+		remaining: 900,
 		resetsAt: '2026-10-11T00:00:00.000Z',
 	})
 })

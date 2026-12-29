@@ -121,11 +121,12 @@ async function readDocumentAccountSwitch(request: Request, env: Env) {
 	])
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const { parsed } = await readLiveAuthSession(request, env)
-	if (!parsed?.sessionId) return null
+	// A pending verification can clear the active sign-in. Its signed marker
+	// is bound to the signed-out state and cannot announce a later sign-in.
 	const event = await readAccountSwitchMarker(
 		request,
 		env.COOKIE_SECRET,
-		parsed.sessionId,
+		parsed?.sessionId ?? null,
 	)
 	return event
 		? {

@@ -81,13 +81,13 @@ without `expires_at` keeps a future expiry but drops one that has already
 passed; pass `null` to make it unlimited. `accessList` still shows an expired
 grant, with its past `expires_at`, until you rewrite or revoke it.
 
-| Permission         | Reads                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `job:read`         | Every job, workflow, and run (`runList`, `runGet`, the Activity page, Overview run history) |
-| `app:read`         | Every package app and its sessions                                                          |
-| `package:read`     | Source, skills, and checks for every package and repo                                       |
-| `integration:read` | Which integrations and MCP servers exist, never a token                                     |
-| `email:read`       | Every inbox and message, including sign-in codes they get                                   |
+| Permission         | Reads                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `job:read`         | Every job, workflow, and run (`runList`, `runGet`, the Activity page, run history on Home) |
+| `app:read`         | Every package app and its sessions                                                         |
+| `package:read`     | Source, skills, and checks for every package and repo                                      |
+| `integration:read` | Which integrations and MCP servers exist, never a token                                    |
+| `email:read`       | Every inbox and message, including sign-in codes they get                                  |
 
 These are read only. Running, editing, triaging runs, sharing, and using a
 credential still need their own grant. Without `job:read`, you can still use
@@ -137,9 +137,10 @@ org switcher or `orgCreate` to add members, teams, and org-wide grants.
 
 Switch orgs from the workspace name or avatar menu, or select the org at MCP
 consent. **Home** is `/@<slug>/-/home`. **Library** has **All work**, **Apps**,
-and **Skills** tabs. Find **Overview** under **Runs & activity**, **Agents**
-under **Connections**, and **Repositories** under **Developer tools**.
-Repositories lists packages and plain repos (API and CLI say `package`).
+and **Skills** tabs. Home also shows recent runs and upcoming jobs. Find
+**Activity** under **Runs & activity**, **Agents** under **Connections**, and
+**Repositories** under **Developer tools**. Repositories lists packages and
+plain repos (API and CLI say `package`).
 
 ## Link to your own pages with `/@me`
 

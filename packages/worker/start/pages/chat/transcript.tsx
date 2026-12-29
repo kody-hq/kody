@@ -32,6 +32,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import type { PendingText } from './drafts.ts'
+import { useLiveTimeline } from './live-room.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { DismissOnMention, MentionName } from './mention-name.tsx'
 import { isCaption, roomTimeline } from './meetings.ts'
@@ -248,7 +249,8 @@ export function Transcript({
 	renderRecording?: RecordingRenderer
 	ref: Ref<() => void>
 }) {
-	const { events, cursor, room, self } = snapshot
+	const { cursor, room, self } = snapshot
+	const events = useLiveTimeline(session, snapshot.events)
 	const task = useChatTask()
 	const hydrated = useHydrated()
 	const view = useRef<HTMLDivElement>(null)

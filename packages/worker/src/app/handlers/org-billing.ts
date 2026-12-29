@@ -1,4 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	arePaidPurchasesClosed,
+	paidPurchasesClosedMessage,
+} from '#worker/billing/paid-purchases.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -438,6 +442,12 @@ export async function startWebsiteCheckout(input: {
 	})
 	if (!access.ok) {
 		return operationResult({ ok: false, error: access.error }, access.status)
+	}
+	if (arePaidPurchasesClosed()) {
+		return operationResult(
+			{ ok: false, error: paidPurchasesClosedMessage },
+			409,
+		)
 	}
 
 	const body = input.body as {

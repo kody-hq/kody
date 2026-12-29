@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.ts'
-import { listE2eCloudflareMockMessages } from './cloudflare-mock.ts'
+import { openPasswordResetLink } from './account-fixtures.ts'
 import { requestHasMutationDataFields } from './server-function-requests.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -56,30 +56,7 @@ test('password reset signs in the account from the reset email', async ({
 	seedE2eUser,
 }) => {
 	const user = await seedE2eUser()
-	await page.goto('/reset-password')
-	await waitForClientHydration(page)
-	await page.getByLabel('Email', { exact: true }).fill(user.email)
-	await page.getByRole('button', { name: 'Send reset link' }).click()
-	await expect(
-		page.getByRole('heading', { name: 'Check your inbox' }),
-	).toBeVisible()
-
-	let resetPath: string | undefined
-	await expect
-		.poll(async () => {
-			const { messages } = await listE2eCloudflareMockMessages()
-			const email = messages.find(
-				(message) =>
-					message.subject === 'Reset your Kody password' &&
-					message.to_json.includes(user.email),
-			)
-			resetPath = email?.text?.match(/\/reset-password\?token=[a-f0-9]+/i)?.[0]
-			return Boolean(resetPath)
-		})
-		.toBe(true)
-
-	await page.goto(resetPath!)
-	await waitForClientHydration(page)
+	await openPasswordResetLink(page, user.email)
 	await page
 		.getByLabel('New password', { exact: true })
 		.fill('new-test-password')

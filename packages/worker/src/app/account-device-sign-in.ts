@@ -1,13 +1,22 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { createCookie } from 'remix/cookie'
-import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
-	createAuthCookie,
-	hostCookiesToRead,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+	accountDeviceCodeTtlSeconds,
+	deviceBrowserLifetimeSeconds,
+	deviceSignOutKey,
+	issueAccountDeviceBrowser,
+	readAccountDeviceBrowsers,
+	readAccountDeviceCodeHash,
+	readAccountDeviceEpoch,
+	rememberDeviceSignOutGroup,
+	serializeDeviceCookie,
+} from '#app/account-device-cookie.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	deviceSignInSource,
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
@@ -23,6 +32,7 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
@@ -34,21 +44,19 @@ import {
 	hashDeviceCode,
 } from '#worker/oauth-device/device-grant.ts'
 import {
-	consumeApprovedDeviceAuthorization,
 	findDeviceAuthorizationByDeviceCodeHash,
 	insertDeviceAuthorization,
+	isAccountDeviceBrowserRetired,
+	linkAccountDeviceReservations,
 	nowSeconds,
+	prepareAccountDeviceCancellation,
 	purgeExpiredDeviceAuthorizations,
+	retiredAccountDeviceBrowsers,
 	updateAccountDeviceRequestJson,
 	type DeviceAuthorizationRow,
 } from '#worker/oauth-device/store.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
-import {
-	accountDeviceSignInCookieName,
-	accountDeviceSignInCookieNameInsecure,
-	accountDeviceSignInPath,
-	oauthPaths,
-} from '#universal/oauth-paths.ts'
+import { accountDeviceSignInPath, oauthPaths } from '#universal/oauth-paths.ts'
 import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
@@ -71,9 +79,6 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /** `client_id` stored on account rows; it is never an OAuth client. */
 const accountDeviceClientId = 'kody-account'
-
-/** Full-account codes live half as long as CLI and app codes. */
-const accountDeviceCodeTtlSeconds = 5 * 60
 
 /** Seconds between the asking browser's automatic checks. */
 const accountDeviceRefreshSeconds = devicePollIntervalSeconds
@@ -110,6 +115,8 @@ export type AccountDeviceLocation = {
 
 export type AccountDeviceRequest = {
 	v: 1
+	openingSource?: string
+	afterSignOutAttempt?: number
 	/** Plain label for the browser that asked, e.g. "Chrome 80 on Linux". */
 	requester: string
 	/** Cloudflare's IP geolocation for the asking browser. */
@@ -163,6 +170,17 @@ function parseAccountDeviceRequest(
 				: null
 		return {
 			v: 1,
+			openingSource:
+				typeof parsed.openingSource === 'string'
+					? parsed.openingSource
+					: undefined,
+			afterSignOutAttempt:
+				typeof parsed.openingSource === 'string' &&
+				typeof parsed.afterSignOutAttempt === 'number' &&
+				Number.isSafeInteger(parsed.afterSignOutAttempt) &&
+				parsed.afterSignOutAttempt > 0
+					? parsed.afterSignOutAttempt
+					: undefined,
 			requester:
 				typeof parsed.requester === 'string'
 					? parsed.requester
@@ -178,72 +196,153 @@ function parseAccountDeviceRequest(
 	}
 }
 
-const cookieSecretPurpose = 'kody-account-device-sign-in:v1'
-
-let cachedCookies: {
-	sourceSecret: string
-	secure: ReturnType<typeof createCookie>
-	insecure: ReturnType<typeof createCookie>
-} | null = null
-
-async function getCookies(env: Env) {
-	const secret = env.COOKIE_SECRET?.trim()
-	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for account device sign-in.')
-	}
-	if (cachedCookies?.sourceSecret === secret) return cachedCookies
-	const derived = await sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
-	const shared = {
-		httpOnly: true,
-		sameSite: 'Lax' as const,
-		path: '/',
-		maxAge: accountDeviceCodeTtlSeconds,
-		secrets: [derived],
-	}
-	cachedCookies = {
-		sourceSecret: secret,
-		secure: createCookie(accountDeviceSignInCookieName, {
-			...shared,
-			secure: true,
-		}),
-		insecure: createCookie(accountDeviceSignInCookieNameInsecure, shared),
-	}
-	return cachedCookies
-}
-
-async function serializeDeviceCookie(input: {
-	env: Env
-	secure: boolean
-	deviceCode: string | null
-}) {
-	const cookies = await getCookies(input.env)
-	const cookie = input.secure ? cookies.secure : cookies.insecure
-	return input.deviceCode
-		? await cookie.serialize(input.deviceCode, {
-				secure: input.secure,
-				maxAge: accountDeviceCodeTtlSeconds,
-			})
-		: await cookie.serialize('', {
-				secure: input.secure,
-				maxAge: 0,
-				expires: new Date(0),
-			})
-}
-
 async function readDeviceRow(request: Request, env: Env) {
-	const header = request.headers.get('Cookie')
-	if (!header) return null
-	const cookies = await getCookies(env)
-	for (const cookie of hostCookiesToRead(request, cookies)) {
-		const value = await cookie.parse(header)
-		if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
-		const row = await findDeviceAuthorizationByDeviceCodeHash(
-			env.APP_DB,
-			await hashDeviceCode(value),
+	const hash = await readAccountDeviceCodeHash(request, env)
+	if (!hash) return null
+	const [row, epoch] = await Promise.all([
+		findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash),
+		readAccountDeviceEpoch(request, env),
+	])
+	// Only a completed sign-out supersedes earlier groups. If the confirmed
+	// POST failed, its reservation must leave the original approval usable.
+	if (row?.kind !== 'account') return null
+	if (epoch && !epoch.pending && row.account_browser_id !== epoch.id) {
+		const markers = await readAccountDeviceBrowsers(request, env)
+		if (
+			!markers.some(
+				(marker) =>
+					marker.id === row.account_browser_id &&
+					marker.recoveredFrom === epoch.id,
+			)
 		)
-		return row?.kind === 'account' ? row : null
+			return null
 	}
-	return null
+	return row
+}
+
+async function deviceBrowserState(request: Request, env: Env) {
+	const [cookies, group] = await Promise.all([
+		readAccountDeviceBrowsers(request, env),
+		readAccountDeviceEpoch(request, env),
+	])
+	const markers = cookies.filter((item) => !item.reservation)
+	const reservations = cookies.flatMap((item) =>
+		item.reservation ? [item.reservation] : [],
+	)
+	const epoch = group?.id
+	// An existing code may predate the browser marker. Keep its sign-out link.
+	const previous =
+		epoch || markers.length
+			? null
+			: await runOnD1Primary(() => readDeviceRow(request, env))
+	const fallback = epoch ?? previous?.account_browser_id ?? previous?.id
+	const candidates = markers.filter(
+		(item) => !epoch || item.id === epoch || item.recoveredFrom === epoch,
+	)
+	// A lost sign-out reply can leave both retired and fresh markers in
+	// either order. Only active groups can confirm or receive a new code.
+	const ids = candidates.map((item) => item.id)
+	if (fallback) ids.push(fallback)
+	const retired = await runOnD1Primary(() =>
+		retiredAccountDeviceBrowsers(env.APP_DB, [
+			...ids,
+			...reservations.map(deviceSignOutKey),
+		]),
+	)
+	const completed: Array<string> = []
+	const pending: Array<string> = []
+	for (const reservation of reservations) {
+		const key = deviceSignOutKey(reservation)
+		if (retired.has(key)) completed.push(reservation)
+		else pending.push(key)
+	}
+	// Each sign-out cookie expires separately. Only a completion the page
+	// has not seen yet requires another click.
+	const active = candidates.filter((item) => !retired.has(item.id))
+	const browsers = active.filter((item) =>
+		completed.every((id) => item.completedSignOuts?.has(id)),
+	)
+	const previousMarker =
+		browsers[0] ??
+		active[0] ??
+		(fallback && !retired.has(fallback) ? { id: fallback, confirm: '' } : null)
+	function linkSignOuts(browserId: string, issuedAt: number) {
+		return linkAccountDeviceReservations(
+			env.APP_DB,
+			pending,
+			browserId,
+			issuedAt + deviceBrowserLifetimeSeconds,
+		)
+	}
+	// A reservation alone or a marker that missed a completed sign-out
+	// needs a new click on the sign-in page, never an automatic POST.
+	const unconfirmed = !browsers.length && (group?.pending || active.length > 0)
+	return {
+		browsers,
+		linkSignOuts,
+		needsRecovery: unconfirmed || (!previousMarker && ids.length > 0),
+		async issueMarker(now: number) {
+			const marker = await issueAccountDeviceBrowser(
+				request,
+				env,
+				previousMarker,
+				now,
+				epoch && retired.has(epoch) ? epoch : undefined,
+				completed,
+			)
+			const linked = await linkSignOuts(marker.id, now)
+			return linked ? marker : null
+		},
+	}
+}
+
+/** Only a new visit to the sign-in page can prepare another click. Keep a
+ * pending reservation's ID so a sign-out still in progress can retire it.
+ * After a missed success reply, the retired group needs a fresh ID. */
+export async function prepareDeviceSignInRecovery(request: Request, env: Env) {
+	const { needsRecovery, issueMarker } = await deviceBrowserState(request, env)
+	if (!needsRecovery) return
+	const marker = await issueMarker(nowSeconds())
+	return marker?.cookie
+}
+
+async function deviceBrowser(
+	request: Request,
+	env: Env,
+	now: number,
+	redirectTo: string | null,
+) {
+	const state = await deviceBrowserState(request, env)
+	const confirm = new URL(request.url).searchParams.get('confirm')
+	const ready = state.browsers.filter(
+		(browser) =>
+			browser.confirm && browser.issuedAt + accountDeviceCodeTtlSeconds > now,
+	)
+	// Never loop when cookies are disabled, or continue a redirect from
+	// before sign-out under a new browser's marker.
+	if (confirm !== null && !ready.some((browser) => browser.confirm === confirm))
+		return seeOther(devicePagePath('invalid_request'))
+	if (state.needsRecovery) return seeOther(startAgainUrl({ redirectTo }))
+	if (ready[0]) {
+		// Another tab may have reserved sign-out after the page prepared
+		// this marker. Link it before the code can be issued.
+		const linked = await state.linkSignOuts(ready[0].id, ready[0].issuedAt)
+		return linked ? ready[0] : seeOther(startAgainUrl({ redirectTo }))
+	}
+
+	const marker = await state.issueMarker(now)
+	if (!marker) return seeOther(startAgainUrl({ redirectTo }))
+	// Repeat the same form POST without putting the code or destination in
+	// the URL. Only the browser that stored this marker can finish the start.
+	return new Response(null, {
+		status: 307,
+		headers: {
+			Location: `${accountDeviceSignInPath}?confirm=${marker.confirm}`,
+			'Set-Cookie': marker.cookie,
+			'Cache-Control': 'no-store',
+			'Referrer-Policy': 'no-referrer',
+		},
+	})
 }
 
 function isSameOriginPost(request: Request, env: Env) {
@@ -282,6 +381,7 @@ export async function startAccountDeviceSignIn(input: {
 	env: Env
 }): Promise<Response> {
 	const { request, env } = input
+	const now = nowSeconds()
 	if (!isSameOriginPost(request, env)) {
 		return new Response('Cross-origin sign-in requests are not allowed.', {
 			status: 403,
@@ -312,6 +412,8 @@ export async function startAccountDeviceSignIn(input: {
 	const redirectTo = normalizeRedirectTo(
 		typeof redirectToValue === 'string' ? redirectToValue : null,
 	)
+	const browser = await deviceBrowser(request, env, now, redirectTo)
+	if (browser instanceof Response) return browser
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = await checkRateLimit(
 		env.APP_DB,
@@ -320,12 +422,12 @@ export async function startAccountDeviceSignIn(input: {
 	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
-	const now = nowSeconds()
 	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
 	const details: AccountDeviceRequest = {
 		v: 1,
+		...(await deviceSignInSource(request, env)),
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
 		location: readRequestLocation(request),
 		redirectTo,
@@ -346,8 +448,17 @@ export async function startAccountDeviceSignIn(input: {
 			created_at: now,
 			expires_at: now + accountDeviceCodeTtlSeconds,
 			kind: 'account',
+			account_browser_id: browser.id,
 			request_json: JSON.stringify(details),
 		})
+		if (
+			!inserted &&
+			((await runOnD1Primary(() =>
+				isAccountDeviceBrowserRetired(env.APP_DB, browser.id),
+			)) ||
+				nowSeconds() >= now + accountDeviceCodeTtlSeconds)
+		)
+			return seeOther(devicePagePath('invalid_request'))
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -362,12 +473,9 @@ export async function startAccountDeviceSignIn(input: {
 		result: 'success',
 		ip,
 	})
+	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
-		await serializeDeviceCookie({
-			env,
-			secure: isSecureRequest(request),
-			deviceCode,
-		}),
+		await serializeDeviceCookie({ env, secure, deviceCode }),
 	])
 }
 
@@ -385,7 +493,9 @@ async function saveAccountDeviceRememberMe(input: {
 	})
 }
 
-function startAgainUrl(details: AccountDeviceRequest | null) {
+function startAgainUrl(
+	details: Pick<AccountDeviceRequest, 'redirectTo'> | null,
+) {
 	const redirectTo = details?.redirectTo
 	return redirectTo
 		? `/login?redirectTo=${encodeURIComponent(redirectTo)}`
@@ -419,7 +529,12 @@ export async function loadAccountDeviceSignInView(input: {
 		input.error === 'rate_limited' || input.error === 'invalid_request'
 			? input.error
 			: null
-	if (!row || row.status === 'consumed') return { kind: 'none', error }
+	if (
+		!row ||
+		row.status === 'consumed' ||
+		(row.status === 'denied' && !row.user_id)
+	)
+		return { kind: 'none', error }
 	const now = nowSeconds()
 	if (row.status === 'denied' || row.expires_at <= now) {
 		return {
@@ -485,9 +600,6 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
 	if (!mayCompleteDeviceSignIn(request)) return { refreshSeconds: null }
-	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
-		return { refreshSeconds: null }
-	}
 	const fail = (reason: string) => {
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
@@ -506,10 +618,41 @@ export async function handleAccountDeviceSignInDocument(input: {
 	})
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
-	const sessionCookie = await createAuthCookie(
-		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
-		secure,
+	const sessionCookies = await replaceBrowserSession(
+		request,
+		env,
+		{
+			stableUserId,
+			email: user.email,
+			rememberMe: details.rememberMe,
+		},
+		{
+			device: { id: row.id, afterSignOutAttempt: details.afterSignOutAttempt },
+		},
 	)
+	if (!sessionCookies) {
+		if ((await readDeviceRow(request, env))?.status !== 'approved')
+			return { refreshSeconds: null }
+		// The device can arrive here without ever visiting /login. Keep the
+		// approval and check the browser's current account again on redirect.
+		const retry = await retryInterruptedAccountChange(request, env, 'device')
+		if (retry) return seeOther(devicePagePath(), [retry])
+		// A code delivered after its original account was cleared cannot
+		// finish. Stop showing it as if approving it again would work.
+		await prepareAccountDeviceCancellation(
+			env.APP_DB,
+			row.device_code_hash,
+		).run()
+		return fail('account_changed')
+	}
+	if (details.rememberMe)
+		sessionCookies.push(
+			await rememberDeviceSignOutGroup(
+				request,
+				env,
+				row.account_browser_id ?? row.id,
+			),
+		)
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
@@ -524,7 +667,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		resolvePostAuthLandingPath(details.redirectTo) ?? '/account',
 		[
 			await serializeDeviceCookie({ env, secure, deviceCode: null }),
-			sessionCookie,
+			...sessionCookies,
 		],
 	)
 }

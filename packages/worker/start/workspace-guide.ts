@@ -10,7 +10,7 @@ export const tourSteps = [
 	{
 		target: 'home',
 		title: 'Home',
-		text: 'Pick up where you left off. Pin work you use often to keep it in the sidebar.',
+		text: 'Pin frequently used work, check recent runs and see which jobs are coming up.',
 	},
 	{
 		target: 'library',
@@ -25,7 +25,7 @@ export const tourSteps = [
 	{
 		target: 'Runs & activity',
 		title: 'Runs & activity',
-		text: 'Check schedules in Jobs, review requests in Waiting or open the original Overview.',
+		text: 'Check schedules in Jobs, review requests in Waiting or inspect individual runs in Activity.',
 	},
 ] as const
 

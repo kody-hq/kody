@@ -11,7 +11,7 @@ import {
 
 const user = { id: 'user-1', username: 'maciek' }
 const links = {
-	insightsUrl: 'https://kody.codes/admin/insights',
+	insightsUrl: 'https://kody.codes/@kody-ops/packages/admin-insights/open',
 	usersUrl: 'https://kody.codes/admin/users',
 	observedAt: '2026-08-24T16:00:18.000Z',
 }

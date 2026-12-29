@@ -1,11 +1,14 @@
 const { createHash, randomBytes } = require('node:crypto')
-const { readDesktopSessionCookie } = require('./browser-login.cjs')
+const {
+	isDesktopSessionCookie,
+	readDesktopSessionCookie,
+} = require('./browser-login.cjs')
 
 const secretPattern = /^[A-Za-z0-9_-]{43}$/
 
 function watchPackageAppAccount(session, origin, changed, failed) {
 	const host = new URL(origin).hostname
-	const name = '__Host-kody_session'
+	const secure = new URL(origin).protocol === 'https:'
 	let account
 	let verified = false
 	let revision = 0
@@ -16,8 +19,10 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 				verified = false
 				let next
 				try {
-					const cookies = await session.cookies.get({ url: origin, name })
-					if (cookies.length > 1)
+					const cookies = (await session.cookies.get({ url: origin })).filter(
+						({ name }) => isDesktopSessionCookie(name, secure),
+					)
+					if (new Set(cookies.map(({ name }) => name)).size !== cookies.length)
 						throw new Error('Could not verify the active Kody account.')
 					next = cookies.length ? await readAccount() : null
 				} catch (error) {
@@ -53,7 +58,7 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 	}
 	session.cookies.on('changed', (_event, cookie, cause, removed) => {
 		if (
-			cookie.name === name &&
+			isDesktopSessionCookie(cookie.name, secure) &&
 			cookie.domain === host &&
 			!(removed && cause === 'overwrite')
 		) {

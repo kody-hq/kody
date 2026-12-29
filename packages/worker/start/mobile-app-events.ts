@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { listenForMobileAlerts } from './mobile-alerts.ts'
 import type { AnyRouter } from '@tanstack/react-router'
 import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
+import { listenForMobileDrags } from './mobile-gestures.ts'
 import { syncMobilePush } from './mobile-push.ts'
 import {
 	mobileBackEvent,
@@ -15,6 +16,7 @@ export function startMobileApp(
 	person: string | null,
 	client: QueryClient,
 ) {
+	const stopDrags = listenForMobileDrags()
 	const stopAlerts = person
 		? listenForMobileAlerts(
 				person,
@@ -43,7 +45,12 @@ export function startMobileApp(
 			event.target instanceof Element
 				? event.target.closest<HTMLAnchorElement>('a[target=_blank]')
 				: null
-		if (link && !link.download && link.origin === location.origin)
+		if (
+			link &&
+			!link.download &&
+			!link.hasAttribute('data-app-launch') &&
+			link.origin === location.origin
+		)
 			link.removeAttribute('target')
 	}
 	// Escape already closes whatever is on top, in every overlay we have.
@@ -52,8 +59,16 @@ export function startMobileApp(
 			!document.querySelector(
 				':is([role=dialog], [role=alertdialog], [role=menu], [role=listbox])[data-open]',
 			)
-		)
+		) {
+			const backToApps = document.querySelector<HTMLButtonElement>(
+				'[data-app-immersive="app"] [data-app-back]:not([hidden] *)',
+			)
+			if (backToApps) {
+				event.preventDefault()
+				backToApps.click()
+			}
 			return
+		}
 		event.preventDefault()
 		const target = document.activeElement ?? document.body
 		target.dispatchEvent(
@@ -76,6 +91,7 @@ export function startMobileApp(
 		.catch((error: unknown) => console.warn('phone account sync failed', error))
 	sync()
 	return () => {
+		stopDrags()
 		stopAlerts?.()
 		window.removeEventListener(mobileBackEvent, back)
 		window.removeEventListener(mobileOpenEvent, open)

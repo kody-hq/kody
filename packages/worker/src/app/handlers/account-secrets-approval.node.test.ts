@@ -289,7 +289,8 @@ vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: mockModule.readAuthenticatedAppUser,
 }))
 
-vi.mock('#app/auth-session.ts', () => ({
+vi.mock('#app/auth-session.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#app/auth-session.ts')>()),
 	readAuthSessionResult: () => mockModule.readAuthSessionResult(),
 }))
 
