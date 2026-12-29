@@ -18,10 +18,17 @@ test('public pricing explains the allowance, wallet and absolute monthly caps', 
 	)
 	expect(text).toContain('Unused allowance doesn’t roll over')
 	expect(text).toContain('When the balance runs out, new runs stop')
-	expect(text).toContain('When below $5 Refill to $25 Monthly maximum $100')
+	expect(text).toContain(
+		'The allowance and prepaid credits cover unique worker days, verified customer code CPU and Durable Object rows read (customer and platform).',
+	)
+	expect(text.split('Monthly safety caps')[0]).not.toMatch(
+		/duration|writes|rows written/i,
+	)
+	expect(text).toContain('At or below $5 Refill to $25 Monthly maximum $100')
 	expect(text).toContain('a $4 balance triggers a $21 refill')
 	expect(text).toContain('owner opts into prepaid pricing')
 	expect(text).toContain('Tracked cost $150')
+	expect(text).toContain('Durable Object duration 2,800,000 GB-s')
 	expect(text).toContain('Customer code CPU 75,000,000 CPU-ms')
 	expect(text).toContain('Outbound fetches 20,000,000')
 	expect(text).toContain('pay in arrears')

@@ -7,6 +7,7 @@ import {
 	type MonthlySafetyCapMeter,
 } from '#universal/monthly-safety-caps.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
+import { prepaidUsageCopy } from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
 import {
 	getSurfaceCardCss,
@@ -64,9 +65,8 @@ export function PricingPage() {
 						<h2>Prepaid credits</h2>
 						<p>
 							Kody covers the first <strong>$5 of tracked cost</strong> per
-							organization each UTC calendar month. This covers worker days, CPU
-							time, Durable Object duration and rows read. Unused allowance
-							doesn’t roll over.
+							organization each UTC calendar month. {prepaidUsageCopy} Unused
+							allowance doesn’t roll over.
 						</p>
 						<p>
 							After the first $5, usage draws from your organization’s shared
@@ -82,7 +82,7 @@ export function PricingPage() {
 						</p>
 						<dl css={defaultsCss}>
 							<div>
-								<dt>When below</dt>
+								<dt>At or below</dt>
 								<dd>$5</dd>
 							</div>
 							<div>

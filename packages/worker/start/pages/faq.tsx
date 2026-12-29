@@ -4,6 +4,7 @@ import type { CSSObject } from '@emotion/react'
 import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
 import { publicSignupHref } from '#universal/public-signup-copy.ts'
+import { prepaidUsageCopy } from '#universal/public-pricing-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import {
@@ -149,8 +150,9 @@ const faqItems: ReadonlyArray<FaqItem> = [
 				<p>
 					Kody is free up to $5 a month, then credits cover further usage. The
 					allowance applies to tracked cost per organization each UTC calendar
-					month. Unused allowance doesn’t roll over. Create unlimited
-					organizations and invite unlimited members without seat fees.
+					month. {prepaidUsageCopy} Unused allowance doesn’t roll over. Create
+					unlimited organizations and invite unlimited members without seat
+					fees.
 				</p>
 				<p>
 					Try Kody without an account or card. After the allowance, new runs
