@@ -542,6 +542,10 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 
 class RepoSessionBase extends DurableObject<Env> {
 	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+	readonly workspace: Workspace
+	readonly fileSystem: WorkspaceFileSystem
+	readonly rawGitFileSystem: ReturnType<typeof createIsomorphicGitFs>
+	readonly state: ReturnType<typeof createWorkspaceStateBackend>
 
 	constructor(original: DurableObjectState, env: Env) {
 		super(
@@ -551,6 +555,15 @@ class RepoSessionBase extends DurableObject<Env> {
 		const meter = meterSessionWrites(this.ctx, env, 'RepoSession')
 		this.ctx = meter.ctx
 		this.#writeMeter = meter
+		// Field initializers run before we can install the metered SQL handle.
+		this.workspace = new Workspace({
+			sql: this.ctx.storage.sql,
+			name: () => buildRepoSessionWorkspaceName(this.ctx.id.toString()),
+			r2: this.env.REPO_SESSION_BLOBS,
+		})
+		this.fileSystem = new WorkspaceFileSystem(this.workspace)
+		this.rawGitFileSystem = createIsomorphicGitFs(this.fileSystem)
+		this.state = createWorkspaceStateBackend(this.workspace)
 	}
 
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
@@ -597,18 +610,6 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		return result
 	}
-
-	readonly workspace = new Workspace({
-		sql: this.ctx.storage.sql,
-		name: () => buildRepoSessionWorkspaceName(this.ctx.id.toString()),
-		r2: this.env.REPO_SESSION_BLOBS,
-	})
-
-	readonly fileSystem = new WorkspaceFileSystem(this.workspace)
-
-	readonly rawGitFileSystem = createIsomorphicGitFs(this.fileSystem)
-
-	readonly state = createWorkspaceStateBackend(this.workspace)
 
 	private gitApi: ReturnType<CreateGit> | null = null
 

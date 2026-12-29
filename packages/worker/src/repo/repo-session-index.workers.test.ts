@@ -2,6 +2,9 @@ import { env, runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { repoSessionIndexDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { RepoSessionIndex } from './repo-session-index-do.ts'
+import { RepoSession } from './repo-session-do.ts'
+import { repoSessionIndexRpc } from './repo-session-index-client.ts'
+import { flushDurableObjectUsageWrites } from '#worker/usage/durable-object-usage.ts'
 import type { RepoSessionRow } from './types.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -32,7 +35,7 @@ function sessionRow(
 	}
 }
 
-test('RepoSessionIndex is the catalog authority for one user', async () => {
+async function prepareSessionCatalog() {
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS repo_session_due_owners (
 			user_id TEXT PRIMARY KEY NOT NULL,
@@ -40,6 +43,49 @@ test('RepoSessionIndex is the catalog authority for one user', async () => {
 			updated_at TEXT NOT NULL
 		)`,
 	).run()
+}
+
+test('workspace SQL writes are counted only after the catalog identifies the owner', async () => {
+	await prepareSessionCatalog()
+	const userId = ownerIdFromStored(crypto.randomUUID())
+	const sessionId = crypto.randomUUID()
+	await repoSessionIndexRpc({ env, userId }).insertSession({
+		ownerId: userId,
+		row: sessionRow({ id: sessionId, user_id: userId, status: 'discarded' }),
+	})
+	const stub = env.REPO_SESSION.getByName(sessionId)
+	await runInDurableObject(stub, async (_, ctx) => {
+		const points: Array<AnalyticsEngineDataPoint> = []
+		const session = new RepoSession(ctx, {
+			...env,
+			SENTRY_ENVIRONMENT: 'production',
+			USAGE_EVENTS: {
+				writeDataPoint(point) {
+					if (point) points.push(point)
+				},
+			},
+		})
+		await session.workspace.writeFile('/notes.txt', 'Draft')
+		await flushDurableObjectUsageWrites()
+		expect(points).toHaveLength(0)
+		// A closed session still has a verified owner but never opens a remote.
+		await expect(session.getSessionInfo({ sessionId, userId })).rejects.toThrow(
+			'is discarded',
+		)
+		await flushDurableObjectUsageWrites()
+		const writes = points.filter((point) =>
+			point.blobs?.includes('durable_object_rows_written'),
+		)
+		expect(writes).toHaveLength(1)
+		expect(writes[0]?.blobs).toEqual(
+			expect.arrayContaining([userId, 'RepoSession']),
+		)
+		expect(writes[0]?.doubles?.[2]).toBeGreaterThan(0)
+	})
+})
+
+test('RepoSessionIndex is the catalog authority for one user', async () => {
+	await prepareSessionCatalog()
 	const userId = ownerIdFromStored(`index-${crypto.randomUUID()}`)
 	const stub = env.REPO_SESSION_INDEX.get(
 		env.REPO_SESSION_INDEX.idFromName(
