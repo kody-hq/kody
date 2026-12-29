@@ -2,6 +2,7 @@ import {
 	meterNamedWrites,
 	withWriteAttribution,
 } from '#worker/usage/write-scope.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -214,11 +215,52 @@ export class ChatRoom extends DurableObject<Env> {
 		})
 	}
 
-	private publish(before: number, presence = false) {
+	// The room only signals a change. Each browser reads its own authorized
+	// projection, including unread counts and any access changes.
+	private notifyInboxes(extra: Array<string> = [], only?: string) {
+		if (!this.scope) return
+		const { orgId, roomId } = this.scope
+		// A read receipt changes the preview without advancing the message cursor.
+		const kv = this.ctx.storage.kv
+		this.ctx.storage.kv.put(
+			'inboxRevision',
+			(kv.get<number>('inboxRevision') ?? 0) + 1,
+		)
+		const watchers = this.history.sql
+			.exec<{ person: string }>(
+				'SELECT person FROM inbox_watchers WHERE expires>?' +
+					(only ? ' AND person=?' : ''),
+				Date.now(),
+				...(only ? [only] : []),
+			)
+			.toArray()
+		const people = new Set([...extra, ...watchers.map((row) => row.person)])
+		if (!people.size) return
+		this.ctx.waitUntil(
+			mapWithConcurrency([...people], 8, async (person) => {
+				try {
+					await this.env.DESKTOP_ALERTS.getByName(person).inboxChanged(
+						orgId,
+						roomId,
+					)
+				} catch (error) {
+					reportHandledError('chat-inbox-notify', error)
+				}
+			}),
+		)
+	}
+
+	private publish(
+		before: number,
+		presence = false,
+		newReaders: Array<string> = [],
+	) {
 		const events: Array<ChatEvent> = []
 		const head = this.history.head
 		for (let i = before + 1; i <= head; i++) events.push(this.history.event(i))
 		if (events.length) this.wake(events)
+		if (events.some((e) => e.type !== 'media' || e.final))
+			this.notifyInboxes(newReaders)
 		this.live.broadcast(
 			events,
 			presence || events.some((e) => e.type === 'control'),
@@ -305,7 +347,10 @@ export class ChatRoom extends DurableObject<Env> {
 					presence ||= commands.rosterChanged
 					return receipt
 				})
+				if (input.type === 'seen' || input.type === 'subscribe')
+					this.notifyInboxes([], viewer.userId)
 				if (input.type === 'delete') {
+					this.notifyInboxes()
 					this.wake()
 					this.live.close()
 					await this.archive()
@@ -321,7 +366,15 @@ export class ChatRoom extends DurableObject<Env> {
 						this.history.outbox.offline(id)
 					}
 					if (presence || this.history.head !== before)
-						this.publish(before, presence)
+						this.publish(
+							before,
+							presence,
+							input.type === 'invite' && recipients.invitee
+								? [recipients.invitee]
+								: input.type === 'create'
+									? [viewer.userId, ...(viewer.directUserIds ?? [])]
+									: [],
+						)
 				}
 				return result
 			})
@@ -456,7 +509,7 @@ export class ChatRoom extends DurableObject<Env> {
 		}
 	}
 
-	/** One line for an inbox: what is new, and the newest message. Read only. */
+	/** One line for an inbox: what is new, and the newest message. Does not mark messages read. */
 	async glance(viewer: ChatViewer): Promise<ChatRoomGlance> {
 		const nothing = { unreadCount: 0, latest: null }
 		if (!this.scope || this.purging || this.members.state === 'deleted')
@@ -464,10 +517,21 @@ export class ChatRoom extends DurableObject<Env> {
 		this.files(viewer)
 		try {
 			this.members.check(viewer)
+			// A bounded lease survives hibernation. Reads renew it, so abandoned
+			// tabs and former members stop generating work.
+			const now = Date.now()
+			this.history.sql.exec('DELETE FROM inbox_watchers WHERE expires<=?', now)
+			this.history.sql.exec(
+				'INSERT INTO inbox_watchers(person,expires) VALUES(?,?) ON CONFLICT(person) DO UPDATE SET expires=excluded.expires WHERE inbox_watchers.expires<?',
+				viewer.userId,
+				now + 90_000,
+				now + 50_000,
+			)
 			// Joins and pauses share the feed. Look a little past them.
 			const { events } = this.history.page({ limit: 10, transcript: true })
 			const message = events.findLast((event) => event.type === 'message')
 			return {
+				inboxRevision: this.ctx.storage.kv.get<number>('inboxRevision') ?? 0,
 				cursor: this.history.head,
 				notificationMode: this.history.inbox.preference(viewer).mode,
 				unreadCount: this.history.inbox.unread(viewer),

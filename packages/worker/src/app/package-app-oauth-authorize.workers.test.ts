@@ -8,7 +8,11 @@ import {
 	adminRemovePackageAppCustomHostname,
 	deletePackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/service.ts'
-import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	readParsedAuthSession,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
 import {
 	handlePackageAppOauthHostAuth,
 	isPackageAppOauthHostAuthPath,
@@ -1080,9 +1084,23 @@ test('signed-out authorize handles existing and missing clients uniformly', asyn
 	await expect(unknownSecond.text()).resolves.toBe(errorPage)
 })
 
-test('authorize clears a live session the app gate refuses instead of bouncing through /login', async () => {
+test('authorize clears both cookies when the app gate refuses a remembered session', async () => {
 	configureOrigins()
-	const cookie = await seedOwnerSessionCookie()
+	await seedOwnerSessionCookie()
+	const original = await createAuthCookie(
+		{
+			stableUserId: testStableUserIdFromEmail(ownerEmail),
+			email: ownerEmail,
+			rememberMe: true,
+		},
+		true,
+		Date.now() - 15 * 86_400_000,
+	)
+	const primary = original.split(';')[0]!
+	const renewed = await readParsedAuthSession(
+		new Request(appOrigin, { headers: { Cookie: primary } }),
+	)
+	const cookie = primary + '; ' + renewed!.setCookie!.split(';')[0]!
 	await env.APP_DB.prepare(
 		`UPDATE users SET suspended_at = '2026-11-14 00:00:00' WHERE email = ?`,
 	)
@@ -1095,9 +1113,13 @@ test('authorize clears a live session the app gate refuses instead of bouncing t
 		if (!(response instanceof Response)) throw new Error('Expected error page')
 		expect(response.status).toBe(400)
 		expect(response.headers.get('Location')).toBeNull()
-		const setCookie = response.headers.get('Set-Cookie') ?? ''
-		expect(setCookie).toContain('kody_session=')
-		expect(setCookie).toContain('Max-Age=0')
+		const expired = response.headers.getSetCookie()
+		expect(expired).toContainEqual(
+			expect.stringMatching(/^__Host-kody_session=.*Max-Age=0/),
+		)
+		expect(expired).toContainEqual(
+			expect.stringMatching(/^__Host-kody_session_renewal=.*Max-Age=0/),
+		)
 		expect(await response.text()).toContain(
 			'Sign in again from the app to continue.',
 		)

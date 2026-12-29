@@ -54,6 +54,47 @@ it('uses actual cookie auth, never the caller binding, to decide response owners
 	})
 	expect(mocks.auth.mock.calls[0]?.[0]).toBe(mocks.request)
 })
+it('accepts a matching ended visit only for the two browser sign-out actions', async () => {
+	mocks.request = new Request(mocks.request, {
+		method: 'POST',
+		headers: {
+			[documentActorHeader]: '"actor-a"',
+			[documentDestinationHeader]: '/account',
+		},
+	})
+	const signOut = {
+		name: 'signOut',
+		filename: 'packages/worker/start/server/security-mutations.ts',
+	}
+	const signOutAll = {
+		name: 'signOutAllAccounts',
+		filename: 'packages/worker/start/server/browser-account-switch.ts',
+	}
+	const ended = { user: null, visitEnded: true, sessionUserId: 'actor-a' }
+	mocks.auth.mockResolvedValue(ended)
+	for (const fn of [signOut, signOutAll])
+		await expect(verifyBrowserDocument(fn)).resolves.toBeUndefined()
+	for (const fn of [
+		{ ...signOutAll, name: 'switchAccount' },
+		{ ...signOut, filename: signOutAll.filename },
+		{ ...signOut, name: 'changePassword' },
+	]) {
+		await expect(verifyBrowserDocument(fn)).rejects.toMatchObject({
+			options: { reloadDocument: true },
+		})
+	}
+	for (const auth of [
+		{ ...ended, sessionUserId: 'actor-b' },
+		{ ...ended, visitEnded: false },
+		{ user: { mcpUser: { userId: 'actor-b' } } },
+	]) {
+		mocks.auth.mockResolvedValue(auth)
+		for (const fn of [signOut, signOutAll])
+			await expect(verifyBrowserDocument(fn)).rejects.toMatchObject({
+				options: { reloadDocument: true },
+			})
+	}
+})
 it('matches shell semantics for suspended and deleting accounts', async () => {
 	mocks.request = new Request(mocks.request, {
 		headers: {

@@ -6,11 +6,7 @@ import {
 	readAuthenticatedAppUser,
 	type AuthenticatedAppUser,
 } from '#app/authenticated-user.ts'
-import {
-	destroyAuthCookie,
-	isSecureRequest,
-	readAuthSessionResult,
-} from '#app/auth-session.ts'
+import { destroyAuthCookie, readAuthSessionResult } from '#app/auth-session.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 
 export async function requirePageSession(
@@ -50,7 +46,7 @@ export async function requireAuthenticatedPageUser(
 	if (resolved.user?.accountDeleting) {
 		return redirectToLogin(request, {
 			...options,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 		})
 	}
 

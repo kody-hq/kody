@@ -18,9 +18,7 @@ redirects to your account after sign-in. A team workspace uses
 `/@<slug>/-/<page>`. See
 [Organizations](../guides/organizations.md#link-to-your-own-pages-with-me) for
 links to grants, integrations, and
-[billing](../guides/organizations.md#move-a-pro-plan). For checkout or plan
-management from an agent, see
-[Pro checkout links](../guides/organizations.md#help-someone-check-out-pro).
+[managing an existing subscription](../guides/organizations.md#existing-subscriptions).
 
 ## Field reference
 

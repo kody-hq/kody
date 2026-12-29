@@ -25,6 +25,33 @@ test('the browser handoff link opens the app root in the desktop shell', () => {
 	})
 })
 
+test('the package header launches each app with its own browser link', () => {
+	const primary = '/@pkg-owner/packages/demo-app/open'
+	const team = '/@pkg-owner/packages/demo-app%40team/open'
+	const launch = vi.fn(() => ({
+		target: '_blank',
+		rel: 'noopener noreferrer',
+		'data-app-launch': true as const,
+		onClick: () => {},
+	}))
+	const html = renderToStaticMarkup(
+		renderPackageRepoActions(
+			{
+				fork: null,
+				publishHref: null,
+				packageAppHref: primary,
+				packageNamedApps: [{ appId: 'team', openHref: team, install: null }],
+			},
+			launch,
+		),
+	)
+	expect(launch).toHaveBeenCalledWith(primary)
+	expect(launch).toHaveBeenCalledWith(team, 'team')
+	expect(html).toContain(`href="${primary}"`)
+	expect(html).toContain(`href="${team}"`)
+	expect(html.match(/data-app-launch="true"/g)).toHaveLength(2)
+})
+
 test('the package header shows Install only when page data offers it', () => {
 	vi.stubGlobal('window', {
 		location: { search: '' },

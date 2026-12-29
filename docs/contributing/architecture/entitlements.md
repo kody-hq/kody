@@ -11,8 +11,8 @@ one helper and throws one error shape.
   message ([error shape](#the-error-shape)).
 - Daily counters, storage bytes and deletion write leases are authoritative in
   the per-org [UserMeter](#usermeter) Durable Object.
-- Purchasable Pro is include, then [prepaid credits](#prepaid-credits), then
-  stop.
+- Credit-eligible Pro follows include, then [prepaid credits](#prepaid-credits),
+  then stop.
 - Per-org raises are data ([admin limit overrides](#admin-limit-overrides)),
   never plans. Stripe is in [billing](#billing).
 
@@ -28,9 +28,13 @@ Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
 Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
-carries the limits Pro had, every other plan is floored at Free, and nothing new
-is sold (`billing/paid-purchases.ts`). The paid plan, seat and credit sections
-below describe existing subscriptions until the migration has run.
+carries the limits Pro had, every other plan is floored at Free, and
+[the purchase gate](../../../packages/worker/src/billing/paid-purchases.ts)
+closes checkout, plan changes, transfers, top-ups and new auto-refill charges.
+The billing portal, cancellation, refunds and webhooks serve existing
+subscriptions.
+[Tests](../../../packages/worker/src/billing/paid-purchases.node.test.ts) cover
+the closed gate. Shared test setup opens it for the retained purchase flows.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):
@@ -126,19 +130,16 @@ paid period end. No referrer cap. Stored in
 
 ## Prepaid credits
 
-Public ladder: Free plus one purchasable Pro (`STRIPE_PRO_PRICE_ID`,
-`STRIPE_PRO_YEARLY_PRICE_ID`). Pro uses `proCreditsPlanLimits`. Retired Standard
-and Pro subscribers keep their plan and table (`retiredStandardPriceIds`,
-`retiredProPriceIds`); checkout sells only Pro.
+Existing subscriptions on `STRIPE_PRO_PRICE_ID` or `STRIPE_PRO_YEARLY_PRICE_ID`
+use `proCreditsPlanLimits`. Retired Standard and Pro prices retain their plan
+with the Free floor.
 
 **Eligibility.** `orgs.stripe_credits_eligible` (Stripe refresh writes it when
 the price is a configured Pro price) OR `orgs.admin_credits_eligible` (set only
 by `adminOrgCreditEligibilitySet`, never by Stripe). `resolveCreditWalletState`
 returns `none` unless the effective plan is `pro` and eligible, then `funded`
 (balance > 0) or `empty`. Free, retired Standard and `max` are always `none`;
-gift, referral, retired and manual Pro are `none` unless admin-eligible. Buying
-credits and auto-refill need the purchasable Pro subscription
-(`isPayingForCreditsPro`).
+gift, referral, retired and manual Pro are `none` unless admin-eligible.
 
 **Include, credits, stop** ([0051](../decisions/0051-include-credits-stop.md),
 org seats in [0065](../decisions/0065-org-seats-and-prepaid-credits.md)). The
@@ -146,7 +147,7 @@ subscription is the seat plus a monthly include. Past it, usage runs on credits
 until they run out, then stops. Pro at $0 keeps the full include; it never drops
 to Free.
 
-- **Stock is not credit-extended.** Purchasable Pro always has Max stock and
+- **Stock is not credit-extended.** Credit-eligible Pro always has Max stock and
   concurrency, empty or funded.
 - **Rates pool per org.** Execute, outbound, job runs and automation invocations
   (daily and weekly) are counted once per org in UserMeter against the include
@@ -162,8 +163,7 @@ to Free.
   `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
   past this UTC month's include (`resolvePastIncludeStop`), before spending
   daily quota. Usage comes from hourly `usage_rollups`, so the stop can trail by
-  about an hour; a top-up forgives that overshoot. The stop re-reads the
-  entitlement uncached before throwing, so a top-up resumes immediately.
+  about an hour. The stop rechecks the entitlement uncached before throwing.
   Outbound fetches are exempt (they run inside an admitted run). The org budget
   gate runs after the stop.
 - **Package apps** have no daily counter. `buildPackageAppWorker` applies
@@ -237,23 +237,11 @@ the member and automation counters. A complete replay replaces all estimates.
 UserMeter stores the split and live counters in one transaction. Its
 `budget_spend_by_meter` table resets each UTC month (schema v18).
 
-**Top-ups.** `startCreditTopUp`
-([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
-opens a one-off Checkout Session (`mode=payment`, card saved off-session,
-metadata `kody_credit_top_up`). The return handler and the
-`checkout.session.completed` webhook both call
-[`applyCreditTopUpFromCheckoutSession`](../../../packages/worker/src/billing/credit-top-ups.ts),
-which verifies the signed `client_reference_id`; the unique `stripe_reference`
-blocks double credit. Packs are $10, $25, $50 or custom $5 to $500.
-
-**Auto-refill** is off by default. Needs threshold >=
-$5 and a monthly cap >=
-the amount (`validateCreditAutoRefillSettings`). `runCreditAutoRefill` charges
-off-session after debits when under threshold and under cap
-(`decideCreditAutoRefill`); failures back off 24 h; idempotency key per user,
-month and refill number. Notices (default on): refilled, hit monthly cap, and
-balance <= $5
-while auto-refill is off.
+**Settlement.** The return handler and `checkout.session.completed` webhook can
+still settle completed top-ups through
+[`applyCreditTopUpFromCheckoutSession`](../../../packages/worker/src/billing/credit-top-ups.ts).
+[Auto-refill](../../../packages/worker/src/billing/credit-auto-refill.ts) can
+reconcile a successful charge missing its ledger entry.
 
 **Admin grants.** `adminOrgCreditGrant` (and the Credits panel on
 `/admin/orgs/$orgSlug`) adds house credit with a required reason, a ledger row
@@ -364,11 +352,10 @@ fails; production inbound does not refund except on
 
 **Monthly includes.** `PlanLimits.maxUniqueWorkerDaysPerMonth`,
 `maxDurableObjectRowsReadPerMonth` and `maxDynamicWorkerCpuMsPerMonth` are the
-credit debit meters. CPU includes are 20M ms for Free, 50M for purchasable Pro
-and retired Standard, 200M for wallet-less Pro and 2B for operators. Like other
-monthly includes, they are per org regardless of seats. They are not in
-`entitlementResources`, so nothing hard-cuts them except the
-[$0 stop](#prepaid-credits). Durable Object duration is observed, never charged
+credit debit meters. Free and credit-eligible Pro include 50M CPU-ms per org
+regardless of seats. The [$0 stop](#prepaid-credits) applies to empty eligible
+wallets. [Monthly safety caps](#monthly-safety-caps) apply across plans. Durable
+Object duration is observed, never charged
 ([usage metering](./usage-metering.md)).
 
 **Reads.** `readCurrentEntitlementResourceUsage` routes each resource to its
@@ -516,13 +503,9 @@ the personal org (unknown plan is `400`).
 #### Comped seat cap
 
 `orgs.comped_seats` (`adminOrgCompedSeatsSet`, `seats.comped` in `adminOrgGet`)
-caps the seats a manual grant covers. It binds only while the manual grant is
-paid and the org has no paid Stripe plan. When live seats reach it, the
-[`compedSeatCapFullSql` predicate](../../../packages/worker/src/orgs/billing.ts)
-in the [membership write](../../../packages/worker/src/orgs/access-writes.ts)
-refuses new seats, seat invites at creation and acceptance, and Billing to seat
-role changes (`CompedSeatLimitError`, invite block reason `seat_limit`).
-Existing members keep their seats.
+records a manual grant's seat count. While purchases are closed,
+[`compedSeatCapFullSql`](../../../packages/worker/src/orgs/billing.ts) returns
+`(0)` and the cap does not restrict membership.
 
 ## Admin limit overrides
 
@@ -599,16 +582,11 @@ Every enforcement point throws `EntitlementLimitError`
 for MCP and UI. The hint follows the resource window in
 `entitlementResourceWindows` (`utc_day` says when it resets, weekly says Monday
 00:00 UTC, `standing` says remove or finish existing, `per_item` says use fewer
-per request) and `entitlementCreditsOffer` (Pro at $0: add credits; funded or
-`max`: reduce only; Free: upgrade; retired, gift and referral Pro: Pro with
-credits). Stock and interval-floor hints are reduce-only on Pro.
-
-Example (Pro at $0):
-
-> Plan limit reached: your "pro" plan allows at most 500 unique execute workers
-> per day and you currently have 500. This daily limit resets at 00:00 UTC, in
-> 1h 26m. Rerun code you already ran today and vary params; repeats are free, or
-> add credits at /account/usage#credits to keep going past your include.
+per request).
+[The hint builder](../../../packages/worker/src/entitlements/errors.ts) includes
+the org usage link when supplied. With purchases closed,
+`entitlementCreditsOffer` returns `null` and `hasHigherPublicPlan` is false for
+every plan. Monthly compute denials default to the meter’s reduction guidance.
 
 Rules:
 
@@ -698,8 +676,12 @@ await assertWithinEntitlement({
 
 Stripe via raw `fetch` in `packages/worker/src/billing/` (no SDK;
 `STRIPE_API_BASE_URL` for mocks). Without `STRIPE_SECRET_KEY`, only manual
-plans. Each Pro price id independently enables its interval. Env and deploy
+plans. Configured Pro prices identify existing subscriptions. Env and deploy
 wiring: [environment variables](../environment-variables.md).
+
+**Retained purchase flows.** The checkout, plan change and promotion code paths
+below run with purchases enabled in tests. Production accepts ordinary billing
+portal sessions and refuses subscription update confirmations.
 
 **Checkout.** `startCheckout`
 ([billing-mutations.ts](../../../packages/worker/start/server/billing-mutations.ts))
@@ -753,8 +735,10 @@ best-effort re-syncs Discord roles ([social login](../social-login.md)).
 
 ### Admin organization billing and seat reporting
 
-Deprecated user-targeted billing tools forward to org mutations. Seat sync
-writes `billing_seat_quantity_synced` audit events.
+Deprecated user-targeted billing tools forward to org mutations.
+[Seat sync](../../../packages/worker/src/billing/seat-sync.ts) skips billed
+quantity increases while purchases are closed, applies decreases and writes
+`billing_seat_quantity_synced` audit events.
 [`adminOrgSeatQuantityReport`](../../../packages/worker/src/mcp/capabilities/admin/admin-org-seat-quantity-report.ts)
 returns aggregates, never org or Stripe ids.
 
@@ -787,20 +771,10 @@ Full flow:
 
 ### Moving a Pro plan to another org
 
-`@{org}/-/billing/move-plan`
-([plan-transfer.ts](../../../packages/worker/src/billing/plan-transfer.ts),
-ADR 0065) moves only the unused prepaid value of a Stripe-paid Pro plan between
-two orgs. Nothing else moves; the source drops to Free.
+[Plan transfer](../../../packages/worker/src/billing/plan-transfer.ts) previews
+and starts return `purchases_closed`. Existing transfers retain the following
+recovery steps.
 
-- **Who:** start needs a live `owner` of both. Before the credit, an owner of
-  either can cancel; retry needs an owner of the URL org. Other roles cannot.
-- **Source:** exactly one active, non-canceling subscription on a current Pro
-  price and no manual paid plan. Every source owner must stay within
-  `MAX_FREE_ORGS_PER_USER`.
-- **Target:** Free targets buy Pro at Checkout first
-  (`metadata[kody_plan_transfer_id]`, one hour expiry). A Pro target keeps its
-  subscription and gets the credit. Targets with non-Kody subscriptions or a
-  different currency are refused.
 - **Steps:** `org_plan_transfers` (one open row per source and per target) takes
   a two-minute lease, then credit note on the source (same math as deletion, no
   card refund), cancel source, negative customer balance on the target, refresh
@@ -864,7 +838,8 @@ eight times. Durable Object duration read zero for every org then, so that meter
 is not populated yet and its cap is a placeholder. The
 `monthly-safety-cap-enforce` feature flag is the off switch: turned off globally
 or for one org, a reached cap is logged as `monthly-safety-cap-would-reject` and
-work continues.
+work continues. A failed flag read also leaves enforcement off. The Worker
+caches usage and flag decisions separately for one minute.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
@@ -887,8 +862,10 @@ work continues.
   month and `resetAt`. Open API maps it to HTTP `429` with that code; MCP
   carries the same details as entitlement metadata.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
-  `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. A stop is confirmed
-  against live overrides, so a raised cap resumes work on the next check.
+  `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
+  entitlement includes override data,
+  [the gate](../../../packages/worker/src/entitlements/monthly-safety-caps.ts)
+  rechecks active overrides before enforcing a stop.
 - **Crossings:** after each hourly rollup the `usage_aggregation` lane records
   the first time an org passes 25, 50, 75 or 100 percent of a meter in D1
   `monthly_safety_cap_crossings`, unique per

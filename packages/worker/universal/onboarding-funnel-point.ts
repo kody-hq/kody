@@ -24,27 +24,6 @@ export const onboardingFunnelStages = [
 
 export type OnboardingFunnelStage = (typeof onboardingFunnelStages)[number]
 
-export const onboardingFunnelStageLabels: Record<
-	OnboardingFunnelStage,
-	string
-> = {
-	signup_started: 'Signup started',
-	signup_completed: 'Signup completed',
-	email_verified: 'Email verified',
-	mcp_connect_started: 'MCP connect started',
-	mcp_connect_succeeded: 'MCP connect succeeded',
-	mcp_connect_failed: 'MCP connect failed',
-	first_search: 'First search',
-	first_execute: 'First execute',
-	first_package: 'First package',
-	first_secret: 'First secret',
-	first_integration: 'First integration',
-	first_job: 'First job',
-	waiting_card_clicked: 'Waiting card clicked',
-	checkout_started: 'Checkout started',
-	checkout_completed: 'Checkout completed',
-}
-
 const onboardingFunnelPlans = ['standard', 'pro'] as const
 
 export type OnboardingFunnelPlan = (typeof onboardingFunnelPlans)[number]

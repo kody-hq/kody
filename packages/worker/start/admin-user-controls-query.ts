@@ -51,10 +51,7 @@ export function adminOrgLimitMutationOptions(client: QueryClient) {
 					queryKey: adminOrgLimitsQuery(input.actorKey, input.orgId).queryKey,
 					exact: true,
 				}),
-				invalidatePageResources(client, input.actorKey, [
-					'loadAdminUsers',
-					'loadAdminInsights',
-				]),
+				invalidatePageResources(client, input.actorKey, ['loadAdminUsers']),
 			])
 		},
 	})

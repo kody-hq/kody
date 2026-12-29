@@ -14,7 +14,7 @@ test('admin documents render their first panel for a signed-in admin', async ({
 		'/admin/codemods',
 		'/admin/community-reports',
 		'/admin/feature-flags',
-		'/admin/insights',
+		'/admin/insights/client-versions',
 		'/admin/insights/sessions',
 		'/admin/orgs',
 		'/admin/platform-feedback',

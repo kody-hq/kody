@@ -1,6 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import type { APIRequestContext, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import {
+	buildAuthorizePath,
+	callbackRedirectUri,
+	createCodeVerifier,
+	registerPublicClient,
+} from './oauth-authorize-fixtures.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { completeUsernameChoice } from './complete-username-choice.ts'
 import {
@@ -13,15 +19,6 @@ import {
 } from '../tools/seed-sql.ts'
 
 const mockGithubEmail = 'mock-github-user@example.com'
-const callbackRedirectUri = 'https://example.com/oauth/callback'
-
-function createS256CodeChallenge(verifier: string) {
-	return createHash('sha256').update(verifier).digest('base64url')
-}
-
-function createCodeVerifier() {
-	return randomBytes(32).toString('base64url')
-}
 
 async function resetMockGithubUser() {
 	executeE2eD1Command(
@@ -70,44 +67,6 @@ async function captureWorkspaceConsent(page: Page, name: string) {
 				page.getByRole('button', { name: /^Approve/ }),
 			).toBeInViewport({ ratio: 1 })
 	}
-}
-
-async function registerPublicClient(
-	request: APIRequestContext,
-	name = 'E2E GitHub Authorize Client',
-) {
-	const response = await request.post('/oauth/register', {
-		data: {
-			redirect_uris: [callbackRedirectUri],
-			client_name: name,
-			token_endpoint_auth_method: 'none',
-			grant_types: ['authorization_code', 'refresh_token'],
-			response_types: ['code'],
-		},
-	})
-	expect(response.ok()).toBeTruthy()
-	const payload = (await response.json()) as { client_id: string }
-	expect(payload.client_id).toBeTruthy()
-	return payload.client_id
-}
-
-function buildAuthorizePath(input: {
-	clientId: string
-	verifier: string
-	state: string
-	prompt?: string
-}) {
-	const params = new URLSearchParams({
-		response_type: 'code',
-		client_id: input.clientId,
-		redirect_uri: callbackRedirectUri,
-		scope: 'profile email',
-		code_challenge: createS256CodeChallenge(input.verifier),
-		code_challenge_method: 'S256',
-		state: input.state,
-	})
-	if (input.prompt) params.set('prompt', input.prompt)
-	return `/oauth/authorize?${params.toString()}`
 }
 
 test('OAuth consent and device approval can search for profiles across workspaces', async ({

@@ -8,6 +8,8 @@ import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
+import { revokedVisitRecipients } from '#app/auth-session-revocation.ts'
+import { isPackageAppFrameRevoked } from '#app/package-app-session.ts'
 import {
 	checkPackageAppVisitSession,
 	type PackageAppVisitAuthorizations,
@@ -384,6 +386,16 @@ function visitSessionExpired(
 ) {
 	if (isPublicAccess(session.access)) return false
 	return !session.visitSession || session.visitSession.expiresAt <= now
+}
+
+async function frameHookAccess(env: Env, visit: RuntimePackageAppVisitSession) {
+	if (visit.expiresAt <= Date.now()) return 'ended'
+	try {
+		return (await isPackageAppFrameRevoked(env, visit)) ? 'ended' : 'live'
+	} catch (error) {
+		console.warn('package-realtime-frame-check-failed', error)
+		return 'unavailable'
+	}
 }
 
 function readSocketAttachment(
@@ -1898,10 +1910,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 	/**
 	 * Close the member sockets among `sessionIds` that lost access, and
-	 * return their ids. A member is re-verified only when the org access
-	 * epoch moved since it was last verified (or it never was), with one
-	 * check per visit session, so steady deliveries cost one cached epoch
-	 * read. Public sessions pass through untouched.
+	 * return their ids. The org epoch covers membership and grants. An
+	 * account change ends the embedded visit without changing that epoch.
 	 */
 	private async closeRevokedMembers(sessionIds: ReadonlyArray<string>) {
 		const revoked = new Set<string>()
@@ -1917,7 +1927,41 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const stale = members.filter(
 			(session) => epoch === null || session.accessEpoch !== epoch,
 		)
-		if (stale.length === 0) return revoked
+		if (stale.length) {
+			await this.recheckMemberAccess(binding, stale, epoch, revoked)
+		}
+		// Only share a read within this delivery. An earlier delivery can still
+		// be in flight when a switch or sign-out commits.
+		const frames = members.flatMap(({ id, visitSession: visit }) =>
+			visit?.frame && !revoked.has(id)
+				? [{ ...visit.frame, personId: visit.stableUserId, id }]
+				: [],
+		)
+		if (!frames.length) return revoked
+		const ended = await revokedVisitRecipients(this.env.APP_DB, frames).catch(
+			(error: unknown) => {
+				console.warn('package-realtime-frame-check-failed', error)
+				return null
+			},
+		)
+		for (const { id } of frames) {
+			if (ended && !ended.has(id)) continue
+			revoked.add(id)
+			this.clearPendingRealtimeMessages(id)
+			const socket = this.getSocketBySessionId(id)
+			if (!socket) continue
+			if (ended) closeSocket(socket, 1008, accessRevokedCloseReason)
+			else closeSocket(socket, 1011, 'access-check-failed')
+		}
+		return revoked
+	}
+
+	private async recheckMemberAccess(
+		binding: PackageRealtimeBindingState,
+		stale: Array<PersistedPackageRealtimeSession>,
+		epoch: number | null,
+		revoked: Set<string>,
+	) {
 		const now = Date.now()
 		if (this.memberVisitChecks?.epoch !== epoch) {
 			this.memberVisitChecks = { epoch, checks: new Map() }
@@ -1952,7 +1996,6 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		for (const [key, check] of used) {
 			if (check && checks.get(key) === check) checks.delete(key)
 		}
-		return revoked
 	}
 
 	private stampAccessEpoch(
@@ -2066,6 +2109,14 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				'Member realtime needs the visit session it was opened from.',
 				{ status: 403 },
 			)
+		}
+		if (visitSession?.frame) {
+			const status = await frameHookAccess(this.env, visitSession)
+			if (status !== 'live') {
+				return new Response('Visit unavailable.', {
+					status: status === 'ended' ? 403 : 503,
+				})
+			}
 		}
 		const approvedCommit = isPublic ? (payload.approvedCommit ?? null) : null
 		const facet = buildFacetName(payload.facet)
@@ -2504,6 +2555,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			this.recordSessionUsage(binding, session)
 		}
 		if (session.access === 'receive') return
+		// Closing an ended visit must not dispatch another hook as that visitor.
+		if (
+			session.visitSession?.frame &&
+			(await frameHookAccess(this.env, session.visitSession)) !== 'live'
+		)
+			return
 		if (
 			isPublicAccess(session.access) &&
 			!(await this.publicAccessAllowed(binding, session).catch(

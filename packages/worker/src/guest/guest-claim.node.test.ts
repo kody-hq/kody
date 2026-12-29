@@ -1,5 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { endBrowserAccountActivation } from '#app/auth-session-revocation.ts'
+import { handleGuestClaimPost } from '../../start/server/guest-claim-protocol.ts'
 import type * as DeploymentEnv from '#app/deployment-env.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -37,6 +40,8 @@ const sendGatedTransactionalEmail = vi.hoisted(() =>
 	),
 )
 const runtime = vi.hoisted(() => ({ nonProduction: true }))
+const getStartRequestEnv = vi.hoisted(() => vi.fn<() => Env>())
+vi.mock('../../start/server/request-env.ts', () => ({ getStartRequestEnv }))
 const maybeGrantSignupWelcomeCredits = vi.hoisted(() => vi.fn(async () => {}))
 const scheduleFounderWelcomeEmail = vi.hoisted(() => vi.fn())
 const runOrgResourceTransfer = vi.hoisted(() => vi.fn())
@@ -58,19 +63,21 @@ vi.mock('#app/deployment-env.ts', async (importOriginal) => ({
 const requestUrl = 'https://kody.test/mcp'
 const start = new Date('2026-11-04T07:00:00.000Z')
 
-async function setup() {
+async function setup(now = start) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
 	const env = {
 		APP_DB: db,
+		APP_BASE_URL: 'https://kody.test',
+		COOKIE_SECRET: 'guest-claim-test-secret-for-session-cookies',
 		SECRET_STORE_KEY: 'guest-test-secret-store-key-32-characters-ok',
 	} as unknown as Env
 	const created = await createGuestAccount({
 		env,
 		requestIp: '203.0.113.7',
 		clientName: 'Test Agent',
-		now: start,
+		now,
 	})
 	if (!created.ok) throw new Error('guest was not created')
 	const guest = await readGuestAccountByPerson(db, created.personId)
@@ -216,6 +223,46 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 	).toEqual([{ handle: 'first-claimer' }])
 	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
 	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
+})
+
+test('a successful guest conversion never shows another account as the new owner', async () => {
+	const { db, env, guest, created } = await setup(new Date())
+	getStartRequestEnv.mockReturnValueOnce(env)
+	const started = await startGuestClaim({
+		env,
+		guest,
+		email: 'claimed@example.test',
+		username: 'claimed-account',
+		requestUrl,
+	})
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const active = await createAuthCookie(
+		{
+			stableUserId: created.personId,
+			email: created.email,
+			rememberMe: true,
+		},
+		true,
+	)
+	const code = created.claimCode
+	const request = new Request('https://kody.test/claim/' + code, {
+		method: 'POST',
+		headers: { Origin: 'https://kody.test', Cookie: active.split(';')[0]! },
+		body: new URLSearchParams({
+			action: 'email_finish',
+			code: started.devCode!,
+		}),
+	})
+	await endBrowserAccountActivation(request, env)
+	const response = await handleGuestClaimPost({ request, params: { code } })
+	expect(response.status).toBe(303)
+	expect(response.headers.get('Location')).toBe(
+		'/login?intent=add-account&formError=account_claimed_sign_in',
+	)
+	expect(response.headers.getSetCookie()).toEqual([])
+	expect(
+		(await readGuestAccountByPerson(db, created.personId))?.claimedAt,
+	).toBeTruthy()
 })
 
 test('a concurrent merge loses its reservation without transferring resources', async () => {

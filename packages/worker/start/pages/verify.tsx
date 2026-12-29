@@ -41,6 +41,7 @@ import { Honeypot } from '../components/honeypot-field.tsx'
 import { useTurnstileRef } from '../components/public-auth-protection.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Input } from '../components/input.tsx'
+import { navigateAfterAccountChange } from '../account-change.ts'
 function buildLoginHref(redirectTo: string | null) {
 	return redirectTo
 		? `/login?redirectTo=${encodeURIComponent(redirectTo)}`
@@ -170,8 +171,9 @@ export function VerifyRoute({
 				return
 			}
 
-			window.location.assign(
+			navigateAfterAccountChange(
 				resolvePostAuthLandingPath(getRedirectTo()) ?? '/account',
+				addExpectedActor ? 'all' : 'apps',
 			)
 		} catch {
 			if (addExpectedActor) setRequiresRestart(true)

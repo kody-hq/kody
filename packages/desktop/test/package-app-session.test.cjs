@@ -178,10 +178,12 @@ test('cookie renewal keeps helpers open, but account switch and sign-out stop th
 	}
 	await changed('overwrite', true)
 	assert.equal(reads, 1)
+	cookie.name = '__Host-kody_session_renewal'
 	await changed('explicit', false)
 	assert.equal(reads, 2)
 	assert.equal(stops, 0)
 	account = 'account-b'
+	cookie.name = '__Host-kody_session_retry_1'
 	await changed('explicit', false)
 	assert.equal(stops, 1)
 	account = null

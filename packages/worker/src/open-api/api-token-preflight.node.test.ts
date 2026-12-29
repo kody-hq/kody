@@ -4,7 +4,6 @@ import {
 } from '@kody-internal/shared/api-token-format.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
-import { apiTokenOneBatchSigninFlagKey } from '#universal/feature-flags/registry.ts'
 import * as gatewayFetchStream from '#worker/open-api/capability-proxy-gateway-fetch-stream.ts'
 import * as apiContext from '#worker/open-api/context.ts'
 import * as invokeModule from '#worker/open-api/invoke.ts'
@@ -18,29 +17,29 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 afterEach(() => {
 	vi.restoreAllMocks()
+	withoutPreflight = null
 	resetIsolateState()
 })
 
 type World = ApiTokenPreflightWorld
 type Person = keyof World['people']
 
+let withoutPreflight: { mockRestore: () => void } | null = null
+
 /**
- * Set the flag's global row and start a new isolate: the flag and every
- * remembered statement are forgotten, then one request loads the flag.
+ * Start a new isolate, which remembers no statements. With `one by one` its
+ * requests run their checks without this module, each reading the database
+ * itself: what the batch is compared with.
  */
-async function startIsolate(world: World, flag: 'on' | 'off' | 'absent') {
-	world.sqlite
-		.prepare(`DELETE FROM feature_flags WHERE key = ?`)
-		.run(apiTokenOneBatchSigninFlagKey)
-	if (flag !== 'absent') {
-		world.sqlite
-			.prepare(`INSERT INTO feature_flags (key, enabled) VALUES (?, ?)`)
-			.run(apiTokenOneBatchSigninFlagKey, flag === 'on' ? 1 : 0)
-	}
+function startIsolate(checks: 'batch' | 'one by one') {
+	withoutPreflight?.mockRestore()
+	withoutPreflight = null
 	resetIsolateState()
-	// The first request of an isolate only starts the flag read.
-	const primer = (world.primer ??= (await world.mint('stranger')).token)
-	await world.request('GET', '/v1/me', { token: primer })
+	if (checks === 'one by one') {
+		withoutPreflight = vi
+			.spyOn(preflightModule, 'beginApiTokenPreflight')
+			.mockReturnValue(null)
+	}
 }
 
 /**
@@ -101,10 +100,10 @@ test('a team member read waits on the database twice instead of eight times', as
 	const read = () =>
 		world.request('GET', `/v1/orgs/teams?org=${teamSlug}`, { token })
 
-	await startIsolate(world, 'absent')
+	startIsolate('one by one')
 	await read()
 	const before = await read()
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const after = await read()
 
@@ -137,10 +136,10 @@ test.each([
 		const { token } = await world.mint(person)
 		const read = () => world.request('GET', path, { token })
 
-		await startIsolate(world, 'absent')
+		startIsolate('one by one')
 		await read()
 		const before = await read()
-		await startIsolate(world, 'on')
+		startIsolate('batch')
 		await warm(read)
 		const after = await read()
 
@@ -177,10 +176,10 @@ test('a write shares the sign-in batch and keeps its own account check in its wr
 				/^SELECT deleting_at, (stable_user_id|deleted_at)/.test(trip[0]!),
 		).length
 
-	await startIsolate(world, 'absent')
+	startIsolate('one by one')
 	await write()
 	const before = await write()
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(write)
 	const after = await write()
 
@@ -194,40 +193,6 @@ test('a write shares the sign-in batch and keeps its own account check in its wr
 		after.trips[0]!.some((sql) => sql.startsWith('SELECT deleting_at')),
 	).toBe(false)
 	expect(after.waits).toBeLessThan(before.waits)
-})
-
-test('with the flag off or absent the request sends exactly the statements it sends without this module', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const { token } = await world.mint('member')
-	const read = () =>
-		world.request('GET', `/v1/orgs/teams?org=${teamSlug}`, { token })
-
-	const begin = vi.spyOn(preflightModule, 'beginApiTokenPreflight')
-	begin.mockReturnValue(null)
-	await startIsolate(world, 'absent')
-	await read()
-	const without = await read()
-	begin.mockRestore()
-
-	for (const flag of ['absent', 'off'] as const) {
-		const seen = world.tracing.everything.length
-		await startIsolate(world, flag)
-		await read()
-		const first = await read()
-		const second = await read()
-
-		expect(first.trips).toEqual(without.trips)
-		expect(second.trips).toEqual(without.trips)
-		expect(second.body).toEqual(without.body)
-		expect(second.serverTiming).not.toContain('preflight_batch')
-		// The one statement this module adds is the flag read: once per
-		// isolate and half minute, beside a request, never awaited by it.
-		expect(
-			world.tracing.everything
-				.slice(seen)
-				.filter((sql) => sql.includes('feature_flag')),
-		).toHaveLength(1)
-	}
 })
 
 type Call = { label: string; method: string; path: string; body?: unknown }
@@ -538,7 +503,7 @@ test.each(Object.keys(changes))(
 		const world = await createApiTokenPreflightWorld()
 		const calls = await mintEverything(world)
 		const takeIdentity = observeIdentity()
-		await startIsolate(world, 'on')
+		startIsolate('batch')
 		const keys = new Set(calls.map(statementsKey))
 		// Bearers and workspaces whose every warm-up request was allowed.
 		const remembered = new Set(keys)
@@ -555,7 +520,7 @@ test.each(Object.keys(changes))(
 		for (const call of calls) {
 			batched.push(await observe(world, call, takeIdentity))
 		}
-		await startIsolate(world, 'off')
+		startIsolate('one by one')
 		const mismatches: Array<unknown> = []
 		const seen = new Set<string>()
 		for (const [index, call] of calls.entries()) {
@@ -563,7 +528,7 @@ test.each(Object.keys(changes))(
 			const { batched: usedBatch, ...withBatch } = batched[index]!
 			const { batched: unexpectedBatch, ...withoutBatch } = oneByOne
 			if (unexpectedBatch)
-				mismatches.push({ call: call.label, batchedWithFlagOff: true })
+				mismatches.push({ call: call.label, batchedWithoutTheModule: true })
 			// The comparison means something only if the batch path ran. The
 			// first request after the change with a bearer and workspace the
 			// isolate held statements for must have carried the batch. Later
@@ -674,7 +639,7 @@ test.each(Object.keys(changes))(
 			}
 		}
 
-		await startIsolate(world, 'on')
+		startIsolate('batch')
 		const remembered = new Set(calls.map(statementsKey))
 		for (const call of calls) {
 			if (!(await warm(() => world.request(call.method, call.path, call)))) {
@@ -684,7 +649,7 @@ test.each(Object.keys(changes))(
 		// Every request has passed or failed its sign-in and authorization and
 		// is waiting for its body: first with the batch, then one by one.
 		const withBatch = await holdAll()
-		await startIsolate(world, 'off')
+		startIsolate('one by one')
 		const oneByOne = await holdAll()
 
 		changes[change]!(world)
@@ -694,7 +659,7 @@ test.each(Object.keys(changes))(
 			if (remembered.has(statementsKey(call)) && !withBatch[index]!.batched)
 				mismatches.push({ call: call.label, sentNoBatch: true })
 			if (oneByOne[index]!.batched)
-				mismatches.push({ call: call.label, batchedWithFlagOff: true })
+				mismatches.push({ call: call.label, batchedWithoutTheModule: true })
 			const batched = await finish(call, withBatch[index]!)
 			const plain = await finish(call, oneByOne[index]!)
 			try {
@@ -718,7 +683,7 @@ async function refusedAfter(input: {
 	const world = await createApiTokenPreflightWorld()
 	const token = await world.mint(input.person)
 	const read = () => world.request('GET', input.path, { token: token.token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const allowed = await read()
 	expect(allowed.status).toBe(200)
@@ -895,7 +860,7 @@ test('a guest whose org-wide grant is revoked loses what it allowed on the next 
 	const grantId = world.grantOrgWide('guest', 'team:read')
 	const { token } = await world.mint('guest')
 	const read = () => world.request('GET', teamList, { token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	expect(await read()).toMatchObject({ status: 200, waits: 2 })
 
@@ -949,7 +914,7 @@ test('a deletion marker written after the batch read its rows is honoured by the
 	const world = await createApiTokenPreflightWorld()
 	const { token } = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 
 	// The marker is committed as the batch's rows are on their way back.
@@ -982,24 +947,24 @@ test('a deletion marker written after the batch read its rows is honoured by the
 	})
 })
 
-test('a revoked bearer sent again sends exactly the statements it sends with the flag off', async () => {
+test('a revoked bearer sent again sends exactly the statements it sends without the batch', async () => {
 	const world = await createApiTokenPreflightWorld()
 	const token = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token: token.token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	run(world, `UPDATE api_tokens SET revoked_at = ? WHERE id = ?`, now, token.id)
 
 	const first = await read()
 	const replays = [await read(), await read(), await read()]
-	await startIsolate(world, 'off')
-	const flagOff = await read()
+	startIsolate('one by one')
+	const oneByOne = await read()
 
 	expect(first.trips.map((trip) => trip.length)).toEqual([8])
-	expect(flagOff.trips).toHaveLength(1)
+	expect(oneByOne.trips).toHaveLength(1)
 	for (const replay of replays) {
 		expect(replay.status).toBe(401)
-		expect(replay.trips).toEqual(flagOff.trips)
+		expect(replay.trips).toEqual(oneByOne.trips)
 	}
 })
 
@@ -1007,7 +972,7 @@ test('a request refused for another secret does not make the real token forget i
 	const world = await createApiTokenPreflightWorld()
 	const token = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token: token.token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const forged = formatApiToken({
 		tokenId: parseApiToken(token.token)!.tokenId,
@@ -1035,7 +1000,7 @@ test("a write refused by the account check in its write lease forgets the token'
 	const { token } = await world.mint('owner')
 	const write = () =>
 		world.request('POST', '/v1/memories', { token, body: memoryBody })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(write)
 	expect((await write()).trips[0]!.length).toBeGreaterThan(1)
 
@@ -1070,7 +1035,7 @@ test("a streamed gateway call refused by its own account check forgets the token
 				body: {},
 			},
 		)
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await call()
 	const first = await call()
 	const allowed = await call()
@@ -1095,7 +1060,7 @@ test("a request that passed every check keeps the token's statements when its op
 	const { token } = await world.mint('owner')
 	const write = (body: unknown) =>
 		world.request('POST', '/v1/memories', { token, body })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(() => write(memoryBody))
 
 	const failed = await write({ subject: 7 })
@@ -1119,14 +1084,10 @@ test("a request that also writes the token's last-used time takes every check fr
 		).last_used_at
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
-		await startIsolate(world, 'on')
+		startIsolate('batch')
 		await warm(read)
-		// A minute and a half on an isolate that other tokens keep busy: the
-		// token's last-used time is due again.
-		for (let step = 0; step < 3; step++) {
-			vi.setSystemTime(Date.now() + 30_000)
-			await world.request('GET', '/v1/me', { token: world.primer! })
-		}
+		// A minute and a half later the token's last-used time is due again.
+		vi.setSystemTime(Date.now() + 90_000)
 		const usedBefore = lastUsed()
 
 		const after = await read()
@@ -1170,12 +1131,12 @@ test.each([
 				.slice(since)
 				.filter((sql) => sql.includes('client_installs')).length
 
-		await startIsolate(world, 'absent')
+		startIsolate('one by one')
 		await read()
 		const before = await read()
-		const writesWithFlagOff = versionWrites(0)
-		await startIsolate(world, 'on')
-		const sinceFlagOn = world.tracing.everything.length
+		const writesOneByOne = versionWrites(0)
+		startIsolate('batch')
+		const sinceTheBatch = world.tracing.everything.length
 		await warm(read)
 		const after = [await read(), await read(), await read()]
 
@@ -1194,10 +1155,10 @@ test.each([
 				before.trips.slice(0, -1).flat().sort(),
 			)
 		}
-		// The client version is recorded once a day per install, whatever the
-		// flag says: five requests with the batch add no write.
-		expect(writesWithFlagOff).toBeGreaterThan(0)
-		expect(versionWrites(sinceFlagOn)).toBe(0)
+		// The client version is recorded once a day per install, with or
+		// without the batch: five requests with the batch add no write.
+		expect(writesOneByOne).toBeGreaterThan(0)
+		expect(versionWrites(sinceTheBatch)).toBe(0)
 	},
 )
 
@@ -1250,13 +1211,13 @@ test.each(Object.keys(whileTheBodyArrives))(
 	'when %s while a read sends its body slowly, the answer is the one the one-by-one checks give',
 	async (change) => {
 		replaceProxyOperation()
-		async function slowBodyRead(flag: 'on' | 'off') {
+		async function slowBodyRead(checks: 'batch' | 'one by one') {
 			const world = await createApiTokenPreflightWorld()
 			world.grantOrgWide('member', 'org:execute')
 			const token = await world.mint('member', { scopes: bodyScopes })
 			const path = `${storageReadPath}?org=${teamSlug}`
 			const options = { token: token.token, body: storageRead }
-			await startIsolate(world, flag)
+			startIsolate(checks)
 			await warm(() => world.request('POST', path, options))
 			// Sign-in and authorization have passed; the body has not arrived.
 			const held = await world.hold('POST', path, options)
@@ -1270,8 +1231,8 @@ test.each(Object.keys(whileTheBodyArrives))(
 			}
 		}
 
-		const batched = await slowBodyRead('on')
-		const oneByOne = await slowBodyRead('off')
+		const batched = await slowBodyRead('batch')
+		const oneByOne = await slowBodyRead('one by one')
 
 		// The checks before the body came from the batch.
 		expect(batched.beforeBody.map((trip) => trip.length)).toEqual([6])
@@ -1312,10 +1273,10 @@ test('a read with a body goes from seven waits to two: its sign-in and authoriza
 			body: storageRead,
 		})
 
-	await startIsolate(world, 'absent')
+	startIsolate('one by one')
 	await read()
 	const before = await read()
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const after = await read()
 
@@ -1338,7 +1299,7 @@ test('a batch that answers more than a quarter of a second after it was sent ans
 	const world = await createApiTokenPreflightWorld()
 	const { token } = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const quick = await read()
 	consoleWarn.mockImplementation(() => {})
@@ -1360,11 +1321,7 @@ test('a batch that answers more than a quarter of a second after it was sent ans
 		const slow = await read()
 		;(world.env as { APP_DB: D1Database }).APP_DB = traced
 		const next = await read()
-		// A minute on an isolate that other tokens keep busy.
-		for (let step = 0; step < 2; step++) {
-			vi.setSystemTime(Date.now() + 30_000)
-			await world.request('GET', '/v1/me', { token: world.primer! })
-		}
+		vi.setSystemTime(Date.now() + 60_000)
 		const afterAMinute = await read()
 
 		for (const request of [slow, next, afterAMinute]) {
@@ -1393,7 +1350,7 @@ test('a batch that answers more than a quarter of a second after it was sent ans
 
 test('a batch that answers with something other than its results falls back to the one-by-one checks', async () => {
 	const world = await createApiTokenPreflightWorld()
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	consoleWarn.mockImplementation(() => {})
 
 	const traced = (world.env as { APP_DB: D1Database }).APP_DB
@@ -1448,7 +1405,7 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 	const world = await createApiTokenPreflightWorld()
 	const token = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token: token.token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const batched = await read()
 	consoleWarn.mockImplementation(() => {})
@@ -1461,7 +1418,7 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 
 	expect(fallback.status).toBe(200)
 	expect(fallback.body).toEqual(batched.body)
-	// The failed batch, then every statement on its own, as without the flag.
+	// The failed batch, then every statement on its own, as without the batch.
 	expect(fallback.trips.map((trip) => trip.length)).toEqual([
 		8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 	])
@@ -1478,26 +1435,26 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 	)
 })
 
-test('a new isolate sends the checks one by one until it has read the flag and seen one allowed request', async () => {
+test('a new isolate sends the checks one by one until it has seen one allowed request', async () => {
 	const world = await createApiTokenPreflightWorld()
 	const { token } = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 
 	resetIsolateState()
 	const waits = []
 	for (let request = 0; request < 4; request++) waits.push((await read()).waits)
 
-	// Flag unknown, then statements remembered, then the batch.
-	expect(waits).toEqual([8, 8, 2, 2])
+	// Statements remembered by the first request, then the batch.
+	expect(waits).toEqual([8, 2, 2, 2])
 })
 
 test('twenty requests at once each send their own batch and all succeed', async () => {
 	const world = await createApiTokenPreflightWorld()
 	const { token } = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token })
-	await startIsolate(world, 'on')
+	startIsolate('batch')
 	await warm(read)
 	const single = await read()
 
@@ -1518,269 +1475,4 @@ test('twenty requests at once each send their own batch and all succeed', async 
 			...Array.from({ length: 20 }, () => 8),
 		].sort(),
 	)
-})
-
-test('a user override turns the batch on for that person only, and a global off row turns it off for everyone', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const member = await world.mint('member')
-	const owner = await world.mint('owner')
-	const memberRead = () =>
-		world.request('GET', teamList, { token: member.token })
-	const ownerRead = () => world.request('GET', teamList, { token: owner.token })
-	world.sqlite
-		.prepare(
-			`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-			 SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`,
-		)
-		.run(apiTokenOneBatchSigninFlagKey, world.people.member)
-
-	await startIsolate(world, 'absent')
-	await warm(memberRead)
-	await warm(ownerRead)
-	expect((await memberRead()).waits).toBe(2)
-	expect((await ownerRead()).waits).toBe(6)
-
-	await startIsolate(world, 'off')
-	await warm(memberRead)
-	expect((await memberRead()).waits).toBe(8)
-})
-
-test('an isolate that sat idle past the flag interval does not use the flag value it had', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const member = await world.mint('member')
-	const read = () => world.request('GET', teamList, { token: member.token })
-	await startIsolate(world, 'on')
-	await warm(read)
-	expect((await read()).waits).toBe(2)
-
-	// The flag is turned off while the isolate is idle, and the isolate's
-	// next flag read is still in flight when the following request arrives.
-	world.sqlite
-		.prepare(`UPDATE feature_flags SET enabled = 0 WHERE key = ?`)
-		.run(apiTokenOneBatchSigninFlagKey)
-	let answerFlagRead = () => {}
-	const flagReadAnswered = new Promise<void>((resolve) => {
-		answerFlagRead = resolve
-	})
-	const traced = (world.env as { APP_DB: D1Database }).APP_DB
-	;(world.env as { APP_DB: D1Database }).APP_DB = {
-		batch: traced.batch.bind(traced),
-		exec: traced.exec.bind(traced),
-		prepare(sql: string) {
-			if (!sql.includes('feature_flags f')) return traced.prepare(sql)
-			const slow = {
-				bind: () => slow,
-				all: () => flagReadAnswered.then(() => ({ results: [] })),
-			}
-			return slow as unknown as D1PreparedStatement
-		},
-	} as D1Database
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		vi.setSystemTime(Date.now() + 5 * 60_000)
-		// This request starts the flag read and stays open until it answers.
-		const first = read()
-		await new Promise((resolve) => setTimeout(resolve, 100))
-		const second = await read()
-		expect(second.status).toBe(200)
-		expect(second.trips.every((trip) => trip.length === 1)).toBe(true)
-		expect(second.waits).toBe(8)
-		answerFlagRead()
-		expect((await first).status).toBe(200)
-	} finally {
-		answerFlagRead()
-		vi.useRealTimers()
-	}
-})
-
-/** From here no flag read answers. Returns how many were sent. */
-function hangFlagReads(world: World) {
-	const traced = (world.env as { APP_DB: D1Database }).APP_DB
-	const sent = { count: 0 }
-	;(world.env as { APP_DB: D1Database }).APP_DB = {
-		batch: traced.batch.bind(traced),
-		exec: traced.exec.bind(traced),
-		prepare(sql: string) {
-			if (!sql.includes('feature_flags f')) return traced.prepare(sql)
-			const hung = {
-				bind: () => hung,
-				all() {
-					sent.count++
-					return new Promise(() => {})
-				},
-			}
-			return hung as unknown as D1PreparedStatement
-		},
-	} as D1Database
-	return sent
-}
-
-test('flag reads that never answer turn the batch off within a minute and keep it off', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const member = await world.mint('member')
-	const read = () => world.request('GET', teamList, { token: member.token })
-	await startIsolate(world, 'on')
-	await warm(read)
-	consoleWarn.mockImplementation(() => {})
-	const flagReads = hangFlagReads(world)
-	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-	try {
-		const startedAt = Date.now()
-		const requests: Array<{ seconds: number; batched: boolean }> = []
-		// Twenty requests, 31 seconds apart: ten minutes.
-		for (let request = 0; request < 20; request++) {
-			const seconds = Math.round((Date.now() - startedAt) / 1000)
-			const pending = read()
-			// Time passes while the request's flag read hangs.
-			await vi.advanceTimersByTimeAsync(31_000)
-			const response = await pending
-			expect(response.status).toBe(200)
-			requests.push({ seconds, batched: response.trips[0]!.length > 1 })
-		}
-
-		// On while the last read that answered is under a minute old.
-		expect(requests.slice(0, 2)).toEqual([
-			{ seconds: 0, batched: true },
-			{ seconds: 31, batched: true },
-		])
-		expect(requests.slice(2).map((request) => request.batched)).toEqual(
-			Array.from({ length: 18 }, () => false),
-		)
-		// One read per request from the second on: each was given up on at
-		// its deadline before the next request came.
-		expect(flagReads.count).toBe(19)
-		expect(consoleWarn).toHaveBeenCalledWith(
-			'api-token-preflight-flag-read-failed',
-			expect.stringContaining('exceeded its 10000ms deadline'),
-		)
-	} finally {
-		vi.useRealTimers()
-	}
-})
-
-test('requests that arrive while a flag read is in flight share that read', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const member = await world.mint('member')
-	const read = () => world.request('GET', teamList, { token: member.token })
-	await startIsolate(world, 'on')
-	await warm(read)
-	consoleWarn.mockImplementation(() => {})
-	const flagReads = hangFlagReads(world)
-	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-	try {
-		vi.setSystemTime(Date.now() + 31_000)
-		const pending = []
-		for (let request = 0; request < 5; request++) {
-			pending.push(read())
-			await vi.advanceTimersByTimeAsync(1_000)
-		}
-		await vi.advanceTimersByTimeAsync(10_000)
-		const responses = await Promise.all(pending)
-
-		expect(responses.map((response) => response.status)).toEqual([
-			200, 200, 200, 200, 200,
-		])
-		expect(flagReads.count).toBe(1)
-	} finally {
-		vi.useRealTimers()
-	}
-})
-
-test('a flag read that fails turns the batch off until a read answers', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const member = await world.mint('member')
-	const read = () => world.request('GET', teamList, { token: member.token })
-	await startIsolate(world, 'on')
-	await warm(read)
-	consoleWarn.mockImplementation(() => {})
-	const traced = (world.env as { APP_DB: D1Database }).APP_DB
-	let failing = true
-	;(world.env as { APP_DB: D1Database }).APP_DB = {
-		batch: traced.batch.bind(traced),
-		exec: traced.exec.bind(traced),
-		prepare(sql: string) {
-			if (!failing || !sql.includes('feature_flags f')) {
-				return traced.prepare(sql)
-			}
-			const failed = {
-				bind: () => failed,
-				all: () => Promise.reject(new Error('D1_ERROR: unavailable')),
-			}
-			return failed as unknown as D1PreparedStatement
-		},
-	} as D1Database
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		vi.setSystemTime(Date.now() + 31_000)
-		// This request starts the read that fails; the value it had is 31
-		// seconds old and still good for it.
-		expect((await read()).waits).toBe(2)
-		expect((await read()).waits).toBe(8)
-		failing = false
-		vi.setSystemTime(Date.now() + 31_000)
-		expect((await read()).waits).toBe(8)
-		await warm(read)
-		expect((await read()).waits).toBe(2)
-	} finally {
-		vi.useRealTimers()
-	}
-})
-
-test('the flag read lists "off" overrides before "on" ones, so a cap on the rows cuts only "on"', async () => {
-	const world = await createApiTokenPreflightWorld()
-	await world.mint('member')
-	await world.mint('owner')
-	const override = world.sqlite.prepare(
-		`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-		 SELECT ?, id, ? FROM users WHERE stable_user_id = ?`,
-	)
-	override.run(apiTokenOneBatchSigninFlagKey, 1, world.people.owner)
-	override.run(apiTokenOneBatchSigninFlagKey, 0, world.people.member)
-	override.run(apiTokenOneBatchSigninFlagKey, 1, world.people.guest)
-	const statements: Array<string> = []
-	const prepare = world.db.prepare.bind(world.db)
-	;(world.env as { APP_DB: D1Database }).APP_DB = {
-		...world.db,
-		prepare(sql: string) {
-			statements.push(sql)
-			return prepare(sql)
-		},
-	} as D1Database
-	await startIsolate(world, 'absent')
-	const flagRead = statements.find((sql) => sql.includes('feature_flags f'))!
-
-	const rows = world.sqlite
-		.prepare(flagRead)
-		.all(apiTokenOneBatchSigninFlagKey, apiTokenOneBatchSigninFlagKey, 1)
-
-	expect(rows).toEqual([expect.objectContaining({ enabled: 0 })])
-})
-
-test('the flag read uses indexes on every table', async () => {
-	const world = await createApiTokenPreflightWorld()
-	const statements: Array<string> = []
-	const prepare = world.db.prepare.bind(world.db)
-	;(world.env as { APP_DB: D1Database }).APP_DB = {
-		...world.db,
-		prepare(sql: string) {
-			statements.push(sql)
-			return prepare(sql)
-		},
-	} as D1Database
-	await startIsolate(world, 'on')
-	const flagRead = statements.find((sql) => sql.includes('feature_flags f'))!
-
-	const plan = world.sqlite
-		.prepare(`EXPLAIN QUERY PLAN ${flagRead}`)
-		.all(apiTokenOneBatchSigninFlagKey, apiTokenOneBatchSigninFlagKey, 2000)
-		.map((row) => (row as { detail: string }).detail)
-
-	// The only scan is over the handful of override rows the subquery found.
-	expect(plan.filter((detail) => /^(SCAN|SEARCH)/.test(detail))).toEqual([
-		'SEARCH f USING INDEX sqlite_autoindex_feature_flags_1 (key=?)',
-		'SEARCH o USING INDEX sqlite_autoindex_feature_flag_user_overrides_1 (flag_key=?)',
-		'SEARCH u USING INTEGER PRIMARY KEY (rowid=?)',
-		'SEARCH t USING INDEX api_tokens_user_created_idx (user_id=?)',
-		'SCAN (subquery-2)',
-	])
 })

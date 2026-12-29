@@ -137,17 +137,18 @@ export function createPageQuery<TInput, TData>(
 		})
 }
 
+export function isPageAccessError(error: unknown) {
+	return (
+		isNotFound(error) || isPermissionDeniedError(error) || isRedirect(error)
+	)
+}
+
 /** Surface access failures from background reads even when data is cached. */
 export function usePageQuery<TData, TKey extends QueryKey>(
 	options: UseSuspenseQueryOptions<TData, Error, TData, TKey>,
 ) {
 	const result = useSuspenseQuery(options)
-	if (
-		isNotFound(result.error) ||
-		isPermissionDeniedError(result.error) ||
-		isRedirect(result.error)
-	)
-		throw result.error
+	if (isPageAccessError(result.error)) throw result.error
 	return result
 }
 
