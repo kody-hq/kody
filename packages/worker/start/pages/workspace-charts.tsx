@@ -7,11 +7,9 @@ import {
 } from './workspace-dashboard-styles.ts'
 import { renderIcon } from '../components/icon.tsx'
 import type { CSSObject } from '@emotion/react'
-import {
-	formatWorkspaceChartUtcDay,
-	type WorkspaceBilling,
-	type WorkspaceRunCharts,
-	workspaceChartsPartialSince,
+import type {
+	WorkspaceBilling,
+	WorkspaceRunCharts,
 } from '#universal/workspace-charts.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { chartColor } from '#client/charts/chart-theme.ts'
@@ -48,10 +46,6 @@ export function WorkspaceCharts({
 			values: (charts?.days ?? []).map((day) => day.running),
 		},
 	]
-	const partialSince = charts ? workspaceChartsPartialSince(charts) : null
-	const partialNote = partialSince
-		? `Showing runs since ${formatWorkspaceChartUtcDay(partialSince)}.`
-		: null
 	return (
 		<div css={gridCss}>
 			{charts ? (
@@ -82,7 +76,6 @@ export function WorkspaceCharts({
 									</span>
 								))}
 							</div>
-							{partialNote ? <p css={noteCss}>{partialNote}</p> : null}
 							<p css={noteCss}>Package exports and child runs excluded.</p>
 						</div>
 					</section>
@@ -109,7 +102,6 @@ export function WorkspaceCharts({
 									No top-level executions in this period.
 								</p>
 							)}
-							{partialNote ? <p css={noteCss}>{partialNote}</p> : null}
 						</div>
 					</section>
 				</>

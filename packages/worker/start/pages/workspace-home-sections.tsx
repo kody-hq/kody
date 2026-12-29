@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
 
+import { isServer, useQuery } from '@tanstack/react-query'
+import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { dashboardLinkCss } from './workspace-dashboard-styles.ts'
 import {
@@ -108,102 +110,110 @@ export function HomeRepositories({ slug, actorKey }: HomeSectionProps) {
 
 export function HomeOverview({ slug, actorKey }: HomeSectionProps) {
 	const input = { slug }
+	const overview = useQuery({
+		...homeOverviewQuery(actorKey, input),
+		retry: false,
+		retryOnMount: false,
+	})
+	const data = overview.isSuccess ? overview.data : undefined
+	const base = '/@' + encodeURIComponent(slug) + '/-'
 	return (
-		<PageSection
-			query={homeOverviewQuery(actorKey, input)}
-			label="Workspace activity"
-			minBlockSize="0"
-			placeholder={<LoadingIndicator label="Loading workspace activity" />}
-		>
-			{(data) => (
-				<WorkspaceOverview
-					data={data}
-					upcomingJobsSection={(base) => (
-						<PageSection
-							query={upcomingJobsQuery(actorKey, input)}
-							label="Upcoming jobs"
-							loadWhenVisible
-							minBlockSize="10rem"
-							placeholder={null}
+		<WorkspaceOverview
+			slug={slug}
+			runHistory={data?.runHistory}
+			activityFallback={
+				overview.isError && !isServer ? (
+					<div role="alert">
+						Workspace activity could not load.{' '}
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							disabled={overview.isFetching}
+							onClick={() => void overview.refetch()}
 						>
-							{(upcomingJobs) => (
-								<WorkspaceUpcomingJobs
-									upcomingJobs={upcomingJobs}
-									base={base}
-								/>
-							)}
-						</PageSection>
+							Try again
+						</Button>
+					</div>
+				) : (
+					<div data-page-section="Workspace activity" aria-busy="true">
+						<LoadingIndicator label="Loading workspace activity" />
+					</div>
+				)
+			}
+			upcomingJobsSection={(base) => (
+				<PageSection
+					query={upcomingJobsQuery(actorKey, input)}
+					label="Upcoming jobs"
+					loadWhenVisible
+					minBlockSize="10rem"
+					placeholder={null}
+				>
+					{(upcomingJobs) => (
+						<WorkspaceUpcomingJobs upcomingJobs={upcomingJobs} base={base} />
 					)}
-					recentActivitySection={(activity) => (
-						<PageSection
-							query={recentRunsQuery(actorKey, input)}
-							label="Recent activity"
-							loadWhenVisible
-							minBlockSize="10rem"
-							placeholder={null}
-						>
-							{(runs) => (
-								<WorkspaceRecentRuns runs={runs} activity={activity} />
-							)}
-						</PageSection>
-					)}
-					billingSection={
-						data.canReadBilling ? (
-							<PageSection
-								query={billingQuery(actorKey, input)}
-								label="Billing"
-								loadWhenVisible
-								minBlockSize="22rem"
-								placeholder={<WorkspaceBillingPlaceholder />}
-							>
-								{({ billing }) => (
-									<WorkspaceBillingPanel
-										billing={billing}
-										base={`/@${encodeURIComponent(data.slug)}/-`}
-									/>
-								)}
-							</PageSection>
-						) : null
-					}
-					runLocationsSection={
-						data.runHistory ? (
-							<PageSection
-								query={runLocationsQuery(actorKey, input)}
-								label="Run locations"
-								minBlockSize="clamp(24rem, calc(43rem - 28vw), 35rem)"
-								placeholder={null}
-								loadWhenVisible
-							>
-								{(locations) =>
-									locations ? (
-										<WorkspaceRunLocations
-											locations={locations}
-											orgSlug={data.slug}
-										/>
-									) : null
-								}
-							</PageSection>
-						) : null
-					}
-					skillsSection={
-						<PageSection
-							query={skillsQuery(actorKey, input)}
-							label="Skill reads"
-							loadWhenVisible
-							minBlockSize="18rem"
-							placeholder={<SkillMetricsPlaceholder />}
-						>
-							{({ skillMetrics }) => (
-								<SkillMetricsPanel
-									metrics={skillMetrics}
-									href={`/@${encodeURIComponent(data.slug)}/-/skills`}
-									compact
-								/>
-							)}
-						</PageSection>
-					}
-				/>
+				</PageSection>
 			)}
-		</PageSection>
+			recentActivitySection={(activity) => (
+				<PageSection
+					query={recentRunsQuery(actorKey, input)}
+					label="Recent activity"
+					loadWhenVisible
+					minBlockSize="10rem"
+					placeholder={null}
+				>
+					{(runs) => <WorkspaceRecentRuns runs={runs} activity={activity} />}
+				</PageSection>
+			)}
+			billingSection={
+				data?.canReadBilling ? (
+					<PageSection
+						query={billingQuery(actorKey, input)}
+						label="Billing"
+						loadWhenVisible
+						minBlockSize="22rem"
+						placeholder={<WorkspaceBillingPlaceholder />}
+					>
+						{({ billing }) => (
+							<WorkspaceBillingPanel billing={billing} base={base} />
+						)}
+					</PageSection>
+				) : null
+			}
+			runLocationsSection={
+				data?.runHistory ? (
+					<PageSection
+						query={runLocationsQuery(actorKey, input)}
+						label="Run locations"
+						minBlockSize="clamp(24rem, calc(43rem - 28vw), 35rem)"
+						placeholder={null}
+						loadWhenVisible
+					>
+						{(locations) =>
+							locations ? (
+								<WorkspaceRunLocations locations={locations} orgSlug={slug} />
+							) : null
+						}
+					</PageSection>
+				) : null
+			}
+			skillsSection={
+				<PageSection
+					query={skillsQuery(actorKey, input)}
+					label="Skill reads"
+					loadWhenVisible
+					minBlockSize="18rem"
+					placeholder={<SkillMetricsPlaceholder />}
+				>
+					{({ skillMetrics }) => (
+						<SkillMetricsPanel
+							metrics={skillMetrics}
+							href={base + '/skills'}
+							compact
+						/>
+					)}
+				</PageSection>
+			}
+		/>
 	)
 }

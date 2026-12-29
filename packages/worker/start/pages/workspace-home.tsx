@@ -475,6 +475,11 @@ export function WorkspaceHome({
 						<WorkspaceWelcome />
 					</>
 				) : null}
+				{!data.items.length ? (
+					<TextLink href={orgResourcePath(slug, 'repositories')}>
+						View repositories
+					</TextLink>
+				) : null}
 				<HomeOverview slug={slug} actorKey={actorKey} />
 			</Stack>
 		</AccountManagementShell>

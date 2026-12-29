@@ -1,3 +1,4 @@
+import { buildWorkspaceRunCharts } from '#universal/workspace-charts.ts'
 import { expect, test } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import {
@@ -61,3 +62,46 @@ test.each([
 		expect(html).toContain('aria-label="Loading ' + label + '"')
 	},
 )
+
+test('Home mounts upcoming jobs before the overview read succeeds', async () => {
+	const html = await renderStartPage(
+		<HomeOverview slug="acme" actorKey={null} />,
+		'/@acme/-/home',
+	)
+	expect(html).toContain('Loading workspace activity')
+	expect(html).toContain('data-page-section="Upcoming jobs"')
+	expect(html).toContain('href="/@acme/-/jobs"')
+})
+
+test('Home discloses partial history even with no runs to chart', async () => {
+	const since = '2026-12-01T00:00:00.000Z'
+	const html = await renderStartPage(
+		<HomeOverview slug="acme" actorKey={null} />,
+		'/@acme/-/home',
+		null,
+		(client) => {
+			client.setQueryData(homeOverviewQuery(null, { slug: 'acme' }).queryKey, {
+				slug: 'acme',
+				apps: [],
+				canReadBilling: false,
+				runHistory: {
+					charts: buildWorkspaceRunCharts(
+						{ since, until: '2026-12-07T12:00:00.000Z' },
+						[],
+						'2026-12-04',
+					),
+					summary: {
+						since,
+						total: 0,
+						errors: 0,
+						running: 0,
+						ignored: 0,
+						resolved: 0,
+					},
+				},
+			})
+		},
+	)
+	expect(html).toContain('Showing runs since Dec 4, 2026.')
+	expect(html).not.toContain('Execution history')
+})

@@ -351,6 +351,9 @@ test('a first project leads into a real library, including tools without apps', 
 	await expect(
 		main.getByRole('heading', { name: 'Start with your AI agent' }),
 	).toBeVisible()
+	await expect(
+		main.getByRole('link', { name: 'View repositories' }),
+	).toHaveAttribute('href', base + 'repositories')
 	await expect(rail.getByText('Pinned')).toHaveCount(0)
 	const welcome = main.getByRole('region', { name: 'Meet your new workspace' })
 	await expect(welcome).toBeVisible()

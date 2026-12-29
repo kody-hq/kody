@@ -3,6 +3,10 @@ import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { Disclosure } from '../components/disclosure.tsx'
 import { Stack } from '../components/layout.tsx'
+import {
+	workspaceChartsPartialSince,
+	formatWorkspaceChartUtcDay,
+} from '#universal/workspace-charts.ts'
 import { WorkspaceCharts } from './workspace-charts.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useContext, type ReactNode } from 'react'
@@ -33,18 +37,15 @@ import {
 } from './workspace-dashboard-styles.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
-type OverviewData = {
-	/** Null when the viewer lacks org-wide job:read. */
-	runHistory: OverviewRunHistory | null
+type AppsData = {
 	slug: string
 	/** Apps the viewer can open, last opened first, then newest updatedAt. */
 	apps: Array<
 		PublicProfilePackageItem & { appHref: string; appId?: string | null }
 	>
-	canReadBilling: boolean
 }
 
-export function WorkspaceApps({ data }: { data: OverviewData }) {
+export function WorkspaceApps({ data }: { data: AppsData }) {
 	const launcher = useContext(WorkspaceAppContext)
 	const base = '/@' + encodeURIComponent(data.slug) + '/-'
 	return (
@@ -106,23 +107,29 @@ export function WorkspaceApps({ data }: { data: OverviewData }) {
 const detailCss = { borderTop: '1px solid ' + colors.border }
 
 export function WorkspaceOverview({
-	data,
+	slug,
+	runHistory,
+	activityFallback,
 	billingSection,
 	runLocationsSection,
 	recentActivitySection,
 	upcomingJobsSection,
 	skillsSection,
 }: {
-	data: OverviewData
+	slug: string
+	runHistory: OverviewRunHistory | null | undefined
+	activityFallback: ReactNode
 	billingSection: ReactNode
 	runLocationsSection: ReactNode
 	recentActivitySection: (activity: string) => ReactNode
 	upcomingJobsSection: (base: string) => ReactNode
 	skillsSection: ReactNode
 }) {
-	const base = `/@${encodeURIComponent(data.slug)}/-`
+	const base = `/@${encodeURIComponent(slug)}/-`
 	const activity = `${base}/activity?view=recent&status=all&triage=all`
-	const runHistory = data.runHistory
+	const partialSince = runHistory
+		? workspaceChartsPartialSince(runHistory.charts)
+		: null
 	return (
 		<div
 			css={dashboardCss}
@@ -133,7 +140,14 @@ export function WorkspaceOverview({
 				<Stack as="section" gap="md" aria-labelledby="execution-summary">
 					<div css={{ display: 'flex', justifyContent: 'space-between' }}>
 						<h2 id="execution-summary" css={headingCss}>
-							Runs <span css={mutedCss}>Last 7 days · UTC</span>
+							Runs{' '}
+							<span css={mutedCss}>
+								{partialSince
+									? 'Showing runs since ' +
+										formatWorkspaceChartUtcDay(partialSince) +
+										'.'
+									: 'Last 7 days · UTC'}
+							</span>
 						</h2>
 						<SiteLink href={activity} css={moreCss}>
 							View activity
@@ -182,8 +196,10 @@ export function WorkspaceOverview({
 						</Disclosure>
 					</div>
 				</Stack>
+			) : runHistory === null ? (
+				<RunHistoryAccessNotice orgSlug={slug} />
 			) : (
-				<RunHistoryAccessNotice orgSlug={data.slug} />
+				activityFallback
 			)}
 			<div css={columnsCss}>
 				{runHistory ? (
@@ -210,7 +226,7 @@ export function WorkspaceOverview({
 				<Disclosure css={detailCss} summary="Skills">
 					{skillsSection}
 				</Disclosure>
-				{data.canReadBilling ? (
+				{billingSection ? (
 					<Disclosure css={detailCss} summary="Credits spent by package">
 						{billingSection}
 					</Disclosure>
