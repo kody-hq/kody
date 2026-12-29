@@ -215,40 +215,53 @@ test('native account loader redirects to login with a session-destroy cookie for
 	}
 })
 
-test('native account and session reads batch user/role, flag, and organization reads', async () => {
-	const email = 'account@example.com'
-	const stableUserId = testStableUserIdFromEmail(email)
-	const { env, counts } = createAccountEnv({
-		users: [
-			{ id: 7, email, username: 'account-user', stable_user_id: stableUserId },
-		],
-		roles: [
-			{ role_name: 'user', action: 'read', entity: 'user', access: 'own' },
-		],
-		flags: [{ key: 'demo-indicator', enabled: 1, rollout_percent: null }],
-		overrides: [{ flag_key: 'files-workspace', enabled: 1 }],
-	})
+test.each([
+	{ visit: 'first', prepares: 11 },
+	{ visit: 'repeat', prepares: 10 },
+])(
+	'native account and session reads batch lookups on the $visit visit of the UTC day',
+	async ({ visit, prepares }) => {
+		const email = 'account@example.com'
+		const stableUserId = testStableUserIdFromEmail(email)
+		const { env, counts } = createAccountEnv({
+			users: [
+				{
+					id: 7,
+					email,
+					username: 'account-user',
+					stable_user_id: stableUserId,
+					last_active_at: visit === 'repeat' ? new Date().toISOString() : null,
+				},
+			],
+			roles: [
+				{ role_name: 'user', action: 'read', entity: 'user', access: 'own' },
+			],
+			flags: [{ key: 'demo-indicator', enabled: 1, rollout_percent: null }],
+			overrides: [{ flag_key: 'files-workspace', enabled: 1 }],
+		})
 
-	const response = await getAccount(env, {
-		stableUserId,
-		email,
-		rememberMe: false,
-	})
-	const body = await loadSessionInfo(native.request, env)
-	expect(body.session?.username).toBe('account-user')
-	expect(body.session?.roles).toEqual(['user'])
-	expect(body.session?.permissions).toEqual(['read:user:own'])
-	expect(body.session?.featureFlags).toEqual(
-		featureFlagMap({ 'demo-indicator': true, 'files-workspace': true }),
-	)
-	expect(Object.keys(response.payloads).sort()).toEqual([
-		'accountConnections',
-		'accountProfile',
-	])
-	// Session batches: users+roles+session revocation, then flags+overrides+experiments_opt_in
-	// alongside the organization list (memberships+grants+saved tile order).
-	// The workspace switcher reads invites when opened.
-	expect(counts.batchSizes).toEqual([3, 3, 3])
-	expect(counts.prepare).toBe(10)
-	expect(counts.batch).toBe(3)
-})
+		const response = await getAccount(env, {
+			stableUserId,
+			email,
+			rememberMe: false,
+		})
+		const body = await loadSessionInfo(native.request, env)
+		expect(body.session?.username).toBe('account-user')
+		expect(body.session?.roles).toEqual(['user'])
+		expect(body.session?.permissions).toEqual(['read:user:own'])
+		expect(body.session?.featureFlags).toEqual(
+			featureFlagMap({ 'demo-indicator': true, 'files-workspace': true }),
+		)
+		expect(Object.keys(response.payloads).sort()).toEqual([
+			'accountConnections',
+			'accountProfile',
+		])
+		// Session batches: users+roles+session revocation, then flags+overrides+experiments_opt_in
+		// alongside the organization list (memberships+grants+saved tile order).
+		// The workspace switcher reads invites when opened.
+		expect(counts.batchSizes).toEqual([3, 3, 3])
+		// Only the first visit needs a separate guarded activity write.
+		expect(counts.prepare).toBe(prepares)
+		expect(counts.batch).toBe(3)
+	},
+)
