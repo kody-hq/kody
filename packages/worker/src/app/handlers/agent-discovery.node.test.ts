@@ -22,7 +22,7 @@ test('agent discovery names the free credit allowance, rate and safety cap', () 
 		'[Pricing](https://kody.example/pricing): Free up to $10 a month for new accounts.',
 	)
 	expect(home).toContain(
-		'New organizations get $10 in free credits each UTC calendar month.',
+		'Under current pricing, new organizations get $10 in free credits each UTC calendar month.',
 	)
 	expect(home).toContain(
 		'organizations that existed at launch get $15 each UTC calendar month. Unused allowance doesn’t roll over.',

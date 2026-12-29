@@ -13,7 +13,7 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 	expect(text).toContain('Free up to $10 a month for new accounts')
 	expect(text).toContain('Try Kody without an account or card')
 	expect(text).toContain(
-		'New organizations get $10 in free credits each UTC calendar month',
+		'Under current pricing, new organizations get $10 in free credits each UTC calendar month',
 	)
 	expect(text).toContain(
 		'organizations that existed at launch get $15 each UTC calendar month',
@@ -25,10 +25,10 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 		'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.',
 	)
 	expect(text).toContain('Auto-refill is off by default')
+	expect(text).toContain('When below $25 Refill to $500 Monthly maximum $2,500')
 	expect(text).toContain(
-		'At or below $25 Refill to $500 Monthly maximum $2,500',
+		'At $25, auto-refill waits. A $24.99 balance triggers a $475.01 refill to reach $500',
 	)
-	expect(text).toContain('a $25 balance triggers a $475 refill to reach $500')
 	expect(text).toContain('subscription continues without seat limits')
 	expect(text).toContain('owner opts into prepaid pricing')
 	expect(text).toContain('prorates the amount you paid')
@@ -38,6 +38,7 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 	expect(text).toContain(
 		'one combined limit of $2,500 in usage credits per UTC calendar month across all billable meters',
 	)
+	expect(text).toContain('free credits, manual purchases or auto-refills')
 	expect(text).toContain(
 		'At the cap, new runs stop until the monthly reset, even with credits left',
 	)

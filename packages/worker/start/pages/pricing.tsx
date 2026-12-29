@@ -72,7 +72,7 @@ export function PricingPage() {
 						</p>
 						<dl css={defaultsCss}>
 							<div>
-								<dt>At or below</dt>
+								<dt>When below</dt>
 								<dd>$25</dd>
 							</div>
 							<div>
@@ -85,9 +85,10 @@ export function PricingPage() {
 							</div>
 						</dl>
 						<p>
-							For example, a $25 balance triggers a $475 refill to reach $500.
-							The maximum limits automatic purchases each UTC calendar month.
-							Once you reach it, runs stop when your credits run out.
+							At $25, auto-refill waits. A $24.99 balance triggers a $475.01
+							refill to reach $500. The maximum limits automatic purchases each
+							UTC calendar month. Once you reach it, runs stop when your credits
+							run out.
 						</p>
 					</Stack>
 				</Stack>
@@ -106,9 +107,8 @@ export function PricingPage() {
 				<Stack as="section" gap="sm">
 					<h2>Monthly safety cap</h2>
 					<p>
-						{monthlyCreditCapCopy} Both free and prepaid usage count toward it.
-						At the cap, new runs stop until the monthly reset, even with credits
-						left.
+						{monthlyCreditCapCopy} At the cap, new runs stop until the monthly
+						reset, even with credits left.
 					</p>
 				</Stack>
 

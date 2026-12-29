@@ -260,15 +260,19 @@ picks your only org or asks you to choose. For the CLI, use
 
 ## Organization limits
 
-On prepaid pricing, new organizations get
+Under the current prepaid policy, new organizations get
 $10 in free credits each UTC calendar
 month. As a thank you to early adopters, organizations that existed at launch
 get $15
 in free credits each UTC calendar month. Unused allowance does not roll over.
-Further usage draws from the org's wallet. Across all billable meters, free and
-prepaid usage share a single $2,500 credit ceiling per organization per UTC
-calendar month. At that ceiling, new runs stop until the monthly reset. Contact
-Kody about Enterprise for a higher ceiling.
+Further usage draws from the org's wallet. Usage covered by free credits, manual
+purchases and auto-refills shares a single $2,500 ceiling per organization per
+UTC calendar month. At that ceiling, new runs stop until the monthly reset.
+Contact Kody about Enterprise for a higher ceiling.
+
+Auto-refill is off by default. With the default settings, it triggers only below
+$25. A balance of $24.99 triggers a $475.01 refill to $500. The $2,500 limit on
+automatic purchases per UTC calendar month is adjustable.
 
 Open **Usage** in the organization or call `usageGet` with that org connected to
 check its limits and remaining capacity. See
