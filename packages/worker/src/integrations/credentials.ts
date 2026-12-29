@@ -46,6 +46,7 @@ import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import { needsServerExchange } from './platform-token-options.ts'
 import { readIntegrationAccessGrant } from './access-grant.ts'
 import type { JoinedIntegration } from './types.ts'
 import {
@@ -307,11 +308,13 @@ export async function resolveIntegrationAccessToken(input: {
 	env: CredentialEnv
 	userId: OwnerId
 	name: string
+	requestOrigin?: string
 }): Promise<IntegrationAccessToken | null> {
 	const ciphertexts = await readIntegrationAccessGrant({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
+		requestOrigin: input.requestOrigin,
 	})
 	if (!ciphertexts) return null
 	return {
@@ -436,7 +439,7 @@ export async function disconnectIntegrationConnection(input: {
 		credentialId,
 		platformAppSlug: app.slug,
 		grantVersion: existing.grantVersion,
-		requireExactScopes: !!app.tokenOptions?.requireExactScopes,
+		verifiedGrant: needsServerExchange(app.tokenOptions),
 	})
 	if (!removed) return { deleted: false }
 

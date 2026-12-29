@@ -24,10 +24,17 @@ import { resolveDeviceClientAuthFlow } from './device-flow.ts'
 import {
 	buildOAuthRefreshRequest,
 	parseOAuthTokenPayload,
+	resolveTokenExchangeStyle,
 } from './oauth-token-exchange.ts'
 import { tokenResponseGrant } from './granted-scopes.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import {
+	apiRouteConfirmed,
+	apiRouteRefreshUrl,
+	routeRefusal,
+} from './platform-api-route.ts'
+import { needsServerExchange } from './platform-token-options.ts'
 import {
 	platformScopeGrantMatches,
 	scopeGrantRefusal,
@@ -746,6 +753,17 @@ async function exchangeRefreshTokenWithLease({
 }): Promise<IntegrationTokenRefreshResult> {
 	const { app, connection } = joined
 	const { leaseId } = lease
+	const platform = joined.lane === 'platform' ? joined.app : null
+	const tokenOptions = platform?.tokenOptions
+	const route = tokenOptions?.apiRoute
+	const refreshUrl = route
+		? apiRouteRefreshUrl(route, connection.requiredHosts, app.tokenUrl)
+		: app.tokenUrl
+	if (
+		!refreshUrl ||
+		(route && (!platform?.enabled || platform.flow !== 'confidential'))
+	)
+		throw fail(routeRefusal, { reason: 'invalid_config' })
 	const leased = await resolveIntegrationRefreshTokenForLease({
 		env: input.env,
 		userId: input.userId,
@@ -810,9 +828,9 @@ async function exchangeRefreshTokenWithLease({
 	}
 
 	const exchangeRequest = buildOAuthRefreshRequest({
-		tokenUrl: app.tokenUrl,
-		tokenExchangeStyle: app.tokenExchangeStyle,
-		tokenOptions: joined.lane === 'platform' ? joined.app.tokenOptions : null,
+		tokenUrl: refreshUrl,
+		tokenExchangeStyle: resolveTokenExchangeStyle(app),
+		tokenOptions,
 		clientId,
 		refreshToken,
 		flow: resolveDeviceClientAuthFlow({
@@ -826,11 +844,10 @@ async function exchangeRefreshTokenWithLease({
 	// (including createAuthenticatedFetch's automatic 401 retry) inherits this
 	// latency, so a stalled token endpoint must not hold the invocation open.
 	let response: Response
-	// Once sent, an exact renewal may rotate even if we cannot accept its
+	// Once sent, a renewal may rotate even if we cannot accept its
 	// result. Release records this under the same lease as the token write.
-	const requireExactScopes =
-		joined.lane === 'platform' && !!joined.app.tokenOptions?.requireExactScopes
-	lease.rotationUncertain = requireExactScopes
+	const verify = needsServerExchange(tokenOptions)
+	lease.rotationUncertain = verify
 	try {
 		response = await fetch(exchangeRequest.url, {
 			method: 'POST',
@@ -868,7 +885,7 @@ async function exchangeRefreshTokenWithLease({
 			`Token refresh for integration "${connection.name}" got HTTP ${response.status} redirect from the token endpoint; credential-bearing requests do not follow redirects.`,
 		)
 	}
-	const readPayload = requireExactScopes
+	const readPayload = verify
 		? response.text().then((text) => parseOAuthTokenPayload(text, true))
 		: response.json()
 	const payload = (await readPayload.catch((error) => {
@@ -912,7 +929,7 @@ async function exchangeRefreshTokenWithLease({
 		)
 	}
 	if (
-		requireExactScopes &&
+		tokenOptions?.requireExactScopes &&
 		(!payload ||
 			!platformScopeGrantMatches({
 				requested: connection.scopes,
@@ -921,6 +938,12 @@ async function exchangeRefreshTokenWithLease({
 			}))
 	) {
 		throw fail(scopeGrantRefusal, { reason: 'provider_rejected' })
+	}
+	if (
+		route &&
+		(!payload || !apiRouteConfirmed(route, connection.requiredHosts, payload))
+	) {
+		throw fail(routeRefusal, { reason: 'provider_rejected' })
 	}
 	if (
 		!payload ||

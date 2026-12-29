@@ -269,6 +269,7 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 						env: input.env,
 						userId: lookup.ownerId,
 						name: credential.name,
+						requestOrigin: credential.requestOrigin,
 					})
 					await assertIntegrationUnchanged(call, lookup)
 					return resolved?.accessToken ?? null
