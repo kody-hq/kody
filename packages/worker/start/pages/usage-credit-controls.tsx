@@ -165,7 +165,7 @@ export function UsageCreditControls({
 			>
 				<form
 					onSubmit={checkout}
-					onChange={() => {
+					onInput={() => {
 						if (purchaseError) setError(null)
 					}}
 				>
@@ -236,7 +236,7 @@ export function UsageCreditControls({
 			>
 				<form
 					onSubmit={save}
-					onChange={() => {
+					onInput={() => {
 						if (refillError) setError(null)
 					}}
 				>
