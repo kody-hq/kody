@@ -127,7 +127,7 @@ const subscriptionItemSchema = object({
 	current_period_end: optional(nullable(number())),
 })
 
-const subscriptionSchema = object({
+const subscriptionFields = {
 	id: string(),
 	status: string(),
 	cancel_at: nullable(number()),
@@ -137,7 +137,8 @@ const subscriptionSchema = object({
 	items: object({
 		data: array(subscriptionItemSchema),
 	}),
-})
+}
+const subscriptionSchema = object(subscriptionFields)
 
 const subscriptionListSchema = object({
 	data: array(subscriptionSchema),
@@ -1060,7 +1061,7 @@ export function isPlanTransferCreditNote(
 	)
 }
 
-/** Read-only: what a plan transfer credit note would total right now. */
+/** Read-only: what a prorated credit note would total right now. */
 export async function previewPlanTransferCreditNote(
 	env: StripeEnv,
 	input: {
@@ -1264,8 +1265,20 @@ export async function createProratedRefundCreditNote(
 			| 'fraudulent'
 			| 'order_change'
 			| 'product_unsatisfactory'
+		/** Memo and metadata keys for the note; account deletion by default. */
+		marker?: {
+			memo: string
+			metadataKey: string
+			subscriptionMetadataKey: string
+			idempotencyKey: string
+		}
 	},
 ): Promise<ProratedRefundCreditNoteOutcome> {
+	const marker = input.marker ?? {
+		memo: accountDeletionCreditNoteMemo,
+		metadataKey: accountDeletionCreditNoteMetadataKey,
+		subscriptionMetadataKey: accountDeletionCreditNoteSubscriptionMetadataKey,
+	}
 	const invoiceId = input.invoiceId.trim()
 	const subscriptionId = input.subscriptionId.trim()
 	if (!invoiceId) {
@@ -1291,11 +1304,11 @@ export async function createProratedRefundCreditNote(
 				...linesForm,
 				refund_amount: String(total),
 				reason: input.reason,
-				memo: accountDeletionCreditNoteMemo,
-				[`metadata[${accountDeletionCreditNoteMetadataKey}]`]: '1',
-				[`metadata[${accountDeletionCreditNoteSubscriptionMetadataKey}]`]:
-					subscriptionId,
+				memo: marker.memo,
+				[`metadata[${marker.metadataKey}]`]: '1',
+				[`metadata[${marker.subscriptionMetadataKey}]`]: subscriptionId,
 			},
+			idempotencyKey: input.marker?.idempotencyKey,
 		})
 	} catch (error) {
 		// Stripe's own message can embed ids and is never logged; the invoice
@@ -1729,4 +1742,191 @@ export async function listPaymentIntentsForCustomer(
 		if (!startingAfter) break
 	}
 	return collected
+}
+
+const refundSchema = object({
+	id: string(),
+	amount: number(),
+	currency: string(),
+	status: nullable(string()),
+	metadata: optional(nullable(record(string(), string()))),
+})
+
+const refundListSchema = object({
+	data: array(refundSchema),
+	has_more: boolean(),
+})
+
+type StripeRefund = InferOutput<typeof refundSchema>
+
+/** Every refund on one PaymentIntent (Stripe returns newest first). */
+export async function listRefundsForPaymentIntent(
+	env: StripeEnv,
+	paymentIntentId: string,
+): Promise<Array<StripeRefund>> {
+	const trimmed = paymentIntentId.trim()
+	if (!trimmed) {
+		throw new StripeApiError('Payment intent id is required.', { status: 400 })
+	}
+	const body = await stripeRequest(env, {
+		method: 'GET',
+		path: '/v1/refunds',
+		query: { payment_intent: trimmed, limit: '100' },
+	})
+	const parsed = parseSafe(refundListSchema, body)
+	if (!parsed.success) {
+		throw new StripeApiError('Unexpected Stripe refund list shape.', {
+			status: 502,
+		})
+	}
+	// Callers subtract these from what a payment can still give back, so a
+	// partial listing must fail rather than look complete.
+	if (parsed.value.has_more) {
+		throw new StripeApiError('Stripe refund listing did not finish.', {
+			status: 502,
+		})
+	}
+	return parsed.value.data
+}
+
+/**
+ * Refund part of one PaymentIntent to its original payment method. The
+ * idempotency key makes a retry within Stripe's key window return the first
+ * refund; callers that retry later look for their metadata on the listing.
+ */
+export async function createPaymentIntentRefund(
+	env: StripeEnv,
+	input: {
+		paymentIntentId: string
+		amountMinor: number
+		metadata: Record<string, string>
+		idempotencyKey: string
+	},
+): Promise<StripeRefund> {
+	const paymentIntentId = input.paymentIntentId.trim()
+	if (!paymentIntentId) {
+		throw new StripeApiError('Payment intent id is required.', { status: 400 })
+	}
+	if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
+		throw new StripeApiError('Refund amount must be a positive integer.', {
+			status: 400,
+		})
+	}
+	const form: Record<string, string> = {
+		payment_intent: paymentIntentId,
+		amount: String(input.amountMinor),
+	}
+	for (const [key, value] of Object.entries(input.metadata)) {
+		form[`metadata[${key}]`] = value
+	}
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: '/v1/refunds',
+		form,
+		idempotencyKey: input.idempotencyKey,
+	})
+	const parsed = parseSafe(refundSchema, body)
+	if (!parsed.success) {
+		throw new StripeApiError('Unexpected Stripe refund shape.', {
+			status: 502,
+		})
+	}
+	return parsed.value
+}
+
+/** Include cancelled subscriptions so cancellation cannot move the cursor. */
+export async function subscriptionMigrationPage(
+	env: StripeEnv,
+	after?: string,
+) {
+	const body = await stripeRequest(env, {
+		method: 'GET',
+		path: '/v1/subscriptions',
+		query: {
+			status: 'all',
+			limit: '25',
+			...(after ? { starting_after: after } : {}),
+		},
+	})
+	const result = parseSafe(
+		object({
+			data: array(
+				object({
+					...subscriptionFields,
+					customer: string(),
+					latest_invoice: optional(nullable(string())),
+				}),
+			),
+			has_more: boolean(),
+		}),
+		body,
+	)
+	if (
+		!result.success ||
+		typeof result.value.has_more !== 'boolean' ||
+		(result.value.has_more && !result.value.data.length)
+	) {
+		throw new StripeApiError('Incomplete subscription page.', { status: 502 })
+	}
+	return result.value
+}
+
+export async function migrationInvoice(env: StripeEnv, id: string) {
+	const body = await stripeRequest(env, {
+		method: 'GET',
+		path: `/v1/invoices/${encodeURIComponent(id)}`,
+	})
+	const result = parseSafe(paidInvoiceSchema, body)
+	const page = parseSafe(
+		object({ lines: object({ has_more: boolean() }) }),
+		body,
+	)
+	if (!result.success || result.value.id !== id || !page.success) {
+		throw new StripeApiError('Incomplete invoice.', { status: 502 })
+	}
+	let more = page.value.lines.has_more
+	const lines = result.value.lines.data
+	while (more) {
+		const last = lines.at(-1)
+		if (!last)
+			throw new StripeApiError('Missing invoice cursor.', { status: 502 })
+		const next = parseSafe(
+			object({ data: array(invoiceLineItemSchema), has_more: boolean() }),
+			await stripeRequest(env, {
+				method: 'GET',
+				path: `/v1/invoices/${encodeURIComponent(id)}/lines`,
+				query: { starting_after: last.id, limit: '100' },
+			}),
+		)
+		if (
+			!next.success ||
+			!next.value.data.length ||
+			next.value.data.at(-1)?.id === last.id
+		)
+			throw new StripeApiError('Incomplete invoice lines.', { status: 502 })
+		lines.push(...next.value.data)
+		more = next.value.has_more
+	}
+	return result.value
+}
+
+export async function migrationPayment(env: StripeEnv, id: string) {
+	const body = await stripeRequest(env, {
+		method: 'GET',
+		path: `/v1/payment_intents/${encodeURIComponent(id)}`,
+	})
+	const result = parseSafe(
+		object({
+			id: string(),
+			status: string(),
+			currency: string(),
+			amount_received: number(),
+			metadata: record(string(), string()),
+		}),
+		body,
+	)
+	if (!result.success || result.value.id !== id) {
+		throw new StripeApiError('Incomplete credit payment.', { status: 502 })
+	}
+	return result.value
 }

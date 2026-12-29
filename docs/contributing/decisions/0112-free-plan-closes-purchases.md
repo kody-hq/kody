@@ -37,3 +37,42 @@ charged.
   the migration has run; removing them is a later cleanup.
 - Tests of the retained Stripe flows reopen purchases through the shared test
   setup. Production has no way to reopen them.
+
+## Operator procedure
+
+After deployment, an authenticated site admin with the repo CLI built can run
+`pnpm exec node tools/free-plan-migration.ts` for a **dry run**. The private
+JSON report groups by Stripe customer (org when unlinked), includes subscription
+and paid-credit refunds in cents, and shows house balances and wallet totals in
+micro-USD. Do not paste the report into issue trackers or public logs.
+`adminFreePlanMigration` audits each page, including dry runs. Neither a preview
+nor deploying the tool changes Stripe, plans or wallets.
+
+1. Verify purchase closure, cap enforcement and crossings in production. Check
+   Stripe notification settings separately. The tool sends no customer mail.
+2. Review the full preview, including wallets without subscriptions. Reconcile
+   discrepancies and in-flight payments first. Do not execute without separate
+   approval for cancellations, refunds and wallet changes.
+3. Only after approval, pass **both** `--execute` and
+   `--confirm=migrate-paid-to-free` to the same command. Run one operator at a
+   time. Each page is independent, not a fleet transaction. Stop on any error.
+   Reconcile pending Stripe operations before restarting from the beginning.
+4. Repeat the preview. Check for no remaining subscriptions, refunds or
+   balances, and confirm plan sync before releasing pricing copy. Accounts are
+   retained.
+
+The subscription pass walks Stripe in stable order including canceled rows for
+pagination. It selects active and trialing subscriptions with Kody metadata.
+Trials and zero-paid latest invoices (including fully discounted lifetime
+promos) get no credit note. The prorated note is bounded by the latest amount
+paid and previous credits. A note is marked before cancellation, so a retry can
+complete the cancellation without issuing a second refund.
+
+The wallet pass replays the entire ledger in order. Spend house grants first,
+then oldest paid funds. A later grant never replenishes spent paid funds. Only
+verified Stripe payments (top-ups and charged automatic refills) can be
+refunded. Refund whole cents per payment, clear sub-cent residue, grants and
+negative balances without charging anyone. A conditional D1 batch records refund
+reservations and clears each wallet before contacting Stripe. On restart the
+reservation and Stripe metadata identify outstanding refunds even after Stripe
+idempotency keys expire. No new ledger table is needed.

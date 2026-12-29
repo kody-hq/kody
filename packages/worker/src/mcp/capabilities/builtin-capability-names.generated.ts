@@ -56,6 +56,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminFeatureFlagRepoOverride',
 	'adminFeatureFlagSet',
 	'adminFleetErrorRate',
+	'adminFreePlanMigration',
 	'adminHandleGet',
 	'adminIncidentAudienceResolve',
 	'adminIncidentEmailSend',
