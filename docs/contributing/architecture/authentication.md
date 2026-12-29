@@ -74,19 +74,25 @@ Session cookie behavior is implemented in
 - signed with `COOKIE_SECRET`
 - default max age: 7 days
 - `remember me` login max age: 30 days
-- remembered sessions are renewed with a fresh 30-day cookie after 14 days of
-  age
+- After 14 days, eligible remembered sessions get a separate 30-day `_renewal`
+  cookie. The [session reader](../../../packages/worker/src/app/auth-session.ts)
+  skips renewal for desktop package apps and while adding an account.
 - The browser uses `Max-Age`.
   [`resolveRequestAuth`](../../../packages/worker/src/app/request-auth-cache.ts)
   also checks `issuedAt` on the server and clears missing or expired sessions,
   even if a client still sends the cookie.
-- sign-out (`signOut` in `start/server/security-mutations.ts` and
-  `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
-  (`app/auth-session-revocation.ts`) as well as clearing it, and
-  [request auth checks the id on the primary](../../../packages/worker/src/app/request-auth-cache.ts).
-  The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
-  preserves that id, so renewal does not create a new session family. Revocation
-  rows are pruned after 30 days.
+- [Request auth](../../../packages/worker/src/app/request-auth-cache.ts) checks
+  both the session family and the active visit on the D1 primary.
+  [Switching accounts](../../../packages/worker/src/app/browser-account-switch.ts)
+  ends the visit and lets the person return to the saved sign-in with a new
+  visit. [Sign-out](../../../packages/worker/src/app/auth-session-revocation.ts)
+  revokes the family in `revoked_auth_sessions`. Renewal preserves both IDs.
+- For account sign-in on another device, full sign-out also
+  [retires the matching browser groups and cancels outstanding codes](../../../packages/worker/src/oauth-device/store.ts).
+  The
+  [same D1 batch](../../../packages/worker/src/app/auth-session-revocation.ts)
+  revokes sessions identified by the groups' session links or consumed requests,
+  then clears the links. This covers a sign-in whose cookie is still in transit.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -110,6 +116,10 @@ The cookie payload stores:
 - `rememberMe` when the login used remember-me
 - `sid` (random session id, kept across renewal; cookies with `issuedAt` but no
   `sid` use `legacy-<issuedAt>` as their revocation key)
+- `activationId` for a restored visit (the first visit uses the family ID)
+- `activatedAt` for visit ordering across renewals, and optional `generation`,
+  `retryRoot` and `isRetry` for recovery from a missed response
+- `desktopPackageApp` for desktop package app sessions
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a
@@ -573,6 +583,12 @@ after the restore window is `hardPurgeSoftDeletedUser`
   or the `/verify` step when two-factor is on and the proof was not a passkey. A
   provider proof can also release the deleted account to start a new one. A
   wrong password still returns the generic 401.
+- When a soft-deleted account holds the requested address, the
+  [email change operation](../../../packages/worker/src/identity/account-email-change-operations.ts)
+  returns `canRequestDeletedAccountRelease: true` if the address is eligible for
+  release. A signed-in user with a verified current email can request a
+  [release link](../../../packages/worker/src/app/email-claim-release.ts) at the
+  requested address. After releasing it, retry the email change.
 - After the 30-day restore window, the purge lane hard-deletes across the
   surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
   it is not `true` (preview and test), that lane only lists soft-deleted
