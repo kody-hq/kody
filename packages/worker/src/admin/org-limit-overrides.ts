@@ -18,6 +18,7 @@ import {
 import type { AdminOrgLimits } from '#universal/loader-data.ts'
 import {
 	listOrgLimitOverrides,
+	snapshotMonthlyCapsBeforeChange,
 	type OrgLimitOverrideRecord,
 } from '#worker/entitlements/limit-overrides.ts'
 import {
@@ -240,6 +241,12 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 				appDb: input.db,
 				audit: input.audit,
 				statements: [
+					...snapshotMonthlyCapsBeforeChange(
+						input.db,
+						org.id,
+						change,
+						input.now,
+					),
 					input.db
 						.prepare(
 							`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
@@ -270,17 +277,19 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 		) {
 			continue
 		}
-		const nowIso = now.toISOString()
+		const writeTime = input.now?.toISOString() ?? 'now'
 		await runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit: input.audit,
 			statements: [
+				...snapshotMonthlyCapsBeforeChange(input.db, org.id, change, input.now),
 				input.db
 					.prepare(
 						`INSERT INTO org_limit_overrides (
 							org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 							created_at, updated_at
-						) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+						) VALUES (?, ?, ?, ?, ?, ?,
+							strftime('%Y-%m-%dT%H:%M:%fZ', ?), strftime('%Y-%m-%dT%H:%M:%fZ', ?))
 						ON CONFLICT (org_id, limit_key) DO UPDATE SET
 							limit_value = excluded.limit_value,
 							reason = excluded.reason,
@@ -295,8 +304,8 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 						reason,
 						change.expiresAt,
 						adminUserId,
-						nowIso,
-						nowIso,
+						writeTime,
+						writeTime,
 					),
 			],
 			event: {
@@ -325,7 +334,7 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 	const limits = await loadAdminOrgLimits({
 		db: input.db,
 		target: { orgId: org.id },
-		now,
+		now: input.now,
 	})
 	return { ...limits, changedKeys }
 }

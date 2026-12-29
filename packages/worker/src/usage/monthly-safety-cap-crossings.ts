@@ -8,7 +8,6 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { durationMsToDurableObjectGbSeconds } from '#universal/durable-object-duration.ts'
 import {
-	monthlySafetyCapLimitKeys,
 	monthlySafetyCapPlanLimits,
 	monthlySafetyCapRollupMetrics,
 	monthlySafetyCapCandidateFloorFraction,
@@ -24,7 +23,10 @@ import {
 	type MonthlySafetyCapUtilization,
 } from '#universal/monthly-safety-caps.ts'
 import { applyLimitOverrides, resolvePlanLimits } from '#universal/plans.ts'
-import { readActiveOrgLimitOverrides } from '#worker/entitlements/limit-overrides.ts'
+import {
+	readActiveOrgLimitOverrides,
+	monthlyCapKeysSql,
+} from '#worker/entitlements/limit-overrides.ts'
 
 const lowestThreshold = monthlySafetyCapThresholds[0]
 /** Heavy-org ranking floor, well under the first alert threshold. */
@@ -33,9 +35,6 @@ const d1BatchSize = 50
 
 const rollupMetricsSql = monthlySafetyCapRollupMetrics
 	.map((metric) => `'${metric}'`)
-	.join(', ')
-const limitKeysSql = monthlySafetyCapLimitKeys
-	.map((key) => `'${key}'`)
 	.join(', ')
 
 /**
@@ -85,7 +84,7 @@ async function resolveOrgCaps(
 ): Promise<MonthlySafetyCapPlanLimits> {
 	return applyLimitOverrides(
 		resolvePlanLimits('free'),
-		await readActiveOrgLimitOverrides(db, orgId, now),
+		await readActiveOrgLimitOverrides(db, orgId, now, utcMonthKey(now)),
 		now,
 	)
 }
@@ -171,7 +170,7 @@ export async function readOrgMonthlySafetyCapUtilization(input: {
 /**
  * Orgs that may be at a threshold this month: a rollup row at the lowest
  * threshold of a default cap, or a cap override (an override can lower a
- * cap for guest accounts).
+ * cap for guest accounts). Include removed ceilings from the swept month.
  */
 async function listCandidateOrgIds(
 	db: D1Database,
@@ -188,7 +187,12 @@ async function listCandidateOrgIds(
 			 SELECT DISTINCT org_limit_overrides.org_id FROM org_limit_overrides
 			 JOIN usage_rollups ON usage_rollups.user_id = org_limit_overrides.org_id
 				AND usage_rollups.month = ?1
-			 WHERE org_limit_overrides.limit_key IN (${limitKeysSql})`,
+			 WHERE org_limit_overrides.limit_key IN (${monthlyCapKeysSql})
+			 UNION
+			 SELECT snapshots.org_id FROM monthly_safety_cap_snapshots snapshots
+			 JOIN usage_rollups ON usage_rollups.user_id = snapshots.org_id
+				AND usage_rollups.month = snapshots.month
+			 WHERE snapshots.month = ?1`,
 		)
 		.bind(month)
 		.all<{ org_id: string }>()
