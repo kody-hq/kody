@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, waitForClientHydration } from '../playwright-utils.ts'
+import { waitForAnimationsToSettle } from '../page-settle.ts'
 import type { Locator, Page } from '@playwright/test'
 
 async function watchControl(
@@ -11,6 +12,8 @@ async function watchControl(
 		element.scrollIntoView({ block: 'center', behavior: 'instant' })
 		element.setAttribute('data-scroll-check', 'original')
 	})
+	// Scrolling can shrink the site header, which moves the scroll position.
+	await waitForAnimationsToSettle(page)
 	const before = await page.evaluate(() => window.scrollY)
 	if (requireScroll) expect(before).toBeGreaterThan(0)
 	const original = await control.elementHandle()

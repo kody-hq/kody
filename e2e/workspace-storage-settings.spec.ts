@@ -35,7 +35,7 @@ test('opening storage settings keeps the Files toolbar and dialog frame steady w
 		await gate.promise
 		await route.continue()
 	}
-	await page.route('**/file-storage-settings.tsx*', hold)
+	await page.route('**/file-storage-settings*', hold)
 	await page.route('**/_serverFn/**', hold)
 	const dialog = page.getByRole('dialog', { name: 'File storage' })
 	const loading = page.getByRole('status', { name: 'Opening storage settings' })
