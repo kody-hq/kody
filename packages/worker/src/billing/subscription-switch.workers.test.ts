@@ -101,6 +101,7 @@ async function fixture() {
 	const writes: Array<string> = []
 	const scope = { env: simulated, orgId, actorUserId }
 	const behavior = {
+		hasMoreInvoices: false,
 		loseResponse: false,
 		beforeCancel: async () => {},
 		afterCancel: async () => {},
@@ -131,7 +132,10 @@ async function fixture() {
 				return Response.json({ data: subscriptions, has_more: false })
 			case '/v1/invoices':
 				expect(searchParams.get('subscription')).toBe(subscription.id)
-				return Response.json({ data: [invoice] })
+				return Response.json({
+					data: [invoice],
+					has_more: behavior.hasMoreInvoices,
+				})
 			case '/v1/credit_notes':
 				return Response.json({ data: notes, has_more: false })
 			case '/v1/credit_notes/preview':
@@ -239,6 +243,65 @@ test.each([
 		}
 	},
 )
+
+test('zero-dollar invoice with incomplete payment history cannot authorize cancellation', async () => {
+	const { scope, behavior, invoice, preview, writes } = await fixture()
+	invoice.amount_paid = 0
+	const quote = await preview()
+	behavior.hasMoreInvoices = true
+	expect(await switchSubscription(scope, quote.quoteId)).toEqual({
+		state: 'unavailable',
+	})
+	expect(await switchSubscription(scope)).toEqual({ state: 'unavailable' })
+	expect(writes).toEqual([])
+})
+
+test('pre-payment credits do not reduce paid value twice and a free one-off line cannot dilute it', async () => {
+	const { invoice, notes, preview } = await fixture()
+	const line = invoice.lines.data[0]!
+	invoice.lines.data.push(
+		Object.assign(
+			{ ...line, id: 'il_other', subscription_item: 'si_other' },
+			{
+				discount_amounts: [{ amount: line.amount }],
+			},
+		),
+	)
+	const note = notes[0]!
+	Object.assign(note, { pre_payment_amount: 600, post_payment_amount: 0 })
+	// 52% of the $10 payment, less at most one cent for clock movement.
+	expect((await preview()).creditCents).toBeGreaterThanOrEqual(519)
+	Object.assign(note, { pre_payment_amount: 0, post_payment_amount: 600 })
+	expect((await preview()).creditCents).toBe(400)
+})
+
+test('a deleted org acknowledges cancellation and recovers the receipt on restoration', async () => {
+	const { scope, behavior, preview, deliver, verifyCredit } = await fixture()
+	const quote = await preview()
+	behavior.loseResponse = true
+	await expect(switchSubscription(scope, quote.quoteId)).rejects.toThrow(
+		'Lost response',
+	)
+	await db
+		.prepare('UPDATE orgs SET deleted_at = ? WHERE id = ?')
+		.bind(new Date().toISOString(), scope.orgId)
+		.run()
+	await deliver()
+	expect(
+		await db
+			.prepare(
+				'SELECT completed_at FROM org_subscription_switches WHERE quote_id = ?',
+			)
+			.bind(quote.quoteId)
+			.first(),
+	).toEqual({ completed_at: null })
+	await db
+		.prepare('UPDATE orgs SET deleted_at = NULL WHERE id = ?')
+		.bind(scope.orgId)
+		.run()
+	expect((await switchSubscription(scope)).state).toBe('completed')
+	await verifyCredit()
+})
 
 test('owner gets a capped expiring quote, concurrent confirms and webhook credit once', async () => {
 	const { scope, preview, writes, behavior, deliver, verifyCredit } =

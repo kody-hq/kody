@@ -7,7 +7,7 @@ import {
 import { resolveOrgIdFromStripeMetadata } from './org-stripe-metadata.ts'
 import {
 	listCreditNotesForInvoice,
-	listPaidInvoicesForSubscription,
+	paidInvoicePageForSubscription,
 	type StripeSubscription,
 } from './stripe-client.ts'
 import { selectRefundableInvoice } from './unused-subscription-value.ts'
@@ -56,13 +56,14 @@ export async function subscriptionSwitchQuote(input: {
 	)
 	if (expiresAt <= quotedAt) return null
 
-	const invoices = await listPaidInvoicesForSubscription(env, subscription.id)
+	const page = await paidInvoicePageForSubscription(env, subscription.id)
+	const invoices = page.data
 	const latest = invoices[0]
 	if (!latest || latest.id !== subscription.latest_invoice) return null
 	const selected = selectRefundableInvoice(invoices, seconds)
 	const invoice = selected?.invoice ?? latest
 	if (
-		(!selected && latest.amount_paid !== 0) ||
+		(!selected && (latest.amount_paid !== 0 || page.has_more !== false)) ||
 		[invoice, latest].some(
 			(source) =>
 				source.customer !== customerId ||

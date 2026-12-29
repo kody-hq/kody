@@ -224,12 +224,15 @@ const paidInvoiceSchema = object({
 
 const paidInvoiceListSchema = object({
 	data: array(paidInvoiceSchema),
+	has_more: optional(boolean()),
 })
 
 const creditNoteSchema = object({
 	id: string(),
 	invoice: string(),
 	total: number(),
+	pre_payment_amount: optional(number()),
+	post_payment_amount: optional(number()),
 	currency: string(),
 	status: string(),
 	metadata: optional(record(string(), string())),
@@ -789,6 +792,13 @@ export async function listPaidInvoicesForSubscription(
 	env: StripeEnv,
 	subscriptionId: string,
 ): Promise<Array<StripePaidInvoice>> {
+	return (await paidInvoicePageForSubscription(env, subscriptionId)).data
+}
+
+export async function paidInvoicePageForSubscription(
+	env: StripeEnv,
+	subscriptionId: string,
+) {
 	const trimmed = subscriptionId.trim()
 	if (!trimmed) {
 		throw new StripeApiError('Subscription id is required.', { status: 400 })
@@ -808,7 +818,7 @@ export async function listPaidInvoicesForSubscription(
 			status: 502,
 		})
 	}
-	return parsed.value.data
+	return parsed.value
 }
 
 /**

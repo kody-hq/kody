@@ -508,14 +508,16 @@ async function processStripeWebhookEvent(input: {
 			return
 		}
 		case 'customer.subscription.updated':
-		case 'customer.subscription.deleted':
-			await settleSubscriptionSwitch(input.env, input.object)
+		case 'customer.subscription.deleted': {
+			const settlement = await settleSubscriptionSwitch(input.env, input.object)
+			if (settlement?.state === 'unavailable') return
 			await handleCustomerSubscriptionChange({
 				env: input.env,
 				object: input.object,
 				now: input.now,
 			})
 			return
+		}
 		case 'invoice.payment_failed':
 			await handleInvoicePaymentFailed({
 				env: input.env,
