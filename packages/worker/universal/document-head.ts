@@ -627,6 +627,14 @@ const routeDocumentHeads = {
 		}
 		return titleOnly('Invite link')
 	},
+	orgDirectInvite: ({ loaderData }) => {
+		const invite = loaderData?.orgDirectInvite
+		if (invite?.ok) {
+			const name = invite.org.displayName?.trim() || invite.org.slug
+			return titleOnly(`You're invited to ${name}`)
+		}
+		return titleOnly('Invite')
+	},
 	verify: titleOnly('Two-factor authentication'),
 	connectOauth: ({ loaderData }) => {
 		const provider = loaderData?.connectOauth?.provider?.trim()
