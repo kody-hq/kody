@@ -15,7 +15,8 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-Usage is free up to
+The following rates, limits and alerts take effect when usage billing launches
+for your organization. Usage is free up to
 $10 a month in credits for new organizations.
 As a thank you to early adopters, organizations that existed at launch get
 $15
@@ -29,8 +30,8 @@ credits carry forward.
 Usage stops when credits run out. The $2,500 usage cap per organization per UTC
 month counts the allowance and all prepaid credits used, including manual
 top-ups and automatic refills. It applies even with a positive balance. Contact
-us about Enterprise for higher limits. Kody shows alerts only in the app at 50%,
-75% and 100% of the monthly allowance.
+us about Enterprise for higher limits. Once usage billing is active, Kody shows
+alerts only in the app at 50%, 75% and 100% of the monthly allowance.
 
 ## Buy credits and set up auto-refill
 

@@ -163,7 +163,12 @@ export function UsageCreditControls({
 				title="Buy prepaid credits"
 				description="Add $5 to $2,500. Confirm a one-time payment in Stripe with a saved or new card. Changing cards turns off auto-refill."
 			>
-				<form onSubmit={checkout}>
+				<form
+					onSubmit={checkout}
+					onChange={() => {
+						if (purchaseError) setError(null)
+					}}
+				>
 					<Stack gap="xs">
 						<div
 							css={{
@@ -229,7 +234,12 @@ export function UsageCreditControls({
 				title="Auto-refill"
 				description="Auto-refill starts off. With the suggested settings, a balance below $25 refills to $500, up to $2,500 per UTC month. At $25 there is no charge. At $24.99 the charge is $475.01. Charges round up to the next cent. The last refill uses the remaining maximum and stops if less than $0.50 remains."
 			>
-				<form onSubmit={save}>
+				<form
+					onSubmit={save}
+					onChange={() => {
+						if (refillError) setError(null)
+					}}
+				>
 					<Stack gap="md">
 						<div
 							css={{
