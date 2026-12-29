@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, waitForClientHydration } from '../playwright-utils.ts'
 
-test('a checkout link asks for sign-in, then sends the owner to Stripe at full price', async ({
+test('a checkout link asks for sign-in but no longer opens Stripe', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -24,17 +24,13 @@ test('a checkout link asks for sign-in, then sends the owner to Stripe at full p
 	await login({ ...user, mode: 'login' })
 	await page.goto(link)
 	await waitForClientHydration(page)
+	await expect(page.getByText('Checkout is not available')).toBeVisible()
 	await expect(
-		page.getByRole('heading', { name: 'Check out Pro' }),
-	).toBeVisible()
-	await page.getByRole('button', { name: 'Continue to Stripe' }).click()
-	await expect(
-		page.getByRole('heading', { name: 'Test checkout' }),
-	).toBeVisible()
-	await expect(page.getByText('No discount')).toBeVisible()
+		page.getByRole('button', { name: 'Continue to Stripe' }),
+	).toHaveCount(0)
 })
 
-test('a typed billing promo code reaches Stripe checkout', async ({
+test('billing no longer offers promo checkout', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -51,14 +47,11 @@ test('a typed billing promo code reaches Stripe checkout', async ({
 	await login({ ...user, mode: 'login' })
 	await page.goto(`/@${user.username}/-/billing`)
 	await waitForClientHydration(page)
-	await page
-		.getByRole('textbox', { name: 'Promo code (optional)' })
-		.fill('SAVE20')
-	await page
-		.getByRole('button', { name: 'Subscribe monthly', exact: true })
-		.click()
+	await expect(page.getByRole('main')).toBeVisible()
 	await expect(
-		page.getByRole('heading', { name: 'Test checkout' }),
-	).toBeVisible()
-	await expect(page.getByText('Discount: promo_e2e_save20')).toBeVisible()
+		page.getByRole('textbox', { name: 'Promo code (optional)' }),
+	).toHaveCount(0)
+	await expect(
+		page.getByRole('button', { name: 'Subscribe monthly' }),
+	).toHaveCount(0)
 })

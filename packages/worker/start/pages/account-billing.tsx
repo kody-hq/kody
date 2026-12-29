@@ -720,7 +720,8 @@ export function AccountBillingPage({
 								>
 									Manage subscription
 								</Button>
-								{billing.creditsEligible &&
+								{billing.purchasablePlans.includes('pro') &&
+								billing.creditsEligible &&
 								billing.manualPlan === 'free' &&
 								billing.stripePlan === 'pro' &&
 								!billing.cancelAt ? (
