@@ -1,0 +1,259 @@
+// One row per UTC month. The exact counter includes work that finished
+// after exhaustion. Only the covered part can ever be settled.
+export const allowanceNanos = 5_000_000_000
+export const nanosPerMicro = 1_000
+// A single retry with the same identifier must fit inside the replay window.
+export const trackedWriteTimeoutMs = 10_000
+const replayWindowMs = 60_000
+const replayChunkSize = 256
+
+export type TrackedDelta = {
+	id: string
+	at: string
+	nanos: number
+}
+
+export type TrackedSnapshot = {
+	cost: number
+	covered: number
+}
+
+type MonthRow = TrackedSnapshot & {
+	month: string
+	recent: string
+}
+
+type Funding = {
+	slug: string
+	eligibleFrom: string
+	balance: number
+	month: string | null
+	cost: number
+	covered: number
+	paid: number
+}
+
+export function initializeTrackedUsage(sql: SqlStorage) {
+	sql.exec(`CREATE TABLE IF NOT EXISTS tracked_usage (
+		month TEXT PRIMARY KEY, cost INTEGER NOT NULL,
+		covered INTEGER NOT NULL, recent TEXT NOT NULL
+	) WITHOUT ROWID`)
+	sql.exec(`CREATE TABLE IF NOT EXISTS tracked_replay (
+		created INTEGER NOT NULL, ids TEXT NOT NULL
+	)`)
+}
+
+// Get the balance and posted amounts in the same read. Settlement may run
+// concurrently, but moves both sides of the reservation together.
+async function funding(db: D1Database, org: string, month: string) {
+	const { results } = await db
+		.prepare(`
+		SELECT o.slug,
+			MAX(s.started_at,
+				COALESCE((SELECT MAX(completed_at) FROM org_subscription_switches WHERE org_id = o.id), ''),
+				COALESCE(o.second_agent_standard_gift_expires_at, ''),
+				COALESCE(o.referral_standard_credit_expires_at, '')
+			) AS eligibleFrom,
+			COALESCE(w.balance_micro_usd, 0) AS balance,
+			p.month, p.cost_nanos AS cost, p.covered_nanos AS covered, p.paid_micro AS paid
+		FROM orgs o CROSS JOIN tracked_usage_start s
+		LEFT JOIN credit_wallets w ON w.user_id = o.id
+		LEFT JOIN tracked_usage_checkpoints p ON p.org_id = o.id
+			AND p.month BETWEEN strftime('%Y-%m', ?2 || '-01', '-1 month')
+			                AND strftime('%Y-%m', ?2 || '-01', '+1 month')
+		WHERE o.id = ?1 AND o.plan = 'free' AND o.stripe_plan IS NULL
+			AND o.deleted_at IS NULL AND o.deleting_at IS NULL
+	`)
+		.bind(org, month)
+		.all<Funding>()
+	return results
+}
+
+function store(sql: SqlStorage, row: MonthRow) {
+	sql.exec(
+		`INSERT INTO tracked_usage (month, cost, covered, recent) VALUES (?, ?, ?, ?)
+		ON CONFLICT(month) DO UPDATE SET cost=excluded.cost, covered=excluded.covered, recent=excluded.recent`,
+		row.month,
+		row.cost,
+		row.covered,
+		row.recent,
+	)
+}
+
+function readMonth(sql: SqlStorage, month: string): MonthRow {
+	return (
+		sql
+			.exec<MonthRow>('SELECT * FROM tracked_usage WHERE month = ?', month)
+			.toArray()[0] ?? { month, cost: 0, covered: 0, recent: '[]' }
+	)
+}
+
+function reconcile(
+	sql: SqlStorage,
+	month: string,
+	checkpoints: Array<Funding>,
+) {
+	const row = readMonth(sql, month)
+	const checkpoint = checkpoints.find((item) => item.month === month)
+	if (
+		checkpoint &&
+		(row.cost < checkpoint.cost || row.covered < checkpoint.covered)
+	) {
+		console.warn('tracked-usage-restoring-checkpoint', { month })
+		row.cost = Math.max(row.cost, checkpoint.cost)
+		row.covered = Math.max(row.covered, checkpoint.covered)
+		store(sql, row)
+	}
+	return row
+}
+
+function available(
+	sql: SqlStorage,
+	month: string,
+	checkpoints: Array<Funding>,
+) {
+	let remaining = Math.max(0, checkpoints[0]?.balance ?? 0) * nanosPerMicro
+	for (const { month: key, covered } of sql.exec<MonthRow>(
+		`
+		SELECT month, covered FROM tracked_usage
+		WHERE month BETWEEN strftime('%Y-%m', ?1 || '-01', '-1 month')
+		                AND strftime('%Y-%m', ?1 || '-01', '+1 month')
+		AND covered > ?2`,
+		month,
+		allowanceNanos,
+	)) {
+		const paid = checkpoints.find((item) => item.month === key)?.paid ?? 0
+		const reserved = covered - allowanceNanos
+		// Sub-micro fractions expire only with a past month.
+		remaining -= Math.max(
+			0,
+			(key < month ? reserved - (reserved % nanosPerMicro) : reserved) -
+				paid * nanosPerMicro,
+		)
+	}
+	return Math.max(0, remaining)
+}
+
+export class TrackedUsageCounter {
+	private batch?: {
+		deltas: Map<string, Array<TrackedDelta>>
+		done: Promise<void>
+	}
+	private last?: Promise<void>
+	private checkedMonth?: string
+
+	private readonly sql: SqlStorage
+	private readonly db: D1Database
+	private readonly org: string
+	constructor(sql: SqlStorage, db: D1Database, org: string) {
+		this.sql = sql
+		this.db = db
+		this.org = org
+	}
+
+	async add(delta: TrackedDelta) {
+		if (!this.batch) {
+			const deltas = new Map<string, Array<TrackedDelta>>()
+			const done = this.flush(deltas, this.last)
+			this.batch = { deltas, done }
+			this.last = done
+		}
+		const month = delta.at.slice(0, 7)
+		const current = this.batch.deltas.get(month) ?? []
+		current.push(delta)
+		this.batch.deltas.set(month, current)
+		// Each caller waits for its own durable batch, even under continuous load.
+		await this.batch.done
+	}
+
+	private async flush(
+		batches: Map<string, Array<TrackedDelta>>,
+		previous?: Promise<void>,
+	) {
+		// A failed batch rejects its own RPCs. They retry with the original
+		// identifiers. Never poison the next batch with that rejection.
+		await previous?.catch((error: unknown) =>
+			console.warn('tracked-usage-previous-flush-failed', error),
+		)
+		await new Promise((resolve) => setTimeout(resolve, 5))
+		this.batch = undefined
+		try {
+			for (const [month, deltas] of batches) await this.persist(month, deltas)
+		} finally {
+			if (!this.batch) this.last = undefined
+		}
+	}
+
+	private async persist(month: string, deltas: Array<TrackedDelta>) {
+		const checkpoints = await funding(this.db, this.org, month)
+		const account = checkpoints[0]
+		if (!account) return
+		const row = reconcile(this.sql, month, checkpoints)
+		const recent: Array<string> = JSON.parse(row.recent)
+		const ids = new Set(recent)
+		// Keep the common case in the counter row. Under sustained load retain
+		// whole chunks for longer than both RPC deadlines, even across eviction.
+		const now = Date.now()
+		for (const chunk of this.sql.exec<{ ids: string }>(
+			'SELECT ids FROM tracked_replay WHERE created >= ?',
+			now - replayWindowMs,
+		)) {
+			for (const id of JSON.parse(chunk.ids) as Array<string>) ids.add(id)
+		}
+		let cost = 0
+		for (const delta of deltas) {
+			if (delta.at < account.eligibleFrom || ids.has(delta.id)) continue
+			ids.add(delta.id)
+			recent.push(delta.id)
+			cost += delta.nanos
+		}
+		if (!cost) return
+		const included = Math.max(0, allowanceNanos - row.covered)
+		const funds = cost > included ? available(this.sql, month, checkpoints) : 0
+		row.cost += cost
+		row.covered += Math.min(cost, included + funds)
+		if (recent.length >= replayChunkSize) {
+			this.sql.exec(
+				'DELETE FROM tracked_replay WHERE created < ?',
+				now - replayWindowMs,
+			)
+			this.sql.exec(
+				'INSERT INTO tracked_replay VALUES (?,?)',
+				now,
+				JSON.stringify(recent),
+			)
+			recent.length = 0
+		}
+		row.recent = JSON.stringify(recent)
+		store(this.sql, row)
+		this.checkedMonth = month
+	}
+
+	async snapshot(month: string): Promise<TrackedSnapshot> {
+		await this.last
+		const { cost, covered } = reconcile(
+			this.sql,
+			month,
+			await funding(this.db, this.org, month),
+		)
+		return { cost, covered }
+	}
+
+	async exhausted(at: string): Promise<string | null> {
+		await this.last
+		const month = at.slice(0, 7)
+		// Reconcile before the first admission after a cold start or restore.
+		if (
+			this.checkedMonth === month &&
+			readMonth(this.sql, month).covered < allowanceNanos
+		)
+			return null
+		const checkpoints = await funding(this.db, this.org, month)
+		const account = checkpoints[0]
+		if (!account || at < account.eligibleFrom) return null
+		const row = reconcile(this.sql, month, checkpoints)
+		this.checkedMonth = month
+		if (row.covered < allowanceNanos) return null
+		return available(this.sql, month, checkpoints) > 0 ? null : account.slug
+	}
+}

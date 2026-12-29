@@ -1,0 +1,310 @@
+import { env, runInDurableObject } from 'cloudflare:test'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
+import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test } from 'vitest'
+import { assertWithinMonthlySafetyCaps } from '#worker/entitlements/monthly-safety-caps.ts'
+import { parseComputeOverageLimitMessage } from '#worker/entitlements/errors.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { ensureCreditWalletTestSchema } from './test-schema.ts'
+import { readCreditWallet } from './credit-wallet.ts'
+import { settleTrackedUsage } from './tracked-usage.ts'
+
+const db = env.APP_DB
+const now = new Date('2026-12-29T19:00:00.000Z')
+const january = new Date('2027-01-01T00:00:01.000Z')
+const month = '2026-12'
+
+async function seed(balanceMicroUsd = 0) {
+	await ensureCreditWalletTestSchema(db)
+	const slug = 'org-' + crypto.randomUUID().slice(0, 8)
+	const userId = parseOwnerId(testStableUserIdFromEmail(slug + '@example.com'))!
+	await db
+		.prepare(`INSERT INTO orgs (id, slug, plan, entitlement_ladder, created_at, updated_at)
+		VALUES (?, ?, 'free', 'public', ?, ?)`)
+		.bind(userId, slug, now.toISOString(), now.toISOString())
+		.run()
+	if (balanceMicroUsd) {
+		await db
+			.prepare(`INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)
+			VALUES (?, ?, ?, ?)`)
+			.bind(userId, balanceMicroUsd, now.toISOString(), now.toISOString())
+			.run()
+	}
+	// Drop every analytics point. The allowance still sees exact unsampled usage.
+	const usageEnv = {
+		USER_METER: env.USER_METER,
+		APP_DB: db,
+		USAGE_EVENTS: { writeDataPoint() {} },
+	}
+	const reads = (eventCount: number, at = now) =>
+		recordUsage(usageEnv, {
+			userId,
+			eventType: 'durable_object_rows_read',
+			outcome: 'success',
+			eventCount,
+			timestamp: at.toISOString(),
+		})
+	const check = (at = now) =>
+		assertWithinMonthlySafetyCaps({
+			env,
+			db,
+			orgId: userId,
+			now: at,
+			entitlement: { plan: 'free', ladder: 'public', creditWallet: 'none' },
+			overridesLive: true,
+			surface: 'execute_admission',
+		})
+	const settle = () => settleTrackedUsage({ env, userId, month, now })
+	return { userId, usageEnv, reads, check, settle }
+}
+
+test('only new trusted usage counts, down to the last row, regardless of sampled rollups', async () => {
+	const { userId, usageEnv, reads, check } = await seed()
+	await db
+		.prepare(`INSERT INTO usage_rollups (user_id, month, metric, event_count)
+		VALUES (?, ?, 'dynamic_worker_day', 5000)`)
+		.bind(userId, month)
+		.run()
+	const base = {
+		userId,
+		outcome: 'success',
+		timestamp: now.toISOString(),
+	} as const
+	await recordUsage(usageEnv, {
+		...base,
+		eventType: 'dynamic_worker_cpu',
+		cpuMs: 50000,
+	})
+	await recordUsage(usageEnv, {
+		...base,
+		eventType: 'durable_object_gb_seconds',
+		durationMs: 5000,
+	})
+	await recordUsage(usageEnv, { ...base, eventType: 'dynamic_worker_day' })
+	await recordUsage(usageEnv, {
+		...base,
+		eventType: 'dynamic_worker_cpu',
+		surface: 'sandbox',
+		cpuMs: 100,
+	})
+	await reads(4_997_997_999)
+	await check()
+	await recordUsage(usageEnv, {
+		...base,
+		eventType: 'durable_object_platform_rows_read',
+		eventCount: 1,
+	})
+	const error = await check().catch((cause: Error) => cause)
+	expect(error).toBeInstanceOf(Error)
+	expect(
+		parseComputeOverageLimitMessage((error as Error).message),
+	).toMatchObject({
+		resource: 'tracked_cost_cents',
+		creditsStatus: 'add_credits',
+		limit: 500,
+	})
+	await check(january)
+})
+
+test('concurrent usage and overlapping settlement never spend more than available or debit twice', async () => {
+	const { userId, reads, check, settle } = await seed(30_000)
+	await reads(5_000_000_000)
+	await check()
+	await Promise.all([reads(20_000_000), reads(20_000_000)])
+	await expect(check()).rejects.toThrow('allowance exhausted')
+	const debits = await Promise.all([settle(), settle()])
+	expect(debits.sort()).toEqual([0, 30_000])
+	expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(0)
+	await expect(check()).rejects.toThrow('allowance exhausted')
+	await db
+		.prepare(
+			'UPDATE credit_wallets SET balance_micro_usd = 100 WHERE user_id = ?',
+		)
+		.bind(userId)
+		.run()
+	await check()
+	expect(await settle()).toBe(0)
+	await reads(999)
+	expect(await settle()).toBe(0)
+	await reads(1)
+	expect(await settle()).toBe(1)
+	expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(99)
+})
+
+test('prior month settlement and new allowance share prepaid funds without rolling over free usage', async () => {
+	const { userId, reads, check, settle } = await seed(100)
+	await reads(5_000_080_000)
+	await check(january)
+	await reads(5_000_020_000, january)
+	await expect(check(january)).rejects.toThrow('allowance exhausted')
+	expect(await settle()).toBe(80)
+	await expect(check(january)).rejects.toThrow('allowance exhausted')
+	expect(
+		await settleTrackedUsage({ env, userId, month: '2027-01', now: january }),
+	).toBe(20)
+})
+
+test('paid, gifted and manually granted usage cannot become a post-switch debit', async () => {
+	const { userId, reads, check, settle } = await seed(100)
+	for (const [plan, stripe, gift] of [
+		['free', 'pro', null],
+		['max', null, null],
+		['free', null, january.toISOString()],
+	] as const) {
+		await db
+			.prepare(
+				'UPDATE orgs SET plan = ?, stripe_plan = ?, second_agent_standard_gift_expires_at = ? WHERE id = ?',
+			)
+			.bind(plan, stripe, gift, userId)
+			.run()
+		await reads(6_000_000_000)
+		await check()
+	}
+	await db
+		.prepare(
+			"UPDATE orgs SET plan = 'free', stripe_plan = NULL, second_agent_standard_gift_expires_at = NULL WHERE id = ?",
+		)
+		.bind(userId)
+		.run()
+	expect(await settle()).toBe(0)
+	await reads(4_999_999_999)
+	await check()
+	expect(await settle()).toBe(0)
+})
+
+test('one burst writes one monthly row, including replay protection', async () => {
+	const { userId } = await seed()
+	const meter = userMeterRpc({ env, userId })
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec('CREATE TABLE writes (op TEXT)')
+		for (const op of ['INSERT', 'UPDATE']) {
+			state.storage.sql.exec(
+				`CREATE TRIGGER count_${op} AFTER ${op} ON tracked_usage BEGIN INSERT INTO writes VALUES ('${op}'); END`,
+			)
+		}
+	})
+	const deltas = Array.from({ length: 32 }, () => ({
+		id: crypto.randomUUID(),
+		at: now.toISOString(),
+		nanos: 25,
+	}))
+	// Deliver in one turn to make the coalescing window deterministic.
+	await runInDurableObject(stub, async (instance) => {
+		await Promise.all(deltas.map((delta) => instance.addTrackedUsage(delta)))
+	})
+	await meter.addTrackedUsage(deltas[0]!)
+	expect(await meter.trackedUsageSnapshot(month)).toEqual({
+		cost: 800,
+		covered: 800,
+	})
+	await runInDurableObject(stub, async (_instance, state) => {
+		expect(state.storage.sql.exec('SELECT op FROM writes').toArray()).toEqual([
+			{ op: 'INSERT' },
+		])
+	})
+	expect(
+		await db
+			.prepare('SELECT * FROM tracked_usage_checkpoints WHERE org_id=?')
+			.bind(userId)
+			.first(),
+	).toBeNull()
+})
+
+test('a lost reply can be replayed after a burst larger than the inline id buffer', async () => {
+	const { userId } = await seed()
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	const first = { id: crypto.randomUUID(), at: now.toISOString(), nanos: 1 }
+	await runInDurableObject(stub, async (instance) => {
+		await instance.addTrackedUsage(first)
+		await Promise.all(
+			Array.from({ length: 300 }, () =>
+				instance.addTrackedUsage({ ...first, id: crypto.randomUUID() }),
+			),
+		)
+	})
+	const meter = userMeterRpc({ env, userId })
+	await meter.addTrackedUsage(first)
+	expect(await meter.trackedUsageSnapshot(month)).toEqual({
+		cost: 301,
+		covered: 301,
+	})
+})
+
+test('retries after a rolled back batch and repairs both mirrors from the committed checkpoint', async () => {
+	const { userId, reads, settle, check } = await seed(500)
+	await reads(5_000_500_000)
+	await db
+		.prepare(`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON tracked_usage_checkpoints
+		BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+		.run()
+	try {
+		await expect(settle()).rejects.toThrow('unavailable')
+		expect((await readCreditWallet(db, userId)).balanceMicroUsd).toBe(500)
+	} finally {
+		await db.prepare('DROP TRIGGER fail_checkpoint').run()
+	}
+	expect(await settle()).toBe(500)
+	await db
+		.prepare('UPDATE tracked_usage_checkpoints SET paid_micro=0 WHERE org_id=?')
+		.bind(userId)
+		.run()
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec('DELETE FROM tracked_usage')
+	})
+	consoleWarn.mockImplementation(() => {})
+	expect(await settle()).toBe(0)
+	await expect(check()).rejects.toThrow('allowance exhausted')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'tracked-usage-restoring-checkpoint',
+		{ month },
+	)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'tracked-usage-repaired-ledger-drift',
+		{ month },
+	)
+	expect(
+		await db
+			.prepare(
+				'SELECT paid_micro FROM tracked_usage_checkpoints WHERE org_id=?',
+			)
+			.bind(userId)
+			.first('paid_micro'),
+	).toBe(500)
+	expect(
+		await db
+			.prepare(
+				"SELECT count(*) FROM credit_ledger_entries WHERE user_id=? AND kind='debit'",
+			)
+			.bind(userId)
+			.first('count(*)'),
+	).toBe(1)
+})
+
+test('late pre-launch and pre-switch events cannot consume a new allowance', async () => {
+	const { userId, reads, check } = await seed()
+	await reads(6_000_000_000, new Date('2025-12-31T23:59:59.999Z'))
+	const meter = userMeterRpc({ env, userId })
+	expect((await meter.trackedUsageSnapshot('2025-12')).cost).toBe(0)
+	await db
+		.prepare(
+			'INSERT INTO org_subscription_switches (org_id,completed_at) VALUES (?,?), (?,NULL)',
+		)
+		.bind(userId, now.toISOString(), userId)
+		.run()
+	await reads(6_000_000_000, new Date(now.getTime() - 1))
+	await check()
+	await reads(5_000_000_000)
+	const error = await check().catch((cause: unknown) => cause)
+	expect(toApiError(error)).toMatchObject({
+		status: 429,
+		details: {
+			creditsStatus: 'add_credits',
+			upgradeHint: expect.stringContaining('/-/credits'),
+		},
+	})
+})

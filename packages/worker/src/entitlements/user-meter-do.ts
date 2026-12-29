@@ -1,4 +1,10 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	initializeTrackedUsage,
+	TrackedUsageCounter,
+	type TrackedDelta,
+	type TrackedSnapshot,
+} from '#worker/billing/tracked-counter.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -48,7 +54,7 @@ import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */
-const userMeterSchemaVersion = 19
+const userMeterSchemaVersion = 20
 // How long a completed release is remembered for reset-retry idempotency.
 const writeLeaseReleaseMemoryMs = 60 * 60 * 1000
 /** Leases taken before expiry existed get this long to finish. */
@@ -630,6 +636,30 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 }
 
 class UserMeterBase extends DurableObject<Env> {
+	private counter?: TrackedUsageCounter
+
+	private tracked() {
+		const org = this.ctx.id.name
+		if (!org) throw new Error('Missing UserMeter owner')
+		return (this.counter ??= new TrackedUsageCounter(
+			this.ctx.storage.sql,
+			this.env.APP_DB,
+			org,
+		))
+	}
+
+	async addTrackedUsage(delta: TrackedDelta) {
+		await this.tracked().add(delta)
+	}
+
+	async trackedUsageSnapshot(month: string): Promise<TrackedSnapshot> {
+		return this.tracked().snapshot(month)
+	}
+
+	async exhaustedUsageOrg(at: string): Promise<string | null> {
+		return this.tracked().exhausted(at)
+	}
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		this.ctx.blockConcurrencyWhile(async () => {
@@ -671,6 +701,7 @@ class UserMeterBase extends DurableObject<Env> {
 			.toArray()[0]
 		const version = versionRow == null ? null : Number(versionRow.value) || 0
 		if (version === userMeterSchemaVersion) return
+		initializeTrackedUsage(this.ctx.storage.sql)
 
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS daily_counters (
@@ -2940,6 +2971,9 @@ export const UserMeter = Sentry.instrumentDurableObjectWithSentry(
 export type UserMeter = InstanceType<typeof UserMeter>
 
 export type UserMeterRpc = DurableObjectPitrRpc & {
+	addTrackedUsage: (delta: TrackedDelta) => Promise<void>
+	trackedUsageSnapshot: (month: string) => Promise<TrackedSnapshot>
+	exhaustedUsageOrg: (at: string) => Promise<string | null>
 	initialize: (input: {
 		resource: string
 		day: string

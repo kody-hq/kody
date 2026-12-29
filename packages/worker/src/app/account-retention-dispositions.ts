@@ -147,4 +147,10 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			reason:
 				'Per-month debit progress keeps hourly debits idempotent; removed only by account deletion.',
 		},
+		{
+			table: 'tracked_usage_checkpoints',
+			kind: 'durable_forever',
+			reason:
+				'Monthly usage checkpoints restore the organization meter until account deletion.',
+		},
 	] as const

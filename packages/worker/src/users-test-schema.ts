@@ -260,6 +260,28 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
  */
 async function ensureCreditWalletsTestTable(db: D1Database) {
 	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS tracked_usage_start (
+		singleton INTEGER PRIMARY KEY, started_at TEXT NOT NULL
+	)`)
+		.run()
+	await db
+		.prepare(
+			"INSERT OR IGNORE INTO tracked_usage_start VALUES (1, '2026-01-01T00:00:00.000Z')",
+		)
+		.run()
+	await db
+		.prepare(
+			'CREATE TABLE IF NOT EXISTS org_subscription_switches (org_id TEXT, completed_at TEXT)',
+		)
+		.run()
+	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS tracked_usage_checkpoints (
+		org_id TEXT NOT NULL, month TEXT NOT NULL, cost_nanos INTEGER NOT NULL,
+		covered_nanos INTEGER NOT NULL, paid_micro INTEGER NOT NULL,
+		PRIMARY KEY (org_id, month)
+	)`)
+		.run()
+	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS credit_wallets (
 	user_id TEXT PRIMARY KEY NOT NULL,

@@ -209,7 +209,7 @@ export type MonthlySafetyCapRollupRow = {
 
 export type MonthlySafetyCapUsage = Record<MonthlySafetyCapMeter, number>
 
-const cloudflareRowsReadUsdPerMillion = 0.001
+export const cloudflareRowsReadUsdPerMillion = 0.001
 
 function nonNegative(value: number | null | undefined): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -365,7 +365,7 @@ const monthlySafetyCapMessagePattern =
 	/^Monthly safety cap reached \(([a-z_]+)\): ([\d.]+) of ([\d.]+) .+ used in (\d{4}-\d{2})\. Resets at (\S+)\. /
 
 export function buildMonthlySafetyCapNextStep(resetAt: string): string {
-	return `This organization is paused on new compute until ${resetAt}. Email ${monthlySafetyCapSupportEmail} to have the cap raised.`
+	return `This organization is paused on new compute until ${resetAt}. Email ${monthlySafetyCapSupportEmail} about Enterprise for a higher cap.`
 }
 
 /**

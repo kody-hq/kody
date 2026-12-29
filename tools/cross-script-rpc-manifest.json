@@ -1312,6 +1312,9 @@
 			"acquireWriteLease": [
 				"(input: { token: string; holder: string; acquiredAt: string; }): Promise<UserMeterAcquireWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterAcquireWriteLeaseResult */"
 			],
+			"addTrackedUsage": [
+				"(delta: TrackedDelta): Promise<void> /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedDelta */"
+			],
 			"admitExecuteCall": [
 				"(input: { nowMs: number; limitPerMinute: number; repeat?: ExecuteRepeatInput; walletGuard?: { checks: Array<WalletGuardCheck>; }; }): Promise<UserMeterExecuteAdmissionResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterExecuteAdmissionResult, packages/worker/src/entitlements/execute-admission-windows.ts:ExecuteRepeatInput, packages/worker/src/entitlements/wallet-guard-windows.ts:WalletGuardCheck */"
 			],
@@ -1348,6 +1351,7 @@
 			"endRunWriteLease": [
 				"(input: { token: string; }): Promise<UserMeterEndRunWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterEndRunWriteLeaseResult */"
 			],
+			"exhaustedUsageOrg": ["(at: string): Promise<string | null>"],
 			"exportCounters": [
 				"(input: { pageSize?: number; startAfter?: string | null; }): Promise<UserMeterExportResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterExportResult */"
 			],
@@ -1438,6 +1442,9 @@
 			],
 			"touchInboundConnectionLastUsed": [
 				"(input: { clientId: string; lastUsedAt: string; }): Promise<{ updated: boolean; }>"
+			],
+			"trackedUsageSnapshot": [
+				"(month: string): Promise<TrackedSnapshot> /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedSnapshot */"
 			]
 		},
 		"packages/worker/src/platform-worker.ts:Mailbox": {
@@ -2698,6 +2705,12 @@
 		],
 		"packages/worker/src/authorization/pinned-connection-policy.ts:PinnedConnectionPermissions": [
 			"export type PinnedConnectionPermissions = ReadonlyMap<string, ReadonlySet<string>>;"
+		],
+		"packages/worker/src/billing/tracked-counter.ts:TrackedDelta": [
+			"export type TrackedDelta = {\n    id: string;\n    at: string;\n    nanos: number;\n};"
+		],
+		"packages/worker/src/billing/tracked-counter.ts:TrackedSnapshot": [
+			"export type TrackedSnapshot = {\n    cost: number;\n    covered: number;\n};"
 		],
 		"packages/worker/src/chat/access.ts:ChatSession": [
 			"export type ChatSession = {\n    request: RequestContext;\n    issuedAt: number;\n    expiresAt: number;\n    sessionId?: string;\n    activationId?: string;\n    oauthGrantId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestContext */"

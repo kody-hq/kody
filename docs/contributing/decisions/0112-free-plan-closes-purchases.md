@@ -1,6 +1,8 @@
 # 0112: One Free plan, with new purchases closed
 
-- **Status:** accepted
+- **Status:** amended by [0113](./0113-tracked-cost-allowance.md). The blanket
+  credit purchase closure, delayed pricing release and bulk migration procedure
+  below are historical. Keep the migration tool in dry-run mode.
 - **Date:** 2026-12-28
 - **Amends:** [0065](./0065-org-seats-and-prepaid-credits.md): seats and prepaid
   credits are no longer sold, and the two free orgs per user limit is gone

@@ -27,14 +27,12 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
-Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
-carries the limits Pro had, every other plan is floored at Free, and
-[the purchase gate](../../../packages/worker/src/billing/paid-purchases.ts)
-closes checkout, plan changes, transfers, top-ups and new auto-refill charges.
-The billing portal, cancellation, refunds and webhooks serve existing
-subscriptions.
-[Tests](../../../packages/worker/src/billing/paid-purchases.node.test.ts) cover
-the closed gate. Shared test setup opens it for the retained purchase flows.
+Free organizations share a $5 allowance across all members each UTC month.
+Excess draws down prepaid credits. New subscriptions and seat purchases remain
+closed. Existing subscribers can keep their plan or confirm an opt-in conversion
+to credits. See [0113](../decisions/0113-tracked-cost-allowance.md) for the
+allowance and [0110](../decisions/0110-monthly-safety-caps.md) for the absolute
+caps.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):

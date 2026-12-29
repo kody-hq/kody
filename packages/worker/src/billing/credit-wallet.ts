@@ -692,6 +692,8 @@ function describeLedgerEntry(entry: CreditLedgerEntry): string {
 				? signupWelcomeCreditNote
 				: 'Credits granted'
 		case 'debit': {
+			if (entry.meter === 'tracked_cost')
+				return 'Tracked cost above monthly allowance'
 			if (entry.meter === 'free_plan_migration') return 'Move to Free'
 			if (entry.meter === chatDebitMeter) return chatDebitLabel
 			if (entry.meter === 'customer_code_cpu_ms' && entry.units != null) {

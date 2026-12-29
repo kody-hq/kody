@@ -308,6 +308,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Short-lived registration challenges for a person; nothing to move.',
 	),
 	credit_debit_progress: keep(usageHistory),
+	tracked_usage_checkpoints: keep(usageHistory),
 	credit_ledger_entries: keep(usageHistory),
 	credit_wallets: keep(usageHistory),
 	durable_object_duration_daily: keep(usageHistory),

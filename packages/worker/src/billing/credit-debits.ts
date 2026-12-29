@@ -1,6 +1,6 @@
 /**
- * Hourly credit debit lane. Runs right after `usage_aggregation` recomputes
- * `usage_rollups`, so debits only ever read a freshly recomputed month.
+ * Hourly credit debit lane. Usage plans settle cumulative UserMeter
+ * snapshots. Subscription plans use the freshly recomputed usage rollups.
  *
  * Candidates are every live org that holds a `credit_wallets` row, plus
  * every active gift/referral overlay period that still lacks a wallet row.
@@ -64,6 +64,7 @@ import { sendCreditLowBalanceEmail } from '#app/user-account-emails.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import { creditDebitMonths } from './credit-wallet.ts'
 import { debitFundedWallet } from './credit-debit-statement.ts'
+import { settleTrackedUsage } from './tracked-usage.ts'
 import { appendChatDebit, loadChatCharges } from './chat-charges.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -323,6 +324,15 @@ async function debitOneWallet(input: {
 			: await loadChatCharges({ env: input.env, userId, now: input.now })
 	let debitedMicroUsd = 0
 	for (const month of input.months) {
+		if (entitlement.plan === 'free' && input.row.stripe_plan == null) {
+			debitedMicroUsd += await settleTrackedUsage({
+				env: input.env,
+				userId,
+				month,
+				now: input.now,
+			})
+			continue
+		}
 		const outcome = await settleCreditDebitMonth({
 			db,
 			env: input.env,

@@ -4,6 +4,10 @@
  * compute at 100%. The `monthly-safety-cap-enforce` flag is the off switch. See `#universal/monthly-safety-caps.ts` for the table.
  */
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import {
+	withDeadline,
+	outboundTimeoutMs,
+} from '@kody-internal/shared/with-deadline.ts'
 import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	monthlySafetyCapPlanLimits,
@@ -20,7 +24,9 @@ import {
 } from '#universal/plans.ts'
 import { isOrgRoutingFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
-import { MonthlySafetyCapError } from './errors.ts'
+import { ComputeOverageLimitError, MonthlySafetyCapError } from './errors.ts'
+import { userMeterRpc, type UserMeterEnv } from './user-meter-client.ts'
+import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { readActiveOrgLimitOverrides } from './limit-overrides.ts'
 
 const rollupMetricsSql = monthlySafetyCapRollupMetrics
@@ -85,6 +91,23 @@ function isMonthlySafetyCapEnforced(db: D1Database, orgId: string) {
 
 const orgIdPattern = /^[a-f0-9]{64}$/i
 
+export async function assertWithinUsageAllowance(
+	env: UserMeterEnv,
+	orgId: string,
+	now: Date,
+) {
+	const userId = parseOwnerId(orgId)
+	if (!userId || !env.USER_METER) return
+	const slug = await withDeadline(
+		{
+			label: 'user_meter.exhausted_usage_org',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => userMeterRpc({ env, userId }).exhaustedUsageOrg(now.toISOString()),
+	)
+	if (slug) throw ComputeOverageLimitError.trackedCost(slug)
+}
+
 export type MonthlySafetyCapGateSurface =
 	| 'daily_entitlement'
 	| 'compute_include'
@@ -95,6 +118,7 @@ export type MonthlySafetyCapGateSurface =
  * override data, verify cached stops and any admission that depends on a raise.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	orgId: string
 	entitlement: UserEntitlement
@@ -103,6 +127,14 @@ export async function assertWithinMonthlySafetyCaps(input: {
 	now: Date
 }): Promise<void> {
 	if (!orgIdPattern.test(input.orgId)) return
+	await assertAbsoluteCaps(input)
+	if (input.env)
+		await assertWithinUsageAllowance(input.env, input.orgId, input.now)
+}
+
+async function assertAbsoluteCaps(
+	input: Parameters<typeof assertWithinMonthlySafetyCaps>[0],
+) {
 	const month = utcMonthKey(input.now)
 	const usage = await usageCaches.for(input.db).getOrCreate({
 		cacheKey: `${input.orgId}\n${month}`,

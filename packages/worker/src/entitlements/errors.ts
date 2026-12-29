@@ -6,6 +6,7 @@ import {
 	monthlySafetyCaps,
 	type MonthlySafetyCapErrorDetails,
 } from '#universal/monthly-safety-caps.ts'
+import { orgCreditsPath, orgBillingPath } from '#universal/org-pages.ts'
 import {
 	accountCreditsPath,
 	buildComputeOverageCreditsGuidance,
@@ -19,7 +20,6 @@ import {
 	nextUtcDayStart,
 	nextUtcWeekStart,
 } from '@kody-internal/shared/date-keys.ts'
-import { orgBillingPath } from '#universal/org-pages.ts'
 import { preferLocalExecuteLimitGuidance } from '#universal/prefer-local-cli-execute.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -476,7 +476,8 @@ export const computeOverageLimitErrorCode =
 
 export type ComputeOverageLimitErrorDetails = {
 	code: typeof computeOverageLimitErrorCode
-	resource: ComputeOverageWarningResource
+	resource: ComputeOverageWarningResource | 'tracked_cost_cents'
+	creditsPath?: string
 	plan: PlanName
 	limit: number
 	current: number
@@ -511,6 +512,9 @@ function creditWalletForStatus(
 function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
+	if (details.resource === 'tracked_cost_cents') {
+		return `Monthly $5 usage allowance exhausted. ${details.upgradeHint}`
+	}
 	const label = computeOverageWarningResourceLabels[details.resource]
 	const unit = computeOverageUnitLabels[details.resource]
 	return `${label} include used up: your "${details.plan}" plan includes ${formatCount(details.limit)} ${unit} this UTC month and you have used ${formatCount(details.current)}. ${details.upgradeHint}`
@@ -519,6 +523,10 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
+	const prefix = 'Monthly $5 usage allowance exhausted. '
+	if (message.startsWith(prefix)) {
+		return { ...trackedCostDenial, upgradeHint: message.slice(prefix.length) }
+	}
 	const names: Array<{
 		resource: ComputeOverageWarningResource
 		label: string
@@ -572,8 +580,26 @@ function parseCount(value: string | undefined) {
 	return Number.isSafeInteger(count) ? count : null
 }
 
+const trackedCostDenial = {
+	code: computeOverageLimitErrorCode,
+	resource: 'tracked_cost_cents',
+	plan: 'free',
+	current: 500,
+	limit: 500,
+	creditsStatus: 'add_credits',
+	whatCounts: 'Worker days, customer CPU and Durable Object rows read.',
+} as const
+
 export class ComputeOverageLimitError extends Error {
 	readonly details: ComputeOverageLimitErrorDetails
+
+	static trackedCost(slug: string) {
+		return new ComputeOverageLimitError({
+			...trackedCostDenial,
+			creditsPath: orgCreditsPath(slug),
+			upgradeHint: `No prepaid credits remain. Buy credits at https://kody.codes${orgCreditsPath(slug)} or wait for the next UTC month.`,
+		})
+	}
 
 	constructor(
 		details: Omit<
@@ -584,6 +610,18 @@ export class ComputeOverageLimitError extends Error {
 			upgradeHint?: string
 		},
 	) {
+		if (details.resource === 'tracked_cost_cents') {
+			const denial = {
+				...trackedCostDenial,
+				...(details.creditsPath ? { creditsPath: details.creditsPath } : {}),
+				upgradeHint:
+					details.upgradeHint ?? 'Buy credits in organization billing.',
+			}
+			super(buildComputeOverageLimitMessage(denial))
+			this.name = 'ComputeOverageLimitError'
+			this.details = denial
+			return
+		}
 		const visibility = computeOverageResourceVisibility[details.resource]
 		const guidance = arePaidPurchasesClosed()
 			? null

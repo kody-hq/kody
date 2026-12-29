@@ -1494,6 +1494,18 @@ test('D1 overload during realtime connect returns a retryable 503', async () => 
 	expect(consoleError).not.toHaveBeenCalled()
 })
 
+test('a depleted usage wallet links to the billed organization’s credit checkout', async () => {
+	seedFixture({ kodyId: 'depleted-app' })
+	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
+		ComputeOverageLimitError.trackedCost('app-team'),
+	)
+	const response = await serveHelloWorld({ kodyId: 'depleted-app' })
+	expect(response.status).toBe(429)
+	expect(await response.text()).toContain(
+		'href="https://kody.codes/@app-team/-/credits">Buy credits',
+	)
+})
+
 test('an app past the monthly include with no credits gets a 429 pause page, not a reported failure', async () => {
 	seedFixture({ kodyId: 'include-used-up-app' })
 	const overage = (resource: string, limit: number) =>

@@ -118,10 +118,13 @@ export function TermsRoute() {
 			<section css={cardCss}>
 				<h2 css={cardTitleCss}>Plans, billing, and refunds</h2>
 				<p css={descriptionCss}>
-					The Free plan costs nothing. Paid subscriptions renew through Stripe
-					at the price and interval shown when you subscribe. You can manage or
-					cancel a subscription from Account settings. Plan limits are listed on
-					the{' '}
+					Each Free organization gets $5 of tracked usage per UTC calendar
+					month. Unused allowance expires each month. Further usage draws on
+					prepaid credits. If you enable automatic refills, we charge your saved
+					card according to your threshold, target and monthly maximum. Existing
+					subscriptions renew at the agreed price and interval until canceled.
+					Owners can choose to switch and convert the unused paid value shown at
+					confirmation to credits. Plan limits are listed on the{' '}
 					<TextLink tone="prose" href="/pricing">
 						Pricing
 					</TextLink>{' '}
