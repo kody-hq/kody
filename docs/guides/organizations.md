@@ -167,9 +167,9 @@ for email-addressed invites. Each addressed invite also has its own page,
 `/invites/<token>`. `inviteCreate` returns it as `accept_url`, **Members** has
 **Copy accept link**, and membership invite emails link to it. Send it only to
 the invitee. The page shows who the invite is for. Only that email or username
-can accept, and the page tells anyone signed in as another account to switch.
-Agents accept addressed invites with `inviteAccept`. Declining records
-`invite.declined`.
+can accept. Anyone signed in as another account is told to switch, and switching
+or adding the invited account returns to the page. Agents accept addressed
+invites with `inviteAccept`. Declining records `invite.declined`.
 
 Find pending membership invites on **Members**, team links on **Teams**, and
 package links on **Collaborators**. Revoke an addressed invite with **Revoke**

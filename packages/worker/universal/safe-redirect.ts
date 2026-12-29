@@ -125,3 +125,15 @@ export function resolveVerifyEmailSuccessCta(redirectTo?: string | null) {
 			'Your email address has been verified. MCP access is now available.',
 	}
 }
+
+/**
+ * Where a signed-in account switch or add-account sign-in may return. Only
+ * pages that act once the person confirms them qualify: desktop sign-in
+ * approval and a direct invite's accept page. Anything else lands on Account.
+ */
+export function accountChangeReturnTo(value: string | null | undefined) {
+	const location = normalizeRedirectTo(value)
+	if (!location) return null
+	if (location.startsWith('/desktop/login?')) return location
+	return /^\/invites\/[0-9a-f]{64}$/.test(location) ? location : null
+}

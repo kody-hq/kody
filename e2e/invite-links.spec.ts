@@ -363,13 +363,18 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	)
 	await expect(page.getByTestId('pending-invite-accept')).toHaveCount(0)
 
-	await page.context().clearCookies()
-	await login({
-		email: recipient.email,
-		password: recipient.password,
-		mode: 'login',
+	// Adding the invited account from that page signs in and comes back to it.
+	await page.getByTestId('org-direct-invite-switch').click()
+	await page.getByRole('button', { name: /Add account/ }).click()
+	await page.waitForURL(/\/login\?intent=add-account&redirectTo=/, {
+		waitUntil: 'commit',
+		timeout: 20_000,
 	})
-	await page.goto(acceptUrl)
+	await waitForClientHydration(page)
+	await page.locator('input[name=email]').fill(recipient.email)
+	await page.locator('input[name=password]').fill(recipient.password)
+	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await page.waitForURL(acceptUrl)
 	await expect(page.getByTestId('org-direct-invite')).toHaveAttribute(
 		'data-viewer-state',
 		'can_accept',

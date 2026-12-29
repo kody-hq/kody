@@ -143,14 +143,14 @@ function ViewerActions({ data, here }: { data: ReadyInvite; here: string }) {
 				<div css={stackCss('md')}>
 					<p role="alert" css={bodyCss} data-testid="org-direct-invite-wrong">
 						You're signed in as {viewer.label}, but this invite is for{' '}
-						{data.addressedTo}. Switch to that account or add it. The invite
-						then waits on that account's Waiting page, or you can open this link
-						again.
+						{data.addressedTo}. Switch to that account, or add it, and you'll
+						come back here to accept.
 					</p>
 					{choosingAccount ? (
 						<AccountsPicker
 							expectedActor={actorKey}
 							onBack={() => setChoosingAccount(false)}
+							redirectTo={here}
 						/>
 					) : (
 						<div css={actionsCss}>
