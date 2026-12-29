@@ -1940,11 +1940,17 @@
 			]
 		},
 		"packages/worker/src/platform-worker.ts:DesktopAlerts": {
+			"changedRoom": [
+				"(id: string): { orgId: OwnerId; roomId: string; } | null"
+			],
 			"claim": [
 				"(id: string): { token: string; remaining: number; id: string; title: string; body: string; url: string; } | null"
 			],
 			"connected": ["(): boolean"],
 			"fetch": ["(request: Request): Promise<Response>"],
+			"inboxChanged": [
+				"(orgId: OwnerId, roomId: string): void /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
 			"notify": [
 				"(alert: Alert): void /* resolves: packages/worker/src/push/desktop-alerts.ts:Alert */"
 			],
@@ -4086,7 +4092,7 @@
 			"export type AccountActivitySurfaceFilter = (typeof accountActivitySurfaceFilterValues)[number]; /* resolves: typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues */"
 		],
 		"packages/worker/universal/chat-inbox.ts:ChatRoomGlance": [
-			"export type ChatRoomGlance = {\n    cursor?: number;\n    notificationMode?: ChatNotificationMode;\n    unreadCount: number;\n    latest: {\n        at: string;\n        author: string;\n        mine: boolean;\n        text: string;\n    } | null;\n}; /* resolves: packages/worker/universal/kody-chat.ts:ChatNotificationMode */"
+			"export type ChatRoomGlance = {\n    inboxRevision?: number;\n    cursor?: number;\n    notificationMode?: ChatNotificationMode;\n    unreadCount: number;\n    latest: {\n        at: string;\n        author: string;\n        mine: boolean;\n        text: string;\n    } | null;\n}; /* resolves: packages/worker/universal/kody-chat.ts:ChatNotificationMode */"
 		],
 		"packages/worker/universal/chat-protocol.ts:ChatUploadInput": [
 			"export type ChatUploadInput = z.infer<typeof chatUploadInput>; /* resolves: typeof packages/worker/universal/chat-protocol.ts:chatUploadInput */"

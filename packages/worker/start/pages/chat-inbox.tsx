@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useListState } from './record-navigation.tsx'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { showAlerts } from '../mobile-alerts.ts'
 import { performChatAction } from './chat/session.ts'
@@ -60,6 +61,68 @@ function shortTime(iso: string, now = new Date()) {
 		: at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+function InboxTitle() {
+	return (
+		<h1
+			css={{
+				margin: 0,
+				fontFamily: typography.fontFamilyDisplay,
+				fontSize: typography.fontSize.lg,
+				letterSpacing: '-0.02em',
+			}}
+		>
+			Chats
+		</h1>
+	)
+}
+
+// Render the public structure only. Room names, previews, and unread counts
+// must wait for the inbox loader to verify access.
+export function PendingChatInbox() {
+	return (
+		<section
+			aria-label="Chats"
+			aria-busy="true"
+			data-app-immersive=""
+			css={{ width: '100%', maxWidth: '46rem', marginInline: 'auto' }}
+		>
+			<div css={{ display: 'flex', alignItems: 'center', minHeight: 44 }}>
+				<InboxTitle />
+			</div>
+			{[0, 1, 2, 3].map((row) => (
+				<div
+					key={row}
+					aria-hidden="true"
+					css={{
+						display: 'flex',
+						alignItems: 'center',
+						gap: spacing.md,
+						minHeight: 68,
+						paddingInline: spacing.sm,
+					}}
+				>
+					<span
+						css={{
+							width: 44,
+							height: 44,
+							borderRadius: radius.full,
+							background: colors.borderSubtle,
+						}}
+					/>
+					<span
+						css={{
+							width: row % 2 ? '42%' : '55%',
+							height: 12,
+							borderRadius: radius.md,
+							background: colors.borderSubtle,
+						}}
+					/>
+				</div>
+			))}
+		</section>
+	)
+}
+
 export function ChatInboxPage({
 	orderKey = null,
 	inbox,
@@ -70,7 +133,7 @@ export function ChatInboxPage({
 	refresh: () => Promise<void>
 }) {
 	const native = useInMobileApp()
-	const [filter, setFilter] = useState('')
+	const [filter, setFilter] = useListState('chat-filter', '')
 	const [creating, setCreating] = useState<Creating | null>(null)
 	const navigate = useNavigate()
 	const task = useChatTask()
@@ -92,16 +155,7 @@ export function ChatInboxPage({
 			css={{ width: '100%', maxWidth: '46rem', marginInline: 'auto' }}
 		>
 			<Inline justify="between" wrap={false}>
-				<h1
-					css={{
-						margin: 0,
-						fontFamily: typography.fontFamilyDisplay,
-						fontSize: typography.fontSize.lg,
-						letterSpacing: '-0.02em',
-					}}
-				>
-					Chats
-				</h1>
+				<InboxTitle />
 				<Inline gap="xs" wrap={false}>
 					{native ? (
 						<Button

@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { listenForMobileAlerts } from './mobile-alerts.ts'
 import type { AnyRouter } from '@tanstack/react-router'
 import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
+import { listenForMobileDrags } from './mobile-gestures.ts'
 import { syncMobilePush } from './mobile-push.ts'
 import {
 	mobileBackEvent,
@@ -15,6 +16,7 @@ export function startMobileApp(
 	person: string | null,
 	client: QueryClient,
 ) {
+	const stopDrags = listenForMobileDrags()
 	const stopAlerts = person
 		? listenForMobileAlerts(
 				person,
@@ -89,6 +91,7 @@ export function startMobileApp(
 		.catch((error: unknown) => console.warn('phone account sync failed', error))
 	sync()
 	return () => {
+		stopDrags()
 		stopAlerts?.()
 		window.removeEventListener(mobileBackEvent, back)
 		window.removeEventListener(mobileOpenEvent, open)

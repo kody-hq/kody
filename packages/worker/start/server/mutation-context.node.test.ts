@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { inboxSocket } from './chat-inbox-stream.ts'
 import { desktopAlertSocket } from './desktop-alerts.ts'
 import { changePassword } from './security-mutations.ts'
 const state = vi.hoisted(() => ({
@@ -59,6 +60,22 @@ beforeEach(() => {
 	state.lease.mockImplementation(
 		({ write }: { write: () => Promise<unknown> }) => write(),
 	)
+})
+
+test('inbox updates require the current origin and the requested account', async () => {
+	function connect(origin: string) {
+		return inboxSocket({
+			request: new Request(
+				'https://kody.test/chat-inbox-stream?person=another',
+				{ headers: { Origin: origin, Upgrade: 'websocket' } },
+			),
+		})
+	}
+	expect((await connect('https://other.test')).status).toBe(403)
+	expect(state.authenticated).not.toHaveBeenCalled()
+	state.authenticated.mockResolvedValueOnce(null)
+	expect((await connect('https://kody.test')).status).toBe(401)
+	expect((await connect('https://kody.test')).status).toBe(403)
 })
 
 test('a password change sends only its replacement cookies, even when another tab wins', async () => {

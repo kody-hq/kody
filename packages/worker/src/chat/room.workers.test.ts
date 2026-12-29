@@ -3194,6 +3194,34 @@ test('the inbox lists every workspace a person can chat in, newest conversation 
 		(await inbox(host)).rooms.find((room) => room.name === 'Lighthouse')
 			?.latest,
 	).toMatchObject({ text: 'Lamp is on', mine: true })
+	const hub = env.DESKTOP_ALERTS.getByName(partner.userId)
+	const { webSocket } = await hub.fetch('https://alerts/inbox', {
+		headers: { Upgrade: 'websocket' },
+	})
+	if (!webSocket) throw new Error('Missing inbox socket')
+	webSocket.accept()
+	try {
+		expect(await hub.connected()).toBe(false)
+		const wake = new Promise<string>((resolve) =>
+			webSocket.addEventListener('message', (e) => resolve(String(e.data)), {
+				once: true,
+			}),
+		)
+		await event('host', { type: 'send', text: 'New private preview' })
+		const change = await wake
+		expect(change).toMatch(/^[a-f0-9-]{36}$/)
+		expect(
+			await env.DESKTOP_ALERTS.getByName(host.userId).changedRoom(change),
+		).toBeNull()
+		expect(await hub.changedRoom(change)).toMatchObject({
+			roomId: shared.rooms[0]?.id,
+		})
+		expect((await inbox(partner)).rooms[0]?.latest?.text).toBe(
+			'New private preview',
+		)
+	} finally {
+		webSocket.close()
+	}
 })
 
 test('only people can revise their own text, without changing receipts, thread counts or alerts', async () => {
