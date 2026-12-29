@@ -24,6 +24,8 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorizeGrantTarget,
+	inviteAcceptPrompt,
+	inviteAcceptUrl,
 	requirePresetOrPermissions,
 	resolveAuthorizedGrantPermissions,
 } from '#mcp/capabilities/access/shared.ts'
@@ -66,7 +68,10 @@ import {
 	type ListedInviteLink,
 } from '#worker/orgs/invite-links.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
-import { sendOrgInviteEmail } from '#worker/orgs/invite-email.ts'
+import {
+	orgInviteAcceptPath,
+	sendOrgInviteEmail,
+} from '#worker/orgs/invite-email.ts'
 import { onMemberSoftRemoved } from '#worker/orgs/member-offboarding.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
@@ -100,10 +105,6 @@ function generateInviteToken() {
 	const bytes = new Uint8Array(32)
 	crypto.getRandomValues(bytes)
 	return toHex(bytes)
-}
-
-function inviteAcceptPrompt(input: { orgSlug: string; token: string }) {
-	return `You are invited to the ${input.orgSlug} organization. Call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
 }
 
 function toMemberView(
@@ -642,6 +643,8 @@ export async function inviteOrganizationMember({
 		teamNames: settings.teamNames,
 		expiresAt: created.expiresAt,
 	})
+	const acceptUrl =
+		inviteAcceptUrl(new URL(request.url).origin) ?? orgInviteAcceptPath
 	return operationResult({
 		ok: true as const,
 		emailSent,
@@ -649,9 +652,11 @@ export async function inviteOrganizationMember({
 			id: created.id,
 			expiresAt: created.expiresAt,
 			token,
+			acceptUrl,
 			prompt: inviteAcceptPrompt({
 				orgSlug: access.org.slug,
 				token,
+				url: acceptUrl,
 			}),
 		},
 	})

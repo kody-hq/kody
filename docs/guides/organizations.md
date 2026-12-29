@@ -163,8 +163,11 @@ your personal profile under **Account**.
 Open **Waiting** (`/@<org>/-/waiting`) or **Invites** (`/account/organizations`)
 to accept or decline addressed invites and links you opened.
 [Verify your email](../../packages/worker/src/app/handlers/account-invites.ts)
-for email-addressed invites. Agents accept addressed invites with
-`inviteAccept`; declining records `invite.declined`.
+for email-addressed invites. A membership invite emails the invitee a link to
+Waiting, and `inviteCreate` returns that page as `accept_url`. The link carries
+no token, so share it with the invitee. They accept it while signed in as the
+invited email or username. Agents accept addressed invites with `inviteAccept`.
+Declining records `invite.declined`.
 
 Find pending membership invites on **Members**, team links on **Teams**, and
 package links on **Collaborators**. Revoke an addressed invite with **Revoke**

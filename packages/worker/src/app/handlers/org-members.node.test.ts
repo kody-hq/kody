@@ -274,7 +274,15 @@ test('member cannot change roles, invite, or remove; owner can; last owner is pr
 	expect(invited.status).toBe(200)
 	expect(invited.data).toMatchObject({
 		ok: true,
-		invite: { prompt: expect.stringContaining('inviteAccept') },
+		invite: {
+			acceptUrl: 'https://kody.test/account/waiting',
+			prompt: expect.stringContaining('inviteAccept'),
+		},
+	})
+	expect(invited.data).toMatchObject({
+		invite: {
+			prompt: expect.stringContaining('https://kody.test/account/waiting'),
+		},
 	})
 
 	const ownerRole = new Request('https://kody.test/@zeta-co/-/members', {

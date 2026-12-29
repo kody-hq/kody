@@ -5,6 +5,9 @@ import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-po
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 
+/** The page where an invitee accepts or declines invites addressed to them. */
+export const orgInviteAcceptPath = '/account/waiting'
+
 export async function sendOrgInviteEmail(input: {
 	env: Env
 	requestUrl?: string
@@ -47,7 +50,7 @@ export async function sendOrgInviteEmail(input: {
 			],
 			action: {
 				label: 'Review invite',
-				url: new URL('/account/waiting', config.appBaseUrl).toString(),
+				url: new URL(orgInviteAcceptPath, config.appBaseUrl).toString(),
 			},
 		})
 		const result = await sendGatedTransactionalEmail({
