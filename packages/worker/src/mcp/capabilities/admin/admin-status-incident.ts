@@ -1,3 +1,4 @@
+import { parseIncidentRetrospectiveInput } from '@kody-internal/shared/status-retrospective.ts'
 import { z } from 'zod'
 import {
 	isPublicIncidentCopy,
@@ -25,6 +26,7 @@ const actionSchema = z.enum([
 	'list',
 	'exclude',
 	'attach',
+	'retrospective',
 ])
 const windowSchema = z.object({
 	startedAt: z.iso.datetime({ precision: 3 }),
@@ -52,8 +54,24 @@ const incidentSchema = z.object({
 		})
 		.optional(),
 })
+const retrospectiveSchema = z.object({
+	whatHappened: z.string(),
+	impact: z.string(),
+	timeline: z.array(z.object({ at: z.string(), note: z.string() })),
+	cause: z.string(),
+	whatWeDid: z.string(),
+	whatWeWillChange: z.string(),
+})
+const publicationSchema = z.object({
+	ok: z.literal(true),
+	incident: z.object({
+		id: z.number().int().positive(),
+		retrospective: z.object({ publishedAt: z.iso.datetime() }),
+	}),
+})
 const outputSchema = z.object({
 	incidents: z.array(incidentSchema),
+	publishedAt: z.iso.datetime().optional(),
 	excludedAttempts: z
 		.array(
 			z.object({
@@ -72,7 +90,7 @@ export const adminStatusIncidentCapability = defineDomainCapability(
 		name: 'adminStatusIncident',
 		contextRuns: 'deny',
 		description:
-			'Manage audited public status incidents. Create requires title, bodyMarkdown and impact; update and resolve require a manual incident id. Exclude requires a resolved probe incident id and a public reason; exact counts must still be retained. Attach moves a resolved manual incident id into one component history using UTC windows on days without probe samples. All writes require confirmPublic: true.',
+			'Manage audited public status incidents. Create requires title, bodyMarkdown and impact; update and resolve require a manual incident id. Exclude requires a resolved probe incident id and a public reason; exact counts must still be retained. Attach moves a resolved manual incident id into one component history using UTC windows on days without probe samples. Retrospective publishes or replaces retrospective content for a resolved probe incident id and returns publishedAt. All writes require confirmPublic: true.',
 		keywords: [
 			'admin',
 			'status page',
@@ -83,6 +101,7 @@ export const adminStatusIncidentCapability = defineDomainCapability(
 		],
 		inputSchema: z.object({
 			action: actionSchema,
+			retrospective: retrospectiveSchema.optional(),
 			id: z.number().int().positive().optional(),
 			title: z.string().trim().min(1).max(manualIncidentTitleLimit).optional(),
 			bodyMarkdown: z
@@ -159,22 +178,53 @@ export const adminStatusIncidentCapability = defineDomainCapability(
 						throw new McpCallerError(
 							'Status incident maintenance is not configured.',
 						)
-					const url = new URL(manualIncidentPath, origin)
+					let path = manualIncidentPath
+					let body: string
+					if (args.action === 'retrospective') {
+						if (!args.id)
+							throw new McpCallerError(
+								'Retrospective requires a resolved probe incident id.',
+							)
+						const parsed = parseIncidentRetrospectiveInput(args.retrospective)
+						if (!parsed.ok) throw new McpCallerError(parsed.message)
+						const copy = parsed.retrospective
+						const fields = [
+							copy.whatHappened,
+							copy.impact,
+							copy.cause,
+							copy.whatWeDid,
+							copy.whatWeWillChange,
+							...copy.timeline.flatMap((entry) => [entry.at, entry.note]),
+						]
+						if (!fields.every(isPublicIncidentCopy))
+							throw new McpCallerError(
+								'Incident copy contains a private identifier or credential pattern.',
+							)
+						path = `/__maintenance/incidents/${args.id}/retrospective`
+						body = JSON.stringify(copy)
+					} else {
+						if (args.retrospective)
+							throw new McpCallerError(
+								'Use action retrospective to publish a retrospective.',
+							)
+						const actor =
+							args.action === 'exclude' || args.action === 'attach'
+								? (await resolveActingAdminPerson(ctx)).stableUserId
+								: undefined
+						body = JSON.stringify({ ...args, actor })
+					}
+					const url = new URL(path, origin)
 					if (url.protocol !== 'https:')
 						throw new McpCallerError(
 							'Status incident maintenance requires HTTPS.',
 						)
-					const actor =
-						args.action === 'exclude' || args.action === 'attach'
-							? (await resolveActingAdminPerson(ctx)).stableUserId
-							: undefined
 					const response = await fetch(url, {
 						method: 'POST',
 						headers: {
 							Authorization: `Bearer ${secret}`,
 							'Content-Type': 'application/json',
 						},
-						body: JSON.stringify({ ...args, actor }),
+						body,
 						redirect: 'manual',
 						signal: AbortSignal.timeout(10_000),
 					}).catch(() => {
@@ -193,13 +243,26 @@ export const adminStatusIncidentCapability = defineDomainCapability(
 											: 'Status worker did not accept the operation.'
 						throw new McpCallerError(message)
 					}
-					const result = outputSchema.safeParse(
-						await response.json().catch(() => {
+					const data: unknown = await response.json().catch(() => {
+						throw new McpCallerError(
+							'Status worker returned an invalid response.',
+						)
+					})
+					if (args.action === 'retrospective') {
+						const publication = publicationSchema.safeParse(data)
+						if (
+							!publication.success ||
+							publication.data.incident.id !== args.id
+						)
 							throw new McpCallerError(
 								'Status worker returned an invalid response.',
 							)
-						}),
-					)
+						return {
+							incidents: [],
+							publishedAt: publication.data.incident.retrospective.publishedAt,
+						}
+					}
+					const result = outputSchema.safeParse(data)
 					if (!result.success)
 						throw new McpCallerError(
 							'Status worker returned an invalid response.',
@@ -208,11 +271,13 @@ export const adminStatusIncidentCapability = defineDomainCapability(
 				},
 				{
 					successReason: () =>
-						args.action === 'exclude'
-							? `action=exclude;probe_incident_id=${args.id};reason=${args.reason}`
-							: args.action === 'attach'
-								? `action=attach;manual_incident_id=${args.id};component=${args.component};windows=${JSON.stringify(args.windows)}`
-								: `action=${args.action}`,
+						args.action === 'retrospective'
+							? `action=retrospective;probe_incident_id=${args.id}`
+							: args.action === 'exclude'
+								? `action=exclude;probe_incident_id=${args.id};reason=${args.reason}`
+								: args.action === 'attach'
+									? `action=attach;manual_incident_id=${args.id};component=${args.component};windows=${JSON.stringify(args.windows)}`
+									: `action=${args.action}`,
 				},
 			)
 		},
