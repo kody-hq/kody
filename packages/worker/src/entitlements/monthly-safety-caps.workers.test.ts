@@ -561,6 +561,87 @@ test('the first day of a month also records crossings for the month that just en
 	).toEqual([['executes', 25, newYear.toISOString()]])
 })
 
+test.each([
+	{
+		label: 'edited',
+		original: 4_000_000,
+		next: 2_000_000,
+		usage: 1.2,
+		expected: [25],
+	},
+	{
+		label: 'removed',
+		original: 4_000_000,
+		next: null,
+		usage: 1.2,
+		expected: [25],
+	},
+	{
+		label: 'ceiling',
+		original: 100_000,
+		next: null,
+		usage: 0.06,
+		expected: [25, 50],
+	},
+	{
+		label: 'expired',
+		original: 4_000_000,
+		next: 4_000_000,
+		usage: 0.3,
+		expected: [25],
+	},
+	{
+		label: 'unlimited',
+		original: 'unlimited',
+		next: null,
+		usage: 1.2,
+		expected: [],
+	},
+] as const)(
+	'late rollups use the month-end execute cap ($label)',
+	async ({ label, original, next, usage, expected }) => {
+		const org = await seedOrg('snapshot-' + label)
+		const change = (
+			value: number | 'unlimited' | null,
+			at: Date,
+			expiresAt: string | null = null,
+		) =>
+			applyAdminOrgLimitOverrideChanges({
+				db: env.APP_DB,
+				audit: {
+					appDb: env.APP_DB,
+					db: env.APP_DB,
+					actorUserId: adminId,
+					actorUsername: 'caps-admin',
+					credentialKind: null,
+					credentialId: null,
+				},
+				target: { orgId: org.stableUserId },
+				changes: [{ key: 'executes_safety_cap_per_month', value, expiresAt }],
+				reason: label === 'ceiling' ? 'guest_account' : 'month-end test',
+				now: at,
+			})
+		await change(
+			original,
+			now,
+			label === 'expired' ? '2026-12-31T23:00:00.000Z' : null,
+		)
+		await change(next, new Date('2027-01-01T00:00:00.000Z'))
+		if (label === 'edited') {
+			await change(null, new Date('2027-01-01T00:01:00.000Z'))
+			await change(1_500_000, new Date('2027-01-01T00:02:00.000Z'))
+		}
+		await setUsage(org, 'executes', usage)
+		await recordMonthlySafetyCapCrossings({
+			db: env.APP_DB,
+			now: new Date('2027-01-01T00:10:00.000Z'),
+		})
+		expect((await crossingsFor(org)).sort()).toEqual(
+			expected.map((percent) => `executes:${percent}`),
+		)
+	},
+)
+
 test('admin primitives: utilization, heavy orgs, and crossings with a cursor and acknowledgement', async () => {
 	const heavy = await seedOrg('admin-heavy')
 	const light = await seedOrg('admin-light')
