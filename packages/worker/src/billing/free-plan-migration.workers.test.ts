@@ -5,6 +5,7 @@ import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
+import { retiredStandardPriceIds } from './billing-config.ts'
 import {
 	allocateCredits,
 	freePlanMigrationPage,
@@ -110,7 +111,7 @@ test('reads beyond the first 500 entries and clears house credits without Stripe
 	await db
 		.prepare(`WITH RECURSIVE grants(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM grants WHERE n<501)
 	INSERT INTO credit_ledger_entries(id,user_id,kind,amount_micro_usd,created_at)
-	SELECT 'grant-'||n,?,'admin_grant',1,'2026-12-01' FROM grants`)
+	SELECT 'grant-'||n,?,'admin_grant',1,'2026-12-15T00:00:01.000Z' FROM grants`)
 		.bind(id)
 		.run()
 	const fetch = vi.fn()
@@ -142,7 +143,13 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 	VALUES ('payment',?1,'top_up',?2,'cs_paid','2026-12-01'),('grant',?1,'admin_grant',?3,NULL,'2026-12-02')`)
 		.bind(id, 500 * cent, 100 * cent)
 		.run()
-	const refunds: Array<unknown> = []
+	const refunds: Array<{
+		status: string
+		id: string
+		amount: number
+		currency: string
+		metadata: Record<string, string | null>
+	}> = []
 	const writes = stripe((url, method, form) => {
 		if (url.pathname === '/v1/checkout/sessions/cs_paid')
 			return {
@@ -168,7 +175,7 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 			if (method === 'GET') return { has_more: false, data: refunds }
 			expect(form.get('amount')).toBe('500')
 			refunds.push({
-				id: 're_one',
+				id: `re_${refunds.length}`,
 				amount: 500,
 				currency: 'usd',
 				status: 'succeeded',
@@ -209,9 +216,50 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 		ledgerEntries: 4,
 	})
 	expect(writes).toEqual(['POST /v1/refunds'])
+	const [prior] = refunds
+	if (!prior) throw new Error('Expected Stripe refund')
+	prior.status = 'pending'
+	await expect(run()).rejects.toThrow('Check prior credit refund')
+	expect(writes).toHaveLength(1)
+	prior.status = 'failed'
+	await expect(run()).rejects.toThrow('lost response')
+	expect((await run()).totals.paidRefundCents).toBe(0)
+	expect(writes).toHaveLength(2)
 	expect(
 		await db.prepare('SELECT plan FROM orgs WHERE id=?').bind(id).first('plan'),
 	).toBe('free')
+})
+
+test('preview flags past due and price-only subscriptions without canceling them', async () => {
+	const id = await seed('cus_blocked')
+	const base = { customer: 'cus_blocked', cancel_at: null, items: { data: [] } }
+	const writes = stripe(() => ({
+		has_more: false,
+		data: [
+			{
+				...base,
+				id: 'sub_past',
+				status: 'past_due',
+				metadata: { kody_org_id: id },
+			},
+			{
+				...base,
+				id: 'sub_price',
+				status: 'active',
+				items: { data: [{ price: { id: retiredStandardPriceIds[0] } }] },
+			},
+		],
+	}))
+	const preview = await freePlanMigrationPage(testEnv, subscriptionPhase, now)
+	expect(preview.rows.map((row) => row.subscription)).toEqual([
+		'sub_past',
+		'sub_price',
+	])
+	expect(preview.rows.every((row) => row.blocker)).toBe(true)
+	await expect(
+		freePlanMigrationPage(testEnv, { ...subscriptionPhase, ...approval }, now),
+	).rejects.toThrow('outside migration scope')
+	expect(writes).toEqual([])
 })
 
 test('prorates the latest amount paid, skips other products, cancels trials and fully discounted invoices without refunds', async () => {

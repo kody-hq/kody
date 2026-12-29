@@ -36,6 +36,7 @@ export const adminFreePlanMigrationCapability = defineDomainCapability(
 			totals,
 			rows: z.array(
 				totals.extend({
+					blocker: z.string().optional(),
 					orgId: z.string().nullable(),
 					customer: z.string().nullable(),
 					subscription: z.string().nullable(),

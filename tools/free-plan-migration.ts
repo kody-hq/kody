@@ -6,6 +6,7 @@ import { isExecutedDirectly } from './node-runtime.ts'
 
 const confirmation = 'migrate-paid-to-free'
 const rowSchema = z.object({
+	blocker: z.string().optional(),
 	orgId: z.string().nullable(),
 	customer: z.string().nullable(),
 	subscription: z.string().nullable(),
@@ -69,6 +70,7 @@ export async function migrate(
 	if (args.length && !execute)
 		throw new Error('Invalid migration flags. Omit all flags for a dry run.')
 	const totals = zero()
+	const blockers: Array<{ subscription: string | null; reason: string }> = []
 	const customers = new Map<string, ReturnType<typeof zero>>()
 	for (const phase of ['subscriptions', 'wallets'] as const) {
 		let after: string | undefined
@@ -85,6 +87,8 @@ export async function migrate(
 			if (page.execute !== execute)
 				throw new Error('Unexpected migration mode.')
 			for (const row of page.rows) {
+				if (row.blocker)
+					blockers.push({ subscription: row.subscription, reason: row.blocker })
 				if (!row.customer && !row.orgId)
 					throw new Error('Missing migration owner.')
 				const key = row.customer ?? `org:${row.orgId}`
@@ -106,7 +110,7 @@ export async function migrate(
 			}
 		} while (after)
 	}
-	return { execute, totals, customers: Object.fromEntries(customers) }
+	return { execute, blockers, totals, customers: Object.fromEntries(customers) }
 }
 
 if (isExecutedDirectly(import.meta.url)) {

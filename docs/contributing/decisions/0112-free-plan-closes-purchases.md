@@ -50,16 +50,17 @@ nor deploying the tool changes Stripe, plans or wallets.
 
 1. Verify purchase closure, cap enforcement and crossings in production. Check
    Stripe notification settings separately. The tool sends no customer mail.
-2. Review the full preview, including wallets without subscriptions. Reconcile
+2. Review the full preview, including wallets without subscriptions. Require an
+   empty `blockers` list. Reconcile past-due and price-only subscriptions,
    discrepancies and in-flight payments first. Do not execute without separate
    approval for cancellations, refunds and wallet changes.
 3. Only after approval, pass **both** `--execute` and
    `--confirm=migrate-paid-to-free` to the same command. Run one operator at a
    time. Each page is independent, not a fleet transaction. Stop on any error.
    Reconcile pending Stripe operations before restarting from the beginning.
-4. Repeat the preview. Check for no remaining subscriptions, refunds or
-   balances, and confirm plan sync before releasing pricing copy. Accounts are
-   retained.
+4. Repeat the preview. Check for no blockers, remaining subscriptions, refunds
+   or balances, and confirm plan sync before releasing pricing copy. Accounts
+   are retained.
 
 The subscription pass walks Stripe in stable order including canceled rows for
 pagination. It selects active and trialing subscriptions with Kody metadata.
@@ -75,4 +76,6 @@ refunded. Refund whole cents per payment, clear sub-cent residue, grants and
 negative balances without charging anyone. A conditional D1 batch records refund
 reservations and clears each wallet before contacting Stripe. On restart the
 reservation and Stripe metadata identify outstanding refunds even after Stripe
-idempotency keys expire. No new ledger table is needed.
+idempotency keys expire. Failed or canceled refund attempts allow a new attempt
+with the same reservation. Pending refunds require reconciliation. No new ledger
+table is needed.

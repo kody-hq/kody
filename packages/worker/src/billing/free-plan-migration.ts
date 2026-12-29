@@ -126,16 +126,16 @@ async function planCredit(env: Env, credit: Credit, orgId: string) {
 	const key = refundPrefix + credit.id
 	const amount = Math.floor(credit.remaining / microUsdPerCent)
 	const refunds = await listRefundsForPaymentIntent(env, intent)
-	const prior = refunds.find((r) => r.metadata?.[marker] === key)
-	if (prior) {
-		if (
-			!credit.pending ||
-			prior.status !== 'succeeded' ||
-			prior.amount !== amount
-		)
+	const attempts = refunds.filter((r) => r.metadata?.[marker] === key)
+	let settled = 0
+	for (const prior of attempts) {
+		if (!credit.pending || prior.amount !== amount)
 			throw new Error('Check prior credit refund in Stripe.')
-		return null
+		if (prior.status === 'failed' || prior.status === 'canceled') continue
+		if (prior.status !== 'succeeded' || ++settled > 1)
+			throw new Error('Check prior credit refund in Stripe.')
 	}
+	if (settled) return null
 	const refunded = refunds.reduce(
 		(sum, r) =>
 			sum + (['failed', 'canceled'].includes(r.status ?? '') ? 0 : r.amount),
@@ -143,7 +143,11 @@ async function planCredit(env: Env, credit: Credit, orgId: string) {
 	)
 	if (amount > payment.amount_received - refunded)
 		throw new Error('Credit payment already partially refunded.')
-	return { key, amount, intent, pending: credit.pending }
+	// Only a confirmed terminal failure can advance the Stripe attempt key.
+	const idempotencyKey = attempts.length
+		? `${key}:retry:${attempts.length}`
+		: key
+	return { key, idempotencyKey, amount, intent, pending: credit.pending }
 }
 
 async function migrateWallet(
@@ -171,9 +175,10 @@ async function migrateWallet(
 			.all<LedgerRow & { created_at: string }>()
 		rows.push(...page.results)
 		const last = page.results.at(-1)
-		if (!last || page.results.length < 500) break
+		if (!last) break
 		created = last.created_at
 		after = last.id
+		if (page.results.length < 500) break
 	}
 	const balance = wallet?.balance_micro_usd ?? 0
 	const { house, paid } = allocateCredits(rows, balance)
@@ -186,7 +191,10 @@ async function migrateWallet(
 	if (new Set(refunds.map((r) => r.intent)).size !== refunds.length)
 		throw new Error('Duplicate payment intent.')
 	if (execute && wallet && (balance !== 0 || wallet.auto_refill_enabled)) {
-		const stamp = now.toISOString()
+		const stamp = new Date(
+			Math.max(now.getTime(), created ? Date.parse(created) + 1 : 0),
+		).toISOString()
+		if (stamp <= created) throw new Error('Unexpected ledger timestamp.')
 		// Reserve refunds and close the wallet atomically before calling Stripe.
 		// Every insert depends on the preceding statement winning the CAS.
 		const batch = [
@@ -221,7 +229,7 @@ async function migrateWallet(
 			const result = await createPaymentIntentRefund(env, {
 				paymentIntentId: refund.intent,
 				amountMinor: refund.amount,
-				idempotencyKey: refund.key,
+				idempotencyKey: refund.idempotencyKey,
 				metadata: { [marker]: refund.key },
 			})
 			if (result.status !== 'succeeded' || result.amount !== refund.amount)
@@ -295,12 +303,14 @@ async function subscriptionRefund(
 				...input,
 				maxCreditMinor: maxRefundMinor,
 			})
+	if (result.outcome === 'nothing_to_refund') return 0
 	if (result.outcome !== 'issued' && result.outcome !== 'previewed')
 		throw new Error('Cannot fit subscription refund. Review invoice.')
 	return result.total
 }
 
 type MigrationRow = {
+	blocker?: string
 	orgId: string | null
 	customer: string | null
 	subscription: string | null
@@ -335,15 +345,11 @@ export async function freePlanMigrationPage(
 	if (input.phase === 'subscriptions') {
 		const page = await subscriptionMigrationPage(env, input.after)
 		for (const sub of page.data) {
-			if (
-				!['active', 'trialing'].includes(sub.status) ||
-				!Object.keys(sub.metadata ?? {}).some((k) => k.startsWith('kody_'))
-			)
+			const inScope =
+				['active', 'trialing'].includes(sub.status) &&
+				Object.keys(sub.metadata ?? {}).some((k) => k.startsWith('kody_'))
+			if (!inScope && !selectKodyPlanRetainingSubscriptions(env, [sub]).length)
 				continue
-			if (!sub.customer || (execute && !isKodySubscription(env, sub)))
-				throw new Error(
-					'Ambiguous subscription ownership. Review Stripe metadata.',
-				)
 			const org = await db
 				.prepare(
 					'SELECT id FROM orgs WHERE stripe_customer_id = ? AND deleted_at IS NULL',
@@ -351,16 +357,22 @@ export async function freePlanMigrationPage(
 				.bind(sub.customer)
 				.first<{ id: string }>()
 			const owner = resolveOrgIdFromStripeMetadata(sub.metadata)
-			if (execute && (!org || (owner && owner !== org.id)))
-				throw new Error('Unlinked subscription. Reconcile before cancellation.')
-			const subscriptionRefundCents = await subscriptionRefund(
-				env,
-				sub,
-				now,
-				execute,
-			)
+			const blocker = !inScope
+				? 'Plan-retaining subscription outside migration scope.'
+				: !sub.customer ||
+					  !isKodySubscription(env, sub) ||
+					  !org ||
+					  (owner && owner !== org.id)
+					? 'Unlinked or ambiguous subscription.'
+					: undefined
+			if (execute && blocker)
+				throw new Error(`${blocker} Reconcile before cancellation.`)
+			const subscriptionRefundCents = blocker
+				? 0
+				: await subscriptionRefund(env, sub, now, execute)
 			if (execute) await cancelSubscription(env, sub.id)
 			rows.push({
+				blocker,
 				orgId: org?.id ?? null,
 				customer: sub.customer,
 				subscription: sub.id,
