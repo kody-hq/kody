@@ -704,7 +704,10 @@ const commandHelpTree: Array<CommandHelpNode> = [
 						'--build local',
 						'Also run the publish build on this machine (no upload, no experiment needed)',
 					],
-					['--offline', 'Skip the server publish checks'],
+					[
+						'--offline',
+						'Skip the server publish checks. With --build local, installing dependencies may still require access to the npm registry.',
+					],
 					['--debug', 'Print the publish checks call to stderr'],
 					jsonFlag,
 				],
