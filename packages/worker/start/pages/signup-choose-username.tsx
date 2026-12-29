@@ -32,6 +32,7 @@ import {
 	formMessageCss,
 	renderLoginVisualPanel,
 	renderMobileBrand,
+	SignupConsent,
 } from './login-sections.tsx'
 export function SignupChooseUsernamePage(props: {
 	csrf: string
@@ -303,6 +304,7 @@ export function SignupChooseUsernamePage(props: {
 								Creating account…
 							</span>
 						</Button>
+						<SignupConsent />
 					</form>
 
 					<footer

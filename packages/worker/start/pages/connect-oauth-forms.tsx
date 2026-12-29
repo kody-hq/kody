@@ -242,6 +242,8 @@ export function renderConnectStep(input: {
 	connectLabel?: string
 }) {
 	const displayName = connectOauthDisplayName(input.config)
+	const builtIn =
+		Boolean(input.config.platformAppSlug) && !input.config.pinnedAppSlug
 	return (
 		<section css={cardCss}>
 			{renderReplaceConfirmation({
@@ -253,7 +255,8 @@ export function renderConnectStep(input: {
 			})}
 			<p css={{ margin: 0, color: colors.text }}>
 				Agents and code you run or install can act as you on {displayName} with
-				the permissions you grant. See Kody’s{' '}
+				the permissions you grant.{' '}
+				{builtIn ? 'By continuing, you agree to Kody’s' : 'See Kody’s'}{' '}
 				<TextLink
 					tone="prose"
 					href="/terms"
@@ -262,7 +265,7 @@ export function renderConnectStep(input: {
 				>
 					Terms
 				</TextLink>{' '}
-				and{' '}
+				{builtIn ? 'and acknowledge its' : 'and'}{' '}
 				<TextLink
 					tone="prose"
 					href="/privacy"
@@ -273,9 +276,7 @@ export function renderConnectStep(input: {
 				</TextLink>
 				.
 			</p>
-			{input.config.platformAppSlug &&
-			!input.config.pinnedAppSlug &&
-			input.config.flow !== 'device' ? (
+			{builtIn && input.config.flow !== 'device' ? (
 				<p css={descriptionCss}>
 					Kody saves your connection automatically when you return after
 					approval. To cancel, decline access at {displayName}.

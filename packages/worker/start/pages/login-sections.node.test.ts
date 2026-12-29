@@ -2,6 +2,32 @@ import { createElement } from 'react'
 import { expect, test, vi } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { AuthForm } from './login-sections.tsx'
+import { SignupChooseUsernamePage } from './signup-choose-username.tsx'
+
+function expectSignupConsent(html: string) {
+	const form = html.match(/<form\b.*?<\/form>/s)?.[0]
+	expect(form).toContain('By creating an account you agree to the')
+	expect(form).toMatch(/<a\b[^>]*href="\/terms"[^>]*>Terms of Service<\/a>/)
+	expect(form).toContain('and acknowledge the')
+	expect(form).toMatch(/<a\b[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/)
+}
+
+test('social signup shows the linked account notice in the username form', async () => {
+	const html = await renderStartPage(
+		createElement(SignupChooseUsernamePage, {
+			csrf: 'test',
+			suggestedUsername: 'new-user',
+			email: 'new-user@example.com',
+			provider: 'example',
+			providerUsername: null,
+			displayName: null,
+			redirectTo: null,
+		}),
+		'/signup/choose-username',
+	)
+	expect(html).toContain('name="username"')
+	expectSignupConsent(html)
+})
 
 test.each(['loading', 'pending', 'error', 'ready', 'slow'] as const)(
 	'protected password sign-in waits for verification: %s',
@@ -47,7 +73,7 @@ test.each(['loading', 'pending', 'error', 'ready', 'slow'] as const)(
 )
 
 test.each([true, false])(
-	'newsletter signup checkbox is optional, styled and unchecked: signup=%s',
+	'only signup shows the account notice and optional newsletter checkbox: signup=%s',
 	async (isSignup) => {
 		const html = await renderStartPage(
 			createElement(AuthForm, {
@@ -74,6 +100,7 @@ test.each([true, false])(
 			/<input[^>]*name="marketingEmailOptIn"[^>]*>/,
 		)?.[0]
 		if (isSignup) {
+			expectSignupConsent(html)
 			expect(checkbox).toContain('type="checkbox"')
 			expect(checkbox).not.toContain('checked')
 			expect(checkbox).not.toContain('required')
@@ -81,6 +108,7 @@ test.each([true, false])(
 				'Send me Kody marketing emails, like What&#x27;s New in Kody',
 			)
 		} else {
+			expect(html).not.toContain('By creating an account')
 			expect(checkbox).toBeUndefined()
 		}
 	},
