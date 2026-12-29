@@ -5,7 +5,7 @@ import { buildWithAgentPrompt } from '#universal/build-with-agent.ts'
 import { publicOgPages } from '#universal/og-pages.ts'
 import { solutionGroups } from '#universal/solutions.ts'
 import { getStartRequestEnv } from './request-env.ts'
-import { promptInstructions, type Solution } from '../pages/for/content.ts'
+import { solutionStarterPrompt, type Solution } from '../pages/for/content.ts'
 
 type Input = {
 	request: Request
@@ -126,9 +126,16 @@ export async function audienceMarkdown({
 			'',
 			'These examples describe software you can build. Check which connections and permissions are available before using live data.',
 			'',
-			...starterPrompt(
-				[close.prompt, ...promptInstructions(close)].join('\n\n'),
-			),
+			...starterPrompt(solutionStarterPrompt(close, audience.slug)),
+			'## Starter details',
+			'',
+			close.requirements,
+			'',
+			close.testCase,
+			'',
+			...(close.onboardingHref
+				? [`[Get started with Kody](${origin}${close.onboardingHref})`, '']
+				: []),
 			'## Software comparison',
 			'',
 			...ledger.rows.map((row) => `- **${row.name}** ${row.price ?? row.job}`),

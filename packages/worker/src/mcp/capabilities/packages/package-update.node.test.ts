@@ -471,7 +471,7 @@ test('packageUpdate internet_visible on an unaudited version tells the agent to 
 	expect(
 		(result as { security_audit: { audit_prompt: string } }).security_audit
 			.audit_prompt,
-	).toContain('published_commit: "commit-1"')
+	).toContain('published_commit: commit-1')
 })
 
 test('packageUpdate internet_visible leaves the pending request for the owner when self-publish fails', async () => {

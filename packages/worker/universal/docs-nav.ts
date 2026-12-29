@@ -80,6 +80,19 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 		],
 	},
 	{
+		id: 'agent-wiki',
+		label: 'Agent wiki',
+		description: 'Playbooks for the short prompts you copy into your agent.',
+		items: [
+			{ slug: 'agent-wiki', label: 'Agent wiki index' },
+			{ slug: 'agent-wiki-chat', label: 'Set up a Chat bot' },
+			{ slug: 'agent-wiki-build', label: 'Build with your agent' },
+			{ slug: 'agent-wiki-repository', label: 'Start work in a repository' },
+			{ slug: 'agent-wiki-package-audit', label: 'Audit a published package' },
+			{ slug: 'agent-wiki-solutions', label: 'Build from a solution starter' },
+		],
+	},
+	{
 		id: 'concepts',
 		label: 'Concepts',
 		description:

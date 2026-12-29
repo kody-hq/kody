@@ -1,4 +1,4 @@
-# 0111: One Free plan, with new purchases closed
+# 0112: One Free plan, with new purchases closed
 
 - **Status:** accepted
 - **Date:** 2026-12-28
