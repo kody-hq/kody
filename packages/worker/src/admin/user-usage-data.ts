@@ -41,6 +41,7 @@ export const adminUsageMetrics = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 ] as const satisfies ReadonlyArray<AdminUsageMetric>
 
 /**
