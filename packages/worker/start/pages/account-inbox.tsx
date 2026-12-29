@@ -104,7 +104,7 @@ export function AccountInboxPage({
 						</SiteLink>
 					</h2>
 					{workspace.incomplete ? (
-						<AccountManagementMessage tone="error">
+						<AccountManagementMessage tone="error" inline>
 							Some of this workspace could not load. Open its Waiting page to
 							see everything.
 						</AccountManagementMessage>
