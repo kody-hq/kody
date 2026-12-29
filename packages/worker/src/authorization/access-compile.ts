@@ -12,9 +12,14 @@ import {
 	chunkArray,
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
-import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import {
+	grantPresets,
+	type GrantPreset,
+	permissionsForGrantPreset,
+} from '@kody-internal/shared/grant-presets.ts'
 import {
 	chatCreationPermissions,
+	chatRoomPermissions,
 	isOrgPermission,
 	readStoredOrgPermissions,
 	orgPermissions,
@@ -341,46 +346,74 @@ const allMembersContextPermissions = permissionsForGrantPreset(
 	'use',
 )
 
+function sectionPermissions(rule: string) {
+	const { access } = JSON.parse(rule) as {
+		access: GrantPreset | Array<string>
+	}
+	if (Array.isArray(access))
+		return chatRoomPermissions.filter((permission) =>
+			access.includes(permission),
+		)
+	return grantPresets.includes(access)
+		? permissionsForGrantPreset('chat', access)
+		: []
+}
+
 /**
- * Use on every execution context shared with all members of the org (the
- * `all_members` flag on the owning org's context or on its attachment). The
- * flag stands in for an `org`-subject grant, which access-writes refuses on
- * execution_context, so a Member holds `execution_context:read` and
- * `:execute` on those contexts like any other Use share. Only live members:
- * callers skip it for outside collaborators.
+ * Load grants implied by membership in one read across all the caller's orgs.
+ * Execution contexts shared with all members confer Use. Synced chat rooms
+ * inherit matching section rules without creating or replacing direct grants.
+ * The normal resource, profile and credential checks still apply.
  */
-async function loadAllMembersContextGrantRows(
+async function loadMemberGrantRows(
 	db: D1Database,
 	orgIds: ReadonlyArray<string>,
+	userId: string,
 ): Promise<Map<string, Array<GrantRow>>> {
 	const rowsByOrg = new Map<string, Array<GrantRow>>()
+	if (!orgIds.length) return rowsByOrg
 	try {
-		for (const chunk of chunkArray(
-			orgIds,
-			Math.floor(maxD1BoundParameters / 2),
-		)) {
-			const placeholders = chunk.map(() => '?').join(', ')
-			const result = await retryAuthorizationRead(() =>
-				db
-					.prepare(
-						`SELECT org_id, id AS context_id FROM execution_contexts
-					 WHERE org_id IN (${placeholders}) AND all_members = 1
-					 UNION
-					 SELECT org_id, context_id FROM execution_context_org_attachments
-					 WHERE org_id IN (${placeholders}) AND all_members = 1`,
+		const result = await retryAuthorizationRead(() =>
+			db
+				.prepare(
+					`WITH memberships AS (
+						SELECT org_id, role FROM org_memberships
+						WHERE org_id IN (SELECT value FROM json_each(?1))
+						  AND user_id = ?2 AND deleted_at IS NULL
 					)
-					.bind(...chunk, ...chunk)
-					.all<{ org_id: string; context_id: string }>(),
-			)
-			for (const row of result.results ?? []) {
-				for (const permission of allMembersContextPermissions) {
-					pushRow(rowsByOrg, row.org_id, {
-						resource_type: 'execution_context',
-						resource_id: row.context_id,
-						permission,
-						expires_at: null,
-					})
-				}
+					SELECT org_id, id AS resource_id, NULL AS rule FROM execution_contexts
+					WHERE org_id IN (SELECT org_id FROM memberships) AND all_members = 1
+					UNION
+					SELECT org_id, context_id, NULL FROM execution_context_org_attachments
+					WHERE org_id IN (SELECT org_id FROM memberships) AND all_members = 1
+					UNION ALL
+					SELECT s.org_id, room.id, rule.value
+					FROM chat_sections s
+					JOIN chat_rooms room ON room.org_id = s.org_id AND room.section_id = s.id
+					JOIN json_each(s.defaults_json) rule
+					WHERE s.org_id IN (SELECT org_id FROM memberships WHERE role IN ('member', 'billing'))
+					  AND room.kind = 'room' AND room.deleted_at IS NULL AND room.inherit_permissions = 1
+					  AND (json_type(rule.value, '$.teamId') = 'null' OR EXISTS (
+					    SELECT 1 FROM team_members tm JOIN teams t ON t.id = tm.team_id
+					    WHERE tm.user_id = ?2 AND t.org_id = s.org_id AND t.id = json_extract(rule.value, '$.teamId')
+					      AND t.deleted_at IS NULL AND tm.deleted_at IS NULL
+					  ))`,
+				)
+				.bind(JSON.stringify(orgIds), userId)
+				.all<{ org_id: string; resource_id: string; rule: string | null }>(),
+		)
+		for (const row of result.results ?? []) {
+			const permissions =
+				row.rule === null
+					? allMembersContextPermissions
+					: sectionPermissions(row.rule)
+			for (const permission of permissions) {
+				pushRow(rowsByOrg, row.org_id, {
+					resource_type: row.rule === null ? 'execution_context' : 'chat',
+					resource_id: row.resource_id,
+					permission,
+					expires_at: null,
+				})
 			}
 		}
 	} catch (error) {
@@ -821,11 +854,12 @@ async function compileUncached(
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
 
-	const [liveGrantRows, allMembersRows] = await Promise.all([
+	const [liveGrantRows, memberRows] = await Promise.all([
 		loadLiveGrantRows(db, misses, userId, now),
-		loadAllMembersContextGrantRows(
+		loadMemberGrantRows(
 			db,
 			misses.filter((orgId) => roles.get(orgId as OwnerId)),
+			userId,
 		),
 	])
 	const compiled = misses.map((orgId) =>
@@ -835,7 +869,7 @@ async function compileUncached(
 			role: roles.get(orgId as OwnerId) ?? null,
 			grantRows: [
 				...(liveGrantRows.get(orgId) ?? []),
-				...(allMembersRows.get(orgId) ?? []),
+				...(memberRows.get(orgId) ?? []),
 			],
 			memberCreation: orgRows.get(orgId)?.memberCreation,
 		}),
