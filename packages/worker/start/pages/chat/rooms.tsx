@@ -16,6 +16,7 @@ import { Input } from '../../components/input.tsx'
 import { Inline, Stack, stackCss } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { workspaceBadgeLimit } from '#universal/chat-order.ts'
 import { listChat } from '#start/server/chat'
@@ -493,6 +494,8 @@ export function ConversationList({
 										) : null}
 									</>
 								)
+								const canEdit =
+									!direct && room.canManage && !external && !arranging
 								const rowStyle = {
 									fontWeight: room.unreadCount || selected ? 650 : 450,
 									color: room.unreadCount ? colors.text : colors.textMuted,
@@ -502,7 +505,7 @@ export function ConversationList({
 									paddingInline: spacing.sm,
 									gap: spacing.sm,
 									'&[aria-current=page]': {
-										background: colors.primarySoft,
+										background: canEdit ? 'transparent' : colors.primarySoft,
 										color: colors.primaryText,
 									},
 								}
@@ -535,7 +538,6 @@ export function ConversationList({
 									</Button>
 								)
 								if (direct) return row
-								const canEdit = room.canManage && !external && !arranging
 								const arrows = arranging && group.length > 1
 								return (
 									<div
@@ -548,13 +550,10 @@ export function ConversationList({
 											gridTemplateColumns: 'minmax(0,1fr) auto',
 											alignItems: 'center',
 											position: 'relative',
-											...(selected && !arrows
+											...(selected && canEdit
 												? {
 														background: colors.primarySoft,
-														borderRadius: 'var(--button-radius, 6px)',
-														'& [aria-current=page]': {
-															background: 'transparent',
-														},
+														...getControlCornerCss(),
 													}
 												: {}),
 											'@media (hover:hover) and (pointer:fine) and (min-width: 44rem)':
