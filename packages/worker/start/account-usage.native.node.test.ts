@@ -231,7 +231,7 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 	)
 	expect(text).toContain('Activity this month')
 	expect(text).toContain('Code executions')
-	expect(text).toContain('Free is limited by daily and weekly execute caps')
+	expect(text).toContain('Free up to $5 a month, then credits')
 	expect(text).toContain('Behind the scenes')
 	expect(text).toContain('517 unique worker-days this month')
 	expect(text).toContain('Informational · never charged on Free')

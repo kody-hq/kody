@@ -1,4 +1,5 @@
 /** Loader names only. Type imports do not pull server functions into the client. */
+import type * as org_credits from '#start/server/org-credits'
 import type * as account_collections from '#start/server/account-collections'
 import type * as account_page from '#start/server/account-page'
 import type * as account_security from '#start/server/account-security'
@@ -45,6 +46,7 @@ import type * as credentials from '#start/server/credentials'
 import type * as connection_usage from '#start/server/connection-usage'
 
 export type PageResource =
+	| keyof typeof org_credits
 	| keyof typeof connection_usage
 	| keyof typeof credentials
 	| keyof typeof account_collections

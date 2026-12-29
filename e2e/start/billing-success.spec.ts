@@ -42,3 +42,67 @@ test('existing subscribers can return from the portal but cannot buy credits', a
 		page.getByRole('button', { name: '$10', exact: true }),
 	).toHaveCount(0)
 })
+
+test('a usage organization buys prepaid credits with the simulator and authorizes refill separately', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.skip(
+		Boolean(process.env.PLAYWRIGHT_BASE_URL),
+		'Requires the isolated E2E Stripe simulator',
+	)
+	const id = randomUUID().slice(0, 8)
+	const user = await seedE2eUser({
+		email: `prepaid-${id}@example.com`,
+		username: `prepaid-${id}`,
+	})
+	await login({ ...user, mode: 'login' })
+	const root = `/@${user.username}/-/`
+	const credits = root + 'credits'
+	for (const area of ['billing', 'usage']) {
+		await page.goto(root + area)
+		await waitForClientHydration(page)
+		await expect(
+			page.getByRole('link', {
+				name: 'Buy prepaid credits or manage auto-refill',
+				exact: true,
+			}),
+		).toHaveAttribute('href', credits)
+		await expect(
+			page.getByRole('button', { name: /subscribe|switch to pro/i }),
+		).toHaveCount(0)
+	}
+	await page
+		.getByRole('link', {
+			name: 'Buy prepaid credits or manage auto-refill',
+			exact: true,
+		})
+		.click()
+	await expect(page).toHaveURL(new RegExp(credits + '$'))
+	const consent = page.getByRole('checkbox', {
+		name: /Authorize automatic charges/,
+	})
+	const save = page.getByRole('button', { name: 'Save auto-refill' })
+	await expect(consent).toBeDisabled()
+	await page.getByRole('button', { name: 'Continue to Stripe' }).click()
+	await page.getByRole('button', { name: 'Complete test payment' }).click()
+	await expect(page).toHaveURL(new RegExp(credits + '$'))
+	await waitForClientHydration(page)
+	await expect(page.locator('[data-org-credits-balance]')).toHaveText('$25.00')
+	await expect(consent).not.toBeChecked()
+	await expect(save).toBeDisabled()
+	await consent.check()
+	await save.click()
+	await expect(
+		page.getByText('Auto-refill is on.', { exact: true }),
+	).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(consent).toBeChecked()
+	await consent.uncheck()
+	await save.click()
+	await expect(
+		page.getByText('Auto-refill is off.', { exact: true }),
+	).toBeVisible()
+})

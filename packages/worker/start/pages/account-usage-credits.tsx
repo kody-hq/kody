@@ -96,6 +96,7 @@ type AccountUsageCreditsSectionProps = {
 	/** Organization this usage page is showing (checkout + top-up target). */
 	orgSlug: string
 	/** No Stripe subscription yet, so Switch to Pro takes a promo code. */
+	usageBilling?: boolean
 	newSubscription?: boolean
 	giftTrialCheckout?: GiftTrialCheckout
 	/** Page-load outcome for credits (top-up added, top-up failed). */
@@ -186,7 +187,7 @@ export function AccountUsageCreditsSection(
 				data: { orgSlug: props.orgSlug, amountCents: amount.cents },
 			})
 			if (!isCurrent()) return
-			window.location.assign(result.url)
+			if (result.url) window.location.assign(result.url)
 			return
 		} catch (error) {
 			if (!isCurrent()) return
@@ -819,6 +820,18 @@ export function AccountUsageCreditsSection(
 		if (JSON.stringify(draft) === JSON.stringify(previousDraft))
 			applyCredits(credits)
 		else setAppliedCredits(credits)
+	}
+	if (props.usageBilling) {
+		return (
+			<AccountManagementPanel
+				id={creditsSectionId}
+				title="Credits"
+				description="Each organization gets $5 of tracked usage per UTC month. Unused allowance expires. Add prepaid credits to keep going after the allowance runs out."
+			>
+				{renderMessage()}
+				{renderLedgerLink('Buy prepaid credits or manage auto-refill')}
+			</AccountManagementPanel>
+		)
 	}
 	if (!credits.eligible) return renderIneligible(credits)
 	return draft ? renderWallet(credits, draft) : null

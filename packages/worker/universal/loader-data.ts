@@ -1,3 +1,4 @@
+import type { UsagePaymentControls } from './usage-refill.ts'
 import type {
 	SessionAnalyticsSettingsView,
 	SessionAnalyticsState,
@@ -3883,6 +3884,7 @@ export type OrgCreditsBudgets = {
 }
 
 export type OrgCreditsLoaderData = {
+	usageControls?: UsagePaymentControls
 	ok: true
 	org: { slug: string; displayName: string | null; personal: boolean }
 	/** `billing` sees balance and ledger; `member` sees only their budget. */

@@ -1,3 +1,4 @@
+import { runUsageAutoRefill } from './usage-payments.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import { decideCreditAutoRefill } from '#universal/credits.ts'
@@ -32,6 +33,7 @@ const creditAutoRefillMetadataKey = 'kody_credit_auto_refill'
 export type CreditAutoRefillOutcome =
 	| 'charged'
 	| 'skipped'
+	| 'pending'
 	| 'cap_reached'
 	| 'failed'
 
@@ -216,17 +218,28 @@ async function createAutoRefillPaymentIntent(input: {
 
 /**
  * Charge one auto-refill when the wallet is at or under its threshold.
- * Callers only invoke this for wallet-eligible Pro accounts. The Stripe
+ * Usage billing uses the reserved, consent-bound refill. For Pro, the Stripe
  * idempotency key is per (user, month, refill number), so a retried lane
  * cannot charge the same refill twice.
  */
-export async function runCreditAutoRefill(input: {
-	env: Env
-	userId: string
-	email: string
-	stripeCustomerId: string | null
-	now: Date
-}): Promise<CreditAutoRefillOutcome> {
+export async function runCreditAutoRefill(
+	input:
+		| {
+				env: Env
+				userId: string
+				now: Date
+				usage: true
+		  }
+		| {
+				usage?: false
+				env: Env
+				userId: string
+				email: string
+				stripeCustomerId: string | null
+				now: Date
+		  },
+): Promise<CreditAutoRefillOutcome> {
+	if (input.usage) return runUsageAutoRefill(input)
 	const customerId = input.stripeCustomerId?.trim() || null
 	if (arePaidPurchasesClosed() && !customerId) return 'skipped'
 	const db = input.env.APP_DB

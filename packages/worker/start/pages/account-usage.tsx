@@ -7,6 +7,7 @@ import {
 	whereItWentSectionId,
 	orgBillingPath,
 	orgUsageCreditsPath,
+	orgCreditsPath,
 } from '#universal/org-pages.ts'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
@@ -379,17 +380,22 @@ export function AccountUsagePage({
 }) {
 	const usage = payload
 	const billingPath = orgBillingPath(orgSlug)
-	const accountCreditsPath = orgUsageCreditsPath(orgSlug)
+	const usageBilling = usage?.plan === 'free' && usage.stripePlan === null
+	const accountCreditsPath = usageBilling
+		? orgCreditsPath(orgSlug)
+		: orgUsageCreditsPath(orgSlug)
 
 	const { actorKey } = useMatchedPageScope()
-	const warningAction = usage
-		? creditsActionForWallet(
-				usage.computeOverage.creditWallet,
-				usage.plan,
-				usage.canBuyCredits,
-				accountCreditsPath,
-			)
-		: null
+	const warningAction = usageBilling
+		? { label: 'Add credits' as const, href: accountCreditsPath }
+		: usage
+			? creditsActionForWallet(
+					usage.computeOverage.creditWallet,
+					usage.plan,
+					usage.canBuyCredits,
+					accountCreditsPath,
+				)
+			: null
 
 	const itemId = new URL(currentHref, 'https://kody.local').searchParams.get(
 		'usageItem',
@@ -451,7 +457,11 @@ export function AccountUsagePage({
 								}}
 							>
 								<TextLink href={billingPath}>Manage billing</TextLink>
-								{usage.computeOverage.creditWallet !== 'none' ? (
+								{usageBilling ? (
+									<TextLink href={accountCreditsPath}>
+										Buy prepaid credits
+									</TextLink>
+								) : usage.computeOverage.creditWallet !== 'none' ? (
 									<TextLink href={accountCreditsPath}>Manage credits</TextLink>
 								) : null}
 							</span>
@@ -491,7 +501,7 @@ export function AccountUsagePage({
 						{renderActivityStrip(usage.activity, {
 							note:
 								usage.plan === 'free'
-									? 'Free is limited by daily and weekly execute caps, listed under Daily rates.'
+									? 'Free up to $5 a month, then credits. Usage stops when credits run out. Contact us about Enterprise for higher safety caps.'
 									: undefined,
 						})}
 					</AccountManagementPanel>
@@ -528,6 +538,7 @@ export function AccountUsagePage({
 							key={orgSlug}
 							orgSlug={orgSlug}
 							credits={usage.credits}
+							usageBilling={usageBilling}
 							newSubscription={usage.stripePlan === null}
 							giftTrialCheckout={usage.giftTrialCheckout}
 							notice={usage.notice}

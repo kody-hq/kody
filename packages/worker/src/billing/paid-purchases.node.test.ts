@@ -103,7 +103,7 @@ test('plan moves are blocked once purchases are closed', async () => {
 	).toMatchObject({ ok: false, reason: 'purchases_closed' })
 })
 
-test('nobody can buy credits once purchases are closed', () => {
+test('legacy subscription purchases still require switching to usage billing', () => {
 	const input = {
 		row: {
 			plan: 'pro',
@@ -143,7 +143,7 @@ test('Free carries the purchasable Pro limits and nothing upgrades', () => {
 	expect(MAX_FREE_ORGS_PER_USER).toBe(Number.MAX_SAFE_INTEGER)
 })
 
-test('no Stripe call that starts a new charge leaves Kody', async () => {
+test('production blocks subscriptions and unreserved credit payments', async () => {
 	const closed = { message: paidPurchasesClosedMessage, status: 409 }
 	await expect(
 		createCheckoutSession(untouched, {

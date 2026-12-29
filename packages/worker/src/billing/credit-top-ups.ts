@@ -1,3 +1,10 @@
+import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import {
+	failUsagePayment,
+	liveUsageOrgSql,
+	usagePaymentMetadataKey,
+	type UsagePayment,
+} from './usage-payments.ts'
 import {
 	createBillingLinkReference,
 	isBillingConfigured,
@@ -6,6 +13,7 @@ import { applyCreditPayment, type CreditTopUpResult } from './credit-wallet.ts'
 import {
 	createCreditTopUpCheckoutSession,
 	getCreditTopUpCheckoutSession,
+	expireCheckoutSession,
 } from './stripe-client.ts'
 import {
 	buildOrgBillingMetadata,
@@ -42,6 +50,130 @@ export function creditTopUpSuccessUrl(creditsUrl: string): string {
 	url.hash = ''
 	url.searchParams.set('topup', 'success')
 	return `${url.toString()}&session_id={CHECKOUT_SESSION_ID}`
+}
+
+export async function startUsageCheckout(input: {
+	env: Env
+	orgId: string
+	amountCents: number
+	checkoutVersion: number
+	creditsUrl: string
+	now: Date
+	cancel?: boolean
+}) {
+	const { env, orgId, amountCents, checkoutVersion, now } = input
+	const db = env.APP_DB
+	const stamp = now.toISOString()
+	const id = crypto.randomUUID()
+	if (!input.cancel) {
+		await db.batch([
+			db
+				.prepare(`INSERT OR IGNORE INTO credit_wallets (user_id,created_at,updated_at)
+				SELECT o.id,?,? FROM orgs o WHERE o.id=? AND ${liveUsageOrgSql}`)
+				.bind(stamp, stamp, orgId, stamp, stamp),
+			db
+				.prepare(`INSERT OR IGNORE INTO usage_credit_payments
+				(id,org_id,kind,amount_cents,month,customer_id,return_url,checkout_version,created_at)
+				SELECT ?,o.id,'top_up',?,?,o.stripe_customer_id,?,w.usage_checkout_version,?
+				FROM orgs o JOIN credit_wallets w ON w.user_id=o.id
+				WHERE o.id=? AND w.usage_checkout_version=? AND ${liveUsageOrgSql}`)
+				.bind(
+					id,
+					amountCents,
+					utcMonthKey(now),
+					input.creditsUrl,
+					stamp,
+					orgId,
+					checkoutVersion,
+					stamp,
+					stamp,
+				),
+		])
+	}
+	// Tabs and retransmissions share the version from the page. The paid or
+	// expired attempt consumes it permanently, even if its response was lost.
+	const payment = await db
+		.prepare(`SELECT p.* FROM usage_credit_payments p JOIN orgs o ON o.id=p.org_id
+		WHERE p.org_id=? AND p.checkout_version=? AND p.kind='top_up' AND p.status='pending'
+		AND p.customer_id IS o.stripe_customer_id AND ${liveUsageOrgSql}`)
+		.bind(orgId, checkoutVersion, stamp, stamp)
+		.first<UsagePayment>()
+	if (!payment?.return_url || payment.amount_cents !== amountCents)
+		throw new Error('Checkout changed. Refresh credits before continuing.')
+	const reference = payment.stripe_reference
+	if (reference) {
+		const session = await getCreditTopUpCheckoutSession(env, reference)
+		if (session.payment_status === 'paid') {
+			await applyCreditTopUpFromCheckoutSession({
+				env,
+				sessionId: reference,
+				expectedOrgId: orgId,
+				now,
+			})
+			return { url: null }
+		}
+		if (
+			session.status === 'expired' ||
+			(session.status === 'open' && input.cancel)
+		) {
+			if (session.status === 'open') await expireCheckoutSession(env, reference)
+			await failUsagePayment(db, payment, now)
+			return { url: null }
+		}
+		if (session.status === 'open' && session.url) return { url: session.url }
+		throw new Error('Checkout is processing. Check your balance shortly.')
+	}
+	// A second request while the creator is publishing should wait. Once
+	// that request could have timed out, recover using the original key.
+	if (
+		id !== payment.id &&
+		now.getTime() - Date.parse(payment.created_at) < 30_000
+	) {
+		throw new Error('Checkout is starting. Refresh credits in a moment.')
+	}
+	// Stripe keeps idempotency keys for at least 24 hours. Never repeat an
+	// ambiguous create beyond that window. The webhook can still finish it.
+	if (
+		input.cancel ||
+		now.getTime() - Date.parse(payment.created_at) >= 23 * 60 * 60 * 1000
+	)
+		throw new Error(
+			'Unable to confirm this checkout. Check your balance or contact support.',
+		)
+	const session = await createCreditTopUpCheckoutSession(env, {
+		usagePaymentId: payment.id,
+		customerId: payment.customer_id,
+		amountCents: payment.amount_cents,
+		clientReferenceId: await createBillingLinkReference(env, orgId),
+		successUrl: creditTopUpSuccessUrl(payment.return_url),
+		cancelUrl: payment.return_url.replace('/usage#credits', '/credits'),
+		metadata: {
+			[creditTopUpMetadataKey]: '1',
+			[usagePaymentMetadataKey]: payment.id,
+			...buildOrgBillingMetadata(orgId),
+		},
+	})
+	const published = await db
+		.prepare(`UPDATE usage_credit_payments SET stripe_reference=?
+		WHERE id=? AND status='pending' AND (stripe_reference IS NULL OR stripe_reference=?)`)
+		.bind(session.id, payment.id, session.id)
+		.run()
+	if (published.meta.changes !== 1) return { url: null }
+	return { url: session.url }
+}
+
+export async function expireUsageCheckout(
+	env: Env,
+	id: string,
+	sessionId: string,
+	now: Date,
+) {
+	const payment =
+		await env.APP_DB.prepare(`SELECT * FROM usage_credit_payments WHERE id=? AND kind='top_up'
+		AND status='pending' AND (stripe_reference IS NULL OR stripe_reference=?)`)
+			.bind(id, sessionId)
+			.first<UsagePayment>()
+	if (payment) await failUsagePayment(env.APP_DB, payment, now)
 }
 
 export async function startCreditTopUpCheckout(input: {
@@ -110,7 +242,7 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 	/** Org the signed-in caller is completing for; the session must credit it. */
 	expectedOrgId?: string
 	now: Date
-}): Promise<CreditTopUpResult & { orgId: string }> {
+}): Promise<CreditTopUpResult & { orgId: string; usage?: boolean }> {
 	if (!isBillingConfigured(input.env)) {
 		throw new CreditTopUpError(
 			'billing_not_configured',
@@ -174,7 +306,37 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 			'This top-up does not belong to your account.',
 		)
 	}
+	const id = session.metadata?.[usagePaymentMetadataKey]
+	let usagePayment
+	if (id) {
+		const reservation = await input.env.APP_DB.prepare(
+			`SELECT * FROM usage_credit_payments WHERE id=? AND org_id=? AND kind='top_up'`,
+		)
+			.bind(id, orgId)
+			.first<UsagePayment>()
+		if (
+			!reservation ||
+			!session.customer ||
+			reservation.status === 'failed' ||
+			reservation.amount_cents !== amountCents ||
+			(reservation.customer_id &&
+				reservation.customer_id !== session.customer) ||
+			(reservation.stripe_reference &&
+				reservation.stripe_reference !== session.id)
+		) {
+			throw new CreditTopUpError(
+				'client_reference_mismatch',
+				'Checkout does not match this purchase.',
+			)
+		}
+		usagePayment = {
+			id,
+			customerId: session.customer,
+			month: reservation.month,
+		}
+	}
 	const result = await applyCreditPayment({
+		usagePayment,
 		db: input.env.APP_DB,
 		env: input.env,
 		userId: orgId,
@@ -184,5 +346,5 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 		paymentMethodId: session.payment_intent?.payment_method ?? null,
 		now: input.now,
 	})
-	return { ...result, orgId }
+	return { ...result, orgId, ...(id ? { usage: true } : {}) }
 }
