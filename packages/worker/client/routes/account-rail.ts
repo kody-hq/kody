@@ -1,4 +1,4 @@
-import { adminInsightsUrl } from '#universal/admin-insights-url.ts'
+import { adminInsightsPath } from '#universal/admin-insights-url.ts'
 import { orgRoleReadsTeams } from '#universal/org-roles.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import {
@@ -103,7 +103,7 @@ export const adminNavItems = [
 		id: 'users',
 	},
 	{
-		href: adminInsightsUrl,
+		href: adminInsightsPath,
 		label: 'Insights',
 		icon: 'pie-chart',
 		id: 'insights',

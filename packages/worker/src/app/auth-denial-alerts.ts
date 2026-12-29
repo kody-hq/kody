@@ -1,4 +1,5 @@
-import { adminInsightsUrl } from '#universal/admin-insights-url.ts'
+import { joinAppUrl } from '#worker/app-base-url.ts'
+import { adminInsightsPath } from '#universal/admin-insights-url.ts'
 import { dispatchAuthBurstSubscriptionEvent } from './auth-denial-package-subscriptions.ts'
 import {
 	authDenialBurstTopic,
@@ -227,7 +228,7 @@ async function checkAuthBurstAndNotify(
 			count,
 			threshold,
 			windowMinutes,
-			insightsUrl: adminInsightsUrl,
+			insightsUrl: joinAppUrl({ env: input.env, path: adminInsightsPath }),
 			observedAt: now.toISOString(),
 		}
 		await dispatchAuthBurstSubscriptionEvent({

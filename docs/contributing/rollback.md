@@ -95,8 +95,8 @@ export default async function main() {
 **After a jobs rollback:** a due job runs end-to-end (`JobManager` alarm →
 `HOST.runDueJobsForUser` → run on `/@<slug>/-/activity`; five-minute cron, or
 `jobRunNow`), plus `/@<slug>/-/jobs`, MCP `jobs_*` on `JOBS_DB`
-([runbook](./architecture/jobs-worker-migration-runbook.md)) and
-[Admin insights](https://admin-insights--kody-ops.kody.run/).
+([runbook](./architecture/jobs-worker-migration-runbook.md)) and the
+[dashboard check](#5-after-any-rollback) below.
 
 **After a highlight rollback:** a code page (for example
 `https://kody.codes/docs/how-kody-works`) must return a `Server-Timing`
@@ -599,8 +599,12 @@ Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
    execute smoke if origin moved and the
    [MCP execute, jobs, and highlight checks](#mcp-execute-jobs-and-highlight) if
    those moved.
-2. Check [Admin insights](https://admin-insights--kody-ops.kody.run/) error and
-   delivery charts.
+2. If the platform still serves `adminInsightsGet`, check the error and delivery
+   charts in [Admin insights](https://admin-insights--kody-ops.kody.run/).
+   Otherwise, use Sentry for errors and the email provider's delivery logs. A
+   platform-only rollback leaves the app without data. The old `/admin/insights`
+   page returns only if the origin also rolls back to a version that includes
+   it.
 3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
    upload under it; equals `/health` `commitSha`).
 4. Post a **manual** Discord note about the rollback. For a merged rollback PR,

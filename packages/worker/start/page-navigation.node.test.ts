@@ -17,6 +17,7 @@ import {
 	accountRailGroups,
 	workspaceRailGroups,
 } from '#client/routes/account-rail.ts'
+import { linkNavigation } from './link-navigation.ts'
 import { routeTree } from './routeTree.gen.ts'
 import { isSectionRoot, pageNavigationForMatches } from './page-navigation.ts'
 const router = createRouter({
@@ -80,7 +81,8 @@ test('every workspace page has a link or a parent in the visible navigation', ()
 test('each admin screen is linked by the admin menu or belongs to one of its sections', () => {
 	for (const page of adminNavItems) {
 		if (page.id === 'insights') {
-			expect(page.href).toBe('https://admin-insights--kody-ops.kody.run/')
+			expect(page.href).toBe('/@kody-ops/packages/admin-insights/open')
+			expect(linkNavigation(router, page.href).reloadDocument).toBe(true)
 			continue
 		}
 		expect(resolve(page.href)).toMatchObject({

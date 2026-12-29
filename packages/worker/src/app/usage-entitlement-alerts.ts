@@ -1,4 +1,4 @@
-import { adminInsightsUrl } from '#universal/admin-insights-url.ts'
+import { adminInsightsPath } from '#universal/admin-insights-url.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	estimateDynamicWorkerUsd,
@@ -140,7 +140,7 @@ export async function emitFleetEntitlementCrossingEvents(input: {
 	})
 	if (snapshots.length === 0) return { status: 'no_pressure' }
 
-	const insightsUrl = adminInsightsUrl
+	const insightsUrl = joinAppUrl({ env: input.env, path: adminInsightsPath })
 	const usersUrl = joinAppUrl({
 		env: input.env,
 		path: '/admin/users',

@@ -10,5 +10,5 @@ test('admin navigation opens the private insights app', async ({
 	await page.goto('/admin/users')
 	await expect(
 		page.getByRole('link', { name: 'Insights', exact: true }).first(),
-	).toHaveAttribute('href', 'https://admin-insights--kody-ops.kody.run/')
+	).toHaveAttribute('href', '/@kody-ops/packages/admin-insights/open')
 })
