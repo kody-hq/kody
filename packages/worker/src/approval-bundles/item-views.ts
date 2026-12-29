@@ -14,9 +14,14 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
-import { getRecordedCredentialProposal } from '#worker/credentials/agent-credential-proposals.ts'
+import { rethrowD1ReplicaRetry } from '#worker/d1-replica-reads.ts'
+import {
+	getRecordedCredentialProposal,
+	type RecordedCredentialProposal,
+} from '#worker/credentials/agent-credential-proposals.ts'
 import {
 	listUsableCredentials,
+	listUsableCredentialsByPackage,
 	resolveNeedCandidates,
 	type UsableCredential,
 } from '#worker/credentials/credential-candidates.ts'
@@ -181,7 +186,7 @@ async function viewerCanApprovePublish(
 	).allowed
 }
 
-function unavailable(
+export function unavailable(
 	ref: ApprovalItemRef,
 	decision: ApprovalBundleDecisionRecord | null,
 ): ApprovalItemView {
@@ -327,6 +332,7 @@ async function publishItemView(
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'publish' }>,
 	decision: ApprovalBundleDecisionRecord | null,
+	previews?: ReturnType<typeof approvalPreviews>,
 ): Promise<ApprovalItemView> {
 	const request = await getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
 		id: ref.requestId,
@@ -335,6 +341,10 @@ async function publishItemView(
 	if (!request) return unavailable(ref, decision)
 	const savedPackage = await loadPublishablePackage(viewer, request.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
+	previews?.authorized.set(
+		approvalItemKey(ref),
+		packageView(viewer, savedPackage),
+	)
 	const source = await getEntitySourceById(
 		viewer.env.APP_DB,
 		savedPackage.sourceId,
@@ -456,6 +466,7 @@ async function wentPublicNeedLines(
 			match: null,
 		}))
 	} catch (error) {
+		rethrowD1ReplicaRetry(error)
 		console.error('Failed to load credential needs for went_public item:', {
 			packageId: savedPackage.id,
 			error: getErrorMessage(error),
@@ -490,6 +501,7 @@ async function wentPublicCapabilitiesApproved(
 		})
 		return summary.fingerprintMatchesApproval
 	} catch (error) {
+		rethrowD1ReplicaRetry(error)
 		// One unreadable package must not break the bundle; it can still be denied.
 		console.error('Failed to load capability summary for went_public item:', {
 			packageId: savedPackage.id,
@@ -714,9 +726,14 @@ async function capabilitiesItemView(
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'capabilities' }>,
 	decision: ApprovalBundleDecisionRecord | null,
+	previews?: ReturnType<typeof approvalPreviews>,
 ): Promise<ApprovalItemView> {
 	const savedPackage = await loadPublishablePackage(viewer, ref.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
+	previews?.authorized.set(
+		approvalItemKey(ref),
+		packageView(viewer, savedPackage),
+	)
 	const summary = await loadCapabilityApprovalSummary({
 		env: viewer.env,
 		ownerUserId: viewer.request.org.id as OwnerId,
@@ -896,26 +913,100 @@ function pickGrant(
 	}
 }
 
+// One snapshot per list/create/view. Decisions always reload the full scope.
+export function approvalPreviews(
+	viewer: ApprovalViewer,
+	proposals: Array<RecordedCredentialProposal>,
+) {
+	const records = new Map(proposals.map((record) => [record.id, record]))
+	const packageIds = [...new Set(proposals.map((record) => record.packageId))]
+	const scopes = new Map<
+		string,
+		ReturnType<typeof loadPackageMappingScopeForRequest>
+	>()
+	const authorized = new Map<string, ApprovalItemPackage>()
+	let candidates: ReturnType<typeof listUsableCredentialsByPackage> | undefined
+	function scopeFor(packageId: string) {
+		const existing = scopes.get(packageId)
+		if (existing) return existing
+		// Only picks named in a proposal consult webhookSecretCandidates.
+		// The effective webhook mapping is checked separately at approval.
+		const picks = proposals
+			.filter((record) => record.packageId === packageId)
+			.flatMap((record) =>
+				record.proposal.changes.flatMap((change) =>
+					Array.isArray(change?.credentials) ? change.credentials : [],
+				),
+			)
+		const scope = loadPackageMappingScopeForRequest({
+			...viewer,
+			packageIdOrKodyId: packageId,
+			onAuthorized(pkg) {
+				for (const record of proposals) {
+					if (record.packageId === packageId)
+						authorized.set(
+							approvalItemKey({
+								type: 'credential-picks',
+								proposalId: record.id,
+							}),
+							packageView(viewer, pkg),
+						)
+				}
+			},
+			preview: {
+				async usable(id) {
+					candidates ??= listUsableCredentialsByPackage({
+						...viewer,
+						packageIds,
+					})
+					const usable = (await candidates).get(id)
+					if (!usable)
+						throw new Error('Package changed during approval preview')
+					return usable
+				},
+				includesPick(credential) {
+					return picks.some(
+						(pick) =>
+							pick &&
+							typeof pick === 'object' &&
+							('id' in pick
+								? pick.id === credential.id
+								: pick.name === credential.name),
+					)
+				},
+			},
+		})
+		scopes.set(packageId, scope)
+		return scope
+	}
+	return { records, scopeFor, authorized }
+}
+
 async function credentialPicksItemView(
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'credential-picks' }>,
 	decision: ApprovalBundleDecisionRecord | null,
+	previews?: ReturnType<typeof approvalPreviews>,
 ): Promise<ApprovalItemView> {
 	const personId = viewer.request.actor?.userId
 	if (!personId) return unavailable(ref, decision)
-	const recorded = await getRecordedCredentialProposal({
-		db: viewer.env.APP_DB,
-		id: ref.proposalId,
-		orgId: viewer.request.org.id,
-		personId,
-	})
+	const recorded = previews
+		? previews.records.get(ref.proposalId)
+		: await getRecordedCredentialProposal({
+				db: viewer.env.APP_DB,
+				id: ref.proposalId,
+				orgId: viewer.request.org.id,
+				personId,
+			})
 	if (!recorded) return unavailable(ref, decision)
-	const scope = await loadPackageMappingScopeForRequest({
-		env: viewer.env,
-		baseUrl: viewer.baseUrl,
-		request: viewer.request,
-		packageIdOrKodyId: recorded.packageId,
-	})
+	const scope = previews
+		? await previews.scopeFor(recorded.packageId)
+		: await loadPackageMappingScopeForRequest({
+				env: viewer.env,
+				baseUrl: viewer.baseUrl,
+				request: viewer.request,
+				packageIdOrKodyId: recorded.packageId,
+			})
 	if (!scope) return unavailable(ref, decision)
 	const { view } = await resolveCredentialApproval(scope, recorded.proposal)
 	const hostsById = new Map(
@@ -979,14 +1070,15 @@ export async function loadApprovalItemView(
 	viewer: ApprovalViewer,
 	ref: ApprovalItemRef,
 	decision: ApprovalBundleDecisionRecord | null = null,
+	previews?: ReturnType<typeof approvalPreviews>,
 ): Promise<ApprovalItemView> {
 	switch (ref.type) {
 		case 'publish':
-			return publishItemView(viewer, ref, decision)
+			return publishItemView(viewer, ref, decision, previews)
 		case 'capabilities':
-			return capabilitiesItemView(viewer, ref, decision)
+			return capabilitiesItemView(viewer, ref, decision, previews)
 		case 'credential-picks':
-			return credentialPicksItemView(viewer, ref, decision)
+			return credentialPicksItemView(viewer, ref, decision, previews)
 		default: {
 			const exhaustive: never = ref
 			throw new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`)

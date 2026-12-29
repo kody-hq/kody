@@ -1,3 +1,4 @@
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -9,6 +10,7 @@ import { resolveSavedPackage } from '#worker/package-invocations/module-artifact
 import {
 	loadPackageMappingScope,
 	type PackageMappingScope,
+	type MappingPreview,
 } from './package-credential-mappings.ts'
 
 /**
@@ -22,6 +24,8 @@ export async function loadPackageMappingScopeForRequest(input: {
 	request: RequestContext
 	actorPersonalOrgId?: OwnerId
 	packageIdOrKodyId: string
+	preview?: MappingPreview
+	onAuthorized?: (pkg: SavedPackageRecord) => void
 }): Promise<PackageMappingScope | null> {
 	const { env, request } = input
 	const savedPackage = await resolveSavedPackage({
@@ -39,7 +43,9 @@ export async function loadPackageMappingScopeForRequest(input: {
 	if (!checkPermission(access, 'package:execute', resource).allowed) {
 		return null
 	}
+	input.onAuthorized?.(savedPackage)
 	return await loadPackageMappingScope({
+		preview: input.preview,
 		env,
 		baseUrl: input.baseUrl,
 		request,

@@ -5,7 +5,10 @@ import {
 	usePageQuery,
 } from '../page-query.ts'
 import { loadApprovalBundle } from '#start/server/approval-bundles'
-import { ApprovalBundleRoute } from '../pages/approval-bundle.tsx'
+import {
+	ApprovalBundleRoute,
+	ApprovalBundleFailure,
+} from '../pages/approval-bundle.tsx'
 const pageQuery = createPageQuery('loadApprovalBundle', loadApprovalBundle, {
 	freshAuthorization: true,
 })
@@ -34,8 +37,14 @@ export const Route = createFileRoute(
 			{ name: 'robots', content: 'noindex, nofollow' },
 		],
 	}),
+	errorComponent: BundleError,
 	component: Page,
 })
+function BundleError() {
+	const { orgSlug } = Route.useParams()
+	return <ApprovalBundleFailure orgSlug={orgSlug} />
+}
+
 function Page() {
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
 	const options = pageQuery(actorKey, pageQueryInput)

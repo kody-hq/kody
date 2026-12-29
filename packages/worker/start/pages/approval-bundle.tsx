@@ -11,7 +11,8 @@ import {
 import { auditedLabel } from './package-security-audit-field.tsx'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
 import { packageSecurityAuditVerdictLabels } from '#universal/package-security-audit-rubric.ts'
-import { useState, useRef, type ReactNode } from 'react'
+import { routes } from '#universal/routes.ts'
+import { Component, useState, useRef, type ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import {
 	useMutation,
@@ -196,6 +197,92 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 	)
 }
 
+function RetryApproval() {
+	return (
+		<Button
+			type="button"
+			variant="secondary"
+			size="sm"
+			onClick={() => window.location.reload()}
+		>
+			Try again
+		</Button>
+	)
+}
+
+export function ApprovalBundleFailure({ orgSlug }: { orgSlug: string }) {
+	return (
+		<section css={stackedPageCss} data-testid="approval-bundle">
+			<header css={pageHeaderCss}>
+				<h1 css={pageTitleCss}>We couldn’t load these approvals</h1>
+				<p css={pageDescriptionCss}>
+					The service may be busy or the approval link may contain unreadable
+					details. Try again in a moment or review pending approvals separately.
+				</p>
+			</header>
+			<Inline gap="md">
+				<RetryApproval />
+				<TextLink href={routes.orgWaiting.href({ orgSlug })}>
+					View pending approvals
+				</TextLink>
+			</Inline>
+		</section>
+	)
+}
+
+function UnavailableItem({ href }: { href: string | null }) {
+	return (
+		<li
+			data-testid="approval-bundle-item"
+			data-status="unavailable"
+			css={{
+				...stackCss('sm'),
+				padding: spacing.md,
+				borderTop: `1px solid ${colors.borderSubtle}`,
+			}}
+		>
+			<strong>Approval unavailable</strong>
+			<p css={smallMutedCss}>
+				We couldn’t show the details, so this item is excluded from approval.
+			</p>
+			<Inline gap="sm">
+				<RetryApproval />
+				{href ? <TextLink href={href}>Review individually</TextLink> : null}
+			</Inline>
+		</li>
+	)
+}
+
+class ApprovalItemBoundary extends Component<
+	{
+		renderItem: () => ReactNode
+		onFailure: () => void
+		href: string | null
+	},
+	{ failed: boolean }
+> {
+	state = { failed: false }
+	static getDerivedStateFromError() {
+		return { failed: true }
+	}
+	componentDidCatch() {
+		console.warn('approval-bundle-item-render-failed')
+		this.props.onFailure()
+	}
+	render() {
+		return this.state.failed ? (
+			<UnavailableItem href={this.props.href} />
+		) : (
+			<ItemContent renderItem={this.props.renderItem} />
+		)
+	}
+}
+
+// Invoke the render function below the boundary so it catches formatting errors too.
+function ItemContent({ renderItem }: { renderItem: () => ReactNode }) {
+	return renderItem()
+}
+
 export function ApprovalBundleRoute({
 	payload,
 	orgSlug,
@@ -211,6 +298,8 @@ export function ApprovalBundleRoute({
 	const client = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const capture = useSubmitterScope()
+	const failedItems = useRef(new Set<string>())
+	const [unrendered, setUnrendered] = useState(new Set<string>())
 	const claims = useRef(new Set<string>())
 	const batch = useRef(false)
 	const [busy, setBusy] = useState(new Set<string>())
@@ -302,7 +391,7 @@ export function ApprovalBundleRoute({
 		item: ApprovalItemView,
 		action: 'approve' | 'deny',
 	): Promise<boolean> {
-		if (batch.current) return false
+		if (batch.current || failedItems.current.has(item.key)) return false
 		if (claims.current.has(item.key) || !item.fingerprint) return false
 		claims.current.add(item.key)
 		setBusy(new Set(claims.current))
@@ -347,7 +436,7 @@ export function ApprovalBundleRoute({
 	}
 	async function runApproveAll(path: BundlePath, view: ApprovalBundleView) {
 		if (batch.current) return
-		const queue = approvalItemsReadyToApprove(view).filter(
+		const queue = approvalItemsReadyToApprove(view, failedItems.current).filter(
 			(item) => !claims.current.has(item.key) && item.fingerprint,
 		)
 		if (queue.length === 0) return
@@ -607,7 +696,7 @@ export function ApprovalBundleRoute({
 								<code>{group.package.name}</code>
 							</TextLink>
 						) : (
-							'No longer available'
+							'Unavailable items'
 						)}
 					</h2>
 					<p css={smallMutedCss}>
@@ -615,13 +704,29 @@ export function ApprovalBundleRoute({
 					</p>
 				</Stack>
 				<ul css={listCss}>
-					{group.items.map((item) => renderItem(path, item))}
+					{group.items.map((item) =>
+						item.retryable ? (
+							<UnavailableItem key={item.key} href={item.reviewHref} />
+						) : (
+							<ApprovalItemBoundary
+								key={item.key}
+								href={item.reviewHref ?? item.package?.href ?? null}
+								onFailure={() => {
+									failedItems.current.add(item.key)
+									setUnrendered(new Set(failedItems.current))
+								}}
+								renderItem={() => renderItem(path, item)}
+							/>
+						),
+					)}
 				</ul>
 			</section>
 		)
 	}
 
 	if (!payload.ok) {
+		if (payload.reason === 'failed')
+			return <ApprovalBundleFailure orgSlug={orgSlug} />
 		if (payload.reason === 'unavailable') {
 			return (
 				<section css={stackedPageCss} data-testid="approval-bundle">
@@ -656,9 +761,10 @@ export function ApprovalBundleRoute({
 	const view = payload.view
 	const groups = view.groups
 	const remaining = approvalItemsAwaitingDecision(view).length
-	const ready = approvalItemsReadyToApprove(view).length
+	const ready = approvalItemsReadyToApprove(view, unrendered).length
 
 	const items = groups.flatMap((group) => group.items)
+	const degraded = unrendered.size > 0 || items.some((item) => item.retryable)
 	const allDecided =
 		items.length > 0 && items.every((item) => item.decision !== null)
 
@@ -677,9 +783,11 @@ export function ApprovalBundleRoute({
 								? remaining === 1
 									? '1 change waits for you'
 									: `${remaining} changes wait for you`
-								: allDecided
-									? `All ${items.length} ${items.length === 1 ? 'change is' : 'changes are'} decided`
-									: 'Nothing here waits for you'}
+								: degraded
+									? 'Some approvals are unavailable'
+									: allDecided
+										? `All ${items.length} ${items.length === 1 ? 'change is' : 'changes are'} decided`
+										: 'Nothing here waits for you'}
 						</h1>
 						<p css={{ ...pageDescriptionCss, margin: 0 }}>
 							An agent
@@ -701,7 +809,10 @@ export function ApprovalBundleRoute({
 						>
 							{approveAll
 								? approvingAllLabel(approveAll.total)
-								: approveAllLabel(ready, remaining)}
+								: approveAllLabel(
+										ready,
+										degraded ? Math.max(1, remaining) : remaining,
+									)}
 						</Button>
 						{approveAll ? (
 							<p

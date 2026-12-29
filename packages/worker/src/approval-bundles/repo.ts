@@ -1,6 +1,7 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	approvalBundleTtlMs,
+	approvalBundleMaxItems,
 	approvalItemKey,
 	parseApprovalItemKey,
 	type ApprovalItemRef,
@@ -25,17 +26,21 @@ export type ApprovalBundleDecisionRecord = {
 }
 
 function readItems(value: unknown): Array<ApprovalItemRef> {
-	if (typeof value !== 'string') return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.flatMap((entry) => {
-			const ref = typeof entry === 'string' ? parseApprovalItemKey(entry) : null
-			return ref ? [ref] : []
-		})
-	} catch {
-		return []
-	}
+	const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
+	if (
+		!Array.isArray(parsed) ||
+		!parsed.length ||
+		parsed.length > approvalBundleMaxItems
+	)
+		throw new Error('Invalid approval bundle')
+	const seen = new Set<string>()
+	return parsed.map((entry) => {
+		const ref = typeof entry === 'string' ? parseApprovalItemKey(entry) : null
+		if (!ref || seen.has(approvalItemKey(ref)))
+			throw new Error('Invalid approval item')
+		seen.add(approvalItemKey(ref))
+		return ref
+	})
 }
 
 function mapBundleRow(row: Record<string, unknown>): ApprovalBundleRecord {

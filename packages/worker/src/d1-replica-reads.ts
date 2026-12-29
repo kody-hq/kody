@@ -282,7 +282,15 @@ export function readsD1Replica() {
 	return Boolean(state?.allowed && state.start && !primaryScope.getStore())
 }
 
-class D1ReplicaReadWriteError extends Error {
+export function rethrowD1ReplicaRetry(error: unknown) {
+	if (
+		error instanceof D1ReplicaReadWriteError ||
+		getRequestContext()?.d1ReplicaReads?.retry
+	)
+		throw error
+}
+
+export class D1ReplicaReadWriteError extends Error {
 	constructor() {
 		super('A request reading a D1 replica wrote; retrying it on the primary.')
 	}

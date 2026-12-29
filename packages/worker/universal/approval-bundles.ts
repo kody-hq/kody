@@ -126,6 +126,7 @@ export type ApprovalItemSecurityAudit =
 	  }
 
 export type ApprovalItemView = {
+	retryable?: boolean
 	key: string
 	type: ApprovalItemType
 	/** Short heading, such as "Publish with changed credential needs". */
@@ -185,7 +186,7 @@ export type ApprovalBundleView = {
  */
 export type ApprovalBundleLoaderData =
 	| { ok: true; view: ApprovalBundleView }
-	| { ok: false; reason: 'unavailable' | 'expired' }
+	| { ok: false; reason: 'unavailable' | 'expired' | 'failed' }
 
 /**
  * What an approval link id opens: a bundle, or a live credential proposal the
@@ -246,8 +247,11 @@ export function approvalItemsAwaitingDecision(
 /** Pending items Approve all can approve right now. */
 export function approvalItemsReadyToApprove(
 	view: Pick<ApprovalBundleView, 'groups'>,
+	unrendered?: ReadonlySet<string>,
 ): Array<ApprovalItemView> {
-	return approvalItemsAwaitingDecision(view).filter((item) => item.canApprove)
+	return approvalItemsAwaitingDecision(view).filter(
+		(item) => item.canApprove && !unrendered?.has(item.key),
+	)
 }
 
 export function approvalItemStatusLabel(status: ApprovalItemStatus) {
