@@ -22,6 +22,7 @@ import type {
 import { getChatPermissions } from '#start/server/chat-settings'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { createPageQuery } from '../../page-query.ts'
+import { useResourceLifetime } from '../../lib/primitives.ts'
 import { useMatchedPageScope } from '../../use-matched-page-scope.ts'
 import { Alert } from '../../components/alert.tsx'
 import { Button } from '../../components/button.tsx'
@@ -41,20 +42,44 @@ type DirectGrant = Permissions['grants'][number]
 type Subject = Extract<ChatSettingsChange, { type: 'grant' }>['subject']
 const permissionsQuery = createPageQuery(
 	'getChatPermissions',
-	getChatPermissions,
+	async (options: Parameters<typeof getChatPermissions>[0]) => {
+		try {
+			return await getChatPermissions(options)
+		} catch (error) {
+			// Replace the cached roster on denial. A later network failure
+			// must not bring it back before a successful read.
+			if (
+				isPermissionDeniedError(error) ||
+				isNotFound(error) ||
+				isRedirect(error)
+			)
+				return null
+			throw error
+		}
+	},
 	{ gcTime: 0, staleTime: 0, freshAuthorization: true },
 )
+export function useChatPermissions(
+	orgSlug: string,
+	options: {
+		roomId?: string
+		enabled?: boolean
+	},
+) {
+	const { actorKey } = useMatchedPageScope()
+	return useQuery({
+		...permissionsQuery(actorKey, { orgSlug, roomId: options.roomId }),
+		enabled: options.enabled ?? true,
+	})
+}
+
 function PermissionData({
-	orgSlug,
-	roomId,
+	query,
 	children,
 }: {
-	orgSlug: string
-	roomId?: string
+	query: ReturnType<typeof useChatPermissions>
 	children: (data: Permissions, refresh: () => Promise<unknown>) => ReactNode
 }) {
-	const { actorKey } = useMatchedPageScope()
-	const query = useQuery(permissionsQuery(actorKey, { orgSlug, roomId }))
 	const retry = (
 		<Button
 			variant="secondary"
@@ -64,14 +89,7 @@ function PermissionData({
 			Try again
 		</Button>
 	)
-	// A temporary refresh failure can keep the draft. A confirmed loss of
-	// access must stop showing the cached roster.
-	if (
-		query.isLoadingError ||
-		isPermissionDeniedError(query.error) ||
-		isNotFound(query.error) ||
-		isRedirect(query.error)
-	)
+	if (query.isLoadingError || query.data === null)
 		return (
 			<Stack>
 				<ChatError message="Couldn’t load permissions. Check your access and try again." />
@@ -273,14 +291,16 @@ function LevelPicker({
 }
 
 export function SectionPermissions({
-	orgSlug,
+	query,
+	resetKey,
 	rules,
 	change,
 	invite,
 	choose,
 	count,
 }: {
-	orgSlug: string
+	query: ReturnType<typeof useChatPermissions>
+	resetKey: number
 	rules: Array<SectionRule>
 	change: (next: Array<SectionRule>) => void
 	invite: InvitePreset
@@ -301,7 +321,7 @@ export function SectionPermissions({
 					Direct grants stay in place. Owners and admins always have access.
 				</p>
 			</Stack>
-			<PermissionData orgSlug={orgSlug}>
+			<PermissionData query={query}>
 				{(data) => {
 					const available = [
 						...(data.everyone
@@ -319,6 +339,7 @@ export function SectionPermissions({
 								return (
 									<Stack key={rule.teamId ?? 'everyone'} gap="sm" css={rowCss}>
 										<LevelPicker
+											key={resetKey}
 											requireRead
 											label={'Access for ' + name}
 											remove={() =>
@@ -367,29 +388,33 @@ export function SectionPermissions({
 									In a personal workspace, invite people to individual rooms.
 								</p>
 							) : null}
+							<Field
+								label="Default access for new invitations"
+								description={descriptions[invite]}
+							>
+								<Select
+									value={invite}
+									onChange={(event) => {
+										const value = event.currentTarget.value
+										if (
+											value === 'read' ||
+											value === 'use' ||
+											value === 'contribute'
+										)
+											choose(value)
+									}}
+								>
+									{(['read', 'use', 'contribute'] as const).map((key) => (
+										<option key={key} value={key}>
+											{levels[key]}
+										</option>
+									))}
+								</Select>
+							</Field>
 						</Stack>
 					)
 				}}
 			</PermissionData>
-			<Field
-				label="Default access for new invitations"
-				description={descriptions[invite]}
-			>
-				<Select
-					value={invite}
-					onChange={(event) => {
-						const value = event.currentTarget.value
-						if (value === 'read' || value === 'use' || value === 'contribute')
-							choose(value)
-					}}
-				>
-					{(['read', 'use', 'contribute'] as const).map((key) => (
-						<option key={key} value={key}>
-							{levels[key]}
-						</option>
-					))}
-				</Select>
-			</Field>
 		</Stack>
 	)
 }
@@ -399,6 +424,39 @@ function accessFor(grant: DirectGrant) {
 	return chatRoomPermissions.filter((permission) =>
 		grant.permissions.includes(permission),
 	)
+}
+
+function useGrantExpiry(expiresAt?: string | null) {
+	const deadline = expiresAt ? Date.parse(expiresAt) : Infinity
+	const [now, setNow] = useState(Date.now)
+	useResourceLifetime(() => {
+		if (!Number.isFinite(deadline) || now >= deadline) return () => {}
+		const refresh = () => setNow(Date.now())
+		// A 30-day grant outlasts the browser's maximum timeout.
+		const delay = Math.min(2_147_483_647, Math.max(0, deadline - Date.now()))
+		const timer = setTimeout(refresh, delay)
+		window.addEventListener('focus', refresh)
+		return () => {
+			clearTimeout(timer)
+			window.removeEventListener('focus', refresh)
+		}
+	}, [deadline, now])
+	return {
+		expired: now >= deadline,
+		expiredAtSubmit() {
+			const current = Date.now()
+			if (current < deadline) return false
+			setNow(current)
+			return true
+		},
+	}
+}
+
+function GrantExpiry({ expiresAt }: { expiresAt: string }) {
+	const { expired } = useGrantExpiry(expiresAt)
+	return expired
+		? ' · Expired'
+		: ' · Expires ' + new Date(expiresAt).toLocaleDateString()
 }
 
 function GrantEditor({
@@ -424,10 +482,10 @@ function GrantEditor({
 		grant ? accessFor(grant) : preset,
 	)
 	const [remove, setRemove] = useState(false)
-	const [expiry, setExpiry] = useState(grant?.expiresAt ? 'current' : 'never')
+	const [expiry, setExpiry] = useState<string>()
+	const selectedExpiry = expiry ?? (grant?.expiresAt ? 'current' : 'never')
 	const task = useChatTask()
-	const [openedAt] = useState(Date.now)
-	const expired = grant?.expiresAt && Date.parse(grant.expiresAt) <= openedAt
+	const { expired, expiredAtSubmit } = useGrantExpiry(grant?.expiresAt)
 	const member = data.members.find(
 		(person) => 'member:' + person.userId === target,
 	)
@@ -442,6 +500,7 @@ function GrantEditor({
 		}
 	}
 	function submit() {
+		if (!remove && selectedExpiry === 'current' && expiredAtSubmit()) return
 		void task.run(async () => {
 			if (remove && grant)
 				await save({ type: 'revoke', roomId, grantId: grant.grantId })
@@ -452,7 +511,7 @@ function GrantEditor({
 					subject: subject(),
 					access,
 					expiresAt:
-						expiry === 'current'
+						!expiry || expiry === 'current'
 							? undefined
 							: expiry === 'never'
 								? null
@@ -554,13 +613,20 @@ function GrantEditor({
 						</>
 					) : null}
 					<LevelPicker label="Access" access={access} change={setAccess} />
-					<Field label="Expires">
+					<Field
+						label="Expires"
+						description={
+							expired && selectedExpiry === 'current'
+								? 'Choose a new expiration to renew access.'
+								: undefined
+						}
+					>
 						<Select
-							value={expiry}
+							value={selectedExpiry}
 							onChange={(e) => setExpiry(e.currentTarget.value)}
 						>
 							{grant?.expiresAt ? (
-								<option value="current" disabled={!!expired}>
+								<option value="current" disabled={expired}>
 									{expired
 										? 'Expired'
 										: new Date(grant.expiresAt).toLocaleString()}
@@ -594,7 +660,7 @@ function GrantEditor({
 						!remove &&
 						(!access.length ||
 							(!grant && target === 'user' && !username.trim()) ||
-							(!!expired && expiry === 'current'))
+							(expired && selectedExpiry === 'current'))
 					}
 					pending={task.pending}
 					onClick={submit}
@@ -621,10 +687,10 @@ export function RoomPermissions({
 	teamNames?: Record<string, string>
 	save: SaveSettings
 }) {
-	const [openedAt] = useState(Date.now)
 	const [edit, setEdit] = useState<DirectGrant | 'new' | null>(null)
+	const query = useChatPermissions(orgSlug, { roomId })
 	return (
-		<PermissionData orgSlug={orgSlug} roomId={roomId}>
+		<PermissionData query={query}>
 			{(data, refresh) => {
 				if (edit) {
 					const cancel = () => {
@@ -676,47 +742,40 @@ export function RoomPermissions({
 							</Inline>
 							<p css={muted}>Workspace owners and admins always have access.</p>
 							{data.grants.length ? (
-								data.grants.map((grant) => {
-									const expired =
-										grant.expiresAt && Date.parse(grant.expiresAt) <= openedAt
-									return (
-										<Inline
-											key={grant.grantId}
-											css={rowCss}
-											justify="between"
-											gap="sm"
-											wrap={false}
-										>
-											<Stack gap="xs" css={{ minWidth: 0 }}>
-												<bdi css={labelCss}>
-													{grant.label}
-													{grant.mine ? ' (you)' : ''}
-												</bdi>
-												<span css={muted}>
-													{grant.preset
-														? accessLabel(grant.preset)
-														: 'Custom (' + grant.permissions.length + ')'}
-													{grant.expiresAt
-														? expired
-															? ' · Expired'
-															: ' · Expires ' +
-																new Date(grant.expiresAt).toLocaleDateString()
-														: ''}
-												</span>
-											</Stack>
-											{!grant.mine ? (
-												<Button
-													variant="secondary"
-													size="xs"
-													aria-label={'Edit access for ' + grant.label}
-													onClick={() => setEdit(grant)}
-												>
-													Edit
-												</Button>
-											) : null}
-										</Inline>
-									)
-								})
+								data.grants.map((grant) => (
+									<Inline
+										key={grant.grantId}
+										css={rowCss}
+										justify="between"
+										gap="sm"
+										wrap={false}
+									>
+										<Stack gap="xs" css={{ minWidth: 0 }}>
+											<bdi css={labelCss}>
+												{grant.label}
+												{grant.mine ? ' (you)' : ''}
+											</bdi>
+											<span css={muted}>
+												{grant.preset
+													? accessLabel(grant.preset)
+													: 'Custom (' + grant.permissions.length + ')'}
+												{grant.expiresAt ? (
+													<GrantExpiry expiresAt={grant.expiresAt} />
+												) : null}
+											</span>
+										</Stack>
+										{!grant.mine ? (
+											<Button
+												variant="secondary"
+												size="xs"
+												aria-label={'Edit access for ' + grant.label}
+												onClick={() => setEdit(grant)}
+											>
+												Edit
+											</Button>
+										) : null}
+									</Inline>
+								))
 							) : (
 								<p css={muted}>No direct grants.</p>
 							)}

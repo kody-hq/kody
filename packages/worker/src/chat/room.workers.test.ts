@@ -3325,6 +3325,10 @@ test('chat sections order atomically, reject stale forms, and keep private rooms
 	await expect(
 		changeChatSettings(as('partner'), { type: 'removeSection', ...current }),
 	).rejects.toThrow(/owners/)
+	await expect(readChatPermissions(as('partner'))).rejects.toMatchObject({
+		name: 'PermissionDeniedError',
+		status: 403,
+	})
 	await expect(readChatPermissions(as('partner'), room_id)).rejects.toThrow(
 		/manage_access|access/i,
 	)
@@ -3629,6 +3633,49 @@ test('chat settings reject cross-workspace section moves, stale usernames and in
 	expect(
 		(await readChatPermissions(as('host'), room_id)).grants[0]?.expiresAt,
 	).toBe(expiresAt)
+})
+
+test('editing an expired room grant needs an explicit renewal', async () => {
+	const { as, room_id, partner, read } = await setup(false, true)
+	const save = (change: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(change))
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	await save({
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'user', username: partner.username },
+		access: 'read',
+		expiresAt,
+	})
+	const grants = async () =>
+		(await readChatPermissions(as('host'), room_id)).grants
+	const [opened] = await grants()
+	expect(opened?.expiresAt).toBe(expiresAt)
+	expect((await read('partner')).room.canWrite).toBe(false)
+	const edit = {
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'existing', grantId: opened!.grantId },
+		access: 'contribute',
+	} as const
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(new Date(expiresAt))
+		await expect(save(edit)).rejects.toThrow(/expired/i)
+		expect(await grants()).toEqual([opened])
+		await expect(read('partner')).rejects.toThrow(/access|chat:read/i)
+
+		const renewed = new Date(Date.now() + 60_000).toISOString()
+		await save({ ...edit, expiresAt: renewed })
+		expect((await grants())[0]?.expiresAt).toBe(renewed)
+		expect((await read('partner')).room.canWrite).toBe(true)
+		vi.setSystemTime(new Date(renewed))
+		await save({ ...edit, expiresAt: null })
+		expect((await grants())[0]?.expiresAt).toBeNull()
+		expect((await read('partner')).room.canWrite).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 test('an extra room action does not grant history or keep a room visible after inherited access ends', async () => {

@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { chatSettingsChange } from '#universal/chat-sections.ts'
 import { chatRoomInput } from '#universal/chat-protocol.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 
 const orgSlug = z.string().regex(/^[a-zA-Z0-9_-]+$/)
 
@@ -47,7 +48,10 @@ export const saveChatSettings = createServerFn({ method: 'POST' })
 					changeChatSettings(websiteCapabilityContext(context), data.change),
 			)
 		} catch (error) {
-			if (error instanceof Error && isMcpCallerError(error))
+			if (
+				isPermissionDeniedError(error) ||
+				(error instanceof Error && isMcpCallerError(error))
+			)
 				return { error: error.message }
 			throw error
 		}

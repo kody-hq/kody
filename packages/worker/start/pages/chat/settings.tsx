@@ -10,6 +10,7 @@ import {
 	type SectionRule,
 } from '#universal/chat-sections.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { Alert } from '../../components/alert.tsx'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import {
@@ -26,6 +27,7 @@ import {
 	PermissionGroups,
 	RoomPermissions,
 	SectionPermissions,
+	useChatPermissions,
 } from './permission-editor.tsx'
 import { RoomPlacement } from './placement.tsx'
 import { ChatError, clipped, heading, muted, useChatTask } from './shared.tsx'
@@ -46,7 +48,12 @@ function SettingsPages({
 }: {
 	title: string
 	subject?: string
-	pages: Array<{ label: string; icon: IconName; content: ReactNode }>
+	pages: Array<{
+		label: string
+		icon: IconName
+		content: ReactNode
+		onVisit?: () => void
+	}>
 	footer?: ReactNode
 	close: () => void
 	finalFocus?: DialogProps['finalFocus']
@@ -137,7 +144,7 @@ function SettingsPages({
 						},
 					}}
 				>
-					{pages.map(({ label, icon }, index) => (
+					{pages.map(({ label, icon, onVisit }, index) => (
 						<Button
 							key={label}
 							size="sm"
@@ -145,7 +152,10 @@ function SettingsPages({
 							aria-current={active === index ? 'page' : undefined}
 							onClick={() => {
 								setActive(index)
-								if (!visited.includes(index)) setVisited([...visited, index])
+								if (!visited.includes(index)) {
+									onVisit?.()
+									setVisited([...visited, index])
+								}
 							}}
 							css={{
 								justifyContent: 'flex-start',
@@ -274,6 +284,11 @@ function SectionSettings({
 		section?.invitePreset ?? 'contribute',
 	)
 	const [rules, change] = useState<Array<SectionRule>>(section?.rules ?? [])
+	const [resetKey, setResetKey] = useState(0)
+	const [visitedPermissions, setVisitedPermissions] = useState(false)
+	const permissions = useChatPermissions(orgSlug, {
+		enabled: visitedPermissions,
+	})
 	const [deleting, setDeleting] = useState(false)
 	const [confirm, setConfirm] = useState(false)
 	const task = useChatTask()
@@ -304,9 +319,25 @@ function SectionSettings({
 	function reset() {
 		setName(section?.name ?? '')
 		change(section?.rules ?? [])
+		setResetKey((key) => key + 1)
 		choose(section?.invitePreset ?? 'contribute')
 		task.setError(null)
 	}
+	const denied =
+		permissions.data === null ? (
+			<Alert tone="warning" role="alert">
+				<Inline justify="between">
+					<span>Only workspace owners and admins can manage sections.</span>
+					<Button
+						variant="secondary"
+						pending={permissions.isFetching}
+						onClick={() => void permissions.refetch()}
+					>
+						Try again
+					</Button>
+				</Inline>
+			</Alert>
+		) : null
 	return (
 		<>
 			<SettingsPages
@@ -319,7 +350,7 @@ function SectionSettings({
 					{
 						label: 'Overview',
 						icon: 'folder',
-						content: (
+						content: denied ?? (
 							<Stack gap="lg">
 								<Field label="Section name">
 									<Input
@@ -382,9 +413,11 @@ function SectionSettings({
 					{
 						label: 'Permissions',
 						icon: 'shield',
-						content: (
+						onVisit: () => setVisitedPermissions(true),
+						content: denied ?? (
 							<SectionPermissions
-								orgSlug={orgSlug}
+								query={permissions}
+								resetKey={resetKey}
 								rules={rules}
 								change={change}
 								invite={invite}
@@ -395,19 +428,21 @@ function SectionSettings({
 					},
 				]}
 				footer={
-					<SaveBar
-						error={task.error}
-						busy={task.pending}
-						disabled={!changed || !name.trim()}
-						label={section ? 'Save changes' : 'Create section'}
-						save={() =>
-							permissionChange && count ? setConfirm(true) : commit()
-						}
-						reset={changed ? reset : undefined}
-					/>
+					!denied && (
+						<SaveBar
+							error={task.error}
+							busy={task.pending}
+							disabled={!changed || !name.trim()}
+							label={section ? 'Save changes' : 'Create section'}
+							save={() =>
+								permissionChange && count ? setConfirm(true) : commit()
+							}
+							reset={changed ? reset : undefined}
+						/>
+					)
 				}
 			/>
-			{deleting || confirm ? (
+			{!denied && (deleting || confirm) ? (
 				<Dialog
 					open
 					role="alertdialog"

@@ -92,9 +92,12 @@ for invitations from the website. In a personal workspace, use this default and
 invite people to individual rooms.
 
 Room managers can edit a room’s name and topic, add people or teams, set an
-expiration and choose individual actions under **Custom**. Open the room name
-and choose **Room settings** or **Room details**, then **Your access**, to see
-what you can do.
+expiration and choose individual actions under **Custom**. Changing actions
+keeps the current expiration. To renew an expired grant, choose **Edit** under
+**Direct access** and pick a new duration or **Never**.
+
+Open the room name and choose **Room settings** or **Room details**, then **Your
+access**, to see what you can do.
 
 [Access adds up](../../packages/worker/src/authorization/access-compile.ts).
 Giving someone **Read** directly won’t take away **Contribute** from a team. To

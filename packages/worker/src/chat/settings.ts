@@ -5,6 +5,7 @@ import {
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import type { ChatSettingsChange } from '#universal/chat-sections.ts'
+import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
@@ -50,7 +51,7 @@ async function authorizeSettings(ctx: CapabilityContext, roomId?: string) {
 	if (viewer && viewer.room.kind !== 'room')
 		throw new McpCallerError('Only room managers can edit shared rooms.')
 	if (!roomId && !canOrganizeChat(request, access))
-		throw new McpCallerError(
+		throw new PermissionDeniedError(
 			'Only workspace owners and admins can organize sections.',
 		)
 	return { request, orgId, db, userId, access }
@@ -127,10 +128,20 @@ async function changeRoomGrant(ctx: CapabilityContext, change: GrantChange) {
 		return
 	}
 	const { subject } = change
+	let expiresAt = change.expiresAt
 	let subjectType: 'user' | 'team' | 'org'
 	let subjectId: string
 	if (subject.type === 'existing') {
 		const grant = await existing(subject.grantId)
+		// A settings edit isn't a new invitation. Pin the stored deadline so
+		// crossing it during the write cannot restart the grant without a limit.
+		if (expiresAt === undefined && grant.expiresAt) {
+			if (Date.parse(grant.expiresAt) <= Date.now())
+				throw new McpCallerError(
+					'This grant expired. Choose a new expiration to renew access.',
+				)
+			expiresAt = grant.expiresAt
+		}
 		subjectType = grant.subjectType
 		subjectId = grant.subjectId
 	} else {
@@ -177,7 +188,7 @@ async function changeRoomGrant(ctx: CapabilityContext, change: GrantChange) {
 			...(typeof change.access === 'string'
 				? { preset: change.access }
 				: { permissions: change.access }),
-			expires_at: change.expiresAt,
+			expires_at: expiresAt,
 		},
 		ctx,
 	)
