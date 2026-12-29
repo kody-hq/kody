@@ -28,12 +28,6 @@ const storageMocks = vi.hoisted(() => ({
 	importStorage: vi.fn(),
 }))
 
-vi.mock('#worker/storage-runner.ts', () => ({
-	storageRunnerRpc: () => ({
-		importStorage: storageMocks.importStorage,
-	}),
-}))
-
 function createMemoryS3(seed: Record<string, string | Uint8Array> = {}) {
 	const objects = new Map<string, Uint8Array>()
 	for (const [key, value] of Object.entries(seed)) {
@@ -139,7 +133,10 @@ function baseEnv() {
 		EMAIL_BLOBS: { put: async () => {} },
 		COMMUNITY_ASSETS: { put: async () => {} },
 		BUNDLE_ARTIFACTS_KV: { put: async () => {} },
-		STORAGE_RUNNER: {},
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get: () => ({ importStorage: storageMocks.importStorage }),
+		},
 	} as unknown as Env
 }
 

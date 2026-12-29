@@ -348,6 +348,10 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		ownerOnOrg,
 	)
 	expect(invited.prompt).toContain(invited.token)
+	expect(invited.accept_url).toBe(
+		`https://heykody.dev/invites/${invited.token}`,
+	)
+	expect(invited.prompt).toContain(invited.accept_url)
 	expect(invited.token).toMatch(/^[a-f0-9]{64}$/)
 
 	const wrongAccount = capabilityContext({

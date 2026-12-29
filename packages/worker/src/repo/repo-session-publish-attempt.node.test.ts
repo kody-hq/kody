@@ -213,16 +213,6 @@ vi.mock('./checks.ts', () => ({
 	runPackageTypecheckLanguageService: (
 		...args: Parameters<typeof Checks.runPackageTypecheckLanguageService>
 	) => mockModule.runPackageTypecheckLanguageService(...args),
-	formatFailedRepoCheckMessages: (
-		results: Array<{ ok: boolean; message: string }>,
-		fallback = 'Publish checks failed.',
-	) => {
-		const failed = results
-			.filter((entry) => !entry.ok)
-			.map((entry) => entry.message)
-			.filter((message) => message.trim().length > 0)
-		return failed.length > 0 ? failed.join('\n') : fallback
-	},
 	createSnapshotFilesWorkspace: (files: Record<string, string>) => ({
 		async readFile(path: string) {
 			return files[path.trim().replace(/^\/+/, '')] ?? null

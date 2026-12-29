@@ -18,11 +18,11 @@ import {
 	handleSecretMaintenanceRequest,
 	MaintenanceFailureError,
 } from '#worker/maintenance-handler.ts'
-import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/source-snapshot-key.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { readTransferArtifactPublication } from '#worker/package-runtime/transfer-artifact-publications.ts'
 import { putPublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
-import { storageRunnerRpc } from '#worker/storage-runner.ts'
+import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
 	createDrBackupS3Client,
 	readDrBackupS3Config,
@@ -246,7 +246,10 @@ async function verifyAndFetchBlob(
 	return bytes
 }
 
+type StorageClient = typeof import('#worker/storage-runner.ts').storageRunnerRpc
+
 async function restoreStoragePhase(input: {
+	storageClient?: StorageClient
 	env: Env
 	s3: DrBackupS3Client
 	day: string
@@ -303,11 +306,14 @@ async function restoreStoragePhase(input: {
 		}
 		const lines = parseNdjsonLines(loaded.text)
 		const { userId, storageId } = decodeStorageIdentity(entry.storageId)
-		const runner = storageRunnerRpc({
-			env: input.env,
-			userId,
-			storageId,
-		})
+		const namespace = input.env.STORAGE_RUNNER
+		// Origin supplies its metered client. The isolated restore Worker
+		// only has the cross-script namespace and no application services.
+		const runner =
+			input.storageClient?.({ env: input.env, userId, storageId }) ??
+			namespace.get(
+				namespace.idFromName(storageRunnerDurableObjectName(userId, storageId)),
+			)
 		while (input.cursor.storageLineOffset < lines.length) {
 			if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
 			const slice = lines.slice(
@@ -466,6 +472,7 @@ async function restoreArtifactsPhase(input: {
 }
 
 export async function runDrRestoreTick(input: {
+	storageClient?: StorageClient
 	env: Env
 	day: string
 	cursor?: string
@@ -499,6 +506,7 @@ export async function runDrRestoreTick(input: {
 
 	if (cursor.phase === 'storage') {
 		budgetExhausted = await restoreStoragePhase({
+			storageClient: input.storageClient,
 			env: input.env,
 			s3,
 			day: input.day,
@@ -547,6 +555,7 @@ export async function runDrRestoreTick(input: {
 export async function handleDrRestoreRequest(
 	request: Request,
 	env: Env,
+	storageClient?: StorageClient,
 ): Promise<Response> {
 	return handleSecretMaintenanceRequest({
 		request,
@@ -570,6 +579,7 @@ export async function handleDrRestoreRequest(
 			}
 			const cursor = typeof body.cursor === 'string' ? body.cursor : undefined
 			return await runDrRestoreTick({
+				storageClient,
 				env,
 				day: body.day,
 				cursor,

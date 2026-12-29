@@ -115,6 +115,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 			'/@{$orgSlug}/-/grants',
 			'/@{$orgSlug}/-/collaborators',
 			'/join',
+			'/invites',
 		],
 	},
 	{

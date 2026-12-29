@@ -725,3 +725,34 @@ export const detectLegacyCredentialPatternsCodemod: PackageCodemod = {
 	detect: detectLegacyCredentialPatterns,
 	transform: transformLegacyCredentialPatterns,
 }
+
+/** Remove when: Phase 3 retires sealed string responses. */
+export function scanMintedCalls(
+	ast: AstNode,
+	report: (call: AstNode, legacy: boolean) => void,
+) {
+	const helpers = new Set(['oauthClientCredentials', 'secretJwtSign'])
+	walkAst(ast, (node) => {
+		if (
+			node.type === 'ImportSpecifier' &&
+			helpers.has(getNodeName(node.imported) ?? '')
+		)
+			helpers.add(getNodeName(node.local) ?? '')
+	})
+	walkAst(ast, (node) => {
+		if (
+			node.type !== 'CallExpression' ||
+			!helpers.has(getCalleeName(node.callee) ?? '')
+		)
+			return
+		const format = node.arguments?.[0]?.properties?.find(
+			(entry) => getNodeName(entry.key) === 'tokenFormat',
+		)
+		const mode = format?.value as AstNode | undefined
+		if (mode?.type === 'StringLiteral' && getNodeName(mode) === 'client') return
+		report(
+			node,
+			mode?.type !== 'StringLiteral' || getNodeName(mode) !== 'structured',
+		)
+	})
+}

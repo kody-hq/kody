@@ -14,6 +14,7 @@ import {
 } from '@kody-internal/shared/jobs/scheduler-logging.ts'
 import type { JobRepoCheckPolicy } from '@kody-internal/shared/jobs/types.ts'
 import { DurableObject } from 'cloudflare:workers'
+import { observeDurableObjectWrites } from '@kody-internal/shared/observe-writes.ts'
 import type { JobsWorkerEnv } from './env.ts'
 import {
 	jobAccountDeletionDeferralMs,
@@ -65,6 +66,22 @@ const jobBacklogRearmDelayMs = 1_000
  * the HOST service binding (`JobsHost`).
  */
 export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
+	constructor(ctx: DurableObjectState, env: JobsWorkerEnv) {
+		super(ctx, env)
+		const userId = ctx.id?.name
+		if (userId && env.SENTRY_ENVIRONMENT === 'production') {
+			this.ctx = observeDurableObjectWrites(this.ctx, (rowsWritten) => {
+				ctx.waitUntil(
+					env.HOST.recordJobManagerWrites({ userId, rowsWritten }).catch(
+						(error: unknown) => {
+							console.debug('job-manager-write-meter-failed', error)
+							return { ok: false as const }
+						},
+					),
+				)
+			})
+		}
+	}
 	#alarmUpdates = Promise.resolve()
 	#purgeGeneration = 0
 

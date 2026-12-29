@@ -600,8 +600,15 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 		await vi.advanceTimersByTimeAsync(119_000)
 		expect((await call).state).toBe('finalizing')
 		expect(abandonedSignal?.aborted).toBe(true)
-		const recovered = new SessionPublishFinalization(storage, env, close)
+		const bindOwner = vi.fn()
+		const recovered = new SessionPublishFinalization(
+			storage,
+			env,
+			close,
+			bindOwner,
+		)
 		await recovered.alarm()
+		expect(bindOwner).toHaveBeenCalledWith(finalizationInput.userId)
 		expect(rebuild).toHaveBeenCalledTimes(1)
 		const expiry = setAlarm.mock.lastCall![0]
 		await vi.advanceTimersByTimeAsync(expiry - Date.now())

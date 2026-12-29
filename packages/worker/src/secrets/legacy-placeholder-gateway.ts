@@ -95,6 +95,7 @@ import {
 import { IntegrationTokenUnavailableError } from '#worker/credentials/oauth-resolvers.ts'
 import { credentialResolutionOutcomeForError } from '#worker/credentials/credential-resolution-audit.ts'
 import {
+	recordMintedToken,
 	legacyFillCommitSha,
 	recordLegacyFill,
 	type LegacyFillMode,
@@ -561,6 +562,14 @@ export async function expandSecretPlaceholders(input: {
 							})
 						: undefined,
 			})
+			recordMintedToken({
+				env: input.env as Env,
+				orgId: batchProps.userId,
+				packageId: packageStamp?.packageId,
+				helper: 'gateway',
+				format: 'sealed-wrapper',
+				waitUntil: input.waitUntil,
+			})
 			const value = opened.value
 			mintedWith.push(...opened.mintedWith)
 			referencedAnyCredential = true
@@ -585,6 +594,7 @@ export async function expandSecretPlaceholders(input: {
 							use: 'integration-token' as const,
 							name,
 							requestHost,
+							requestOrigin: requestUrl.origin,
 							placements,
 							fillSites: fillSitesByPlaceholder.get(placeholder) ?? [],
 						},
@@ -918,6 +928,14 @@ export async function expandSecretPlaceholders(input: {
 							createMissingIntegrationAccessTokenMessage(name),
 						)
 					}
+					recordMintedToken({
+						env: input.env as Env,
+						orgId: batchProps.userId,
+						packageId: packageStamp?.packageId,
+						helper: 'gateway',
+						format: 'integration-wrapper',
+						waitUntil: input.waitUntil,
+					})
 					metric(batchProps, credential.fillSites, 'integration', 'success')
 					return { name, value }
 				},
