@@ -1,9 +1,10 @@
 import { env, runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { meterNamedWrites, withWriteAttribution } from './write-scope.ts'
 import { flushDurableObjectUsageWrites } from './durable-object-usage.ts'
 import { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { StorageRunner } from '#worker/storage-runner-object.ts'
+import { RepoSession } from '#worker/repo/repo-session-do.ts'
 
 test('the runtime accepts metered objects and attributes their first writes once', async () => {
 	const events: Array<AnalyticsEngineDataPoint> = []
@@ -27,15 +28,16 @@ test('the runtime accepts metered objects and attributes their first writes once
 			updatedAt: now,
 		})
 		expect(result.created).toBe(true)
-		await flushDurableObjectUsageWrites()
-		expect(
-			events.some(
-				(event) =>
-					event.blobs?.includes('UserMeter') &&
-					event.blobs.includes(owner) &&
-					event.blobs.includes('durable_object_rows_written'),
-			),
-		).toBe(true)
+		await vi.waitFor(() => {
+			expect(
+				events.some(
+					(event) =>
+						event.blobs?.includes('UserMeter') &&
+						event.blobs.includes(owner) &&
+						event.blobs.includes('durable_object_rows_written'),
+				),
+			).toBe(true)
+		})
 	})
 	const runner = env.STORAGE_RUNNER.getByName(JSON.stringify([owner, 'notes']))
 	await runInDurableObject(runner, async (_, ctx) => {
@@ -48,18 +50,41 @@ test('the runtime accepts metered objects and attributes their first writes once
 			},
 		)
 		expect(await ctx.storage.get('title')).toBe('Draft')
-		await flushDurableObjectUsageWrites()
-		const writes = events.filter(
-			(event) =>
-				event.blobs?.includes('StorageRunner') &&
-				event.blobs.includes('durable_object_rows_written'),
-		)
-		expect(writes).toHaveLength(1)
-		expect(writes[0]?.blobs).toEqual(
-			expect.arrayContaining([owner, 'visitor', 'editor']),
-		)
-		expect(writes[0]?.doubles?.[2]).toBe(1)
+		await vi.waitFor(() => {
+			const writes = events.filter(
+				(event) =>
+					event.blobs?.includes('StorageRunner') &&
+					event.blobs.includes('durable_object_rows_written'),
+			)
+			expect(writes).toHaveLength(1)
+			expect(writes[0]?.blobs).toEqual(
+				expect.arrayContaining([owner, 'visitor', 'editor']),
+			)
+			expect(writes[0]?.doubles?.[2]).toBe(1)
+		})
 	})
+	const sessionId = crypto.randomUUID()
+	await runInDurableObject(
+		env.REPO_SESSION.getByName(sessionId),
+		async (_, ctx) => {
+			const session = new RepoSession(ctx, production)
+			await ctx.storage.put(`repo-session:state:${sessionId}`, {
+				sessionRow: { id: sessionId, user_id: owner },
+			})
+			await session['readCachedSessionState'](sessionId)
+			await session.workspace.writeFile('/note.txt', 'Draft')
+			await vi.waitFor(() => {
+				expect(
+					events.some(
+						(event) =>
+							event.blobs?.includes('RepoSession') &&
+							event.blobs.includes(owner) &&
+							event.blobs.includes('durable_object_rows_written'),
+					),
+				).toBe(true)
+			})
+		},
+	)
 })
 
 test('native storage preserves receivers and reports committed writes to the visiting org', async () => {
@@ -103,7 +128,7 @@ test('native storage preserves receivers and reports committed writes to the vis
 				)
 			},
 		)
-		await flushDurableObjectUsageWrites()
+		await flushDurableObjectUsageWrites(ctx)
 		expect(events).toHaveLength(1)
 		expect(events[0]?.blobs).toEqual(
 			expect.arrayContaining([
