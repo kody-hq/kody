@@ -23,7 +23,8 @@ import { fileObjectReader, storageEndpoint } from './object-storage.ts'
 import { fileBlobKey } from './object-keys.ts'
 import * as Y from 'yjs'
 import { fileRoomRpc } from './room-client.ts'
-import { liveRoomTiming, type FileRoom } from './room.ts'
+import { FileRoom, liveRoomTiming } from './room.ts'
+import { flushDurableObjectUsageWrites } from '#worker/usage/durable-object-usage.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -102,6 +103,38 @@ async function fixture(initial?: {
 		store,
 	}
 }
+
+test('a metered room opens with native state and counts the ticket and alarm once', async () => {
+	const { stub, ownerId, fileId } = await fixture()
+	await runInDurableObject(stub, async (_, ctx) => {
+		const points: Array<AnalyticsEngineDataPoint> = []
+		const room = new FileRoom(ctx, {
+			...env,
+			SENTRY_ENVIRONMENT: 'production',
+			USAGE_EVENTS: {
+				writeDataPoint(point) {
+					if (point) points.push(point)
+				},
+			},
+		})
+		const ticket = await room.issueAudienceTicket({
+			ownerId,
+			fileId,
+			sessionId: crypto.randomUUID(),
+			access: { kind: 'invite', orgSlug: 'team', tokenHash: 'test' },
+		})
+		expect(await ctx.storage.get('ticket:' + ticket)).toBeDefined()
+		expect(await ctx.storage.getAlarm()).not.toBeNull()
+		await flushDurableObjectUsageWrites()
+		const writes = points.filter((point) =>
+			point.blobs?.includes('durable_object_rows_written'),
+		)
+		expect(writes.map((point) => point.blobs)).toEqual([
+			expect.arrayContaining([ownerId, 'FileRoom']),
+		])
+		expect(writes[0]?.doubles?.[2]).toBe(2)
+	})
+})
 
 test('an idle room drains a full outbox page and schedules the remaining notification', async () => {
 	const f = await fixture()
