@@ -1,17 +1,24 @@
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as CloudflareEmail from '#app/email/cloudflare-email.ts'
 import {
 	createPasswordHash,
 	verifyPassword,
 } from '@kody-internal/shared/password-hash.ts'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import {
+	createAppEnv,
+	createMigratedDb,
+	getCookiePair,
+	seedUser,
+} from '#worker/test-support/auth-provider-harness.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { hashPasswordResetToken } from '#worker/identity/password-reset-tokens.ts'
+import {
+	createPasswordResetToken,
+	hashPasswordResetToken,
+} from '#worker/identity/password-reset-tokens.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
 
 const mockSendCloudflareEmail = vi.fn(
 	async (..._args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>) => ({
@@ -28,13 +35,12 @@ vi.mock('#app/email/cloudflare-email.ts', () => ({
 const { confirmWebsitePasswordReset } =
 	await import('#worker/identity/password-reset-operations.ts')
 
-function createMigratedDb() {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
-	return {
-		sqlite,
-		db: createD1FromSqlite(sqlite),
-	}
+const emailConfig = {
+	APP_BASE_URL: 'https://kody.codes',
+	SYSTEM_EMAIL_DOMAIN: 'kody.codes',
+	CLOUDFLARE_ACCOUNT_ID: 'account-id',
+	CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+	CLOUDFLARE_API_TOKEN: 'api-token',
 }
 
 test('password reset confirm clears TOTP, passkeys, and linked providers', async () => {
@@ -75,15 +81,8 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	`)
 
 	const revokedGrantIds = new Array<string>()
-	const env = {
-		APP_DB: db,
-		COOKIE_SECRET: 'test-cookie-secret',
-		APP_BASE_URL: 'https://kody.codes',
-		SYSTEM_EMAIL_DOMAIN: 'kody.codes',
-		CLOUDFLARE_ACCOUNT_ID: 'account-id',
-		CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-		CLOUDFLARE_API_TOKEN: 'api-token',
-		SENTRY_ENVIRONMENT: 'test',
+	const env = createAppEnv(db, {
+		...emailConfig,
 		OAUTH_PROVIDER: {
 			listUserGrants: async () => ({
 				items: revokedGrantIds.includes('grant-1')
@@ -94,7 +93,7 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 				revokedGrantIds.push(grantId)
 			},
 		},
-	} as unknown as Env
+	})
 
 	const response = await confirmWebsitePasswordReset({
 		env,
@@ -110,7 +109,11 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	})
 
 	expect(response.status).toBe(200)
-	expect(response.data).toEqual({ ok: true, redirectTo: '/account' })
+	expect(response.data).toEqual({
+		ok: true,
+		requiresSignIn: false,
+		redirectTo: '/account',
+	})
 	const cookie = response.headers.get('Set-Cookie')
 	expect(cookie).toMatch(/^__Host-kody_session=/)
 	expect(cookie).toContain('Secure')
@@ -174,3 +177,87 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	expect(replay.status).toBe(400)
 	expect(replay.headers.has('Set-Cookie')).toBe(false)
 })
+
+test.each(['success', 'concurrent sign-in', 'write failure'])(
+	'password reset handles session replacement (%s)',
+	async (outcome) => {
+		const { sqlite, db } = createMigratedDb()
+		const env = createAppEnv(db, {
+			...emailConfig,
+			OAUTH_PROVIDER: { listUserGrants: async () => ({ items: [] }) },
+		})
+		const original = 'original@example.test'
+		const target = 'target@example.test'
+		await seedUser(sqlite, { id: 1, email: original, username: 'original' })
+		await seedUser(sqlite, { id: 2, email: target, username: 'target' })
+		const { token } = await createPasswordResetToken({
+			db,
+			userId: 2,
+			expiresAt: Date.now() + 60_000,
+		})
+		const url = new URL('https://kody.codes/reset-password')
+		const request = (cookies: Array<string>) =>
+			new Request(url, {
+				method: 'POST',
+				headers: { Cookie: cookies.map(getCookiePair).join('; ') },
+			})
+		const session = {
+			email: original,
+			stableUserId: testStableUserIdFromEmail(original),
+			rememberMe: false,
+		}
+		const first = await replaceBrowserSession(request([]), env, session)
+		if (!first) throw new Error('Expected the first sign-in to succeed')
+		const current =
+			outcome === 'concurrent sign-in'
+				? await replaceBrowserSession(request(first), env, session)
+				: first
+		if (!current) throw new Error('Expected the other tab to sign in')
+		if (outcome === 'write failure') {
+			sqlite.exec(`CREATE TRIGGER reject_visit BEFORE INSERT ON revoked_auth_sessions
+				BEGIN SELECT RAISE(ABORT, 'visit write failed'); END`)
+		}
+		const response = await confirmWebsitePasswordReset({
+			env,
+			request: request(first),
+			body: { token, password: 'brand-new-password' },
+			url,
+		})
+		expect(response.status).toBe(200)
+		if (outcome !== 'write failure') {
+			const previous = await loadResolvedRequestAuth(request(first), env)
+			expect(previous.user).toBeNull()
+		}
+		if (outcome !== 'success') {
+			expect(response.headers.has('Set-Cookie')).toBe(false)
+			expect(response.data).toEqual({
+				ok: true,
+				requiresSignIn: true,
+				redirectTo:
+					'/login?intent=add-account&formError=password_reset_sign_in',
+			})
+			const auth = await loadResolvedRequestAuth(request(current), env)
+			expect(auth.user?.mcpUser.userId).toBe(session.stableUserId)
+			expect(
+				sqlite.prepare('SELECT COUNT(*) AS count FROM password_resets').get(),
+			).toEqual({ count: 0 })
+			const targetUser = sqlite
+				.prepare('SELECT password_hash FROM users WHERE id = 2')
+				.get() as { password_hash: string }
+			expect(
+				await verifyPassword('brand-new-password', targetUser.password_hash),
+			).toBe(true)
+		} else {
+			expect(response.data).toEqual({
+				ok: true,
+				requiresSignIn: false,
+				redirectTo: '/account',
+			})
+			const auth = await loadResolvedRequestAuth(
+				request(response.headers.getSetCookie()),
+				env,
+			)
+			expect(auth.user?.mcpUser.userId).toBe(testStableUserIdFromEmail(target))
+		}
+	},
+)

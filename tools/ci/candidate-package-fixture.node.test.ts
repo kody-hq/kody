@@ -79,25 +79,47 @@ test('a stale origin times out and an access denial stops before seeding or logi
 	expect(loginToApp).not.toHaveBeenCalled()
 })
 
-test.each(['sign-in', 'connect-mcp'])(
+test.each(['fixture', 'sign-in', 'connect-mcp', 'save-importer'])(
 	'isolates a %s failure without replaying credentials or logging them',
 	async (phase) => {
 		vi.stubEnv('KODY_RELEASE_TIMING', '1')
 		vi.stubGlobal('fetch', ready)
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {})
 		const error = new Error('sensitive response')
-		if (phase === 'sign-in') vi.mocked(loginToApp).mockRejectedValueOnce(error)
+		const close = vi.fn().mockResolvedValue(undefined)
+		if (phase === 'fixture') {
+			vi.mocked(childProcess.execFileSync).mockImplementationOnce(() => {
+				throw new Error('Command failed: --password sensitive-fixture-value')
+			})
+		} else if (phase === 'sign-in')
+			vi.mocked(loginToApp).mockRejectedValueOnce(error)
 		else {
 			vi.mocked(loginToApp).mockResolvedValueOnce('sensitive cookie')
-			vi.mocked(openRehearsalSession).mockRejectedValueOnce(error)
+			if (phase === 'connect-mcp') {
+				vi.mocked(openRehearsalSession).mockRejectedValueOnce(error)
+			} else {
+				vi.mocked(openRehearsalSession).mockResolvedValueOnce({
+					email: 'test@example.com',
+					cookieHeader: 'sensitive cookie',
+					accessToken: 'sensitive token',
+					request: vi.fn(),
+					execute: vi.fn(),
+					api: vi
+						.fn()
+						.mockResolvedValueOnce({ packages: [] })
+						.mockResolvedValueOnce({ package_id: 'dependency' })
+						.mockRejectedValueOnce(error),
+					close,
+				})
+			}
 		}
 		await expect(seedCandidateProbe(input)).rejects.toThrow(
 			/^Could not seed isolated deployment probe fixtures\.$/,
 		)
 		expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
-		expect(loginToApp).toHaveBeenCalledTimes(1)
+		expect(loginToApp).toHaveBeenCalledTimes(phase === 'fixture' ? 0 : 1)
 		expect(openRehearsalSession).toHaveBeenCalledTimes(
-			phase === 'sign-in' ? 0 : 1,
+			phase === 'fixture' || phase === 'sign-in' ? 0 : 1,
 		)
 		if (phase === 'connect-mcp')
 			expect(openRehearsalSession).toHaveBeenCalledWith(
@@ -109,8 +131,12 @@ test.each(['sign-in', 'connect-mcp'])(
 				},
 			)
 		expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive')
-		expect(log.mock.calls.at(-1)?.[0]).toContain(`"phase":"${phase}"`)
-		expect(log.mock.calls.at(-1)?.[0]).toContain('"ok":false')
+		const failures = log.mock.calls.filter(([line]) =>
+			line.includes('"ok":false'),
+		)
+		expect(failures).toHaveLength(1)
+		expect(failures[0]?.[0]).toContain(`"phase":"${phase}"`)
+		if (phase === 'save-importer') expect(close).toHaveBeenCalledOnce()
 	},
 )
 

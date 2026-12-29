@@ -80,10 +80,13 @@ The freeze flag is the existence of `refs/heads/deploy-state/merge-freeze`.
 [`tools/ci/production-merge-freeze.ts`](../../tools/ci/production-merge-freeze.ts)
 `check` before mutating production (a read error also fails closed). If
 promotion fails or production health checks still fail after a retry, Deploy
-sets `refs/heads/deploy-state/merge-freeze` and re-promotes the attempted
-workers to the exact versions read at the start of that run. Nightly Validate
-also sets this ref on failure. For a manual freeze, an approved operator can
-push the existing main tip to that ref with
+attempts to set `refs/heads/deploy-state/merge-freeze` and restore the exact
+versions read at the start of that run. Once origin promotion starts, recovery
+stops before restoring any Worker if the previous origin lacks
+`APP_BROWSER_VISITS=1`. Verify the freeze and live versions, then follow the
+[account visit recovery procedure](./rollback.md#g-the-target-predates-account-visits).
+Nightly Validate also sets this ref on failure. For a manual freeze, an approved
+operator can push the existing main tip to that ref with
 `git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Restrict
 writes to deployment automation and approved operators. Remove the ref with
 `git push origin :refs/heads/deploy-state/merge-freeze` only after verifying
@@ -120,8 +123,10 @@ on `main` with operation and confirmation both set to `rollback`. Its
 `Authorize production operation` step checks that both `GITHUB_ACTOR` and
 `GITHUB_TRIGGERING_ACTOR` have repository `maintain` or `admin` permission. It
 restores the newest recorded tuple other than the one already live, in platform,
-runtime, origin order. It does not replay old triggers or roll back data. Check
-migration compatibility before approving.
+runtime, origin order. If the origin would change, the operation checks the
+target version for `APP_BROWSER_VISITS=1` before promoting any Worker. It does
+not replay old triggers or roll back data. Check migration compatibility before
+approving.
 
 For a fresh topology, select `bootstrap`. For an approved Durable Object
 migration on a steady topology, select `migrate-platform` or `migrate-runtime`.

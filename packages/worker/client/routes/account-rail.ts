@@ -53,6 +53,8 @@ export function accountRailOrgSlug(input: {
 
 /** One page of a rail item that has several (Activity → Workflows). */
 export type AccountRailTab = {
+	/** A page can have its own shortcut and still share the section tabs. */
+	ownRailLink?: boolean
 	id: string
 	icon?: IconName
 	href: string
@@ -630,11 +632,16 @@ function libraryRailItem(slug: string): AccountRailItem {
 		id: 'library',
 		label: 'Library',
 		href,
-		icon: 'apps',
+		icon: 'book',
 		description: 'Find your saved work, apps and skills.',
 		tabs: [
 			{ id: 'library', label: 'All work', href },
-			{ id: 'apps', label: 'Apps', href: orgResourcePath(slug, 'apps') },
+			{
+				id: 'apps',
+				label: 'Apps',
+				href: orgResourcePath(slug, 'apps'),
+				ownRailLink: true,
+			},
 			{ id: 'skills', label: 'Skills', href: orgResourcePath(slug, 'skills') },
 		],
 	}
@@ -818,6 +825,13 @@ export function workspaceRailGroups(input: {
 								description: 'Get started or pick up where you left off.',
 							},
 							libraryRailItem(orgSlug),
+							{
+								href: orgResourcePath(orgSlug, 'apps'),
+								id: 'apps',
+								label: 'Apps',
+								icon: 'apps' as const,
+								description: 'Open and pin your apps.',
+							},
 						],
 					},
 				]
@@ -841,7 +855,7 @@ export function railTabsForSelection(
 ) {
 	const item = groups
 		.flatMap((group) => group.items)
-		.find((entry) => entry.tabs && isAccountNavItemSelected(entry, itemId))
+		.find((entry) => entry.tabs?.some((tab) => tab.id === itemId))
 	if (!item?.tabs) return null
 	return {
 		label: item.label,
@@ -856,6 +870,7 @@ export function isAccountNavItemSelected(
 	itemId: string | undefined,
 ) {
 	return (
-		item.id === itemId || Boolean(item.tabs?.some((tab) => tab.id === itemId))
+		item.id === itemId ||
+		Boolean(item.tabs?.some((tab) => !tab.ownRailLink && tab.id === itemId))
 	)
 }

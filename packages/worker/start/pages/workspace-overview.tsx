@@ -1,8 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { Stack } from '../components/layout.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
 import type { CSSObject } from '@emotion/react'
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import type { AccountActivityRunListItem } from '#app/account-activity-data.ts'
 import type {
 	OverviewRunHistory,
@@ -35,11 +37,14 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	/** Apps the viewer can open, last opened first, then newest updatedAt. */
-	apps: Array<PublicProfilePackageItem & { appHref: string }>
+	apps: Array<
+		PublicProfilePackageItem & { appHref: string; appId?: string | null }
+	>
 	canReadBilling: boolean
 }
 
 export function WorkspaceApps({ data }: { data: OverviewData }) {
+	const launcher = useContext(WorkspaceAppContext)
 	const base = '/@' + encodeURIComponent(data.slug) + '/-'
 	return (
 		<div css={appsSectionCss}>
@@ -57,8 +62,8 @@ export function WorkspaceApps({ data }: { data: OverviewData }) {
 					data-testid="overview-recent-apps"
 				>
 					{data.apps.map((app) => (
-						<li key={app.kodyId} css={appTileCss}>
-							<a href={app.appHref} css={appLinkCss}>
+						<li key={workspaceAppKey(app)} css={appTileCss}>
+							<a href={app.appHref} {...launcher?.link(app)} css={appLinkCss}>
 								<IdentityIconMark
 									name={app.name}
 									iconUrl={app.iconUrl}

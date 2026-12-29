@@ -158,7 +158,9 @@ function configForReleaseBundle(input: {
 		],
 		...(worker === 'origin'
 			? {
-					vars: { ...vars, APP_BUILD_SHA: buildTree },
+					// Recovery must verify the exact origin version, including after
+					// a secret rotation that changed its Cloudflare version ID.
+					vars: { ...vars, APP_BUILD_SHA: buildTree, APP_BROWSER_VISITS: '1' },
 					assets: {
 						...(config.assets as WranglerConfig),
 						directory: '../client',
@@ -334,6 +336,7 @@ async function deployReleaseBundles(root: string) {
 	const outputs = [`url=${origin}`]
 	const checkWorkerReleaseHealth = createWorkerReleaseHealthCheck()
 	const versions = await runWorkerPromotion({
+		canRestoreOrigin: getTarget('origin').live.supportsBrowserVisits,
 		async readLive() {
 			return {
 				platform: getTarget('platform').live.versionId,

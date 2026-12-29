@@ -1,8 +1,12 @@
+import { DatabaseSync } from 'node:sqlite'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { createCookie } from 'remix/cookie'
 import { expect, test } from 'vitest'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import {
 	createPackageAppSessionCookie,
 	destroyPackageAppSessionCookie,
@@ -26,6 +30,129 @@ test('ignores unrelated cookies without requiring the package-app cookie secret'
 			slug: 'notes',
 		}),
 	).resolves.toBeNull()
+})
+
+test('a framed visit stays separate, host-bound, and usable only from Kody or the app itself', async () => {
+	resetIsolateState()
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
+	const env = {
+		...createTestEnv(),
+		APP_BASE_URL: 'https://kody.test',
+		APP_DB: createD1FromSqlite(db),
+	}
+	const now = Date.now()
+	const frameHost = 'notes--owner.kody.run'
+	const frame = {
+		origin: 'https://' + frameHost,
+		sessionId: 'a'.repeat(32),
+		activationId: 'b'.repeat(32),
+	}
+	const base = {
+		env,
+		secure: true,
+		slug: 'notes',
+		now,
+		expiresAt: now + 60_000,
+	}
+	const session = { stableUserId, username: 'owner' }
+	const [ordinary] = await createPackageAppSessionCookie({ ...base, session })
+	const [embedded, clearUnpartitioned] = await createPackageAppSessionCookie({
+		...base,
+		session: { ...session, frame },
+	})
+	const pair = embedded!.split(';')[0]!
+	const plain = ordinary!.split(';')[0]!
+	expect(ordinary).toContain('SameSite=Lax')
+	expect(ordinary).not.toContain('Partitioned')
+	expect(embedded).toContain('SameSite=None')
+	expect(embedded).toContain('Partitioned')
+	expect(embedded).toContain('Max-Age=60')
+	expect(clearUnpartitioned?.split('=')[0]).toBe(pair.split('=')[0])
+	expect(clearUnpartitioned).toContain('Max-Age=0')
+	expect(clearUnpartitioned).toContain('SameSite=None')
+	expect(clearUnpartitioned).not.toContain('Partitioned')
+	const fromKody = {
+		'Sec-Fetch-Dest': 'iframe',
+		'Sec-Fetch-Site': 'cross-site',
+		Referer: 'https://kody.test/',
+	}
+	const fromApp = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'empty' }
+	function read(
+		headers: Record<string, string>,
+		cookie = pair,
+		host = frameHost,
+	) {
+		return readPackageAppSession({
+			env,
+			now,
+			slug: base.slug,
+			request: new Request('https://' + host, {
+				headers: { Cookie: cookie, ...headers },
+			}),
+		})
+	}
+	for (const headers of [
+		fromKody,
+		fromApp,
+		{ Origin: 'https://' + frameHost },
+	]) {
+		expect((await read(headers))?.session).toEqual({ ...session, frame })
+	}
+	const rejected: Array<Record<string, string>> = [
+		{},
+		{ ...fromKody, Referer: 'https://other.test/' },
+		{ ...fromKody, 'Sec-Fetch-Dest': 'image' },
+		{ ...fromApp, 'Sec-Fetch-Dest': 'document' },
+		{ Origin: 'https://other.test' },
+	]
+	for (const headers of rejected) expect(await read(headers)).toBeNull()
+	expect(await read(fromApp, pair, 'other.kody.run')).toBeNull()
+	expect(await read(fromApp, pair.replace('_frame=', '='))).toBeNull()
+	expect(await read(fromApp, plain.replace('=', '_frame='))).toBeNull()
+	expect(await read(fromKody, plain)).toBeNull()
+	expect((await read(fromKody, plain + '; ' + pair))?.session).toEqual({
+		...session,
+		frame,
+	})
+	expect((await read(fromApp, plain + '; ' + pair))?.session).toEqual(session)
+	const nextFrame = {
+		...frame,
+		sessionId: 'c'.repeat(32),
+		activationId: 'd'.repeat(32),
+	}
+	const [nextCookie] = await createPackageAppSessionCookie({
+		...base,
+		session: { ...session, frame: nextFrame },
+	})
+	const nextPair = nextCookie!.split(';')[0]!
+	const bothOrders = [pair + '; ' + nextPair, nextPair + '; ' + pair]
+	// Two live visits are ambiguous. Require a fresh handoff in either order.
+	for (const cookies of bothOrders)
+		expect(await read(fromKody, cookies)).toBeNull()
+	// Even a signed session must match the visit named by its cookie.
+	expect(
+		await read(
+			fromKody,
+			pair.replace(pair.split('=')[0]!, nextPair.split('=')[0]!),
+		),
+	).toBeNull()
+	await revokeAuthSessions(env.APP_DB, [
+		{ personId: stableUserId, sessionId: frame.sessionId },
+	])
+	for (const cookies of bothOrders) {
+		expect((await read(fromKody, cookies))?.session.frame).toEqual(nextFrame)
+	}
+	expect(await read(fromApp)).toBeNull()
+	expect(await read(fromKody, plain + '; ' + pair)).toBeNull()
+	expect((await read(fromApp, plain))?.session).toEqual(session)
+	const [cleared] = await destroyPackageAppSessionCookie({
+		...base,
+		frameRequest: new Request(frame.origin, { headers: { Cookie: pair } }),
+	})
+	expect(cleared?.split('=')[0]).toBe(pair.split('=')[0])
+	expect(cleared).toContain('Partitioned')
+	expect(cleared).toContain('Max-Age=0')
 })
 
 test('per-app sessions on one host: logout of A leaves B signed in', async () => {

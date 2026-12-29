@@ -24,6 +24,7 @@ import { renderIcon } from '../components/icon.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { useWorkHistory, workspaceHistoryIds } from '../workspace-history.ts'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import type { WorkspaceLibrary } from '../workspace-library-query.ts'
 import {
 	AccountManagementHeader,
@@ -371,7 +372,7 @@ export function WorkspaceHome({
 }) {
 	const { history } = useWorkHistory(slug)
 	const ids = workspaceHistoryIds(history, slug)
-	const index = new Map(data.items.map((item) => [item.kodyId, item]))
+	const index = new Map(data.items.map((item) => [workspaceAppKey(item), item]))
 	const pinned = ids.pinned.flatMap((id) => index.get(id) ?? []).slice(0, 5)
 	const recent = ids.recent.flatMap((id) => index.get(id) ?? []).slice(0, 4)
 	const updated = data.items

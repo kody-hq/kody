@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
-import { useState } from 'react'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
+import { useContext, useState } from 'react'
 import {
 	workspaceLibraryPath,
 	workspaceStartPath,
@@ -105,7 +107,8 @@ export function WorkList({
 	items: Array<SavedWork>
 	tiles?: boolean
 }) {
-	const { isPinned, toggle, visit } = useWorkHistory(slug)
+	const launcher = useContext(WorkspaceAppContext)
+	const { isPinned, toggle } = useWorkHistory(slug)
 	return (
 		<Stack
 			as="ul"
@@ -130,11 +133,11 @@ export function WorkList({
 		>
 			{items.map((item) => (
 				<li
-					key={item.kodyId}
+					key={workspaceAppKey(item)}
 					css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
 				>
 					<SiteLink
-						href={workspaceLibraryPath(slug, item.kodyId)}
+						href={workspaceLibraryPath(slug, workspaceAppKey(item))}
 						resetScroll
 						css={{
 							flex: tiles ? '1 1 8rem' : 1,
@@ -178,29 +181,7 @@ export function WorkList({
 							size="sm"
 							variant="secondary"
 							href={item.appHref}
-							onClick={async (event) => {
-								if (event.defaultPrevented) return
-								const from = window.location.href
-								const destination = event.currentTarget.href
-								const recorded = visit(item.kodyId)
-								if (
-									event.button !== 0 ||
-									event.metaKey ||
-									event.ctrlKey ||
-									event.shiftKey ||
-									event.altKey
-								)
-									return
-								// A full navigation cancels a queued Web Lock request.
-								event.preventDefault()
-								try {
-									await recorded
-								} finally {
-									// On Home, recording a visit can move the link to Recently used.
-									if (window.location.href === from)
-										window.location.assign(destination)
-								}
-							}}
+							{...launcher?.link(item)}
 							reloadDocument
 						>
 							Open app
@@ -208,8 +189,8 @@ export function WorkList({
 					) : null}
 					<PinButton
 						name={item.name}
-						pinned={isPinned(item.kodyId)}
-						toggle={() => toggle(item.kodyId)}
+						pinned={isPinned(workspaceAppKey(item))}
+						toggle={() => toggle(workspaceAppKey(item))}
 					/>
 				</li>
 			))}
@@ -218,6 +199,7 @@ export function WorkList({
 }
 
 function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
+	const launcher = useContext(WorkspaceAppContext)
 	const { isPinned, toggle } = useWorkHistory(slug)
 	const params = { username: slug, kodyId: item.kodyId }
 	const prompt = `Use the existing @${slug}/${item.kodyId} in Kody. Tell me what it can do and ask what I’d like to do with it before running anything.`
@@ -236,8 +218,8 @@ function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
 				<Inline>
 					<PinButton
 						name={item.name}
-						pinned={isPinned(item.kodyId)}
-						toggle={() => toggle(item.kodyId)}
+						pinned={isPinned(workspaceAppKey(item))}
+						toggle={() => toggle(workspaceAppKey(item))}
 					/>
 					{item.canShare ? (
 						<Button
@@ -277,8 +259,8 @@ function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
 			) : null}
 			{item.appHref ? (
 				<Inline>
-					<Button href={item.appHref} reloadDocument>
-						Open app {renderIcon('arrow-up-right')}
+					<Button href={item.appHref} {...launcher?.link(item)} reloadDocument>
+						Open app
 					</Button>
 				</Inline>
 			) : null}
@@ -351,13 +333,13 @@ export function WorkspaceLibrary({
 	const { isPinned } = useWorkHistory(slug)
 	const [search, setSearch] = useState('')
 	const [filter, setFilter] = useState('All')
-	const item = data.items.find((entry) => entry.kodyId === selected)
-	useWorkVisit(slug, item?.kodyId)
+	const item = data.items.find((entry) => workspaceAppKey(entry) === selected)
+	useWorkVisit(slug, item ? selected : undefined)
 	const href = workspaceLibraryPath(slug)
 	const filtered = data.items.filter(
 		(work) =>
 			(filter === 'All' ||
-				(filter === 'Pinned' && isPinned(work.kodyId)) ||
+				(filter === 'Pinned' && isPinned(workspaceAppKey(work))) ||
 				(filter === 'Scheduled' && work.jobCount > 0)) &&
 			matchesSearchQuery(search, [
 				work.name,

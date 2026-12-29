@@ -19,6 +19,7 @@ import {
 	useHotkeys,
 } from '@tanstack/react-hotkeys'
 import { useLocation, useRouter } from '@tanstack/react-router'
+import { createClientOnlyFn } from '@tanstack/react-start'
 import { useShellData } from '../routes/__root.tsx'
 import { appHotkeys, navigationHotkeys } from './hotkeys.ts'
 import { moveTableRow, openTableRowMenu, toggleTableRow } from './table-rows.ts'
@@ -30,17 +31,18 @@ import type { Command } from './model.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { useResourceLifetime } from '../lib/primitives.ts'
 
-function loadCommandDialog() {
-	return import('./dialog.tsx').then((module) => ({
+// Both dialogs open in response to browser input. Keep their chunks out of SSR.
+const loadCommandDialog = createClientOnlyFn(() =>
+	import('./dialog.tsx').then((module) => ({
 		default: module.CommandDialog,
-	}))
-}
+	})),
+)
 
-function loadShortcutsDialog() {
-	return import('./shortcuts-dialog.tsx').then((module) => ({
+const loadShortcutsDialog = createClientOnlyFn(() =>
+	import('./shortcuts-dialog.tsx').then((module) => ({
 		default: module.ShortcutsDialog,
-	}))
-}
+	})),
+)
 
 let CommandDialog = lazy(loadCommandDialog)
 let ShortcutsDialog = lazy(loadShortcutsDialog)

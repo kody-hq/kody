@@ -15,13 +15,16 @@ import * as Sentry from '@sentry/cloudflare'
 import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	destroyAuthCookie,
+	type SessionCookieHeader,
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
-	isSecureRequest,
 	readParsedAuthSession,
+	rememberedSessionMaxAgeMs,
 	type ParsedAuthSession,
 } from '#app/auth-session.ts'
+import { rememberDeviceSignOutGroup } from '#app/account-device-cookie.ts'
 import { prepareRevokedAuthSessionLookup } from '#app/auth-session-revocation.ts'
+import { extendAccountDeviceSessionLink } from '#worker/oauth-device/store.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { readsD1Replica, runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
@@ -79,7 +82,9 @@ type ResolvedAuthUser = {
 
 export type ResolvedRequestAuth = {
 	sessionUserId: string | null
-	setCookie?: string | undefined
+	/** The signed cookie still names the account a tab can sign out of. */
+	visitEnded?: true
+	setCookie?: SessionCookieHeader | undefined
 	user: ResolvedAuthUser | null
 	/** Absolute expiry (ms) of the accepted `kody_session`; set with `user`. */
 	sessionExpiresAt?: number
@@ -103,35 +108,36 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 	return result?.results ?? []
 }
 
+type SessionRevocation = { activation: number }
+
+type UserAndRoles = {
+	userRecord: AuthUserRow | null
+	roles: Array<RoleName>
+	permissions: Array<PermissionString>
+	revocation: SessionRevocation | null
+}
+
 async function loadUserAndRoles(
 	env: Env,
 	stableUserId: string,
 	sessionId: string,
-): Promise<{
-	userRecord: AuthUserRow | null
-	roles: Array<RoleName>
-	permissions: Array<PermissionString>
-	sessionRevoked: boolean
-}> {
+	activationId: string,
+): Promise<UserAndRoles> {
 	const revocationLookup = prepareRevokedAuthSessionLookup(env.APP_DB, {
 		personId: stableUserId,
 		sessionId,
+		activationId,
 	})
 	// A sign-out writes the primary; a lagging replica would still accept a
 	// copied cookie, so on replica reads the revocation check reads the primary.
 	// It is awaited outside the batch's fallback: a failed read fails closed
 	// instead of discarding the user and role rows.
 	const primaryRevocation = readsD1Replica()
-		? runOnD1Primary(() => revocationLookup.first())
+		? runOnD1Primary(() => revocationLookup.first<SessionRevocation>())
 		: null
 	// Awaited below; this only stops an early rejection from going unhandled.
 	primaryRevocation?.catch(() => {})
-	let loaded: {
-		userRecord: AuthUserRow | null
-		roles: Array<RoleName>
-		permissions: Array<PermissionString>
-		revokedOnReplica: boolean
-	}
+	let loaded: UserAndRoles
 	try {
 		const [userResult, rolesResult, revokedResult] = await env.APP_DB.batch([
 			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
@@ -140,9 +146,10 @@ async function loadUserAndRoles(
 		])
 		const userRecord =
 			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
-		const revokedOnReplica = primaryRevocation
-			? false
-			: d1ResultRows(revokedResult).length > 0
+		const revocation =
+			d1ResultRows(
+				revokedResult as D1Result<SessionRevocation> | undefined,
+			)[0] ?? null
 		let roles: Array<RoleName> = []
 		let permissions: Array<PermissionString> = []
 		try {
@@ -152,7 +159,7 @@ async function loadUserAndRoles(
 		} catch (error) {
 			console.error('Failed to load roles for authenticated user:', error)
 		}
-		loaded = { userRecord, roles, permissions, revokedOnReplica }
+		loaded = { userRecord, roles, permissions, revocation }
 	} catch (error) {
 		console.error('Failed to load roles for authenticated user:', error)
 		const db = createDb(env.APP_DB)
@@ -166,31 +173,29 @@ async function loadUserAndRoles(
 				userRecord: null,
 				roles: [],
 				permissions: [],
-				sessionRevoked: false,
+				revocation: null,
 			}
 		}
 		// Fail closed: if the revocation read throws, the request errors.
 		const revoked = await (primaryRevocation ??
-			runOnD1Primary(() => revocationLookup.first()))
+			runOnD1Primary(() => revocationLookup.first<SessionRevocation>()))
 		return {
 			userRecord,
 			roles: [],
 			permissions: [],
-			sessionRevoked: revoked != null,
+			revocation: revoked,
 		}
 	}
-	const { revokedOnReplica, ...rest } = loaded
-	const sessionRevoked = primaryRevocation
-		? (await primaryRevocation) != null
-		: revokedOnReplica
-	return { ...rest, sessionRevoked }
+	if (primaryRevocation) loaded.revocation = await primaryRevocation
+	return loaded
 }
 
 async function resolveRequestAuth(
 	request: Request,
 	env: Env,
 ): Promise<ResolvedRequestAuth> {
-	const parsedSession = await readParsedAuthSession(request)
+	const now = Date.now()
+	const parsedSession = await readParsedAuthSession(request, now)
 	if (!parsedSession) {
 		return {
 			sessionUserId: null,
@@ -209,18 +214,29 @@ async function resolveRequestAuth(
 	) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
 
-	const { userRecord, roles, permissions, sessionRevoked } =
-		await loadUserAndRoles(env, session.stableUserId, sessionId)
+	// A dropped switch response can leave the old cookie in the browser.
+	// Do not renew it or start new work under an activation that has ended.
+	// The account picker checks the family alone and restores a fresh visit.
+	const { userRecord, roles, permissions, revocation } = await loadUserAndRoles(
+		env,
+		session.stableUserId,
+		sessionId,
+		parsedSession.activationId ?? sessionId,
+	)
 
-	if (!userRecord || userRecord.deleted_at || sessionRevoked) {
+	// A request sent just before a switch can arrive after its response.
+	// Expiring the shared cookie here would delete the new account's sign-in.
+	if (revocation?.activation)
+		return { sessionUserId: session.stableUserId, visitEnded: true, user: null }
+	if (!userRecord || userRecord.deleted_at || revocation) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
@@ -233,12 +249,35 @@ async function resolveRequestAuth(
 	) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
 
 	const stableUserId = personIdFromStored(userRecord.stable_user_id)
+	let renewal: SessionCookieHeader | undefined = setCookie ?? undefined
+	if (
+		setCookie &&
+		request.headers.get('Cookie')?.includes('kody_account_device_browser')
+	) {
+		// A held renewal still needs to be revocable after the preceding
+		// cookie expires. Extend its link before returning either cookie.
+		const browserId = await runOnD1Primary(() =>
+			extendAccountDeviceSessionLink(
+				env.APP_DB,
+				stableUserId,
+				sessionId,
+				Math.ceil((now + rememberedSessionMaxAgeMs) / 1000),
+			),
+		)
+		if (browserId)
+			renewal = [
+				setCookie,
+				await rememberDeviceSignOutGroup(request, env, browserId),
+			]
+		else if (isAuthSessionExpired({ issuedAt, rememberMe: session.rememberMe }))
+			renewal = undefined
+	}
 	const displayName = resolveStoredDisplayName(
 		userRecord.display_name,
 		resolveDisplayName({
@@ -260,7 +299,7 @@ async function resolveRequestAuth(
 
 	return {
 		sessionUserId: session.stableUserId,
-		setCookie: setCookie ?? undefined,
+		setCookie: renewal,
 		sessionExpiresAt: getAuthSessionExpiresAtMs({
 			rememberMe: session.rememberMe,
 			issuedAt,
@@ -352,19 +391,22 @@ export function loadResolvedRequestAuth(
  * The parsed `kody_session` only when `resolveRequestAuth` accepts it (not
  * expired, live users row, not signed out, not revoked by a password change). Use this, not
  * `readParsedAuthSession`, wherever the cookie's identity authorizes an action.
- * A rejected cookie returns `parsed: null` and a `setCookie` that clears it.
+ * A rejected cookie returns `parsed: null`. A superseded visit never writes a cookie.
  */
 export async function readLiveAuthSession(
 	request: Request,
 	env: Env,
-): Promise<{ parsed: ParsedAuthSession | null; setCookie: string | null }> {
+): Promise<{
+	parsed: ParsedAuthSession | null
+	setCookie: SessionCookieHeader | null
+}> {
 	const parsed = await readParsedAuthSession(request)
 	if (!parsed) return { parsed: null, setCookie: null }
 	const resolved = await loadResolvedRequestAuth(request, env)
 	if (!resolved.user) {
 		return { parsed: null, setCookie: resolved.setCookie ?? null }
 	}
-	return { parsed, setCookie: parsed.setCookie }
+	return { parsed, setCookie: resolved.setCookie ?? null }
 }
 
 /**
@@ -379,7 +421,7 @@ export async function markResolvedRequestAuthSignedOut(
 	const previous = await requestAuthStore.get(request)
 	const signedOut: ResolvedRequestAuth = {
 		sessionUserId: previous?.sessionUserId ?? null,
-		setCookie: await destroyAuthCookie(isSecureRequest(request)),
+		setCookie: await destroyAuthCookie(request),
 		user: null,
 	}
 	requestAuthStore.set(request, Promise.resolve(signedOut))

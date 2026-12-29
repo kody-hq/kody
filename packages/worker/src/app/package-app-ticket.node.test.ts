@@ -6,6 +6,7 @@ import {
 import { utf8ToBase64Url } from '@kody-internal/shared/base64.ts'
 import { beforeEach, expect, test } from 'vitest'
 import {
+	destroyPackageAppTicketCookie,
 	mintPackageAppTicketCookie,
 	packageAppTicketTtlMs,
 	readPackageAppTicket,
@@ -96,6 +97,30 @@ test('a minted ticket round-trips its grant and sets a short host-only cookie', 
 	expect(cookie).toContain('Secure')
 	expect(cookie).not.toContain('Domain=')
 	await expect(read(env, requestWith(cookie))).resolves.toEqual(grant)
+})
+
+test('only the matching frame session can use or clear its ticket', async () => {
+	const env = envWith(keyA)
+	const options = { env, slug, host, secure: true, embedded: true, now }
+	const cookie = await mintPackageAppTicketCookie({
+		...options,
+		grant,
+		sessionIssuedAt: session.issuedAt,
+	})
+	expect(cookie).toMatch(/^__Host-kody_pkg_ticket_[\w-]{12}_frame=/)
+	expect(cookie).toContain('SameSite=None; Partitioned')
+	const request = requestWith(cookie)
+	expect(await readPackageAppTicket({ ...options, session, request })).toEqual(
+		grant,
+	)
+	expect(await read(env, request)).toBeNull()
+	expect(
+		await read(env, requestWith(cookie.replace('_frame=', '='))),
+	).toBeNull()
+	const cleared = await destroyPackageAppTicketCookie(options)
+	expect(cleared.split('=')[0]).toBe(cookie.split('=')[0])
+	expect(cleared).toContain('Max-Age=0')
+	expect(cleared).toContain('Partitioned')
 })
 
 test('rotation: every listed key verifies and the first key signs', async () => {

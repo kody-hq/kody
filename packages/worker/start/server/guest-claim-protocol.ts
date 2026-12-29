@@ -1,6 +1,7 @@
 import { getStartRequestEnv } from './request-env.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { completedAccountSignInPath } from '#universal/auth-form-errors.ts'
 
 // Server route handlers for `/claim/<code>`. Kept apart from the loader so the
 // client build drops this module with `server.handlers`.
@@ -35,7 +36,8 @@ export async function handleGuestClaimPost({
 	params: { code: string }
 }) {
 	const [
-		{ setAuthSessionSecret, createAuthCookie, isSecureRequest },
+		{ setAuthSessionSecret, isSecureRequest },
+		{ replaceBrowserSession },
 		{ readAuthenticatedAppUser },
 		{ readGuestAccountByClaimCode, guestEmailDomain },
 		claim,
@@ -45,6 +47,7 @@ export async function handleGuestClaimPost({
 		{ discardUnreadRequestBody },
 	] = await Promise.all([
 		import('../../src/app/auth-session.ts'),
+		import('../../src/app/auth-session-revocation.ts'),
 		import('../../src/app/authenticated-user.ts'),
 		import('../../src/guest/guest-accounts.ts'),
 		import('../../src/guest/guest-claim.ts'),
@@ -84,10 +87,11 @@ export async function handleGuestClaimPost({
 			.bind(personId)
 			.first<{ email: string }>()
 		if (!row) return undefined
-		return createAuthCookie(
-			{ stableUserId: personId as never, email: row.email, rememberMe: true },
-			isSecureRequest(request),
-		)
+		return replaceBrowserSession(request, env, {
+			stableUserId: personId as never,
+			email: row.email,
+			rememberMe: true,
+		})
 	}
 	try {
 		if (action === 'email_start') {
@@ -115,9 +119,12 @@ export async function handleGuestClaimPost({
 				requestIp: getRequestIp(request),
 			})
 			const headers = new Headers()
-			const sessionCookie =
-				result.mode === 'new' ? await loginAs(result.personId) : undefined
-			if (sessionCookie) headers.append('Set-Cookie', sessionCookie)
+			if (result.mode === 'new') {
+				const cookies = await loginAs(result.personId)
+				if (!cookies)
+					return seeOther(completedAccountSignInPath('account_claimed_sign_in'))
+				for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+			}
 			headers.append(
 				'Set-Cookie',
 				await claim.createGuestClaimDoneCookie({
