@@ -985,7 +985,10 @@ export class FileRoom extends DurableObject<Env> {
 		if (this.commitTimer) return
 		this.commitTimer = setTimeout(() => {
 			this.commitTimer = undefined
-			void this.serial(() => this.commit()).catch((error: unknown) =>
+			// The batch can include edits from several people since this timer was set.
+			void withWriteAttribution({}, () =>
+				this.serial(() => this.commit()),
+			).catch((error: unknown) =>
 				reportHandledError('file-room-live-commit', error),
 			)
 		}, liveRoomTiming.commitMs)
@@ -1070,7 +1073,12 @@ export class FileRoom extends DurableObject<Env> {
 				createAccessPass(true),
 			)
 		}
-		if (live.lastActor) await this.touch(live.lastActor, 'edited')
+		const actor = live.lastActor
+		if (actor) {
+			await withWriteAttribution({ actorUserId: actor.personId }, () =>
+				this.touch(actor, 'edited'),
+			)
+		}
 		await this.notifyObservers(live.state)
 		if (live.logEntries >= liveRoomTiming.compactEntries) await this.room()
 	}
@@ -2183,7 +2191,7 @@ export class FileRoom extends DurableObject<Env> {
 		position?: PresentationPosition,
 		invitationToken?: string,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { state, access, store } = await this.bound(request, fileId)
 			if (
 				!access.write ||

@@ -1800,7 +1800,14 @@ test('post-approval job sync failure schedules durable alarm recovery without re
 	// re-approve click.
 	projection.refreshSavedPackageProjection.mockClear()
 	jobs.syncPublishedPackageJobs.mockClear()
-	await expect(queue.retryPendingJobSync(env)).resolves.toBe(true)
+	const bindOwner = vi.fn()
+	const recovered = new PackageServingUpdateQueue(
+		jobSyncStorage,
+		() => nowMs,
+		bindOwner,
+	)
+	await expect(recovered.retryPendingJobSync(env)).resolves.toBe(true)
+	expect(bindOwner).toHaveBeenCalledWith(ownerId, expect.anything())
 	expect(jobs.syncPublishedPackageJobs).toHaveBeenCalledWith(
 		expect.objectContaining({
 			packageId,

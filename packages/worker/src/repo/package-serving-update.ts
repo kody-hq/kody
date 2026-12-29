@@ -70,13 +70,16 @@ export class PackageServingUpdateQueue {
 	private activeRecoveryPackageId: string | null = null
 	private readonly storage?: PackageServingJobSyncStorage
 	private readonly now: () => number
+	private readonly bindOwner?: (userId: OwnerId, actorUserId?: string) => void
 
 	constructor(
 		storage?: PackageServingJobSyncStorage,
 		now: () => number = () => Date.now(),
+		bindOwner?: (userId: OwnerId, actorUserId?: string) => void,
 	) {
 		this.storage = storage
 		this.now = now
+		this.bindOwner = bindOwner
 	}
 
 	private async schedulePendingJobSync(
@@ -119,6 +122,7 @@ export class PackageServingUpdateQueue {
 
 	async run(env: Env, update: PackageServingUpdate) {
 		const next = this.tail.then(async () => {
+			this.bindOwner?.(update.userId, update.actor?.userId)
 			if (update.kind === 'advance') {
 				const { advancePackageServingCommit, ServingJobSyncFailedError } =
 					await import('#worker/package-capabilities/serving-commit-advance.ts')
@@ -199,6 +203,7 @@ export class PackageServingUpdateQueue {
 				pendingServingJobSyncStorageKey,
 			)
 			if (!pending) return null
+			this.bindOwner?.(pending.userId, pending.actor?.userId)
 			const { recoverServingCommitJobSync } =
 				await import('#worker/package-capabilities/serving-commit-advance.ts')
 			try {
