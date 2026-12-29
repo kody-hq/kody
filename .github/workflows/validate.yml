@@ -1210,6 +1210,12 @@ jobs:
           VALIDATE_NIGHTLY: ${{ inputs.nightly }}
         run: node tools/ci/validate-gate-verdict.ts
 
+      - name: Record nightly macOS runner unavailability
+        if: >-
+          failure() && !cancelled() && inputs.nightly &&
+          steps.passed.outputs.macos_unassigned_only == 'true'
+        run: echo 'No macOS runner was assigned and all other checks passed.'
+
       # Same-repo PRs only: fork PR tokens cannot write statuses, and the main
       # lookup also rejects fork heads and stamps not created by this workflow.
       # Production fallback is not a tree input; revalidate instead of stamping.

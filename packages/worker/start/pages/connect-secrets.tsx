@@ -13,6 +13,14 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import type { CSSObject } from '@emotion/react'
 import { useState } from 'react'
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
@@ -70,6 +78,8 @@ export function ConnectSecretsRoute({
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const [message, setMessage] = useState<string | null>(null)
 	const [completed, setCompleted] = useState<ApprovalAction | null>(null)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
+	const [expirationError, setExpirationError] = useState<string | null>(null)
 	const capture = useSubmitterScope()
 	const captureScope = () => ({
 		queryKey: connectSecretsQuery(actorKey, connectSecretsHrefInput(href))
@@ -110,12 +120,25 @@ export function ConnectSecretsRoute({
 			: null
 	async function submitApproval(action: ApprovalAction) {
 		if (submittingAction || !data.approval) return
+		let expiresAt: string | null = null
+		if (action === 'approve') {
+			try {
+				expiresAt = temporaryChangeExpiresAt(expiration)
+				setExpirationError(null)
+			} catch (caught) {
+				setExpirationError(
+					caught instanceof Error ? caught.message : 'Pick an expiration.',
+				)
+				return
+			}
+		}
 		const isCurrent = capture()
 		setMessage(null)
 		try {
 			const refresh = connectSecretsHrefInput(href)
 			const input = { data: { orgSlug: refresh.orgSlug, refresh } }
-			if (action === 'approve') await approve.mutateAsync(input)
+			if (action === 'approve')
+				await approve.mutateAsync({ data: { ...input.data, expiresAt } })
 			else await reject.mutateAsync(input)
 			if (isCurrent()) setCompleted(action)
 		} catch (error) {
@@ -396,42 +419,60 @@ export function ConnectSecretsRoute({
 							Back to credentials
 						</Button>
 					) : (
-						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
-						>
+						<>
 							{hasStorageBoundary &&
 							hosts.length > 0 &&
 							completed !== 'approve' ? (
+								<div css={{ display: 'grid', gap: spacing.xs }}>
+									<TemporaryChangeField
+										draft={expiration}
+										onChange={(next) => {
+											setExpiration(next)
+											setExpirationError(null)
+										}}
+										disabled={submittingAction != null}
+										subject="hosts"
+									/>
+									<ReservedMessage error={expirationError} />
+								</div>
+							) : null}
+							<div
+								css={{
+									display: 'flex',
+									gap: spacing.sm,
+									flexWrap: 'wrap',
+								}}
+							>
+								{hasStorageBoundary &&
+								hosts.length > 0 &&
+								completed !== 'approve' ? (
+									<Button
+										type="button"
+										disabled={submittingAction != null}
+										onClick={() => {
+											void submitApproval('approve')
+										}}
+										variant="primary"
+										size="md"
+										pending={submittingAction === 'approve'}
+										pendingLabel="Allowing access…"
+									>
+										{allowHostsButtonLabel(hosts.length, rejectedHosts.length)}
+									</Button>
+								) : null}
 								<Button
 									type="button"
 									disabled={submittingAction != null}
 									onClick={() => {
-										void submitApproval('approve')
+										void submitApproval('reject')
 									}}
-									variant="primary"
+									variant="secondary"
 									size="md"
 								>
-									{submittingAction === 'approve'
-										? 'Allowing access…'
-										: allowHostsButtonLabel(hosts.length, rejectedHosts.length)}
+									Reject
 								</Button>
-							) : null}
-							<Button
-								type="button"
-								disabled={submittingAction != null}
-								onClick={() => {
-									void submitApproval('reject')
-								}}
-								variant="secondary"
-								size="md"
-							>
-								Reject
-							</Button>
-						</div>
+							</div>
+						</>
 					)}
 				</section>
 			) : null}

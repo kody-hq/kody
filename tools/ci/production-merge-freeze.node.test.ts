@@ -112,6 +112,48 @@ test('nightly trusts a passing verdict after another job was cancelled', async (
 	})
 })
 
+const noMacosRunner = {
+	name: 'Record nightly macOS runner unavailability',
+	status: 'completed',
+	conclusion: 'success',
+}
+
+test('nightly does not freeze when only the two unassigned macOS pools failed the gate', async () => {
+	const request: typeof fetch = async () =>
+		Response.json({
+			jobs: [
+				{
+					...verdict,
+					conclusion: 'failure',
+					steps: [noMacosRunner],
+				},
+			],
+		})
+	expect(await shouldFreezeNightly(nightlyEnv, request)).toBe(false)
+	expect(
+		await shouldFreezeNightly(
+			{ ...nightlyEnv, WINDOWS_ARM_RESULT: 'failure' },
+			request,
+		),
+	).toBe(true)
+})
+
+test.each([
+	{ ...noMacosRunner, conclusion: 'skipped' },
+	{ ...noMacosRunner, conclusion: 'failure' },
+	{ ...noMacosRunner, status: 'in_progress' },
+	{ ...noMacosRunner, name: 'Unrelated successful step' },
+])(
+	'nightly freezes without a completed, successful no-runner marker: %j',
+	async (step) => {
+		const request: typeof fetch = async () =>
+			Response.json({
+				jobs: [{ ...verdict, conclusion: 'failure', steps: [step] }],
+			})
+		expect(await shouldFreezeNightly(nightlyEnv, request)).toBe(true)
+	},
+)
+
 test.each([
 	['completed', 'failure'],
 	['completed', 'skipped'],

@@ -23,7 +23,12 @@ import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitive
 import { Alert } from '../../components/alert.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import type { InvitePreset } from '#universal/chat-sections.ts'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import {
@@ -74,10 +79,12 @@ import { ChatSplitter } from './panels.tsx'
 import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
-const ChatNotificationSettings = lazy(async () => ({
-	default: (await import('./notification-settings.tsx'))
-		.ChatNotificationSettings,
-}))
+const ChatNotificationSettings = import.meta.env.SSR
+	? null
+	: lazy(async () => ({
+			default: (await import('./notification-settings.tsx'))
+				.ChatNotificationSettings,
+		}))
 const preferences = [
 	{
 		mode: 'all',
@@ -174,7 +181,7 @@ function NotificationPicker({
 					</MenuContent>
 				) : null}
 			</Menu>
-			{!import.meta.env.SSR && open ? (
+			{ChatNotificationSettings && open ? (
 				<Dialog
 					title="Device notifications"
 					open
@@ -200,6 +207,11 @@ export function Conversation({
 	drafts,
 	initial,
 	listedActions,
+	listedName,
+	topic,
+	invitePreset,
+	onSettings,
+	onWorkspaceRooms,
 	focus,
 	otherUnread,
 	onShowRooms,
@@ -211,6 +223,11 @@ export function Conversation({
 	initial: ChatSnapshot
 	drafts: ChatDrafts
 	listedActions?: string
+	listedName?: string
+	topic?: string
+	invitePreset?: InvitePreset
+	onSettings?: (finalFocus: DialogProps['finalFocus']) => void
+	onWorkspaceRooms?: () => void
 	focus?: string
 	otherUnread?: boolean
 	onShowRooms: () => void
@@ -221,11 +238,15 @@ export function Conversation({
 }) {
 	const hydrated = useHydrated()
 	const [session] = useState(() => new ChatSession(initial, drafts))
-	const { snapshot, connection } = useSyncExternalStore(
+	const { snapshot: liveSnapshot, connection } = useSyncExternalStore(
 		session.subscribe,
 		session.read,
 		session.read,
 	)
+	const snapshot =
+		listedName && liveSnapshot.room.name !== listedName
+			? { ...liveSnapshot, room: { ...liveSnapshot.room, name: listedName } }
+			: liveSnapshot
 	const [linked, setLinked] = useState<number | null>(null)
 	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
 		null,
@@ -511,6 +532,17 @@ export function Conversation({
 											<MenuItem onClick={fromMenu(() => setDialog('find'))}>
 												{renderIcon('search')}Find messages
 											</MenuItem>
+											{onSettings ? (
+												<MenuItem onClick={() => onSettings(optionsTrigger)}>
+													{renderIcon('settings')}
+													{room.canManage ? 'Room settings' : 'Room details'}
+												</MenuItem>
+											) : null}
+											{onWorkspaceRooms ? (
+												<MenuItem onClick={onWorkspaceRooms}>
+													{renderIcon('folder')}Workspace rooms
+												</MenuItem>
+											) : null}
 											<MenuSeparator />
 											{room.kind === 'room' && room.canManage ? (
 												<MenuItem onClick={fromMenu(onInvite)}>
@@ -549,6 +581,28 @@ export function Conversation({
 									) : null}
 								</Menu>
 							</h1>
+							{topic && onSettings ? (
+								<Button
+									variant="ghost"
+									size="xs"
+									title={topic}
+									aria-label={'Room topic, ' + topic}
+									onClick={() => onSettings(undefined)}
+									css={{
+										...muted,
+										...clipped,
+										textAlign: 'start',
+										borderInlineStart: '1px solid ' + colors.border,
+										borderRadius: 0,
+										paddingInline: spacing.sm,
+										maxWidth: '100%',
+										flex: '1 2 8rem',
+										[narrowChat]: { display: 'none' },
+									}}
+								>
+									{topic}
+								</Button>
+							) : null}
 							<Inline
 								gap="xs"
 								wrap={false}
@@ -848,6 +902,7 @@ export function Conversation({
 				) : null}
 				{dialog === 'invite' ? (
 					<InviteDialog
+						initialPreset={invitePreset}
 						finalFocus={finalFocus}
 						session={session}
 						onClose={close}

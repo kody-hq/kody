@@ -2,6 +2,7 @@ import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
+import { ensureUsageTablesExistTestSchema } from '#worker/usage/test-schema.ts'
 
 /**
  * Shared `users` provisioning for `*.workers.test.ts` suites. Local D1 starts
@@ -196,7 +197,7 @@ export async function ensureUsersTestSchema(input: {
 }
 
 /**
- * Mirrors migrations 0396, 0554 and 0555.
+ * Mirrors migrations 0396, 0563 and 0564.
  * Every website session resolution reads it, so it is created with `users`.
  */
 async function ensureRevokedAuthSessionsTestTable(db: D1Database) {
@@ -237,6 +238,8 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
 )`,
 		)
 		.run()
+	// The monthly safety cap gate reads `usage_rollups` on every counted check.
+	await ensureUsageTablesExistTestSchema(db)
 }
 
 /**

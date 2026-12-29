@@ -1,9 +1,12 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { createCloudflareRestClient } from '#mcp/cloudflare/cloudflare-rest-client.ts'
-import { deadLetterQueues } from '#worker/dead-letter/queues.ts'
+import { resolveQueueIds } from '#mcp/cloudflare/queue-ids.ts'
 import {
-	listQueueIds,
+	deadLetterQueueNames,
+	deadLetterQueues,
+} from '#worker/dead-letter/queues.ts'
+import {
 	readQueueMetrics,
 	type QueueMetrics,
 } from '#worker/scheduled/dlq-depth-alert.ts'
@@ -35,7 +38,7 @@ export async function readCloudflareBacklogs(
 	})
 	let queueIds: Map<string, string>
 	try {
-		queueIds = await listQueueIds(client, accountId)
+		queueIds = await resolveQueueIds(client, accountId, deadLetterQueueNames)
 	} catch (error) {
 		return {
 			metrics: null,

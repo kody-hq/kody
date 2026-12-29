@@ -98,6 +98,7 @@ const preflightTables: ReadonlySet<string> = new Set([
 	'grant_permissions',
 	'saved_packages',
 	'chat_rooms',
+	'chat_sections',
 	'teams',
 	'team_members',
 	'access_cache',

@@ -7,6 +7,12 @@ import {
 import accountSecretSetup from '../../../../docs/guides/account-secret-setup.md'
 import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
+import agentWiki from '../../../../docs/guides/agent-wiki.md'
+import agentWikiBuild from '../../../../docs/guides/agent-wiki-build.md'
+import agentWikiChat from '../../../../docs/guides/agent-wiki-chat.md'
+import agentWikiPackageAudit from '../../../../docs/guides/agent-wiki-package-audit.md'
+import agentWikiRepository from '../../../../docs/guides/agent-wiki-repository.md'
+import agentWikiSolutions from '../../../../docs/guides/agent-wiki-solutions.md'
 import connectYourAgent from '../../../../docs/guides/connect-your-agent.md'
 import museChat from '../../../../docs/guides/muse-chat.md'
 import firstWin from '../../../../docs/guides/first-win.md'
@@ -99,6 +105,12 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'how-kody-works', raw: howKodyWorks },
 	{ slug: 'kody-factory', raw: kodyFactory },
 	{ slug: 'connect-your-agent', raw: connectYourAgent },
+	{ slug: 'agent-wiki', raw: agentWiki },
+	{ slug: 'agent-wiki-build', raw: agentWikiBuild },
+	{ slug: 'agent-wiki-chat', raw: agentWikiChat },
+	{ slug: 'agent-wiki-package-audit', raw: agentWikiPackageAudit },
+	{ slug: 'agent-wiki-repository', raw: agentWikiRepository },
+	{ slug: 'agent-wiki-solutions', raw: agentWikiSolutions },
 	{ slug: 'muse-chat', raw: museChat },
 	{ slug: 'onboarding', raw: onboarding },
 	{ slug: 'quick-example', raw: quickExample },

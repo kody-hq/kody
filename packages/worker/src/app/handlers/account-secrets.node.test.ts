@@ -63,6 +63,10 @@ vi.mock('#worker/credentials/credential-fields.ts', async (importOriginal) => {
 		...actual,
 		updateCredentialFields: mockModule.updateCredentialFields,
 		readStoredCredentialPlacement: mockModule.readStoredCredentialPlacement,
+		readStoredCredentialPlacementWithApproval: async (input: never) => {
+			const placement = await mockModule.readStoredCredentialPlacement(input)
+			return placement ? { placement, approval: { id: placement.id } } : null
+		},
 	}
 })
 

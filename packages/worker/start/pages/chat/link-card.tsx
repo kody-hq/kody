@@ -19,6 +19,7 @@ import { usePageSectionVisibility } from '../../components/page-section.tsx'
 import { YouTubeLightPlayer } from '../../components/youtube-light-player.tsx'
 import { useMatchedPageScope } from '../../use-matched-page-scope.ts'
 import { clipped, muted } from './shared.tsx'
+import { ChatLink } from './chat-link.tsx'
 
 const clamp = (lines: number) => ({
 	minWidth: 0,
@@ -217,10 +218,9 @@ export function PreviewCard({
 					)}
 				</div>
 			) : null}
-			<a
+			<ChatLink
+				preview
 				href={href}
-				target="_blank"
-				rel="noopener noreferrer nofollow ugc"
 				css={{
 					display: 'grid',
 					gridTemplateColumns: thumbnail
@@ -310,7 +310,7 @@ export function PreviewCard({
 						/>
 					</span>
 				) : null}
-			</a>
+			</ChatLink>
 		</div>
 	)
 }

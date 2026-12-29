@@ -23,7 +23,9 @@ const isFlagQuery = (sql: string) =>
 	sql.includes('feature_flag_org_overrides')
 
 const isChatRoomsQuery = (sql: string) =>
-	sql.includes('chat_rooms r') && sql.includes('deleted_at IS NULL')
+	/chat_rooms r\b/.test(sql) && sql.includes('deleted_at IS NULL')
+
+const isSectionAccessQuery = (sql: string) => sql.includes('FROM chat_sections')
 
 const isOrgBindingQuery = (sql: string) =>
 	sql.includes('FROM orgs o LEFT JOIN org_memberships m')
@@ -306,6 +308,7 @@ test('loadChatInbox batches feature-flag, org-binding, and chat-room queries acr
 	expect(countMatchingQueries(fixture.queries, isOrgBindingQuery)).toBe(1)
 	expect(countMatchingQueries(fixture.queries, isFlagQuery)).toBe(1)
 	expect(countMatchingQueries(fixture.queries, isChatRoomsQuery)).toBe(1)
+	expect(countMatchingQueries(fixture.queries, isSectionAccessQuery)).toBe(1)
 })
 
 test('loadChatInbox keeps D1 query counts constant when workspace count grows', async () => {
@@ -385,4 +388,44 @@ test('the preview budget follows manual order over authorized rooms', async () =
 	const moved = await fixture.runInbox(alice, ['missing', 'room-60'])
 	expect(moved.rooms.find((room) => room.id === 'room-60')?.latest).toBeTruthy()
 	expect(moved.rooms.find((room) => room.id === 'room-59')?.latest).toBeNull()
+})
+
+test('the inbox batches section access without mixing grants across workspaces', async () => {
+	const f = await setupInboxFixture()
+	const alice = await f.insertUser('alice', true)
+	const bob = await f.insertUser('bob', true)
+	for (const slug of ['one', 'two', 'three']) {
+		const orgId = f.insertTeamOrg('org-' + slug, slug)
+		f.addMember(orgId, alice.userId, 'member')
+		f.insertRoom({
+			orgId,
+			id: 'room-' + slug,
+			name: slug,
+			createdBy: bob.userId,
+			roomCreatedAt: createdAt,
+		})
+		f.sqlite
+			.prepare(
+				'INSERT INTO chat_sections(org_id,id,name,position,defaults_json) VALUES (?, ?, ?, 0, ?)',
+			)
+			.run(
+				orgId,
+				'same-id',
+				slug,
+				JSON.stringify(
+					slug === 'two' ? [] : [{ teamId: null, access: 'read' }],
+				),
+			)
+		f.sqlite
+			.prepare(
+				'UPDATE chat_rooms SET section_id=?,inherit_permissions=1,settings_revision=1 WHERE org_id=?',
+			)
+			.run('same-id', orgId)
+	}
+	f.queries.length = 0
+	const { rooms } = await f.runInbox(alice)
+	expect(rooms.map((room) => room.name).sort()).toEqual(['one', 'three'])
+	expect(rooms.every((room) => !room.canWrite)).toBe(true)
+	expect(countMatchingQueries(f.queries, isChatRoomsQuery)).toBe(1)
+	expect(countMatchingQueries(f.queries, isSectionAccessQuery)).toBe(1)
 })

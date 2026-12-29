@@ -104,6 +104,16 @@ function signedHopRequest(input?: {
 	})
 }
 
+const missingLeaseRun = {
+	rowMissing: true,
+	outcome: null,
+	cancelReason: null,
+	failureReason: null,
+	endedAt: null,
+	deadline: null,
+	msSinceEndedAt: null,
+}
+
 beforeEach(() => {
 	vi.clearAllMocks()
 })
@@ -244,7 +254,9 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 		mocks.authorizeRunCall.mockResolvedValueOnce({
 			ok: false,
 			code,
-			...(code === 'lease_ended' ? { normalCompletion: false } : {}),
+			...(code === 'lease_ended'
+				? { normalCompletion: false, leaseRun: missingLeaseRun }
+				: {}),
 		})
 
 		const error = await authenticateApiRequest({
@@ -264,6 +276,50 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 			code,
 		)
 	}
+})
+
+test('ended leases log every rejection but report once per run in an isolate', async () => {
+	const hops = [
+		{ runId: 'run_ended_1', ecid: 'ec_test_1' },
+		{ runId: 'run_ended_1', ecid: 'ec_test_2' },
+		{ runId: 'run_ended_2', ecid: 'ec_test_1' },
+	]
+	for (const hop of hops) {
+		mocks.authorizeRunCall.mockResolvedValueOnce({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion: false,
+			leaseRun: missingLeaseRun,
+		})
+		await expect(
+			authenticateApiRequest({
+				...authBase,
+				request: signedHopRequest(hop),
+				allowExecutionContextLease: true,
+			}),
+		).rejects.toMatchObject({ status: 401 })
+	}
+	expect(mocks.captureException).toHaveBeenCalledTimes(2)
+	expect(mocks.setTag).toHaveBeenCalledWith(
+		'execution_context_run_missing',
+		true,
+	)
+	expect(mocks.setContext).toHaveBeenCalledWith(
+		'execution_context_hop',
+		expect.objectContaining({ runId: hops[0]?.runId, ...missingLeaseRun }),
+	)
+	expect(
+		consoleInfo.mock.calls
+			.map(([value]) => value)
+			.filter((value) => value?.event === 'execution_context_hop_lease_ended'),
+	).toEqual(
+		hops.map(({ runId, ecid }) => ({
+			event: 'execution_context_hop_lease_ended',
+			runId,
+			executionContextId: ecid,
+			leaseRun: missingLeaseRun,
+		})),
+	)
 })
 
 test('an expired hop returns an actionable clock-skew 401 and logs its age without a Sentry error', async () => {
@@ -429,11 +485,21 @@ test.each([false, true])(
 			orgId: 'org_bound',
 			requesterId: 'person_bound',
 		}
+		const leaseRun = {
+			rowMissing: false,
+			outcome: normalCompletion ? 'succeeded' : 'cancelled',
+			cancelReason: normalCompletion ? null : 'caller_cancelled',
+			failureReason: normalCompletion ? null : 'caller_cancelled',
+			endedAt: '2026-01-01T00:00:00.000Z',
+			deadline: '2026-01-01T00:01:00.000Z',
+			msSinceEndedAt: 120,
+		}
 		mocks.authorizeRunCall.mockResolvedValueOnce({
 			ok: false,
 			code: 'lease_ended',
 			normalCompletion,
 			owner,
+			leaseRun,
 		})
 		const pending: Array<Promise<unknown>> = []
 		const response = await handleOpenApiRequest({
@@ -470,10 +536,21 @@ test.each([false, true])(
 			at: expect.any(String),
 			status_code: 401,
 			lease_rejection: 'lease_ended',
+			leaseRun,
 		})
 		expect(mocks.captureException).toHaveBeenCalledTimes(
 			normalCompletion ? 0 : 1,
 		)
+		if (!normalCompletion) {
+			expect(mocks.setTag).toHaveBeenCalledWith(
+				'execution_context_run_outcome',
+				'cancelled',
+			)
+			expect(mocks.setContext).toHaveBeenCalledWith(
+				'execution_context_hop',
+				expect.objectContaining({ runId: owner.runId, ...leaseRun }),
+			)
+		}
 	},
 )
 

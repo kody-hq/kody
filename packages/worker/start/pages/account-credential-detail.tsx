@@ -627,6 +627,10 @@ export function renderCredentialDetail(input: {
 									credentialName={credential.name}
 									settings={detail.hostSettings}
 									orgSlug={input.orgSlug}
+									allowExpiration={
+										credential.kind === 'secret' || credential.kind === 'oauth'
+									}
+									temporaryGrants={detail.temporaryGrants}
 								/>
 							) : null}
 						</div>
@@ -642,6 +646,7 @@ export function renderCredentialDetail(input: {
 				packages={accessPackages}
 				packagesById={packagesById}
 				editPinnedOAuth={detail?.pinned?.canWrite}
+				temporaryGrants={detail?.temporaryGrants}
 			>
 				{detail ? (
 					<>
@@ -779,6 +784,11 @@ export function renderCredentialDetail(input: {
 											credentialId={credential.id}
 											placement={credential.placement}
 											orgSlug={input.orgSlug}
+											allowExpiration={
+												credential.kind === 'secret' ||
+												credential.kind === 'oauth'
+											}
+											temporaryGrants={detail?.temporaryGrants}
 										/>
 										{credential.packageId ? (
 											<p css={mutedCss}>

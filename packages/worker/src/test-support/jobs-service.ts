@@ -631,6 +631,9 @@ export function createDatabase(
 							if (query.includes('FROM org_limit_overrides')) {
 								return { results: [] as Array<T> }
 							}
+							if (query.includes('FROM usage_rollups')) {
+								return { results: [] as Array<T> }
+							}
 							throw new Error(`Unsupported all query: ${query}`)
 						},
 						async run() {

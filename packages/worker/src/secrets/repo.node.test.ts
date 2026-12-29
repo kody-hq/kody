@@ -6,7 +6,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	getSecretBucket,
-	updateSecretAccessById,
+	updateSecretPackageLists,
 	getSecretEntry,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
@@ -461,27 +461,45 @@ test('access edits reject a stale package list before overwriting the audited ch
 		packageId: 'package',
 		name: 'key',
 	})
-	const key = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
-	if (!key) throw new Error('Missing seeded Key')
-	const update = {
-		db,
-		credentialId: key.id,
-		bucketId: 'bucket',
-		name: 'key',
-		previousPackages: key.allowed_packages,
-		updatedAt: new Date().toISOString(),
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (
+				bucket_id, name, description, encrypted_value,
+				allowed_hosts, allowed_packages, created_at, updated_at
+			) SELECT bucket_id, 'other', description, encrypted_value,
+				allowed_hosts, allowed_packages, created_at, updated_at
+			FROM secret_entries WHERE name = 'key'`,
+		)
+		.run()
+	const read = async (name: string) => {
+		const entry = await getSecretEntry({ db, bucketId: 'bucket', name })
+		if (!entry) throw new Error('Missing seeded Key')
+		return entry
 	}
-	expect(
-		await updateSecretAccessById({ ...update, allowedPackages: '["first"]' }),
-	).toBe(true)
-	expect(
-		await updateSecretAccessById({ ...update, allowedPackages: '["second"]' }),
-	).toBe(false)
-	expect(
-		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
-	).toMatchObject({
-		allowed_packages: '["first"]',
-		encrypted_value: 'ciphertext',
+	const key = await read('key')
+	const other = await read('other')
+	const write = (next: string, otherPrevious = other.allowed_packages) =>
+		updateSecretPackageLists({
+			db,
+			bucketId: 'bucket',
+			updatedAt: new Date().toISOString(),
+			updates: [
+				{ id: key.id, name: 'key', previous: key.allowed_packages, next },
+				{ id: other.id, name: 'other', previous: otherPrevious, next },
+			],
+		})
+	// One stale list stops the whole write.
+	expect(await write('["first"]', '["stale"]')).toBe(false)
+	expect(await read('key')).toMatchObject({
+		allowed_packages: key.allowed_packages,
 	})
+	expect(await write('["first"]')).toBe(true)
+	expect(await write('["second"]')).toBe(false)
+	for (const name of ['key', 'other']) {
+		expect(await read(name)).toMatchObject({
+			allowed_packages: '["first"]',
+			encrypted_value: 'ciphertext',
+		})
+	}
 	sqlite.close()
 })

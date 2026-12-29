@@ -173,6 +173,25 @@ test.describe('shared form controls', () => {
 	})
 })
 
+test('gallery document link loads a new page after hydration', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#text-link')
+	await waitForClientHydration(page)
+	const section = page.locator('[data-ui-gallery-section="text-link"]')
+	const navigation = page.waitForRequest(
+		(request) =>
+			request.isNavigationRequest() &&
+			request.frame() === page.mainFrame() &&
+			new URL(request.url()).pathname === '/terms',
+	)
+	await Promise.all([
+		navigation,
+		section.getByRole('link', { name: 'terms', exact: true }).click(),
+	])
+	await expect(page).toHaveURL(/\/terms$/)
+})
+
 test('gallery video opens the custom view and keeps native fullscreen available', async ({
 	page,
 }) => {

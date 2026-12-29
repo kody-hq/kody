@@ -14,6 +14,7 @@ const appTablesWithSeparateLifecycles = [
 	'app_starters',
 	'credential_fill_placement_observations',
 	'credential_fill_placement_opt_ins',
+	'credential_temporary_grants',
 	'file_public_root_aliases',
 	'file_transfer_attempts',
 	// Only the bounded global scan position is stored between maintenance ticks.

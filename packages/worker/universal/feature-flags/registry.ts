@@ -251,6 +251,17 @@ export const featureFlagDefinitions = [
 		// `authorize` and `accountState` Server-Timing entries, which no usage
 		// event stream records.
 	},
+	{
+		key: 'monthly-safety-cap-enforce',
+		removeWhen:
+			'The monthly safety caps have run for two months with no stop that had to be switched off; delete the flag and its read.',
+		reviewBy: '2027-03-01',
+		defaultEnabled: true,
+		description:
+			'Hard-stop new compute for an org at 100 percent of any monthly safety cap. Turn off globally or for one org to log the stop without rejecting; threshold crossings are still recorded.',
+		// Intentionally no successMetric: a safety stop, not a product
+		// experiment.
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
 
 export const executeWarmBundlerPoolFlagKey =
@@ -267,6 +278,9 @@ export const apiTokenOneBatchSigninFlagKey =
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
+
+export const monthlySafetyCapEnforceFlagKey =
+	'monthly-safety-cap-enforce' satisfies FeatureFlagKey
 
 export const searchConfidentMatchDetailFlagKey =
 	'search-confident-match-detail' satisfies FeatureFlagKey

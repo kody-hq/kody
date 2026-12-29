@@ -1,11 +1,20 @@
 /** @jsxImportSource @emotion/react */
-import { useCallback, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react'
+import {
+	defaultRoomSettings,
+	emptyChatLayout,
+	type ChatLayout,
+	type ChatSection,
+	type ChatSettingsChange,
+} from '#universal/chat-sections.ts'
+import { saveChatSettings } from '#start/server/chat-settings'
+import type { ChatEditor } from './chat/settings-model.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { routes } from '#universal/routes.ts'
-import { Dialog } from '../components/dialog.tsx'
+import { Dialog, type DialogProps } from '../components/dialog.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -15,10 +24,11 @@ import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
 import { ChatFrame, ChatSplitter } from './chat/panels.tsx'
+import { ChatLinkDrafts } from './chat/chat-link.tsx'
 import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
-import { useRoomOrder } from './chat/room-order.tsx'
+import { useCollapsedSections, useRoomOrder } from './chat/room-order.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
 	ChatEmpty,
@@ -27,6 +37,12 @@ import {
 	useChatTask,
 } from './chat/shared.tsx'
 import type { RecordingRenderer } from './chat/transcript.tsx'
+
+const ChatSettings = import.meta.env.SSR
+	? null
+	: lazy(async () => ({
+			default: (await import('./chat/settings.tsx')).ChatSettings,
+		}))
 
 export function ChatExperiment() {
 	return (
@@ -65,6 +81,8 @@ type ChatPageProps = {
 	canCreate: boolean
 	canDirect: boolean
 	initialRooms: Array<ChatRoomSummary>
+	initialLayout?: ChatLayout
+	refreshDirectory?: () => Promise<void>
 	initialSnapshot: ChatSnapshot | null
 	/** Drafts that outlive this page. Without them, leaving Chat clears drafts. */
 	keptDrafts?: ChatDrafts
@@ -87,6 +105,8 @@ function ChatWorkspace({
 	canCreate,
 	canDirect,
 	initialRooms,
+	initialLayout: layout = emptyChatLayout,
+	refreshDirectory,
 	initialSnapshot,
 	keptDrafts,
 	onDirectoryChange,
@@ -96,7 +116,41 @@ function ChatWorkspace({
 }: ChatPageProps) {
 	const [drafts] = useState(() => keptDrafts ?? new ChatDrafts())
 	const inApp = useInMobileApp()
-	const [listing, setListing] = useState({ initialRooms, rooms: initialRooms })
+	const [listing, setListing] = useState({
+		initialRooms,
+		rooms: initialRooms,
+	})
+	const collapse = useCollapsedSections(orderKey)
+	const [settings, setSettings] = useState<{
+		editor: ChatEditor
+		layout: ChatLayout
+	} | null>(null)
+	const [createSection, setCreateSection] = useState<ChatSection>()
+	const [refreshError, setRefreshError] = useState(false)
+	function edit(editor: ChatEditor) {
+		setSettings({ editor, layout })
+	}
+	async function refresh() {
+		await refreshDirectory?.()
+		setRefreshError(false)
+	}
+	async function save(change: ChatSettingsChange) {
+		const response = await saveChatSettings({ data: { orgSlug, change } })
+		if (response.error) throw new Error(response.error)
+		if (response.roomId) {
+			setCreating(null)
+			setShowRooms(false)
+			await onDirectoryChange?.()
+			selectRoom(response.roomId)
+			return
+		}
+		// A successful write must never look like a failed save if the subsequent read fails.
+		try {
+			await refresh()
+		} catch {
+			setRefreshError(true)
+		}
+	}
 	const [showRooms, setShowRooms] = useState(false)
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
 	if (creating && !(creating === 'direct' ? canDirect : canCreate))
@@ -128,9 +182,24 @@ function ChatWorkspace({
 	const order = useRoomOrder(
 		orderKey,
 		listing.rooms.filter((item) => item.kind === 'room'),
+		layout,
+	)
+	const current = listing.rooms.find(
+		(item) => item.id === room && item.orgSlug === orgSlug,
+	)
+	const currentSettings = room
+		? (layout.rooms[room] ?? defaultRoomSettings)
+		: defaultRoomSettings
+	const currentSection = layout.sections.find(
+		(section) => section.id === currentSettings.sectionId,
 	)
 	const navigation = {
 		order,
+		collapse,
+		layout,
+		edit,
+		save,
+		refreshError,
 		canCreate,
 		canDirect,
 		orgSlug,
@@ -141,10 +210,9 @@ function ChatWorkspace({
 		hasDraft: (item: ChatRoomSummary) =>
 			item.id !== room && drafts.hasDraft(item),
 		roomId: room,
-		onRefresh: (rooms: Array<ChatRoomSummary>) =>
-			setListing({ initialRooms, rooms }),
-		onCreate: (kind: ChatRoomSummary['kind']) => {
-			setShowRooms(false)
+		onRefresh: refresh,
+		onCreate: (kind: ChatRoomSummary['kind'], section?: ChatSection) => {
+			setCreateSection(section)
 			setCreating(kind)
 		},
 		onSelect: (id: string) => {
@@ -160,7 +228,10 @@ function ChatWorkspace({
 	// The phone app has one list, over every workspace, on its own page.
 	const showConversations = () =>
 		inApp ? selectRoom(undefined) : setShowRooms(true)
-	const hasRooms = listing.rooms.length > 0
+	// Keep the warning and retry action visible even if the first section
+	// saved but we could not fetch it yet.
+	const showDirectory =
+		refreshError || listing.rooms.length > 0 || layout.sections.length > 0
 	// Keep the workspace drafts mounted across automatic room selection.
 	if (opening) return <LoadingIndicator label="Opening conversation" />
 	return (
@@ -216,7 +287,7 @@ function ChatWorkspace({
 				overflow: 'hidden',
 			}}
 		>
-			{hasRooms || room ? (
+			{showDirectory || room ? (
 				<div
 					css={{
 						minWidth: 0,
@@ -248,9 +319,19 @@ function ChatWorkspace({
 					key={room}
 					orgSlug={orgSlug}
 					roomId={room}
-					listedActions={listing.rooms
-						.find((item) => item.id === room && item.orgSlug === orgSlug)
-						?.actions.join()}
+					listedActions={current?.actions.join()}
+					listedName={current?.name}
+					topic={currentSettings.topic}
+					invitePreset={
+						currentSettings.synced ? currentSection?.invitePreset : undefined
+					}
+					onSettings={
+						current?.kind === 'room'
+							? (finalFocus) =>
+									edit({ type: 'room', room: current, finalFocus })
+							: undefined
+					}
+					onWorkspaceRooms={inApp ? () => setShowRooms(true) : undefined}
 					focus={focus}
 					snapshot={snapshot}
 					otherUnread={listing.rooms.some(
@@ -273,7 +354,7 @@ function ChatWorkspace({
 					liveControls={liveControls}
 					renderRecording={renderRecording}
 				/>
-			) : !hasRooms ? (
+			) : !showDirectory ? (
 				<div
 					css={{
 						display: 'flex',
@@ -292,6 +373,14 @@ function ChatWorkspace({
 									{canCreate ? (
 										<Button onClick={() => setCreating('room')}>
 											{renderIcon('plus')}Create room
+										</Button>
+									) : null}
+									{layout.canOrganize ? (
+										<Button
+											variant="secondary"
+											onClick={() => edit({ type: 'section' })}
+										>
+											{renderIcon('folder')}Create section
 										</Button>
 									) : null}
 									{canDirect ? (
@@ -334,8 +423,17 @@ function ChatWorkspace({
 				<RoomDialog
 					orgSlug={orgSlug}
 					kind={creating}
-					onClose={() => setCreating(null)}
+					sections={layout.canOrganize ? layout.sections : undefined}
+					initialSection={createSection}
+					teamNames={layout.teamNames}
+					save={save}
+					onClose={() => {
+						setCreating(null)
+						setCreateSection(undefined)
+					}}
 					onCreated={(created) => {
+						setShowRooms(false)
+						setCreateSection(undefined)
 						setCreating(null)
 						setListing((current) => ({
 							...current,
@@ -348,6 +446,20 @@ function ChatWorkspace({
 						selectRoom(created.id)
 					}}
 				/>
+			) : null}
+			{ChatSettings && settings ? (
+				<Suspense fallback={<LoadingIndicator label="Opening settings" />}>
+					<ChatSettings
+						rooms={order.rooms}
+						orgSlug={orgSlug}
+						layout={
+							settings.editor.type === 'section' ? layout : settings.layout
+						}
+						editor={settings.editor}
+						save={save}
+						close={() => setSettings(null)}
+					/>
+				</Suspense>
 			) : null}
 		</ChatFrame>
 	)
@@ -363,6 +475,11 @@ function Room({
 	roomId: string
 	drafts: ChatDrafts
 	listedActions?: string
+	listedName?: string
+	topic?: string
+	invitePreset?: ChatSection['invitePreset']
+	onSettings?: (finalFocus: DialogProps['finalFocus']) => void
+	onWorkspaceRooms?: () => void
 	snapshot: ChatSnapshot | null
 	otherUnread: boolean
 	onShowRooms: () => void
@@ -390,7 +507,11 @@ function Room({
 	}, [orgSlug, roomId, snapshot])
 	const initial = snapshot ?? loaded
 	if (initial)
-		return <Conversation key={initial.self.id} initial={initial} {...props} />
+		return (
+			<ChatLinkDrafts value={props.drafts}>
+				<Conversation key={initial.self.id} initial={initial} {...props} />
+			</ChatLinkDrafts>
+		)
 	return (
 		<Stack align="center" css={{ margin: 'auto', padding: spacing.md }}>
 			{failed ? (

@@ -4,6 +4,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import type { CSSObject } from '@emotion/react'
+import type { ReactNode } from 'react'
 import {
 	type ApprovalAction,
 	type ApprovalView,
@@ -36,6 +37,8 @@ export function renderSecretApprovalCard(props: {
 	packagesById: ReadonlyMap<string, { kodyId: string; name: string }>
 	disabled: boolean
 	onSubmit: (action: ApprovalAction) => void
+	/** The optional expiration control, shown above the approve button. */
+	expiration?: ReactNode
 }) {
 	const { approvalCard, packagesById, disabled, onSubmit } = props
 	const hosts = approvalHosts(approvalCard)
@@ -215,6 +218,9 @@ export function renderSecretApprovalCard(props: {
 					</details>
 				)}
 			</div>
+			{approvalCard.requestedPackageId || hosts.length > 0
+				? props.expiration
+				: null}
 			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
 				{approvalCard.requestedPackageId || hosts.length > 0 ? (
 					<Button
@@ -356,6 +362,8 @@ export function renderPackageSecretApprovalPage(props: {
 	submittingAction: ApprovalAction | null
 	message: string | null
 	onSubmit: (action: ApprovalAction) => void
+	/** The optional expiration control, shown above the approve button. */
+	expiration?: ReactNode
 }) {
 	const {
 		approval,
@@ -489,41 +497,44 @@ export function renderPackageSecretApprovalPage(props: {
 							Back to secrets
 						</Button>
 					) : (
-						<div
-							css={{
-								display: 'flex',
-								gap: spacing.sm,
-								flexWrap: 'wrap',
-							}}
-						>
-							{completed !== 'approve' ? (
+						<>
+							{completed !== 'approve' ? props.expiration : null}
+							<div
+								css={{
+									display: 'flex',
+									gap: spacing.sm,
+									flexWrap: 'wrap',
+								}}
+							>
+								{completed !== 'approve' ? (
+									<Button
+										type="button"
+										disabled={submittingAction != null}
+										onClick={() => {
+											onSubmit('approve')
+										}}
+										variant="primary"
+										size="md"
+										data-testid="allow-secret-package"
+										pending={submittingAction === 'approve'}
+										pendingLabel="Allowing access…"
+									>
+										{allowPackagesButtonLabel(names.length)}
+									</Button>
+								) : null}
 								<Button
 									type="button"
 									disabled={submittingAction != null}
 									onClick={() => {
-										onSubmit('approve')
+										onSubmit('reject')
 									}}
-									variant="primary"
+									variant="secondary"
 									size="md"
-									data-testid="allow-secret-package"
 								>
-									{submittingAction === 'approve'
-										? 'Allowing access…'
-										: allowPackagesButtonLabel(names.length)}
+									Reject
 								</Button>
-							) : null}
-							<Button
-								type="button"
-								disabled={submittingAction != null}
-								onClick={() => {
-									onSubmit('reject')
-								}}
-								variant="secondary"
-								size="md"
-							>
-								Reject
-							</Button>
-						</div>
+							</div>
+						</>
 					)}
 				</section>
 			) : null}

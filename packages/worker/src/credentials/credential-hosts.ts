@@ -16,6 +16,12 @@ import {
 	type OrgAuditWriter,
 	runAppDbBatchWithOrgAudit,
 } from '#worker/orgs/org-audit.ts'
+import {
+	addedListItems,
+	settleExpiredTemporaryGrants,
+	type TemporaryChange,
+	temporaryListGrantStatements,
+} from './temporary-grants.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
 import { assertCredentialManagedInOrg } from './personal-credentials.ts'
@@ -165,6 +171,8 @@ export async function updateCredentialHosts(input: {
 	hosts: Array<string>
 	pinnedOrgId?: OwnerId
 	audit: OrgAuditWriter
+	/** The hosts this change adds expire then. Keys only. */
+	temporary?: TemporaryChange | null
 }): Promise<CredentialHostSettings & { changed: boolean }> {
 	const credential = await getOrgCredential(
 		input.db,
@@ -180,6 +188,9 @@ export async function updateCredentialHosts(input: {
 		credential,
 		input.pinnedOrgId,
 	)
+	if (credential.kind === 'secret' || credential.kind === 'integration') {
+		await settleExpiredTemporaryGrants(input.db, [credential.id])
+	}
 	const read = await readHostSettings(input.db, input.orgId, credential)
 	if ('refused' in read) throw new McpCallerError(read.refused)
 	const editable = normalizeAllowedHosts(input.hosts).filter(
@@ -225,10 +236,31 @@ export async function updateCredentialHosts(input: {
 							AND bucket_id IN (SELECT id FROM secret_buckets WHERE user_id = ?)`,
 					)
 					.bind(JSON.stringify(after), now, credential.id, input.orgId)
+	const temporaryHosts = input.temporary
+		? addedListItems(read.settings.hosts, editable)
+		: []
 	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
-		statements: [statement],
+		statements: [
+			// Before the write, so a host someone else added in between gets no
+			// grant and stays.
+			...(input.temporary && editable.length > 0
+				? [
+						temporaryListGrantStatements({
+							db: input.db,
+							kind: read.kind,
+							credential: credential.id,
+							dimension: 'host',
+							// Every saved host: one that was removed since the read above
+							// comes back with this write, so it must expire too.
+							values: editable,
+							temporary: input.temporary,
+						}).before,
+					]
+				: []),
+			statement,
+		],
 		onlyIfChanged: true,
 		event: {
 			orgId: input.orgId,
@@ -239,6 +271,14 @@ export async function updateCredentialHosts(input: {
 				credentialKind: credential.kind,
 				name: credential.name,
 				hosts: { before: read.stored, after },
+				...(input.temporary && temporaryHosts.length > 0
+					? {
+							temporary: {
+								expiresAt: input.temporary.expiresAt,
+								hosts: temporaryHosts,
+							},
+						}
+					: {}),
 			},
 		},
 	})

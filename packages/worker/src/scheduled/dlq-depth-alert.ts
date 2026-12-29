@@ -7,6 +7,10 @@ import {
 	isCloudflareApiUnavailableError,
 	isCloudflareApiUnavailableStatus,
 } from '#mcp/cloudflare/cloudflare-rest-client.ts'
+import {
+	resolveQueueIds,
+	type CloudflareQueueClient,
+} from '#mcp/cloudflare/queue-ids.ts'
 import { deadLetterQueueNames } from '#worker/dead-letter/queues.ts'
 import {
 	summarizeParkedDeadLetterMessages,
@@ -36,7 +40,6 @@ export const dlqDepthSustainedMs = 15 * 60 * 1000
 const dlqDepthAlertCooldownMinutes = 6 * 60
 export const dlqDepthAlertKvKeyPrefix = 'ops-alert:dlq-depth:v1:'
 const dlqDepthStateTtlSeconds = 7 * 24 * 60 * 60
-const queueListPageLimit = 20
 /**
  * Waits before each retry of a Cloudflare 429/5xx or transport failure
  * (KODY-CX/D1/D2). An expired request deadline is not retried: one slow read
@@ -165,7 +168,11 @@ export async function checkDlqDepthAndAlert(input: {
 	)
 	let queueIds: Map<string, string>
 	try {
-		queueIds = await listQueueIds(client, accountId)
+		queueIds = await resolveQueueIds(
+			client,
+			accountId,
+			productionDeadLetterQueueNames,
+		)
 	} catch (error) {
 		if (!isCloudflareApiUnavailableError(error)) throw error
 		reportUpstreamUnavailable([`queue list (${readFailureDetail(error)})`])
@@ -394,52 +401,6 @@ function isOnCooldown(
 	)
 }
 
-export type CloudflareQueueClient = {
-	rawRequest: (input: {
-		method: 'GET'
-		path: string
-		query?: Record<string, string>
-	}) => Promise<{ status: number; body: unknown | null }>
-}
-
-export async function listQueueIds(
-	client: CloudflareQueueClient,
-	accountId: string,
-) {
-	const ids = new Map<string, string>()
-	let page = 1
-	let totalPages = 1
-	do {
-		if (page > queueListPageLimit) {
-			throw new Error(
-				`Cloudflare queue list exceeded ${String(queueListPageLimit)} pages.`,
-			)
-		}
-		const response = await client.rawRequest({
-			method: 'GET',
-			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
-			query: { page: String(page), per_page: '100' },
-		})
-		const queues = readCloudflareResult<
-			Array<{ queue_id?: string; queue_name?: string }>
-		>(response.body)
-		if (response.status >= 400 || !queues) {
-			throw new CloudflareApiError(
-				`Failed to list Cloudflare Queues (${String(response.status)}).`,
-				{ status: response.status },
-			)
-		}
-		for (const queue of queues) {
-			if (queue.queue_id && queue.queue_name) {
-				ids.set(queue.queue_name, queue.queue_id)
-			}
-		}
-		totalPages = readTotalPages(response.body)
-		page += 1
-	} while (page <= totalPages)
-	return ids
-}
-
 export async function readQueueMetrics(
 	client: CloudflareQueueClient,
 	accountId: string,
@@ -551,14 +512,6 @@ function readCloudflareResult<T>(body: unknown): T | null {
 	const record = body as Record<string, unknown>
 	if (record['success'] !== true) return null
 	return (record['result'] as T | undefined) ?? null
-}
-
-function readTotalPages(body: unknown) {
-	if (!body || typeof body !== 'object' || Array.isArray(body)) return 1
-	const info = (body as Record<string, unknown>)['result_info']
-	if (!info || typeof info !== 'object' || Array.isArray(info)) return 1
-	const total = Number((info as Record<string, unknown>)['total_pages'] ?? 1)
-	return Number.isFinite(total) ? Math.max(1, total) : 1
 }
 
 function readErrorMessage(body: unknown) {

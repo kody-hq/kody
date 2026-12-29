@@ -134,7 +134,7 @@ test('the Business handoff changes access for just one client', async ({
 	await expect(studio).toHaveCount(2)
 })
 
-test('copy includes the request and all the instructions shown in the preview', async ({
+test('copy matches the short prompt preview and links the starter details', async ({
 	page,
 	context,
 	request: http,
@@ -144,13 +144,14 @@ test('copy includes the request and all the instructions shown in the preview', 
 	await waitForClientHydration(page)
 	const preview = page.getByText('Review the full prompt', { exact: true })
 	await preview.click()
-	const request = page.locator('article blockquote').last()
 	const details = page.locator('article details').filter({ has: preview })
-	const paragraphs = await details.locator('p').allInnerTexts()
-	expect(paragraphs.join(' ')).toContain('narrow gate')
-	const expected = [await request.innerText(), ...paragraphs].join('\n\n')
+	const expected = await details.locator('p').innerText()
+	expect(expected).toContain('/docs/agent-wiki-solutions.md')
+	expect(expected).toContain('/for/landscapers.md')
+	expect(expected).not.toContain('\n')
 	const markdown = await (await http.get('/for/landscapers.md')).text()
 	expect(markdown).toContain(expected)
+	expect(markdown).toContain('narrow gate')
 	await preview.click()
 	await page.getByRole('button', { name: 'Copy this for your agent' }).click()
 	await expect
@@ -228,6 +229,17 @@ test('agents can follow the Markdown directory to every solution', async ({
 		expect(text).toContain('## Example workflows')
 		expect(text).toContain('## Tools and integrations')
 		expect(text).toContain('## Starter prompt')
+		const prompt = text
+			.split('## Starter prompt\n\n```text\n')[1]
+			?.split('\n```')[0]
+		expect(prompt).not.toMatch(/[\n\u2014]/)
+		if (slug === 'internal-tools') {
+			expect(prompt).toContain('/docs/agent-wiki-build.md')
+		} else {
+			expect(prompt).toContain('/docs/agent-wiki-solutions.md')
+			expect(prompt).toContain(path + '.md')
+			expect(text).toContain('## Starter details')
+		}
 	}
 	expect((await request.get('/for/nobody.md')).status()).toBe(404)
 })

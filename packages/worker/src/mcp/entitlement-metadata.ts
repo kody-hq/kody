@@ -1,8 +1,13 @@
+import {
+	parseMonthlySafetyCapMessage,
+	type MonthlySafetyCapErrorDetails,
+} from '#universal/monthly-safety-caps.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	computeOverageLimitErrorCode,
 	entitlementLimitErrorCode,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 	isJobIntervalFloorError,
 	jobIntervalFloorErrorCode,
@@ -56,10 +61,12 @@ export type McpEntitlementMetadata =
 			upgradeHint: string
 			creditsStatus: ComputeOverageLimitErrorDetails['creditsStatus']
 	  }
+	| MonthlySafetyCapErrorDetails
 
 export function toMcpEntitlementMetadata(
 	error: unknown,
 ): McpEntitlementMetadata | undefined {
+	if (isMonthlySafetyCapError(error)) return error.details
 	if (isEntitlementLimitError(error)) {
 		return toEntitlementLimitMetadata(error.details)
 	}
@@ -75,6 +82,8 @@ export function toMcpEntitlementMetadata(
 	if (entitlementDetails) return toEntitlementLimitMetadata(entitlementDetails)
 	const computeDetails = parseComputeOverageLimitMessage(message)
 	if (computeDetails) return toComputeOverageLimitMetadata(computeDetails)
+	const safetyCapDetails = parseMonthlySafetyCapMessage(message)
+	if (safetyCapDetails) return safetyCapDetails
 	const intervalDetails = parseJobIntervalFloorMessage(message)
 	if (intervalDetails) return toJobIntervalMetadata(intervalDetails)
 	return undefined

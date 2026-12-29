@@ -38,8 +38,8 @@ import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/run
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
-	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 } from '#worker/entitlements/errors.ts'
 import {
 	loadPackageAppRunsAs,
@@ -63,6 +63,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 const includeUsedUpCloseReason = 'include-used-up'
+const monthlySafetyCapCloseReason = 'monthly-safety-cap'
 
 // Pre-per-socket layout: one record holding the binding and every session.
 const legacySessionStateStorageKey = 'package-realtime-state'
@@ -2185,13 +2186,18 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					{ status: 403 },
 				)
 			}
-			if (isComputeOverageLimitError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
+			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
+				this.closeAllSockets(
+					1008,
+					isMonthlySafetyCapError(error)
+						? monthlySafetyCapCloseReason
+						: includeUsedUpCloseReason,
+				)
 				return Response.json(
 					{
 						ok: false,
 						error: {
-							code: computeOverageLimitErrorCode,
+							code: error.details.code,
 							message: error.message,
 							details: error.details,
 						},
@@ -2398,8 +2404,13 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				closeSocket(ws, 1012, 'app-updated')
 				return
 			}
-			if (isComputeOverageLimitError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
+			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
+				this.closeAllSockets(
+					1008,
+					isMonthlySafetyCapError(error)
+						? monthlySafetyCapCloseReason
+						: includeUsedUpCloseReason,
+				)
 				return
 			}
 			if (!isAccountSuspendedError(error)) throw error
@@ -2550,6 +2561,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (
 				isAccountSuspendedError(error) ||
 				isComputeOverageLimitError(error) ||
+				isMonthlySafetyCapError(error) ||
 				error instanceof PackageRealtimePinMismatchError
 			) {
 				return

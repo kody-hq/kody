@@ -1,9 +1,5 @@
 import { expect, test } from 'vitest'
 import { buildPackageSecurityAuditPrompt } from './package-security-audit-prompt.ts'
-import {
-	packageSecurityAuditCriteria,
-	packageSecurityAuditRubricVersion,
-} from './package-security-audit-rubric.ts'
 
 const baseInput = {
 	packageName: '@kody/mau-chart',
@@ -13,24 +9,19 @@ const baseInput = {
 	approvalUrl: 'https://kody.codes/approve',
 }
 
-test('security audit prompt teaches the full graded rubric', () => {
+test('the security audit prompt links the playbook and identifies the exact version in one paragraph', () => {
 	const prompt = buildPackageSecurityAuditPrompt(baseInput)
-
-	expect(prompt.indexOf('published_commit: abc123')).toBeLessThan(
-		prompt.indexOf('Criteria ('),
+	expect(prompt).toContain(
+		'https://kody.codes/docs/agent-wiki-package-audit.md',
 	)
-	expect(prompt).toContain(`rubric ${packageSecurityAuditRubricVersion}`)
-	for (const criterion of packageSecurityAuditCriteria) {
-		expect(prompt).toContain(
-			`- ${criterion.id} (${criterion.severity}): ${criterion.check}`,
-		)
-	}
-	expect(prompt).toContain('any critical fail is "do not approve"')
+	expect(prompt).toContain(baseInput.packageName)
+	expect(prompt).toContain('package_id: pkg_1')
+	expect(prompt).toContain('published_commit: abc123')
+	expect(prompt).toContain('capability fingerprint: fp_1')
 	expect(prompt).toContain('previously audited commit: none')
-	expect(prompt).toContain('Use "unknown" for anything you cannot say')
-	expect(prompt).toContain('Recording the audit does not approve anything.')
-	expect(prompt).not.toContain('concerns')
-	expect(prompt).not.toContain('\u2014')
+	expect(prompt).toContain(`Approval page: ${baseInput.approvalUrl}`)
+	expect(prompt).toContain('--org kody')
+	expect(prompt).not.toMatch(/[\n\u2014]/)
 })
 
 test('security audit prompt points prior-diff at the previous audited commit', () => {
@@ -39,7 +30,5 @@ test('security audit prompt points prior-diff at the previous audited commit', (
 		previousAuditedCommit: 'old999',
 	})
 
-	expect(prompt).toContain(
-		'previously audited commit: old999 (review the diff from it for prior-diff',
-	)
+	expect(prompt).toContain('previously audited commit: old999')
 })

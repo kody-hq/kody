@@ -1179,7 +1179,7 @@ const uiGallerySections: ReadonlyArray<{
 				</TextLink>
 				<p>
 					Read the{' '}
-					<TextLink tone="prose" href="/terms">
+					<TextLink tone="prose" href="/terms" reloadDocument>
 						terms
 					</TextLink>{' '}
 					first.
