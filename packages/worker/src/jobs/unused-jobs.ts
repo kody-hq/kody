@@ -28,7 +28,7 @@ const freeOrg = `o.plan = 'free' AND o.stripe_plan IS NULL
 const idle = `p.deleting_at IS NULL AND p.jobs_paused_at IS NULL
  AND EXISTS (SELECT 1 FROM orgs o WHERE o.id=p.user_id AND ${freeOrg})
  AND p.jobs_observed_at <= ?1
- AND (p.output_used_at IS NULL OR p.output_used_at <= ?1)
+ AND (p.output_used_at IS NULL OR julianday(p.output_used_at) <= julianday(?1,'-1 hour'))
  AND NOT EXISTS (SELECT 1 FROM saved_packages s WHERE s.user_id=p.user_id
   AND s.deleted_at IS NULL AND datetime(s.updated_at)>datetime(?1))
  AND NOT EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.stable_user_id=m.user_id
@@ -38,7 +38,6 @@ const idle = `p.deleting_at IS NULL AND p.jobs_paused_at IS NULL
   AND u.deleted_at IS NULL AND date(u.last_active_at)>=date(?1))
  AND NOT EXISTS (SELECT 1 FROM usage_connection_daily c WHERE c.user_id=p.user_id
   AND c.day>=date(?1) AND c.credential_kind IN ('cli','session','api-token','mcp-oauth'))
-
  AND EXISTS (SELECT 1 FROM enablements e WHERE e.org_id=p.user_id AND e.package_id=p.id AND e.state='on')
  AND NOT EXISTS (SELECT 1 FROM enablements e WHERE e.org_id=p.user_id AND e.package_id=p.id
   AND e.state='on' AND e.enabled_at>?1)`
@@ -87,21 +86,25 @@ async function warnOwners(env: Env, row: Candidate, deadline: number) {
 	let sent = false
 	for (const recipient of recipients) {
 		if (Date.now() >= deadline) break
-		const result = await sendGatedTransactionalEmail({
-			db: env.APP_DB,
-			notificationEnv: env,
-			config: systemMailConfig(env),
-			category: 'essential',
-			kind: 'package_owner_notice',
-			message: {
-				to: recipient.email,
-				from: config.fromEmail,
-				subject: mail.subject,
-				html: mail.html,
-				text: mail.text,
-			},
-		})
-		if (result.ok) sent = true
+		try {
+			const result = await sendGatedTransactionalEmail({
+				db: env.APP_DB,
+				notificationEnv: env,
+				config: systemMailConfig(env),
+				category: 'essential',
+				kind: 'package_owner_notice',
+				message: {
+					to: recipient.email,
+					from: config.fromEmail,
+					subject: mail.subject,
+					html: mail.html,
+					text: mail.text,
+				},
+			})
+			if (result.ok) sent = true
+		} catch (error) {
+			console.warn('unused-jobs-owner-send-failed', error)
+		}
 	}
 	return sent
 }

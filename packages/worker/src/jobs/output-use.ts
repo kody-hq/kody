@@ -33,9 +33,9 @@ export async function recordOutputUse(
 	const db = env.APP_DB
 	if (!db || !isProductionRuntime(env)) return
 	try {
-		await recent.for(db).getOrCreate({
+		await recent.for(db).getOrLoadSettled({
 			cacheKey: packageId,
-			create: () => stampOutput(db, packageId),
+			load: () => stampOutput(db, packageId),
 		})
 	} catch (error) {
 		console.warn('package-output-use-failed', error)
@@ -45,7 +45,7 @@ export async function recordOutputUse(
 async function stampOutput(db: D1Database, packageId: string) {
 	const now = new Date()
 
-	await db
+	const result = await db
 		.prepare(`UPDATE saved_packages SET output_used_at = ?,
     jobs_warned_at = CASE WHEN jobs_paused_at IS NULL THEN NULL ELSE jobs_warned_at END
     WHERE id = ? AND deleted_at IS NULL AND jobs_observed_at IS NOT NULL
@@ -56,4 +56,5 @@ async function stampOutput(db: D1Database, packageId: string) {
 			new Date(now.getTime() - 3600000).toISOString(),
 		)
 		.run()
+	return { value: undefined, retain: result.meta.changes > 0 }
 }

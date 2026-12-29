@@ -64,6 +64,9 @@ test('a full observation window and delivered warning precede a reversible trigg
 	)
 	const [warning] = await listIdleJobs(env, owner)
 	expect(warning?.pausedAt).toBeNull()
+	expect(await listIdleJobs(env, owner, [])).toEqual([])
+	expect(await listIdleJobs(env, owner, ['other'])).toEqual([])
+	expect(await listIdleJobs(env, owner, ['pkg'])).toEqual([warning])
 	vi.setSystemTime('2026-08-10T12:00:00Z')
 	await reviewUnusedJobs(env)
 	expect((await listIdleJobs(env, owner))[0]?.pausedAt).toBeNull()
@@ -122,6 +125,7 @@ test('preview, active builders, paid accounts and failed delivery never start gr
 })
 test('consumer activity cancels a warning even when triggers also carry user attribution', async () => {
 	const { env } = setup()
+	await recordOutputUse(env, 'pkg')
 	expect(isConsumer(owner)).toBe(true)
 	expect(
 		isConsumer({

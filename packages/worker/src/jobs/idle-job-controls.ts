@@ -6,12 +6,22 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isProductionRuntime } from '#app/deployment-env.ts'
 
-export async function listIdleJobs(env: Env, request: RequestContext) {
-	if (!isProductionRuntime(env)) return []
+export async function listIdleJobs(
+	env: Env,
+	request: RequestContext,
+	visiblePackageIds?: Array<string>,
+) {
+	if (!isProductionRuntime(env) || visiblePackageIds?.length === 0) return []
+	const filter = visiblePackageIds
+		? 'AND id IN (SELECT value FROM json_each(?))'
+		: ''
 	const { results } =
 		await env.APP_DB.prepare(`SELECT id,name,jobs_warned_at AS warnedAt,jobs_paused_at AS pausedAt
- FROM saved_packages WHERE user_id=? AND jobs_warned_at IS NOT NULL AND deleted_at IS NULL ORDER BY name,id`)
-			.bind(request.org.id)
+ FROM saved_packages WHERE user_id=? AND jobs_warned_at IS NOT NULL AND deleted_at IS NULL ${filter} ORDER BY name,id`)
+			.bind(
+				request.org.id,
+				...(visiblePackageIds ? [JSON.stringify(visiblePackageIds)] : []),
+			)
 			.all<{
 				id: string
 				name: string

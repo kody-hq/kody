@@ -203,7 +203,15 @@ export async function loadAccountJobList(input: {
 					packagesById: labels,
 				})
 			: null,
-		listIdleJobs(input.env, input.user.request),
+		listIdleJobs(
+			input.env,
+			input.user.request,
+			input.visibleJobIds
+				? (selected ? [...jobs, selected] : jobs).map((job) =>
+						requirePackageIdFromJobId(job.id),
+					)
+				: undefined,
+		),
 	])
 	return {
 		idleJobs,
