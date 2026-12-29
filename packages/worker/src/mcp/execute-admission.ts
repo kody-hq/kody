@@ -163,6 +163,7 @@ export async function admitHostedExecuteCall(input: {
 		db: input.env.APP_DB,
 		orgId: input.ownerId,
 		entitlement,
+		overridesLive: true,
 		surface: 'execute_admission',
 		now,
 	})
