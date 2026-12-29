@@ -850,7 +850,7 @@ wallet. The table, the usage mapping and the error text are in
 | `dynamic_worker_cpu_ms`             | 100,000,000    |
 | `customer_code_cpu_ms`              | 75,000,000     |
 | `durable_object_gb_seconds`         | 2,800,000      |
-| `durable_object_rows_read`          | 5,000,000,000  |
+| `durable_object_rows_read`          | 20,000,000,000 |
 | `durable_object_platform_rows_read` | 10,000,000,000 |
 | `executes`                          | 1,000,000      |
 | `job_runs`                          | 500,000        |

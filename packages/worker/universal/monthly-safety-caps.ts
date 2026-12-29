@@ -47,7 +47,7 @@ export const monthlySafetyCapPlanLimits = {
 	maxDynamicWorkerCpuMsSafetyCapPerMonth: 100_000_000,
 	maxCustomerCodeCpuMsSafetyCapPerMonth: 75_000_000,
 	maxDurableObjectGbSecondsPerMonth: 2_800_000,
-	maxDurableObjectRowsReadSafetyCapPerMonth: 5_000_000_000,
+	maxDurableObjectRowsReadSafetyCapPerMonth: 20_000_000_000,
 	maxDurableObjectPlatformRowsReadPerMonth: 10_000_000_000,
 	maxExecutesPerMonth: 1_000_000,
 	maxJobRunsPerMonth: 500_000,

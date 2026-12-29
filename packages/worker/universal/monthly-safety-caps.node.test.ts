@@ -34,7 +34,7 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 		dynamic_worker_cpu_ms: 100_000_000,
 		customer_code_cpu_ms: 75_000_000,
 		durable_object_gb_seconds: 2_800_000,
-		durable_object_rows_read: 5_000_000_000,
+		durable_object_rows_read: 20_000_000_000,
 		durable_object_platform_rows_read: 10_000_000_000,
 		executes: 1_000_000,
 		job_runs: 500_000,
