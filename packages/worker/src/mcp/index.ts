@@ -72,7 +72,9 @@ class MCPBase extends McpAgent<Env, State, Props> {
 	async init() {
 		const caller = this.getCallerContext()
 		const userId = caller.user?.userId ?? null
-		if (userId) this.#writeMeter.bind(caller.request?.org.id ?? userId, userId)
+		// A multi-org session has no verified billing org at initialization.
+		if (userId && caller.request)
+			this.#writeMeter.bind(caller.request.org.id, userId)
 		const [, instructions] = await Promise.all([
 			userId !== null &&
 				registerMcpAgentSession({
