@@ -36,7 +36,6 @@ import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/run
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
-	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
 	isMonthlySafetyCapError,
 } from '#worker/entitlements/errors.ts'
