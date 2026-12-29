@@ -4,7 +4,7 @@ import { HomeOverview, homeOverviewQuery } from './workspace-home-sections.tsx'
 import { LibraryUnavailable } from './workspace-library.tsx'
 
 test.each(['home', 'library?work=receipts'])(
-	'the server-rendered %s alert contains both recovery links',
+	'the server-rendered %s alert contains the recovery links',
 	async (path) => {
 		const retryHref = '/@acme/-/' + path
 		const html = await renderStartPage(
@@ -14,6 +14,7 @@ test.each(['home', 'library?work=receipts'])(
 		const alert = html.match(/<p\b[^>]*role="alert"[^>]*>([\s\S]*?)<\/p>/)?.[1]
 		expect(alert).toContain('Couldn’t load saved work.')
 		expect(alert).toContain('href="' + retryHref + '"')
+		expect(alert).toContain('href="/@acme/-/apps"')
 		expect(alert).toContain('href="/@acme/-/activity"')
 		expect(alert).not.toContain('<div')
 	},

@@ -43,6 +43,7 @@ export function LibraryUnavailable({
 				<TextLink reloadDocument href={retryHref}>
 					Try again
 				</TextLink>
+				<TextLink href={orgResourcePath(slug, 'apps')}>Open apps</TextLink>
 				<TextLink href={orgResourcePath(slug, 'activity')}>
 					View activity
 				</TextLink>
