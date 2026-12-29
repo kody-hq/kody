@@ -238,6 +238,17 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
 )`,
 		)
 		.run()
+	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS monthly_safety_cap_snapshots (
+	month TEXT NOT NULL,
+	org_id TEXT NOT NULL,
+	limit_key TEXT NOT NULL,
+	limit_value INTEGER,
+	ceiling INTEGER NOT NULL CHECK (ceiling IN (0, 1)),
+	expires_at TEXT,
+	PRIMARY KEY (month, org_id, limit_key)
+)`)
+		.run()
 	// The monthly safety cap gate reads `usage_rollups` on every counted check.
 	await ensureUsageTablesExistTestSchema(db)
 }

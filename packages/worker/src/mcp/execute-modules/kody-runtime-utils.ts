@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import { parseSecretNameOrPlaceholder } from '#worker/secrets/placeholders.ts'
@@ -67,7 +68,8 @@ export type OAuthClientCredentialsInput = {
 	clientSecretSecret: string
 	scope?: SecretScope | null
 	authStyle?: 'basic'
-	tokenFormat?: 'legacy' | 'structured'
+	tokenFormat?: 'legacy' | 'structured' | 'client'
+	grantType?: string
 	body?: Record<string, string>
 	headers?: Record<string, string>
 }
@@ -266,24 +268,29 @@ export async function oauthClientCredentials(
 	if (
 		input.tokenFormat !== undefined &&
 		input.tokenFormat !== 'legacy' &&
-		input.tokenFormat !== 'structured'
+		input.tokenFormat !== 'structured' &&
+		input.tokenFormat !== 'client'
 	) {
 		throw new Error(
-			'OAuth client_credentials tokenFormat must be "legacy" or "structured".',
+			'OAuth client_credentials tokenFormat must be "legacy", "structured" or "client".',
 		)
 	}
 	const body = new URLSearchParams(input.body ?? {})
-	body.set('grant_type', 'client_credentials')
+	body.set('grant_type', input.grantType ?? 'client_credentials')
 	const headers = new Headers(input.headers)
 	if (!headers.has('Accept')) {
 		headers.set('Accept', 'application/json')
 	}
 	headers.set('Content-Type', 'application/x-www-form-urlencoded')
 	const grantMode =
-		input.tokenFormat === 'structured'
+		input.tokenFormat === 'structured' || input.tokenFormat === 'client'
 			? oauthGrantStructuredMode
 			: oauthGrantLegacyMode
 	headers.set(oauthGrantHeaderName, grantMode)
+	headers.set(
+		'x-kody-token-helper',
+		input.tokenFormat === 'client' ? 'client' : 'oauth',
+	)
 	headers.set(
 		'Authorization',
 		secretHeaders.basic({
@@ -453,6 +460,7 @@ export function getExecuteHelperCapabilityNames() {
 
 export function createExecuteHelperPrelude() {
 	return `
+${mintedClientSource}
 const __kodyOauthEditHostsHint = (href) => href === null ? ${JSON.stringify(builtInOAuthHostsGuidance)} : href ? 'Open Edit hosts for this OAuth connection: ' + href : 'In Credentials, open this OAuth connection and select Edit hosts.';
 class IntegrationHostNotAllowedError extends Error {
   constructor(integrationName, disallowedHost, editHostsHref) {
@@ -761,20 +769,21 @@ const __kodyOauthClientCredentials = async (input) => {
   if (authStyle !== 'basic') {
     throw new Error(\`Unsupported OAuth client_credentials authStyle "\${authStyle}".\`);
   }
-  if (input.tokenFormat !== undefined && input.tokenFormat !== 'legacy' && input.tokenFormat !== 'structured') {
-    throw new Error('OAuth client_credentials tokenFormat must be "legacy" or "structured".');
+  if (input.tokenFormat !== undefined && input.tokenFormat !== 'legacy' && input.tokenFormat !== 'structured' && input.tokenFormat !== 'client') {
+    throw new Error('OAuth client_credentials tokenFormat must be "legacy", "structured" or "client".');
   }
   const body = new URLSearchParams(input.body ?? {});
-  body.set('grant_type', 'client_credentials');
+  body.set('grant_type', input.grantType ?? 'client_credentials');
   const headers = new Headers(input.headers);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
   }
   headers.set('Content-Type', 'application/x-www-form-urlencoded');
-  const grantMode = input.tokenFormat === 'structured'
+  const grantMode = input.tokenFormat === 'structured' || input.tokenFormat === 'client'
     ? ${JSON.stringify(oauthGrantStructuredMode)}
     : ${JSON.stringify(oauthGrantLegacyMode)};
   headers.set(${JSON.stringify(oauthGrantHeaderName)}, grantMode);
+  headers.set('x-kody-token-helper',input.tokenFormat==='client'?'client':'oauth');
   headers.set(
     'Authorization',
     secretHeaders.basic({
@@ -801,7 +810,9 @@ const __kodyOauthClientCredentials = async (input) => {
     throw new Error('OAuth client_credentials response was not a JSON object.');
   }
   // The fetch gateway sealed access_token and refresh_token (ADR 0068).
-  return payload;
+  return input.tokenFormat === 'client'
+    ? __kodyMintedClient(payload.access_token, fetch)
+    : payload;
 };
 const createAuthenticatedFetch = async (providerName) =>
   __kodyCreateAuthenticatedFetch(providerName);

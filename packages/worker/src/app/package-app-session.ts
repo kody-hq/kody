@@ -17,11 +17,11 @@ import {
 /**
  * Host-only session for one package app on a package-app origin.
  *
- * Shared hosts (`{username}.kody.run`) serve many apps under
- * `/packages/{leaf}`. `__Host-` cookies must use `Path=/` and cannot set
- * `Domain`, so path scoping is unavailable. Sessions are therefore scoped by
- * cookie *name*: `__Host-kody_pkg_session_<sha256(leaf)[0:12]>` (same pattern
- * as package-app access tickets). Logout clears only that app's cookie.
+ * An owner host can serve several path-mounted apps. `__Host-` cookies
+ * must use `Path=/` and cannot set `Domain`, so path scoping is unavailable.
+ * Sessions are therefore scoped by
+ * cookie *name*: `__Host-kody_pkg_session_<sha256Base64Url(slug)[0:12]>`. The slug
+ * is the package leaf for the default app or `{leaf}@{app}` for a named app.
  *
  * Embedded visits add a hash of the app and active visit to the name so a
  * delayed response cannot replace another account's frame cookie.
@@ -42,7 +42,7 @@ import {
  * The handoff or OAuth exchange supplies the expiration. This module requires
  * it when issuing a cookie and checks it when reading one.
  *
- * Reads require a per-app cookie name and a `v: 3` payload for the same leaf.
+ * Reads require a per-app cookie name and a `v: 3` payload for the same auth slug.
  *
  * A session an agent opened with an `appOpenLink` URL also carries the
  * credential that minted the link (`credential`): its token scopes and
@@ -115,7 +115,7 @@ type StoredPackageAppSession = {
 	frame?: PackageAppFrameBinding
 	stableUserId: string
 	pkgUsername: string
-	/** Lowercased package leaf this cookie authorizes. */
+	/** Lowercased app auth slug this cookie authorizes. */
 	app: string
 	issuedAt: number
 	expiresAt: number
@@ -262,7 +262,7 @@ export async function createPackageAppSessionCookie(input: {
 	session: PackageAppSession
 	/** Frame exchanges can remove earlier visits present in this request. */
 	request?: Request
-	/** Package leaf this session authorizes on this host. */
+	/** App auth slug this session authorizes on this host. */
 	slug: string
 	secure: boolean
 	expiresAt: number
@@ -418,7 +418,7 @@ function isFrameVisitRequest(request: Request, env: Env) {
 type SessionRead = {
 	request: Request
 	env: Env
-	/** Package leaf whose per-app session should be read. */
+	/** App auth slug whose per-app session should be read. */
 	slug: string
 	now?: number
 }

@@ -116,10 +116,9 @@ refused. New secrets allow only headers by default.
 
 ## Signing JWTs with saved secrets
 
-`kody.secretJwtSign(...)` returns `{ jwt_handle, jwt, algorithm }`. Use
-`jwt_handle` with [scoped fetch](../guides/credentials.md#signing) to place the
-JWT without scanning for placeholders. Existing callers can use the sealed `jwt`
-placeholder in a fetch header or body, never in the URL. Both forms bind to the
+`kody.secretJwtSign({ ...options, tokenFormat: 'client' })` returns a client.
+Use [client.fetch](../guides/credentials.md#signing) for Bearer authorization or
+form placement. The default `jwt` string is deprecated. The seal binds to the
 registrable domain of HTTPS `aud` or `send_to_host` and expire at `exp` (maximum
 one hour). Pass `send_to_host` if `aud` is not an HTTPS URL. If neither
 specifies a destination, Kody infers the host only when the caller's historical

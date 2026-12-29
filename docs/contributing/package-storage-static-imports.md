@@ -19,10 +19,10 @@ the grant is the security boundary.
 
 1. **Stamp (bundler).** Modules that originate from a saved package rewrite
    `kody:runtime` to `.__kody_virtual__/package-runtime/<hex(packageId)>.js`.
-   That module closes `packageStorage` and `packageSecrets` over the declaring
-   package UUID. Ad hoc execute entry code is unstamped and rewrites to
-   `.__kody_virtual__/public-runtime.js`. Both re-export an explicit allowlist
-   of public `kody:runtime` names. The shared runtime's stamp helpers
+   That module closes `packageStorage`, `credential` and legacy `packageSecrets`
+   over the declaring package UUID. Ad hoc execute entry code is unstamped and
+   rewrites to `.__kody_virtual__/public-runtime.js`. Both re-export an explicit
+   allowlist of public `kody:runtime` names. The shared runtime's stamp helpers
    (`__kodyCreatePackageBoundSecrets`, `__kodyMeterStaticPackageExport`, …)
    enter secret authority for any id, so they stay bundler-internal: an import
    specifier (or a manifest / wrangler path value) that targets
@@ -132,18 +132,18 @@ sequenceDiagram
 	actor Caller
 	participant Host as host invokePackageExport
 	participant Bucket as StorageRunner
-	participant Mounts as packageSecrets
+	participant Client as credential
 	participant Gateway as fetch gateway
 	Caller->>Host: run A's export with packageContext A
 	Host->>Bucket: packageStorage() packageId A
 	Note over Bucket: granted from packageContext
 	Bucket-->>Host: same A bucket as the import path
-	Host->>Mounts: packageSecrets.get alias
-	Note over Mounts: stamp and run are both A
-	Mounts-->>Host: opaque legacy secret ref (never plaintext)
-	Host->>Gateway: fetch with user secret placeholder
-	Note over Gateway: storageContext.packageId is A
-	Gateway-->>Host: allowed_packages must include A
+	Host->>Client: credential("notesToken")
+	Note over Client: resolve A's declared need
+	Client-->>Host: scoped client
+	Host->>Gateway: client.fetch(url)
+	Note over Gateway: enforce host and inject credential
+	Gateway-->>Host: upstream response
 ```
 
 A-only secret, B imports A vs B’s own code. The stamp is what lets A’s export

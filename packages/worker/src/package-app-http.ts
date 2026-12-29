@@ -1,5 +1,9 @@
 import * as Sentry from '@sentry/cloudflare'
 import {
+	withDeadline,
+	outboundTimeoutMs,
+} from '@kody-internal/shared/with-deadline.ts'
+import {
 	buildRuntimeWorkerHealth,
 	runtimeWorkerHealthPath,
 } from '@kody-internal/shared/runtime-worker.ts'
@@ -120,11 +124,34 @@ async function dispatchRuntimeWorkerRequest(
 			if (png[0] !== 137 || png[1] !== 80 || png[2] !== 78 || png[3] !== 71)
 				throw new Error('Private compute did not return a PNG')
 		}
+		const probe = request.headers.get('x-kody-probe-runtime') === '1'
+		let runtimeVersion: string | undefined
+		if (isFront && probe) {
+			const response = await withDeadline(
+				{ label: 'front.runtime_health', timeoutMs: outboundTimeoutMs.http },
+				(signal) =>
+					env.RUNTIME_WORKER!.fetch(
+						new Request('https://kody.run' + runtimeWorkerHealthPath, {
+							signal,
+							headers: { 'x-kody-probe-runtime': '1' },
+						}),
+					),
+			)
+			const health = (await response.json()) as {
+				status?: string
+				version?: string
+			}
+			if (response.ok && health.status === 'ok') runtimeVersion = health.version
+		}
 		return Response.json(
-			buildRuntimeWorkerHealth({
-				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-			}),
+			{
+				version: probe ? env.CF_VERSION_METADATA?.id : undefined,
+				runtimeVersion,
+				...buildRuntimeWorkerHealth({
+					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+				}),
+			},
 			{
 				headers: {
 					'Cache-Control': 'no-store',

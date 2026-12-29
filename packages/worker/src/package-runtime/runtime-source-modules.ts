@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 import { createExecuteHelperPrelude } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import {
 	createPackageRealtimeRuntimeSource,
@@ -188,6 +189,7 @@ export function __kodyCreatePackageBoundFetch(packageId) {
 		});
 	};
 }
+${mintedClientSource}
 export function __kodyCreatePackageBoundKody(packageId) {
 	return new Proxy(Object.create(null), {
 		get(_target, property) {
@@ -211,7 +213,10 @@ export function __kodyCreatePackageBoundKody(packageId) {
 					binding != null &&
 					!__kodyReflectApply(__kodyStringStartsWith, name, ['mcp:'])
 				) {
-					return binding.kodyCall(name, args);
+					if (name === 'secretJwtSign') {
+            return __kodyMintJwt(args, payload => binding.kodyCall(name, payload), __kodyCreatePackageBoundFetch(packageId));
+          }
+          return binding.kodyCall(name, args);
 				}
 				// Unbound surface (or the flat mcp: teaching error): the run's
 				// own dispatcher, which never carries this package's authority.

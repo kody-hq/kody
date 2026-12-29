@@ -7,6 +7,7 @@ import { seedRunLogMeta } from './run-log-meta-test-seed.ts'
 import {
 	beginRunRecord,
 	claimPackageInvocationRecord,
+	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
 	finishRunRecord,
 	getSqlBillingStats,
@@ -107,6 +108,128 @@ async function rowsReadDuring(userId: string, work: () => Promise<unknown>) {
 		.sort((a, b) => b.rowsRead - a.rowsRead)[0]
 	return { total: after.rowsReadTotal - before.rowsReadTotal, largest }
 }
+
+test('execute at the retention cap keeps indexed filters and bounds write amplification', async () => {
+	const userId = 'bounded-execute-writes'
+	const owner = ownerIdFromStored(userId)
+	const stub = runLogStub(userId)
+	await runInDurableObject(stub, (instance: RunLog, state) => {
+		const sql = state.storage.sql
+		const at = new Date(Date.now() - 60_000).toISOString()
+		sql.exec(
+			`WITH RECURSIVE seq(n) AS (
+			SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < ?
+		) INSERT INTO runs (id, surface, status, started_at, finished_at, created_at, updated_at)
+			SELECT 'old-' || n, 'execute', 'success', ?, ?, ?, ? FROM seq`,
+			runRecordMaxRunsPerUser,
+			at,
+			at,
+			at,
+			at,
+		)
+		seedRunLogMeta(instance, {
+			runCount: runRecordMaxRunsPerUser,
+			finishesSinceRetention: 0,
+		})
+		for (const field of [
+			'job_id',
+			'package_id',
+			'started_by_user_id',
+			'name',
+		]) {
+			const query = `SELECT id FROM runs WHERE ${field} = ? ORDER BY started_at DESC, id DESC LIMIT 25`
+			const plan = sql
+				.exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, 'missing')
+				.toArray()
+			expect(plan.map((row) => row.detail).join(' ')).toMatch(
+				/SEARCH runs USING COVERING INDEX/,
+			)
+			const cursor = sql.exec(query, 'missing')
+			expect(cursor.toArray()).toEqual([])
+			expect(cursor.rowsRead).toBeLessThan(3)
+		}
+	})
+	const before = await getSqlBillingStats({ env, userId: owner })
+	const runs = 64
+	for (let i = 0; i < runs; i++) {
+		await finishRunRecord({
+			env,
+			handle: beginRunRecord({
+				env,
+				userId: owner,
+				context: { surface: 'execute', name: 'bounded' },
+			}),
+			status: 'success',
+		})
+	}
+	const after = await getSqlBillingStats({ env, userId: owner })
+	const writes = (after.rowsWrittenTotal - before.rowsWrittenTotal) / runs
+	const reads = (after.rowsReadTotal - before.rowsReadTotal) / runs
+	// Previously 34.19 writes and 29.49 reads per run on this fixture.
+	expect(writes).toBeLessThan(24)
+	expect(reads).toBeLessThan(35)
+	const overview = await stub.dashboardBuckets({
+		since: new Date(Date.now() - 86_400_000).toISOString(),
+		until: new Date().toISOString(),
+	})
+	expect(overview.buckets.every((bucket) => bucket.status === 'success')).toBe(
+		true,
+	)
+	expect(overview.buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(
+		runs,
+	)
+})
+
+test('live dashboard counts coexist with legacy buckets and exclude guest imports', async () => {
+	const id = 'live-counts'
+	const stub = runLogStub(id)
+	const at = new Date().toISOString()
+	const row = {
+		surface: 'execute',
+		status: 'running',
+		started_at: at,
+		created_at: at,
+		updated_at: at,
+	}
+	await runInDurableObject(stub, (_, state) => {
+		const sql = state.storage.sql
+		sql.exec(
+			`INSERT INTO runs (id,surface,status,started_at,created_at,updated_at) VALUES ('legacy','execute','running',?,?,?)`,
+			at,
+			at,
+			at,
+		)
+		sql.exec(
+			`INSERT INTO run_day_counts VALUES (?, 'execute', 'running', 1)`,
+			at.slice(0, 10),
+		)
+	})
+	await stub.importRunHistory({
+		runs: [{ ...row, id: 'guest', live_dashboard: 1 }],
+		logs: [],
+	})
+	const handle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored(id),
+		context: { surface: 'execute' },
+	})
+	if (!handle) throw new Error('Missing handle')
+	await ensureRunRecordStarted({ env, handle })
+	const running = async () =>
+		(
+			await stub.dashboardBuckets({
+				since: at,
+				until: new Date().toISOString(),
+			})
+		).buckets
+			.filter((b) => b.status === 'running')
+			.reduce((n, b) => n + b.count, 0)
+	expect(await running()).toBe(2)
+	await finishRunRecord({ env, handle, status: 'success' })
+	expect(await running()).toBe(1)
+	await stub.deleteRunIfRunning({ runId: 'legacy' })
+	expect(await running()).toBe(0)
+})
 
 test('retention passes and hot writes read a bounded number of rows on a busy RunLog', async () => {
 	const userId = 'retention-scan-bounds'

@@ -47,10 +47,13 @@ import {
 	repairPreBindingPublishedArtifact,
 } from './pre-binding-artifact-repair.ts'
 
-const sourceSnapshotVersion = 1
+import {
+	buildPublishedSourceSnapshotKvKey,
+	sourceSnapshotVersion,
+} from './source-snapshot-key.ts'
+export { buildPublishedSourceSnapshotKvKey }
 const sourceManifestSnapshotVersion = 1
 export const bundleArtifactVersion = 1
-const sourceSnapshotPrefix = 'source-snapshot'
 const sourceManifestSnapshotPrefix = 'source-manifest-snapshot'
 const bundleArtifactPrefix = 'bundle-artifact'
 const credentialNeedsVersion = 1
@@ -357,13 +360,6 @@ function normalizeArtifactName(artifactName: string | null | undefined) {
 
 function normalizeEntryPoint(entryPoint: string) {
 	return entryPoint.trim().replace(/^\.?\//, '')
-}
-
-export function buildPublishedSourceSnapshotKvKey(input: {
-	sourceId: string
-	publishedCommit: string
-}) {
-	return `${sourceSnapshotPrefix}:v${sourceSnapshotVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
 export function buildPublishedSourceManifestSnapshotKvKey(input: {

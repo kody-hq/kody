@@ -611,7 +611,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#saveSnapshot(snapshot: ExecutionContextSnapshot) {
 		this.ctx.storage.sql.exec(
 			`INSERT INTO meta (key, value) VALUES ('snapshot', ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+			 WHERE meta.value IS NOT excluded.value`,
 			JSON.stringify(snapshot),
 		)
 		this.#contextKey = null
@@ -795,7 +796,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#lastSeenWrittenAt = at
 		try {
 			await this.env.APP_DB.prepare(
-				`UPDATE execution_contexts SET last_seen_at = ? WHERE id = ?`,
+				`UPDATE execution_contexts SET last_seen_at = ?1 WHERE id = ?2 AND last_seen_at IS NOT ?1`,
 			)
 				.bind(new Date(at).toISOString(), ecid)
 				.run()
@@ -2939,7 +2940,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			this.ctx.storage.sql.exec(
 				`INSERT INTO parent_run_records (run_id, handle_json)
 				 VALUES (?, ?)
-				 ON CONFLICT(run_id) DO UPDATE SET handle_json = excluded.handle_json`,
+				 ON CONFLICT(run_id) DO UPDATE SET handle_json = excluded.handle_json
+				 WHERE parent_run_records.handle_json IS NOT excluded.handle_json`,
 				input.runId,
 				JSON.stringify(input.parentRunRecord),
 			)
@@ -3442,7 +3444,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	async revoke(input: { reason: string }) {
 		this.ctx.storage.sql.exec(
 			`INSERT INTO meta (key, value) VALUES ('revoked', ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+			 WHERE meta.value IS NOT excluded.value`,
 			input.reason,
 		)
 		const ending = this.endLeases({ reason: 'revoked' })
@@ -3499,7 +3502,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (input.paused) {
 			this.ctx.storage.sql.exec(
 				`INSERT INTO meta (key, value) VALUES ('paused', ?)
-				 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+				 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+				 WHERE meta.value IS NOT excluded.value`,
 				JSON.stringify(input.paused),
 			)
 			await this.#failAllQueued(
@@ -3693,9 +3697,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!run || run.state !== 'committed') return { ok: false }
 		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
 		const packages = mergeRunPackages(lease.packages, input)
+		const next = JSON.stringify({ ...lease, packages })
+		if (next === run.lease_json) return { ok: true }
 		this.ctx.storage.sql.exec(
 			`UPDATE runs SET lease_json = ? WHERE run_id = ? AND state = 'committed'`,
-			JSON.stringify({ ...lease, packages }),
+			next,
 			input.runId,
 		)
 		return { ok: true }

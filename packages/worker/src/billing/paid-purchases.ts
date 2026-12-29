@@ -1,7 +1,7 @@
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 
 /**
- * Kody is free: nothing new is sold. Checkout, plan changes, credit
+ * Kody is free: nothing new is sold. Checkout, plan changes and transfers, credit
  * top-ups, auto-refill charges and added seats are closed. Stripe webhooks,
  * the billing portal, cancellation and refunds stay open so existing
  * subscriptions can be migrated.

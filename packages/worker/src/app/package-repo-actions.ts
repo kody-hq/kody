@@ -192,8 +192,9 @@ export function runnablePackageAppHref(input: {
  * handoff path `/@{user}/packages/{name}/open`, which mints a session token
  * and redirects to the hosted origin from
  * {@link resolvePublicPackageAppLocation} (verified app custom hostname when
- * one exists, else `{username}.kody.run/{name}`). Readers who cannot execute
- * get that hosted URL only when the app is approved for anonymous serving.
+ * available, otherwise the app host or owner-host path fallback).
+ * Readers without execute access get that URL only for apps approved
+ * for anonymous serving.
  * Inline deployments (no `PACKAGE_APP_BASE_URL`) keep the path mount. There
  * is no second host button: `packageAppOriginHref` stays null.
  */
