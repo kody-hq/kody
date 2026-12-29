@@ -121,15 +121,13 @@ function describeSubscriptionStatus(status: string): {
 		case 'incomplete':
 			return {
 				label: 'Incomplete',
-				detail:
-					'Checkout did not finish. Subscribe again or open Manage subscription if a customer already exists.',
+				detail: 'Checkout did not finish.',
 				tone: 'warn',
 			}
 		case 'incomplete_expired':
 			return {
 				label: 'Incomplete (expired)',
-				detail:
-					'An incomplete checkout expired. Subscribe again to start billing.',
+				detail: 'An incomplete checkout expired.',
 				tone: 'muted',
 			}
 		case 'paused':
@@ -331,7 +329,7 @@ export function AccountBillingPage({
 				description={
 					payload.org.personal
 						? 'Your plan, Stripe subscription, and referral link.'
-						: `${orgName}'s Kody plan and referral link. Pro is billed per seat: every owner and member is one.`
+						: `${orgName}'s Kody plan and referral link.`
 				}
 				currentHref={currentHref}
 			/>
@@ -350,11 +348,12 @@ export function AccountBillingPage({
 							granted by an administrator.
 						</AccountManagementMessage>
 					) : null}
-					{billing.configured && !billing.hasStripeCustomer ? (
+					{billing.configured &&
+					!billing.hasStripeCustomer &&
+					billing.purchasablePlans.length > 0 ? (
 						<AccountManagementMessage tone="info">
-							{billing.purchasablePlans.length > 0
-								? 'No Stripe customer is linked yet. Subscribe to Pro to create one and manage billing in Stripe.'
-								: 'No paid tier is configured for checkout on this deployment.'}
+							No Stripe customer is linked yet. Subscribe to Pro to create one
+							and manage billing in Stripe.
 						</AccountManagementMessage>
 					) : null}
 					{billing.configured && billing.hasStripeCustomer ? (
@@ -719,7 +718,8 @@ export function AccountBillingPage({
 								>
 									Manage subscription
 								</Button>
-								{billing.creditsEligible &&
+								{billing.purchasablePlans.includes('pro') &&
+								billing.creditsEligible &&
 								billing.manualPlan === 'free' &&
 								billing.stripePlan === 'pro' &&
 								!billing.cancelAt ? (

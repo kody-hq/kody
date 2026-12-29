@@ -465,7 +465,7 @@ test('saveSecret enforces plan secret quotas including updates and max ceiling',
 	const belowMax = await createSecretEnv({
 		email,
 		plan: 'max',
-		seededSecretCount: limit + 1,
+		seededSecretCount: (maxLimit ?? 1) - 1,
 	})
 	await save(belowMax.env, 'below-max-secret')
 	const atCeiling = await createSecretEnv({

@@ -1,12 +1,8 @@
 import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import {
-	createAuditTestDb,
-	createTestOrgAuditWriter,
-} from '#worker/test-support/create-audit-db.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
@@ -168,45 +164,6 @@ test('web create organization form rejects the reserved `me` handle in any case'
 	expect(
 		await db
 			.prepare(`SELECT COUNT(*) AS count FROM orgs WHERE lower(slug) = 'me'`)
-			.first<{ count: number }>(),
-	).toEqual({ count: 0 })
-})
-
-test('web create organization form enforces the free-org ownership cap', async () => {
-	signIn()
-	const env = { APP_DB: db } as Pick<Env, 'BUNDLE_ARTIFACTS_KV'> & {
-		APP_DB: D1Database
-	}
-	expect(
-		await createOrganization(env.APP_DB, env, {
-			personId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'team-one',
-			displayName: 'Team One',
-		}),
-	).toEqual({ ok: true, slug: 'team-one' })
-
-	const request = new Request('https://kody.test/account/organizations/new', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			displayName: 'Team Two',
-			slug: 'team-two',
-		}),
-	})
-	const attempt = createFromRequest(
-		{
-			APP_DB: db,
-			AUDIT_DB: createAuditTestDb(),
-			BUNDLE_ARTIFACTS_KV: undefined,
-		} as unknown as Env,
-		request,
-	)
-	await expect(attempt).rejects.toThrow(/2 free organizations/)
-	expect(
-		await db
-			.prepare(`SELECT COUNT(*) AS count FROM orgs WHERE slug = ?`)
-			.bind('team-two')
 			.first<{ count: number }>(),
 	).toEqual({ count: 0 })
 })

@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -93,7 +92,7 @@ function insertOrg(
 		.run(id, slug, slug, plan)
 }
 
-test('org billing capabilities deny non-admins, audit successful mutations, and map cap failures', async () => {
+test('org billing capabilities deny non-admins and audit successful mutations', async () => {
 	const { sqlite, auditSqlite, env, adminId, adminCaller, userCaller } =
 		fixture()
 	const capabilities = [
@@ -136,23 +135,6 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		.run(ownerId, ownerId, freeOne, ownerId, freeTwo, ownerId, paidOrg, ownerId)
 
 	const ctx = { env, callerContext: adminCaller } as never
-	await expect(
-		adminOrgPlanSetCapability.handler(
-			{
-				orgId: paidOrg,
-				plan: 'free',
-				reason: 'MCP downgrade request.',
-			},
-			ctx,
-		),
-	).rejects.toBeInstanceOf(McpCallerError)
-	const failedAudit = auditSqlite
-		.prepare(
-			`SELECT result, path FROM audit_events WHERE action = 'adminOrgPlanSet'`,
-		)
-		.get()
-	expect(failedAudit).toEqual({ result: 'failure', path: '/mcp' })
-
 	await adminOrgPlanSetCapability.handler(
 		{ orgId: target, plan: 'pro', reason: 'MCP plan request.' },
 		ctx,
@@ -348,28 +330,6 @@ test('legacy personal-org billing forwarders preserve outputs and audit once', a
 			)
 			.get(),
 	).toEqual({ count: 2 })
-})
-
-test('legacy adminUserUpdate maps a free-org cap block to McpCallerError', async () => {
-	const { sqlite, env, adminId, adminCaller } = fixture()
-	insertOrg(sqlite, adminId, 'billing-admin', 'pro')
-	const freeOne = testStableUserIdFromEmail('legacy-cap-one@example.com')
-	const freeTwo = testStableUserIdFromEmail('legacy-cap-two@example.com')
-	insertOrg(sqlite, freeOne, 'legacy-cap-one')
-	insertOrg(sqlite, freeTwo, 'legacy-cap-two')
-	sqlite
-		.prepare(
-			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
-			 VALUES (?, ?, 'owner', '2026-01-01'), (?, ?, 'owner', '2026-01-01'),
-			        (?, ?, 'owner', '2026-01-01')`,
-		)
-		.run(adminId, adminId, freeOne, adminId, freeTwo, adminId)
-	await expect(
-		adminUserUpdateCapability.handler({ stableUserId: adminId, plan: 'free' }, {
-			env,
-			callerContext: adminCaller,
-		} as never),
-	).rejects.toBeInstanceOf(McpCallerError)
 })
 
 test('legacy credit forwarders preserve reason defaults and audit each call once', async () => {

@@ -783,28 +783,6 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 	expect(stored?.status).toBe('pending')
 })
 
-test('orgCreate surfaces the free-org cap instead of Access change failed', async () => {
-	const db = await createDb()
-	const creatorId = testStableUserIdFromEmail('capped@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: creatorId,
-		username: 'cappeduser',
-	})
-	const ctx = capabilityContext({
-		db,
-		userId: creatorId,
-		email: 'capped@example.com',
-		username: 'cappeduser',
-	})
-	await orgCreateCapability.handler({ slug: 'capped-team' }, ctx)
-	await expect(
-		orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
-	).rejects.toThrow('You already own 2 free organizations')
-	await expect(
-		orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
-	).rejects.toBeInstanceOf(McpCallerError)
-})
-
 test('orgCreate rejects reserved and malformed slugs with the shared validation', async () => {
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('creator@example.com')

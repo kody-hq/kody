@@ -1,4 +1,5 @@
 import type { AppPushRegistration } from '#universal/app-push.ts'
+import { freePricingCopyReleased } from '#universal/free-plan.ts'
 import type { DesktopShell } from './desktop-shell.ts'
 
 /**
@@ -52,7 +53,8 @@ export function isInMobileApp() {
  */
 export function isPurchasePath(pathname: string) {
 	return (
-		/^\/pricing\/?$/.test(pathname) ||
+		// The pricing page sells nothing once it describes the Free plan.
+		(!freePricingCopyReleased && /^\/pricing\/?$/.test(pathname)) ||
 		/^\/(account|@[^/]+\/-)\/(billing|credits)(\/|$)/.test(pathname)
 	)
 }

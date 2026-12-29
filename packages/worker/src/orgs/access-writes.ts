@@ -753,7 +753,7 @@ export async function updateOrgMemberRole(input: {
 				.prepare(
 					`UPDATE org_memberships
 					 SET role = ?
-					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL${guardSeat ? seatRoleOrCompedSeatAvailableSql : ''}`,
+					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL${guardSeat ? seatRoleOrCompedSeatAvailableSql() : ''}`,
 				)
 				.bind(
 					input.role,
@@ -1218,7 +1218,7 @@ async function planOrgMember(
 				`INSERT INTO org_memberships (
 					org_id, user_id, role, invited_by_user_id, created_at
 				) SELECT ?, ?, ?, ?, ?
-				WHERE 1${guardSeat ? compedSeatAvailableSql : ''}
+				WHERE 1${guardSeat ? compedSeatAvailableSql() : ''}
 				ON CONFLICT(org_id, user_id) DO UPDATE SET
 					deleted_at = NULL,
 					invited_by_user_id = excluded.invited_by_user_id,
@@ -1249,17 +1249,17 @@ async function planOrgMember(
 }
 
 /** `AND NOT` the comped seat cap is full; binds the org id once. */
-const compedSeatCapNotFullSql = `NOT EXISTS (
+const compedSeatCapNotFullSql = () => `NOT EXISTS (
 		SELECT 1 FROM orgs seat_o
 		WHERE seat_o.id = ? AND ${compedSeatCapFullSql('seat_o')}
 	)`
 
-const compedSeatAvailableSql = `
-	AND ${compedSeatCapNotFullSql}`
+const compedSeatAvailableSql = () => `
+	AND ${compedSeatCapNotFullSql()}`
 
 /** Role changes into a seat pass when the row already holds a seat. */
-const seatRoleOrCompedSeatAvailableSql = `
-	AND (role IN ('owner', 'admin', 'member') OR ${compedSeatCapNotFullSql})`
+const seatRoleOrCompedSeatAvailableSql = () => `
+	AND (role IN ('owner', 'admin', 'member') OR ${compedSeatCapNotFullSql()})`
 
 async function throwIfCompedSeatCapFull(db: D1Database, orgId: string) {
 	const cap = await readFullCompedSeatCap(db, orgId)

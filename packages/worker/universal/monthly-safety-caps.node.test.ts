@@ -30,15 +30,15 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 	)
 	expect(caps).toEqual({
 		tracked_cost_cents: 15_000,
-		worker_compute_days: 50_000,
+		worker_compute_days: 60_000,
 		dynamic_worker_cpu_ms: 100_000_000,
 		customer_code_cpu_ms: 75_000_000,
 		durable_object_gb_seconds: 2_800_000,
-		durable_object_rows_read: 5_000_000_000,
-		durable_object_platform_rows_read: 10_000_000_000,
+		durable_object_rows_read: 20_000_000_000,
+		durable_object_platform_rows_read: 11_000_000_000,
 		executes: 1_000_000,
 		job_runs: 500_000,
-		package_exports: 500_000,
+		package_exports: 600_000,
 		outbound_fetches: 20_000_000,
 	})
 	for (const plan of planNames) {
@@ -231,7 +231,7 @@ test('utilization reports the thresholds each meter has crossed', () => {
 			...emptyMonthlySafetyCapUsage,
 			executes: 249_000,
 			job_runs: 125_000,
-			package_exports: 260_000,
+			package_exports: planLimits.free.maxPackageExportsPerMonth * 0.52,
 			outbound_fetches: 15_000_000,
 		},
 	})

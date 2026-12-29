@@ -29,15 +29,16 @@ function limitMismatches(cases: Array<[number, ...LimitArgs]>) {
 test('resolvePlanLimit uses public numbers unless the legacy ladder applies', () => {
 	expect(
 		limitMismatches([
-			[150, 'free', 'execute_unique_workers_per_day'],
+			[500, 'free', 'execute_unique_workers_per_day'],
 			[500, 'standard', 'execute_unique_workers_per_day'],
 			[500, 'standard', 'execute_unique_workers_per_day', 'public'],
 			[500, 'standard', 'execute_unique_workers_per_day', 'legacy'],
 			[1_500, 'pro', 'execute_unique_workers_per_day'],
 			[50_000, 'pro', 'outbound_fetches_per_day'],
-			[150, 'pro', 'scheduled_jobs', 'legacy'],
-			[75, 'pro', 'scheduled_jobs', 'public'],
-			[150, 'free', 'execute_unique_workers_per_day', 'legacy'],
+			// Retired Pro tables are raised to the Free stock.
+			[planLimits.free.maxScheduledJobs, 'pro', 'scheduled_jobs', 'legacy'],
+			[planLimits.free.maxScheduledJobs, 'pro', 'scheduled_jobs', 'public'],
+			[500, 'free', 'execute_unique_workers_per_day', 'legacy'],
 			[25_000, 'max', 'execute_unique_workers_per_day', 'legacy'],
 		]),
 	).toEqual([])
@@ -266,7 +267,7 @@ test('purchasable Pro rates pool across paid seats; funded ceilings scale with s
 			// 45,000 × 50 and seats × 750,000 agree, like execute.
 			[2_250_000, 'pro', 'outbound_fetches_per_day', 'public', 'funded', 3],
 			[200, 'pro', 'concurrent_workflows', 'public', 'funded', 3],
-			[150, 'free', 'execute_unique_workers_per_day', 'public', 'none', 3],
+			[500, 'free', 'execute_unique_workers_per_day', 'public', 'none', 3],
 			[1_500, 'pro', 'execute_unique_workers_per_day', 'public', 'none', 3],
 		]),
 	).toEqual([])

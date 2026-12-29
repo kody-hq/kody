@@ -251,7 +251,11 @@ test('storage runner write tools enforce storage byte entitlements for planned u
 		runnerFor(pro.userId, proStorageId).getValue({ key: 'new-key' }),
 	).resolves.toEqual({ key: 'new-key', value: null })
 
-	const max = await seedPlannedStorageUser('storage-max', 'max', limit)
+	const max = await seedPlannedStorageUser(
+		'storage-max',
+		'max',
+		limit - 1024 * 1024,
+	)
 	const maxTools = writableStorageTools({
 		env,
 		...max,
