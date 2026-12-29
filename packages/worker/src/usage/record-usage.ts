@@ -1,4 +1,3 @@
-import { recordOutputUse } from '#worker/jobs/output-use.ts'
 /**
  * Per-user usage metering.
  *
@@ -75,7 +74,6 @@ const runtimeTracing: typeof cloudflareWorkers.tracing | undefined = (
 export type UsageOutcome = 'success' | 'error' | 'caught'
 
 export type UsageEvent = {
-	automatedVisit?: boolean
 	/** Owning user. Required: every usage event is scoped to one user. */
 	userId: string
 	eventType: UsageEventType
@@ -473,13 +471,6 @@ export async function recordUsage(
 			return
 		}
 		emitUsageSpan(event)
-		if (
-			event.eventType === 'package_app_dispatch' &&
-			!event.automatedVisit &&
-			env.APP_DB &&
-			event.packageId
-		)
-			await recordOutputUse(env, event.packageId)
 		const timestamp = event.timestamp ?? new Date().toISOString()
 		if (
 			event.eventType === 'execute' &&

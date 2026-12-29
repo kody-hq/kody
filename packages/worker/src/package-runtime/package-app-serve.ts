@@ -1,3 +1,4 @@
+import { recordOutputUse } from '#worker/jobs/output-use.ts'
 import {
 	buildPackageAppAuthSlug,
 	buildPackageAppCustomHostnamePath,
@@ -2469,15 +2470,17 @@ async function servePackageAppRequestWithId(input: {
 	try {
 		let fetched: Response
 		try {
+			if (
+				!dispatch?.synthetic &&
+				request.headers.get('x-kody-automated-visit') !== '1'
+			)
+				await recordOutputUse(env, savedPackage.id)
 			// An independent dispatch count measures tail coverage. The prewarm
 			// and preview paths never reach this point. No local D1 writes.
 			if (env.USAGE_EVENTS) {
 				await recordUsage(env, {
 					userId: dispatchOrgId,
 					eventType: 'package_app_dispatch',
-					automatedVisit:
-						dispatch?.synthetic === true ||
-						request.headers.get('x-kody-automated-visit') === '1',
 					packageId: savedPackage.id,
 					surface: 'app_fetch',
 					outcome: 'success',

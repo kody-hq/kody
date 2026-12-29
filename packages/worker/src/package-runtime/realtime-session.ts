@@ -1,3 +1,4 @@
+import { recordOutputUse } from '#worker/jobs/output-use.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -1611,6 +1612,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (typeof entrypoint.handleRealtimeEvent !== 'function') {
 				return []
 			}
+			if (!input.binding.preview)
+				await recordOutputUse(this.env, input.binding.packageId)
 			// Count dispatched hooks independently of best-effort CPU tails.
 			if (!input.binding.preview && this.env.USAGE_EVENTS) {
 				await recordUsage(this.env, {
