@@ -609,6 +609,7 @@ function oauthHandle(
 				env: call.input.env,
 				userId: found!.owner,
 				name: found!.connection.name,
+				requestOrigin: call.credential.requestUrl.origin,
 			})
 			await assertConnectionUnchanged(call, found!)
 			if (!resolved?.accessToken) {

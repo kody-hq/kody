@@ -594,6 +594,7 @@ export async function expandSecretPlaceholders(input: {
 							use: 'integration-token' as const,
 							name,
 							requestHost,
+							requestOrigin: requestUrl.origin,
 							placements,
 							fillSites: fillSitesByPlaceholder.get(placeholder) ?? [],
 						},

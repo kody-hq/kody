@@ -1719,10 +1719,11 @@ test('a source is held only while its held commit is the latest publish and not 
 	expect(heldForApprovalFromSource(null)).toBeNull()
 })
 
-function createMemoryJobSyncStorage() {
+async function setUpJobSync(now: () => number) {
+	const site = await setUp({ approvedEntries: [storage] })
 	const store = new Map<string, unknown>()
 	const alarms: Array<number> = []
-	const storage: PackageServingJobSyncStorage = {
+	const jobSyncStorage: PackageServingJobSyncStorage = {
 		get: async <T>(key: string) => store.get(key) as T | undefined,
 		put: async (key: string, value: unknown) => {
 			store.set(key, value)
@@ -1732,18 +1733,7 @@ function createMemoryJobSyncStorage() {
 			alarms.push(scheduledTime)
 		},
 	}
-	return { store, alarms, storage }
-}
-
-test('post-approval job sync failure schedules durable alarm recovery without re-approving', async () => {
-	const site = await setUp({ approvedEntries: [storage] })
-	const {
-		store,
-		alarms,
-		storage: jobSyncStorage,
-	} = createMemoryJobSyncStorage()
-	let nowMs = 1_700_000_000_000
-	const queue = new PackageServingUpdateQueue(jobSyncStorage, () => nowMs)
+	const queue = new PackageServingUpdateQueue(jobSyncStorage, now)
 	const env = {
 		...site.env,
 		REPO_SESSION: {
@@ -1754,6 +1744,14 @@ test('post-approval job sync failure schedules durable alarm recovery without re
 			}),
 		},
 	} as unknown as Env
+	return { site, env, store, alarms, queue, jobSyncStorage }
+}
+
+test('post-approval job sync failure schedules durable alarm recovery without re-approving', async () => {
+	const nowMs = 1_700_000_000_000
+	const { site, env, store, alarms, jobSyncStorage } = await setUpJobSync(
+		() => nowMs,
+	)
 
 	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
 	await site.publish('commit-b')
@@ -1800,7 +1798,14 @@ test('post-approval job sync failure schedules durable alarm recovery without re
 	// re-approve click.
 	projection.refreshSavedPackageProjection.mockClear()
 	jobs.syncPublishedPackageJobs.mockClear()
-	await expect(queue.retryPendingJobSync(env)).resolves.toBe(true)
+	const bindOwner = vi.fn()
+	const recovered = new PackageServingUpdateQueue(
+		jobSyncStorage,
+		() => nowMs,
+		bindOwner,
+	)
+	await expect(recovered.retryPendingJobSync(env)).resolves.toBe(true)
+	expect(bindOwner).toHaveBeenCalledWith(ownerId, 'person-owner')
 	expect(jobs.syncPublishedPackageJobs).toHaveBeenCalledWith(
 		expect.objectContaining({
 			packageId,
@@ -1817,28 +1822,12 @@ test('post-approval job sync failure schedules durable alarm recovery without re
 		}),
 	)
 	expect(store.has(pendingServingJobSyncStorageKey)).toBe(false)
-	await expect(queue.retryPendingJobSync(env)).resolves.toBe(false)
+	await expect(recovered.retryPendingJobSync(env)).resolves.toBe(false)
 })
 
 test('durable job sync recovery backs off on repeated failure and clears when superseded', async () => {
-	const site = await setUp({ approvedEntries: [storage] })
-	const {
-		store,
-		alarms,
-		storage: jobSyncStorage,
-	} = createMemoryJobSyncStorage()
 	let nowMs = 1_700_000_000_000
-	const queue = new PackageServingUpdateQueue(jobSyncStorage, () => nowMs)
-	const env = {
-		...site.env,
-		REPO_SESSION: {
-			idFromName: (name: string) => name,
-			get: () => ({
-				updatePackageServing: (update: PackageServingUpdate) =>
-					queue.run(env, update),
-			}),
-		},
-	} as unknown as Env
+	const { site, env, store, alarms, queue } = await setUpJobSync(() => nowMs)
 
 	compute.entriesByCommit.set('commit-b', [storage])
 	await site.publish('commit-b')

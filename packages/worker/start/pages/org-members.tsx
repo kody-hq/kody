@@ -135,7 +135,9 @@ function OrgMembersContent({
 		[inviteTeamIds, setInviteTeamIds] = useState<Array<string>>([]),
 		[confirmed, setConfirmed] = useState<string | null>(null)
 	const [inviteFeedback, setInviteFeedback] = useState<
-		{ emailSent: boolean; prompt: string } | { error: string } | null
+		| { emailSent: boolean; acceptUrl: string; prompt: string }
+		| { error: string }
+		| null
 	>(null)
 	const returnToList = useReturnToList()
 	const args = { orgSlug: data.org.slug }
@@ -183,6 +185,7 @@ function OrgMembersContent({
 			setInviteTeamIds([])
 			setInviteFeedback({
 				emailSent: result.emailSent,
+				acceptUrl: result.invite.acceptUrl,
 				prompt: result.invite.prompt,
 			})
 			setRequestedInvites(true)
@@ -435,7 +438,7 @@ function OrgMembersContent({
 							>
 								<Field
 									label="Email or username"
-									description="It waits on their Waiting page, or they can paste the invite prompt into their agent."
+									description="It waits on their Waiting page. Share the accept link, or they can paste the invite prompt into their agent."
 								>
 									<Input
 										value={invitee}
@@ -601,35 +604,47 @@ function OrgMembersContent({
 }
 function InviteConfirmation({
 	emailSent,
+	acceptUrl,
 	prompt,
 	onDismiss,
 }: {
 	emailSent: boolean
+	acceptUrl: string
 	prompt: string
 	onDismiss: () => void
 }) {
 	const [copyStatus, setCopyStatus] = useState('')
+	async function copy(text: string, done: string) {
+		try {
+			await navigator.clipboard.writeText(text)
+			setCopyStatus(done)
+		} catch {
+			setCopyStatus(
+				'Could not copy. Open the details below to copy it manually.',
+			)
+		}
+	}
 	return (
 		<Stack gap="sm" css={confirmationCss}>
 			<p role="status">
 				<strong>Invite created.</strong>{' '}
 				{emailSent ? 'Email sent.' : 'No email was sent.'} The invite is on
-				their Waiting page when they sign in.
+				their Waiting page when they sign in, where they can accept or decline
+				it.
 			</p>
 			<Inline>
 				<Button
 					variant="secondary"
 					size="sm"
-					onClick={async () => {
-						try {
-							await navigator.clipboard.writeText(prompt)
-							setCopyStatus('Agent prompt copied.')
-						} catch {
-							setCopyStatus(
-								'Could not copy. Open the prompt below to copy it manually.',
-							)
-						}
-					}}
+					data-testid="org-invite-copy-accept-link"
+					onClick={() => void copy(acceptUrl, 'Accept link copied.')}
+				>
+					Copy accept link
+				</Button>
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={() => void copy(prompt, 'Agent prompt copied.')}
 				>
 					Copy agent prompt
 				</Button>
@@ -638,7 +653,10 @@ function InviteConfirmation({
 				</Button>
 			</Inline>
 			{copyStatus ? <p role="status">{copyStatus}</p> : null}
-			<Disclosure summary="View agent prompt" tone="muted">
+			<Disclosure summary="View accept link and agent prompt" tone="muted">
+				<pre css={promptCss} data-testid="org-invite-accept-url">
+					{acceptUrl}
+				</pre>
 				<pre css={promptCss}>{prompt}</pre>
 			</Disclosure>
 		</Stack>

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	accountChangeReturnTo,
 	defaultPostVerificationRedirect,
 	normalizeRedirectTo,
 	oauthAuthorizeRequiresFreshAuth,
@@ -118,4 +119,20 @@ test('post-verification redirect and success CTA preserve safe targets', () => {
 	expect(resolveVerifyEmailSuccessCta('https://evil.example')).toMatchObject({
 		href: defaultPostVerificationRedirect,
 	})
+})
+
+test('account switches return only to desktop sign-in or a direct invite page', () => {
+	const token = 'a'.repeat(64)
+	expect(accountChangeReturnTo('/desktop/login?callback=x')).toBe(
+		'/desktop/login?callback=x',
+	)
+	expect(accountChangeReturnTo(`/invites/${token}`)).toBe(`/invites/${token}`)
+	expect(accountChangeReturnTo(`/invites/${token}/extra`)).toBeNull()
+	expect(accountChangeReturnTo('/invites/short')).toBeNull()
+	expect(accountChangeReturnTo('/oauth/authorize?client_id=1')).toBeNull()
+	expect(accountChangeReturnTo('/account')).toBeNull()
+	expect(
+		accountChangeReturnTo(`https://evil.example/invites/${token}`),
+	).toBeNull()
+	expect(accountChangeReturnTo(null)).toBeNull()
 })

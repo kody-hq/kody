@@ -93,6 +93,10 @@ export type SettleHungDueJobsResult = {
 }
 
 export type JobsHostContract = {
+	recordJobManagerWrites(input: {
+		userId: string
+		rowsWritten: number
+	}): Promise<void>
 	/** Execute all currently due jobs for one user (JobManager alarm body). */
 	runDueJobsForUser(input: { userId: string }): Promise<RunDueJobsResult>
 	/**

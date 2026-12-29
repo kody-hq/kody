@@ -392,6 +392,10 @@ export const routes = {
 		href: (params: { token: string | number }) =>
 			`/join/${segment(params.token)}`,
 	},
+	orgDirectInvite: {
+		href: (params: { token: string | number }) =>
+			`/invites/${segment(params.token)}`,
+	},
 	orgTeams: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/teams`,

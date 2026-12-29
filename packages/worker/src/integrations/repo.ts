@@ -25,6 +25,11 @@ import {
 	type TemporaryGrantStatements,
 } from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
+import { apiRouteBaseUrl } from './platform-api-route.ts'
+import {
+	parsePlatformTokenOptions,
+	readGrantList,
+} from './platform-token-options.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -331,7 +336,8 @@ export async function listOrgIntegrationApiBaseUrls(input: {
 }) {
 	const { results } = await input.db
 		.prepare(
-			`SELECT i.name, CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
+			`SELECT i.name, i.required_hosts_json, p.token_options_json,
+				CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
 			                     ELSE a.api_base_url END AS api_base_url
 			 ${joinedFromClause}
 			 WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
@@ -339,11 +345,20 @@ export async function listOrgIntegrationApiBaseUrls(input: {
 			 ORDER BY i.name`,
 		)
 		.bind(input.orgId)
-		.all<{ name: string; api_base_url: string | null }>()
+		.all<{
+			name: string
+			api_base_url: string | null
+			required_hosts_json: string
+			token_options_json: string | null
+		}>()
 	return Object.fromEntries(
-		results.flatMap(({ name, api_base_url }) =>
-			api_base_url ? [[name, api_base_url] as const] : [],
-		),
+		results.flatMap((row) => {
+			const route = parsePlatformTokenOptions(row.token_options_json)?.apiRoute
+			const base = route
+				? apiRouteBaseUrl(route, readGrantList(row.required_hosts_json))
+				: row.api_base_url
+			return base ? [[row.name, base] as const] : []
+		}),
 	)
 }
 
@@ -809,12 +824,15 @@ function signInChangesApp(app: SignInApp | undefined) {
 	return oauthAppAuditShape(previous) !== oauthAppAuditShape(next)
 }
 
-// An ordinary settings save may finish after a new exact grant took the
+// An ordinary settings save may finish after a new server-verified grant took the
 // name. Verify the app again at the write, even outside the sign-in batch.
 // A damaged policy cannot authorize a change of client.
-const exactGrantSql = `CASE
+const verifiedGrantSql = `CASE
  WHEN app.token_options_json IS NULL THEN 0
- WHEN json_valid(app.token_options_json) THEN json_extract(app.token_options_json, '$.requireExactScopes') = 1
+ WHEN json_valid(app.token_options_json) THEN (
+   json_extract(app.token_options_json, '$.requireExactScopes') = 1
+   OR json_type(app.token_options_json, '$.apiRoute') IS NOT NULL
+ )
  ELSE 1 END`
 
 export async function upsertIntegrationConnection(input: {
@@ -830,7 +848,7 @@ export async function upsertIntegrationConnection(input: {
 		updatedAt: string
 		revision: string | null
 		devicePolicy?: PlatformDeviceRegistration['policy']
-		requireExactScopes?: boolean
+		verifiedGrant?: boolean
 	}
 	signIn?: ConnectionSignIn
 	/** Pinned member connections have a separate creation and access flow. */
@@ -907,7 +925,7 @@ export async function upsertIntegrationConnection(input: {
 				AND (user_integrations.platform_app_slug IS excluded.platform_app_slug OR NOT EXISTS (
 					SELECT 1 FROM platform_oauth_apps AS app
 					WHERE app.slug IN (user_integrations.platform_app_slug, excluded.platform_app_slug)
-					AND ${exactGrantSql}
+					AND ${verifiedGrantSql}
 				))
 				AND (?16 IS NULL OR (
 					user_integrations.platform_app_slug = excluded.platform_app_slug
@@ -945,7 +963,7 @@ export async function upsertIntegrationConnection(input: {
 	if (signIn && guard) {
 		const { target, replacementAudit } = signIn
 		const handoff =
-			input.platformGuard?.requireExactScopes && target && replacementAudit
+			input.platformGuard?.verifiedGrant && target && replacementAudit
 				? planExactReplacement(input.db, target, replacementAudit)
 				: null
 		// A skipped app or connection must never update an existing grant.
@@ -1155,7 +1173,12 @@ export async function addPlatformIntegrationRequiredHosts(input: {
 					ORDER BY host
 				)
 			)
-			WHERE user_id = ? AND name = ? AND platform_app_slug IS NOT NULL${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ? AND platform_app_slug IS NOT NULL${andLiveDeletedAtSql()}
+				AND NOT EXISTS (
+					SELECT 1 FROM platform_oauth_apps AS app
+					WHERE app.slug = user_integrations.platform_app_slug
+					AND json_type(app.token_options_json, '$.apiRoute') IS NOT NULL
+				)`,
 		)
 		.bind(JSON.stringify(input.hosts), input.userId, input.name)
 		.run()
@@ -1207,7 +1230,7 @@ export async function deletePlatformConnectionForRevoke(input: {
 	credentialId: string
 	platformAppSlug: string
 	grantVersion: number
-	requireExactScopes: boolean
+	verifiedGrant: boolean
 }) {
 	const grant = `FROM user_integrations
 		WHERE user_id = ? AND name = ? AND id = ? AND platform_app_slug = ?
@@ -1250,7 +1273,7 @@ export async function deletePlatformConnectionForRevoke(input: {
 						token_refresh_lease_id IS NOT NULL OR
 						(? AND (refresh_rotation_uncertain OR pending_source_id IS NOT NULL)) AS revocation_uncertain`,
 				)
-				.bind(...bindings, Number(input.requireExactScopes)),
+				.bind(...bindings, Number(input.verifiedGrant)),
 		])
 		const removed = results.at(-1)?.results[0]
 		if (removed)
@@ -1585,7 +1608,7 @@ function integrationCredentialStatement(
 	// connect used to leave it null). COALESCE keeps the original connect
 	// time across refreshes and reconnect token rotates.
 	// Some providers omit the refresh token on subsequent consent. A new
-	// exact grant must never inherit one from another account or scope set.
+	// verified grant must never inherit one from another account or scope set.
 	// Keep this decision in the same write as the new access token. An
 	// ordinary renewal still retains the refresh token unless it rotates.
 	const priorRefresh = input.resetRefreshToken
@@ -1594,7 +1617,7 @@ function integrationCredentialStatement(
 			? `CASE WHEN EXISTS (
 			SELECT 1 FROM platform_oauth_apps AS app
 			WHERE app.slug = user_integrations.platform_app_slug
-				AND ${exactGrantSql}
+				AND ${verifiedGrantSql}
 		) THEN NULL ELSE refresh_token_encrypted END`
 			: 'refresh_token_encrypted'
 	return input.db
@@ -1670,7 +1693,7 @@ function clearIntegrationRefreshTokenStatement(input: {
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 				AND NOT EXISTS (SELECT 1 FROM platform_oauth_apps AS app
-					WHERE app.slug = user_integrations.platform_app_slug AND ${exactGrantSql})
+					WHERE app.slug = user_integrations.platform_app_slug AND ${verifiedGrantSql})
 				${input.afterAppWrite ? 'AND changes() > 0' : ''}`,
 		)
 		.bind(new Date().toISOString(), input.userId, input.name)
@@ -2180,7 +2203,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 		updated_at: row.connection_updated_at,
 	})
 	if (row.platform_app_slug != null && row.p_slug != null) {
-		return {
+		const joined: JoinedIntegration = {
 			lane: 'platform',
 			grantVersion: row.oauth_grant_version,
 			app: mapPlatformOauthAppRow({
@@ -2213,6 +2236,12 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 			}),
 			connection,
 		}
+		const route = joined.app.tokenOptions?.apiRoute
+		if (route) {
+			connection.requiredHosts = readGrantList(row.required_hosts_json)
+			joined.app.apiBaseUrl = apiRouteBaseUrl(route, connection.requiredHosts)
+		}
+		return joined
 	}
 	if (row.app_slug == null || row.a_slug == null) {
 		throw new Error(

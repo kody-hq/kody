@@ -1,4 +1,8 @@
 import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
+import {
 	IllegalStateTransitionError,
 	isState,
 	nextState,
@@ -949,7 +953,8 @@ class RunLogBase extends DurableObject<Env> {
 		summary: RunRecordSummary
 	} | null = null
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'RunLog')
 		super(ctx, env)
 		this.sqlStats = new RunLogSqlStats({
 			onRowsRead: (rowsRead) => {
@@ -2992,8 +2997,13 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}): Promise<{ ok: true }> {
-		this.insertRunningRun(input.run, input.staleAfter || null)
-		await this.ensureRetentionAlarm()
+		await withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => {
+				this.insertRunningRun(input.run, input.staleAfter || null)
+				return this.ensureRetentionAlarm()
+			},
+		)
 		return { ok: true }
 	}
 
@@ -3067,6 +3077,15 @@ class RunLogBase extends DurableObject<Env> {
 		staleAfter: string
 		limit: number
 	}): Promise<{ started: boolean; inFlight: number }> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#startWebhookDeliveryAttempt(input),
+		)
+	}
+
+	async #startWebhookDeliveryAttempt(
+		input: Parameters<RunLogBase['startWebhookDeliveryAttempt']>[0],
+	): ReturnType<RunLogBase['startWebhookDeliveryAttempt']> {
 		const inFlight =
 			Number(
 				this.sql
@@ -3125,6 +3144,13 @@ class RunLogBase extends DurableObject<Env> {
 		claimed: boolean
 		run: RunRecord
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#claimRun(input),
+		)
+	}
+
+	async #claimRun(input: { run: RunLogRowInput }) {
 		const key = input.run.idempotencyKey?.trim() || null
 		if (key) {
 			const existing = this.findRunByIdempotencyKey({
@@ -3691,6 +3717,15 @@ class RunLogBase extends DurableObject<Env> {
 		onlyIfRunning?: boolean
 		skipIfTerminal?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#finishRun(input),
+		)
+	}
+
+	async #finishRun(
+		input: Parameters<RunLogBase['finishRun']>[0],
+	): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
 		if (input.onlyIfRunning && previous?.status !== 'running') {
 			return { ok: true, wrote: false }
@@ -3804,6 +3839,15 @@ class RunLogBase extends DurableObject<Env> {
 		 */
 		initialLogs?: Array<RunLogEntryInput>
 	}): Promise<PackageInvocationClaimResult> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#claimPackageInvocation(input),
+		)
+	}
+
+	async #claimPackageInvocation(
+		input: Parameters<RunLogBase['claimPackageInvocation']>[0],
+	): ReturnType<RunLogBase['claimPackageInvocation']> {
 		const now = new Date().toISOString()
 		const claimOwner = normalizeClaimOwner(input.invocation.claimOwner)
 		const existing = this.findInvocationLedgerRow(input.invocation)
@@ -3906,6 +3950,15 @@ class RunLogBase extends DurableObject<Env> {
 		/** Current row when the fence failed, so the caller can resolve it. */
 		record: PackageInvocationLedgerRecord | null
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#finishPackageInvocation(input),
+		)
+	}
+
+	async #finishPackageInvocation(
+		input: Parameters<RunLogBase['finishPackageInvocation']>[0],
+	): ReturnType<RunLogBase['finishPackageInvocation']> {
 		const now = new Date().toISOString()
 		// Fence + run/log/derived side effects share one transaction so a SQL
 		// failure cannot leave a terminal run without its ledger/side effects.
@@ -4002,6 +4055,15 @@ class RunLogBase extends DurableObject<Env> {
 		claimUpdatedAt: string | null
 		record: PackageInvocationLedgerRecord | null
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#stagePackageInvocationResult(input),
+		)
+	}
+
+	async #stagePackageInvocationResult(
+		input: Parameters<RunLogBase['stagePackageInvocationResult']>[0],
+	): ReturnType<RunLogBase['stagePackageInvocationResult']> {
 		const now = new Date().toISOString()
 		const current = this.getInvocationLedgerRowById(input.invocationId)
 		if (
@@ -4161,6 +4223,15 @@ class RunLogBase extends DurableObject<Env> {
 		/** True when this RPC finished the attempt's run as an error. */
 		runFinished: boolean
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#releasePackageInvocation(input),
+		)
+	}
+
+	async #releasePackageInvocation(
+		input: Parameters<RunLogBase['releasePackageInvocation']>[0],
+	): ReturnType<RunLogBase['releasePackageInvocation']> {
 		// Same explicit read-then-write fence as finishPackageInvocation: DO
 		// execution is serialized, so this is atomic within the RPC.
 		const current = this.getInvocationLedgerRowById(input.invocationId)

@@ -69,7 +69,12 @@ const grantResourceNouns: Record<string, string> = {
 	email: 'an email inbox',
 }
 
-function addressedInviteLabel(invite: PendingInviteSummary) {
+export function addressedInviteLabel(
+	invite: Pick<
+		PendingInviteSummary,
+		'kind' | 'role' | 'resourceType' | 'preset' | 'packageName'
+	>,
+) {
 	if (invite.kind === 'membership') {
 		return `Join as ${storedRoleLabel(invite.role)}`
 	}
