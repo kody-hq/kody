@@ -561,7 +561,9 @@ test('a changed primary key restarts a partial table, including a quoted whitesp
 		day: sunday,
 		table: ' ',
 		tableManifest,
-		onLine: (line) => lines.push(line),
+		onLine: (line) => {
+			lines.push(line)
+		},
 	})
 	expect(lines.map((line) => line.split('\t').at(-1))).toEqual([
 		'[2,1]',

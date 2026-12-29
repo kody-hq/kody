@@ -13,6 +13,7 @@ import {
 import { emitUpsertStatements } from './backup-d1-paced-restore.ts'
 import {
 	loadVerifiedPacedD1NightChain,
+	streamSealedPacedD1TableLines,
 	type PacedD1ObjectReader,
 } from './backup-d1-paced-read.ts'
 import {
@@ -255,4 +256,30 @@ test('finish restores a legacy APP view before its INSTEAD OF trigger and is rep
 		db.prepare('SELECT id FROM grandfathered_mapping_rollback').get(),
 	).toEqual({ id: 42 })
 	db.close()
+})
+
+test('multipart reads await SQL drains before decoding the next row', async () => {
+	const { reader } = await buildSealedPacedChain()
+	const [base] = await loadVerifiedPacedD1NightChain({
+		reader,
+		source: pacedTestSource,
+		day: pacedTestBaseDay,
+	})
+	let draining = false
+	let rows = 0
+	await streamSealedPacedD1TableLines({
+		reader,
+		source: pacedTestSource,
+		day: pacedTestBaseDay,
+		table: pacedTestTable,
+		tableManifest: base!.manifest.tables[pacedTestTable]!,
+		onLine: async () => {
+			expect(draining).toBe(false)
+			draining = true
+			await Promise.resolve()
+			rows++
+			draining = false
+		},
+	})
+	expect(rows).toBe(4)
 })

@@ -43,7 +43,9 @@ async function sealedItem(
 		day: baseDay,
 		table: 'items',
 		tableManifest,
-		onLine: (line) => lines.push(line),
+		onLine: (line) => {
+			lines.push(line)
+		},
 	})
 	expect(lines).toHaveLength(1)
 	return lines[0]!
