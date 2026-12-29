@@ -1,15 +1,15 @@
 {
-	"commit": "8d4b13be3f60806a570309fd105418c3263aa8c8",
-	"tree": "ecc36b10197db741306c457d16a0d277a7453735",
-	"recordedAt": "2026-12-29T06:23:59.632Z",
-	"runId": "52462926883",
+	"commit": "9f39eb7dfd4681756d0bc3e07901da7e0a34d034",
+	"tree": "7a565b547b83b560e5fef9888a7c301eb21f65a8",
+	"recordedAt": "2026-12-29T07:13:43.532Z",
+	"runId": "52470040504",
 	"versions": {
-		"platform": "c6300310-4be7-49d0-8f84-dfbd5dbf0e6d",
-		"runtime": "d9d7f764-9822-487d-b65b-4b4f7399c453",
-		"origin": "45fcf6e9-ecb5-4f34-8ca9-add80f404521"
+		"platform": "41814a73-015f-4348-9a2d-c08d726ae7d2",
+		"runtime": "4f0107c9-ad7f-4f89-811b-258cdda34ad8",
+		"origin": "e5d64327-2539-40f9-8753-bb02099b8ce4"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "68c0c0facdf7fb2bc9339a4491e8086ea08dace1:0562-chat-sections.sql",
+		"packages/worker/migrations": "9c8a188c01c971a7e59783e98fe0845bb3045983:0568-account-device-sign-out-links.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
