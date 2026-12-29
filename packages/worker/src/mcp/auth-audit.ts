@@ -12,7 +12,7 @@ import type { UnidentifiedGrantCause } from '#worker/mcp-auth-user-context.ts'
  *
  * The audit log already resolves that tension for browser and OAuth sign-in
  * failures: identifiers are hashed, rows keep for 180 days, admins can query
- * them, and `/admin/insights` charts failures per day and per hour. Recording
+ * them, and the insights app charts failures per day and per hour. Recording
  * denials there keeps the error stream clean while a burst still shows up as a
  * spike on a chart that already exists.
  *

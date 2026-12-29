@@ -1,3 +1,4 @@
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import {
 	buildMonthlySafetyCapMessage,
 	buildMonthlySafetyCapNextStep,
@@ -61,11 +62,8 @@ export type EntitlementLimitErrorDetails = {
 }
 
 /**
- * Credits next step for a rate/compute include, or `null` when the plan's
- * ordinary upgrade/reduce guidance applies. Purchasable Pro at $0 is at its
- * include and keeps going on credits; a funded wallet is already at the
- * credits ceiling. Free keeps its hard caps (upgrade offer); retired and
- * gift Pro accounts learn that Pro with credits runs past the include.
+ * Offer credits for eligible resources when purchases are open. A null
+ * result lets the hint builder fall back to any available plan upgrade.
  */
 export function entitlementCreditsOffer(
 	resource: EntitlementResource,
@@ -73,6 +71,7 @@ export function entitlementCreditsOffer(
 	creditWallet: CreditWalletState,
 ): string | null {
 	if (!isCreditsUnlockedResource(resource) || plan === 'max') return null
+	if (arePaidPurchasesClosed()) return null
 	switch (creditWallet) {
 		case 'empty':
 			return `add credits at ${accountCreditsPath} to keep going past your include`
@@ -92,8 +91,8 @@ export function entitlementCreditsOffer(
 /**
  * Next step appended to every entitlement denial, derived from the
  * resource's window: metered windows say when they reset, standing counts
- * say what to remove. Stock is on the purchasable Pro subscription, so it
- * only offers an upgrade on Free.
+ * say what to remove. Purchase offers depend on the credits gate and
+ * the availability of a higher public plan.
  */
 export function buildEntitlementUpgradeHint(input: {
 	resource: EntitlementResource
@@ -506,9 +505,8 @@ function creditWalletForStatus(
 }
 
 /**
- * User-facing stop when an empty purchasable-Pro wallet has used up a
- * monthly compute include. Enforcement points must not
- * compose their own messages.
+ * User-facing stop when a Pro org with an empty wallet exceeds a monthly
+ * compute include. Enforcement points use this shared message.
  */
 function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
@@ -587,11 +585,13 @@ export class ComputeOverageLimitError extends Error {
 		},
 	) {
 		const visibility = computeOverageResourceVisibility[details.resource]
-		const guidance = buildComputeOverageCreditsGuidance(
-			details.resource,
-			details.plan,
-			creditWalletForStatus(details.creditsStatus),
-		)
+		const guidance = arePaidPurchasesClosed()
+			? null
+			: buildComputeOverageCreditsGuidance(
+					details.resource,
+					details.plan,
+					creditWalletForStatus(details.creditsStatus),
+				)
 		const fullDetails: ComputeOverageLimitErrorDetails = {
 			code: computeOverageLimitErrorCode,
 			resource: details.resource,

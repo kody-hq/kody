@@ -286,7 +286,7 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await call(map, 'chatJoin', { name: 'Field Guide' })
 	await call(kit, 'chatJoin', { name: 'Marley' })
 	const nav = page.getByRole('navigation', { name: 'Conversations' })
-	const trail = nav.getByRole('button', { name: 'Trail planning' })
+	const trail = nav.getByRole('button', { name: 'Trail planning', exact: true })
 	await expect(trail).toHaveAccessibleDescription('Unsent draft')
 	await trail.click()
 	await expect(box).toHaveValue('Ask @marley ')

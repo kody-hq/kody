@@ -229,6 +229,18 @@ export async function createChatRoom(
 			if (!entry) throw error
 		}
 	}
+	return finishRoomCreation(ctx, input, entry)
+}
+
+export async function finishRoomCreation(
+	ctx: CapabilityContext,
+	input: Extract<ChatAction, { type: 'create' }>,
+	entry: { id: string; created_by: string },
+) {
+	const { env, callerContext } = ctx
+	const request = requireMcpRequest(callerContext)
+	const { userId } = requireActor(request)
+	const orgId = request.org.id
 	invalidateRequestPermissions(request)
 	const { id } = entry
 	const viewer = await chatAccess(ctx, id)

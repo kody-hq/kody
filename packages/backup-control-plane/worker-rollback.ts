@@ -97,11 +97,25 @@ export async function prepareRollback(env: BackupEnvironment) {
 			if (tags[name] !== plan.target.migrations[name])
 				throw new Error('Durable Object lifecycle changed on ' + name)
 			const id = plan.target.versions[name]
-			const version = await api.request<{ id: string }>(
-				api.workerPath(name) + '/versions/' + id,
-			)
+			const version = await api.request<{
+				id: string
+				resources?: {
+					bindings?: Array<{ name: string; type: string; text?: string }>
+				}
+			}>(api.workerPath(name) + '/versions/' + id)
 			if (version.id !== id)
 				throw new Error('Unavailable target version for ' + name)
+			if (
+				name === 'kody-production' &&
+				id !== live[name] &&
+				!version.resources?.bindings?.some(
+					(binding) =>
+						binding.type === 'plain_text' &&
+						binding.name === 'APP_BROWSER_VISITS' &&
+						binding.text === '1',
+				)
+			)
+				throw new Error('Cannot verify browser visits on the target origin.')
 		}),
 	)
 	return plan

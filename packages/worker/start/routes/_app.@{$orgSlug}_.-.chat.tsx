@@ -9,11 +9,16 @@ import {
 import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { useReturnToList } from '../pages/record-navigation.tsx'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
-import { orderedRooms, workspaceBadgeLimit } from '#universal/chat-order.ts'
-import { preferredRoomIds, readRoomOrder, roomOrderKey } from '../chat-order.ts'
+import { orderedRooms } from '#universal/chat-order.ts'
+import {
+	readWorkspaceBadges,
+	readRoomOrder,
+	roomOrderKey,
+} from '../chat-order.ts'
 import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
@@ -23,13 +28,9 @@ const badgeQuery = createPageQuery(
 		{ data, signal }: { data: { orgSlug: string }; signal: AbortSignal },
 		cache,
 	) => {
-		return listChat({
-			signal,
-			data: {
-				...data,
-				order: preferredRoomIds(cache, workspaceBadgeLimit, data.orgSlug),
-			},
-		})
+		return readWorkspaceBadges(cache, data.orgSlug, (order) =>
+			listChat({ signal, data: { ...data, order } }),
+		)
 	},
 	{
 		staleTime: 0,
@@ -105,6 +106,7 @@ function EnabledChat({
 	const { actorKey, pageQueryInput, queryClient } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
+	const returnToList = useReturnToList()
 	const { left } = Route.useSearch()
 	const orderKey = roomOrderKey(actorKey, orgSlug)
 	const key = actorKey
@@ -119,7 +121,7 @@ function EnabledChat({
 	// Badge fan-out never blocks history, the composer or the initial render.
 	const directory = usePageQuery({
 		...badgeQuery(actorKey, { orgSlug }),
-		initialData: { rooms: data.rooms },
+		initialData: { rooms: data.rooms, layout: data.layout },
 		initialDataUpdatedAt: dataUpdatedAt,
 		refetchInterval: 30_000,
 	})
@@ -147,10 +149,10 @@ function EnabledChat({
 			worker?.removeEventListener('message', receive)
 		}
 	}, [refresh])
-	const rooms =
+	const { rooms, layout } =
 		directory.data && directory.dataUpdatedAt >= dataUpdatedAt
-			? directory.data.rooms
-			: data.rooms
+			? directory.data
+			: data
 	// Leaving keeps read access. Don't automatically rejoin the room on exit.
 	const first =
 		rooms.find((item) => item.id !== left && item.kind === 'room') ??
@@ -183,6 +185,7 @@ function EnabledChat({
 			orderedRooms(
 				rooms.filter((item) => item.kind === 'room' && item.id !== left),
 				readRoomOrder(orderKey),
+				layout,
 			)[0] ??
 			first
 		void navigate({
@@ -190,7 +193,7 @@ function EnabledChat({
 			replace: true,
 			resetScroll: false,
 		})
-	}, [roomId, key, orderKey, rooms, first, left, navigate])
+	}, [roomId, key, orderKey, rooms, layout, first, left, navigate])
 	return (
 		<ChatPage
 			key={actorKey}
@@ -206,13 +209,18 @@ function EnabledChat({
 			opening={!roomId && !!first}
 			focus={focus}
 			initialRooms={rooms}
+			initialLayout={layout}
+			refreshDirectory={async () => {
+				await invalidateRooms()
+				await refresh({ throwOnError: true })
+			}}
 			canCreate={data.canCreate}
 			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}
 			selectRoom={(room, leftRoom) =>
 				// The phone app has one list, over every workspace.
 				!room && isInMobileApp()
-					? void navigate({ to: '/account/chat' })
+					? void returnToList('/account/chat')
 					: void navigate({
 							search: { room, left: leftRoom },
 							resetScroll: false,

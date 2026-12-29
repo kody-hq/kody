@@ -1,7 +1,11 @@
 import { expect, test } from 'vitest'
 import type { PublicProfilePackageItem } from './community-public-types.ts'
 import { workspaceAppsAgentPrompt } from './workspace-apps-agent-prompt.ts'
-import { filterWorkspaceApps } from './workspace-apps.ts'
+import {
+	filterWorkspaceApps,
+	workspaceAppEntries,
+	workspaceAppKey,
+} from './workspace-apps.ts'
 
 const app = (
 	name: string,
@@ -29,6 +33,24 @@ const apps = [
 	app('Notes', { isPrivate: true, tags: ['writing'], updatedAt: '2026-02-01' }),
 	app('Calendar', { description: 'Team events', createdAt: '2026-03-01' }),
 ]
+
+test('a pin and a recent visit can each address one app of the same package', () => {
+	const entries = workspaceAppEntries(app('Notes', { kodyId: 'notes' }), [
+		'team',
+		'admin',
+	])
+	const result = filterWorkspaceApps(entries, {
+		query: '',
+		visibility: 'all',
+		sort: 'recent',
+		recent: ['notes@team', 'notes'],
+	})
+	expect(result.map(workspaceAppKey)).toEqual([
+		'notes@team',
+		'notes',
+		'notes@admin',
+	])
+})
 
 test('search and package visibility combine', () => {
 	expect(
@@ -60,6 +82,27 @@ test('sorts by name, update, or creation without changing the input', () => {
 		).toEqual(expected)
 	}
 	expect(apps.map((item) => item.name)).toEqual(['Notes', 'Calendar'])
+})
+
+test('pinned and recent ids precede other apps in update order and search still matches the slug', () => {
+	const current = [
+		...apps,
+		app('My tasks', { kodyId: 'my-tasks', updatedAt: '2026-03-01' }),
+	]
+	const options = {
+		query: '',
+		visibility: 'all',
+		sort: 'recent',
+		recent: ['Calendar', 'removed', 'Notes'],
+	}
+	expect(
+		filterWorkspaceApps(current, options).map((item) => item.name),
+	).toEqual(['Calendar', 'Notes', 'My tasks'])
+	expect(
+		filterWorkspaceApps(current, { ...options, query: 'my-tasks' }).map(
+			(item) => item.name,
+		),
+	).toEqual(['My tasks'])
 })
 
 test('workspace apps agent prompt names the workspace and a dashboard example', () => {

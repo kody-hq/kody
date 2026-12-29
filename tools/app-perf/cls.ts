@@ -369,7 +369,12 @@ export async function runCls(argv: Array<string>, dependencies: Dependencies) {
 					await page.waitForTimeout(observationMs)
 					if (values.stream) {
 						const browserFetched = streamedNames.find((name) =>
-							postLoadReads.some((read) => read.includes(name)),
+							// Match the exported function, not another read with the same prefix.
+							postLoadReads.some(
+								(read) =>
+									read.endsWith('#' + name) ||
+									read.includes('#' + name + '_createServerFn_'),
+							),
 						)
 						if (browserFetched) {
 							failure = [

@@ -1,7 +1,8 @@
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { applyPasswordChange } from '#app/apply-password-change.ts'
 import { normalizeRedirectTo } from '#app/auth-redirect.ts'
-import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
+import { isSecureRequest } from '#app/auth-session.ts'
+import { clearBrowserSessionForLogin } from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	BrowserAccountAddError,
@@ -403,11 +404,13 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				const verifyPath = verifyParams.size
 					? `/verify?${verifyParams}`
 					: '/verify'
-				const cookies = [
-					verifyCookie,
-					...(adding ? [] : [await destroyAuthCookie(secure)]),
-					clearStateCookie,
-				]
+				const cookies = [verifyCookie]
+				if (!adding) {
+					const clear = await clearBrowserSessionForLogin(request, env)
+					if (!clear) return fail('state-mismatch', 'browser_account_changed')
+					cookies.push(...clear)
+				}
+				cookies.push(clearStateCookie)
 				if (options.clearReferralCookie) {
 					cookies.push(serializeReferralCookie({ code: null, secure }))
 				}
@@ -420,7 +423,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					request,
 					env,
 					{ stableUserId, email: user.email, rememberMe: false },
-					options.issuedAt ?? Date.now(),
+					{ issuedAt: options.issuedAt },
 				)
 			} catch (error) {
 				if (error instanceof BrowserAccountAddError)
@@ -582,13 +585,15 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					: null
 			if (restorable && (supersededAccount || restorable.emailVerified)) {
 				if (adding) return fail('account-deleted', 'account_deleted')
+				const recovery = await startAccountRecovery({
+					env,
+					request,
+					account: restorable,
+					proof: 'provider',
+				})
+				if (!recovery) return fail('state-mismatch', 'browser_account_changed')
 				return redirect(routes.restoreAccount.href(), [
-					...(await startAccountRecovery({
-						env,
-						request,
-						account: restorable,
-						proof: 'provider',
-					})),
+					...recovery,
 					clearStateCookie,
 				])
 			}

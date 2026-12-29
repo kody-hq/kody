@@ -17,9 +17,9 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 | Meter              |    Free guideline |      Pro includes |    Pro rate past the include |
 | ------------------ | ----------------: | ----------------: | ---------------------------: |
-| Unique worker-days |           50 days |        2,000 days | $0.004 per unique worker-day |
-| Rows read          |       500 million |         5 billion |      $0.002 per million rows |
-| CPU time           | 20 million CPU-ms | 50 million CPU-ms |     $0.04 per million CPU-ms |
+| Unique worker-days |        2,000 days |        2,000 days | $0.004 per unique worker-day |
+| Rows read          |         5 billion |         5 billion |      $0.002 per million rows |
+| CPU time           | 50 million CPU-ms | 50 million CPU-ms |     $0.04 per million CPU-ms |
 
 - **Unique worker-days** count each distinct worker once per UTC day. Reusing a
   worker that day does not add another count. See
@@ -53,20 +53,20 @@ interval may take the wallet below zero. These charges belong to the workspace
 and do not appear in the per-package breakdown.
 
 When an eligible wallet runs out, new uploads stop. You can still read or delete
-existing media. Funding the wallet covers future usage. Plans without a wallet
-keep their storage limit. Account export reads use a separate path and carry no
-Chat read charge.
+existing media. Plans without a wallet keep their storage limit. Account export
+reads use a separate path and carry no Chat read charge.
 
 ## When credits run out
 
-On Pro, usage past each include draws from the organization's prepaid balance.
-At $0 you keep the full include. If a meter is already over, new cloud work
-stops until you add credits or the month resets. You never receive an overage
-invoice. Adding credits covers future usage.
+For Pro organizations with an eligible wallet, usage past each include draws
+from the prepaid balance. At $0 you keep the full include. If a meter is over
+its include and the wallet is empty, affected cloud runs stop until the balance
+is positive or the UTC month resets.
+[Credit purchases and automatic refill charges are closed](../../packages/worker/src/billing/paid-purchases.node.test.ts).
 
-On Free the monthly meters are informational. Daily, weekly and other hard
-limits still apply. Plans without a credit wallet have no usage charges. See
-[Pricing](https://kody.codes/pricing) for the plan comparison.
+On Free these three guidelines are informational. Separate monthly safety caps
+apply across plans, alongside daily and weekly limits. If you see
+`monthly_safety_cap_reached`, check the meter, cap and reset time in the error.
 
 ## Check a charge
 

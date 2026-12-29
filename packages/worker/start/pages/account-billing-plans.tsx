@@ -140,19 +140,25 @@ export function renderAccountBillingPlans(input: {
 	} = input
 	const retired = isRetiredPaidSubscription(billing)
 	const { personal, seats } = billing.org
+	// Nothing is sold once Kody is free, so an org on Free sees only its own
+	// plan. A subscriber keeps the Pro card until their plan is migrated.
+	const tiers =
+		billing.purchasablePlans.length === 0 && billing.effectivePlan === 'free'
+			? planTiers.filter((tier) => tier.id === 'free')
+			: planTiers
 	return (
 		<AccountManagementPanel title="Plans">
 			<div
 				css={{
 					display: 'grid',
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+					gridTemplateColumns: `repeat(${tiers.length}, minmax(0, 1fr))`,
 					gap: spacing.md,
 					[mq.mobile]: {
 						gridTemplateColumns: '1fr',
 					},
 				}}
 			>
-				{planTiers.map((tier) => {
+				{tiers.map((tier) => {
 					const paidTier: PaidTier | null = tier.id === 'free' ? null : tier.id
 					// Retired Standard/Pro subscribers are not on the Pro sold
 					// here, so the Pro card offers the switch instead of

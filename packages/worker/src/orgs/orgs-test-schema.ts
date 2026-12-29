@@ -184,11 +184,30 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS chat_sections (
+				org_id TEXT NOT NULL,
+				id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				position INTEGER NOT NULL,
+				revision INTEGER NOT NULL DEFAULT 1,
+				defaults_json TEXT NOT NULL DEFAULT '[]',
+				invite_preset TEXT NOT NULL DEFAULT 'contribute',
+				PRIMARY KEY (org_id, id),
+				UNIQUE (org_id, name COLLATE NOCASE)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS chat_rooms (
 				org_id TEXT NOT NULL,
 				id TEXT NOT NULL,
 				name TEXT NOT NULL,
 				kind TEXT NOT NULL,
+				section_id TEXT,
+				inherit_permissions INTEGER NOT NULL DEFAULT 0,
+				topic TEXT NOT NULL DEFAULT '',
+				settings_revision INTEGER NOT NULL DEFAULT 0,
 				created_by TEXT NOT NULL,
 				direct_user_id TEXT,
 				created_at TEXT NOT NULL,

@@ -6,6 +6,7 @@ import {
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
 import { Fragment, useContext, type ReactNode, type ContextType } from 'react'
+import type { AppLauncher } from '../app-launch.ts'
 import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
@@ -41,6 +42,7 @@ type AccountManagementLinkNavItem = {
 	active: boolean
 	icon?: IconName
 	mark?: { name: string; iconUrl: string | null }
+	launch?: ReturnType<AppLauncher['link']>
 	/** Marks a feature that is still an experiment. */
 	experiment?: boolean
 	/** Names the item to `onReorder` in a group the person can rearrange. */
@@ -49,6 +51,7 @@ type AccountManagementLinkNavItem = {
 
 type AccountManagementLinkNavGroup = {
 	disclosureIcon?: IconName
+	pendingRows?: number
 	note?: string
 	label: string | null
 	items: Array<AccountManagementLinkNavItem>
@@ -213,7 +216,25 @@ function renderRailGroups(
 						{group.note}
 					</p>
 				) : null}
-				{group.onReorder ? (
+				{group.pendingRows ? (
+					Array.from({ length: group.pendingRows }, (_, index) => (
+						<span
+							key={index}
+							data-rail-placeholder
+							aria-hidden="true"
+							css={[linkCss, { pointerEvents: 'none' }]}
+						>
+							<span
+								css={{
+									backgroundColor: colors.border,
+									borderRadius: radius.sm,
+									width: '60%',
+									height: '0.75em',
+								}}
+							/>
+						</span>
+					))
+				) : group.onReorder ? (
 					<ReorderableNavLinks
 						items={group.items}
 						linkCss={linkCss}
@@ -279,8 +300,7 @@ function ReorderableNavLinks({
 				css={reorderItemCss}
 			>
 				<SiteLink
-					href={item.href}
-					resetScroll={item.mark ? true : undefined}
+					{...navLinkProps(item)}
 					aria-current={item.active ? 'page' : undefined}
 					{...reorder.handleProps(key, index)}
 					css={linkCss}
@@ -396,6 +416,15 @@ const accountMobileMenuCurrentCss: CSSObject = {
 	fontSize: typography.fontSize.base,
 }
 
+function navLinkProps(item: AccountManagementLinkNavItem) {
+	return {
+		href: item.href,
+		resetScroll: item.mark ? true : undefined,
+		reloadDocument: Boolean(item.launch),
+		...item.launch,
+	}
+}
+
 function renderNavLinkContent(item: AccountManagementLinkNavItem) {
 	return (
 		<>
@@ -438,8 +467,7 @@ function renderAccountNavLinks(
 	return items.map((item) => (
 		<Fragment key={item.href}>
 			<SiteLink
-				href={item.href}
-				resetScroll={item.mark ? true : undefined}
+				{...navLinkProps(item)}
 				aria-current={item.active ? 'page' : undefined}
 				css={linkCss}
 			>

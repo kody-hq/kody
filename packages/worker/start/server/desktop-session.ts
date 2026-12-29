@@ -109,7 +109,7 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 				email: user.email,
 				rememberMe: grant.remember_me === 1,
 			},
-			now,
+			{ issuedAt: now },
 		)
 	} catch (error) {
 		if (error instanceof BrowserAccountAddError) return reject()

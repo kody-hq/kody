@@ -1,32 +1,24 @@
 /**
- * One D1 round trip for the checks an API-token request makes before its
- * operation runs, behind the `api-token-one-batch-signin` flag.
+ * Batch predictable D1 reads before an API-token operation runs.
  *
- * Today's path reads the token row, the user row, roles, the workspace
+ * Without it the checks read the token row, user row, roles, workspace
  * binding, the access epoch, the access cache row and the account state one
  * after the other: up to eight sequential waits on D1 before the first read
- * of real work. Every one of those reads is decided by the row before it
- * only in which ids it binds, and for one token and one `?org=` those ids
- * are the same on every request.
+ * of real work. For one token and one `?org=`, successive requests often
+ * bind the same ids.
  *
  * So this module does not re-implement any check. It:
  *
- * 1. remembers, per isolate, which read statements (SQL text and bound
- *    values) the unchanged checks sent on the last request with this bearer
- *    and `?org=` that reached its operation;
- * 2. sends those statements in one `batch` when the next request with the
- *    same bearer and `?org=` arrives;
- * 3. hands the unchanged checks a database that answers a statement from
- *    that batch when its SQL text and bound values are identical, and sends
- *    anything else to D1 as before.
+ * 1. builds a per-isolate plan of eligible reads as requests with this
+ *    bearer and `?org=` reach their operations (see {@link nextPlan});
+ * 2. sends the planned reads in one batch at preflight start unless in
+ *    backoff, binding that start time for recognized expiry comparisons;
+ * 3. matches SQL, clock positions and other bound values via {@link readKey}.
+ *    A check's expiry clock may range from preflight start through
+ *    {@link clockSkewMs} later. Unmatched reads go directly to D1.
  *
- * What is remembered is only which questions to ask, never a row and never
- * the bearer: see {@link Plan} for exactly what is kept and for how long.
- * Every answer a check sees was read from D1 during the request that uses
- * it, and the code that decides on it is the code that runs with the flag
- * off. A revoked token, a removed member, a changed grant or a suspended
- * account changes the rows the batch returns, and so the decision, on the
- * next request.
+ * See {@link Plan} for what is kept and for how long. Each request reads
+ * fresh rows from D1 and applies the same checks as without the batch.
  *
  * Freshness. The batch reads every row as the request starts, where the
  * one-by-one checks read each row when they reach it. So a check decides on
@@ -42,20 +34,19 @@
  *   answer is older than that;
  * - nothing has started to read the request body, the one wait whose length
  *   the client chooses, so a check that runs after the body reads D1 exactly
- *   as it does with the flag off;
+ *   as it does without the batch;
  * - the request has not written, opened a session or sent a statement this
  *   module cannot read.
  *
  * When the guess is wrong (another org, a rotated token, a changed personal
  * org), the checks ask for statements the batch did not carry and those go
- * to D1 one by one, as today. When the batch fails or has not answered
+ * to D1 one by one. When the batch fails or has not answered
  * within {@link answerWindowMs}, every statement does, and the bearer's
  * next requests send no batch for a while: see {@link batchBackoffMs}.
  * A request that ends before its operation starts (a check or a gate refused
  * it) forgets the statements of its bearer and `?org=`, and a request that
  * overlapped it cannot put them back, so a refused bearer sent again gets no
- * batch. Nothing here can turn a refusal into an allow: it has no decision
- * to make.
+ * batch until a request reaches its operation again.
  */
 import {
 	parseApiToken,
@@ -64,13 +55,11 @@ import {
 import { ecpRunHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
-import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import {
 	isolateCollection,
 	isolateState,
 } from '@kody-internal/shared/isolate-state.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
-import { apiTokenOneBatchSigninFlagKey } from '#universal/feature-flags/registry.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
@@ -98,6 +87,7 @@ const preflightTables: ReadonlySet<string> = new Set([
 	'grant_permissions',
 	'saved_packages',
 	'chat_rooms',
+	'chat_sections',
 	'teams',
 	'team_members',
 	'access_cache',
@@ -138,13 +128,6 @@ const batchBackoffMaxMs = 15 * 60_000
 const planMaxIdleMs = 10 * 60_000
 /** How often the statements past {@link planMaxIdleMs} are swept out. */
 const planSweepMs = 60_000
-/** The flag is read again this long after the last read was sent. */
-const flagRefreshMs = 30_000
-/** A flag value read longer ago than this is off. */
-const flagMaxAgeMs = 60_000
-/** A flag read that has not answered by now has failed. */
-const flagReadDeadlineMs = 10_000
-const maxFlagTokenOverrides = 2_000
 
 type BoundValue = string | number | null
 
@@ -161,16 +144,14 @@ type PlannedRead = {
  * Everything kept between requests for one bearer and `?org=`: the read
  * statements to send ahead (SQL text and bound values: the token id, person
  * and org ids, the `?org=` slug, the time of a check) and when they were
- * saved. No row a
- * statement returned is kept, and neither is the bearer or its secret: the
+ * saved. The plan tracks unused reads and SQL with changing binds.
+ * It keeps no result rows, bearer or token secret. The
  * entry is filed under {@link planKeyOf}, the token's public id and a
  * SHA-256 digest. It also holds until when no batch is sent after one failed.
  *
  * An entry is dropped when a request with that bearer and `?org=` ends
  * before its operation, {@link planMaxIdleMs} after the last request that
- * saved it, when the flag is read as off (for everyone: every entry; for one
- * token: that token's entries on its next request), when
- * {@link maxPlans} newer entries exist, and with the isolate.
+ * saved it, when {@link maxPlans} newer entries exist, and with the isolate.
  */
 type Plan = {
 	reads: Array<PlannedRead>
@@ -199,9 +180,8 @@ const planTurns = isolateState(() => ({
 	/** Counts every request begun and every drop, in order. */
 	turn: 0,
 	/**
-	 * Requests begun before this turn do not save: set by a drop of every
-	 * entry, by a drop that is no longer on record, and by every flag read
-	 * that lands.
+	 * Requests begun before this turn do not save: set by a drop that is no
+	 * longer on record.
 	 */
 	saveFloor: 0,
 	sweptAt: 0,
@@ -234,25 +214,6 @@ function dropPlan(key: string) {
 		}
 	}
 	droppedPlans.set(key, ++turns.turn)
-}
-
-/** Drop every entry, and every save of a request already under way. */
-function dropEveryPlan() {
-	const turns = planTurns.current
-	plans.clear()
-	droppedPlans.clear()
-	turns.saveFloor = ++turns.turn
-}
-
-/** Drop the entries of one token, whatever `?org=` they were saved for. */
-function dropPlansOfToken(tokenId: string) {
-	if (plans.size === 0) return
-	const prefix = `${tokenId}\n`
-	let keys: Array<string> | null = null
-	for (const key of plans.keys()) {
-		if (key.startsWith(prefix)) (keys ??= []).push(key)
-	}
-	for (const key of keys ?? []) dropPlan(key)
 }
 
 function planExpired(plan: Plan, now: number) {
@@ -425,203 +386,6 @@ function readKey(
 	return JSON.stringify([sql, clocks, others])
 }
 
-type FlagValue = {
-	global: { enabled: boolean; percent: number | null } | null
-	/** Token ids of people with a user override, and the override's value. */
-	tokens: Map<string, boolean>
-}
-
-type FlagRead = { sentAt: number; settled: Promise<void> | null }
-
-type FlagState = {
-	/** What the last read that answered said; null after one that failed. */
-	value: FlagValue | null
-	/** When the read that gave `value` was sent. */
-	valueSentAt: number
-	/** The read in flight. */
-	reading: FlagRead | null
-	/** When the last read was sent; 0 before the first. */
-	lastSentAt: number
-}
-
-const flag = isolateState<FlagState>(() => ({
-	value: null,
-	valueSentAt: 0,
-	reading: null,
-	lastSentAt: 0,
-}))
-
-type FlagRow = {
-	token_id: string | null
-	enabled: number
-	rollout_percent: number | null
-}
-
-/**
- * The flag from its rows, or null (off for everyone) when the override rows
- * were cut short in a way that could have dropped an "off".
- */
-function flagValueFromRows(rows: ReadonlyArray<FlagRow>): FlagValue | null {
-	let global: FlagValue['global'] = null
-	const overrides: Array<FlagRow> = []
-	for (const row of rows) {
-		if (row.token_id === null) {
-			global = {
-				enabled: row.enabled === 1,
-				percent: row.rollout_percent ?? null,
-			}
-		} else {
-			overrides.push(row)
-		}
-	}
-	// "Off" rows sort first. With more rows than the cap, every "off" is
-	// known only if the first row past the cap is an "on"; the "on" rows cut
-	// off then follow the global row.
-	if (
-		overrides.length > maxFlagTokenOverrides &&
-		overrides[maxFlagTokenOverrides]!.enabled !== 1
-	) {
-		console.warn('api-token-preflight-flag-overrides-over-cap')
-		return null
-	}
-	const tokens = new Map<string, boolean>()
-	for (const row of overrides) tokens.set(row.token_id!, row.enabled === 1)
-	return { global, tokens }
-}
-
-/** A failed read, a global row that is off, or no row and no "on" override. */
-function offForEveryone(value: FlagValue | null) {
-	if (!value || value.global?.enabled === false) return true
-	if (value.global) return false
-	for (const enabled of value.tokens.values()) if (enabled) return false
-	return true
-}
-
-/**
- * Read the flag for this isolate: its global row, and the tokens of the
- * people who hold a user override. One statement on the primary, started by
- * a request but never awaited by one. It has {@link flagReadDeadlineMs} to
- * answer; a read that fails or runs out of time turns the flag off.
- */
-function refreshFlag(db: D1Database): Promise<void> {
-	const state = flag.current
-	const read: FlagRead = { sentAt: Date.now(), settled: null }
-	state.lastSentAt = read.sentAt
-	state.reading = read
-	read.settled = (async () => {
-		let value: FlagValue | null = null
-		try {
-			const result = await withDeadline(
-				{
-					label: 'd1.api_token_preflight_flag',
-					timeoutMs: flagReadDeadlineMs,
-				},
-				() =>
-					runOnD1Primary(() =>
-						db
-							.prepare(
-								`SELECT NULL AS token_id, f.enabled AS enabled, f.rollout_percent AS rollout_percent
-								 FROM feature_flags f
-								 WHERE f.key = ?
-								 UNION ALL
-								 SELECT token_id, enabled, NULL FROM (
-								   SELECT t.id AS token_id, o.enabled AS enabled
-								   FROM feature_flag_user_overrides o
-								   INNER JOIN users u ON u.id = o.user_id
-								   INNER JOIN api_tokens t ON t.user_id = u.stable_user_id
-								   WHERE o.flag_key = ?
-								     AND t.revoked_at IS NULL
-								     AND t.deleted_at IS NULL
-								   ORDER BY o.enabled ASC
-								   LIMIT ?
-								 )`,
-							)
-							.bind(
-								apiTokenOneBatchSigninFlagKey,
-								apiTokenOneBatchSigninFlagKey,
-								maxFlagTokenOverrides + 1,
-							)
-							.all<FlagRow>(),
-					),
-			)
-			if (!Array.isArray(result?.results)) throw new Error('no rows')
-			value = flagValueFromRows(result.results)
-		} catch (error) {
-			// A failed read means off. Permanent: a database created without
-			// migrations (a test or preview database) has no flag tables; that is
-			// not a failed read.
-			if (!String(error).includes('no such table')) {
-				console.warn('api-token-preflight-flag-read-failed', String(error))
-			}
-		}
-		// A read given up on may still answer; only the one in flight counts.
-		if (state.reading !== read) return
-		state.reading = null
-		state.value = value
-		state.valueSentAt = read.sentAt
-		if (offForEveryone(value)) dropEveryPlan()
-		// The read may have turned the flag off for some tokens. A request of
-		// such a token that is under way saves nothing, whether or not
-		// statements were stored for it.
-		else planTurns.current.saveFloor = ++planTurns.current.turn
-	})()
-	return read.settled
-}
-
-/**
- * Whether this token's requests use the batch. A global row that is off
- * turns it off for everyone, user overrides included. Otherwise a user
- * override (matched through the person's tokens) wins, then the global
- * rollout percent, bucketed by token id. No global row and no override: off.
- *
- * Never waits. The answer comes from the last read that succeeded, and only
- * while that read was sent at most {@link flagMaxAgeMs} ago: before the
- * first read lands, after a failed read, and once the value is older than
- * that, the answer is off. So a request that starts more than
- * {@link flagMaxAgeMs} after the flag was turned off never uses the batch,
- * whatever happens to the reads in between. One read is in flight at a
- * time, started at most every {@link flagRefreshMs}.
- *
- * `off` is what a read said; `unknown` is no read to go by. Both mean no
- * batch. A read that says off for everyone drops every remembered statement
- * as it lands, and so does a read given up on.
- */
-function preflightFlag(input: {
-	db: D1Database
-	tokenId: string
-	waitUntil: (promise: Promise<unknown>) => void
-}): 'on' | 'off' | 'unknown' {
-	const state = flag.current
-	const now = Date.now()
-	const since = (then: number) => {
-		const elapsed = now - then
-		// A clock that went backwards says nothing about age.
-		return elapsed >= 0 ? elapsed : Number.POSITIVE_INFINITY
-	}
-	// The runtime can drop a read whose request already answered, and with it
-	// the deadline timer: such a read is given up on here.
-	if (state.reading && since(state.reading.sentAt) > flagReadDeadlineMs) {
-		state.reading = null
-		state.value = null
-		dropEveryPlan()
-	}
-	if (!state.reading && since(state.lastSentAt) >= flagRefreshMs) {
-		input.waitUntil(refreshFlag(input.db))
-	}
-	const value = state.value
-	if (!value || since(state.valueSentAt) > flagMaxAgeMs) return 'unknown'
-	const on = (enabled: boolean) => (enabled ? 'on' : 'off')
-	if (value.global?.enabled === false) return 'off'
-	const override = value.tokens.get(input.tokenId)
-	if (override !== undefined) return on(override)
-	if (!value.global) return 'off'
-	if (value.global.percent === null) return 'on'
-	return on(
-		fnv1a32(`${apiTokenOneBatchSigninFlagKey}:${input.tokenId}`) % 100 <
-			value.global.percent,
-	)
-}
-
 type SentRead = Omit<PlannedRead, 'unused'>
 
 type PreflightStatement = D1PreparedStatement & {
@@ -659,7 +423,7 @@ export type ApiTokenPreflight = {
 	/**
 	 * Call before waiting on anything whose length the client chooses (the
 	 * request body). From here every statement goes to D1, so a check that
-	 * runs after the wait reads rows as fresh as with the flag off.
+	 * runs after the wait reads rows as fresh as without the batch.
 	 */
 	readDirectly: () => void
 	/**
@@ -682,14 +446,13 @@ function withDatabase(env: Env, db: D1Database): Env {
 
 /**
  * Start the preflight for a request, or return null when it does not apply:
- * the flag is off for this token, or the request does not carry a Kody API
- * token. With null the caller's code path is exactly today's.
+ * an execution-context run, or a missing token or database. With null the
+ * caller reads D1 directly.
  */
 export function beginApiTokenPreflight(input: {
 	request: Request
 	url: URL
 	env: Env
-	waitUntil: (promise: Promise<unknown>) => void
 	serverTiming?: Array<ServerTimingEntry>
 }): ApiTokenPreflight | null {
 	// A run on an execution context signs its request; it has no bearer.
@@ -698,15 +461,6 @@ export function beginApiTokenPreflight(input: {
 	const parsed = bearer ? parseApiToken(bearer) : null
 	const real = input.env.APP_DB
 	if (!parsed || !bearer || !real) return null
-	const flagged = preflightFlag({
-		db: real,
-		tokenId: parsed.tokenId,
-		waitUntil: input.waitUntil,
-	})
-	if (flagged !== 'on') {
-		if (flagged === 'off') dropPlansOfToken(parsed.tokenId)
-		return null
-	}
 
 	const startedAt = Date.now()
 	sweepPlans(startedAt)
@@ -806,7 +560,7 @@ export function beginApiTokenPreflight(input: {
 				return results
 			})
 			.catch((error: unknown) => {
-				// The checks then send every statement themselves, as today. What
+				// The checks then send every statement themselves. What
 				// they send says nothing about the remembered statements, which
 				// stay as they are; no batch is sent for them until `retryAt`.
 				console.warn('api-token-preflight-batch-failed', String(error))
@@ -1001,8 +755,8 @@ export function beginApiTokenPreflight(input: {
 			if (closed) return
 			closed = true
 			if (batchFailed) return
-			// Dropped since this request began (a refusal, the flag read as
-			// off): what this request learned is not put back.
+			// Dropped since this request began (a refusal): what this request
+			// learned is not put back.
 			const turns = planTurns.current
 			if (
 				beganAt < turns.saveFloor ||

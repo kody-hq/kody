@@ -173,5 +173,5 @@ test('a CapabilityProxy gatewayFetch past the daily outbound cap says when the m
 	expect(response.status).toBe(429)
 	expect(response.body.error?.message).toMatch(/outbound fetches per day/)
 	expect(response.body.error?.message).toContain('1h 26m')
-	expect(response.body.error?.message).toMatch(/[Uu]pgrade your plan/)
+	expect(response.body.error?.message).not.toMatch(/[Uu]pgrade your plan/)
 })

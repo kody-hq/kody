@@ -932,6 +932,17 @@ export type AdminInsightsTotals = {
 	oauthConnections: number
 }
 
+export type ActivationWeek = {
+	weekStart: string
+	signups: number
+	connected: number
+	executed: number
+	saved: number
+	searched: number
+	searchExecuted: number
+	searchSaved: number
+}
+
 export type AdminInsightsSignupWeek = {
 	/** UTC Monday that starts the week, for example `2026-06-29`. */
 	weekStart: string
@@ -1191,13 +1202,13 @@ export type AdminInsightsEntitlementPressureUser = {
 	pressuredResources: Array<AdminInsightsEntitlementPressureResource>
 }
 
-export type AdminInsightsPackageErrorRateCounts = {
+type AdminInsightsPackageErrorRateCounts = {
 	events: number
 	errors: number
 	rate: number | null
 }
 
-export type AdminInsightsPackageErrorRateMetricRow =
+type AdminInsightsPackageErrorRateMetricRow =
 	AdminInsightsPackageErrorRateCounts & {
 		metric:
 			| 'package_export'
@@ -1258,6 +1269,7 @@ export type AdminInsightsLoaderData = {
 	generatedAt: string
 	totals: AdminInsightsTotals
 	signupsByWeek: Array<AdminInsightsSignupWeek>
+	activationWeeks: Array<ActivationWeek>
 	usageByMonth: Array<AdminInsightsUsageMonth>
 	emailByDay: Array<AdminInsightsEmailDay>
 	emailDeliveryByDay: Array<AdminInsightsEmailDeliveryDay>
@@ -3695,7 +3707,6 @@ export type AppLoaderData = {
 	adminPlatformIntegrations?: AdminPlatformIntegrationsLoaderData
 	adminProviderMarks?: AdminProviderMarksLoaderData
 	adminCodemods?: AdminCodemodsLoaderData
-	adminInsights?: AdminInsightsLoaderData
 	adminPlatformFeedback?: AdminPlatformFeedbackLoaderData
 	adminSystemEmail?: AdminSystemEmailLoaderData
 	accountProfile?: AccountProfileLoaderData

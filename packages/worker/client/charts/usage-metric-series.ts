@@ -60,7 +60,7 @@ export const usageMetricSeries: Array<UsageMetricSeries> = [
 	},
 ]
 
-export const monthShortNames = [
+const monthShortNames = [
 	'Jan',
 	'Feb',
 	'Mar',

@@ -374,7 +374,7 @@ export type FleetPackageErrorRateSnapshotResult =
 
 /**
  * Recompute fleet package-runtime error rates from Analytics Engine and
- * persist the KV snapshot for `/admin/insights`. Totals stay anonymous;
+ * persist the KV snapshot for the insights app. Totals stay anonymous;
  * an elevated refresh may attach named concentration (usernames and
  * package kody ids only).
  */

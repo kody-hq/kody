@@ -242,6 +242,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
 	{
 		kind: 'user_columns',
+		table: 'account_device_session_links',
+		columns: ['person_id'],
+		includeInExport: false,
+		surface: 'account_device_session_links',
+		reason:
+			'Device sign-out keys expire with the issued session. Account deletion removes them.',
+	},
+	{
+		kind: 'user_columns',
 		table: 'oauth_org_access_lifecycle',
 		columns: ['person_id'],
 	},
@@ -258,6 +267,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// Only the owning org can export a room. Deleting a person named in
 	// another org's directory preserves the room and its restricted DM kind.
 	{ kind: 'org_id', table: 'chat_rooms' },
+	{ kind: 'org_id', table: 'chat_sections' },
 	...(['created_by', 'direct_user_id'] as const).map((column) => ({
 		kind: 'replace_user_column' as const,
 		table: 'chat_rooms',

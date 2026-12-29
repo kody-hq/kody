@@ -42,7 +42,7 @@ export const adminOrgPlanSetCapability = defineDomainCapability(
 		name: 'adminOrgPlanSet',
 		contextRuns: 'deny',
 		description:
-			'Set the manual plan grant on one live organization. Stripe subscriptions are unchanged. A downgrade to free is blocked when it would exceed an owner’s two-free-organization cap. Requires a reason and writes platform and organization audit events.',
+			'Set the manual plan grant on one live organization. Stripe subscriptions are unchanged. Requires a reason and writes platform and organization audit events.',
 		keywords: ['admin', 'org', 'organization', 'plan', 'billing', 'grant'],
 		inputSchema,
 		outputSchema,

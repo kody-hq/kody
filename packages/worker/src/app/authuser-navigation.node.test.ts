@@ -17,10 +17,14 @@ import {
 	setAuthSessionSecret,
 } from './auth-session.ts'
 import {
-	canSwitchOnDocumentNavigation,
+	accountLinkPolicy,
 	resolveAuthuserNavigation,
 } from './authuser-navigation.ts'
-import { parseAccountHint } from './browser-account-switch.ts'
+import {
+	loadAccountLinkChoice,
+	parseAccountHint,
+	switchBrowserAccount,
+} from './browser-account-switch.ts'
 
 const first = 'a'.repeat(64)
 const second = 'b'.repeat(64)
@@ -61,27 +65,27 @@ test('only exact stable IDs and canonical current usernames qualify', () => {
 	)
 })
 
-test('only eligible top-level interactive or same-origin navigations switch', () => {
+test('only a same-origin or direct user navigation can replace an active visit automatically', () => {
 	const request = (headers: Record<string, string>, method = 'GET') =>
 		new Request(origin, { headers, method })
-	expect(canSwitchOnDocumentNavigation(request(navigation))).toBe(true)
-	expect(canSwitchOnDocumentNavigation(request(navigation, 'HEAD'))).toBe(false)
-	expect(canSwitchOnDocumentNavigation(request({}))).toBe(false)
-	for (const site of ['cross-site', 'same-site', 'none']) {
+	const direct = { confirmSwitch: false, allowSignIn: true }
+	expect(accountLinkPolicy(request(navigation))).toEqual(direct)
+	expect(accountLinkPolicy(request(navigation, 'HEAD'))).toBeNull()
+	expect(accountLinkPolicy(request({}))).toBeNull()
+	const addressBar = { ...navigation, 'Sec-Fetch-Site': 'none' }
+	expect(accountLinkPolicy(request(addressBar))).toBeNull()
+	expect(
+		accountLinkPolicy(request({ ...addressBar, 'Sec-Fetch-User': '?1' })),
+	).toEqual(direct)
+	for (const site of ['cross-site', 'same-site']) {
+		const outside = { ...navigation, 'Sec-Fetch-Site': site }
+		expect(accountLinkPolicy(request(outside))).toEqual({
+			confirmSwitch: true,
+			allowSignIn: false,
+		})
 		expect(
-			canSwitchOnDocumentNavigation(
-				request({ ...navigation, 'Sec-Fetch-Site': site }),
-			),
-		).toBe(false)
-		expect(
-			canSwitchOnDocumentNavigation(
-				request({
-					...navigation,
-					'Sec-Fetch-Site': site,
-					'Sec-Fetch-User': '?1',
-				}),
-			),
-		).toBe(true)
+			accountLinkPolicy(request({ ...outside, 'Sec-Fetch-User': '?1' })),
+		).toEqual({ confirmSwitch: true, allowSignIn: true })
 	}
 	const nonNavigationHeaders: Array<Record<string, string>> = [
 		{ 'Sec-Fetch-Dest': 'iframe' },
@@ -93,8 +97,8 @@ test('only eligible top-level interactive or same-origin navigations switch', ()
 	]
 	for (const override of nonNavigationHeaders) {
 		expect(
-			canSwitchOnDocumentNavigation(request({ ...navigation, ...override })),
-		).toBe(false)
+			accountLinkPolicy(request({ ...navigation, ...override })),
+		).toBeNull()
 	}
 })
 
@@ -180,11 +184,69 @@ test('valid signed roster targets switch by ID or current username and share nor
 		testCookieSecret,
 		[{ ...secondAccount, issuedAt: now, lastActiveAt: now }],
 	)
-	const resolve = (hint: string, cookies = [active, roster]) => {
-		const request = toRequest(`${origin}/account?authuser=${hint}`, cookies)
+	const resolve = async (hint: string, cookies?: Array<string>) => {
+		const request = toRequest(
+			`${origin}/account?authuser=${hint}`,
+			cookies ?? [await createAuthCookie(firstAccount, true, now), roster],
+		)
 		return resolveAuthuserNavigation(request, new URL(request.url), env)
 	}
-	const byId = await resolve(second)
+	for (const site of ['same-site', 'cross-site']) {
+		const link = toRequest(
+			`${origin}/account?keep=%7E&authuser=sam-sample&keep=+`,
+			[active, roster],
+		)
+		link.headers.set('Sec-Fetch-Site', site)
+		if (site === 'same-site') link.headers.set('Sec-Fetch-User', '?1')
+		const prompt = await resolveAuthuserNavigation(link, new URL(link.url), env)
+		expect(prompt?.headers.has('Set-Cookie')).toBe(false)
+		const location = new URL(prompt!.headers.get('Location')!, origin)
+		expect(location.pathname).toBe('/login')
+		const destination = '/account?keep=%7E&keep=+'
+		expect(location.searchParams.get('redirectTo')).toBe(destination)
+		expect(location.href).not.toContain('sam-sample')
+		expect(location.href).not.toContain(second)
+		const selection = location.searchParams.get('switchAccount')!
+		const choice = (cookie: string, path: string) =>
+			loadAccountLinkChoice(
+				toRequest(location.href, [cookie, roster]),
+				env,
+				selection,
+				path,
+			)
+		await expect(choice(active, destination)).resolves.toMatchObject({
+			choice: {
+				expectedActor: first,
+				targetId: second,
+				index: 0,
+				link: { selection, destination },
+			},
+		})
+		await expect(choice(active, '/account')).resolves.toBeNull()
+		const newer = await createAuthCookie(firstAccount, true, now)
+		await expect(choice(newer, destination)).resolves.toBeNull()
+		await expect(
+			switchBrowserAccount(
+				toRequest(location.href, [newer, roster]),
+				env,
+				first,
+				0,
+				second,
+				{ selection, destination },
+			),
+		).rejects.toThrow('account changed')
+	}
+	const signedOut = toRequest(`${origin}/account?authuser=${second}`, [roster])
+	signedOut.headers.set('Sec-Fetch-Site', 'cross-site')
+	const ignored = await resolveAuthuserNavigation(
+		signedOut,
+		new URL(signedOut.url),
+		env,
+	)
+	expect(ignored?.headers.has('Set-Cookie')).toBe(false)
+	expect(ignored?.headers.get('Location')).toBe('/account')
+	// Following an outside link must leave the original visit able to switch.
+	const byId = await resolve(second, [active, roster])
 	const cookies = byId!.headers.getSetCookie()
 	const follow = toRequest(origin, cookies)
 	const parsed = await readParsedAuthSession(follow)
@@ -192,6 +254,10 @@ test('valid signed roster targets switch by ID or current username and share nor
 	expect(
 		await readAccountSwitchMarker(follow, testCookieSecret, parsed!.sessionId!),
 	).toEqual(expect.any(String))
+	// A delayed navigation with the same starting account cannot switch it twice.
+	expect(
+		(await resolve('SAM-SAMPLE', [active, roster]))?.headers.getSetCookie(),
+	).toEqual([])
 	expect((await resolve('SAM-SAMPLE'))?.headers.getSetCookie()).toHaveLength(4)
 	expect(
 		(await resolve(second, [roster]))?.headers.getSetCookie(),

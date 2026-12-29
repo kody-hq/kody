@@ -1,4 +1,5 @@
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { endBrowserAccountActivation } from '#app/auth-session-revocation.ts'
 import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import * as JobManager from '#worker/jobs/manager-client.ts'
@@ -319,6 +320,34 @@ test('restore brings the account back and signs the person in', async () => {
 		request: recoveryRequest(cookie),
 	})
 	expect(again).toMatchObject({ ok: false, redirectTo: '/login' })
+})
+
+test('a completed restore asks for sign-in when another tab changed accounts', async () => {
+	const { sqlite, env, stableUserId } = await seedDeletedAccount()
+	const { cookie, page } = await startPasswordRecovery(env)
+	const active = getCookiePair(
+		await createAuthCookie(
+			{
+				stableUserId,
+				email: 'before@example.test',
+				rememberMe: false,
+			},
+			false,
+		),
+	)
+	await endBrowserAccountActivation(recoveryRequest(active), env)
+	const restored = await restoreDeletedAccount({
+		env,
+		request: recoveryRequest(cookie + '; ' + active),
+		body: { csrf: page.csrf },
+	})
+	expect(restored.status).toBe(200)
+	expect(restored.data).toEqual({
+		ok: true,
+		redirectTo: '/login?intent=add-account&formError=account_restored_sign_in',
+	})
+	expect(deletedAtOf(sqlite)).toBeNull()
+	expect(cookiePairs(restored.headers)).toEqual(['kody_account_recovery='])
 })
 
 test('restore needs the page csrf token', async () => {

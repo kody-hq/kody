@@ -110,9 +110,12 @@ export default async function main() {
   the queue could expire the message. The DLQ consumers have no further DLQ, so
   a message that exhausts them is deleted; the last attempt reports at `fatal`
   level.
-- Alerting is unchanged in spirit: the DLQ depth alert counts parked rows, so a
-  DLQ keeps paging (`dlq-depth` fingerprint) until an admin replays, acks, or
-  purges its messages.
+- The depth alert and backlog reader
+  [resolve queue IDs by name](../../packages/worker/src/mcp/cloudflare/queue-ids.ts)
+  in one filtered request. This avoids skipping a queue when other queues change
+  between pages of the account-wide list.
+- The DLQ depth alert counts parked rows, so a DLQ keeps paging (`dlq-depth`
+  fingerprint) until an admin replays, acks, or purges its messages.
 - `kody-email-delivery` carries Cloudflare Email Sending delivery reports, not
   outbound mail, so nothing it holds can resend an email. A report still
   unmatched on its last attempt is acked

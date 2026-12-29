@@ -1,3 +1,9 @@
+import {
+	workspaceBadgeLimit,
+	workspaceBadgeRooms,
+} from '#universal/chat-order.ts'
+import type { ChatLayout } from '#universal/chat-sections.ts'
+import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
 export function roomOrderKey(actor: string | null, workspace?: string) {
@@ -39,18 +45,50 @@ export function mergeRoomOrder(saved: Array<string>, visible: Array<string>) {
 	return merged.concat(visible.slice(next))
 }
 
-// Keep the shared query key stable. Each fetch reads the latest local order.
-export function preferredRoomIds(
-	{ client, queryKey }: { client: QueryClient; queryKey: QueryKey },
-	limit: number,
-	workspace?: string,
-) {
+type ChatCache = { client: QueryClient; queryKey: QueryKey }
+type Directory = { rooms: Array<ChatRoomSummary>; layout?: ChatLayout }
+
+function savedOrder({ queryKey }: ChatCache, workspace?: string) {
 	const actor = queryKey[1]
-	const saved = readRoomOrder(
+	return readRoomOrder(
 		roomOrderKey(typeof actor === 'string' ? actor : null, workspace),
 	)
-	const cached = client.getQueryData<{ rooms: Array<{ id: string }> }>(queryKey)
+}
+
+// Keep the shared inbox query key stable. Each fetch reads the latest local order.
+export function preferredRoomIds(cache: ChatCache, limit: number) {
+	const saved = savedOrder(cache)
+	const cached = cache.client.getQueryData<Directory>(cache.queryKey)
 	if (!cached) return saved.slice(0, limit)
 	const current = new Set(cached.rooms.map((room) => room.id))
 	return saved.filter((id) => current.has(id)).slice(0, limit)
+}
+
+function badgeIds({ rooms, layout }: Directory, order: Array<string>) {
+	return workspaceBadgeRooms(rooms, order, layout).map((room) => room.id)
+}
+
+/** The server ranks our hint against the latest directory. A second move
+ * can overtake the first correction. Allow two corrections, then leave any
+ * further churn to the next poll so a busy workspace can't block a refresh. */
+export async function readWorkspaceBadges<T extends Directory>(
+	cache: ChatCache,
+	workspace: string,
+	read: (order: Array<string>) => Promise<T>,
+) {
+	const saved = savedOrder(cache, workspace)
+	const cached = cache.client.getQueryData<Directory>(cache.queryKey)
+	let hint = cached
+		? badgeIds(cached, saved)
+		: saved.slice(0, workspaceBadgeLimit)
+	let fresh = await read(hint)
+	for (let correction = 0; correction < 2; correction++) {
+		if (fresh.rooms.length <= workspaceBadgeLimit) break
+		const requested = new Set(badgeIds(fresh, hint))
+		const visible = badgeIds(fresh, savedOrder(cache, workspace))
+		if (visible.every((id) => requested.has(id))) break
+		hint = visible
+		fresh = await read(hint)
+	}
+	return fresh
 }

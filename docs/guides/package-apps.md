@@ -35,11 +35,22 @@ Open just one section in search, for example
 
 ## Browse apps in the workspace
 
-Open **Library → Apps** (`/@<slug>/-/apps`) for hosted apps, with search,
-visibility, sort, and icon, card or list views. **Library → All work** includes
-packages without an app; **Developer tools → Repositories** lists packages
-alongside plain repos. Opening an app uses the
-[session handoff](#session-handoff).
+Open **Apps** (`/@<slug>/-/apps`) on the web, desktop or phone and choose an
+app. Hosted apps you can run in the workspace open inside Kody. If you only have
+access to an app’s public website, it opens in your browser. Use **Apps** to
+switch back to the list. Kody keeps up to three apps open while you switch. Save
+your work before leaving Apps or reloading the page.
+
+- **Open in browser** opens a separate tab or your device’s browser. Choose
+  **Always** when asked to remember that choice for this app in this workspace
+  on this device. Dismissing the prompt keeps the current default.
+- The menu next to each app lets you open it the other way once, change **Always
+  open in browser**, or **Pin** the app for quick access.
+- If an app needs a separate sign-in, blocks embedding or can’t use cookies
+  inside Kody, choose **Open in browser**.
+
+Search and filter the list, or switch between icons, cards and a list. **Library
+→ All work** includes packages without an app.
 
 > [!WATCH] https://www.youtube.com/watch?v=WjogtbCssZc Watch: Build a Software
 > Pipeline: Help your agent help you
@@ -127,7 +138,8 @@ console. Apps that share nothing belong in separate packages.
   The `default` app keeps `https://{package}--{username}.kody.run/`.
 - **Address** a named app as `@org/package@app` in `appFetch`, `appOpenLink`,
   and `kody app fetch`, or pass `app_id`. The Apps library lists each app, and
-  each installs as its own desktop app.
+  each installs as its own desktop app. Each also has its own browser preference
+  and pin, so you can keep one in Kody and open another in your browser.
 - **Custom domains** attach to one app: pass `app_id` when you add the hostname.
 - **Sign-in, approvals, and consent are per app.** A session on one app is not a
   session on another. A visitor approves each app's scopes separately, and
@@ -182,9 +194,12 @@ host.
 
 **Open app** goes to `/@{username}/packages/<name>/open` (and bare
 `/@{username}/packages/<name>`) on kody.codes for visitors who may run the app.
-It mints a short-lived handoff token and redirects to the hosted origin.
-Approved internet-visible apps also open without a session. The hosted origin
-never sees the kody.codes cookie; use the OAuth helper below for in-app sign-in.
+For a browser visit, Kody mints a short-lived handoff token and redirects to the
+hosted origin. Inside Kody, a sandboxed frame makes a separate visit to that
+same origin. Both visits use the same app data, but the frame has its own
+session. Approved internet-visible apps also open without a session. The hosted
+origin never sees the kody.codes cookie. Use the OAuth helper below for in-app
+sign-in.
 
 Visitors with shared access from outside the owning org confirm **Run as me**
 before the app first runs on their account; **Not now** ends the visit before
@@ -1198,15 +1213,21 @@ void app.ready().then(() => {
 `public/styles.css` — served as-is under `<appBasePath>/_assets/styles.css`.
 
 Save with `packageSave`, open the hosted URL, add a note, and confirm the
-counter increments after hydration (`<html data-hydrated="true">`).
+counter increments after hydration (`<html data-hydrated="true">`). See
+[how the Remix recipe works](#how-the-remix-recipe-works) for routing and
+hydration.
+
+## Realtime
 
 ### Realtime access ends with the visit
 
 Kody
 [rechecks the visit behind a member's socket](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-Handle close code `1008` with reason `session-expired`, `signed-out` or
-`access-revoked` by reconnecting
-([timing](../contributing/security.md#member-realtime-re-authorization)).
+After a `1008` close with reason `session-expired`, `signed-out` or
+`access-revoked`, wait until the visitor has access again before reconnecting.
+Reopen an embedded app from Kody to start a new visit. If the
+[access check](../contributing/security.md#member-realtime-re-authorization)
+fails (`1011`, `access-check-failed`), retry with backoff.
 
 ### Realtime from package runs
 
@@ -1278,6 +1299,7 @@ The payload's `event` identifies the additional field:
   `json` is `null` if parsing fails. Kody answers `kody:ping` with `kody:pong`
   without calling the hook.
 - `'disconnect'`: `close: { code: number, reason: string, wasClean: boolean }`.
+  [Delivery is best effort](#cleaning-up-after-a-socket-closes).
 
 Return an array of actions, `{ actions: [...] }`, or nothing. Kody applies the
 actions in order:
@@ -1299,9 +1321,6 @@ Kody bounds the outbound buffer for all sends: if a socket is buffered past 256
 KiB, the next send attempt closes it with code `1008` and reason
 `slow-consumer`.
 
-The session is removed before the disconnect hook runs, so there is no need to
-unsubscribe on disconnect.
-
 In `kody.app.entry`, handle the
 [browser's subscription message](#connect-a-browser-socket) and subscribe the
 socket to the topic used by the [broadcast above](#realtime-from-package-runs):
@@ -1319,6 +1338,21 @@ export function handleRealtimeEvent(payload: {
 	}
 }
 ```
+
+### Cleaning up after a socket closes
+
+Kody
+[removes the session and its topic subscriptions](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+before calling `disconnect`. For an app open inside Kody, the
+[hook is skipped](../../packages/worker/src/package-runtime/realtime-session.ts)
+if the visit ended, expired or can't be verified. Kody doesn't replay it later.
+
+If your app tracks who's online, store one record per `payload.session.id` so
+closing one tab leaves other tabs alone. Delete that record on `disconnect`. To
+cover missed events, let the record expire unless the app sends regular messages
+to renew it. Kody handles `kody:ping` without calling your hook. You can also
+use a [package job](#realtime-from-package-runs) to compare your records with
+the `session_id` values in `(await runtime.realtime.listSessions()).sessions`.
 
 ### Connect a browser socket
 
@@ -1338,7 +1372,7 @@ socket.addEventListener('message', () => refreshRecords())
 Each delivered broadcast, `send`, or `emit` is one text frame. Objects arrive as
 JSON, and strings arrive unchanged. Send an opening message from your connect
 hook if the browser needs one. Reconnect after a close when the page still needs
-the socket; for `1008`, see
+the socket. For access errors, see
 [Realtime access ends with the visit](#realtime-access-ends-with-the-visit).
 
 ### Anonymous realtime
@@ -1391,6 +1425,8 @@ Caps on public sockets (members are not capped):
 A skipped `emit` returns `{ delivered: false, reason: 'payload_too_large' }`; a
 broadcast counts skipped public sockets in `limitedCount`. Client IPs are hashed
 with the package id.
+
+## How the Remix recipe works
 
 ### Kody in the request context
 

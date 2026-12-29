@@ -130,7 +130,7 @@ export function MediaGallery({
 	return (
 		<MediaContext value={canDownload ? { open, viewing: !!selection } : null}>
 			{children}
-			{canDownload && selection && (
+			{!import.meta.env.SSR && canDownload && selection && (
 				<ViewerBoundary
 					selection={selection}
 					onView={(index) =>

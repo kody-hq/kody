@@ -53,6 +53,7 @@ import {
 import { chatTeamSlugs, resolveChatMentions } from './mentions.ts'
 import { chatRoomRpc } from './room-client.ts'
 import { roomActorId } from './actor-id.ts'
+import { readChatLayout } from './sections.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
 export async function listChat(
@@ -67,14 +68,17 @@ export async function listChat(
 		requireChatEnabled(env.APP_DB, request),
 	])
 	const rooms = await listChatRooms(env, request, access)
+	const layout = order
+		? await readChatLayout(env.APP_DB, request, access, rooms)
+		: undefined
 	if (includeUnread) {
 		const { userId } = requireActor(request)
 		const orgId = request.org.id
 		const cause = chatCause(ctx)
-		// Only the visible part of a large directory needs live badges. Opening
-		// any room always returns its full current count and preference.
+		// Cap live badge reads at workspaceBadgeLimit. Workspace order puts shared
+		// rooms in section order before direct messages.
 		const targets = order
-			? workspaceBadgeRooms(rooms, order)
+			? workspaceBadgeRooms(rooms, order, layout)
 			: rooms.slice(0, workspaceBadgeLimit)
 		await mapWithConcurrency(targets, 6, async (room) => {
 			const actor = await chatActor(request, access, room.id, cause?.packageId)
@@ -94,7 +98,7 @@ export async function listChat(
 			}
 		})
 	}
-	return { rooms }
+	return { rooms, ...(layout ? { layout } : {}) }
 }
 
 /** The directory has already filtered the selected room by grant, profile,
@@ -121,9 +125,11 @@ export async function loadChatWorkspace(
 	const canCreate = checkPermission(access, 'chat:create').allowed
 	const canDirect = checkPermission(access, 'chat:dm').allowed
 	const rooms = await listChatRooms(ctx.env, request, access)
+	const layout = await readChatLayout(ctx.env.APP_DB, request, access, rooms)
 	if (!roomId)
 		return {
 			enabled: true as const,
+			layout,
 			rooms,
 			canCreate,
 			canDirect,
@@ -141,7 +147,14 @@ export async function loadChatWorkspace(
 		room_id: roomId,
 		transcript: true,
 	})
-	return { enabled: true as const, rooms, canCreate, canDirect, snapshot }
+	return {
+		enabled: true as const,
+		rooms,
+		layout,
+		canCreate,
+		canDirect,
+		snapshot,
+	}
 }
 
 export async function readChat(

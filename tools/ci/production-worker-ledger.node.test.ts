@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 import {
 	assertLivePackageAppLimiter,
+	assertRollbackOriginCompatibility,
 	assertRollbackRuntimeCompatibility,
 	readLedgerTuple,
 	selectRollbackTuple,
@@ -83,6 +84,33 @@ test('refuses changes to secrets, schema and DO lifecycle including intervening 
 				false,
 			),
 		).toThrow(reason)
+	}
+})
+
+test('approved rollback checks browser visit support on the exact origin version being restored', async () => {
+	const binding = { type: 'plain_text', name: 'APP_BROWSER_VISITS', text: '1' }
+	const read = vi.fn(async (id: string) => ({
+		id,
+		resources: { bindings: [binding] },
+	}))
+	await assertRollbackOriginCompatibility(
+		latest,
+		{ ...latest, platform: v2 },
+		read,
+	)
+	expect(read).not.toHaveBeenCalled()
+	await assertRollbackOriginCompatibility(latest, prior, read)
+	expect(read).toHaveBeenCalledWith(v1)
+	for (const version of [
+		null,
+		{ id: v1 },
+		{ id: v2, resources: { bindings: [binding] } },
+		{ id: v1, resources: { bindings: [{ ...binding, text: '0' }] } },
+		{ id: v1, resources: { bindings: [{ ...binding, type: 'secret_text' }] } },
+	]) {
+		await expect(
+			assertRollbackOriginCompatibility(latest, prior, async () => version),
+		).rejects.toThrow('browser visits')
 	}
 })
 

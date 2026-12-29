@@ -1115,13 +1115,15 @@ export async function setSavedPackageNamedAppIds(
 export async function listSavedPackageNamedAppIds(
 	db: D1Database,
 	userId: OwnerId,
+	packageIds?: ReadonlyArray<string>,
 ) {
 	const { results } = await db
 		.prepare(
 			`SELECT id, app_ids_json FROM saved_packages
-			WHERE user_id = ? AND app_ids_json IS NOT NULL AND deleted_at IS NULL`,
+			WHERE user_id = ? AND app_ids_json IS NOT NULL AND deleted_at IS NULL
+			${packageIds ? 'AND id IN (SELECT value FROM json_each(?))' : ''}`,
 		)
-		.bind(userId)
+		.bind(userId, ...(packageIds ? [JSON.stringify(packageIds)] : []))
 		.all<{ id: string; app_ids_json: string }>()
 		.catch((error: unknown) => {
 			if (!isMissingAppIdsColumn(error)) throw error

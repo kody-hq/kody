@@ -1,3 +1,4 @@
+import { planLimits } from '#universal/plans.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
@@ -52,7 +53,7 @@ test('readAdminEntitlementConsumption scores legacy Standard against legacyPlanL
 
 test('readAdminEntitlementConsumption scores inbound receives against an optional base plan', async () => {
 	readCurrentEntitlementResourceUsage.mockImplementation(async (input) => {
-		return input.resource === 'email_receives_per_day' ? 10 : 0
+		return input.resource === 'email_receives_per_day' ? 900 : 0
 	})
 	const env = { APP_DB: {} } as Env
 	const now = new Date('2026-07-08T12:00:00.000Z')
@@ -70,9 +71,9 @@ test('readAdminEntitlementConsumption scores inbound receives against an optiona
 		(item) => item.resource === 'saved_packages',
 	)
 	expect(receives).toMatchObject({
-		current: 10,
-		limit: 10,
+		current: 900,
+		limit: 1_000,
 		overEightyPercent: true,
 	})
-	expect(packages?.limit).toBe(200)
+	expect(packages?.limit).toBe(planLimits.pro.maxSavedPackages)
 })

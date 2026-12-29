@@ -3,7 +3,7 @@
 export const navigationMoves: ReadonlyArray<
 	readonly [string, string, ...Array<string>]
 > = [
-	['Overview', 'Runs & activity', 'overview'],
+	['Overview', 'Sidebar', 'home'],
 	['Email', 'Sidebar', 'email'],
 	['Memories', 'Sidebar', 'memories'],
 	['Build', 'Library', 'apps'],

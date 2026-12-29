@@ -75,6 +75,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	chat_grants: keep(
 		'Room access stays with the hosting organization. Profiles moving without their rooms lose the corresponding grant.',
 	),
+	chat_sections: keep(
+		'Shared chat sections and their access rules stay with the hosting organization.',
+	),
 	chat_rooms: keep(
 		'Room directories, histories, and media stay with the org that hosts the conversations.',
 	),
@@ -343,6 +346,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Signed-out website session ids belong to the person, not to an organization.',
 	),
 	oauth_device_authorizations: keep(personOwned),
+	account_device_session_links: keep(personOwned),
 	oauth_org_access_lifecycle: keep(personOwned),
 	agent_registrations: keep(personOwned),
 	org_invite_link_pending: keep(orgMembershipShape),

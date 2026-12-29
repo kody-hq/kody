@@ -19,7 +19,7 @@ const roundTripBudgets: Record<string, number> = {
 	'/': 6,
 	'/community': 10,
 	'/@{org}': 14,
-	'/@{org}/-/overview': 17,
+	'/@{org}/-/home': 17,
 	'/@{org}/-/repositories': 12,
 	'/@{org}/-/apps': 13,
 	'/@{org}/-/skills': 13,

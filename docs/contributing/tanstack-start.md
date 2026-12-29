@@ -57,6 +57,26 @@ verification. Server functions independently enforce access. Presentation-only
 Credentials, Jobs, and Values filters reuse the committed page authorization.
 Known static public pages skip that verification request.
 
+Chat uses TanStack DB collections for the room transcript, participant roster
+and inbox. Room sockets deliver events and presence. ChatSession fills gaps
+before the collection publishes a new message window. The inbox and badge share
+one collection per account. The person's notification Durable Object sends a
+short-lived opaque change ID over a separate WebSocket. The browser batches IDs
+and reads only the changed rooms. The server verifies the account and current
+room access for each read. TanStack DB applies the resulting rows without
+resetting the freshness of other rooms. Room revisions order updates even when
+read receipts leave the message cursor unchanged. Preview reads renew a
+90-second watch. Query reconciles the directory on reconnect, expired IDs,
+access changes and periodic refresh.
+
+In the phone app, the Chats tab keeps the signed-in person's inbox query active
+for unread badges. Returning to Chats can reuse that successful result for one
+badge polling interval (30 seconds). After five seconds, mounting the page
+refreshes it in the background. This can show recently revoked room previews
+until the refresh completes. An invalidated, failed or inactive private inbox
+still waits for a new read. The public opt-in screen has no private rows and can
+resume without a badge subscription.
+
 The app disables Query's default focus and reconnect refetches. Its
 [`activation handler`](../../packages/worker/start/refresh-on-activation.ts)
 checks identity before refreshing private data. Query options declare
@@ -73,14 +93,16 @@ Pending section reads can finish during Query hydration. The loader returns
 document-head metadata and its Query key when the payload supplies a head, not
 the page payload itself.
 
-#### Workspace Overview
+#### Workspace Home
 
 The
-[Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
-loader waits for `loadOrgOverview`. The mounted
-[`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
-uses `PageSection` to load repositories, recent runs, upcoming jobs, billing,
-run locations, and skill metrics as their sections come into view.
+[Home route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.home.tsx)
+starts the workspace library and `loadOrgOverview` reads in parallel. The
+library is the main read.
+[Home sections](../../packages/worker/start/pages/workspace-home-sections.tsx)
+share the overview query between Apps and the run summary. Repositories load
+when selected. Recent runs and upcoming jobs load as they come into view. Expand
+run locations, skills or billing to load their details.
 
 The
 [Overview server functions](../../packages/worker/start/server/org-management.ts)
@@ -89,9 +111,9 @@ return not-found when the viewer has no workspace role. The main read
 before loading run history. When that check denies access, the page shows an
 access notice instead of the run history. The
 [billing summary loader](../../packages/worker/src/app/handlers/org-usage.ts)
-checks `billing:read` after the workspace role check. The awaited overview read
-also supplies the permission flag; the billing section is omitted when access is
-denied and shows its empty state if no billing summary is available.
+checks `billing:read` after the workspace role check. The overview query
+supplies the permission flag. Home hides billing when access is denied and shows
+an empty state when no billing summary is available.
 
 The main read also returns up to twelve apps through
 [`loadOrgOpenableAppsData`](../../packages/worker/src/app/org-apps-data.ts),

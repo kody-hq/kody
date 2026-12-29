@@ -7,6 +7,102 @@ import { uiVerifyPaths, uiVerifyUpdateCommand } from './paths.ts'
 import { pinnedBrowserEndpoint } from './pinned-browser.ts'
 import { themes } from './targets.ts'
 
+test('gallery package headers launch workspace apps and keep public links direct', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#package-app-links')
+	await waitForClientHydration(page)
+	const links = page
+		.locator('[data-ui-gallery-section="package-app-links"]')
+		.getByRole('link', { name: 'Open app' })
+	await expect(links).toHaveCount(2)
+	await expect(links.first()).toHaveAttribute(
+		'href',
+		'/@gallery-team/packages/notes/open',
+	)
+	await expect(links.first()).toHaveAttribute('data-app-launch')
+	await expect(links.first()).toHaveAttribute('target', '_blank')
+	await expect(links.last()).toHaveAttribute(
+		'href',
+		'/@gallery-community/packages/notes/open',
+	)
+	await expect(links.last()).not.toHaveAttribute('data-app-launch')
+	await expect(links.last()).not.toHaveAttribute('target')
+})
+
+test('the workspace layout gives apps the full phone screen and restores navigation on return', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#workspace-layout')
+	await waitForClientHydration(page)
+	const section = page.locator('[data-ui-gallery-section="workspace-layout"]')
+	const rail = section.locator('aside[aria-label="Workspace navigation"]')
+	const viewer = section.locator('[data-app-immersive="app"]')
+	await expect(rail).toBeVisible()
+	await expect(viewer).toBeVisible()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(rail).toBeHidden()
+	const layout = section.locator('[data-workspace-layout]')
+	await expect(viewer).toHaveCSS(
+		'width',
+		await layout.evaluate((node) => getComputedStyle(node).width),
+	)
+	await viewer.getByRole('button', { name: 'Back to Apps' }).press('Enter')
+	await expect(rail).toBeVisible()
+	await expect(viewer).toHaveCount(0)
+	await section.getByRole('button', { name: 'Open Notes' }).press('Enter')
+	await expect(viewer).toBeVisible()
+	await expect(rail).toBeHidden()
+})
+
+test('phone tabs follow workspace membership and the app menu works by keyboard', async ({
+	page,
+}) => {
+	const response = await page.goto('/dev/ui#mobile-app-tabs')
+	const html = await response?.text()
+	// The gallery previews the native tabs, but the server must not render
+	// a selected tab that can go stale before the lazy module hydrates.
+	expect(html).toContain('data-ui-gallery-section="mobile-app-tabs"')
+	expect(html).not.toMatch(/<nav\b[^>]*\bdata-app-tabs\b/)
+	await waitForClientHydration(page)
+	const tabs = page.locator(
+		'[data-ui-gallery-section="mobile-app-tabs"] [data-app-tabs]',
+	)
+	await expect(tabs).toHaveCount(2)
+	const member = tabs.first()
+	await expect(member.getByRole('link')).toHaveText([
+		'Chats',
+		'Waiting',
+		'Apps',
+		'Workspace',
+		'You',
+	])
+	const apps = member.getByRole('link', { name: 'Apps' })
+	await expect(apps).toHaveAttribute('href', '/@gallery-team/-/apps')
+	await expect(apps).toHaveAttribute('aria-current', 'page')
+	await expect(tabs.last().getByRole('link')).toHaveText([
+		'Chats',
+		'Waiting',
+		'Workspace',
+		'You',
+	])
+	const section = page.locator('[data-ui-gallery-section="workspace-apps"]')
+	const options = section.getByRole('button', { name: 'Options for Notes' })
+	await options.press('Enter')
+	await expect(
+		page.getByRole('menuitem', { name: 'Open in browser', exact: true }),
+	).toBeVisible()
+	await expect(
+		page.getByRole('menuitemcheckbox', { name: 'Always open in browser' }),
+	).not.toBeChecked()
+	await page.keyboard.press('Escape')
+	await expect(options).toBeFocused()
+	await section.getByRole('button', { name: 'Back to Apps' }).click()
+	await expect(
+		section.getByRole('button', { name: 'Show unavailable app' }),
+	).toBeVisible()
+})
+
 // Keyboard and ARIA behavior of the shared controls, driven through the
 // /dev/ui gallery so each component is tested the way pages render it.
 test.describe('shared form controls', () => {
@@ -115,13 +211,18 @@ test('gallery video opens the custom view and keeps native fullscreen available'
 	await page.evaluate(() => document.exitFullscreen())
 })
 
-test('gallery rail links home to the personal dashboard while a team is selected', async ({
+test('gallery rail shows every tile and links home to the personal dashboard while a team is selected', async ({
 	page,
 }) => {
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await page.goto('/dev/ui#workspace-switcher')
 	await waitForClientHydration(page)
 	const rail = page.locator('[data-ui-gallery-section="workspace-switcher"]')
+	const tiles = rail.locator('[data-org-tiles]')
+	await expect(tiles).toBeVisible()
+	expect(
+		await tiles.evaluate((list) => list.scrollHeight - list.clientHeight),
+	).toBe(0)
 	await expect(
 		rail.getByRole('link', { name: 'Kody home', exact: true }),
 	).toHaveAttribute('href', '/@gallery-member/-/home')
@@ -130,12 +231,13 @@ test('gallery rail links home to the personal dashboard while a team is selected
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)
-	const phone = page.getByTestId('site-menu-account')
+	const section = page.locator('[data-ui-gallery-section="account-switcher"]')
+	const phone = section.getByTestId('site-menu-account')
 	await phone.getByTestId('switch-account').click()
 	await expect(
 		phone.getByRole('button', { name: /Sign in again/ }),
 	).toBeVisible()
-	await page.getByTestId('account-menu').click()
+	await section.getByTestId('account-menu').click()
 	const avatar = page.getByTestId('account-menu-panel')
 	await avatar.getByTestId('switch-account').click()
 	await expect(

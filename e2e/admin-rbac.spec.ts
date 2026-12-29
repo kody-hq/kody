@@ -36,11 +36,6 @@ test('admin RBAC controls access, role assignment, and privacy boundaries', asyn
 	await expect(page.getByText('Forbidden')).toBeVisible()
 	const memberUsageResponse = await page.request.get('/admin/users/forbidden')
 	expect(memberUsageResponse.status()).toBe(403)
-	await page.goto('/admin/insights')
-	await expect(
-		page.getByRole('heading', { name: 'Admin insights' }),
-	).toBeHidden()
-	await expect(page.getByText('Forbidden')).toBeVisible()
 	await expect(
 		page.getByRole('link', { name: 'Admin', exact: true }),
 	).toHaveCount(0)

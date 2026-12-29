@@ -6,6 +6,7 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
+	monthlySafetyCapPlanLimits,
 	monthlySafetyCapResetAt,
 	monthlySafetyCapRollupMetrics,
 	monthlySafetyCapUsageFromRollups,
@@ -90,13 +91,14 @@ export type MonthlySafetyCapGateSurface =
 	| 'execute_admission'
 
 /**
- * Hard stop at 100% of any monthly safety cap. A stop is confirmed against
- * live overrides so a cap an admin just raised resumes work right away.
+ * Hard stop at 100% of any monthly safety cap. When the entitlement includes
+ * override data, verify cached stops and any admission that depends on a raise.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
 	db: D1Database
 	orgId: string
 	entitlement: UserEntitlement
+	overridesLive: boolean
 	surface: MonthlySafetyCapGateSurface
 	now: Date
 }): Promise<void> {
@@ -107,28 +109,35 @@ export async function assertWithinMonthlySafetyCaps(input: {
 		create: () =>
 			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
 	})
-	const cachedStop = resolveMonthlySafetyCapStop({
-		limits: resolveEntitlementLimits(input.entitlement, input.now),
+	const { entitlement } = input
+	let stop = resolveMonthlySafetyCapStop({
+		limits: resolveEntitlementLimits(entitlement, input.now),
 		usage,
 	})
-	if (!cachedStop) return
-	const stop =
-		input.entitlement.limitOverrides === undefined
-			? cachedStop
-			: resolveMonthlySafetyCapStop({
-					limits: resolveEntitlementLimits(
-						{
-							...input.entitlement,
-							limitOverrides: await readActiveOrgLimitOverrides(
-								input.db,
-								input.orgId,
-								input.now,
-							),
-						},
-						input.now,
-					),
-					usage,
-				})
+	// Another isolate may have removed a raise. Below the default caps,
+	// a cached allow needs no D1 read.
+	if (!input.overridesLive && entitlement.limitOverrides !== undefined) {
+		const reliesOnRaise =
+			!stop &&
+			entitlement.limitOverrides.length > 0 &&
+			resolveMonthlySafetyCapStop({
+				limits: monthlySafetyCapPlanLimits,
+				usage,
+			})
+		if (!stop && !reliesOnRaise) return
+		const limitOverrides = await readActiveOrgLimitOverrides(
+			input.db,
+			input.orgId,
+			input.now,
+		)
+		stop = resolveMonthlySafetyCapStop({
+			limits: resolveEntitlementLimits(
+				{ ...entitlement, limitOverrides },
+				input.now,
+			),
+			usage,
+		})
+	}
 	if (!stop) return
 	const resetAt = monthlySafetyCapResetAt(input.now)
 	const enforced = await isMonthlySafetyCapEnforced(input.db, input.orgId)

@@ -1,12 +1,14 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
+import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import {
 	createPackageAppSessionCookie,
 	readPackageAppSession,
 } from '#app/package-app-session.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const packageAppOrigin = 'https://packages.isolated.test'
@@ -51,6 +53,83 @@ function remainingCookiesAfterLogout(
 		})
 		.join('; ')
 }
+
+test.each(['lookup unavailable', 'revoked'])(
+	'frame logout leaves the browser visit alone (%s)',
+	async (state) => {
+		resetIsolateState()
+		configureOrigins()
+		const origin = `https://notes--${ownerUsername}.packages.isolated.test`
+		const session = { stableUserId, username: ownerUsername }
+		const frame = {
+			origin,
+			sessionId: 'a'.repeat(32),
+			activationId: 'b'.repeat(32),
+		}
+		const options = {
+			env,
+			slug: 'notes',
+			secure: true,
+			expiresAt: Date.now() + 60_000,
+		}
+		const [ordinary] = await createPackageAppSessionCookie({
+			...options,
+			session,
+		})
+		const [embedded] = await createPackageAppSessionCookie({
+			...options,
+			session: { ...session, frame },
+		})
+		const browserCookie = ordinary!.split(';')[0]!
+		const frameCookie = embedded!.split(';')[0]!
+		const headers = {
+			Referer: origin + '/',
+			'Sec-Fetch-Dest': 'iframe',
+			'Sec-Fetch-Site': 'same-origin',
+		}
+		// Prove that a normal read cannot authorize this visit in either case.
+		if (state === 'revoked') {
+			await ensureUsersTestSchema({ db: env.APP_DB, columns: ['avatar_key'] })
+			await revokeAuthSessions(env.APP_DB, [
+				{ personId: stableUserId, sessionId: frame.sessionId },
+			])
+		}
+		const read = readPackageAppSession({
+			...options,
+			request: new Request(origin, {
+				headers: { ...headers, Cookie: frameCookie },
+			}),
+		})
+		if (state === 'revoked') await expect(read).resolves.toBeNull()
+		else
+			await expect(read).rejects.toThrow(/no such table: revoked_auth_sessions/)
+		for (const Cookie of [
+			frameCookie,
+			browserCookie + '; ' + frameCookie,
+			browserCookie,
+		]) {
+			const logout = await workerFetch(origin + packageAppOauthPaths.logout, {
+				headers: { ...headers, Cookie },
+			})
+			expect(logout.status).toBe(302)
+			expect(logout.headers.get('Location')).toBe('/')
+			expect(remainingCookiesAfterLogout(Cookie, logout)).toBe(
+				Cookie === frameCookie ? '' : browserCookie,
+			)
+			const cleared = logout.headers
+				.getSetCookie()
+				.filter((cookie) => cookie.includes('_frame='))
+			expect(cleared).toHaveLength(Cookie === browserCookie ? 1 : 2)
+			expect(
+				cleared.some((cookie) => cookie.includes('kody_pkg_ticket_')),
+			).toBe(true)
+			for (const cookie of cleared) {
+				expect(cookie).toContain('Max-Age=0')
+				expect(cookie).toContain('Partitioned')
+			}
+		}
+	},
+)
 
 test('shared-host logout clears only the requesting app session', async () => {
 	resetIsolateState()

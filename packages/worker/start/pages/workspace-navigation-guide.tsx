@@ -39,8 +39,7 @@ export function WorkspaceWelcome() {
 				Meet your new workspace
 			</h2>
 			<p css={{ margin: 0 }}>
-				Pick up recent work on Home and find Apps and Skills in Library. Your
-				existing bookmarks still work.
+				Overview is now part of Home. Find your apps and skills in Library.
 			</p>
 			<Inline>
 				<Button size="sm" onClick={() => guide.show(0)}>

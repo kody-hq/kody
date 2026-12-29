@@ -57,6 +57,7 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 	Object.assign(bucket, { list: async () => ({ objects }) })
 	const writes: Array<string> = []
 	let fail = true
+	let visits = false
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		expect(new URL(url).host).toBe('api.cloudflare.com')
 		const ok = (result: unknown) => Response.json({ success: true, result })
@@ -68,7 +69,15 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 		expect(name).toBeDefined()
 		if (url.includes('/services/'))
 			return ok({ default_environment: { script: { migration_tag: 'tag' } } })
-		if (url.includes('/versions/')) return ok({ id: older })
+		if (url.includes('/versions/'))
+			return ok({
+				id: older,
+				resources: {
+					bindings: visits
+						? [{ name: 'APP_BROWSER_VISITS', type: 'plain_text', text: '1' }]
+						: [],
+				},
+			})
 		expect(url.endsWith('/deployments')).toBe(true)
 		if (init.method === 'POST') {
 			if (name === runtime && fail) return new Response(null, { status: 503 })
@@ -90,6 +99,8 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 		)
 		return new URLSearchParams({ token, expiresAt, confirm: 'rollback' })
 	}
+	await expect(confirm()).rejects.toThrow('browser visits')
+	visits = true
 	const form = await confirm()
 	await expect(
 		executeRollback(env, new URLSearchParams({ confirm: 'rollback' })),

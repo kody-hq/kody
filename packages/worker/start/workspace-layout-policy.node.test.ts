@@ -36,7 +36,7 @@ function matches(path: string) {
 
 test.each([
 	['/account', 'account', 'profile'],
-	['/@jane/-/overview', 'workspace', 'overview'],
+	['/@jane/-/overview', 'workspace', 'home'],
 	['/@acme/-/repositories', 'workspace', 'repositories'],
 	['/@acme', 'workspace', 'public-profile'],
 	['/@jane', 'workspace', 'public-profile'],

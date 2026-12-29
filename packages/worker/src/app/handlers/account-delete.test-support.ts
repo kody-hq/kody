@@ -1,4 +1,5 @@
 import { readAuthenticatedAppUserForDeletion } from '#app/authenticated-user.ts'
+import { appendSessionCookies } from '#app/auth-session.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { deleteAccount } from './account-delete.ts'
 export function testAccountDeleteHandler(env: Env) {
@@ -25,9 +26,7 @@ export function testAccountDeleteHandler(env: Env) {
 			const result = await deleteAccount({ env, request, user, body })
 			return operationResult(result.payload, {
 				status: result.status,
-				headers: result.sessionCookie
-					? { 'Set-Cookie': result.sessionCookie }
-					: {},
+				headers: appendSessionCookies(new Headers(), result.sessionCookie),
 			})
 		},
 	}

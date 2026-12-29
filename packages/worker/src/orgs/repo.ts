@@ -19,7 +19,10 @@ import {
 	memoizePerRequest,
 	memoizeReadPerRequest,
 } from '#worker/request-context.ts'
-import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
+import {
+	personalOrgIdSql,
+	personalOrgMembershipSql,
+} from '#worker/orgs/personal-org-sql.ts'
 import {
 	andActiveOrgSql,
 	andLiveDeletedAtSql,
@@ -597,14 +600,7 @@ function orgBindingForPersonStatement(
 	return db
 		.prepare(
 			`SELECT o.id AS org_id, o.slug AS org_slug, m.role AS role
-			 FROM users u
-			 INNER JOIN org_memberships m
-			   ON m.user_id = u.stable_user_id
-			  AND m.org_id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
-			  AND m.deleted_at IS NULL
-			 INNER JOIN orgs o ON o.id = m.org_id
-			 WHERE u.stable_user_id = ?
-			   AND u.deleted_at IS NULL${andLiveDeletedAtSql('o')}
+			 ${personalOrgMembershipSql}
 			 LIMIT 1`,
 		)
 		.bind(personId)

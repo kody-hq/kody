@@ -7,7 +7,6 @@ import {
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
-import { batchEsbuildMessagesOfBuildWithPlugin } from './esbuild-message-batching.ts'
 import { throwUnresolvedBarePackageImportsError } from './bare-package-import-declarations.ts'
 import {
 	collectLiteralImportNodes,
@@ -330,12 +329,6 @@ async function buildKodyAppClientBundleLocal(input: {
 	rootManifest?: AuthoredPackageJson
 	/** Reads `kody.wasm` externals with a browser target from `PACKAGE_WASM`. */
 	env?: Env
-	/**
-	 * Publish builds: deliver this build's esbuild messages in batches. The
-	 * caller asks the publish flag as it starts each target's build (see
-	 * `publishBundleMessageBatchingOption`).
-	 */
-	batchEsbuildMessages?: boolean
 }): Promise<RuntimeBundle> {
 	const bundleLabel = `Saved package app client "${normalizePackageWorkspacePath(
 		input.entryPoint,
@@ -381,17 +374,8 @@ async function buildKodyAppClientBundleLocal(input: {
 	const wasmModules = new Map<string, BundledWasmModule>()
 	const bundle = await bundleWithInstalledNpmDependencies({
 		bundleLabel,
-		build: () => {
-			// Made for this one esbuild build, so it can also be what marks
-			// the build as batched (see esbuild-message-batching.ts).
-			const unsupportedImportsPlugin = createUnsupportedImportsPlugin({
-				files,
-				side: 'client',
-			})
-			if (input.batchEsbuildMessages === true) {
-				batchEsbuildMessagesOfBuildWithPlugin(unsupportedImportsPlugin)
-			}
-			return createWorker({
+		build: () =>
+			createWorker({
 				files,
 				entryPoint,
 				bundle: true,
@@ -410,11 +394,10 @@ async function buildKodyAppClientBundleLocal(input: {
 							bundleLabel,
 						}),
 					}),
-					unsupportedImportsPlugin,
+					createUnsupportedImportsPlugin({ files, side: 'client' }),
 					createNodeModulesResolutionPlugin(files),
 				],
-			})
-		},
+			}),
 	})
 	const bundledModule = bundle.modules[bundle.mainModule]
 	const source =

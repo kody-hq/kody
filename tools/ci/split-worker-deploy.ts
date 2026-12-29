@@ -230,6 +230,21 @@ export type SplitWorkerDeployResult = WranglerDeployRunResult & {
 	versionId: string | null
 }
 
+export function supportsBrowserVisits(
+	bindings:
+		| ReadonlyArray<{ name: string; type: string; text?: string }>
+		| undefined,
+) {
+	return (
+		bindings?.some(
+			(binding) =>
+				binding.type === 'plain_text' &&
+				binding.name === 'APP_BROWSER_VISITS' &&
+				binding.text === '1',
+		) === true
+	)
+}
+
 export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 	const run = input.readRun ?? quietRun
 	const { targetArgs } = splitDeployArgs(input.args)
@@ -284,6 +299,7 @@ export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 	)
 	return {
 		versionId,
+		supportsBrowserVisits: supportsBrowserVisits(metadata.resources?.bindings),
 		message: metadata.annotations?.['workers/message'],
 		commit: metadata.resources?.bindings?.find(
 			(binding) =>

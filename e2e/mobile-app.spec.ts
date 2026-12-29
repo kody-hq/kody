@@ -20,6 +20,35 @@ test.use({
 	hasTouch: true,
 })
 
+async function dragPhone(page: Page, selector: string, dx: number, dy: number) {
+	await page
+		.locator(selector)
+		.first()
+		.evaluate(
+			(element, { dx, dy }) => {
+				function fire(type: string, x: number, y: number) {
+					const touch = new Touch({
+						identifier: 1,
+						target: element,
+						clientX: 140 + x,
+						clientY: 300 + y,
+					})
+					element.dispatchEvent(
+						new TouchEvent(type, {
+							bubbles: true,
+							touches: type === 'touchend' ? [] : [touch],
+							changedTouches: [touch],
+						}),
+					)
+				}
+				fire('touchstart', 0, 0)
+				fire('touchmove', dx, dy)
+				fire('touchend', dx, dy)
+			},
+			{ dx, dy },
+		)
+}
+
 async function openNotification(page: Page, url: string) {
 	const focus = new URL(url).searchParams.get('focus')
 	const handled = await page.evaluate(
@@ -125,6 +154,13 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	const id = await sent.getAttribute('id')
 	await expect(tabs).toBeHidden()
 	await message.fill('Half a thought')
+	await dragPhone(page, '[data-chat-scroller]', 70, 4)
+	await dragPhone(page, '#chat-composer', 0, 60)
+	await dragPhone(page, '[data-chat-scroller]', 1, 4)
+	await expect(message).toBeFocused()
+	await dragPhone(page, '[data-chat-scroller]', 2, 60)
+	await expect(message).not.toBeFocused()
+	await expect(message).toHaveValue('Half a thought')
 	await page.getByRole('button', { name: 'Show conversations' }).click()
 	await expect(page).toHaveURL(/\/account\/chat$/)
 	await expect(tabs).toBeVisible()
@@ -172,7 +208,14 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	await page.getByRole('menuitem', { name: 'Mute conversation' }).tap()
 	await expect(row).toContainText('From a toast')
 	// Unfinished posts survive the trip to the list and back.
+	const inboxKey = await page.evaluate(() => history.state.__TSR_key)
+	await tabs.getByRole('link', { name: 'Chats' }).tap()
 	await row.click()
+	await expect(message).toHaveValue('Half a thought')
+	await page.getByRole('button', { name: 'Show conversations' }).tap()
+	await expect(row).toBeVisible()
+	expect(await page.evaluate(() => history.state.__TSR_key)).toBe(inboxKey)
+	await page.goForward()
 	await expect(message).toHaveValue('Half a thought')
 
 	// The draft can return before history loads. A notification for a message
@@ -345,4 +388,141 @@ test('returning from the phone inbox checks a saved mention before offering a re
 	).toHaveAccessibleName(/^Field Finch · Agent · @field-finch/)
 	await box.press('Enter')
 	await expect(box).toHaveValue('@field-finch ')
+})
+
+test('a browser swipe restores the live inbox while stale data refreshes', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'swipe-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	executeE2eD1Command(
+		`UPDATE users SET experiments_opt_in=1 WHERE stable_user_id='${seedStableUserIdFromEmail(owner.email)}'`,
+	)
+	await login({ ...owner, mode: 'login' })
+	// Playwright traverses real history but has no system edge gesture.
+	await page.addInitScript(() => {
+		window.addEventListener(
+			'popstate',
+			(event) => {
+				Object.defineProperty(event, 'hasUAVisualTransition', {
+					value: true,
+				})
+			},
+			true,
+		)
+	})
+	await page.goto('/account/chat')
+	await waitForClientHydration(page)
+	const tabs = page.getByRole('navigation', { name: 'App' })
+	await tabs.getByRole('link', { name: 'You' }).tap()
+	await expect(tabs.getByRole('link', { name: 'You' })).toHaveAttribute(
+		'aria-current',
+		'page',
+	)
+	await expect(page).toHaveTitle(/Account settings/)
+	// Age the inbox past its stale time without waiting for the badge poll.
+	await page.clock.setFixedTime(new Date(Date.now() + 7000))
+	const skeleton = await page.evaluateHandle(() => {
+		const seen = { value: false }
+		const observer = new MutationObserver(() => {
+			if (document.querySelector('[aria-label="Chats"][aria-busy=true]'))
+				seen.value = true
+		})
+		observer.observe(document.body, { childList: true, subtree: true })
+		return { seen, observer }
+	})
+	const refresh = page.waitForRequest('**/_serverFn/**')
+	const gate = createRequestGate()
+	await page.route('**/_serverFn/**', async (route) => {
+		await gate.promise
+		await route.fallback()
+	})
+	try {
+		await page.goBack()
+		await expect(
+			page.getByRole('heading', { name: 'Account settings' }),
+		).toHaveCount(0)
+		await refresh
+		await expect(
+			page
+				.getByRole('region', { name: 'Chats' })
+				.getByRole('button', { name: 'Refresh' }),
+		).toBeVisible()
+		expect(await skeleton.evaluate(({ seen }) => seen.value)).toBe(false)
+		await expect(tabs).toBeVisible()
+		await expect(tabs.getByRole('link', { name: 'Chats' })).toHaveAttribute(
+			'aria-current',
+			'page',
+		)
+		await expect(tabs.getByRole('link', { name: 'You' })).not.toHaveAttribute(
+			'aria-current',
+			'page',
+		)
+	} finally {
+		gate.resolve()
+		await skeleton.evaluate(({ observer }) => observer.disconnect())
+	}
+	await expect(tabs.getByRole('link', { name: 'Chats' })).toHaveAttribute(
+		'aria-current',
+		'page',
+	)
+	await expect(tabs).toBeVisible()
+	await expect(
+		page.locator('[aria-label="Chats"][aria-busy=true]'),
+	).toHaveCount(0)
+})
+
+test('a room message updates the open inbox without a notification or a poll', async ({
+	page,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'stream-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	const room_id = await createPhoneRoom(page, username)
+	const socket = page.waitForEvent('websocket', {
+		predicate: (ws) => ws.url().includes('/chat-inbox-stream?'),
+	})
+	await page.goto('/account/chat')
+	await waitForClientHydration(page)
+	const row = page.getByRole('link', { name: /Trail planning/ })
+	await expect(row).toBeVisible()
+	const connection = await socket
+	await using sender = await connectAppMcpClient(baseURL!, owner, {
+		clientName: 'Guide',
+	})
+	const post = async (operationId: string, params: Record<string, string>) =>
+		readApiResult(
+			await sender.client.callTool({
+				name: 'api',
+				arguments: { operationId, params: { room_id, ...params } },
+			}),
+		)
+	await post('chatJoin', { name: 'Guide' })
+	// A live room change must not reload the inbox or any other page query.
+	const reads: Array<string> = []
+	page.on('request', (request) => {
+		if (request.method() === 'GET' && request.url().includes('/_serverFn/'))
+			reads.push(request.url().split('?')[0]!)
+	})
+	const signal = connection.waitForEvent('framereceived', {
+		predicate: (frame) =>
+			typeof frame.payload === 'string' &&
+			/^[a-f0-9-]{36}$/.test(frame.payload),
+		timeout: 5000,
+	})
+	await post('chatSend', { text: 'The trail is open' })
+	await signal
+	await expect(row).toContainText('The trail is open', { timeout: 5000 })
+	expect(reads).toEqual([])
 })

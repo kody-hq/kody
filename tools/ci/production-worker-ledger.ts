@@ -13,6 +13,7 @@ import { cloudflareApiRequest } from './resource-utils.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
+	supportsBrowserVisits,
 } from './split-worker-deploy.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import type { VersionTuple } from './worker-promotion.ts'
@@ -201,12 +202,17 @@ async function checkLivePackageAppLimiter() {
 	}
 }
 
-type FrontBinding = {
+type VersionBinding = {
 	name: string
 	type: string
 	text?: string
 	service?: string
 	entrypoint?: string
+}
+
+type WorkerVersion = {
+	id: string
+	resources?: { bindings?: Array<VersionBinding> }
 }
 
 function readWildcardOwner() {
@@ -244,16 +250,32 @@ async function readServingFrontBindings(account: {
 		throw new Error(
 			'Expected a single package-app front version serving 100% of traffic.',
 		)
-	const { result: version } = await cloudflareApiRequest<{
-		id: string
-		resources?: { bindings?: Array<FrontBinding> }
-	}>({ ...account, pathname: pathname + '/versions/' + live.version_id })
+	const { result: version } = await cloudflareApiRequest<WorkerVersion>({
+		...account,
+		pathname: pathname + '/versions/' + live.version_id,
+	})
 	if (
 		version?.id !== live.version_id ||
 		!Array.isArray(version.resources?.bindings)
 	)
 		throw new Error('Could not verify the serving package-app front bindings.')
 	return version.resources.bindings
+}
+
+export async function assertRollbackOriginCompatibility(
+	live: VersionTuple,
+	target: VersionTuple,
+	readVersion: (id: string) => Promise<WorkerVersion | null | undefined>,
+) {
+	if (live.origin === target.origin) return
+	const version = await readVersion(target.origin)
+	if (
+		version?.id !== target.origin ||
+		!supportsBrowserVisits(version.resources?.bindings)
+	)
+		throw new Error(
+			'Cannot verify browser visits on the target origin. Use a forward fix through production Deploy.',
+		)
 }
 
 export async function assertRollbackRuntimeCompatibility(
@@ -265,7 +287,7 @@ export async function assertRollbackRuntimeCompatibility(
 				readWildcardOwner: () =>
 					| typeof runtimeRouteOwner
 					| typeof frontRouteOwner
-				readFrontBindings: () => Promise<Array<FrontBinding>>
+				readFrontBindings: () => Promise<Array<VersionBinding>>
 				readRecords: () => Iterable<ReleaseRecord>
 		  },
 ) {
@@ -353,6 +375,14 @@ async function rollback() {
 		throw new Error(
 			'No previously verified tuple differs from the live versions.',
 		)
+	await assertRollbackOriginCompatibility(live, target, async (id) => {
+		const { result } = await cloudflareApiRequest<WorkerVersion>({
+			accountId,
+			apiToken,
+			pathname: `/workers/scripts/${releaseWorkerNames.origin}/versions/${id}`,
+		})
+		return result
+	})
 	await assertRollbackRuntimeCompatibility({
 		live,
 		targetRuntime: target.runtime,
