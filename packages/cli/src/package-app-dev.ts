@@ -10,7 +10,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { lstatSync, rmSync } from 'node:fs'
+import { lstatSync, rmSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
 	type IncomingHttpHeaders,
@@ -780,7 +780,15 @@ export async function startPackageAppDev(
 		try {
 			const info = lstatSync(path)
 			// A tracked link can change through either the link or its target.
-			if (info.isSymbolicLink()) return false
+			if (info.isSymbolicLink()) {
+				const target = statSync(path)
+				return (
+					info.ctimeMs < trigger.startedAtMs &&
+					info.mtimeMs < trigger.startedAtMs &&
+					target.ctimeMs < trigger.startedAtMs &&
+					target.mtimeMs < trigger.startedAtMs
+				)
+			}
 			// macOS can also replay changes for other files in the directory.
 			// A rename or copy with preserved mtime still has a fresh ctime.
 			return (
