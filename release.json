@@ -1,12 +1,12 @@
 {
-	"commit": "485bebba78c01e25b115beda180ac358185a38aa",
-	"tree": "b2eccc2dea7868203228b609d6bd3a81b776d27d",
-	"recordedAt": "2026-12-29T21:53:06.311Z",
-	"runId": "52620135944",
+	"commit": "ac73806d3e4874a4a864debad82393b44e711bba",
+	"tree": "35fb522a6ccb108b2432617318abb06d9caaefce",
+	"recordedAt": "2026-12-29T22:30:14.898Z",
+	"runId": "52626552433",
 	"versions": {
-		"platform": "bfd72b1e-7b27-40dc-814d-3f004a91e479",
-		"runtime": "8663d081-859e-48cf-8370-6ee169893f07",
-		"origin": "35775701-0073-4f7d-b8c8-640c3f229a6d"
+		"platform": "1e97a1fc-9623-48f1-8aec-cce56bcb6199",
+		"runtime": "aad5be1f-3bb7-49b6-b2d8-9f808227a70d",
+		"origin": "794bfd85-5b3f-4035-b473-c7b1edcd6af0"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "e3f8969b61f8411de3e0553a50f51166ab73a723:0569-monthly-safety-cap-snapshots.sql",
