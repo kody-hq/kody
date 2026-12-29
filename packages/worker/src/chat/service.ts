@@ -75,8 +75,8 @@ export async function listChat(
 		const { userId } = requireActor(request)
 		const orgId = request.org.id
 		const cause = chatCause(ctx)
-		// Only the visible part of a large directory needs live badges. Opening
-		// any room always returns its full current count and preference.
+		// Cap live badge reads at workspaceBadgeLimit. Workspace order puts shared
+		// rooms in section order before direct messages.
 		const targets = order
 			? workspaceBadgeRooms(rooms, order, layout)
 			: rooms.slice(0, workspaceBadgeLimit)
