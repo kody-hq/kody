@@ -707,10 +707,10 @@ Hosted package apps run on their own registrable domain in production
 (`PACKAGE_APP_BASE_URL`) so author-supplied code is cross-site from the app
 origin — see
 [Hosted package app origin isolation](../security.md#hosted-package-app-origin-isolation)
-for why. Production serves each owner's apps on a per-user subdomain of that
-domain (`https://{username}.kody.run/{leaf}/...`); the apex only redirects. That
-means `kody_session` never reaches them, so the package-app subdomain needs its
-own, deliberately smaller credential.
+for why.
+[Host selection](../../../packages/worker/src/package-app-public-url.ts) prefers
+a verified app hostname, then the app's root host, with an owner-host path
+fallback. The hosted app uses its own credential.
 
 **Handoff token** (`packages/worker/src/app/package-app-handoff.ts`). When a
 signed-in person who may run the app requests `/@{username}/packages/{leaf}/...`
@@ -722,9 +722,10 @@ token is:
 - signed with `COOKIE_SECRET` over a purpose-labelled message
   (`kody-package-app-handoff:v2`), so it is not interchangeable with any other
   signed value
-- payload binds `{ stableUserId, username, kodyId, exp, jti }`; the package-app
-  subdomain rejects a token whose `username`/`kodyId` do not match the requested
-  path
+- [payload](../../../packages/worker/src/app/package-app-handoff.ts) includes
+  `stableUserId`, `usr`, `pkg`, `exp`, `jti` and `sessExp`. Browser handoffs use
+  v2 and frame handoffs use v3 with a `frame` binding. The package-app subdomain
+  rejects a token whose `username`/`kodyId` do not match the requested path
 - 60 second lifetime
 - single use: `jti` is burned in `BUNDLE_ARTIFACTS_KV` for 60 seconds on first
   use. The burn happens **after** the path binding is checked, so a token
@@ -757,13 +758,18 @@ on consume fails closed with 500; signature / expiry / path / replay rejects log
 a reason without the token and set `X-Kody-Handoff: rejected`.
 
 **Package-app session cookie**
-(`packages/worker/src/app/package-app-session.ts`). Exchanging a valid token on
-the owner's subdomain sets a **per-app** `__Host-kody_pkg_session_<hash>` cookie
-on secure requests (plain `kody_pkg_session_<hash>` on insecure local HTTP
-only). The hash is `sha256(leaf)[0:12]`, matching package-app access tickets.
-`__Host-` rules still require `Path=/` and forbid `Domain`, so path scoping is
-unavailable; the cookie _name_ carries the app scope so logout of one leaf on a
-shared host does not clear sibling apps.
+(`packages/worker/src/app/package-app-session.ts`). Exchanging an ordinary
+browser handoff on the hosted origin sets a **per-app**
+`__Host-kody_pkg_session_<hash>` cookie on secure requests (plain
+`kody_pkg_session_<hash>` on insecure local HTTP only). The hash is
+`sha256Base64Url(slug)[0:12]`. The
+[auth slug](../../../packages/shared/src/public-urls.ts) is `{leaf}` for the
+default app and `{leaf}@{app}` for a named app.
+[Workspace frames](../security.md#hosted-package-app-origin-isolation) use a v3
+handoff and a partitioned cookie with an additional visit hash. `__Host-` rules
+still require `Path=/` and forbid `Domain`, so path scoping is unavailable; the
+cookie _name_ carries the app scope so logout of one app on a shared host does
+not clear sibling apps.
 
 - `httpOnly: true`, `sameSite: 'Lax'`, `path: '/'`, `secure` per request
 - max age is the **remaining** lifetime of the `kody_session` that minted the
@@ -790,10 +796,10 @@ shared host does not clear sibling apps.
   subdomain itself — see the same-site paragraph in
   [security.md](../security.md#hosted-package-app-origin-isolation)
 
-It authorizes hosted package-app serving for one account on one package leaf on
-that account's subdomain (or verified custom domain) and nothing else: the app
-origin has no code path that reads it, and the package-app domain has no
-first-party routes. Every request re-resolves the account from D1
+It authorizes hosted package-app serving for one account on one app on that
+account's subdomain (or verified custom domain) and nothing else: the app origin
+has no code path that reads it, and the package-app domain has no first-party
+routes. Every request re-resolves the account from D1
 (`resolvePackageAppOwnerByStableUserId`) and fails closed for unknown, deleting,
 or suspended accounts, for sessions issued at or before
 `users.password_changed_at` — the same rules browser sessions follow — and when

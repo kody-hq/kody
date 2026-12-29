@@ -334,7 +334,7 @@ export async function updateCredentialFields(input: {
 	temporary?: TemporaryChange | null
 	/**
 	 * The placement the caller's widening check ran against. The update is
-	 * refused when the stored placement no longer matches it.
+	 * refused if the stored placement differs.
 	 */
 	expectedPlacement?: CredentialFillPlacement | null
 }): Promise<CredentialFields> {
@@ -571,8 +571,8 @@ export async function readCredentialFields(input: {
 const placementChangedMarker = 'credential placement changed'
 
 /**
- * Fails the batch it leads when the stored placement is no longer the text
- * that was read, so nothing after it is applied to a newer placement.
+ * Abort the batch unless the live row still has the exact placement JSON
+ * the caller read.
  */
 export function storedPlacementGuardStatement(input: {
 	db: D1Database
@@ -589,9 +589,8 @@ export function storedPlacementGuardStatement(input: {
 		.bind(input.credential.id, input.placementJson)
 }
 
-/** Reruns a guarded batch failure as the caller error to show. */
+/** Translate the guard’s malformed JSON error into a retry prompt. */
 export function rethrowStoredPlacementChange(error: unknown): never {
-	// SQLite reports the malformed text, which is the marker.
 	if (error instanceof Error && /malformed JSON/i.test(error.message)) {
 		throw new McpCallerError('Credential changed. Read it and try again.')
 	}
