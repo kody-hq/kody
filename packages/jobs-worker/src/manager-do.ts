@@ -67,22 +67,20 @@ const jobBacklogRearmDelayMs = 1_000
  */
 export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 	constructor(ctx: DurableObjectState, env: JobsWorkerEnv) {
+		super(ctx, env)
 		const userId = ctx.id?.name
-		super(
-			userId && env.SENTRY_ENVIRONMENT === 'production'
-				? observeDurableObjectWrites(ctx, (rowsWritten) => {
-						ctx.waitUntil(
-							env.HOST.recordJobManagerWrites({ userId, rowsWritten }).catch(
-								(error: unknown) => {
-									console.debug('job-manager-write-meter-failed', error)
-									return { ok: false as const }
-								},
-							),
-						)
-					})
-				: ctx,
-			env,
-		)
+		if (userId && env.SENTRY_ENVIRONMENT === 'production') {
+			this.ctx = observeDurableObjectWrites(this.ctx, (rowsWritten) => {
+				ctx.waitUntil(
+					env.HOST.recordJobManagerWrites({ userId, rowsWritten }).catch(
+						(error: unknown) => {
+							console.debug('job-manager-write-meter-failed', error)
+							return { ok: false as const }
+						},
+					),
+				)
+			})
+		}
 	}
 	#alarmUpdates = Promise.resolve()
 	#purgeGeneration = 0

@@ -248,8 +248,9 @@ export class FileRoom extends DurableObject<Env> {
 	private transferBlocked = false
 	private touched = new Map<string, number>()
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'FileRoom')
-		super(ctx, env)
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'FileRoom')
+		this.ctx = ctx
 		this.ledger = new CommentLedger(ctx.storage)
 	}
 	private collaborationSockets() {
