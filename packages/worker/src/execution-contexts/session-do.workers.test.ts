@@ -35,7 +35,11 @@ import {
 	consoleInfo,
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	brandPersonKeyedOwner,
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	beginRunRecord,
 	clearRunRecords,
@@ -313,6 +317,218 @@ test('welcome advertises shared heartbeat defaults and queued offers use ecpDefa
 		code: 'busy',
 	})
 	ws.close()
+})
+
+async function seedDeviceCaller() {
+	const { createMcpCallerContext } = await import('#mcp/context.ts')
+	const { provisionPersonalOrg, mintPersonalOrgIdForSignup } =
+		await import('#worker/orgs/provision.ts')
+	const { testStableUserIdFromEmail } =
+		await import('#worker/test-support/stable-user-id.ts')
+	const createdAt = new Date().toISOString()
+	const username = 'devices-' + crypto.randomUUID().slice(0, 8)
+	const email = username + '@example.invalid'
+	const stableUserId = testStableUserIdFromEmail(email)
+	const userId = personIdFromStored(stableUserId)
+	const orgId = mintPersonalOrgIdForSignup()
+	await env.APP_DB.prepare(
+		`INSERT INTO users(username,email,password_hash,email_verified_at,stable_user_id,personal_org_id) VALUES (?,?,'test-password-hash',?,?,?)`,
+	)
+		.bind(username, email, createdAt, userId, orgId)
+		.run()
+	await provisionPersonalOrg(env.APP_DB, {
+		stableUserId,
+		username,
+		orgId,
+		createdAt,
+	})
+	const ctx = () => ({
+		env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://kody.dev',
+			user: { userId, personalOrgId: orgId, email, displayName: username },
+		}),
+	})
+	return { userId, orgId, ctx, createdAt }
+}
+
+test('the device pilot dispatches to the chosen Mac without keeping its raw result in Activity', async () => {
+	const {
+		deviceExtensionCallCapability: call,
+		deviceExtensionListCapability: list,
+	} = await import('#mcp/capabilities/execution-contexts/device-extensions.ts')
+	const { userId, orgId, ctx, createdAt } = await seedDeviceCaller()
+	const outside = await seedDeviceCaller()
+	const ecid = 'ec_' + crypto.randomUUID().replaceAll('-', '')
+	const selector = { extension: 'imessage', action: 'status', context: ecid }
+	await expect(call.handler(selector, outside.ctx())).rejects.toThrow(
+		/required feature flag "device-extensions"/,
+	)
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flag_user_overrides(flag_key,user_id,enabled) SELECT 'device-extensions',id,1 FROM users WHERE stable_user_id=?`,
+	)
+		.bind(userId)
+		.run()
+	const grant = { ...ecpDefaultGrant, commands: { enabled: true } }
+	const mac = { ...snapshot(ecid), operatorUserId: userId, orgId, grant }
+	const capabilities = { os: 'darwin', features: [ecpSandboxFeature] }
+	await insertExecutionContext(
+		env.APP_DB,
+		{
+			id: ecid,
+			org_id: orgId,
+			operator_user_id: userId,
+			name: mac.name,
+			public_key_jwk: JSON.stringify(mac.publicKeyJwk),
+			thumbprint: 'thumb-' + ecid,
+			created_at: createdAt,
+			client_name: null,
+			client_version: null,
+			capabilities_json: JSON.stringify(capabilities),
+			grant_json: JSON.stringify(grant),
+			grant_version: mac.grantVersion,
+		},
+		{ perOperator: 10, perOrg: 10 },
+	)
+	const { next, send, ws } = await connect(ecid, { capabilities }, mac)
+	onTestFinished(() => ws.close())
+	expect(await list.handler({}, ctx())).toMatchObject({
+		machines: [{ id: ecid, commands: true, acceptingRuns: true }],
+	})
+	const action = call.handler(selector, ctx())
+	const offer = await Promise.race([
+		next('run.request'),
+		action.then(() => {
+			throw new Error('Status finished without a device request.')
+		}),
+	])
+	const runId = String(offer.body.runId)
+	expect(offer.body).toMatchObject({
+		params: {
+			file: '/usr/bin/osascript',
+			args: ['-l', 'JavaScript', '-'],
+			stdin: expect.stringContaining('nativeMain({"action":"status"})'),
+		},
+		responseLimit: 1024 * 1024,
+		limits: { maxResultBytes: grant.payload.maxResultBytes },
+	})
+	await send('run.accept', { runId }, { re: offer.seq })
+	await next('run.commit')
+	const raw = {
+		runner: 'fixture-machine',
+		readable: true,
+		contacts: { readable: true },
+		automation: 'authorized',
+		nextSteps: [],
+	}
+	await send('run.result', {
+		runId,
+		isError: false,
+		content: [],
+		structuredContent: {
+			result: {
+				exitCode: 0,
+				stdout: JSON.stringify({ ok: true, result: raw }),
+			},
+		},
+	})
+	await next('run.result.ack')
+	expect(await action).toMatchObject(raw)
+	const read = async () =>
+		(await getRunRecord({ env, userId: brandPersonKeyedOwner(userId), runId }))
+			?.run
+	await expect
+		.poll(read)
+		.toMatchObject({ status: 'success', name: 'imessage/status' })
+	const stored = await read()
+	expect(stored?.metadata).not.toHaveProperty('result')
+	expect(JSON.stringify(stored)).not.toContain(raw.runner)
+	// Exercise the same cloud runtime and capability proxy an agent uses.
+	const { executeCapability } =
+		await import('#mcp/capabilities/meta/execute.ts')
+	consoleWarn.mockImplementation(() => {})
+	const preview = await executeCapability.handler(
+		{
+			context: 'cloud',
+			params: { context: ecid },
+			code: `import { kody } from 'kody:runtime'
+			export default async function main({context}) {
+				const {machines} = await kody.deviceExtensionList({})
+				const target = {extension: 'imessage', context}
+				const draft = await kody.deviceExtensionCall({...target,action:'draft',
+					input:{target: {recipient: 'preview@example.invalid'},text:'Synthetic preview'}})
+				const {dryRun,sent} = await kody.deviceExtensionCall({...target,action:'send',input:{draft,confirmSend:false}})
+				return {id:machines[0].id,dryRun,sent}
+			}`,
+		},
+		ctx(),
+	)
+	expect(preview).toMatchObject({
+		ok: true,
+		result: { id: ecid, dryRun: true, sent: false },
+	})
+})
+
+test('device operations stay on the registered machine and disappear when the operator is purged', async () => {
+	const context = snapshot('ec_extension_ops')
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(context.ecid),
+	)
+	const scope = {
+		contextId: context.ecid,
+		userId: context.operatorUserId,
+		orgId: context.orgId,
+		extension: 'example',
+	}
+	const id = crypto.randomUUID()
+	const claim = { kind: 'claim' as const, id }
+	await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
+		ok: false,
+		code: 'not_operator',
+	})
+	await stub.issueConnectTicket({
+		snapshot: context,
+		nonce: crypto.randomUUID(),
+	})
+	for (const field of ['userId', 'orgId', 'contextId']) {
+		await expect(
+			stub.extensionOperation({ ...scope, [field]: 'other' }, claim),
+		).resolves.toEqual({ ok: false, code: 'not_operator' })
+	}
+	const proof = await stub.extensionOperation(scope, {
+		kind: 'sign',
+		fingerprint: 'opaque',
+	})
+	if (!('signature' in proof)) throw new Error('Missing signature')
+	const verify = {
+		kind: 'verify' as const,
+		fingerprint: 'opaque',
+		signature: proof.signature,
+	}
+	expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: true })
+	const results = await Promise.all([
+		stub.extensionOperation(scope, claim),
+		stub.extensionOperation(scope, claim),
+	])
+	expect(results).toContainEqual({ receipt: null })
+	expect(results).toContainEqual({
+		receipt: expect.objectContaining({ state: 'pending' }),
+	})
+	await stub.purgeRequester({ userId: 'another' })
+	expect(
+		await stub.extensionOperation(scope, { kind: 'receipt', id }),
+	).toMatchObject({ receipt: { state: 'pending' } })
+	await stub.purgeRequester({ userId: context.operatorUserId })
+	expect(await stub.extensionOperation(scope, { kind: 'receipt', id })).toEqual(
+		{ receipt: null },
+	)
+	expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: false })
+	await stub.revoke({ reason: 'revoked_by_user' })
+	await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
+		ok: false,
+		code: 'not_operator',
+	})
 })
 
 test('tickets are single use, a dispatch with no socket is offline, and nothing starts before commit', async () => {

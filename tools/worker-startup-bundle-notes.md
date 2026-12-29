@@ -137,6 +137,16 @@ the six new guide bodies once in the shared deferred catalog. It fits under the
 38_335_000-byte ceiling with 4_960 bytes to spare, so no budget increase is
 needed.
 
+The iMessage pilot on `dd2774c5a` measures 38_416_613 bytes across 2,171 modules
+in the local production check, 86_573 bytes above the agent wiki build. The
+source maps attribute 44_073 bytes to the Mac scripts and 19_687 to the provider
+and catalog. Kody sends the reviewed scripts to the selected Mac without
+fetching a package at runtime. The action module loads on demand. The rest
+covers the Integrations controls, capability metadata and machine routing. There
+are no new third-party dependencies. Raise `originTotalServerBytes` to
+38_435_000, leaving about 18 KB of room. The startup entry and CPU budgets stay
+unchanged.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

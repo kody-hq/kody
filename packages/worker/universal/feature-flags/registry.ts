@@ -151,6 +151,16 @@ export const featureFlagDefinitions = [
 		// admin notice), not to move a product metric.
 	},
 	{
+		key: 'device-extensions',
+		defaultEnabled: false,
+		optInOnly: true,
+		reviewBy: '2027-03-01',
+		removeWhen:
+			'The personal device extension pilot ends or the catalog opens to everyone.',
+		description:
+			'Use built-in extensions on a Mac you operate. Requires an explicit opt-in and host commands. Global disable stops all use.',
+	},
+	{
 		key: 'mcp-tasks',
 		removeWhen:
 			'The MCP Tasks compatibility pilot ends or the extension is generally available.',

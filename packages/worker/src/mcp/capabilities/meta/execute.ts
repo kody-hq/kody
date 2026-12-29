@@ -291,7 +291,8 @@ export const executeCapability = defineDomainCapability(
 					waitUntil: ctx.waitUntil,
 					context: {
 						surface: 'execute',
-						name: null,
+						name: ctx.privateMachineRun?.name ?? null,
+						...(ctx.privateMachineRun ? { omitResult: true } : {}),
 						storageId: existingStorageId,
 						idempotencyKey,
 						metadata: executeRunMetadata,
@@ -308,6 +309,11 @@ export const executeCapability = defineDomainCapability(
 					code: args.code,
 					params: args.params,
 					conversationId,
+					// Internal device calls need the complete command envelope. The
+					// runner still applies the operator's smaller result limit.
+					...(ctx.privateMachineRun && args.responseLimit !== undefined
+						? { responseLimit: args.responseLimit }
+						: {}),
 					credentials: null,
 					waitMs: defaultExecutorTimeoutMs,
 					signal: getInboundRequestSignal(),

@@ -164,6 +164,8 @@ function runPersistenceForSurface(surface: RunSurface): RunPersistence {
  */
 export type RunRecordContext = {
 	surface: RunSurface
+	/** Keep the audit record without an Activity snapshot of a private result. */
+	omitResult?: true
 	name?: string | null
 	packageId?: string | null
 	kodyId?: string | null

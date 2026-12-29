@@ -414,6 +414,37 @@ test('ensureRunRecordStarted reissues the running insert and swallows RPC failur
 	)
 })
 
+test('a private machine run keeps its Activity entry without a copy of its result', async () => {
+	const env = createEnv()
+	const handle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		context: {
+			surface: 'execute',
+			name: 'extension/check',
+			omitResult: true,
+			metadata: { conversationId: 'sample' },
+		},
+	})
+	await finishRunRecord({
+		env,
+		handle,
+		status: 'success',
+		result: { stdout: 'sensitive command output' },
+	})
+	expect(mocks.finishRun).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			run: expect.objectContaining({
+				name: 'extension/check',
+				status: 'success',
+			}),
+		}),
+	)
+	const entry = JSON.stringify(mocks.finishRun.mock.calls.at(-1))
+	expect(entry).toContain('sample')
+	expect(entry).not.toContain('sensitive command output')
+})
+
 test('finishRunRecord awaits the terminal Durable Object write before scheduling side effects', async () => {
 	let releaseFinish!: () => void
 	const finishGate = new Promise<void>((resolve) => {

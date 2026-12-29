@@ -1786,6 +1786,24 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{ domain: 'secrets', readOnly: false, contextRuns: 'deny' },
 	],
 	[
+		'deviceExtensionCall',
+		{
+			domain: 'executionContexts',
+			readOnly: false,
+			contextRuns: 'deny',
+			featureFlag: 'device-extensions',
+		},
+	],
+	[
+		'deviceExtensionList',
+		{
+			domain: 'executionContexts',
+			readOnly: true,
+			contextRuns: 'deny',
+			featureFlag: 'device-extensions',
+		},
+	],
+	[
 		'emailAttachmentGet',
 		{ domain: 'email', readOnly: true, contextRuns: 'allow' },
 	],

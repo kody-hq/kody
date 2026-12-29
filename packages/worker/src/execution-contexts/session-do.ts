@@ -32,6 +32,12 @@ import { DurableObject } from 'cloudflare:workers'
 import { applyDoMigrations } from '#worker/durable-object-migrations.ts'
 import { sessionDoMigrations } from './session-do-migrations.ts'
 import {
+	applyExtensionOperation,
+	pruneOperations,
+	type ExtensionOperation,
+	type OperationScope,
+} from '#worker/device-extensions/operations.ts'
+import {
 	classifyFrameText,
 	ecpCommitGraceMs,
 	ecpContextKeyId,
@@ -556,6 +562,23 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	#migrate() {
 		applyDoMigrations(this.ctx.storage.sql, sessionDoMigrations)
+	}
+
+	async extensionOperation(
+		scope: OperationScope,
+		operation: ExtensionOperation,
+	) {
+		const snapshot = this.#snapshot()
+		if (
+			!snapshot ||
+			this.#revokedReason() ||
+			snapshot.ecid !== scope.contextId ||
+			snapshot.orgId !== scope.orgId ||
+			snapshot.operatorUserId !== scope.userId
+		) {
+			return { ok: false, code: 'not_operator' } as const
+		}
+		return applyExtensionOperation(this.ctx.storage.sql, scope, operation)
 	}
 
 	// ---------- snapshot and keys ----------
@@ -3793,6 +3816,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	async purgeRequester(input: { userId: string }) {
+		if (this.#snapshot()?.operatorUserId === input.userId) {
+			this.ctx.storage.sql.exec('DELETE FROM extension_operations')
+			this.ctx.storage.sql.exec(
+				"DELETE FROM meta WHERE key = 'extension-operation-key'",
+			)
+		}
 		this.ctx.storage.sql.exec(
 			`DELETE FROM queued_outcomes WHERE requester_user_id = ?`,
 			input.userId,
@@ -3809,6 +3838,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#pruneHistory(now: number) {
+		pruneOperations(this.ctx.storage.sql, now)
 		this.ctx.storage.sql.exec(
 			`DELETE FROM queued_outcomes WHERE ended_at < ? OR rowid NOT IN (
 				SELECT rowid FROM queued_outcomes ORDER BY ended_at DESC LIMIT ?)`,

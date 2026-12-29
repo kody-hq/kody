@@ -13,6 +13,7 @@
     "@epic-web/cachified": "^5.6.3",
     "@epic-web/invariant": "^1.0.0",
     "@epic-web/totp": "^4.0.1",
+    "@kody-internal/device-extensions": "workspace:*",
     "@kody-internal/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@modelcontextprotocol/server": "2.6.0",

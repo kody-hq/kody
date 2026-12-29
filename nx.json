@@ -32,6 +32,7 @@
 			"{workspaceRoot}/packages/jobs-worker/**/*",
 			"{workspaceRoot}/packages/highlight-worker/**/*",
 			"{workspaceRoot}/packages/push-queue-worker/**/*",
+			"{workspaceRoot}/packages/device-extensions/**/*",
 			"{workspaceRoot}/packages/shared/**/*",
 			"{workspaceRoot}/skills-lock.json",
 			"{workspaceRoot}/.agents/**/*",
@@ -50,6 +51,7 @@
 		"typecheckSources": [
 			"typeSources",
 			"{workspaceRoot}/packages/worker/**/*",
+			"{workspaceRoot}/packages/device-extensions/**/*",
 			"{workspaceRoot}/packages/shared/**/*",
 			"{workspaceRoot}/packages/mock-servers/**/*",
 			"{workspaceRoot}/tools/run-tsc.ts",

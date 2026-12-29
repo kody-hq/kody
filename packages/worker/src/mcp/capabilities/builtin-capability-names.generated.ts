@@ -220,6 +220,8 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'credentialPlacementApprovalLink',
 	'credentialTriggerPickSet',
 	'credentialUpdate',
+	'deviceExtensionCall',
+	'deviceExtensionList',
 	'emailAttachmentGet',
 	'emailDeliveryEventList',
 	'emailDestinationAdd',
