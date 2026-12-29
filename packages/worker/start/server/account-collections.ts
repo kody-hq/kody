@@ -675,21 +675,20 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			setResponseStatus(access.status)
 			throw new PermissionDeniedError(access.error)
 		}
-		const [loaded, switchAvailability] = await Promise.all([
-			loadOrgBillingPageData({
-				env: bindings,
-				user,
-				org: access.org,
-				errorCode: data.error,
-				noticeCode: data.billing,
-			}),
-			subscriptionSwitchAvailability({
-				env: bindings,
-				orgId: access.org.id,
-				actorUserId: user.mcpUser.userId,
-			}),
-		])
+		const loaded = await loadOrgBillingPageData({
+			env: bindings,
+			user,
+			org: access.org,
+			errorCode: data.error,
+			noticeCode: data.billing,
+		})
 		if (!loaded) throw notFound()
+		// The refresh above can settle a pending cancellation.
+		const switchAvailability = await subscriptionSwitchAvailability({
+			env: bindings,
+			orgId: access.org.id,
+			actorUserId: user.mcpUser.userId,
+		})
 		const payload =
 			data.code && !loaded.notice
 				? { ...loaded, notice: checkoutLinkReasons.codeNotApplied }

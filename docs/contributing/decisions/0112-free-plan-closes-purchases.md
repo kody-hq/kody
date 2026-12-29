@@ -7,9 +7,8 @@
 
 ## Context
 
-Existing subscribers can keep their current plans indefinitely. An owner can
-choose to end an individual subscription and convert its unused paid value to
-prepaid credits.
+Existing subscribers can keep their current plans. An owner can choose to end an
+individual subscription and convert its unused paid value to prepaid credits.
 
 ## Decision
 
@@ -18,10 +17,11 @@ checkout, plan moves and paid seat increases. Webhooks, the billing portal,
 cancellation and seat decreases stay open for existing subscriptions. The free
 organization limit and the comped seat cap no longer bind.
 
-The prepaid exception covers wallet top-ups and customer-enabled auto-refill.
-Refill starts off. Customers can adjust its $25 threshold, $500 target and
-$2,500 UTC monthly refill maximum. Existing balances and pending grants are
-honored when new signup bonuses end.
+The planned prepaid exception covers wallet top-ups and customer-enabled
+auto-refill. Both stay closed until the purchase controls ship. Refill starts
+off. Customers can adjust its $25 threshold, $500 target and $2,500 UTC monthly
+refill maximum. Existing balances and pending grants are honored when new signup
+bonuses end.
 
 ## Consequences
 
@@ -36,13 +36,17 @@ opts in. For both monthly and annual invoices, prorate the actual amount paid
 over the service period and credit each unused dollar as $1 in the existing
 wallet. Preserve balances and refill preferences.
 
-Each organization receives
-$5 in credits per UTC month with no rollover.
+Under current pricing, organization creation determines the allowance.
+Organizations created before launch receive \$15 in credits each UTC month as an
+early adopter thank you, even when their owners switch later. Organizations
+created from launch onward get \$10 each UTC month. Unused monthly credits
+expire.
+
 Spending uses a single rate of five times tracked cost, including attributable
 Durable Object writes. Usage draws on the monthly allowance and then prepaid
-credits. It stops at exhaustion or the $2,500
-monthly credit cap. Higher caps require an Enterprise conversation. The spending
-rate applies only to usage.
+credits. It stops at exhaustion or the \$2,500 monthly usage cap. Usage paid
+with manually added credits counts toward that cap. Higher caps require an
+Enterprise conversation. The spending rate applies only to usage.
 
 An organization owner can preview a switch from an active subscription to usage
 billing. The preview fixes the unused paid value for up to five minutes and

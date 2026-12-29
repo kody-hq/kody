@@ -32,27 +32,45 @@ export async function previewSubscriptionValue({
 		)
 	)
 		return 0
-	const gross = invoice.lines.data.reduce(
-		(sum, l) => sum + Math.max(0, l.amount),
-		0,
-	)
-	const lines = eligibleLines
-		.filter((l) => l.amount > 0 && l.period.start <= nowSeconds)
-		.map((l) => ({
-			invoiceLineItemId: l.id,
-			amount: computeProratedRefundMinor({
-				lineAmount: l.amount,
-				periodStart: l.period.start,
-				periodEnd: l.period.end,
+	// Weight each line by its own discounts. A free one-off line must
+	// not dilute the subscription's share of the payment.
+	function netAmount(line: StripeInvoiceLineItem) {
+		const discounts =
+			line.discount_amounts?.reduce(
+				(sum, discount) => sum + discount.amount,
+				0,
+			) ?? 0
+		return Math.max(0, line.amount - discounts)
+	}
+	const net = invoice.lines.data.reduce((sum, line) => sum + netAmount(line), 0)
+	if (!net) return 0
+	const lines = []
+	let unused = 0
+	for (const line of eligibleLines) {
+		if (line.amount <= 0 || line.period.start > nowSeconds) continue
+		const prorate = (lineAmount: number) =>
+			computeProratedRefundMinor({
+				lineAmount,
+				periodStart: line.period.start,
+				periodEnd: line.period.end,
 				nowSeconds,
-			}),
-		}))
-		.filter((l) => l.amount > 0)
+			})
+		const amount = prorate(line.amount)
+		if (!amount) continue
+		lines.push({ invoiceLineItemId: line.id, amount })
+		unused += prorate(netAmount(line))
+	}
 	if (!lines.length) return 0
-	const unused = lines.reduce((sum, l) => sum + l.amount, 0)
+	// Pre-payment credits already reduced amount_paid. Older notes without
+	// a breakdown retain the conservative full-total deduction.
+	const paidNotes = notes.map((note) => ({
+		...note,
+		total:
+			note.post_payment_amount ?? note.total - (note.pre_payment_amount ?? 0),
+	}))
 	const maxRefundMinor = Math.min(
-		computeMaxRefundMinor(invoice, notes),
-		Math.floor((invoice.amount_paid * unused) / gross),
+		computeMaxRefundMinor(invoice, paidNotes),
+		Math.floor((invoice.amount_paid * unused) / net),
 	)
 	if (maxRefundMinor <= 0) return 0
 

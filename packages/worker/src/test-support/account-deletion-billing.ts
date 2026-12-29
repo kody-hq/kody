@@ -150,6 +150,8 @@ export function kodyCreditNote(input: {
 		id: input.id,
 		invoice: input.invoice,
 		total: input.total,
+		pre_payment_amount: 0,
+		post_payment_amount: input.total,
 		currency: 'usd',
 		status: input.status ?? 'issued',
 		metadata: {

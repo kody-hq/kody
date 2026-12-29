@@ -3,6 +3,11 @@ import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { requestSubscriptionSwitch } from '#start/server/subscription-switch'
 import { formatCents } from '#universal/credits.ts'
+import {
+	earlyAdopterMonthlyAllowanceCents,
+	monthlyCreditCapCents,
+	monthlyFreeAllowanceCents,
+} from '#universal/usage-credit-policy.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
@@ -86,7 +91,7 @@ export function SubscriptionSwitch({
 			description={
 				recovering
 					? 'Check whether your subscription ended and your wallet received the credit.'
-					: 'Keep your subscription with unlimited members or switch to usage billing. Each organization gets $5 in credits per UTC month with no rollover. Usage costs 5 times tracked cost and draws from prepaid credits after that. Usage stops when credits run out or spending reaches $2,500 in credits for the month. Contact Enterprise for a higher cap.'
+					: `Keep your subscription with unlimited members or switch to usage billing. Under current pricing, organizations created before launch get ${formatCents(earlyAdopterMonthlyAllowanceCents)} in free credits each UTC month, even if they switch later. New organizations get ${formatCents(monthlyFreeAllowanceCents)}. Free credits don’t roll over. Usage draws down free credits first, then prepaid credits, at 5 times tracked cost. Usage stops when credits run out or spending reaches the ${formatCents(monthlyCreditCapCents)} monthly cap, including usage paid with manually added credits. Contact Enterprise for a higher cap.`
 			}
 		>
 			<div>

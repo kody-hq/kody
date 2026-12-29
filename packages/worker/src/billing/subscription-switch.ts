@@ -164,6 +164,13 @@ export async function settleSubscriptionSwitch(
 	if (result?.meta.changes) return completed(row)
 	const winner = await readReceipt(db, row.org_id)
 	if (winner?.completed_at) return completed(winner)
+	// A deleted org cannot receive a credit. Acknowledge the webhook and
+	// retain the receipt for its first refresh after restoration.
+	const live = await db
+		.prepare('SELECT 1 FROM orgs WHERE id = ? AND deleted_at IS NULL')
+		.bind(row.org_id)
+		.first()
+	if (!live) return unavailable
 	throw new Error('Subscription credit could not be reconciled.')
 }
 

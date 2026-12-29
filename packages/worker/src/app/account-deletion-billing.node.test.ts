@@ -895,6 +895,8 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 							id: 'cn_support',
 							invoice: 'in_sub_retry',
 							total: 100,
+							pre_payment_amount: 0,
+							post_payment_amount: 100,
 							currency: 'usd',
 							status: 'issued',
 							metadata: { memo: stripeClient.accountDeletionCreditNoteMemo },
