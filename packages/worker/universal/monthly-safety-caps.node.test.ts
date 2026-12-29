@@ -29,17 +29,17 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 		]),
 	)
 	expect(caps).toEqual({
-		tracked_cost_cents: 12_000,
-		worker_compute_days: 56_000,
-		dynamic_worker_cpu_ms: 77_000_000,
-		customer_code_cpu_ms: 73_000_000,
+		tracked_cost_cents: 15_000,
+		worker_compute_days: 50_000,
+		dynamic_worker_cpu_ms: 100_000_000,
+		customer_code_cpu_ms: 75_000_000,
 		durable_object_gb_seconds: 2_800_000,
-		durable_object_rows_read: 5_400_000_000,
-		durable_object_platform_rows_read: 11_000_000_000,
-		executes: 750_000,
-		job_runs: 460_000,
-		package_exports: 550_000,
-		outbound_fetches: 13_000_000,
+		durable_object_rows_read: 5_000_000_000,
+		durable_object_platform_rows_read: 10_000_000_000,
+		executes: 1_000_000,
+		job_runs: 500_000,
+		package_exports: 500_000,
+		outbound_fetches: 20_000_000,
 	})
 	for (const plan of planNames) {
 		expect(planLimits[plan]).toMatchObject(monthlySafetyCapPlanLimits)
@@ -229,10 +229,10 @@ test('utilization reports the thresholds each meter has crossed', () => {
 		limits: planLimits.free,
 		usage: {
 			...emptyMonthlySafetyCapUsage,
-			executes: 186_750,
-			job_runs: 115_000,
-			package_exports: 286_000,
-			outbound_fetches: 9_750_000,
+			executes: 249_000,
+			job_runs: 125_000,
+			package_exports: 260_000,
+			outbound_fetches: 15_000_000,
 		},
 	})
 	const byMeter = Object.fromEntries(
@@ -265,8 +265,8 @@ test.each(monthlySafetyCapMeters)(
 		const details = {
 			meter,
 			unit: monthlySafetyCaps[meter].unit,
-			current: 12_000.25,
-			cap: 12_000,
+			current: 15_000.25,
+			cap: 15_000,
 			month: '2026-12',
 			resetAt: '2027-01-01T00:00:00.000Z',
 		}

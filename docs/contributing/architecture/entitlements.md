@@ -839,24 +839,25 @@ wallet. The table, the usage mapping and the error text are in
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
-| `tracked_cost_cents`                | $120           |
-| `worker_compute_days`               | 56,000         |
-| `dynamic_worker_cpu_ms`             | 77,000,000     |
-| `customer_code_cpu_ms`              | 73,000,000     |
+| `tracked_cost_cents`                | $150           |
+| `worker_compute_days`               | 50,000         |
+| `dynamic_worker_cpu_ms`             | 100,000,000    |
+| `customer_code_cpu_ms`              | 75,000,000     |
 | `durable_object_gb_seconds`         | 2,800,000      |
-| `durable_object_rows_read`          | 5,400,000,000  |
-| `durable_object_platform_rows_read` | 11,000,000,000 |
-| `executes`                          | 750,000        |
-| `job_runs`                          | 460,000        |
-| `package_exports`                   | 550,000        |
-| `outbound_fetches`                  | 13,000,000     |
+| `durable_object_rows_read`          | 5,000,000,000  |
+| `durable_object_platform_rows_read` | 10,000,000,000 |
+| `executes`                          | 1,000,000      |
+| `job_runs`                          | 500,000        |
+| `package_exports`                   | 500,000        |
+| `outbound_fetches`                  | 20,000,000     |
 
 Each cap is about ten times the busiest org's use of that meter in December
-2026, projected to a full month and rounded up. Durable Object duration read
-zero for every org then, so that meter is not populated yet and its cap is a
-placeholder. The `monthly-safety-cap-enforce` feature flag is the off switch:
-turned off globally or for one org, a reached cap is logged as
-`monthly-safety-cap-would-reject` and work continues.
+2026, projected to a full month and rounded to a clean number no lower than
+eight times. Durable Object duration read zero for every org then, so that meter
+is not populated yet and its cap is a placeholder. The
+`monthly-safety-cap-enforce` feature flag is the off switch: turned off globally
+or for one org, a reached cap is logged as `monthly-safety-cap-would-reject` and
+work continues.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.

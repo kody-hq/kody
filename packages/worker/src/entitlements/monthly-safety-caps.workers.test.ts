@@ -160,10 +160,10 @@ function rollupsFor(meter: MonthlySafetyCapMeter, fraction: number) {
 	})
 	switch (meter) {
 		case 'tracked_cost_cents':
-			// $120 of worker-compute days alone. Tracked cost is first in the
+			// $150 of worker-compute days alone. Tracked cost is first in the
 			// table, so it is the meter reported.
 			return [
-				row('dynamic_worker_day', { events: Math.ceil(60_000 * fraction) }),
+				row('dynamic_worker_day', { events: Math.ceil(75_000 * fraction) }),
 			]
 		case 'worker_compute_days':
 			return [row('dynamic_worker_day', { events: amount })]
@@ -393,7 +393,7 @@ test('an admin override raises one org past the cap right away, and only that or
 			credentialId: null,
 		},
 		target: { orgId: org.stableUserId },
-		changes: [{ key: 'job_runs_safety_cap_per_month', value: 700_000 }],
+		changes: [{ key: 'job_runs_safety_cap_per_month', value: 800_000 }],
 		reason: 'raised after reaching out',
 		now,
 	})
@@ -548,8 +548,8 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 	expect(
 		utilization.meters.find((entry) => entry.meter === 'outbound_fetches'),
 	).toMatchObject({
-		current: 11_700_000,
-		cap: 13_000_000,
+		current: 18_000_000,
+		cap: 20_000_000,
 		reached: false,
 		crossedThresholds: [25, 50, 75],
 	})

@@ -15,10 +15,10 @@ covers three meters and only an empty credit wallet.
 
 Give every org a hard stop per UTC month on eleven meters. Each cap is about ten
 times the busiest org's use of that meter in December 2026, internal orgs
-included, projected to a full month. Keep one cap table in
-`universal/monthly-safety-caps.ts` and spread it into every plan, so the caps
-ride the existing `org_limit_overrides` path and an admin can raise one meter
-for one org.
+included, projected to a full month and rounded to a clean number. Keep one cap
+table in `universal/monthly-safety-caps.ts` and spread it into every plan, so
+the caps ride the existing `org_limit_overrides` path and an admin can raise one
+meter for one org.
 
 Read usage from the hourly D1 rollups, the same source as the include stop. Do
 not query Analytics Engine on the request path.
