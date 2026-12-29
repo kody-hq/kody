@@ -368,7 +368,9 @@ export async function runSavedPackageModuleOnce(
 								? entitlementLimitErrorCode
 								: isBudgetLimitError(error)
 									? budgetLimitErrorCode
-									: computeOverageLimitErrorCode,
+									: isMonthlySafetyCapError(error)
+										? error.details.code
+										: computeOverageLimitErrorCode,
 							message: error.message,
 							idempotencyKey: input.idempotencyKey ?? undefined,
 							details: error.details,

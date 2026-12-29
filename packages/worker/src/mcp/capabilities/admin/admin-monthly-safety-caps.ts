@@ -155,7 +155,7 @@ export const adminMonthlySafetyCapHeavyOrgsCapability = defineDomainCapability(
 		name: 'adminMonthlySafetyCapHeavyOrgs',
 		contextRuns: 'deny',
 		description:
-			'List the orgs using the most of their monthly safety caps this month, ranked by highest percent of any cap or by tracked cost, with every meter for each. Only orgs at 25% or more of some cap are ranked. Use it to reach out before an org is hard-stopped at 100%. Admin-only; never returns user content.',
+			'List the orgs using the most of their monthly safety caps this month, ranked by highest percent of any cap or by tracked cost, with every meter for each. Only orgs at 1% or more of some cap are ranked. Use it to reach out before an org is hard-stopped at 100%. Admin-only; never returns user content.',
 		keywords: [
 			'admin',
 			'safety cap',

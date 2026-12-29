@@ -477,6 +477,28 @@ test('a new month records the same thresholds again', async () => {
 	])
 })
 
+test('the first day of a month also records crossings for the month that just ended', async () => {
+	const org = await seedOrg('cross-month-end')
+	await setUsage(org, 'executes', 0.2)
+	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now })
+	// The last hour of December lands in the rollups after midnight.
+	await setUsage(org, 'executes', 0.3)
+	const newYear = new Date('2027-01-01T00:10:00.000Z')
+	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
+	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
+
+	const crossings = await listMonthlySafetyCapCrossings({
+		db: env.APP_DB,
+		month,
+		limit: 500,
+	})
+	expect(
+		crossings
+			.filter((entry) => entry.orgId === org.stableUserId)
+			.map((entry) => [entry.meter, entry.threshold, entry.crossedAt]),
+	).toEqual([['executes', 25, newYear.toISOString()]])
+})
+
 test('admin primitives: utilization, heavy orgs, and crossings with a cursor and acknowledgement', async () => {
 	const heavy = await seedOrg('admin-heavy')
 	const light = await seedOrg('admin-light')

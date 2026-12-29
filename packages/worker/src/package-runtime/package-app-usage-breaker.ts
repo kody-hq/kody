@@ -152,15 +152,16 @@ async function runCheck(
 	} catch (error) {
 		const denial = toStoredDenial(error)
 		if (!denial) return { kind: 'error', error }
+		// A monthly safety cap is a hard stop, so the grace percent is not
+		// applied to it.
+		if (denial.kind === 'safety_cap') return { kind: 'trip', denial, error }
 		const usage =
 			denial.kind === 'compute'
 				? denial.details
-				: denial.kind === 'safety_cap'
-					? { current: denial.details.current, limit: denial.details.cap }
-					: {
-							current: denial.details.spentMicroUsd,
-							limit: denial.details.budgetMicroUsd,
-						}
+				: {
+						current: denial.details.spentMicroUsd,
+						limit: denial.details.budgetMicroUsd,
+					}
 		if (!packageAppUsageReachesBreakerThreshold(env, usage)) {
 			return { kind: 'allow' }
 		}

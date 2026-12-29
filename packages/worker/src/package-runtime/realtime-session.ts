@@ -2141,7 +2141,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					{
 						ok: false,
 						error: {
-							code: computeOverageLimitErrorCode,
+							code: error.details.code,
 							message: error.message,
 							details: error.details,
 						},

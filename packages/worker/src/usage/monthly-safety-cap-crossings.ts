@@ -27,6 +27,8 @@ import { applyLimitOverrides, resolvePlanLimits } from '#universal/plans.ts'
 import { readActiveOrgLimitOverrides } from '#worker/entitlements/limit-overrides.ts'
 
 const lowestThreshold = monthlySafetyCapThresholds[0]
+/** Heavy-org ranking floor, well under the first alert threshold. */
+export const heavyOrgMinPercent = 1
 const d1BatchSize = 50
 
 const rollupMetricsSql = monthlySafetyCapRollupMetrics
@@ -44,11 +46,11 @@ const limitKeysSql = monthlySafetyCapLimitKeys
  * that fraction of every default cap tracked cost sums below its own cap, so
  * it reaches a threshold only after a component meter passed its floor.
  */
-function candidateRowSql(): string {
+function candidateRowSql(percent: number): string {
 	const floor = (field: keyof MonthlySafetyCapPlanLimits) =>
 		Math.floor(
 			(monthlySafetyCapPlanLimits[field] *
-				lowestThreshold *
+				percent *
 				monthlySafetyCapCandidateFloorFraction) /
 				100,
 		)
@@ -174,12 +176,13 @@ export async function readOrgMonthlySafetyCapUtilization(input: {
 async function listCandidateOrgIds(
 	db: D1Database,
 	month: string,
+	percent: number = lowestThreshold,
 ): Promise<Array<string>> {
 	const rows = await db
 		.prepare(
 			`SELECT DISTINCT user_id AS org_id FROM usage_rollups
 			 WHERE month = ?1 AND (
-				${candidateRowSql()}
+				${candidateRowSql(percent)}
 			 )
 			 UNION
 			 SELECT DISTINCT org_limit_overrides.org_id FROM org_limit_overrides
@@ -194,7 +197,7 @@ async function listCandidateOrgIds(
 
 /**
  * Top orgs this month by highest percent of any cap, or by tracked cost.
- * Only orgs at or past the lowest threshold on some meter are ranked.
+ * Only orgs at or past `heavyOrgMinPercent` of some cap are ranked.
  */
 export async function listMonthlySafetyCapHeavyOrgs(input: {
 	db: D1Database
@@ -202,13 +205,18 @@ export async function listMonthlySafetyCapHeavyOrgs(input: {
 	rankBy: 'cap_percent' | 'tracked_cost'
 	limit: number
 }): Promise<Array<OrgMonthlySafetyCapUtilization>> {
-	const orgIds = await listCandidateOrgIds(input.db, utcMonthKey(input.now))
+	const orgIds = await listCandidateOrgIds(
+		input.db,
+		utcMonthKey(input.now),
+		heavyOrgMinPercent,
+	)
 	const orgs = await readOrgMonthlySafetyCapUtilization({
 		db: input.db,
 		orgIds,
 		now: input.now,
 	})
 	return orgs
+		.filter((org) => org.highestPercentOfCap >= heavyOrgMinPercent)
 		.toSorted((left, right) =>
 			input.rankBy === 'tracked_cost'
 				? right.trackedCostCents - left.trackedCostCents ||
@@ -231,18 +239,48 @@ type RecordedCrossing = {
 /**
  * Records every threshold crossed so far this month that has no row yet.
  * Safe to rerun: the unique key drops repeats, and only new rows are logged.
+ * On the first UTC day of a month it also sweeps the month that just ended,
+ * whose last hour of usage only lands in the rollups after midnight.
  */
 export async function recordMonthlySafetyCapCrossings(input: {
 	db: D1Database
 	now: Date
 }): Promise<{ candidateOrgs: number; recorded: number }> {
-	const month = utcMonthKey(input.now)
-	const crossedAt = input.now.toISOString()
+	const current = await recordCrossingsForMonth({
+		db: input.db,
+		asOf: input.now,
+		crossedAt: input.now,
+	})
+	if (input.now.getUTCDate() !== 1) return current
+	const monthStart = Date.UTC(
+		input.now.getUTCFullYear(),
+		input.now.getUTCMonth(),
+		1,
+	)
+	const previous = await recordCrossingsForMonth({
+		db: input.db,
+		asOf: new Date(monthStart - 1),
+		crossedAt: input.now,
+	})
+	return {
+		candidateOrgs: current.candidateOrgs + previous.candidateOrgs,
+		recorded: current.recorded + previous.recorded,
+	}
+}
+
+async function recordCrossingsForMonth(input: {
+	db: D1Database
+	/** Any instant in the month to sweep. */
+	asOf: Date
+	crossedAt: Date
+}): Promise<{ candidateOrgs: number; recorded: number }> {
+	const month = utcMonthKey(input.asOf)
+	const crossedAt = input.crossedAt.toISOString()
 	const orgIds = await listCandidateOrgIds(input.db, month)
 	const orgs = await readOrgMonthlySafetyCapUtilization({
 		db: input.db,
 		orgIds,
-		now: input.now,
+		now: input.asOf,
 	})
 	const crossings: Array<RecordedCrossing> = orgs.flatMap((org) =>
 		org.meters.flatMap((entry) =>
