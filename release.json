@@ -1,15 +1,15 @@
 {
-	"commit": "003aca45f905068b479a634eedbfac9ef2ea47df",
-	"tree": "d1b956494d94bd252ea9a2912325353edd6424fc",
-	"recordedAt": "2026-12-29T03:17:28.769Z",
-	"runId": "52438856624",
+	"commit": "dabff342e80c97054ad56ac59162833a707da42f",
+	"tree": "ea5c2655a13ab501f1afb1855ebcb9d1778c46a6",
+	"recordedAt": "2026-12-29T04:47:44.130Z",
+	"runId": "52450596143",
 	"versions": {
-		"platform": "cf228944-ab9f-4f95-8a6a-1926b0ea0207",
-		"runtime": "385b6f41-2d80-4f1e-b71d-da85037498f0",
-		"origin": "9482d508-2bdb-4c09-9de4-5a60c4d6759f"
+		"platform": "4381dee9-6d05-472b-8b0d-3e6605f30023",
+		"runtime": "960be70c-46f7-4989-913a-c9688e199aec",
+		"origin": "5e963a7a-6a22-48f8-946d-e3f546ef93c8"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "50464061212f402f3d08acc2a5633ffc3c7d6192:0553-credential-temporary-grants.sql",
+		"packages/worker/migrations": "953a04cd8e85901e2d923b125ddc3ef3d68529a0:0561-monthly-safety-cap-crossings.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
