@@ -84,6 +84,15 @@ export function readLedgerTuple(source: unknown): VersionTuple {
 	return tuple as VersionTuple
 }
 
+// A jobs, highlight or push-only deploy must retain a verified product tuple.
+export function latestProductTuple() {
+	const tip = stateTip(ledgerRef)
+	if (!tip) throw new Error('Missing verified production release.')
+	return readLedgerTuple(
+		JSON.parse(git(['show', tip + ':release.json'])).versions,
+	)
+}
+
 export function selectRollbackTuple(
 	records: Array<VersionTuple>,
 	live: VersionTuple,

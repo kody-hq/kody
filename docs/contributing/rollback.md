@@ -42,11 +42,14 @@ Deploy writes signed records under `dr-worker-releases/v1/` before production
 changes and after the verified release including the front. A failed write fails
 Deploy. A failed optional front probe withholds compatibility proof. The
 dashboard needs two distinct successful releases within the latest 32 entries.
-It compares Cloudflare migration tags, secret sync revisions and front secret
-fingerprints, and hashes all migration SQL except simple additive tables and
-indexes. Keep all changes in CI. Out-of-band schema or secret edits invalidate
-this evidence. The approved GitHub rollback operation continues using its own
-three-Worker ledger.
+Each completed record must match the start of the same deploy attempt. Jobs,
+highlight and push-only releases verify the three product versions against the
+latest production tuple. The dashboard checks browser visit support on the exact
+target origin before switching. It compares Cloudflare migration tags, secret
+sync revisions and front secret fingerprints, and hashes all migration SQL
+except simple additive tables and indexes. Keep all changes in CI. Out-of-band
+schema or secret edits invalidate this evidence. The approved GitHub rollback
+operation continues using its own three-Worker ledger.
 
 ## Incident triage
 

@@ -483,6 +483,7 @@ jobs:
         run: node tools/ci/worker-release-rehearsal.ts gate .tmp/worker-release
 
       - name: Fence DR rollback during production mutations
+        id: dr_release_begin
         if: >-
           vars.DR_WORKER_LEDGER == 'true' && (steps.candidate_probe.outcome ==
           'success' || steps.sha_guard.outputs.deploy_highlight == 'true' ||
@@ -1306,8 +1307,9 @@ jobs:
 
       - name: Record verified serving fleet in DR
         if: >-
-          vars.DR_WORKER_LEDGER == 'true' && steps.release_verdict.outcome ==
-          'success'
+          steps.dr_release_begin.outcome == 'success' &&
+          (steps.release_verdict.outcome == 'success' ||
+          steps.product_workers.outputs.deploy != 'true')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

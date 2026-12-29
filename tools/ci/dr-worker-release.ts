@@ -11,7 +11,10 @@ import {
 } from '../../packages/shared/src/dr-release.ts'
 import { readProductionState } from './reconcile-inputs.ts'
 import { packageAppServingSecrets } from './package-app-release.ts'
-import { readLedgerTuple } from './production-worker-ledger.ts'
+import {
+	latestProductTuple,
+	readLedgerTuple,
+} from './production-worker-ledger.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 function required(name: string) {
@@ -83,7 +86,9 @@ async function record() {
 	let release: Release | undefined
 	if (phase === 'record') {
 		const versions = await api.versions()
-		const tuple = readLedgerTuple(JSON.parse(required('RELEASE_VERSIONS')))
+		const tuple = process.env.RELEASE_VERSIONS
+			? readLedgerTuple(JSON.parse(process.env.RELEASE_VERSIONS))
+			: latestProductTuple()
 		if (
 			versions['kody-production'] !== tuple.origin ||
 			versions[runtime] !== tuple.runtime ||
@@ -122,7 +127,8 @@ async function record() {
 		'-' +
 		required('GITHUB_RUN_ID') +
 		'.json'
-	const payload = JSON.stringify({ account, commit, phase, release })
+	const run = required('GITHUB_RUN_ID') + ':' + required('GITHUB_RUN_ATTEMPT')
+	const payload = JSON.stringify({ account, commit, run, phase, release })
 	const signature = createHmac('sha256', signingKey)
 		.update(key + '\n' + payload)
 		.digest('hex')

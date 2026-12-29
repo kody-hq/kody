@@ -27,6 +27,7 @@ async function readRecords(env: BackupEnvironment) {
 		limit: 32,
 	})
 	const records: Array<Release> = []
+	let pendingRun: string | undefined
 	for (const entry of objects) {
 		const object = await env.BACKUP_BUCKET.get(entry.key)
 		const envelope = await object?.json<{
@@ -46,17 +47,26 @@ async function readRecords(env: BackupEnvironment) {
 			))
 		)
 			throw new Error('Invalid DR release signature.')
-		const { account, phase, release, commit } = JSON.parse(
+		const { account, phase, release, commit, run } = JSON.parse(
 			envelope.payload,
-		) as { account: string; phase: string; release: Release; commit: string }
+		) as {
+			account: string
+			phase: string
+			release: Release
+			commit: string
+			run: string
+		}
 		if (account !== env.SOURCE_ACCOUNT_ID)
 			throw new Error('DR release account mismatch.')
 		if (phase === 'begin') {
-			if (records.at(-1)?.commit !== commit) break
+			if (!run || pendingRun !== run || records.at(-1)?.commit !== commit) break
+			pendingRun = undefined
 			continue
 		}
 		if (
 			phase !== 'record' ||
+			!run ||
+			pendingRun ||
 			release.commit !== commit ||
 			!release.schema ||
 			!release.secrets ||
@@ -68,7 +78,9 @@ async function readRecords(env: BackupEnvironment) {
 		)
 			throw new Error('Incomplete DR release record.')
 		records.push(release)
+		pendingRun = run
 	}
+	if (pendingRun) records.pop()
 	if (records.length < 2)
 		throw new Error('Need two verified releases without an unfinished deploy.')
 	return records

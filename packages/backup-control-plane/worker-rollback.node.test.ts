@@ -33,26 +33,29 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 	const live = fleet(newer)
 	const objects: Array<{ key: string }> = []
 	for (const version of [newer, older]) {
-		const key = releasePrefix + objects.length
-		const release = {
-			commit: version,
-			versions: fleet(version),
-			migrations: fleet('tag'),
-			schema: 'safe',
-			secrets: 'same',
-			verifiedPreviousFront: older,
+		for (const phase of ['record', 'begin']) {
+			const key = releasePrefix + objects.length
+			const release = {
+				commit: version,
+				versions: fleet(version),
+				migrations: fleet('tag'),
+				schema: 'safe',
+				secrets: 'same',
+				verifiedPreviousFront: older,
+			}
+			const payload = JSON.stringify({
+				account: env.SOURCE_ACCOUNT_ID,
+				commit: version,
+				run: version,
+				phase,
+				release: phase === 'record' ? release : undefined,
+			})
+			const signature = createHmac('sha256', env.DR_LEDGER_KEY)
+				.update(key + '\n' + payload)
+				.digest('hex')
+			await bucket.put(key, JSON.stringify({ payload, signature }))
+			objects.push({ key })
 		}
-		const payload = JSON.stringify({
-			account: env.SOURCE_ACCOUNT_ID,
-			commit: version,
-			phase: 'record',
-			release,
-		})
-		const signature = createHmac('sha256', env.DR_LEDGER_KEY)
-			.update(key + '\n' + payload)
-			.digest('hex')
-		await bucket.put(key, JSON.stringify({ payload, signature }))
-		objects.push({ key })
 	}
 	Object.assign(bucket, { list: async () => ({ objects }) })
 	const writes: Array<string> = []
@@ -99,6 +102,9 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 		)
 		return new URLSearchParams({ token, expiresAt, confirm: 'rollback' })
 	}
+	const [record] = objects.splice(0, 1)
+	await expect(confirm()).rejects.toThrow('unfinished deploy')
+	objects.unshift(record!)
 	await expect(confirm()).rejects.toThrow('browser visits')
 	visits = true
 	const form = await confirm()
@@ -116,5 +122,5 @@ test('requires confirmation, stops at runtime failure and resumes without touchi
 	await executeRollback(env, await confirm())
 	expect(writes.slice(2, 4)).toEqual([runtime, 'kody-platform'])
 	expect(live).toEqual(fleet(older))
-	expect(bucket.puts).toHaveLength(2)
+	expect(bucket.puts).toHaveLength(4)
 })
