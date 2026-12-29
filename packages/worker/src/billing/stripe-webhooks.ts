@@ -20,6 +20,7 @@ import { waitUntil } from 'cloudflare:workers'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { sendPaymentFailedEmail } from '#app/user-account-emails.ts'
 import { isBillingConfigured } from './billing-config.ts'
+import { handleStorageEvent } from './file-storage-plan.ts'
 import { recordCheckoutFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 import {
 	BillingLinkError,
@@ -489,6 +490,7 @@ async function processStripeWebhookEvent(input: {
 	object: Record<string, unknown>
 	now?: Date
 }): Promise<void> {
+	if (await handleStorageEvent(input.env, input.eventType, input.object)) return
 	switch (input.eventType) {
 		case 'checkout.session.completed':
 			await handleCheckoutSessionCompleted({

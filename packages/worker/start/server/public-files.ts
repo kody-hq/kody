@@ -61,7 +61,7 @@ async function memberPresentation(data: {
 }
 
 export const loadPublicFile = createServerFn({ method: 'GET' })
-	.validator(scope)
+	.validator(scope.extend({ cursor: z.string().min(1).max(2048).optional() }))
 	.handler(async ({ data }) => {
 		const [
 			{ getStartRequestEnv },
@@ -105,6 +105,7 @@ export const loadPublicFile = createServerFn({ method: 'GET' })
 				data.rootId,
 				data.token,
 				data.itemId,
+				data.cursor,
 			)
 			const file = result.file
 			return {
@@ -118,6 +119,7 @@ export const loadPublicFile = createServerFn({ method: 'GET' })
 					content: file.encoding === 'base64' ? '' : file.content,
 				},
 				files: result.files,
+				nextCursor: result.nextCursor,
 			}
 		} catch {
 			return { ok: false as const }

@@ -70,6 +70,11 @@ import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
+import {
+	hasStorageSubscription,
+	readStorageBilling,
+} from '#worker/billing/file-storage-plan.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import {
 	isPlatformFeedbackDomainError,
@@ -186,7 +191,7 @@ export async function loadOrgBillingPageData(input: {
 	org: BillingPageOrg
 }) {
 	try {
-		return await loadAccountBillingData({
+		const page = await loadAccountBillingData({
 			env: input.env,
 			userId: input.user.userId,
 			org: input.org,
@@ -195,6 +200,19 @@ export async function loadOrgBillingPageData(input: {
 			errorCode: input.errorCode,
 			noticeCode: input.noticeCode,
 		})
+		const storage = await readStorageBilling(input.env.APP_DB, input.org.id)
+		if (storage && hasStorageSubscription(storage)) {
+			page.fileStorage = {
+				packs: storage.packs,
+				interval: storage.interval,
+				owner: isOwnerRole(input.user.request.membership?.role),
+				endsAt:
+					storage.cancel_at_period_end && storage.period_end
+						? new Date(storage.period_end * 1000).toISOString()
+						: null,
+			}
+		}
+		return page
 	} catch (error) {
 		if (error instanceof BillingPlanUnavailableError) return null
 		throw error

@@ -101,7 +101,7 @@ import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
 import { VideoCommentPlayer } from './file-viewers/video-comment-player.tsx'
 import { workspaceProse } from './workspace-prose.ts'
-import FileStorageSettings from './file-storage-settings.tsx'
+import { FileStorageSettings } from './lazy-file-storage-settings.tsx'
 
 const commentsSlideMs = 220
 const pageColumn = { maxWidth: workspaceProse.width, marginInline: 'auto' }

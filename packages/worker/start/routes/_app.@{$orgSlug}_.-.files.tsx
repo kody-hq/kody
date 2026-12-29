@@ -20,6 +20,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		search: Record<string, unknown>,
 	): {
 		file?: string
+		storage?: 'complete' | 'cancelled'
 		filterView?: string
 		workbookRange?: string
 		workbookSheet?: string
@@ -34,6 +35,8 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		folder?: boolean
 		parent?: string
 	} => {
+		if (search.storage === 'complete' || search.storage === 'cancelled')
+			return { storage: search.storage }
 		if (search.collection === 'packages')
 			return {
 				collection: 'packages',
@@ -88,6 +91,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		const pageQueryInput = {
 			orgSlug: params.orgSlug,
 			fileId: search.file,
+			focusId: search.parent,
 			includeTrash: search.trash ? (true as const) : undefined,
 		}
 		return {
@@ -183,6 +187,7 @@ function EnabledFiles({
 		folder,
 		parent,
 		trash,
+		storage,
 	} = Route.useSearch()
 	const byId = new Map(data.files.map((item) => [item.id, item]))
 	const ancestors: Array<string> = []
@@ -238,6 +243,10 @@ function EnabledFiles({
 				(isNew ? `new:${page}:${folder}:${parent}` : trash ? 'trash' : 'index')
 			}
 			finderActive={active}
+			storageReturn={storage}
+			onDismissStorageReturn={() => {
+				void navigate({ search: {}, replace: true, resetScroll: false })
+			}}
 			workbookFilterView={filterView}
 			workbookRange={workbookRange}
 			workbookSheet={workbookSheet}

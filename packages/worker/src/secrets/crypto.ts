@@ -506,7 +506,12 @@ export async function decryptLoginCredentialSession(
 
 // File sharing state is platform-owned, not an organization credential. A
 // distinct purpose keeps these ciphertexts out of the secret resolver lane.
-type FileSharePayload = 'public-link' | 'copy-plan' | 'asset-url'
+type FileSharePayload =
+	| 'file-storage-quote'
+	| 'file-list'
+	| 'public-link'
+	| 'copy-plan'
+	| 'asset-url'
 export function sealFileShareValue(
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	purpose: FileSharePayload,

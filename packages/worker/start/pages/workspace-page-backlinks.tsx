@@ -23,7 +23,19 @@ export function PageBacklinks({
 		setLoading(true)
 		setError(false)
 		try {
-			setResult(await readPageBacklinks({ data: { orgSlug, fileId, cursor } }))
+			const page = await readPageBacklinks({
+				data: { orgSlug, fileId, cursor },
+			})
+			setResult((previous) => ({
+				...page,
+				pages: Array.from(
+					new Map(
+						[...(cursor ? (previous?.pages ?? []) : []), ...page.pages].map(
+							(file) => [file.id, file],
+						),
+					).values(),
+				).sort((a, b) => a.name.localeCompare(b.name)),
+			}))
 		} catch {
 			setError(true)
 		} finally {

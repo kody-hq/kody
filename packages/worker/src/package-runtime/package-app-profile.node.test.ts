@@ -207,6 +207,7 @@ async function setupFolderApp() {
 	const other = add('Archive', root)
 	const looseFile = add('memo.txt', root, 'text/plain')
 	const store = {
+		admitAutomation: async () => {},
 		ancestors: async (_orgId: string, id: string) => [
 			...(
 				await loadFileAncestors(async (key) => files.get(key) ?? null, id)

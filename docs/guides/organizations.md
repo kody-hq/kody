@@ -4,7 +4,7 @@ title: Organizations, teams, and package permissions
 summary:
   Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who
   automation runs as, the org-wide execute pool, connecting one client to
-  several orgs, checking limits and managing existing subscriptions.
+  several orgs, checking limits and managing subscriptions and file storage.
 category: platform
 audience: agents
 ---
@@ -25,18 +25,18 @@ members and teams. Each connection and resource belongs to one org.
   [execute limits](#execute-limits-one-org-wide-pool), or
   [connect one client to two orgs](#connect-one-client-to-two-orgs).
 - **Manage billing:** [Free org limits](#free-team-org-limits),
-  [paid seats](#paid-seats), or
+  [file storage](#file-storage), [paid seats](#paid-seats), or
   [existing subscriptions](#existing-subscriptions).
 
 ## Roles
 
-| Role                 | Access                                                                                                                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Owner                | All org permissions                                                                                                        |
-| Admin                | Owner access except deleting the org, changing Owners, or [moving Pro](#move-a-pro-plan). Invite links cannot grant Admin. |
-| Member               | `org:read`, `member:read`, `team:read`, `search:read`, enabled create permissions, and grants                              |
-| Billing              | Org basics plus `billing:read` and `billing:write`; not a paid seat. Only an Owner or Admin can assign or remove it.       |
-| Outside collaborator | `search:read` and resource grants; not a member                                                                            |
+| Role                 | Access                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Owner                | All org permissions                                                                                               |
+| Admin                | Owner access except deleting the org, changing Owners, or managing file storage. Invite links cannot grant Admin. |
+| Member               | `org:read`, `member:read`, `team:read`, `search:read`, enabled create permissions, and grants                     |
+| Billing              | Org basics plus `billing:read` and `billing:write`. Only an Owner or Admin can assign or remove this role.        |
+| Outside collaborator | `search:read` and resource grants; not a member                                                                   |
 
 ## Member permissions
 
@@ -283,9 +283,21 @@ meters and safety caps.
 | Job runs / day                        |                               1,500 |
 | Automation invocations / day          |                              10,000 |
 | Secrets                               |                              10,000 |
-| Storage                               |                             100 GiB |
+| Application data                      |                             100 GiB |
+| Files                                 |                               10 GB |
 | Concurrent workflows                  |                                 200 |
 | Active repo sessions                  |                              20,000 |
+
+## File storage
+
+Open [Files](/docs/files) or check `storage` in the result of `fileList({})`.
+Everyone in the workspace shares the same space. Saved versions and items in
+Trash count toward the limit. It doesn't reset at the start of the month.
+
+Where extra storage is available, an owner can buy it under **Files** →
+**Storage settings** and manage it in **Billing**. Buying space doesn't add
+usage credits or raise a safety cap. Connecting a bucket leaves any storage
+subscription in place.
 
 ## Paid seats
 
@@ -298,7 +310,7 @@ increases to the billed quantity and still applies decreases.
 
 To manage or cancel an existing subscription, open `/@<slug>/-/billing` or
 request a link with `billingManageLink({ org: 'acme' })` or
-`kody billing manage-link --org acme`. New purchases are closed.
+`kody billing manage-link --org acme`. New Pro purchases are closed.
 [`billingCheckoutLink`](../../packages/worker/src/billing/paid-purchases.node.test.ts)
 returns `ok: false`. Share the reason with the person who requested the link.
 

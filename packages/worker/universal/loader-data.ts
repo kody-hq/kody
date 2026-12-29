@@ -3836,6 +3836,12 @@ export type GiftTrialCheckout = {
 }
 
 export type AccountBillingLoaderData = {
+	fileStorage?: {
+		packs: number
+		interval: 'month' | 'year'
+		owner: boolean
+		endsAt: string | null
+	}
 	ok: true
 	configured: boolean
 	manualPlan: AdminPlanName

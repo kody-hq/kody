@@ -18,8 +18,12 @@ import { workspacePageMediaType } from '#universal/workspace-page.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
+import { uploadPartBytes, type UploadSpec } from '#universal/file-uploads.ts'
+import { sha256HexOfStream } from '#worker/dr/sha256.ts'
 import { fileBlobKey } from './object-keys.ts'
-import type { FileStore } from './store.ts'
+import { FileCatalog } from './catalog.ts'
+import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
+import { FileStore, type PendingObject } from './store.ts'
 
 beforeAll(async () => {
 	await applyD1Migrations(
@@ -453,7 +457,7 @@ test('workspace isolation, export inventory, deletion and permanent file identit
 	const { store, input, ownerId } = workspace()
 	await store.write(input)
 	const other = workspace()
-	expect(await other.store.list(other.ownerId)).toEqual([])
+	expect((await other.store.catalogPage(other.ownerId, {})).files).toEqual([])
 	const stub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
 	)
@@ -461,7 +465,7 @@ test('workspace isolation, export inventory, deletion and permanent file identit
 		stub,
 		async (instance: FileStore) => {
 			try {
-				await instance.list(other.ownerId)
+				await instance.catalogPage(other.ownerId, {})
 				return null
 			} catch (error) {
 				return String(error)
@@ -475,7 +479,7 @@ test('workspace isolation, export inventory, deletion and permanent file identit
 	expect(await store.remove(ownerId, input.fileId)).toBe(true)
 	expect(await env.FILE_BLOBS.get(inventory[0]!)).toBeNull()
 	await expectWriteError(input, 'deleted')
-	expect(await store.list(ownerId)).toEqual([])
+	expect((await store.catalogPage(ownerId, {})).files).toEqual([])
 	await other.store.write(other.input)
 	const otherInventory = await other.store.inventory(other.ownerId)
 	await other.store.purge(other.ownerId)
@@ -664,6 +668,95 @@ test('partial R2 deletion follows the tombstone and is retried on an idle store'
 	})
 })
 
+test('purge resumes room pages and provider deletes without reopening empty rooms', async () => {
+	const { store, input, ownerId } = workspace()
+	await store.write(input)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore, { storage }) => {
+		const ids = Array.from({ length: 70 }, () => crypto.randomUUID()).sort()
+		await storage.put(
+			Object.fromEntries(
+				ids.map((id, i) => [(i % 2 ? 'room:' : 'delete-room:') + id, true]),
+			),
+		)
+		await storage.put('room:' + ids[0], true)
+		for (let i = 0; i < 7; i++) {
+			const id = 'history-' + i
+			const revision = {
+				id,
+				storageId: 'remote',
+				bytes: 10,
+				createdAt: '2026-01-01',
+				sha256: 'hash',
+				author: 'Alice',
+			}
+			storage.sql.exec(
+				'INSERT INTO file_history (file_id,id,created_at,bytes,data) VALUES (?,?,?,?,?)',
+				input.fileId,
+				id,
+				revision.createdAt,
+				revision.bytes,
+				JSON.stringify(revision),
+			)
+		}
+		const rooms: Array<string> = []
+		const namespace = (instance as unknown as { env: Env }).env
+			.FILE_ROOM as DurableObjectNamespace
+		const intercept = vi.spyOn(namespace, 'get').mockReturnValue({
+			async purge(_owner: string, id: string) {
+				rooms.push(id)
+			},
+		} as unknown as DurableObjectStub)
+		const removed: Array<string> = []
+		let fail = true
+		const providers = instance as unknown as {
+			objects(
+				owner: string,
+				id: string,
+			): Promise<{ delete(key: string): Promise<void> }>
+		}
+		const remote = vi.spyOn(providers, 'objects').mockResolvedValue({
+			async delete(key) {
+				if (fail && key.endsWith('history-5'))
+					throw new Error('provider offline')
+				removed.push(key)
+			},
+		})
+		try {
+			await expect(instance.purge(ownerId, true)).resolves.toEqual({
+				purged: false,
+			})
+			expect(rooms).toEqual(ids.slice(0, 32))
+			await expect(instance.purge(ownerId, true)).resolves.toEqual({
+				purged: false,
+			})
+			expect(rooms).toEqual(ids.slice(0, 64))
+			await expect(instance.purge(ownerId, true)).resolves.toEqual({
+				purged: false,
+			})
+			expect(rooms).toEqual(ids)
+			expect(removed).toHaveLength(4)
+			await expect(instance.purge(ownerId, true)).rejects.toThrow(
+				'provider offline',
+			)
+			expect(removed).toHaveLength(5)
+			fail = false
+			await expect(instance.purge(ownerId, true)).resolves.toEqual({
+				purged: true,
+			})
+			expect(rooms).toEqual(ids)
+			expect(removed).toHaveLength(7)
+			expect(new Set(removed).size).toBe(7)
+			expect(await storage.get('owner')).toBeUndefined()
+		} finally {
+			intercept.mockRestore()
+			remote.mockRestore()
+		}
+	})
+})
+
 test('purge retains a legacy external upload until its delayed checkpoint can be deleted', async () => {
 	const { store, input, ownerId } = workspace()
 	await store.write(input)
@@ -794,7 +887,7 @@ test('detached external history and unfinished checkpoints survive retries and r
 test('a full final page of failed provider deletes backs off without delaying another alarm', async () => {
 	silenceExpectedConsoleWarns(['file-store-blob-cleanup-failed'])
 	const { store, input, ownerId } = workspace()
-	await store.list(ownerId)
+	await store.catalogPage(ownerId, {})
 	const stub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
 	)
@@ -1273,7 +1366,7 @@ test('directories nest without a depth restriction and cannot lose their childre
 		}
 	})
 	expect(error).toContain('Remove its contents first')
-	expect(await store.list(ownerId)).toHaveLength(12)
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(12)
 	await expectWriteError(
 		{
 			...input,
@@ -1390,18 +1483,20 @@ test('trash is atomic across a subtree and restore preserves prior independently
 		}
 	})
 	expect(denied).toContain('Nothing was changed')
-	expect(await store.list(ownerId)).toHaveLength(2)
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(2)
 	const access = { ...base, allowedIds: [folderId, childId] }
 	await store.manage(access)
-	expect(await store.list(ownerId)).toHaveLength(0)
-	expect(await store.list(ownerId, true)).toHaveLength(2)
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(0)
+	expect(
+		(await store.catalogPage(ownerId, { trash: 'include' })).files,
+	).toHaveLength(2)
 	await store.manage({
 		...access,
 		action: 'restore',
 		expectedVersion: 1,
 		operationId: crypto.randomUUID(),
 	})
-	expect(await store.list(ownerId)).toHaveLength(2)
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(2)
 	expect((await store.read(ownerId, childId)).content).toBe('Hello')
 	await store.manage({
 		...access,
@@ -1421,7 +1516,96 @@ test('trash is atomic across a subtree and restore preserves prior independently
 		expectedVersion: 3,
 		operationId: crypto.randomUUID(),
 	})
-	expect((await store.list(ownerId)).map((file) => file.id)).toEqual([folderId])
+	expect(
+		(await store.catalogPage(ownerId, {})).files.map((file) => file.id),
+	).toEqual([folderId])
+})
+
+test('Trash checks restricted descendants before changing anything and restores only the selected branch', async () => {
+	const { store, input, ownerId } = workspace()
+	const root = input.fileId
+	const child = crypto.randomUUID()
+	const leaf = crypto.randomUUID()
+	for (const [id, parentId] of [
+		[root, undefined],
+		[child, root],
+	] as const) {
+		await store.write({
+			...input,
+			fileId: id,
+			writeId: crypto.randomUUID(),
+			content: '',
+			create: {
+				name: 'Folder',
+				mediaType: 'application/vnd.kody.directory',
+				parentId,
+			},
+		})
+	}
+	await store.write({
+		...input,
+		fileId: leaf,
+		writeId: crypto.randomUUID(),
+		create: { ...input.create, parentId: child },
+	})
+	const change = {
+		ownerId,
+		fileId: root,
+		allowedIds: [root],
+		writableParents: [],
+		canCreate: true,
+		expectedVersion: 0,
+		operationId: crypto.randomUUID(),
+		action: 'trash' as const,
+	}
+	await store.manage({
+		...change,
+		fileId: child,
+		action: 'access',
+		accessMode: 'restricted',
+		allowedIds: [child],
+		operationId: crypto.randomUUID(),
+	})
+	const subtreeAccess: EffectivePermissions = {
+		orgId: ownerId,
+		permissions: new Set(['file:read', 'file:delete']),
+		isOwner: false,
+		credentialScopes: null,
+		resourcePermissions: new Map(),
+	}
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore) => {
+		await expect(instance.manage({ ...change, subtreeAccess })).rejects.toThrow(
+			'Nothing was changed',
+		)
+	})
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(3)
+	subtreeAccess.resourcePermissions = new Map([
+		['file:' + child, new Set(['file:read', 'file:delete'])],
+	])
+	const trash = await store.manage({ ...change, subtreeAccess })
+	expect(await store.manage({ ...change, subtreeAccess })).toEqual(trash)
+	expect((await store.catalogPage(ownerId, {})).files).toHaveLength(0)
+	const restored = await store.manage({
+		...change,
+		subtreeAccess,
+		fileId: child,
+		allowedIds: [child],
+		action: 'restore',
+		operationId: crypto.randomUUID(),
+		expectedVersion: 2,
+	})
+	expect(restored.parentId).toBeUndefined()
+	expect(restored.metadataVersion).toBe(3)
+	expect(
+		(await store.catalogPage(ownerId, {})).files.map((file) => file.id).sort(),
+	).toEqual([child, leaf].sort())
+	expect(await store.metadata(ownerId, leaf)).toMatchObject({
+		parentId: child,
+		metadataVersion: 2,
+	})
 })
 
 test('repeated autosaves retain history beyond twenty revisions within the byte quota', async () => {
@@ -1735,4 +1919,360 @@ test('ancestors returns a nested file and its parent chain in one RPC', async ()
 	const chain = await store.ancestors(ownerId, leafId)
 	expect(chain.map((file) => file.id)).toEqual([leafId, subId, rootId])
 	expect(await store.ancestors(ownerId, crypto.randomUUID())).toEqual([])
+})
+
+async function expectUploadFailure(
+	ownerId: ReturnType<typeof ownerIdFromStored>,
+	work: (instance: FileStore) => Promise<unknown>,
+	message: string,
+) {
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	const error = await runInDurableObject(stub, async (instance: FileStore) => {
+		try {
+			await work(instance)
+			return null
+		} catch (cause) {
+			return String(cause)
+		}
+	})
+	expect(error).toContain(message)
+}
+
+async function multipartFixture(size = uploadPartBytes + 10) {
+	const { ownerId, store, input } = workspace()
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'INSERT INTO orgs (id,slug,created_at,updated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)',
+		).bind(ownerId, ownerId),
+		env.APP_DB.prepare(
+			'INSERT INTO file_storage_quota_overrides (org_id,included_bytes) VALUES (?,?)',
+		).bind(ownerId, size),
+	])
+	const { actorId, profileId, fileId, writeId, author } = input
+	const spec: UploadSpec = {
+		fileId,
+		writeId,
+		bytes: size,
+		target: { kind: 'create', name: 'Holiday.mp4', mediaType: 'video/mp4' },
+	}
+	const request = { ownerId, actorId, profileId, author, spec }
+	const ref = { ownerId, actorId, profileId, fileId, writeId }
+	async function send(part: number, bytes: number) {
+		const session = await store.uploadPart(ref, part, bytes)
+		const upload = env.FILE_BLOBS.resumeMultipartUpload(
+			session.key,
+			session.uploadId,
+		)
+		const receipt = await upload.uploadPart(
+			part,
+			new Uint8Array(bytes).fill(part),
+		)
+		await store.acknowledgePart(ref, session.uploadId, receipt)
+	}
+	return { store, request, ref, send, ownerId, spec }
+}
+
+test('an interrupted catalog upgrade resumes with only the uncommitted records', async () => {
+	const { ownerId } = workspace()
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		await new FileCatalog(storage).initialize()
+		await storage.delete('catalog-sql-v1')
+		const date = new Date().toISOString()
+		await storage.put(
+			Object.fromEntries(
+				Array.from({ length: 71 }, (_, index) => {
+					const id = 'older-' + String(index).padStart(3, '0')
+					const revisionId = crypto.randomUUID()
+					return [
+						'file:' + id,
+						{
+							id,
+							name: id + '.txt',
+							mediaType: 'text/plain',
+							createdAt: date,
+							updatedAt: date,
+							revisionId,
+							revisions: [
+								{
+									id: revisionId,
+									bytes: 13,
+									sha256: 'a'.repeat(64),
+									author: 'Owner',
+									createdAt: date,
+								},
+							],
+						},
+					]
+				}),
+			),
+		)
+		storage.sql.exec(`CREATE TRIGGER stop_import BEFORE INSERT ON file_catalog
+			WHEN NEW.id='older-040' BEGIN SELECT RAISE(ABORT,'interrupted import'); END`)
+		const catalog = new FileCatalog(storage)
+		await expect(catalog.initialize()).rejects.toThrow('interrupted import')
+		expect(await storage.get('catalog-sql-v1')).toBeUndefined()
+		expect((await storage.list({ prefix: 'file:' })).size).toBe(39)
+		expect(catalog.usedBytes()).toBe(32 * 13)
+		storage.sql.exec('DROP TRIGGER stop_import')
+		await catalog.initialize()
+		expect(await storage.get('catalog-sql-v1')).toBe(true)
+		expect((await storage.list({ prefix: 'file:' })).size).toBe(0)
+		expect(catalog.usedBytes()).toBe(71 * 13)
+		expect(
+			catalog.recent({ search: 'older-040' }).files.map((file) => file.id),
+		).toEqual(['older-040'])
+	})
+})
+
+test('upload and automation writes count for their workspace and the correct person', async () => {
+	const { request, ref, ownerId } = await multipartFixture(1024)
+	const stub = env.FILE_STORE.getByName(fileStoreName(ownerId))
+	await runInDurableObject(stub, async (_, ctx) => {
+		const events: Array<AnalyticsEngineDataPoint> = []
+		const store = new FileStore(ctx, {
+			...env,
+			SENTRY_ENVIRONMENT: 'production',
+			USAGE_EVENTS: {
+				writeDataPoint(point) {
+					if (point) events.push(point)
+				},
+			},
+		})
+		await store.beginUpload(request)
+		await store.admitAutomation(ownerId, 'read', 'bob')
+		await store.cancelUpload(ref)
+		await vi.waitFor(() => {
+			for (const actor of [request.actorId, 'bob']) {
+				const event = events.find((entry) => entry.blobs?.includes(actor))
+				expect(event?.blobs).toEqual(
+					expect.arrayContaining([
+						ownerId,
+						'durable_object_rows_written',
+						'FileStore',
+						actor,
+					]),
+				)
+				expect(event?.doubles?.[2]).toBeGreaterThan(0)
+			}
+		})
+	})
+})
+
+test('multipart reserves once, binds every part to its actor, and resumes after a lost response', async () => {
+	const { store, request, ref, send, ownerId, spec } = await multipartFixture()
+	expect(await store.beginUpload(request)).toEqual({
+		state: 'upload',
+		parts: [],
+	})
+	expect(await store.transferQuota(ownerId)).toMatchObject({
+		availableBytes: 0,
+	})
+	expect(await store.metadata(ownerId, spec.fileId)).toBeNull()
+	await expectUploadFailure(
+		ownerId,
+		(instance) =>
+			instance.beginUpload({
+				...request,
+				spec: {
+					...spec,
+					fileId: crypto.randomUUID(),
+					writeId: crypto.randomUUID(),
+				},
+			}),
+		'storage limit',
+	)
+	await expectUploadFailure(
+		ownerId,
+		(instance) =>
+			instance.uploadPart({ ...ref, actorId: 'mallory' }, 1, uploadPartBytes),
+		'expired',
+	)
+	await expectUploadFailure(
+		ownerId,
+		(instance) => instance.uploadPart(ref, 2, 11),
+		'Invalid upload part',
+	)
+	await expectUploadFailure(
+		ownerId,
+		(instance) => instance.uploadPart(ref, 0, 1),
+		'Invalid upload part',
+	)
+	await send(1, uploadPartBytes)
+	await expectUploadFailure(
+		ownerId,
+		(instance) => instance.completeUpload(request),
+		'incomplete',
+	)
+	expect(await store.beginUpload(request)).toEqual({
+		state: 'upload',
+		parts: [1],
+	})
+	await send(2, 10)
+	const result = await store.completeUpload(request)
+	if (result.state !== 'verify') throw new Error('Missing completed upload')
+	expect(await store.completeUpload(request)).toEqual(result)
+	const object = await env.FILE_BLOBS.get(result.key)
+	expect(object?.size).toBe(spec.bytes)
+	const hash = await sha256HexOfStream(object!.body)
+	await expectUploadFailure(
+		ownerId,
+		(instance) => instance.commitUpload(request, 'wrong-session', hash),
+		'verification failed',
+	)
+	const file = await store.commitUpload(request, result.nonce, hash)
+	expect(file.revisions).toMatchObject([
+		{ id: ref.writeId, bytes: spec.bytes, sha256: hash },
+	])
+	expect(file).not.toHaveProperty('createdBy')
+	expect(await store.commitUpload(request, result.nonce, hash)).toEqual(file)
+	expect(await store.beginUpload(request)).toMatchObject({
+		state: 'committed',
+		file: { id: spec.fileId },
+	})
+	expect(await store.storageUsage(ownerId)).toMatchObject({
+		usedBytes: spec.bytes,
+	})
+	expect(await store.transferPendingFileIds(ownerId)).toEqual([])
+	await store.cancelUpload(ref)
+	expect(await env.FILE_BLOBS.head(result.key)).toBeTruthy()
+})
+
+test('cancel and expiry release multipart reservations and uncommitted objects', async () => {
+	const { store, request, ref, send, ownerId, spec } =
+		await multipartFixture(27)
+	await store.beginUpload(request)
+	await send(1, 27)
+	const result = await store.completeUpload(request)
+	if (result.state !== 'verify') throw new Error('Missing completed upload')
+	await store.cancelUpload({ ...ref, actorId: 'someone-else' })
+	expect(await store.transferQuota(ownerId)).toMatchObject({
+		availableBytes: 0,
+	})
+	await store.cancelUpload(ref)
+	expect(await env.FILE_BLOBS.head(result.key)).toBeNull()
+	expect(await store.transferQuota(ownerId)).toMatchObject({
+		availableBytes: 27,
+	})
+	await store.beginUpload(request)
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (_instance, state) => {
+		const key = 'pending:' + spec.writeId
+		const item = await state.storage.get<PendingObject>(key)
+		await state.storage.put(key, {
+			...item,
+			upload: { ...item!.upload, expiresAt: 1 },
+		})
+	})
+	await runDurableObjectAlarm(stub)
+	expect(await store.transferQuota(ownerId)).toMatchObject({
+		availableBytes: 27,
+	})
+})
+
+test('automatic cleanup is opt-in, gives 30 days, preserves current files, and prevents expired version reuse', async () => {
+	const { store, ownerId, input } = workspace()
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await store.write(input)
+	const latest = crypto.randomUUID()
+	await store.write({
+		...input,
+		create: undefined,
+		writeId: latest,
+		baseRevisionId: input.writeId,
+		content: 'Latest',
+	})
+	expect((await store.storageStatus(ownerId)).automaticCleanup).toBe(false)
+	const trashId = crypto.randomUUID()
+	await store.write({ ...input, fileId: trashId, writeId: crypto.randomUUID() })
+	const trash = await store.manage({
+		ownerId,
+		fileId: trashId,
+		action: 'trash',
+		operationId: crypto.randomUUID(),
+		expectedVersion: 0,
+		allowedIds: [trashId],
+		writableParents: [],
+		canCreate: true,
+	})
+	const old = Date.now() - 31 * 86400000
+	const ageTrash = () =>
+		runInDurableObject(stub, async (_instance, { storage }) => {
+			storage.sql.exec(
+				"UPDATE file_catalog SET data=json_set(data,'$.trashedAt',?) WHERE id=?",
+				new Date(old).toISOString(),
+				trashId,
+			)
+		})
+	await ageTrash()
+	await store.setAutomaticCleanup(ownerId, true)
+	await runDurableObjectAlarm(stub)
+	expect((await store.metadata(ownerId, trashId))?.id).toBe(trashId)
+	expect((await store.storageUsage(ownerId)).usedBytes).toBe(16)
+	await store.setAutomaticCleanup(ownerId, false)
+	await runDurableObjectAlarm(stub)
+	expect(
+		await store.revision(ownerId, input.fileId, input.writeId),
+	).toBeTruthy()
+	await store.setAutomaticCleanup(ownerId, true)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		storage.sql.exec('UPDATE file_retention SET enabled_at=?', old)
+		storage.sql.exec('UPDATE file_version_expiry SET since=?', old)
+	})
+	await runDurableObjectAlarm(stub)
+	expect(trash.trashedAt).toBeTruthy()
+	expect(await store.metadata(ownerId, trashId)).toBeNull()
+	expect((await store.read(ownerId, input.fileId)).content).toBe('Latest')
+	expect((await store.storageUsage(ownerId)).usedBytes).toBe(6)
+	expect(await store.revision(ownerId, input.fileId, input.writeId)).toBeNull()
+	expect(
+		await env.FILE_BLOBS.head(
+			fileBlobKey(ownerId, input.fileId, input.writeId),
+		),
+	).toBeNull()
+	await expectWriteError(
+		{ ...input, create: undefined, baseRevisionId: latest },
+		'expired',
+	)
+})
+
+test('a stale Trash confirmation cannot delete a restored file', async () => {
+	const { store, ownerId, input } = workspace()
+	await store.write(input)
+	const change = {
+		ownerId,
+		fileId: input.fileId,
+		allowedIds: [input.fileId],
+		writableParents: [],
+		canCreate: true,
+	}
+	const trashed = await store.manage({
+		...change,
+		action: 'trash',
+		operationId: crypto.randomUUID(),
+		expectedVersion: 0,
+	})
+	await store.manage({
+		...change,
+		action: 'restore',
+		operationId: crypto.randomUUID(),
+		expectedVersion: trashed.metadataVersion!,
+	})
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	await runInDurableObject(stub, async (instance: FileStore) => {
+		await expect(
+			instance.remove(ownerId, input.fileId, trashed.metadataVersion),
+		).rejects.toThrow('restored')
+	})
+	expect((await store.read(ownerId, input.fileId)).content).toBe(input.content)
 })

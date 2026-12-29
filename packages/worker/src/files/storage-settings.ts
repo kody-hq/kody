@@ -9,13 +9,17 @@ import {
 	checkOwnerOnly,
 	checkPermission,
 } from '#worker/authorization/authorize.ts'
+import {
+	optionalOrgAuditWriter,
+	recordCommittedOrgAuditEvent,
+} from '#worker/orgs/org-audit.ts'
 import { listSecrets } from '#worker/secrets/service.ts'
 import { fileStoreRpc } from './client.ts'
 import type { FileStorageConfig } from '#universal/file-storage.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { storageEndpoint } from './object-storage.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-async function scope(ctx: CapabilityContext) {
+async function ownerContext(ctx: CapabilityContext) {
 	const request = requireMcpRequest(ctx.callerContext)
 	if (!request.actor) throw new McpCallerError('Sign in to manage storage.')
 	const binding = await loadLiveOrgBindingForOrg(
@@ -28,17 +32,36 @@ async function scope(ctx: CapabilityContext) {
 		membership: binding?.role ? { role: binding.role } : null,
 	}
 	const access = await fileEffectivePermissions(ctx.env, fresh)
-	if (
-		!checkOwnerOnly(access, 'file:manage_access') ||
-		!(await fileCollaborationEnabled(ctx.env, fresh))
-	)
-		throw new McpCallerError('Only a workspace owner can manage file storage.')
+	const filesAvailable =
+		checkOwnerOnly(access, 'file:manage_access') &&
+		(await fileCollaborationEnabled(ctx.env, fresh))
 	return {
+		filesAvailable,
 		request: fresh,
 		access,
 		store: fileStoreRpc(ctx.env, request.org.id),
 	}
 }
+async function scope(ctx: CapabilityContext) {
+	const owner = await ownerContext(ctx)
+	if (!owner.filesAvailable)
+		throw new McpCallerError('Only a workspace owner can manage file storage.')
+	return owner
+}
+
+// A workspace can stop paying for extra space even when Files is turned off.
+export async function fileStorageBillingOwner(ctx: CapabilityContext) {
+	const owner = await ownerContext(ctx)
+	if (
+		owner.request.credential.kind !== 'session' ||
+		!checkOwnerOnly(owner.access, 'billing:write')
+	)
+		throw new McpCallerError(
+			'Sign in as a workspace owner to change your storage plan.',
+		)
+	return owner
+}
+
 async function storageCredentials(
 	env: Env,
 	s: Awaited<ReturnType<typeof scope>>,
@@ -75,6 +98,38 @@ export async function getFileStorage(ctx: CapabilityContext) {
 	const s = await scope(ctx)
 	return s.store.storageStatus(s.request.org.id)
 }
+export async function setFileRetention(
+	ctx: CapabilityContext,
+	enabled: boolean,
+) {
+	const s = await scope(ctx)
+	if (
+		s.request.credential.kind !== 'session' ||
+		!checkOwnerOnly(s.access, 'file:delete')
+	)
+		throw new McpCallerError('Sign in as an owner to manage automatic cleanup.')
+	const orgId = s.request.org.id
+	return withAccountWriteLease({
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		ownerId: orgId,
+		holder: 'file-retention',
+		write: async () => {
+			const status = await s.store.setAutomaticCleanup(orgId, enabled)
+			await recordCommittedOrgAuditEvent(
+				optionalOrgAuditWriter(ctx.env, s.request),
+				{
+					orgId,
+					action: 'file.retention.change',
+					resourceType: 'org',
+					details: { enabled },
+				},
+			)
+			return status
+		},
+	})
+}
+
 export async function getFileStorageMigrationStatus(ctx: CapabilityContext) {
 	const s = await scope(ctx)
 	return s.store.storageMigrationStatus(s.request.org.id)

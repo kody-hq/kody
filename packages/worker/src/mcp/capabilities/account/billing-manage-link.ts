@@ -23,15 +23,14 @@ export const billingManageLinkCapability = defineDomainCapability(
 		// a plain reason in the result instead of a permission error.
 		orgPermission: 'none',
 		description:
-			"Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan or a Pro trial with no subscription. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
+			'Get a link to the workspace billing page. Owners and billing admins can manage existing subscriptions. Only owners can change file storage. Opening the link starts no checkout. Returns a reason if the caller lacks access.',
 		keywords: [
 			'billing',
 			'billing page',
 			'manage billing',
 			'manage subscription',
 			'subscription',
-			'change plan',
-			'switch plan',
+			'file storage',
 			'legacy plan',
 			'cancel',
 			'pro',
@@ -80,7 +79,7 @@ export const billingManageLinkCapability = defineDomainCapability(
 				ok: true as const,
 				url: orgBillingPageUrl(slug, ctx.callerContext.baseUrl),
 				org: slug,
-				message: `Open this link to manage billing for @${slug}. To move from an older plan, switch to current Pro there.`,
+				message: `Open this link to manage billing for @${slug}.`,
 			}
 		},
 	},

@@ -6,14 +6,14 @@ import {
 	WorkspaceStorageControls,
 } from './workspace-storage-controls.tsx'
 
-const mebibyte = 1024 * 1024
+const megabyte = 1_000_000
 
 test('owners get the settings cog and exact usage before storage is full', async () => {
 	const html = await renderStartPage(
 		createElement(WorkspaceStorageControls, {
 			usage: {
-				includedBytes: 64 * mebibyte,
-				usedBytes: 12 * mebibyte,
+				includedBytes: 64 * megabyte,
+				usedBytes: 12 * megabyte,
 				external: false,
 			},
 			writesEnabled: true,
@@ -24,16 +24,14 @@ test('owners get the settings cog and exact usage before storage is full', async
 	expect(html).toContain('role="meter"')
 	expect(html).toContain('tabindex="0"')
 	expect(html).toContain('aria-valuenow="0.1875"')
-	expect(html).toContain(
-		'aria-valuetext="12 MiB of 64 MiB included storage used."',
-	)
+	expect(html).toContain('aria-valuetext="12 MB of 64 MB used."')
 	expect(html).toContain('role="tooltip"')
 })
 
 test('members without storage access see usage but no cog', async () => {
 	const html = await renderStartPage(
 		createElement(WorkspaceStorageControls, {
-			usage: { includedBytes: 64 * mebibyte, usedBytes: 0, external: false },
+			usage: { includedBytes: 64 * megabyte, usedBytes: 0, external: false },
 			writesEnabled: true,
 		}),
 	)
@@ -45,8 +43,8 @@ test('usage label explains full, external, and unavailable storage', () => {
 	expect(
 		describeStorageUsage({
 			usage: {
-				includedBytes: 64 * mebibyte,
-				usedBytes: 70 * mebibyte,
+				includedBytes: 64 * megabyte,
+				usedBytes: 70 * megabyte,
 				external: false,
 			},
 			writesEnabled: true,
@@ -55,7 +53,7 @@ test('usage label explains full, external, and unavailable storage', () => {
 		fraction: 1,
 		blocked: true,
 		status: 'Full',
-		label: '70 MiB of 64 MiB included storage used. Included storage is full.',
+		label: '70 MB of 64 MB used. Included storage is full.',
 	})
 	expect(
 		describeStorageUsage({
@@ -73,26 +71,26 @@ test('usage label explains full, external, and unavailable storage', () => {
 			usage: { includedBytes: 0, usedBytes: 0, external: false },
 			writesEnabled: false,
 		}).label,
-	).toBe('0 MiB of 0 MiB included storage used. File storage is unavailable.')
+	).toBe('0 B of 0 B used. File storage is unavailable.')
 })
 
 test('full and almost full storage say so in words beside the bar', async () => {
 	const render = (usedBytes: number, external = false) =>
 		renderStartPage(
 			createElement(WorkspaceStorageControls, {
-				usage: { includedBytes: 64 * mebibyte, usedBytes, external },
+				usage: { includedBytes: 64 * megabyte, usedBytes, external },
 				writesEnabled: true,
 			}),
 		)
-	const full = await render(64 * mebibyte)
+	const full = await render(64 * megabyte)
 	expect(full).toMatch(/data-storage-status=""[^>]*>Full</)
 	expect(full).toContain('Included storage is full.')
-	const almost = await render(60 * mebibyte)
+	const almost = await render(60 * megabyte)
 	expect(almost).toMatch(/data-storage-status=""[^>]*>Almost full</)
 	expect(almost).toContain(
-		'aria-valuetext="60 MiB of 64 MiB included storage used. Included storage is almost full."',
+		'aria-valuetext="60 MB of 64 MB used. Included storage is almost full."',
 	)
-	expect(await render(32 * mebibyte)).not.toContain('data-storage-status')
+	expect(await render(32 * megabyte)).not.toContain('data-storage-status')
 	// With a connected bucket the included allowance no longer limits writes.
-	expect(await render(70 * mebibyte, true)).not.toContain('data-storage-status')
+	expect(await render(70 * megabyte, true)).not.toContain('data-storage-status')
 })

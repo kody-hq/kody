@@ -10,15 +10,23 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 export async function filesPageList<File extends { trashedAt?: unknown }>(
 	listed: Array<File>,
 	knownList?: string,
+	context: Array<File> = [],
 ) {
 	const files = listed.filter((file) => !file.trashedAt)
 	const trashed = listed.filter((file) => file.trashedAt)
-	const listVersion = await sha256Hex(JSON.stringify([files, trashed]))
+	// The encrypted cursor changes on every read. Keep later pages keyed by
+	// the authorized first page, independent of which file is open.
+	const batchVersion = await sha256Hex(JSON.stringify([files, trashed]))
+	for (const file of context) (file.trashedAt ? trashed : files).push(file)
+	const listVersion = context.length
+		? await sha256Hex(JSON.stringify([files, trashed]))
+		: batchVersion
 	const listOmitted = knownList === listVersion
 	return {
 		files: listOmitted ? [] : files,
 		trashed: listOmitted ? [] : trashed,
 		listVersion,
+		batchVersion,
 		listOmitted,
 	}
 }

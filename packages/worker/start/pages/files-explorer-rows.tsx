@@ -27,11 +27,12 @@ type ExplorerRowsProps<Row extends ExplorerRow> = {
 /** File rows of the explorer. Render inside its `nav`, whose parent scrolls. */
 export function FilesExplorerRows<Row extends ExplorerRow>({
 	fileCount,
+	hasMore = false,
 	...props
-}: ExplorerRowsProps<Row> & { fileCount: number }) {
+}: ExplorerRowsProps<Row> & { fileCount: number; hasMore?: boolean }) {
 	// Decided once, from every file rather than the listed ones. Crossing the
 	// threshold later would replace each row and drop focus from the open one.
-	const [windowed] = useState(fileCount > windowThreshold)
+	const [windowed] = useState(hasMore || fileCount > windowThreshold)
 	if (!windowed) return props.rows.map((row) => props.renderRow(row))
 	return props.rows.length > 0 && <WindowedRows {...props} />
 }

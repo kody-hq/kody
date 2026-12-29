@@ -1,3 +1,4 @@
+import type { CatalogQuery } from './catalog.ts'
 import {
 	setFeatureFlagOrgOverride,
 	setFeatureFlagUserOverride,
@@ -12,6 +13,7 @@ import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import {
+	workspaceDirectoryMediaType,
 	workspacePageMediaType,
 	writeWorkspacePage,
 } from '#universal/workspace-page.ts'
@@ -89,6 +91,7 @@ async function fixture() {
 		name: 'Other private file.md',
 	}
 	const store = {
+		admitAutomation: vi.fn(async () => {}),
 		revision: vi.fn(async () => null),
 		objectProvider: vi.fn(async () => null),
 		storageUsage: vi.fn(async () => ({
@@ -97,6 +100,22 @@ async function fixture() {
 			external: false,
 		})),
 		list: vi.fn(async (): Promise<Array<FileMetadata>> => [file, hidden]),
+		catalogPage: vi.fn(
+			async (
+				_owner: string,
+				query: CatalogQuery,
+			): Promise<{
+				files: Array<FileMetadata>
+				context: Array<FileMetadata>
+				nextCursor: NonNullable<CatalogQuery['cursor']> | null
+			}> => ({
+				files: (await store.list()).filter(
+					(item) => query.trash === 'include' || !item.trashedAt,
+				),
+				context: [],
+				nextCursor: null,
+			}),
+		),
 		metadata: vi.fn(
 			async (_owner: string, _id: string): Promise<FileMetadata> => file,
 		),
@@ -125,6 +144,7 @@ async function fixture() {
 		AUDIT_DB: audit.db,
 		SENTRY_ENVIRONMENT: 'test',
 		FILES_INCLUDED_BYTES: '1048576',
+		SECRET_STORE_KEY: 'files-local-test',
 		...createInMemoryUserMeterEnv().env,
 		FILE_STORE: { idFromName: (name: string) => name, get: () => store },
 	} as unknown as Env
@@ -686,7 +706,10 @@ test('a public link mutation refused by the store stays a caller error', async (
 
 test('an org opt-out suspends public links without replacing their tokens', async () => {
 	const f = await fixture()
-	Object.assign(f.store, { publicLinkMatches: vi.fn(async () => true) })
+	Object.assign(f.store, {
+		publicLinkMatches: vi.fn(async () => true),
+		ancestors: vi.fn(async () => [f.file]),
+	})
 	const openLink = () =>
 		resolvePublicFileScope(f.env, 'file-owner', f.file.id, 'a'.repeat(64))
 	const setRollout = (enabled: boolean) =>
@@ -730,6 +753,7 @@ test('a public root alias checks the destination token and live hierarchy', asyn
 	f.env.FILES_COLLABORATION_ENABLED = 'true'
 	const parent = { ...f.hidden, accessMode: 'restricted' as const }
 	const token = 'a'.repeat(64)
+	Object.assign(f.store, { ancestors: vi.fn(async () => [f.file]) })
 	const open = (rootId = f.file.id) =>
 		resolvePublicFileScope(f.env, 'old-workspace', rootId, token)
 	await f.db
@@ -747,7 +771,7 @@ test('a public root alias checks the destination token and live hierarchy', asyn
 	await expect(open(f.hidden.id)).rejects.toThrow('Shared file unavailable.')
 	expect(matches).toHaveBeenCalledTimes(1)
 	const nested = { ...f.file, parentId: parent.id }
-	f.store.list.mockResolvedValueOnce([nested, parent])
+	Object.assign(f.store, { ancestors: vi.fn(async () => [nested, parent]) })
 	await expect(open()).rejects.toThrow('Shared file unavailable.')
 	matches.mockResolvedValueOnce(false)
 	await expect(open()).rejects.toThrow('Shared file unavailable.')
@@ -1215,4 +1239,69 @@ test('getFileAsset answers conditional ETag hits without reading storage and sti
 	} finally {
 		f.sqlite.close()
 	}
+})
+
+test('a shared folder reads one page per request and scopes its cursor to the link', async () => {
+	const f = await fixture()
+	const root = { ...f.file, mediaType: workspaceDirectoryMediaType }
+	const child = { ...f.hidden, parentId: root.id }
+	const directoryPage = vi.fn(
+		async (_id: string, _parent: string, after?: unknown) =>
+			after
+				? { files: [], nextCursor: null }
+				: { files: [child], nextCursor: child.id },
+	)
+	Object.assign(f.env, {
+		WRANGLER_IS_LOCAL_DEV: 'true',
+		FILES_COLLABORATION_ENABLED: 'true',
+	})
+	Object.assign(f.store, {
+		publicLinkMatches: vi.fn(async () => true),
+		ancestors: vi.fn(async () => [root]),
+		directoryPage,
+	})
+	const page = (cursor?: string, token = 'a'.repeat(64)) =>
+		resolvePublicFileScope(
+			f.env,
+			'file-owner',
+			root.id,
+			token,
+			root.id,
+			'browse',
+			cursor,
+		)
+	const first = await page()
+	expect(first.files.map((item) => item.id)).toEqual([root.id, child.id])
+	expect(directoryPage).toHaveBeenCalledTimes(1)
+	expect(first.nextCursor).toBeTruthy()
+	expect(first.nextCursor).not.toContain(child.id)
+	await expect(page(first.nextCursor!, 'b'.repeat(64))).rejects.toThrow(
+		'Invalid folder page',
+	)
+	expect(directoryPage).toHaveBeenCalledTimes(1)
+	expect((await page(first.nextCursor!)).nextCursor).toBeNull()
+	expect(directoryPage.mock.calls.at(-1)?.[2]).toEqual({
+		id: child.id,
+		name: child.name,
+	})
+	f.sqlite.close()
+})
+
+test('a private directory boundary is never exposed to a reader', async () => {
+	const f = await fixture()
+	await f.grant('file', f.file.id, ['file:read'])
+	const directoryPage = vi.fn(async () => ({
+		files: [f.file, f.hidden],
+		nextCursor: f.hidden.id,
+	}))
+	Object.assign(f.store, { directoryPage })
+	const first = await listFileDirectory(f.context(), null)
+	expect(first.files.map((item) => item.id)).toEqual([f.file.id])
+	expect(first.nextCursor).toBeTruthy()
+	expect(JSON.stringify(first)).not.toContain(f.hidden.id)
+	await expect(
+		listFileDirectory(f.context(), null, f.hidden.id),
+	).rejects.toThrow('Invalid folder page')
+	expect(directoryPage).toHaveBeenCalledTimes(1)
+	f.sqlite.close()
 })

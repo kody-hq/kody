@@ -5,6 +5,7 @@ import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.ts
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
+import { useFilesCatalog } from './use-files-catalog.ts'
 import { useFileStorageUsage } from './file-storage-usage.ts'
 import { listVersionChoices } from './file-version-labels.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
@@ -82,6 +83,10 @@ import {
 	WorkspaceCreateMenu,
 	workspaceNewPageHref,
 } from '../components/workspace-create-menu.tsx'
+import {
+	uploadManagedFile,
+	UploadError,
+} from '../components/managed-file-upload.ts'
 import { useWorkspaceUploads } from '../components/workspace-uploads.tsx'
 import { WorkspaceExplorerLayout } from '../components/workspace-explorer-layout.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -123,6 +128,7 @@ import {
 	importWorkspacePowerPoint,
 	appendWorkbookSheet,
 	manageWorkspaceFile,
+	deleteTrashedFile,
 	readFileRevision,
 	readFileHistory,
 	readFilePreview,
@@ -132,7 +138,7 @@ import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
 import { routes } from '#universal/routes.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
-	fileByteLimit,
+	textFileByteLimit,
 	fileContentSchema,
 	type FileMetadata,
 } from '#universal/files.ts'
@@ -153,8 +159,14 @@ import {
 	ContextMenuSurface,
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
-import { FileActionDialog } from './file-action-dialog.tsx'
-import FileStorageSettings from './file-storage-settings.tsx'
+import { FileStorageSettings } from './lazy-file-storage-settings.tsx'
+const FileActionDialog = import.meta.env.SSR
+	? null
+	: lazy(() =>
+			import('./file-action-dialog.tsx').then(({ FileActionDialog }) => ({
+				default: FileActionDialog,
+			})),
+		)
 const PagePrintDialog = import.meta.env.SSR
 	? null
 	: lazy(() =>
@@ -162,7 +174,9 @@ const PagePrintDialog = import.meta.env.SSR
 				default: PagePrintDialog,
 			})),
 		)
-const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
+const FilePermissionsPanel = import.meta.env.SSR
+	? null
+	: lazy(() => import('./file-permissions-panel.tsx'))
 import {
 	HtmlPreview,
 	readHtmlPreviewAsset,
@@ -285,7 +299,7 @@ const sourceCss = {
 }
 
 export function FilesPage({
-	data,
+	data: initialData,
 	initialCreating = false,
 	initialPage,
 	initialDirectory = false,
@@ -298,6 +312,8 @@ export function FilesPage({
 	collapsed,
 	onToggleBranch,
 	embedded = false,
+	storageReturn,
+	onDismissStorageReturn,
 	finderActive,
 	workbookFilterView,
 	workbookRange,
@@ -306,6 +322,8 @@ export function FilesPage({
 }: {
 	data: PageData
 	embedded?: boolean
+	storageReturn?: 'complete' | 'cancelled'
+	onDismissStorageReturn?: () => void
 	finderActive?: string
 	workbookFilterView?: string
 	workbookRange?: string
@@ -335,6 +353,37 @@ export function FilesPage({
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
 	const { actorKey } = useMatchedPageScope()
+	const [search, setSearch] = useState('')
+	const catalog = useFilesCatalog(
+		initialData,
+		actorKey,
+		search,
+		showTrash,
+		browseDestination ??
+			parentId ??
+			(initialData.selected &&
+			isWorkspaceContainer(initialData.selected.file.mediaType)
+				? initialData.selected.file.id
+				: undefined),
+	)
+	const { data } = catalog
+	const moreFiles = catalog.canLoad ? (
+		<Button
+			variant="ghost"
+			size="sm"
+			type="button"
+			disabled={catalog.loading}
+			onClick={catalog.load}
+		>
+			{catalog.loading
+				? 'Loading files…'
+				: catalog.error
+					? 'Retry loading files'
+					: search.trim()
+						? 'More results'
+						: 'Load more files'}
+		</Button>
+	) : null
 	const refresh = usePageInvalidation(filesPageResources)
 	const refreshAccess = usePageInvalidation(filesAccessResources)
 	const invalidateBeforeNavigation = usePageInvalidation(filesPageResources, {
@@ -463,7 +512,6 @@ export function FilesPage({
 		content: string
 		revisionId: string | null
 	} | null>(null)
-	const [search, setSearch] = useState('')
 	const explorerRows = treeRows(data.files, search.trim(), collapsed)
 	const explorerQuery = search.trim().toLowerCase()
 	// Repositories load only while the row is open, so a closed row has nothing
@@ -489,7 +537,7 @@ export function FilesPage({
 	)
 	const [contextAction, setContextAction] = useState<{
 		item: PageData['files'][number]
-		action: 'rename' | 'move' | 'trash' | 'details'
+		action: 'rename' | 'move' | 'trash' | 'delete' | 'details'
 	} | null>(null)
 	const [titleDraft, setTitleDraft] = useState<{ value: string } | null>(null)
 	const [pendingTitle, setPendingTitle] = useState<typeof titleDraft>(null)
@@ -797,6 +845,29 @@ export function FilesPage({
 		void renameToPendingTitle(pendingTitle)
 	}, [pendingTitle, busy])
 
+	async function deleteForever(item: FileMetadata) {
+		if (busy) return false
+		setBusy(true)
+		setMessage('')
+		try {
+			const result = await deleteTrashedFile({
+				data: {
+					orgSlug: data.orgSlug,
+					fileId: item.id,
+					version: item.metadataVersion ?? 0,
+				},
+			})
+			if (!result.ok) return result.message
+			await refresh()
+			toast.success(`Deleted “${item.name}” permanently.`)
+			return true
+		} catch {
+			return 'Could not verify the deletion. Refresh Trash to check.'
+		} finally {
+			setBusy(false)
+		}
+	}
+
 	async function manage(
 		item: FileMetadata,
 		action: 'rename' | 'move' | 'trash' | 'restore',
@@ -906,6 +977,7 @@ export function FilesPage({
 			return
 		}
 		uploads.enqueue(files, {
+			canManageStorage: data.canManageStorage,
 			actorKey,
 			org: data.orgSlug,
 			parentId: destinationId,
@@ -944,15 +1016,35 @@ export function FilesPage({
 			enqueueUploads([file])
 			return
 		}
-		if (file.size > fileByteLimit) {
-			setMessage('Files can contain at most 16 MiB.')
-			return
-		}
 		setBusy(true)
 		try {
+			if (file.size > textFileByteLimit && base) {
+				const uploaded = await uploadManagedFile(
+					data.orgSlug,
+					{
+						fileId,
+						writeId: crypto.randomUUID(),
+						bytes: file.size,
+						target: { kind: 'replace', baseRevisionId: base },
+					},
+					file,
+					() => {},
+				)
+				if (uploaded) {
+					setBase(uploaded.revisionId)
+					setHistorical(null)
+					setMessage('')
+					await refresh()
+					return
+				}
+			}
 			await save(bytesToBase64(new Uint8Array(await file.arrayBuffer())))
-		} catch {
-			setMessage('Could not replace file. Try again.')
+		} catch (error) {
+			setMessage(
+				error instanceof UploadError
+					? error.message
+					: 'Could not replace file. Try again.',
+			)
 		} finally {
 			setBusy(false)
 			if (replacementInput.current) replacementInput.current.value = ''
@@ -1992,12 +2084,17 @@ export function FilesPage({
 						inset
 					/>
 				)}
-				{storageOpen && (
-					<FileStorageSettings
-						orgSlug={data.orgSlug}
-						onClose={() => setStorageOpen(false)}
-					/>
-				)}
+				{hydrated &&
+					(storageOpen || (storageReturn && data.canManageStorage)) && (
+						<FileStorageSettings
+							orgSlug={data.orgSlug}
+							storageReturn={storageReturn}
+							onClose={() => {
+								setStorageOpen(false)
+								if (storageReturn) onDismissStorageReturn?.()
+							}}
+						/>
+					)}
 				<WorkspaceExplorerLayout
 					browsing={
 						embedded ||
@@ -2207,6 +2304,7 @@ export function FilesPage({
 									<FilesExplorerRows
 										rows={explorerRows}
 										fileCount={data.files.length}
+										hasMore={!!data.nextCursor}
 										currentId={selected?.file.id}
 										renderRow={({ file, depth, hasChildren, location }) => (
 											<div
@@ -2368,13 +2466,16 @@ export function FilesPage({
 											</div>
 										)}
 									/>
-									{explorerRows.length === 0 && !packagesListed && (
-										<WorkspaceFileStatus
-											message={
-												search.trim() ? 'No matching files.' : 'No files yet.'
-											}
-										/>
-									)}
+									{moreFiles}
+									{explorerRows.length === 0 &&
+										!packagesListed &&
+										!catalog.loading && (
+											<WorkspaceFileStatus
+												message={
+													search.trim() ? 'No matching files.' : 'No files yet.'
+												}
+											/>
+										)}
 								</nav>
 								<Button
 									href={`/@${data.orgSlug}/-/files?trash=1`}
@@ -2473,27 +2574,36 @@ export function FilesPage({
 										search={search}
 									/>
 								) : showTrash ? (
-									<TrashView
-										orgSlug={data.orgSlug}
-										files={data.trashed}
-										liveFiles={data.files}
-										search={search}
-										busy={busy}
-										onRestore={(file) =>
-											void manage(file, 'restore').then((restored) => {
-												if (!restored) return
-												toast.success(`Restored “${file.name}”.`, {
-													action: {
-														label: 'Open',
-														onClick: () =>
-															void router.navigate({ href: fileHref(file.id) }),
-													},
+									<>
+										<TrashView
+											orgSlug={data.orgSlug}
+											files={data.trashed}
+											liveFiles={data.files}
+											search={search}
+											busy={busy}
+											onDelete={(item) =>
+												setContextAction({ item, action: 'delete' })
+											}
+											onRestore={(file) =>
+												void manage(file, 'restore').then((restored) => {
+													if (!restored) return
+													toast.success(`Restored “${file.name}”.`, {
+														action: {
+															label: 'Open',
+															onClick: () =>
+																void router.navigate({
+																	href: fileHref(file.id),
+																}),
+														},
+													})
 												})
-											})
-										}
-									/>
+											}
+										/>
+										{moreFiles}
+									</>
 								) : (
 									<WorkspaceHome
+										moreFiles={moreFiles}
 										storageControls={storageControls}
 										trashHref={
 											embedded ? undefined : `/@${data.orgSlug}/-/files?trash=1`
@@ -3491,7 +3601,7 @@ export function FilesPage({
 					/>
 				</Suspense>
 			)}
-			{contextAction?.action === 'details' && (
+			{FilePermissionsPanel && contextAction?.action === 'details' && (
 				<Suspense fallback={<LoadingIndicator label="Loading permissions" />}>
 					<FilePermissionsPanel
 						key={contextAction.item.id}
@@ -3504,34 +3614,42 @@ export function FilesPage({
 					/>
 				</Suspense>
 			)}
-			{contextAction && contextAction.action !== 'details' && (
-				<FileActionDialog
-					collaborationEnabled={data.collaborationEnabled}
-					key={contextAction.item.id + contextAction.action}
-					item={contextAction.item}
-					action={contextAction.action}
-					destinations={data.files
-						.filter(
-							(file) =>
-								isWorkspaceContainer(file.mediaType) &&
-								file.access.write &&
-								!isDescendant(data.files, file.id, contextAction.item.id),
-						)
-						.map((file) => ({
-							id: file.id,
-							name: itemPath(data.files, file.id),
-						}))}
-					canCreate={data.can_create}
-					busy={busy}
-					orgSlug={data.orgSlug}
-					onClose={() => setContextAction(null)}
-					onSubmit={(changes) => {
-						if (contextAction.action === 'details')
-							return Promise.resolve(false)
-						return manage(contextAction.item, contextAction.action, changes)
-					}}
-				/>
-			)}
+			{FileActionDialog &&
+				contextAction &&
+				contextAction.action !== 'details' && (
+					<Suspense
+						fallback={<LoadingIndicator label="Opening file options" />}
+					>
+						<FileActionDialog
+							collaborationEnabled={data.collaborationEnabled}
+							key={contextAction.item.id + contextAction.action}
+							item={contextAction.item}
+							action={contextAction.action}
+							destinations={data.files
+								.filter(
+									(file) =>
+										isWorkspaceContainer(file.mediaType) &&
+										file.access.write &&
+										!isDescendant(data.files, file.id, contextAction.item.id),
+								)
+								.map((file) => ({
+									id: file.id,
+									name: itemPath(data.files, file.id),
+								}))}
+							canCreate={data.can_create}
+							busy={busy}
+							orgSlug={data.orgSlug}
+							onClose={() => setContextAction(null)}
+							onSubmit={(changes) => {
+								if (contextAction.action === 'details')
+									return Promise.resolve(false)
+								if (contextAction.action === 'delete')
+									return deleteForever(contextAction.item)
+								return manage(contextAction.item, contextAction.action, changes)
+							}}
+						/>
+					</Suspense>
+				)}
 		</ContextMenuSurface>
 	)
 }
@@ -3594,6 +3712,7 @@ function UnavailableFile({
 }
 
 function TrashView({
+	onDelete,
 	orgSlug,
 	files,
 	liveFiles,
@@ -3607,16 +3726,15 @@ function TrashView({
 	liveFiles: PageData['files']
 	search: string
 	busy: boolean
+	onDelete: (file: PageData['trashed'][number]) => void
 	onRestore: (file: FileMetadata) => void
 }) {
-	const ids = new Set(files.map((file) => file.id))
+	const parents = new Set(files.map((file) => file.parentId))
 	const names = new Map(
 		[...liveFiles, ...files].map((file) => [file.id, file.name]),
 	)
-	const visible = files.filter(
-		(file) =>
-			(search || !file.parentId || !ids.has(file.parentId)) &&
-			file.name.toLowerCase().includes(search.toLowerCase()),
+	const visible = files.filter((file) =>
+		file.name.toLowerCase().includes(search.toLowerCase()),
 	)
 	return (
 		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
@@ -3636,9 +3754,8 @@ function TrashView({
 						fontSize: typography.fontSize.xs,
 					}}
 				>
-					Items stay in trash until you restore them, and still count toward
-					storage. To delete one for good, ask your agent to delete it
-					permanently.
+					Trash still uses space. Permanently deleting a file removes all its
+					versions for everyone.
 				</p>
 			)}
 			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -3711,6 +3828,20 @@ function TrashView({
 									onClick={() => onRestore(file)}
 								>
 									Restore
+								</Button>
+							)}
+							{file.access.delete && !parents.has(file.id) && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									iconOnly
+									aria-label={`Delete ${file.name} permanently`}
+									title="Delete permanently"
+									disabled={busy}
+									onClick={() => onDelete(file)}
+								>
+									<WorkspaceIcon name="trash" />
 								</Button>
 							)}
 						</li>
@@ -4120,6 +4251,7 @@ function WorkspaceRepoPreviewContent({
 
 function WorkspaceHome({
 	files,
+	moreFiles,
 	focusHandoff,
 	finderHover,
 	repoBrowser,
@@ -4139,6 +4271,7 @@ function WorkspaceHome({
 	onRename,
 	onCommitRename,
 }: {
+	moreFiles?: ReactNode
 	repoBrowser?: {
 		columnFiles: Array<FileMetadata>
 		loadingFolderId?: string
@@ -4817,6 +4950,7 @@ function WorkspaceHome({
 						}
 					/>
 				)}
+				{moreFiles}
 			</div>
 		</div>
 	)
@@ -5158,7 +5292,12 @@ function workspaceHtmlAssetResolver(
 		const target = resolveFolderPreviewFile(files, file.parentId, path)
 		return target
 			? readHtmlPreviewAsset(fileAssetUrl(orgSlug, target.id), 'same-origin')
-			: null
+			: readHtmlPreviewAsset(
+					fileAssetUrl(orgSlug, file.id) +
+						'?relative=' +
+						encodeURIComponent(path),
+					'same-origin',
+				)
 	}
 }
 

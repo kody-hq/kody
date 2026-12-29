@@ -36,11 +36,14 @@ export function uploadFetch(
 						headers.append(line.slice(0, colon), line.slice(colon + 1).trim())
 				}
 				resolve(
-					new Response(xhr.response, {
-						status: xhr.status,
-						statusText: xhr.statusText,
-						headers,
-					}),
+					new Response(
+						[204, 205, 304].includes(xhr.status) ? null : xhr.response,
+						{
+							status: xhr.status,
+							statusText: xhr.statusText,
+							headers,
+						},
+					),
 				)
 			}
 			xhr.onerror = () => {

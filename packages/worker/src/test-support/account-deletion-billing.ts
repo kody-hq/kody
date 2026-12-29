@@ -15,6 +15,7 @@ export function stripeSubscription(
 		// Kody ownership via metadata so deletion tests stay valid even when
 		// the stub env omits STRIPE_PRO_* price ids (shared-account filter).
 		metadata: { kody_plan: 'pro' },
+		customer: undefined,
 		items: {
 			data: [
 				{

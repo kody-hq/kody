@@ -434,6 +434,11 @@ export const EnvSchema = object({
 	// Purchasable Pro ($12 / $120) with the prepaid credit wallet.
 	STRIPE_PRO_PRICE_ID: optionalNonEmptyStringSchema,
 	STRIPE_PRO_YEARLY_PRICE_ID: optionalNonEmptyStringSchema,
+	// Storage sales require a separate release. Price IDs alone never open checkout.
+	FILE_STORAGE_PURCHASES_ENABLED: optionalNonEmptyStringSchema,
+	// Optional recurring storage, purchased separately by each workspace.
+	STRIPE_FILE_STORAGE_PRICE_ID: optionalNonEmptyStringSchema,
+	STRIPE_FILE_STORAGE_YEARLY_PRICE_ID: optionalNonEmptyStringSchema,
 	// Stripe Billing Portal configuration (`bpc_...`) used for Manage
 	// subscription and the prorated plan-change flow. Unset → Stripe account
 	// default configuration.

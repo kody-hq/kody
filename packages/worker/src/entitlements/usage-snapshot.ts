@@ -172,7 +172,7 @@ export async function readEntitlementUsageSnapshot(input: {
 				: visibility.whatCounts
 		return {
 			resource,
-			label: entitlementResourceLabels[resource],
+			label: visibility.label ?? entitlementResourceLabels[resource],
 			group: visibility.group,
 			kind: visibility.kind,
 			whatCounts,

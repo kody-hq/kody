@@ -8,10 +8,18 @@ import type { StripeSubscription } from './stripe-client.ts'
 
 export type BillingEnv = {
 	STRIPE_SECRET_KEY?: string
+	STRIPE_WEBHOOK_SECRET?: string
+	FILE_STORAGE_PURCHASES_ENABLED?: string
 	STRIPE_PRO_PRICE_ID?: string
 	STRIPE_PRO_YEARLY_PRICE_ID?: string
+	STRIPE_FILE_STORAGE_PRICE_ID?: string
+	STRIPE_FILE_STORAGE_YEARLY_PRICE_ID?: string
 	STRIPE_BILLING_PORTAL_CONFIGURATION_ID?: string
 }
+
+// Plan and credit tools recognize kody_ metadata even without price data.
+// Keep Files separate so a plan change never includes a storage subscription.
+export const storageOrgKey = 'kody.files.org_id'
 
 export type BillingInterval = 'month' | 'year'
 /** The only self-serve paid plan: Pro ($12) with the prepaid credit wallet. */
@@ -206,6 +214,33 @@ export function isBillingConfigured(env: BillingEnv) {
  */
 export function getBillingPortalConfigurationId(env: BillingEnv) {
 	return env.STRIPE_BILLING_PORTAL_CONFIGURATION_ID?.trim() || null
+}
+
+// Prices may be present to service existing storage subscriptions. Only an
+// explicit opt-in opens new sales, independently of plans and prepaid usage.
+export function fileStorageSalePrice(
+	env: BillingEnv,
+	interval: BillingInterval,
+) {
+	if (
+		env.FILE_STORAGE_PURCHASES_ENABLED !== 'true' ||
+		!env.STRIPE_WEBHOOK_SECRET?.trim() ||
+		!isBillingConfigured(env)
+	)
+		return null
+	const month = env.STRIPE_FILE_STORAGE_PRICE_ID?.trim()
+	const year = env.STRIPE_FILE_STORAGE_YEARLY_PRICE_ID?.trim()
+	const id = interval === 'month' ? month : year
+	if (
+		!id ||
+		month === year ||
+		[
+			...getMatchingPriceIdsForPlan(env, 'pro'),
+			...getMatchingPriceIdsForPlan(env, 'standard'),
+		].includes(id)
+	)
+		return null
+	return id
 }
 
 export function getProPriceId(env: BillingEnv) {

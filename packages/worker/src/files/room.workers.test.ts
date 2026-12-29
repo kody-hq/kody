@@ -23,7 +23,7 @@ import { fileObjectReader, storageEndpoint } from './object-storage.ts'
 import { fileBlobKey } from './object-keys.ts'
 import * as Y from 'yjs'
 import { fileRoomRpc } from './room-client.ts'
-import { liveRoomTiming, type FileRoom } from './room.ts'
+import { FileRoom, liveRoomTiming } from './room.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -102,6 +102,43 @@ async function fixture(initial?: {
 		store,
 	}
 }
+
+test('a metered room opens with native state and counts the ticket and alarm once', async () => {
+	const { stub, ownerId, fileId } = await fixture()
+	await runInDurableObject(stub, async (_, ctx) => {
+		const points: Array<AnalyticsEngineDataPoint> = []
+		const room = new FileRoom(ctx, {
+			...env,
+			SENTRY_ENVIRONMENT: 'production',
+			USAGE_EVENTS: {
+				writeDataPoint(point) {
+					if (point) points.push(point)
+				},
+			},
+		})
+		const ticket = await room.issueAudienceTicket({
+			ownerId,
+			fileId,
+			sessionId: crypto.randomUUID(),
+			access: { kind: 'invite', orgSlug: 'team', tokenHash: 'test' },
+		})
+		expect(await ctx.storage.get('ticket:' + ticket)).toBeDefined()
+		expect(await ctx.storage.getAlarm()).not.toBeNull()
+		await vi.waitFor(() => {
+			const writes = points.filter((point) =>
+				point.blobs?.includes('durable_object_rows_written'),
+			)
+			for (const point of writes) {
+				expect(point.blobs).toEqual(
+					expect.arrayContaining([ownerId, 'FileRoom']),
+				)
+			}
+			expect(
+				writes.reduce((total, point) => total + (point.doubles?.[2] ?? 0), 0),
+			).toBe(2)
+		})
+	})
+})
 
 test('an idle room drains a full outbox page and schedules the remaining notification', async () => {
 	const f = await fixture()
@@ -960,11 +997,32 @@ test('external revisions retain their provider through default changes, range re
 		vi.unstubAllGlobals()
 	}
 	expect(() => storageEndpoint('https://example.com')).toThrow(
-		'R2 or Amazon S3',
+		'Cloudflare R2, Amazon S3',
 	)
 	expect(() =>
 		storageEndpoint('https://' + new URL(endpoint).host + '/other'),
 	).toThrow()
+})
+
+test('bucket credentials are limited to provider endpoints', () => {
+	for (const host of [
+		's3.us-west-004.backblazeb2.com',
+		's3.eu-central-003.backblazeb2.com',
+		'nyc3.digitaloceanspaces.com',
+		's3.us-east-1.amazonaws.com',
+	])
+		expect(storageEndpoint('https://' + host).host).toBe(host)
+	for (const endpoint of [
+		'https://mybucket.nyc3.digitaloceanspaces.com',
+		'https://nyc3.cdn.digitaloceanspaces.com',
+		'https://nyc3.digitaloceanspaces.com.example.com',
+		'http://s3.us-west-004.backblazeb2.com',
+		'https://s3.us-west-004.backblazeb2.com/bucket',
+		'https://s3.us-west-004.backblazeb2.com:8888',
+		'https://example.backblazeb2.com',
+		'https://s3.us-west-004.backblazeb2.com@other.example',
+	])
+		expect(() => storageEndpoint(endpoint)).toThrow('Use the HTTPS endpoint')
 })
 
 test('binary replacements advance discussion revisions and reject CRDT byte replacement', async () => {

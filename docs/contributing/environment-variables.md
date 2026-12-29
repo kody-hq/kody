@@ -167,6 +167,33 @@ manual `orgs.plan` grants still apply. Details:
   `price_1UKHxaLAQpAnsYszlsVHHXjK`): public committed vars. Only Pro grants the
   credit wallet; never reuse a retired id. Each unset id disables only that
   interval.
+- `FILE_STORAGE_PURCHASES_ENABLED` defaults to off. Only the isolated test
+  environment sets it to `true`. This switch controls new Files checkouts,
+  increases and resuming renewal. It cannot reopen plan or credit purchases.
+  Turning it off keeps existing space, webhook updates, card updates, no-charge
+  reductions and cancellation available. Checkout links already issued can be
+  completed until they expire within an hour. Expire open sessions in Stripe for
+  an immediate stop.
+- `STRIPE_FILE_STORAGE_PRICE_ID`
+  ($10/month) and
+  `STRIPE_FILE_STORAGE_YEARLY_PRICE_ID` ($120/year) are
+  optional prices for 100 GB of extra Files storage. Apply
+  `0574-standalone-file-storage.sql` before deploying workers. Use unique
+  recurring USD prices, each with a fixed per-unit amount, licensed usage, an
+  interval count of one and no quantity transformation. Leave an interval unset
+  to disable new purchases on it. Keep storage out of the portal's plan picker
+  and out of any seat subscription migration. The simulator uses test IDs only.
+  Set the Stripe secret and webhook signing secret. Subscribe to completed and
+  expired Checkout sessions, subscription changes and deletions, paid invoices
+  and payment failures. In Stripe test mode, verify a first purchase from a free
+  workspace, renewals, declined increases, a reduction and cancellation at
+  period end. Check both intervals. Confirm the separate customer has no seat
+  plan and that the workspace's other limits haven't changed. Verify that a
+  storage purchase leaves the prepaid balance and auto-refill settings alone,
+  and that switching plans excludes the dedicated storage customer. Keep sales
+  off until the [usage pricing](./architecture/entitlements.md#file-storage)
+  decision covers Files and the production release is approved. Set the switch
+  and the approved price IDs together.
 - `STRIPE_BILLING_PORTAL_CONFIGURATION_ID`: production `bpc_...` with
   `subscription_update` (`proration_behavior=always_invoice`), cancel at period
   end, and only Pro offered. Unset uses the account default.

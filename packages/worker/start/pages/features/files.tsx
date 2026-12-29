@@ -56,8 +56,8 @@ export function FilesFeature(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 						</p>
 						<p>
 							Rename, move, and trash files and folders, then restore them from
-							the trash. A text file can hold up to 64 KiB and an uploaded file
-							up to 16 MiB.
+							the trash. You can edit text files up to 64 KiB and upload files
+							up to 5 GB to Kody storage.
 						</p>
 					</div>
 					<div>
@@ -100,11 +100,11 @@ export function FilesFeature(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 							Open Markdown, HTML, CSV, JSON, images, audio, and video in the
 							workspace. HTML files preview in a sandbox.
 						</p>
-						<h3>Your storage, if you want it</h3>
+						<h3>Workspace storage</h3>
 						<p>
-							Workspaces with Files include storage. A workspace owner can
-							connect a Cloudflare R2 or Amazon S3 bucket for new revisions
-							instead.
+							See how much space you have left in Files. Owners can free up
+							space, buy extra storage where available, or connect a private
+							S3-compatible bucket.
 						</p>
 					</div>
 				</div>

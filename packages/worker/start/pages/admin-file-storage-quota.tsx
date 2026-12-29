@@ -11,11 +11,13 @@ import {
 	AccountManagementPanel,
 } from './account-management-components.tsx'
 
+import { filePackBytes } from '#universal/file-storage.ts'
+import { formatStorageSize } from './workspace-storage-controls.tsx'
 import { Input } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 
-const bytesPerMiB = 1024 * 1024
+const bytesPerGB = 1_000_000_000
 
 export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 	const client = useQueryClient()
@@ -32,7 +34,7 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 		onSuccess: (result) => {
 			client.setQueryData(queryKey, result)
 			if (quotaInput.current) {
-				quotaInput.current.value = String(result.includedBytes / bytesPerMiB)
+				quotaInput.current.value = String(result.includedBytes / bytesPerGB)
 			}
 			setReason('')
 			void client.invalidateQueries({ queryKey: ['admin-file-storage-quota'] })
@@ -46,6 +48,13 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 			{quota.isPending && <p role="status">Loading quota…</p>}
 			{quota.isError && (
 				<p role="alert">Could not load the file storage quota.</p>
+			)}
+			{orgId && data && data.packs > 0 && (
+				<p>
+					This workspace pays for{' '}
+					{formatStorageSize(data.packs * filePackBytes)} of extra storage.
+					Overriding the total limit won’t change the bill.
+				</p>
 			)}
 			{data && (
 				<form
@@ -64,10 +73,10 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 						event.preventDefault()
 						const value = new FormData(event.currentTarget).get('quota')
 						if (typeof value !== 'string' || !value) return
-						const bytes = Math.round(Number(value) * bytesPerMiB)
+						const bytes = Math.round(Number(value) * bytesPerGB)
 						if (Number(value) > 0 && bytes === 0) {
 							quotaInput.current?.setCustomValidity(
-								`Enter zero or at least ${1 / bytesPerMiB} MiB (1 byte).`,
+								'Enter zero or at least 0.000000001 GB (1 byte).',
 							)
 							quotaInput.current?.reportValidity()
 							return
@@ -76,7 +85,7 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 					}}
 				>
 					<label css={fieldCss}>
-						<span css={fieldLabelCss}>Included storage (MiB)</span>
+						<span css={fieldLabelCss}>Storage limit (GB)</span>
 						<Input
 							ref={quotaInput}
 							key={data.includedBytes}
@@ -84,10 +93,10 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 							name="quota"
 							type="number"
 							min="0"
-							max={Number.MAX_SAFE_INTEGER / bytesPerMiB}
+							max={Number.MAX_SAFE_INTEGER / bytesPerGB}
 							step="any"
 							required
-							defaultValue={data.includedBytes / bytesPerMiB}
+							defaultValue={data.includedBytes / bytesPerGB}
 						/>
 					</label>
 					<label css={fieldCss}>
@@ -112,11 +121,12 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 							variant="secondary"
 							size="sm"
 							type="button"
-
 							disabled={save.isPending || !reason.trim()}
 							onClick={() => save.mutate(null)}
 						>
-							Use default ({data.defaultBytes / bytesPerMiB} MiB)
+							{data.packs
+								? `Use default + extra storage (${formatStorageSize(data.defaultBytes ? data.defaultBytes + data.packs * filePackBytes : 0)})`
+								: `Use default (${formatStorageSize(data.defaultBytes)})`}
 						</Button>
 					)}
 					{save.isSuccess && <span role="status">Quota saved.</span>}

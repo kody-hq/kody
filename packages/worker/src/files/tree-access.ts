@@ -7,6 +7,8 @@ import {
 } from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 
+export type FileTreeEntry = Pick<FileMetadata, 'id' | 'parentId' | 'accessMode'>
+
 /** Tree walk result: grant, missing file/parent, or the authorizer's denial. */
 export type FileTreeDecision =
 	| { allowed: true }
@@ -20,11 +22,11 @@ export type FileTreeDecision =
  */
 export function fileTreeAccess(
 	access: EffectivePermissions,
-	files: ReadonlyMap<string, FileMetadata>,
+	files: ReadonlyMap<string, FileTreeEntry>,
 	permission: OrgPermission,
 	id: string,
 ): FileTreeDecision {
-	const chain: Array<FileMetadata> = [],
+	const chain: Array<FileTreeEntry> = [],
 		seen = new Set<string>()
 	let cursor: string | undefined = id
 	while (cursor) {
@@ -51,12 +53,12 @@ export function fileTreeAccess(
 
 function checkChain(
 	access: EffectivePermissions,
-	chain: ReadonlyArray<FileMetadata>,
+	chain: ReadonlyArray<FileTreeEntry>,
 	permission: OrgPermission,
 	{ profileOnly = false } = {},
 ): FileTreeDecision {
 	const check = profileOnly ? checkProfileChain : checkPermission
-	const resource = (file: FileMetadata) => ({
+	const resource = (file: FileTreeEntry) => ({
 		type: 'file' as const,
 		id: file.id,
 		orgId: access.orgId,
@@ -90,7 +92,7 @@ function checkChain(
 /** Boolean wrapper over {@link fileTreeAccess}; missing and denial both return false. */
 export function fileTreePermission(
 	access: EffectivePermissions,
-	files: ReadonlyMap<string, FileMetadata>,
+	files: ReadonlyMap<string, FileTreeEntry>,
 	permission: OrgPermission,
 	id: string,
 ) {

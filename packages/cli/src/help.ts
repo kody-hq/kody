@@ -575,16 +575,13 @@ ${orgBlock}
              sign-in, and your token never goes to the app's hosted URL.
 
   kody billing checkout-link
-             Print a kody.codes link that starts Pro checkout for an org
-             (\`billingCheckoutLink\`). Whoever opens it signs in, needs to
-             be an owner or billing admin, and pays on Stripe. Prints the
-             reason and exits 1 when checkout does not apply. Start checkout
-             from the organization billing page to enter a promo code.
+             Pro checkout is closed. When a purchase is unavailable,
+             this command prints the reason and exits 1. For extra file
+             space, owners can check Storage settings in Files.
 
   kody billing manage-link
-             Print the link to an org's billing page (\`billingManageLink\`),
-             where a person changes or cancels a paid plan or switches from
-             an older plan to current Pro. No checkout, no promo.
+             Print a link to the workspace billing page to manage an
+             existing subscription. Only an owner can change file storage.
 
 Environment:
   KODY_MCP_URL        Override the default MCP URL (${defaultMcpUrl})

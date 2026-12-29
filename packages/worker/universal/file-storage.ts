@@ -1,7 +1,15 @@
 import { z } from 'zod'
 
+export const filePackBytes = 100_000_000_000
+export const filePackPriceCents = { month: 1000, year: 12000 } as const
+export const maxFilePacks = 100
+export const filePackQuantitySchema = z.number().int().min(0).max(maxFilePacks)
+
 export const fileStorageQuotaError =
 	'This workspace has reached its included file storage limit.'
+// A single upload can exceed the remaining space before the meter is full.
+export const fileStorageQuotaNotice =
+	'There isn’t enough space to save this file.'
 export const fileStorageUsageSchema = z.object({
 	includedBytes: z.number().int().nonnegative(),
 	usedBytes: z.number().int().nonnegative().nullable(),
@@ -51,6 +59,7 @@ export type FileStorageMigrationStatus = z.infer<
 	typeof fileStorageMigrationStatusSchema
 >
 export const fileStorageStatusSchema = z.object({
+	automaticCleanup: z.boolean().default(false),
 	active: fileStorageConfigSchema.nullable(),
 	providers: z.array(fileStorageConfigSchema),
 	includedStorage: fileStorageIncludedSummarySchema,

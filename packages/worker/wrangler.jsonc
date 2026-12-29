@@ -827,7 +827,7 @@
 				"CAPABILITY_PROXY_CPU_BUDGET_MODE": "shadow",
 				"STATUS_MANUAL_INCIDENT_ORIGIN": "https://status.kody.build",
 				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
-				"FILES_INCLUDED_BYTES": "67108864",
+				"FILES_INCLUDED_BYTES": "10000000000",
 				// JSON number on purpose: buildSentryOptions reads the raw
 				// runtime env and only honors a number here (string secrets
 				// are ignored). 0 disables Sentry SDK trace sampling because
@@ -1439,7 +1439,7 @@
 			"vars": {
 				"SENTRY_ENVIRONMENT": "preview",
 				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
-				"FILES_INCLUDED_BYTES": "67108864",
+				"FILES_INCLUDED_BYTES": "10000000000",
 				"ARTIFACTS_NAMESPACE": "preview",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",
 				"DR_EXPORT_ENABLED": "",
@@ -1804,6 +1804,9 @@
 				"STRIPE_SECRET_KEY": "sk_test_local",
 				"STRIPE_PRO_PRICE_ID": "price_pro",
 				"STRIPE_PRO_YEARLY_PRICE_ID": "price_pro_yearly",
+				"FILE_STORAGE_PURCHASES_ENABLED": "true",
+				"STRIPE_FILE_STORAGE_PRICE_ID": "price_file_storage",
+				"STRIPE_FILE_STORAGE_YEARLY_PRICE_ID": "price_file_storage_yearly",
 				"STRIPE_API_BASE_URL": "https://stripe.mock",
 				"DR_EXPORT_ENABLED": "",
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "",

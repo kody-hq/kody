@@ -91,7 +91,14 @@ function file(n: number, change: Record<string, unknown> = {}) {
 }
 const storage = { includedBytes: 1024, usedBytes: 10, external: false }
 function listed(files: Array<ReturnType<typeof file>>) {
-	return { files, can_create: true, writes_enabled: true, storage }
+	return {
+		files,
+		context: [],
+		nextCursor: null,
+		can_create: true,
+		writes_enabled: true,
+		storage,
+	}
 }
 const opened = (n: number) => ({
 	file: { ...file(n), content: 'Opened text', access: undefined },
@@ -149,10 +156,12 @@ test('without a known list the answer is the one sent before this change', async
 	const page = await load({
 		data: { orgSlug: 'acme', fileId: id(1), includeTrash: true },
 	})
-	const { listVersion, listOmitted, ...sentBefore } = page
+	const { batchVersion, listVersion, listOmitted, ...sentBefore } = page
+	expect(batchVersion).toBe(listVersion)
 	expect(listVersion).toMatch(/^[0-9a-f]{64}$/)
 	expect(listOmitted).toBe(false)
 	expect(sentBefore).toEqual({
+		nextCursor: null,
 		enabled: true,
 		can_create: true,
 		writes_enabled: true,
@@ -174,7 +183,10 @@ test('without a known list the answer is the one sent before this change', async
 		orgSlug: 'acme',
 		head: fileDocumentHead('Note 1.md', 'Files'),
 	})
-	expect(state.list).toHaveBeenCalledWith({ include_trash: true })
+	expect(state.list).toHaveBeenCalledWith({
+		include_trash: true,
+		focus_id: id(1),
+	})
 })
 
 test.each([

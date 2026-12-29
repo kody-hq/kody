@@ -1,6 +1,9 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { fileRoomRpc } from '#worker/files/room-client.ts'
-import { normalizeFileStorageQuota } from '#worker/files/quota.ts'
+import {
+	fileStorageQuotaSql,
+	normalizeFileStorageQuota,
+} from '#worker/files/quota.ts'
 import {
 	filesTransferFenceSeconds,
 	type FilesTransferFence,
@@ -256,11 +259,7 @@ export function filesTransferApply(input: {
 					.prepare(`INSERT INTO file_transfer_attempts (id, source_org_id, target_org_id, state)
 					VALUES (?1, ?2, ?3, CASE WHEN
 						EXISTS(SELECT 1 FROM file_transfer_attempts WHERE id=?1 AND source_org_id=?2 AND target_org_id=?3 AND state='staging' AND expires_at > unixepoch())
-						AND COALESCE(
-							(SELECT included_bytes FROM file_storage_quota_overrides WHERE org_id=?3),
-							(SELECT included_bytes FROM file_storage_default_quota WHERE id=1),
-							?4
-						)=?5
+						AND (SELECT includedBytes FROM (${fileStorageQuotaSql('?3', '?4')}))=?5
 						AND NOT EXISTS(
 							SELECT 1 FROM grants g
 							WHERE g.org_id=?2 AND g.resource_type='file' AND g.deleted_at IS NULL

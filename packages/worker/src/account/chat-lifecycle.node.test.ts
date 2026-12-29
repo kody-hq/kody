@@ -195,6 +195,7 @@ test('R2 export scans bounded room pages and reads published chunks from Kody st
 		FILE_STORE: createStubNamespace({
 			objectProvider,
 			inventory: async () => [],
+			exportCounts: async () => ({ files: 0, objects: 0 }),
 			exportMetadata: async () => ({ files: [] }),
 		}),
 	} as unknown as Env

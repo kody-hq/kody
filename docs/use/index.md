@@ -19,6 +19,8 @@ redirects to your account after sign-in. A team workspace uses
 [Organizations](../guides/organizations.md#link-to-your-own-pages-with-me) for
 links to grants, integrations, and
 [managing an existing subscription](../guides/organizations.md#existing-subscriptions).
+For the separate Files allowance, see
+[Storage and uploads](../guides/files.md#storage-and-uploads).
 
 ## Field reference
 

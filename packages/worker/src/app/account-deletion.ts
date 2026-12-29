@@ -36,7 +36,14 @@ import {
 	type StripeSubscription,
 } from '#worker/billing/stripe-client.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
-import { isKodySubscription } from '#worker/billing/billing-config.ts'
+import {
+	isKodySubscription,
+	storageOrgKey,
+} from '#worker/billing/billing-config.ts'
+import {
+	storageForDeletion,
+	type StorageBilling,
+} from '#worker/billing/file-storage-plan.ts'
 import {
 	computeMaxRefundMinor,
 	computeProratedRefundMinor,
@@ -900,6 +907,7 @@ async function appendEarlierAccountDeletionRefunds(input: {
 async function cancelActiveStripeSubscriptions(input: {
 	env: Env
 	customerId: string
+	storage?: StorageBilling
 	email: string | null
 }): Promise<{ canceled: number; refunds: Array<AccountDeletionStripeRefund> }> {
 	let subscriptions: Array<StripeSubscription>
@@ -912,11 +920,22 @@ async function cancelActiveStripeSubscriptions(input: {
 	}
 	// Shared Stripe account: only cancel Kody subscriptions. Never touch
 	// other products on the same customer (for example GratiText Premium).
-	const billable = subscriptions.filter(
-		(subscription) =>
-			isStripeSubscriptionBillable(subscription) &&
-			isKodySubscription(input.env, subscription),
-	)
+	const billableHere = (subscription: StripeSubscription) => {
+		if (!isStripeSubscriptionBillable(subscription)) return false
+		if (!input.storage) return isKodySubscription(input.env, subscription)
+		// A dedicated storage customer must have only the subscription linked
+		// to this workspace. Never cancel or delete an unrecognized customer.
+		if (
+			subscription.id !== input.storage.subscription_id ||
+			subscription.customer !== input.customerId ||
+			subscription.metadata?.[storageOrgKey] !== input.storage.org_id
+		)
+			throw new AccountDeletionBillingError([
+				'Stripe could not confirm the storage subscription for this workspace.',
+			])
+		return true
+	}
+	const billable = subscriptions.filter(billableHere)
 	const refunds: Array<AccountDeletionStripeRefund> = []
 
 	const nowSeconds = Math.floor(Date.now() / 1000)
@@ -967,11 +986,7 @@ async function cancelActiveStripeSubscriptions(input: {
 		try {
 			stillBillable = (
 				await listSubscriptions(input.env, input.customerId)
-			).filter(
-				(subscription) =>
-					isStripeSubscriptionBillable(subscription) &&
-					isKodySubscription(input.env, subscription),
-			)
+			).filter(billableHere)
 		} catch (error) {
 			throw new AccountDeletionBillingError([
 				...failures,
@@ -1100,13 +1115,17 @@ async function purgeFileAndChatStores(input: {
 	const { env, ownerId, result } = input
 	if (env.FILE_STORE) {
 		try {
-			await withDeadline(
-				{
-					label: 'file_store.purge',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() => fileStoreRpc(env, ownerId).purge(ownerId),
-			)
+			const store = fileStoreRpc(env, ownerId)
+			for (;;) {
+				const page = await withDeadline(
+					{
+						label: 'file_store.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => store.purge(ownerId, true),
+				)
+				if (page.purged) break
+			}
 			result.clearedDurableObjects.fileStores = 1
 		} catch (error) {
 			result.warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
@@ -2060,31 +2079,45 @@ export async function deleteUserAccount(input: {
 	// destructive: if Stripe cannot refund unused time or confirm every
 	// subscription is canceled the account (and its portal access) must survive
 	// so the customer is not billed for an account that no longer exists.
-	if (inventory.stripeCustomerId) {
-		try {
+	const billingCustomers = new Map<string, StorageBilling | undefined>()
+	try {
+		const storage = await storageForDeletion(input.env, input.mcpUserId)
+		if (storage?.customer_id) {
+			if (storage.customer_id === inventory.stripeCustomerId)
+				throw new Error(
+					'Storage and account billing customers must be separate.',
+				)
+			billingCustomers.set(storage.customer_id, storage)
+		}
+		if (inventory.stripeCustomerId)
+			billingCustomers.set(inventory.stripeCustomerId, undefined)
+		for (const [customerId, storage] of billingCustomers) {
 			const billing = await cancelActiveStripeSubscriptions({
 				env: input.env,
-				customerId: inventory.stripeCustomerId,
+				customerId,
+				storage,
 				email: inventory.email,
 			})
-			result.stripeRefunds = billing.refunds
-		} catch (error) {
-			if (error instanceof AccountDeletionBillingError) {
-				console.error('account_deletion_billing_cancel_failed', {
-					userId: input.mcpUserId,
-					billingErrors: error.billingErrors,
-				})
-				if (marked.created) {
-					await abortAccountDeleting({
-						db: input.env.APP_DB,
-						dbUserId: input.dbUserId,
-						env: input.env,
-						expectedDeletingAt: marked.deletingAt,
-					})
-				}
-			}
-			throw error
+			result.stripeRefunds.push(...billing.refunds)
 		}
+	} catch (cause) {
+		const error =
+			cause instanceof AccountDeletionBillingError
+				? cause
+				: new AccountDeletionBillingError([getErrorMessage(cause)])
+		console.error('account_deletion_billing_cancel_failed', {
+			userId: input.mcpUserId,
+			billingErrors: error.billingErrors,
+		})
+		if (marked.created) {
+			await abortAccountDeleting({
+				db: input.env.APP_DB,
+				dbUserId: input.dbUserId,
+				env: input.env,
+				expectedDeletingAt: marked.deletingAt,
+			})
+		}
+		throw error
 	}
 
 	// Stop running package workflows before purging the storage their steps
@@ -2371,10 +2404,10 @@ export async function deleteUserAccount(input: {
 		throw new AccountDeletionCleanupError(warnings, result)
 	}
 
-	if (inventory.stripeCustomerId) {
+	for (const customerId of billingCustomers.keys()) {
 		await deleteStripeCustomer({
 			env: input.env,
-			customerId: inventory.stripeCustomerId,
+			customerId,
 			userId: input.mcpUserId,
 			warnings,
 		})

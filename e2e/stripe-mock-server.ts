@@ -7,7 +7,13 @@ export async function startStripeMock() {
 	const token = `sk_test_e2e_${randomUUID()}`
 	const sessions = new Map<
 		string,
-		{ form: URLSearchParams; paid: boolean; customer: string }
+		{
+			form: URLSearchParams
+			paid: boolean
+			customer: string
+			expired?: boolean
+			paidAt?: number
+		}
 	>()
 	const portals = new Map<string, string>()
 	// Plan-transfer state. Customers named `cus_e2e_pro_<interval>_*` start
@@ -27,6 +33,48 @@ export async function startStripeMock() {
 		[...form]
 			.filter(([key]) => /^lines\[\d+\]\[amount\]$/.test(key))
 			.reduce((sum, [, value]) => sum + Number(value), 0)
+	const storageQuantities = new Map<string, number>()
+	const endingStorage = new Set<string>()
+	const declinedStoragePayments = new Set<string>()
+	const storagePrice = (interval: 'month' | 'year') => ({
+		id:
+			interval === 'month' ? 'price_file_storage' : 'price_file_storage_yearly',
+		active: true,
+		currency: 'usd',
+		billing_scheme: 'per_unit',
+		unit_amount: interval === 'month' ? 1000 : 12000,
+		recurring: { interval, interval_count: 1, usage_type: 'licensed' },
+	})
+	const storageSubscription = (id: string | undefined | null) => {
+		if (!id?.startsWith('sub_cs_')) return null
+		const session = sessions.get(id.slice(4))
+		if (!session?.paid || !session.paidAt) return null
+		const form = session.form
+		const org = form.get('subscription_data[metadata][kody.files.org_id]')
+		if (!org) return null
+		const priceId = form.get('line_items[0][price]')
+		const price = storagePrice(priceId?.endsWith('_yearly') ? 'year' : 'month')
+		if (price.id !== priceId) return null
+		const quantity =
+			storageQuantities.get(id) ?? Number(form.get('line_items[0][quantity]'))
+		return {
+			id,
+			customer: session.customer,
+			status: canceled.has(id) ? 'canceled' : 'active',
+			metadata: { 'kody.files.org_id': org },
+			latest_invoice: { status: 'paid' },
+			currency: 'usd',
+			collection_method: 'charge_automatically',
+			cancel_at_period_end: endingStorage.has(id),
+			cancel_at: null,
+			current_period_end:
+				session.paidAt + (price.recurring.interval === 'year' ? 365 : 30) * day,
+			items: {
+				has_more: false,
+				data: [{ id: 'si_storage_' + id, price, quantity }],
+			},
+		}
+	}
 	const seededPlan = (customer: string | null) => {
 		const match = /^cus_e2e_pro_(month|year)_/.exec(customer ?? '')
 		if (!match) return null
@@ -40,6 +88,8 @@ export async function startStripeMock() {
 				id,
 				customer,
 				status: canceled.has(id) ? 'canceled' : 'active',
+				collection_method: 'charge_automatically',
+				cancel_at_period_end: false,
 				cancel_at: null,
 				current_period_end: end,
 				currency: 'usd',
@@ -100,8 +150,12 @@ export async function startStripeMock() {
 				const id = url.pathname.slice('/checkout/'.length)
 				const session = sessions.get(id)
 				if (!session) return json({ error: { code: 'resource_missing' } }, 404)
+				if (session.expired) return html('<h1>Checkout expired</h1>')
+				if (url.searchParams.has('cancel'))
+					return go(session.form.get('cancel_url')!)
 				if (request.method === 'POST') {
 					session.paid = true
+					session.paidAt ??= Math.floor(Date.now() / 1000)
 					return go(
 						session.form
 							.get('success_url')!
@@ -111,7 +165,7 @@ export async function startStripeMock() {
 				}
 				const promotionCode = session.form.get('discounts[0][promotion_code]')
 				return html(
-					`<h1>Test checkout</h1>${promotionCode ? `<p>Discount: ${promotionCode}</p>` : '<p>No discount</p>'}<form method="post"><button>Complete test payment</button></form>`,
+					`<h1>Test checkout</h1>${promotionCode ? `<p>Discount: ${promotionCode}</p>` : '<p>No discount</p>'}<form method="post"><button>Complete test payment</button></form><a href="?cancel">Cancel payment</a>`,
 				)
 			}
 			if (url.pathname.startsWith('/portal/')) {
@@ -154,7 +208,18 @@ export async function startStripeMock() {
 					paid: false,
 					customer: form.get('customer') ?? `cus_${randomUUID()}`,
 				})
-				return json({ id, url: `${origin}/checkout/${id}` })
+				return remember({ id, url: `${origin}/checkout/${id}` })
+			}
+			const expire = /^\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(
+				url.pathname,
+			)
+			if (request.method === 'POST' && expire) {
+				const id = expire[1]!
+				const session = sessions.get(id)
+				if (!session || session.paid || session.expired)
+					return json({ error: { message: 'Checkout closed' } }, 400)
+				session.expired = true
+				return json({ id, status: 'expired' })
 			}
 			if (
 				request.method === 'GET' &&
@@ -174,7 +239,15 @@ export async function startStripeMock() {
 					client_reference_id: session.form.get('client_reference_id'),
 					metadata,
 					mode: session.form.get('mode'),
-					status: session.paid ? 'complete' : 'open',
+					status: session.expired
+						? 'expired'
+						: session.paid
+							? 'complete'
+							: 'open',
+					subscription:
+						session.paid && session.form.get('mode') === 'subscription'
+							? 'sub_' + id
+							: null,
 					payment_status: session.paid ? 'paid' : 'unpaid',
 					currency: 'usd',
 					amount_total: Number(
@@ -238,31 +311,131 @@ export async function startStripeMock() {
 									session.paid &&
 									session.form.get('mode') === 'subscription',
 							)
-							.map(([id, session]) => ({
-								id: `sub_${id}`,
-								status: 'active',
-								cancel_at: null,
-								currency: 'usd',
-								current_period_end: Math.floor(Date.now() / 1000) + 30 * 86400,
-								items: {
-									data: [
-										{
-											id: `si_${id}`,
-											quantity: Number(
-												session.form.get('line_items[0][quantity]') ?? 1,
-											),
-											price: { id: session.form.get('line_items[0][price]') },
+							.map(
+								([id, session]) =>
+									storageSubscription('sub_' + id) ?? {
+										id: `sub_${id}`,
+										status: 'active',
+										cancel_at: null,
+										currency: 'usd',
+										current_period_end:
+											Math.floor(Date.now() / 1000) + 30 * 86400,
+										items: {
+											data: [
+												{
+													id: `si_${id}`,
+													quantity: Number(
+														session.form.get('line_items[0][quantity]') ?? 1,
+													),
+													price: {
+														id: session.form.get('line_items[0][price]'),
+													},
+												},
+											],
 										},
-									],
-								},
-							})),
+									},
+							),
 					],
 				})
 			}
 			const subscriptionPath = /^\/v1\/subscriptions\/([^/]+)$/.exec(
 				url.pathname,
 			)
+			if (
+				request.method === 'GET' &&
+				url.pathname.startsWith('/v1/prices/price_file_storage')
+			) {
+				return json(
+					storagePrice(url.pathname.endsWith('_yearly') ? 'year' : 'month'),
+				)
+			}
+			if (subscriptionPath && request.method === 'GET') {
+				const current = storageSubscription(subscriptionPath[1])
+				return current
+					? json(current)
+					: json({ error: { code: 'resource_missing' } }, 404)
+			}
+			const preview = url.pathname === '/v1/invoices/create_preview'
+			if (request.method === 'POST' && (preview || subscriptionPath)) {
+				const sub = storageSubscription(
+					preview ? form.get('subscription') : subscriptionPath?.[1],
+				)
+				if (!sub) return json({ error: { code: 'resource_missing' } }, 404)
+				if (!preview && form.has('cancel_at_period_end')) {
+					if (form.get('cancel_at_period_end') === 'true')
+						endingStorage.add(sub.id)
+					else endingStorage.delete(sub.id)
+					return remember(storageSubscription(sub.id))
+				}
+				const { price, quantity: current } = sub.items.data[0]!
+				const field = (key: string) =>
+					form.get(preview ? 'subscription_details[' + key + ']' : key)
+				const item = (key: string) =>
+					form.get(
+						(preview ? 'subscription_details[items]' : 'items') +
+							'[0][' +
+							key +
+							']',
+					)
+				const quantity = Number(item('quantity'))
+				if (
+					item('id') !== 'si_storage_' + sub.id ||
+					!Number.isSafeInteger(quantity) ||
+					quantity < 1 ||
+					!field('proration_date') ||
+					field('proration_behavior') !== 'always_invoice'
+				)
+					return json({ error: { message: 'Invalid storage change' } }, 400)
+				if (preview) {
+					const total = Math.round(
+						(price.unit_amount * (quantity - current) * 2) / 3,
+					)
+					return json({
+						currency: 'usd',
+						total,
+						amount_due: Math.max(total, 0),
+						lines: {
+							has_more: false,
+							data: [
+								{
+									parent: { subscription_item_details: { proration: true } },
+									pricing: { price_details: { price: price.id } },
+								},
+							],
+						},
+					})
+				}
+				if (
+					!idempotencyKey ||
+					form.get('payment_behavior') !== 'error_if_incomplete'
+				)
+					return json({ error: { message: 'Unexpected payment options' } }, 400)
+				if (
+					price.recurring.interval === 'year' &&
+					quantity > current &&
+					!declinedStoragePayments.has(sub.id)
+				) {
+					declinedStoragePayments.add(sub.id)
+					return json(
+						{
+							error: {
+								type: 'card_error',
+								code: 'card_declined',
+								message: 'Your card was declined.',
+							},
+						},
+						402,
+					)
+				}
+				storageQuantities.set(sub.id, quantity)
+				return remember(storageSubscription(sub.id))
+			}
 			if (request.method === 'DELETE' && subscriptionPath) {
+				const storage = storageSubscription(subscriptionPath[1])
+				if (storage) {
+					canceled.add(storage.id)
+					return json({ id: storage.id, status: 'canceled' })
+				}
 				const seeded = seededPlanForSubscription(subscriptionPath[1]!)
 				if (!seeded) return json({ error: { code: 'resource_missing' } }, 404)
 				canceled.add(seeded.subscription.id)

@@ -13,13 +13,15 @@ import { Tooltip } from '../components/tooltip.tsx'
 
 const storageTooltipId = 'workspace-storage-usage-tooltip'
 
-export function formatStorageMebibytes(bytes: number) {
-	const mebibytes = bytes / (1024 * 1024)
-	return mebibytes > 0 && mebibytes < 0.01
-		? '<0.01'
-		: new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(
-				mebibytes,
-			)
+const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+export function formatStorageSize(bytes: number) {
+	let value = bytes
+	let unit = 0
+	while (value >= 1000 && unit < units.length - 1) {
+		value /= 1000
+		unit++
+	}
+	return `${value.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${units[unit]}`
 }
 
 /** From here on the meter warns before uploads start to fail. */
@@ -41,7 +43,7 @@ export function describeStorageUsage({
 	const summary =
 		usedBytes === null
 			? 'Storage usage is unavailable'
-			: `${formatStorageMebibytes(usedBytes)} MiB of ${formatStorageMebibytes(includedBytes)} MiB included storage used`
+			: `${formatStorageSize(usedBytes)} of ${formatStorageSize(includedBytes)} used`
 	const fraction =
 		usedBytes === null || includedBytes <= 0
 			? 0
@@ -85,7 +87,7 @@ function keepStorageTooltipOnScreen(event: { currentTarget: HTMLElement }) {
 	)
 }
 
-/** Files toolbar storage: a usage meter plus the bucket settings cog. */
+/** Files toolbar storage: a usage meter and storage settings. */
 export function WorkspaceStorageControls({
 	usage,
 	writesEnabled,

@@ -6,9 +6,11 @@ import type { PageResource } from './page-resources.ts'
 
 export const filesPageResources = [
 	'loadFilesPage',
+	'readFilesBatch',
 ] as const satisfies ReadonlyArray<PageResource>
 export const filesAccessResources = [
 	'loadFilesPage',
+	'readFilesBatch',
 	'readFilePreview',
 ] as const satisfies ReadonlyArray<PageResource>
 

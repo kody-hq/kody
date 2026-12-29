@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { fileStorageQuotaError } from '#universal/file-storage.ts'
+import {
+	fileStorageQuotaError,
+	fileStorageQuotaNotice,
+} from '#universal/file-storage.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
@@ -36,10 +39,10 @@ export function WorkspaceFileMessage({
 		>
 			<span css={{ flex: '1 1 16rem', minWidth: 0 }}>
 				{full
-					? `${message} ${
+					? `${fileStorageQuotaNotice} ${
 							onOpenStorage
-								? 'Connect your own bucket in File storage to keep saving.'
-								: 'Ask a workspace admin to connect a storage bucket.'
+								? 'Free up space, then try again.'
+								: 'Ask a workspace owner for more space.'
 						}`
 					: message}
 			</span>
@@ -50,7 +53,7 @@ export function WorkspaceFileMessage({
 					size="sm"
 					onClick={onOpenStorage}
 				>
-					Open File storage
+					Manage storage
 				</Button>
 			)}
 		</Alert>

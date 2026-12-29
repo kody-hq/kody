@@ -45,8 +45,8 @@ test('a full workspace says so and points an owner to File storage', async ({
 		.click()
 	const alert = page.getByRole('alert')
 	await expect(alert).toContainText(
-		'This workspace has reached its included file storage limit. Connect your own bucket in File storage to keep saving.',
+		'There isn’t enough space to save this file. Free up space, then try again.',
 	)
-	await alert.getByRole('button', { name: 'Open File storage' }).click()
+	await alert.getByRole('button', { name: 'Manage storage' }).click()
 	await expect(page.getByRole('dialog', { name: 'File storage' })).toBeVisible()
 })

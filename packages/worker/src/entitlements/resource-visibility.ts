@@ -16,6 +16,8 @@ export type EntitlementResourceGroup =
 export type EntitlementResourceVisibilityKind = 'counter' | 'per_unit_max'
 
 export type EntitlementResourceVisibility = {
+	/** Display name when the unit used in stored limit errors is ambiguous. */
+	label?: string
 	group: EntitlementResourceGroup
 	kind: EntitlementResourceVisibilityKind
 	whatCounts: string
@@ -103,12 +105,13 @@ export const entitlementResourceVisibility: Record<
 		howToReduce: 'Delete secrets you no longer need.',
 	},
 	storage_bytes: {
+		label: 'App and database storage',
 		group: 'storage',
 		kind: 'counter',
 		whatCounts:
-			'Durable payload bytes across D1-backed data plus inventoried package, job, execute, and active repo-session storage buckets. Successful repoPublishSession releases that session’s scratch so it no longer counts; active sessions and package/job storage still do.',
+			'Apps, databases, packages, jobs and active code editing sessions share this space. Files has a separate allowance. Open Files to see how much is left.',
 		howToReduce:
-			'Delete package or job storage you no longer need, discard active repo sessions with repoDiscardSession, or clear package storage from the package page. usageGet / Account → Usage list inventoried bucket kinds when storage is high.',
+			'Remove unused package or job data, or discard editing sessions you no longer need. Buying file storage does not change this limit.',
 	},
 	concurrent_workflows: {
 		group: 'counts',

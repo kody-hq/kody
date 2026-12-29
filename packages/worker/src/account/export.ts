@@ -1228,11 +1228,11 @@ async function collectManifestInventoryCounts(input: {
 								timeoutMs: outboundTimeoutMs.durableObject,
 							},
 							() =>
-								fileStoreRpc(input.env, input.userId).exportMetadata(
+								fileStoreRpc(input.env, input.userId).exportCounts(
 									input.userId,
 								),
 						)
-					).files.length
+					).files
 				: 0,
 		),
 		safeCount('artifact repos', async () =>
@@ -2408,7 +2408,10 @@ export async function readAccountExportSection(input: {
 						timeoutMs: outboundTimeoutMs.durableObject,
 					},
 					() =>
-						fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId),
+						fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId, {
+							after: input.startAfter ?? '',
+							limit: pageSize + 1,
+						}),
 				)
 			: null
 		const files = (metadata?.files ?? []).map((file) => {

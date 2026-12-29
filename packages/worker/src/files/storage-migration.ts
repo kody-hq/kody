@@ -1,4 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256HexOfStream } from '#worker/dr/sha256.ts'
+import { uploadPartBytes } from '#universal/file-uploads.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	outboundTimeoutMs,
@@ -200,6 +202,28 @@ export class FileStorageMigration {
 				},
 				() => source.get(key),
 			)
+			if (size > uploadPartBytes && hash) {
+				if (!object || object.size !== size)
+					throw new VerificationError(
+						'The included object is missing or failed verification.',
+					)
+				await this.storage.put(stageKey, {
+					...staged,
+					settlesAt: Date.now() + copyGraceMs,
+				})
+				await target.put(key, object.body, {
+					httpMetadata: object.httpMetadata,
+					sha256: hash,
+				})
+				const copy = await target.get(key)
+				if (
+					!copy ||
+					copy.size !== size ||
+					(await sha256HexOfStream(copy.body)) !== hash
+				)
+					throw new VerificationError('The copied object failed verification.')
+				continue
+			}
 			const bytes = await verifyObject(
 				object,
 				size,

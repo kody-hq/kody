@@ -203,6 +203,18 @@ test('usageGet reports legacy Standard ceilings for grandfathered accounts', asy
 	expect(resource('execute_unique_workers_per_day')?.week).toBeUndefined()
 })
 
+test('Free app data and file space have separate limits', async () => {
+	const { resource } = await readUsage({ plan: 'free' })
+	expect(resource('storage_bytes')).toMatchObject({
+		label: 'App and database storage',
+		limit: 100 * 1024 ** 3,
+		whatCounts: expect.stringContaining('Files has a separate allowance.'),
+		howToReduce: expect.stringContaining(
+			'Buying file storage does not change this limit.',
+		),
+	})
+})
+
 test('usageGet lists Free Unique worker-days as informational, never as a warning', async () => {
 	const { result, resource } = await readUsage({
 		plan: 'free',

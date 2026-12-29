@@ -26,7 +26,7 @@ export function FileActionDialog({
 }: {
 	item: FileMetadata
 	collaborationEnabled?: boolean
-	action: 'rename' | 'move' | 'trash'
+	action: 'rename' | 'move' | 'trash' | 'delete'
 	destinations: Array<{ id: string; name: string }>
 	canCreate: boolean
 	busy: boolean
@@ -35,7 +35,7 @@ export function FileActionDialog({
 		name?: string
 		parent_id?: string | null
 		access_preview_token?: string
-	}) => Promise<boolean | undefined>
+	}) => Promise<boolean | string | undefined>
 	onClose: () => void
 }) {
 	const [name, setName] = useState(item.name)
@@ -70,7 +70,9 @@ export function FileActionDialog({
 			? 'Rename'
 			: action === 'move'
 				? 'Move to'
-				: 'Move to trash'
+				: action === 'delete'
+					? 'Delete permanently'
+					: 'Move to trash'
 	return (
 		<Dialog
 			open
@@ -96,7 +98,8 @@ export function FileActionDialog({
 									}
 								: {},
 					)
-					if (ok) onClose()
+					if (typeof ok === 'string') setMessage(ok)
+					else if (ok) onClose()
 					else
 						setMessage(
 							'Could not update this item. Check the workspace message and try again.',
@@ -162,10 +165,12 @@ export function FileActionDialog({
 					</Select>
 				) : (
 					<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
-						{item.mediaType === workspaceDirectoryMediaType ||
-						item.mediaType === workspacePageMediaType
-							? `Move “${item.name}” and everything inside it to trash? You can restore it later.`
-							: `Move “${item.name}” to trash? You can restore it later.`}
+						{action === 'delete'
+							? `Delete “${item.name}” and all its versions for everyone? This can’t be undone.`
+							: item.mediaType === workspaceDirectoryMediaType ||
+								  item.mediaType === workspacePageMediaType
+								? `Move “${item.name}” and everything inside it to trash? You can restore it later.`
+								: `Move “${item.name}” to trash? You can restore it later.`}
 					</p>
 				)}
 				{action === 'move' && collaborationEnabled && (
@@ -230,7 +235,9 @@ export function FileActionDialog({
 									(collaborationEnabled && !movePreview))) ||
 							(action === 'rename' && !name.trim())
 						}
-						variant={action === 'trash' ? 'danger' : 'primary'}
+						variant={
+							action === 'trash' || action === 'delete' ? 'danger' : 'primary'
+						}
 						size="lg"
 					>
 						{action === 'move' ? 'Move' : title}

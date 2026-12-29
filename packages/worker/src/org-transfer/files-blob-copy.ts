@@ -1,4 +1,6 @@
 import { fileBlobKey } from '#worker/files/object-keys.ts'
+import { managedUploadLimit, uploadPartBytes } from '#universal/file-uploads.ts'
+import { sha256HexOfStream } from '#worker/dr/sha256.ts'
 import { fileByteLimit, type FileRevision } from '#universal/files.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -28,7 +30,7 @@ export async function copyManagedFileRevisionObject(input: {
 		bytes === undefined ||
 		!Number.isSafeInteger(bytes) ||
 		bytes < 0 ||
-		bytes > fileByteLimit ||
+		bytes > (collaboration ? fileByteLimit : managedUploadLimit) ||
 		!digest ||
 		!/^[a-f0-9]{64}$/u.test(digest)
 	)
@@ -55,6 +57,18 @@ export async function copyManagedFileRevisionObject(input: {
 					throw new Error(
 						'The destination revision object was not staged by this transfer attempt. Retry after staging cleanup finishes.',
 					)
+				if (bytes > uploadPartBytes) {
+					// R2 verifies the source checksum while writing. A replay verifies
+					// the previously staged destination without buffering it.
+					if (
+						key === targetKey &&
+						(await sha256HexOfStream(object.body)) !== digest
+					)
+						throw new Error(
+							'A transfer revision object has a different digest.',
+						)
+					return { data: object.body, httpMetadata: object.httpMetadata }
+				}
 				const data = await object.arrayBuffer()
 				if (data.byteLength !== bytes || (await sha256Hex(data)) !== digest)
 					throw new Error('A transfer revision object has a different digest.')

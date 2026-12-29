@@ -25,7 +25,8 @@ import {
 	copiedContent,
 } from './public-copy.ts'
 import { fileStoreRpc } from './client.ts'
-import { writeFile } from './service.ts'
+import { copyBinaryRevision, writeFile } from './service.ts'
+import { uploadPartBytes } from '#universal/file-uploads.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -56,8 +57,32 @@ export async function prepareSharedCopy(
 		data.rootId,
 		data.token,
 		data.itemId,
+		'copy',
 	)
 	const visible = new Map(initial.files.map((file) => [file.id, file]))
+	async function linked(id: string) {
+		if (!visible.has(id)) {
+			try {
+				const item = await resolvePublicFileScope(
+					ctx.env,
+					data.orgSlug,
+					data.rootId,
+					data.token,
+					id,
+				)
+				visible.set(id, item.file)
+			} catch (error) {
+				if (
+					!(
+						error instanceof Error &&
+						error.message === 'Shared file unavailable.'
+					)
+				)
+					throw error
+			}
+		}
+		return visible.get(id)
+	}
 	const queue = [data.itemId],
 		seen = new Set<string>(),
 		documents = []
@@ -86,12 +111,12 @@ export async function prepareSharedCopy(
 				: null
 		if (page)
 			for (const block of page.blocks)
-				if (block.kind === 'file' && visible.has(block.fileId))
+				if (block.kind === 'file' && (await linked(block.fileId)))
 					queue.push(block.fileId)
 		if (file.mediaType === workspacePresentationMediaType) {
 			const timeline = readWorkspacePresentation(content).timelineFile
 			if (timeline) {
-				const asset = visible.get(timeline.fileId)
+				const asset = await linked(timeline.fileId)
 				if (!asset || asset.revisionId !== timeline.revisionId)
 					throw new Error(
 						'The presentation timeline is unavailable in this share.',
@@ -177,6 +202,40 @@ export async function copySharedItem(
 		plan.token,
 		entry.sourceId,
 	)
+	if (entry.encoding === 'base64') {
+		const revision = await withDeadline(
+			{
+				label: 'file_store.shared_revision',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileStoreRpc(ctx.env, visible.ownerId).revision(
+					visible.ownerId,
+					entry.sourceId,
+					entry.revisionId,
+				),
+		)
+		if (!revision) throw new McpCallerError('File revision not found.')
+		if (
+			revision.bytes > uploadPartBytes &&
+			(await copyBinaryRevision(
+				ctx,
+				{
+					fileId: entry.targetId,
+					writeId: entry.writeId,
+					bytes: revision.bytes,
+					target: {
+						kind: 'create',
+						name: entry.name,
+						mediaType: entry.mediaType,
+						parentId: entry.parentId,
+					},
+				},
+				{ ownerId: visible.ownerId, fileId: entry.sourceId, revision },
+			))
+		)
+			return { ok: true as const }
+	}
 	const source = await withDeadline(
 		{ label: 'file_store.read', timeoutMs: outboundTimeoutMs.durableObject },
 		() =>

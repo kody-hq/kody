@@ -336,6 +336,7 @@ import { Route as AppAccountPackagesPackageIdApproveCapabilitiesRouteImport } fr
 import { Route as AppAccountPackagesPackageIdApprovePublishRouteImport } from './routes/_app.account_.packages.$packageId_.approve-publish'
 import { Route as AppAccountSecretsUserSecretNameRouteImport } from './routes/_app.account_.secrets_.user.$secretName'
 import { Route as AccountReposRepoIdIconIconCommitRouteImport } from './routes/account_.repos_.$repoId_.icon_.$iconCommit'
+import { Route as FileUploadsOrgSlugFileIdWriteIdPartRouteImport } from './routes/file-uploads_.$orgSlug.$fileId.$writeId.$part'
 import { Route as SharedFileAssetsOrgSlugRootIdTokenItemIdRouteImport } from './routes/shared-file-assets_.$orgSlug.$rootId.$token.$itemId'
 import { Route as AppAtChar123orgSlugChar125AgentsNewAgentRouteImport } from './routes/_app.@{$orgSlug}_.-.agents_.new_.$agent'
 import { Route as AppAtChar123orgSlugChar125CredentialsCredentialIdLocalReadsRouteImport } from './routes/_app.@{$orgSlug}_.-.credentials_.$credentialId_.local-reads'
@@ -2144,6 +2145,12 @@ const AccountReposRepoIdIconIconCommitRoute =
     path: '/account/repos/$repoId/icon/$iconCommit',
     getParentRoute: () => rootRouteImport,
   } as any)
+const FileUploadsOrgSlugFileIdWriteIdPartRoute =
+  FileUploadsOrgSlugFileIdWriteIdPartRouteImport.update({
+    id: '/file-uploads_/$orgSlug/$fileId/$writeId/$part',
+    path: '/file-uploads/$orgSlug/$fileId/$writeId/$part',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const SharedFileAssetsOrgSlugRootIdTokenItemIdRoute =
   SharedFileAssetsOrgSlugRootIdTokenItemIdRouteImport.update({
     id: '/shared-file-assets_/$orgSlug/$rootId/$token/$itemId',
@@ -2574,6 +2581,7 @@ export interface FileRoutesByFullPath {
   '/account/packages/$packageId/approve-publish': typeof AppAccountPackagesPackageIdApprovePublishRoute
   '/account/secrets/user/$secretName': typeof AppAccountSecretsUserSecretNameRoute
   '/account/repos/$repoId/icon/$iconCommit': typeof AccountReposRepoIdIconIconCommitRoute
+  '/file-uploads/$orgSlug/$fileId/$writeId/$part': typeof FileUploadsOrgSlugFileIdWriteIdPartRoute
   '/shared-file-assets/$orgSlug/$rootId/$token/$itemId': typeof SharedFileAssetsOrgSlugRootIdTokenItemIdRoute
   '/@{$orgSlug}/-/agents/new/$agent': typeof AppAtChar123orgSlugChar125AgentsNewAgentRoute
   '/@{$orgSlug}/-/credentials/$credentialId/local-reads': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdLocalReadsRoute
@@ -2917,6 +2925,7 @@ export interface FileRoutesByTo {
   '/account/packages/$packageId/approve-publish': typeof AppAccountPackagesPackageIdApprovePublishRoute
   '/account/secrets/user/$secretName': typeof AppAccountSecretsUserSecretNameRoute
   '/account/repos/$repoId/icon/$iconCommit': typeof AccountReposRepoIdIconIconCommitRoute
+  '/file-uploads/$orgSlug/$fileId/$writeId/$part': typeof FileUploadsOrgSlugFileIdWriteIdPartRoute
   '/shared-file-assets/$orgSlug/$rootId/$token/$itemId': typeof SharedFileAssetsOrgSlugRootIdTokenItemIdRoute
   '/@{$orgSlug}/-/agents/new/$agent': typeof AppAtChar123orgSlugChar125AgentsNewAgentRoute
   '/@{$orgSlug}/-/credentials/$credentialId/local-reads': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdLocalReadsRoute
@@ -3263,6 +3272,7 @@ export interface FileRoutesById {
   '/_app/account_/packages/$packageId_/approve-publish': typeof AppAccountPackagesPackageIdApprovePublishRoute
   '/_app/account_/secrets_/user/$secretName': typeof AppAccountSecretsUserSecretNameRoute
   '/account_/repos_/$repoId_/icon_/$iconCommit': typeof AccountReposRepoIdIconIconCommitRoute
+  '/file-uploads_/$orgSlug/$fileId/$writeId/$part': typeof FileUploadsOrgSlugFileIdWriteIdPartRoute
   '/shared-file-assets_/$orgSlug/$rootId/$token/$itemId': typeof SharedFileAssetsOrgSlugRootIdTokenItemIdRoute
   '/_app/@{$orgSlug}_/-/agents_/new_/$agent': typeof AppAtChar123orgSlugChar125AgentsNewAgentRoute
   '/_app/@{$orgSlug}_/-/credentials_/$credentialId_/local-reads': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdLocalReadsRoute
@@ -3609,6 +3619,7 @@ export interface FileRouteTypes {
     | '/account/packages/$packageId/approve-publish'
     | '/account/secrets/user/$secretName'
     | '/account/repos/$repoId/icon/$iconCommit'
+    | '/file-uploads/$orgSlug/$fileId/$writeId/$part'
     | '/shared-file-assets/$orgSlug/$rootId/$token/$itemId'
     | '/@{$orgSlug}/-/agents/new/$agent'
     | '/@{$orgSlug}/-/credentials/$credentialId/local-reads'
@@ -3952,6 +3963,7 @@ export interface FileRouteTypes {
     | '/account/packages/$packageId/approve-publish'
     | '/account/secrets/user/$secretName'
     | '/account/repos/$repoId/icon/$iconCommit'
+    | '/file-uploads/$orgSlug/$fileId/$writeId/$part'
     | '/shared-file-assets/$orgSlug/$rootId/$token/$itemId'
     | '/@{$orgSlug}/-/agents/new/$agent'
     | '/@{$orgSlug}/-/credentials/$credentialId/local-reads'
@@ -4297,6 +4309,7 @@ export interface FileRouteTypes {
     | '/_app/account_/packages/$packageId_/approve-publish'
     | '/_app/account_/secrets_/user/$secretName'
     | '/account_/repos_/$repoId_/icon_/$iconCommit'
+    | '/file-uploads_/$orgSlug/$fileId/$writeId/$part'
     | '/shared-file-assets_/$orgSlug/$rootId/$token/$itemId'
     | '/_app/@{$orgSlug}_/-/agents_/new_/$agent'
     | '/_app/@{$orgSlug}_/-/credentials_/$credentialId_/local-reads'
@@ -4481,6 +4494,7 @@ export interface RootRouteChildren {
   AtChar123usernameChar125KodyIdRawRefSplatRoute: typeof AtChar123usernameChar125KodyIdRawRefSplatRoute
   AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute: typeof AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute
   AccountReposRepoIdIconIconCommitRoute: typeof AccountReposRepoIdIconIconCommitRoute
+  FileUploadsOrgSlugFileIdWriteIdPartRoute: typeof FileUploadsOrgSlugFileIdWriteIdPartRoute
   SharedFileAssetsOrgSlugRootIdTokenItemIdRoute: typeof SharedFileAssetsOrgSlugRootIdTokenItemIdRoute
 }
 
@@ -6775,6 +6789,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountReposRepoIdIconIconCommitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/file-uploads_/$orgSlug/$fileId/$writeId/$part': {
+      id: '/file-uploads_/$orgSlug/$fileId/$writeId/$part'
+      path: '/file-uploads/$orgSlug/$fileId/$writeId/$part'
+      fullPath: '/file-uploads/$orgSlug/$fileId/$writeId/$part'
+      preLoaderRoute: typeof FileUploadsOrgSlugFileIdWriteIdPartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/shared-file-assets_/$orgSlug/$rootId/$token/$itemId': {
       id: '/shared-file-assets_/$orgSlug/$rootId/$token/$itemId'
       path: '/shared-file-assets/$orgSlug/$rootId/$token/$itemId'
@@ -7544,6 +7565,8 @@ const rootRouteChildren: RootRouteChildren = {
   AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute:
     AtChar123usernameChar125WebhooksPackageKodyIdWebhookNameUrlSecretRoute,
   AccountReposRepoIdIconIconCommitRoute: AccountReposRepoIdIconIconCommitRoute,
+  FileUploadsOrgSlugFileIdWriteIdPartRoute:
+    FileUploadsOrgSlugFileIdWriteIdPartRoute,
   SharedFileAssetsOrgSlugRootIdTokenItemIdRoute:
     SharedFileAssetsOrgSlugRootIdTokenItemIdRoute,
 }

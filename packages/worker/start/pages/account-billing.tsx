@@ -10,7 +10,9 @@ import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-pr
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { formatTimestampDate as formatCancelDate } from '../components/local-timestamp.tsx'
 import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { filePackBytes, filePackPriceCents } from '#universal/file-storage.ts'
 import { useMutation } from '@tanstack/react-query'
 import {
 	orgBillingPath,
@@ -157,6 +159,14 @@ const billingReferralsQuery = createPageQuery(
 	loadBillingReferrals,
 )
 
+const BillingStoragePlan = import.meta.env.SSR
+	? null
+	: lazy(() =>
+			import('./file-storage-plan.tsx').then(({ BillingStoragePlan }) => ({
+				default: BillingStoragePlan,
+			})),
+		)
+
 export function AccountBillingPage({
 	payload,
 	currentHref,
@@ -167,6 +177,7 @@ export function AccountBillingPage({
 	const capture = useSubmitterScope()
 	const { actorKey } = useMatchedPageScope()
 	const [promoCode, setPromoCode] = useState('')
+	const [storageOpen, setStorageOpen] = useState(false)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
 			payload.error ?? payload.notice ?? null,
@@ -292,11 +303,8 @@ export function AccountBillingPage({
 		subscriptionStatus === 'past_due' || subscriptionStatus === 'unpaid'
 	const activeStripePlan = resolveActiveStripePlan(billing)
 	const retiredPlan = isRetiredPaidSubscription(billing)
-	const canSwitchToPro =
-		retiredPlan &&
-		billing != null &&
-		billing.purchasablePlans.includes('pro') &&
-		!paymentActionNeeded
+	const offersPro = billing?.purchasablePlans.includes('pro') ?? false
+	const canSwitchToPro = retiredPlan && offersPro && !paymentActionNeeded
 	const showManageCta = Boolean(
 		billing?.configured && billing.hasStripeCustomer,
 	)
@@ -326,11 +334,6 @@ export function AccountBillingPage({
 			<AccountPageHeader
 				entity="billing"
 				title="Billing"
-				description={
-					payload.org.personal
-						? 'Your plan, Stripe subscription, and referral link.'
-						: `${orgName}'s Kody plan and referral link.`
-				}
 				currentHref={currentHref}
 			/>
 
@@ -350,7 +353,8 @@ export function AccountBillingPage({
 					) : null}
 					{billing.configured &&
 					!billing.hasStripeCustomer &&
-					billing.purchasablePlans.length > 0 ? (
+					billing.purchasablePlans.length > 0 &&
+					!billing.fileStorage ? (
 						<AccountManagementMessage tone="info">
 							No Stripe customer is linked yet. Subscribe to Pro to create one
 							and manage billing in Stripe.
@@ -433,7 +437,7 @@ export function AccountBillingPage({
 								{formatCancelDate(billing.cancelAt)}.
 							</p>
 						) : null}
-						{billing.giftTrialCheckout ? (
+						{offersPro && billing.giftTrialCheckout ? (
 							<p css={descriptionCss}>
 								{giftTrialCheckoutCopy(
 									billing.giftTrialCheckout,
@@ -441,19 +445,65 @@ export function AccountBillingPage({
 										Boolean(promoCode.trim()),
 								)}
 							</p>
-						) : billing.temporaryProEndsAt ? (
+						) : offersPro && billing.temporaryProEndsAt ? (
 							<p css={descriptionCss}>
 								Your temporary Pro access ends on{' '}
 								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe below
 								to keep Pro.
 							</p>
 						) : null}
+						{billing.fileStorage && (
+							<div
+								css={{
+									display: 'grid',
+									gap: spacing.sm,
+									justifyItems: 'start',
+								}}
+							>
+								<p css={descriptionCss}>
+									{(
+										(billing.fileStorage.packs * filePackBytes) /
+										1_000_000_000
+									).toLocaleString('en-US')}{' '}
+									GB of extra file storage
+									{billing.fileStorage.endsAt ? (
+										<> until {formatCancelDate(billing.fileStorage.endsAt)}</>
+									) : (
+										` for $${((billing.fileStorage.packs * filePackPriceCents[billing.fileStorage.interval]) / 100).toLocaleString('en-US')}/${billing.fileStorage.interval}`
+									)}
+									.
+								</p>
+								{billing.fileStorage.owner &&
+									(storageOpen && BillingStoragePlan ? (
+										<Suspense
+											fallback={
+												<LoadingIndicator label="Checking storage plan" />
+											}
+										>
+											<BillingStoragePlan
+												key={billing.org.slug}
+												orgSlug={billing.org.slug}
+												onDone={() => setStorageOpen(false)}
+											/>
+										</Suspense>
+									) : (
+										<Button
+											type="button"
+											size="sm"
+											variant="secondary"
+											onClick={() => setStorageOpen(true)}
+										>
+											Manage file storage
+										</Button>
+									))}
+							</div>
+						)}
 						{billing.creditsEligible && billing.creditsHref ? (
 							<p css={{ margin: 0 }}>
 								<TextLink href={billing.creditsHref}>Manage credits</TextLink>
 							</p>
 						) : null}
-						{retiredPlan ? (
+						{offersPro && retiredPlan ? (
 							<>
 								<p css={descriptionCss}>Credits are available on Pro.</p>
 								{canSwitchToPro ? (
@@ -484,18 +534,30 @@ export function AccountBillingPage({
 						})}
 						label="Referrals"
 						loadWhenVisible
-						minBlockSize="clamp(32rem, calc(46.8rem - 16.3vw), 43rem)"
+						minBlockSize={
+							offersPro
+								? 'clamp(32rem, calc(46.8rem - 16.3vw), 43rem)'
+								: '10rem'
+						}
 						placeholder={<AccountManagementPanel title="Refer a friend" />}
 					>
 						{(referralProgram) =>
 							referralProgram ? (
-								<div css={{ display: 'grid', gap: spacing.md }}>
+								<div
+									css={{
+										display: 'grid',
+										gap: spacing.md,
+										alignContent: 'start',
+									}}
+								>
 									<AccountManagementPanel
 										title="Refer a friend"
 										description={
-											payload.org.personal
-												? 'Share your link. When someone you refer pays their first invoice, you both get a month of Pro.'
-												: `Share ${orgName}'s link. When someone you refer pays their first invoice, ${orgName} and they each get a month of Pro.`
+											!offersPro
+												? undefined
+												: payload.org.personal
+													? 'Share your link. When someone you refer pays their first invoice, you both get a month of Pro.'
+													: `Share ${orgName}'s link. When someone you refer pays their first invoice, ${orgName} and they each get a month of Pro.`
 										}
 									>
 										<div
@@ -536,26 +598,32 @@ export function AccountBillingPage({
 													/>
 												</div>
 											</div>
-											<MetadataGrid
-												items={[
-													{
-														label: 'Rewarded',
-														value: String(referralProgram.rewardedCount),
-													},
-													{
-														label: 'Pending first payment',
-														value: String(referralProgram.pendingCount),
-													},
-													{
-														label: 'Pro credit through',
-														value: referralProgram.creditExpiresAt
-															? formatCancelDate(
-																	referralProgram.creditExpiresAt,
-																)
-															: 'None yet',
-													},
-												]}
-											/>
+											{(offersPro ||
+												referralProgram.rewardedCount > 0 ||
+												referralProgram.creditExpiresAt != null) && (
+												<MetadataGrid
+													items={[
+														{
+															label: 'Rewarded',
+															value: String(referralProgram.rewardedCount),
+														},
+														{
+															label: offersPro
+																? 'Pending first payment'
+																: 'Pending',
+															value: String(referralProgram.pendingCount),
+														},
+														{
+															label: 'Pro credit through',
+															value: referralProgram.creditExpiresAt
+																? formatCancelDate(
+																		referralProgram.creditExpiresAt,
+																	)
+																: 'None yet',
+														},
+													]}
+												/>
+											)}
 											{referralProgram.referrals.length > 0 ? (
 												<ul
 													css={{
@@ -583,30 +651,35 @@ export function AccountBillingPage({
 																) : (
 																	`earned ${rewardRecipient} a month`
 																)
-															) : (
+															) : offersPro ? (
 																'is referred and has not paid yet'
+															) : (
+																'was referred'
 															)}
 														</li>
 													))}
 												</ul>
-											) : (
+											) : offersPro ? (
 												<p css={descriptionCss}>
 													No one has used this link yet.
 												</p>
+											) : null}
+											{offersPro && (
+												<Disclosure summary="How referrals work" tone="muted">
+													<p css={descriptionCss}>
+														{payload.org.personal
+															? 'A referral counts when someone signs up with your link, or when an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
+															: `A referral counts when someone signs up with this link, or when an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice, and an owner of ${orgName} also needs a verified email. There is no cap. Rewards go to ${orgName}, not your personal account; your personal link is on your personal billing page.`}
+													</p>
+												</Disclosure>
 											)}
-											<Disclosure summary="How referrals work" tone="muted">
-												<p css={descriptionCss}>
-													{payload.org.personal
-														? 'A referral counts when someone signs up with your link, or when an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
-														: `A referral counts when someone signs up with this link, or when an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice, and an owner of ${orgName} also needs a verified email. There is no cap. Rewards go to ${orgName}, not your personal account; your personal link is on your personal billing page.`}
-												</p>
-											</Disclosure>
 										</div>
 									</AccountManagementPanel>
 
 									<ReferredByPanel
 										key={payload.org.slug}
 										orgSlug={payload.org.slug}
+										offersPro={offersPro}
 										referredBy={referralProgram.referredBy}
 									/>
 								</div>
@@ -718,7 +791,7 @@ export function AccountBillingPage({
 								>
 									Manage subscription
 								</Button>
-								{billing.purchasablePlans.includes('pro') &&
+								{offersPro &&
 								billing.creditsEligible &&
 								billing.manualPlan === 'free' &&
 								billing.stripePlan === 'pro' &&
