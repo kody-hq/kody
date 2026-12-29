@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
+	accountChangeReturnTo,
 	normalizeRedirectTo,
 	oauthAuthorizeRequiresFreshAuth,
 } from '#universal/safe-redirect.ts'
@@ -10,11 +11,6 @@ const actor = z
 	.regex(/^[0-9a-f]{64}$/)
 	.nullable()
 const index = z.number().int().nonnegative()
-
-function desktopLoginReturn(value: string | null | undefined) {
-	const location = normalizeRedirectTo(value)
-	return location?.startsWith('/desktop/login?') ? location : null
-}
 
 async function accountSwitchContext(mutation: boolean) {
 	const [
@@ -63,7 +59,7 @@ export const switchAccount = createServerFn({ method: 'POST' })
 		const location =
 			data.expectedActor === null
 				? normalizeRedirectTo(data.redirectTo)
-				: desktopLoginReturn(data.redirectTo)
+				: accountChangeReturnTo(data.redirectTo)
 		if (oauthAuthorizeRequiresFreshAuth(location))
 			throw new Error('Sign in to continue authorization.')
 		publish(
@@ -100,7 +96,7 @@ export const startAddAccount = createServerFn({ method: 'POST' })
 		])
 		const params = new URLSearchParams({ intent: 'add-account' })
 		if (data.index !== undefined) params.set('index', String(data.index))
-		const returnTo = desktopLoginReturn(data.redirectTo)
+		const returnTo = accountChangeReturnTo(data.redirectTo)
 		if (returnTo) params.set('redirectTo', returnTo)
 		return { location: `/login?${params}` }
 	})

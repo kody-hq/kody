@@ -95,6 +95,7 @@ import {
 	grantTargetTypeSchema,
 	hashInviteToken,
 	inviteAcceptPrompt,
+	inviteAcceptUrl,
 	inviteSchema,
 	optionalInviteeEmail,
 	optionalInviteeUsername,
@@ -831,7 +832,7 @@ export const inviteCreateCapability = defineDomainCapability(
 		orgPermission: 'none',
 		requiresLivePerson: true,
 		description:
-			'Invite someone to the organization this request is bound to, by email or username. kind membership needs member:write and adds them with a role (and optional teams). kind grant needs manage access on the resource and gives them a preset or permission list. The token is returned once, with a prompt that tells them to call inviteAccept. Invites expire in 7 days.',
+			'Invite someone to the organization this request is bound to, by email or username. kind membership needs member:write and adds them with a role (and optional teams). kind grant needs manage access on the resource and gives them a preset or permission list. The invitee accepts or declines in the browser at accept_url while signed in as the invited account (the invite also waits on their Waiting page), or an agent calls inviteAccept with the token. The token is returned once. Invites expire in 7 days.',
 		keywords: ['invite', 'member', 'grant', 'email', 'username'],
 		readOnly: false,
 		idempotent: false,
@@ -850,6 +851,12 @@ export const inviteCreateCapability = defineDomainCapability(
 		outputSchema: z.object({
 			invite: inviteSchema,
 			token: z.string(),
+			accept_url: z
+				.string()
+				.optional()
+				.describe(
+					'Browser page for this invite. Send it only to the invitee: it shows who the invite is for, and accepting needs the invited email or username.',
+				),
 			prompt: z.string(),
 			warnings: z
 				.array(z.string())
@@ -980,6 +987,7 @@ export const inviteCreateCapability = defineDomainCapability(
 				if (kind === 'membership' && role) {
 					await sendOrgInviteEmail({
 						env: ctx.env,
+						token,
 						inviteeEmail: email ?? null,
 						inviteeUsername: username ?? null,
 						orgName: org.display_name || org.slug,
@@ -1006,10 +1014,16 @@ export const inviteCreateCapability = defineDomainCapability(
 								request,
 							})
 						: []
+				const acceptUrl = inviteAcceptUrl(ctx.callerContext.baseUrl, token)
 				return {
 					invite: toInvitePayload(invite, org.slug),
 					token,
-					prompt: inviteAcceptPrompt({ orgSlug: org.slug, token }),
+					...(acceptUrl ? { accept_url: acceptUrl } : {}),
+					prompt: inviteAcceptPrompt({
+						orgSlug: org.slug,
+						token,
+						url: acceptUrl,
+					}),
 					warnings,
 				}
 			} catch (error) {

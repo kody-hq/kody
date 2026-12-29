@@ -185,22 +185,6 @@ export type RepoCheckRunResult =
 			sourceFiles: Record<string, string>
 	  }
 
-/**
- * Join failed check messages for callers that throw instead of returning
- * `checks_failed` (bootstrap / packageSave sync). Same messages
- * `publishFromExternalRef` exposes on `failed_checks`.
- */
-export function formatFailedRepoCheckMessages(
-	results: ReadonlyArray<RepoCheckResult>,
-	fallback = 'Publish checks failed.',
-) {
-	const failed = results
-		.filter((entry) => !entry.ok)
-		.map((entry) => entry.message)
-		.filter((message) => message.trim().length > 0)
-	return failed.length > 0 ? failed.join('\n') : fallback
-}
-
 export function globSnapshotCheckFiles(
 	files: Record<string, string>,
 	pattern = '**/*',

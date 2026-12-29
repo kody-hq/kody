@@ -128,6 +128,12 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 			total_cpu_ms: 5,
 		},
 		{
+			metric: 'durable_object_rows_written',
+			event_count: 900_000_000,
+			total_duration_ms: 0,
+			total_cpu_ms: 0,
+		},
+		{
 			metric: 'email_send',
 			event_count: 99,
 			total_duration_ms: 0,

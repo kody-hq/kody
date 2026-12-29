@@ -492,6 +492,12 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 			},
 			{
 				month: '2026-06',
+				metric: 'durable_object_rows_written',
+				events: 30000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
 				metric: 'dynamic_worker_cpu',
 				events: 5000,
 				errors: 0,
@@ -507,6 +513,10 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 		12,
 	)
 	expect(usageByMonth.at(-2)?.events.execute).toBe(4)
+	expect(usageByMonth.at(-2)?.events.durable_object_rows_written).toBe(30000)
+	expect(usageByMonth.at(-2)?.estimatedWriteCostUsd).toBe(0.03)
+	expect(usageByMonth.at(-1)?.estimatedWriteCostUsd).toBe(0)
+	expect(usageByMonth.at(-1)?.events.durable_object_rows_written).toBe(0)
 	const realtimeMonths = buildUsageMonths(
 		[{ month: '2026-06', metric: 'realtime_session', events: 10, errors: 0 }],
 		now,
