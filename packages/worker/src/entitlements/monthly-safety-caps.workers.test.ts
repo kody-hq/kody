@@ -332,14 +332,14 @@ test('a reached cap stops every gated entry point, and last month does not count
 			now,
 		}),
 	]
-	for (const attempt of attempts()) {
-		expect(isMonthlySafetyCapError(await caught(attempt))).toBe(false)
+	for (const error of await Promise.all(attempts().map(caught))) {
+		expect(isMonthlySafetyCapError(error)).toBe(false)
 	}
 
 	const stopped = await seedOrg('cap-surfaces-stopped')
 	await setUsage(stopped, 'executes', 1)
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
-	for (const attempt of [
+	const stoppedAttempts = [
 		outboundFetch(stopped),
 		consumeExecuteUniqueWorkerDay({
 			db: env.APP_DB,
@@ -362,8 +362,8 @@ test('a reached cap stops every gated entry point, and last month does not count
 			actorUserId: null,
 			now,
 		}),
-	]) {
-		const error = await caught(attempt)
+	]
+	for (const error of await Promise.all(stoppedAttempts.map(caught))) {
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (isMonthlySafetyCapError(error)) {
 			expect(error.details.meter).toBe('executes')
