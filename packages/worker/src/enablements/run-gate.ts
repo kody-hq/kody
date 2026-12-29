@@ -432,8 +432,7 @@ export async function planEnablementRuns(input: {
 		triggerName: input.trigger.triggerName,
 	}
 	const enablements = await listEnablementsForInstance(instance)
-	if (
-		enablements.length &&
+	const packagePaused = async () =>
 		isProductionRuntime(input.env) &&
 		(await db
 			.prepare(
@@ -441,7 +440,7 @@ export async function planEnablementRuns(input: {
 			)
 			.bind(input.packageId, input.orgId)
 			.first())
-	) {
+	if (enablements.length && (await packagePaused())) {
 		return {
 			runs: [],
 			skipped: enablements.map((row) => ({
@@ -567,8 +566,10 @@ export async function planEnablementRuns(input: {
 			.filter((row) => row.state === 'on')
 			.map((row) => [row.id, row.revision]),
 	)
+	const paused = await packagePaused()
 	const current = runs.filter((run) => {
-		if (live.has(run.id) && live.get(run.id) === run.revision) return true
+		if (!paused && live.has(run.id) && live.get(run.id) === run.revision)
+			return true
 		access.delete(run.id)
 		skipped.push({
 			enablementId: run.id,
@@ -582,7 +583,7 @@ export async function planEnablementRuns(input: {
 		skipped,
 		access,
 		async isCurrent(run) {
-			if (run.revision === undefined) return false
+			if (run.revision === undefined || (await packagePaused())) return false
 			const key = { db, orgId: input.orgId, id: run.id }
 			const audience = input.audience
 			if (!audience?.resourcePermission)

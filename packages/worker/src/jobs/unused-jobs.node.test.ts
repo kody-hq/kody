@@ -78,6 +78,9 @@ test('a full observation window and delivered warning precede a reversible trigg
 	})
 	expect(plan.runs).toEqual([])
 	expect(plan.skipped[0]?.reason).toBe('paused')
+	expect(
+		(await listIdleJobs(env, { ...owner, membership: null }))[0],
+	).toMatchObject({ canManage: false, pausedAt: expect.any(String) })
 	const input = { packageId: 'pkg', warnedAt: warning!.warnedAt }
 	await expect(
 		keepPackageJobs(env.APP_DB, { ...owner, membership: null }, input),
@@ -130,6 +133,13 @@ test('consumer activity cancels a warning even when triggers also carry user att
 	vi.setSystemTime('2026-08-08T00:00:00Z')
 	await reviewUnusedJobs(env)
 	expect(send).toHaveBeenCalledTimes(1)
+	using log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	using prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementationOnce(() => {
+		throw new Error('transient')
+	})
+	await recordOutputUse(env, 'pkg')
+	expect(log).toHaveBeenCalledOnce()
+	expect(prepare).toHaveBeenCalledOnce()
 	await recordOutputUse(env, 'pkg')
 	expect(await listIdleJobs(env, owner)).toEqual([])
 	vi.setSystemTime('2026-08-11T00:00:00Z')

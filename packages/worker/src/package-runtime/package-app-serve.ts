@@ -2475,6 +2475,9 @@ async function servePackageAppRequestWithId(input: {
 				await recordUsage(env, {
 					userId: dispatchOrgId,
 					eventType: 'package_app_dispatch',
+					automatedVisit:
+						dispatch?.synthetic === true ||
+						request.headers.get('x-kody-automated-visit') === '1',
 					packageId: savedPackage.id,
 					surface: 'app_fetch',
 					outcome: 'success',

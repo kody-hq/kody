@@ -3207,6 +3207,7 @@ type AccountJobsAlarm = {
 
 export type AccountJobsLoaderData = {
 	idleJobs?: Array<{
+		canManage: boolean
 		id: string
 		name: string
 		warnedAt: string

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Alert } from '../components/alert.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { RecordBackLink } from './record-navigation.tsx'
 import { routes } from '#universal/routes.ts'
@@ -333,7 +334,7 @@ export function AccountJobsPage({
 				idleJobs
 					.filter((job) => !isDetail || detail?.packageId === job.id)
 					.map((job) => (
-						<AccountManagementMessage key={job.id} tone="info">
+						<Alert key={job.id} tone="info">
 							<div
 								css={{
 									display: 'flex',
@@ -349,21 +350,23 @@ export function AccountJobsPage({
 										? ' scheduled jobs and triggers are paused after inactivity.'
 										: ' scheduled jobs and triggers will pause after 10 days without use, at least 3 days after the warning.'}
 								</span>
-								<Button
-									type="button"
-									disabled={isMutating}
-									onClick={() =>
-										keepMutation.mutate({
-											orgSlug,
-											packageId: job.id,
-											warnedAt: job.warnedAt,
-										})
-									}
-								>
-									{job.pausedAt ? 'Resume jobs' : 'Keep running'}
-								</Button>
+								{job.canManage && (
+									<Button
+										type="button"
+										disabled={isMutating}
+										onClick={() =>
+											keepMutation.mutate({
+												orgSlug,
+												packageId: job.id,
+												warnedAt: job.warnedAt,
+											})
+										}
+									>
+										{job.pausedAt ? 'Resume jobs' : 'Keep running'}
+									</Button>
+								)}
 							</div>
-						</AccountManagementMessage>
+						</Alert>
 					))}
 			{keepMutation.isError ? (
 				<AccountManagementMessage tone="error">
@@ -482,55 +485,61 @@ export function AccountJobsPage({
 							visibilityKey: 'jobs',
 							exportName: 'jobs',
 						}}
-						rows={filteredJobs.map((item) => ({
-							id: item.id,
-							href: isMutating
-								? undefined
-								: jobsRoute.buildDetailHref(
-										item.id,
-										getCurrentSearch(),
-										currentHref,
+						rows={filteredJobs.map((item) => {
+							const status =
+								paused.has(item.packageId) &&
+								item.enabled &&
+								!item.killSwitchEnabled &&
+								!item.expired
+									? 'Paused for inactivity'
+									: statusLabel(item)
+							return {
+								id: item.id,
+								href: isMutating
+									? undefined
+									: jobsRoute.buildDetailHref(
+											item.id,
+											getCurrentSearch(),
+											currentHref,
+										),
+								cells: {
+									name: <span css={clampedCellCss}>{item.name}</span>,
+									status: (
+										<span
+											css={{ color: statusColor(item) }}
+											title={
+												item.enabled
+													? undefined
+													: (item.disabledReason ?? undefined)
+											}
+										>
+											{status}
+										</span>
 									),
-							cells: {
-								name: <span css={clampedCellCss}>{item.name}</span>,
-								status: (
-									<span
-										css={{ color: statusColor(item) }}
-										title={
-											item.enabled
-												? undefined
-												: (item.disabledReason ?? undefined)
-										}
-									>
-										{paused.has(item.packageId) &&
-										item.enabled &&
-										!item.killSwitchEnabled &&
-										!item.expired
-											? 'Paused for inactivity'
-											: statusLabel(item)}
-									</span>
-								),
-								schedule: (
-									<span css={clampedCellCss}>{item.scheduleSummary}</span>
-								),
-								package: <span css={clampedCellCss}>{packageLabel(item)}</span>,
-								flags: (
-									<RecordChips
-										items={item.expired ? ['Expired'] : []}
-										empty="—"
-									/>
-								),
-								runs: String(item.runCount),
-							},
-							values: {
-								name: item.name,
-								status: statusLabel(item),
-								schedule: item.scheduleSummary,
-								package: packageLabel(item),
-								flags: item.expired ? 'Expired' : '',
-								runs: item.runCount,
-							},
-						}))}
+									schedule: (
+										<span css={clampedCellCss}>{item.scheduleSummary}</span>
+									),
+									package: (
+										<span css={clampedCellCss}>{packageLabel(item)}</span>
+									),
+									flags: (
+										<RecordChips
+											items={item.expired ? ['Expired'] : []}
+											empty="—"
+										/>
+									),
+									runs: String(item.runCount),
+								},
+								values: {
+									name: item.name,
+									status,
+									schedule: item.scheduleSummary,
+									package: packageLabel(item),
+									flags: item.expired ? 'Expired' : '',
+									runs: item.runCount,
+								},
+							}
+						})}
 					/>
 					{payload.page > 1 || payload.hasNextPage ? (
 						<nav aria-label="Jobs pages" css={inlineCss('md')}>

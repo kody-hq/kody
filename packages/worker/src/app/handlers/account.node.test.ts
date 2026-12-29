@@ -1,5 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, onTestFinished } from 'vitest'
 import {
 	createAuthCookie,
 	setAuthSessionSecret,
@@ -221,6 +221,11 @@ test.each([
 ])(
 	'native account and session reads batch lookups on the $visit visit of the UTC day',
 	async ({ visit, prepares }) => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime('2026-08-01T12:00:00Z')
+		onTestFinished(() => {
+			vi.useRealTimers()
+		})
 		const email = 'account@example.com'
 		const stableUserId = testStableUserIdFromEmail(email)
 		const { env, counts } = createAccountEnv({

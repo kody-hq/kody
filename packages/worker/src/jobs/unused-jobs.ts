@@ -38,8 +38,7 @@ const idle = `p.deleting_at IS NULL AND p.jobs_paused_at IS NULL
   AND u.deleted_at IS NULL AND date(u.last_active_at)>=date(?1))
  AND NOT EXISTS (SELECT 1 FROM usage_connection_daily c WHERE c.user_id=p.user_id
   AND c.day>=date(?1) AND c.credential_kind IN ('cli','session','api-token','mcp-oauth'))
- AND NOT EXISTS (SELECT 1 FROM package_app_visitor_attribution_daily v WHERE v.user_id=p.user_id
-  AND v.package_id=p.id AND v.day>=date(?1))
+
  AND EXISTS (SELECT 1 FROM enablements e WHERE e.org_id=p.user_id AND e.package_id=p.id AND e.state='on')
  AND NOT EXISTS (SELECT 1 FROM enablements e WHERE e.org_id=p.user_id AND e.package_id=p.id
   AND e.state='on' AND e.enabled_at>?1)`
@@ -63,7 +62,7 @@ async function countRunnable(env: Env, row: Candidate, now: string) {
 	return triggers + jobs.filter((job) => crons.has(job.id)).length
 }
 
-async function warnOwners(env: Env, row: Candidate) {
+async function warnOwners(env: Env, row: Candidate, deadline: number) {
 	const config = resolveTransactionalEmailConfig({ env })
 	if (!config) return false
 	const recipients = await loadOrgOwnerRecipientEmails(env.APP_DB, row.user_id)
@@ -87,6 +86,7 @@ async function warnOwners(env: Env, row: Candidate) {
 	})
 	let sent = false
 	for (const recipient of recipients) {
+		if (Date.now() >= deadline) break
 		const result = await sendGatedTransactionalEmail({
 			db: env.APP_DB,
 			notificationEnv: env,
@@ -106,7 +106,12 @@ async function warnOwners(env: Env, row: Candidate) {
 	return sent
 }
 
-async function reviewPackage(env: Env, row: Candidate, now: Date) {
+async function reviewPackage(
+	env: Env,
+	row: Candidate,
+	now: Date,
+	deadline: number,
+) {
 	const db = env.APP_DB
 	const stamp = now.toISOString()
 	const cutoff = new Date(now.getTime() - 7 * day).toISOString()
@@ -142,7 +147,7 @@ async function reviewPackage(env: Env, row: Candidate, now: Date) {
 		return
 	const jobs = await countRunnable(env, row, stamp)
 	if (!jobs) return
-	if (!row.jobs_warned_at && !(await warnOwners(env, row))) return
+	if (!row.jobs_warned_at && !(await warnOwners(env, row, deadline))) return
 	const action = row.jobs_warned_at ? 'paused' : 'warned'
 	const update = db
 		.prepare(`UPDATE saved_packages AS p SET ${row.jobs_warned_at ? 'jobs_paused_at' : 'jobs_warned_at'}=?6,idle_job_count=?7
@@ -162,9 +167,12 @@ export async function reviewUnusedJobs(env: Env) {
  ORDER BY p.jobs_checked_at,p.id LIMIT 20`)
 			.bind(new Date(now.getTime() - day / 2).toISOString())
 			.all<Candidate>()
+	// Leave the remaining candidates unclaimed for the next tick if mail stalls.
+	const deadline = now.getTime() + 30000
 	for (const row of results) {
+		if (Date.now() >= deadline) break
 		try {
-			await reviewPackage(env, row, now)
+			await reviewPackage(env, row, now, deadline)
 		} catch (error) {
 			console.warn('unused-package-review-failed', error)
 		}

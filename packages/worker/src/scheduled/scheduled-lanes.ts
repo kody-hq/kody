@@ -236,12 +236,6 @@ export async function runScheduledLane(input: {
 		case 'package_preview_purge':
 			return purgePackagePreviews(input.env, input.scheduledAt)
 		case 'usage_aggregation': {
-			try {
-				await reviewUnusedJobs(input.env)
-			} catch (error) {
-				console.warn('unused-jobs-review-failed', error)
-				Sentry.captureException(error)
-			}
 			// The lane lease keeps other sweeps from replacing the D1 totals
 			// before settlement reads them alongside this sample's budget split.
 			// Keep member identities out of the lane result.
@@ -352,6 +346,12 @@ export async function runScheduledLane(input: {
 			} catch (error) {
 				console.warn('credit-debits-lane-failed', error)
 				creditDebits = { status: 'failed' }
+			}
+			try {
+				await reviewUnusedJobs(input.env)
+			} catch (error) {
+				console.warn('unused-jobs-review-failed', error)
+				Sentry.captureException(error)
 			}
 			return {
 				...result,
