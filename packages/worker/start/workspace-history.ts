@@ -138,15 +138,12 @@ export function useWorkspaceShortcuts(
 		)
 		return () => clearTimeout(timer)
 	}, [isPlaceholderData, queryHash])
-	if (
-		!slug ||
-		!isSuccess ||
+	if (!slug || !isSuccess) return []
+	const conceal =
 		fetchStatus === 'paused' ||
 		(isPlaceholderData
 			? fetchStatus !== 'fetching' || expired === queryHash
 			: isStale || (!isFetchedAfterMount && fetchStatus === 'fetching'))
-	)
-		return []
 	const index = new Map(data.items.map((item) => [item.kodyId, item]))
 	const links = (ids: Array<string>, limit: number) =>
 		ids
@@ -163,6 +160,16 @@ export function useWorkspaceShortcuts(
 				}
 			})
 	const shownPins = links(pinned, shortcutLimits.pinned)
+	const shownRecent = links(recent, shortcutLimits.recent)
+	// Keep the authorized result's geometry through expiry, including when a
+	// background tab misses the renewal. Only counts reach the rail until the
+	// same actor and workspace have a fresh result.
+	if (conceal) {
+		return [
+			{ label: 'Pinned', items: [], pendingRows: shownPins.length },
+			{ label: 'Recent', items: [], pendingRows: shownRecent.length },
+		].filter((group) => group.pendingRows)
+	}
 	return [
 		{
 			label: 'Pinned',
@@ -177,6 +184,6 @@ export function useWorkspaceShortcuts(
 				)
 			},
 		},
-		{ label: 'Recent', items: links(recent, shortcutLimits.recent) },
+		{ label: 'Recent', items: shownRecent },
 	].filter((group) => group.items.length)
 }

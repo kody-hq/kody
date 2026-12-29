@@ -9,6 +9,11 @@ import {
 } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
+import { changeChatSettings, readChatPermissions } from './settings.ts'
+import {
+	chatSettingsChange,
+	type ChatSettingsChange,
+} from '#universal/chat-sections.ts'
 import { readMessagePreview } from './message-preview.ts'
 import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
 import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
@@ -75,7 +80,7 @@ type Actor = 'host' | 'partner' | 'bot' | 'visitor'
 type WithoutRoom<T> = T extends { room_id: string } ? Omit<T, 'room_id'> : never
 type Command = WithoutRoom<ChatAction>
 
-async function setup(direct = false) {
+async function setup(direct = false, workspace = false) {
 	const migrations = env as Env & {
 		TEST_MIGRATIONS: Array<D1Migration>
 		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
@@ -85,7 +90,23 @@ async function setup(direct = false) {
 	const host = await person('host')
 	const partner = await person('partner')
 	const visitor = await person('visitor')
-	const org = { id: host.personalOrgId, slug: host.username }
+	const org = workspace
+		? {
+				id: ownerIdFromStored(crypto.randomUUID()),
+				slug: 'test-' + host.username,
+			}
+		: { id: host.personalOrgId, slug: host.username }
+	if (workspace) {
+		const now = new Date().toISOString()
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				"INSERT INTO orgs(id,slug,plan,created_at,updated_at) VALUES (?,?,'free',?,?)",
+			).bind(org.id, org.slug, now, now),
+			env.APP_DB.prepare(
+				"INSERT INTO org_memberships(org_id,user_id,role,created_at) VALUES (?,?,'owner',?),(?,?,'member',?)",
+			).bind(org.id, host.userId, now, org.id, partner.userId, now),
+		])
+	}
 	function as(
 		actor: Actor,
 		scopes?: Array<ChatRoomPermission>,
@@ -102,7 +123,15 @@ async function setup(direct = false) {
 					actor === 'bot'
 						? { kind: 'api-token', tokenId: 'test-chat-agent' }
 						: { kind: 'session' },
-				orgBinding: { org, role: user === host ? 'owner' : null },
+				orgBinding: {
+					org,
+					role:
+						user === host
+							? 'owner'
+							: workspace && user === partner
+								? 'member'
+								: null,
+				},
 			}),
 		}
 	}
@@ -3229,4 +3258,463 @@ test('deleting your own message clears earlier revisions and files but keeps thr
 	await expect(
 		downloadChat(as('host'), { room_id, attachment_id: id }),
 	).rejects.toThrow(/not found/i)
+})
+
+test('chat sections order atomically, reject stale forms, and keep private rooms and DMs out of defaults', async () => {
+	const { as, room_id, invite } = await setup()
+	const save = (input: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(input))
+	const directory = async (actor: Actor = 'host') =>
+		(await listChat(as(actor), false, [])).layout!
+	const create = {
+		type: 'section',
+		name: 'Releases',
+		current: null,
+		rules: [],
+		invitePreset: 'read',
+	} as const
+	await save({ ...create, rules: [] })
+	await save({ ...create, name: 'Archived', rules: [] })
+	await expect(
+		save({ ...create, name: 'RELEASES', rules: [] }),
+	).rejects.toThrow(/already in use/)
+	await expect(
+		save({
+			...create,
+			name: 'Public',
+			rules: [{ teamId: null, access: 'read' }],
+		}),
+	).rejects.toThrow(/personal/)
+	const original = await directory()
+	const [first, last] = original.sections
+	expect(original.sections.map((s) => s.name)).toEqual(['Releases', 'Archived'])
+	expect((await directory('partner')).sections).toEqual([])
+	const previous = [first!.id, last!.id]
+	const ids = [last!.id, first!.id]
+	await expect(
+		save({ type: 'reorder', previous, ids: [ids[0]!, ids[0]!] }),
+	).rejects.toThrow(/once/)
+	await save({ type: 'reorder', previous, ids })
+	await expect(save({ type: 'reorder', previous, ids })).rejects.toThrow(
+		/changed/,
+	)
+	expect((await directory()).sections.map((s) => s.id)).toEqual(ids)
+	const current = { id: first!.id, revision: first!.revision }
+	const room = {
+		type: 'room',
+		id: room_id,
+		revision: 0,
+		name: 'Release notes',
+		topic: 'News',
+		placement: { ...current, synced: true },
+	} as const
+	await save(room)
+	await expect(save(room)).rejects.toThrow(/changed/)
+	await invite()
+	const publicView = await directory('partner')
+	expect(publicView.canOrganize).toBe(false)
+	expect(publicView.sections).toEqual([
+		{ id: current.id, revision: 0, name: 'Releases', invitePreset: 'read' },
+	])
+	expect(publicView.rooms[room_id]).toMatchObject({
+		sectionId: current.id,
+		topic: 'News',
+		synced: true,
+	})
+	await expect(changeChatSettings(as('bot'), room)).rejects.toThrow(/signed-in/)
+	await expect(
+		changeChatSettings(as('partner'), { type: 'removeSection', ...current }),
+	).rejects.toThrow(/owners/)
+	await expect(readChatPermissions(as('partner'))).rejects.toMatchObject({
+		name: 'PermissionDeniedError',
+		status: 403,
+	})
+	await expect(readChatPermissions(as('partner'), room_id)).rejects.toThrow(
+		/manage_access|access/i,
+	)
+	await expect(
+		save({ ...create, current, rules: [], name: 'Engineering' }),
+	).rejects.toThrow(/changed/)
+	await save({
+		...create,
+		current: { ...current, revision: 2 },
+		rules: [],
+		name: 'Engineering',
+	})
+	await expect(save({ type: 'removeSection', ...current })).rejects.toThrow(
+		/changed/,
+	)
+	await expect(
+		save({ type: 'createRoom', name: 'Stale', placement: room.placement }),
+	).rejects.toThrow(/changed/)
+	expect((await listChat(as('host'))).rooms).toHaveLength(1)
+	await save({ type: 'removeSection', id: current.id, revision: 3 })
+	expect((await directory('partner')).rooms[room_id]).toEqual({
+		sectionId: null,
+		synced: false,
+		topic: 'News',
+		revision: 2,
+	})
+	const dm = await setup(true)
+	await expect(
+		changeChatSettings(dm.as('host'), {
+			...room,
+			id: dm.room_id,
+			placement: null,
+		}),
+	).rejects.toThrow(/shared rooms/)
+	await expect(readChatPermissions(dm.as('host'), dm.room_id)).rejects.toThrow(
+		/shared rooms/,
+	)
+})
+
+test('chat section rules follow current membership, team access, sync, and revocation on an open conversation', async () => {
+	const { as, room_id, org, partner, read, invite, visitor } = await setup(
+		false,
+		true,
+	)
+	const save = (change: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(change))
+	const db = env.APP_DB
+	const now = new Date().toISOString()
+	const teamId = crypto.randomUUID()
+	await db.batch([
+		db
+			.prepare(
+				"INSERT INTO teams(id,org_id,slug,name,created_at,updated_at) VALUES (?,?,'ops','Operations',?,?)",
+			)
+			.bind(teamId, org.id, now, now),
+		db
+			.prepare(
+				'INSERT INTO team_members(team_id,user_id,created_at) VALUES (?,?,?)',
+			)
+			.bind(teamId, partner.userId, now),
+	])
+	const create = {
+		type: 'section',
+		current: null,
+		name: 'Operations',
+		invitePreset: 'contribute',
+	} as const
+	await expect(
+		save({ ...create, rules: [{ teamId: 'foreign', access: 'manage' }] }),
+	).rejects.toThrow(/unavailable team/)
+	await save({
+		...create,
+		rules: [
+			{ teamId: null, access: 'read' },
+			{ teamId, access: ['chat:read', 'chat:write'] },
+		],
+	})
+	const section = (await listChat(as('host'), false, [])).layout!.sections[0]!
+	const current = { id: section.id, revision: section.revision }
+	const placement = { ...current, synced: true }
+	const room = {
+		type: 'room',
+		id: room_id,
+		topic: 'On call',
+		name: 'Operations',
+		revision: 0,
+		placement,
+	} as const
+	expect((await listChat(as('partner'))).rooms).toEqual([])
+	await save(room)
+	expect((await read('partner')).room).toMatchObject({
+		canWrite: true,
+		canManage: false,
+	})
+	expect(
+		(await listChat(as('partner', ['chat:read']))).rooms[0]?.canWrite,
+	).toBe(false)
+	await expect(read('visitor')).rejects.toThrow(/chat:read|access/i)
+	const session = {
+		sessionId: crypto.randomUUID(),
+		request: requireMcpRequest(as('partner').callerContext),
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60000,
+	}
+	expect(await canReceiveChat(env, session, room_id)).toBe(true)
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE team_members SET deleted_at=? WHERE team_id=? AND user_id=?',
+			)
+			.bind(now, teamId, partner.userId),
+		bumpAccessEpochStatement(db, org.id),
+	])
+	expect((await read('partner')).room.canWrite).toBe(false)
+	await expect(
+		writeChat(as('partner'), { type: 'send', room_id, text: 'Denied' }),
+	).rejects.toThrow(/chat:write|access/i)
+	const added = await save({
+		type: 'createRoom',
+		name: 'New',
+		placement: { ...placement, revision: 2 },
+	})
+	await expect(
+		save({
+			...create,
+			current: { ...current, revision: 2 },
+			rules: [{ teamId: null, access: 'manage' }],
+		}),
+	).rejects.toThrow(/changed/)
+	expect((await read('partner')).room.canManage).toBe(false)
+	expect((await listChat(as('partner'))).rooms.map((r) => r.id)).toContain(
+		added.roomId,
+	)
+	await save({
+		...room,
+		revision: 1,
+		placement: { ...placement, revision: 3, synced: false },
+	})
+	expect(await canReceiveChat(env, session, room_id)).toBe(false)
+	await invite()
+	await save({ ...room, revision: 2, placement: { ...placement, revision: 4 } })
+	await save({ ...create, current: { ...current, revision: 5 }, rules: [] })
+	expect((await listChat(as('partner'))).rooms.map((r) => r.id)).toEqual([
+		room_id,
+	])
+	expect((await read('partner')).room.canWrite).toBe(true)
+	await save({
+		...create,
+		current: { ...current, revision: 6 },
+		rules: [{ teamId: null, access: 'contribute' }],
+	})
+	await save({ type: 'removeSection', id: section.id, revision: 7 })
+	expect((await listChat(as('partner'))).rooms.map((r) => r.id)).toEqual([
+		room_id,
+	])
+	await expect(
+		changeChatSettings(as('visitor'), {
+			type: 'grant',
+			roomId: room_id,
+			subject: { type: 'user', username: visitor.username },
+			access: 'manage',
+		}),
+	).rejects.toThrow(/access|chat:read/i)
+})
+
+test('chat room settings keep grants scoped to the room, protect the roster, and respect managers', async () => {
+	const { room_id, as, read, partner, visitor } = await setup(false, true)
+	const save = (input: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(input))
+	const grant = {
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'user', username: visitor.username },
+		access: 'manage',
+	} as const
+	await save(grant)
+	const editor = await readChatPermissions(as('visitor'), room_id)
+	expect(editor.members).toEqual([])
+	expect(editor.everyone).toBe(false)
+	expect(editor.grants[0]?.mine).toBe(true)
+	const rename = {
+		type: 'room',
+		id: room_id,
+		name: 'Control room',
+		topic: 'Duty',
+		revision: 0,
+	} as const
+	await expect(
+		changeChatSettings(as('visitor'), { ...rename, placement: null }),
+	).rejects.toThrow(/owners/)
+	await changeChatSettings(as('visitor'), rename)
+	expect((await read('host')).room.name).toBe('Control room')
+	await changeChatSettings(as('visitor'), {
+		...grant,
+		subject: { type: 'user', username: partner.username },
+		access: ['chat:read', 'chat:react'],
+	})
+	expect((await read('partner')).room.actions.sort()).toEqual(['react', 'read'])
+	const { grants } = await readChatPermissions(as('host'), room_id)
+	const grantId = grants.find(
+		(g) => g.label === '@' + partner.username,
+	)!.grantId
+	await save({
+		...grant,
+		subject: { type: 'existing', grantId },
+		access: 'contribute',
+	})
+	expect((await read('partner')).room.canWrite).toBe(true)
+	const other = await writeChat(as('host'), { type: 'create', name: 'Other' })
+	if (!('room' in other)) throw Error('missing room')
+	await expect(
+		save({ type: 'revoke', roomId: other.room.id, grantId }),
+	).rejects.toThrow(/no longer/)
+	await save({ type: 'revoke', roomId: room_id, grantId })
+	await expect(read('partner')).rejects.toThrow(/access|chat:read/i)
+})
+
+test('chat settings reject cross-workspace section moves, stale usernames and invalid grants without changing access', async () => {
+	const { as, room_id, visitor, partner, read } = await setup(false, true)
+	const other = await setup(false, true)
+	await changeChatSettings(other.as('host'), {
+		type: 'section',
+		name: 'Hidden',
+		current: null,
+		rules: [{ teamId: null, access: 'manage' }],
+		invitePreset: 'read',
+	})
+	const foreign = (await listChat(other.as('host'), false, [])).layout!
+		.sections[0]!
+	const move = {
+		type: 'room',
+		name: 'Elsewhere',
+		id: room_id,
+		topic: '',
+		revision: 0,
+		placement: { id: foreign.id, revision: foreign.revision, synced: true },
+	} as const
+	const save = (change: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(change))
+	await expect(save(move)).rejects.toThrow(/changed/)
+	await expect(
+		save({ type: 'createRoom', placement: move.placement, name: move.name }),
+	).rejects.toThrow(/changed/)
+	expect((await listChat(as('host'), false, [])).layout!.sections).toEqual([])
+	expect((await read('host')).room.name).toBe('Lighthouse')
+	const grant = {
+		type: 'grant',
+		roomId: room_id,
+		subject: {
+			type: 'user',
+			username: visitor.username,
+			memberId: partner.userId,
+		},
+		access: 'read',
+	} as const
+	await expect(save(grant)).rejects.toThrow(/member changed/)
+	await expect(
+		save({ ...grant, subject: { ...grant.subject, memberId: visitor.userId } }),
+	).rejects.toThrow(/member changed/)
+	await expect(read('visitor')).rejects.toThrow(/access|chat:read/i)
+	for (const access of [
+		['chat:create'],
+		['chat:read', 'org:delete'],
+		['chat:read', 'chat:read'],
+		[],
+	]) {
+		expect(chatSettingsChange.safeParse({ ...grant, access }).success).toBe(
+			false,
+		)
+	}
+	expect(
+		chatSettingsChange.safeParse({
+			type: 'section',
+			current: null,
+			name: 'Restricted',
+			invitePreset: 'read',
+			rules: [{ teamId: null, access: ['chat:write'] }],
+		}).success,
+	).toBe(false)
+	const expiresAt = new Date(Date.now() + 3600000).toISOString()
+	await save({
+		...grant,
+		subject: {
+			type: 'user',
+			username: partner.username,
+			memberId: partner.userId,
+		},
+		expiresAt,
+	})
+	const permission = await readChatPermissions(as('host'), room_id)
+	expect(permission.grants).toHaveLength(1)
+	expect(permission.grants[0]).toMatchObject({
+		label: '@' + partner.username,
+		expiresAt,
+		preset: 'read',
+	})
+	await save({
+		...grant,
+		subject: { type: 'existing', grantId: permission.grants[0]!.grantId },
+		access: 'use',
+	})
+	expect(
+		(await readChatPermissions(as('host'), room_id)).grants[0]?.expiresAt,
+	).toBe(expiresAt)
+})
+
+test('editing an expired room grant needs an explicit renewal', async () => {
+	const { as, room_id, partner, read } = await setup(false, true)
+	const save = (change: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(change))
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	await save({
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'user', username: partner.username },
+		access: 'read',
+		expiresAt,
+	})
+	const grants = async () =>
+		(await readChatPermissions(as('host'), room_id)).grants
+	const [opened] = await grants()
+	expect(opened?.expiresAt).toBe(expiresAt)
+	expect((await read('partner')).room.canWrite).toBe(false)
+	const edit = {
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'existing', grantId: opened!.grantId },
+		access: 'contribute',
+	} as const
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(new Date(expiresAt))
+		await expect(save(edit)).rejects.toThrow(/expired/i)
+		expect(await grants()).toEqual([opened])
+		await expect(read('partner')).rejects.toThrow(/access|chat:read/i)
+
+		const renewed = new Date(Date.now() + 60_000).toISOString()
+		await save({ ...edit, expiresAt: renewed })
+		expect((await grants())[0]?.expiresAt).toBe(renewed)
+		expect((await read('partner')).room.canWrite).toBe(true)
+		vi.setSystemTime(new Date(renewed))
+		await save({ ...edit, expiresAt: null })
+		expect((await grants())[0]?.expiresAt).toBeNull()
+		expect((await read('partner')).room.canWrite).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('an extra room action does not grant history or keep a room visible after inherited access ends', async () => {
+	const { as, room_id, partner, read } = await setup(false, true)
+	const save = (input: ChatSettingsChange) =>
+		changeChatSettings(as('host'), chatSettingsChange.parse(input))
+	await save({
+		type: 'grant',
+		roomId: room_id,
+		subject: { type: 'user', username: partner.username },
+		access: ['chat:write'],
+	})
+	await expect(read('partner')).rejects.toThrow(/access|chat:read/i)
+	await save({
+		type: 'section',
+		current: null,
+		name: 'Planning',
+		rules: [{ teamId: null, access: 'read' }],
+		invitePreset: 'read',
+	})
+	const section = (await listChat(as('host'), false, [])).layout!.sections[0]!
+	await save({
+		type: 'room',
+		id: room_id,
+		revision: 0,
+		name: 'Lighthouse',
+		topic: '',
+		placement: { id: section.id, revision: section.revision, synced: true },
+	})
+	expect((await read('partner')).room.actions).toContain('write')
+	await save({
+		type: 'room',
+		id: room_id,
+		revision: 1,
+		name: 'Lighthouse',
+		topic: '',
+		placement: null,
+	})
+	await expect(read('partner')).rejects.toThrow(/access|chat:read/i)
+	const { grants } = await readChatPermissions(as('host'), room_id)
+	expect(grants[0]?.permissions).toEqual(['chat:write'])
 })
