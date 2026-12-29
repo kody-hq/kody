@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import { workspaceAppKey } from '#universal/workspace-apps.ts'
+import { Disclosure } from '../components/disclosure.tsx'
 import { Stack } from '../components/layout.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
 import type { CSSObject } from '@emotion/react'
@@ -102,23 +103,7 @@ export function WorkspaceApps({ data }: { data: OverviewData }) {
 	)
 }
 
-function More({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<details
-			css={{
-				borderTop: '1px solid ' + colors.border,
-				'& > summary': {
-					cursor: 'pointer',
-					fontWeight: 600,
-					paddingBlock: spacing.md,
-				},
-			}}
-		>
-			<summary>{label}</summary>
-			{children}
-		</details>
-	)
-}
+const detailCss = { borderTop: '1px solid ' + colors.border }
 
 export function WorkspaceOverview({
 	data,
@@ -192,7 +177,9 @@ export function WorkspaceOverview({
 						{runHistory.summary.total > 0 ? (
 							<WorkspaceCharts charts={runHistory.charts} base={base} />
 						) : null}
-						<More label="Where runs happened">{runLocationsSection}</More>
+						<Disclosure css={detailCss} summary="Where runs happened">
+							{runLocationsSection}
+						</Disclosure>
 					</div>
 				</Stack>
 			) : (
@@ -220,9 +207,13 @@ export function WorkspaceOverview({
 				</section>
 			</div>
 			<div>
-				<More label="Skills">{skillsSection}</More>
+				<Disclosure css={detailCss} summary="Skills">
+					{skillsSection}
+				</Disclosure>
 				{data.canReadBilling ? (
-					<More label="Credits spent by package">{billingSection}</More>
+					<Disclosure css={detailCss} summary="Credits spent by package">
+						{billingSection}
+					</Disclosure>
 				) : null}
 			</div>
 		</div>

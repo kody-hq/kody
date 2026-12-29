@@ -20,6 +20,7 @@ import {
 	WorkspaceUpcomingJobs,
 } from './workspace-overview.tsx'
 import { WorkspaceRunLocations } from './workspace-run-locations.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import {
 	WorkspaceBillingPanel,
@@ -72,7 +73,7 @@ export function HomeApps({ slug, actorKey }: HomeSectionProps) {
 			query={homeOverviewQuery(actorKey, { slug })}
 			label="Apps"
 			minBlockSize="0"
-			placeholder={null}
+			placeholder={<LoadingIndicator label="Loading apps" />}
 		>
 			{(data) => <WorkspaceApps data={data} />}
 		</PageSection>
@@ -91,7 +92,7 @@ export function HomeRepositories({ slug, actorKey }: HomeSectionProps) {
 				query={recentRepositoriesQuery(actorKey, input)}
 				label="Recent repositories"
 				minBlockSize="0"
-				placeholder={null}
+				placeholder={<LoadingIndicator label="Loading recent repositories" />}
 			>
 				{(repositories) => (
 					<WorkspaceRecentRepositories
@@ -112,7 +113,7 @@ export function HomeOverview({ slug, actorKey }: HomeSectionProps) {
 			query={homeOverviewQuery(actorKey, input)}
 			label="Workspace activity"
 			minBlockSize="0"
-			placeholder={null}
+			placeholder={<LoadingIndicator label="Loading workspace activity" />}
 		>
 			{(data) => (
 				<WorkspaceOverview

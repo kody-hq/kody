@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
-import { HomeOverview, homeOverviewQuery } from './workspace-home-sections.tsx'
+import {
+	HomeApps,
+	HomeRepositories,
+	HomeOverview,
+	homeOverviewQuery,
+} from './workspace-home-sections.tsx'
 import { LibraryUnavailable } from './workspace-library.tsx'
 
 test.each(['home', 'library?work=receipts'])(
@@ -41,3 +46,18 @@ test('Home keeps upcoming jobs and skills visible without run history or billing
 	expect(html).not.toContain('Where runs happened')
 	expect(html).not.toContain('Credits spent by package')
 })
+
+test.each([
+	['apps', HomeApps],
+	['recent repositories', HomeRepositories],
+	['workspace activity', HomeOverview],
+] as const)(
+	'Home announces pending %s before the first read finishes',
+	async (label, Section) => {
+		const html = await renderStartPage(
+			<Section slug="acme" actorKey={null} />,
+			'/@acme/-/home',
+		)
+		expect(html).toContain('aria-label="Loading ' + label + '"')
+	},
+)
