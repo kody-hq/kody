@@ -154,11 +154,13 @@ import {
 } from '../components/context-menu-surface.tsx'
 import { FileActionDialog } from './file-action-dialog.tsx'
 import FileStorageSettings from './file-storage-settings.tsx'
-const PagePrintDialog = lazy(() =>
-	import('./page-print-dialog.tsx').then(({ PagePrintDialog }) => ({
-		default: PagePrintDialog,
-	})),
-)
+const PagePrintDialog = import.meta.env.SSR
+	? null
+	: lazy(() =>
+			import('./page-print-dialog.tsx').then(({ PagePrintDialog }) => ({
+				default: PagePrintDialog,
+			})),
+		)
 const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
 import {
 	HtmlPreview,
@@ -1000,7 +1002,10 @@ export function FilesPage({
 		historical,
 	])
 
+	// These conversions only run from browser actions. Even lazy imports count
+	// toward the Worker's server bundle unless Vite can drop them during SSR.
 	function exportMarkdown(file: { name: string; content: string }) {
+		if (import.meta.env.SSR) return
 		try {
 			const markdown = workspacePageMarkdown(
 				file.name,
@@ -1025,6 +1030,7 @@ export function FilesPage({
 	}
 
 	async function exportWord(file: { name: string; content: string }) {
+		if (import.meta.env.SSR) return
 		try {
 			const { exportPageWord } = await import('./page-word-export.ts')
 			const documentBlob = await exportPageWord(
@@ -1051,6 +1057,7 @@ export function FilesPage({
 	}
 
 	function printPage(file: { name: string; content: string }) {
+		if (import.meta.env.SSR) return
 		try {
 			setPrintSource(
 				workspacePagePrintDocument(
@@ -1228,7 +1235,7 @@ export function FilesPage({
 		},
 		revisionId = item.revisionId,
 	) {
-		if (savingLock.current || busy || dirty) return
+		if (import.meta.env.SSR || savingLock.current || busy || dirty) return
 		savingLock.current = true
 		setBusy(true)
 		setMessage('')
@@ -3472,7 +3479,7 @@ export function FilesPage({
 					}}
 				/>
 			)}
-			{printSource && (
+			{PagePrintDialog && printSource && (
 				<Suspense
 					fallback={<LoadingIndicator label="Preparing print preview" />}
 				>

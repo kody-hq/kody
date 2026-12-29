@@ -2,6 +2,7 @@ import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
+import { ensureUsageTablesExistTestSchema } from '#worker/usage/test-schema.ts'
 
 /**
  * Shared `users` provisioning for `*.workers.test.ts` suites. Local D1 starts
@@ -232,6 +233,8 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
 )`,
 		)
 		.run()
+	// The monthly safety cap gate reads `usage_rollups` on every counted check.
+	await ensureUsageTablesExistTestSchema(db)
 }
 
 /**

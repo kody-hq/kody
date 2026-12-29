@@ -647,6 +647,42 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminMonthlySafetyCapCrossingsAcknowledge',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminMonthlySafetyCapCrossingsList',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminMonthlySafetyCapHeavyOrgs',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminMonthlySafetyCapUtilization',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminOauthConnectionHostsList',
 		{
 			domain: 'admin',

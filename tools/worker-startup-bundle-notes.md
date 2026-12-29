@@ -131,6 +131,12 @@ worker, which serves those pages and every credential read. Moving the copy
 filters into SQL saved about 700 bytes. The new ceiling leaves about 20 KB of
 room, the same margin main had.
 
+With main at `853bdc565`, the agent wiki (#7084) measures 38_330_040 bytes
+across 2,166 modules in the local production check. The merged build includes
+the six new guide bodies once in the shared deferred catalog. It fits under the
+38_335_000-byte ceiling with 4_960 bytes to spare, so no budget increase is
+needed.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

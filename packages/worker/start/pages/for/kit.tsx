@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import type { CSSProperties, ReactNode } from 'react'
-import { promptInstructions, type Solution } from './content.ts'
+import { solutionStarterPrompt, type Solution } from './content.ts'
 import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
@@ -241,7 +241,7 @@ export function ForLedger(props: Solution['ledger']) {
 
 /** Final call to action: a prompt the reader can hand to their own agent. */
 export function ForClose(props: Solution['close'] & { slug: ForAudienceSlug }) {
-	const instructions = promptInstructions(props)
+	const prompt = solutionStarterPrompt(props, props.slug)
 	const audience = audienceFor(props.slug)
 	const related = forAudiences.filter(
 		(other) =>
@@ -258,15 +258,13 @@ export function ForClose(props: Solution['close'] & { slug: ForAudienceSlug }) {
 					<blockquote css={promptCss}>{props.prompt}</blockquote>
 					<details>
 						<summary>Review the full prompt</summary>
-						{instructions.map((paragraph) => (
-							<p key={paragraph}>{paragraph}</p>
-						))}
+						<p>{prompt}</p>
 					</details>
 				</div>
 				<div css={actionsCss}>
 					<CopyTextButton
 						variant="pill"
-						value={[props.prompt, ...instructions].join('\n\n')}
+						value={prompt}
 						idleLabel="Copy this for your agent"
 						copiedLabel="Copied! Paste it into your agent"
 					/>

@@ -23,6 +23,15 @@
  */
 
 import {
+	isMonthlySafetyCapLimitKey,
+	monthlySafetyCapLimitFields,
+	monthlySafetyCapLimitKeyLabels,
+	monthlySafetyCapLimitKeys,
+	monthlySafetyCapPlanLimits,
+	type MonthlySafetyCapLimitField,
+	type MonthlySafetyCapPlanLimits,
+} from './monthly-safety-caps.ts'
+import {
 	isWalletGuardLimitKey,
 	walletGuardLimitFields,
 	walletGuardLimitKeyLabels,
@@ -397,7 +406,8 @@ export type PlanLimits = {
 	 * this does not scale with seats or the credit balance.
 	 */
 	maxDynamicWorkerCpuMsPerMonth: number
-} & WalletGuardPlanLimits
+} & WalletGuardPlanLimits &
+	MonthlySafetyCapPlanLimits
 
 export const entitlementResources = [
 	'repos',
@@ -582,6 +592,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		maxDurableObjectRowsReadPerMonth: 500_000_000,
 		maxDynamicWorkerCpuMsPerMonth: 20_000_000,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 	standard: {
 		maxRepos: 200,
@@ -612,6 +623,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		maxDurableObjectRowsReadPerMonth: 5_000_000_000,
 		maxDynamicWorkerCpuMsPerMonth: 50_000_000,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 	pro: {
 		maxRepos: 400,
@@ -640,6 +652,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		maxDurableObjectRowsReadPerMonth: 20_000_000_000,
 		maxDynamicWorkerCpuMsPerMonth: 200_000_000,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 	max: {
 		// 25× pro (400) → 10_000.
@@ -686,6 +699,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
 		maxDurableObjectRowsReadPerMonth: 200_000_000_000,
 		maxDynamicWorkerCpuMsPerMonth: 2_000_000_000,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 }
 
@@ -726,6 +740,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		maxDynamicWorkerCpuMsPerMonth:
 			planLimits.standard.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 	pro: {
 		maxRepos: 400,
@@ -752,6 +767,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		maxDurableObjectRowsReadPerMonth: 20_000_000_000,
 		maxDynamicWorkerCpuMsPerMonth: planLimits.pro.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
+		...monthlySafetyCapPlanLimits,
 	},
 }
 
@@ -1140,6 +1156,7 @@ export const limitOverrideKeys = [
 	'customer_code_cpu_ms_per_month',
 	'execute_calls_per_minute',
 	...walletGuardLimitKeys,
+	...monthlySafetyCapLimitKeys,
 ] as const
 
 export type LimitOverrideKey = (typeof limitOverrideKeys)[number]
@@ -1165,6 +1182,7 @@ export const limitOverrideKeyLabels: Record<LimitOverrideKey, string> = {
 	customer_code_cpu_ms_per_month: 'CPU time in ms per month (stop at $0)',
 	execute_calls_per_minute: 'Execute calls per minute',
 	...walletGuardLimitKeyLabels,
+	...monthlySafetyCapLimitKeyLabels,
 }
 
 type LimitOverrideField =
@@ -1181,9 +1199,13 @@ type LimitOverrideField =
 	| 'maxDynamicWorkerCpuMsPerMonth'
 	| 'maxExecuteCallsPerMinute'
 	| WalletGuardLimitField
+	| MonthlySafetyCapLimitField
 
 function limitOverrideField(key: LimitOverrideKey): LimitOverrideField {
 	if (isWalletGuardLimitKey(key)) return walletGuardLimitFields[key]
+	if (isMonthlySafetyCapLimitKey(key)) {
+		return monthlySafetyCapLimitFields[key]
+	}
 	switch (key) {
 		case 'execute_unique_workers_per_day':
 			return 'maxExecuteUniqueWorkersPerDay'

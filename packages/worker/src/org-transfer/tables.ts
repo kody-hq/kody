@@ -396,6 +396,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	recap_monthly_rollups: keep(usageHistory),
 	usage_rollups: keep(usageHistory),
+	monthly_safety_cap_crossings: keep(usageHistory),
 	user_email_claims: keep(personOwned),
 	user_mcp_oauth_clients: keep(personOwned),
 	user_roles: keep(personOwned),

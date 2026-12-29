@@ -56,12 +56,17 @@ const { env, jobs } = workflow('validate')
 
 // Evaluate the checked-in conditions with GitHub's expression engine.
 // These scenarios all describe a live, non-cancelled run.
-function evaluate(source: string, context: Record<string, unknown>) {
+function evaluate(
+	source: string,
+	context: Record<string, unknown>,
+	failed = false,
+) {
 	const functions = ['always', 'cancelled', 'failure'].map((name) => ({
 		name,
 		minArgs: 0,
 		maxArgs: 0,
-		call: () => new data.BooleanData(name === 'always'),
+		call: () =>
+			new data.BooleanData(name === 'always' || (name === 'failure' && failed)),
 	}))
 	const expression = source.replace(/^\$\{\{|\}\}$/g, '')
 	const { tokens } = new Lexer(expression).lex()
@@ -642,6 +647,33 @@ test('Nightly freezes on a failed gate or Windows Arm suite', () => {
 			},
 		}),
 	)
+})
+
+test('the no-runner marker is emitted only by the failed nightly verdict with the explicit output', () => {
+	const steps = jobs.validate!.steps
+	const marker = steps.find(
+		(step) => step.name === 'Record nightly macOS runner unavailability',
+	)
+	expect(steps.indexOf(marker!)).toBeGreaterThan(
+		steps.findIndex((step) => step.id === 'passed'),
+	)
+	for (const [nightly, output, failed, emitted] of [
+		[true, 'true', true, true],
+		[true, undefined, true, false],
+		[false, 'true', true, false],
+		[true, 'true', false, false],
+	] as const) {
+		expect(
+			evaluate(
+				marker!.if!,
+				{
+					inputs: { nightly },
+					steps: { passed: { outputs: { macos_unassigned_only: output } } },
+				},
+				failed,
+			),
+		).toBe(emitted)
+	}
 })
 
 test('manual Deploy builds the CLI before lookup even after a cached install', () => {
