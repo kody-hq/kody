@@ -44,7 +44,9 @@ Use `package.json` as the canonical source of truth for saved package metadata.
   not change placeholder resolution. Publish stores the package's own and
   inherited slots together; see
   [Published credential needs](#published-credential-needs).
-- `kody.secretMounts` — optional package-scoped secret mount declarations
+- `kody.secretMounts` is deprecated.
+  [Migrate bundled dependents](../guides/credential-migration.md#secret-mounts-for-bundled-dependents)
+  before removing aliases.
 - `kody.secretProvider` — optional `{ id }` declaring this package can serve
   that external secret provider. Metadata alone does not bind the provider; see
   [secret providers](./secret-providers.md)
@@ -194,8 +196,8 @@ A saved package is a repo with the package extension activated. Four concepts:
 1. **Package source** — Artifacts repo + D1 `entity_sources` projection;
    manifest rooted at `package.json`.
 2. **Package config** — owned by the saved package id: `package.json#kody`
-   metadata and secret buckets keyed by the saved package id
-   (`kody.secretMounts`).
+   metadata including declared needs, and secret buckets keyed by the saved
+   package id.
 3. **Package storage** — StorageRunner bucket
    `storageId = buildPackageStorageId(packageId)` →
    `package:{encodeURIComponent(packageId)}`, reached via `packageStorage()`
@@ -247,14 +249,15 @@ A saved package is a repo with the package extension activated. Four concepts:
   implementation. Execution loaders hydrate the deployed host runtime module
   into every referenced `.__kody_virtual__/runtime.js` path, including nested
   static dependency artifacts and package-app workers.
-- `packageStorage()` and `packageSecrets` identity is stamped at bundle time.
-  Modules that originate from a saved package (the root source of a package
-  build via `rootPackageId`, and statically imported package sources) get their
-  `kody:runtime` import rewritten to a per-package virtual runtime module,
-  `.__kody_virtual__/package-runtime/<hex(packageId)>.js`, which re-exports the
-  shared runtime's public names (an explicit allowlist, never `export *`) and
-  overrides `packageStorage` / `packageSecrets` with variants that close over
-  the package's immutable id. Unstamped modules rewrite to the same allowlist at
+- `packageStorage()`, `credential()` and legacy `packageSecrets` identity is
+  stamped at bundle time. Modules that originate from a saved package (the root
+  source of a package build via `rootPackageId`, and statically imported package
+  sources) get their `kody:runtime` import rewritten to a per-package virtual
+  runtime module, `.__kody_virtual__/package-runtime/<hex(packageId)>.js`, which
+  re-exports the shared runtime's public names (an explicit allowlist, never
+  `export *`) and overrides `packageStorage`, `credential` and legacy
+  `packageSecrets` with variants that close over the package's immutable id.
+  Unstamped modules rewrite to the same allowlist at
   `.__kody_virtual__/public-runtime.js`. Package files must not import
   `.__kody_virtual__/` directly; the build rejects such import specifiers (and
   manifest / wrangler path values), comments and strings that only name the

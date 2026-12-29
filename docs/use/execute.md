@@ -200,12 +200,10 @@ is served at (the same canonical URL a browser opens, including a verified
 custom hostname). Both app fields are `null` when the package has no app.
 `kody execute` reads the same values. `kodyId` and other run fields are absent
 because the module has not been entered as its own package runtime. Imported
-modules keep stamped `packageStorage()` and stamp-aligned secret authority: A's
-export may use secrets locked to A (or A's `kody.secretMounts`) without granting
-those secrets to the execute entry. The execute entry cannot select A's id on
-`kody.packageSecretGet` / `Has`; only A's stamped `packageSecrets` binding
-carries that authority. Unstamped execute entry code can still use **your**
-credentials through `credential(key)`; it cannot use A's mounts. In the execute
+modules keep stamped `packageStorage()` and `credential(key)`. A's export
+resolves its declared needs against A's mappings and package Keys. Importing A
+does not grant the execute entry access to A's package Keys. Unstamped execute
+code can open **your** credentials through `credential(key)`. In the execute
 entry itself, `packageContext` stays `null`.
 
 To edit, use [repo sessions](./repo-sessions.md) or a Git remote from
