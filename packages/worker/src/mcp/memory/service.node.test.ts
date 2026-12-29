@@ -662,9 +662,10 @@ test('acknowledgeSurfacedMemories writes suppressions and last_accessed in one b
 	})
 
 	// After mirror retirement, DO-authority leases no longer use D1 batch for
-	// acquire or release. Only the acknowledgement itself is an atomic batch.
-	expect(testDb.batches).toHaveLength(1)
-	expect(testDb.batches[0]).toHaveLength(2)
+	// acquire or release. The account check reads in one batch, then the
+	// acknowledgement itself is one atomic batch.
+	expect(testDb.batches).toHaveLength(2)
+	expect(testDb.batches[1]).toHaveLength(2)
 	expect(
 		testDb.suppressions.get(`user-123:conv-ack-batch:${created.memory.id}`),
 	).toMatchObject({

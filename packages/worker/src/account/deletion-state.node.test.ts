@@ -888,6 +888,69 @@ test('assertAccountWritableDb rejects a soft-deleted person even when their pers
 	)
 })
 
+test('a failing soft-deleted read refuses a team org and does not affect a live person', async () => {
+	const h = createLeaseHarness()
+	const db = createD1FromSqlite(h.sqlite)
+	const failing = {
+		...db,
+		prepare: (sql: string) =>
+			db.prepare(
+				sql.includes('deleted_at IS NOT NULL')
+					? 'SELECT 1 FROM unavailable_table WHERE ? = ?'
+					: sql,
+			),
+	} as D1Database
+	await expect(
+		assertAccountWritableDb(failing, ownerIdFromStored('team-org-a')),
+	).rejects.toThrow('unavailable_table')
+	await expect(
+		assertAccountWritableDb(failing, ownerIdFromStored('user-a')),
+	).resolves.toBeUndefined()
+	h.sqlite
+		.prepare(`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`)
+		.run(fence, 'user-a')
+	await expect(
+		assertAccountWritableDb(failing, ownerIdFromStored('user-a')),
+	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
+})
+
+test('assertAccountWritableDb refuses a deleting person who is soft-deleted between its reads', async () => {
+	const h = createLeaseHarness()
+	h.sqlite
+		.prepare(`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`)
+		.run(fence, 'user-a')
+	const db = createD1FromSqlite(h.sqlite)
+	// D1 may run separate concurrent reads in any order: a live read sent on its
+	// own runs last here, just after the soft delete lands.
+	const racing = {
+		...db,
+		prepare: (sql: string) => {
+			const statement = db.prepare(sql)
+			if (!/deleting_at.*FROM users/s.test(sql)) return statement
+			return {
+				bind: (...values: Array<unknown>) => {
+					const bound = statement.bind(...values)
+					return {
+						...bound,
+						first: async () => {
+							await new Promise((resolve) => setImmediate(resolve))
+							h.sqlite
+								.prepare(
+									`UPDATE users SET deleted_at = ? WHERE stable_user_id = ?`,
+								)
+								.run(fence, 'user-a')
+							return await bound.first()
+						},
+					}
+				},
+			}
+		},
+	} as unknown as D1Database
+	await expect(
+		assertAccountWritableDb(racing, ownerIdFromStored('user-a')),
+	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
+})
+
 test('assertAccountWritableDb rejects a live person whose personal org is deleting', async () => {
 	const h = createLeaseHarness()
 	h.sqlite

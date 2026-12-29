@@ -145,8 +145,9 @@ for (const owner of ['user', 'org'] as const) {
 	test(`${owner} avatar stays readable after a lost commit response`, async () => {
 		const f = avatarFixture(owner)
 		const commit = f.db.batch.bind(f.db)
-		vi.spyOn(f.db, 'batch').mockImplementationOnce(async (statements) => {
-			await commit(statements)
+		vi.spyOn(f.db, 'batch').mockImplementation(async (statements) => {
+			const results = await commit<never>(statements)
+			if (!f.current()) return results
 			throw new Error('response lost')
 		})
 		await expect(f.save(1)).rejects.toThrow('response lost')

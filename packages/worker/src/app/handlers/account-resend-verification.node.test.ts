@@ -60,7 +60,17 @@ function createResendTestDb(
 				statement.params = params
 				return statement
 			},
-			async all() {
+			async all(): Promise<{ results: Array<unknown>; meta: StatementMeta }> {
+				// The account check batches this read, so it runs through all().
+				if (
+					normalized.includes('select deleting_at, stable_user_id') &&
+					normalized.includes('personal_org_id')
+				) {
+					return {
+						results: [await statement.first()],
+						meta: { changes: 0, last_row_id: 0 } satisfies StatementMeta,
+					}
+				}
 				if (
 					normalized.startsWith('select') &&
 					normalized.includes('from "users"')

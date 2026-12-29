@@ -72,17 +72,20 @@ function withRacingPurge(
 					...statement,
 					bind(...params: Array<unknown>) {
 						const bound = statement.bind(...params)
+						const stampAfter = async <T>(read: Promise<T>) => {
+							const result = await read
+							await stamp(
+								`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
+								deletingAt,
+								params[0],
+							)
+							return result
+						}
 						return {
 							...bound,
-							async first<T>() {
-								const row = await bound.first<T>()
-								await stamp(
-									`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
-									deletingAt,
-									params[0],
-								)
-								return row
-							},
+							first: <T>() => stampAfter(bound.first<T>()),
+							// What a batch runs.
+							all: <T>() => stampAfter(bound.all<T>()),
 						}
 					},
 				}
