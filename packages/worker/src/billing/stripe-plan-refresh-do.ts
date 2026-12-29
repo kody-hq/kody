@@ -18,7 +18,8 @@ const userIdStorageKey = 'user-id'
 
 class StripePlanRefreshBase extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
-		super(meterNamedWrites(ctx, env, 'StripePlanRefresh'), env)
+		super(ctx, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'StripePlanRefresh')
 	}
 
 	async schedule(input: { userId: OwnerId; refreshAt?: number }) {

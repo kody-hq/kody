@@ -954,8 +954,9 @@ class RunLogBase extends DurableObject<Env> {
 	} | null = null
 
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'RunLog')
-		super(ctx, env)
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'RunLog')
+		this.ctx = ctx
 		this.sqlStats = new RunLogSqlStats({
 			onRowsRead: (rowsRead) => {
 				const userId = this.ctx.id.name
