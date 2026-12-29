@@ -1913,11 +1913,7 @@ test('createDynamicCallableWorkflow reclaims a stale errored workflow projection
 			}
 			throw new Error('workflow instance does not exist')
 		}),
-		create: vi.fn(async (input: { id?: string }) => ({
-			id: input.id ?? 'dynwf-new',
-			status: async () => ({ status: 'queued' }),
-			terminate: vi.fn(async () => {}),
-		})),
+		create: createWorkflowBinding().create,
 	} as unknown as Workflow
 	const env = createWorkflowEnv(
 		{ workflow: workflowBinding },
@@ -1959,18 +1955,8 @@ test('createDynamicCallableWorkflow reclaims a stale errored workflow projection
 test('createDynamicCallableWorkflow reclaims an old missing workflow instance slot on concurrent_workflows limit', async () => {
 	runRecordMocks.resetProjections()
 	const orphanId = 'dynwf-orphan-missing-publish'
-	const workflowBinding = {
-		get: vi.fn(async () => {
-			throw new Error('workflow instance does not exist')
-		}),
-		create: vi.fn(async (input: { id?: string }) => ({
-			id: input.id ?? 'dynwf-new',
-			status: async () => ({ status: 'queued' }),
-			terminate: vi.fn(async () => {}),
-		})),
-	} as unknown as Workflow
 	const env = createWorkflowEnv(
-		{ workflow: workflowBinding },
+		createWorkflowBinding(),
 		createWorkflowRunsDatabase({
 			users: [{ email: 'free-orphan@example.com', plan: 'free' }],
 		}),
