@@ -29,8 +29,7 @@ export function isUsageOrg(row: UserEntitlementRow, now: Date) {
 
 // Repeat the eligibility check in the write, so a concurrent plan or overlay
 // change cannot authorize a new charge. The two bindings are the same instant.
-export const liveUsageOrgSql = `o.deleted_at IS NULL AND o.deleting_at IS NULL
-	AND o.plan = 'free' AND o.stripe_plan IS NULL
+export const usagePlanSql = `o.plan = 'free' AND o.stripe_plan IS NULL
 	AND (o.second_agent_standard_gift_expires_at IS NULL OR julianday(o.second_agent_standard_gift_expires_at) <= julianday(?))
 	AND (o.referral_standard_credit_expires_at IS NULL OR julianday(o.referral_standard_credit_expires_at) <= julianday(?))`
 
@@ -107,7 +106,7 @@ export async function saveUsageRefill(input: {
 		usage_refill_cap_cents = COALESCE(?,usage_refill_cap_cents),
 		usage_refill_failed_at = NULL, updated_at = ?
 		FROM orgs o WHERE o.id = ? AND w.user_id = o.id AND w.usage_refill_version = ?
-		AND ${liveUsageOrgSql}
+		AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}
 		AND (? = 0 OR (w.auto_refill_payment_method_id IS NOT NULL AND o.stripe_customer_id IS NOT NULL
 		AND NOT EXISTS(SELECT 1 FROM usage_credit_payments WHERE org_id=o.id AND kind='auto_refill' AND status='pending')))`,
 	)
@@ -263,7 +262,7 @@ export async function runUsageAutoRefill(input: {
 			MIN((w.usage_refill_target_cents * ${microUsdPerCent} - w.balance_micro_usd + ${microUsdPerCent - 1}) / ${microUsdPerCent},
 				w.usage_refill_cap_cents - ${spentCentsSql}) AS amount
 			FROM credit_wallets w JOIN orgs o ON o.id=w.user_id
-			WHERE w.user_id=? AND ${liveUsageOrgSql}
+			WHERE w.user_id=? AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}
 			AND w.usage_refill_customer_id=o.stripe_customer_id AND w.auto_refill_payment_method_id IS NOT NULL
 			AND w.balance_micro_usd >= 0
 			AND w.balance_micro_usd <= w.usage_refill_threshold_cents * ${microUsdPerCent}

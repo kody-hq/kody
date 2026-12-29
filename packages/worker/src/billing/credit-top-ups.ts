@@ -1,7 +1,7 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	failUsagePayment,
-	liveUsageOrgSql,
+	usagePlanSql,
 	usagePaymentMetadataKey,
 	type UsagePayment,
 } from './usage-payments.ts'
@@ -69,14 +69,14 @@ export async function startUsageCheckout(input: {
 		await db.batch([
 			db
 				.prepare(`INSERT OR IGNORE INTO credit_wallets (user_id,created_at,updated_at)
-				SELECT o.id,?,? FROM orgs o WHERE o.id=? AND ${liveUsageOrgSql}`)
+				SELECT o.id,?,? FROM orgs o WHERE o.id=? AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}`)
 				.bind(stamp, stamp, orgId, stamp, stamp),
 			db
 				.prepare(`INSERT OR IGNORE INTO usage_credit_payments
 				(id,org_id,kind,amount_cents,month,customer_id,return_url,checkout_version,created_at)
 				SELECT ?,o.id,'top_up',?,?,o.stripe_customer_id,?,w.usage_checkout_version,?
 				FROM orgs o JOIN credit_wallets w ON w.user_id=o.id
-				WHERE o.id=? AND w.usage_checkout_version=? AND ${liveUsageOrgSql}`)
+				WHERE o.id=? AND w.usage_checkout_version=? AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}`)
 				.bind(
 					id,
 					amountCents,
@@ -95,7 +95,7 @@ export async function startUsageCheckout(input: {
 	const payment = await db
 		.prepare(`SELECT p.* FROM usage_credit_payments p JOIN orgs o ON o.id=p.org_id
 		WHERE p.org_id=? AND p.checkout_version=? AND p.kind='top_up' AND p.status='pending'
-		AND p.customer_id IS o.stripe_customer_id AND ${liveUsageOrgSql}`)
+		AND p.customer_id IS o.stripe_customer_id AND o.deleted_at IS NULL AND o.deleting_at IS NULL AND ${usagePlanSql}`)
 		.bind(orgId, checkoutVersion, stamp, stamp)
 		.first<UsagePayment>()
 	if (!payment?.return_url || payment.amount_cents !== amountCents)
