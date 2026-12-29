@@ -22,7 +22,11 @@ const recent = createPromiseLruCacheByBinding<void>({
 	limit: 2000,
 })
 
-export function recordOutputUse(db: D1Database, packageId: string) {
+export async function recordOutputUse(
+	db: D1Database | undefined,
+	packageId: string,
+) {
+	if (!db) return
 	return recent.for(db).getOrCreate({
 		cacheKey: packageId,
 		create: () => stampOutput(db, packageId),

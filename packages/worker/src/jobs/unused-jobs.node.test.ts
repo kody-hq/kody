@@ -133,3 +133,53 @@ test('consumer activity cancels a warning even when triggers also carry user att
 	await reviewUnusedJobs(env)
 	expect(send).toHaveBeenCalledTimes(1)
 })
+
+vi.mock('./jobs-data.ts', () => ({
+	jobsData: () => ({ listScopedJobsForUser: async () => [{ id: 'cron' }] }),
+}))
+
+test('a mixed package counts only runnable jobs and an upgrade clears its pause', async () => {
+	const { env, sqlite } = setup()
+	for (const [kind, instance] of [
+		['cron', 'cron'],
+		['cron', 'disabled'],
+		['webhook', 'webhook'],
+	] as const) {
+		sqlite
+			.prepare(`INSERT INTO enablements
+ (id,org_id,package_id,trigger_kind,trigger_name,instance_id,enabler_user_id,origin,enabled_at,updated_at)
+ SELECT ?,org_id,package_id,?,?,?,enabler_user_id,origin,enabled_at,updated_at
+ FROM enablements WHERE id='trigger'`)
+			.run(instance, kind, instance, instance)
+	}
+	await reviewUnusedJobs(env)
+	vi.setSystemTime('2026-08-15T00:00:00Z')
+	await reviewUnusedJobs(env)
+	vi.setSystemTime('2026-08-22T00:00:00Z')
+	await reviewUnusedJobs(env)
+	expect(
+		sqlite
+			.prepare(
+				"SELECT idle_job_count FROM saved_packages WHERE id='pkg' AND deleted_at IS NULL",
+			)
+			.get()?.idle_job_count,
+	).toBe(3)
+	for (const kind of ['cron', 'webhook'] as const) {
+		const gate = await planEnablementRuns({
+			env,
+			orgId: 'workspace',
+			packageId: 'pkg',
+			trigger: { kind, instanceId: kind },
+		})
+		expect(gate.skipped[0]?.reason).toBe('paused')
+	}
+	sqlite.exec("UPDATE orgs SET plan='pro'")
+	expect(await listIdleJobs(env, owner)).toEqual([])
+	expect(
+		sqlite
+			.prepare(
+				"SELECT jobs_paused_at FROM saved_packages WHERE id='pkg' AND deleted_at IS NULL",
+			)
+			.get()?.jobs_paused_at,
+	).toBeNull()
+})
