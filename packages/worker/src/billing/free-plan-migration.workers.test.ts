@@ -53,7 +53,12 @@ async function seed(customer: string | null) {
 }
 
 function stripe(
-	handler: (url: URL, method: string, form: URLSearchParams) => unknown,
+	handler: (
+		url: URL,
+		method: string,
+		form: URLSearchParams,
+		headers: Headers,
+	) => unknown,
 ) {
 	const writes: Array<string> = []
 	vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit) => {
@@ -61,7 +66,12 @@ function stripe(
 		const method = init.method ?? 'GET'
 		if (method !== 'GET') writes.push(`${method} ${url.pathname}`)
 		return Response.json(
-			handler(url, method, new URLSearchParams(String(init.body))),
+			handler(
+				url,
+				method,
+				new URLSearchParams(String(init.body)),
+				new Headers(init.headers),
+			),
 		)
 	})
 	return writes
@@ -150,7 +160,8 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 		currency: string
 		metadata: Record<string, string | null>
 	}> = []
-	const writes = stripe((url, method, form) => {
+	const refundKeys: Array<string | null> = []
+	const writes = stripe((url, method, form, headers) => {
 		if (url.pathname === '/v1/checkout/sessions/cs_paid')
 			return {
 				id: 'cs_paid',
@@ -174,6 +185,7 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 		if (url.pathname === '/v1/refunds') {
 			if (method === 'GET') return { has_more: false, data: refunds }
 			expect(form.get('amount')).toBe('500')
+			refundKeys.push(headers.get('idempotency-key'))
 			refunds.push({
 				id: `re_${refunds.length}`,
 				amount: 500,
@@ -225,6 +237,8 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 	await expect(run()).rejects.toThrow('lost response')
 	expect((await run()).totals.paidRefundCents).toBe(0)
 	expect(writes).toHaveLength(2)
+	expect(refundKeys[0]).toBeTruthy()
+	expect(refundKeys[1]).toBe(`${refundKeys[0]}:retry:1`)
 	expect(
 		await db.prepare('SELECT plan FROM orgs WHERE id=?').bind(id).first('plan'),
 	).toBe('free')

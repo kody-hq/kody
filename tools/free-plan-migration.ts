@@ -59,6 +59,32 @@ function zero() {
 	}
 }
 
+async function* migrationPages(
+	phase: Input['phase'],
+	execute: boolean,
+	read: (input: Input) => Promise<unknown>,
+) {
+	let after: string | undefined
+	const cursors = new Set<string>()
+	do {
+		const page = pageSchema.parse(
+			await read({
+				phase,
+				after,
+				execute,
+				...(execute ? { confirm: confirmation } : {}),
+			}),
+		)
+		if (page.execute !== execute) throw new Error('Unexpected migration mode.')
+		yield page.rows
+		after = page.next ?? undefined
+		if (after) {
+			if (cursors.has(after)) throw new Error('Repeated migration cursor.')
+			cursors.add(after)
+		}
+	} while (after)
+}
+
 export async function migrate(
 	args: Array<string>,
 	read: (input: Input) => Promise<unknown>,
@@ -69,24 +95,21 @@ export async function migrate(
 		args[1] === `--confirm=${confirmation}`
 	if (args.length && !execute)
 		throw new Error('Invalid migration flags. Omit all flags for a dry run.')
+	if (execute) {
+		// A later page can block cancellation of an otherwise eligible first page.
+		let blocked = 0
+		for await (const rows of migrationPages('subscriptions', false, read)) {
+			for (const row of rows) if (row.blocker) blocked++
+		}
+		if (blocked)
+			throw new Error('Resolve subscription blockers before migration.')
+	}
 	const totals = zero()
 	const blockers: Array<{ subscription: string | null; reason: string }> = []
 	const customers = new Map<string, ReturnType<typeof zero>>()
 	for (const phase of ['subscriptions', 'wallets'] as const) {
-		let after: string | undefined
-		const cursors = new Set<string>()
-		do {
-			const page = pageSchema.parse(
-				await read({
-					phase,
-					after,
-					execute,
-					...(execute ? { confirm: confirmation } : {}),
-				}),
-			)
-			if (page.execute !== execute)
-				throw new Error('Unexpected migration mode.')
-			for (const row of page.rows) {
+		for await (const rows of migrationPages(phase, execute, read)) {
+			for (const row of rows) {
 				if (row.blocker)
 					blockers.push({ subscription: row.subscription, reason: row.blocker })
 				if (!row.customer && !row.orgId)
@@ -103,12 +126,7 @@ export async function migrate(
 					summary.balanceMicroUsd += row.balanceMicroUsd
 				}
 			}
-			after = page.next ?? undefined
-			if (after) {
-				if (cursors.has(after)) throw new Error('Repeated migration cursor.')
-				cursors.add(after)
-			}
-		} while (after)
+		}
 	}
 	return { execute, blockers, totals, customers: Object.fromEntries(customers) }
 }

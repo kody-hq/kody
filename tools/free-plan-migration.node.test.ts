@@ -1,17 +1,62 @@
 import { expect, test, vi } from 'vitest'
 import { migrate } from './free-plan-migration.ts'
 
-test('joins subscription and wallet pages and includes paid non-subscribers', async () => {
-	const row = {
-		orgId: 'org',
-		customer: 'customer',
-		subscription: null,
-		subscriptionRefundCents: 0,
-		paidRefundCents: 0,
-		houseMicroUsd: 0,
-		balanceMicroUsd: 0,
-		ledgerEntries: 0,
+const row = {
+	orgId: 'org',
+	customer: 'customer',
+	subscription: null,
+	subscriptionRefundCents: 0,
+	paidRefundCents: 0,
+	houseMicroUsd: 0,
+	balanceMicroUsd: 0,
+	ledgerEntries: 0,
+}
+
+const approval = ['--execute', '--confirm=migrate-paid-to-free']
+
+test('a blocker on a later page prevents all execution requests', async () => {
+	const read = vi
+		.fn()
+		.mockResolvedValueOnce({
+			execute: false,
+			rows: [{ ...row, subscription: 'first' }],
+			next: 'cursor',
+		})
+		.mockResolvedValueOnce({
+			execute: false,
+			rows: [{ ...row, subscription: 'second', blocker: 'unlinked' }],
+			next: null,
+		})
+	await expect(migrate(approval, read)).rejects.toThrow('subscription blockers')
+	expect(read.mock.calls.map(([input]) => input)).toEqual([
+		{ phase: 'subscriptions', execute: false },
+		{ phase: 'subscriptions', after: 'cursor', execute: false },
+	])
+})
+
+test('a clean preflight restarts subscriptions and counts only execution results', async () => {
+	const subscription = {
+		...row,
+		subscription: 'first',
+		subscriptionRefundCents: 450,
 	}
+	const read = vi
+		.fn()
+		.mockResolvedValueOnce({ execute: false, rows: [subscription], next: null })
+		.mockResolvedValueOnce({ execute: true, rows: [subscription], next: null })
+		.mockResolvedValueOnce({ execute: true, rows: [], next: null })
+	expect(await migrate(approval, read)).toMatchObject({
+		execute: true,
+		totals: { subscriptions: 1, subscriptionRefundCents: 450 },
+	})
+	expect(read.mock.calls.map(([input]) => input)).toEqual([
+		{ phase: 'subscriptions', execute: false },
+		{ phase: 'subscriptions', execute: true, confirm: 'migrate-paid-to-free' },
+		{ phase: 'wallets', execute: true, confirm: 'migrate-paid-to-free' },
+	])
+})
+
+test('joins subscription and wallet pages and includes paid non-subscribers', async () => {
 	const read = vi
 		.fn()
 		.mockResolvedValueOnce({ execute: false, rows: [], next: 'sub_cursor' })
