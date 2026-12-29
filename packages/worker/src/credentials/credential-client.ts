@@ -1,3 +1,4 @@
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 import { sealTokenHandle } from './sealed-token.ts'
 import { recordMintedToken } from './legacy-fill-audit.ts'
 /**
@@ -1694,7 +1695,7 @@ export async function signWithCredentialClient(
 					source: 'jwt-sign',
 					mintedWith: result.minter ? [result.minter] : [],
 				},
-				audienceHosts: [host.toLowerCase()],
+				audienceHosts: [normalizeHost(host)],
 				expiresInSeconds:
 					typeof exp === 'number' ? exp - Math.floor(Date.now() / 1000) : null,
 			}),
