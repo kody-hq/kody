@@ -67,6 +67,38 @@ function assertMatchesCase(
 	}
 }
 
+test('a structured machine call transmits large results just once', async () => {
+	const code = `export default function main(){ return { stdout: 'x'.repeat(720000) } }`
+	const outcome = await runContextRun({
+		request: {
+			runId: 'run_structured',
+			deadline: Date.now() + 60_000,
+			acceptBy: Date.now() + 60_000,
+			requestedBy: {
+				userId: 'user_parity',
+				handle: 'parity',
+				orgId: 'org_parity',
+				orgSlug: 'parity',
+			},
+			source: { kind: 'code', code, sha256: 'x' },
+			credentialPicks: {},
+			limits: { timeoutMs: 60_000, maxResultBytes: 1024 * 1024, memoryMb: 512 },
+			responseLimit: 1024 * 1024,
+			structuredResultOnly: true,
+			grantVersion: 1,
+			apiUrl,
+		},
+		fetchFn: fetch,
+		signal: new AbortController().signal,
+		apiUrl,
+	})
+	assert.equal(outcome.isError, false)
+	assert.deepEqual(outcome.content, [])
+	const structured = outcome.structuredContent as { result: { stdout: string } }
+	assert.equal(structured.result.stdout.length, 720000)
+	assert.ok(Buffer.byteLength(JSON.stringify(outcome)) < 1024 * 1024)
+})
+
 for (const parity of executeParityCases) {
 	test(`execute parity: ${parity.name}`, async () => {
 		const result = await runLocalExecute({

@@ -337,8 +337,17 @@ test('storage failure before claiming fails closed, failure after execution leav
 	await assert.rejects(receipt({ draftId: 'not valid' }), /draftId/)
 })
 
-test('an app-level recipient mismatch or ambiguous account blocks delivery', async () => {
-	for (const tag of ['changed', 'account-unavailable']) {
+test('a draft that expires during the last database check never reaches automation', async () => {
+	f.override(
+		'function ceiling(){Date.now = function(){return 9999999999999}; return 0;}',
+	)
+	const result = await confirm(await direct())
+	assert.equal(result.status, 'blocked')
+	assert.match((result as { issue: string }).issue, /expired/)
+})
+
+test('a changed target, ambiguous account or expiry in Messages blocks delivery', async () => {
+	for (const tag of ['changed', 'account-unavailable', 'expired']) {
 		f.override(
 			"function automate(){return {code:0,stdout:'" + tag + "',stderr:''};}",
 		)

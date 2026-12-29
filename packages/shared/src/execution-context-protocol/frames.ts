@@ -287,6 +287,8 @@ export type EcpRunRequestBody = {
 	conversationId?: string
 	/** Soft cap on the serialized result value, matching cloud `execute`. */
 	responseLimit?: number
+	/** The caller consumes only structuredContent, so omit the display copy. */
+	structuredResultOnly?: true
 	credentialPicks: Record<string, Array<string>>
 	limits: { timeoutMs: number; maxResultBytes: number; memoryMb: number }
 	grantVersion: number

@@ -70,7 +70,8 @@ export async function native<T>(
 			file: '/usr/bin/osascript',
 			args: ['-l', 'JavaScript', '-'],
 			stdin: nativeScript(input),
-			timeoutMs: input.action === 'send' ? 105000 : 45000,
+			// Leave time for routing and the receipt inside the 90 second run.
+			timeoutMs: input.action === 'send' ? 75_000 : 45_000,
 			maxOutputBytes: 1024 * 1024,
 		})
 	} catch (error) {

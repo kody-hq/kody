@@ -309,10 +309,10 @@ export const executeCapability = defineDomainCapability(
 					code: args.code,
 					params: args.params,
 					conversationId,
-					// Internal device calls need the complete command envelope. The
-					// runner still applies the operator's smaller result limit.
+					// Internal calls only consume the structured result. The machine
+					// grant can still impose a smaller limit.
 					...(ctx.privateMachineRun && args.responseLimit !== undefined
-						? { responseLimit: args.responseLimit }
+						? { privateResultLimit: args.responseLimit }
 						: {}),
 					credentials: null,
 					waitMs: defaultExecutorTimeoutMs,
@@ -380,7 +380,10 @@ export const executeCapability = defineDomainCapability(
 					conversationId,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
 					returnedBytes: limitedResult.returnedBytes,
-					...(limitedResult.truncated ? { truncated: true } : {}),
+					...(limitedResult.truncated ||
+					(ctx.privateMachineRun && content.truncated === true)
+						? { truncated: true }
+						: {}),
 					...(limitedResult.note ? { note: limitedResult.note } : {}),
 					result: limitedResult.value,
 					ranOn,

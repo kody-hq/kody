@@ -7,6 +7,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { applyDoMigrations } from '#worker/durable-object-migrations.ts'
 import { sessionDoMigrations } from '#worker/execution-contexts/session-do-migrations.ts'
@@ -237,6 +238,7 @@ test('checks permissions with a fixed runner, resolved machine ID and no fallbac
 		args: ['-l', 'JavaScript', '-'],
 	})
 	expect(args.params.stdin).not.toContain('function sendOnce')
+	expect(args.params.timeoutMs).toBeLessThan(defaultExecutorTimeoutMs)
 	expect(args.params.stdin).toContain('nativeMain({"action":"status"})')
 	for (const invalid of [
 		{ ranOn: { kind: 'cloud' } },
@@ -251,6 +253,16 @@ test('checks permissions with a fixed runner, resolved machine ID and no fallbac
 			/complete result/,
 		)
 	}
+})
+
+test('a shorter machine deadline leaves room for the command result', async () => {
+	const grant = { commands: { enabled: true }, limits: { timeoutMs: 30_000 } }
+	mocks.load.mockResolvedValueOnce({
+		row: { ...row, grant_json: JSON.stringify(grant) },
+		access,
+	})
+	await callDeviceExtension(session(), status)
+	expect(mocks.execute.mock.calls[0]![0].params.timeoutMs).toBe(27_000)
 })
 
 test('a prepared draft is valid only for its original account and Mac and can win one dispatch', async () => {
@@ -291,6 +303,9 @@ test('a prepared draft is valid only for its original account and Mac and can wi
 		expect.objectContaining({ duplicate: true, retrySafe: false }),
 	)
 	expect(mocks.execute).toHaveBeenCalledTimes(1)
+	expect(mocks.execute.mock.calls[0]![0].params.timeoutMs).toBeLessThan(
+		defaultExecutorTimeoutMs,
+	)
 	expect(JSON.stringify(mocks.operation.mock.calls)).not.toContain(input.text)
 	expect(JSON.stringify(mocks.operation.mock.calls)).not.toContain(
 		input.target.recipient,

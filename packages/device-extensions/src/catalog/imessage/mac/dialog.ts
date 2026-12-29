@@ -64,7 +64,8 @@ function reviewDialog(p) {
 function reviewOnMac(p) {
   var app = $.NSApplication.sharedApplication;
   var alert = reviewDialog(p);
-  var duration = Math.min(60000, Date.parse(p.expiresAt) - Date.now());
+  // Reserve 30 seconds of the native command for verification and submission.
+  var duration = Math.min(45000, Date.parse(p.expiresAt) - Date.now());
   if (!(duration > 0)) return false;
   var deadline = Date.now() + duration;
   var timer = $.NSTimer.timerWithTimeIntervalRepeatsBlock(duration / 1000, false, function () {

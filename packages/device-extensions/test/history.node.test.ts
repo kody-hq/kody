@@ -78,6 +78,28 @@ test("latest resolves a contact's phone and email together and reads the latest 
 		'first',
 	)
 })
+test('latest cursors accept explicit defaults while keeping the original filters', async () => {
+	add(1, 'first', t)
+	add(1, 'second', t + 1n)
+	const query = { chatId: 1, hasAttachments: false }
+	const defaults = { fromMe: false, includeReactions: false }
+	const { nextCursor: cursor } = await latest(query)
+	assert.ok(cursor)
+	assert.equal((await latest({ ...query, ...defaults })).nextCursor, cursor)
+	for (const options of [
+		{ fromMe: false },
+		{ includeReactions: false },
+		defaults,
+	]) {
+		const page = await latest({ ...query, ...options, cursor })
+		assert.equal(page.messages[0]?.text, 'first')
+	}
+	await assert.rejects(
+		latest({ ...query, fromMe: true, cursor }),
+		/cursor does not match/,
+	)
+})
+
 test('matching a person in a group checks the sender, not just membership', async () => {
 	add(2, 'the number is 7', t)
 	add(2, 'the number is 8', t + 100n, 2)

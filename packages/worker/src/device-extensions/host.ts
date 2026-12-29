@@ -7,6 +7,7 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import type { DeviceExtensionHost } from '@kody-internal/device-extensions/contract'
 import type { ExtensionOperation, OperationScope } from './operations.ts'
 
@@ -36,7 +37,13 @@ export function createExtensionHost(
 	ctx: CapabilityContext,
 	scope: OperationScope,
 	action: string,
+	machineTimeoutMs: number,
 ): DeviceExtensionHost {
+	// A machine can set a shorter deadline than the cloud caller. Reserve
+	// at least 10% of that window to start the command and return the result.
+	const commandBudget = Math.floor(
+		Math.min(defaultExecutorTimeoutMs, machineTimeoutMs) * 0.9,
+	)
 	async function operation(input: ExtensionOperation) {
 		const result = await withDeadline(
 			{
@@ -67,7 +74,10 @@ export function createExtensionHost(
 				{
 					context: scope.contextId,
 					code: runner,
-					params: command,
+					params: {
+						...command,
+						timeoutMs: Math.min(command.timeoutMs, commandBudget),
+					},
 					responseLimit: ecpGrantMaximums.maxResultBytes,
 				},
 				{ ...ctx, privateMachineRun: { name: scope.extension + '/' + action } },

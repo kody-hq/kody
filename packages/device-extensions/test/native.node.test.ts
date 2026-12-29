@@ -11,6 +11,7 @@ import { automationSource } from '../src/catalog/imessage/mac/automation.ts'
 const sandbox = {} as {
 	automationScript: (chat: boolean) => string
 	automationPreamble: () => string
+	destinationScript: (chat: boolean) => string
 	automate: (params: Record<string, unknown>) => void
 	task: (file: string, args: Array<string>, input: string) => void
 }
@@ -49,7 +50,7 @@ test.runIf(process.platform === 'darwin')(
 			'  return addressText & linefeed & bodyText\nend run'
 		assert.doesNotMatch(echo, /tell application|\bsend\b/)
 		const proc = spawnSync('/usr/bin/osascript', ['-e', echo], {
-			input: JSON.stringify({ target, body }),
+			input: JSON.stringify({ target, body, expirySeconds: 1 }),
 			encoding: 'utf8',
 			timeout: 10000,
 		})
@@ -58,10 +59,44 @@ test.runIf(process.platform === 'darwin')(
 	},
 )
 
+test.runIf(process.platform === 'darwin')(
+	'both scripts check the deadline after choosing a target and immediately before submission',
+	() => {
+		for (const chat of [false, true]) {
+			const script = sandbox.automationScript(chat)
+			const check = script.slice(
+				sandbox.destinationScript(chat).length,
+				script.indexOf('    send bodyText'),
+			)
+			// Exercise only Foundation. Never run the destination or send code.
+			const probe =
+				sandbox.automationPreamble() + check + '  return "valid"\nend run'
+			assert.doesNotMatch(probe, /tell application|\bsend\b/)
+			for (const [offset, expected] of [
+				[-10, 'expired'],
+				[60, 'valid'],
+			] as const) {
+				const result = spawnSync('/usr/bin/osascript', ['-e', probe], {
+					input: JSON.stringify({
+						target: 'test@example.invalid',
+						body: 'fixture',
+						expirySeconds: Date.now() / 1000 + offset,
+					}),
+					encoding: 'utf8',
+					timeout: 10000,
+				})
+				assert.equal(result.status, 0, result.stderr)
+				assert.equal(result.stdout.trim(), expected)
+			}
+		}
+	},
+)
+
 test('neither automation command exposes a recipient or body in its arguments', () => {
 	for (const chatId of [1, undefined]) {
 		const target = 'fixture@example.invalid',
 			body = 'Private synthetic text.'
+		const expiresAt = new Date(Date.now() + 60_000).toISOString()
 		let intercepted = false
 		sandbox.task = (file: string, args: Array<string>, input: string) => {
 			intercepted = true
@@ -73,11 +108,13 @@ test('neither automation command exposes a recipient or body in its arguments', 
 			assert.deepEqual(JSON.parse(input), {
 				target,
 				body,
+				expirySeconds: Date.parse(expiresAt) / 1000,
 				participants: chatId ? [target] : [],
 			})
 		}
 		sandbox.automate({
 			chatId,
+			expiresAt,
 			thread: { guid: target, participants: [target] },
 			recipient: target,
 			text: body,

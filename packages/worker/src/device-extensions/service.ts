@@ -108,7 +108,8 @@ export async function callDeviceExtension(
 	}
 	await authorize(caller, 'execution_context:execute', machine)
 	await authorize(caller, 'execution_context:command', machine)
-	if (parseGrant(row).commands?.enabled !== true) {
+	const grant = parseGrant(row)
+	if (grant.commands?.enabled !== true) {
 		throw new McpCallerError(
 			'Turn on host commands on the selected machine before using this extension.',
 		)
@@ -122,6 +123,7 @@ export async function callDeviceExtension(
 			extension: extension.manifest.id,
 		},
 		args.action,
+		grant.limits.timeoutMs,
 	)
 	const { actions } = await extension.load()
 	const action = Object.hasOwn(actions, args.action)

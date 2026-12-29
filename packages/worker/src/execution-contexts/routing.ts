@@ -533,7 +533,8 @@ export async function routeExecute(input: {
 	code: string | null
 	params: unknown
 	conversationId?: string
-	responseLimit?: number
+	/** Internal calls without a display copy. Never populated from public routing args. */
+	privateResultLimit?: number
 	credentials: CredentialCallMap | null
 	apiUrl: string
 	waitMs: number
@@ -800,6 +801,10 @@ export async function routeExecute(input: {
 				surfaceTimeoutMs,
 			})
 		const deadline = now + effectiveTimeoutMs
+		const privateResultLimit =
+			input.privateResultLimit === undefined
+				? undefined
+				: Math.min(input.privateResultLimit, grant.payload.maxResultBytes)
 		const lease: ExecutionContextLease = {
 			runId: input.runId,
 			ecid: row.id,
@@ -816,6 +821,7 @@ export async function routeExecute(input: {
 			deadline,
 			timeoutMs: effectiveTimeoutMs,
 			surfaceTimeoutMs,
+			...(privateResultLimit !== undefined ? { privateResultLimit } : {}),
 			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
@@ -860,8 +866,8 @@ export async function routeExecute(input: {
 					? { params: input.params }
 					: {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
-			...(input.responseLimit !== undefined
-				? { responseLimit: input.responseLimit }
+			...(privateResultLimit !== undefined
+				? { responseLimit: privateResultLimit, structuredResultOnly: true }
 				: {}),
 			credentialPicks: input.publishBuild
 				? {}

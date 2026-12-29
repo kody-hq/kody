@@ -174,6 +174,8 @@ export type ExecutionContextLease = {
 	timeoutMs?: number
 	/** The surface's Kody cloud budget (ms); older leases omit it. */
 	surfaceTimeoutMs?: number
+	/** Private results have one reader, no display copy and a server-selected cap. */
+	privateResultLimit?: number
 	/** A workflow step's run, so deadline copy says to split the step. */
 	workflowStep?: boolean
 	sharedRun: boolean
@@ -2689,11 +2691,25 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					? (body.structuredContent as Record<string, unknown>)
 					: {},
 		}
-		let boundedResult: ExecutionContextRunResult = result
+		// Older daemons still send a display copy. Drop it before measuring the
+		// outcome and enforce the grant recorded at dispatch, even after a restart.
+		const { privateResultLimit } = JSON.parse(
+			run.lease_json,
+		) as ExecutionContextLease
+		let boundedResult =
+			privateResultLimit !== undefined
+				? limitExecutionContextRunResult(result, privateResultLimit, {
+						structuredOnly: true,
+					})
+				: result
 		let resultJson = JSON.stringify(boundedResult)
 		let resultBytes = new TextEncoder().encode(resultJson).byteLength
 		const limit = maxRunOutcomeBytes
-		if (resultBytes > limit && !boundedResult.isError) {
+		if (
+			resultBytes > limit &&
+			!boundedResult.isError &&
+			privateResultLimit === undefined
+		) {
 			boundedResult = limitExecutionContextRunResult(
 				boundedResult,
 				defaultExecutionResponseLimitBytes,
@@ -3151,6 +3167,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			switch (run.state) {
 				case 'succeeded':
 				case 'failed':
+					// Private calls are synchronous and never replayed. Keep the run
+					// state, but discard the transport copy as the caller collects it.
+					if (
+						(JSON.parse(run.lease_json) as ExecutionContextLease)
+							.privateResultLimit !== undefined
+					) {
+						if (run.result_json === null) return { state: 'unknown' as const }
+						this.ctx.storage.sql.exec(
+							'UPDATE runs SET result_json = NULL WHERE run_id = ?',
+							run.run_id,
+						)
+					}
 					return {
 						state: run.state,
 						result: JSON.parse(
@@ -3371,6 +3399,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			input.reason,
 		)
+		this.#clearExtensionOperations()
 		await this.endLeases({ reason: 'revoked' })
 		await this.#failAllQueued(
 			'The execution context this run was queued for was revoked, so it did not run (execution_context_unavailable).',
@@ -3815,13 +3844,21 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 	}
 
+	#clearExtensionOperations() {
+		// A disconnected caller may never have collected its private result.
+		this.ctx.storage.sql.exec(
+			`UPDATE runs SET result_json = NULL
+			 WHERE result_json IS NOT NULL AND json_extract(lease_json, '$.privateResultLimit') IS NOT NULL`,
+		)
+		this.ctx.storage.sql.exec('DELETE FROM extension_operations')
+		this.ctx.storage.sql.exec(
+			"DELETE FROM meta WHERE key = 'extension-operation-key'",
+		)
+	}
+
 	async purgeRequester(input: { userId: string }) {
-		if (this.#snapshot()?.operatorUserId === input.userId) {
-			this.ctx.storage.sql.exec('DELETE FROM extension_operations')
-			this.ctx.storage.sql.exec(
-				"DELETE FROM meta WHERE key = 'extension-operation-key'",
-			)
-		}
+		if (this.#snapshot()?.operatorUserId === input.userId)
+			this.#clearExtensionOperations()
 		this.ctx.storage.sql.exec(
 			`DELETE FROM queued_outcomes WHERE requester_user_id = ?`,
 			input.userId,

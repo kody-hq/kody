@@ -370,7 +370,11 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 	)
 		.bind(userId)
 		.run()
-	const grant = { ...ecpDefaultGrant, commands: { enabled: true } }
+	const grant = {
+		...ecpDefaultGrant,
+		commands: { enabled: true },
+		payload: { ...ecpDefaultGrant.payload, maxResultBytes: 1024 * 1024 },
+	}
 	const mac = { ...snapshot(ecid), operatorUserId: userId, orgId, grant }
 	const capabilities = { os: 'darwin', features: [ecpSandboxFeature] }
 	await insertExecutionContext(
@@ -391,7 +395,7 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 		},
 		{ perOperator: 10, perOrg: 10 },
 	)
-	const { next, send, ws } = await connect(ecid, { capabilities }, mac)
+	const { stub, next, send, ws } = await connect(ecid, { capabilities }, mac)
 	onTestFinished(() => ws.close())
 	expect(await list.handler({}, ctx())).toMatchObject({
 		machines: [{ id: ecid, commands: true, acceptingRuns: true }],
@@ -411,6 +415,7 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 			stdin: expect.stringContaining('nativeMain({"action":"status"})'),
 		},
 		responseLimit: 1024 * 1024,
+		structuredResultOnly: true,
 		limits: { maxResultBytes: grant.payload.maxResultBytes },
 	})
 	await send('run.accept', { runId }, { re: offer.seq })
@@ -444,6 +449,49 @@ test('the device pilot dispatches to the chosen Mac without keeping its raw resu
 	const stored = await read()
 	expect(stored?.metadata).not.toHaveProperty('result')
 	expect(JSON.stringify(stored)).not.toContain(raw.runner)
+	// A previous Desktop version still sends the display text too. The real
+	// page fits in the 1 MiB grant, but two copies exceed the session budget.
+	const page = call.handler(
+		{
+			...selector,
+			action: 'messages',
+			input: { chatId: 1, limit: 45 },
+		},
+		ctx(),
+	)
+	const request = await next('run.request')
+	const pageRunId = String(request.body.runId)
+	await send('run.accept', { runId: pageRunId }, { re: request.seq })
+	await next('run.commit')
+	const messages = Array.from({ length: 45 }, (_, id) => ({
+		id,
+		text: 'é'.repeat(8000),
+	}))
+	const commandResult = {
+		exitCode: 0,
+		stdout: JSON.stringify({
+			ok: true,
+			result: { messages, nextCursor: null },
+		}),
+	}
+	await send('run.result', {
+		runId: pageRunId,
+		isError: false,
+		content: [{ type: 'text', text: JSON.stringify(commandResult, null, 2) }],
+		structuredContent: { result: commandResult },
+	})
+	await next('run.result.ack')
+	expect(await page).toEqual({ messages, nextCursor: null })
+	await runInDurableObject(stub, (_instance, state) => {
+		const rows = state.storage.sql
+			.exec(
+				'SELECT result_json IS NULL AS cleared FROM runs WHERE run_id IN (?, ?)',
+				runId,
+				pageRunId,
+			)
+			.toArray()
+		expect(rows).toEqual([{ cleared: 1 }, { cleared: 1 }])
+	})
 	// Exercise the same cloud runtime and capability proxy an agent uses.
 	const { executeCapability } =
 		await import('#mcp/capabilities/meta/execute.ts')
@@ -519,12 +567,26 @@ test('device operations stay on the registered machine and disappear when the op
 	expect(
 		await stub.extensionOperation(scope, { kind: 'receipt', id }),
 	).toMatchObject({ receipt: { state: 'pending' } })
+	const expectCleared = () =>
+		runInDurableObject(stub, (_instance, state) => {
+			expect(
+				state.storage.sql.exec('SELECT * FROM extension_operations').toArray(),
+			).toEqual([])
+			expect(
+				state.storage.sql
+					.exec("SELECT key FROM meta WHERE key = 'extension-operation-key'")
+					.toArray(),
+			).toEqual([])
+		})
 	await stub.purgeRequester({ userId: context.operatorUserId })
+	await expectCleared()
 	expect(await stub.extensionOperation(scope, { kind: 'receipt', id })).toEqual(
 		{ receipt: null },
 	)
 	expect(await stub.extensionOperation(scope, verify)).toEqual({ ok: false })
+	await stub.extensionOperation(scope, claim)
 	await stub.revoke({ reason: 'revoked_by_user' })
+	await expectCleared()
 	await expect(stub.extensionOperation(scope, claim)).resolves.toEqual({
 		ok: false,
 		code: 'not_operator',
@@ -1986,6 +2048,54 @@ test.each([
 		await closed
 	},
 )
+
+test('structured results honor the selected grant and the full outcome budget independently', async () => {
+	const ecid = 'ec_structured_budget'
+	const { stub, next, send, ws } = await connect(ecid)
+	onTestFinished(() => ws.close())
+	for (const extraLogs of [false, true]) {
+		const runId = 'run_structured_' + extraLogs
+		const dispatching = stub.dispatch({
+			request: runRequest(runId),
+			lease: { ...lease(ecid, runId), privateResultLimit: 1024 },
+			runRecord: null,
+			position: 1,
+		})
+		const offer = await next('run.request')
+		await send('run.accept', { runId }, { re: offer.seq })
+		expect(await dispatching).toEqual({ outcome: 'committed' })
+		await next('run.commit')
+		await send('run.result', {
+			runId,
+			isError: false,
+			content: [],
+			structuredContent: {
+				result: 'x'.repeat(2048),
+				logs: extraLogs ? ['x'.repeat(1024 * 1024)] : [],
+			},
+		})
+		await next('run.result.ack')
+		const settled = await stub.awaitResult({ runId, waitMs: 1000 })
+		if (extraLogs) {
+			expect(settled).toMatchObject({
+				state: 'failed',
+				result: { structuredContent: { errorCode: 'payload_too_large' } },
+			})
+		} else {
+			expect(settled).toMatchObject({
+				state: 'succeeded',
+				result: {
+					content: [],
+					structuredContent: {
+						result: 'x'.repeat(1024),
+						returnedBytes: 2048,
+						truncated: true,
+					},
+				},
+			})
+		}
+	}
+})
 
 test('hop timing does not consume the run outcome budget', async () => {
 	const ecid = 'ec_result_budget'

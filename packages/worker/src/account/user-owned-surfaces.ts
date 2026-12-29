@@ -178,12 +178,12 @@ const accountUserOwnedDurableObjectSurfaces: ReadonlyArray<UserOwnedDurableObjec
 		{
 			id: 'execution_context_session',
 			binding: 'EXECUTION_CONTEXT_SESSION',
-			deletionResultKey: null,
+			deletionResultKey: 'executionContextSessions',
 			export: 'exclude',
 			excludeReason:
-				'Execution context connection sessions store nothing today: every connection is refused. Registrations, sharing, and chains live in D1 and follow the D1 account data targets.',
+				'Machine sessions contain connection state, signing keys, short-lived operation receipts and run history that may include other people. Account export includes registrations, sharing and chains from D1.',
 			notes:
-				'Platform-owned ExecutionContextSessionV1. When sessions start keeping run history it is bounded (30 days, 1,000 runs per context) and this entry declares how it is exported and purged.',
+				'Before removing registrations, account deletion purges the operator’s requester history, extension receipts and signing key from each machine they operate. Revocation also clears extension state.',
 		},
 	] as const
 

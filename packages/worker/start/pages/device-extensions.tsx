@@ -181,17 +181,18 @@ export function DeviceExtensions({
 			</div>
 		)
 	const devices = catalog.data.pages.flatMap((page) => page.machines)
-	const extensions = catalog.data.pages[0]?.extensions.filter((extension) =>
-		matchesSearchQuery(search, [
-			extension.name,
-			extension.description,
-			...extension.keywords,
-			...devices
-				.filter((d) => d.platform === extension.platform)
-				.map((d) => d.name),
-		]),
+	const extensions = (catalog.data.pages[0]?.extensions ?? []).filter(
+		(extension) =>
+			matchesSearchQuery(search, [
+				extension.name,
+				extension.description,
+				...extension.keywords,
+				...devices
+					.filter((d) => d.platform === extension.platform)
+					.map((d) => d.name),
+			]),
 	)
-	if (!extensions?.length) return null
+	if (!extensions.length && !catalog.hasNextPage) return null
 	return (
 		<section
 			aria-labelledby="device-extensions-heading"

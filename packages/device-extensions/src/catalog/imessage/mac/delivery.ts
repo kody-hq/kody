@@ -100,8 +100,12 @@ function sendOnce(p) {
       verifyDestination(p);
     }
     var before = ceiling({});
+    if (!(Date.parse(p.expiresAt) > Date.now()))
+      return failedSend('blocked', 'The draft expired. Prepare a fresh one.');
     started = true;
     var sent = automate(p);
+    if (sent.code === 0 && sent.stdout.trim() === 'expired')
+      return failedSend('blocked', 'The draft expired. Prepare a fresh one.');
     if (sent.code === 0 && sent.stdout.trim() === 'changed')
       return failedSend(
         'blocked',

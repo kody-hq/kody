@@ -9,6 +9,8 @@ on run
   if params is missing value then error "Expected a Messages request."
   set addressText to (params's objectForKey:"target") as text
   set bodyText to (params's objectForKey:"body") as text
+  set expirySeconds to (params's objectForKey:"expirySeconds") as real
+  set expiryDate to current application's NSDate's dateWithTimeIntervalSince1970:expirySeconds
 `
 
 const existingChat = String.raw`  set expectedList to (params's objectForKey:"participants") as list
@@ -30,6 +32,10 @@ const newRecipient = String.raw`  tell application "Messages"
     set chosenTarget to participant addressText of chosenAccount
 `
 
+// Resolving a Messages account or participants can outlast the draft.
+const expiryCheck = `    if (expiryDate's timeIntervalSinceNow() as real) <= 0 then return "expired"
+`
+
 export const automationSource = `
 function automationPreamble() {
   return ${JSON.stringify(preamble)};
@@ -38,13 +44,14 @@ function destinationScript(chat) {
   return automationPreamble() + (chat ? ${JSON.stringify(existingChat)} : ${JSON.stringify(newRecipient)});
 }
 function automationScript(chat) {
-  return destinationScript(chat) + '    send bodyText to chosenTarget\\n  end tell\\n  return "submitted"\\nend run';
+  return destinationScript(chat) + ${JSON.stringify(expiryCheck)} + '    send bodyText to chosenTarget\\n  end tell\\n  return "submitted"\\nend run';
 }
 function automate(p) {
   var payload = JSON.stringify({
     target:p.chatId ? p.thread.guid : p.recipient,
     participants:p.chatId ? p.thread.participants : [],
-    body:p.text
+    body:p.text,
+    expirySeconds:Date.parse(p.expiresAt) / 1000
   });
   return task('/usr/bin/osascript',['-e',automationScript(!!p.chatId)],payload);
 }

@@ -207,16 +207,20 @@ export async function page<T extends { nextCursor: string | null }>(
 	options: Record<string, unknown>,
 ): Promise<T> {
 	const { checksum, ...input } = options
-	const filters = Object.entries(input).filter(
-		([k]) =>
-			![
-				'limit',
-				'scanLimit',
-				'beforeChatId',
-				'beforeMessageId',
-				'anchor',
-			].includes(k),
-	)
+	// Explicit and default filters can be inserted in different orders.
+	const filters = Object.keys(input)
+		.filter(
+			(k) =>
+				![
+					'limit',
+					'scanLimit',
+					'beforeChatId',
+					'beforeMessageId',
+					'anchor',
+				].includes(k),
+		)
+		.sort()
+		.map((key) => [key, input[key]])
 	const tag = (position: string) =>
 		fingerprint([host.contextId, action, filters, position])
 	if (input.anchor) {

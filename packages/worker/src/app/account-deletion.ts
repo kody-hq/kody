@@ -1,5 +1,6 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { chatRoomRpc } from '#worker/chat/room-client.ts'
+import { sessionStub } from '#worker/execution-contexts/store.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -207,6 +208,7 @@ type UserDeletionInventory = {
 	vectorIds: Array<string>
 	storageIds: Array<string>
 	chatRoomIds: Array<string>
+	operatedSessions: Array<{ id: string; operator_user_id: string }>
 	bundleKvKeys: Array<string>
 	artifactSourceIds: Array<string>
 	transferLinkedPrefixes: Array<string>
@@ -543,9 +545,33 @@ async function listChatRoomsForPurge(env: Env, ownerId: OwnerId) {
 	}
 }
 
+// Registrations belong to their operator even when the machine is shared.
+// Permanent: a person's ID and their storage owner ID may differ (ADR 0063).
+async function listOperatedSessionsForPurge(
+	env: Env,
+	owner: OwnerId,
+	person: string,
+) {
+	const sessions: UserDeletionInventory['operatedSessions'] = []
+	const pageSize = 500
+	while (true) {
+		const { results } = await env.APP_DB.prepare(
+			`SELECT id, operator_user_id FROM execution_contexts
+			 WHERE operator_user_id IN (?, ?) AND id > ? ORDER BY id LIMIT ?`,
+		)
+			.bind(person, owner, sessions.at(-1)?.id ?? '', pageSize)
+			.all<{ id: string; operator_user_id: string }>()
+		if (results.length && !env.EXECUTION_CONTEXT_SESSION)
+			throw new Error('EXECUTION_CONTEXT_SESSION binding was unavailable.')
+		sessions.push(...results)
+		if (results.length < pageSize) return sessions
+	}
+}
+
 async function collectUserDeletionInventory(input: {
 	env: Env
 	userId: OwnerId
+	personUserId?: string
 	dbUserId: number
 	warnings: Array<string>
 }): Promise<UserDeletionInventory> {
@@ -560,6 +586,7 @@ async function collectUserDeletionInventory(input: {
 		vectorIds,
 		storageIds,
 		chatRoomIds,
+		operatedSessions,
 		r2Inventory,
 		sourceSnapshots,
 		savedPackages,
@@ -583,6 +610,16 @@ async function collectUserDeletionInventory(input: {
 			recordInventoryError('chat rooms', error)
 			return [] as Array<string>
 		}),
+		input.personUserId
+			? listOperatedSessionsForPurge(
+					input.env,
+					input.userId,
+					input.personUserId,
+				).catch((error) => {
+					recordInventoryError('operated machine sessions', error)
+					return []
+				})
+			: [],
 		collectAccountR2Inventory({
 			env: input.env,
 			userId: input.userId,
@@ -639,6 +676,7 @@ async function collectUserDeletionInventory(input: {
 		vectorIds,
 		storageIds,
 		chatRoomIds,
+		operatedSessions,
 		...bundleInventory,
 		r2Objects: r2Inventory.objects,
 		sourceSnapshots,
@@ -2041,6 +2079,7 @@ export async function deleteUserAccount(input: {
 		inventory = await collectUserDeletionInventory({
 			env: input.env,
 			userId: input.mcpUserId,
+			personUserId,
 			dbUserId: input.dbUserId,
 			warnings,
 		})
@@ -2148,6 +2187,27 @@ export async function deleteUserAccount(input: {
 		sessions: inventory.mcpAgentSessions,
 		warnings,
 	})
+	for (const session of inventory.operatedSessions) {
+		try {
+			await withDeadline(
+				{
+					label: 'execution_context.purge_requester',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sessionStub(input.env, session.id).purgeRequester({
+						userId: session.operator_user_id,
+					}),
+			)
+			result.clearedDurableObjects.executionContextSessions =
+				(result.clearedDurableObjects.executionContextSessions ?? 0) + 1
+		} catch (error) {
+			// Preserve the registration and deletion fence for an idempotent retry.
+			warnings.push(
+				`Machine session ${session.id} purge failed: ${getErrorMessage(error)}`,
+			)
+		}
+	}
 	result.clearedDurableObjects.packageRealtimeSessions =
 		await purgePackageRealtimeSessions({
 			env: input.env,

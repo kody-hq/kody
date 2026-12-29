@@ -64,14 +64,16 @@ do. Never retry automatically.
 
 The receipt table holds only the extension ID, random operation ID, state and
 update time. It prunes entries older than seven days on use. The internal
-machine run omits the raw command result from Activity. Calls still use Kody's
-normal execution transport. An agent's enclosing run can save anything it
-returns, so return only what the person needs.
+machine run omits the raw command result from Activity. The machine session
+clears its copy when the caller collects the result. Revoking a machine or
+deleting its operator's account clears uncollected results, receipts and the
+signing key. An agent's enclosing run can save anything it returns, so return
+only what the person needs.
 
 ## Rollout and rollback
 
 The `device-extensions` flag is off by default. Once the reviewed release is
-live on the site, platform and runtime Workers, set a user override for the
+live on the site, API, platform and runtime Workers, set a user override for the
 pilot account. Keep global and organization settings unchanged. Allow 15 seconds
 for cached flag evaluations to expire. In a fresh cloud run, check search, the
 catalog and permission status on each machine. Test a synthetic draft with
