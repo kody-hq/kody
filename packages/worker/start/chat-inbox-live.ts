@@ -261,6 +261,7 @@ function useClientInboxRooms(
 	const source = inboxSource(client, person)
 	const { data, isReady } = useLiveQuery({
 		client: db,
+		queryKey: ['chat-inbox', person],
 		query: (q) =>
 			q.from({ row: source }).orderBy(({ row }) => row.activity, 'desc'),
 	})

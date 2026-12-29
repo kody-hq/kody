@@ -86,6 +86,8 @@ function createRoom(session: ChatSession) {
 	return { source, timeline, client: new DbClient() }
 }
 
+// Each session owns its DbClient, so fixed query keys stay local to the room
+// and avoid rebuilding the query identity on every socket update.
 const rooms = new WeakMap<ChatSession, ReturnType<typeof createRoom>>()
 function roomFor(session: ChatSession) {
 	let room = rooms.get(session)
@@ -107,6 +109,7 @@ function useClientLiveTimeline(
 	const { timeline, client } = roomFor(session)
 	const { data, isReady } = useLiveQuery({
 		client,
+		queryKey: ['chat-timeline'],
 		query: (q) =>
 			q.from({ item: timeline }).orderBy(({ item }) => item.sequence, 'asc'),
 	})
@@ -128,6 +131,7 @@ function useClientLiveParticipants(
 	const { source, client } = roomFor(session)
 	const { data, isReady } = useLiveQuery({
 		client,
+		queryKey: ['chat-presence'],
 		query: (q) =>
 			q
 				.from({ row: source })
