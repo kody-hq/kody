@@ -66,9 +66,9 @@ async function loadUsers(db: D1Database, userIds: ReadonlyArray<string>) {
 			`SELECT stable_user_id AS user_id, username, display_name, avatar_key
 			 FROM users
 			 WHERE deleted_at IS NULL
-			   AND stable_user_id IN (${userIds.map(() => '?').join(', ')})`,
+			   AND stable_user_id IN (SELECT value FROM json_each(?))`,
 		)
-		.bind(...userIds)
+		.bind(JSON.stringify(userIds))
 		.all<UserRow>()
 	return new Map((rows.results ?? []).map((row) => [row.user_id, row]))
 }

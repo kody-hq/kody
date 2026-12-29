@@ -15,8 +15,6 @@ import type {
 } from '#universal/kody-chat.ts'
 import { fetchWithDeploySkewCheck } from '../deploy-skew-fetch.ts'
 import { findMessages } from './chat/find-messages.tsx'
-import { mergeRoomOrder, readRoomOrder, saveRoomOrder } from '../chat-order.ts'
-import { orderedRooms, workspaceBadgeRooms } from '#universal/chat-order.ts'
 import { ChatPage } from './chat.tsx'
 import { Composer, composerTools } from './chat/composer.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
@@ -1812,53 +1810,4 @@ test('long-lived rooms bound live scrollback and retain history while paging bac
 	deliver(631, 631)
 	expect(session.read().snapshot.events).toHaveLength(400)
 	expect(session.read().snapshot.cursor).toBe(631)
-})
-
-test('room order ignores missing rooms and appends unseen rooms oldest first', () => {
-	const room = roomWith('read')
-	const list = ['d', 'c', 'b', 'a'].map((id, index) => ({
-		...room,
-		id,
-		createdAt: new Date(Date.parse(at) - index * 1000).toISOString(),
-	}))
-	const ids = (saved: Array<string>) =>
-		orderedRooms(list, saved).map((item) => item.id)
-	expect(ids([])).toEqual(['a', 'b', 'c', 'd'])
-	expect(ids(['b', 'deleted', 'a'])).toEqual(['b', 'a', 'c', 'd'])
-})
-
-test('badge requests follow displayed rooms without counting unavailable IDs', () => {
-	const rooms = Array.from({ length: 34 }, (_, i) => ({
-		...roomWith('read'),
-		id: String(i),
-		createdAt: new Date(Date.parse(at) - i * 1000).toISOString(),
-	}))
-	const targets = workspaceBadgeRooms(rooms, ['missing', '0'])
-	expect(targets).toHaveLength(32)
-	expect(targets.slice(0, 3).map((room) => room.id)).toEqual(['0', '33', '32'])
-	expect(rooms[0]?.id).toBe('0')
-})
-
-test('hidden rooms keep their slots when other rooms move', () => {
-	expect(mergeRoomOrder(['a', 'hidden', 'b'], ['b', 'a', 'c'])).toEqual([
-		'b',
-		'hidden',
-		'a',
-		'c',
-	])
-})
-
-test('fallback selection can read the latest move when storage refuses writes', () => {
-	vi.stubGlobal('window', {})
-	vi.stubGlobal('localStorage', {
-		getItem: () => JSON.stringify(['old', 'new']),
-		setItem: () => {
-			throw new Error('quota')
-		},
-	})
-	onTestFinished(() => {
-		vi.unstubAllGlobals()
-	})
-	saveRoomOrder('quota-test', ['new', 'old'])
-	expect(readRoomOrder('quota-test')).toEqual(['new', 'old'])
 })

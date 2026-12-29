@@ -22,7 +22,7 @@ export async function archiveChat(
 			bumpAccessEpochStatement(db, orgId),
 			db
 				.prepare(
-					`UPDATE chat_rooms SET deleted_at=?,name='' WHERE org_id=? AND id=? AND deleted_at IS NULL`,
+					`UPDATE chat_rooms SET deleted_at=?,name='',topic='',section_id=NULL,inherit_permissions=0 WHERE org_id=? AND id=? AND deleted_at IS NULL`,
 				)
 				.bind(new Date().toISOString(), orgId, roomId),
 		],
