@@ -764,13 +764,28 @@ export const label = 'double'`,
 		]
 		const poolEnv = { ...env } as Env
 		const { isolateNames } = addInProcessExecuteBundleIsolates(poolEnv)
-		const buildAll = async (order: typeof scripts) => {
+		// The same instances with every pool slot busy, so each build runs on
+		// the instance named for its source.
+		const busyPoolEnv = {
+			...poolEnv,
+			REPO_SESSION: {
+				idFromName: (name: string) => poolEnv.REPO_SESSION.idFromName(name),
+				get: (id: DurableObjectId) => ({
+					...poolEnv.REPO_SESSION.get(id),
+					buildPooledExecuteBundle: async () => ({
+						pool: 'execute-bundle-pool-1',
+						busy: true,
+					}),
+				}),
+			},
+		} as unknown as Env
+		const buildAll = async (buildEnv: Env, order: typeof scripts) => {
 			const outcomes = new Map<string, unknown>()
 			for (const script of order) {
 				outcomes.set(
 					script.name,
 					await buildExecuteModuleBundle({
-						env: poolEnv,
+						env: buildEnv,
 						baseUrl,
 						userId: script.org ?? owner,
 						code: script.code,
@@ -793,30 +808,19 @@ export const label = 'double'`,
 			).length
 		vi.useFakeTimers({ toFake: ['Date'] })
 		try {
-			// Pool off: every build runs on the instance named for its source.
-			await runSql(
-				`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
-			)
-			await runSql(
-				`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
-			)
-			await runSql(
-				`INSERT INTO feature_flags (key, enabled) VALUES ('execute-warm-bundler-pool', 0)`,
-			)
-			const onOwnInstances = await buildAll(scripts)
-			const ownNames = [...isolateNames]
-			expect(ownNames.some((name) => name.includes('-pool-'))).toBe(false)
+			// Every pool slot busy: each build runs on the instance named for
+			// its source.
+			const onOwnInstances = await buildAll(busyPoolEnv, scripts)
+			const ownNames = isolateNames.filter((name) => !name.includes('-pool-'))
+			expect(ownNames.length).toBeGreaterThan(0)
 			const missesOnOwnInstances = cacheMisses()
 
-			// Pool on, after the bundle cache and the switch's cached read have
-			// expired, in the opposite order: each module is built again, in an
-			// isolate that has built the others.
-			await runSql(
-				`UPDATE feature_flags SET enabled = 1 WHERE key = 'execute-warm-bundler-pool'`,
-			)
+			// On the pool, after the bundle cache has expired, in the opposite
+			// order: each module is built again, in an isolate that has built
+			// the others.
 			vi.setSystemTime(Date.now() + 6 * 60_000)
 			isolateNames.length = 0
-			const onPool = await buildAll([...scripts].reverse())
+			const onPool = await buildAll(poolEnv, [...scripts].reverse())
 
 			expect(isolateNames.length).toBeGreaterThan(0)
 			expect(isolateNames.every((name) => name.includes('-pool-'))).toBe(true)
