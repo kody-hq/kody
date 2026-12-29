@@ -194,7 +194,7 @@ export const guestClaimFinishCapability = defineDomainCapability(
 				message:
 					result.mode === 'merge'
 						? `Claimed into ${result.username}. Everything moved over and this connection keeps working.`
-						: `Claimed as ${result.username}. The $5 welcome credits are in and this connection keeps working.`,
+						: `Claimed as ${result.username}. This connection keeps working.`,
 			}
 		},
 	},
