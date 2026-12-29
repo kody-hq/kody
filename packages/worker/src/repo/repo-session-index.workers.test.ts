@@ -1,10 +1,9 @@
 import { env, runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { repoSessionIndexDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { RepoSessionIndex } from './repo-session-index-do.ts'
 import { RepoSession } from './repo-session-do.ts'
 import { repoSessionIndexRpc } from './repo-session-index-client.ts'
-import { flushDurableObjectUsageWrites } from '#worker/usage/durable-object-usage.ts'
 import type { RepoSessionRow } from './types.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -66,21 +65,21 @@ test('workspace SQL writes are counted only after the catalog identifies the own
 			},
 		})
 		await session.workspace.writeFile('/notes.txt', 'Draft')
-		await flushDurableObjectUsageWrites()
 		expect(points).toHaveLength(0)
 		// A closed session still has a verified owner but never opens a remote.
 		await expect(session.getSessionInfo({ sessionId, userId })).rejects.toThrow(
 			'is discarded',
 		)
-		await flushDurableObjectUsageWrites()
-		const writes = points.filter((point) =>
-			point.blobs?.includes('durable_object_rows_written'),
-		)
-		expect(writes).toHaveLength(1)
-		expect(writes[0]?.blobs).toEqual(
+		const writes = () =>
+			points.filter((point) =>
+				point.blobs?.includes('durable_object_rows_written'),
+			)
+		await vi.waitFor(() => expect(writes()).toHaveLength(1))
+		const [write] = writes()
+		expect(write?.blobs).toEqual(
 			expect.arrayContaining([userId, 'RepoSession']),
 		)
-		expect(writes[0]?.doubles?.[2]).toBeGreaterThan(0)
+		expect(write?.doubles?.[2]).toBeGreaterThan(0)
 	})
 })
 

@@ -1,5 +1,5 @@
 import { env, runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { meterNamedWrites, withWriteAttribution } from './write-scope.ts'
 import { flushDurableObjectUsageWrites } from './durable-object-usage.ts'
 import { UserMeter } from '#worker/entitlements/user-meter-do.ts'
@@ -7,6 +7,14 @@ import { StorageRunner } from '#worker/storage-runner-object.ts'
 
 test('the runtime accepts metered objects and attributes their first writes once', async () => {
 	const events: Array<AnalyticsEngineDataPoint> = []
+	// Sentry wraps the state before construction. Check what the object's
+	// queue actually delivers instead of flushing an unrelated outer state.
+	const writesFor = (name: string) =>
+		events.filter(
+			(event) =>
+				event.blobs?.includes(name) &&
+				event.blobs.includes('durable_object_rows_written'),
+		)
 	const production: Env = {
 		...env,
 		SENTRY_ENVIRONMENT: 'production',
@@ -27,15 +35,11 @@ test('the runtime accepts metered objects and attributes their first writes once
 			updatedAt: now,
 		})
 		expect(result.created).toBe(true)
-		await flushDurableObjectUsageWrites()
-		expect(
-			events.some(
-				(event) =>
-					event.blobs?.includes('UserMeter') &&
-					event.blobs.includes(owner) &&
-					event.blobs.includes('durable_object_rows_written'),
-			),
-		).toBe(true)
+		await vi.waitFor(() =>
+			expect(
+				writesFor('UserMeter').some((event) => event.blobs?.includes(owner)),
+			).toBe(true),
+		)
 	})
 	const runner = env.STORAGE_RUNNER.getByName(JSON.stringify([owner, 'notes']))
 	await runInDurableObject(runner, async (_, ctx) => {
@@ -48,17 +52,12 @@ test('the runtime accepts metered objects and attributes their first writes once
 			},
 		)
 		expect(await ctx.storage.get('title')).toBe('Draft')
-		await flushDurableObjectUsageWrites()
-		const writes = events.filter(
-			(event) =>
-				event.blobs?.includes('StorageRunner') &&
-				event.blobs.includes('durable_object_rows_written'),
-		)
-		expect(writes).toHaveLength(1)
-		expect(writes[0]?.blobs).toEqual(
+		await vi.waitFor(() => expect(writesFor('StorageRunner')).toHaveLength(1))
+		const [write] = writesFor('StorageRunner')
+		expect(write?.blobs).toEqual(
 			expect.arrayContaining([owner, 'visitor', 'editor']),
 		)
-		expect(writes[0]?.doubles?.[2]).toBe(1)
+		expect(write?.doubles?.[2]).toBe(1)
 	})
 })
 
