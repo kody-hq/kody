@@ -133,14 +133,16 @@ function deferred<T>() {
 	return { promise, resolve }
 }
 
-test('a listing that wins a race with a room read keeps its grants and cleared preview', async () => {
-	const { readInboxChanges } = await import('#start/server/chat-inbox')
-	const first = deferred<Array<typeof current>>()
-	const retry = deferred<Array<typeof current>>()
-	const readChanges = vi.mocked(readInboxChanges)
-	readChanges
-		.mockReturnValueOnce(first.promise)
-		.mockReturnValueOnce(retry.promise)
+test('a repeated listing clears a live preview even when Query shares the same array', () => {
+	const { publish, change, read } = setup()
+	publish(room)
+	change(current)
+	expect(read()?.latest).toEqual(current.latest)
+	publish(room)
+	expect(read()?.latest).toBeNull()
+})
+
+function setupSocket() {
 	const socket = {
 		onmessage: (_event: { data: string }) => {},
 		close: vi.fn(),
@@ -163,15 +165,55 @@ test('a listing that wins a race with a room read keeps its grants and cleared p
 	collection.startSyncImmediate()
 	const data = { enabled: true, rooms: [current], workspaces: [] }
 	client.setQueryData(key, data)
+	return { socket, client, key, collection, data }
+}
+
+test('a listing that wins a race with a room read keeps its grants and cleared preview', async () => {
+	const { readInboxChanges } = await import('#start/server/chat-inbox')
+	const first = deferred<Array<typeof current>>()
+	const retry = deferred<Array<typeof current>>()
+	const readChanges = vi.mocked(readInboxChanges).mockReset()
+	readChanges
+		.mockReturnValueOnce(first.promise)
+		.mockReturnValueOnce(retry.promise)
+	const { socket, client, key, collection, data } = setupSocket()
 	socket.onmessage({ data: 'change' })
 	const denied = { ...room, canWrite: false }
 	client.setQueryData(key, { ...data, rooms: [denied] })
 	first.resolve([current])
 	await vi.waitFor(() => expect(readChanges).toHaveBeenCalledTimes(2))
-	expect(readChanges.mock.calls[1]).toEqual(readChanges.mock.calls[0])
+	expect(readChanges.mock.calls[1]?.[0].data).toEqual(
+		readChanges.mock.calls[0]?.[0].data,
+	)
 	expect(collection.get(room.id)?.room).toMatchObject(denied)
 	retry.resolve([{ ...current, canWrite: false, inboxRevision: 3 }])
 	await vi.waitFor(() =>
 		expect(collection.get(room.id)?.room.inboxRevision).toBe(3),
 	)
+})
+
+test('a stalled room read times out, reconciles and cannot overwrite later updates', async () => {
+	const { readInboxChanges } = await import('#start/server/chat-inbox')
+	vi.useFakeTimers()
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	const stalled = deferred<Array<typeof current>>()
+	const readChanges = vi.mocked(readInboxChanges).mockReset()
+	readChanges
+		.mockReturnValueOnce(stalled.promise)
+		.mockResolvedValueOnce([{ ...current, inboxRevision: 3 }])
+	const { socket, client, collection } = setupSocket()
+	const reconcile = vi.spyOn(client, 'refetchQueries')
+	socket.onmessage({ data: 'pong' })
+	socket.onmessage({ data: 'slow' })
+	await vi.advanceTimersByTimeAsync(10_000)
+	expect(readChanges.mock.calls[0]?.[0].signal?.aborted).toBe(true)
+	expect(reconcile).toHaveBeenCalledTimes(1)
+	socket.onmessage({ data: 'next' })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(collection.get(room.id)?.room.inboxRevision).toBe(3)
+	stalled.resolve([{ ...current, inboxRevision: 4 }])
+	await vi.advanceTimersByTimeAsync(0)
+	expect(collection.get(room.id)?.room.inboxRevision).toBe(3)
 })

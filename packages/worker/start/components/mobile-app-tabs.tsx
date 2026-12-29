@@ -2,7 +2,7 @@
 import { useInboxRooms } from '../chat-inbox-live.ts'
 import { lazy, Suspense, useState } from 'react'
 import { showAlertsEvent, type MobileAlert } from '../mobile-alerts.ts'
-import { useMatches, useRouter } from '@tanstack/react-router'
+import { useRouter } from '@tanstack/react-router'
 import { useMacAlerts, useMacSettings } from './mac-notifications.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
@@ -152,11 +152,7 @@ export function MobileAppTabBar({
 		},
 		{ id: 'you', label: 'You', icon: 'user', href: routes.account.href() },
 	]
-	// Follow the rendered matches, including a pending history destination.
-	const renderedPath = useMatches({
-		select: (matches) => matches.at(-1)?.pathname,
-	})
-	const active = activeTab(renderedPath ?? pathname)
+	const active = activeTab(pathname)
 	return (
 		<>
 			{panel && person === panel.person ? (

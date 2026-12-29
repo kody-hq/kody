@@ -1,3 +1,4 @@
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	collectionOptions,
 	DbClient,
@@ -44,9 +45,11 @@ function followInbox(
 					continue
 				}
 				const listing = client.getQueryState(queryKey)?.dataUpdateCount
-				const changes = await readInboxChanges({
-					data: { person, ids: batch },
-				}).catch(() => null)
+				const changes = await withDeadline(
+					{ label: 'chat-inbox-changes', timeoutMs: 10_000 },
+					(signal) =>
+						readInboxChanges({ signal, data: { person, ids: batch } }),
+				).catch(() => null)
 				if (stopped) return
 				if (!changes || changes.some((room) => !room)) {
 					reconcile = true
@@ -173,7 +176,7 @@ export function inboxSource(
 		gcTime: 0,
 		sync: {
 			sync: ({ begin, write, commit, markReady }) => {
-				let last: Array<ChatInboxRoom> | undefined
+				let lastListing: number | undefined
 				const current = new Map<string, ChatInboxRoom>()
 				function publish(rooms: Array<ChatInboxRoom>, snapshot = false) {
 					begin()
@@ -230,9 +233,12 @@ export function inboxSource(
 						stop?.()
 						stop = undefined
 					}
-					if (data?.rooms === last) return
-					last = data?.rooms
-					publish(last ?? [], true)
+					// A completed read can share every row with Query's previous
+					// result even though the live collection changed in between.
+					const listing = data ? state?.dataUpdateCount : undefined
+					if (listing === lastListing) return
+					lastListing = listing
+					publish(data?.rooms ?? [], true)
 				}
 				const unsubscribe = client.getQueryCache().subscribe((event) => {
 					if (
