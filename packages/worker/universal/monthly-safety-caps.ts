@@ -219,8 +219,8 @@ function nonNegative(value: number | null | undefined): number {
 
 /**
  * Tracked cost at Cloudflare list rates: worker-compute days, Dynamic Worker
- * CPU, Durable Object duration and rows read. Durable Object rows written
- * are not tracked per org and are left out.
+ * CPU, Durable Object duration and rows read. Admin Insights reports
+ * Durable Object writes separately.
  */
 function trackedCostCents(
 	usage: Omit<MonthlySafetyCapUsage, 'tracked_cost_cents'>,

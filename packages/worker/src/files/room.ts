@@ -1,4 +1,8 @@
 import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
+import {
 	type PresentationPosition,
 	presentationAudiencePosition,
 	type PresentationSession,
@@ -243,7 +247,8 @@ export class FileRoom extends DurableObject<Env> {
 	private alarmAt: number | undefined
 	private transferBlocked = false
 	private touched = new Map<string, number>()
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'FileRoom')
 		super(ctx, env)
 		this.ledger = new CommentLedger(ctx.storage)
 	}
@@ -383,6 +388,12 @@ export class FileRoom extends DurableObject<Env> {
 	 * socket and could starve until the runtime reset the object. Live socket
 	 * edits run beside this queue and only append log entries.
 	 */
+	private forActor<T>(request: RequestContext, run: () => Promise<T>) {
+		return withWriteAttribution({ actorUserId: request.actor?.userId }, () =>
+			this.serial(run),
+		)
+	}
+
 	private serial<T>(run: () => Promise<T>, transfer = false) {
 		if (insideSerial.getStore() === this) return run()
 		const settled = this.queue.then(() =>
@@ -974,7 +985,10 @@ export class FileRoom extends DurableObject<Env> {
 		if (this.commitTimer) return
 		this.commitTimer = setTimeout(() => {
 			this.commitTimer = undefined
-			void this.serial(() => this.commit()).catch((error: unknown) =>
+			// The batch can include edits from several people since this timer was set.
+			void withWriteAttribution({}, () =>
+				this.serial(() => this.commit()),
+			).catch((error: unknown) =>
 				reportHandledError('file-room-live-commit', error),
 			)
 		}, liveRoomTiming.commitMs)
@@ -1059,7 +1073,12 @@ export class FileRoom extends DurableObject<Env> {
 				createAccessPass(true),
 			)
 		}
-		if (live.lastActor) await this.touch(live.lastActor, 'edited')
+		const actor = live.lastActor
+		if (actor) {
+			await withWriteAttribution({ actorUserId: actor.personId }, () =>
+				this.touch(actor, 'edited'),
+			)
+		}
 		await this.notifyObservers(live.state)
 		if (live.logEntries >= liveRoomTiming.compactEntries) await this.room()
 	}
@@ -1073,7 +1092,7 @@ export class FileRoom extends DurableObject<Env> {
 		fileId: string,
 		{ noteView = true }: { noteView?: boolean } = {},
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { state, file, actor } = await this.bound(request, fileId)
 			if (noteView) await this.touch(actor, 'viewed')
 			return { ...this.metadata(file, state), content: this.content(state) }
@@ -1084,7 +1103,7 @@ export class FileRoom extends DurableObject<Env> {
 		fileId: string,
 		action: 'viewed' | 'edited',
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { actor, access, state } = await this.bound(request, fileId)
 			if (action === 'edited' && !access.write)
 				throw new Error('Write access is required.')
@@ -1134,7 +1153,7 @@ export class FileRoom extends DurableObject<Env> {
 		fileId: string,
 		presence: Pick<FilePresence, 'state' | 'blockId' | 'selection'> | null,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { actor, access } = await this.bound(request, fileId)
 			if (actor.kind !== 'agent')
 				throw new Error('Agent credentials are required.')
@@ -1196,7 +1215,7 @@ export class FileRoom extends DurableObject<Env> {
 		}
 	}
 	async snapshot(request: RequestContext, fileId: string, cursor?: string) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { state, actor, access } = await this.bound(request, fileId)
 			const comments = await this.ledger.list(cursor)
 			const current = this.currentState(state)
@@ -1219,7 +1238,7 @@ export class FileRoom extends DurableObject<Env> {
 		threadId: string,
 		cursor?: string,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			await this.bound(request, fileId)
 			return this.ledger.listComments(threadId, cursor)
 		})
@@ -1236,7 +1255,7 @@ export class FileRoom extends DurableObject<Env> {
 		session: FileSessionProof,
 		observe = false,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			await this.bound(request, fileId)
 			const ticket = crypto.randomUUID()
 			await this.schedule()
@@ -1378,7 +1397,7 @@ export class FileRoom extends DurableObject<Env> {
 		sessionId: string,
 		session: FileSessionProof,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			await this.assertSession(request, session)
 			const verified = await this.bound(request, fileId)
 			const { state, actor, access } = verified
@@ -1775,7 +1794,7 @@ export class FileRoom extends DurableObject<Env> {
 		operationId: string,
 		update: string,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			if (await this.ctx.storage.get('must-checkpoint')) await this.checkpoint()
 			const { state, actor, access, file } = await this.bound(request, fileId)
 			if (file.encoding === 'base64')
@@ -1821,7 +1840,7 @@ export class FileRoom extends DurableObject<Env> {
 		baseRevisionId: string,
 		content: string,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			if (await this.ctx.storage.get('must-checkpoint')) await this.checkpoint()
 			const { state, file, actor, access } = await this.bound(request, fileId)
 			if (file.encoding === 'base64')
@@ -1906,7 +1925,7 @@ export class FileRoom extends DurableObject<Env> {
 		fileId: string,
 		command: CommentCommand,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			let { state, actor, access } = await this.bound(request, fileId)
 			const validateAnchor = () => {
 				if (command.kind !== 'create') return
@@ -2071,7 +2090,7 @@ export class FileRoom extends DurableObject<Env> {
 		return callerResult(() => this.comment(...args))
 	}
 	async flushForRead(request: RequestContext, fileId: string) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const state = await this.ctx.storage.get<RoomState>('room')
 			if (
 				!state ||
@@ -2121,7 +2140,7 @@ export class FileRoom extends DurableObject<Env> {
 		revisionId: string,
 		snapshots: PresentationAudienceData,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { access, state } = await this.bound(request, fileId)
 			if (
 				!access.manage ||
@@ -2172,7 +2191,7 @@ export class FileRoom extends DurableObject<Env> {
 		position?: PresentationPosition,
 		invitationToken?: string,
 	) {
-		return this.serial(async () => {
+		return this.forActor(request, async () => {
 			const { state, access, store } = await this.bound(request, fileId)
 			if (
 				!access.write ||
@@ -2733,7 +2752,10 @@ export class FileRoom extends DurableObject<Env> {
 						: undefined
 			if (
 				message.type === 'update' &&
-				(await this.fastUpdate(ws, attachment, message).catch((error) => {
+				(await withWriteAttribution(
+					{ actorUserId: attachment.request.actor?.userId },
+					() => this.fastUpdate(ws, attachment, message),
+				).catch((error) => {
 					// The exact path below reports and answers every failure,
 					// including expired sessions and revoked access.
 					if (

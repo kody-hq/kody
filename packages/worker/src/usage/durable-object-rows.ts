@@ -1,6 +1,8 @@
 import { queueDurableObjectRowsRead } from './durable-object-usage.ts'
 import type { UsageEnv } from './record-usage.ts'
 
+export { queueDurableObjectRowsWritten as recordDurableObjectRowsWritten } from './durable-object-usage.ts'
+
 const durableObjectRowsReadEventType = 'durable_object_rows_read'
 const durableObjectPlatformRowsReadEventType =
 	'durable_object_platform_rows_read'

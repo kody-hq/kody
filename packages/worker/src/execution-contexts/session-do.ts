@@ -1,3 +1,7 @@
+import {
+	meterSessionWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import type {
 	HopDiagnosticOwner,
 	LeaseRunDiagnostic,
@@ -486,20 +490,24 @@ const lostSummary =
 const lostBeforeStartSummary =
 	'The execution context disconnected before it started the run (execution_context_lost).'
 
+function readLeaseDetails(
+	run?: Pick<RunRow, 'lease_json'> | null,
+): Partial<ExecutionContextLease> {
+	try {
+		return run?.lease_json ? (JSON.parse(run.lease_json) ?? {}) : {}
+	} catch {
+		// Permanent: missing attribution or budget details cannot block settlement.
+		return {}
+	}
+}
+
 function cancelledSummary(
 	context: string | null,
 	reason: string,
 	run?: Pick<RunRow, 'lease_json'> | null,
 	timing?: ExecutionContextRunTiming,
 ) {
-	let lease: Partial<ExecutionContextLease> = {}
-	try {
-		lease = run?.lease_json
-			? (JSON.parse(run.lease_json) as Partial<ExecutionContextLease>)
-			: {}
-	} catch {
-		// Permanent: an unreadable lease only loses the budget from the copy.
-	}
+	const lease = readLeaseDetails(run)
 	return contextRunCancelledSummary({
 		reason,
 		context,
@@ -544,10 +552,17 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#contextKey: Promise<CryptoKey> | null = null
 	#lastSeenWrittenAt = 0
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+
+	constructor(original: DurableObjectState, env: Env) {
+		const meter = meterSessionWrites(original, env, 'ExecutionContextSessionV1')
+		const ctx = meter.ctx
 		super(ctx, env)
+		this.#writeMeter = meter
 		ctx.blockConcurrencyWhile(async () => {
 			this.#migrate()
+			const snapshot = this.#snapshot()
+			if (snapshot) meter.bind(snapshot.orgId, snapshot.operatorUserId)
 		})
 		ctx.setWebSocketAutoResponse(
 			new WebSocketRequestResponsePair(ecpPingFrame, ecpPongFrame),
@@ -572,6 +587,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#saveSnapshot(snapshot: ExecutionContextSnapshot) {
+		this.#writeMeter.bind(snapshot.orgId, snapshot.operatorUserId)
 		this.ctx.storage.sql.exec(
 			`INSERT INTO meta (key, value) VALUES ('snapshot', ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -1307,6 +1323,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		 */
 		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
+		return withWriteAttribution(
+			{ actorUserId: input.lease.requester.userId },
+			() => this.#dispatch(input),
+		)
+	}
+
+	async #dispatch(
+		input: Parameters<ExecutionContextSessionV1Base['dispatch']>[0],
+	): Promise<{ outcome: DispatchOutcome; code?: string }> {
 		const { lease } = input
 		const operation = input.unattended ? 'handoff' : 'dispatch'
 		// A reset can keep the socket and lose the promise sending its abort.
@@ -2658,6 +2683,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const runId = typeof body.runId === 'string' ? body.runId : ''
 		const run = this.#run(runId)
 		if (!run || run.state !== 'committed') return
+		return withWriteAttribution(
+			{ actorUserId: readLeaseDetails(run).requester?.userId },
+			() => this.#settleResult(run, body, receivedAt),
+		)
+	}
+
+	async #settleResult(
+		run: RunRow,
+		body: Record<string, unknown>,
+		receivedAt: number,
+	) {
+		const runId = run.run_id
 		const timing = runTiming(body.timing, run.started_at, receivedAt)
 		const result: ExecutionContextRunResult = {
 			isError: body.isError === true,

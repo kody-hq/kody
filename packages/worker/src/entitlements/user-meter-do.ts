@@ -1,3 +1,7 @@
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	initializeTrackedUsage,
@@ -636,13 +640,15 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 }
 
 class UserMeterBase extends DurableObject<Env> {
+	// Metering its own writes would feed another billable event back into the counter.
+	private readonly counterSql: SqlStorage
 	private counter?: TrackedUsageCounter
 
 	private tracked() {
 		const org = this.ctx.id.name
 		if (!org) throw new Error('Missing UserMeter owner')
 		return (this.counter ??= new TrackedUsageCounter(
-			this.ctx.storage.sql,
+			this.counterSql,
 			this.env.APP_DB,
 			org,
 		))
@@ -660,8 +666,9 @@ class UserMeterBase extends DurableObject<Env> {
 		return this.tracked().exhausted(at)
 	}
 
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	constructor(original: DurableObjectState, env: Env) {
+		super(meterNamedWrites(original, env, 'UserMeter'), env)
+		this.counterSql = original.storage.sql
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})
@@ -701,7 +708,7 @@ class UserMeterBase extends DurableObject<Env> {
 			.toArray()[0]
 		const version = versionRow == null ? null : Number(versionRow.value) || 0
 		if (version === userMeterSchemaVersion) return
-		initializeTrackedUsage(this.ctx.storage.sql)
+		initializeTrackedUsage(this.counterSql)
 
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS daily_counters (
@@ -2682,6 +2689,14 @@ class UserMeterBase extends DurableObject<Env> {
 	async checkBudgetAndRecord(
 		input: UserMeterBudgetCheckInput,
 	): Promise<UserMeterBudgetCheckResult> {
+		return withWriteAttribution({ actorUserId: input.actorUserId }, () =>
+			this.#checkBudgetAndRecord(input),
+		)
+	}
+
+	#checkBudgetAndRecord(
+		input: UserMeterBudgetCheckInput,
+	): UserMeterBudgetCheckResult {
 		const month = assertUtcMonthKey(input.month)
 		const delta = Math.max(0, Math.floor(Number(input.deltaMicroUsd ?? 0)))
 		const orgSlug = input.orgSlug?.trim() || 'org'
