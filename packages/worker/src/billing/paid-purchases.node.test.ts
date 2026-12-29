@@ -125,7 +125,7 @@ test('configured Pro prices do not reopen checkout from the usage page', async (
 		env: {
 			STRIPE_SECRET_KEY: 'sk_test_usage',
 			STRIPE_PRO_PRICE_ID: 'price_test',
-		} as Env,
+		} as unknown as Env,
 		stableUserId: 'user-1',
 		entitlement: { plan: 'free', ladder: 'public', creditWallet: 'none' },
 		canBuyCredits: false,
