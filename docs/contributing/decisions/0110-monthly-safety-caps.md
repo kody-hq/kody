@@ -13,8 +13,9 @@ covers three meters and only an empty credit wallet.
 
 ## Decision
 
-Give every org a hard stop per UTC month on eleven meters, set at about ten
-times the heaviest real org's monthly usage. Keep one cap table in
+Give every org a hard stop per UTC month on eleven meters. Each cap is about ten
+times the busiest org's use of that meter in December 2026, internal orgs
+included, projected to a full month. Keep one cap table in
 `universal/monthly-safety-caps.ts` and spread it into every plan, so the caps
 ride the existing `org_limit_overrides` path and an admin can raise one meter
 for one org.
@@ -32,6 +33,12 @@ names no chat or mail vendor; a package decides who hears about a crossing.
 A stop can trail real usage by about an hour. An org that is stopped gets a
 structured error with the meter, usage, cap and reset time, and stays stopped
 until the month ends or an admin raises the cap.
+
+Durable Object duration read zero for every org when the caps were sized, so
+that meter is not populated yet and its cap is a placeholder.
+
+The `monthly-safety-cap-enforce` feature flag, on by default, is the off switch.
+With it off globally or for one org, a reached cap is logged and work continues.
 
 Tracked cost is priced at Cloudflare list rates from the other meters. Durable
 Object rows written are not tracked per org, so they are not in it.

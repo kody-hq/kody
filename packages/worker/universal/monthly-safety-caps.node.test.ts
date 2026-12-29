@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	buildMonthlySafetyCapMessage,
 	emptyMonthlySafetyCapUsage,
+	monthlySafetyCapCandidateFloorFraction,
 	monthlySafetyCapLimitKeys,
 	monthlySafetyCapMeters,
 	monthlySafetyCapPlanLimits,
@@ -12,6 +13,7 @@ import {
 	resolveMonthlySafetyCapStop,
 	resolveMonthlySafetyCapUtilization,
 } from './monthly-safety-caps.ts'
+import { durationMsToDurableObjectGbSeconds } from './durable-object-duration.ts'
 import {
 	applyLimitOverrides,
 	limitOverrideKeys,
@@ -27,17 +29,17 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 		]),
 	)
 	expect(caps).toEqual({
-		tracked_cost_cents: 14_000,
-		worker_compute_days: 50_000,
-		dynamic_worker_cpu_ms: 2_000_000,
-		customer_code_cpu_ms: 800_000,
+		tracked_cost_cents: 12_000,
+		worker_compute_days: 56_000,
+		dynamic_worker_cpu_ms: 77_000_000,
+		customer_code_cpu_ms: 73_000_000,
 		durable_object_gb_seconds: 2_800_000,
-		durable_object_rows_read: 320_000_000,
-		durable_object_platform_rows_read: 240_000_000,
-		executes: 50_000,
-		job_runs: 30_000,
-		package_exports: 500_000,
-		outbound_fetches: 1_400_000,
+		durable_object_rows_read: 5_400_000_000,
+		durable_object_platform_rows_read: 11_000_000_000,
+		executes: 750_000,
+		job_runs: 460_000,
+		package_exports: 550_000,
+		outbound_fetches: 13_000_000,
 	})
 	for (const plan of planNames) {
 		expect(planLimits[plan]).toMatchObject(monthlySafetyCapPlanLimits)
@@ -151,50 +153,47 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 	)
 })
 
-test('tracked cost at every other default cap stays under its own cap', () => {
+test('tracked cost at the candidate floor of every other default cap stays under its own cap', () => {
 	// The crossing sweep relies on this: an org can only reach a tracked cost
-	// threshold after a component meter reached the same threshold.
+	// threshold after a component meter passed its candidate floor.
+	const limits = monthlySafetyCapPlanLimits
+	const at = (cap: number) =>
+		Math.floor(cap * monthlySafetyCapCandidateFloorFraction)
+	const row = (
+		metric: string,
+		values: { events?: number; durationMs?: number; cpuMs?: number },
+	) => ({
+		metric,
+		event_count: values.events ?? 0,
+		total_duration_ms: values.durationMs ?? 0,
+		total_cpu_ms: values.cpuMs ?? 0,
+	})
 	const usage = monthlySafetyCapUsageFromRollups([
-		{
-			metric: 'dynamic_worker_day',
-			event_count: 50_000,
-			total_duration_ms: 0,
-			total_cpu_ms: 0,
-		},
-		{
-			metric: 'dynamic_worker_cpu',
-			event_count: 0,
-			total_duration_ms: 0,
-			total_cpu_ms: 1_200_000,
-		},
-		{
-			metric: 'customer_code_cpu_ms',
-			event_count: 0,
-			total_duration_ms: 0,
-			total_cpu_ms: 800_000,
-		},
-		{
-			metric: 'durable_object_gb_seconds',
-			event_count: 0,
-			total_duration_ms: 21_875_000_000,
-			total_cpu_ms: 0,
-		},
-		{
-			metric: 'durable_object_rows_read',
-			event_count: 320_000_000,
-			total_duration_ms: 0,
-			total_cpu_ms: 0,
-		},
-		{
-			metric: 'durable_object_platform_rows_read',
-			event_count: 240_000_000,
-			total_duration_ms: 0,
-			total_cpu_ms: 0,
-		},
+		row('dynamic_worker_day', {
+			events: at(limits.maxWorkerComputeDaysPerMonth),
+		}),
+		// Dynamic Worker CPU adds the customer code row, so no separate row.
+		row('customer_code_cpu_ms', {
+			cpuMs: at(limits.maxDynamicWorkerCpuMsSafetyCapPerMonth),
+		}),
+		row('durable_object_gb_seconds', {
+			durationMs:
+				(at(limits.maxDurableObjectGbSecondsPerMonth) /
+					durationMsToDurableObjectGbSeconds(1_000)) *
+				1_000,
+		}),
+		row('durable_object_rows_read', {
+			events: at(limits.maxDurableObjectRowsReadSafetyCapPerMonth),
+		}),
+		row('durable_object_platform_rows_read', {
+			events: at(limits.maxDurableObjectPlatformRowsReadPerMonth),
+		}),
 	])
-	expect(usage.durable_object_gb_seconds).toBe(2_800_000)
+	expect(usage.durable_object_gb_seconds).toBeCloseTo(
+		at(limits.maxDurableObjectGbSecondsPerMonth),
+	)
 	expect(usage.tracked_cost_cents).toBeLessThan(
-		monthlySafetyCapPlanLimits.maxTrackedCostCentsPerMonth,
+		limits.maxTrackedCostCentsPerMonth,
 	)
 })
 
@@ -230,10 +229,10 @@ test('utilization reports the thresholds each meter has crossed', () => {
 		limits: planLimits.free,
 		usage: {
 			...emptyMonthlySafetyCapUsage,
-			executes: 12_499,
-			job_runs: 7_500,
-			package_exports: 260_000,
-			outbound_fetches: 1_050_000,
+			executes: 186_750,
+			job_runs: 115_000,
+			package_exports: 286_000,
+			outbound_fetches: 9_750_000,
 		},
 	})
 	const byMeter = Object.fromEntries(
@@ -266,8 +265,8 @@ test.each(monthlySafetyCapMeters)(
 		const details = {
 			meter,
 			unit: monthlySafetyCaps[meter].unit,
-			current: 14_000.25,
-			cap: 14_000,
+			current: 12_000.25,
+			cap: 12_000,
 			month: '2026-12',
 			resetAt: '2027-01-01T00:00:00.000Z',
 		}

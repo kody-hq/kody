@@ -42,17 +42,17 @@ function isMonthlySafetyCapMeter(
 
 /** Default caps. Spread into every plan table; overrides raise them. */
 export const monthlySafetyCapPlanLimits = {
-	maxTrackedCostCentsPerMonth: 14_000,
-	maxWorkerComputeDaysPerMonth: 50_000,
-	maxDynamicWorkerCpuMsSafetyCapPerMonth: 2_000_000,
-	maxCustomerCodeCpuMsSafetyCapPerMonth: 800_000,
+	maxTrackedCostCentsPerMonth: 12_000,
+	maxWorkerComputeDaysPerMonth: 56_000,
+	maxDynamicWorkerCpuMsSafetyCapPerMonth: 77_000_000,
+	maxCustomerCodeCpuMsSafetyCapPerMonth: 73_000_000,
 	maxDurableObjectGbSecondsPerMonth: 2_800_000,
-	maxDurableObjectRowsReadSafetyCapPerMonth: 320_000_000,
-	maxDurableObjectPlatformRowsReadPerMonth: 240_000_000,
-	maxExecutesPerMonth: 50_000,
-	maxJobRunsPerMonth: 30_000,
-	maxPackageExportsPerMonth: 500_000,
-	maxOutboundFetchesPerMonth: 1_400_000,
+	maxDurableObjectRowsReadSafetyCapPerMonth: 5_400_000_000,
+	maxDurableObjectPlatformRowsReadPerMonth: 11_000_000_000,
+	maxExecutesPerMonth: 750_000,
+	maxJobRunsPerMonth: 460_000,
+	maxPackageExportsPerMonth: 550_000,
+	maxOutboundFetchesPerMonth: 13_000_000,
 }
 
 export type MonthlySafetyCapPlanLimits = {
@@ -271,6 +271,13 @@ export function monthlySafetyCapUsageFromRollups(
 }
 
 export const monthlySafetyCapThresholds = [25, 50, 75, 100] as const
+
+/**
+ * Tracked cost at every other default cap sums above its own cap, so the
+ * crossing sweep looks at orgs from this fraction of a threshold. At this
+ * fraction of every cap, tracked cost is still under its own cap.
+ */
+export const monthlySafetyCapCandidateFloorFraction = 0.7
 
 export type MonthlySafetyCapThreshold =
 	(typeof monthlySafetyCapThresholds)[number]

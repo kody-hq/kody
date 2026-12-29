@@ -1,9 +1,10 @@
 /**
  * Server side of the monthly per-org safety caps: read month-to-date usage
  * from `usage_rollups`, resolve it against the org's caps, and hard-stop new
- * compute at 100%. See `#universal/monthly-safety-caps.ts` for the table.
+ * compute at 100%. The `monthly-safety-cap-enforce` flag is the off switch. See `#universal/monthly-safety-caps.ts` for the table.
  */
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	monthlySafetyCapResetAt,
 	monthlySafetyCapRollupMetrics,
@@ -16,6 +17,7 @@ import {
 	resolveEntitlementLimits,
 	type UserEntitlement,
 } from '#universal/plans.ts'
+import { isOrgRoutingFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { MonthlySafetyCapError } from './errors.ts'
 import { readActiveOrgLimitOverrides } from './limit-overrides.ts'
@@ -45,6 +47,40 @@ const usageCaches = createPromiseLruCacheByBinding<MonthlySafetyCapUsage>({
 	ttlMs: 60_000,
 	limit: 1_000,
 })
+
+const enforcementCaches = createPromiseLruCacheByBinding<boolean>({
+	ttlMs: 60_000,
+	limit: 1_000,
+})
+
+/**
+ * Whether the hard stop is on for this org (the default). Read only once an
+ * org is over a cap. A failed read leaves the stop off, so a flag outage
+ * cannot stop work.
+ */
+function isMonthlySafetyCapEnforced(db: D1Database, orgId: string) {
+	return enforcementCaches.for(db).getOrCreate({
+		cacheKey: orgId,
+		create: async () => {
+			try {
+				return await isOrgRoutingFeatureEnabled(
+					db,
+					monthlySafetyCapEnforceFlagKey,
+					orgId,
+				)
+			} catch (error) {
+				console.warn(
+					'monthly-safety-cap-flag-read-failed',
+					JSON.stringify({
+						orgId,
+						error: error instanceof Error ? error.message : String(error),
+					}),
+				)
+				return false
+			}
+		},
+	})
+}
 
 const orgIdPattern = /^[a-f0-9]{64}$/i
 
@@ -95,19 +131,22 @@ export async function assertWithinMonthlySafetyCaps(input: {
 				})
 	if (!stop) return
 	const resetAt = monthlySafetyCapResetAt(input.now)
-	console.warn(
-		'monthly-safety-cap-rejected',
-		JSON.stringify({
-			orgId: input.orgId,
-			surface: input.surface,
-			meter: stop.meter,
-			current: stop.current,
-			cap: stop.cap,
-			percentOfCap: stop.percentOfCap,
-			month,
-			resetAt,
-		}),
-	)
+	const enforced = await isMonthlySafetyCapEnforced(input.db, input.orgId)
+	const telemetry = JSON.stringify({
+		orgId: input.orgId,
+		surface: input.surface,
+		meter: stop.meter,
+		current: stop.current,
+		cap: stop.cap,
+		percentOfCap: stop.percentOfCap,
+		month,
+		resetAt,
+	})
+	if (!enforced) {
+		console.info('monthly-safety-cap-would-reject', telemetry)
+		return
+	}
+	console.warn('monthly-safety-cap-rejected', telemetry)
 	throw new MonthlySafetyCapError({
 		meter: stop.meter,
 		current: stop.current,

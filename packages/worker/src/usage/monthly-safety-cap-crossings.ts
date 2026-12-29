@@ -11,6 +11,7 @@ import {
 	monthlySafetyCapLimitKeys,
 	monthlySafetyCapPlanLimits,
 	monthlySafetyCapRollupMetrics,
+	monthlySafetyCapCandidateFloorFraction,
 	monthlySafetyCapThresholds,
 	monthlySafetyCapUsageFromRollups,
 	monthlySafetyCaps,
@@ -38,13 +39,19 @@ const limitKeysSql = monthlySafetyCapLimitKeys
 /**
  * Rollup rows big enough to put a meter at the lowest threshold of its
  * default cap. Dynamic Worker CPU adds two rows, so either at half the
- * smaller CPU floor counts. Tracked cost needs no clause: at every default
- * cap it sums below its own cap, so it reaches a threshold only after a
- * component meter has.
+ * smaller CPU floor counts. Tracked cost needs no clause: the floors sit at
+ * `monthlySafetyCapCandidateFloorFraction` of the lowest threshold, and at
+ * that fraction of every default cap tracked cost sums below its own cap, so
+ * it reaches a threshold only after a component meter passed its floor.
  */
 function candidateRowSql(): string {
 	const floor = (field: keyof MonthlySafetyCapPlanLimits) =>
-		Math.floor((monthlySafetyCapPlanLimits[field] * lowestThreshold) / 100)
+		Math.floor(
+			(monthlySafetyCapPlanLimits[field] *
+				lowestThreshold *
+				monthlySafetyCapCandidateFloorFraction) /
+				100,
+		)
 	const gbSecondsToMs = 1 / durationMsToDurableObjectGbSeconds(1)
 	return [
 		`(metric = 'dynamic_worker_day' AND event_count >= ${floor('maxWorkerComputeDaysPerMonth')})`,

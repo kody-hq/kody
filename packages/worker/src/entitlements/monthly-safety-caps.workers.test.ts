@@ -24,7 +24,7 @@ import { admitHostedExecuteCall } from '#mcp/execute-admission.ts'
 import { toMcpEntitlementMetadata } from '#mcp/entitlement-metadata.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
 	listMonthlySafetyCapCrossings,
@@ -51,6 +51,34 @@ type SeededOrg = { email: string; stableUserId: string; username: string }
 
 async function ensureSchema() {
 	await ensureCreditWalletTestSchema(env.APP_DB)
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flags (
+	key TEXT PRIMARY KEY NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 0,
+	rollout_percent INTEGER,
+	note TEXT NOT NULL DEFAULT '',
+	audience TEXT NOT NULL DEFAULT 'everyone',
+	updated_by INTEGER,
+	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+)`,
+		),
+		env.APP_DB.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
+	flag_key TEXT NOT NULL,
+	org_id TEXT NOT NULL,
+	enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+	note TEXT NOT NULL DEFAULT '',
+	updated_by TEXT,
+	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+	PRIMARY KEY (flag_key, org_id)
+)`,
+		),
+		env.APP_DB.prepare(
+			`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
+			 ON CONFLICT (key) DO UPDATE SET enabled = 1`,
+		),
+	])
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS monthly_safety_cap_crossings (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,10 +160,10 @@ function rollupsFor(meter: MonthlySafetyCapMeter, fraction: number) {
 	})
 	switch (meter) {
 		case 'tracked_cost_cents':
-			// $140 of worker-compute days alone. Tracked cost is first in the
+			// $120 of worker-compute days alone. Tracked cost is first in the
 			// table, so it is the meter reported.
 			return [
-				row('dynamic_worker_day', { events: Math.ceil(70_000 * fraction) }),
+				row('dynamic_worker_day', { events: Math.ceil(60_000 * fraction) }),
 			]
 		case 'worker_compute_days':
 			return [row('dynamic_worker_day', { events: amount })]
@@ -248,14 +276,37 @@ test.each(monthlySafetyCapMeters)(
 	},
 )
 
-test('usage just under every cap is let through', async () => {
+test('usage under every cap is let through', async () => {
 	const org = await seedOrg('cap-under')
 	for (const meter of monthlySafetyCapMeters) {
 		if (meter === 'tracked_cost_cents') continue
-		// Dynamic Worker CPU also counts the customer code CPU row.
-		await setUsage(org, meter, meter === 'dynamic_worker_cpu_ms' ? 0.59 : 0.99)
+		// Tracked cost sums the other meters, so they sit at 70 percent to keep
+		// it under its own cap. Dynamic Worker CPU also counts the customer
+		// code CPU row.
+		await setUsage(org, meter, meter === 'dynamic_worker_cpu_ms' ? 0.03 : 0.7)
 	}
 	expect(await caught(outboundFetch(org))).toBeNull()
+})
+
+test('with enforcement off for an org, a reached cap is logged and work continues', async () => {
+	const org = await seedOrg('cap-observe')
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
+		 VALUES ('monthly-safety-cap-enforce', ?, 0)`,
+	)
+		.bind(ownerIdFromStored(org.stableUserId))
+		.run()
+	await setUsage(org, 'executes', 1)
+
+	expect(await caught(outboundFetch(org))).toBeNull()
+	expect(consoleInfo).toHaveBeenCalledWith(
+		'monthly-safety-cap-would-reject',
+		expect.stringContaining('"meter":"executes"'),
+	)
+	expect(consoleWarn).not.toHaveBeenCalledWith(
+		'monthly-safety-cap-rejected',
+		expect.anything(),
+	)
 })
 
 test('a reached cap stops every gated entry point, and last month does not count', async () => {
@@ -342,7 +393,7 @@ test('an admin override raises one org past the cap right away, and only that or
 			credentialId: null,
 		},
 		target: { orgId: org.stableUserId },
-		changes: [{ key: 'job_runs_safety_cap_per_month', value: 60_000 }],
+		changes: [{ key: 'job_runs_safety_cap_per_month', value: 700_000 }],
 		reason: 'raised after reaching out',
 		now,
 	})
@@ -497,8 +548,8 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 	expect(
 		utilization.meters.find((entry) => entry.meter === 'outbound_fetches'),
 	).toMatchObject({
-		current: 1_260_000,
-		cap: 1_400_000,
+		current: 11_700_000,
+		cap: 13_000_000,
 		reached: false,
 		crossedThresholds: [25, 50, 75],
 	})
