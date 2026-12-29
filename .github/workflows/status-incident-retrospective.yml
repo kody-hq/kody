@@ -125,6 +125,8 @@ jobs:
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
             if [ "$status" != "200" ]; then
+              jq -ce '.error | select(type == "string")' response.json >&2 ||
+                echo "Status worker returned HTTP ${status} without a JSON error." >&2
               failed=1
             fi
           done

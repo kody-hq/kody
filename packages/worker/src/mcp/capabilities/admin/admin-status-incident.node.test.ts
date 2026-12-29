@@ -244,6 +244,16 @@ test('publishes reviewed retrospective copy for an existing probe incident', asy
 	expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(
 		retrospective,
 	)
+	for (const incident of [
+		{ id: 8, retrospective: { publishedAt } },
+		{ id: 7, retrospective: null },
+		{ id: 7, retrospective: { publishedAt: 'invalid' } },
+	]) {
+		fetcher.mockResolvedValueOnce(Response.json({ ok: true, incident }))
+		await expect(
+			adminStatusIncidentCapability.handler(args, ctx),
+		).rejects.toThrow('invalid response')
+	}
 	fetcher.mockResolvedValueOnce(new Response(null, { status: 409 }))
 	await expect(
 		adminStatusIncidentCapability.handler(args, ctx),
