@@ -23,6 +23,7 @@ export const monthlySafetyCapMeters = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'executes',
 	'job_runs',
 	'package_exports',
@@ -42,13 +43,14 @@ function isMonthlySafetyCapMeter(
 
 /** Default caps. Spread into every plan table; overrides raise them. */
 export const monthlySafetyCapPlanLimits = {
-	maxTrackedCostCentsPerMonth: 15_000,
+	maxTrackedCostCentsPerMonth: 75_000,
 	maxWorkerComputeDaysPerMonth: 60_000,
 	maxDynamicWorkerCpuMsSafetyCapPerMonth: 100_000_000,
 	maxCustomerCodeCpuMsSafetyCapPerMonth: 75_000_000,
 	maxDurableObjectGbSecondsPerMonth: 2_800_000,
 	maxDurableObjectRowsReadSafetyCapPerMonth: 20_000_000_000,
 	maxDurableObjectPlatformRowsReadPerMonth: 11_000_000_000,
+	maxDurableObjectRowsWrittenPerMonth: 750_000_000,
 	maxExecutesPerMonth: 1_000_000,
 	maxJobRunsPerMonth: 500_000,
 	maxPackageExportsPerMonth: 600_000,
@@ -69,6 +71,7 @@ export const monthlySafetyCapLimitKeys = [
 	'durable_object_gb_seconds_safety_cap_per_month',
 	'durable_object_rows_read_safety_cap_per_month',
 	'durable_object_platform_rows_read_safety_cap_per_month',
+	'durable_object_rows_written_safety_cap_per_month',
 	'executes_safety_cap_per_month',
 	'job_runs_safety_cap_per_month',
 	'package_exports_safety_cap_per_month',
@@ -138,6 +141,12 @@ export const monthlySafetyCaps: Record<
 		limitKey: 'durable_object_platform_rows_read_safety_cap_per_month',
 		field: 'maxDurableObjectPlatformRowsReadPerMonth',
 	},
+	durable_object_rows_written: {
+		label: 'Durable Object rows written',
+		unit: 'rows written',
+		limitKey: 'durable_object_rows_written_safety_cap_per_month',
+		field: 'maxDurableObjectRowsWrittenPerMonth',
+	},
 	executes: {
 		label: 'Executes',
 		unit: 'executes',
@@ -194,6 +203,7 @@ export const monthlySafetyCapRollupMetrics = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'execute',
 	'job_run',
 	'package_export',
@@ -210,6 +220,7 @@ export type MonthlySafetyCapRollupRow = {
 export type MonthlySafetyCapUsage = Record<MonthlySafetyCapMeter, number>
 
 const cloudflareRowsReadUsdPerMillion = 0.001
+const cloudflareRowsWrittenUsdPerMillion = 1
 
 function nonNegative(value: number | null | undefined): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -219,8 +230,7 @@ function nonNegative(value: number | null | undefined): number {
 
 /**
  * Tracked cost at Cloudflare list rates: worker-compute days, Dynamic Worker
- * CPU, Durable Object duration and rows read. Durable Object rows written
- * are not tracked per org and are left out.
+ * CPU, Durable Object duration, rows read and rows written.
  */
 function trackedCostCents(
 	usage: Omit<MonthlySafetyCapUsage, 'tracked_cost_cents'>,
@@ -233,7 +243,9 @@ function trackedCostCents(
 		((usage.durable_object_rows_read +
 			usage.durable_object_platform_rows_read) /
 			1_000_000) *
-			cloudflareRowsReadUsdPerMillion
+			cloudflareRowsReadUsdPerMillion +
+		(usage.durable_object_rows_written / 1_000_000) *
+			cloudflareRowsWrittenUsdPerMillion
 	return Math.round(usd * 100 * 100) / 100
 }
 
@@ -262,6 +274,7 @@ export function monthlySafetyCapUsageFromRollups(
 		durable_object_platform_rows_read: events(
 			'durable_object_platform_rows_read',
 		),
+		durable_object_rows_written: events('durable_object_rows_written'),
 		executes: events('execute'),
 		job_runs: events('job_run'),
 		package_exports: events('package_export'),
@@ -333,8 +346,14 @@ export function resolveMonthlySafetyCapStop(input: {
 	limits: MonthlySafetyCapPlanLimits
 	usage: MonthlySafetyCapUsage
 }): MonthlySafetyCapUtilization | null {
+	// At list rates the write cap alone consumes the entire cost allowance.
+	// Report the actionable row limit rather than masking it with cost.
+	const meters = resolveMonthlySafetyCapUtilization(input)
 	return (
-		resolveMonthlySafetyCapUtilization(input).find((entry) => entry.reached) ??
+		meters.find(
+			(entry) => entry.reached && entry.meter === 'durable_object_rows_written',
+		) ??
+		meters.find((entry) => entry.reached) ??
 		null
 	)
 }

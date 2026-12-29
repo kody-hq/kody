@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import {
 	mcpReadSnapshotStorageKey,
 	projectMcpReadSnapshot,
@@ -282,7 +283,8 @@ class McpClientHubBase extends DurableObject<Env> {
 	private readonly toolLimits = new Map<string, ReadonlySet<string>>()
 	private readonly serverOperationLocks = new Map<string, Promise<void>>()
 
-	constructor(state: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const state = meterNamedWrites(original, env, 'McpClientHub')
 		super(state, env)
 		this.oauthStorage = createSealedMcpOAuthStorage({
 			storage: state.storage,

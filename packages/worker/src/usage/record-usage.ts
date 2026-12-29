@@ -270,7 +270,10 @@ export function usageAttributionFieldsFromRequest(
 }
 
 function resolvedUsageAttributionBlobs(
-	event: Pick<UsageEvent, 'userId' | 'actorUserId' | 'automationSource'>,
+	event: Pick<
+		UsageEvent,
+		'eventType' | 'userId' | 'actorUserId' | 'automationSource'
+	>,
 ): [string, string | null] {
 	// Normalize before actor selection so unsupported sources (e.g. empty or
 	// "cron") do not take the automation branch and then become NULL at D1
@@ -285,6 +288,7 @@ function resolvedUsageAttributionBlobs(
 	if (automationSource) {
 		return ['', automationSource]
 	}
+	if (event.eventType === 'durable_object_rows_written') return ['', null]
 	return [event.userId, null]
 }
 

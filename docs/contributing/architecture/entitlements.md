@@ -839,19 +839,20 @@ refresh stays an error so the caller or Stripe retries.
 
 ## Monthly safety caps
 
-Every org has a hard stop per UTC month on eleven meters, whatever its plan or
+Every org has a hard stop per UTC month on twelve meters, whatever its plan or
 wallet. The table, the usage mapping and the error text are in
 `packages/worker/universal/monthly-safety-caps.ts`.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
-| `tracked_cost_cents`                | $150           |
+| `tracked_cost_cents`                | $750           |
 | `worker_compute_days`               | 60,000         |
 | `dynamic_worker_cpu_ms`             | 100,000,000    |
 | `customer_code_cpu_ms`              | 75,000,000     |
 | `durable_object_gb_seconds`         | 2,800,000      |
 | `durable_object_rows_read`          | 20,000,000,000 |
 | `durable_object_platform_rows_read` | 11,000,000,000 |
+| `durable_object_rows_written`       | 750,000,000    |
 | `executes`                          | 1,000,000      |
 | `job_runs`                          | 500,000        |
 | `package_exports`                   | 600,000        |
@@ -868,8 +869,16 @@ work continues.
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
   Tracked cost prices worker-compute days, Dynamic Worker CPU, Durable Object
-  duration and rows read at Cloudflare list rates; Durable Object rows written
-  are not tracked per org and are left out.
+  duration, rows read and rows written at Cloudflare list rates. Writes add $1
+  per million rows to the safety meter, not to wallet charges.
+- **Writes:** production customer storage and org-scoped platform objects report
+  SQL cursor writes (including indexes), successful KV key changes and alarm
+  operations. A bulk reset counts as one operation. This is an estimate, not
+  invoice reconciliation: implicit runtime writes are not observable. Session
+  objects wait for verified ownership. Preview buckets, preview deployments and
+  global objects are excluded. Events keep known actors separate, but the cap
+  applies to the org. Raising the write cap alone does not raise the tracked
+  cost cap.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and

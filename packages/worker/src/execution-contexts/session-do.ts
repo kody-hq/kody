@@ -1,3 +1,7 @@
+import {
+	meterSessionWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import type {
 	HopDiagnosticOwner,
 	LeaseRunDiagnostic,
@@ -544,10 +548,17 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#contextKey: Promise<CryptoKey> | null = null
 	#lastSeenWrittenAt = 0
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+
+	constructor(original: DurableObjectState, env: Env) {
+		const meter = meterSessionWrites(original, env, 'ExecutionContextSessionV1')
+		const ctx = meter.ctx
 		super(ctx, env)
+		this.#writeMeter = meter
 		ctx.blockConcurrencyWhile(async () => {
 			this.#migrate()
+			const snapshot = this.#snapshot()
+			if (snapshot) meter.bind(snapshot.orgId, snapshot.operatorUserId)
 		})
 		ctx.setWebSocketAutoResponse(
 			new WebSocketRequestResponsePair(ecpPingFrame, ecpPongFrame),
@@ -572,6 +583,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#saveSnapshot(snapshot: ExecutionContextSnapshot) {
+		this.#writeMeter.bind(snapshot.orgId, snapshot.operatorUserId)
 		this.ctx.storage.sql.exec(
 			`INSERT INTO meta (key, value) VALUES ('snapshot', ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -1306,6 +1318,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		 */
 		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
+		return withWriteAttribution(
+			{ actorUserId: input.lease.requester.userId },
+			() => this.#dispatch(input),
+		)
+	}
+
+	async #dispatch(
+		input: Parameters<ExecutionContextSessionV1Base['dispatch']>[0],
+	): Promise<{ outcome: DispatchOutcome; code?: string }> {
 		const { lease } = input
 		const operation = input.unattended ? 'handoff' : 'dispatch'
 		// A reset can keep the socket and lose the promise sending its abort.

@@ -242,7 +242,7 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 		},
 	])
 	expect(eventCountBinds.length).toBeGreaterThan(0)
-	expect(eventCountBinds[0]?.slice(1, 8)).toEqual([
+	expect(eventCountBinds[0]?.slice(1, 9)).toEqual([
 		'customer_code_cpu_ms',
 		'dynamic_worker_invoke',
 		'package_app_dispatch',
@@ -250,6 +250,7 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 		'durable_object_gb_seconds',
 		'durable_object_rows_read',
 		'durable_object_platform_rows_read',
+		'durable_object_rows_written',
 	])
 	expect(data.topDurationConsumersByMetric).toHaveLength(3)
 	expect(data.topDurationConsumersByMetric[0]?.consumers).toEqual([

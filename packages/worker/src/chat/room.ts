@@ -1,3 +1,7 @@
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -57,7 +61,8 @@ export class ChatRoom extends DurableObject<Env> {
 	private purging?: Promise<void>
 	private waiters = new Map<() => void, string | undefined>()
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'ChatRoom')
 		super(ctx, env)
 		this.history = new ChatHistory(ctx.storage.sql)
 		this.members = new ChatMembers(ctx.storage.sql)
@@ -326,8 +331,10 @@ export class ChatRoom extends DurableObject<Env> {
 					input.action === 'pause' ||
 					input.action === 'resume'))
 		)
-			return this.serializeAccess(run)
-		return run()
+			return withWriteAttribution({ actorUserId: viewer.userId }, () =>
+				this.serializeAccess(run),
+			)
+		return withWriteAttribution({ actorUserId: viewer.userId }, run)
 	}
 
 	private async reauthorize(viewer: ChatViewer, proof?: ChatSession) {

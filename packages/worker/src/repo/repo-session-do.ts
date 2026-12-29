@@ -1,3 +1,4 @@
+import { meterSessionWrites } from '#worker/usage/write-scope.ts'
 import type {
 	IsolatedCredentialStampFleetPackageRequest,
 	IsolatedCredentialStampFleetPackageResult,
@@ -541,11 +542,16 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 }
 
 class RepoSessionBase extends DurableObject<Env> {
-	constructor(ctx: DurableObjectState, env: Env) {
+	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+
+	constructor(original: DurableObjectState, env: Env) {
+		const meter = meterSessionWrites(original, env, 'RepoSession')
+		const ctx = meter.ctx
 		super(
 			ctx,
 			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
 		)
+		this.#writeMeter = meter
 	}
 
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
@@ -766,6 +772,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				getCachedSessionStateStorageKey(sessionId),
 			)) ?? null
 		if (persisted) {
+			this.#writeMeter.bind(persisted.sessionRow.user_id)
 			this.inMemorySessionState.set(sessionId, persisted)
 		}
 		return persisted
@@ -774,6 +781,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	private async writeCachedSessionState(
 		state: CachedRepoSessionState,
 	): Promise<void> {
+		this.#writeMeter.bind(state.sessionRow.user_id)
 		this.inMemorySessionState.set(state.sessionRow.id, state)
 		await this.ctx.storage.put(
 			getCachedSessionStateStorageKey(state.sessionRow.id),

@@ -21,7 +21,7 @@ import {
 	planNames,
 } from './plans.ts'
 
-test('the cap table carries the eleven agreed monthly caps on every plan', () => {
+test('the cap table carries the twelve agreed monthly caps on every plan', () => {
 	const caps = Object.fromEntries(
 		monthlySafetyCapMeters.map((meter) => [
 			meter,
@@ -29,13 +29,14 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 		]),
 	)
 	expect(caps).toEqual({
-		tracked_cost_cents: 15_000,
+		tracked_cost_cents: 75_000,
 		worker_compute_days: 60_000,
 		dynamic_worker_cpu_ms: 100_000_000,
 		customer_code_cpu_ms: 75_000_000,
 		durable_object_gb_seconds: 2_800_000,
 		durable_object_rows_read: 20_000_000_000,
 		durable_object_platform_rows_read: 11_000_000_000,
+		durable_object_rows_written: 750_000_000,
 		executes: 1_000_000,
 		job_runs: 500_000,
 		package_exports: 600_000,
@@ -47,7 +48,7 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 })
 
 test('every cap has its own admin override key that raises only that cap', () => {
-	expect(monthlySafetyCapLimitKeys).toHaveLength(11)
+	expect(monthlySafetyCapLimitKeys).toHaveLength(12)
 	for (const meter of monthlySafetyCapMeters) {
 		const { limitKey, field } = monthlySafetyCaps[meter]
 		expect(limitOverrideKeys).toContain(limitKey)
@@ -104,6 +105,12 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 			total_cpu_ms: 0,
 		},
 		{
+			metric: 'durable_object_rows_written',
+			event_count: 2_500_000,
+			total_duration_ms: 0,
+			total_cpu_ms: 0,
+		},
+		{
 			metric: 'execute',
 			event_count: 11,
 			total_duration_ms: 5,
@@ -135,14 +142,15 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 		},
 	])
 	expect(usage).toEqual({
-		// $2 worker days + $0.01 CPU + $12.50 duration + $0.004 rows read.
-		tracked_cost_cents: 1_451.4,
+		// $2 worker days + $0.01 CPU + $12.50 duration + $0.004 reads + $2.50 writes.
+		tracked_cost_cents: 1_701.4,
 		worker_compute_days: 1_000,
 		dynamic_worker_cpu_ms: 500_000,
 		customer_code_cpu_ms: 200_000,
 		durable_object_gb_seconds: 1_000_000,
 		durable_object_rows_read: 3_000_000,
 		durable_object_platform_rows_read: 1_000_000,
+		durable_object_rows_written: 2_500_000,
 		executes: 11,
 		job_runs: 12,
 		package_exports: 13,
@@ -187,6 +195,9 @@ test('tracked cost at the candidate floor of every other default cap stays under
 		}),
 		row('durable_object_platform_rows_read', {
 			events: at(limits.maxDurableObjectPlatformRowsReadPerMonth),
+		}),
+		row('durable_object_rows_written', {
+			events: at(limits.maxDurableObjectRowsWrittenPerMonth),
 		}),
 	])
 	expect(usage.durable_object_gb_seconds).toBeCloseTo(

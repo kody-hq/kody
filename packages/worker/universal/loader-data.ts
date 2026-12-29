@@ -825,6 +825,7 @@ export type AdminUsageMetric =
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'

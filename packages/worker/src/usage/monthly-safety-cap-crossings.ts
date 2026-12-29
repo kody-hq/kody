@@ -61,6 +61,7 @@ function candidateRowSql(percent: number): string {
 		`(metric = 'durable_object_gb_seconds' AND total_duration_ms >= ${Math.floor(floor('maxDurableObjectGbSecondsPerMonth') * gbSecondsToMs)})`,
 		`(metric = 'durable_object_rows_read' AND event_count >= ${floor('maxDurableObjectRowsReadSafetyCapPerMonth')})`,
 		`(metric = 'durable_object_platform_rows_read' AND event_count >= ${floor('maxDurableObjectPlatformRowsReadPerMonth')})`,
+		`(metric = 'durable_object_rows_written' AND event_count >= ${floor('maxDurableObjectRowsWrittenPerMonth')})`,
 		`(metric = 'execute' AND event_count >= ${floor('maxExecutesPerMonth')})`,
 		`(metric = 'job_run' AND event_count >= ${floor('maxJobRunsPerMonth')})`,
 		`(metric = 'package_export' AND event_count >= ${floor('maxPackageExportsPerMonth')})`,

@@ -160,10 +160,10 @@ function rollupsFor(meter: MonthlySafetyCapMeter, fraction: number) {
 	})
 	switch (meter) {
 		case 'tracked_cost_cents':
-			// $150 of worker-compute days alone. Tracked cost is first in the
+			// $750 of worker-compute days alone. Tracked cost is first in the
 			// table, so it is the meter reported.
 			return [
-				row('dynamic_worker_day', { events: Math.ceil(75_000 * fraction) }),
+				row('dynamic_worker_day', { events: Math.ceil(375_000 * fraction) }),
 			]
 		case 'worker_compute_days':
 			return [row('dynamic_worker_day', { events: amount })]
@@ -181,6 +181,8 @@ function rollupsFor(meter: MonthlySafetyCapMeter, fraction: number) {
 			return [row('durable_object_rows_read', { events: amount })]
 		case 'durable_object_platform_rows_read':
 			return [row('durable_object_platform_rows_read', { events: amount })]
+		case 'durable_object_rows_written':
+			return [row('durable_object_rows_written', { events: amount })]
 		case 'executes':
 			return [row('execute', { events: amount })]
 		case 'job_runs':

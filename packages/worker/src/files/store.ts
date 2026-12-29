@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
@@ -172,6 +173,10 @@ function publicMetadata(file: StoredFile): FileMetadata {
 
 /** One org's catalog and quota coordinator. Contents are immutable R2 objects. */
 export class FileStore extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(meterNamedWrites(ctx, env, 'FileStore'), env)
+	}
+
 	private catalogIndex?: FileCatalog<StoredFile>
 	private storageMigration?: FileStorageMigration
 	private readonly activeCleanupKeys = new Set<string>()

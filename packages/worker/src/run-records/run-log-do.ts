@@ -1,4 +1,8 @@
 import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
+import {
 	IllegalStateTransitionError,
 	isState,
 	nextState,
@@ -949,7 +953,8 @@ class RunLogBase extends DurableObject<Env> {
 		summary: RunRecordSummary
 	} | null = null
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'RunLog')
 		super(ctx, env)
 		this.sqlStats = new RunLogSqlStats({
 			onRowsRead: (rowsRead) => {
@@ -2952,7 +2957,9 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}): Promise<{ ok: true }> {
-		this.insertRunningRun(input.run)
+		withWriteAttribution({ actorUserId: input.run.startedBy?.userId }, () =>
+			this.insertRunningRun(input.run),
+		)
 		if (input.staleAfter) this.holdRunningUntil(input.run.id, input.staleAfter)
 		await this.ensureRetentionAlarm()
 		return { ok: true }
@@ -3086,6 +3093,13 @@ class RunLogBase extends DurableObject<Env> {
 		claimed: boolean
 		run: RunRecord
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#claimRun(input),
+		)
+	}
+
+	async #claimRun(input: { run: RunLogRowInput }) {
 		const key = input.run.idempotencyKey?.trim() || null
 		if (key) {
 			const existing = this.findRunByIdempotencyKey({
@@ -3648,6 +3662,15 @@ class RunLogBase extends DurableObject<Env> {
 		onlyIfRunning?: boolean
 		skipIfTerminal?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#finishRun(input),
+		)
+	}
+
+	async #finishRun(
+		input: Parameters<RunLogBase['finishRun']>[0],
+	): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
 		if (input.onlyIfRunning && previous?.status !== 'running') {
 			return { ok: true, wrote: false }

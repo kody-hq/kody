@@ -80,6 +80,7 @@ export const runtimeDurationMetricLabels: Record<AdminUsageMetric, string> = {
 	durable_object_gb_seconds: 'Durable Object duration (GB-s)',
 	durable_object_rows_read: 'Durable Object rows read',
 	durable_object_platform_rows_read: 'Platform DO rows read (RunLog)',
+	durable_object_rows_written: 'Durable Object rows written',
 }
 
 export function formatUsdFromCents(cents: number) {

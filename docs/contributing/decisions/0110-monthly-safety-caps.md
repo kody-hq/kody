@@ -13,7 +13,7 @@ covers three meters and only an empty credit wallet.
 
 ## Decision
 
-Give every org a hard stop per UTC month on eleven meters. Each cap is about ten
+Give every org a hard stop per UTC month on twelve meters. Each cap is about ten
 times the busiest org's use of that meter in December 2026, internal orgs
 included, projected to a full month and rounded to a clean number. Keep one cap
 table in `universal/monthly-safety-caps.ts` and spread it into every plan, so
@@ -40,5 +40,6 @@ that meter is not populated yet and its cap is a placeholder.
 The `monthly-safety-cap-enforce` feature flag, on by default, is the off switch.
 With it off globally or for one org, a reached cap is logged and work continues.
 
-Tracked cost is priced at Cloudflare list rates from the other meters. Durable
-Object rows written are not tracked per org, so they are not in it.
+Tracked cost is priced at Cloudflare list rates from the other meters, including
+org-attributable Durable Object writes at $1 per million rows. This estimates
+platform cost, not customer charges. Do not allocate global writes to orgs.

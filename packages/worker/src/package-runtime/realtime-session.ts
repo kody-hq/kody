@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -901,7 +902,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private readonly pendingVisitEnds = new Set<string>()
 	private pendingVisitEndFlush: Promise<void> | null = null
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(original: DurableObjectState, env: Env) {
+		const ctx = meterNamedWrites(original, env, 'PackageRealtimeSession')
 		super(ctx, env)
 		// Answered by the runtime without waking the object, so idle public
 		// sockets can keep their connection alive for free.
