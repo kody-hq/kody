@@ -381,7 +381,10 @@ test('the preview budget follows manual order over authorized rooms', async () =
 		})
 	const first = await fixture.runInbox(alice)
 	expect(first.rooms.filter((room) => room.latest)).toHaveLength(60)
-	expect(first.rooms.find((room) => room.id === 'room-60')?.latest).toBeNull()
+	expect(first.rooms.find((room) => room.id === 'room-60')).toMatchObject({
+		latest: null,
+		previewIncomplete: true,
+	})
 	const moved = await fixture.runInbox(alice, ['missing', 'room-60'])
 	expect(moved.rooms.find((room) => room.id === 'room-60')?.latest).toBeTruthy()
 	expect(moved.rooms.find((room) => room.id === 'room-59')?.latest).toBeNull()

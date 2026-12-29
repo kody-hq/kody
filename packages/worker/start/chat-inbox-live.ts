@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-query'
 import { readInboxChanges } from '#start/server/chat-inbox'
 import type { ChatInboxRoom } from '#universal/chat-inbox.ts'
+import { isPageAccessError } from './page-query.ts'
 import { chatInboxQuery } from './chat-inbox-query.ts'
 
 // One serialized batch at a time. A notification received during a read
@@ -117,7 +118,37 @@ function followInbox(
 }
 
 type Row = { id: string; activity: string; room: ChatInboxRoom }
-function inboxSource(client: QueryClient, person: string | null) {
+function reconcilePreview(
+	room: ChatInboxRoom,
+	previous: ChatInboxRoom | undefined,
+): ChatInboxRoom {
+	if (
+		previous?.inboxRevision === undefined ||
+		(!room.previewIncomplete &&
+			(room.inboxRevision === undefined ||
+				room.inboxRevision >= previous.inboxRevision)) ||
+		room.orgSlug !== previous.orgSlug ||
+		room.canWrite !== previous.canWrite ||
+		room.canManage !== previous.canManage ||
+		room.canDelete !== previous.canDelete ||
+		room.actions.join() !== previous.actions.join()
+	)
+		return room
+	// The list owns membership and room details. Only reuse the newer glance.
+	const { inboxRevision, cursor, notificationMode, unreadCount, latest } =
+		previous
+	return {
+		...room,
+		previewIncomplete: undefined,
+		inboxRevision,
+		cursor,
+		notificationMode,
+		unreadCount,
+		latest,
+	}
+}
+
+export function inboxSource(client: QueryClient, person: string | null) {
 	const key = chatInboxQuery(person, {}).queryKey
 	const hash = hashKey(key)
 	return collectionOptions<Row>({
@@ -138,14 +169,18 @@ function inboxSource(client: QueryClient, person: string | null) {
 								current.delete(key)
 							}
 					}
-					for (const room of rooms) {
-						const previous = current.get(room.id)
+					for (const incoming of rooms) {
+						const previous = current.get(incoming.id)
+						if (previous === incoming) continue
 						if (
-							previous === room ||
-							(room.inboxRevision !== undefined &&
-								(previous?.inboxRevision ?? -1) > room.inboxRevision)
+							!snapshot &&
+							incoming.inboxRevision !== undefined &&
+							(previous?.inboxRevision ?? -1) > incoming.inboxRevision
 						)
 							continue
+						const room = snapshot
+							? reconcilePreview(incoming, previous)
+							: incoming
 						current.set(room.id, room)
 						write({
 							type: previous ? 'update' : 'insert',
@@ -161,6 +196,14 @@ function inboxSource(client: QueryClient, person: string | null) {
 				let stop: (() => void) | undefined
 				function update() {
 					const state = client.getQueryState(key)
+					// A failed refresh has no new snapshot. Keep the mounted stream,
+					// but never restart one from a failed read.
+					if (
+						state?.status === 'error' &&
+						state.data &&
+						!isPageAccessError(state.error)
+					)
+						return
 					const data = state?.status === 'success' ? state.data : undefined
 					if (person && data?.enabled && !stop)
 						stop = followInbox(client, person, publish)

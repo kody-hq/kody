@@ -10,7 +10,11 @@ export type ChatRoomGlance = {
 }
 
 type ChatRoomGlanceWithoutCount = Omit<ChatRoomGlance, 'unreadCount'>
-export type ChatInboxRoom = ChatRoomSummary & ChatRoomGlanceWithoutCount
+export type ChatInboxRoom = ChatRoomSummary &
+	ChatRoomGlanceWithoutCount & {
+		/** The room was listed, but its preview was skipped or unavailable. */
+		previewIncomplete?: true
+	}
 
 export type ChatInboxWorkspace = {
 	slug: string
