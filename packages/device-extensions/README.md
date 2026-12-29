@@ -65,11 +65,15 @@ do. Never retry automatically.
 The receipt table holds only the extension ID, random operation ID, state and
 update time. It prunes entries older than seven days on use. The internal
 machine run omits the raw command result from Activity. The machine session
-clears its copy when the caller collects the result. Private command failures
-use a generic error in history and Activity. If Kody cancels a run at its
-deadline, the session keeps only timing data in the result. If the Mac command
-times out, fails or exceeds its output limit, the runner discards partial output
-on the Mac and returns the command status.
+clears its copy when the caller collects the result. If the daemon reports an
+error, machine history and Activity show a generic error. If Kody cancels a run
+at its deadline, the session keeps only timing data in the result.
+
+If the Mac command exits with a nonzero code, times out or exceeds its output
+limit, the runner discards partial output on the Mac and returns the command
+status. Kody records the machine run as successful because the runner returned
+that status. The iMessage extension then reports the failure or marks a send as
+uncertain.
 
 Revoking a machine or deleting its operator's account cancels pending private
 runs and clears uncollected results, receipts and the signing key. An agent's
