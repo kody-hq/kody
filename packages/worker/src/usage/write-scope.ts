@@ -23,12 +23,13 @@ export type WriteAttribution = {
 	meterUserId?: string
 }
 
-const attribution = new AsyncLocalStorage<WriteAttribution>()
+let attribution: AsyncLocalStorage<WriteAttribution> | undefined
 
 export function withWriteAttribution<T>(
 	input: WriteAttribution,
 	work: () => T,
 ) {
+	attribution ??= new AsyncLocalStorage<WriteAttribution>()
 	return attribution.run(input, work)
 }
 
@@ -69,7 +70,7 @@ export function meterNamedWrites(
 	const orgId = namedOwner(doClass, ctx.id.name ?? '')
 	if (!orgId) return ctx
 	return observeDurableObjectWrites(ctx, (rowsWritten) => {
-		const current = attribution.getStore()
+		const current = attribution?.getStore()
 		const userId =
 			(doClass === 'StorageRunner' && current?.meterUserId) || orgId
 		recordDurableObjectRowsWritten({
@@ -102,7 +103,7 @@ export function meterSessionWrites(
 			env,
 			doClass,
 			userId: owner,
-			actorUserId: attribution.getStore()?.actorUserId ?? person,
+			actorUserId: attribution?.getStore()?.actorUserId ?? person,
 			rowsWritten,
 		})
 	}
