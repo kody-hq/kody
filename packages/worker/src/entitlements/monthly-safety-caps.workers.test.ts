@@ -669,4 +669,27 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 		100,
 	])
 	expect(await listMine({ includeAcknowledged: true })).toHaveLength(5)
+
+	await setUsage(light, 'durable_object_rows_written', 0.5, currentMonth)
+	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: new Date() })
+	const byCost = await adminMonthlySafetyCapHeavyOrgsCapability.handler(
+		{ rankBy: 'tracked_cost', limit: 100 },
+		ctx,
+	)
+	const costIds = byCost.orgs.map((entry) => entry.org.id)
+	expect(costIds).toContain(light.stableUserId)
+	expect(costIds.indexOf(light.stableUserId)).toBeLessThan(
+		costIds.indexOf(heavy.stableUserId),
+	)
+	const crossings = (await listMine()).filter(
+		(entry) => entry.org.id === light.stableUserId,
+	)
+	for (const meter of ['durable_object_rows_written', 'tracked_cost_cents']) {
+		expect(
+			crossings
+				.filter((entry) => entry.meter === meter)
+				.map((entry) => entry.threshold)
+				.sort(),
+		).toEqual([25, 50])
+	}
 })

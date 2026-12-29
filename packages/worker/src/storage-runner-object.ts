@@ -501,14 +501,10 @@ class StorageRunnerBase extends DurableObject<Env> {
 		super(meterNamedWrites(ctx, env, 'StorageRunner'), env)
 	}
 
-	#withWriteAdmission<T>(
-		actor: WriteAttribution | undefined,
-		work: () => Promise<T>,
-	) {
-		return this.#withAdmission(() => withWriteAttribution(actor ?? {}, work))
-	}
-
-	#withAdmission<T>(work: () => Promise<T>) {
+	#withAdmission<T>(operation: () => Promise<T>, actor?: WriteAttribution) {
+		const work = actor
+			? () => withWriteAttribution(actor, operation)
+			: operation
 		if (this.env.STORAGE_RUNNER_ADMISSION_ARMED !== 'true') return work()
 		return (this.#admission ??= new StorageRunnerAdmission(() =>
 			acquireStorageRunnerPermit(this.env.APP_DB, this.ctx.id.toString()),
@@ -1034,7 +1030,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		},
 		actor?: WriteAttribution,
 	): Promise<StorageSetResult> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			const key = normalizeStorageKey(input.key)
@@ -1045,14 +1041,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 				throw explainStorageLimitError(error)
 			}
 			return { ok: true, key }
-		})
+		}, actor)
 	}
 
 	async setValueWithinLimit(
 		input: LimitedSetPayload & { recordWriteTiming?: boolean },
 		actor?: WriteAttribution,
 	): Promise<LimitedSetOutcome> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			const enteredAt = input.recordWriteTiming ? Date.now() : undefined
 			this.#assertNotFrozenForTransfer()
@@ -1085,14 +1081,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 				}
 			}
 			return result
-		})
+		}, actor)
 	}
 
 	async deleteValue(
 		input: { key: string },
 		actor?: WriteAttribution,
 	): Promise<StorageDeleteResult> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			const key = normalizeStorageKey(input.key)
@@ -1102,15 +1098,15 @@ class StorageRunnerBase extends DurableObject<Env> {
 				key,
 				deleted,
 			}
-		})
+		}, actor)
 	}
 
 	async clearStorage(actor?: WriteAttribution): Promise<StorageClearResult> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			return await this.#clearStorage()
-		})
+		}, actor)
 	}
 
 	/** Operator clear for a transfer; works while the storage is frozen. */
@@ -1287,11 +1283,11 @@ class StorageRunnerBase extends DurableObject<Env> {
 		written: number
 		cleared: boolean
 	}> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#settleExpiredOrgTransferHold()
 			this.#assertNoOrgTransferHold()
 			return await applyImportStoragePage(this.ctx.storage, input)
-		})
+		}, actor)
 	}
 
 	/** Owner-to-owner copy counterpart of {@link exportStorage}; lossless. */
@@ -1417,7 +1413,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		},
 		actor?: WriteAttribution,
 	): Promise<StorageSqlQueryOutcome> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			try {
@@ -1427,7 +1423,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 					storageError: error instanceof Error ? error.message : String(error),
 				}
 			}
-		})
+		}, actor)
 	}
 
 	async sqlQueryWithinLimit(
@@ -1438,7 +1434,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		},
 		actor?: WriteAttribution,
 	): Promise<StorageSqlQueryWithinLimitOutcome> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			try {
@@ -1457,14 +1453,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 					storageError: error instanceof Error ? error.message : String(error),
 				}
 			}
-		})
+		}, actor)
 	}
 
 	async sqlBatchWithinLimit(
 		input: StorageSqlBatchPayload,
 		actor?: WriteAttribution,
 	): Promise<StorageSqlBatchOutcome> {
-		return this.#withWriteAdmission(actor, async () => {
+		return this.#withAdmission(async () => {
 			await this.#assertPreviewStorageActive()
 			this.#assertNotFrozenForTransfer()
 			const statements = normalizeStorageSqlBatch(input.statements)
@@ -1499,7 +1495,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 						: new StorageSqlBatchStatementError(statements.length - 1, error)
 				return { statementError: statementError.message, rowsRead }
 			}
-		})
+		}, actor)
 	}
 }
 
