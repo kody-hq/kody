@@ -87,6 +87,12 @@ Session cookie behavior is implemented in
   The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
   preserves that id, so renewal does not create a new session family. Revocation
   rows are pruned after 30 days.
+- For account sign-in on another device, full sign-out also
+  [retires the matching browser groups and cancels outstanding codes](../../../packages/worker/src/oauth-device/store.ts).
+  The
+  [same D1 batch](../../../packages/worker/src/app/auth-session-revocation.ts)
+  revokes sessions identified by the groups' session links or consumed requests,
+  then clears the links. This covers a sign-in whose cookie is still in transit.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -573,6 +579,12 @@ after the restore window is `hardPurgeSoftDeletedUser`
   or the `/verify` step when two-factor is on and the proof was not a passkey. A
   provider proof can also release the deleted account to start a new one. A
   wrong password still returns the generic 401.
+- When a soft-deleted account holds the requested address, the
+  [email change operation](../../../packages/worker/src/identity/account-email-change-operations.ts)
+  returns `canRequestDeletedAccountRelease: true` if the address is eligible for
+  release. A signed-in user with a verified current email can request a
+  [release link](../../../packages/worker/src/app/email-claim-release.ts) at the
+  requested address. After releasing it, retry the email change.
 - After the 30-day restore window, the purge lane hard-deletes across the
   surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
   it is not `true` (preview and test), that lane only lists soft-deleted
