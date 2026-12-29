@@ -12,8 +12,13 @@ changes and added seats stay closed.
 
 ## Decision
 
-The provisional Free allowance is $5 in credits per UTC calendar month. Both the
-allowance and prepaid usage use one configurable 5x multiplier over tracked
+The launch migration records the UTC cutoff once in
+`tracked_usage_start.started_at`. Free organizations created through that
+instant receive
+$15 in credits per UTC
+calendar month. Later organizations receive $10. Switching
+a subscription changes when usage counts and preserves the creation cohort. Both
+the allowance and prepaid usage use one configurable 5x multiplier over tracked
 cost. Apply it once at accrual. Retain existing balances and pending welcome
 grants, and end new welcome grants. The organization usage page shows an in-app
 alert at 50%, 75% and 100% of the monthly allowance. Unused allowance expires at
@@ -42,7 +47,7 @@ cross a whole dollar or exhaust the allowance.
 Excess consumes the organization's prepaid balance. Stop new work when the
 allowance and balance are exhausted. Keep the existing wallet, micro-dollar
 ledger and payment references. Owners can buy credits and opt into automatic
-refills. At or below the selected threshold, refill toward the target within the
+refills. Below the selected threshold, refill toward the target within the
 remaining UTC calendar-month maximum. Auto-refill starts off. The defaults are
 $25, $500 and $2,500 respectively. A saved card alone gives no authority to
 charge it.
@@ -55,9 +60,9 @@ mode. Public pricing describes both paths directly, retiring the old
 
 ## Consequences
 
-Ship the billing controls before enforcing the allowance. Confirm the amount and
-transition for existing Free organizations before launch. Usage billing has one
-$2,500 monthly credit ceiling including the allowance. The
+Ship the billing controls before enforcing the allowance. Verify launch grants
+before activation. Usage billing has one $2,500 monthly credit ceiling including
+the allowance, manually purchased credits, grants and automatic refills. The
 [per-meter caps](./0110-monthly-safety-caps.md) remain in force for existing
 subscriptions. For usage billing, the equivalent meter thresholds support
 operator reporting. Only the exact combined credit total can trigger the monthly

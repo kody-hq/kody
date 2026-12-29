@@ -4146,7 +4146,7 @@ export type AccountUsageComputeOverage = {
 }
 
 export type AccountUsageLoaderData = AccountUsageStoryData & {
-	allowanceAlert?: number
+	allowanceAlert?: { percent: number; allowanceCents: number }
 	ok: true
 	plan: AdminPlanName
 	manualPlan: AdminPlanName

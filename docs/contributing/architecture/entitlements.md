@@ -27,12 +27,13 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
-Free organizations share a $5 allowance across all members each UTC month.
-Excess draws down prepaid credits. New subscriptions and seat purchases remain
-closed. Existing subscribers can keep their plan or confirm an opt-in conversion
-to credits. See [0113](../decisions/0113-tracked-cost-allowance.md) for the
-allowance and [0110](../decisions/0110-monthly-safety-caps.md) for the absolute
-caps.
+Each Free organization shares
+$10 of credit across all members each UTC month. Organizations created at or before launch receive $15
+each month instead. Excess draws down prepaid credits. New subscriptions and
+seat purchases remain closed. Existing subscribers can keep their plan or
+confirm an opt-in conversion to credits. See
+[0113](../decisions/0113-tracked-cost-allowance.md) for the allowance and
+[0110](../decisions/0110-monthly-safety-caps.md) for the absolute caps.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):

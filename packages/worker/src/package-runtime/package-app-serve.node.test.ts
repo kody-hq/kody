@@ -1497,7 +1497,7 @@ test('D1 overload during realtime connect returns a retryable 503', async () => 
 test('a depleted usage wallet links to the billed organization’s credit checkout', async () => {
 	seedFixture({ kodyId: 'depleted-app' })
 	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
-		ComputeOverageLimitError.trackedCost('app-team'),
+		ComputeOverageLimitError.trackedCost('app-team', 1_500),
 	)
 	const response = await serveHelloWorld({ kodyId: 'depleted-app' })
 	expect(response.status).toBe(429)

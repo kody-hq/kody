@@ -7,7 +7,8 @@ import {
 	type UserMeterEnv,
 } from '#worker/entitlements/user-meter-client.ts'
 import {
-	allowanceNanos,
+	allowanceAlert,
+	nanosPerCent,
 	nanosPerMicro,
 	trackedWriteTimeoutMs,
 } from './tracked-counter.ts'
@@ -54,12 +55,8 @@ export async function readAllowanceAlert(
 	month: string,
 ) {
 	if (!env.USER_METER) return null
-	const { covered } = await readTrackedUsage(env, userId, month)
-	return (
-		[100, 75, 50].find(
-			(percent) => covered * 100 >= allowanceNanos * percent,
-		) ?? null
-	)
+	const { covered, allowanceCents } = await readTrackedUsage(env, userId, month)
+	return allowanceCents > 0 ? allowanceAlert(covered, allowanceCents) : null
 }
 
 function readTrackedUsage(env: UserMeterEnv, userId: OwnerId, month: string) {
@@ -91,7 +88,10 @@ export async function settleTrackedUsage(input: {
 	if (!snapshot.cost) return 0
 	const target = Math.max(
 		0,
-		Math.floor((snapshot.covered - allowanceNanos) / nanosPerMicro),
+		Math.floor(
+			(snapshot.covered - snapshot.allowanceCents * nanosPerCent) /
+				nanosPerMicro,
+		),
 	)
 	const id = crypto.randomUUID()
 	const [previous, entry] = await db.batch<{

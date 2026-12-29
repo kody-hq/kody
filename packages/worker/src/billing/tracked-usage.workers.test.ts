@@ -17,14 +17,14 @@ const now = new Date('2026-12-29T19:00:00.000Z')
 const january = new Date('2027-01-01T00:00:01.000Z')
 const month = '2026-12'
 
-async function seed(balanceMicroUsd = 0) {
+async function seed(balanceMicroUsd = 0, createdAt = now.toISOString()) {
 	await ensureCreditWalletTestSchema(db)
 	const slug = 'org-' + crypto.randomUUID().slice(0, 8)
 	const userId = parseOwnerId(testStableUserIdFromEmail(slug + '@example.com'))!
 	await db
 		.prepare(`INSERT INTO orgs (id, slug, plan, entitlement_ladder, created_at, updated_at)
 		VALUES (?, ?, 'free', 'public', ?, ?)`)
-		.bind(userId, slug, now.toISOString(), now.toISOString())
+		.bind(userId, slug, createdAt, now.toISOString())
 		.run()
 	if (balanceMicroUsd) {
 		await db
@@ -90,7 +90,7 @@ test('only new trusted usage counts, down to the last row, regardless of sampled
 		surface: 'sandbox',
 		cpuMs: 100,
 	})
-	await reads(997_997_999)
+	await reads(1_997_997_999)
 	await check()
 	await recordUsage(usageEnv, {
 		...base,
@@ -104,14 +104,14 @@ test('only new trusted usage counts, down to the last row, regardless of sampled
 	).toMatchObject({
 		resource: 'tracked_cost_cents',
 		creditsStatus: 'add_credits',
-		limit: 500,
+		limit: 1000,
 	})
 	await check(january)
 })
 
 test('concurrent usage and overlapping settlement never spend more than available or debit twice', async () => {
 	const { userId, reads, check, settle } = await seed(30_000)
-	await reads(1_000_000_000)
+	await reads(2_000_000_000)
 	await check()
 	await Promise.all([reads(4_000_000), reads(4_000_000)])
 	await expect(check()).rejects.toThrow('allowance exhausted')
@@ -136,9 +136,9 @@ test('concurrent usage and overlapping settlement never spend more than availabl
 
 test('prior month settlement and new allowance share prepaid funds without rolling over free usage', async () => {
 	const { userId, reads, check, settle } = await seed(100)
-	await reads(1_000_016_000)
+	await reads(2_000_016_000)
 	await check(january)
-	await reads(1_000_004_000, january)
+	await reads(2_000_004_000, january)
 	await expect(check(january)).rejects.toThrow('allowance exhausted')
 	expect(await settle()).toBe(80)
 	await expect(check(january)).rejects.toThrow('allowance exhausted')
@@ -170,7 +170,7 @@ test('paid, gifted and manually granted usage cannot become a post-switch debit'
 		.bind(userId)
 		.run()
 	expect(await settle()).toBe(0)
-	await reads(999_999_999)
+	await reads(1_999_999_999)
 	await check()
 	expect(await settle()).toBe(0)
 })
@@ -200,6 +200,7 @@ test('one burst writes one monthly row, including replay protection', async () =
 	expect(await meter.trackedUsageSnapshot(month)).toEqual({
 		cost: 800,
 		covered: 800,
+		allowanceCents: 1000,
 	})
 	await runInDurableObject(stub, async (_instance, state) => {
 		expect(state.storage.sql.exec('SELECT op FROM writes').toArray()).toEqual([
@@ -226,8 +227,8 @@ test('a Free org without a wallet recovers its stop without per-event D1 writes'
 	await reads(200_000_000)
 	await reads(199_999_999)
 	expect(await checkpoint()).toBe(1_000_000_000)
-	await reads(600_000_001)
-	expect(await checkpoint()).toBe(5_000_000_000)
+	await reads(1_600_000_001)
+	expect(await checkpoint()).toBe(10_000_000_000)
 	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
 	await runInDurableObject(stub, async (_instance, state) => {
 		state.storage.sql.exec('DELETE FROM tracked_usage')
@@ -257,12 +258,13 @@ test('a lost reply can be replayed after a burst larger than the inline id buffe
 	expect(await meter.trackedUsageSnapshot(month)).toEqual({
 		cost: 301,
 		covered: 301,
+		allowanceCents: 1000,
 	})
 })
 
 test('retries after a rolled back batch and repairs both mirrors from the committed checkpoint', async () => {
 	const { userId, reads, settle, check } = await seed(500)
-	await reads(1_000_100_000)
+	await reads(2_000_100_000)
 	await db
 		.prepare(`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON tracked_usage_checkpoints
 		BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
@@ -312,7 +314,7 @@ test('retries after a rolled back batch and repairs both mirrors from the commit
 })
 
 test('late pre-launch and pre-switch events cannot consume a new allowance', async () => {
-	const { userId, reads, check } = await seed()
+	const { userId, reads, check } = await seed(0, '2025-12-30T00:00:00.000Z')
 	await reads(1_200_000_000, new Date('2025-12-31T23:59:59.999Z'))
 	const meter = userMeterRpc({ env, userId })
 	expect((await meter.trackedUsageSnapshot('2025-12')).cost).toBe(0)
@@ -328,11 +330,14 @@ test('late pre-launch and pre-switch events cannot consume a new allowance', asy
 		.run()
 	await reads(1_200_000_000, new Date(now.getTime() - 1))
 	await check()
-	await reads(1_000_000_000)
+	await reads(2_999_999_999)
+	await check()
+	await reads(1)
 	const error = await check().catch((cause: unknown) => cause)
 	expect(toApiError(error)).toMatchObject({
 		status: 429,
 		details: {
+			limit: 1_500,
 			creditsStatus: 'add_credits',
 			upgradeHint: expect.stringContaining('/-/credits'),
 		},
@@ -359,24 +364,35 @@ test('attributable writes stop at the credit ceiling even with a funded wallet',
 			nextStep: expect.stringContaining('Enterprise'),
 		},
 	})
-	expect(await settle()).toBe(2_495_000_000)
+	expect(await settle()).toBe(2_490_000_000)
 	expect(await settle()).toBe(0)
 	await check(january)
 })
 
-test('allowance alerts read the exact highest threshold and reset each UTC month', async () => {
-	const { userId, reads } = await seed()
-	const alert = () => readAllowanceAlert(env, userId, month)
-	await reads(499_999_999)
-	expect(await alert()).toBeNull()
-	await reads(1)
-	expect(await alert()).toBe(50)
-	await reads(250_000_000)
-	expect(await alert()).toBe(75)
-	await reads(250_000_000)
-	expect(await alert()).toBe(100)
-	expect(await readAllowanceAlert(env, userId, '2027-01')).toBeNull()
-})
+test.each([
+	['2025-12-31T23:59:59.999Z', 1_500],
+	['2026-01-01T00:00:00.000Z', 1_500],
+	['2026-01-01T00:00:00.001Z', 1_000],
+] as const)(
+	'org created at %s gets %i cents with exact alerts, settlement and UTC reset',
+	async (createdAt, allowanceCents) => {
+		const { userId, reads, settle } = await seed(100, createdAt)
+		const alert = () => readAllowanceAlert(env, userId, month)
+		const quarter = allowanceCents * 500_000
+		await reads(2 * quarter - 1)
+		expect(await alert()).toBeNull()
+		await reads(1)
+		expect(await alert()).toEqual({ percent: 50, allowanceCents })
+		await reads(quarter)
+		expect(await alert()).toEqual({ percent: 75, allowanceCents })
+		await reads(quarter)
+		expect(await alert()).toEqual({ percent: 100, allowanceCents })
+		expect(await settle()).toBe(0)
+		await reads(200)
+		expect(await settle()).toBe(1)
+		expect(await readAllowanceAlert(env, userId, '2027-01')).toBeNull()
+	},
+)
 
 test('reads and writes share the last credit even when neither reaches its single-meter equivalent', async () => {
 	const { userId, usageEnv, reads, check, settle } = await seed(3_000_000_000)
@@ -393,6 +409,6 @@ test('reads and writes share the last credit even when neither reaches its singl
 	await expect(check()).rejects.toMatchObject({
 		details: { meter: 'tracked_cost_cents', current: 250_000, cap: 250_000 },
 	})
-	expect(await settle()).toBe(2_495_000_000)
+	expect(await settle()).toBe(2_490_000_000)
 	expect(await settle()).toBe(0)
 })

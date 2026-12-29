@@ -116,7 +116,8 @@ export async function assertWithinUsageAllowance(
 			resetAt: monthlySafetyCapResetAt(now),
 		})
 	}
-	if (stop) throw ComputeOverageLimitError.trackedCost(stop.slug)
+	if (stop)
+		throw ComputeOverageLimitError.trackedCost(stop.slug, stop.allowanceCents)
 }
 
 export type MonthlySafetyCapGateSurface =

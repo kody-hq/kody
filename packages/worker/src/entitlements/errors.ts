@@ -6,7 +6,6 @@ import {
 	monthlySafetyCaps,
 	type MonthlySafetyCapErrorDetails,
 } from '#universal/monthly-safety-caps.ts'
-import { monthlyFreeAllowanceCents } from '#universal/usage-credit-policy.ts'
 import { orgCreditsPath, orgBillingPath } from '#universal/org-pages.ts'
 import {
 	accountCreditsPath,
@@ -593,8 +592,6 @@ const trackedCostDenial = {
 	code: computeOverageLimitErrorCode,
 	resource: 'tracked_cost_cents',
 	plan: 'free',
-	current: monthlyFreeAllowanceCents,
-	limit: monthlyFreeAllowanceCents,
 	creditsStatus: 'add_credits',
 	whatCounts:
 		'Worker days, verified customer CPU and Durable Object rows read and written.',
@@ -603,9 +600,11 @@ const trackedCostDenial = {
 export class ComputeOverageLimitError extends Error {
 	readonly details: ComputeOverageLimitErrorDetails
 
-	static trackedCost(slug: string) {
+	static trackedCost(slug: string, allowanceCents: number) {
 		return new ComputeOverageLimitError({
 			...trackedCostDenial,
+			limit: allowanceCents,
+			current: allowanceCents,
 			creditsPath: orgCreditsPath(slug),
 			upgradeHint: `No prepaid credits remain. Buy credits at https://kody.codes${orgCreditsPath(slug)} or wait for the next UTC month.`,
 		})
@@ -623,6 +622,8 @@ export class ComputeOverageLimitError extends Error {
 		if (details.resource === 'tracked_cost_cents') {
 			const denial = {
 				...trackedCostDenial,
+				limit: details.limit,
+				current: details.current,
 				...(details.creditsPath ? { creditsPath: details.creditsPath } : {}),
 				upgradeHint:
 					details.upgradeHint ?? 'Buy credits in organization billing.',

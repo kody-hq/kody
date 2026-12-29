@@ -293,7 +293,7 @@ export function createInMemoryUserMeterEnv() {
 				return null
 			},
 			async trackedUsageSnapshot() {
-				return { cost: 0, covered: 0 }
+				return { cost: 0, covered: 0, allowanceCents: 0 }
 			},
 			async addTrackedUsage() {},
 			async initialize(input: {

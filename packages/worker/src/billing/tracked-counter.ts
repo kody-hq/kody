@@ -1,4 +1,5 @@
 import {
+	earlyAdopterMonthlyAllowanceCents,
 	monthlyCreditCapCents,
 	monthlyFreeAllowanceCents,
 } from '#universal/usage-credit-policy.ts'
@@ -6,12 +7,18 @@ import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 
 // One row per UTC month. The exact counter includes work that finished
 // after exhaustion. Only the covered part can ever be settled.
-export const allowanceNanos = monthlyFreeAllowanceCents * (nanosPerDollar / 100)
-export const monthlyCreditCapNanos =
-	monthlyCreditCapCents * (nanosPerDollar / 100)
+export const nanosPerCent = nanosPerDollar / 100
+export const monthlyCreditCapNanos = monthlyCreditCapCents * nanosPerCent
+
+export function allowanceAlert(covered: number, allowanceCents: number) {
+	const percent = [100, 75, 50].find(
+		(threshold) => covered * 100 >= allowanceCents * nanosPerCent * threshold,
+	)
+	return percent ? { percent, allowanceCents } : null
+}
 
 export type UsageStop =
-	| { kind: 'allowance'; slug: string }
+	| { kind: 'allowance'; slug: string; allowanceCents: number }
 	| { kind: 'cap'; cost: number }
 
 export const nanosPerMicro = 1_000
@@ -26,18 +33,21 @@ export type TrackedDelta = {
 	nanos: number
 }
 
-export type TrackedSnapshot = {
+type TrackedTotals = {
 	cost: number
 	covered: number
 }
 
-type MonthRow = TrackedSnapshot & {
+export type TrackedSnapshot = TrackedTotals & { allowanceCents: number }
+
+type MonthRow = TrackedTotals & {
 	month: string
 	recent: string
 }
 
 type Funding = {
 	slug: string
+	allowanceCents: number
 	eligibleFrom: string
 	balance: number | null
 	month: string | null
@@ -62,6 +72,8 @@ async function funding(db: D1Database, org: string, month: string) {
 	const { results } = await db
 		.prepare(`
 		SELECT o.slug,
+			CASE WHEN julianday(o.created_at) <= julianday(s.started_at)
+				THEN ?3 ELSE ?4 END AS allowanceCents,
 			MAX(s.started_at,
 				COALESCE((SELECT MAX(completed_at) FROM org_subscription_switches WHERE org_id = o.id), ''),
 				COALESCE(o.second_agent_standard_gift_expires_at, ''),
@@ -77,7 +89,12 @@ async function funding(db: D1Database, org: string, month: string) {
 		WHERE o.id = ?1 AND o.plan = 'free' AND o.stripe_plan IS NULL
 			AND o.deleted_at IS NULL AND o.deleting_at IS NULL
 	`)
-		.bind(org, month)
+		.bind(
+			org,
+			month,
+			earlyAdopterMonthlyAllowanceCents,
+			monthlyFreeAllowanceCents,
+		)
 		.all<Funding>()
 	return results
 }
@@ -124,6 +141,7 @@ function available(
 	sql: SqlStorage,
 	month: string,
 	checkpoints: Array<Funding>,
+	allowanceNanos: number,
 ) {
 	let remaining = Math.max(0, checkpoints[0]?.balance ?? 0) * nanosPerMicro
 	for (const { month: key, covered } of sql.exec<MonthRow>(
@@ -153,7 +171,7 @@ export class TrackedUsageCounter {
 		done: Promise<void>
 	}
 	private last?: Promise<void>
-	private checked?: { month: string; covered: number }
+	private checked?: { month: string; covered: number; allowanceCents: number }
 
 	private readonly sql: SqlStorage
 	private readonly db: D1Database
@@ -221,8 +239,12 @@ export class TrackedUsageCounter {
 			cost += delta.nanos
 		}
 		if (!cost) return this.checkpointWithoutWallet(row, checkpoints)
+		const allowanceNanos = account.allowanceCents * nanosPerCent
 		const included = Math.max(0, allowanceNanos - row.covered)
-		const funds = cost > included ? available(this.sql, month, checkpoints) : 0
+		const funds =
+			cost > included
+				? available(this.sql, month, checkpoints, allowanceNanos)
+				: 0
 		row.cost += cost
 		row.covered += Math.min(
 			cost,
@@ -243,7 +265,11 @@ export class TrackedUsageCounter {
 		}
 		row.recent = JSON.stringify(recent)
 		store(this.sql, row)
-		this.checked = { month, covered: row.covered }
+		this.checked = {
+			month,
+			covered: row.covered,
+			allowanceCents: account.allowanceCents,
+		}
 		await this.checkpointWithoutWallet(row, checkpoints)
 	}
 
@@ -255,7 +281,9 @@ export class TrackedUsageCounter {
 		row: MonthRow,
 		checkpoints: Array<Funding>,
 	) {
-		if (checkpoints[0]?.balance !== null) return
+		const account = checkpoints[0]
+		if (account?.balance !== null) return
+		const allowanceNanos = account.allowanceCents * nanosPerCent
 		const prior = checkpoints.find((item) => item.month === row.month)
 		const priorCovered = prior?.covered ?? 0
 		const dollars = (nanos: number) => Math.floor(nanos / nanosPerDollar)
@@ -279,12 +307,11 @@ export class TrackedUsageCounter {
 
 	async snapshot(month: string): Promise<TrackedSnapshot> {
 		await this.last
-		const { cost, covered } = reconcile(
-			this.sql,
-			month,
-			await funding(this.db, this.org, month),
-		)
-		return { cost, covered }
+		const checkpoints = await funding(this.db, this.org, month)
+		const account = checkpoints[0]
+		if (!account) return { cost: 0, covered: 0, allowanceCents: 0 }
+		const { cost, covered } = reconcile(this.sql, month, checkpoints)
+		return { cost, covered, allowanceCents: account.allowanceCents }
 	}
 
 	async exhausted(at: string): Promise<UsageStop | null> {
@@ -293,19 +320,25 @@ export class TrackedUsageCounter {
 		// Reconcile before the first admission after a cold start or restore.
 		if (this.checked?.month === month) {
 			const { covered } = readMonth(this.sql, month)
-			if (covered >= this.checked.covered && covered < allowanceNanos)
+			const { allowanceCents } = this.checked
+			if (
+				covered >= this.checked.covered &&
+				covered < allowanceCents * nanosPerCent
+			)
 				return null
 		}
 		const checkpoints = await funding(this.db, this.org, month)
 		const account = checkpoints[0]
 		if (!account || at < account.eligibleFrom) return null
 		const row = reconcile(this.sql, month, checkpoints)
-		this.checked = { month, covered: row.covered }
+		const { allowanceCents } = account
+		const allowanceNanos = allowanceCents * nanosPerCent
+		this.checked = { month, covered: row.covered, allowanceCents }
 		if (row.covered < allowanceNanos) return null
 		if (row.covered >= monthlyCreditCapNanos)
 			return { kind: 'cap', cost: row.covered }
-		return available(this.sql, month, checkpoints) > 0
+		return available(this.sql, month, checkpoints, allowanceNanos) > 0
 			? null
-			: { kind: 'allowance', slug: account.slug }
+			: { kind: 'allowance', slug: account.slug, allowanceCents }
 	}
 }

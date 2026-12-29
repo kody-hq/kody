@@ -2718,10 +2718,13 @@
 			"export type TrackedDelta = {\n    id: string;\n    at: string;\n    nanos: number;\n};"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:TrackedSnapshot": [
-			"export type TrackedSnapshot = {\n    cost: number;\n    covered: number;\n};"
+			"export type TrackedSnapshot = TrackedTotals & {\n    allowanceCents: number;\n}; /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedTotals */"
+		],
+		"packages/worker/src/billing/tracked-counter.ts:TrackedTotals": [
+			"type TrackedTotals = {\n    cost: number;\n    covered: number;\n};"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:UsageStop": [
-			"export type UsageStop = {\n    kind: 'allowance';\n    slug: string;\n} | {\n    kind: 'cap';\n    cost: number;\n};"
+			"export type UsageStop = {\n    kind: 'allowance';\n    slug: string;\n    allowanceCents: number;\n} | {\n    kind: 'cap';\n    cost: number;\n};"
 		],
 		"packages/worker/src/chat/access.ts:ChatSession": [
 			"export type ChatSession = {\n    request: RequestContext;\n    issuedAt: number;\n    expiresAt: number;\n    sessionId?: string;\n    activationId?: string;\n    oauthGrantId?: string;\n}; /* resolves: packages/shared/src/request-context.ts:RequestContext */"
