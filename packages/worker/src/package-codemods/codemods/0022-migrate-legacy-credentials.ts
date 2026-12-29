@@ -19,8 +19,12 @@ import {
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { packageCredentialSlotNamePattern } from '#worker/package-registry/types.ts'
 import type { PackageCodemod, PackageCodemodFinding } from '../types.ts'
-import { scanModuleCredentialReferences } from './0010-detect-legacy-credential-patterns.ts'
 import {
+	scanMintedCalls,
+	scanModuleCredentialReferences,
+} from './0010-detect-legacy-credential-patterns.ts'
+import {
+	mintedBinding,
 	inferCredentialNames,
 	summarizeModuleNames,
 } from './0013-infer-credential-names.ts'
@@ -101,43 +105,46 @@ function bearerHandleMigration(input: {
 	walkAst(ast, (node, ancestors) => {
 		if (
 			node.type !== 'VariableDeclarator' ||
-			node.id?.type !== 'ObjectPattern' ||
+			!node.id ||
 			node.init?.type !== 'AwaitExpression'
 		)
 			return
 		const block = ancestors.at(-2)
 		if (block?.type !== 'BlockStatement' || ancestors.at(-1)?.kind !== 'const')
 			return
-		const [field, ...rest] = node.id.properties ?? []
+
 		const producer = node.init.argument
-		if (
-			!field ||
-			rest.length ||
-			producer?.type !== 'CallExpression' ||
-			producer.arguments?.length !== 1
-		)
+		if (producer?.type !== 'CallExpression' || producer.arguments?.length !== 1)
 			return
 		const jwt = member(producer.callee, kody, 'secretJwtSign')
 		const structured =
 			oauth !== undefined &&
 			producer.callee?.type === 'Identifier' &&
 			getNodeName(producer.callee) === oauth
-		const fieldName = jwt ? 'jwt' : structured ? 'access_token' : null
-		const local = field.value as AstNode | undefined
-		const localName = local?.type === 'Identifier' ? getNodeName(local) : null
+		if (!jwt && !structured) return
+		const binding = mintedBinding(node.id, jwt)
+		const localName = binding?.name
 		if (
-			!fieldName ||
-			property(field) !== fieldName ||
 			!localName ||
-			identifiers.get(localName) !== (localName === fieldName ? 3 : 2)
+			identifiers.get(localName) !== (binding.field === localName ? 3 : 2)
 		)
 			return
-		const options = properties(producer.arguments[0])
-		if (
-			!options ||
-			options.some((option) => property(option) === 'tokenFormat')
-		)
+		const arg = producer.arguments[0]!
+		const options = properties(arg)
+		if (!options || options.some((entry) => property(entry) === 'placement'))
 			return
+		const format = options.find((entry) => property(entry) === 'tokenFormat')
+		const mode = literal(format?.value as AstNode | undefined)
+		if (format && mode !== 'legacy' && mode !== 'structured') return
+		const field = jwt ? 'jwt' : 'access_token'
+		const reference = (key: string) =>
+			binding.field
+				? binding.field === key
+					? localName
+					: null
+				: localName + '.' + key
+		const text = (item: AstNode) =>
+			source.slice(item.start as number, item.end as number)
 		for (const [request, requestAncestors] of calls) {
 			if (!requestAncestors.includes(block)) continue
 			if (
@@ -159,46 +166,63 @@ function bearerHandleMigration(input: {
 				!headers ||
 				new Set(headers.map((entry) => property(entry)?.toLowerCase())).size !==
 					headers.length ||
-				headers.some((entry) =>
-					property(entry)?.toLowerCase().startsWith('x-kody-'),
-				)
+				headers.length !== 1
 			)
 				continue
-			const auth = headers.find(
-				(entry) => property(entry)?.toLowerCase() === 'authorization',
-			)
-			const value = auth?.value as AstNode | undefined
+			const auth = headers[0]!
+			const key = property(auth)?.toLowerCase()
+			const value = auth.value as AstNode
 			if (
-				!auth ||
-				value?.type !== 'TemplateLiteral' ||
-				value.expressions?.length !== 1 ||
-				value.expressions[0]?.type !== 'Identifier' ||
-				getNodeName(value.expressions[0]) !== localName ||
-				source.slice(value.start as number, value.end as number) !==
-					'`Bearer ${' + localName + '}`' ||
 				(value.start as number) < (producer.end as number) ||
-				findPlaceholderMatches(
-					source.slice(request.start as number, request.end as number),
-					true,
-				).length !== 0
+				findPlaceholderMatches(text(request), true).length
 			)
 				continue
-			const edits = [
-				edit(
-					auth,
-					`'x-kody-credential-client': JSON.stringify({ handle: ${localName}, placement: { kind: 'bearer' } })`,
-				),
-			]
-			if (jwt) edits.push(edit(field, `jwt_handle: ${localName}`))
-			else {
-				const arg = producer.arguments[0]!
-				edits.push(
-					edit(
-						arg,
-						`{ ${options.map((entry) => source.slice(entry.start as number, entry.end as number)).join(', ')}${options.length ? ', ' : ''}tokenFormat: 'structured' }`,
-					),
+			if (key === 'authorization') {
+				const ref = reference(field)
+				if (
+					!ref ||
+					mode === 'structured' ||
+					text(value) !== '`Bearer ${' + ref + '}`'
 				)
-			}
+					continue
+			} else if (key === 'x-kody-credential-client') {
+				if (!jwt && mode !== 'structured') continue
+				if (
+					value.type !== 'CallExpression' ||
+					!member(value.callee, 'JSON', 'stringify') ||
+					value.arguments?.length !== 1
+				)
+					continue
+				const envelope = properties(value.arguments[0])
+				const handle = envelope?.find((entry) => property(entry) === 'handle')
+					?.value as AstNode | undefined
+				const placement = properties(
+					envelope?.find((entry) => property(entry) === 'placement')?.value as
+						| AstNode
+						| undefined,
+				)
+				if (
+					envelope?.length !== 2 ||
+					!handle ||
+					text(handle) !== reference(jwt ? 'jwt_handle' : field) ||
+					placement?.length !== 1 ||
+					property(placement[0]!) !== 'kind' ||
+					literal(placement[0]!.value as AstNode) !== 'bearer'
+				)
+					continue
+			} else continue
+			const edits = [
+				edit(node.id, localName),
+				edit(request.callee, localName + '.fetch'),
+				edit(
+					init!.find((entry) => property(entry) === 'headers')!
+						.value as AstNode,
+					'{}',
+				),
+				format
+					? edit(format, "tokenFormat: 'client'")
+					: edit(arg, "{ tokenFormat: 'client', " + text(arg).slice(1)),
+			]
 			proposals.push({
 				edits,
 				offset: request.start as number,
@@ -655,7 +679,19 @@ async function transform(
 	const summaries = new Map<string, ReturnType<typeof summarizeModuleNames>>()
 	const modules = new Map<string, AstNode>()
 	await forEachScannableModule(owned, (path, ast, constants) => {
-		if (!ast) return
+		if (!ast) {
+			for (const match of owned[path]!.matchAll(
+				/oauthClientCredentials|secretJwtSign|jwt_handle|access_token/g,
+			))
+				needsManual.push({
+					path: prefix + path,
+					message:
+						'Line ' +
+						owned[path]!.slice(0, match.index).split('\n').length +
+						': unparsed token use.',
+				})
+			return
+		}
 		modules.set(path, ast)
 		summaries.set(path, summarizeModuleNames(ast, constants))
 	})
@@ -759,7 +795,11 @@ async function transform(
 			identifiers.get('fetch') === fetchCalls.length
 		const kody = imports.get('kody')
 		const oauth = imports.get('oauthClientCredentials')
-		if (plainFetch && !manifest.kody.app && !identifiers.has('JSON')) {
+		if (
+			plainFetch &&
+			!manifest.kody.app &&
+			(identifiers.get('JSON') ?? 0) === (bodyBuiltins.get('JSON') ?? 0)
+		) {
 			for (const proposal of bearerHandleMigration({
 				ast,
 				source,
@@ -776,6 +816,37 @@ async function transform(
 				})
 			}
 		}
+		scanMintedCalls(ast, (call) => {
+			if (
+				!edits.some(
+					(edit) =>
+						edit.start >= (call.start as number) &&
+						edit.end <= (call.end as number),
+				)
+			)
+				unresolved(path, call.start as number, 'minted token use')
+		})
+		// Raw grants can cross functions or be saved. Flag consumers outside a proven rewrite.
+		walkAst(ast, (node, parents) => {
+			if (node.type !== 'Identifier' && node.type !== 'StringLiteral') return
+			const name = getNodeName(node)
+			if (
+				!name ||
+				![
+					'access_token',
+					'refresh_token',
+					'jwt_handle',
+					'sealed_token',
+					'id_token',
+				].includes(name)
+			)
+				return
+			const parent = parents.at(-1)
+			if (parent?.property !== node && parent?.key !== node) return
+			const offset = node.start as number
+			if (!edits.some((edit) => edit.start <= offset && edit.end > offset))
+				unresolved(path, offset, 'review token field ' + name)
+		})
 		const inferred =
 			summaries
 				.get(path)

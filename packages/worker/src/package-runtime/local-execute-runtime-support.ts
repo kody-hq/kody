@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 /**
  * Local-execute runtime shim source builders and inlined-CAF rewrite.
  *
@@ -274,18 +275,19 @@ export const secretHeaders = {
 
 // Client-credentials grants need host-side secret expansion — hop through
 // CapabilityProxy so long-lived secret values never enter local workerd.
+${mintedClientSource}
 export async function oauthClientCredentials(input) {
-	return await kody.oauthClientCredentials(input ?? {});
+	return __kodyLocalGrant(input, args => kody.oauthClientCredentials(args ?? {}), fetch);
 }
 
 export function __kodyCreatePackageBoundOauthClientCredentials(packageId) {
 	const binding = __kodyPackageBinding(packageId);
 	return async function oauthClientCredentials(input) {
 		const { packageId: _ignored, ...rest } = input ?? {};
-		return await kody.oauthClientCredentials({
-			...rest,
+		return __kodyLocalGrant(rest, args => kody.oauthClientCredentials({
+			...args,
 			...(binding ? { packageId: binding } : {}),
-		});
+		}), __kodyCreatePackageBoundFetch(packageId));
 	};
 }
 
@@ -1349,7 +1351,10 @@ export function __kodyCreatePackageBoundKody(packageId) {
 						\`kody:runtime export "kody.\${name}" is not callable in this execution context.\`,
 					);
 				}
-				if (__kodyBindingScopedKodyCalls.has(name)) {
+				if (name === 'secretJwtSign' && args?.tokenFormat === 'client') {
+          return __kodyMintJwt(args, payload => fn(payload), __kodyCreatePackageBoundFetch(packageId));
+        }
+        if (__kodyBindingScopedKodyCalls.has(name)) {
 					const input = args && typeof args === "object" ? args : {};
 					return __kodyReflectApply(fn, kody, [
 						{ ...input, packageId: binding ?? "" },

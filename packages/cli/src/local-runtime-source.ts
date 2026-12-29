@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 /**
  * Sources for the workerd process behind `execute`. User code sees the
  * same `kody:runtime` surface as ad hoc cloud execute; every call becomes a
@@ -316,7 +317,10 @@ function __kodyNamespace(path) {
 			return __kodyNamespace([...path, property]);
 		},
 		apply(_target, _thisArg, args) {
-			return __kodyCall(path, args);
+			if (path.length === 2 && path[0] === 'kody' && path[1] === 'secretJwtSign') {
+        return __kodyMintJwt(args[0], payload => __kodyCall(path, [payload]), fetch);
+      }
+      return __kodyCall(path, args);
 		},
 	});
 }
@@ -495,8 +499,9 @@ export const secretHeaders = {
 	},
 };
 
+${mintedClientSource}
 export async function oauthClientCredentials(input) {
-	return await __kodyCall(['kody', 'oauthClientCredentials'], [input ?? {}]);
+	return __kodyLocalGrant(input, args => __kodyCall(['kody', 'oauthClientCredentials'], [args ?? {}]), fetch);
 }
 
 // Scoped credential clients (ADR 0068): open/sign/callTool/refresh through

@@ -44,7 +44,8 @@ const sealedPayloadSchema = z.object({
 	v: z.string().min(1),
 	org: z.string().min(1),
 	binding: z.string().min(1).nullable(),
-	domains: z.array(z.string().min(1)).min(1),
+	// An exact-host signing client has only aud entries. Empty grants no domain.
+	domains: z.array(z.string().min(1)),
 	exp: z.number(),
 	/** Where the token came from, for the refusal hint. */
 	src: z.enum(['jwt-sign', 'token-response']).optional(),
@@ -533,6 +534,7 @@ export async function sealTokenResponse(input: {
 	binding: string | null
 	requireSealing?: boolean
 	structured?: boolean
+	onSealed?: () => void
 	redactStructuredResponse?: (
 		response: Response,
 	) => Response | Promise<Response>
@@ -613,6 +615,15 @@ export async function sealTokenResponse(input: {
 		filledValues: input.filledValues,
 		structured: input.structured,
 	})
+	if (
+		sealed &&
+		sealedTokenFields.some(
+			(field) =>
+				sealed[field] &&
+				sealed[field] !== (parsed as Record<string, unknown>)[field],
+		)
+	)
+		input.onSealed?.()
 	if (requireSealing && input.structured && input.redactStructuredResponse) {
 		const providerFields = parsed as Record<string, unknown>
 		const handles: Record<string, unknown> = {}

@@ -1,3 +1,4 @@
+import { recordMintedToken } from '#worker/credentials/legacy-fill-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -40,6 +41,12 @@ const jwtKeyEncodingSchema = z.enum(jwtKeyEncodings)
 const jwtClaimsSchema = z.record(z.string(), z.unknown())
 
 const jwtSignInputSchema = z.object({
+	tokenFormat: z
+		.literal('client')
+		.optional()
+		.describe(
+			"In execute, use tokenFormat: 'client' to get a client with fetch().",
+		),
 	private_key_secret_name: z
 		.string()
 		.min(1)
@@ -88,7 +95,7 @@ export const jwtSignCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'secret:use',
 		description:
-			'Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.',
+			'Sign caller-provided JWT header and claims using a saved secret. In execute use tokenFormat: "client" and client.fetch() to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.',
 		keywords: [
 			'jwt',
 			'sign',
@@ -202,6 +209,13 @@ export const jwtSignCapability = defineDomainCapability(
 				},
 				expiresInSeconds:
 					exp === null ? null : exp - Math.floor(Date.now() / 1000),
+			})
+			recordMintedToken({
+				env: ctx.env,
+				orgId: secretUserId,
+				packageId: packageStamp?.packageId,
+				helper: 'secretJwtSign',
+				format: args.tokenFormat === 'client' ? 'client' : 'dual',
 			})
 			return {
 				jwt: buildIntegrationTokenPlaceholder(handle.token),

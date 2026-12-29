@@ -418,14 +418,14 @@ test.each([
 		'kody',
 		'jwt',
 		'kody.secretJwtSign({ private_key_secret_name: "SIGNING", claims: { aud: "https://api.test" } })',
-		'jwt_handle: token',
+		"tokenFormat: 'client'",
 		'jwt-handle',
 	],
 	[
 		'oauthClientCredentials',
 		'access_token',
 		'oauthClientCredentials({ tokenUrl: "https://api.test/token", clientIdSecret: "CLIENT", clientSecretSecret: "SECRET" })',
-		"tokenFormat: 'structured'",
+		"tokenFormat: 'client'",
 		'structured-token-response',
 	],
 ])(
@@ -443,9 +443,7 @@ test.each([
 		}
 		const result = await codemod.transform(files, context)
 		expect(result.files['index.ts']).toContain(change)
-		expect(result.files['index.ts']).toContain(
-			"'x-kody-credential-client': JSON.stringify({ handle: token, placement: { kind: 'bearer' } })",
-		)
+		expect(result.files['index.ts']).toContain('token.fetch(')
 		expect(result.ownerDetail).toHaveProperty('review.0.approval.kind', kind)
 		expect((await codemod.transform(result.files, context)).changed).toBe(false)
 	},
@@ -507,11 +505,45 @@ test('defers an outer replacement that overlaps a bearer handle rewrite', async 
 	expect(result.files['index.ts']).toContain(
 		'return fetch("https://api.test/outer", { method: "POST", headers: { "X-Key": "{{secret:KEY}}" },',
 	)
-	expect(result.files['index.ts']).toContain(
-		"'x-kody-credential-client': JSON.stringify({ handle: token, placement: { kind: 'bearer' } })",
-	)
+	expect(result.files['index.ts']).toContain('token.fetch(')
 	expect(result.needsManual).toContainEqual({
 		path: 'index.ts',
 		message: expect.stringContaining('Line 4:'),
 	})
 })
+
+test.each([
+	['{}', 'Authorization: `Bearer ${grant.access_token}`'],
+	[
+		"{tokenFormat:'structured'}",
+		"'x-kody-credential-client': JSON.stringify({handle: grant.access_token, placement:{kind:'bearer'}})",
+	],
+])(
+	'converts direct grant use %s and reports shared grants',
+	async (options, header) => {
+		const source = `import { oauthClientCredentials } from 'kody:runtime'
+ export async function run(){
+ const grant=await oauthClientCredentials(${options})
+ return fetch("https://api.test/resource",{headers:{${header}}})
+ }`
+		const files = {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': source,
+		}
+		const result = await codemod.transform(files, context)
+		expect(result.files['index.ts']).toContain('grant.fetch(')
+		expect(result.files['index.ts']).not.toContain('access_token')
+		const manual = await codemod.transform(
+			{
+				...files,
+				'index.ts': source.replace('return fetch', 'save(grant); return fetch'),
+			},
+			context,
+		)
+		expect(manual.changed).toBe(false)
+		expect(manual.needsManual).toContainEqual({
+			path: 'index.ts',
+			message: expect.stringContaining('Line 3:'),
+		})
+	},
+)

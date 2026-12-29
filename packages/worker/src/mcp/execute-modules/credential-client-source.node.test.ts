@@ -605,3 +605,33 @@ test('the CLI credential client copy matches this source', () => {
 	// JSON.stringify(createCredentialClientRuntimeSource().trim()).
 	expect(JSON.parse(literal)).toBe(createCredentialClientRuntimeSource().trim())
 })
+
+test('JWT signing hydrates a fetch-only client for the selected placement', async () => {
+	const handle = { kind: 'sealed-token', token: 'kody-sealed.fixture' }
+	const runtime = createRuntime(async (name) => ({
+		ok: true,
+		value:
+			name === 'credentialClientSign'
+				? { jwt_handle: handle }
+				: openedAs('signing', ['api.example.com']),
+	}))
+	const key = await runtime.credential('signer')
+	const placement = { kind: 'form', field: 'assertion' }
+	const send = vi.fn<typeof fetch>(async (input, init) => {
+		const request = new Request(input, init)
+		expect(
+			JSON.parse(request.headers.get(credentialClientHeaderName)!),
+		).toEqual({ handle, placement })
+		expect(request.redirect).toBe('manual')
+		return new Response('ok')
+	})
+	vi.stubGlobal('fetch', send)
+	const client = (await key.sign!({
+		type: 'jwt',
+		tokenFormat: 'client',
+		placement,
+	})) as { fetch: typeof fetch }
+	expect(JSON.stringify(client)).toBe('{}')
+	await client.fetch('https://api.example.com/token', { method: 'POST' })
+	expect(send).toHaveBeenCalledOnce()
+})
