@@ -131,6 +131,29 @@ test('docs connect markdown stays separate from doc slugs', async () => {
 	).toBe(404)
 })
 
+test('agent wiki playbooks are public in both docs and markdown indexes', async () => {
+	const index = await (await call(createLlmsTxtHandler, '/llms.txt')).text()
+	for (const [slug, content] of [
+		['agent-wiki', '/docs/package-apps'],
+		['agent-wiki-build', 'wait until they'],
+		['agent-wiki-chat', 'can take a couple of tries'],
+		['agent-wiki-package-audit', 'packageSecurityAuditRecord'],
+		['agent-wiki-repository', 'repoPublishSession'],
+		['agent-wiki-solutions', 'Build a private version first'],
+	] as const) {
+		expect(index).toContain(`https://kody.example/docs/${slug}.md`)
+		expect((await readDetail(slug))?.body).toContain(content)
+		const response = await call(
+			createDocDetailMarkdownHandler,
+			`/docs/${slug}.md`,
+			{ slug },
+		)
+		expect(response.status).toBe(200)
+		expect(response.headers.get('content-type')).toBe(markdownType)
+		expect(await response.text()).toContain(content)
+	}
+})
+
 test('the Zoom review guide opens by direct link and stays out of public indexes', async () => {
 	const guide = await call(createDocDetailMarkdownHandler, '/docs/zoom.md', {
 		slug: 'zoom',

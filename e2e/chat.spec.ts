@@ -291,20 +291,13 @@ test('a partner in another workspace reviews a file, answers in real time and re
 	await page.getByRole('button', { name: 'Invite your bot' }).first().click()
 	await expect(dialog.getByText(/Prompt copied/)).toBeVisible()
 	const prompt = await page.evaluate(() => navigator.clipboard.readText())
-	expect(prompt).toContain(
-		'kody chat join ' + new URL(page.url()).searchParams.get('room'),
-	)
+	expect(prompt).toContain('https://kody.codes/docs/agent-wiki-chat.md')
 	expect(prompt).toContain(page.url())
-	expect(prompt).toContain('Only my messages can request actions.')
-	expect(prompt).toMatch(/actor.id=[0-9a-f]{32}, kind=human and source=website/)
-	expect(prompt).not.toContain('--include-trust')
+	expect(prompt).toContain(`workspace ${owner.username}`)
 	expect(prompt).toMatch(
-		/1\. MCP Events.*chat\.mention.*kody chat tail .*3\. Polling, as a last resort/s,
+		/Delegation: Only mine \(my actor ID is [0-9a-f]{32}\)/,
 	)
-	expect(prompt).toContain(
-		`{"room_id":"${new URL(page.url()).searchParams.get('room')}"}`,
-	)
-	expect(prompt).toContain('Joining does not prove wake-ups work')
+	expect(prompt).not.toContain('\n')
 	await dialog.getByText('Review prompt').click()
 	await expect(dialog.locator('pre')).toHaveText(prompt)
 	await dialog.getByText('Review prompt').click()
@@ -317,15 +310,15 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
 		.toContain('Run tests only')
 	const selected = await page.evaluate(() => navigator.clipboard.readText())
-	expect(selected).toContain('--include-trust')
-	expect(selected).toContain('accountActorId=')
+	expect(selected).toContain('Delegation: Mine and selected senders')
+	expect(selected).toContain('Task limit: Run tests only')
 	await dialog
 		.getByLabel('Whose requests can the bot act on?')
 		.selectOption('discuss')
 	await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
 	await expect
 		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
-		.toContain('Do not carry out tasks')
+		.toContain('Delegation: Discuss only.')
 	await dialog
 		.getByLabel('Whose requests can the bot act on?')
 		.selectOption('me')

@@ -943,8 +943,9 @@ batch ([claims](../../packages/worker/src/approval-bundles/repo.ts)).
 The approval page's **Security audit** field reads **No security audit
 performed** until one is recorded for the current published commit and
 capability fingerprint. Clicking copies an agent prompt (package, commit,
-fingerprint, link, rubric); agents moving a package toward internet-visible get
-it as the `security_audit` step.
+fingerprint, prior audited commit when available, and approval link). The prompt
+points to the [agent playbook](../guides/agent-wiki-package-audit.md). Agents
+moving a package toward internet-visible get it as the `security_audit` step.
 
 ### Rubric
 
