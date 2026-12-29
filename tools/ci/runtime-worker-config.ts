@@ -444,10 +444,12 @@ export async function generate(options: CliOptions) {
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(runtimeConfig, names)
+	// Let the serving front attest the exact version reached by its binding.
+	if (options.envName === 'production')
+		runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
 	if (options.envName === 'production' && options.armStorageRunnerAdmission) {
 		asRecord(runtimeEnv.vars, 'runtime vars').STORAGE_RUNNER_ADMISSION_ARMED =
 			'true'
-		runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
 		asRecord(
 			runtimeEnv.durable_objects,
 			'runtime durable_objects',

@@ -6,6 +6,7 @@
  */
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { needsServerExchange } from './platform-token-options.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
@@ -146,7 +147,7 @@ export async function startIntegrationDeviceConnect(
 		: null
 	if (
 		platformAppSlug &&
-		(!platformApp || platformApp.tokenOptions?.requireExactScopes)
+		(!platformApp || needsServerExchange(platformApp.tokenOptions))
 	) {
 		return {
 			ok: false,
@@ -494,7 +495,7 @@ export async function pollIntegrationDeviceConnect(
 			})
 			if (
 				current &&
-				!current.app.tokenOptions?.requireExactScopes &&
+				!needsServerExchange(current.app.tokenOptions) &&
 				(await matchesDeviceApproval(polled.session, current.app))
 			)
 				deviceRegistration = current

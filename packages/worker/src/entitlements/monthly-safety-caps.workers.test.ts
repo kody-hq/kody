@@ -53,34 +53,10 @@ type SeededOrg = { email: string; stableUserId: string; username: string }
 
 async function ensureSchema() {
 	await ensureCreditWalletTestSchema(env.APP_DB)
-	await env.APP_DB.batch([
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flags (
-	key TEXT PRIMARY KEY NOT NULL,
-	enabled INTEGER NOT NULL DEFAULT 0,
-	rollout_percent INTEGER,
-	note TEXT NOT NULL DEFAULT '',
-	audience TEXT NOT NULL DEFAULT 'everyone',
-	updated_by INTEGER,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-)`,
-		),
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
-	flag_key TEXT NOT NULL,
-	org_id TEXT NOT NULL,
-	enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-	note TEXT NOT NULL DEFAULT '',
-	updated_by TEXT,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
-	PRIMARY KEY (flag_key, org_id)
-)`,
-		),
-		env.APP_DB.prepare(
-			`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
 			 ON CONFLICT (key) DO UPDATE SET enabled = 1`,
-		),
-	])
+	).run()
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS monthly_safety_cap_crossings (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

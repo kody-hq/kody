@@ -6,6 +6,34 @@ recovery, and Mailbox re-import. Start at the
 
 ## Admin UI
 
+**Review Worker rollback** is the
+[code-only recovery path](../rollback.md#dr-dashboard-rollback). It uses
+Cloudflare and the DR release ledger even during an origin outage. Data recovery
+starts separately with **Prepare production restore** and requires the typed
+database name and an expiring confirmation token.
+
+### Restore-only Worker setup
+
+Before switching the DR UI, provision the production R2 bucket
+`kody-restore-audit`. Enable the production CI variable `DR_RESTORE_WORKER=true`
+to deploy `kody-production-restore` with the resolved production APP_DB and
+published snapshot namespace. Set its secrets through the production account.
+Use read-only DR media credentials (`DR_BACKUP_ACCOUNT_ID`,
+`DR_BACKUP_ACCESS_KEY_ID`, `DR_BACKUP_SECRET_ACCESS_KEY`), a dedicated random
+`DR_RESTORE_SECRET` for internal cursor signing and a separate random
+`RESTORE_SIGNING_KEY` of at least 32 bytes shared only with the DR control
+plane. On DR set that signing key and `RESTORE_WORKER_ORIGIN` to the new
+Worker's HTTPS workers.dev origin without a trailing slash.
+
+The Worker accepts signed POSTs only. The signature binds the URL, body, method,
+timestamp and nonce. It rejects requests outside one minute and records each
+accepted nonce once in the audit bucket before dispatch. Review attempt and
+result logs by request ID. The data path requires the StorageRunner and Mailbox
+classes on runtime and platform to be operational. It can run while kody.codes
+is down. Hold ingress through verification.
+
+### Dashboard routes
+
 Routes (all require Access JWT):
 
 | Method | Path                       | Action                                                                                                                                                                                      |
@@ -131,9 +159,8 @@ through cutover, stop before replacing data.
    polls pending bookmarks and restarts expired exports within its attempt
    limits. The Workflow replays each paced chain, with APP_DB last, and verifies
    table counts and checksums plus `PRAGMA quick_check`. It then loops chunked
-   `POST {PRIMARY_WORKER_ORIGIN}/__maintenance/dr-restore` with
-   `Authorization: Bearer {DR_RESTORE_SECRET}` until the production worker
-   reports `done` (StorageRunner replace, R2 put, published snapshot KV put).
+   signed `POST /stores` calls until the restore-only Worker reports `done`
+   (StorageRunner replace, R2 put, published snapshot KV put).
 3. **Mailbox re-import** — with ingress still disabled, run the automated
    Mailbox importer below for the intended owners. Do not re-enable ingress
    unless its final response has both `"done": true` and `"verified": true`.
@@ -376,10 +403,11 @@ its exact storage id.
 
 ### Automated Mailbox re-import
 
-`POST /__maintenance/dr-mailbox-import` is the normal recovery path after
-object/class/account loss. It is `DR_RESTORE_SECRET`-gated, verifies the sealed
-full-manifest signature, verifies the mailbox index bytes and SHA-256, and
-verifies each selected owner's dump parts before writing that owner (see the
+On the completed production restore status page, choose **Prepare Mailbox
+import**. DR signs a request to the restore-only Worker's `/mailbox` endpoint
+for each confirmed page. The importer verifies the sealed full-manifest
+signature, verifies the mailbox index bytes and SHA-256, and verifies each
+selected owner's dump parts before writing that owner (see the
 [media verifier](../../../packages/worker/src/dr/mailbox-import-media.ts) and
 [importer](../../../packages/worker/src/dr/mailbox-importer.ts)). It reads and
 parses one part at a time, checks for duplicate IDs and missing references
@@ -402,46 +430,11 @@ the scope before starting the import.
   them or use replacement to clear the check. Use a fresh isolated target for a
   complete rehearsal.
 
-For a full import, keep the selection and conflict policy fixed across ticks.
-
-```sh
-set -euo pipefail
-
-DAY='YYYY-MM-DD'
-CURSOR=''
-while :; do
-  BODY="$(
-    DAY="$DAY" CURSOR="$CURSOR" node -e '
-      const body = {
-        day: process.env.DAY,
-        owners: "all-from-index",
-        conflictPolicy: "refuse",
-      }
-      if (process.env.CURSOR) body.cursor = process.env.CURSOR
-      process.stdout.write(JSON.stringify(body))
-    '
-  )"
-  if ! RESPONSE="$(
-    curl --fail-with-body --silent --show-error \
-      --request POST "$PRIMARY_WORKER_ORIGIN/__maintenance/dr-mailbox-import" \
-      --header "Authorization: Bearer $DR_RESTORE_SECRET" \
-      --header "Content-Type: application/json" \
-      --data "$BODY"
-  )"; then
-    printf 'mailbox import request failed; stopping\n%s\n' "$RESPONSE" >&2
-    exit 1
-  fi
-  printf '%s\n' "$RESPONSE"
-  DONE="$(node -e 'const x=JSON.parse(process.argv[1]);process.stdout.write(String(x.done===true))' "$RESPONSE")"
-  if [ "$DONE" = true ]; then
-    break
-  fi
-  if ! CURSOR="$(node -e 'const x=JSON.parse(process.argv[1]);if(!x.nextCursor)process.exit(1);process.stdout.write(x.nextCursor)' "$RESPONSE")"; then
-    printf 'response is not done and has no nextCursor; stopping\n' >&2
-    exit 1
-  fi
-done
-```
+For a full import, keep the selection and conflict policy fixed across pages.
+Type the database name and confirm each page. Save the returned request with its
+cursor before continuing. On interruption, reopen the completed workflow,
+prepare Mailbox import again and paste the saved JSON. The server takes the day
+from the completed workflow. Keep the final verification response.
 
 The default conflict policy refuses an owner whose target Mailbox is non-empty.
 Destructive replacement requires both `"conflictPolicy": "replace"` and the

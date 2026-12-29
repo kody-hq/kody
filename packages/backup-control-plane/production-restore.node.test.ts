@@ -96,7 +96,11 @@ function pacedProductionFetcher(
 			const md5 = createHash('md5').update(upload).digest('hex')
 			return new Response(null, { headers: { etag: `"${md5}"` } })
 		}
-		if (url.includes('/__maintenance/dr-restore')) {
+		if (url.includes('primary.example') || url.includes('kody.codes'))
+			throw new Error('origin unavailable')
+		if (url === 'https://kody-production-restore.example.workers.dev/stores') {
+			expect(new Headers(init?.headers).has('x-dr-signature')).toBe(true)
+			expect(new Headers(init?.headers).has('authorization')).toBe(false)
 			state.restoreCalls += 1
 			return Response.json({
 				done: true,
