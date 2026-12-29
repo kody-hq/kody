@@ -304,12 +304,20 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		people.evaluate((el) => el.getBoundingClientRect().top + window.scrollY)
 	const beforeInvite = await peopleY()
 	await form.getByRole('checkbox', { name: 'Writers' }).check()
+	let acceptUrl = ''
 	for (const invitee of [recipient.email, `nobody-${runId}@example.com`]) {
 		await form.getByLabel('Email or username').fill(invitee)
 		await form.getByRole('button', { name: 'Send invite' }).click()
 		await expect(
 			page.getByText('The invite is on their Waiting page', { exact: false }),
 		).toBeVisible()
+		if (!acceptUrl) {
+			await page.getByText('View accept link and agent prompt').click()
+			acceptUrl = (
+				await page.getByTestId('org-invite-accept-url').innerText()
+			).trim()
+			expect(acceptUrl).toMatch(/\/invites\/[a-f0-9]{64}$/)
+		}
 		expect(await peopleY()).toBe(beforeInvite)
 		await expect(
 			page.getByTestId('org-invite').filter({ hasText: invitee }),
@@ -348,12 +356,25 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await expect(mistaken).toHaveCount(0)
 	await expect(page.getByTestId('org-invite')).toHaveCount(1)
 
+	// The invite's own page tells the inviter's account it is for someone else.
+	await page.goto(acceptUrl)
+	await expect(page.getByTestId('org-direct-invite-wrong')).toContainText(
+		'a***@example.com',
+	)
+	await expect(page.getByTestId('pending-invite-accept')).toHaveCount(0)
+
 	await page.context().clearCookies()
 	await login({
 		email: recipient.email,
 		password: recipient.password,
 		mode: 'login',
 	})
+	await page.goto(acceptUrl)
+	await expect(page.getByTestId('org-direct-invite')).toHaveAttribute(
+		'data-viewer-state',
+		'can_accept',
+	)
+	await expect(page.getByTestId('pending-invite-accept')).toBeVisible()
 	const gate = createRequestGate()
 	const statusRequested = createRequestGate()
 	const statusFinished = createRequestGate()

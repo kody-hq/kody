@@ -275,15 +275,17 @@ test('member cannot change roles, invite, or remove; owner can; last owner is pr
 	expect(invited.data).toMatchObject({
 		ok: true,
 		invite: {
-			acceptUrl: 'https://kody.test/account/waiting',
+			acceptUrl: expect.stringMatching(
+				/^https:\/\/kody\.test\/invites\/[a-f0-9]{64}$/,
+			),
 			prompt: expect.stringContaining('inviteAccept'),
 		},
 	})
-	expect(invited.data).toMatchObject({
-		invite: {
-			prompt: expect.stringContaining('https://kody.test/account/waiting'),
-		},
-	})
+	const invitedData = invited.data as {
+		invite: { acceptUrl: string; prompt: string; token: string }
+	}
+	expect(invitedData.invite.acceptUrl).toContain(invitedData.invite.token)
+	expect(invitedData.invite.prompt).toContain(invitedData.invite.acceptUrl)
 
 	const ownerRole = new Request('https://kody.test/@zeta-co/-/members', {
 		method: 'POST',
@@ -611,7 +613,7 @@ test.each([
 			message: expect.objectContaining({
 				to: recipient,
 				subject: "You're invited to join Zeta Co on Kody",
-				html: expect.stringContaining('/account/waiting'),
+				html: expect.stringMatching(/\/invites\/[a-f0-9]{64}/),
 				text: expect.stringContaining('as Member'),
 			}),
 		}),

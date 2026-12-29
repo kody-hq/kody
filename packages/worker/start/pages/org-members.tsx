@@ -654,7 +654,9 @@ function InviteConfirmation({
 			</Inline>
 			{copyStatus ? <p role="status">{copyStatus}</p> : null}
 			<Disclosure summary="View accept link and agent prompt" tone="muted">
-				<pre css={promptCss}>{acceptUrl}</pre>
+				<pre css={promptCss} data-testid="org-invite-accept-url">
+					{acceptUrl}
+				</pre>
 				<pre css={promptCss}>{prompt}</pre>
 			</Disclosure>
 		</Stack>

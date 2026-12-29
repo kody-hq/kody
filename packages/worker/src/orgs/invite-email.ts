@@ -1,16 +1,16 @@
 import { renderTransactionalEmail } from '#app/email/template.ts'
 import { orgRoleLabel } from '#universal/org-pages.ts'
+import { routes } from '#universal/routes.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 
-/** The page where an invitee accepts or declines invites addressed to them. */
-export const orgInviteAcceptPath = '/account/waiting'
-
 export async function sendOrgInviteEmail(input: {
 	env: Env
 	requestUrl?: string
+	/** Opens the invite's own accept page. */
+	token: string
 	inviteeEmail: string | null
 	inviteeUsername: string | null
 	orgName: string
@@ -50,7 +50,10 @@ export async function sendOrgInviteEmail(input: {
 			],
 			action: {
 				label: 'Review invite',
-				url: new URL(orgInviteAcceptPath, config.appBaseUrl).toString(),
+				url: new URL(
+					routes.orgDirectInvite.href({ token: input.token }),
+					config.appBaseUrl,
+				).toString(),
 			},
 		})
 		const result = await sendGatedTransactionalEmail({

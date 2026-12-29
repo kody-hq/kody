@@ -13,6 +13,7 @@ import type {
 	OrgMembersLoaderData,
 } from '#universal/loader-data.ts'
 import { orgRoleLabel } from '#universal/org-pages.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
@@ -68,10 +69,7 @@ import {
 	type ListedInviteLink,
 } from '#worker/orgs/invite-links.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
-import {
-	orgInviteAcceptPath,
-	sendOrgInviteEmail,
-} from '#worker/orgs/invite-email.ts'
+import { sendOrgInviteEmail } from '#worker/orgs/invite-email.ts'
 import { onMemberSoftRemoved } from '#worker/orgs/member-offboarding.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
@@ -636,6 +634,7 @@ export async function inviteOrganizationMember({
 	const { sent: emailSent } = await sendOrgInviteEmail({
 		env,
 		requestUrl: request.url,
+		token,
 		inviteeEmail,
 		inviteeUsername,
 		orgName: access.org.displayName || access.org.slug,
@@ -644,7 +643,8 @@ export async function inviteOrganizationMember({
 		expiresAt: created.expiresAt,
 	})
 	const acceptUrl =
-		inviteAcceptUrl(new URL(request.url).origin) ?? orgInviteAcceptPath
+		inviteAcceptUrl(new URL(request.url).origin, token) ??
+		routes.orgDirectInvite.href({ token })
 	return operationResult({
 		ok: true as const,
 		emailSent,

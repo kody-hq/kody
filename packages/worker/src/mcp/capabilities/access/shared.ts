@@ -64,7 +64,7 @@ import { fileStoreRpc } from '#worker/files/client.ts'
 import { assertMemoryGrantsAllowedOnOrg } from '#mcp/memory/memory-owner.ts'
 import { getMemoryById } from '#mcp/memory/repo.ts'
 import { getEmailInboxById } from '#worker/email/repo.ts'
-import { orgInviteAcceptPath } from '#worker/orgs/invite-email.ts'
+import { routes } from '#universal/routes.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	outboundTimeoutMs,
@@ -803,14 +803,14 @@ export async function hashInviteToken(token: string) {
 }
 
 /**
- * Where an invitee accepts or declines a direct invite in the browser. The
- * invite waits there for the account it names, so the URL carries no token.
+ * The browser page where an invitee accepts or declines one direct invite.
+ * The token only opens the page; accepting still needs the invited account.
  */
-export function inviteAcceptUrl(baseUrl: string | undefined) {
+export function inviteAcceptUrl(baseUrl: string | undefined, token: string) {
 	const origin = baseUrl?.trim()
 	if (!origin) return undefined
 	try {
-		return new URL(orgInviteAcceptPath, origin).toString()
+		return new URL(routes.orgDirectInvite.href({ token }), origin).toString()
 	} catch {
 		return undefined
 	}
