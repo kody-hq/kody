@@ -1,4 +1,7 @@
-import { meterNamedWrites } from '#worker/usage/write-scope.ts'
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import {
 	mcpReadSnapshotStorageKey,
 	projectMcpReadSnapshot,
@@ -469,7 +472,9 @@ class McpClientHubBase extends DurableObject<Env> {
 						personId: actor.personId.trim(),
 					}
 				: null
-		return McpClientHubBase.oauthActorStorage.run(normalized, run)
+		return McpClientHubBase.oauthActorStorage.run(normalized, () =>
+			withWriteAttribution({ actorUserId: normalized?.personId }, run),
+		)
 	}
 
 	private currentOAuthActor() {

@@ -490,20 +490,24 @@ const lostSummary =
 const lostBeforeStartSummary =
 	'The execution context disconnected before it started the run (execution_context_lost).'
 
+function readLeaseDetails(
+	run?: Pick<RunRow, 'lease_json'> | null,
+): Partial<ExecutionContextLease> {
+	try {
+		return run?.lease_json ? (JSON.parse(run.lease_json) ?? {}) : {}
+	} catch {
+		// Permanent: missing attribution or budget details cannot block settlement.
+		return {}
+	}
+}
+
 function cancelledSummary(
 	context: string | null,
 	reason: string,
 	run?: Pick<RunRow, 'lease_json'> | null,
 	timing?: ExecutionContextRunTiming,
 ) {
-	let lease: Partial<ExecutionContextLease> = {}
-	try {
-		lease = run?.lease_json
-			? (JSON.parse(run.lease_json) as Partial<ExecutionContextLease>)
-			: {}
-	} catch {
-		// Permanent: an unreadable lease only loses the budget from the copy.
-	}
+	const lease = readLeaseDetails(run)
 	return contextRunCancelledSummary({
 		reason,
 		context,
@@ -2678,6 +2682,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const runId = typeof body.runId === 'string' ? body.runId : ''
 		const run = this.#run(runId)
 		if (!run || run.state !== 'committed') return
+		return withWriteAttribution(
+			{ actorUserId: readLeaseDetails(run).requester?.userId },
+			() => this.#settleResult(run, body, receivedAt),
+		)
+	}
+
+	async #settleResult(
+		run: RunRow,
+		body: Record<string, unknown>,
+		receivedAt: number,
+	) {
+		const runId = run.run_id
 		const timing = runTiming(body.timing, run.started_at, receivedAt)
 		const result: ExecutionContextRunResult = {
 			isError: body.isError === true,

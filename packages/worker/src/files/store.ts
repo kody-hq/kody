@@ -1,4 +1,7 @@
-import { meterNamedWrites } from '#worker/usage/write-scope.ts'
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
@@ -1298,6 +1301,12 @@ export class FileStore extends DurableObject<Env> {
 			parentId?: string
 		}
 	}) {
+		return withWriteAttribution({ actorUserId: input.actorId }, () =>
+			this.#write(input),
+		)
+	}
+
+	#write(input: Parameters<FileStore['write']>[0]) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
 			validateFileInput(

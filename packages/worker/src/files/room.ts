@@ -2744,7 +2744,10 @@ export class FileRoom extends DurableObject<Env> {
 						: undefined
 			if (
 				message.type === 'update' &&
-				(await this.fastUpdate(ws, attachment, message).catch((error) => {
+				(await withWriteAttribution(
+					{ actorUserId: attachment.request.actor?.userId },
+					() => this.fastUpdate(ws, attachment, message),
+				).catch((error) => {
 					// The exact path below reports and answers every failure,
 					// including expired sessions and revoked access.
 					if (

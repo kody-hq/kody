@@ -71,3 +71,28 @@ test('async KV uses successful key counts and ignores transaction retries and ro
 	})
 	expect(writes.mock.calls).toEqual([[2], [2], [1], [1]])
 })
+
+test('direct SQL inside async transactions shares only the committing attempt', async () => {
+	const { writes, storage } = fixture()
+	const mixed = async (tx: DurableObjectTransaction) => {
+		storage.sql.exec('INSERT INTO catalog VALUES (1)')
+		await tx.put('file', 1)
+		storage.kv.put('index', 1)
+	}
+	await expect(
+		storage.transaction(async (tx) => {
+			await mixed(tx)
+			throw new Error('abort')
+		}),
+	).rejects.toThrow('abort')
+	expect(writes).not.toHaveBeenCalled()
+	await Promise.all([
+		storage.transaction(async (tx) => {
+			await mixed(tx)
+			tx.rollback()
+		}),
+		storage.transaction(mixed),
+		storage.put('independent', 1),
+	])
+	expect(writes.mock.calls).toEqual([[1], [5]])
+})

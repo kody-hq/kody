@@ -2957,11 +2957,15 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}): Promise<{ ok: true }> {
-		withWriteAttribution({ actorUserId: input.run.startedBy?.userId }, () =>
-			this.insertRunningRun(input.run),
+		await withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => {
+				this.insertRunningRun(input.run)
+				if (input.staleAfter)
+					this.holdRunningUntil(input.run.id, input.staleAfter)
+				return this.ensureRetentionAlarm()
+			},
 		)
-		if (input.staleAfter) this.holdRunningUntil(input.run.id, input.staleAfter)
-		await this.ensureRetentionAlarm()
 		return { ok: true }
 	}
 

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 type RecordWrites = (rows: number) => void
 
 // Native storage methods require the original receiver, not a Proxy.
@@ -52,16 +54,26 @@ export function observeDurableObjectWrites(
 	onWrites: RecordWrites,
 ): DurableObjectState {
 	const storage = ctx.storage
+	const transactions = new AsyncLocalStorage<{
+		count: number
+		aborted: boolean
+	}>()
 	let pending: number | undefined
 	function record(count: number) {
 		if (!(count > 0)) return
-		if (pending !== undefined) pending += count
-		else {
-			try {
-				onWrites(count)
-			} catch (error) {
-				console.debug('durable-object-write-meter-failed', error)
-			}
+		if (pending !== undefined) {
+			pending += count
+			return
+		}
+		const attempt = transactions.getStore()
+		if (attempt) {
+			attempt.count += count
+			return
+		}
+		try {
+			onWrites(count)
+		} catch (error) {
+			console.debug('durable-object-write-meter-failed', error)
 		}
 	}
 	const sql = storage.sql
@@ -107,24 +119,24 @@ export function observeDurableObjectWrites(
 			}
 		},
 		async transaction<T>(work: (tx: DurableObjectTransaction) => Promise<T>) {
-			let count = 0
-			let aborted = false
+			let committed = 0
 			const result = await storage.transaction((tx) => {
-				count = 0
-				aborted = false
-				return work(
-					intercept(tx, {
-						...observeAsyncWrites(tx, (n) => {
-							count += n
+				const attempt = { count: 0, aborted: false }
+				return transactions.run(attempt, async () => {
+					const value = await work(
+						intercept(tx, {
+							...observeAsyncWrites(tx, record),
+							rollback() {
+								attempt.aborted = true
+								tx.rollback()
+							},
 						}),
-						rollback() {
-							aborted = true
-							tx.rollback()
-						},
-					}),
-				)
+					)
+					committed = attempt.aborted ? 0 : attempt.count
+					return value
+				})
 			})
-			if (!aborted) record(count)
+			record(committed)
 			return result
 		},
 	})
