@@ -1,12 +1,12 @@
 {
-	"commit": "853bdc5655e9e1959eada16768d17c697951c80b",
-	"tree": "ce3f01f1893b6a848a7ae2b4f1b378a321a665fd",
-	"recordedAt": "2026-12-29T00:49:51.228Z",
-	"runId": "52419103407",
+	"commit": "6702284e12fb29ea902bb9333c274c2cc32567e5",
+	"tree": "89872b97d7f349e2eaa54c662e7e2058ddb63591",
+	"recordedAt": "2026-12-29T01:16:10.313Z",
+	"runId": "52422787499",
 	"versions": {
 		"platform": "d89b0a8f-67d9-4f68-8d32-5dc180f3981b",
 		"runtime": "6c610f05-185c-4139-b7bd-c18ddcdbcca1",
-		"origin": "a90549d8-0ee6-4a02-b0d0-abe7e08c979a"
+		"origin": "bd28b31e-3ba6-43e9-a54b-8616c182bcfe"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "50464061212f402f3d08acc2a5633ffc3c7d6192:0553-credential-temporary-grants.sql",
