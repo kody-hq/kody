@@ -28,7 +28,7 @@ import { readActiveOrgLimitOverrides } from '#worker/entitlements/limit-override
 
 const lowestThreshold = monthlySafetyCapThresholds[0]
 /** Heavy-org ranking floor, well under the first alert threshold. */
-export const heavyOrgMinPercent = 1
+const heavyOrgMinPercent = 1
 const d1BatchSize = 50
 
 const rollupMetricsSql = monthlySafetyCapRollupMetrics
