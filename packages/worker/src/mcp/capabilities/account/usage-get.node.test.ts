@@ -206,11 +206,11 @@ test('usageGet reports legacy Standard ceilings for grandfathered accounts', asy
 test('usageGet lists Free Unique worker-days as informational, never as a warning', async () => {
 	const { result, resource } = await readUsage({
 		plan: 'free',
-		uniqueWorkerDays: 517,
+		uniqueWorkerDays: 2_050,
 	})
 	expect(resource('unique_worker_days')).toMatchObject({
 		label: 'Unique worker-days',
-		current: 517,
+		current: 2_050,
 		limit: 2_000,
 		howToReduce: expect.stringContaining(
 			'On Free this is informational: it never charges you or stops runs. Execute caps are your limit.',

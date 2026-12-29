@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from 'vitest'
+import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { canBuyCreditsForUser } from '#worker/app/account-credits-data.ts'
 import { evaluateCheckoutLink } from '#worker/billing/checkout-link.ts'
 import { runCreditAutoRefill } from '#worker/billing/credit-auto-refill.ts'
@@ -54,15 +55,27 @@ test('checkout links are refused once purchases are closed', async () => {
 	expect(decision).toEqual({ ok: false, reason: paidPurchasesClosedMessage })
 })
 
-test('auto-refill never charges once purchases are closed', async () => {
+test('an unlinked wallet cannot auto-refill after closure', async () => {
 	const outcome = await runCreditAutoRefill({
 		env: untouched,
 		userId: 'org-1',
 		email: 'owner@example.com',
-		stripeCustomerId: 'cus_test',
+		stripeCustomerId: null,
 		now: new Date('2027-01-05T00:00:00Z'),
 	})
 	expect(outcome).toBe('skipped')
+})
+
+test('monthly denials give reduction guidance instead of a credit upsell', () => {
+	const error = new ComputeOverageLimitError({
+		resource: 'unique_worker_days',
+		plan: 'pro',
+		limit: 2000,
+		current: 2050,
+		creditsStatus: 'add_credits',
+	})
+	expect(error.details.upgradeHint).not.toMatch(/add credits/i)
+	expect(error.details.upgradeHint.length).toBeGreaterThan(0)
 })
 
 test('plan moves are blocked once purchases are closed', async () => {

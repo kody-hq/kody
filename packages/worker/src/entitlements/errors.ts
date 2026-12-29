@@ -590,11 +590,13 @@ export class ComputeOverageLimitError extends Error {
 		},
 	) {
 		const visibility = computeOverageResourceVisibility[details.resource]
-		const guidance = buildComputeOverageCreditsGuidance(
-			details.resource,
-			details.plan,
-			creditWalletForStatus(details.creditsStatus),
-		)
+		const guidance = arePaidPurchasesClosed()
+			? null
+			: buildComputeOverageCreditsGuidance(
+					details.resource,
+					details.plan,
+					creditWalletForStatus(details.creditsStatus),
+				)
 		const fullDetails: ComputeOverageLimitErrorDetails = {
 			code: computeOverageLimitErrorCode,
 			resource: details.resource,

@@ -157,18 +157,20 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Every plan is the whole factory. The free plan is $0 with volume caps:{' '}
+					{freePricingCopyReleased
+						? 'Kody is free for unlimited organizations and members.'
+						: 'Every plan is the whole factory.'}{' '}
+					The free plan is $0 with volume caps:{' '}
 					{count.format(freeLimits.maxSavedPackages)} saved packages,{' '}
 					{count.format(freeLimits.maxScheduledJobs)} scheduled jobs (no faster
 					than every {formatMinJobInterval(freeLimits.minJobIntervalMs)}),{' '}
 					{count.format(freeLimits.maxExecuteUniqueWorkersPerDay)} unique
 					execute workers per day (
 					{count.format(freeLimits.maxExecuteUniqueWorkersPerWeek ?? 0)} this
-					week), and the rest of the entitlements on Pricing. Free stops at its
-					execute caps and other hard limits. Monthly unique worker-days, rows
-					read and CPU time are guidelines on Free. They never charge you or
-					stop runs. Pro includes more each month. Beyond that, prepaid credits
-					cover usage until they run out.
+					week), and the rest of the entitlements on Pricing.{' '}
+					{freePricingCopyReleased
+						? 'If an organization reaches a monthly safety cap, new runs stop until the next UTC month. There are no overage charges.'
+						: 'Free stops at its execute caps and other hard limits. Monthly unique worker-days, rows read and CPU time are guidelines on Free. They never charge you or stop runs. Pro includes more each month. Beyond that, prepaid credits cover usage until they run out.'}
 				</p>
 				<p>
 					<SiteLink href={routes.pricing.href()}>Plans and pricing</SiteLink>

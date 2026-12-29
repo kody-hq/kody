@@ -227,18 +227,36 @@ export async function runCreditAutoRefill(input: {
 	stripeCustomerId: string | null
 	now: Date
 }): Promise<CreditAutoRefillOutcome> {
-	// No new charges once Kody is free, whatever the saved settings say.
-	if (arePaidPurchasesClosed()) return 'skipped'
+	const customerId = input.stripeCustomerId?.trim() || null
+	if (arePaidPurchasesClosed() && !customerId) return 'skipped'
 	const db = input.env.APP_DB
 	const month = utcMonthKey(input.now)
 	const wallet = await readCreditWallet(db, input.userId)
 	if (!wallet.autoRefill.enabled) return 'skipped'
+	if (arePaidPurchasesClosed()) {
+		if (!customerId || !isBillingConfigured(input.env)) return 'skipped'
+		// A charge can have succeeded before closure without its ledger write.
+		const intent = await tryFindUnledgeredSucceededAutoRefillPaymentIntent({
+			env: input.env,
+			db,
+			customerId,
+			orgId: input.userId,
+		})
+		if (!intent) return 'skipped'
+		return applySucceededAutoRefillPaymentIntent({
+			env: input.env,
+			db,
+			userId: input.userId,
+			intent,
+			notifyAutoRefilled: false,
+			now: input.now,
+		})
+	}
 	const refilledThisMonthCents = await sumCreditAutoRefillCents({
 		db,
 		userId: input.userId,
 		month,
 	})
-	const customerId = input.stripeCustomerId?.trim() || null
 	const decision = decideCreditAutoRefill({
 		settings: wallet.autoRefill,
 		balanceMicroUsd: wallet.balanceMicroUsd,
