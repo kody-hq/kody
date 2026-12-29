@@ -846,15 +846,15 @@ wallet. The table, the usage mapping and the error text are in
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
 | `tracked_cost_cents`                | $150           |
-| `worker_compute_days`               | 50,000         |
+| `worker_compute_days`               | 60,000         |
 | `dynamic_worker_cpu_ms`             | 100,000,000    |
 | `customer_code_cpu_ms`              | 75,000,000     |
 | `durable_object_gb_seconds`         | 2,800,000      |
 | `durable_object_rows_read`          | 20,000,000,000 |
-| `durable_object_platform_rows_read` | 10,000,000,000 |
+| `durable_object_platform_rows_read` | 11,000,000,000 |
 | `executes`                          | 1,000,000      |
 | `job_runs`                          | 500,000        |
-| `package_exports`                   | 500,000        |
+| `package_exports`                   | 600,000        |
 | `outbound_fetches`                  | 20,000,000     |
 
 Each cap is about ten times the busiest org's use of that meter in December

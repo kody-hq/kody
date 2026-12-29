@@ -43,15 +43,15 @@ function isMonthlySafetyCapMeter(
 /** Default caps. Spread into every plan table; overrides raise them. */
 export const monthlySafetyCapPlanLimits = {
 	maxTrackedCostCentsPerMonth: 15_000,
-	maxWorkerComputeDaysPerMonth: 50_000,
+	maxWorkerComputeDaysPerMonth: 60_000,
 	maxDynamicWorkerCpuMsSafetyCapPerMonth: 100_000_000,
 	maxCustomerCodeCpuMsSafetyCapPerMonth: 75_000_000,
 	maxDurableObjectGbSecondsPerMonth: 2_800_000,
 	maxDurableObjectRowsReadSafetyCapPerMonth: 20_000_000_000,
-	maxDurableObjectPlatformRowsReadPerMonth: 10_000_000_000,
+	maxDurableObjectPlatformRowsReadPerMonth: 11_000_000_000,
 	maxExecutesPerMonth: 1_000_000,
 	maxJobRunsPerMonth: 500_000,
-	maxPackageExportsPerMonth: 500_000,
+	maxPackageExportsPerMonth: 600_000,
 	maxOutboundFetchesPerMonth: 20_000_000,
 }
 
