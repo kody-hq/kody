@@ -1,15 +1,15 @@
 {
-	"commit": "e2fbcb1c5c389044a15815681ac5e0746abea480",
-	"tree": "2676ab0a45d2b6d21d2ceb174f8b1c82d9548b30",
-	"recordedAt": "2026-12-29T17:00:14.834Z",
-	"runId": "52568279204",
+	"commit": "9248bb2502810596f6eb827ee43043063eba06bc",
+	"tree": "8cd428137e9a658e84f6c0fa04e3486ae0f7a9b2",
+	"recordedAt": "2026-12-29T17:24:40.327Z",
+	"runId": "52572982003",
 	"versions": {
-		"platform": "a04dd2ab-1fb4-463f-9ab7-c2211ed1b85c",
-		"runtime": "f436b3c7-c45b-4f4d-bcca-c1d84db2e9de",
-		"origin": "0a284d9b-40e0-464f-b369-30b80946da4f"
+		"platform": "7a290978-7395-4ed0-83d1-6cb26cb60408",
+		"runtime": "63a5d42b-72db-437d-98be-21a0021391b7",
+		"origin": "fdc57acb-02c3-4cfa-b36e-bb4ac12e4fdd"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "9c8a188c01c971a7e59783e98fe0845bb3045983:0568-account-device-sign-out-links.sql",
+		"packages/worker/migrations": "e3f8969b61f8411de3e0553a50f51166ab73a723:0569-monthly-safety-cap-snapshots.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
