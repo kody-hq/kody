@@ -181,7 +181,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 29
+export const runLogSchemaVersion = 30
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -1061,7 +1061,8 @@ class RunLogBase extends DurableObject<Env> {
 				log_count INTEGER NOT NULL DEFAULT 0,
 				stale_after TEXT,
 				counted_location TEXT,
-				counted_execution TEXT
+				counted_execution TEXT,
+				live_dashboard INTEGER NOT NULL DEFAULT 0
 			)
 		`)
 		if (installedVersion != null && installedVersion < 10) {
@@ -1081,6 +1082,16 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		if (installedVersion != null && installedVersion < 28) {
 			migrateRunsCountedExecutionForV28(this.sql)
+		}
+		if (
+			!this.sql
+				.exec(`PRAGMA table_info(runs)`)
+				.toArray()
+				.some((row) => row.name === 'live_dashboard')
+		) {
+			this.sql.exec(
+				`ALTER TABLE runs ADD COLUMN live_dashboard INTEGER NOT NULL DEFAULT 0`,
+			)
 		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC, id DESC)`,
@@ -1894,8 +1905,7 @@ class RunLogBase extends DurableObject<Env> {
 			input.status,
 			remove,
 		)
-		// Reuse the running bucket when sequential runs take it through
-		// zero. Dashboard reads hide empty buckets and age pruning removes them.
+		// Zero buckets are filtered on read and pruned with the day.
 	}
 
 	/**
@@ -1935,7 +1945,7 @@ class RunLogBase extends DurableObject<Env> {
 		previousStartedAt?: string | null
 		run: Pick<
 			RunLogRowInput,
-			'surface' | 'parentRunId' | 'startedAt' | 'status'
+			'id' | 'surface' | 'parentRunId' | 'startedAt' | 'status'
 		>
 	}) {
 		if (input.previousStatus != null)
@@ -1945,11 +1955,28 @@ class RunLogBase extends DurableObject<Env> {
 					: input.previousStatus,
 			)
 		if (!this.countsTowardDashboard(input.run)) return
+		// A running row cannot be evicted. New starts supply their own live
+		// count; legacy runs still retire their original durable bucket.
+		// Permanent: restored snapshots can contain pre-v30 running rows.
+		const next = input.run.status
+		const live =
+			(next === 'running' || input.previousStatus === 'running') &&
+			this.sql
+				.exec<{ live_dashboard: number }>(
+					`SELECT live_dashboard FROM runs WHERE id = ?`,
+					input.run.id,
+				)
+				.toArray()[0]?.live_dashboard === 1
+		if (
+			live &&
+			next === 'running' &&
+			(input.previousStatus == null || input.previousStatus === 'running')
+		)
+			return
 		// Clamp pre-migration startedAt days up to the warm coverage floor so
 		// MIN(day) cannot drift before the no-backfill boundary.
 		const day = this.runDayCountDayFromStartedAt(input.run.startedAt)
 		const surface = input.run.surface
-		const next = input.run.status
 		if (input.previousStatus == null) {
 			this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
 			return
@@ -1958,13 +1985,15 @@ class RunLogBase extends DurableObject<Env> {
 			? this.runDayCountDayFromStartedAt(input.previousStartedAt)
 			: day
 		if (input.previousStatus === next && previousDay === day) return
-		this.adjustRunDayCount({
-			day: previousDay,
-			surface,
-			status: input.previousStatus,
-			delta: -1,
-		})
-		this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
+		if (!live || input.previousStatus !== 'running')
+			this.adjustRunDayCount({
+				day: previousDay,
+				surface,
+				status: input.previousStatus,
+				delta: -1,
+			})
+		if (!live || next !== 'running')
+			this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
 	}
 
 	private insertRunningRun(run: RunLogRowInput) {
@@ -1999,14 +2028,14 @@ class RunLogBase extends DurableObject<Env> {
 		const statement =
 			mode === 'ignore'
 				? `INSERT OR IGNORE INTO runs (
-					id, surface, status, name, package_id, package_kody_id, source_id,
+					live_dashboard, id, surface, status, name, package_id, package_kody_id, source_id,
 					published_commit, storage_id, job_id, workflow_id, invocation_id,
 					session_id, idempotency_key, parent_run_id, started_at, finished_at,
 					duration_ms, error_name, error_message, metadata_json, created_at,
 					updated_at, error_triage, triage_note, triaged_at, triaged_by,
 					started_by_user_id, started_by_username, started_by_client, started_by_label,
 					started_by_profile_id, started_by_profile_chain
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
+				) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
 				: `INSERT INTO runs (
 					id, surface, status, name, package_id, package_kody_id, source_id,
 					published_commit, storage_id, job_id, workflow_id, invocation_id,
@@ -3313,12 +3342,13 @@ class RunLogBase extends DurableObject<Env> {
 	}): Promise<{ deleted: boolean }> {
 		const row = this.sql
 			.exec<{
+				live_dashboard: number
 				status: string
 				surface: string
 				started_at: string
 				parent_run_id: string | null
 			}>(
-				`SELECT status, surface, started_at, parent_run_id
+				`SELECT status, surface, started_at, parent_run_id, live_dashboard
 				FROM runs WHERE id = ? LIMIT 1`,
 				input.runId,
 			)
@@ -3329,7 +3359,10 @@ class RunLogBase extends DurableObject<Env> {
 		const surface = isRunSurface(row.surface) ? row.surface : 'execute'
 		const parentRunId =
 			row.parent_run_id == null ? null : String(row.parent_run_id)
-		if (this.countsTowardDashboard({ surface, parentRunId })) {
+		if (
+			!row.live_dashboard &&
+			this.countsTowardDashboard({ surface, parentRunId })
+		) {
 			// Same clamp as applyRunDayCountTransition: abandon must decrement
 			// the floor day when start was clamped up from a pre-migration day.
 			this.adjustRunDayCount({
@@ -5022,7 +5055,7 @@ class RunLogBase extends DurableObject<Env> {
 				// The exported marker belongs to the source owner's aggregate.
 				const runId = String(row['id'])
 				this.sql.exec(
-					`UPDATE runs SET counted_location = NULL, counted_execution = NULL WHERE id = ?`,
+					`UPDATE runs SET counted_location = NULL, counted_execution = NULL, live_dashboard = 0 WHERE id = ?`,
 					runId,
 				)
 				this.syncRunLocationCount(runId)
@@ -5325,12 +5358,21 @@ class RunLogBase extends DurableObject<Env> {
 			countsSince != null && countsSince > sinceDay ? countsSince : sinceDay
 		const buckets = this.sql
 			.exec<WorkspaceRunBucket>(
-				`SELECT day, surface, status, count
-			FROM run_day_counts
-			WHERE day >= ? AND day <= ? AND count > 0
+				`WITH buckets AS (
+				SELECT day, surface, status, count FROM run_day_counts
+				WHERE day BETWEEN ?1 AND ?2 AND count > 0
+				UNION ALL
+				SELECT MAX(substr(started_at, 1, 10), ?3), surface, status, 1
+				FROM runs WHERE status = 'running' AND live_dashboard = 1
+					AND surface != 'export' AND COALESCE(parent_run_id, '') = ''
+			)
+			SELECT day, surface, status, SUM(count) AS count FROM buckets
+			WHERE day BETWEEN ?1 AND ?2
+			GROUP BY day, surface, status
 			ORDER BY day, surface, status`,
 				lowerDay,
 				untilDay,
+				countsSince ?? '',
 			)
 			.toArray()
 			.map((row) => ({

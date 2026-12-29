@@ -7,6 +7,7 @@ import { seedRunLogMeta } from './run-log-meta-test-seed.ts'
 import {
 	beginRunRecord,
 	claimPackageInvocationRecord,
+	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
 	finishRunRecord,
 	getSqlBillingStats,
@@ -165,7 +166,7 @@ test('execute at the retention cap keeps indexed filters and bounds write amplif
 	const writes = (after.rowsWrittenTotal - before.rowsWrittenTotal) / runs
 	const reads = (after.rowsReadTotal - before.rowsReadTotal) / runs
 	// Previously 34.19 writes and 29.49 reads per run on this fixture.
-	expect(writes).toBeLessThan(26)
+	expect(writes).toBeLessThan(24)
 	expect(reads).toBeLessThan(35)
 	const overview = await stub.dashboardBuckets({
 		since: new Date(Date.now() - 86_400_000).toISOString(),
@@ -177,6 +178,57 @@ test('execute at the retention cap keeps indexed filters and bounds write amplif
 	expect(overview.buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(
 		runs,
 	)
+})
+
+test('live dashboard counts coexist with legacy buckets and exclude guest imports', async () => {
+	const id = 'live-counts'
+	const stub = runLogStub(id)
+	const at = new Date().toISOString()
+	const row = {
+		surface: 'execute',
+		status: 'running',
+		started_at: at,
+		created_at: at,
+		updated_at: at,
+	}
+	await runInDurableObject(stub, (_, state) => {
+		const sql = state.storage.sql
+		sql.exec(
+			`INSERT INTO runs (id,surface,status,started_at,created_at,updated_at) VALUES ('legacy','execute','running',?,?,?)`,
+			at,
+			at,
+			at,
+		)
+		sql.exec(
+			`INSERT INTO run_day_counts VALUES (?, 'execute', 'running', 1)`,
+			at.slice(0, 10),
+		)
+	})
+	await stub.importRunHistory({
+		runs: [{ ...row, id: 'guest', live_dashboard: 1 }],
+		logs: [],
+	})
+	const handle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored(id),
+		context: { surface: 'execute' },
+	})
+	if (!handle) throw new Error('Missing handle')
+	await ensureRunRecordStarted({ env, handle })
+	const running = async () =>
+		(
+			await stub.dashboardBuckets({
+				since: at,
+				until: new Date().toISOString(),
+			})
+		).buckets
+			.filter((b) => b.status === 'running')
+			.reduce((n, b) => n + b.count, 0)
+	expect(await running()).toBe(2)
+	await finishRunRecord({ env, handle, status: 'success' })
+	expect(await running()).toBe(1)
+	await stub.deleteRunIfRunning({ runId: 'legacy' })
+	expect(await running()).toBe(0)
 })
 
 test('retention passes and hot writes read a bounded number of rows on a busy RunLog', async () => {
