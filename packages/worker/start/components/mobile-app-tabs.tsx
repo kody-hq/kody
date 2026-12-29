@@ -31,7 +31,7 @@ const AlertPanel = lazy(() =>
 	})),
 )
 type Tab = {
-	id: 'chat' | 'waiting' | 'apps' | 'workspace' | 'you'
+	id: 'chat' | 'inbox' | 'apps' | 'workspace' | 'you'
 	label: string
 	icon: IconName
 	href: string
@@ -39,7 +39,9 @@ type Tab = {
 
 function activeTab(pathname: string): Tab['id'] {
 	if (/^\/(account|@[^/]+\/-)\/chat(\/|$)/.test(pathname)) return 'chat'
-	if (/^\/(account|@[^/]+\/-)\/waiting(\/|$)/.test(pathname)) return 'waiting'
+	// A workspace's Waiting page is that workspace's part of the Inbox.
+	if (/^\/account\/inbox(\/|$)|^\/@[^/]+\/-\/waiting(\/|$)/.test(pathname))
+		return 'inbox'
 	if (/^\/@[^/]+\/-\/apps(\/|$)/.test(pathname)) return 'apps'
 	return /^\/account(\/|$)/.test(pathname) ? 'you' : 'workspace'
 }
@@ -50,14 +52,14 @@ export function MobileAppTabBar({
 	person,
 	pathname,
 	appsHref,
-	waitingHref,
+	inboxHref,
 	workspaceHref,
 }: {
 	session: SessionInfo
 	person: string | null
 	pathname: string
 	appsHref: string | null
-	waitingHref: string
+	inboxHref: string
 	workspaceHref: string
 }) {
 	const inApp = useInMobileApp()
@@ -129,10 +131,10 @@ export function MobileAppTabBar({
 			href: routes.accountChat.href(),
 		},
 		{
-			id: 'waiting',
-			label: 'Waiting',
+			id: 'inbox',
+			label: 'Inbox',
 			icon: 'inbox',
-			href: waitingHref,
+			href: inboxHref,
 		},
 		...(appsHref
 			? [

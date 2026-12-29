@@ -19,7 +19,7 @@ pnpm run control-kody login
 pnpm run control-kody request GET /session
 pnpm run control-kody request GET /account/packages.json
 pnpm run control-kody request GET /@jane/-/waiting --dump --contains 'Waiting'
-pnpm run control-kody request GET /account/waiting 302 --contains /@jane/-/waiting
+pnpm run control-kody request GET /account/activity 302 --contains /@jane/-/activity
 pnpm run control-kody request GET /account/organizations/new --contains 'Create organization'
 pnpm run control-kody browse --path /account/organizations/new
 pnpm run control-kody map waiting
@@ -105,7 +105,7 @@ POSTs. Remaining protocol JSON GETs include `/session`,
 `Location`:
 
 ```bash
-pnpm run control-kody preview --pr 42 --request 'GET /account/waiting 302 --contains /@user-me/-/waiting'
+pnpm run control-kody preview --pr 42 --request 'GET /account/activity 302 --contains /@user-me/-/activity'
 ```
 
 `--header` (repeatable, `Name: value`) sets request headers when a protocol

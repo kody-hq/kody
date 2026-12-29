@@ -199,6 +199,13 @@ const accountRailItems: Array<AccountRailItem> = [
 		description: 'See conversations across your workspaces.',
 	},
 	{
+		href: routes.accountInbox.href(),
+		id: 'inbox',
+		label: 'Inbox',
+		icon: 'inbox',
+		description: 'Things that need you, across your workspaces.',
+	},
+	{
 		href: routes.accountNotifications.href(),
 		id: 'notifications',
 		label: 'Notifications',

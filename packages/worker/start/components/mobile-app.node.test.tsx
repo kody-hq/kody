@@ -69,17 +69,17 @@ async function loadMobileAppWithSpy() {
 		return {
 			MobileAppTabBar: ({
 				appsHref,
-				waitingHref,
+				inboxHref,
 				workspaceHref,
 			}: {
 				appsHref: string | null
-				waitingHref: string
+				inboxHref: string
 				workspaceHref: string
 			}) => (
 				<div
 					data-testid="mock-mobile-app-tab-bar"
 					data-apps-href={appsHref}
-					data-waiting-href={waitingHref}
+					data-inbox-href={inboxHref}
 					data-workspace-href={workspaceHref}
 				/>
 			),
@@ -155,7 +155,7 @@ test('the phone app links Apps, Workspace and Waiting to the active workspace', 
 	expect(getTabBarLoads()).toBe(1)
 	expect(html).toContain('data-testid="mock-mobile-app-tab-bar"')
 	expect(html).toContain('data-apps-href="/@acme/-/apps"')
-	expect(html).toContain('data-waiting-href="/@acme/-/waiting"')
+	expect(html).toContain('data-inbox-href="/account/inbox"')
 	expect(html).toContain('data-workspace-href="/@acme/-/home"')
 })
 

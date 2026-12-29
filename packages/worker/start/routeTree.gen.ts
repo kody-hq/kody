@@ -153,6 +153,7 @@ import { Route as AppAccountEmailRouteImport } from './routes/_app.account_.emai
 import { Route as AppAccountExecutionContextsRouteImport } from './routes/_app.account_.execution-contexts'
 import { Route as AppAccountExperimentsRouteImport } from './routes/_app.account_.experiments'
 import { Route as AppAccountFeedbackRouteImport } from './routes/_app.account_.feedback'
+import { Route as AppAccountInboxRouteImport } from './routes/_app.account_.inbox'
 import { Route as AppAccountIntegrationsRouteImport } from './routes/_app.account_.integrations'
 import { Route as AppAccountJobsRouteImport } from './routes/_app.account_.jobs'
 import { Route as AppAccountMcpOauthClientsRouteImport } from './routes/_app.account_.mcp-oauth-clients'
@@ -1089,6 +1090,11 @@ const AppAccountExperimentsRoute = AppAccountExperimentsRouteImport.update({
 const AppAccountFeedbackRoute = AppAccountFeedbackRouteImport.update({
   id: '/account_/feedback',
   path: '/account/feedback',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountInboxRoute = AppAccountInboxRouteImport.update({
+  id: '/account_/inbox',
+  path: '/account/inbox',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountIntegrationsRoute = AppAccountIntegrationsRouteImport.update({
@@ -2391,6 +2397,7 @@ export interface FileRoutesByFullPath {
   '/account/execution-contexts': typeof AppAccountExecutionContextsRoute
   '/account/experiments': typeof AppAccountExperimentsRoute
   '/account/feedback': typeof AppAccountFeedbackRoute
+  '/account/inbox': typeof AppAccountInboxRoute
   '/account/integrations': typeof AppAccountIntegrationsRoute
   '/account/jobs': typeof AppAccountJobsRoute
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
@@ -2734,6 +2741,7 @@ export interface FileRoutesByTo {
   '/account/execution-contexts': typeof AppAccountExecutionContextsRoute
   '/account/experiments': typeof AppAccountExperimentsRoute
   '/account/feedback': typeof AppAccountFeedbackRoute
+  '/account/inbox': typeof AppAccountInboxRoute
   '/account/integrations': typeof AppAccountIntegrationsRoute
   '/account/jobs': typeof AppAccountJobsRoute
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
@@ -3080,6 +3088,7 @@ export interface FileRoutesById {
   '/_app/account_/execution-contexts': typeof AppAccountExecutionContextsRoute
   '/_app/account_/experiments': typeof AppAccountExperimentsRoute
   '/_app/account_/feedback': typeof AppAccountFeedbackRoute
+  '/_app/account_/inbox': typeof AppAccountInboxRoute
   '/_app/account_/integrations': typeof AppAccountIntegrationsRoute
   '/_app/account_/jobs': typeof AppAccountJobsRoute
   '/_app/account_/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
@@ -3426,6 +3435,7 @@ export interface FileRouteTypes {
     | '/account/execution-contexts'
     | '/account/experiments'
     | '/account/feedback'
+    | '/account/inbox'
     | '/account/integrations'
     | '/account/jobs'
     | '/account/mcp-oauth-clients'
@@ -3769,6 +3779,7 @@ export interface FileRouteTypes {
     | '/account/execution-contexts'
     | '/account/experiments'
     | '/account/feedback'
+    | '/account/inbox'
     | '/account/integrations'
     | '/account/jobs'
     | '/account/mcp-oauth-clients'
@@ -4114,6 +4125,7 @@ export interface FileRouteTypes {
     | '/_app/account_/execution-contexts'
     | '/_app/account_/experiments'
     | '/_app/account_/feedback'
+    | '/_app/account_/inbox'
     | '/_app/account_/integrations'
     | '/_app/account_/jobs'
     | '/_app/account_/mcp-oauth-clients'
@@ -5492,6 +5504,13 @@ declare module '@tanstack/react-router' {
       path: '/account/feedback'
       fullPath: '/account/feedback'
       preLoaderRoute: typeof AppAccountFeedbackRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account_/inbox': {
+      id: '/_app/account_/inbox'
+      path: '/account/inbox'
+      fullPath: '/account/inbox'
+      preLoaderRoute: typeof AppAccountInboxRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account_/integrations': {
@@ -6922,6 +6941,7 @@ interface AppRouteChildren {
   AppAccountExecutionContextsRoute: typeof AppAccountExecutionContextsRoute
   AppAccountExperimentsRoute: typeof AppAccountExperimentsRoute
   AppAccountFeedbackRoute: typeof AppAccountFeedbackRoute
+  AppAccountInboxRoute: typeof AppAccountInboxRoute
   AppAccountIntegrationsRoute: typeof AppAccountIntegrationsRoute
   AppAccountJobsRoute: typeof AppAccountJobsRoute
   AppAccountMcpOauthClientsRoute: typeof AppAccountMcpOauthClientsRoute
@@ -7094,6 +7114,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountExecutionContextsRoute: AppAccountExecutionContextsRoute,
   AppAccountExperimentsRoute: AppAccountExperimentsRoute,
   AppAccountFeedbackRoute: AppAccountFeedbackRoute,
+  AppAccountInboxRoute: AppAccountInboxRoute,
   AppAccountIntegrationsRoute: AppAccountIntegrationsRoute,
   AppAccountJobsRoute: AppAccountJobsRoute,
   AppAccountMcpOauthClientsRoute: AppAccountMcpOauthClientsRoute,

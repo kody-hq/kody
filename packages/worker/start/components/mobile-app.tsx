@@ -77,9 +77,7 @@ export function MobileAppTabs({
 				{...props}
 				session={session}
 				appsHref={org?.role ? orgResourcePath(org.slug, 'apps') : null}
-				waitingHref={
-					slug ? routes.orgWaiting.href({ orgSlug: slug }) : '/account/waiting'
-				}
+				inboxHref={routes.accountInbox.href()}
 				workspaceHref={workspaceHomeHref({
 					slug: slug ?? session.username,
 					personal: org?.personal ?? true,

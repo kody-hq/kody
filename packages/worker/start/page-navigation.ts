@@ -22,6 +22,7 @@ const pageNavigationItems = [
 	'follows',
 	'grants',
 	'home',
+	'inbox',
 	'insights',
 	'integrations',
 	'jobs',
