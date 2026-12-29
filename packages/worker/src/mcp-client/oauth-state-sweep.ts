@@ -23,13 +23,13 @@ import { mcpServerOAuthStoragePrefix } from './hub-transfer.ts'
  * second check whatever its key is.
  */
 
-/** 144 times the SDK's 10-minute expiry. Costs nothing: old rows are inert. */
+/** Retain state for 24 hours, well past the SDK's 10-minute callback window. */
 export const mcpOAuthStateRetentionMs = 24 * 60 * 60 * 1_000
 /** Rows per list and per delete. Storage deletes at most 128 keys a call. */
 export const mcpOAuthStateSweepPageSize = 128
 /** Most rows one hub call reads while a backlog is being cleared. */
 export const mcpOAuthStateSweepSliceSize = 1_024
-/** Rest after a complete pass. A new pass costs one small list per server. */
+/** Minimum interval between pass starts. A backlog can span multiple slices. */
 export const mcpOAuthStateSweepIntervalMs = 60 * 60 * 1_000
 
 function mcpOAuthStateStoragePrefix(serverId: string) {

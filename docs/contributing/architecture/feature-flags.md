@@ -218,12 +218,12 @@ is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
 
 **`api-token-one-batch-signin`** (default **off**). An Open API request with an
 API or CLI token runs its sign-in, authorization and account checks one database
-wait after another. On: `open-api/api-token-preflight.ts` sends the read
-statements those checks sent on the last request with the same bearer and
-`?org=` that reached its operation, in one batch as the request starts, and the
-unchanged checks take their rows from that batch. Every row is read on the
-request it decides, so a revoked token, a removed member, a changed role or a
-suspended account is refused on the next request.
+wait after another. With the flag on,
+[API-token preflight](../../../packages/worker/src/open-api/api-token-preflight.ts)
+learns a plan of up to 24 eligible reads per bearer and `?org=`. When a plan is
+available and backoff has elapsed, the next request sends those reads in one
+batch. The same checks evaluate the fresh results, so a role change affects the
+next request according to the permissions the new role grants.
 
 What differs from the flag being off is when a row is read. Off, each check
 reads its row one database wait before it decides. On, the sign-in and
@@ -237,11 +237,12 @@ request whose batch is sent after the change sees it. A write, a read with a
 body and a streamed gateway call read the account rows again after the batch,
 the write and the gateway call on the env's own database.
 
-Between requests the isolate keeps, per bearer and `?org=`, those statements and
-nothing else: SQL text and bound values (token, person and org ids, the `?org=`
-value, the time of the check) and when they were saved. It keeps no row, no
-bearer and no token secret: an entry is filed under the token's id and a SHA-256
-digest of the bearer and `?org=`. An entry is dropped:
+The isolate stores SQL, bound values, expiry clock positions, save time and
+retry state. It tracks reads with changing values and drops a read after four
+consecutive misses. Requests that hand off their final checks to another gate do
+not count toward those misses. It keeps no result row, no bearer and no token
+secret: an entry is filed under the token's id and a SHA-256 digest of the
+bearer and `?org=`. An entry is dropped:
 
 - 10 minutes after the last request that saved it. Older statements are never
   sent, and the isolate's next request that uses the batch sweeps them out (at
@@ -252,9 +253,12 @@ digest of the bearer and `?org=`. An entry is dropped:
 - When a request with that bearer and `?org=` ends before its operation.
 - When 500 newer entries exist, and with the isolate.
 
-A check takes its rows from the batch only when its statement and bound values
-are the batch's, and only while all of these hold. Otherwise it reads the
-database itself, as with the flag off:
+The SQL and bound values must match, with one
+[exception for expiry checks](../../../packages/worker/src/open-api/api-token-preflight-facade.node.test.ts).
+For recognized `expires_at > ?` clock positions, the batch binds the preflight
+start time. The check can supply a timestamp from that instant through five
+seconds later. The following conditions still apply to every batch answer.
+Otherwise the check reads D1 directly:
 
 - At most 250 ms have passed since the batch was sent, both when the check asks
   and when the batch's rows reach it. The batch has the same 250 ms to answer,
