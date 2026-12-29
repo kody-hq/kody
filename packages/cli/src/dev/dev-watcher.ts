@@ -49,7 +49,7 @@ export function createDevWatcher(input: {
 	 * Return `false` to leave the poll fingerprint unadvanced so the same
 	 * change is observed again on the next tick (defer, do not drop).
 	 */
-	onChange: (path: string) => void | boolean
+	onChange: (path: string, source: 'watch' | 'poll') => void | boolean
 	/** Extra root-relative path prefixes to ignore. */
 	ignore?: ReadonlyArray<string>
 	pollIntervalMs?: number
@@ -67,7 +67,7 @@ export function createDevWatcher(input: {
 		followSymlinks: false,
 	})
 	watcher.on('all', (_event, path) => {
-		if (!ignored(path)) input.onChange(path)
+		if (!ignored(path)) input.onChange(path, 'watch')
 	})
 	// Init errors reject `ready` (awaited by start). Later errors are swallowed
 	// so a transient watch glitch cannot crash the process.
@@ -107,7 +107,7 @@ export function createDevWatcher(input: {
 					if (tracked !== map || generation !== trackGeneration) return
 					// Defer (false): do not advance the fingerprint — the next
 					// poll must still see this change (e.g. failed-prebuild absorb).
-					if (input.onChange(path) === false) continue
+					if (input.onChange(path, 'poll') === false) continue
 					if (tracked !== map || generation !== trackGeneration) return
 					map.set(path, next)
 				} else if (previous === null) {

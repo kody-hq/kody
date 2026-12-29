@@ -1387,7 +1387,7 @@ export async function startPackageAppDev(
 					return createDevWatcher({
 						root,
 						ignore: options.manifest.dev?.ignore,
-						onChange: (path) => {
+						onChange: (path, source) => {
 							if (closed) return
 							const now = performance.now()
 							// Soft absorb: fingerprint already advanced by the
@@ -1406,7 +1406,9 @@ export async function startPackageAppDev(
 							}
 							// Late echo of the failed build's own trigger (slow CI
 							// watchers can deliver it after the absorb window).
-							if (isFailedPrebuildEcho(path)) return
+							// A poll already proved the resolved fingerprint changed,
+							// even if an intermediate link now points to an older file.
+							if (source === 'watch' && isFailedPrebuildEcho(path)) return
 							// Fold mid-build watcher events into the active loop
 							// (including another save of a file already building).
 							// Debouncing them instead schedules a second rebuild
