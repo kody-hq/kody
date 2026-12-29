@@ -82,6 +82,9 @@ vi.mock('../../src/app/handlers/org-billing.ts', () => ({
 	resolveOrgBillingAccess: state.access,
 	loadOrgBillingPageData: state.read,
 }))
+vi.mock('../../src/billing/subscription-switch.ts', () => ({
+	subscriptionSwitchAvailability: async () => 'eligible',
+}))
 vi.mock('../../src/app/handlers/org-usage.ts', () => ({
 	loadOrgUsagePageResult: state.usage,
 }))
@@ -143,7 +146,11 @@ test('Billing RPC pins identity and loader reads to primary without opting out n
 	})
 	state.scope.mockImplementation(async () => {
 		await env.APP_DB.prepare('SELECT session').first()
-		return { bindings: env, request: state.request, user: {} }
+		return {
+			bindings: env,
+			request: state.request,
+			user: { mcpUser: { userId: 'person' } },
+		}
 	})
 	state.access.mockImplementation(async () => {
 		await env.APP_DB.prepare('SELECT role').first()
@@ -268,10 +275,14 @@ test.each(reads)(
 	'%s keeps authorized payloads unchanged',
 	async (name, read) => {
 		const value = await read()
+		const payload = {
+			items: ['visible'],
+			...(name === 'billing' ? { switchAvailability: 'eligible' } : {}),
+		}
 		expect(value).toEqual(
 			name === 'billing' || name === 'usage'
-				? { payload: { items: ['visible'] }, head: { title: 'Page' } }
-				: { items: ['visible'] },
+				? { payload, head: { title: 'Page' } }
+				: payload,
 		)
 		expect(state.status).not.toHaveBeenCalled()
 	},
