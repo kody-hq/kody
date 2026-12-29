@@ -130,6 +130,7 @@ import {
 	sanitizeStoredMcpSessions,
 } from './restore.ts'
 import { listMcpOAuthServerRowsWithoutAttempts } from './oauth-attempt-storage.ts'
+import { McpOAuthStateSweeper } from './oauth-state-sweep.ts'
 import {
 	mcpOAuthAttemptStorageKey,
 	mcpOAuthAttemptVerifiedStorageKey,
@@ -250,6 +251,7 @@ function isRecoverableMcpOAuthStateError(error: string | null) {
  */
 class McpClientHubBase extends DurableObject<Env> {
 	private readonly oauthStorage: DurableObjectStorage
+	private readonly stateSweeper: McpOAuthStateSweeper
 	private readonly staticTransportHeaders = new Map<
 		string,
 		Record<string, string>
@@ -287,6 +289,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			env,
 			resolveOwnerId: () => state.id.name ?? '',
 		})
+		this.stateSweeper = new McpOAuthStateSweeper(this.oauthStorage)
 		// The manager creates this table during lifecycle start, but
 		// `sanitizeStoredMcpSessions` reads it before start so the table must
 		// exist first.
@@ -561,9 +564,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		return pending
 	}
 
-	private ensureRestored() {
+	private async ensureRestored() {
 		this.restored ??= this.restoreSanitizedConnections()
-		return this.restored
+		await this.restored
+		await this.stateSweeper.runSlice(() => this.readRegisteredServerIds())
 	}
 
 	/**

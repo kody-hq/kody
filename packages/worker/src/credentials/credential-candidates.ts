@@ -51,6 +51,10 @@ import {
 	bumpUsableCredentialsGeneration,
 	usableCredentialsGenerationOf,
 } from './credential-read-generation.ts'
+import {
+	dropCachesPastTemporaryGrantExpiry,
+	readWithOrgGrantsSettled,
+} from './temporary-grants.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 import { listPersonalCredentialCandidates } from './personal-credentials.ts'
 
@@ -216,7 +220,14 @@ function parseHosts(row: Row): Array<string> {
 	return parseHostList(row.hosts_json)
 }
 
-async function loadRows(input: {
+/** Usable rows with due temporary grants settled, see `loadStoredRows`. */
+function loadRows(input: Parameters<typeof loadStoredRows>[0]) {
+	return readWithOrgGrantsSettled(input.db, input.ownerId, () =>
+		loadStoredRows(input),
+	)
+}
+
+async function loadStoredRows(input: {
 	db: D1Database
 	ownerId: string
 	ids: ReadonlyArray<string> | null
@@ -539,6 +550,8 @@ export async function listUsableCredentials(input: {
 	const orgId = input.request.org.id
 	const explicitNow = input.now ? input.now.toISOString() : null
 	const now = explicitNow ?? new Date().toISOString()
+	// A cached list must not outlive a temporary host or package in it.
+	dropCachesPastTemporaryGrantExpiry(input.env.APP_DB)
 	const cacheKey = usableCredentialsCacheKey({
 		orgId,
 		actorUserId: input.request.actor?.userId,

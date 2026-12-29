@@ -36,7 +36,18 @@ import {
 	type FillPlacementOptIn,
 	fillPlacementOptInFromPlacement,
 	ownerFillPlacementOptInStatement,
+	readFillPlacementOptIn,
 } from './fill-placement-opt-ins.ts'
+import {
+	addedPlacementParts,
+	assertPermanentPlacementPart,
+	endUnknownPlacementGrantsStatement,
+	everyFillPlacementPart,
+	settleExpiredTemporaryGrants,
+	type TemporaryChange,
+	type TemporaryGrantPlacementPart,
+	temporaryPlacementGrantStatement,
+} from './temporary-grants.ts'
 import { loginExchangeSchema } from './login-resolver.ts'
 import {
 	assertOptInCredentialValue,
@@ -288,6 +299,7 @@ async function readFields(db: D1Database, credential: OrgCredential) {
 		placement: hasPlacement
 			? readCredentialFillPlacement(row?.placement_json)
 			: null,
+		placementJson: row?.placement_json ?? null,
 		storedKind: isSecret ? parseStoredKind(row?.kind) : null,
 	}
 }
@@ -315,6 +327,16 @@ export async function updateCredentialFields(input: {
 	 * website handlers set it.
 	 */
 	ownerOptIn?: true | FillPlacementOptIn
+	/**
+	 * The parts this change newly allows expire then. Website handlers only,
+	 * for a secret's placement.
+	 */
+	temporary?: TemporaryChange | null
+	/**
+	 * The placement the caller's widening check ran against. The update is
+	 * refused when the stored placement no longer matches it.
+	 */
+	expectedPlacement?: CredentialFillPlacement | null
 }): Promise<CredentialFields> {
 	const credential = await getOrgCredential(
 		input.db,
@@ -350,7 +372,18 @@ export async function updateCredentialFields(input: {
 			'MCP servers have no placeholder fill placement; only provider can change.',
 		)
 	}
+	const takesTemporary =
+		credential.kind === 'secret' || credential.kind === 'integration'
+	if (takesTemporary) {
+		await settleExpiredTemporaryGrants(input.db, [credential.id])
+	}
 	const before = await readFields(input.db, credential)
+	if (
+		input.expectedPlacement !== undefined &&
+		JSON.stringify(before.placement) !== JSON.stringify(input.expectedPlacement)
+	) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
 	const provider =
 		input.update.provider === undefined
 			? before.provider
@@ -359,7 +392,10 @@ export async function updateCredentialFields(input: {
 	const placement =
 		input.update.placement === undefined
 			? before.placement
-			: input.update.placement
+			: // Null means every part. Spell them out so the added ones can expire.
+				input.temporary && input.update.placement === null
+				? everyFillPlacementPart
+				: input.update.placement
 	if (
 		credential.kind !== 'secret' &&
 		credential.kind !== 'vault' &&
@@ -392,12 +428,52 @@ export async function updateCredentialFields(input: {
 		columns.push('placement_origin = ?')
 		values.push(input.placementOrigin ?? 'owner')
 	}
+	// A checked placement is enforced at the write itself, on the stored text
+	// read above, so an expiry in between cannot be written over.
+	const guarded =
+		input.expectedPlacement !== undefined && placementTable !== undefined
+	if (guarded && input.ownerOptIn) {
+		throw new Error('An owner opt-in cannot ride on a checked placement write.')
+	}
 	const statement = input.db
 		.prepare(
 			`UPDATE ${fieldTables[credential.kind]} SET ${columns.join(', ')}
-			WHERE id = ? AND deleted_at IS NULL`,
+			WHERE id = ? AND deleted_at IS NULL${
+				guarded ? ' AND placement_json IS ?' : ''
+			}`,
 		)
-		.bind(...values, credential.id)
+		.bind(...values, credential.id, ...(guarded ? [before.placementJson] : []))
+	const ownerOptIn =
+		setsPlacement && input.ownerOptIn
+			? input.ownerOptIn === true
+				? fillPlacementOptInFromPlacement(placement)
+				: input.ownerOptIn
+			: null
+	let temporaryParts: Array<TemporaryGrantPlacementPart> = []
+	let knownTemporaryParts: Array<string> | null = null
+	if (setsPlacement && takesTemporary) {
+		if (input.temporary) {
+			const beforeOptIn = await readFillPlacementOptIn(input.db, credential.id)
+			temporaryParts = addedPlacementParts({
+				before: before.placement,
+				beforeOptIn,
+				after: placement,
+				afterOptIn: ownerOptIn ?? beforeOptIn,
+			})
+		}
+		knownTemporaryParts = await assertPermanentPlacementPart({
+			db: input.db,
+			credentialId: credential.id,
+			placement,
+			adding: temporaryParts,
+			optIn: () =>
+				ownerOptIn ?? readFillPlacementOptIn(input.db, credential.id),
+		})
+	} else if (input.temporary) {
+		throw new McpCallerError(
+			'Only a Key or a connected account can take a temporary placement change.',
+		)
+	}
 	const details: Record<string, unknown> = {
 		credentialKind: credential.kind,
 	}
@@ -411,20 +487,52 @@ export async function updateCredentialFields(input: {
 	if (setsPlacement) {
 		details.placement = { before: before.placement, after: placement }
 	}
-	await runAppDbBatchWithOrgAudit({
+	if (input.temporary && temporaryParts.length > 0) {
+		details.temporary = {
+			expiresAt: input.temporary.expiresAt,
+			placement: temporaryParts,
+		}
+	}
+	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
+		onlyIfChanged: guarded,
 		statements: [
+			...(knownTemporaryParts
+				? [
+						endUnknownPlacementGrantsStatement({
+							db: input.db,
+							credentialId: credential.id,
+							known: knownTemporaryParts,
+							...(guarded
+								? {
+										onlyIfStored: {
+											table: fieldTables[credential.kind],
+											placementJson: before.placementJson,
+										},
+									}
+								: {}),
+						}),
+					]
+				: []),
+			// Before the write, so the grant records the placement it changes.
+			...(input.temporary && temporaryParts.length > 0
+				? [
+						temporaryPlacementGrantStatement({
+							db: input.db,
+							credentialId: credential.id,
+							values: temporaryParts,
+							temporary: input.temporary,
+						}),
+					]
+				: []),
 			statement,
-			...(setsPlacement && input.ownerOptIn
+			...(ownerOptIn
 				? [
 						ownerFillPlacementOptInStatement({
 							db: input.db,
 							credentialId: credential.id,
-							optIn:
-								input.ownerOptIn === true
-									? fillPlacementOptInFromPlacement(placement)
-									: input.ownerOptIn,
+							optIn: ownerOptIn,
 						}),
 					]
 				: []),
@@ -437,6 +545,9 @@ export async function updateCredentialFields(input: {
 			details,
 		},
 	})
+	if (guarded && !changed) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
 	return { credential, provider, inject, placement }
 }
 
@@ -451,12 +562,40 @@ function injectWithoutRequestDetails(inject: CredentialInject) {
 export async function readCredentialFields(input: {
 	db: D1Database
 	credential: OrgCredential
-}): Promise<CredentialFields> {
-	const { credential, provider, inject, placement } = await readFields(
-		input.db,
-		input.credential,
-	)
-	return { credential, provider, inject, placement }
+}): Promise<CredentialFields & { placementJson: string | null }> {
+	const { credential, provider, inject, placement, placementJson } =
+		await readFields(input.db, input.credential)
+	return { credential, provider, inject, placement, placementJson }
+}
+
+const placementChangedMarker = 'credential placement changed'
+
+/**
+ * Fails the batch it leads when the stored placement is no longer the text
+ * that was read, so nothing after it is applied to a newer placement.
+ */
+export function storedPlacementGuardStatement(input: {
+	db: D1Database
+	credential: OrgCredential
+	placementJson: string | null
+}) {
+	return input.db
+		.prepare(
+			`SELECT CASE WHEN EXISTS (
+				SELECT 1 FROM ${fieldTables[input.credential.kind]}
+				WHERE id = ?1 AND deleted_at IS NULL AND placement_json IS ?2
+			) THEN 1 ELSE json_extract('${placementChangedMarker}', '$') END`,
+		)
+		.bind(input.credential.id, input.placementJson)
+}
+
+/** Reruns a guarded batch failure as the caller error to show. */
+export function rethrowStoredPlacementChange(error: unknown): never {
+	// SQLite reports the malformed text, which is the marker.
+	if (error instanceof Error && /malformed JSON/i.test(error.message)) {
+		throw new McpCallerError('Credential changed. Read it and try again.')
+	}
+	throw error
 }
 
 export type StoredCredentialPlacement = {

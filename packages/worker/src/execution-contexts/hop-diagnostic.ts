@@ -22,6 +22,17 @@ export type HopDiagnosticOwner = {
 export type HopDiagnosticBinding = {
 	owner: HopDiagnosticOwner
 	leaseRejection?: 'lease_ended'
+	leaseRun?: LeaseRunDiagnostic
+}
+
+export type LeaseRunDiagnostic = {
+	rowMissing: boolean
+	outcome: string | null
+	cancelReason: string | null
+	failureReason: string | null
+	endedAt: string | null
+	deadline: string | null
+	msSinceEndedAt: number | null
 }
 
 export const publicHopDiagnosticSchema = z.object({
@@ -119,6 +130,7 @@ export async function emitHopDiagnostic(
 	console.info({
 		...event,
 		diagnosticProof: bytesToBase64Url(new Uint8Array(signature)),
+		...(binding.leaseRun && { leaseRun: binding.leaseRun }),
 	})
 }
 

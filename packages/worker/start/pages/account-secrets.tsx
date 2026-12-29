@@ -24,6 +24,15 @@ import { buildAccountSecretPath } from '@kody-internal/shared/account-secret-rou
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
+import { spacing } from '#universal/styles/tokens.ts'
+import {
+	noTemporaryChange,
+	temporaryChangeExpiresAt,
+} from '#universal/temporary-change.ts'
+import {
+	ReservedMessage,
+	TemporaryChangeField,
+} from './temporary-change-field.tsx'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { secretMutationOptions } from '../secret-mutation.ts'
 import { secretsSearch } from '../filter-search.ts'
@@ -190,6 +199,8 @@ export function AccountSecretsPage({
 			rejectSecretAccess,
 		),
 	)
+	const [expiration, setExpiration] = useState(noTemporaryChange)
+	const [expirationError, setExpirationError] = useState<string | null>(null)
 	const submittingApprovalAction = approve.isPending
 		? 'approve'
 		: reject.isPending
@@ -297,7 +308,36 @@ export function AccountSecretsPage({
 			: `Unknown package (${packageId})`
 	}
 
+	function approvalExpirationField(subject: string) {
+		return (
+			<div css={{ display: 'grid', gap: spacing.xs }}>
+				<TemporaryChangeField
+					draft={expiration}
+					onChange={(next) => {
+						setExpiration(next)
+						setExpirationError(null)
+					}}
+					disabled={submittingApprovalAction != null}
+					subject={subject}
+				/>
+				<ReservedMessage error={expirationError} />
+			</div>
+		)
+	}
+
 	async function submitApproval(action: ApprovalAction) {
+		let expiresAt: string | null = null
+		if (action === 'approve') {
+			try {
+				expiresAt = temporaryChangeExpiresAt(expiration)
+				setExpirationError(null)
+			} catch (caught) {
+				setExpirationError(
+					caught instanceof Error ? caught.message : 'Pick an expiration.',
+				)
+				return
+			}
+		}
 		if (!runExclusiveActor.getSnapshot().can({ type: 'SUBMIT' })) return
 		runExclusiveActor.send({ type: 'SUBMIT' })
 		try {
@@ -320,7 +360,7 @@ export function AccountSecretsPage({
 					}
 					const outcome =
 						action === 'approve'
-							? await approve.mutateAsync(input)
+							? await approve.mutateAsync({ ...input, expiresAt })
 							: await reject.mutateAsync(input)
 					if (!isCurrent()) return
 					resetMutations()
@@ -458,6 +498,7 @@ export function AccountSecretsPage({
 			onSubmit: (action) => {
 				void submitApproval(action)
 			},
+			expiration: approvalExpirationField('packages'),
 		})
 	}
 
@@ -512,6 +553,9 @@ export function AccountSecretsPage({
 						packagesById,
 						disabled: isMutating || isRefreshingForLocationChange,
 						onSubmit: (action) => void submitApproval(action),
+						expiration: approvalExpirationField(
+							approvalCard.requestedPackageId ? 'packages' : 'hosts',
+						),
 					})
 				: null}
 			{alreadyAddedNotice

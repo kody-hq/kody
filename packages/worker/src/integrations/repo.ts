@@ -19,6 +19,11 @@ import {
 	oauthAppAuditShape,
 } from './connection-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
+import {
+	readRowsSettled,
+	temporaryGrantDueSql,
+	type TemporaryGrantStatements,
+} from '#worker/credentials/temporary-grants.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
 	chunkArray,
@@ -93,6 +98,7 @@ type JoinedIntegrationRow = NullablePrefixed<UserOauthAppRow, 'a_'> &
 		description: string
 		scopes_json: string
 		required_hosts_json: string
+		temporary_grant_due?: number
 		usage_mode: string | null
 		allowed_packages_json: string | null
 		connected_at: string | null
@@ -195,6 +201,7 @@ const joinedSelectColumns = `
 	i.description AS description,
 	i.scopes_json AS scopes_json,
 	i.required_hosts_json AS required_hosts_json,
+	${temporaryGrantDueSql('i.id')} AS temporary_grant_due,
 	i.usage_mode AS usage_mode,
 	i.allowed_packages_json AS allowed_packages_json,
 	i.connected_at AS connected_at,
@@ -221,26 +228,49 @@ const joinedFromClause = `
 		ON p.slug = i.platform_app_slug
 `
 
+/**
+ * Runs a connection read, and when a returned row holds an expired temporary
+ * grant, settles it and reads again, so an expired host, package, or
+ * placement part is gone before a caller sees the row.
+ */
+function readSettledConnections<Row extends object>(
+	db: D1Database,
+	read: () => Promise<Array<Row>>,
+) {
+	return readRowsSettled(db, read, (row) => {
+		const fields = row as {
+			temporary_grant_due?: number
+			connection_id?: string
+		}
+		return Number(fields.temporary_grant_due ?? 0) === 1
+			? (fields.connection_id ?? null)
+			: null
+	})
+}
+
 export async function listJoinedIntegrationsForUser(input: {
 	db: D1Database
 	userId: string
 	excludeMemberConnections?: boolean
 }): Promise<Array<JoinedIntegration>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
-			${joinedFromClause}
-			WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
-			${input.excludeMemberConnections ? 'AND i.member_connection = 0' : ''}
-			ORDER BY i.name ASC`,
-		)
-		.bind(input.userId)
-		.all<JoinedIntegrationRow>()
+	const results = await readSettledConnections(input.db, async () => {
+		const result = await input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
+				${joinedFromClause}
+				WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
+				${input.excludeMemberConnections ? 'AND i.member_connection = 0' : ''}
+				ORDER BY i.name ASC`,
+			)
+			.bind(input.userId)
+			.all<JoinedIntegrationRow>()
+		return result.results ?? []
+	})
 	// Skip orphan OAuth/platform joins so one soft-deleted app cannot fail
 	// the whole list (search, account UI, waiting probe). Single-get still
 	// throws via mapJoinedRow so callers learn the connection is broken.
 	const joined: Array<JoinedIntegration> = []
-	for (const row of result.results ?? []) {
+	for (const row of results) {
 		if (isOrphanJoinedRow(row)) continue
 		joined.push(mapJoinedRow(row))
 	}
@@ -280,15 +310,18 @@ export async function getJoinedIntegrationByName(input: {
 	userId: string
 	name: string
 }): Promise<JoinedIntegration | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
-			${joinedFromClause}
-			WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
-			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<JoinedIntegrationRow>()
+	const [row] = await readSettledConnections(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
+				${joinedFromClause}
+				WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
+				LIMIT 1`,
+			)
+			.bind(input.userId, input.name)
+			.first<JoinedIntegrationRow>()
+		return found ? [found] : []
+	})
 	return row ? mapJoinedRow(row) : null
 }
 
@@ -668,14 +701,19 @@ export async function getIntegrationFillPlacement(input: {
 	userId: string
 	name: string
 }): Promise<CredentialFillPlacement | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT placement_json FROM user_integrations
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
-			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ placement_json: string | null }>()
+	const [row] = await readSettledConnections(input.db, async () => {
+		const found = await input.db
+			.prepare(
+				`SELECT placement_json, id AS connection_id,
+					${temporaryGrantDueSql('user_integrations.id')} AS temporary_grant_due
+				FROM user_integrations
+				WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+				LIMIT 1`,
+			)
+			.bind(input.userId, input.name)
+			.first<{ placement_json: string | null }>()
+		return found ? [found] : []
+	})
 	return readCredentialFillPlacement(row?.placement_json)
 }
 
@@ -1770,16 +1808,28 @@ export async function updateIntegrationUsage(input: {
 	usageMode: IntegrationUsageMode
 	allowedPackageIds: Array<string>
 	pinned?: { id: string; appOwnerId: string }
+	/** Statements committed in the same D1 batch, around the update. */
+	around?: TemporaryGrantStatements | null
+	/** Write only over this stored list, for a list built from an earlier read. */
+	previousPackageIds?: Array<string>
 }): Promise<boolean> {
 	const now = new Date().toISOString()
-	const result = await input.db
+	// D1 can count trigger writes in meta.changes. Check the matched row itself.
+	const update = input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET usage_mode = ?,
 				allowed_packages_json = ?,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
-			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}`,
+			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}
+			${
+				input.previousPackageIds
+					? `AND CASE WHEN json_valid(allowed_packages_json)
+						THEN json(allowed_packages_json) ELSE allowed_packages_json END = json(?)`
+					: ''
+			}
+			RETURNING id`,
 		)
 		.bind(
 			input.usageMode,
@@ -1788,9 +1838,17 @@ export async function updateIntegrationUsage(input: {
 			input.userId,
 			input.name,
 			...(input.pinned ? [input.pinned.id, input.pinned.appOwnerId] : []),
+			...(input.previousPackageIds
+				? [stringifyAllowedPackages(input.previousPackageIds)]
+				: []),
 		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
+	if (!input.around) return (await update.first()) !== null
+	const results = await input.db.batch([
+		input.around.before,
+		update,
+		input.around.after,
+	])
+	return (results[1]?.results.length ?? 0) > 0
 }
 
 function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {

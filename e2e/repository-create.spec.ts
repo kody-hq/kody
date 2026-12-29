@@ -216,7 +216,10 @@ test('Repositories page creates a repository and shows the agent start prompt', 
 	const prompt = page.getByTestId('repository-start-prompt')
 	await expect(prompt).toContainText(`@${owner.username}/${repoName}`)
 	await expect(prompt).toContainText(
-		`git clone ${new URL(page.url()).origin}/@${owner.username}/${repoName}.git`,
+		'https://kody.codes/docs/agent-wiki-repository.md',
+	)
+	await expect(prompt).toContainText(
+		`Clone URL: ${new URL(page.url()).origin}/@${owner.username}/${repoName}.git`,
 	)
 	await expect(
 		page.getByRole('link', { name: 'Open repository' }),
@@ -228,7 +231,9 @@ test('Repositories page creates a repository and shows the agent start prompt', 
 		page.getByRole('status').filter({ hasText: 'Copied' }),
 	).toHaveCount(1)
 	const copiedPrompt = await page.evaluate(() => navigator.clipboard.readText())
-	expect(copiedPrompt).toContain(`login --org ${owner.username}`)
+	await expect(prompt).toHaveText(copiedPrompt)
+	expect(copiedPrompt).not.toMatch(/\r?\n/)
+	expect(copiedPrompt).toContain(`--org ${owner.username}`)
 	expect(copiedPrompt).toContain(`?org=${owner.username}`)
 
 	await page.getByRole('button', { name: 'Create another' }).click()

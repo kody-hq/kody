@@ -35,5 +35,5 @@ export function orgScopedAgentPrompt(
 		`Do this in the Kody org @${slug}.`,
 		`For Kody MCP, use a connection configured with \`?org=${slug}\` on its MCP URL. For the Kody CLI, pass \`--org ${slug}\` to org-scoped commands.`,
 		prompt,
-	].join('\n\n')
+	].join(' ')
 }
