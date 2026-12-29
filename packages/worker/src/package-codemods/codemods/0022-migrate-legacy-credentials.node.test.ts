@@ -554,7 +554,7 @@ test('an unrelated token field does not roll back the first approved need', asyn
 			'package.json': JSON.stringify(packageManifest),
 			'index.ts': [
 				'export const example = { access_token: "sample" }',
-				'export function read() { return fetch("https://api.test/data", { headers: { Authorization: "Bearer {{secret:KEY}}" } }) }',
+				'export async function read() { return fetch("https://api.test/data", { headers: { Authorization: "Bearer {{secret:KEY}}" } }) }',
 			].join('\n'),
 		},
 		context,
@@ -562,6 +562,7 @@ test('an unrelated token field does not roll back the first approved need', asyn
 	expect(result.files['index.ts']).toContain('migrationCredential')
 	expect(result.needsManual).toContainEqual({
 		path: 'index.ts',
-		message: expect.stringContaining('access_token'),
+		message:
+			'Line 2: Legacy credential use requires manual review: review token field access_token.',
 	})
 })

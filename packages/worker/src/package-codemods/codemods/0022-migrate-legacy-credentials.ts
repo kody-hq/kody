@@ -1000,7 +1000,11 @@ async function transform(
 			next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
 		}
 		const locations = new Map<number, number>()
-		for (const offset of findings.get(path)?.keys() ?? []) {
+		const offsets = new Set(findings.get(path)?.keys())
+		for (const field of tokenFields) {
+			if (field.path === path) offsets.add(field.offset)
+		}
+		for (const offset of offsets) {
 			if (offset === null) continue
 			const shifted = edits.reduce(
 				(position, edit) =>
