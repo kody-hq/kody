@@ -2395,7 +2395,9 @@ export async function ensureCloudflareQueue(input: {
 		console.error(`[dry-run] ensure Queue: ${input.name}`)
 		return { id: `dry-run-${input.name}`, name: input.name, created: false }
 	}
-	const queues = input.existingQueues ?? (await listCloudflareQueues(input))
+	const queues =
+		input.existingQueues ??
+		(await listCloudflareQueues({ ...input, queueNames: [input.name] }))
 	const existing = queues.find((queue) => queue.queue_name === input.name)
 	if (existing) {
 		console.error(`Queue exists: ${existing.queue_name} (${existing.queue_id})`)
@@ -2423,7 +2425,10 @@ export async function ensureCloudflareQueue(input: {
 	} catch (error) {
 		let refreshed: Array<CloudflareQueue>
 		try {
-			refreshed = await listCloudflareQueues(input)
+			refreshed = await listCloudflareQueues({
+				...input,
+				queueNames: [input.name],
+			})
 		} catch {
 			throw error
 		}
@@ -2490,7 +2495,8 @@ export async function removeCloudflareQueueConsumers(input: {
 		return
 	}
 	const queue = (
-		input.existingQueues ?? (await listCloudflareQueues(input))
+		input.existingQueues ??
+		(await listCloudflareQueues({ ...input, queueNames: [input.name] }))
 	).find((candidate) => candidate.queue_name === input.name)
 	if (!queue) {
 		console.error(
@@ -2574,7 +2580,8 @@ export async function deleteCloudflareQueue(input: {
 		return
 	}
 	const queue = (
-		input.existingQueues ?? (await listCloudflareQueues(input))
+		input.existingQueues ??
+		(await listCloudflareQueues({ ...input, queueNames: [input.name] }))
 	).find((candidate) => candidate.queue_name === input.name)
 	if (!queue) {
 		console.error(`Queue already deleted: ${input.name}`)
