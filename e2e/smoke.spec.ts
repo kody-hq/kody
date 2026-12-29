@@ -166,15 +166,16 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(
 		page.getByRole('heading', { name: 'Free', exact: true }),
 	).toBeVisible()
+	// Test runs are a non-production runtime, which shows the Free pricing page.
+	await expect(
+		page.getByText('For individuals and most businesses.', { exact: true }),
+	).toBeVisible()
+	await expect(
+		page.getByText('Unlimited organizations and members.', { exact: true }),
+	).toBeVisible()
 	await expect(
 		page.getByRole('heading', { name: 'Pro', exact: true }),
-	).toBeVisible()
-	await expect(
-		page.getByText(
-			'Same factory. More room for jobs, workflows, and daily volume. Create organizations and invite team members.',
-			{ exact: true },
-		),
-	).toBeVisible()
+	).toHaveCount(0)
 	await expect(
 		page.getByRole('heading', { name: 'Standard', exact: true }),
 	).toHaveCount(0)
