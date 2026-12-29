@@ -161,7 +161,7 @@ export function UsageCreditControls({
 		<>
 			<AccountManagementPanel
 				title="Buy prepaid credits"
-				description="Add $5 to $500. Confirm a one-time payment in Stripe with a saved or new card. Changing cards turns off auto-refill."
+				description="Add $5 to $2,500. Confirm a one-time payment in Stripe with a saved or new card. Changing cards turns off auto-refill."
 			>
 				<form onSubmit={checkout}>
 					<Stack gap="xs">
@@ -227,7 +227,7 @@ export function UsageCreditControls({
 			</AccountManagementPanel>
 			<AccountManagementPanel
 				title="Auto-refill"
-				description="By default, a balance of $5 or less triggers a refill to $25, up to $100 per UTC month. Charges round up to the next cent. The last refill uses the remaining allowance and stops if less than $0.50 remains."
+				description="Auto-refill starts off. The suggested settings refill a balance of $25 or less to $500, up to $2,500 per UTC month. Charges round up to the next cent. The last refill uses the remaining maximum and stops if less than $0.50 remains."
 			>
 				<form onSubmit={save}>
 					<Stack gap="md">

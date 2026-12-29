@@ -82,7 +82,7 @@ function renderBalance(
 			title="Balance"
 			description={
 				usage
-					? 'Each UTC month includes $5 of tracked usage for this organization. Unused monthly credit expires. After that, usage draws from your prepaid balance and stops when it runs out. Safety caps still apply.'
+					? 'Each UTC month includes $5 in credits. Unused monthly credits expire. Usage costs 5 times tracked cost, including attributable Durable Object writes. When the allowance runs out, usage draws from prepaid credits and stops at zero. The monthly safety cap is $2,500 in credits. Contact us about Enterprise for a higher cap.'
 					: wallet.creditsEligible
 						? 'Your prepaid balance covers compute past the monthly include and Chat attachments.'
 						: 'Credits pay for usage past the Pro monthly include. This organization is not on Pro, so the balance is kept until it is.'

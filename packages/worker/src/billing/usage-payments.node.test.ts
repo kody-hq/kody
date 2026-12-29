@@ -119,7 +119,12 @@ function card() {
 	INSERT INTO credit_wallets(user_id,balance_micro_usd,auto_refill_enabled,auto_refill_payment_method_id,created_at,updated_at)
 	VALUES('org-a',5000000,1,'pm_one','now','now')`)
 }
-function optIn(version = '', settings = defaultUsageRefill) {
+const customRefill = {
+	thresholdCents: 500,
+	targetCents: 2500,
+	monthlyCapCents: 10000,
+}
+function optIn(version = '', settings = customRefill) {
 	return saveUsageRefill({ env, orgId, now, version, settings })
 }
 function sweep(date = now) {
@@ -209,6 +214,51 @@ test('ambiguous checkout reuses the same customer, request and key until confirm
 	expect(ledger()).toHaveLength(0)
 })
 
+test('suggested settings are disabled until authorized and keep deposits at face value', async () => {
+	card()
+	expect(await readUsageControls(env, orgId, now)).toMatchObject({
+		thresholdCents: 2_500,
+		targetCents: 50_000,
+		monthlyCapCents: 250_000,
+		enabled: false,
+	})
+	await optIn('', defaultUsageRefill)
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=25000000')
+	expect(await sweep()).toBe('charged')
+	expect(posts[0]?.form.get('amount')).toBe('47500')
+	expect(balance()).toBe(500_000_000)
+	for (let i = 0; i < 5; i++) {
+		sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=0')
+		expect(await sweep()).toBe('charged')
+	}
+	expect(posts.at(-1)?.form.get('amount')).toBe('2500')
+	expect((await readUsageControls(env, orgId, now)).refilledCents).toBe(250_000)
+	expect(await sweep()).toBe('skipped')
+})
+
+test('existing choices survive reads and partial refills stop at the USD card minimum', async () => {
+	card()
+	await expect(
+		optIn('', { ...defaultUsageRefill, monthlyCapCents: 250_001 }),
+	).rejects.toThrow('monthly maximum')
+	await expect(
+		optIn('', { ...defaultUsageRefill, monthlyCapCents: 49 }),
+	).rejects.toThrow('monthly maximum')
+	await expect(
+		optIn('', { ...defaultUsageRefill, targetCents: 2549 }),
+	).rejects.toThrow('target')
+	const settings = { ...customRefill, monthlyCapCents: 2050 }
+	await optIn('', settings)
+	expect(await readUsageControls(env, orgId, now)).toMatchObject({
+		...settings,
+		enabled: true,
+	})
+	expect(await sweep()).toBe('charged')
+	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=0')
+	expect(await sweep()).toBe('charged')
+	expect(posts[1]?.form.get('amount')).toBe('50')
+})
+
 test('concurrent refills require fresh consent, round up to target and cap partial charges by UTC month', async () => {
 	card()
 	expect(await sweep()).toBe('skipped')
@@ -228,7 +278,7 @@ test('concurrent refills require fresh consent, round up to target and cap parti
 	)
 	expect(posts[0]?.form.get('amount')).toBe('2001')
 	expect(balance()).toBe(25009999)
-	await optIn(version, { ...defaultUsageRefill, monthlyCapCents: 2101 })
+	await optIn(version, { ...customRefill, monthlyCapCents: 2101 })
 	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=5000000')
 	expect(await sweep()).toBe('charged')
 	expect(posts[1]?.form.get('amount')).toBe('100')
@@ -397,7 +447,7 @@ test('payment intent events resolve an ambiguous request and ignore a late failu
 
 test('automatic payment never collects legacy debt, charges another customer or exceeds the last chargeable cent', async () => {
 	card()
-	await optIn('', { ...defaultUsageRefill, monthlyCapCents: 2049 })
+	await optIn('', { ...customRefill, monthlyCapCents: 2049 })
 	sqlite.exec('UPDATE credit_wallets SET balance_micro_usd=-1')
 	expect(await sweep()).toBe('skipped')
 	sqlite.exec(

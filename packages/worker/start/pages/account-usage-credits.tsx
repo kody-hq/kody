@@ -826,7 +826,7 @@ export function AccountUsageCreditsSection(
 			<AccountManagementPanel
 				id={creditsSectionId}
 				title="Credits"
-				description="Each organization gets $5 of tracked usage per UTC month. Unused allowance expires. Add prepaid credits to keep going after the allowance runs out."
+				description="Each organization gets $5 in credits per UTC month. Unused allowance expires. Add prepaid credits to keep going after the allowance runs out."
 			>
 				{renderMessage()}
 				{renderLedgerLink('Buy prepaid credits or manage auto-refill')}

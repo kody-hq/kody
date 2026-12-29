@@ -1,9 +1,12 @@
-import { creditTopUpMaxCents } from './credits.ts'
+import {
+	creditTopUpMaxCents,
+	creditAutoRefillMaxMonthlyCapCents,
+} from './credits.ts'
 
 export const defaultUsageRefill = {
-	thresholdCents: 500,
-	targetCents: 2500,
-	monthlyCapCents: 10000,
+	thresholdCents: 2_500,
+	targetCents: 50_000,
+	monthlyCapCents: 250_000,
 }
 
 export type UsageRefill = typeof defaultUsageRefill
@@ -20,6 +23,7 @@ export type UsagePaymentControls = UsageRefill & {
 	refilledCents: number
 }
 
+// USD card minimum: https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
 export const minimumCardChargeCents = 50
 
 export function usageRefillError(settings: UsageRefill) {
@@ -35,8 +39,11 @@ export function usageRefillError(settings: UsageRefill) {
 		targetCents < thresholdCents + minimumCardChargeCents ||
 		targetCents > creditTopUpMaxCents
 	)
-		return 'Set a target at least $0.50 above the threshold, up to $500.'
-	if (monthlyCapCents < minimumCardChargeCents || monthlyCapCents > 200000)
-		return 'Set a monthly maximum from $0.50 to $2,000.'
+		return 'Set a target at least $0.50 above the threshold, up to $2,500.'
+	if (
+		monthlyCapCents < minimumCardChargeCents ||
+		monthlyCapCents > creditAutoRefillMaxMonthlyCapCents
+	)
+		return 'Set a monthly maximum from $0.50 to $2,500.'
 	return null
 }
