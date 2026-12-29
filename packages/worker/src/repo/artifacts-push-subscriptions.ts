@@ -3,6 +3,7 @@ import {
 	CloudflareApiError,
 	createCloudflareRestClient,
 } from '#mcp/cloudflare/cloudflare-rest-client.ts'
+import { resolveQueueIds } from '#mcp/cloudflare/queue-ids.ts'
 import { getArtifactsNamespace, hasArtifactsAccess } from './artifacts.ts'
 import { artifactsRepoEventsQueueName } from './artifacts-event-queue-names.ts'
 import { isSessionArtifactRepoName } from './artifacts-events.ts'
@@ -12,11 +13,6 @@ import {
 	upsertArtifactsPushSubscription,
 } from './artifacts-push-subscription-store.ts'
 import { getEntitySourceById } from './entity-sources.ts'
-
-type CloudflareQueueListItem = {
-	queue_id?: string
-	queue_name?: string
-}
 
 type CloudflareEventSubscription = {
 	id: string
@@ -70,48 +66,13 @@ async function resolveArtifactsRepoEventsQueueId(
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!accountId || !apiToken) return null
-	const client = createCloudflareRestClient(env)
-	let page = 1
-	let totalPages = 1
-	do {
-		const response = await client.rawRequest({
-			method: 'GET',
-			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
-			query: { page: String(page), per_page: '100' },
-		})
-		if (response.status >= 400) {
-			throw new CloudflareApiError(
-				`Failed to list Cloudflare Queues (${response.status}).`,
-				{ status: response.status },
-			)
-		}
-		const result = readCloudflareResult<Array<CloudflareQueueListItem>>(
-			response.body,
-		)
-		const queues = Array.isArray(result) ? result : []
-		const match = queues.find(
-			(queue) => queue.queue_name === artifactsRepoEventsQueueName,
-		)
-		if (match?.queue_id) {
-			cachedArtifactsRepoEventsQueueId = match.queue_id
-			return match.queue_id
-		}
-		const info =
-			response.body &&
-			typeof response.body === 'object' &&
-			!Array.isArray(response.body)
-				? (response.body as Record<string, unknown>)['result_info']
-				: null
-		totalPages =
-			info && typeof info === 'object' && !Array.isArray(info)
-				? Math.max(
-						1,
-						Number((info as Record<string, unknown>)['total_pages'] ?? 1),
-					)
-				: 1
-		page += 1
-	} while (page <= totalPages)
-	return null
+	const queueIds = await resolveQueueIds(
+		createCloudflareRestClient(env),
+		accountId,
+		[artifactsRepoEventsQueueName],
+	)
+	cachedArtifactsRepoEventsQueueId = queueIds.get(artifactsRepoEventsQueueName)
+	return cachedArtifactsRepoEventsQueueId ?? null
 }
 
 async function listEventSubscriptions(env: Env, accountId: string) {

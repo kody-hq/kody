@@ -139,6 +139,7 @@ import { stampFirstJob } from '#worker/identity/activation-stamps.ts'
 import {
 	isBudgetLimitError,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 } from '#worker/entitlements/errors.ts'
 import { orgBudgetForJobExecution } from '#worker/entitlements/budget-gate.ts'
@@ -1308,6 +1309,7 @@ export async function executeJobOnce(input: {
 				if (
 					!isEntitlementLimitError(error) &&
 					!isComputeOverageLimitError(error) &&
+					!isMonthlySafetyCapError(error) &&
 					!isBudgetLimitError(error) &&
 					!isAccountSuspendedError(error) &&
 					!(error instanceof JobOrgAccessError)

@@ -1,3 +1,4 @@
+import { assertWithinMonthlySafetyCaps } from '#worker/entitlements/monthly-safety-caps.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
@@ -156,6 +157,13 @@ export async function admitHostedExecuteCall(input: {
 		userId: input.ownerId,
 		email: input.email,
 		resource: 'execute_calls_per_minute',
+		now,
+	})
+	await assertWithinMonthlySafetyCaps({
+		db: input.env.APP_DB,
+		orgId: input.ownerId,
+		entitlement,
+		surface: 'execute_admission',
 		now,
 	})
 	const limitPerMinute = resolveEntitlementLimit(

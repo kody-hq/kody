@@ -152,6 +152,7 @@ export type PackageAppFailureKindForPrompt =
 	| 'package-entrypoint'
 	| 'realtime-connect'
 	| 'include-used-up'
+	| 'monthly-safety-cap'
 	| 'runtime-bundle-pending'
 	| 'credential-needs-missing'
 	| 'not-published'
@@ -174,6 +175,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		'package-entrypoint': 'Package app crashed',
 		'realtime-connect': 'Package realtime connection failed',
 		'include-used-up': 'Monthly include used up',
+		'monthly-safety-cap': 'Monthly safety cap reached',
 		'runtime-bundle-pending': 'Package app is still preparing',
 		'credential-needs-missing': 'Package app credential needs are missing',
 		'not-published': 'Package app not published yet',
@@ -186,6 +188,8 @@ export function buildPackageAppErrorAgentPrompt(input: {
 			'Kody could not establish the realtime session for this package app.',
 		'include-used-up':
 			'This month’s included Pro usage is used up and there are no credits left.',
+		'monthly-safety-cap':
+			'The organization reached a monthly safety cap; credits do not lift it.',
 		'runtime-bundle-pending':
 			'Published bundle not ready, often while npm dependencies install after publish.',
 		'credential-needs-missing':
@@ -212,6 +216,10 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		'include-used-up': [
 			'Explain how to add credits or wait for the UTC month reset.',
 			'Do not invent a bypass for the entitlement limit.',
+		],
+		'monthly-safety-cap': [
+			'Explain that the cap resets next UTC month and that support can raise it.',
+			'Do not invent a bypass for the safety cap.',
 		],
 		'runtime-bundle-pending': [
 			'Retry shortly while the post-publish runtime bundle rebuild finishes.',

@@ -207,3 +207,16 @@ test('a Cloudflare request with no response is a typed unavailable error', async
 	).toBe(false)
 	expect(isCloudflareApiUnavailableError(new Error('parser bug'))).toBe(false)
 })
+
+test('list query values are sent as repeated parameters', async () => {
+	let search = ''
+	await clientWithFetch(async (input) => {
+		search = new URL(String(input)).search
+		return Response.json({ success: true, result: [] })
+	}).rawRequest({
+		method: 'GET',
+		path: '/client/v4/accounts/account-1/queues',
+		query: { name: ['queue-a', 'queue-b'], per_page: '100' },
+	})
+	expect(search).toBe('?name=queue-a&name=queue-b&per_page=100')
+})

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
 	BudgetLimitError,
 	ComputeOverageLimitError,
+	MonthlySafetyCapError,
 	isBudgetLimitError,
 	isComputeOverageLimitError,
 } from '#worker/entitlements/errors.ts'
@@ -382,6 +383,23 @@ test('a denial below the configured threshold does not trip', async () => {
 	vi.spyOn(console, 'info').mockImplementation(() => {})
 	t.check.mockRejectedValue(computeDenial(600))
 	await t.gate({ now: start + asyncCheckIntervalMs })
+	await t.flush()
+	expect(t.store.size).toBe(1)
+})
+
+test('a monthly safety cap denial trips whatever the configured threshold', async () => {
+	const t = setup({ limitPercent: '150' })
+	vi.spyOn(console, 'info').mockImplementation(() => {})
+	t.check.mockRejectedValue(
+		new MonthlySafetyCapError({
+			meter: 'executes',
+			current: 100,
+			cap: 100,
+			month: '2026-12',
+			resetAt: '2027-01-01T00:00:00.000Z',
+		}),
+	)
+	await t.gate({ now: start })
 	await t.flush()
 	expect(t.store.size).toBe(1)
 })

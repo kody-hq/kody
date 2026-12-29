@@ -13,6 +13,10 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from '../chat.tsx'
+import { ChatLinkDrafts, useChatLeaveGuard } from './chat-link.tsx'
+import { ChatDrafts } from './drafts.ts'
+import { messageText } from './mentions.tsx'
+import { PreviewCard } from './link-card.tsx'
 import { useSameEntries } from './shared.tsx'
 import {
 	chatChangeFields,
@@ -127,7 +131,8 @@ function room(
 
 // The server's view of the room. Every read and frame serializes it again,
 // so the page receives new objects each time, as it does from the network.
-async function openRoom(settleMs = 20) {
+async function openRoom(settleMs = 20, link?: string) {
+	const drafts = new ChatDrafts()
 	const server: ChatSnapshot = {
 		room: room(),
 		// The viewer arrives apart from their entry in the roster.
@@ -136,6 +141,7 @@ async function openRoom(settleMs = 20) {
 		events: [
 			{
 				...message(1, sam),
+				...(link && { text: link }),
 				reactions: [{ emoji: '👍', by: [mira.id, sam.id] }],
 			},
 			{
@@ -202,6 +208,7 @@ async function openRoom(settleMs = 20) {
 	await act(async () => {
 		root.render(
 			<ChatPage
+				keptDrafts={drafts}
 				canCreate
 				canDirect
 				orgSlug="studio"
@@ -220,6 +227,7 @@ async function openRoom(settleMs = 20) {
 	expect(rows()).toHaveLength(3)
 	return {
 		server,
+		drafts,
 		close,
 		// Element ids come from a counter that differs between two pages.
 		html: (nodes: Array<Element> = [container]) =>
@@ -477,4 +485,145 @@ test('a lookup with the same entries is kept, and any other lookup is passed on 
 		expect([...lookup].toSorted()).toStrictEqual([...next].toSorted())
 		previous = lookup
 	}
+})
+
+test('desktop chat keeps local links in the current window', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+	const container = document.createElement('div')
+	const root = createRoot(container)
+	onTestFinished(() => {
+		act(() => root.unmount())
+		vi.unstubAllGlobals()
+	})
+	const file = window.location.origin + '/@team/-/files?file=123#details'
+	const external = 'https://example.org/docs'
+	const page = window.location.origin + '/docs'
+	const drafts = new ChatDrafts()
+	function Work({ active }: { active: boolean }) {
+		useChatLeaveGuard(active)
+		return null
+	}
+	async function targets(recording = false, editing = false) {
+		await act(async () =>
+			root.render(
+				<ChatLinkDrafts value={drafts}>
+					<Work active={recording} />
+					<Work active={editing} />
+					{messageText(file + ' ' + external)}
+					<PreviewCard href={page} target={{ kind: 'web', url: page }} />
+				</ChatLinkDrafts>,
+			),
+		)
+		return Array.from(container.querySelectorAll('a'), (a) => [
+			a.href,
+			a.target,
+		])
+	}
+	expect(await targets()).toEqual([
+		[file, '_blank'],
+		[external, '_blank'],
+		[page, '_blank'],
+	])
+	vi.stubGlobal('kodyDesktop', {
+		version: 1,
+		navigation: { initialState: { browserSections: ['docs'] } },
+	})
+	expect(await targets(true, true)).toEqual([
+		[file, '_self'],
+		[external, '_blank'],
+		[page, '_blank'],
+	])
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const click = () =>
+		container
+			.querySelector('a')!
+			.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true }),
+			)
+	expect(click()).toBe(false)
+	await targets(false, true)
+	expect(click()).toBe(false)
+	await targets(true, false)
+	expect(click()).toBe(false)
+	await targets()
+	expect(drafts.hasUnsentWork()).toBe(false)
+	expect(confirm).toHaveBeenCalledTimes(3)
+})
+
+test('a message jump skips the leave prompt only within the current chat document', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+	vi.stubGlobal('kodyDesktop', { version: 1 })
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const container = document.createElement('div')
+	const root = createRoot(container)
+	const original = window.location.href
+	onTestFinished(() => {
+		act(() => root.unmount())
+		window.history.replaceState(null, '', original)
+		vi.unstubAllGlobals()
+	})
+	const chat = window.location.origin + '/@studio/-/chat?room=1'
+	window.history.replaceState(null, '', chat + '#chat-message-1')
+	const drafts = new ChatDrafts()
+	const finish = drafts.trackChange()
+	await act(async () =>
+		root.render(
+			<ChatLinkDrafts value={drafts}>
+				{messageText(
+					[chat + '#chat-message-2', chat + '2#chat-message-2', chat].join(' '),
+				)}
+			</ChatLinkDrafts>,
+		),
+	)
+	// Observe React's decision before suppressing the browser's default action.
+	const prevented: Array<boolean> = []
+	container.addEventListener('click', (event) => {
+		prevented.push(event.defaultPrevented)
+		event.preventDefault()
+	})
+	for (const link of container.querySelectorAll('a')) link.click()
+	expect(prevented).toEqual([false, true, true])
+	expect(confirm).toHaveBeenCalledTimes(2)
+	finish()
+})
+
+test('canceling a desktop file link preserves thread drafts and retry identity', async () => {
+	vi.stubGlobal('kodyDesktop', { version: 1 })
+	const confirm = vi.fn(() => false)
+	vi.stubGlobal('confirm', confirm)
+	const { drafts, server, row } = await openRoom(
+		20,
+		window.location.origin + '/@studio/-/files?file=123',
+	)
+	const link = row(1).querySelector('a[target="_self"]')!
+	const click = () => {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		link.dispatchEvent(event)
+		return event.defaultPrevented
+	}
+	drafts.save(server, 2, {
+		text: 'Unsent',
+		files: [],
+		bindings: new Map(),
+		question: null,
+		reply: null,
+		retry: { clientId: null, offsets: new Map() },
+	})
+	expect(click()).toBe(true)
+	expect(drafts.read(server, 2)?.text).toBe('Unsent')
+	const box = drafts.outbox(server)
+	drafts.save(server, 2, { ...drafts.read(server, 2)!, text: '' })
+	expect(drafts.hasUnsentWork()).toBe(false)
+	box.items.set('original', {
+		id: 'original',
+		at: 1,
+		text: 'Retry',
+		error: 'Offline',
+	})
+	expect(click()).toBe(true)
+	expect(drafts.outbox(server)).toBe(box)
+	expect(box.items.get('original')?.id).toBe('original')
+	expect(confirm).toHaveBeenCalledTimes(2)
 })
