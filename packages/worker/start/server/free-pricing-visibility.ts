@@ -9,7 +9,7 @@ import { getStartRequestEnv } from './request-env.ts'
  * it now. Flip `freePricingPageReleased` to true in the same release that
  * turns on the free plan.
  */
-export const freePricingPageReleased = false
+const freePricingPageReleased = false
 
 export const loadFreePricingVisibility = createServerFn({
 	method: 'GET',
