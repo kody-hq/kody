@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
 	formatCentsForInput,
@@ -9,6 +9,7 @@ import { formatCents, validateCreditTopUpCents } from '#universal/credits.ts'
 import {
 	usageRefillError,
 	type UsagePaymentControls,
+	type UsageRefill,
 } from '#universal/usage-refill.ts'
 import {
 	descriptionCss,
@@ -68,8 +69,12 @@ export function UsageCreditControls({
 	const client = useQueryClient()
 	const capture = useSubmitterScope()
 	const [busy, setBusy] = useState(false)
+	// Reuse the reserved status rows so validation cannot move the controls.
+	const purchaseStatusId = useId()
+	const refillStatusId = useId()
 	const [error, setError] = useState<{
 		action: Action['action']
+		field?: 'purchase' | keyof UsageRefill
 		message: string
 	} | null>(null)
 	const [enabled, setEnabled] = useState(controls.enabled)
@@ -118,7 +123,7 @@ export function UsageCreditControls({
 				readAmount(new FormData(event.currentTarget), 'purchase'),
 		)
 		if (!amount.ok) {
-			setError({ action: 'checkout', message: amount.error })
+			setError({ action: 'checkout', field: 'purchase', message: amount.error })
 			return
 		}
 		void send({
@@ -139,9 +144,9 @@ export function UsageCreditControls({
 					monthlyCapCents: readAmount(form, 'monthlyCapCents'),
 				}
 			: null
-		const message = settings && usageRefillError(settings)
-		if (message) {
-			setError({ action: 'refill', message })
+		const validation = settings && usageRefillError(settings)
+		if (validation) {
+			setError({ action: 'refill', ...validation })
 			return
 		}
 		void send({
@@ -181,6 +186,10 @@ export function UsageCreditControls({
 							<Field label="Amount ($)" css={{ width: '9em' }}>
 								<Input
 									name="purchase"
+									aria-invalid={error?.field === 'purchase' || undefined}
+									aria-describedby={
+										error?.field === 'purchase' ? purchaseStatusId : undefined
+									}
 									inputMode="decimal"
 									defaultValue={formatCentsForInput(checkoutCents ?? 2500)}
 									readOnly={checkoutCents !== null}
@@ -209,6 +218,7 @@ export function UsageCreditControls({
 							) : null}
 						</div>
 						<p
+							id={error?.field === 'purchase' ? purchaseStatusId : undefined}
 							role="status"
 							css={[
 								descriptionCss,
@@ -248,6 +258,10 @@ export function UsageCreditControls({
 								<Field key={name} label={label}>
 									<Input
 										name={name}
+										aria-invalid={error?.field === name || undefined}
+										aria-describedby={
+											error?.field === name ? refillStatusId : undefined
+										}
 										onInput={() => {
 											if (refillError) setError(null)
 										}}
@@ -287,6 +301,11 @@ export function UsageCreditControls({
 							</span>
 						</Inline>
 						<p
+							id={
+								error?.action === 'refill' && error.field
+									? refillStatusId
+									: undefined
+							}
 							role="status"
 							css={[
 								descriptionCss,

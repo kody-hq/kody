@@ -95,7 +95,7 @@ export async function saveUsageRefill(input: {
 	const next = crypto.randomUUID()
 	if (settings) {
 		const error = usageRefillError(settings)
-		if (error) throw new Error(error)
+		if (error) throw new Error(error.message)
 		if (!isBillingConfigured(env)) throw new Error('Billing is unavailable.')
 	}
 	const result = await env.APP_DB.prepare(
