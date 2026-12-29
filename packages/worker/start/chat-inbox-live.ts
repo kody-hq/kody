@@ -128,10 +128,13 @@ function reconcilePreview(
 			(room.inboxRevision === undefined ||
 				room.inboxRevision >= previous.inboxRevision)) ||
 		room.orgSlug !== previous.orgSlug ||
-		room.canWrite !== previous.canWrite ||
-		room.canManage !== previous.canManage ||
-		room.canDelete !== previous.canDelete ||
-		room.actions.join() !== previous.actions.join()
+		// A versioned glance confirms read access even when write permissions
+		// changed. A skipped glance cannot confirm that after a grant change.
+		(room.previewIncomplete &&
+			(room.canWrite !== previous.canWrite ||
+				room.canManage !== previous.canManage ||
+				room.canDelete !== previous.canDelete ||
+				room.actions.join() !== previous.actions.join()))
 	)
 		return room
 	// The list owns membership and room details. Only reuse the newer glance.
@@ -148,7 +151,11 @@ function reconcilePreview(
 	}
 }
 
-export function inboxSource(client: QueryClient, person: string | null) {
+export function inboxSource(
+	client: QueryClient,
+	person: string | null,
+	follow = followInbox,
+) {
 	const key = chatInboxQuery(person, {}).queryKey
 	const hash = hashKey(key)
 	return collectionOptions<Row>({
@@ -172,12 +179,15 @@ export function inboxSource(client: QueryClient, person: string | null) {
 					for (const incoming of rooms) {
 						const previous = current.get(incoming.id)
 						if (previous === incoming) continue
-						if (
-							!snapshot &&
-							incoming.inboxRevision !== undefined &&
-							(previous?.inboxRevision ?? -1) > incoming.inboxRevision
-						)
-							continue
+						// Watchers can outlive a listing. Only a full list can add rooms.
+						if (!snapshot) {
+							if (!previous || previous.orgSlug !== incoming.orgSlug) continue
+							if (
+								incoming.inboxRevision !== undefined &&
+								(previous.inboxRevision ?? -1) > incoming.inboxRevision
+							)
+								continue
+						}
 						const room = snapshot
 							? reconcilePreview(incoming, previous)
 							: incoming
@@ -206,7 +216,7 @@ export function inboxSource(client: QueryClient, person: string | null) {
 						return
 					const data = state?.status === 'success' ? state.data : undefined
 					if (person && data?.enabled && !stop)
-						stop = followInbox(client, person, publish)
+						stop = follow(client, person, publish)
 					if (!data?.enabled) {
 						stop?.()
 						stop = undefined

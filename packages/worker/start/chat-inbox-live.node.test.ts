@@ -30,8 +30,14 @@ const current = {
 function setup() {
 	const client = new QueryClient()
 	const db = new DbClient()
-	const key = chatInboxQuery(null, {}).queryKey
-	const collection = db.collection(inboxSource(client, null))
+	let apply: (rooms: Array<ChatInboxRoom>) => void
+	const key = chatInboxQuery('alex', {}).queryKey
+	const collection = db.collection(
+		inboxSource(client, 'alex', (_client, _person, receive) => {
+			apply = receive
+			return () => {}
+		}),
+	)
 	collection.startSyncImmediate()
 	onTestFinished(async () => {
 		await db.cleanup()
@@ -56,6 +62,7 @@ function setup() {
 	return {
 		publish,
 		fail,
+		change: (item: ChatInboxRoom) => apply([item]),
 		read: () => collection.get(room.id)?.room,
 		remove: () => client.removeQueries({ queryKey: key }),
 	}
@@ -94,4 +101,21 @@ test('a transient refresh failure retains rows but cannot restore denied data', 
 	publish(current)
 	await fail(notFound())
 	expect(read()).toBeUndefined()
+})
+
+test('a delayed listing updates grants independently of the live preview', () => {
+	const { publish, change, read } = setup()
+	const newer = { ...current, inboxRevision: 3, unreadCount: 5 }
+	change(newer)
+	publish({ ...room, canWrite: false, inboxRevision: 1, unreadCount: 0 })
+	expect(read()).toMatchObject({ ...newer, canWrite: false })
+})
+
+test('a delayed change cannot reinsert a room removed from the list', () => {
+	const { publish, change, read } = setup()
+	publish()
+	change({ ...current, inboxRevision: 3 })
+	expect(read()).toBeUndefined()
+	publish(current)
+	expect(read()).toMatchObject(current)
 })
