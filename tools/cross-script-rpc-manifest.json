@@ -1945,6 +1945,7 @@
 			],
 			"connected": ["(): boolean"],
 			"fetch": ["(request: Request): Promise<Response>"],
+			"inboxChanged": ["(): void"],
 			"notify": [
 				"(alert: Alert): void /* resolves: packages/worker/src/push/desktop-alerts.ts:Alert */"
 			],

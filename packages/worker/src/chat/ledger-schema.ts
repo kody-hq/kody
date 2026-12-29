@@ -16,6 +16,10 @@ export function initializeChatLedger(sql: SqlStorage) {
 			singleton INTEGER PRIMARY KEY CHECK (singleton=1),
 			org_id TEXT NOT NULL, room_id TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, deleted_by TEXT
 		);
+		CREATE TABLE IF NOT EXISTS inbox_watchers (
+			person TEXT PRIMARY KEY, expires INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS inbox_watcher_expiry ON inbox_watchers(expires);
 		CREATE TABLE IF NOT EXISTS participants (
 			id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor TEXT NOT NULL,
 			state TEXT NOT NULL, online_until INTEGER NOT NULL DEFAULT 0

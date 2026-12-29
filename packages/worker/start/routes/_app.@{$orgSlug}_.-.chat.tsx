@@ -9,6 +9,7 @@ import {
 import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { useReturnToList } from '../pages/record-navigation.tsx'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
@@ -105,6 +106,7 @@ function EnabledChat({
 	const { actorKey, pageQueryInput, queryClient } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
+	const returnToList = useReturnToList()
 	const { left } = Route.useSearch()
 	const orderKey = roomOrderKey(actorKey, orgSlug)
 	const key = actorKey
@@ -212,7 +214,7 @@ function EnabledChat({
 			selectRoom={(room, leftRoom) =>
 				// The phone app has one list, over every workspace.
 				!room && isInMobileApp()
-					? void navigate({ to: '/account/chat' })
+					? void returnToList('/account/chat')
 					: void navigate({
 							search: { room, left: leftRoom },
 							resetScroll: false,

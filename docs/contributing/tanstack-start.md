@@ -57,6 +57,23 @@ verification. Server functions independently enforce access. Presentation-only
 Credentials, Jobs, and Values filters reuse the committed page authorization.
 Known static public pages skip that verification request.
 
+Chat uses TanStack DB collections for the room transcript, participant roster
+and inbox. Room sockets deliver events and presence. ChatSession fills gaps
+before the collection publishes a new message window. The inbox and badge share
+one collection per account. The person's notification Durable Object sends a
+content-free refresh signal over a separate WebSocket. The browser coalesces
+signals and reads the authorized inbox through Query. Room preview reads renew a
+90-second watch. Reads on reconnect and periodic reconciliation cover missed
+signals and changes outside the preview window.
+
+In the phone app, the Chats tab keeps the signed-in person's inbox query active
+for unread badges. Returning to Chats can reuse that successful result for one
+badge polling interval (30 seconds). After five seconds, mounting the page
+refreshes it in the background. This can show recently revoked room previews
+until the refresh completes. An invalidated, failed or inactive private inbox
+still waits for a new read. The public opt-in screen has no private rows and can
+resume without a badge subscription.
+
 The app disables Query's default focus and reconnect refetches. Its
 [`activation handler`](../../packages/worker/start/refresh-on-activation.ts)
 checks identity before refreshing private data. Query options declare

@@ -19,6 +19,7 @@ import { Route as AuthDotmdRouteImport } from './routes/auth[.]md'
 import { Route as BelieveRouteImport } from './routes/believe'
 import { Route as BrandGuideRouteImport } from './routes/brand-guide'
 import { Route as CaseStudiesRouteImport } from './routes/case-studies'
+import { Route as ChatInboxStreamRouteImport } from './routes/chat-inbox-stream'
 import { Route as CommunityRouteImport } from './routes/community'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as DesktopAlertsRouteImport } from './routes/desktop-alerts'
@@ -399,6 +400,11 @@ const BrandGuideRoute = BrandGuideRouteImport.update({
 const CaseStudiesRoute = CaseStudiesRouteImport.update({
   id: '/case-studies',
   path: '/case-studies',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatInboxStreamRoute = ChatInboxStreamRouteImport.update({
+  id: '/chat-inbox-stream',
+  path: '/chat-inbox-stream',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CommunityRoute = CommunityRouteImport.update({
@@ -2251,6 +2257,7 @@ export interface FileRoutesByFullPath {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -2594,6 +2601,7 @@ export interface FileRoutesByTo {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -2938,6 +2946,7 @@ export interface FileRoutesById {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -3283,6 +3292,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -3626,6 +3636,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -3969,6 +3980,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -4314,6 +4326,7 @@ export interface RootRouteChildren {
   BelieveRoute: typeof BelieveRoute
   BrandGuideRoute: typeof BrandGuideRoute
   CaseStudiesRoute: typeof CaseStudiesRoute
+  ChatInboxStreamRoute: typeof ChatInboxStreamRoute
   CommunityRoute: typeof CommunityRoute
   ContactRoute: typeof ContactRoute
   DesktopAlertsRoute: typeof DesktopAlertsRoute
@@ -4540,6 +4553,13 @@ declare module '@tanstack/react-router' {
       path: '/case-studies'
       fullPath: '/case-studies'
       preLoaderRoute: typeof CaseStudiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat-inbox-stream': {
+      id: '/chat-inbox-stream'
+      path: '/chat-inbox-stream'
+      fullPath: '/chat-inbox-stream'
+      preLoaderRoute: typeof ChatInboxStreamRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/community': {
@@ -7358,6 +7378,7 @@ const rootRouteChildren: RootRouteChildren = {
   BelieveRoute: BelieveRoute,
   BrandGuideRoute: BrandGuideRoute,
   CaseStudiesRoute: CaseStudiesRoute,
+  ChatInboxStreamRoute: ChatInboxStreamRoute,
   CommunityRoute: CommunityRoute,
   ContactRoute: ContactRoute,
   DesktopAlertsRoute: DesktopAlertsRoute,

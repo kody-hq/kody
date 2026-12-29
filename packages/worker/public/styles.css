@@ -696,7 +696,8 @@ html.is-settled {
 }
 
 @media (pointer: coarse) {
-	:root:has([data-workspace-panel]) {
+	:root:has([data-workspace-panel]),
+	:root[data-kody-app] {
 		--control-font-size: 1rem;
 		--control-min-height: 44px;
 	}
@@ -737,7 +738,7 @@ html.is-settled {
 	transition: opacity 200ms ease;
 }
 
-[data-route-pending] #main {
+[data-route-pending]:not([data-kody-app]) #main {
 	opacity: 0.6;
 }
 
@@ -839,6 +840,16 @@ body {
 	overscroll-behavior: none;
 	-webkit-tap-highlight-color: transparent;
 	-webkit-text-size-adjust: 100%;
+}
+:root[data-kody-app] [data-navigation-progress] {
+	top: var(--desktop-toolbar-height);
+}
+/* Keep pinch zoom, skip double-tap delays on controls. */
+:root[data-kody-app] :is(a[href], button, [role='button'], summary) {
+	touch-action: manipulation;
+}
+:root[data-kody-app] [data-app-tabs] a:active {
+	background: color-mix(in srgb, var(--color-border) 30%, var(--color-surface));
 }
 :root[data-kody-app] body {
 	box-sizing: border-box;

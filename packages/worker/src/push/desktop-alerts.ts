@@ -45,12 +45,19 @@ export class DesktopAlerts extends DurableObject<Env> {
 	override async fetch(request: Request) {
 		if (request.headers.get('Upgrade') !== 'websocket')
 			return new Response(null, { status: 400 })
+		if (new URL(request.url).pathname === '/inbox') {
+			if (this.ctx.getWebSockets('inbox').length >= 16)
+				return new Response(null, { status: 429 })
+			const pair = new WebSocketPair()
+			this.ctx.acceptWebSocket(pair[1], ['inbox'])
+			return new Response(null, { status: 101, webSocket: pair[0] })
+		}
 		const device = request.headers.get('X-Alert-Device')
 		if (!device) return new Response(null, { status: 403 })
 		const hash = await sha256Hex(device)
 		if (!this.ctx.storage.kv.get<Array<string>>('devices')?.includes(hash))
 			return new Response(null, { status: 403 })
-		const sockets = this.ctx.getWebSockets()
+		const sockets = this.devices()
 		if (sockets.length >= 16) return new Response(null, { status: 429 })
 		const pair = new WebSocketPair()
 		this.ctx.acceptWebSocket(pair[1], [hash])
@@ -62,7 +69,25 @@ export class DesktopAlerts extends DurableObject<Env> {
 		})
 	}
 
+	// Old installations have only their device hash as a tag. Inbox listeners
+	// must never count as Macs or compete for a notification receipt.
+	private devices() {
+		return this.ctx
+			.getWebSockets()
+			.filter((socket) => !this.ctx.getTags(socket).includes('inbox'))
+	}
+
+	inboxChanged() {
+		for (const socket of this.ctx.getWebSockets('inbox')) {
+			if (socket.readyState === WebSocket.OPEN) socket.send('refresh')
+		}
+	}
+
 	override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+		if (this.ctx.getTags(socket).includes('inbox')) {
+			socket.close(1008, 'Read only')
+			return
+		}
 		if (data === 'focus' || data === 'blur') {
 			socket.serializeAttachment({ focused: data === 'focus', at: Date.now() })
 			return
@@ -83,9 +108,7 @@ export class DesktopAlerts extends DurableObject<Env> {
 	}
 
 	connected() {
-		return this.ctx
-			.getWebSockets()
-			.some((socket) => socket.readyState === WebSocket.OPEN)
+		return this.devices().some((socket) => socket.readyState === WebSocket.OPEN)
 	}
 
 	claim(id: string) {
@@ -102,8 +125,7 @@ export class DesktopAlerts extends DurableObject<Env> {
 		this.ctx.waitUntil(this.offer(alert, true))
 	}
 	async offer(alert: Alert, allowIdle: boolean): Promise<Receipt> {
-		const candidates = this.ctx
-			.getWebSockets()
+		const candidates = this.devices()
 			.filter((socket) => socket.readyState === WebSocket.OPEN)
 			.map((socket) => ({
 				socket,

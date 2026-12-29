@@ -8,6 +8,8 @@ import { QueryClient } from '@tanstack/react-query'
 import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
 import { RouteErrorPage } from './components/route-error-page.tsx'
 import { captureClientException } from '#client/sentry-client.ts'
+import { observeMobileHistory } from './mobile-navigation.ts'
+import { isInMobileApp } from './mobile-shell.ts'
 import { installNavigationMotion } from './navigation-motion.ts'
 import { readDocumentActor } from './document-actor.ts'
 import { shouldDehydrateAppQuery } from './query-dehydration.ts'
@@ -31,6 +33,10 @@ export function getRouter() {
 		},
 	})
 	if (typeof document !== 'undefined') readDocumentActor()
+	const bindMobileHistory =
+		typeof document !== 'undefined' && isInMobileApp()
+			? observeMobileHistory()
+			: undefined
 	const router = createRouter({
 		ssr: { nonce },
 		routeTree,
@@ -49,9 +55,8 @@ export function getRouter() {
 		stringifySearch: stringifyRouterSearch,
 		defaultErrorComponent: RouteErrorPage,
 		defaultPendingComponent: LoadingIndicator,
-		// A page already on screen is never swapped for the loader while the
-		// next one loads. The loader stays as the fallback where nothing has
-		// rendered yet.
+		// Keep the mounted page during ordinary navigation. A completed system
+		// swipe already revealed the destination, see observeMobileHistory.
 		defaultPendingMs: Infinity,
 		defaultOnCatch: captureClientException,
 		defaultViewTransition: false,
@@ -86,6 +91,7 @@ export function getRouter() {
 				},
 			})
 		}
+		bindMobileHistory?.(router)
 		installNavigationMotion(router, {
 			markSpaNavigation: () =>
 				document.documentElement.setAttribute('data-spa-nav', ''),
