@@ -86,6 +86,9 @@ export function meterNamedWrites(
 
 // Session names are opaque. Hold setup writes until the session validates
 // its owner, never using a session id or the connecting org as the owner.
+// Eviction before the first bind loses that instance's setup count. Applied
+// migrations won't run again, so their one-time writes stay unattributed.
+// Persisting an unbound counter would add a storage write to every setup.
 export function meterSessionWrites(
 	ctx: DurableObjectState,
 	env: Env,
