@@ -591,6 +591,8 @@ const routeDocumentHeads = {
 		),
 		description: publicOgPages['internal-tools'].ogDescription,
 	},
+	partners: publicPageHead('partners', 'Become a Kody Partner'),
+	adminPartners: titleOnly('Kody Partners'),
 	pricing: publicPageHead('pricing', 'Pricing'),
 	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
 	faq: publicPageHead('faq', 'FAQ'),
@@ -626,6 +628,14 @@ const routeDocumentHeads = {
 			return titleOnly(`You're invited to ${name}`)
 		}
 		return titleOnly('Invite link')
+	},
+	orgDirectInvite: ({ loaderData }) => {
+		const invite = loaderData?.orgDirectInvite
+		if (invite?.ok) {
+			const name = invite.org.displayName?.trim() || invite.org.slug
+			return titleOnly(`You're invited to ${name}`)
+		}
+		return titleOnly('Invite')
 	},
 	verify: titleOnly('Two-factor authentication'),
 	connectOauth: ({ loaderData }) => {

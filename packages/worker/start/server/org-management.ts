@@ -779,3 +779,29 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 		if (orgSectionDenial(input.binding, 'apps')) throw notFound()
 		return loadOrgAppsData(input)
 	})
+
+export const loadOrgDirectInvite = createServerFn({ method: 'GET' })
+	.validator(z.object({ token: z.string().min(1) }))
+	.handler(async ({ data }) => {
+		const [
+			{ env },
+			{ getEnv },
+			{ getRequest, setResponseHeader },
+			{ loadDirectInvitePageData },
+			{ setAuthSessionSecret },
+		] = await Promise.all([
+			import('cloudflare:workers'),
+			import('../../src/app/env.ts'),
+			import('@tanstack/react-start/server'),
+			import('../../src/app/handlers/org-direct-invite.ts'),
+			import('../../src/app/auth-session.ts'),
+		])
+		const bindings = getEnv(env)
+		setAuthSessionSecret(bindings.COOKIE_SECRET)
+		setResponseHeader('Cache-Control', 'no-store')
+		return loadDirectInvitePageData({
+			env: bindings,
+			request: getRequest(),
+			token: data.token,
+		})
+	})

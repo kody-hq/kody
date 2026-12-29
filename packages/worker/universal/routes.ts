@@ -392,6 +392,10 @@ export const routes = {
 		href: (params: { token: string | number }) =>
 			`/join/${segment(params.token)}`,
 	},
+	orgDirectInvite: {
+		href: (params: { token: string | number }) =>
+			`/invites/${segment(params.token)}`,
+	},
 	orgTeams: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/teams`,
@@ -583,6 +587,8 @@ export const routes = {
 		href: (params: { audience: string | number }) =>
 			`/for/${segment(params.audience)}`,
 	},
+	partners: { href: () => '/partners' },
+	adminPartners: { href: () => '/admin/partners' },
 	pricing: { href: () => '/pricing' },
 	faq: { href: () => '/faq' },
 	caseStudies: { href: () => '/case-studies' },

@@ -498,7 +498,8 @@ function orgTransferSqlStagingPrefix(objects: Array<StorageSqlSchemaObject>) {
 
 class StorageRunnerBase extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
-		super(meterNamedWrites(ctx, env, 'StorageRunner'), env)
+		super(ctx, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'StorageRunner')
 	}
 
 	#withAdmission<T>(operation: () => Promise<T>, actor?: WriteAttribution) {

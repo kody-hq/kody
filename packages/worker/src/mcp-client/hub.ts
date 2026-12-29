@@ -287,8 +287,9 @@ class McpClientHubBase extends DurableObject<Env> {
 	private readonly serverOperationLocks = new Map<string, Promise<void>>()
 
 	constructor(original: DurableObjectState, env: Env) {
-		const state = meterNamedWrites(original, env, 'McpClientHub')
-		super(state, env)
+		super(original, env)
+		const state = meterNamedWrites(this.ctx, env, 'McpClientHub')
+		this.ctx = state
 		this.oauthStorage = createSealedMcpOAuthStorage({
 			storage: state.storage,
 			env,
