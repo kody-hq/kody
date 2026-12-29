@@ -13,6 +13,7 @@ import type {
 	OrgMembersLoaderData,
 } from '#universal/loader-data.ts'
 import { orgRoleLabel } from '#universal/org-pages.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
@@ -24,6 +25,8 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorizeGrantTarget,
+	inviteAcceptPrompt,
+	inviteAcceptUrl,
 	requirePresetOrPermissions,
 	resolveAuthorizedGrantPermissions,
 } from '#mcp/capabilities/access/shared.ts'
@@ -100,10 +103,6 @@ function generateInviteToken() {
 	const bytes = new Uint8Array(32)
 	crypto.getRandomValues(bytes)
 	return toHex(bytes)
-}
-
-function inviteAcceptPrompt(input: { orgSlug: string; token: string }) {
-	return `You are invited to the ${input.orgSlug} organization. Call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
 }
 
 function toMemberView(
@@ -635,6 +634,7 @@ export async function inviteOrganizationMember({
 	const { sent: emailSent } = await sendOrgInviteEmail({
 		env,
 		requestUrl: request.url,
+		token,
 		inviteeEmail,
 		inviteeUsername,
 		orgName: access.org.displayName || access.org.slug,
@@ -642,6 +642,9 @@ export async function inviteOrganizationMember({
 		teamNames: settings.teamNames,
 		expiresAt: created.expiresAt,
 	})
+	const acceptUrl =
+		inviteAcceptUrl(new URL(request.url).origin, token) ??
+		routes.orgDirectInvite.href({ token })
 	return operationResult({
 		ok: true as const,
 		emailSent,
@@ -649,9 +652,11 @@ export async function inviteOrganizationMember({
 			id: created.id,
 			expiresAt: created.expiresAt,
 			token,
+			acceptUrl,
 			prompt: inviteAcceptPrompt({
 				orgSlug: access.org.slug,
 				token,
+				url: acceptUrl,
 			}),
 		},
 	})
