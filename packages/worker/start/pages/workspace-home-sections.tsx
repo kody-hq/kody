@@ -41,7 +41,7 @@ const billingQuery = createPageQuery(
 	loadOrgOverviewBilling,
 	overviewPolicy,
 )
-const runLocationsQuery = createPageQuery(
+export const runLocationsQuery = createPageQuery(
 	'loadOrgOverviewRunLocations',
 	loadOrgOverviewRunLocations,
 	overviewPolicy,
@@ -189,11 +189,9 @@ export function HomeOverview({ slug, actorKey }: HomeSectionProps) {
 						placeholder={null}
 						loadWhenVisible
 					>
-						{(locations) =>
-							locations ? (
-								<WorkspaceRunLocations locations={locations} orgSlug={slug} />
-							) : null
-						}
+						{(locations) => (
+							<WorkspaceRunLocations locations={locations} orgSlug={slug} />
+						)}
 					</PageSection>
 				) : null
 			}

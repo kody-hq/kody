@@ -6,6 +6,7 @@ import {
 	HomeRepositories,
 	HomeOverview,
 	homeOverviewQuery,
+	runLocationsQuery,
 } from './workspace-home-sections.tsx'
 import { LibraryUnavailable } from './workspace-library.tsx'
 
@@ -73,13 +74,17 @@ test('Home mounts upcoming jobs before the overview read succeeds', async () => 
 	expect(html).toContain('href="/@acme/-/jobs"')
 })
 
-test('Home discloses partial history even with no runs to chart', async () => {
+test('Home discloses partial history and unavailable locations even with zero runs', async () => {
 	const since = '2026-12-01T00:00:00.000Z'
 	const html = await renderStartPage(
 		<HomeOverview slug="acme" actorKey={null} />,
 		'/@acme/-/home',
 		null,
 		(client) => {
+			client.setQueryData(
+				runLocationsQuery(null, { slug: 'acme' }).queryKey,
+				null,
+			)
 			client.setQueryData(homeOverviewQuery(null, { slug: 'acme' }).queryKey, {
 				slug: 'acme',
 				apps: [],
@@ -102,6 +107,7 @@ test('Home discloses partial history even with no runs to chart', async () => {
 			})
 		},
 	)
+	expect(html).toContain('data-run-locations-unavailable')
 	expect(html).toContain('Showing runs since Dec 4, 2026.')
 	expect(html).not.toContain('Execution history')
 })
