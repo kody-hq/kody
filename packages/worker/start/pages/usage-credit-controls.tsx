@@ -234,12 +234,7 @@ export function UsageCreditControls({
 				title="Auto-refill"
 				description="Auto-refill starts off. With the suggested settings, a balance below $25 refills to $500, up to $2,500 per UTC month. At $25 there is no charge. At $24.99 the charge is $475.01. Charges round up to the next cent. The last refill uses the remaining maximum and stops if less than $0.50 remains."
 			>
-				<form
-					onSubmit={save}
-					onInput={() => {
-						if (refillError) setError(null)
-					}}
-				>
+				<form onSubmit={save}>
 					<Stack gap="md">
 						<div
 							css={{
@@ -253,6 +248,9 @@ export function UsageCreditControls({
 								<Field key={name} label={label}>
 									<Input
 										name={name}
+										onInput={() => {
+											if (refillError) setError(null)
+										}}
 										inputMode="decimal"
 										defaultValue={formatCentsForInput(controls[name])}
 										disabled={busy || !canEnable}
@@ -269,7 +267,10 @@ export function UsageCreditControls({
 							<Checkbox
 								checked={enabled}
 								disabled={busy || (!canEnable && !controls.enabled)}
-								onChange={(event) => setEnabled(event.currentTarget.checked)}
+								onChange={(event) => {
+									setEnabled(event.currentTarget.checked)
+									if (refillError) setError(null)
+								}}
 							/>
 							Authorize automatic charges to the saved card at these amounts
 						</label>
