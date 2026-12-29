@@ -75,7 +75,7 @@ type HmacSigningOperation = {
 )
 
 export type SigningOperation =
-	| ({ type: 'jwt' } & SignJwtWithSecretInput)
+	| ({ type: 'jwt'; tokenFormat?: 'client' } & SignJwtWithSecretInput)
 	| HmacSigningOperation
 	| HttpSignatureOperation
 	| RawRsaSignOperation
@@ -92,6 +92,7 @@ export const signingOperationTypes: ReadonlyArray<SigningOperation['type']> = [
  * the header that carries it; `headers` are the headers to add.
  */
 export type SigningResult = {
+	minter?: import('./sealed-token.ts').SealedTokenMinter
 	signature: string
 	headers?: Record<string, string>
 }
@@ -293,6 +294,18 @@ export const signingCredentialResolver: CredentialResolver<'signing'> = {
 				// `authorize` returned, so the lookup found a usable credential.
 				const value = await lookup!.readValue()
 				const result = await sign(value, operation, prepared)
+				if (operation.type === 'jwt' && operation.tokenFormat === 'client') {
+					const { name, packageId, allowedHosts } = lookup!.found
+					return {
+						...result,
+						minter: {
+							secret: name,
+							scope: packageId ? 'package' : 'user',
+							...(packageId ? { bucket: packageId } : {}),
+							hosts: allowedHosts,
+						},
+					}
+				}
 				if (rawEvent && operation.type === 'rsa-sha256') {
 					// Fail closed: no history row, no signature.
 					await recordRawSigningEvent(call.input.env.APP_DB, {

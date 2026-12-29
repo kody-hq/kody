@@ -1671,8 +1671,7 @@ export async function signWithCredentialClient(
 			}),
 		)
 		if (operation.type !== 'jwt') return result
-		const client =
-			'tokenFormat' in operation && operation.tokenFormat === 'client'
+		const client = operation.tokenFormat === 'client'
 		const { org } = requireActorRequest(ctx)
 		recordMintedToken({
 			env: ctx.env,
@@ -1693,6 +1692,7 @@ export async function signWithCredentialClient(
 					binding: ctx.binding,
 					domains: [],
 					source: 'jwt-sign',
+					mintedWith: result.minter ? [result.minter] : [],
 				},
 				audienceHosts: [host.toLowerCase()],
 				expiresInSeconds:
