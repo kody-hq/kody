@@ -210,6 +210,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Bundles name source-org approvals; an agent bundles again in the target org.',
 	),
 	billing_promo_claims: keep(usageHistory),
+	org_subscription_switches: keep(
+		'The original organization owns its wallet conversion.',
+	),
 	org_plan_transfers: keep(
 		'Billing record between two orgs; it names org ids, not an owner.',
 	),

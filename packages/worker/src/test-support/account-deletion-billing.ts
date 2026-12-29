@@ -15,7 +15,12 @@ export function stripeSubscription(
 		// Kody ownership via metadata so deletion tests stay valid even when
 		// the stub env omits STRIPE_PRO_* price ids (shared-account filter).
 		metadata: { kody_plan: 'pro' },
+		customer: undefined,
+		latest_invoice: undefined,
+		cancellation_details: undefined,
+		cancel_at_period_end: undefined,
 		items: {
+			has_more: false,
 			data: [
 				{
 					id: undefined,
@@ -110,10 +115,17 @@ export function paidInvoice(input: {
 	]
 	return {
 		id: input.id,
+		status: 'paid',
+		customer: undefined,
+		subscription: undefined,
+		parent: undefined,
 		amount_paid: input.amountPaid,
 		currency: 'usd',
 		lines: {
+			has_more: false,
 			data: lines.map((line) => ({
+				subscription_item: undefined,
+				parent: undefined,
 				id: line.id,
 				amount: line.amount,
 				period: line.period ?? {

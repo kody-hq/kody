@@ -5,6 +5,7 @@
  * Handlers remain idempotent for retries after an interrupted delivery.
  */
 import { advancePlanTransferForCheckoutSession } from './plan-transfer.ts'
+import { settleSubscriptionSwitch } from './subscription-switch.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { releasePromoReservationForCheckoutSession } from './checkout-promo.ts'
 import {
@@ -508,6 +509,7 @@ async function processStripeWebhookEvent(input: {
 		}
 		case 'customer.subscription.updated':
 		case 'customer.subscription.deleted':
+			await settleSubscriptionSwitch(input.env, input.object)
 			await handleCustomerSubscriptionChange({
 				env: input.env,
 				object: input.object,

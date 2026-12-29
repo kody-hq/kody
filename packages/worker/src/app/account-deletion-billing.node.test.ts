@@ -145,7 +145,12 @@ test('account deletion cancels Stripe billing before cleanup and keeps customer 
 			current_period_end: undefined,
 			currency: undefined,
 			metadata: undefined,
+			customer: undefined,
+			latest_invoice: undefined,
+			cancellation_details: undefined,
+			cancel_at_period_end: undefined,
 			items: {
+				has_more: false,
 				data: [
 					{
 						id: undefined,

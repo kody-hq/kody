@@ -28,6 +28,7 @@ import {
 	createBillingLinkReference,
 	isBillingConfigured,
 	resolveSubscriptionPlan,
+	selectKodyPlanRetainingSubscriptions,
 	type ResolvedSubscriptionPlan,
 } from './billing-config.ts'
 import {
@@ -38,6 +39,7 @@ import {
 	StripeApiError,
 } from './stripe-client.ts'
 import { scheduleStripePlanRefreshBackstop } from './stripe-plan-refresh-client.ts'
+import { settleSubscriptionSwitch } from './subscription-switch.ts'
 import { updateOrgBillingColumns } from '#worker/orgs/org-billing-columns.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import {
@@ -86,6 +88,45 @@ type BillingUser = {
 
 type SyncEnv = Env
 
+// The billing page or a scheduled refresh can see the cancellation before
+// the DELETE response or webhook. Settle before projecting a free plan.
+async function subscriptionsForRefresh(env: Env, customerId: string) {
+	const subscriptions = await listSubscriptions(env, customerId)
+	for (const subscription of subscriptions) {
+		if (subscription.status === 'canceled') {
+			await settleSubscriptionSwitch(env, subscription)
+		}
+	}
+	return subscriptions
+}
+
+// A refresh can read an active subscription, pause, then write after the
+// cancellation webhook has already converted it. Guard the projection in
+// the UPDATE itself, even for personal organizations.
+function refreshGuard(
+	env: Env,
+	customerId: string,
+	subscriptions: Awaited<ReturnType<typeof listSubscriptions>>,
+) {
+	const ids = selectKodyPlanRetainingSubscriptions(env, subscriptions).map(
+		(sub) => sub.id,
+	)
+	return {
+		orgWhereSuffix: ` AND stripe_customer_id = ? AND NOT EXISTS (
+			SELECT 1 FROM org_subscription_switches s
+			WHERE s.org_id = orgs.id AND s.confirmed_at IS NOT NULL AND (
+				(s.completed_at IS NOT NULL AND s.subscription_id IN (SELECT value FROM json_each(?)))
+				OR (s.completed_at IS NULL AND s.subscription_id NOT IN (SELECT value FROM json_each(?)))
+			)
+		)`,
+		orgWhereValues: [
+			customerId,
+			JSON.stringify(ids),
+			JSON.stringify(subscriptions.map((sub) => sub.id)),
+		],
+	}
+}
+
 export async function refreshStripePlanForUser(input: {
 	env: SyncEnv
 	userId: number
@@ -109,7 +150,10 @@ export async function refreshStripePlanForUser(input: {
 				stripe_price_id: string | null
 			}
 		>()
-	const subscriptions = await listSubscriptions(input.env, input.customerId)
+	const subscriptions = await subscriptionsForRefresh(
+		input.env,
+		input.customerId,
+	)
 	const resolved = resolveSubscriptionPlan(subscriptions, input.env)
 	const nextLadder = previous
 		? resolveEntitlementLadderAfterPaidAccessChange({
@@ -143,7 +187,7 @@ export async function refreshStripePlanForUser(input: {
 	}
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
-	await updateOrgBillingColumns({
+	const refreshed = await updateOrgBillingColumns({
 		db: input.env.APP_DB,
 		orgId: previous.org_id,
 		setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
@@ -156,9 +200,9 @@ export async function refreshStripePlanForUser(input: {
 			nextLadder,
 			stripePlanRefreshedAt,
 		],
-		orgWhereSuffix: ' AND stripe_customer_id = ?',
-		orgWhereValues: [input.customerId],
+		...refreshGuard(input.env, input.customerId, subscriptions),
 	})
+	if (!refreshed.meta.changes) return resolveSubscriptionPlan([], input.env)
 	waitUntil(
 		maybeSyncDiscordGuildRolesForUser({
 			env: input.env,
@@ -782,7 +826,10 @@ export async function refreshStripePlanForOrg(input: {
 				: `Cannot refresh Stripe plan: Stripe customer mismatch for org ${orgId}.`,
 		)
 	}
-	const subscriptions = await listSubscriptions(input.env, input.customerId)
+	const subscriptions = await subscriptionsForRefresh(
+		input.env,
+		input.customerId,
+	)
 	const resolved = resolveSubscriptionPlan(subscriptions, input.env)
 	const nextLadder = resolveEntitlementLadderAfterPaidAccessChange({
 		currentLadder: parseEntitlementLadder(previous.entitlement_ladder),
@@ -807,7 +854,7 @@ export async function refreshStripePlanForOrg(input: {
 	})
 	const stripePlanRefreshedAt = now.toISOString()
 	const stripeCreditsEligible = resolved.creditsEligible ? 1 : 0
-	await updateOrgBillingColumns({
+	const refreshed = await updateOrgBillingColumns({
 		db: input.env.APP_DB,
 		orgId,
 		setClause: `stripe_plan = ?, stripe_price_id = ?, stripe_credits_eligible = ?,
@@ -820,9 +867,9 @@ export async function refreshStripePlanForOrg(input: {
 			nextLadder,
 			stripePlanRefreshedAt,
 		],
-		orgWhereSuffix: ' AND stripe_customer_id = ?',
-		orgWhereValues: [input.customerId],
+		...refreshGuard(input.env, input.customerId, subscriptions),
 	})
+	if (!refreshed.meta.changes) return resolveSubscriptionPlan([], input.env)
 
 	const previousPlan = parseStripePlanName(previous.stripe_plan)
 	const nextPlan = resolved.stripePlan

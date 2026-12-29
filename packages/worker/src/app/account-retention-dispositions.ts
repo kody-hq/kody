@@ -130,6 +130,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Prepaid credit balances and wallet settings are current billing state removed only by account deletion.',
 		},
 		{
+			table: 'org_subscription_switches',
+			kind: 'durable_forever',
+			reason:
+				'One replaceable subscription quote and cancellation receipt per organization prevent duplicate wallet conversions. Account deletion anonymizes the owner.',
+		},
+		{
 			table: 'org_plan_transfers',
 			kind: 'durable_forever',
 			reason:

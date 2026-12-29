@@ -3790,6 +3790,7 @@ export type GiftTrialCheckout = {
 
 export type AccountBillingLoaderData = {
 	ok: true
+	switchAvailability?: 'eligible' | 'pending' | null
 	configured: boolean
 	manualPlan: AdminPlanName
 	stripePlan: AdminPlanName | null

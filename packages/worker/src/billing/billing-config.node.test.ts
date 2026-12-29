@@ -32,7 +32,12 @@ function subscription(input: {
 		current_period_end: undefined,
 		currency: undefined,
 		metadata: input.metadata,
+		customer: undefined,
+		latest_invoice: undefined,
+		cancellation_details: undefined,
+		cancel_at_period_end: undefined,
 		items: {
+			has_more: false,
 			data: (input.priceIds ?? []).map((id) => ({
 				id: undefined,
 				quantity: undefined,
