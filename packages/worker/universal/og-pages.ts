@@ -268,6 +268,14 @@ export const publicOgPages = {
 			"Kody is Your agents' cloud for individuals and teams. Built by Kent C. Dodds at kody.codes.",
 		path: '/about',
 	},
+	partners: {
+		imageTitle: 'Become a Kody Partner',
+		imageSubtitle: 'Build and manage software for your clients.',
+		ogTitle: 'Become a Kody Partner',
+		ogDescription:
+			'Start a business or grow your agency by helping clients replace disconnected tools with software built around their work.',
+		path: '/partners',
+	},
 	newsletter: {
 		imageTitle: "What's New in Kody",
 		imageSubtitle:

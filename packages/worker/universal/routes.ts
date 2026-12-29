@@ -587,6 +587,8 @@ export const routes = {
 		href: (params: { audience: string | number }) =>
 			`/for/${segment(params.audience)}`,
 	},
+	partners: { href: () => '/partners' },
+	adminPartners: { href: () => '/admin/partners' },
 	pricing: { href: () => '/pricing' },
 	faq: { href: () => '/faq' },
 	caseStudies: { href: () => '/case-studies' },
