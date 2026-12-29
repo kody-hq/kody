@@ -27,7 +27,7 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
-Kody is free ([0111](../decisions/0111-free-plan-closes-purchases.md)): Free
+Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
 carries the limits Pro had, every other plan is floored at Free, and nothing new
 is sold (`billing/paid-purchases.ts`). The paid plan, seat and credit sections
 below describe existing subscriptions until the migration has run.
