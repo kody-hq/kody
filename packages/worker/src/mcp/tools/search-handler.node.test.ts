@@ -1285,6 +1285,26 @@ test('search tool domain param: browse, reject unknown, scope ranked results, an
 	expect(mockModule.loadRelevantMemoriesForTool).toHaveBeenCalled()
 })
 
+test('search resolves the agent wiki and its playbooks by guide id', async () => {
+	const handler = await getSearchHandler()
+	for (const id of [
+		'agent_wiki',
+		'agent_wiki_chat',
+		'agent_wiki_build',
+		'agent_wiki_repository',
+		'agent_wiki_package_audit',
+		'agent_wiki_solutions',
+	]) {
+		const entityRef = `guide:${id}`
+		const response = await handler({
+			entity: entityRef,
+			conversationId: 'conv-agent-wiki',
+		})
+		expect(response.isError).toBeUndefined()
+		expect(response.structuredContent.result).toMatchObject({ entityRef })
+	}
+})
+
 test('search tool batch sends repeated guide metadata once so requested sections fit', async () => {
 	const slugs = [
 		'what-changes-on-a-machine',

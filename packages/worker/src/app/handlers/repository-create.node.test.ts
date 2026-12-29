@@ -200,20 +200,18 @@ test('creates through repoCreate bound to the chosen owner and returns the agent
 	if (!result.ok) throw new Error('expected success')
 	expect(result.prompt).toContain('@zeta/launch-site')
 	expect(result.prompt).toContain(
-		'git clone https://kody.test/@zeta/launch-site.git',
+		'Clone URL: https://kody.test/@zeta/launch-site.git',
 	)
-	expect(result.prompt).toContain('login --org zeta')
+	expect(result.prompt).toContain('--org zeta')
 	expect(result.prompt).toContain(
-		'package publish @zeta/launch-site --org zeta',
+		'https://kody.codes/docs/agent-wiki-repository.md',
 	)
 	expect(result.prompt).toContain('https://kody.test/mcp?org=zeta')
 	expect(result.prompt).not.toContain('repo-1')
 	expect(result.prompt).not.toContain('git-1')
 	expect(result.prompt).not.toMatch(/token|secret|password/i)
-	expect(result.prompt).toContain('npx @kodycodes/cli@latest auth setup-git')
-	expect(result.prompt).toContain('npx @kodycodes/cli@latest dev check')
-	expect(result.prompt).toContain('repoOpenSession')
-	expect(result.prompt).toContain('ask me before you write any code')
+	expect(result.prompt).toContain('new, empty, and private')
+	expect(result.prompt).not.toContain('\n')
 })
 
 test('personal repo prompts explicitly select the personal org', async () => {
@@ -225,9 +223,9 @@ test('personal repo prompts explicitly select the personal org', async () => {
 	if (!result.ok) throw new Error('expected success')
 	expect(result.personal).toBe(true)
 	expect(result.prompt).toContain('Do this in the Kody org @jane.')
-	expect(result.prompt).toContain('login --org jane')
+	expect(result.prompt).toContain('--org jane')
 	expect(result.prompt).toContain('https://kody.test/mcp?org=jane')
-	expect(result.prompt).toContain('package publish @jane/notes --org jane`')
+	expect(result.prompt).toContain('@jane/notes')
 })
 
 test('owners the viewer is not in, or lacks package:create for, are refused', async () => {
@@ -307,7 +305,9 @@ test('the repository page prompt makes no claim that the repository is empty', (
 		name: 'notes',
 		existing: true,
 	})
-	expect(prompt).toContain("You're working in my Kody repository @jane/notes.")
+	expect(prompt).toContain(
+		'Help me start work in my Kody repository @jane/notes',
+	)
 	expect(prompt).not.toContain('new, empty')
-	expect(prompt).toContain('git clone https://kody.test/@jane/notes.git')
+	expect(prompt).toContain('Clone URL: https://kody.test/@jane/notes.git')
 })
