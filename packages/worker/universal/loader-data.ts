@@ -825,6 +825,7 @@ export type AdminUsageMetric =
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'
@@ -932,6 +933,17 @@ export type AdminInsightsTotals = {
 	oauthConnections: number
 }
 
+export type ActivationWeek = {
+	weekStart: string
+	signups: number
+	connected: number
+	executed: number
+	saved: number
+	searched: number
+	searchExecuted: number
+	searchSaved: number
+}
+
 export type AdminInsightsSignupWeek = {
 	/** UTC Monday that starts the week, for example `2026-06-29`. */
 	weekStart: string
@@ -942,6 +954,8 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
+	/** Sampled estimate at list price before the usage credit multiplier. */
+	estimatedWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
@@ -1191,13 +1205,13 @@ export type AdminInsightsEntitlementPressureUser = {
 	pressuredResources: Array<AdminInsightsEntitlementPressureResource>
 }
 
-export type AdminInsightsPackageErrorRateCounts = {
+type AdminInsightsPackageErrorRateCounts = {
 	events: number
 	errors: number
 	rate: number | null
 }
 
-export type AdminInsightsPackageErrorRateMetricRow =
+type AdminInsightsPackageErrorRateMetricRow =
 	AdminInsightsPackageErrorRateCounts & {
 		metric:
 			| 'package_export'
@@ -1258,6 +1272,7 @@ export type AdminInsightsLoaderData = {
 	generatedAt: string
 	totals: AdminInsightsTotals
 	signupsByWeek: Array<AdminInsightsSignupWeek>
+	activationWeeks: Array<ActivationWeek>
 	usageByMonth: Array<AdminInsightsUsageMonth>
 	emailByDay: Array<AdminInsightsEmailDay>
 	emailDeliveryByDay: Array<AdminInsightsEmailDeliveryDay>
@@ -1624,6 +1639,52 @@ export type OrgInviteJoinLoaderData =
 				| 'target_gone'
 				| 'inviter_gone'
 				| 'already_used'
+	  }
+
+/**
+ * The `/invites/:token` page for one direct invite (`inviteCreate`).
+ * `viewer.state` says what the signed-in account can do: accept it, verify the
+ * invited email first, or switch because the invite names another account.
+ */
+export type OrgDirectInviteLoaderData =
+	| {
+			ok: true
+			token: string
+			inviteId: string
+			org: {
+				slug: string
+				displayName: string | null
+				avatarUrl: string | null
+				/** Where accepting lands, and where a current member goes. */
+				homeHref: string
+			}
+			kind: 'membership' | 'grant'
+			/** What accepting gives, as on Waiting ("Join as Owner"). */
+			label: string
+			teamNames: Array<string>
+			invitedBy: string | null
+			/** The invited username and/or masked email. */
+			addressedTo: string
+			expiresAt: string
+			viewer: null | {
+				label: string
+				state:
+					| 'can_accept'
+					| 'wrong_account'
+					| 'verify_email'
+					| 'already_member'
+			}
+	  }
+	| {
+			ok: false
+			error: string
+			reason:
+				| 'missing'
+				| 'invalid'
+				| 'accepted'
+				| 'revoked'
+				| 'expired'
+				| 'org_inactive'
 	  }
 
 /**
@@ -3695,7 +3756,6 @@ export type AppLoaderData = {
 	adminPlatformIntegrations?: AdminPlatformIntegrationsLoaderData
 	adminProviderMarks?: AdminProviderMarksLoaderData
 	adminCodemods?: AdminCodemodsLoaderData
-	adminInsights?: AdminInsightsLoaderData
 	adminPlatformFeedback?: AdminPlatformFeedbackLoaderData
 	adminSystemEmail?: AdminSystemEmailLoaderData
 	accountProfile?: AccountProfileLoaderData
@@ -3704,6 +3764,7 @@ export type AppLoaderData = {
 	orgSettings?: OrgSettingsLoaderData
 	orgMembers?: OrgMembersLoaderData
 	orgInviteJoin?: OrgInviteJoinLoaderData
+	orgDirectInvite?: OrgDirectInviteLoaderData
 	orgTeams?: OrgTeamsLoaderData
 	orgGrants?: OrgGrantsLoaderData
 	orgGrantAccess?: OrgSubjectAccessLoaderData

@@ -3,6 +3,56 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
+## DR dashboard rollback
+
+Freeze releases and check the application-specific compatibility requirements
+below. Open [DR](https://kody-dr.kentcdodds.com) through Access and select
+**Review Worker rollback**. Check all eight live version IDs, the proposed older
+verified release and the ordered changes. **Confirm Worker rollback** rechecks
+Cloudflare and the signed DR ledger. The review expires in ten minutes. Each
+deployment promotes one version to 100% and verifies it. This works without the
+production origin or GitHub.
+
+The order is kody-production, kody-runtime, kody-platform, kody-jobs,
+kody-highlight, kody-push-queue, kody-package-app-front and kody-app-state. Skip
+unchanged versions. Only when the front serves the wildcard does it move
+immediately after origin. Its target must be recorded with the target runtime.
+The current runtime must also have served with that target front or passed its
+service-binding probe before the newer front deployed. A failure after switching
+the front leaves this verified pairing. Reopen the review, check the remaining
+changes and confirm again. An unknown mix, partial traffic split, missing proof,
+unfinished release, lifecycle change, secret rotation or unverified D1 change
+stops the operation. Use Path B if blocked.
+
+Check health and the affected surfaces after promotion. Worker versions restore
+code, bindings and variables. The button leaves routes, kody-status, preview and
+utility Workers, D1, KV, R2 and Durable Object data alone. Use the separate
+[confirmed data restore](./disaster-recovery/restore.md) only for data loss.
+
+### Enable recording after review
+
+Provision a production Workers Scripts edit and package zone Workers Routes read
+token as DR secret `DR_WORKER_TOKEN`. Set `PACKAGE_APP_ZONE_ID` on DR. Use a
+fresh high-entropy `DR_LEDGER_KEY` in both DR and the production CI environment,
+plus CI `DR_LEDGER_WRITE_TOKEN` scoped to object writes in the DR backup bucket.
+Enable the production variable `DR_WORKER_LEDGER=true` only once the eight
+scripts and secret sync state exist.
+
+Deploy writes signed records under `dr-worker-releases/v1/` before production
+changes and after the verified release including the front. A failed write fails
+Deploy. A failed optional front probe withholds compatibility proof. The
+dashboard needs two distinct successful releases within the latest 32 entries.
+Each completed record must match the start of the same deploy attempt. Jobs,
+highlight and push-only releases verify the three product versions against the
+latest production tuple. The dashboard checks browser visit support on the exact
+target origin before switching. It compares Cloudflare migration tags, secret
+sync revisions and front secret fingerprints, and hashes all migration SQL
+except simple additive tables and indexes. Keep all changes in CI. Out-of-band
+schema or secret edits invalidate this evidence. The approved GitHub rollback
+operation continues using its own three-Worker ledger.
+
+## Incident triage
+
 1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
    attempted [automatic recovery](#ci-only-production-deploys), check whether it
    restored service before rolling back manually. If it restored an origin
@@ -97,8 +147,8 @@ export default async function main() {
 **After a jobs rollback:** a due job runs end-to-end (`JobManager` alarm →
 `HOST.runDueJobsForUser` → run on `/@<slug>/-/activity`; five-minute cron, or
 `jobRunNow`), plus `/@<slug>/-/jobs`, MCP `jobs_*` on `JOBS_DB`
-([runbook](./architecture/jobs-worker-migration-runbook.md)) and
-`/admin/insights`.
+([runbook](./architecture/jobs-worker-migration-runbook.md)) and the
+[dashboard check](#5-after-any-rollback) below.
 
 **After a highlight rollback:** a code page (for example
 `https://kody.codes/docs/how-kody-works`) must return a `Server-Timing`
@@ -708,7 +758,12 @@ Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
    execute smoke if origin moved and the
    [MCP execute, jobs, and highlight checks](#mcp-execute-jobs-and-highlight) if
    those moved.
-2. Check `/admin/insights` error and delivery charts.
+2. If the platform still serves `adminInsightsGet`, check the error and delivery
+   charts in [Admin insights](https://admin-insights--kody-ops.kody.run/).
+   Otherwise, use Sentry for errors and the email provider's delivery logs. A
+   platform-only rollback leaves the app without data. The old `/admin/insights`
+   page returns only if the origin also rolls back to a version that includes
+   it.
 3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
    upload under it; equals `/health` `commitSha`).
 4. Post a **manual** Discord note about the rollback. For a merged rollback PR,

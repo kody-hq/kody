@@ -375,7 +375,8 @@ function ActiveAppLayout() {
 	const standalone = appShell.mode === 'standalone'
 	const showTabs = session && !authShell && !standalone
 	const focused = appShell.mode === 'focused'
-	const workspace = Boolean(workspaceLayoutNavigation(useMatches(), session))
+	const matches = useMatches()
+	const workspace = Boolean(workspaceLayoutNavigation(matches, session))
 	const Content = workspace ? 'div' : 'main'
 	return (
 		<DesktopExecutionProvider
@@ -441,7 +442,7 @@ function ActiveAppLayout() {
 						<MobileAppTabs
 							session={session}
 							person={actorKey}
-							pathname={pathname}
+							pathname={matches.at(-1)?.pathname ?? pathname}
 						/>
 					) : null}
 					<YouTubeWatchOverlay

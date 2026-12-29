@@ -56,6 +56,7 @@ export class SessionPublishFinalization {
 	private readonly storage: DurableObjectStorage
 	private readonly env: Env
 	private readonly close: (record: Finalization) => Promise<void>
+	private readonly bindOwner?: (userId: OwnerId) => void
 	private closing?: Promise<void>
 	private purged = false
 	private activeWave?: Promise<{
@@ -67,10 +68,12 @@ export class SessionPublishFinalization {
 		storage: DurableObjectStorage,
 		env: Env,
 		close: (record: Finalization) => Promise<void>,
+		bindOwner?: (userId: OwnerId) => void,
 	) {
 		this.storage = storage
 		this.env = env
 		this.close = close
+		this.bindOwner = bindOwner
 	}
 
 	async schedule(
@@ -79,6 +82,7 @@ export class SessionPublishFinalization {
 			'leaseUntil' | 'attempts' | 'finishedAt' | 'error'
 		>,
 	) {
+		this.bindOwner?.(input.userId)
 		await this.storage.transaction(async (tx) => {
 			if (this.purged) throw new Error('This session has been purged.')
 			if (await tx.get(storageKey))
@@ -235,6 +239,7 @@ export class SessionPublishFinalization {
 	} | null> {
 		const current = await this.storage.get<Finalization>(storageKey)
 		if (!current) return null
+		this.bindOwner?.(current.userId)
 		if (current.finishedAt) return { record: current, progressed: false }
 		if (current.leaseUntil > Date.now()) {
 			await this.write(current, current.leaseUntil)

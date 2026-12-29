@@ -178,9 +178,10 @@ Trusted HTML responses use `app/security-headers.ts` through `render()` or
 ## Hosted package app origin isolation
 
 Package apps run author HTML, JS and worker code with no CSP backstop (invariant
-2), so the origin boundary _is_ the control. Production serves them at
-`https://{username}.kody.run/{leaf}/...`; confirmed non-production runtimes may
-serve them inline at `/@{username}/packages/{leaf}/...`. Start with
+2), so the origin boundary _is_ the control. Production normally serves them at
+`https://{leaf}--{username}.kody.run/` or a verified custom hostname. Confirmed
+non-production runtimes may serve them inline at
+`/@{username}/packages/{leaf}/...`. Start with
 [host routing](#package-app-host-routing); agent browser visits:
 [open-link exchange](../use/app-fetch.md#link-exchange-and-visit-access).
 
@@ -205,15 +206,16 @@ it.
    of the app origin would still be same-site. `getPackageAppBaseUrl`
    (`app-base-url.ts`) resolves the apex; `getAppBaseUrl` refuses it, so
    callbacks and first-party links always point at the app.
-3. **Per-user subdomains (production).** `{username}.<package-app host>`
-   (`buildPackageAppSubdomainOrigin`, `packages/shared/src/public-urls.ts`)
-   keeps cookies, storage and `document` per account. Labels must match
-   `dnsSafeUsernamePattern`: lowercase letters, digits, hyphens, 3–32 chars,
-   alphanumeric edges, no `--` (so `{leaf}--{handle}` splits once).
-   `package-app-host-label.ts` reserves leaf `xn` and caps the combined label at
-   63 chars at publish and org transfer. Underscores are rejected everywhere; no
-   lenient tier (decision 0017). Wildcard DNS still routes bad or nested labels,
-   which fail closed with `404`.
+3. **App subdomains (production).** The
+   [URL builder](../../packages/shared/src/public-urls.ts) uses
+   `{leaf}--{username}` for the default app and `{app}--{leaf}--{username}` for
+   named apps. The default app of a profile package uses the bare owner host.
+   Usernames must match `dnsSafeUsernamePattern`: lowercase letters, digits,
+   hyphens, 3–32 chars, alphanumeric edges, no `--` (so `{leaf}--{handle}`
+   splits once). `package-app-host-label.ts` reserves leaf `xn` and caps the
+   combined label at 63 chars at publish and org transfer. Underscores are
+   rejected everywhere; no lenient tier (decision 0017). Wildcard DNS still
+   routes bad or nested labels, which fail closed with `404`.
 
 **Reserved usernames.** Usernames are also `{username}@<platform domain>` mail
 locals, so `identity/reserved-usernames.ts` blocks brand, infrastructure,
@@ -262,24 +264,30 @@ dispatches by hostname and path:
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App origin, `/@{username}/packages/*`      | Never runs package code. Session-gated apps send anonymous GET/HEAD to `/login`; approved internet-visible apps show the saved-package page when it can link the app, else a same-origin landing. People allowed to run the app hand off: safe methods `302` to the subdomain or verified custom hostname with a handoff token, others `307` without one. Retired slugs `308`.                                  |
 | Package-app apex (`kody.run`)              | No package code. `/` redirects to the app origin; legacy `/@{username}/packages/*` redirects (`302`/`307`) to the owner subdomain; everything else (`/account/*`, `/login`, `/mcp`, `/webhooks/*`, retired `/@{username}/connectors/*`) is `404`. Webhooks stay on the app origin: they use their own URL secret, browser package code never calls them, and the package domain would only widen their surface. |
-| Per-user subdomain (`{username}.kody.run`) | Serves only `/{leaf}/*` for that label (legacy `/packages/{leaf}` too); `/` redirects to the app origin; anything else `404`.                                                                                                                                                                                                                                                                                   |
+| Per-user subdomain (`{username}.kody.run`) | A profile package serves the root. Otherwise this host supports path mounts for legacy addresses and names without a valid host label.                                                                                                                                                                                                                                                                          |
+| App subdomain                              | Serves the app at the root. See [host selection](../../packages/worker/src/package-app-public-url.ts).                                                                                                                                                                                                                                                                                                          |
 
 **Handoff session and fixation defense.** The app origin mints a short-lived
 single-use token; the subdomain exchanges it for a host-scoped cookie
-(`app/package-app-session.ts`): `__Host-kody_pkg_session_<hash>` on HTTPS (hash
-`sha256(leaf)[0:12]`, one per leaf), `kody_pkg_session_<hash>` on plain-HTTP
-local dev. `__Host-` forbids `Domain`, blocking cross-subdomain cookie tossing
-before the PSL entry; `readPackageAppSession` reads only the scheme's names, so
-tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
+([session code](../../packages/worker/src/app/package-app-session.ts)):
+`__Host-kody_pkg_session_<hash>` on HTTPS (hash `sha256Base64Url(slug)[0:12]`,
+using the [app auth slug](../../packages/shared/src/public-urls.ts)),
+`kody_pkg_session_<hash>` on plain-HTTP local dev. `__Host-` forbids `Domain`,
+blocking cross-subdomain cookie tossing before the PSL entry;
+`readPackageAppSession` reads only the scheme's names, so tossed unprefixed
+names are ignored on HTTPS. `servePackageAppRequest`
 (`package-runtime/package-app-serve.ts`) also requires session username,
 subdomain label and path owner to match.
 
-**Workspace app frames.** The `/open?__kody_embed=1` endpoint accepts only a
-same-origin iframe GET. A scriptless Kody document restricts `frame-src` to the
-server-resolved hosted origin and `frame-ancestors` to Kody. The inner frame can
-use scripts, its own origin, forms and downloads. It cannot open popups or
-navigate the top window. The main app's CSP stays unchanged. Inline deployments
-keep document navigation.
+**Workspace app frames.** The
+[launcher](../../packages/worker/src/app/package-app-origin.ts) checks for
+`/open?__kody_embed=1` with no extra path or query parameters.
+[The frame handler](../../packages/worker/src/app/package-app-frame.ts) requires
+a GET marked as a same-origin iframe navigation. A scriptless Kody document
+restricts `frame-src` to the server-resolved hosted origin and `frame-ancestors`
+to Kody. The inner frame can use scripts, its own origin, forms and downloads.
+It cannot open popups or navigate the top window. The main app's CSP stays
+unchanged. Inline deployments keep document navigation.
 
 Each launch requires execute access and a fresh handoff for the active Kody
 account. Tabs in the same browser partition share the frame visit for that
@@ -601,10 +609,9 @@ sockets keep the pin and caps.
   `/account/*` stay app-only). Untrusted markdown is the opposite:
   `getSafeMarkdownLinkHref` refuses `/@...` and `/packages/...` on any host.
 
-**Out of scope (deliberate).** Packages of the **same** owner share a subdomain,
-so one can reach another's `__Host-kody_pkg_session` endpoints from the browser.
-The blast radius stays inside that owner's data (serving is `userId`-scoped, the
-session bound to one account) but is not zero.
+**Shared owner hosts.** When several apps use path mounts on one owner host,
+their pages share a browser origin. Per-app cookie names distinguish sessions,
+but scripts on that origin can request sibling paths.
 
 **Operational follow-up (not code).** Submit `kody.run` to the
 [Public Suffix List](https://publicsuffix.org/submit/): needs a `_psl` TXT
@@ -716,7 +723,8 @@ via `recordMcpAuthDenial` (`mcp/auth-audit.ts`), not Sentry; browser auth events
 `logAuditEvent` with `db: auditDatabaseFromEnv(env)`. One denial is routine;
 bursts from one principal signal probing or compromise. The audit log has hashed
 ids, 180-day retention, admin-only `adminAuditLogQuery` and per-day / per-hour
-failure charts on `/admin/insights`. Recording sites:
+failure charts on [Admin insights](https://admin-insights--kody-ops.kody.run/).
+Recording sites:
 
 - `handleMcpRequest` rejecting a resolved grant (`mcp_token_rejected`):
   unidentifiable grant, unverified email, suspended account.

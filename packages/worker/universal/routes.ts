@@ -130,7 +130,6 @@ export const routes = {
 	adminProviderMarks: { href: () => '/admin/provider-marks' },
 	adminCodemods: { href: () => '/admin/codemods' },
 	adminCommunityReports: { href: () => '/admin/community-reports' },
-	adminInsights: { href: () => '/admin/insights' },
 	adminPlatformFeedback: {
 		href: (_params?: null, options?: SearchOptions) =>
 			withSearch('/admin/platform-feedback', options),
@@ -392,6 +391,10 @@ export const routes = {
 	orgInviteJoin: {
 		href: (params: { token: string | number }) =>
 			`/join/${segment(params.token)}`,
+	},
+	orgDirectInvite: {
+		href: (params: { token: string | number }) =>
+			`/invites/${segment(params.token)}`,
 	},
 	orgTeams: {
 		href: (params: { orgSlug: string | number }) =>

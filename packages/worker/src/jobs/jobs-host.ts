@@ -50,6 +50,17 @@ class JobsHostEntrypoint
 		)
 	}
 
+	async recordJobManagerWrites(input: { userId: string; rowsWritten: number }) {
+		if (this.env.SENTRY_ENVIRONMENT !== 'production') return
+		const { recordDurableObjectRowsWritten } =
+			await import('#worker/usage/durable-object-rows.ts')
+		recordDurableObjectRowsWritten({
+			...input,
+			env: this.env,
+			doClass: 'JobManager',
+		})
+	}
+
 	async runDueJobsForUser(input: {
 		userId: OwnerId
 	}): Promise<RunDueJobsResult> {

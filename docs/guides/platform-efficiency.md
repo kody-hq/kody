@@ -36,11 +36,10 @@ per UTC day. Identity follows actor, storage context, code, and your modules
 (republishing changes it); Kody deploys do not add a charge. Local runs cost
 zero unless they fall back. `execute` reports `ranOn.workerUnits`.
 
-See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. Pro meters
-past its monthly include against prepaid credits, then stops; no overage
-invoice. Free compute over the include never emails, charges, or blocks. Free
-and retired/gifted Pro without prepaid credits keep execute caps. See
-[Pricing](https://kody.codes/pricing).
+See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. With an
+eligible Pro wallet, usage past the include draws from prepaid credits. On Free,
+the include is informational. Daily, weekly and monthly safety limits still
+apply. See [Credits and usage](./credits-and-usage.md#when-credits-run-out).
 
 Hosted execute that starts a new worker at or above 80% adds one `warnings`
 notice per workspace per UTC month. Free and plans without a wallet do not get
@@ -52,8 +51,8 @@ Billing contacts get emails at 80% and 100% of each monthly include for unique
 worker-days, rows read and CPU time, even when the wallet is funded. With
 credits available, usage past the include draws from the shared balance and runs
 can continue. The email lists usage, overage rates and the available balance.
-With no credits, runs past the include stop until credits are added. Plans
-without a wallet do not get monthly include emails.
+With no credits, runs past the include stop until the monthly reset or a
+positive balance. Plans without a wallet do not get monthly include emails.
 
 For what counts and ways to use less, see
 [Unique worker-days](#unique-worker-days), [CPU time](#cpu-time), and

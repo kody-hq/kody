@@ -155,9 +155,9 @@ the same credential ID and grant version or requires the name to remain unused
 for a new connection.
 
 Older browser tabs can use separate exchange and save requests only for
-published apps without exact scope checks. Both requests check workspace
-permission. Previews and exact scope checks require the combined callback.
-Reload the page and restart sign-in if prompted.
+published apps without exact scope checks or account routing. Both requests
+check workspace permission. Previews, exact scope checks and account routing
+require the combined callback. Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
@@ -175,18 +175,36 @@ settings are independent.
   including during a rename. Use a dedicated client whose token endpoint reports
   a top-level access token and a space-delimited `scope` field for that token.
   At sign-in and renewal, Kody
-  [rejects repeated top-level JSON field names](../../../packages/worker/src/app/handlers/platform-sign-in.node.test.ts)
-  in the token response. At sign-in, the provider must report each requested
-  permission exactly once and no others. Order may differ. The device flow is
-  unavailable on this client. A reconnect cannot inherit a previous refresh
-  token on this path. Before using the access token, Kody reads the saved grant
-  and current registration with its ciphertext. A change to the requested
-  permissions or removal of an allowed permission requires fresh consent. A
-  renewal can omit `scope` only when its stored token-response grant still
-  matches the requested and allowed permissions. A reported change stops renewal
-  before token replacement. Kody does not revoke the provider's grant on
-  rejection. This checks the grant at sign-in and renewal. Packages still need
-  appropriate host and operation limits.
+  [rejects repeated top-level JSON field names](../../../packages/worker/src/integrations/oauth-token-exchange.ts)
+  in the token response, including equivalent escaped names. At sign-in, the
+  [scope check](../../../packages/worker/src/integrations/platform-scope-check.ts)
+  requires a nonempty `scope` string with one space between names. Each
+  requested permission must appear exactly once, in any order, with no extras.
+  The device flow is unavailable on this client. A reconnect cannot inherit a
+  previous refresh token on this path. Before using the access token, Kody
+  [reads the saved grant, ciphertext and current registration together](../../../packages/worker/src/integrations/access-grant.ts).
+  Changing the requested set or removing a requested permission from the allowed
+  list requires fresh consent. A renewal can omit `scope` only when its stored
+  token-response grant still matches the requested and allowed permissions. A
+  reported change stops renewal before token replacement. Kody does not revoke
+  the provider's grant on rejection. This checks the grant at sign-in and
+  renewal. Packages still need appropriate host and operation limits.
+- `apiRoute: { field: "region", hosts: ["east.example.com", "west.example.com"], path: "/api/v2", refreshOnApiHost: true }`
+  lets the provider select one API host per account. Use a dedicated
+  confidential client with PKCE, an empty `requiredHosts` list, no fixed API
+  base and no device endpoint. The
+  [route policy](../../../packages/worker/src/integrations/platform-api-route.ts)
+  accepts a bare lowercase DNS name or HTTPS origin from the specified top-level
+  token response field. List up to 20 public hostnames in the token endpoint's
+  registrable domain, including private suffix rules. For tenant APIs, a pattern
+  like `*.api.example.com` matches one label and requires renewal on the
+  original token origin. Kody stores one host on the connection and permits
+  bearer requests only to its HTTPS origin. The path sets the default API base
+  and does not restrict requests to that path. Missing, ambiguous or unapproved
+  destinations stop sign-in. Use another connection name to change regions and a
+  new registration to change the route policy for connected accounts. Exact
+  scope checks remain optional. A reconnect cannot inherit a previous refresh
+  token.
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
   selects body authentication. For HTTP Basic with JSON use `basic-json`.
@@ -197,9 +215,14 @@ settings are independent.
   Use `prefer-refresh` when an access token is also acceptable as a fallback.
 
 The
-[path validator and endpoint builder](../../../packages/worker/src/integrations/platform-token-options.ts)
-accept paths without a host, query or fragment and keep the token URL's HTTPS
-origin. The
+[endpoint builder](../../../packages/worker/src/integrations/platform-token-options.ts)
+accepts paths without a host, query or fragment. Renewal and revocation use the
+token URL's HTTPS origin by default. For regional renewal, set
+`apiRoute.refreshOnApiHost: true` and list only exact hostnames. Kody then sends
+the shared client credentials to the saved account host on the token path or
+configured refresh path. A renewal may omit the routing field. A changed or
+invalid value stops renewal before either token is replaced. Revocation always
+uses the original token origin. The
 [browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
 reads token options from the app registration. It does not follow redirects, and
 neither do [refresh](../../../packages/worker/src/integrations/token-refresh.ts)
@@ -216,8 +239,8 @@ submitting the removed token.
 The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
 the submitted token is invalid (`token_invalidated`). Other tokens may still be
 valid. Kody records `unconfirmed` for a 200 if a refresh lease remains at
-deletion. For exact grants, this also applies while a transfer depends on its
-source or a renewal may have issued a successor that Kody could not save.
+deletion. For exact or routed grants, this also applies while a transfer depends
+on its source or a renewal may have issued a successor that Kody could not save.
 
 For example, the provider can rotate a refresh token and return different
 permissions. Kody discards the response and records the uncertainty when it
@@ -335,13 +358,13 @@ previous request. An explicit empty list clears it.
 `integrationTokenRefresh` (`refreshIntegrationTokens`,
 `integrations/token-refresh.ts`) resolves refresh token and client secret
 server-side, POSTs to the token URL or the
-[configured same-origin refresh endpoint](../../../packages/worker/src/integrations/oauth-token-exchange.ts),
+[configured refresh endpoint](../../../packages/worker/src/integrations/oauth-token-exchange.ts),
 persists rotations and returns only
 `{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }`. Platform
-connections must use it; user-lane may. It enforces `requiredHosts` against the
-token host. `integrationSave` cannot add hosts or retarget `tokenUrl` to an
-unapproved host (reconnect at `/connect/oauth` instead); platform destinations
-are operator-pinned.
+connections must use it. Operators control renewal destinations independently of
+package access. User-managed connections may use it and must include the token
+host in `requiredHosts`. `integrationSave` cannot add hosts or retarget
+`tokenUrl` to an unapproved host. Reconnect at `/connect/oauth` to change hosts.
 
 **Host edits:**
 [`setCredentialHosts`](../../../packages/worker/src/app/credential-host-mutation.ts)
@@ -350,11 +373,11 @@ updates a Key or user-lane connection with the family `:write` permission.
 public hostnames, optional `https://`.
 [Editor](../../../packages/worker/src/credentials/credential-hosts.ts) caps at
 20 (a longer existing list may stay or shrink), keeps the stored API base host,
-includes the token host and records `credential.hosts_updated`; platform
-connections use app hosts. Migration `0143` added `api.dropboxapi.com`,
-`content.dropboxapi.com` and `notify.dropboxapi.com` to Dropbox-token
-connections ([Dropbox](../../guides/providers/dropbox.md)); users may remove the
-latter two. Support: `adminOauthConnectionHostsList`.
+includes the token host and records `credential.hosts_updated`. Platform
+connections use app hosts or their selected account host. Migration `0143` added
+`api.dropboxapi.com`, `content.dropboxapi.com` and `notify.dropboxapi.com` to
+Dropbox-token connections ([Dropbox](../../guides/providers/dropbox.md)); users
+may remove the latter two. Support: `adminOauthConnectionHostsList`.
 
 **Refresh policy** (`refresh-policy.ts`,
 [decision 0052](../decisions/0052-oauth-refresh-policy-from-token-response.md)):

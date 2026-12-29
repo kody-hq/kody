@@ -31,7 +31,7 @@ Linux, macOS, and Windows are supported (x64 and arm64; Windows on Arm uses x64
 workerd). Docker is not required. Local clocks advance during CPU work, unlike
 [hosted timing](../use/execute.md#server-timing-phases).
 
-Local runs except `--target mock` appear in Activity, Overview, and `runList` /
+Local runs except `--target mock` appear in Activity, Home, and `runList` /
 `runGet` (`metadata.ranOn`) as Local CLI. While running, the CLI heartbeats its
 run record so long local runs stay `running` past the 3-minute hosted execute
 cutoff; a dead CLI still heals to `platform_interrupted`, and a late finish
@@ -169,10 +169,10 @@ With `--target prod`, calling `packageStorage()`, `packageSecrets.get()`, or
 `packageSecrets.has()` from the working-tree entry or its relative imports
 [throws](/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod).
 Code imported from a published package uses that package's hosted storage,
-including writes, and can check its mounted secrets or get opaque references to
-them, subject to the caller's permissions. `packageSecrets` has no write
-methods; [writing a package-scoped secret](#failure) uses a separate API. To use
-scratch storage, run a declared package export with `--target mock` using
+including writes. Declare needs in `kody.credentials` and open scoped clients
+with `credential(key)` in the package.
+[Writing a package-scoped secret](#failure) uses a separate API. To use scratch
+storage, run a declared package export with `--target mock` using
 `--invoke <export>` or `--file <path-to-export>`. A `--file` entry that is not a
 declared export has no package storage.
 

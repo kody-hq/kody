@@ -74,19 +74,25 @@ Session cookie behavior is implemented in
 - signed with `COOKIE_SECRET`
 - default max age: 7 days
 - `remember me` login max age: 30 days
-- remembered sessions are renewed with a fresh 30-day cookie after 14 days of
-  age
+- After 14 days, eligible remembered sessions get a separate 30-day `_renewal`
+  cookie. The [session reader](../../../packages/worker/src/app/auth-session.ts)
+  skips renewal for desktop package apps and while adding an account.
 - The browser uses `Max-Age`.
   [`resolveRequestAuth`](../../../packages/worker/src/app/request-auth-cache.ts)
   also checks `issuedAt` on the server and clears missing or expired sessions,
   even if a client still sends the cookie.
-- sign-out (`signOut` in `start/server/security-mutations.ts` and
-  `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
-  (`app/auth-session-revocation.ts`) as well as clearing it, and
-  [request auth checks the id on the primary](../../../packages/worker/src/app/request-auth-cache.ts).
-  The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
-  preserves that id, so renewal does not create a new session family. Revocation
-  rows are pruned after 30 days.
+- [Request auth](../../../packages/worker/src/app/request-auth-cache.ts) checks
+  both the session family and the active visit on the D1 primary.
+  [Switching accounts](../../../packages/worker/src/app/browser-account-switch.ts)
+  ends the visit and lets the person return to the saved sign-in with a new
+  visit. [Sign-out](../../../packages/worker/src/app/auth-session-revocation.ts)
+  revokes the family in `revoked_auth_sessions`. Renewal preserves both IDs.
+- For account sign-in on another device, full sign-out also
+  [retires the matching browser groups and cancels outstanding codes](../../../packages/worker/src/oauth-device/store.ts).
+  The
+  [same D1 batch](../../../packages/worker/src/app/auth-session-revocation.ts)
+  revokes sessions identified by the groups' session links or consumed requests,
+  then clears the links. This covers a sign-in whose cookie is still in transit.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -110,6 +116,10 @@ The cookie payload stores:
 - `rememberMe` when the login used remember-me
 - `sid` (random session id, kept across renewal; cookies with `issuedAt` but no
   `sid` use `legacy-<issuedAt>` as their revocation key)
+- `activationId` for a restored visit (the first visit uses the family ID)
+- `activatedAt` for visit ordering across renewals, and optional `generation`,
+  `retryRoot` and `isRetry` for recovery from a missed response
+- `desktopPackageApp` for desktop package app sessions
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a
@@ -573,6 +583,12 @@ after the restore window is `hardPurgeSoftDeletedUser`
   or the `/verify` step when two-factor is on and the proof was not a passkey. A
   provider proof can also release the deleted account to start a new one. A
   wrong password still returns the generic 401.
+- When a soft-deleted account holds the requested address, the
+  [email change operation](../../../packages/worker/src/identity/account-email-change-operations.ts)
+  returns `canRequestDeletedAccountRelease: true` if the address is eligible for
+  release. A signed-in user with a verified current email can request a
+  [release link](../../../packages/worker/src/app/email-claim-release.ts) at the
+  requested address. After releasing it, retry the email change.
 - After the 30-day restore window, the purge lane hard-deletes across the
   surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
   it is not `true` (preview and test), that lane only lists soft-deleted
@@ -707,10 +723,10 @@ Hosted package apps run on their own registrable domain in production
 (`PACKAGE_APP_BASE_URL`) so author-supplied code is cross-site from the app
 origin — see
 [Hosted package app origin isolation](../security.md#hosted-package-app-origin-isolation)
-for why. Production serves each owner's apps on a per-user subdomain of that
-domain (`https://{username}.kody.run/{leaf}/...`); the apex only redirects. That
-means `kody_session` never reaches them, so the package-app subdomain needs its
-own, deliberately smaller credential.
+for why.
+[Host selection](../../../packages/worker/src/package-app-public-url.ts) prefers
+a verified app hostname, then the app's root host, with an owner-host path
+fallback. The hosted app uses its own credential.
 
 **Handoff token** (`packages/worker/src/app/package-app-handoff.ts`). When a
 signed-in person who may run the app requests `/@{username}/packages/{leaf}/...`
@@ -722,9 +738,10 @@ token is:
 - signed with `COOKIE_SECRET` over a purpose-labelled message
   (`kody-package-app-handoff:v2`), so it is not interchangeable with any other
   signed value
-- payload binds `{ stableUserId, username, kodyId, exp, jti }`; the package-app
-  subdomain rejects a token whose `username`/`kodyId` do not match the requested
-  path
+- [payload](../../../packages/worker/src/app/package-app-handoff.ts) includes
+  `stableUserId`, `usr`, `pkg`, `exp`, `jti` and `sessExp`. Browser handoffs use
+  v2 and frame handoffs use v3 with a `frame` binding. The package-app subdomain
+  rejects a token whose `username`/`kodyId` do not match the requested path
 - 60 second lifetime
 - single use: `jti` is burned in `BUNDLE_ARTIFACTS_KV` for 60 seconds on first
   use. The burn happens **after** the path binding is checked, so a token
@@ -757,13 +774,18 @@ on consume fails closed with 500; signature / expiry / path / replay rejects log
 a reason without the token and set `X-Kody-Handoff: rejected`.
 
 **Package-app session cookie**
-(`packages/worker/src/app/package-app-session.ts`). Exchanging a valid token on
-the owner's subdomain sets a **per-app** `__Host-kody_pkg_session_<hash>` cookie
-on secure requests (plain `kody_pkg_session_<hash>` on insecure local HTTP
-only). The hash is `sha256(leaf)[0:12]`, matching package-app access tickets.
-`__Host-` rules still require `Path=/` and forbid `Domain`, so path scoping is
-unavailable; the cookie _name_ carries the app scope so logout of one leaf on a
-shared host does not clear sibling apps.
+(`packages/worker/src/app/package-app-session.ts`). Exchanging an ordinary
+browser handoff on the hosted origin sets a **per-app**
+`__Host-kody_pkg_session_<hash>` cookie on secure requests (plain
+`kody_pkg_session_<hash>` on insecure local HTTP only). The hash is
+`sha256Base64Url(slug)[0:12]`. The
+[auth slug](../../../packages/shared/src/public-urls.ts) is `{leaf}` for the
+default app and `{leaf}@{app}` for a named app.
+[Workspace frames](../security.md#hosted-package-app-origin-isolation) use a v3
+handoff and a partitioned cookie with an additional visit hash. `__Host-` rules
+still require `Path=/` and forbid `Domain`, so path scoping is unavailable; the
+cookie _name_ carries the app scope so logout of one app on a shared host does
+not clear sibling apps.
 
 - `httpOnly: true`, `sameSite: 'Lax'`, `path: '/'`, `secure` per request
 - max age is the **remaining** lifetime of the `kody_session` that minted the
@@ -790,10 +812,10 @@ shared host does not clear sibling apps.
   subdomain itself — see the same-site paragraph in
   [security.md](../security.md#hosted-package-app-origin-isolation)
 
-It authorizes hosted package-app serving for one account on one package leaf on
-that account's subdomain (or verified custom domain) and nothing else: the app
-origin has no code path that reads it, and the package-app domain has no
-first-party routes. Every request re-resolves the account from D1
+It authorizes hosted package-app serving for one account on one app on that
+account's subdomain (or verified custom domain) and nothing else: the app origin
+has no code path that reads it, and the package-app domain has no first-party
+routes. Every request re-resolves the account from D1
 (`resolvePackageAppOwnerByStableUserId`) and fails closed for unknown, deleting,
 or suspended accounts, for sessions issued at or before
 `users.password_changed_at` — the same rules browser sessions follow — and when

@@ -160,6 +160,12 @@ verify revocation separately.
 
 ## OAuth flow
 
+After restoring connections, the hub runs a slice of the
+[OAuth state sweep](../../../packages/worker/src/mcp-client/oauth-state-sweep.ts).
+Each slice scans up to eight pages of 128 rows across registered servers. It
+deletes matching SDK state records older than 24 hours. A full page resumes
+after its last key. Passes start at least an hour apart per hub instance.
+
 1. `addServer` registers callback
    `<canonical-app-origin>/account/mcp-servers/oauth/callback` (from
    `APP_BASE_URL`, not the request host) plus any `bearerToken` header

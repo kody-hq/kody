@@ -68,12 +68,8 @@ test('skills search, sorting, page size and view keep the mounted table and scro
 	await page.goBack()
 	await expect(page).not.toHaveURL(/view=packages/)
 	await expect(search).toHaveAttribute('data-scroll-check', 'original')
-	await page
-		.locator('[data-account-nav] summary')
-		.filter({ hasText: 'Runs & activity' })
-		.click()
-	await page.getByRole('link', { name: 'Overview', exact: true }).click()
-	await expect(page).toHaveURL(/\/overview$/)
+	await page.getByRole('link', { name: 'Home', exact: true }).click()
+	await expect(page).toHaveURL(/\/home$/)
 	await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
 })
 

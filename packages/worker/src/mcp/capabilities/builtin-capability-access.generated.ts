@@ -476,6 +476,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminFreePlanMigration',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminHandleGet',
 		{
 			domain: 'admin',
@@ -498,6 +507,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{
 			domain: 'admin',
 			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminInsightsGet',
+		{
+			domain: 'admin',
+			readOnly: true,
 			contextRuns: 'deny',
 			requiredRole: 'admin',
 		},

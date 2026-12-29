@@ -762,7 +762,6 @@ export function AdminUsersPage(props: {
 const mutationResources = [
 	'loadAdminUsers',
 	'loadAdminRoles',
-	'loadAdminInsights',
 	'loadAccountPage',
 	'loadProfile',
 	'loadUsagePage',

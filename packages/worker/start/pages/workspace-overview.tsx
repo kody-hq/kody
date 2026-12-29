@@ -1,8 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceAppContext } from '../workspace-layout-context.ts'
-import { WorkspaceWelcome } from './workspace-navigation-guide.tsx'
+import { workspaceAppKey } from '#universal/workspace-apps.ts'
+import { Disclosure } from '../components/disclosure.tsx'
 import { Stack } from '../components/layout.tsx'
-import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
+import {
+	workspaceChartsPartialSince,
+	formatWorkspaceChartUtcDay,
+} from '#universal/workspace-charts.ts'
 import { WorkspaceCharts } from './workspace-charts.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useContext, type ReactNode } from 'react'
@@ -12,13 +16,11 @@ import type {
 	OverviewUpcomingJob,
 } from '#app/workspace-overview-data.ts'
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
-import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
-import { workspaceAppKey } from '#universal/workspace-apps.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
@@ -29,245 +31,208 @@ import {
 } from './account-activity-shared.ts'
 import {
 	dashboardPanelCss,
-	dashboardHeaderCss,
 	dashboardHeadingCss,
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
-type OverviewData = {
-	/** Null when the viewer lacks org-wide job:read. */
-	runHistory: OverviewRunHistory | null
+type AppsData = {
 	slug: string
 	/** Apps the viewer can open, last opened first, then newest updatedAt. */
 	apps: Array<
 		PublicProfilePackageItem & { appHref: string; appId?: string | null }
 	>
-	canReadBilling: boolean
 }
 
+export function WorkspaceApps({ data }: { data: AppsData }) {
+	const launcher = useContext(WorkspaceAppContext)
+	const base = '/@' + encodeURIComponent(data.slug) + '/-'
+	return (
+		<div css={appsSectionCss}>
+			{data.apps.length ? (
+				<div css={appsHeaderCss}>
+					<SiteLink href={`${base}/apps`} css={moreCss}>
+						All apps
+					</SiteLink>
+				</div>
+			) : null}
+			{data.apps.length ? (
+				<ul
+					css={appRailCss}
+					aria-label="Recent apps"
+					data-testid="overview-recent-apps"
+				>
+					{data.apps.map((app) => (
+						<li key={workspaceAppKey(app)} css={appTileCss}>
+							<a href={app.appHref} {...launcher?.link(app)} css={appLinkCss}>
+								<IdentityIconMark
+									name={app.name}
+									iconUrl={app.iconUrl}
+									size="detail"
+								/>
+								<span css={appNameCss} title={app.name}>
+									{app.name}
+								</span>
+							</a>
+							{app.canOpenDetail !== false ? (
+								<Button
+									href={routes.communityPackage.href({
+										username: data.slug,
+										kodyId: app.kodyId,
+									})}
+									variant="ghost"
+									size="xs"
+									iconOnly
+									aria-label={`View ${app.name} package`}
+									title="View package"
+									css={appPackageLinkCss}
+								>
+									{renderIcon('settings')}
+								</Button>
+							) : null}
+						</li>
+					))}
+				</ul>
+			) : (
+				<div css={appsEmptyCss}>
+					<p>No apps yet.</p>
+					<TextLink href={`${base}/apps`}>Ask your agent to build one</TextLink>
+				</div>
+			)}
+		</div>
+	)
+}
+
+const detailCss = { borderTop: '1px solid ' + colors.border }
+
 export function WorkspaceOverview({
-	data,
+	slug,
+	runHistory,
+	activityFallback,
 	billingSection,
 	runLocationsSection,
 	recentActivitySection,
-	repositoriesSection,
 	upcomingJobsSection,
 	skillsSection,
 }: {
-	data: OverviewData
+	slug: string
+	runHistory: OverviewRunHistory | null | undefined
+	activityFallback: ReactNode
 	billingSection: ReactNode
 	runLocationsSection: ReactNode
 	recentActivitySection: (activity: string) => ReactNode
-	repositoriesSection: (base: string) => ReactNode
 	upcomingJobsSection: (base: string) => ReactNode
 	skillsSection: ReactNode
 }) {
-	const launcher = useContext(WorkspaceAppContext)
-	const explainer = resolveEntityExplainer('overview')
-	const base = `/@${encodeURIComponent(data.slug)}/-`
+	const base = `/@${encodeURIComponent(slug)}/-`
 	const activity = `${base}/activity?view=recent&status=all&triage=all`
-	const runHistory = data.runHistory
+	const partialSince = runHistory
+		? workspaceChartsPartialSince(runHistory.charts)
+		: null
 	return (
-		<AccountManagementShell layout="dashboard" currentHref={`${base}/overview`}>
-			<div
-				css={dashboardCss}
-				data-workspace-overview
-				data-testid="workspace-dashboard"
-			>
-				<div css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
-					<h1 css={{ margin: 0, fontSize: '1.5rem', lineHeight: 1.3 }}>
-						Overview
-					</h1>
-					{explainer ? <EntityExplainer copy={explainer} /> : null}
-				</div>
-				<WorkspaceWelcome />
-				<section css={appsSectionCss} aria-labelledby="overview-apps">
-					<div css={appsHeaderCss}>
-						<h2 id="overview-apps" css={headingCss}>
-							Apps
+		<div
+			css={dashboardCss}
+			data-workspace-overview
+			data-testid="workspace-dashboard"
+		>
+			{runHistory ? (
+				<Stack as="section" gap="md" aria-labelledby="execution-summary">
+					<div css={{ display: 'flex', justifyContent: 'space-between' }}>
+						<h2 id="execution-summary" css={headingCss}>
+							Runs{' '}
+							<span css={mutedCss}>
+								{partialSince
+									? 'Showing runs since ' +
+										formatWorkspaceChartUtcDay(partialSince) +
+										'.'
+									: 'Last 7 days · UTC'}
+							</span>
 						</h2>
-						<SiteLink href={`${base}/apps`} css={moreCss}>
-							Show all
+						<SiteLink href={activity} css={moreCss}>
+							View activity
 						</SiteLink>
 					</div>
-					{data.apps.length ? (
-						<ul
-							css={appRailCss}
-							aria-label="Recent apps"
-							data-testid="overview-recent-apps"
-						>
-							{data.apps.map((app) => (
-								<li key={workspaceAppKey(app)} css={appTileCss}>
-									<a
-										href={app.appHref}
-										{...launcher?.link(app)}
-										css={appLinkCss}
-									>
-										<IdentityIconMark
-											name={app.name}
-											iconUrl={app.iconUrl}
-											size="detail"
-										/>
-										<span css={appNameCss} title={app.name}>
-											{app.name}
-										</span>
-									</a>
-									{app.canOpenDetail !== false ? (
-										<Button
-											href={routes.communityPackage.href({
-												username: data.slug,
-												kodyId: app.kodyId,
-											})}
-											variant="ghost"
-											size="xs"
-											iconOnly
-											aria-label={`View ${app.name} package`}
-											title="View package"
-											css={appPackageLinkCss}
-										>
-											{renderIcon('settings')}
-										</Button>
-									) : null}
-								</li>
-							))}
-						</ul>
-					) : (
-						<div css={appsEmptyCss}>
-							<p>No apps yet.</p>
-							<TextLink href={`${base}/apps`}>
-								Ask your agent to build one
-							</TextLink>
-						</div>
-					)}
-				</section>
-				{runHistory ? (
-					<Stack as="section" gap="md" aria-labelledby="execution-summary">
-						<h2 id="execution-summary" css={headingCss}>
-							Executions <span css={mutedCss}>Last 7 days</span>
-						</h2>
+					<div css={{ ...dashboardPanelCss, padding: spacing.lg }}>
 						<div css={summaryCss}>
 							{[
 								{
 									label: 'Total runs',
-									icon: 'play' as const,
 									value: runHistory.summary.total,
 									href: activity,
 								},
 								{
-									label: 'Running',
-									icon: 'refresh' as const,
+									label: 'Running now',
+									color: statusColor('running'),
 									value: runHistory.summary.running,
-									href: `${base}/activity?view=recent&status=running&triage=all`,
+									href:
+										base + '/activity?view=recent&status=running&triage=all',
 								},
 								{
-									label: 'Open errors',
-									icon: 'warning-triangle' as const,
-									hint: 'Untriaged, all retained',
+									label: 'Open errors · all time',
+									color: statusColor('error'),
 									value: runHistory.summary.errors,
-									href: `${base}/activity?view=errors&status=error&triage=open`,
+									href: base + '/activity?view=errors&status=error&triage=open',
 								},
 							].map((item) => (
 								<SiteLink key={item.label} href={item.href} css={metricCss}>
-									<span
+									<span css={mutedCss}>{item.label}</span>
+									<strong
 										css={{
-											...dashboardIconCss,
-											...(item.label === 'Open errors' && item.value > 0
-												? {
-														color: colors.danger,
-														background: `color-mix(in srgb, ${colors.danger} 10%, transparent)`,
-													}
-												: {}),
+											fontSize: '1.5rem',
+											color: item.value ? item.color : undefined,
 										}}
 									>
-										{renderIcon(item.icon, { size: '1.15rem' })}
-									</span>
-									<span css={metricCopyCss}>
-										{/* Labels stay one line so the numbers line up across cards. */}
-										<span css={mutedCss}>{item.label}</span>
-										<strong
-											css={{
-												fontSize: '1.9rem',
-												fontVariantNumeric: 'tabular-nums',
-												letterSpacing: '-0.04em',
-												fontWeight: 650,
-												lineHeight: 1.2,
-											}}
-										>
-											{item.value.toLocaleString('en-US')}
-										</strong>
-										{'hint' in item && item.hint ? (
-											<span css={hintCss}>{item.hint}</span>
-										) : null}
-									</span>
+										{item.value.toLocaleString('en-US')}
+									</strong>
 								</SiteLink>
 							))}
 						</div>
-					</Stack>
-				) : (
-					<RunHistoryAccessNotice orgSlug={data.slug} />
-				)}
-
-				<WorkspaceCharts charts={runHistory?.charts ?? null} base={base} />
-				{runLocationsSection}
-				<div css={columnsCss}>
-					<div css={stackCss}>
-						<section css={panelCss} aria-labelledby="recent-repositories">
-							<div css={panelHeaderCss}>
-								<h2 id="recent-repositories" css={headingCss}>
-									{renderIcon('box')} Recent repositories
-								</h2>
-								<SiteLink href={`${base}/repositories`} css={moreCss}>
-									View all
-								</SiteLink>
-							</div>
-							{repositoriesSection(base)}
-						</section>
-						<section css={panelCss} aria-labelledby="recent-activity">
-							<div css={panelHeaderCss}>
-								<h2 id="recent-activity" css={headingCss}>
-									{renderIcon('chart')} Recent activity
-								</h2>
-								<SiteLink href={activity} css={moreCss}>
-									View all
-								</SiteLink>
-							</div>
-							{!runHistory ? (
-								<p css={emptyCss}>
-									Recent runs need read access to jobs across this organization.
-								</p>
-							) : (
-								recentActivitySection(activity)
-							)}
-						</section>
+						{runHistory.summary.total > 0 ? (
+							<WorkspaceCharts charts={runHistory.charts} base={base} />
+						) : null}
+						<Disclosure css={detailCss} summary="Where runs happened">
+							{runLocationsSection}
+						</Disclosure>
 					</div>
-					<div
-						css={{
-							...stackCss,
-							'@media (min-width: 601px) and (max-width: 1100px)': {
-								gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-								alignItems: 'start',
-							},
-						}}
-					>
-						{skillsSection}
-						<section css={panelCss} aria-labelledby="upcoming-jobs">
-							<div css={panelHeaderCss}>
-								<h2 id="upcoming-jobs" css={headingCss}>
-									{renderIcon('clock')} Upcoming jobs
-								</h2>
-								<SiteLink href={`${base}/jobs`} css={moreCss}>
-									View all
-								</SiteLink>
-							</div>
-							{upcomingJobsSection(base)}
-						</section>
+				</Stack>
+			) : runHistory === null ? (
+				<RunHistoryAccessNotice orgSlug={slug} />
+			) : (
+				activityFallback
+			)}
+			<div css={columnsCss}>
+				{runHistory ? (
+					<section aria-labelledby="recent-activity">
+						<h2 id="recent-activity" css={headingCss}>
+							Recent runs
+						</h2>
+						{recentActivitySection(activity)}
+					</section>
+				) : null}
+				<section aria-labelledby="upcoming-jobs">
+					<div css={{ display: 'flex', justifyContent: 'space-between' }}>
+						<h2 id="upcoming-jobs" css={headingCss}>
+							Coming up
+						</h2>
+						<SiteLink href={base + '/jobs'} css={moreCss}>
+							All jobs
+						</SiteLink>
 					</div>
-				</div>
-				{data.canReadBilling ? billingSection : null}
+					{upcomingJobsSection(base)}
+				</section>
 			</div>
-		</AccountManagementShell>
+			<div>
+				<Disclosure css={detailCss} summary="Skills">
+					{skillsSection}
+				</Disclosure>
+				{billingSection ? (
+					<Disclosure css={detailCss} summary="Credits spent by package">
+						{billingSection}
+					</Disclosure>
+				) : null}
+			</div>
+		</div>
 	)
 }
 
@@ -281,12 +246,10 @@ const dashboardCss: CSSObject = {
 }
 const columnsCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1.6fr) minmax(16rem, 1fr)',
-	alignItems: 'start',
-	gap: spacing.lg,
-	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+	gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,19rem),1fr))',
+	gap: spacing.xl,
+	'& section': { minWidth: 0 },
 }
-const stackCss: CSSObject = { display: 'grid', gap: spacing.lg, minWidth: 0 }
 const headingCss: CSSObject = {
 	...dashboardHeadingCss,
 	flexWrap: 'wrap',
@@ -296,40 +259,19 @@ const mutedCss: CSSObject = {
 	fontWeight: 400,
 	color: colors.textMuted,
 }
-const hintCss: CSSObject = {
-	color: colors.textMuted,
-	fontSize: typography.fontSize.xs,
-}
 const summaryCss: CSSObject = {
 	display: 'grid',
-	// Always three metrics: one row of three, so a tablet width never leaves
-	// one card alone on a second row.
-	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-	gap: spacing.md,
-	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
-}
-const metricCopyCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
+	gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+	gap: spacing.sm,
+	marginBottom: spacing.lg,
 }
 const metricCss: CSSObject = {
-	...dashboardPanelCss,
-	display: 'flex',
-	// Top-aligned, so a card with a hint keeps its label and number level
-	// with its neighbours.
-	alignItems: 'flex-start',
-	gap: spacing.md,
-	padding: spacing.lg,
-	color: colors.text,
+	display: 'grid',
+	alignContent: 'space-between',
 	textDecoration: 'none',
-	'&:hover': {
-		borderColor: `color-mix(in srgb, ${colors.primary} 20%, transparent)`,
-	},
-	'@media (max-width: 600px)': { padding: spacing.md, gap: spacing.md },
+	color: colors.text,
+	'&:hover': { color: colors.primaryText },
 }
-const panelCss = dashboardPanelCss
-const panelHeaderCss = dashboardHeaderCss
 const moreCss = dashboardLinkCss
 const listCss: CSSObject = {
 	listStyle: 'none',
@@ -341,7 +283,7 @@ const rowCss: CSSObject = {
 	display: 'flex',
 	gap: spacing.md,
 	alignItems: 'center',
-	padding: `${spacing.md} ${spacing.lg}`,
+	paddingBlock: spacing.sm,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
@@ -470,7 +412,7 @@ export function WorkspaceRecentRuns({
 }) {
 	return runs.length ? (
 		<ul css={listCss}>
-			{runs.map((run) => (
+			{runs.slice(0, 4).map((run) => (
 				<li key={run.id}>
 					<SiteLink
 						href={`${activity}&selected=${encodeURIComponent(run.id)}`}
@@ -517,7 +459,7 @@ export function WorkspaceRecentRepositories({
 }) {
 	return repositories.length ? (
 		<ul css={listCss}>
-			{repositories.map((repo) => (
+			{repositories.slice(0, 4).map((repo) => (
 				<li key={repo.kodyId}>
 					<SiteLink
 						href={`/@${encodeURIComponent(slug)}/${encodeURIComponent(repo.kodyId)}`}
@@ -558,7 +500,7 @@ export function WorkspaceUpcomingJobs({
 }) {
 	return upcomingJobs.length ? (
 		<ul css={listCss}>
-			{upcomingJobs.map((job) => (
+			{upcomingJobs.slice(0, 4).map((job) => (
 				<li key={job.id}>
 					<SiteLink
 						href={`${base}/jobs?selected=${encodeURIComponent(job.id)}`}

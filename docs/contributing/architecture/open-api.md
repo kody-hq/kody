@@ -168,6 +168,78 @@ Only a SHA-256 hash is stored; the value is returned once on mint or rotate.
   results, logs and errors, secrets or not. The MCP `api` tool writes no run
   records and logs no results.
 
+### Sign-in batch
+
+A request with an API or CLI token would run its sign-in, authorization and
+account checks one database wait after another.
+[`open-api/api-token-preflight.ts`](../../../packages/worker/src/open-api/api-token-preflight.ts)
+sends the read statements those checks sent on the last request with the same
+bearer and `?org=` that reached its operation, in one batch as the request
+starts, and the unchanged checks take their rows from that batch. Every row is
+read on the request it decides, so a revoked token, a removed member, a changed
+role or a suspended account is refused on the next request.
+
+What the batch changes is when a row is read. The sign-in and authorization
+checks of every request, and the account check (account or personal workspace
+being deleted) of a read that has no body, decide on rows the batch read as the
+request started: up to 250 ms earlier, and 40 to 43 ms earlier when a database
+wait takes 40 ms. A change committed inside that time, such as a deletion
+marker, is not seen by a request already under way, which gets the answer a
+request arriving just before the change gets. A request whose batch is sent
+after the change sees it. A write, a read with a body and a streamed gateway
+call read the account rows again after the batch, the write and the gateway call
+on the env's own database.
+
+Between requests the isolate keeps, per bearer and `?org=`, those statements and
+nothing else: SQL text and bound values (token, person and org ids, the `?org=`
+value, the time of the check) and when they were saved. It keeps no row, no
+bearer and no token secret: an entry is filed under the token's id and a SHA-256
+digest of the bearer and `?org=`. An entry is dropped:
+
+- 10 minutes after the last request that saved it. Older statements are never
+  sent, and the isolate's next request sweeps them out (at most once a minute).
+- When a request with that bearer and `?org=` ends before its operation.
+- When 500 newer entries exist, and with the isolate.
+
+A check takes its rows from the batch only when its statement and bound values
+are the batch's, and only while all of these hold. Otherwise it reads the
+database itself:
+
+- At most 250 ms have passed since the batch was sent, both when the check asks
+  and when the batch's rows reach it. The batch has the same 250 ms to answer,
+  so no check waits for it longer and no check decides on a row read more than
+  250 ms earlier.
+- Nothing has started to read the request body. How long a body takes is the
+  client's choice, so the account check of a read that has a body always reads
+  the database after the body arrives.
+- The request has not written, and the batch did not fail.
+
+After a batch that fails or does not answer within 250 ms, the requests of that
+bearer and `?org=` send no batch for 60 seconds and their checks read the
+database themselves. Then one batch is tried. Each failure in a row doubles the
+wait, up to 15 minutes, and a batch that answers in time ends it. Where a
+database wait takes longer than 250 ms the batch saves nothing, and costs one
+unused batch per wait.
+
+The batch reads the primary. Statements are saved as the operation starts, once
+every check and gate has passed: sign-in, authorization, the CPU budget and
+guest gates, reading the input, and the account check, including the one inside
+a write lease and the streamed gateway call's own. A request that ends before
+that forgets the statements of its bearer and `?org=`, and a request that
+overlapped it does not save, so the same refused bearer sent again gets no
+batch. A new isolate, or a bearer and `?org=` it holds no statements for, runs
+the checks one by one.
+
+Only those checks read through the batch. Writes a request does not wait for
+(client version telemetry, the token's last-used time) and the operation use the
+env's own database.
+
+With the batch, the `auth`, `authorize` and `accountState` entries of the
+`Server-Timing` header take about one wait in total (`preflight_batch` is the
+batch itself; a read with a body keeps one wait in `accountState`). A batch that
+failed or answered after 250 ms logs an `api-token-preflight-batch-failed`
+warning.
+
 ## CapabilityProxy
 
 The cloud half of local execute: the CLI runs modules in local workerd and

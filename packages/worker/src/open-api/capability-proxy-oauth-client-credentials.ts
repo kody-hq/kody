@@ -69,10 +69,11 @@ export function parseCapabilityProxyOauthClientCredentialsArgs(
 	if (
 		tokenFormat !== undefined &&
 		tokenFormat !== 'legacy' &&
-		tokenFormat !== 'structured'
+		tokenFormat !== 'structured' &&
+		tokenFormat !== 'client'
 	) {
 		throw invalidRequest(
-			'OAuth client_credentials tokenFormat must be "legacy" or "structured".',
+			'OAuth client_credentials tokenFormat must be "legacy", "structured" or "client".',
 		)
 	}
 	const scope =
@@ -110,6 +111,9 @@ export function parseCapabilityProxyOauthClientCredentialsArgs(
 		clientIdSecret,
 		clientSecretSecret,
 		...(authStyle === 'basic' ? { authStyle: 'basic' as const } : {}),
+		...(typeof record.grantType === 'string'
+			? { grantType: record.grantType }
+			: {}),
 		...(tokenFormat !== undefined ? { tokenFormat } : {}),
 		...(scope !== undefined ? { scope } : {}),
 		...(body ? { body } : {}),

@@ -49,6 +49,8 @@ async function expectSubmitSettled(page: Page) {
 	await expect(submit).toHaveCSS('opacity', '1')
 }
 
+const uiVerifyInviteToken = '7'.repeat(64)
+
 export const newWorkspaceUser = {
 	email: 'new-workspace@example.com',
 	username: 'river',
@@ -173,6 +175,39 @@ export const uiVerifyTargets: Array<UiVerifyTarget> = [
 					{ exact: false },
 				),
 			).toBeVisible()
+		},
+	},
+	{
+		// Signed in as the primary user, so this shows the wrong-account state.
+		id: 'direct-invite',
+		path: `/invites/${uiVerifyInviteToken}`,
+		session: 'user',
+		visual: { kind: 'none', reason: 'invite expiry dates vary per run' },
+		prepare: async () => {
+			const ownerId = seedStableUserIdFromEmail(primaryTestUser.email)
+			const tokenHash = createHash('sha256')
+				.update(uiVerifyInviteToken)
+				.digest('hex')
+			const now = new Date().toISOString()
+			const expires = new Date(Date.now() + 86_400_000).toISOString()
+			executeE2eD1Command(`
+				INSERT OR IGNORE INTO orgs (id, slug, display_name, created_by_user_id, created_at, updated_at)
+				VALUES ('org-ui-verify-invite', 'ui-verify-invite', 'Invite Org', '${ownerId}', '${now}', '${now}');
+				INSERT INTO invites (
+					id, org_id, kind, role, invitee_username, token_hash, status,
+					invited_by_user_id, expires_at, created_at
+				) VALUES (
+					'ui-verify-direct-invite', 'org-ui-verify-invite', 'membership', 'owner',
+					'invitedperson', '${tokenHash}', 'pending', '${ownerId}', '${expires}', '${now}'
+				)
+				ON CONFLICT(id) DO UPDATE SET status = 'pending', expires_at = excluded.expires_at;
+			`)
+		},
+		ready: async (page) => {
+			await expect(
+				page.getByRole('heading', { name: "You're invited to Invite Org" }),
+			).toBeVisible()
+			await expect(page.getByTestId('org-direct-invite-wrong')).toBeVisible()
 		},
 	},
 	{

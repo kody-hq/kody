@@ -211,7 +211,7 @@ async function visitsApart(input: {
 	cacheControl: string
 	visits: number
 	gapSeconds: number
-	/** The `anonymous-html-stale-refresh` flag, as the middleware applies it. */
+	/** Whether the page is inside the stale window, as the middleware decides. */
 	staleWindow: boolean
 }) {
 	stubDocumentedCacheApi()
@@ -265,7 +265,7 @@ const marketingVisits = {
 	visits: 100,
 }
 
-test('of 100 visits 70 seconds apart, one waits for a marketing render with the flag on and all 100 with it off', async () => {
+test('of 100 visits 70 seconds apart, one waits for a marketing render inside the stale window and all 100 outside it', async () => {
 	// Without stale serving every one of these visits is a miss: the Cache
 	// API drops the entry at 60 seconds and the visitor waits for the render.
 	await expect(
@@ -284,7 +284,7 @@ test('of 100 visits 70 seconds apart, one waits for a marketing render with the 
 		lookups: { MISS: 1, STALE: 99 },
 		oldestServedSeconds: 70,
 	})
-	// Visibility-gated pages never use the window, whatever the flag says.
+	// Visibility-gated pages never use the window, whatever the caller passes.
 	await expect(
 		visitsApart({
 			policy: 'visibility',
@@ -594,6 +594,6 @@ const transcriptWithoutStaleWindow: Array<string> = [
 	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept] <!DOCTYPE html><html><body>account</body></html>',
 ]
 
-test('with the flag off, every cache call and response is the one main makes', async () => {
+test('outside the stale window, every cache call and response is the one from before the window existed', async () => {
 	expect(await transcriptOfFixedRun()).toEqual(transcriptWithoutStaleWindow)
 })

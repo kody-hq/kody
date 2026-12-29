@@ -141,7 +141,8 @@ test('auth denial burst alerts stay quiet below threshold, then notify and cool 
 				count: 80,
 				threshold: 50,
 				window_minutes: 60,
-				insights_url: 'https://heykody.dev/admin/insights',
+				insights_url:
+					'https://heykody.dev/@kody-ops/packages/admin-insights/open',
 			}),
 		})
 		expect(kvStore.get(authDenialAlertKvKey)).toBe(String(now.getTime()))
@@ -375,7 +376,7 @@ test('login alert watches failures only and uses its own cooldown and topic', as
 		count: 50,
 		threshold: 50,
 		window_minutes: 60,
-		insights_url: 'https://heykody.dev/admin/insights',
+		insights_url: 'https://heykody.dev/@kody-ops/packages/admin-insights/open',
 		observed_at: now.toISOString(),
 		distinct_sources: 8,
 		distinct_accounts: 2,

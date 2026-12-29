@@ -1,3 +1,6 @@
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
+import { sealTokenHandle } from './sealed-token.ts'
+import { recordMintedToken } from './legacy-fill-audit.ts'
 /**
  * The host half of the `credential()` scoped client (ADR 0068).
  *
@@ -1660,7 +1663,7 @@ export async function signWithCredentialClient(
 				? (['signing', 'secret'] as const)
 				: (['signing'] as const)
 		const use = await readHandle(ctx, input.handle, allowedKinds, 'sign()')
-		return await resolveCredential(
+		const result = await resolveCredential(
 			doorInput(ctx, use, {
 				use: 'signing',
 				credentialId: use.handle.id,
@@ -1668,6 +1671,35 @@ export async function signWithCredentialClient(
 				operation: validatedOperation,
 			}),
 		)
+		if (operation.type !== 'jwt') return result
+		const client = operation.tokenFormat === 'client'
+		const { org } = requireActorRequest(ctx)
+		recordMintedToken({
+			env: ctx.env,
+			orgId: org.id,
+			packageId: ctx.packageId,
+			waitUntil: ctx.waitUntil,
+			helper: 'credential.sign',
+			format: client ? 'client' : 'signature',
+		})
+		if (!client) return result
+		const exp = operation.claims.exp
+		return {
+			jwt_handle: await sealTokenHandle({
+				env: ctx.env,
+				value: result.signature,
+				to: {
+					org: org.id,
+					binding: ctx.binding,
+					domains: [],
+					source: 'jwt-sign',
+					mintedWith: result.minter ? [result.minter] : [],
+				},
+				audienceHosts: [normalizeHost(host)],
+				expiresInSeconds:
+					typeof exp === 'number' ? exp - Math.floor(Date.now() / 1000) : null,
+			}),
+		}
 	})
 }
 

@@ -322,7 +322,6 @@ const routeDocumentHeads = {
 	adminCodemods: titleOnly('Admin codemods'),
 	adminRoles: titleOnly('Admin roles'),
 	adminCommunityReports: titleOnly('Community reports'),
-	adminInsights: titleOnly('Admin insights'),
 	adminSessionInsights: titleOnly('Admin session insights'),
 	adminClientVersions: titleOnly('Admin client version age'),
 	adminPlatformFeedback: titleOnly('Admin platform feedback'),
@@ -627,6 +626,14 @@ const routeDocumentHeads = {
 			return titleOnly(`You're invited to ${name}`)
 		}
 		return titleOnly('Invite link')
+	},
+	orgDirectInvite: ({ loaderData }) => {
+		const invite = loaderData?.orgDirectInvite
+		if (invite?.ok) {
+			const name = invite.org.displayName?.trim() || invite.org.slug
+			return titleOnly(`You're invited to ${name}`)
+		}
+		return titleOnly('Invite')
 	},
 	verify: titleOnly('Two-factor authentication'),
 	connectOauth: ({ loaderData }) => {

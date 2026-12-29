@@ -3,7 +3,11 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import type { RunLog } from './run-log-do.ts'
-import { ensureRunRecordStarted, getRunRecord } from './service.ts'
+import {
+	ensureRunRecordStarted,
+	getRunRecord,
+	getSqlBillingStats,
+} from './service.ts'
 import {
 	runRecordPlatformInterruptedErrorName,
 	runRecordStaleRunningTtlMsShortLived,
@@ -27,6 +31,48 @@ function executeHandle(userId: string, id: string): RunRecordHandle {
 		context: { surface: 'execute', name: null },
 	}
 }
+
+test('a held start costs no extra write and identical renewals still succeed', async () => {
+	const userId = `repeat-hold-${crypto.randomUUID()}`
+	const stub = runLogStub(userId)
+	const handle = executeHandle(userId, 'held')
+	const staleAfter = iso(Date.now() + 60_000)
+	const writes = async () =>
+		(await getSqlBillingStats({ env, userId: handle.userId })).rowsWrittenTotal
+	await ensureRunRecordStarted({ env, handle: executeHandle(userId, 'warmup') })
+	const before = await writes()
+	expect(
+		await ensureRunRecordStarted({
+			env,
+			handle: executeHandle(userId, 'plain'),
+		}),
+	).toBe(true)
+	const plain = await writes()
+	expect(await ensureRunRecordStarted({ env, handle, staleAfter })).toBe(true)
+	const held = await writes()
+	expect(await ensureRunRecordStarted({ env, handle, staleAfter })).toBe(true)
+	expect(
+		await stub.holdRunRunningUntil({ runId: handle.id, staleAfter }),
+	).toEqual({ held: true })
+	const renewed = await writes()
+	expect(held - plain).toBe(plain - before)
+	expect(renewed).toBe(held)
+	const later = iso(Date.now() + 120_000)
+	expect(await ensureRunRecordStarted({ env, handle, staleAfter: later })).toBe(
+		true,
+	)
+	expect(await writes()).toBe(held + 1)
+	await runInDurableObject(stub, (_instance: RunLog, state) => {
+		expect(
+			state.storage.sql
+				.exec(`SELECT stale_after FROM runs WHERE id = ?`, handle.id)
+				.one().stale_after,
+		).toBe(later)
+	})
+	expect(
+		await stub.holdRunRunningUntil({ runId: 'missing', staleAfter }),
+	).toEqual({ held: false })
+})
 
 test('a held execute run stays running past the execute TTL until its stale_after', async () => {
 	const userId = `stale-hold-${crypto.randomUUID()}`

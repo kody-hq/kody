@@ -19,6 +19,7 @@ import { Route as AuthDotmdRouteImport } from './routes/auth[.]md'
 import { Route as BelieveRouteImport } from './routes/believe'
 import { Route as BrandGuideRouteImport } from './routes/brand-guide'
 import { Route as CaseStudiesRouteImport } from './routes/case-studies'
+import { Route as ChatInboxStreamRouteImport } from './routes/chat-inbox-stream'
 import { Route as CommunityRouteImport } from './routes/community'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as DesktopAlertsRouteImport } from './routes/desktop-alerts'
@@ -109,6 +110,7 @@ import { Route as HtmlPreviewOrgSlugRouteImport } from './routes/html-preview_.$
 import { Route as IntegrationsClaudeRouteImport } from './routes/integrations_.claude'
 import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gmail'
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
+import { Route as InvitesTokenRouteImport } from './routes/invites.$token'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
 import { Route as McpAppClientSplatRouteImport } from './routes/mcp-app-client.$'
@@ -173,7 +175,6 @@ import { Route as AppAdminSplatRouteImport } from './routes/_app.admin.$'
 import { Route as AppAdminCodemodsRouteImport } from './routes/_app.admin.codemods'
 import { Route as AppAdminCommunityReportsRouteImport } from './routes/_app.admin.community-reports'
 import { Route as AppAdminFeatureFlagsRouteImport } from './routes/_app.admin.feature-flags'
-import { Route as AppAdminInsightsRouteImport } from './routes/_app.admin.insights'
 import { Route as AppAdminOrgsRouteImport } from './routes/_app.admin.orgs'
 import { Route as AppAdminPlatformFeedbackRouteImport } from './routes/_app.admin.platform-feedback'
 import { Route as AppAdminPlatformIntegrationsRouteImport } from './routes/_app.admin.platform-integrations'
@@ -399,6 +400,11 @@ const BrandGuideRoute = BrandGuideRouteImport.update({
 const CaseStudiesRoute = CaseStudiesRouteImport.update({
   id: '/case-studies',
   path: '/case-studies',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatInboxStreamRoute = ChatInboxStreamRouteImport.update({
+  id: '/chat-inbox-stream',
+  path: '/chat-inbox-stream',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CommunityRoute = CommunityRouteImport.update({
@@ -860,6 +866,11 @@ const IntegrationsSlackRoute = IntegrationsSlackRouteImport.update({
   path: '/integrations/slack',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InvitesTokenRoute = InvitesTokenRouteImport.update({
+  id: '/invites/$token',
+  path: '/invites/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const JoinTokenRoute = JoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
@@ -1191,11 +1202,6 @@ const AppAdminCommunityReportsRoute =
 const AppAdminFeatureFlagsRoute = AppAdminFeatureFlagsRouteImport.update({
   id: '/admin/feature-flags',
   path: '/admin/feature-flags',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAdminInsightsRoute = AppAdminInsightsRouteImport.update({
-  id: '/admin/insights',
-  path: '/admin/insights',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAdminOrgsRoute = AppAdminOrgsRouteImport.update({
@@ -2251,6 +2257,7 @@ export interface FileRoutesByFullPath {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -2339,6 +2346,7 @@ export interface FileRoutesByFullPath {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -2404,7 +2412,6 @@ export interface FileRoutesByFullPath {
   '/admin/codemods': typeof AppAdminCodemodsRoute
   '/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
-  '/admin/insights': typeof AppAdminInsightsRoute
   '/admin/orgs': typeof AppAdminOrgsRoute
   '/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
@@ -2594,6 +2601,7 @@ export interface FileRoutesByTo {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -2681,6 +2689,7 @@ export interface FileRoutesByTo {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -2746,7 +2755,6 @@ export interface FileRoutesByTo {
   '/admin/codemods': typeof AppAdminCodemodsRoute
   '/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
-  '/admin/insights': typeof AppAdminInsightsRoute
   '/admin/orgs': typeof AppAdminOrgsRoute
   '/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
@@ -2938,6 +2946,7 @@ export interface FileRoutesById {
   '/believe': typeof BelieveRoute
   '/brand-guide': typeof BrandGuideRoute
   '/case-studies': typeof CaseStudiesRoute
+  '/chat-inbox-stream': typeof ChatInboxStreamRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
   '/desktop-alerts': typeof DesktopAlertsRoute
@@ -3026,6 +3035,7 @@ export interface FileRoutesById {
   '/integrations_/claude': typeof IntegrationsClaudeRoute
   '/integrations_/gmail': typeof IntegrationsGmailRoute
   '/integrations_/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -3091,7 +3101,6 @@ export interface FileRoutesById {
   '/_app/admin/codemods': typeof AppAdminCodemodsRoute
   '/_app/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/_app/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
-  '/_app/admin/insights': typeof AppAdminInsightsRoute
   '/_app/admin/orgs': typeof AppAdminOrgsRoute
   '/_app/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/_app/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
@@ -3283,6 +3292,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -3371,6 +3381,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -3436,7 +3447,6 @@ export interface FileRouteTypes {
     | '/admin/codemods'
     | '/admin/community-reports'
     | '/admin/feature-flags'
-    | '/admin/insights'
     | '/admin/orgs'
     | '/admin/platform-feedback'
     | '/admin/platform-integrations'
@@ -3626,6 +3636,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -3713,6 +3724,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -3778,7 +3790,6 @@ export interface FileRouteTypes {
     | '/admin/codemods'
     | '/admin/community-reports'
     | '/admin/feature-flags'
-    | '/admin/insights'
     | '/admin/orgs'
     | '/admin/platform-feedback'
     | '/admin/platform-integrations'
@@ -3969,6 +3980,7 @@ export interface FileRouteTypes {
     | '/believe'
     | '/brand-guide'
     | '/case-studies'
+    | '/chat-inbox-stream'
     | '/community'
     | '/contact'
     | '/desktop-alerts'
@@ -4057,6 +4069,7 @@ export interface FileRouteTypes {
     | '/integrations_/claude'
     | '/integrations_/gmail'
     | '/integrations_/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login_/device'
     | '/mcp-app-client/$'
@@ -4122,7 +4135,6 @@ export interface FileRouteTypes {
     | '/_app/admin/codemods'
     | '/_app/admin/community-reports'
     | '/_app/admin/feature-flags'
-    | '/_app/admin/insights'
     | '/_app/admin/orgs'
     | '/_app/admin/platform-feedback'
     | '/_app/admin/platform-integrations'
@@ -4314,6 +4326,7 @@ export interface RootRouteChildren {
   BelieveRoute: typeof BelieveRoute
   BrandGuideRoute: typeof BrandGuideRoute
   CaseStudiesRoute: typeof CaseStudiesRoute
+  ChatInboxStreamRoute: typeof ChatInboxStreamRoute
   CommunityRoute: typeof CommunityRoute
   ContactRoute: typeof ContactRoute
   DesktopAlertsRoute: typeof DesktopAlertsRoute
@@ -4400,6 +4413,7 @@ export interface RootRouteChildren {
   IntegrationsClaudeRoute: typeof IntegrationsClaudeRoute
   IntegrationsGmailRoute: typeof IntegrationsGmailRoute
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
+  InvitesTokenRoute: typeof InvitesTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
   McpAppClientSplatRoute: typeof McpAppClientSplatRoute
@@ -4540,6 +4554,13 @@ declare module '@tanstack/react-router' {
       path: '/case-studies'
       fullPath: '/case-studies'
       preLoaderRoute: typeof CaseStudiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat-inbox-stream': {
+      id: '/chat-inbox-stream'
+      path: '/chat-inbox-stream'
+      fullPath: '/chat-inbox-stream'
+      preLoaderRoute: typeof ChatInboxStreamRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/community': {
@@ -5172,6 +5193,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IntegrationsSlackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/invites/$token': {
+      id: '/invites/$token'
+      path: '/invites/$token'
+      fullPath: '/invites/$token'
+      preLoaderRoute: typeof InvitesTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/join/$token': {
       id: '/join/$token'
       path: '/join/$token'
@@ -5618,13 +5646,6 @@ declare module '@tanstack/react-router' {
       path: '/admin/feature-flags'
       fullPath: '/admin/feature-flags'
       preLoaderRoute: typeof AppAdminFeatureFlagsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/admin/insights': {
-      id: '/_app/admin/insights'
-      path: '/admin/insights'
-      fullPath: '/admin/insights'
-      preLoaderRoute: typeof AppAdminInsightsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/orgs': {
@@ -6922,7 +6943,6 @@ interface AppRouteChildren {
   AppAdminCodemodsRoute: typeof AppAdminCodemodsRoute
   AppAdminCommunityReportsRoute: typeof AppAdminCommunityReportsRoute
   AppAdminFeatureFlagsRoute: typeof AppAdminFeatureFlagsRoute
-  AppAdminInsightsRoute: typeof AppAdminInsightsRoute
   AppAdminOrgsRoute: typeof AppAdminOrgsRoute
   AppAdminPlatformFeedbackRoute: typeof AppAdminPlatformFeedbackRoute
   AppAdminPlatformIntegrationsRoute: typeof AppAdminPlatformIntegrationsRoute
@@ -7095,7 +7115,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdminCodemodsRoute: AppAdminCodemodsRoute,
   AppAdminCommunityReportsRoute: AppAdminCommunityReportsRoute,
   AppAdminFeatureFlagsRoute: AppAdminFeatureFlagsRoute,
-  AppAdminInsightsRoute: AppAdminInsightsRoute,
   AppAdminOrgsRoute: AppAdminOrgsRoute,
   AppAdminPlatformFeedbackRoute: AppAdminPlatformFeedbackRoute,
   AppAdminPlatformIntegrationsRoute: AppAdminPlatformIntegrationsRoute,
@@ -7358,6 +7377,7 @@ const rootRouteChildren: RootRouteChildren = {
   BelieveRoute: BelieveRoute,
   BrandGuideRoute: BrandGuideRoute,
   CaseStudiesRoute: CaseStudiesRoute,
+  ChatInboxStreamRoute: ChatInboxStreamRoute,
   CommunityRoute: CommunityRoute,
   ContactRoute: ContactRoute,
   DesktopAlertsRoute: DesktopAlertsRoute,
@@ -7445,6 +7465,7 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsClaudeRoute: IntegrationsClaudeRoute,
   IntegrationsGmailRoute: IntegrationsGmailRoute,
   IntegrationsSlackRoute: IntegrationsSlackRoute,
+  InvitesTokenRoute: InvitesTokenRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
   McpAppClientSplatRoute: McpAppClientSplatRoute,

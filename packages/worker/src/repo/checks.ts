@@ -65,7 +65,6 @@ import {
 } from './unresolved-relative-imports.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
-import { publishBundleMessageBatchingOption } from '#worker/package-runtime/esbuild-message-batching-flag.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
@@ -185,22 +184,6 @@ export type RepoCheckRunResult =
 			manifest: AuthoredPackageJson | null
 			sourceFiles: Record<string, string>
 	  }
-
-/**
- * Join failed check messages for callers that throw instead of returning
- * `checks_failed` (bootstrap / packageSave sync). Same messages
- * `publishFromExternalRef` exposes on `failed_checks`.
- */
-export function formatFailedRepoCheckMessages(
-	results: ReadonlyArray<RepoCheckResult>,
-	fallback = 'Publish checks failed.',
-) {
-	const failed = results
-		.filter((entry) => !entry.ok)
-		.map((entry) => entry.message)
-		.filter((message) => message.trim().length > 0)
-	return failed.length > 0 ? failed.join('\n') : fallback
-}
 
 export function globSnapshotCheckFiles(
 	files: Record<string, string>,
@@ -650,13 +633,15 @@ type KodySecretHeadersRuntime = {
     scope?: KodySecretScope | null;
   }): string;
 };
+type KodyMintedClient = {readonly fetch: typeof fetch};
 type KodyOauthClientCredentialsInput = {
   tokenUrl: string | URL;
   clientIdSecret: string;
   clientSecretSecret: string;
   scope?: KodySecretScope | null;
   authStyle?: 'basic';
-  tokenFormat?: 'legacy' | 'structured';
+  tokenFormat?: 'legacy' | 'structured' | 'client';
+  grantType?: string;
   body?: Record<string, string>;
   headers?: Record<string, string>;
 };
@@ -680,6 +665,10 @@ type KodyEventsRuntime = {
 declare module "kody:runtime" {
   export const kody: Record<string, KodyCapability> & {
     readonly mcp: Record<string, KodyMcpServerTools>;
+    secretJwtSign: {
+      (input: KodyCapabilityArgs & {tokenFormat: 'client'}): Promise<KodyMintedClient>;
+      (input: KodyCapabilityArgs): Promise<unknown>;
+    };
     appRateLimit: (input: {
       key: string;
       limit: number;
@@ -719,6 +708,9 @@ declare module "kody:runtime" {
     providerName: string,
   ): Promise<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>;
   export const secretHeaders: KodySecretHeadersRuntime;
+  export function oauthClientCredentials(
+    input: KodyOauthClientCredentialsInput & {tokenFormat: 'client'},
+  ): Promise<KodyMintedClient>;
   export function oauthClientCredentials(
     input: KodyOauthClientCredentialsInput,
   ): Promise<Record<string, unknown>>;
@@ -800,7 +792,10 @@ declare module "kody:runtime" {
      * payload. The body is a string or ArrayBuffer; formFields is "received"
      * (default) or "dedupe".
      */
-    sign?: (operation: Record<string, unknown>) => Promise<string>;
+    sign?: {
+      (operation: Record<string, unknown> & {type: 'jwt'; tokenFormat: 'client'}): Promise<KodyMintedClient>;
+      (operation: Record<string, unknown>): Promise<string>;
+    };
     callTool?: (
       tool: string,
       args?: Record<string, unknown>,
@@ -1093,13 +1088,6 @@ export async function validatePackageBundles(input: {
 	const failures: Array<string> = []
 	for (const target of input.entryPoints) {
 		try {
-			// Asked when each target's build starts, so a target that starts
-			// after the flag was turned off is not batched; the build is
-			// batched or not as a whole (see esbuild-message-batching.ts).
-			const batching = await publishBundleMessageBatchingOption({
-				env: input.env,
-				orgId: input.userId,
-			})
 			if (target.bundleKind === 'app') {
 				await buildKodyAppBundle({
 					env: input.env,
@@ -1108,14 +1096,12 @@ export async function validatePackageBundles(input: {
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
 					cacheKey: null,
-					...batching,
 				})
 			} else if (target.bundleKind === 'client') {
 				await buildKodyAppClientBundle({
 					env: input.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else if (target.bundleKind === 'callable') {
 				await buildKodyModuleBundle({
@@ -1124,7 +1110,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else if (target.bundleKind === 'importable') {
 				await buildKodyImportableModuleBundle({
@@ -1133,7 +1118,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					...batching,
 				})
 			} else {
 				const exhaustive: never = target.bundleKind

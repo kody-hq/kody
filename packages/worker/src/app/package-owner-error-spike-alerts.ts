@@ -1,3 +1,4 @@
+import { adminInsightsPath } from '#universal/admin-insights-url.ts'
 import type { PushEnv } from '#worker/push/deliver.ts'
 import { buildPackageOwnerErrorSpikeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
@@ -82,7 +83,7 @@ async function notifyPackageOwnerErrorSpike(input: {
 	const jobsPath = slug ? `/@${slug}/-/jobs` : '/account/jobs'
 	const activityUrl = joinAppUrl({ env: input.env, path: activityPath })
 	const jobsUrl = joinAppUrl({ env: input.env, path: jobsPath })
-	const insightsUrl = joinAppUrl({ env: input.env, path: '/admin/insights' })
+	const insightsUrl = joinAppUrl({ env: input.env, path: adminInsightsPath })
 	const supportUrl = joinAppUrl({
 		env: input.env,
 		path: routes.support.href(),

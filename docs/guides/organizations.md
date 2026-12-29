@@ -4,8 +4,7 @@ title: Organizations, teams, and package permissions
 summary:
   Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who
   automation runs as, the org-wide execute pool, connecting one client to
-  several orgs, free-org limits, paid seats, and checkout links an agent hands a
-  person to upgrade to Pro (billingCheckoutLink).
+  several orgs, checking limits and managing existing subscriptions.
 category: platform
 audience: agents
 ---
@@ -26,7 +25,8 @@ members and teams. Each connection and resource belongs to one org.
   [execute limits](#execute-limits-one-org-wide-pool), or
   [connect one client to two orgs](#connect-one-client-to-two-orgs).
 - **Manage billing:** [Free org limits](#free-team-org-limits),
-  [paid seats](#paid-seats), or [Pro checkout](#help-someone-check-out-pro).
+  [paid seats](#paid-seats), or
+  [existing subscriptions](#existing-subscriptions).
 
 ## Roles
 
@@ -81,13 +81,13 @@ without `expires_at` keeps a future expiry but drops one that has already
 passed; pass `null` to make it unlimited. `accessList` still shows an expired
 grant, with its past `expires_at`, until you rewrite or revoke it.
 
-| Permission         | Reads                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `job:read`         | Every job, workflow, and run (`runList`, `runGet`, the Activity page, Overview run history) |
-| `app:read`         | Every package app and its sessions                                                          |
-| `package:read`     | Source, skills, and checks for every package and repo                                       |
-| `integration:read` | Which integrations and MCP servers exist, never a token                                     |
-| `email:read`       | Every inbox and message, including sign-in codes they get                                   |
+| Permission         | Reads                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `job:read`         | Every job, workflow, and run (`runList`, `runGet`, the Activity page, run history on Home) |
+| `app:read`         | Every package app and its sessions                                                         |
+| `package:read`     | Source, skills, and checks for every package and repo                                      |
+| `integration:read` | Which integrations and MCP servers exist, never a token                                    |
+| `email:read`       | Every inbox and message, including sign-in codes they get                                  |
 
 These are read only. Running, editing, triaging runs, sharing, and using a
 credential still need their own grant. Without `job:read`, you can still use
@@ -137,9 +137,10 @@ org switcher or `orgCreate` to add members, teams, and org-wide grants.
 
 Switch orgs from the workspace name or avatar menu, or select the org at MCP
 consent. **Home** is `/@<slug>/-/home`. **Library** has **All work**, **Apps**,
-and **Skills** tabs. Find **Overview** under **Runs & activity**, **Agents**
-under **Connections**, and **Repositories** under **Developer tools**.
-Repositories lists packages and plain repos (API and CLI say `package`).
+and **Skills** tabs. Home also shows recent runs and upcoming jobs. Find
+**Activity** under **Runs & activity**, **Agents** under **Connections**, and
+**Repositories** under **Developer tools**. Repositories lists packages and
+plain repos (API and CLI say `package`).
 
 ## Link to your own pages with `/@me`
 
@@ -162,8 +163,13 @@ your personal profile under **Account**.
 Open **Waiting** (`/@<org>/-/waiting`) or **Invites** (`/account/organizations`)
 to accept or decline addressed invites and links you opened.
 [Verify your email](../../packages/worker/src/app/handlers/account-invites.ts)
-for email-addressed invites. Agents accept addressed invites with
-`inviteAccept`; declining records `invite.declined`.
+for email-addressed invites. Each addressed invite also has its own page,
+`/invites/<token>`. `inviteCreate` returns it as `accept_url`, **Members** has
+**Copy accept link**, and membership invite emails link to it. Send it only to
+the invitee. The page shows who the invite is for. Only that email or username
+can accept. Anyone signed in as another account is told to switch, and switching
+or adding the invited account returns to the page. Agents accept addressed
+invites with `inviteAccept`. Declining records `invite.declined`.
 
 Find pending membership invites on **Members**, team links on **Teams**, and
 package links on **Collaborators**. Revoke an addressed invite with **Revoke**
@@ -235,11 +241,11 @@ separate.
 
 ## Execute limits: one org-wide pool
 
-Hosted execute draws from the connected org's pool. Free shares one pool; Pro
-scales the include and funded ceiling with paid seats. Members and grant-only
-collaborators both draw from the owning org, but only Owner, Admin, and Member
-seats grow the pool. The brake is 300 calls per minute per such member, at least
-300 on every plan. Package app visits have
+Hosted execute draws from the connected org's pool. Free shares one pool. Pro
+orgs with a credit wallet scale the include and funded ceiling with live seats.
+Members and grant-only collaborators both draw from the owning org, but only
+Owner, Admin, and Member seats grow the pool. The brake is 300 calls per minute
+per such member, at least 300 on every plan. Package app visits have
 [separate billing](/docs/package-apps#who-pays-for-visits).
 
 ## Connect one client to two orgs
@@ -262,78 +268,41 @@ picks your only org or asks you to choose. For the CLI, use
 
 ## Free team org limits
 
-A new team org starts on the **same Free plan** as a personal org
-([/pricing](/pricing)). There is no separate free-team SKU.
+Personal and team orgs share the same Free limits. Open **Usage** in the
+organization or call `usageGet` with that org connected to check its limits and
+remaining capacity. See [Credits and usage](./credits-and-usage.md) for monthly
+meters and safety caps.
 
-| Limit                                   | Free                                                                                            |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Free orgs you **own** (personal counts) | **2**, so one free team org beside personal                                                     |
-| Seats                                   | No seat charge on Free. Paid Pro seats are Owners, Admins, and Members ($12/seat/mo or $120/yr) |
-| Saved packages                          | 10                                                                                              |
-| Repos                                   | 20                                                                                              |
-| Scheduled jobs                          | 5 (fastest interval 15 minutes)                                                                 |
-| Execute (unique workers) / day · week   | 150 · 400                                                                                       |
-| Outbound fetches / day · week           | 1,000 · 2,500                                                                                   |
-| Job runs / day                          | 500                                                                                             |
-| Automation invocations / day            | 1,000                                                                                           |
-| Secrets                                 | 25                                                                                              |
-| Storage                                 | 16 MiB                                                                                          |
-| Concurrent workflows                    | 1                                                                                               |
-| Active repo sessions                    | 5                                                                                               |
-
-Credits: Free has no prepaid debit wallet. New accounts get a $5 welcome grant
-held until the account is **credit-eligible Pro** (purchasable Pro subscription,
-or admin credit eligibility on an effective Pro plan; not every paid price is
-eligible). Until then the balance is held and not spent.
+| Resource                              |                  Default Free limit |
+| ------------------------------------- | ----------------------------------: |
+| Saved packages                        |                              10,000 |
+| Repos                                 |                              10,000 |
+| Scheduled jobs                        | 5,000 (fastest interval 15 minutes) |
+| Execute (unique workers) / day · week |                         500 · 1,200 |
+| Outbound fetches / day · week         |                     15,000 · 40,000 |
+| Job runs / day                        |                               1,500 |
+| Automation invocations / day          |                              10,000 |
+| Secrets                               |                              10,000 |
+| Storage                               |                             100 GiB |
+| Concurrent workflows                  |                                 200 |
+| Active repo sessions                  |                              20,000 |
 
 ## Paid seats
 
-When an org is Pro, each live Owner, Admin, and Member is a seat, and each seat
-grows the org's execute pool. Billing-only members and outside collaborators are
-not seats. See [Share a package](/docs/package-sharing) for grants vs
-membership.
+For Pro orgs with a credit wallet, each live Owner, Admin and Member counts
+toward the execute pool. Billing-only members and outside collaborators do not
+count. [Seat sync](../../packages/worker/src/billing/seat-sync.ts) skips
+increases to the billed quantity and still applies decreases.
 
-## Help someone check out Pro
+## Existing subscriptions
 
-Call `billingCheckoutLink({ org: 'acme', interval: 'year' })` or
-`kody billing checkout-link --org acme --interval year`. Send the URL to the
-person; they sign in, confirm, and pay on Stripe. The
-[checkout-link capability](../../packages/worker/src/mcp/capabilities/account/billing-checkout-link.ts)
-requires `billing:write` on the connected org and rejects app and job calls.
-After `orgCreate`, bind the connection with `kody org use <slug>` or pass
-`--org <slug>`.
-
-The interval defaults to `month`. The URL has no expiry or Stripe session ID.
-The
-[checkout-link tests](../../packages/worker/src/billing/checkout-link.node.test.ts)
-cover checking the signed-in person's billing access when opening and confirming
-the link. For an org with a Stripe customer, confirmation checks for an existing
-Kody subscription before creating a session. Pass along `ok: false` and its
-reason; the link is for Pro only. To use a promo code, enter it on the
-organization's billing page. Eligible link requests that include a code return a
-normal link and a `note` that the code was left out.
-
-### An org that already has a paid plan
-
-Use `billingManageLink({ org: 'acme' })` or
-`kody billing manage-link --org acme` to change or cancel a paid plan, including
-retired plans. It uses the same billing permissions and does not start checkout
-or add a promo.
-
-A second-agent Pro trial without a subscription can check out. With at least 49
-hours left, remaining days carry to the first charge unless the discount covers
-only that charge. With less time or a first-charge-only offer, Stripe charges
-today.
+To manage or cancel an existing subscription, open `/@<slug>/-/billing` or
+request a link with `billingManageLink({ org: 'acme' })` or
+`kody billing manage-link --org acme`. New purchases are closed.
+[`billingCheckoutLink`](../../packages/worker/src/billing/paid-purchases.node.test.ts)
+returns `ok: false`. Share the reason with the person who requested the link.
 
 ## Move a Pro plan
 
-An Owner of both orgs moves unused prepaid Pro value from **Usage and billing →
-Move this plan to another organization** (`/@<slug>/-/billing/move-plan`).
-Resources and wallets stay put; source drops to Free. A Free target first buys
-Pro; a Pro target receives only credit. Retired prices, cancellation, and
-currency mismatches are refused.
-
-An Owner of either org can cancel before credit. Retry requires ownership of the
-org whose billing page you use; before credit the initiating person must still
-own both. After credit it finishes without that check. Admin/Billing cannot
-start, retry, or cancel.
+[Plan transfer previews and starts](../../packages/worker/src/billing/plan-transfer.ts)
+return `purchases_closed`. Manage the subscription in its current organization.

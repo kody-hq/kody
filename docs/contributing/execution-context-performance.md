@@ -56,7 +56,11 @@ up to 100 of those hops from the last three hours for a run you started, by
 `run_id`, `hop_id`, or both. It returns only each hop's id, time, HTTP status,
 and lease rejection code, never raw log text.
 
-Events are signed in
+For a `lease_ended` rejection, the Worker can also log a `leaseRun` snapshot
+with run state and timing. The Worker appends it after signing. The snapshot is
+outside the signed fields and the public query result.
+
+The hop fields and run, org and requester IDs are signed in
 [`hop-diagnostic.ts`](../../packages/worker/src/execution-contexts/hop-diagnostic.ts)
 and filtered to the exact run, org, requester, and hop
 ([tests](../../packages/worker/src/mcp/capabilities/runs/run-worker-logs-query.node.test.ts)).

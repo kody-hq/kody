@@ -4,6 +4,10 @@ import {
 } from '@kody-internal/shared/status-refresh.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
+	servingWorkers,
+	type planRollback,
+} from '@kody-internal/shared/dr-release.ts'
+import {
 	backupEscrowSecretStoreKeyKey,
 	parseLegacyStagingSummary,
 	parseStagingSummary,
@@ -532,9 +536,14 @@ ${renderCell(day.cells.sealVerified)}
 	const body = `
 <header>
 	<h1>Kody DR backup control plane</h1>
-	<p>Operator dashboard for full-day sealing, isolated drills, and graduated production restore.</p>
+	<p>Review serving versions, seal backups, run isolated drills or restore production data.</p>
 </header>
 ${options.flashHtml ?? ''}
+<section class="panel">
+ <h2>Worker rollback</h2>
+ <p>Restore code, bindings and variables only. Production data and the maintenance page stay in place.</p>
+ <form action="/actions/rollback/prepare" method="post"><button>Review Worker rollback</button></form>
+</section>
 <section class="panel">
 	<h2>Enable gate</h2>
 	<div class="grid">
@@ -592,7 +601,7 @@ ${options.flashHtml ?? ''}
 </section>
 <section class="panel danger">
 	<h2>Production restore (dangerous)</h2>
-	<p>This path imports SQL into every configured production D1 (APP_DB then JOBS_DB) and then restores sealed durable stores through the primary worker. Use only during an approved incident.</p>
+	<p>Overwrite APP_DB, AUDIT_DB and JOBS_DB, then restore StorageRunner, R2 and published snapshots through the restore-only Worker. Import Mailbox separately after verification.</p>
 	<form method="post" action="/actions/restore/prepare" class="actions" onsubmit="return confirm('Prepare a PRODUCTION restore confirmation for this day?');">
 		<label>Day
 			<input type="text" name="day" placeholder="YYYY-MM-DD" required pattern="\\d{4}-\\d{2}-\\d{2}"/>
@@ -601,6 +610,30 @@ ${options.flashHtml ?? ''}
 	</form>
 </section>`
 	return layout('Kody DR backup control plane', body)
+}
+
+export function renderRollback(
+	plan: ReturnType<typeof planRollback>,
+	confirmation: RestoreConfirmToken,
+) {
+	const rows = servingWorkers
+		.map(
+			(name) =>
+				`<tr><th>${name}</th><td><code>${escapeHtml(plan.live[name])}</code></td><td><code>${escapeHtml(plan.target.versions[name])}</code></td></tr>`,
+		)
+		.join('')
+	return layout(
+		'Review Worker rollback',
+		`<header><h1>Review Worker rollback</h1>
+ <p>Target release <code>${escapeHtml(plan.target.commit)}</code></p></header>
+ <section class="panel" style="overflow:auto"><table><thead><tr><th>Worker</th><th>Live</th><th>Known good</th></tr></thead><tbody>${rows}</tbody></table>
+ <h2>Remaining changes in order</h2><p>${plan.remaining.join(' → ')}</p>
+ <p>Only Worker versions change. This leaves D1, KV, R2, Durable Object data and the status Worker intact.</p>
+ <form class="actions" method="post" action="/actions/rollback/execute">
+ <input type="hidden" name="expiresAt" value="${escapeHtml(confirmation.expiresAt)}">
+ <input type="hidden" name="token" value="${escapeHtml(confirmation.token)}">
+ <button class="danger" name="confirm" value="rollback">Confirm Worker rollback</button><a href="/">Cancel</a></form></section>`,
+	)
 }
 
 export function renderMessagePage(
@@ -774,6 +807,30 @@ export function renderRestoreAlreadyStartedPage(instanceId: string): string {
 	return layout('Restore already started', body, { danger: true })
 }
 
+export function renderMailboxForm(input: {
+	id: string
+	day: string
+	token: RestoreConfirmToken
+	request: string
+	progress?: string
+}) {
+	return layout(
+		'Import Mailbox',
+		`<header><h1>Import Mailbox for ${escapeHtml(input.day)}</h1></header>
+ <section class="panel danger">
+ <p>Keep ingress disabled. Verify the restored stores before importing. The default refuses non-empty targets. Keep the same scope and conflict policy across pages.</p>
+ <pre>${escapeHtml(input.progress ?? '')}</pre>
+ <form method="post" action="/actions/mailbox/execute">
+ <input type="hidden" name="id" value="${escapeHtml(input.id)}">
+ <input type="hidden" name="expiresAt" value="${escapeHtml(input.token.expiresAt)}">
+ <input type="hidden" name="token" value="${escapeHtml(input.token.token)}">
+ <label>Import request JSON<textarea style="width:100%" rows="8" required name="request">${escapeHtml(input.request)}</textarea></label>
+ <label>Type the production database name<input required name="typedDatabaseName"></label>
+ <button class="danger">Confirm Mailbox import page</button></form></section>`,
+		{ danger: true },
+	)
+}
+
 export function renderRestoreStatusPage(input: {
 	instanceId: string
 	status: string
@@ -798,6 +855,7 @@ export function renderRestoreStatusPage(input: {
 </header>
 <section class="panel danger">
 	<div data-refresh-part="restore">
+ ${input.status === 'complete' && input.progress?.phase === 'complete' ? `<form method="post" action="/actions/mailbox/prepare"><input type="hidden" name="id" value="${escapeHtml(input.instanceId)}"><button>Prepare Mailbox import</button></form>` : ''}
   <div class="kv"><span>Status</span><strong data-refresh-summary>${escapeHtml(input.status)}</strong></div>
 	${
 		notes.length > 0

@@ -167,8 +167,8 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   [cache key](../../../packages/worker/src/app/anonymous-html-edge-cache.ts)
   uses the canonical origin, an internal path prefix with the Worker version and
   HTML representation, then the request path and unmodified URL search string.
-  The lookup skips requests with a session cookie or Authorization header, and
-  requests that prefer Markdown.
+  The lookup skips requests with an Authorization header, requests that prefer
+  Markdown and requests that need private HTML.
 - On a `GET` miss, the
   [store](../../../packages/worker/src/app/anonymous-html-edge-cache.ts) uses
   `ctx.waitUntil` for `200` responses with a supported shared Cache-Control and
@@ -177,34 +177,46 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
 - Stored copies drop `Vary: Cookie`; hits restore browser `Vary` (`Cookie`, plus
   `Accept` on negotiated routes).
 - The Workers Cache API does not support `stale-while-revalidate`: `cache.match`
-  returns nothing once `max-age` has passed, so a copy older than 60 seconds is
-  a miss and the visitor waits for the render. The
-  [`anonymous-html-stale-refresh`](./feature-flags.md) flag (default off) makes
-  the Worker serve a shorter window itself, for marketing pages only and not for
-  the Community index (`/community`), whose listings answer to delisting and
-  which opts out with `staticData.anonymousDocumentStaleWindow: false`. On: a
-  copy is stored for 120 seconds with its render time, and its age counts from
-  that render whatever is read in between. Younger than 60 seconds it is a
-  `HIT`. From 60 to 120 seconds it is served at once as `X-Kody-Cache: STALE`
-  with `Cache-Control: private, no-store`, and one background render per isolate
-  replaces it. Later it is a miss. `Age` reports the copy's age on both. The
-  background render is a new `GET` for the same URL with none of the visitor's
-  headers, run through `handleRequest`, and it stores under the same rules as a
-  miss, and only over the copy it set out to replace: it reads the entry again
-  and stores when that entry has the stale copy's render time or is gone. An
-  entry with another render time (a visitor's miss or another isolate's refresh
-  stored it meanwhile) stays, with its own render time. The Cache API has no
-  conditional write, so a copy stored between that read and the write is still
-  replaced. A render that finishes with nothing storeable (an error page, a
-  redirect, a cookie, a truncated body) deletes the stale copy, so the next
-  visitor gets a render of their own. The
+  returns nothing once `max-age` has passed, so a copy older than 60 seconds
+  would be a miss and the visitor would wait for the render. The Worker serves a
+  shorter window itself, for marketing pages whose content ships with the deploy
+  or is written by the Kody team (home, pricing, solutions, use cases,
+  comparisons, `/for/*`, `/with/*`, integrations, FAQ, about, contact, brand
+  guide, case studies, docs, blog, onboarding, login, signup, `/llms.txt`,
+  `/docs/llms.txt`). Marketing routes whose content follows a moderation or
+  visibility decision opt out with
+  `staticData.anonymousDocumentStaleWindow: false`: the
+  [Community index](../../../packages/worker/start/server/document-cache.node.test.ts)
+  (`/community`), including searches and filters, because its member listings
+  can be delisted or unpublished. It still sends
+  `public, max-age=60, stale-while-revalidate=300`, which downstream caches can
+  honor. Profile, package and listing pages use
+  `anonymousDocumentCache: 'visibility'`, with `public, max-age=60` and no stale
+  window. For a page outside the window the store and the lookup are the plain
+  ones: no render time is stored and a copy older than 60 seconds is a miss.
+  Inside it a copy is stored for 120 seconds with its render time, and its age
+  counts from that render whatever is read in between. Younger than 60 seconds
+  it is a `HIT`. From 60 to 120 seconds it is served at once as
+  `X-Kody-Cache: STALE` with `Cache-Control: private, no-store`, and one
+  background render per isolate replaces it. Later it is a miss. `Age` reports
+  the copy's age on both. The background render is a new `GET` for the same URL
+  with none of the visitor's headers, run through `handleRequest`, and it stores
+  under the same rules as a miss, and only over the copy it set out to replace:
+  it reads the entry again and stores when that entry has the stale copy's
+  render time or is gone. An entry with another render time (a visitor's miss or
+  another isolate's refresh stored it meanwhile) stays, with its own render
+  time. The Cache API has no conditional write, so a copy stored between that
+  read and the write is still replaced. A render that finishes with nothing
+  storeable (an error page, a redirect, a cookie, a truncated body) deletes the
+  stale copy, so the next visitor gets a render of their own. The
   [delete checks the stored render time](../../../packages/worker/src/app/anonymous-html-edge-cache.ts)
   first and skips an entry with another render time. The Cache API has no
   conditional delete, so a newer copy stored between the lookup and deletion can
   still be removed. A render that throws or hangs leaves the copy to run out its
   120 seconds. The Worker version in the key keeps a stale copy from crossing a
-  deploy. Off: the store and the lookup are the ones from before the window
-  existed, and a copy stored while the flag was on is a miss after 60 seconds.
+  deploy. A hit does not restart the window: after a render at 0 seconds and a
+  hit at 59, a visit at 125 is a `MISS`. A failed background render reports a
+  `serve-anonymous-html-from-cache-refresh` error.
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
   under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`
@@ -217,10 +229,15 @@ Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 unpublish or private has no purge, so staleness is bounded to one minute and
 these pages are never served stale. Only `200`s are shared (`401` / `404` stay
 `no-store`), as enforced by the
-[response policy](../../../packages/worker/src/app/anonymous-html-cache.ts).
-That policy also returns `no-store` for a session cookie, a resolved session, a
-response cookie, or a page without a cache policy. Landing-hero video metadata
-is KV-cached with SWR.
+[response policy](../../../packages/worker/src/app/anonymous-html-cache.ts). The
+edge lookup and response policy share the
+[private HTML check](../../../packages/worker/src/app/anonymous-html-cache.ts).
+Session, saved-account and add-account cookies bypass the cache, including retry
+and renewal variants. On `/login` and `/signup`, the check also covers
+[device sign-in cookies](../../../packages/worker/universal/oauth-paths.ts).
+Private HTML gets `no-store`, as do responses with a resolved session, a
+response cookie or no cache policy. Landing-hero video metadata is KV-cached
+with SWR.
 
 ## Request context
 

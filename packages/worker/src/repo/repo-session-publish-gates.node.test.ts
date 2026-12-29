@@ -220,16 +220,6 @@ vi.mock('./checks.ts', () => ({
 	runPackageTypecheckLanguageService: (
 		...args: Parameters<typeof Checks.runPackageTypecheckLanguageService>
 	) => mockModule.runPackageTypecheckLanguageService(...args),
-	formatFailedRepoCheckMessages: (
-		results: Array<{ ok: boolean; message: string }>,
-		fallback = 'Publish checks failed.',
-	) => {
-		const failed = results
-			.filter((entry) => !entry.ok)
-			.map((entry) => entry.message)
-			.filter((message) => message.trim().length > 0)
-		return failed.length > 0 ? failed.join('\n') : fallback
-	},
 	createSnapshotFilesWorkspace: (files: Record<string, string>) => ({
 		async readFile(path: string) {
 			return files[path.trim().replace(/^\/+/, '')] ?? null
@@ -303,11 +293,6 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (
 		...args: Parameters<typeof SavedPackageRepo.getSavedPackageById>
 	) => mockModule.getSavedPackageById(...args),
-}))
-
-// The env here has an `APP_DB` without `prepare`; no feature flag is read.
-vi.mock('#worker/package-runtime/esbuild-message-batching-flag.ts', () => ({
-	publishBundleMessageBatchingOption: async () => ({}),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')

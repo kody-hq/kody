@@ -1,7 +1,7 @@
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
 
-/** Only a document embedded by Kody may request a framed visit. */
+/** Check the method and Fetch Metadata for a same-origin iframe navigation. */
 export function isPackageAppFrameRequest(request: Request) {
 	return (
 		request.method === 'GET' &&

@@ -1,3 +1,4 @@
+import { recordMintedToken } from '#worker/credentials/legacy-fill-audit.ts'
 import { OrgHostError } from '#worker/org-host/error.ts'
 import type { OrgHostClient } from '#worker/org-host/loader.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
@@ -419,8 +420,11 @@ async function fetchThroughGateway(
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
 	const oauthGrant = oauthGrantResponseMode(input.request.headers)
-	if (oauthGrant) {
+	const helperHint = input.request.headers.get('x-kody-token-helper')
+	let legacyToken = false
+	if (oauthGrant || helperHint !== null) {
 		const headers = new Headers(input.request.headers)
+		headers.delete('x-kody-token-helper')
 		headers.delete(oauthGrantHeaderName)
 		input = { ...input, request: new Request(input.request, { headers }) }
 	}
@@ -702,6 +706,24 @@ async function fetchThroughGateway(
 					requireSealing: oauthGrant !== null,
 					structured: oauthGrant === oauthGrantStructuredMode,
 					redactStructuredResponse: redactResponse,
+					onSealed: () => {
+						legacyToken = oauthGrant !== oauthGrantStructuredMode
+						recordMintedToken({
+							env: input.env as Env,
+							orgId: input.props.userId,
+							packageId: resolveGatewayPackageStamp(input.props)?.packageId,
+							waitUntil: input.waitUntil,
+							helper:
+								helperHint === 'oauth' || helperHint === 'client'
+									? 'oauthClientCredentials'
+									: 'endpoint',
+							format: legacyToken
+								? 'legacy'
+								: helperHint === 'client'
+									? 'client'
+									: 'structured',
+						})
+					},
 				})
 			}
 		} catch (error) {
@@ -722,12 +744,18 @@ async function fetchThroughGateway(
 			redacted = withResponseHeaders(redacted, headers)
 		}
 		if (
+			legacyToken ||
 			expanded.usedLegacyPlaceholders() ||
 			redacted.headers.has(legacyCredentialWarningHeaderName)
 		) {
 			const headers = new Headers(redacted.headers)
 			headers.delete(legacyCredentialWarningHeaderName)
-			if (expanded.usedLegacyPlaceholders()) {
+			if (legacyToken) {
+				headers.set(
+					legacyCredentialWarningHeaderName,
+					"Sealed token strings are deprecated. Use tokenFormat: 'client' and client.fetch().",
+				)
+			} else if (expanded.usedLegacyPlaceholders()) {
 				headers.set(
 					legacyCredentialWarningHeaderName,
 					'Credential placeholders are deprecated. Declare a need and use credential(key).',

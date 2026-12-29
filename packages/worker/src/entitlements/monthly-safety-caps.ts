@@ -6,6 +6,7 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
+	monthlySafetyCapPlanLimits,
 	monthlySafetyCapResetAt,
 	monthlySafetyCapRollupMetrics,
 	monthlySafetyCapUsageFromRollups,
@@ -84,19 +85,43 @@ function isMonthlySafetyCapEnforced(db: D1Database, orgId: string) {
 
 const orgIdPattern = /^[a-f0-9]{64}$/i
 
+// Remove with the temporary flag when UserMeter credit enforcement lands.
+// Keep the original deploy instant in the flag note across deploys and edits.
+// Only consult live billing and org exemptions at or above the lowest stop.
+async function temporaryCostCap(db: D1Database, orgId: string, cents: number) {
+	if (cents < 200) return null
+	const key = 'temporary-tracked-cost-cap'
+	if (!(await isOrgRoutingFeatureEnabled(db, key, orgId))) return null
+	const row = await db
+		.prepare(
+			`SELECT o.created_at, f.note AS cutoff FROM orgs o
+			 JOIN feature_flags f ON f.key = ? AND f.enabled = 1
+			 WHERE o.id = ? AND o.deleted_at IS NULL AND o.deleting_at IS NULL
+			   AND o.stripe_plan IS NULL`,
+		)
+		.bind(key, orgId)
+		.first<{ created_at: string; cutoff: string }>()
+	if (!row) return null
+	// Round-trip the deployment timestamp so normalized dates like Feb 30 fail.
+	const cutoff = new Date(row.cutoff)
+	if (cutoff.toJSON() !== row.cutoff) return null
+	return Date.parse(row.created_at) > cutoff.getTime() ? 200 : 300
+}
+
 export type MonthlySafetyCapGateSurface =
 	| 'daily_entitlement'
 	| 'compute_include'
 	| 'execute_admission'
 
 /**
- * Hard stop at 100% of any monthly safety cap. A stop is confirmed against
- * live overrides so a cap an admin just raised resumes work right away.
+ * Hard stop at 100% of any monthly safety cap. When the entitlement includes
+ * override data, verify cached stops and any admission that depends on a raise.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
 	db: D1Database
 	orgId: string
 	entitlement: UserEntitlement
+	overridesLive: boolean
 	surface: MonthlySafetyCapGateSurface
 	now: Date
 }): Promise<void> {
@@ -107,28 +132,53 @@ export async function assertWithinMonthlySafetyCaps(input: {
 		create: () =>
 			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
 	})
-	const cachedStop = resolveMonthlySafetyCapStop({
-		limits: resolveEntitlementLimits(input.entitlement, input.now),
-		usage,
+	const { entitlement } = input
+	const costCap = await temporaryCostCap(
+		input.db,
+		input.orgId,
+		usage.tracked_cost_cents,
+	).catch((error: unknown) => {
+		console.warn('temporary-cost-cap-read-failed', {
+			orgId: input.orgId,
+			error: error instanceof Error ? error.message : String(error),
+		})
+		return null
 	})
-	if (!cachedStop) return
-	const stop =
-		input.entitlement.limitOverrides === undefined
-			? cachedStop
-			: resolveMonthlySafetyCapStop({
-					limits: resolveEntitlementLimits(
-						{
-							...input.entitlement,
-							limitOverrides: await readActiveOrgLimitOverrides(
-								input.db,
-								input.orgId,
-								input.now,
+	function resolveStop(current: UserEntitlement) {
+		const limits = resolveEntitlementLimits(current, input.now)
+		return resolveMonthlySafetyCapStop({
+			limits:
+				costCap === null
+					? limits
+					: {
+							...limits,
+							maxTrackedCostCentsPerMonth: Math.min(
+								costCap,
+								limits.maxTrackedCostCentsPerMonth,
 							),
 						},
-						input.now,
-					),
-					usage,
-				})
+			usage,
+		})
+	}
+	let stop = resolveStop(entitlement)
+	// Another isolate may have removed a raise. Below the default caps,
+	// a cached allow needs no D1 read.
+	if (!input.overridesLive && entitlement.limitOverrides !== undefined) {
+		const reliesOnRaise =
+			!stop &&
+			entitlement.limitOverrides.length > 0 &&
+			resolveMonthlySafetyCapStop({
+				limits: monthlySafetyCapPlanLimits,
+				usage,
+			})
+		if (!stop && !reliesOnRaise) return
+		const limitOverrides = await readActiveOrgLimitOverrides(
+			input.db,
+			input.orgId,
+			input.now,
+		)
+		stop = resolveStop({ ...entitlement, limitOverrides })
+	}
 	if (!stop) return
 	const resetAt = monthlySafetyCapResetAt(input.now)
 	const enforced = await isMonthlySafetyCapEnforced(input.db, input.orgId)

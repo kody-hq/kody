@@ -58,9 +58,14 @@ export const usageMetricSeries: Array<UsageMetricSeries> = [
 		label: 'Platform DO rows read (RunLog)',
 		color: chartColor.violet,
 	},
+	{
+		metric: 'durable_object_rows_written',
+		label: 'Durable Object rows written',
+		color: chartColor.cyan,
+	},
 ]
 
-export const monthShortNames = [
+const monthShortNames = [
 	'Jan',
 	'Feb',
 	'Mar',
