@@ -7,7 +7,6 @@ import {
 	orgCreditsPath,
 	orgGrantsPath,
 	orgMembersPath,
-	orgOverviewPath,
 	workspaceStartPath,
 	workspaceLibraryPath,
 	orgResourcePath,
@@ -315,26 +314,6 @@ export function accountRailGroups({
 			items: accountRailItems.filter((item) => chat || item.id !== 'chat'),
 		},
 	]
-}
-
-function overviewRailItem(orgSlug: string | null | undefined): AccountRailItem {
-	if (!orgSlug) {
-		return {
-			href: routes.account.href(),
-			id: 'overview',
-			label: 'Overview',
-			icon: 'chart',
-			description: 'Run history, upcoming jobs and workspace usage.',
-		}
-	}
-
-	return {
-		href: orgOverviewPath(orgSlug),
-		id: 'overview',
-		label: 'Overview',
-		icon: 'chart',
-		description: 'Run history, upcoming jobs and workspace usage.',
-	}
 }
 
 function billingRailItem(orgSlug: string | null | undefined): AccountRailItem {
@@ -722,11 +701,7 @@ function workspaceResourceGroups(
 		{
 			label: 'Runs & activity',
 			disclosureIcon: 'trending-up',
-			items: [
-				jobsRailItem(orgSlug),
-				activityRailItem(orgSlug),
-				overviewRailItem(orgSlug),
-			],
+			items: [jobsRailItem(orgSlug), activityRailItem(orgSlug)],
 		},
 		{
 			label: 'Developer tools',

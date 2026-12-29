@@ -420,9 +420,13 @@ test('package writes to user secrets require every package approval and apply at
 test('saveSecret enforces plan secret quotas including updates and max ceiling', async () => {
 	const email = 'planned@example.com'
 	const plannedUserId = testStableUserIdFromEmail(email)
-	const { env } = await createSecretEnv({ email, plan: 'pro' })
 	const limit = planLimits.pro.maxSecrets
 	if (limit === null) throw new Error('Expected a numeric pro secret limit.')
+	const { env } = await createSecretEnv({
+		email,
+		plan: 'pro',
+		seededSecretCount: limit - 1,
+	})
 	const save = (targetEnv: typeof env, name: string, value = 'secret-value') =>
 		saveSecret({
 			env: targetEnv,
@@ -434,10 +438,8 @@ test('saveSecret enforces plan secret quotas including updates and max ceiling',
 			audit: null,
 		})
 
-	for (let index = 0; index < limit; index += 1) {
-		await save(env, `quota-secret-${index}`)
-	}
-	const overLimit = await rejection(save(env, `quota-secret-${limit}`))
+	await save(env, 'quota-secret')
+	const overLimit = await rejection(save(env, 'over-limit-secret'))
 	if (!isEntitlementLimitError(overLimit)) {
 		throw new Error('Expected an EntitlementLimitError from saveSecret.')
 	}
@@ -454,12 +456,12 @@ test('saveSecret enforces plan secret quotas including updates and max ceiling',
 			userId: ownerIdFromStored(plannedUserId),
 			userEmail: email,
 			scope: 'user',
-			name: 'quota-secret-0',
+			name: 'quota-secret',
 			value: 'rotated-value',
 			description: 'rotated',
 			audit: null,
 		}),
-	).resolves.toMatchObject({ name: 'quota-secret-0', description: 'rotated' })
+	).resolves.toMatchObject({ name: 'quota-secret', description: 'rotated' })
 
 	const maxLimit = planLimits.max.maxSecrets
 	const belowMax = await createSecretEnv({

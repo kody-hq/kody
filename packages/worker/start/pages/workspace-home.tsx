@@ -16,9 +16,7 @@ import {
 	withAgentIconSrc,
 	type WithAgent,
 } from '#universal/with-agents.ts'
-import { loadOrgOverviewUpcomingJobs } from '#start/server/org-management'
-import { createPageQuery } from '../page-query.ts'
-import { PageSection } from '../components/page-section.tsx'
+import { Tabs, Tab, TabList, TabPanel } from '../components/tabs.tsx'
 import { Button } from '../components/button.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
@@ -33,13 +31,11 @@ import {
 	AccountManagementShell,
 } from './account-management-components.tsx'
 import { WorkList, LibraryUnavailable } from './workspace-library.tsx'
-import { WorkspaceUpcomingJobs } from './workspace-overview.tsx'
-
-const jobsQuery = createPageQuery(
-	'loadOrgOverviewUpcomingJobs',
-	loadOrgOverviewUpcomingJobs,
-	{ staleTime: 10_000 },
-)
+import {
+	HomeApps,
+	HomeRepositories,
+	HomeOverview,
+} from './workspace-home-sections.tsx'
 
 const starters = [
 	{
@@ -379,77 +375,113 @@ export function WorkspaceHome({
 	const index = new Map(data.items.map((item) => [workspaceAppKey(item), item]))
 	const pinned = ids.pinned.flatMap((id) => index.get(id) ?? []).slice(0, 5)
 	const recent = ids.recent.flatMap((id) => index.get(id) ?? []).slice(0, 4)
-	const rest = data.items
-		.filter((i) => !pinned.includes(i) && !recent.includes(i))
-		.slice(0, 5)
+	const updated = data.items
+		.filter((item) => !pinned.includes(item))
+		.slice(0, 4)
+	const [selection, setSelection] = useState<string>()
+	const tabs = [
+		...(recent.length
+			? [
+					{
+						name: 'recent',
+						label: 'Recently used',
+						content: <WorkList slug={slug} items={recent} />,
+					},
+				]
+			: []),
+		...(updated.length
+			? [
+					{
+						name: 'updated',
+						label: 'Recently updated',
+						content: <WorkList slug={slug} items={updated} />,
+					},
+				]
+			: []),
+		{
+			name: 'apps',
+			label: 'Apps',
+			content: <HomeApps slug={slug} actorKey={actorKey} />,
+		},
+		{
+			name: 'repositories',
+			label: 'Repositories',
+			content: <HomeRepositories slug={slug} actorKey={actorKey} />,
+		},
+	]
+	const active =
+		tabs.find((tab) => tab.name === selection)?.name ?? tabs[0]?.name
 	return (
 		<AccountManagementShell
 			currentHref={workspaceStartPath(slug)}
 			layout="dashboard"
 		>
-			{data.inventoryUnavailable ? (
-				<LibraryUnavailable slug={slug} retryHref={workspaceStartPath(slug)} />
-			) : null}
-			{!data.items.length ? (
-				<FirstProject slug={slug} data={data} />
-			) : (
-				<Stack gap="xl" css={{ maxWidth: '52rem' }}>
-					<AccountManagementHeader
-						title="Home"
-						actions={
-							<Button
-								href={orgResourcePath(slug, 'waiting')}
-								variant="secondary"
-								size="sm"
-							>
-								{renderIcon('inbox')}Needs attention
-							</Button>
-						}
+			<Stack gap="xl" css={{ maxWidth: '58rem' }}>
+				{data.inventoryUnavailable ? (
+					<LibraryUnavailable
+						slug={slug}
+						retryHref={workspaceStartPath(slug)}
 					/>
-					<WorkspaceWelcome />
-					{pinned.length ? (
+				) : null}
+				{data.items.length ? (
+					<>
+						<AccountManagementHeader
+							title="Home"
+							actions={
+								<Button
+									href={orgResourcePath(slug, 'waiting')}
+									variant="secondary"
+									size="sm"
+								>
+									{renderIcon('inbox')}Needs attention
+								</Button>
+							}
+						/>
+						<WorkspaceWelcome />
+
 						<Stack gap="sm">
-							<h2 css={sectionTitle}>Pinned</h2>
-							<WorkList slug={slug} items={pinned} />
-						</Stack>
-					) : null}
-					{recent.length ? (
-						<Stack gap="sm">
-							<h2 css={sectionTitle}>Recently used</h2>
-							<WorkList slug={slug} items={recent} />
-						</Stack>
-					) : null}
-					<Stack gap="sm">
-						<Inline justify="between">
-							{rest.length ? (
-								<h2 css={sectionTitle}>Recently updated</h2>
+							<Inline justify="between">
+								{pinned.length ? <h2 css={sectionTitle}>Pinned</h2> : null}
+								<TextLink href={workspaceLibraryPath(slug)}>
+									Open library
+								</TextLink>
+							</Inline>
+							{pinned.length ? (
+								<WorkList slug={slug} items={pinned} tiles />
 							) : null}
-							<TextLink href={workspaceLibraryPath(slug)}>
-								Open library
-							</TextLink>
-						</Inline>
-						{rest.length ? <WorkList slug={slug} items={rest} /> : null}
-					</Stack>
-					<PageSection
-						query={jobsQuery(actorKey, { slug })}
-						label="Coming up"
-						minBlockSize="0"
-						placeholder={null}
-					>
-						{(jobs) =>
-							jobs.length ? (
-								<Stack gap="sm">
-									<h2 css={sectionTitle}>Coming up</h2>
-									<WorkspaceUpcomingJobs
-										upcomingJobs={jobs}
-										base={`/@${slug}/-`}
-									/>
-								</Stack>
-							) : null
-						}
-					</PageSection>
-				</Stack>
-			)}
+							<Tabs
+								variant="underline"
+								activeTab={active}
+								onActiveTabChange={setSelection}
+							>
+								<TabList aria-label="Work">
+									{tabs.map((tab) => (
+										<Tab key={tab.name} name={tab.name}>
+											{tab.label}
+										</Tab>
+									))}
+								</TabList>
+								{tabs.map((tab) => (
+									<TabPanel key={tab.name} name={tab.name}>
+										{active === tab.name ? tab.content : null}
+									</TabPanel>
+								))}
+							</Tabs>
+						</Stack>
+					</>
+				) : !data.inventoryUnavailable ? (
+					<>
+						<FirstProject slug={slug} data={data} />
+						<WorkspaceWelcome />
+					</>
+				) : null}
+				{!data.items.length ? (
+					<TextLink href={orgResourcePath(slug, 'repositories')}>
+						View repositories
+					</TextLink>
+				) : null}
+				<HomeOverview slug={slug} actorKey={actorKey} />
+			</Stack>
 		</AccountManagementShell>
 	)
 }

@@ -10,7 +10,7 @@
 /
 /community
 /@{org}
-/@{org}/-/overview
+/@{org}/-/home
 /@{org}/-/repositories
 /@{org}/-/apps
 /@{org}/-/skills

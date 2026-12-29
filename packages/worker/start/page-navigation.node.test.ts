@@ -51,6 +51,7 @@ test('every workspace page has a link or a parent in the visible navigation', ()
 	const sections = new Set(pages.map((page) => page.id))
 	const prefix = '/@{$orgSlug}/-/'
 	const redirects = new Set([
+		'overview',
 		'connections',
 		'mcp-servers',
 		'packages',
@@ -294,7 +295,7 @@ test.each([
 	],
 	['/@acme/-/secrets/new', { section: 'secrets', rest: 'new' }],
 	['/@acme/-/billing/success', { section: 'billing', rest: undefined }],
-	['/@acme/-/overview', { section: 'overview', rest: undefined }],
+	['/@acme/-/overview', { section: 'home', rest: undefined }],
 ])(
 	'native switch destination preserves the matched family and suffix: %s',
 	(path, target) => {

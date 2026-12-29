@@ -5,7 +5,6 @@ import { useContext, useState } from 'react'
 import {
 	workspaceLibraryPath,
 	workspaceStartPath,
-	orgOverviewPath,
 	orgResourcePath,
 } from '#universal/org-pages.ts'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
@@ -46,7 +45,10 @@ export function LibraryUnavailable({
 				<TextLink reloadDocument href={retryHref}>
 					Try again
 				</TextLink>
-				<TextLink href={orgOverviewPath(slug)}>Open overview</TextLink>
+				<TextLink href={orgResourcePath(slug, 'apps')}>Open apps</TextLink>
+				<TextLink href={orgResourcePath(slug, 'activity')}>
+					View activity
+				</TextLink>
 			</Inline>
 		</AccountManagementMessage>
 	)
@@ -97,11 +99,13 @@ function features(item: SavedWork) {
 }
 
 export function WorkList({
+	tiles = false,
 	slug,
 	items,
 }: {
 	slug: string
 	items: Array<SavedWork>
+	tiles?: boolean
 }) {
 	const launcher = useContext(WorkspaceAppContext)
 	const { isPinned, toggle } = useWorkHistory(slug)
@@ -109,7 +113,23 @@ export function WorkList({
 		<Stack
 			as="ul"
 			gap="xs"
-			css={{ '& > li + li': { borderTop: '1px solid ' + colors.borderSubtle } }}
+			css={
+				tiles
+					? {
+							display: 'grid',
+							gridTemplateColumns:
+								'repeat(auto-fit,minmax(min(100%,16rem),1fr))',
+							gap: spacing.sm,
+							'& > li': {
+								border: '1px solid ' + colors.border,
+								borderRadius: radius.lg,
+								padding: spacing.xs,
+								minWidth: 0,
+								flexWrap: 'wrap',
+							},
+						}
+					: { '& > li + li': { borderTop: '1px solid ' + colors.borderSubtle } }
+			}
 		>
 			{items.map((item) => (
 				<li
@@ -120,7 +140,7 @@ export function WorkList({
 						href={workspaceLibraryPath(slug, workspaceAppKey(item))}
 						resetScroll
 						css={{
-							flex: 1,
+							flex: tiles ? '1 1 8rem' : 1,
 							minWidth: 0,
 							display: 'flex',
 							gap: spacing.md,
@@ -141,7 +161,7 @@ export function WorkList({
 							<strong css={{ overflowWrap: 'anywhere', fontWeight: 600 }}>
 								{item.name}
 							</strong>
-							{item.description || features(item) ? (
+							{(tiles ? null : item.description) || features(item) ? (
 								<span
 									css={{
 										color: colors.textMuted,
@@ -151,7 +171,7 @@ export function WorkList({
 										whiteSpace: 'nowrap',
 									}}
 								>
-									{item.description || features(item)}
+									{(tiles ? null : item.description) || features(item)}
 								</span>
 							) : null}
 						</span>

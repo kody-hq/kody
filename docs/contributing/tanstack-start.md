@@ -93,14 +93,16 @@ Pending section reads can finish during Query hydration. The loader returns
 document-head metadata and its Query key when the payload supplies a head, not
 the page payload itself.
 
-#### Workspace Overview
+#### Workspace Home
 
 The
-[Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
-loader waits for `loadOrgOverview`. The mounted
-[`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
-uses `PageSection` to load repositories, recent runs, upcoming jobs, billing,
-run locations, and skill metrics as their sections come into view.
+[Home route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.home.tsx)
+starts the workspace library and `loadOrgOverview` reads in parallel. The
+library is the main read.
+[Home sections](../../packages/worker/start/pages/workspace-home-sections.tsx)
+share the overview query between Apps and the run summary. Repositories load
+when selected. Recent runs and upcoming jobs load as they come into view. Expand
+run locations, skills or billing to load their details.
 
 The
 [Overview server functions](../../packages/worker/start/server/org-management.ts)
@@ -109,9 +111,9 @@ return not-found when the viewer has no workspace role. The main read
 before loading run history. When that check denies access, the page shows an
 access notice instead of the run history. The
 [billing summary loader](../../packages/worker/src/app/handlers/org-usage.ts)
-checks `billing:read` after the workspace role check. The awaited overview read
-also supplies the permission flag; the billing section is omitted when access is
-denied and shows its empty state if no billing summary is available.
+checks `billing:read` after the workspace role check. The overview query
+supplies the permission flag. Home hides billing when access is denied and shows
+an empty state when no billing summary is available.
 
 The main read also returns up to twelve apps through
 [`loadOrgOpenableAppsData`](../../packages/worker/src/app/org-apps-data.ts),
