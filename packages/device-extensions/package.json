@@ -1,0 +1,9 @@
+{
+  "name": "@kody-internal/device-extensions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/catalog/index.ts",
+    "./contract": "./src/contract.ts"
+  }
+}

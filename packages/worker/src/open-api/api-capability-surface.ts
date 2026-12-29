@@ -12,6 +12,10 @@ export const openApiExcludedDomains = new Set(['admin', 'apps', 'coding'])
  */
 export const openApiExcludedCapabilities = new Set([
 	'execute',
+	// Keep the account-only device pilot out of the public OpenAPI document.
+	// Agents discover and use it in a cloud execute run after opting in.
+	'deviceExtensionList',
+	'deviceExtensionCall',
 	'metaListCapabilities',
 	'packageSubscriptionDispatch',
 	'webhookSyntheticDispatch',

@@ -72,6 +72,7 @@ export async function routeExecuteForCaller(input: {
 	params: unknown
 	conversationId: string
 	responseLimit?: number
+	privateResult?: true
 	credentials: CredentialCallMap | null
 	waitMs: number
 	signal?: AbortSignal
@@ -115,9 +116,8 @@ export async function routeExecuteForCaller(input: {
 				code: input.code,
 				params: input.params,
 				conversationId: input.conversationId,
-				...(input.responseLimit !== undefined
-					? { responseLimit: input.responseLimit }
-					: {}),
+				responseLimit: input.responseLimit,
+				privateResult: input.privateResult,
 				credentials: input.credentials,
 				apiUrl: input.callerContext.baseUrl,
 				waitMs: input.waitMs,

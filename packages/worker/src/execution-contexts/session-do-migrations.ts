@@ -166,4 +166,19 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			)
 		},
 	},
+	{
+		id: '0009-extension-operations',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS extension_operations (
+				extension TEXT NOT NULL,
+				operation_id TEXT NOT NULL,
+				state TEXT NOT NULL,
+				updated_at INTEGER NOT NULL,
+				PRIMARY KEY (extension, operation_id)
+			)`)
+			sql.exec(
+				'CREATE INDEX IF NOT EXISTS extension_operations_updated ON extension_operations (updated_at)',
+			)
+		},
+	},
 ]

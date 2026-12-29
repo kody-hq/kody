@@ -291,7 +291,8 @@ export const executeCapability = defineDomainCapability(
 					waitUntil: ctx.waitUntil,
 					context: {
 						surface: 'execute',
-						name: null,
+						name: ctx.privateMachineRun?.name ?? null,
+						...(ctx.privateMachineRun ? { omitResult: true } : {}),
 						storageId: existingStorageId,
 						idempotencyKey,
 						metadata: executeRunMetadata,
@@ -308,6 +309,8 @@ export const executeCapability = defineDomainCapability(
 					code: args.code,
 					params: args.params,
 					conversationId,
+					responseLimit: args.responseLimit,
+					...(ctx.privateMachineRun ? { privateResult: true } : {}),
 					credentials: null,
 					waitMs: defaultExecutorTimeoutMs,
 					signal: getInboundRequestSignal(),
@@ -374,7 +377,10 @@ export const executeCapability = defineDomainCapability(
 					conversationId,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
 					returnedBytes: limitedResult.returnedBytes,
-					...(limitedResult.truncated ? { truncated: true } : {}),
+					...(limitedResult.truncated ||
+					(ctx.privateMachineRun && content.truncated === true)
+						? { truncated: true }
+						: {}),
 					...(limitedResult.note ? { note: limitedResult.note } : {}),
 					result: limitedResult.value,
 					ranOn,

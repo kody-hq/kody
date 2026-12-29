@@ -16,6 +16,7 @@
 		"./src/**/*.tsx",
 		"./universal/**/*.ts",
 		"./universal/**/*.tsx",
+		"../device-extensions/**/*.ts",
 		"../shared/src/**/*.ts",
 		"../mock-servers/**/*.ts",
 		"../../sentry/**/*.ts"

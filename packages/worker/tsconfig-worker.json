@@ -41,6 +41,7 @@
 		"./env.d.ts",
 		"./worker-configuration.d.ts",
 		"./src/**/*.d.ts",
+		"../device-extensions/src/**/*.ts",
 		"../shared/src/**/*.ts",
 		"../mock-servers/**/*.ts",
 		"../../sentry/**/*.ts",

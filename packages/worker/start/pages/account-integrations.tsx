@@ -11,6 +11,9 @@ import { RecordBackLink, useReturnToList } from './record-navigation.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { integrationCatalogQuery } from '../integration-catalog-query.ts'
+import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
+import { useShellData } from '../routes/__root.tsx'
+import { DeviceExtensions } from './device-extensions.tsx'
 import {
 	setIntegrationUsage,
 	approveIntegrationPackage,
@@ -89,6 +92,10 @@ export function AccountIntegrationsPage({
 }) {
 	const queryClient = useQueryClient()
 	const { actorKey, orgSlug, pageLocation } = useMatchedPageScope()
+	const session = useShellData().session
+	const personal =
+		session?.organizations?.find((org) => org.slug === orgSlug)?.personal ??
+		orgSlug === session?.username
 	const capture = useSubmitterScope()
 	const writes = useMutationState({
 		filters: {
@@ -644,6 +651,15 @@ export function AccountIntegrationsPage({
 						}))}
 					/>
 
+					{orgSlug &&
+					personal &&
+					isFeatureFlagEnabled(session, 'device-extensions') ? (
+						<DeviceExtensions
+							actorKey={actorKey}
+							orgSlug={orgSlug}
+							search={search}
+						/>
+					) : null}
 					{renderIntegrationsSetupSections(
 						search,
 						orgSlug,

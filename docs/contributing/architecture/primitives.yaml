@@ -572,6 +572,24 @@ primitives:
       - docs/contributing/decisions/0068-credentials-own-placement-scoped-clients.md
       - docs/contributing/decisions/0077-oauth-device-authorization-grant.md
 
+  - id: device-extensions
+    group: assistant
+    name: Device extensions
+    summary:
+      Reviewed providers run fixed actions on an explicitly chosen machine in
+      its operator's personal account.
+    code:
+      - packages/device-extensions/
+      - packages/worker/src/device-extensions/
+      - packages/worker/src/mcp/capabilities/execution-contexts/device-extensions.ts
+    docs:
+      - packages/device-extensions/README.md
+    adrs:
+      - docs/contributing/decisions/0054-no-vendor-specific-platform-logic.md
+      - docs/contributing/decisions/0062-one-access-check.md
+      - docs/contributing/decisions/0093-execution-context-host-commands.md
+      - docs/contributing/decisions/0108-host-commands-sandboxed-unless-personal.md
+
   - id: memories
     group: assistant
     name: Memories

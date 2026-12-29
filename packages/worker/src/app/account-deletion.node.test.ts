@@ -114,6 +114,57 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 	})
 })
 
+test.each([true, false])(
+	'account deletion purges only operated sessions before registrations (RPC succeeds: %s)',
+	async (success) => {
+		const sqlite = migratedAppDb()
+		const db = createD1FromSqlite(sqlite)
+		const personUserId = 'operator'
+		const mcpUserId = ownerIdFromStored('org-personal')
+		const user = sqlite
+			.prepare(`INSERT INTO users
+		(username, email, password_hash, stable_user_id, personal_org_id, created_at)
+		VALUES ('operator', 'operator@example.invalid', 'hash', ?, ?, CURRENT_TIMESTAMP)`)
+			.run(personUserId, mcpUserId)
+		const register = sqlite.prepare(`INSERT INTO execution_contexts
+		(id, org_id, operator_user_id, name, public_key_jwk, thumbprint, created_at)
+		VALUES (?, ?, ?, ?, '{}', ?, CURRENT_TIMESTAMP)`)
+		register.run('ec_mine', mcpUserId, personUserId, 'Mac', 'mine')
+		register.run('ec_other', 'org-other', 'other', 'Mac', 'other')
+		const registered = () =>
+			sqlite.prepare('SELECT id FROM execution_contexts ORDER BY id').all()
+		const purgeRequester = vi.fn(async () => {
+			expect(registered()).toEqual([{ id: 'ec_mine' }, { id: 'ec_other' }])
+			if (!success) throw new Error('Machine session unavailable')
+			return { ok: true }
+		})
+		const get = vi.fn(() => ({ purgeRequester }))
+		const env = createSuccessfulDeletionEnv(db, {
+			JOBS: createJobsBindingStub(createTestDb({}).db),
+			EXECUTION_CONTEXT_SESSION: { idFromName, get },
+		})
+		const deletion = deleteUserAccount({
+			env,
+			dbUserId: Number(user.lastInsertRowid),
+			mcpUserId,
+			personUserId,
+		})
+		if (success) {
+			const result = await deletion
+			expect(result.clearedDurableObjects.executionContextSessions).toBe(1)
+			expect(registered()).toEqual([{ id: 'ec_other' }])
+		} else {
+			await expect(deletion).rejects.toBeInstanceOf(AccountDeletionCleanupError)
+			expect(registered()).toEqual([{ id: 'ec_mine' }, { id: 'ec_other' }])
+		}
+		expect(get).toHaveBeenCalledExactlyOnceWith('ec_mine')
+		expect(purgeRequester).toHaveBeenCalledExactlyOnceWith({
+			userId: personUserId,
+		})
+		sqlite.close()
+	},
+)
+
 test('account deletion preserves operator-owned system email configuration', async () => {
 	expect(accountUserDataExcludedOwnerIds.map((e) => e.ownerId)).toContain(
 		'system:email',

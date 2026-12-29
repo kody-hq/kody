@@ -38,6 +38,9 @@ export type CapabilityContext = {
 	 * `ctx.waitUntil`) so publish/install responses stay snappy.
 	 */
 	waitUntil?: (promise: Promise<unknown>) => void
+	/** Trusted host only. Audit an internal machine command by name without
+	 * copying the command's raw result into Activity. Never read from args. */
+	privateMachineRun?: { name: string }
 	/** Set only when this capability runs as an Open API operation. */
 	openApiPrincipal?: CapabilityOpenApiPrincipal
 	/**

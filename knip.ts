@@ -124,6 +124,10 @@ export default defineConfig({
 		'packages/api-docs-worker': {
 			project: ['src/**/*.ts'],
 		},
+		'packages/device-extensions': {
+			entry: ['test/**/*.node.test.ts'],
+			project: ['src/**/*.ts', 'test/**/*.ts'],
+		},
 		'packages/backup-control-plane': {
 			project: ['*.ts'],
 		},

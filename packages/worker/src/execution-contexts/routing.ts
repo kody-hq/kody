@@ -2,6 +2,7 @@ import { contextBuilder } from '#worker/publish-offload/suitability.ts'
 import { buildProvidersEnabled } from '#worker/publish-offload/flag.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	type EcpCancelReason,
@@ -534,6 +535,8 @@ export async function routeExecute(input: {
 	params: unknown
 	conversationId?: string
 	responseLimit?: number
+	/** Internal calls without a display copy. Never populated from public routing args. */
+	privateResult?: true
 	credentials: CredentialCallMap | null
 	apiUrl: string
 	waitMs: number
@@ -800,6 +803,12 @@ export async function routeExecute(input: {
 				surfaceTimeoutMs,
 			})
 		const deadline = now + effectiveTimeoutMs
+		const responseLimit = input.privateResult
+			? Math.min(
+					input.responseLimit ?? defaultExecutionResponseLimitBytes,
+					grant.payload.maxResultBytes,
+				)
+			: input.responseLimit
 		const lease: ExecutionContextLease = {
 			runId: input.runId,
 			ecid: row.id,
@@ -816,6 +825,7 @@ export async function routeExecute(input: {
 			deadline,
 			timeoutMs: effectiveTimeoutMs,
 			surfaceTimeoutMs,
+			...(input.privateResult ? { privateResultLimit: responseLimit } : {}),
 			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
@@ -860,9 +870,8 @@ export async function routeExecute(input: {
 					? { params: input.params }
 					: {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
-			...(input.responseLimit !== undefined
-				? { responseLimit: input.responseLimit }
-				: {}),
+			...(responseLimit !== undefined ? { responseLimit } : {}),
+			...(input.privateResult ? { structuredResultOnly: true } : {}),
 			credentialPicks: input.publishBuild
 				? {}
 				: credentialPicks(input.credentials),

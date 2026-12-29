@@ -78,7 +78,12 @@ export function limitExecutionContextRunResult<
 		content: Array<unknown>
 		structuredContent?: Record<string, unknown>
 	},
->(result: T, responseLimitBytes = defaultExecutionResponseLimitBytes): T {
+>(
+	result: T,
+	responseLimitBytes = defaultExecutionResponseLimitBytes,
+	options?: { structuredOnly?: boolean },
+): T {
+	if (options?.structuredOnly) result = { ...result, content: [] }
 	if (result.isError) return result
 	const structured = result.structuredContent
 	if (!structured || !Object.hasOwn(structured, 'result')) return result
@@ -112,7 +117,9 @@ export function limitExecutionContextRunResult<
 	const trailingBlocks = result.content.slice(1)
 	return {
 		...result,
-		content: [{ type: 'text', text: outputText }, ...trailingBlocks],
+		content: options?.structuredOnly
+			? []
+			: [{ type: 'text', text: outputText }, ...trailingBlocks],
 		structuredContent: {
 			...structured,
 			result: limited.value,

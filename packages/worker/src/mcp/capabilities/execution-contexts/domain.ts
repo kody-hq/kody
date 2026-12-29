@@ -1,6 +1,10 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { capabilityDomainNames } from '../domain-metadata.ts'
 import {
+	deviceExtensionCallCapability,
+	deviceExtensionListCapability,
+} from './device-extensions.ts'
+import {
 	executionChainGetCapability,
 	executionChainSetCapability,
 	executionContextAttachCapability,
@@ -61,6 +65,8 @@ export const executionContextsDomain = defineDomain({
 		'runner',
 	],
 	capabilities: [
+		deviceExtensionListCapability,
+		deviceExtensionCallCapability,
 		executionContextListCapability,
 		executionContextGetCapability,
 		executionContextUpdateCapability,

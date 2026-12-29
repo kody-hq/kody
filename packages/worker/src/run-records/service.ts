@@ -864,7 +864,7 @@ export async function finishRunRecord(input: {
 			)
 			const { errorName, errorMessage } = getErrorFields(input.error)
 			const metadata =
-				input.result === undefined
+				handle.context.omitResult || input.result === undefined
 					? handle.context.metadata
 					: {
 							...handle.context.metadata,

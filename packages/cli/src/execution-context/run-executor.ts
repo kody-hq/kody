@@ -153,5 +153,6 @@ export async function runContextRun(input: {
 			...(timing ? { timing } : {}),
 		},
 		responseLimitBytes,
+		{ structuredOnly: input.request.structuredResultOnly },
 	)
 }
