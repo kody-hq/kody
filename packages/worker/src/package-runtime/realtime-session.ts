@@ -38,6 +38,7 @@ import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 } from '#worker/entitlements/errors.ts'
 import {
 	loadPackageAppRunsAs,
@@ -2134,7 +2135,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					{ status: 403 },
 				)
 			}
-			if (isComputeOverageLimitError(error)) {
+			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
 				this.closeAllSockets(1008, includeUsedUpCloseReason)
 				return Response.json(
 					{
@@ -2347,7 +2348,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				closeSocket(ws, 1012, 'app-updated')
 				return
 			}
-			if (isComputeOverageLimitError(error)) {
+			if (isComputeOverageLimitError(error) || isMonthlySafetyCapError(error)) {
 				this.closeAllSockets(1008, includeUsedUpCloseReason)
 				return
 			}
@@ -2493,6 +2494,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (
 				isAccountSuspendedError(error) ||
 				isComputeOverageLimitError(error) ||
+				isMonthlySafetyCapError(error) ||
 				error instanceof PackageRealtimePinMismatchError
 			) {
 				return

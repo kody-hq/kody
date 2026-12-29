@@ -1,4 +1,5 @@
 import { env, runInDurableObject } from 'cloudflare:test'
+import { monthlySafetyCapLimitKeys } from '#universal/monthly-safety-caps.ts'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
@@ -90,7 +91,29 @@ async function seedUser(input: {
 		stripeCreditsEligible: input.creditsEligible ? 1 : 0,
 		createdAt: now.toISOString(),
 	})
+	await liftMonthlySafetyCaps(stableUserId)
 	return { email, stableUserId }
+}
+
+/**
+ * The monthly safety caps sit below the paid monthly includes, so these orgs
+ * get every safety cap lifted to reach the include and credit stops.
+ */
+const liftedMonthlySafetyCaps = monthlySafetyCapLimitKeys
+	.toSorted()
+	.map((key) => ({ key, value: 'unlimited', expiresAt: null }))
+
+async function liftMonthlySafetyCaps(orgId: string) {
+	await env.APP_DB.batch(
+		monthlySafetyCapLimitKeys.map((key) =>
+			env.APP_DB.prepare(
+				`INSERT OR REPLACE INTO org_limit_overrides (
+					org_id, limit_key, limit_value, reason, expires_at,
+					set_by_user_id, created_at, updated_at
+				) VALUES (?, ?, NULL, 'test', NULL, 'test-admin', ?, ?)`,
+			).bind(orgId, key, now.toISOString(), now.toISOString()),
+		),
+	)
 }
 
 /** Purchasable (credits-eligible) Stripe Pro. */
@@ -922,7 +945,7 @@ test('plans without a wallet are never stopped past the monthly include, and ret
 		ladder: 'public',
 		creditWallet: 'none',
 		seats: 1,
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	for (const resource of pastIncludeStopped) await consume(gift, resource)
 
@@ -960,7 +983,7 @@ test('gift overlay usage above credits include is not back-charged on resubscrib
 		ladder: 'public',
 		creditWallet: 'none',
 		seats: 1,
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	await setRollup(userId, 2_250)
 	await debit()
@@ -993,7 +1016,7 @@ test('gift overlay with no prior wallet row is not skipped by debit and is not b
 		ladder: 'public',
 		creditWallet: 'none',
 		seats: 1,
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	expect(
 		await env.APP_DB.prepare(
@@ -1558,19 +1581,19 @@ test('base entitlement never pairs an overlay plan with Stripe-only eligibility'
 		plan: 'free',
 		ladder: 'public',
 		creditWallet: 'none',
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	expect(await base(paying.stableUserId)).toEqual({
 		plan: 'pro',
 		ladder: 'public',
 		creditWallet: 'funded',
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	expect(await base(retired.stableUserId)).toEqual({
 		plan: 'pro',
 		ladder: 'public',
 		creditWallet: 'none',
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 	// Overlay-aware resolution grants Pro without a wallet (retired ceilings).
 	expect(await entitlementFor(overlay)).toEqual({
@@ -1578,6 +1601,6 @@ test('base entitlement never pairs an overlay plan with Stripe-only eligibility'
 		ladder: 'public',
 		creditWallet: 'none',
 		seats: 1,
-		limitOverrides: [],
+		limitOverrides: liftedMonthlySafetyCaps,
 	})
 })

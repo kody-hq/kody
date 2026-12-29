@@ -1,0 +1,118 @@
+/**
+ * Server side of the monthly per-org safety caps: read month-to-date usage
+ * from `usage_rollups`, resolve it against the org's caps, and hard-stop new
+ * compute at 100%. See `#universal/monthly-safety-caps.ts` for the table.
+ */
+import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import {
+	monthlySafetyCapResetAt,
+	monthlySafetyCapRollupMetrics,
+	monthlySafetyCapUsageFromRollups,
+	resolveMonthlySafetyCapStop,
+	type MonthlySafetyCapRollupRow,
+	type MonthlySafetyCapUsage,
+} from '#universal/monthly-safety-caps.ts'
+import {
+	resolveEntitlementLimits,
+	type UserEntitlement,
+} from '#universal/plans.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
+import { MonthlySafetyCapError } from './errors.ts'
+import { readActiveOrgLimitOverrides } from './limit-overrides.ts'
+
+const rollupMetricsSql = monthlySafetyCapRollupMetrics
+	.map((metric) => `'${metric}'`)
+	.join(', ')
+
+async function readMonthlySafetyCapUsage(input: {
+	db: D1Database
+	orgId: string
+	month: string
+}): Promise<MonthlySafetyCapUsage> {
+	const rows = await input.db
+		.prepare(
+			`SELECT metric, event_count, total_duration_ms, total_cpu_ms
+			 FROM usage_rollups
+			 WHERE user_id = ? AND month = ? AND metric IN (${rollupMetricsSql})`,
+		)
+		.bind(input.orgId, input.month)
+		.all<MonthlySafetyCapRollupRow>()
+	return monthlySafetyCapUsageFromRollups(rows.results ?? [])
+}
+
+// Rollups refresh hourly, so a one minute cache adds no real staleness.
+const usageCaches = createPromiseLruCacheByBinding<MonthlySafetyCapUsage>({
+	ttlMs: 60_000,
+	limit: 1_000,
+})
+
+const orgIdPattern = /^[a-f0-9]{64}$/i
+
+export type MonthlySafetyCapGateSurface =
+	| 'daily_entitlement'
+	| 'compute_include'
+	| 'execute_admission'
+
+/**
+ * Hard stop at 100% of any monthly safety cap. A stop is confirmed against
+ * live overrides so a cap an admin just raised resumes work right away.
+ */
+export async function assertWithinMonthlySafetyCaps(input: {
+	db: D1Database
+	orgId: string
+	entitlement: UserEntitlement
+	surface: MonthlySafetyCapGateSurface
+	now: Date
+}): Promise<void> {
+	if (!orgIdPattern.test(input.orgId)) return
+	const month = utcMonthKey(input.now)
+	const usage = await usageCaches.for(input.db).getOrCreate({
+		cacheKey: `${input.orgId}\n${month}`,
+		create: () =>
+			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
+	})
+	const cachedStop = resolveMonthlySafetyCapStop({
+		limits: resolveEntitlementLimits(input.entitlement, input.now),
+		usage,
+	})
+	if (!cachedStop) return
+	const stop =
+		input.entitlement.limitOverrides === undefined
+			? cachedStop
+			: resolveMonthlySafetyCapStop({
+					limits: resolveEntitlementLimits(
+						{
+							...input.entitlement,
+							limitOverrides: await readActiveOrgLimitOverrides(
+								input.db,
+								input.orgId,
+								input.now,
+							),
+						},
+						input.now,
+					),
+					usage,
+				})
+	if (!stop) return
+	const resetAt = monthlySafetyCapResetAt(input.now)
+	console.warn(
+		'monthly-safety-cap-rejected',
+		JSON.stringify({
+			orgId: input.orgId,
+			surface: input.surface,
+			meter: stop.meter,
+			current: stop.current,
+			cap: stop.cap,
+			percentOfCap: stop.percentOfCap,
+			month,
+			resetAt,
+		}),
+	)
+	throw new MonthlySafetyCapError({
+		meter: stop.meter,
+		current: stop.current,
+		cap: stop.cap,
+		month,
+		resetAt,
+	})
+}

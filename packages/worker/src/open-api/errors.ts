@@ -39,6 +39,7 @@ import {
 } from '#worker/account/deletion-state.ts'
 import {
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 	isJobIntervalFloorError,
 } from '#worker/entitlements/errors.ts'
@@ -154,6 +155,7 @@ const platformApiErrorCodes = [
 	'rate_limited',
 	'org_cpu_budget_exceeded',
 	'entitlement_limit',
+	'monthly_safety_cap_reached',
 	'capability_error',
 	'quarantined_inbound_reply',
 	'authorization_unavailable',
@@ -613,6 +615,23 @@ export function toApiError(
 		(entry) =>
 			isEntitlementLimitError(entry) || isComputeOverageLimitError(entry),
 	)
+	const safetyCapError = getErrorCauseChain(error).find(isMonthlySafetyCapError)
+	if (safetyCapError) {
+		const retryAfterSeconds = Math.max(
+			1,
+			Math.ceil(
+				(Date.parse(safetyCapError.details.resetAt) - Date.now()) / 1000,
+			),
+		)
+		return new ApiError({
+			status: 429,
+			code: 'monthly_safety_cap_reached',
+			message: getErrorMessage(safetyCapError),
+			details: safetyCapError.details,
+			headers: { 'Retry-After': String(retryAfterSeconds) },
+			cause: error,
+		})
+	}
 	if (limitError) {
 		return new ApiError({
 			status: 429,

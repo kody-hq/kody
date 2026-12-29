@@ -523,8 +523,9 @@ Existing members keep their seats.
 Admins raise any daily, weekly, monthly or per-minute cap for one org without a
 plan change. Overrides are data; no code names an org.
 
-- **Keys:** `limitOverrideKeys` and `walletGuardLimitKeys` in `plans.ts`. Value
-  is a whole number or `'unlimited'`, optional `expires_at`, required reason.
+- **Keys:** `limitOverrideKeys`, `walletGuardLimitKeys` and
+  `monthlySafetyCapLimitKeys` in `plans.ts`. Value is a whole number or
+  `'unlimited'`, optional `expires_at`, required reason.
 - **Storage:** D1 `org_limit_overrides`, key `(org_id, limit_key)`, the only
   source of truth. Expired rows stay for history.
 - **Resolution:** `resolveEntitlementLimits` computes plan limits then applies
@@ -829,3 +830,52 @@ No global customer scan. Checkout and webhooks refresh immediately and arm the
 one-shot `StripePlanRefresh` DO alarm for an hour later; `/@<slug>/-/billing`
 refreshes on view and re-arms. If checkout cannot arm the backstop, a failed
 refresh stays an error so the caller or Stripe retries.
+
+## Monthly safety caps
+
+Every org has a hard stop per UTC month on eleven meters, whatever its plan or
+wallet. The table, the usage mapping and the error text are in
+`packages/worker/universal/monthly-safety-caps.ts`.
+
+| Meter                               | Cap         |
+| ----------------------------------- | ----------- |
+| `tracked_cost_cents`                | $140        |
+| `worker_compute_days`               | 50,000      |
+| `dynamic_worker_cpu_ms`             | 2,000,000   |
+| `customer_code_cpu_ms`              | 800,000     |
+| `durable_object_gb_seconds`         | 2,800,000   |
+| `durable_object_rows_read`          | 320,000,000 |
+| `durable_object_platform_rows_read` | 240,000,000 |
+| `executes`                          | 50,000      |
+| `job_runs`                          | 30,000      |
+| `package_exports`                   | 500,000     |
+| `outbound_fetches`                  | 1,400,000   |
+
+- **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
+  about an hour. Dynamic Worker CPU adds the platform and customer code rows.
+  Tracked cost prices worker-compute days, Dynamic Worker CPU, Durable Object
+  duration and rows read at Cloudflare list rates; Durable Object rows written
+  are not tracked per org and are left out.
+- **Gate:** `assertWithinMonthlySafetyCaps`
+  (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
+  daily counter, on hosted execute admission, and on the package app and
+  realtime compute check. At 100% of any meter it throws `MonthlySafetyCapError`
+  with `code: 'monthly_safety_cap_reached'`, the meter, current usage, cap,
+  month and `resetAt`. Open API maps it to HTTP `429` with that code; MCP
+  carries the same details as entitlement metadata.
+- **Overrides:** each meter has a `*_safety_cap_per_month` key in
+  `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. A stop is confirmed
+  against live overrides, so a raised cap resumes work on the next check.
+- **Crossings:** after each hourly rollup the `usage_aggregation` lane records
+  the first time an org passes 25, 50, 75 or 100 percent of a meter in D1
+  `monthly_safety_cap_crossings`, unique per
+  `(org_id, meter, threshold, month)`.
+- **Admin primitives:** `adminMonthlySafetyCapUtilization` (one org, every
+  meter), `adminMonthlySafetyCapHeavyOrgs` (top orgs by percent of cap or
+  tracked cost), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`,
+  filter by month and lowest threshold) and
+  `adminMonthlySafetyCapCrossingsAcknowledge`. Core sends no alerts; a package
+  reads these and delivers them.
+- **Telemetry:** log lines `monthly-safety-cap-check` (each sweep),
+  `monthly-safety-cap-threshold-crossed` (each new crossing) and
+  `monthly-safety-cap-rejected` (each hard stop, with the gate surface).

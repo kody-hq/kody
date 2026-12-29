@@ -16,6 +16,7 @@ import { isCloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-inte
 import { isCimdUnknownClientSentryMessage } from './oauth-cimd-error.ts'
 import {
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 } from './entitlements/errors.ts'
 import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh-caller-error.ts'
@@ -378,7 +379,9 @@ function isEntitlementLimitErrorSentryEvent(
 	if (
 		getErrorCauseChain(hint?.originalException).some(
 			(error) =>
-				isEntitlementLimitError(error) || isComputeOverageLimitError(error),
+				isEntitlementLimitError(error) ||
+				isComputeOverageLimitError(error) ||
+				isMonthlySafetyCapError(error),
 		)
 	) {
 		return true
@@ -387,7 +390,8 @@ function isEntitlementLimitErrorSentryEvent(
 		event.exception?.values?.some(
 			(value) =>
 				value.type === 'EntitlementLimitError' ||
-				value.type === 'ComputeOverageLimitError',
+				value.type === 'ComputeOverageLimitError' ||
+				value.type === 'MonthlySafetyCapError',
 		) ?? false
 	)
 }

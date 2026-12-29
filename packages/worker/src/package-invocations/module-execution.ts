@@ -42,6 +42,7 @@ import {
 	entitlementLimitErrorCode,
 	isBudgetLimitError,
 	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
 	isEntitlementLimitError,
 } from '#worker/entitlements/errors.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
@@ -356,6 +357,7 @@ export async function runSavedPackageModuleOnce(
 				if (
 					isEntitlementLimitError(error) ||
 					isComputeOverageLimitError(error) ||
+					isMonthlySafetyCapError(error) ||
 					isBudgetLimitError(error)
 				) {
 					return {

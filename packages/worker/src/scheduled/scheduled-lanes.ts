@@ -59,6 +59,7 @@ import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlo
 import { refreshPlatformExecutionCountsSnapshot } from '#worker/admin/platform-execution-counts-snapshot.ts'
 import { refreshFleetPackageErrorRateSnapshot } from '#worker/usage/fleet-package-error-rate.ts'
 import { aggregateUsageRollups } from '#worker/usage/aggregate-rollups.ts'
+import { recordMonthlySafetyCapCrossings } from '#worker/usage/monthly-safety-cap-crossings.ts'
 import { runRecapRollupsLane } from '#worker/usage/recap-lane.ts'
 import { aggregateConnectionUsageDaily } from '#worker/usage/connection-usage-rollup.ts'
 import { aggregateCreditAttributionDaily } from '#worker/usage/credit-attribution.ts'
@@ -241,6 +242,15 @@ export async function runScheduledLane(input: {
 				input.env,
 				input.scheduledAt,
 			)
+			try {
+				await recordMonthlySafetyCapCrossings({
+					db: input.env.APP_DB,
+					now: input.scheduledAt,
+				})
+			} catch (error) {
+				console.warn('monthly-safety-cap-crossings-failed', error)
+				Sentry.captureException(error)
+			}
 			try {
 				await aggregateCreditAttributionDaily(input.env, input.scheduledAt)
 			} catch (error) {

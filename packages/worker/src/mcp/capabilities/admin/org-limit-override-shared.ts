@@ -29,7 +29,7 @@ export const adminOrgTargetSchema = z
 export const limitOverrideKeySchema = z
 	.enum(limitOverrideKeys)
 	.describe(
-		'Daily, weekly, or monthly cap. The monthly keys move only the stop-at-$0 threshold for an empty credit wallet; credit debits always use the plan include.',
+		'Daily, weekly, or monthly cap. The "*_per_month" include keys move only the stop-at-$0 threshold for an empty credit wallet; credit debits always use the plan include. The "*_safety_cap_per_month" keys raise a monthly safety cap, the hard stop every org has.',
 	)
 
 export const limitOverrideValueSchema = z.union([

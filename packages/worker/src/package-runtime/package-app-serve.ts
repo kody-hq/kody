@@ -83,7 +83,10 @@ import {
 	withForwardedPackageAppRequestId,
 	withPackageAppRequestId,
 } from '#worker/package-runtime/package-app-diagnostics.ts'
-import { isComputeOverageLimitError } from '#worker/entitlements/errors.ts'
+import {
+	isComputeOverageLimitError,
+	isMonthlySafetyCapError,
+} from '#worker/entitlements/errors.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
 import {
@@ -535,7 +538,10 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			cause: input.error.message,
 		})
 	}
-	if (isComputeOverageLimitError(input.error)) {
+	if (
+		isComputeOverageLimitError(input.error) ||
+		isMonthlySafetyCapError(input.error)
+	) {
 		return createPackageAppErrorResponse({
 			request: input.request,
 			kind: 'include-used-up',
