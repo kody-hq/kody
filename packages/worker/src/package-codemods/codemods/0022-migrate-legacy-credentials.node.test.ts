@@ -547,3 +547,21 @@ test.each([
 		})
 	},
 )
+
+test('an unrelated token field does not roll back the first approved need', async () => {
+	const result = await codemod.transform(
+		{
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': [
+				'export const example = { access_token: "sample" }',
+				'export function read() { return fetch("https://api.test/data", { headers: { Authorization: "Bearer {{secret:KEY}}" } }) }',
+			].join('\n'),
+		},
+		context,
+	)
+	expect(result.files['index.ts']).toContain('migrationCredential')
+	expect(result.needsManual).toContainEqual({
+		path: 'index.ts',
+		message: expect.stringContaining('access_token'),
+	})
+})

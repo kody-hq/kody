@@ -696,6 +696,8 @@ async function transform(
 		summaries.set(path, summarizeModuleNames(ast, constants))
 	})
 	const findings = new Map<string, Map<number | null, string>>()
+	// Field names alone are advisory. They cannot establish an unresolved credential.
+	const tokenFields: Array<{ path: string; offset: number; name: string }> = []
 	const retainedLocations = new Map<string, Map<number, number>>()
 	const unresolved = (path: string, line: number | null, reason?: string) => {
 		const lines = findings.get(path) ?? new Map()
@@ -845,7 +847,7 @@ async function transform(
 			if (parent?.property !== node && parent?.key !== node) return
 			const offset = node.start as number
 			if (!edits.some((edit) => edit.start <= offset && edit.end > offset))
-				unresolved(path, offset, 'review token field ' + name)
+				tokenFields.push({ path, offset, name })
 		})
 		const inferred =
 			summaries
@@ -1042,6 +1044,9 @@ async function transform(
 		(Boolean(inventory.placeholderUse?.executable) ||
 			inventory.unparsedModules > 0 ||
 			findings.size > 0)
+	for (const { path, offset, name } of tokenFields) {
+		unresolved(path, offset, 'review token field ' + name)
+	}
 	const returnedInventory = rollback ? await scanInventory(owned) : inventory
 	for (const [path, offsets] of findings) {
 		const locations = rollback ? undefined : retainedLocations.get(path)
