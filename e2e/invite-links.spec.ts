@@ -358,6 +358,7 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 
 	// The invite's own page tells the inviter's account it is for someone else.
 	await page.goto(acceptUrl)
+	await waitForClientHydration(page)
 	await expect(page.getByTestId('org-direct-invite-wrong')).toContainText(
 		'a***@example.com',
 	)
