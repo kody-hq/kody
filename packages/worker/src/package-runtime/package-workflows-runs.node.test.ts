@@ -575,9 +575,9 @@ test('RunLog-only list, cancel, idempotency, and concurrency stay D1-free', asyn
 		userId: ownerIdFromStored('user-1'),
 		limit: 25,
 	})
-	expect(listed.map((row) => row.id).sort()).toEqual(
-		[...activeIds, 'dynwf-done', 'dynwf-idem'].sort(),
-	)
+	const seededIds = new Set([...activeIds, 'dynwf-done', 'dynwf-idem'])
+	expect(listed).toHaveLength(25)
+	expect(listed.every((row) => seededIds.has(row.id))).toBe(true)
 
 	const byId = await listWorkflowRunsForUser({
 		env,
@@ -990,9 +990,9 @@ test('createDynamicCallableWorkflow enforces concurrent workflow entitlements ac
 	expect((await planRun('pro', 'plan-limit-allowed-key')).ok).toBe(true)
 
 	// Background workflow callers carry the real account email, so a max-plan
-	// account is not wrongly capped at the free concurrent limit.
+	// account resolves its own plan.
 	runRecordMocks.resetProjections()
-	await seedActiveWorkflowProjections({ userId, count: freeLimit })
+	await seedActiveWorkflowProjections({ userId, count: freeLimit - 1 })
 	expect((await planRun('max', 'plan-limit-blank-email-max-key')).ok).toBe(true)
 })
 
@@ -1940,6 +1940,10 @@ test('createDynamicCallableWorkflow reclaims a stale errored workflow projection
 			updatedAt: '2026-05-08T19:00:00.000Z',
 		},
 	})
+	await seedActiveWorkflowProjections({
+		userId: 'user-1',
+		count: planLimits.free.maxConcurrentWorkflows - 1,
+	})
 
 	const created = await createInline(env, {
 		userEmail: 'free-stale@example.com',
@@ -1986,6 +1990,10 @@ test('createDynamicCallableWorkflow reclaims an old missing workflow instance sl
 			createdAt: oldTimestamp,
 			updatedAt: oldTimestamp,
 		},
+	})
+	await seedActiveWorkflowProjections({
+		userId: 'user-1',
+		count: planLimits.free.maxConcurrentWorkflows - 1,
 	})
 
 	const created = await createInline(env, {

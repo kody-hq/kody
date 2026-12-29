@@ -195,52 +195,6 @@ test('plan changes require a reason and refuse deleted organizations', async () 
 	).rejects.toThrow('Org not found.')
 })
 
-test('paid-to-free downgrade blocks owners at the cap but allows one free org', async () => {
-	const { sqlite, env, audit } = createDb()
-	const atCapOwner = insertUser(sqlite, { email: 'cap-owner@example.com' })
-	const firstFree = testStableUserIdFromEmail('first-free@example.com')
-	const paidOrg = testStableUserIdFromEmail('paid-team@example.com')
-	insertOrg(sqlite, { id: atCapOwner, slug: 'cap-owner', plan: 'free' })
-	insertOrg(sqlite, { id: firstFree, slug: 'first-free', plan: 'free' })
-	insertOrg(sqlite, { id: paidOrg, slug: 'paid-team', plan: 'pro' })
-	addOwner(sqlite, atCapOwner, atCapOwner)
-	addOwner(sqlite, firstFree, atCapOwner)
-	addOwner(sqlite, paidOrg, atCapOwner)
-
-	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: paidOrg },
-			plan: 'free',
-			reason: 'Downgrade requested.',
-		}),
-	).rejects.toThrow(
-		'Downgrading this organization to free would give @cap-owner more than 2 free organizations. Make one of their organizations paid or delete one first.',
-	)
-
-	const underCapOwner = insertUser(sqlite, { email: 'under-cap@example.com' })
-	const personalOrg = testStableUserIdFromEmail(
-		'under-cap-personal@example.com',
-	)
-	const underCapPaid = testStableUserIdFromEmail('under-cap-team@example.com')
-	insertOrg(sqlite, {
-		id: personalOrg,
-		slug: 'under-cap-personal',
-		plan: 'free',
-	})
-	insertOrg(sqlite, { id: underCapPaid, slug: 'under-cap-team', plan: 'pro' })
-	addOwner(sqlite, personalOrg, underCapOwner)
-	addOwner(sqlite, underCapPaid, underCapOwner)
-	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: underCapPaid },
-			plan: 'free',
-			reason: 'One free org already exists.',
-		}),
-	).resolves.toMatchObject({ previous: 'pro', next: 'free', changed: true })
-})
-
 test('manual Pro downgrade stays allowed when Stripe keeps the org paid', async () => {
 	const { sqlite, env, audit } = createDb()
 	const ownerId = insertUser(sqlite, { email: 'stripe-paid-owner@example.com' })
@@ -273,63 +227,6 @@ test('manual Pro downgrade stays allowed when Stripe keeps the org paid', async 
 	expect(
 		sqlite.prepare(`SELECT plan FROM orgs WHERE id = ?`).get(stripePaidOrg),
 	).toEqual({ plan: 'free' })
-})
-
-test('atomic downgrade cap guard blocks a race without writing audits', async () => {
-	const { sqlite, auditSqlite, env, audit } = createDb()
-	const ownerId = insertUser(sqlite, { email: 'race-cap-owner@example.com' })
-	const firstPaid = testStableUserIdFromEmail('race-first-paid@example.com')
-	const secondPaid = testStableUserIdFromEmail('race-second-paid@example.com')
-	insertOrg(sqlite, { id: ownerId, slug: 'race-cap-owner', plan: 'free' })
-	insertOrg(sqlite, { id: firstPaid, slug: 'race-first-paid', plan: 'pro' })
-	insertOrg(sqlite, { id: secondPaid, slug: 'race-second-paid', plan: 'pro' })
-	addOwner(sqlite, ownerId, ownerId)
-	addOwner(sqlite, firstPaid, ownerId)
-	addOwner(sqlite, secondPaid, ownerId)
-
-	await setAdminOrgPlan({
-		...auditInput(env, audit),
-		platformAudit: false,
-		target: { orgId: firstPaid },
-		plan: 'free',
-		reason: 'The first downgrade fits under the cap.',
-	})
-
-	const guardedDowngrade = writeOrgManualPlan({
-		db: env.APP_DB,
-		orgId: secondPaid,
-		plan: 'free',
-		now,
-		orgWhereSuffix: freeOrgCapDowngradeGuardSql,
-		orgWhereValues: [MAX_FREE_ORGS_PER_USER],
-		audit,
-		auditEvent: {
-			action: 'admin_plan_set',
-			details: { previous: 'pro', next: 'free' },
-		},
-	})
-	await expect(guardedDowngrade).rejects.toBeInstanceOf(FreeOrgLimitError)
-	await expect(guardedDowngrade).rejects.toThrow(
-		'Downgrading this organization to free would give an Owner more than 2 free organizations. Make one of their organizations paid or delete one first.',
-	)
-	expect(
-		sqlite.prepare(`SELECT plan FROM orgs WHERE id = ?`).get(secondPaid),
-	).toEqual({ plan: 'pro' })
-	expect(
-		auditSqlite
-			.prepare(
-				`SELECT COUNT(*) AS count FROM org_audit_events
-				 WHERE org_id = ? AND action = 'admin_plan_set'`,
-			)
-			.get(secondPaid),
-	).toMatchObject({ count: 0 })
-	expect(
-		auditSqlite
-			.prepare(
-				`SELECT COUNT(*) AS count FROM audit_events WHERE action = 'adminOrgPlanSet'`,
-			)
-			.get(),
-	).toMatchObject({ count: 0 })
 })
 
 test('billing-only memberships and deleted owners do not block downgrades; upgrades are allowed', async () => {

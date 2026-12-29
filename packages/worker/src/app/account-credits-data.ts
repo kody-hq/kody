@@ -1,4 +1,5 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import type {
 	AccountCreditsDebitMeter,
 	AccountCreditsLimit,
@@ -111,6 +112,7 @@ export function canBuyCreditsForUser(input: {
 	stripeCustomerId: string | null
 }): boolean {
 	return (
+		!arePaidPurchasesClosed() &&
 		input.entitlement.creditWallet !== 'none' &&
 		isPayingForCreditsPro(input.row) &&
 		input.stripeCustomerId !== null

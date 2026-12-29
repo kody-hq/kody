@@ -350,11 +350,12 @@ export function AccountBillingPage({
 							granted by an administrator.
 						</AccountManagementMessage>
 					) : null}
-					{billing.configured && !billing.hasStripeCustomer ? (
+					{billing.configured &&
+					!billing.hasStripeCustomer &&
+					billing.purchasablePlans.length > 0 ? (
 						<AccountManagementMessage tone="info">
-							{billing.purchasablePlans.length > 0
-								? 'No Stripe customer is linked yet. Subscribe to Pro to create one and manage billing in Stripe.'
-								: 'No paid tier is configured for checkout on this deployment.'}
+							No Stripe customer is linked yet. Subscribe to Pro to create one
+							and manage billing in Stripe.
 						</AccountManagementMessage>
 					) : null}
 					{billing.configured && billing.hasStripeCustomer ? (

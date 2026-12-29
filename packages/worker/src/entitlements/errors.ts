@@ -1,3 +1,4 @@
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import {
 	buildMonthlySafetyCapMessage,
 	buildMonthlySafetyCapNextStep,
@@ -73,6 +74,8 @@ export function entitlementCreditsOffer(
 	creditWallet: CreditWalletState,
 ): string | null {
 	if (!isCreditsUnlockedResource(resource) || plan === 'max') return null
+	// Credits are no longer sold, so a denial never points at buying them.
+	if (arePaidPurchasesClosed()) return null
 	switch (creditWallet) {
 		case 'empty':
 			return `add credits at ${accountCreditsPath} to keep going past your include`

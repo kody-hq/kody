@@ -144,7 +144,7 @@ test('readEntitlementUsageSnapshot warns at 80% and includes the account resourc
 		userId: stableUserId,
 		resource: 'email_sends_per_day',
 		day: utcDayKey(now),
-		count: 9,
+		count: 180,
 	})
 	await env.meter.seedStorageBytes({ userId: stableUserId, bytes: 1_000 })
 	const snapshot = await readSnapshot(db, env, stableUserId)
@@ -160,7 +160,7 @@ test('readEntitlementUsageSnapshot warns at 80% and includes the account resourc
 	expect(snapshot.weekStart).toBe('2026-07-20')
 	expect(resource(snapshot, 'execute_unique_workers_per_day')?.week).toEqual({
 		current: 0,
-		limit: 400,
+		limit: 1_200,
 		percentOfLimit: 0,
 		overEightyPercent: false,
 	})
@@ -311,7 +311,7 @@ test('readEntitlementUsageSnapshot warns when the weekly window is hotter than t
 	})
 	const env = withUsageEnv({ APP_DB: db })
 	for (const [day, count] of [
-		['2026-07-20', 330],
+		['2026-07-20', 1_000],
 		[utcDayKey(now), 10],
 	] as const) {
 		await env.meter.seed({
@@ -324,11 +324,11 @@ test('readEntitlementUsageSnapshot warns when the weekly window is hotter than t
 	const snapshot = await readSnapshot(db, env, stableUserId)
 	const execute = resource(snapshot, 'execute_unique_workers_per_day')
 	expect(execute?.current).toBe(10)
-	expect(execute?.percentOfLimit).toBe(10 / 150)
+	expect(execute?.percentOfLimit).toBe(10 / 500)
 	expect(execute?.week).toEqual({
-		current: 340,
-		limit: 400,
-		percentOfLimit: 340 / 400,
+		current: 1_010,
+		limit: 1_200,
+		percentOfLimit: 1_010 / 1_200,
 		overEightyPercent: true,
 	})
 	expect(execute?.overEightyPercent).toBe(true)

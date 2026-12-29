@@ -172,45 +172,6 @@ test('web create organization form rejects the reserved `me` handle in any case'
 	).toEqual({ count: 0 })
 })
 
-test('web create organization form enforces the free-org ownership cap', async () => {
-	signIn()
-	const env = { APP_DB: db } as Pick<Env, 'BUNDLE_ARTIFACTS_KV'> & {
-		APP_DB: D1Database
-	}
-	expect(
-		await createOrganization(env.APP_DB, env, {
-			personId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'team-one',
-			displayName: 'Team One',
-		}),
-	).toEqual({ ok: true, slug: 'team-one' })
-
-	const request = new Request('https://kody.test/account/organizations/new', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			displayName: 'Team Two',
-			slug: 'team-two',
-		}),
-	})
-	const attempt = createFromRequest(
-		{
-			APP_DB: db,
-			AUDIT_DB: createAuditTestDb(),
-			BUNDLE_ARTIFACTS_KV: undefined,
-		} as unknown as Env,
-		request,
-	)
-	await expect(attempt).rejects.toThrow(/2 free organizations/)
-	expect(
-		await db
-			.prepare(`SELECT COUNT(*) AS count FROM orgs WHERE slug = ?`)
-			.bind('team-two')
-			.first<{ count: number }>(),
-	).toEqual({ count: 0 })
-})
-
 async function createFromRequest(env: Env, request: Request) {
 	const body = await request.formData()
 	const user = await mocks.readAuthenticatedAppUser()

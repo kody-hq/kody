@@ -41,8 +41,8 @@ function row(input: { orgId: string; operator: string; name?: string }) {
 	}
 }
 
-test('plan limits: Free 10, Standard and Pro 20, Max 50 per seat', () => {
-	expect(planLimits.free.maxExecutionContextsPerSeat).toBe(10)
+test('plan limits: Free, Standard and Pro 20, Max 50 per seat', () => {
+	expect(planLimits.free.maxExecutionContextsPerSeat).toBe(20)
 	expect(planLimits.standard.maxExecutionContextsPerSeat).toBe(20)
 	expect(planLimits.pro.maxExecutionContextsPerSeat).toBe(20)
 	expect(planLimits.max.maxExecutionContextsPerSeat).toBe(50)
@@ -146,7 +146,7 @@ test('limit messages name the cap, how it is made, and the next step', () => {
 	})
 	expect(seat).toContain('at most 10 live execution contexts per person')
 	expect(seat).toContain('you have registered 10')
-	expect(seat).toContain('upgrade your plan at /@acme/-/billing')
+	expect(seat).not.toMatch(/upgrade your plan/i)
 	const max = buildExecutionContextLimitMessage({
 		...base,
 		current: 50,

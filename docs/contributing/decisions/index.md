@@ -53,6 +53,7 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 ## Steering list
 
 - [0110: Monthly per-org safety caps with pull-based alert primitives](./0110-monthly-safety-caps.md)
+- [0111: One Free plan, with new purchases closed](./0111-free-plan-closes-purchases.md)
 - [0109 — Bill customer-code CPU, never platform CPU](./0109-bill-customer-code-cpu.md)
   — extends 0051 and 0065 to hosted customer code. Platform work, capability
   proxy CPU and local runs stay outside the meter.

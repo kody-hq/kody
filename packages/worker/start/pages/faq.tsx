@@ -3,7 +3,12 @@ import { SiteLink } from '../components/site-link.tsx'
 import type { CSSObject } from '@emotion/react'
 import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
-import { formatMinJobInterval, planLimits } from '#universal/plans.ts'
+import { freePricingCopyReleased } from '#universal/free-plan.ts'
+import {
+	formatMinJobInterval,
+	planLimits,
+	retiredFreePlanLimits,
+} from '#universal/plans.ts'
 import { publicSignupHref } from '#universal/public-signup-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
@@ -22,7 +27,9 @@ type FaqItem = {
 }
 
 const count = new Intl.NumberFormat('en-US')
-const freeLimits = planLimits.free
+const freeLimits = freePricingCopyReleased
+	? planLimits.free
+	: retiredFreePlanLimits
 const whatIsKodyHref = docHref('what-is-kody')
 
 const faqItems: ReadonlyArray<FaqItem> = [

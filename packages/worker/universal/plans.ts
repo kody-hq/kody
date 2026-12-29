@@ -103,13 +103,11 @@ export function isPaidPlan(plan: PlanName): boolean {
 /**
  * Whether a higher plan is available as a self-serve upgrade destination.
  *
- * Only Free can upgrade (to purchasable Pro). Retired Standard/Pro are not
- * destinations; Max is manual-only and never a purchase destination.
+ * Kody is free and sells nothing, so no plan has an upgrade destination.
  */
 export function hasHigherPublicPlan(plan: PlanName): boolean {
 	switch (plan) {
 		case 'free':
-			return true
 		case 'standard':
 		case 'pro':
 		case 'max':
@@ -545,55 +543,7 @@ export const maxPlanEmailLimits = {
  * headroom, and they still dominate every paid plan. Email resources use
  * {@link maxPlanEmailLimits} abuse caps instead.
  */
-export const planLimits: Record<PlanName, PlanLimits> = {
-	// Free stays roomy for setup (secrets, a handful of jobs) and tighter on
-	// rates / live compute — the real cost and the upgrade story. Packages
-	// sit at 10 so a serious catalog wants Standard; secrets stay at 25
-	// because one OAuth integration commonly needs three entries (client
-	// secret, access token, refresh token).
-	free: {
-		maxRepos: 20,
-		maxSavedPackages: 10,
-		maxScheduledJobs: 5,
-		// Sessions are cheap (catalog row + dormant DO workspace + Artifacts
-		// branch). Unused (never-checkpointed) leftovers sweep after 30
-		// minutes idle; checkpointed sessions use the 7-day window so
-		// unpublished work is not lost mid-conversation. Sized for a couple
-		// of concurrent agent conversations, not a leftover pile.
-		maxRepoSessions: 5,
-		// notify-self and reply-to-stored only, so the outreach-abuse surface
-		// is small; a daily digest plus a few alerts should not hit the wall.
-		maxEmailSendsPerDay: 10,
-		// Inbound volume is attacker-controlled. Free inbound is unused in
-		// production; keep a small mailbox so a leaked address cannot fill
-		// storage.
-		maxEmailReceivesPerDay: 10,
-		maxStoredEmailMessages: 100,
-		maxEmailMessageBytes: 256 * 1024,
-		maxSecrets: 25,
-		maxStorageBytes: 16 * 1024 * 1024,
-		// Concurrent active runs (not lifetime or daily). One at a time on
-		// free; a second deferred workflow is the upgrade nudge.
-		maxConcurrentWorkflows: 1,
-		maxExecutionContextsPerSeat: 10,
-		// Unique execute workers are the Dynamic Worker bill. Daily headroom
-		// covers a bursty agent morning; the weekly total keeps a free account
-		// from spending a full week of that headroom every day.
-		maxExecuteUniqueWorkersPerDay: 150,
-		maxExecuteUniqueWorkersPerWeek: 400,
-		maxOutboundFetchesPerDay: 1_000,
-		maxOutboundFetchesPerWeek: 2_500,
-		maxJobRunsPerDay: 500,
-		// Modestly above job runs (500).
-		maxAutomationInvocationsPerDay: 1_000,
-		maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
-		minJobIntervalMs: 15 * 60 * 1000,
-		maxUniqueWorkerDaysPerMonth: 50,
-		maxDurableObjectRowsReadPerMonth: 500_000_000,
-		maxDynamicWorkerCpuMsPerMonth: 20_000_000,
-		...walletGuardPlanLimits,
-		...monthlySafetyCapPlanLimits,
-	},
+const paidPlanLimits: Record<Exclude<PlanName, 'free'>, PlanLimits> = {
 	standard: {
 		maxRepos: 200,
 		maxSavedPackages: 50,
@@ -713,7 +663,7 @@ export const planLimits: Record<PlanName, PlanLimits> = {
  * the earlier job-matched values (Standard 10_000, Pro 20_000).
  * Remove when: no org has `entitlement_ladder = 'legacy'`.
  */
-export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
+const retiredLegacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 	standard: {
 		maxRepos: 200,
 		maxSavedPackages: 100,
@@ -738,7 +688,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		maxUniqueWorkerDaysPerMonth: 350,
 		maxDurableObjectRowsReadPerMonth: 5_000_000_000,
 		maxDynamicWorkerCpuMsPerMonth:
-			planLimits.standard.maxDynamicWorkerCpuMsPerMonth,
+			paidPlanLimits.standard.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
 		...monthlySafetyCapPlanLimits,
 	},
@@ -765,7 +715,8 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		minJobIntervalMs: 0,
 		maxUniqueWorkerDaysPerMonth: 2_000,
 		maxDurableObjectRowsReadPerMonth: 20_000_000_000,
-		maxDynamicWorkerCpuMsPerMonth: planLimits.pro.maxDynamicWorkerCpuMsPerMonth,
+		maxDynamicWorkerCpuMsPerMonth:
+			paidPlanLimits.pro.maxDynamicWorkerCpuMsPerMonth,
 		...walletGuardPlanLimits,
 		...monthlySafetyCapPlanLimits,
 	},
@@ -781,15 +732,102 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
  * Standard. Credits carry rates up to the ceiling from {@link unlockCreditsLimits}.
  */
 export const proCreditsPlanLimits: PlanLimits = {
-	...planLimits.standard,
+	...paidPlanLimits.standard,
 	maxUniqueWorkerDaysPerMonth: 2_000,
-	maxRepos: planLimits.max.maxRepos,
-	maxSavedPackages: planLimits.max.maxSavedPackages,
-	maxScheduledJobs: planLimits.max.maxScheduledJobs,
-	maxRepoSessions: planLimits.max.maxRepoSessions,
-	maxSecrets: planLimits.max.maxSecrets,
-	maxStorageBytes: planLimits.max.maxStorageBytes,
-	maxConcurrentWorkflows: planLimits.max.maxConcurrentWorkflows,
+	maxRepos: paidPlanLimits.max.maxRepos,
+	maxSavedPackages: paidPlanLimits.max.maxSavedPackages,
+	maxScheduledJobs: paidPlanLimits.max.maxScheduledJobs,
+	maxRepoSessions: paidPlanLimits.max.maxRepoSessions,
+	maxSecrets: paidPlanLimits.max.maxSecrets,
+	maxStorageBytes: paidPlanLimits.max.maxStorageBytes,
+	maxConcurrentWorkflows: paidPlanLimits.max.maxConcurrentWorkflows,
+}
+
+/**
+ * The Free table from before Kody was free. Public pricing copy shows it
+ * until `freePricingCopyReleased` is on, so the page does not describe the
+ * new Free plan while a subscriber is still charged. Not enforced anywhere.
+ * Remove when: `freePricingCopyReleased` is on.
+ */
+export const retiredFreePlanLimits: PlanLimits = {
+	maxRepos: 20,
+	maxSavedPackages: 10,
+	maxScheduledJobs: 5,
+	// Sessions are cheap (catalog row + dormant DO workspace + Artifacts
+	// branch). Unused (never-checkpointed) leftovers sweep after 30
+	// minutes idle; checkpointed sessions use the 7-day window so
+	// unpublished work is not lost mid-conversation. Sized for a couple
+	// of concurrent agent conversations, not a leftover pile.
+	maxRepoSessions: 5,
+	// notify-self and reply-to-stored only, so the outreach-abuse surface
+	// is small; a daily digest plus a few alerts should not hit the wall.
+	maxEmailSendsPerDay: 10,
+	// Inbound volume is attacker-controlled. Free inbound is unused in
+	// production; keep a small mailbox so a leaked address cannot fill
+	// storage.
+	maxEmailReceivesPerDay: 10,
+	maxStoredEmailMessages: 100,
+	maxEmailMessageBytes: 256 * 1024,
+	maxSecrets: 25,
+	maxStorageBytes: 16 * 1024 * 1024,
+	// Concurrent active runs (not lifetime or daily). One at a time on
+	// free; a second deferred workflow is the upgrade nudge.
+	maxConcurrentWorkflows: 1,
+	maxExecutionContextsPerSeat: 10,
+	// Unique execute workers are the Dynamic Worker bill. Daily headroom
+	// covers a bursty agent morning; the weekly total keeps a free account
+	// from spending a full week of that headroom every day.
+	maxExecuteUniqueWorkersPerDay: 150,
+	maxExecuteUniqueWorkersPerWeek: 400,
+	maxOutboundFetchesPerDay: 1_000,
+	maxOutboundFetchesPerWeek: 2_500,
+	maxJobRunsPerDay: 500,
+	// Modestly above job runs (500).
+	maxAutomationInvocationsPerDay: 1_000,
+	maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
+	minJobIntervalMs: 15 * 60 * 1000,
+	maxUniqueWorkerDaysPerMonth: 50,
+	maxDurableObjectRowsReadPerMonth: 500_000_000,
+	maxDynamicWorkerCpuMsPerMonth: 20_000_000,
+	...walletGuardPlanLimits,
+	...monthlySafetyCapPlanLimits,
+}
+
+/**
+ * Kody is free: the single Free plan carries what the purchasable Pro
+ * included (daily rates, stock, concurrency), with no seat pricing and no
+ * credit wallet. The monthly safety caps are the only monthly stop.
+ */
+/**
+ * Free now carries the purchasable Pro limits, which are above some retired
+ * Standard/Pro and overlay numbers. No plan, gift or overlay may leave an
+ * org with less than Free, so every other table is raised to Free per field
+ * (`minJobIntervalMs` is the one field where lower is more).
+ */
+function atLeastFreeLimits(limits: PlanLimits): PlanLimits {
+	const free: PlanLimits = proCreditsPlanLimits
+	const raised = { ...limits }
+	for (const key of Object.keys(free) as Array<keyof PlanLimits>) {
+		const own = limits[key]
+		const floor = free[key]
+		// A null weekly limit means no weekly window, which is already more.
+		if (own === null || floor === null) continue
+		raised[key] =
+			key === 'minJobIntervalMs' ? Math.min(own, floor) : Math.max(own, floor)
+	}
+	return raised
+}
+
+export const planLimits: Record<PlanName, PlanLimits> = {
+	free: proCreditsPlanLimits,
+	standard: atLeastFreeLimits(paidPlanLimits.standard),
+	pro: atLeastFreeLimits(paidPlanLimits.pro),
+	max: atLeastFreeLimits(paidPlanLimits.max),
+}
+
+export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
+	standard: atLeastFreeLimits(retiredLegacyPlanLimits.standard),
+	pro: atLeastFreeLimits(retiredLegacyPlanLimits.pro),
 }
 
 /**

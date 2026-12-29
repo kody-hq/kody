@@ -43,6 +43,7 @@ import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
 import { testExecuteFollowEvidence } from './execute-follow-evidence.test-support.ts'
+import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
@@ -1304,6 +1305,7 @@ test('successful background execute does not update fleet execute evidence', asy
 })
 
 test('execute tool attaches entitlement metadata on denials and quota, not on success, and heartbeats only on success', async () => {
+	setPaidPurchasesClosed(true)
 	const handler = await getExecuteHandler()
 	mockPerformanceSequence(1, 2)
 	moduleReturns({ ok: true })
@@ -1443,7 +1445,7 @@ test('execute tool attaches entitlement metadata on denials and quota, not on su
 		throw new Error('Expected an entitlement upgrade hint on quota denial')
 	}
 	expect(quotaHint).toMatch(
-		/^This daily limit resets at 00:00 UTC, in (\d+d )?(\d+h )?\d+m\.(?: See usage at \/@[^/]+\/-\/usage\.)? Rerun code you already ran today and vary params; repeats are free\. Shell-capable hosts can run `npx -y @kodycodes\/cli@latest execute` \(Node 22\.19\+\); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`, or upgrade your plan at \/@[^/]+\/-\/billing\.$/,
+		/^This daily limit resets at 00:00 UTC, in (\d+d )?(\d+h )?\d+m\.(?: See usage at \/@[^/]+\/-\/usage\.)? Rerun code you already ran today and vary params; repeats are free\. Shell-capable hosts can run `npx -y @kodycodes\/cli@latest execute` \(Node 22\.19\+\); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`\.$/,
 	)
 	const quotaEntitlement = {
 		code: entitlementLimitErrorCode,

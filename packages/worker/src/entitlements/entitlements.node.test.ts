@@ -331,9 +331,7 @@ test('entitlement limit messages always identify a known plan name', () => {
 	expect(weeklyMessage).toContain('Kody plan limit reached for @acme:')
 	expect(weeklyMessage).toContain('See usage at /@acme/-/usage.')
 	expect(parseEntitlementLimitMessage(weeklyMessage)).toEqual(weeklyDetails)
-	expect(weeklyDetails.upgradeHint).toMatch(
-		/upgrade your plan at \/@acme\/-\/billing/,
-	)
+	expect(weeklyDetails.upgradeHint).not.toMatch(/upgrade/i)
 	// Older stored messages without the Kody prefix still parse.
 	expect(
 		parseEntitlementLimitMessage(
@@ -734,7 +732,7 @@ test('assertWithinEntitlement enforces concurrent workflow limits for unresolved
 		userId: ownerIdFromStored(userId),
 		email: '',
 		resource: 'concurrent_workflows',
-		getCurrent: async () => freeLimit,
+		getCurrent: async () => maxLimit - 1,
 	})
 	const maxDenial = await expectLimitError(
 		assertWithinEntitlement({
@@ -855,32 +853,32 @@ test('public execute and outbound enforce daily and weekly windows; legacy and m
 	const count = (userId: string, resource: DailyEntitlementResource) =>
 		readMeterDailyCount(meter.env, userId, resource, wednesday)
 
-	await seed(freeUserId, 'execute_unique_workers_per_day', monday, 150)
-	await seed(freeUserId, 'execute_unique_workers_per_day', tuesday, 150)
-	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 99)
+	await seed(freeUserId, 'execute_unique_workers_per_day', monday, 450)
+	await seed(freeUserId, 'execute_unique_workers_per_day', tuesday, 450)
+	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 299)
 	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
-	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(100)
+	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(300)
 	const weeklyDenied = await expectLimitError(
 		consume(freeUserId, freeEmail, 'execute_unique_workers_per_day'),
 	)
 	expect(weeklyDenied.details).toMatchObject({
 		resource: 'execute_unique_workers_per_day',
 		plan: 'free',
-		limit: 400,
-		current: 400,
+		limit: 1_200,
+		current: 1_200,
 		window: 'week',
 	})
 	expect(weeklyDenied.message).toContain('unique execute workers this week')
 
-	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 1_000)
+	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 15_000)
 	const dailyDenied = await expectLimitError(
 		consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day'),
 	)
 	expect(dailyDenied.details).toMatchObject({
 		resource: 'outbound_fetches_per_day',
 		plan: 'free',
-		limit: 1_000,
-		current: 1_000,
+		limit: 15_000,
+		current: 15_000,
 	})
 	expect(dailyDenied.details.window).toBeUndefined()
 
@@ -1395,7 +1393,7 @@ test('continuous legacy Standard keeps old execute ceiling; new and resubscribed
 	})
 })
 
-test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', async () => {
+test('legacy Pro and manual Pro grants get at least the Free scheduled-job ceiling', async () => {
 	const users: Array<TestUser> = []
 	for (const [email, plan, stripe_plan] of [
 		['legacy-stripe-pro@example.com', 'free', 'pro'],
@@ -1411,8 +1409,7 @@ test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', asy
 	}
 	const { db } = createEntitlementsTestDb({ users })
 	const legacyLimit = legacyPlanLimits.pro.maxScheduledJobs
-	const publicLimit = planLimits.pro.maxScheduledJobs
-	expect(legacyLimit).toBeGreaterThan(publicLimit)
+	expect(legacyLimit).toBe(planLimits.free.maxScheduledJobs)
 
 	for (const user of users) {
 		const check = (current: number) =>
@@ -1424,7 +1421,7 @@ test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', asy
 				requested: 1,
 				getCurrent: async () => current,
 			})
-		await expect(check(publicLimit)).resolves.toBeUndefined()
+		await expect(check(legacyLimit - 1)).resolves.toBeUndefined()
 		await expect(check(legacyLimit)).rejects.toMatchObject({
 			details: { plan: 'pro', limit: legacyLimit },
 		})

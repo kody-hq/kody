@@ -1,4 +1,5 @@
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
 import { decideCreditAutoRefill } from '#universal/credits.ts'
 import { isBillingConfigured } from './billing-config.ts'
 import {
@@ -226,6 +227,8 @@ export async function runCreditAutoRefill(input: {
 	stripeCustomerId: string | null
 	now: Date
 }): Promise<CreditAutoRefillOutcome> {
+	// No new charges once Kody is free, whatever the saved settings say.
+	if (arePaidPurchasesClosed()) return 'skipped'
 	const db = input.env.APP_DB
 	const month = utcMonthKey(input.now)
 	const wallet = await readCreditWallet(db, input.userId)

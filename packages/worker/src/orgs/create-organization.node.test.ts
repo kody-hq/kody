@@ -69,37 +69,6 @@ test('createOrganization inserts org, membership, and handle together', async ()
 	expect(handle).toEqual({ user_id: null, org_id: org!.id })
 })
 
-test('createOrganization enforces the same free-org cap as MCP orgCreate', async () => {
-	const { db } = await createDb()
-	const personId = testStableUserIdFromEmail('cap@example.com')
-	await seedFreeOwnedOrg(db, {
-		id: 'free-1',
-		slug: 'free-one',
-		ownerId: personId,
-	})
-	await seedFreeOwnedOrg(db, {
-		id: 'free-2',
-		slug: 'free-two',
-		ownerId: personId,
-	})
-
-	const result = await createOrganization(db, env, {
-		personId,
-		audit: createTestOrgAuditWriter(),
-		slug: 'free-three',
-		displayName: 'Free Three',
-	})
-	expect(result.ok).toBe(false)
-	if (result.ok) throw new Error('expected free-org cap')
-	expect(result.error).toMatch(/2 free organizations/)
-	expect(
-		await db
-			.prepare(`SELECT COUNT(*) AS count FROM orgs WHERE slug = ?`)
-			.bind('free-three')
-			.first<{ count: number }>(),
-	).toEqual({ count: 0 })
-})
-
 test('createOrganization surfaces the same reserved error as username signup', async () => {
 	const { db } = await createDb()
 	const personId = testStableUserIdFromEmail('ada@example.com')
