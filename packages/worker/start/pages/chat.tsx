@@ -27,7 +27,7 @@ import { ChatFrame, ChatSplitter } from './chat/panels.tsx'
 import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
-import { useRoomOrder } from './chat/room-order.tsx'
+import { useCollapsedSections, useRoomOrder } from './chat/room-order.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
 	ChatEmpty,
@@ -104,7 +104,7 @@ function ChatWorkspace({
 	canCreate,
 	canDirect,
 	initialRooms,
-	initialLayout = emptyChatLayout,
+	initialLayout: layout = emptyChatLayout,
 	refreshDirectory,
 	initialSnapshot,
 	keptDrafts,
@@ -117,11 +117,9 @@ function ChatWorkspace({
 	const inApp = useInMobileApp()
 	const [listing, setListing] = useState({
 		initialRooms,
-		initialLayout,
 		rooms: initialRooms,
-		layout: initialLayout,
 	})
-	const { layout } = listing
+	const collapse = useCollapsedSections(orderKey)
 	const [settings, setSettings] = useState<{
 		editor: ChatEditor
 		layout: ChatLayout
@@ -130,6 +128,10 @@ function ChatWorkspace({
 	const [refreshError, setRefreshError] = useState(false)
 	function edit(editor: ChatEditor) {
 		setSettings({ editor, layout })
+	}
+	async function refresh() {
+		await refreshDirectory?.()
+		setRefreshError(false)
 	}
 	async function save(change: ChatSettingsChange) {
 		const response = await saveChatSettings({ data: { orgSlug, change } })
@@ -143,8 +145,7 @@ function ChatWorkspace({
 		}
 		// A successful write must never look like a failed save if the subsequent read fails.
 		try {
-			await refreshDirectory?.()
-			setRefreshError(false)
+			await refresh()
 		} catch {
 			setRefreshError(true)
 		}
@@ -153,16 +154,8 @@ function ChatWorkspace({
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
 	if (creating && !(creating === 'direct' ? canDirect : canCreate))
 		setCreating(null)
-	if (
-		initialRooms !== listing.initialRooms ||
-		initialLayout !== listing.initialLayout
-	)
-		setListing({
-			initialRooms,
-			initialLayout,
-			rooms: initialRooms,
-			layout: initialLayout,
-		})
+	if (initialRooms !== listing.initialRooms)
+		setListing({ initialRooms, rooms: initialRooms })
 	const room = roomId ?? initialSnapshot?.room.id
 	const snapshot =
 		initialSnapshot?.room.id === room &&
@@ -201,7 +194,7 @@ function ChatWorkspace({
 	)
 	const navigation = {
 		order,
-		orderKey,
+		collapse,
 		layout,
 		edit,
 		save,
@@ -216,15 +209,7 @@ function ChatWorkspace({
 		hasDraft: (item: ChatRoomSummary) =>
 			item.id !== room && drafts.hasDraft(item),
 		roomId: room,
-		onRefresh: (rooms: Array<ChatRoomSummary>, fresh?: ChatLayout) => {
-			setListing({
-				initialRooms,
-				initialLayout,
-				rooms,
-				layout: fresh ?? layout,
-			})
-			setRefreshError(false)
-		},
+		onRefresh: refresh,
 		onCreate: (kind: ChatRoomSummary['kind'], section?: ChatSection) => {
 			setCreateSection(section)
 			setCreating(kind)
@@ -242,7 +227,10 @@ function ChatWorkspace({
 	// The phone app has one list, over every workspace, on its own page.
 	const showConversations = () =>
 		inApp ? selectRoom(undefined) : setShowRooms(true)
-	const hasRooms = listing.rooms.length > 0 || layout.sections.length > 0
+	// Keep the warning and retry action visible even if the first section
+	// saved but we could not fetch it yet.
+	const showDirectory =
+		refreshError || listing.rooms.length > 0 || layout.sections.length > 0
 	// Keep the workspace drafts mounted across automatic room selection.
 	if (opening) return <LoadingIndicator label="Opening conversation" />
 	return (
@@ -298,7 +286,7 @@ function ChatWorkspace({
 				overflow: 'hidden',
 			}}
 		>
-			{hasRooms || room ? (
+			{showDirectory || room ? (
 				<div
 					css={{
 						minWidth: 0,
@@ -365,7 +353,7 @@ function ChatWorkspace({
 					liveControls={liveControls}
 					renderRecording={renderRecording}
 				/>
-			) : !hasRooms ? (
+			) : !showDirectory ? (
 				<div
 					css={{
 						display: 'flex',

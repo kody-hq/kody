@@ -1,8 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState } from 'react'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
-import { readRoomOrder, saveRoomOrder } from '../../chat-order.ts'
-import { useHydrated } from '../../components/use-hydrated.ts'
 import type { ChatLayout, ChatSection } from '#universal/chat-sections.ts'
 import type { ChatEditor, SaveSettings } from './settings-model.ts'
 import { useSectionOrder } from './section-order.ts'
@@ -18,9 +16,12 @@ import { UserAvatar } from '../../components/user-avatar.tsx'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { workspaceBadgeLimit } from '#universal/chat-order.ts'
-import { listChat } from '#start/server/chat'
-import { MoveButtons, ReorderButton, type useRoomOrder } from './room-order.tsx'
+import {
+	MoveButtons,
+	ReorderButton,
+	type useRoomOrder,
+	type useCollapsedSections,
+} from './room-order.tsx'
 import { performChatAction } from './session.ts'
 import {
 	ChatError,
@@ -37,7 +38,7 @@ type Kind = ChatRoomSummary['kind']
 
 export function ConversationList({
 	order,
-	orderKey,
+	collapse: { collapsed, toggle },
 	layout,
 	edit,
 	save,
@@ -54,7 +55,7 @@ export function ConversationList({
 	onClose,
 }: {
 	order: ReturnType<typeof useRoomOrder>
-	orderKey: string | null
+	collapse: ReturnType<typeof useCollapsedSections>
 	layout: ChatLayout
 	edit: (value: ChatEditor) => void
 	save: SaveSettings
@@ -65,7 +66,7 @@ export function ConversationList({
 	roomId?: string
 	canCreate: boolean
 	canDirect: boolean
-	onRefresh: (rooms: Array<ChatRoomSummary>, layout?: ChatLayout) => void
+	onRefresh: () => Promise<void>
 	onCreate: (kind: Kind, section?: ChatSection) => void
 	onSelect: (id: string) => void
 	onClose?: () => void
@@ -74,16 +75,6 @@ export function ConversationList({
 	const [onlyUnread, setOnlyUnread] = useState(false)
 	const unread = rooms.filter((room) => room.unreadCount)
 	const [filter, setFilter] = useState('')
-	const hydrated = useHydrated()
-	const collapseKey = orderKey ? orderKey + '.collapsed' : null
-	const [collapsed, setCollapsed] = useState(() => readRoomOrder(collapseKey))
-	function toggle(key: string) {
-		const next = collapsed.includes(key)
-			? collapsed.filter((id) => id !== key)
-			: [...collapsed, key]
-		if (collapseKey) saveRoomOrder(collapseKey, next)
-		setCollapsed(next)
-	}
 	const list = useRef<HTMLDivElement>(null)
 	const standalone = !roomId && !onClose
 	const Heading = standalone ? 'h1' : 'h2'
@@ -155,19 +146,7 @@ export function ConversationList({
 						aria-label="Refresh conversations"
 						title="Refresh conversations"
 						pending={task.pending}
-						onClick={() =>
-							void task.run(async () => {
-								const result = await listChat({
-									data: {
-										orgSlug,
-										order: order.rooms
-											.slice(0, workspaceBadgeLimit)
-											.map((room) => room.id),
-									},
-								})
-								onRefresh(result.rooms, result.layout)
-							})
-						}
+						onClick={() => void task.run(onRefresh)}
 					>
 						{renderIcon('refresh', { size: '14px' })}
 					</Button>
@@ -296,8 +275,7 @@ export function ConversationList({
 						)
 					const collapsible =
 						full && !!group.length && (group.length > 1 || !!section)
-					const folded =
-						collapsible && hydrated && !arranging && collapsed.includes(key)
+					const folded = collapsible && !arranging && collapsed.includes(key)
 					const canReorder =
 						!direct &&
 						full &&

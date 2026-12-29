@@ -1666,8 +1666,21 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	expect(await findAxeViolations(page, { include: '[role="dialog"]' })).toEqual(
 		[],
 	)
+	// The write succeeds, but the first directory refresh cannot reach the server.
+	const directoryRequest = (url: URL) =>
+		url.pathname.startsWith('/_serverFn/') &&
+		url.search.includes(slug) &&
+		url.search.includes('order')
+	await page.route(directoryRequest, (route) => route.abort('failed'))
 	await dialogButton('Create section').click()
+	const retry = nav.getByText(
+		'Saved. Refresh conversations to see the changes.',
+	)
+	await expect(retry).toBeVisible({ timeout: 15_000 })
+	await page.unroute(directoryRequest)
+	await button('Refresh conversations').click()
 	await expect(headings).toHaveText(['Rooms', 'Engineering'])
+	await expect(retry).toHaveCount(0)
 	await button('Create room in Engineering').click()
 	await dialog.getByLabel('Room name').fill('Builds')
 	await expect(
@@ -1755,7 +1768,34 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	expect(await findAxeViolations(page, { include: '[role="dialog"]' })).toEqual(
 		[],
 	)
-	await dialogButton('Grant access').click()
+	let release!: () => void
+	const holdGrant = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let savingGrant = false
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().postData()?.includes(peer.username!)) {
+			savingGrant = true
+			await holdGrant
+		}
+		return route.fallback()
+	})
+	try {
+		await dialogButton('Grant access').click()
+		await expect.poll(() => savingGrant).toBe(true)
+		await expect(
+			dialog.getByRole('combobox', { name: 'Access', exact: true }),
+		).toBeDisabled()
+		await expect(
+			dialog.getByRole('combobox', { name: 'Expires' }),
+		).toBeDisabled()
+		await expect(dialog.getByLabel('Post top-level messages.')).toBeDisabled()
+		await page.keyboard.press('Escape')
+		await expect(dialogButton('Close settings')).toBeDisabled()
+		await expect(page.getByRole('alertdialog')).toHaveCount(0)
+	} finally {
+		release()
+	}
 	await expect(dialog.getByText('@' + peer.username)).toBeVisible()
 
 	await dialogButton('Edit access for @' + peer.username).click()
@@ -1860,6 +1900,19 @@ test('Chat sections share order, support drag and keyboard moves, and keep room 
 	const drawer = page.getByRole('dialog', { name: 'Conversations' })
 	await expect(drawer).toBeVisible()
 
+	await drawer.getByRole('button', { name: 'Design', exact: true }).click()
+	await expect(drawer.getByText('Critique', { exact: true })).toHaveCount(0)
+	await drawer.getByRole('button', { name: 'Close conversations' }).click()
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await expect(button('Design')).toHaveAttribute('aria-expanded', 'false')
+	await button('Engineering').click()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(button('Design')).toHaveAttribute('aria-expanded', 'false')
+	await expect(button('Engineering')).toHaveAttribute('aria-expanded', 'false')
+	await expect(button('Builds')).toBeVisible()
+	await page.setViewportSize({ width: 390, height: 760 })
+	await button('Show conversations').click()
 	await drawer
 		.getByRole('button', { name: 'Section settings for Engineering' })
 		.click()

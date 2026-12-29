@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient } from '@tanstack/react-query'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
@@ -15,7 +16,12 @@ import type {
 } from '#universal/kody-chat.ts'
 import { fetchWithDeploySkewCheck } from '../deploy-skew-fetch.ts'
 import { findMessages } from './chat/find-messages.tsx'
-import { mergeRoomOrder, readRoomOrder, saveRoomOrder } from '../chat-order.ts'
+import {
+	mergeRoomOrder,
+	readRoomOrder,
+	readWorkspaceBadges,
+	saveRoomOrder,
+} from '../chat-order.ts'
 import { orderedRooms, workspaceBadgeRooms } from '#universal/chat-order.ts'
 import { ChatPage } from './chat.tsx'
 import { Composer, composerTools } from './chat/composer.tsx'
@@ -1925,6 +1931,69 @@ test('hidden rooms keep their slots when other rooms move', () => {
 		'a',
 		'c',
 	])
+})
+
+test('a new leading section gets the correct manual badge window on the same refresh', async () => {
+	const rooms = Array.from({ length: 70 }, (_, index) => ({
+		...roomWith('read'),
+		id: String(index),
+		createdAt: new Date(Date.parse(at) + index * 1000).toISOString(),
+	}))
+	const sections = ['alpha', 'beta'].map((id) => ({
+		id,
+		name: id,
+		invitePreset: 'read' as const,
+		revision: 1,
+	}))
+	const layout = {
+		canOrganize: true,
+		sections,
+		rooms: Object.fromEntries(
+			rooms.map((room, index) => [
+				room.id,
+				{
+					sectionId: index < 35 ? 'alpha' : 'beta',
+					synced: true,
+					topic: '',
+					revision: 1,
+				},
+			]),
+		),
+	}
+	const fresh = { ...layout, sections: sections.toReversed() }
+	const cache = {
+		client: new QueryClient(),
+		queryKey: ['page', 'actor', 'listChat', { orgSlug: 'studio' }],
+	}
+	cache.client.setQueryData(cache.queryKey, { rooms, layout })
+	const saved = rooms.map((room) => room.id).toReversed()
+	vi.stubGlobal('window', {})
+	vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(saved) })
+	onTestFinished(() => {
+		cache.client.clear()
+		vi.unstubAllGlobals()
+	})
+	const requests: Array<Array<string>> = []
+	const read = async (order: Array<string>) => {
+		requests.push(order)
+		const targets = new Set(workspaceBadgeRooms(rooms, order, fresh))
+		return {
+			layout: fresh,
+			rooms: rooms.map((room) => ({
+				...room,
+				unreadCount: targets.has(room) ? 1 : undefined,
+			})),
+		}
+	}
+	const result = await readWorkspaceBadges(cache, 'studio', read)
+	expect(requests).toHaveLength(2)
+	expect(requests[0]?.[0]).toBe('34')
+	expect(requests[1]).toEqual(saved.slice(0, 32))
+	expect(result.rooms.at(-1)?.unreadCount).toBe(1)
+	cache.client.setQueryData(cache.queryKey, result)
+	requests.length = 0
+	await readWorkspaceBadges(cache, 'studio', read)
+	expect(requests).toHaveLength(1)
 })
 
 test('fallback selection can read the latest move when storage refuses writes', () => {

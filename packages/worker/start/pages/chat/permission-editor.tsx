@@ -378,6 +378,7 @@ function GrantEditor({
 	data,
 	save,
 	cancel,
+	onDirty,
 	preset,
 }: {
 	roomId: string
@@ -385,6 +386,7 @@ function GrantEditor({
 	data: Permissions
 	save: SaveSettings
 	cancel: () => void
+	onDirty: () => void
 	preset: InvitePreset
 }) {
 	const [target, setTarget] = useState('user')
@@ -432,7 +434,12 @@ function GrantEditor({
 		})
 	}
 	return (
-		<Stack gap="md">
+		<Stack
+			gap="md"
+			onChangeCapture={() => {
+				if (!task.pending) onDirty()
+			}}
+		>
 			<Inline justify="between" gap="sm">
 				<Button
 					variant="ghost"
@@ -596,26 +603,25 @@ export function RoomPermissions({
 						setEdit(null)
 					}
 					return (
-						<div onChangeCapture={() => onEdit('dirty')}>
-							<GrantEditor
-								data={data}
-								roomId={roomId}
-								grant={edit === 'new' ? undefined : edit}
-								preset={section?.invitePreset ?? 'contribute'}
-								save={async (change) => {
-									onEdit('saving')
-									try {
-										await save(change)
-										await refresh()
-										cancel()
-									} catch (error) {
-										onEdit('dirty')
-										throw error
-									}
-								}}
-								cancel={cancel}
-							/>
-						</div>
+						<GrantEditor
+							onDirty={() => onEdit('dirty')}
+							data={data}
+							roomId={roomId}
+							grant={edit === 'new' ? undefined : edit}
+							preset={section?.invitePreset ?? 'contribute'}
+							save={async (change) => {
+								onEdit('saving')
+								try {
+									await save(change)
+									await refresh()
+									cancel()
+								} catch (error) {
+									onEdit('dirty')
+									throw error
+								}
+							}}
+							cancel={cancel}
+						/>
 					)
 				}
 				return (

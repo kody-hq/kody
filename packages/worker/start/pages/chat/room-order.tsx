@@ -16,12 +16,7 @@ import { orderedRooms } from '#universal/chat-order.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 
-export function useRoomOrder<T extends ChatRoomSummary>(
-	key: string | null,
-	items: Array<T>,
-	layout?: ChatLayout,
-) {
-	const hydrated = useHydrated()
+function useStoredIds(key: string | null) {
 	const [saved, setSaved] = useState(() => readRoomOrder(key))
 	useResourceLifetime(() => {
 		function sync(event: StorageEvent) {
@@ -30,20 +25,52 @@ export function useRoomOrder<T extends ChatRoomSummary>(
 		window.addEventListener('storage', sync)
 		return () => window.removeEventListener('storage', sync)
 	}, [key])
+	return {
+		saved,
+		latest: () => (key ? readRoomOrder(key) : saved),
+		store(next: Array<string>) {
+			setSaved(next)
+			if (key) saveRoomOrder(key, next)
+		},
+	}
+}
+
+/** The sidebar and the drawer can both be mounted in the same tab. */
+export function useCollapsedSections(orderKey: string | null) {
+	const hydrated = useHydrated()
+	const ids = useStoredIds(orderKey ? orderKey + '.collapsed' : null)
+	return {
+		collapsed: hydrated ? ids.saved : [],
+		toggle(id: string) {
+			const current = ids.latest()
+			ids.store(
+				current.includes(id)
+					? current.filter((key) => key !== id)
+					: [...current, id],
+			)
+		},
+	}
+}
+
+export function useRoomOrder<T extends ChatRoomSummary>(
+	key: string | null,
+	items: Array<T>,
+	layout?: ChatLayout,
+) {
+	const hydrated = useHydrated()
+	const { saved, latest, store } = useStoredIds(key)
 	const rooms = orderedRooms(items, hydrated ? saved : [], layout)
 	const [dropTarget, setDropTarget] = useState<number | null>(null)
 	const [dragged, setDragged] = useState<string | null>(null)
 	function move(from: number, to: number) {
 		if (from < 0 || from === to || to < 0 || to >= rooms.length) return
 		// Reapply the move by identity if another tab saved before its event arrived.
-		const latest = key ? readRoomOrder(key) : saved
-		const ids = orderedRooms(items, latest, layout).map((room) => room.id)
+		const current = latest()
+		const ids = orderedRooms(items, current, layout).map((room) => room.id)
 		const source = ids.indexOf(rooms[from]!.id)
 		const target = ids.indexOf(rooms[to]!.id)
 		ids.splice(target, 0, ...ids.splice(source, 1))
-		const next = mergeRoomOrder(latest, ids)
-		setSaved(next)
-		if (key) saveRoomOrder(key, next)
+		store(mergeRoomOrder(current, ids))
 	}
 	function section(id: string) {
 		return layout?.rooms[id]?.sectionId ?? null

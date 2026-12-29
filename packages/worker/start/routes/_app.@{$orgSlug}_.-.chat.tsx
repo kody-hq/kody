@@ -12,8 +12,12 @@ import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
-import { orderedRooms, workspaceBadgeLimit } from '#universal/chat-order.ts'
-import { preferredRoomIds, readRoomOrder, roomOrderKey } from '../chat-order.ts'
+import { orderedRooms } from '#universal/chat-order.ts'
+import {
+	readWorkspaceBadges,
+	readRoomOrder,
+	roomOrderKey,
+} from '../chat-order.ts'
 import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
@@ -23,13 +27,9 @@ const badgeQuery = createPageQuery(
 		{ data, signal }: { data: { orgSlug: string }; signal: AbortSignal },
 		cache,
 	) => {
-		return listChat({
-			signal,
-			data: {
-				...data,
-				order: preferredRoomIds(cache, workspaceBadgeLimit, data.orgSlug),
-			},
-		})
+		return readWorkspaceBadges(cache, data.orgSlug, (order) =>
+			listChat({ signal, data: { ...data, order } }),
+		)
 	},
 	{
 		staleTime: 0,

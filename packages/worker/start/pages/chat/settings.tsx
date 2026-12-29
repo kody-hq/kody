@@ -189,7 +189,14 @@ function SettingsPages({
 							[small]: { padding: spacing.md },
 						}}
 					>
-						{visited.includes(index) ? content : null}
+						{visited.includes(index) ? (
+							<fieldset
+								disabled={busy}
+								css={{ margin: 0, padding: 0, minWidth: 0, border: 0 }}
+							>
+								{content}
+							</fieldset>
+						) : null}
 					</section>
 				))}
 			</div>
