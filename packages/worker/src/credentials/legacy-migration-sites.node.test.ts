@@ -235,3 +235,24 @@ test('scopes removed legacy use to new credential calls, not untouched needs', a
 		compare(`${legacy}\n${migrated.replace('const run', 'const another')}`),
 	).resolves.toMatchObject({ status: 'compared', needKeys: [] })
 })
+
+test('publish warns only for the string grant', async () => {
+	const check = (options: string) =>
+		checkLegacyPlaceholderPublish({
+			env,
+			source,
+			files: {
+				'package.json': JSON.stringify({
+					name: '@example/package',
+					kody: { description: 'test' },
+				}),
+				'index.ts': `import {oauthClientCredentials} from 'kody:runtime'
+ export const run=()=>oauthClientCredentials(${options})`,
+			},
+		})
+	await expect(check('{}')).resolves.toMatchObject({
+		block: false,
+		message: expect.stringContaining('client.fetch()'),
+	})
+	await expect(check("{tokenFormat:'client'}")).resolves.toBeNull()
+})

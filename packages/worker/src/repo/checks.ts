@@ -649,13 +649,15 @@ type KodySecretHeadersRuntime = {
     scope?: KodySecretScope | null;
   }): string;
 };
+type KodyMintedClient = {readonly fetch: typeof fetch};
 type KodyOauthClientCredentialsInput = {
   tokenUrl: string | URL;
   clientIdSecret: string;
   clientSecretSecret: string;
   scope?: KodySecretScope | null;
   authStyle?: 'basic';
-  tokenFormat?: 'legacy' | 'structured';
+  tokenFormat?: 'legacy' | 'structured' | 'client';
+  grantType?: string;
   body?: Record<string, string>;
   headers?: Record<string, string>;
 };
@@ -679,6 +681,10 @@ type KodyEventsRuntime = {
 declare module "kody:runtime" {
   export const kody: Record<string, KodyCapability> & {
     readonly mcp: Record<string, KodyMcpServerTools>;
+    secretJwtSign: {
+      (input: KodyCapabilityArgs & {tokenFormat: 'client'}): Promise<KodyMintedClient>;
+      (input: KodyCapabilityArgs): Promise<unknown>;
+    };
     appRateLimit: (input: {
       key: string;
       limit: number;
@@ -718,6 +724,9 @@ declare module "kody:runtime" {
     providerName: string,
   ): Promise<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>;
   export const secretHeaders: KodySecretHeadersRuntime;
+  export function oauthClientCredentials(
+    input: KodyOauthClientCredentialsInput & {tokenFormat: 'client'},
+  ): Promise<KodyMintedClient>;
   export function oauthClientCredentials(
     input: KodyOauthClientCredentialsInput,
   ): Promise<Record<string, unknown>>;
@@ -799,7 +808,10 @@ declare module "kody:runtime" {
      * payload. The body is a string or ArrayBuffer; formFields is "received"
      * (default) or "dedupe".
      */
-    sign?: (operation: Record<string, unknown>) => Promise<string>;
+    sign?: {
+      (operation: Record<string, unknown> & {type: 'jwt'; tokenFormat: 'client'}): Promise<KodyMintedClient>;
+      (operation: Record<string, unknown>): Promise<string>;
+    };
     callTool?: (
       tool: string,
       args?: Record<string, unknown>,

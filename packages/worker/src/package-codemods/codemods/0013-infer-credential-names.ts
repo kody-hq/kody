@@ -1169,3 +1169,21 @@ export function inferCredentialNames(
 	resolve(value, path, inferred)
 	return inferred
 }
+
+/** A single binding can be replaced only when the entire result is consumed. */
+export function mintedBinding(id: AstNode, jwt: boolean) {
+	if (id.type === 'Identifier') return { name: getNodeName(id), field: null }
+	if (id.type !== 'ObjectPattern' || id.properties?.length !== 1) return null
+	const entry = id.properties[0]
+	if (entry?.type !== 'ObjectProperty' || entry.computed) return null
+	const field = getNodeName(entry.key)
+	const local = entry.value as AstNode
+	if (
+		local.type !== 'Identifier' ||
+		!(jwt
+			? field === 'jwt' || field === 'jwt_handle'
+			: field === 'access_token')
+	)
+		return null
+	return { name: getNodeName(local), field }
+}

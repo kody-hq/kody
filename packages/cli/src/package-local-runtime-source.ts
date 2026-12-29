@@ -1,3 +1,4 @@
+import { mintedClientSource } from '@kody-internal/shared/minted-client-source.ts'
 /**
  * `kody:runtime` for unpublished package runs (`kody dev`, local export/job/
  * webhook/subscription). Same CapabilityProxy bridge as local-execute, plus a
@@ -358,12 +359,13 @@ export const secretHeaders = {
 	},
 };
 
+${mintedClientSource}
 export async function oauthClientCredentials(input) {
 	const { packageId: _ignored, ...rest } = input ?? {};
-	return await __kodyCall(['kody', 'oauthClientCredentials'], [{
-		...rest,
+	return __kodyLocalGrant(rest, args => __kodyCall(['kody', 'oauthClientCredentials'], [{
+        ...args,
 		...(__kodyPackageBinding ? { packageId: __kodyPackageBinding } : {}),
-	}]);
+	}]), fetch);
 }
 
 ${credentialClientRuntimeSource}
