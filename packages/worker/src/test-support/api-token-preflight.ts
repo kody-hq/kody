@@ -37,11 +37,11 @@ export type TracingD1 = {
 }
 
 /**
- * Token last-used, the local usage rollup, client version telemetry and the
- * one-batch flag read: sent beside the request, never awaited by it.
+ * Token last-used, the local usage rollup and client version telemetry: sent
+ * beside the request, never awaited by it.
  */
 const deferredWritePattern =
-	/^(UPDATE api_tokens SET expires_at|INSERT INTO usage_rollups|INSERT INTO client_installs|UPDATE client_installs|SELECT NULL AS token_id, f\.enabled)\b/
+	/^(UPDATE api_tokens SET expires_at|INSERT INTO usage_rollups|INSERT INTO client_installs|UPDATE client_installs)\b/
 
 function normalizeSql(sql: string) {
 	return sql.replace(/\s+/g, ' ').trim()
@@ -458,8 +458,6 @@ export async function createApiTokenPreflightWorld() {
 		grantPackage,
 		grantOrgWide,
 		bumpAccessEpoch,
-		/** A token kept for requests that only start an isolate. */
-		primer: undefined as string | undefined,
 	}
 }
 
