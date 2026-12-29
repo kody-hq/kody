@@ -13,6 +13,7 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { buildPendingVerificationPath } from '#client/routes/pending-verification-path.ts'
 import { AccountsPicker } from '../components/account-picker.tsx'
 import { Button } from '../components/button.tsx'
 import { stackCss } from '../components/layout.tsx'
@@ -175,7 +176,7 @@ function ViewerActions({ data, here }: { data: ReadyInvite; here: string }) {
 					</p>
 					<div css={actionsCss}>
 						<Button
-							href={routes.verifyEmail.href()}
+							href={buildPendingVerificationPath(here)}
 							variant="primary"
 							size="md"
 						>
