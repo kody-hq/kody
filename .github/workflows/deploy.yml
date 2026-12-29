@@ -1425,6 +1425,9 @@ jobs:
           # tools/ci/wrangler-log-scan-secrets.node.test.ts keeps this in sync.
           WRANGLER_LOG_SCAN_SECRETS: >-
             {"AI_GATEWAY_ID": ${{ toJSON(secrets.AI_GATEWAY_ID) }},
+            "DR_BACKUP_ACCOUNT_ID": ${{ toJSON(secrets.DR_BACKUP_ACCOUNT_ID) }},
+            "DR_LEDGER_WRITE_TOKEN": ${{ toJSON(secrets.DR_LEDGER_WRITE_TOKEN)
+            }}, "DR_LEDGER_KEY": ${{ toJSON(secrets.DR_LEDGER_KEY) }},
             "CAPABILITY_REINDEX_SECRET": ${{
             toJSON(secrets.CAPABILITY_REINDEX_SECRET) }},
             "CLOUDFLARE_API_TOKEN": ${{ toJSON(secrets.CLOUDFLARE_API_TOKEN) }},
