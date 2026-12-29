@@ -22,4 +22,7 @@ const monthlyCreditCap = dollars.format(monthlyCreditCapCents / 100)
 export const monthlyCreditCapCopy = `Each organization has one combined limit of ${monthlyCreditCap} in usage credits per UTC calendar month across all billable meters. Usage counts toward this limit whether you use free credits, manual purchases or auto-refills.`
 
 export const prepaidUsageCopy =
-	'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.'
+	'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform), and writes your code makes to storage or app state.'
+
+export const runPricingCopy =
+	'Runs cost $0.02 in credits per 1,000 runs at the 5x rate. Each run record created by an execute call, job, trigger or webhook counts once. Package app HTTP requests count toward requests and worker time, not runs.'

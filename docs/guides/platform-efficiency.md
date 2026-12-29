@@ -10,12 +10,19 @@ category: platform
 
 # Runtime and efficiency
 
-Kody meters unique worker-days, verified customer code CPU, Durable Object rows
-read (customer and platform) and attributable Durable Object writes. See
-[Credits and usage](./credits-and-usage.md) for pricing. Reuse stable code with
-different inputs to avoid counting a new worker. Runs on your own
+Kody meters runs, unique worker-days, verified customer code CPU, Durable Object
+rows read (customer and platform), and writes your code makes to storage or app
+state. See [Credits and usage](./credits-and-usage.md) for pricing. Reuse stable
+code with different inputs to avoid counting a new worker. Runs on your own
 [execution context](./execution-contexts.md) use zero cloud worker units unless
 they fall back.
+
+## Runs
+
+Runs cost $0.02 in credits per 1,000 runs at the 5x rate. Each run record
+created by an `execute` call, job, trigger or webhook counts once, even when the
+same worker handles multiple runs. Package app HTTP requests count toward
+requests and worker time, not runs.
 
 ## Unique worker-days
 
@@ -34,8 +41,8 @@ To use fewer unique worker-days:
 
 `unique_worker_days` / `dynamic_worker_day` counts the first use of a worker ID
 per UTC day. Identity follows actor, storage context, code, and your modules
-(republishing changes it); Kody deploys do not add a charge. Local runs cost
-zero unless they fall back. `execute` reports `ranOn.workerUnits`.
+(republishing changes it); Kody deploys do not add a charge. Local runs use zero
+cloud worker units unless they fall back. `execute` reports `ranOn.workerUnits`.
 
 See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. Under current
 prepaid pricing, new organizations get

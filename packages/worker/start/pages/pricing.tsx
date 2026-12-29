@@ -6,6 +6,7 @@ import {
 	monthlyCreditCapCopy,
 	monthlyFreeAllowance,
 	prepaidUsageCopy,
+	runPricingCopy,
 } from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
 import {
@@ -64,7 +65,11 @@ export function PricingPage() {
 							add credits or the next month starts.
 						</p>
 					</Stack>
-					<Stack gap="sm" css={refillCss}>
+					<Stack gap="sm" css={walletSectionCss}>
+						<h3>Runs</h3>
+						<p>{runPricingCopy}</p>
+					</Stack>
+					<Stack gap="sm" css={walletSectionCss}>
 						<h3>Optional auto-refill</h3>
 						<p>
 							Auto-refill is off by default. You can buy credits manually or
@@ -199,7 +204,7 @@ const walletCss: CSSObject = {
 	padding: `clamp(${spacing.lg}, 4vw, ${spacing.xl})`,
 }
 
-const refillCss: CSSObject = {
+const walletSectionCss: CSSObject = {
 	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 }

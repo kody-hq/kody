@@ -216,13 +216,9 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 	try {
 		await page.goto('/pricing', { waitUntil: 'domcontentloaded' })
 		if (browserName === 'chromium') {
-			await expect
-				.poll(() =>
-					page.evaluate(
-						() => performance.getEntriesByName('first-contentful-paint').length,
-					),
-				)
-				.toBeGreaterThan(0)
+			await page.waitForFunction(
+				() => performance.getEntriesByName('first-contentful-paint').length > 0,
+			)
 		}
 	} finally {
 		releaseFonts()
@@ -245,12 +241,16 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 	).toBeVisible()
 	for (const name of [
 		'Prepaid credits',
+		'Runs',
 		'Optional auto-refill',
 		'Monthly safety cap',
 		'Enterprise',
 	]) {
 		await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
 	}
+	await expect(
+		page.getByText('Runs cost $0.02 in credits per 1,000 runs at the 5x rate.'),
+	).toBeVisible()
 	await expect(
 		page.getByText(/one combined limit of \$2,500 in usage credits/),
 	).toBeVisible()

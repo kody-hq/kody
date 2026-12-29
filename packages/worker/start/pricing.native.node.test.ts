@@ -22,7 +22,16 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 	expect(text).toContain('Unused allowance doesn’t roll over')
 	expect(text).toContain('When the balance runs out, new runs stop')
 	expect(text).toContain(
-		'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform) and attributable Durable Object writes.',
+		'Both free and prepaid credits cover usage at 5x tracked cost. This includes unique worker days, verified customer code CPU, Durable Object rows read (customer and platform), and writes your code makes to storage or app state.',
+	)
+	expect(text).toContain(
+		'Runs cost $0.02 in credits per 1,000 runs at the 5x rate.',
+	)
+	expect(text).toContain(
+		'Each run record created by an execute call, job, trigger or webhook counts once.',
+	)
+	expect(text).toContain(
+		'Package app HTTP requests count toward requests and worker time, not runs.',
 	)
 	expect(text).toContain('Auto-refill is off by default')
 	expect(text).toContain('When below $25 Refill to $500 Monthly maximum $2,500')

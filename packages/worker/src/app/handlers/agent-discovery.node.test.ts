@@ -28,7 +28,16 @@ test('agent discovery names the free credit allowance, rate and safety cap', () 
 		'organizations that existed at launch get $15 each UTC calendar month. Unused allowance doesn’t roll over.',
 	)
 	expect(home).toContain('5x tracked cost')
-	expect(home).toContain('attributable Durable Object writes')
+	expect(home).toContain('writes your code makes to storage or app state')
+	expect(home).toContain(
+		'Runs cost $0.02 in credits per 1,000 runs at the 5x rate',
+	)
+	expect(home).toContain(
+		'Each run record created by an execute call, job, trigger or webhook counts once.',
+	)
+	expect(home).toContain(
+		'Package app HTTP requests count toward requests and worker time, not runs.',
+	)
 	expect(home).toContain(
 		'one combined limit of $2,500 in usage credits per UTC calendar month',
 	)

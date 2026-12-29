@@ -10,6 +10,7 @@ import {
 	monthlyCreditCapCopy,
 	monthlyAllowanceCopy,
 	prepaidUsageCopy,
+	runPricingCopy,
 } from '#universal/public-pricing-copy.ts'
 import {
 	colors,
@@ -362,6 +363,7 @@ const entityExplainerDefinitions = [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
 			monthlyAllowanceCopy,
 			prepaidUsageCopy,
+			runPricingCopy,
 			monthlyCreditCapCopy,
 		],
 		learnMore: [
@@ -378,6 +380,7 @@ const entityExplainerDefinitions = [
 			monthlyAllowanceCopy,
 			'After the allowance, usage draws from your organization’s shared prepaid balance. New runs stop if you run out of credits.',
 			prepaidUsageCopy,
+			runPricingCopy,
 			'The ledger lists every credit added (purchases, auto-refills, grants) and every usage charge. Budgets cap how much one person or automation can spend each month.',
 		],
 		learnMore: [

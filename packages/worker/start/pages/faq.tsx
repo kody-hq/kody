@@ -9,6 +9,7 @@ import {
 	monthlyCreditCapCopy,
 	monthlyFreeAllowance,
 	prepaidUsageCopy,
+	runPricingCopy,
 } from '#universal/public-pricing-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
@@ -159,6 +160,7 @@ const faqItems: ReadonlyArray<FaqItem> = [
 					seat fees.
 				</p>
 				<p>{prepaidUsageCopy}</p>
+				<p>{runPricingCopy}</p>
 				<p>
 					Try Kody without an account or card. After the allowance, new runs
 					stop when prepaid credits run out. {monthlyCreditCapCopy} Active
