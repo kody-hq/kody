@@ -309,6 +309,8 @@ export async function approveCredentialProposal(input: {
 	proposal: ParsedCredentialProposal
 	fingerprint: string
 	proposalId?: string | null
+	/** Bundle retries rely on the approval marker committing alongside the mappings. */
+	requireRecordedProposal?: boolean
 }): Promise<CredentialApprovalOutcome> {
 	const { scope, proposal } = input
 	const current = await resolveCredentialApproval(scope, proposal)
@@ -326,24 +328,41 @@ export async function approveCredentialProposal(input: {
 				resolved: current.resolved,
 			})
 		: null
+	if (input.requireRecordedProposal && !approval)
+		return { status: 'stale', view: current.view }
+	const guards: Array<D1PreparedStatement> = []
+	if (input.requireRecordedProposal && input.proposalId) {
+		// A late commit from a previous attempt must invalidate this whole batch.
+		guards.push(
+			scope.env.APP_DB.prepare(`SELECT CASE WHEN EXISTS (
+					SELECT 1 FROM credential_mapping_proposals
+					WHERE id = ? AND org_id = ? AND package_id = ? AND person_user_id = ? AND approved_at IS NULL
+					) THEN 1 ELSE json('proposal already decided') END AS unchanged`).bind(
+				input.proposalId,
+				scope.request.org.id,
+				scope.savedPackage.id,
+				scope.actorId,
+			),
+		)
+	}
+	if (current.migration)
+		guards.push(
+			prepareAssertLegacyMigrationServingCommit({
+				db: scope.env.APP_DB,
+				orgId: scope.savedPackage.userId,
+				packageId: scope.savedPackage.id,
+				sourceId: scope.savedPackage.sourceId,
+				commit: current.migration.commit,
+				needsRevision: current.migration.needsRevision,
+			}),
+		)
 	try {
 		await writeMappingChanges(scope, current.resolved, {
 			enable: current.enable,
 			sender: proposal.sender,
 			requireUnchanged: true,
 			webhookMappings: current.webhookMappings,
-			guards: current.migration
-				? [
-						prepareAssertLegacyMigrationServingCommit({
-							db: scope.env.APP_DB,
-							orgId: scope.savedPackage.userId,
-							packageId: scope.savedPackage.id,
-							sourceId: scope.savedPackage.sourceId,
-							commit: current.migration.commit,
-							needsRevision: current.migration.needsRevision,
-						}),
-					]
-				: [],
+			guards,
 			also: [
 				...(approval ? [approval] : []),
 				...(current.migration

@@ -3,6 +3,10 @@
  * A denial also supersedes the request when the item is a paused publish.
  * Successful actions enqueue an audit entry and finalize any matching claim.
  */
+import {
+	classifyRetryableD1Error,
+	runD1WithRetry,
+} from '@kody-internal/shared/d1-retry.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -15,7 +19,9 @@ import {
 	type ApprovalViewer,
 } from '#worker/approval-bundles/item-views.ts'
 import {
+	approvalPackageIds,
 	claimApprovalBundleDecision,
+	type ApprovalBundleDecisionRecord,
 	finalizeApprovalBundleDecisionStatement,
 	getApprovalBundleForPerson,
 	listApprovalBundleDecisions,
@@ -48,6 +54,7 @@ import {
 } from '#worker/package-runtime/package-app-profile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
+	approvalOverloadedMessage,
 	approvalBundleApproveConcurrency,
 	approvalItemKey,
 	parseApprovalItemKey,
@@ -196,7 +203,7 @@ async function approveItem(input: {
 				orgId: viewer.request.org.id,
 				personId,
 			})
-			if (!recorded) return notFound
+			if (!recorded || recorded.approvedAt) return notFound
 			const scope = await loadPackageMappingScopeForRequest({
 				env: viewer.env,
 				baseUrl: viewer.baseUrl,
@@ -209,6 +216,7 @@ async function approveItem(input: {
 				proposal: recorded.proposal,
 				fingerprint: input.fingerprint,
 				proposalId: recorded.id,
+				requireRecordedProposal: true,
 			})
 			switch (outcome.status) {
 				case 'approved':
@@ -375,27 +383,88 @@ async function auditFailure(input: {
 	})
 }
 
-/**
- * Approves or denies one item in a bundle. `fingerprint` must match what the
- * person reviewed, so a change after the page loaded asks them to look again.
- */
-export async function decideApprovalBundleItem(input: {
+function isOverload(error: unknown) {
+	return classifyRetryableD1Error(error) === 'overloaded'
+}
+
+// One retry budget for the request, including the setup reads. A peer
+// already in flight shares the same pause instead of starting another timer.
+class ApprovalBackoff {
+	private attempts = 0
+	private pause: Promise<void> | null = null
+	exhausted = false
+	reduced = false
+
+	async retry<T>(operation: () => Promise<T>): Promise<T> {
+		for (;;) {
+			if (this.pause) await this.pause
+			try {
+				return await operation()
+			} catch (error) {
+				if (!isOverload(error)) throw error
+				this.reduced = true
+				if (!this.pause) {
+					if (this.attempts >= 4) throw error
+					const delay = 750 * 2 ** this.attempts
+					this.attempts += 1
+					this.pause = new Promise<void>((resolve) =>
+						setTimeout(resolve, delay),
+					).finally(() => {
+						this.pause = null
+					})
+				}
+			}
+		}
+	}
+}
+
+type DecisionInput = {
 	viewer: ApprovalViewer
 	request: Request
 	user: AuthenticatedAppUser
 	bundleId: string
 	decision: ApprovalBundleDecisionRequest
-}): Promise<DecisionResult> {
-	const { viewer } = input
+}
+
+async function loadDecisionContext(viewer: ApprovalViewer, bundleId: string) {
 	const personId = viewer.request.actor?.userId
-	if (!personId) return failure(404, 'Approval bundle not found.', null)
-	const bundle = await getApprovalBundleForPerson(viewer.env.APP_DB, {
-		id: input.bundleId,
+	if (!personId) return null
+	const db = viewer.env.APP_DB
+	const bundle = await getApprovalBundleForPerson(db, {
+		id: bundleId,
 		orgId: viewer.request.org.id,
 		personUserId: personId,
 	})
-	if (!bundle) return failure(404, 'Approval bundle not found.', null)
-	if (approvalBundleExpiresAt(bundle).getTime() <= Date.now()) {
+	if (!bundle) return null
+	const decisions = await listApprovalBundleDecisions(db, bundle.id)
+	return { bundle, decisions }
+}
+
+type DecisionContext = {
+	bundle: ApprovalBundleRecord
+	decisions: Map<string, ApprovalBundleDecisionRecord>
+}
+
+export async function decideApprovalBundleItem(
+	input: DecisionInput,
+): Promise<DecisionResult> {
+	const backoff = new ApprovalBackoff()
+	const context = await backoff.retry(() =>
+		loadDecisionContext(input.viewer, input.bundleId),
+	)
+	return decideItem(input, context, backoff)
+}
+
+async function decideItem(
+	input: DecisionInput,
+	context: DecisionContext | null,
+	backoff: ApprovalBackoff,
+): Promise<DecisionResult> {
+	const { viewer } = input
+	if (!context) return failure(404, 'Approval bundle not found.', null)
+	const { bundle } = context
+	const expired = () => approvalBundleExpiresAt(bundle).getTime() <= Date.now()
+	if (expired()) {
 		return failure(
 			409,
 			'This approval bundle expired. Ask your agent for a new one.',
@@ -412,12 +481,11 @@ export async function decideApprovalBundleItem(input: {
 		return failure(404, 'That item is not in this bundle.', null)
 	}
 	const itemKey = approvalItemKey(ref)
-	const decisions = await listApprovalBundleDecisions(
-		viewer.env.APP_DB,
-		bundle.id,
+	const personId = bundle.personUserId
+	const existing = context.decisions.get(itemKey) ?? null
+	const current = await backoff.retry(() =>
+		loadApprovalItemView(viewer, ref, existing),
 	)
-	const existing = decisions.get(itemKey) ?? null
-	const current = await loadApprovalItemView(viewer, ref, existing)
 	if (existing) {
 		return failure(409, 'This item was already decided.', current)
 	}
@@ -445,15 +513,34 @@ export async function decideApprovalBundleItem(input: {
 		itemKey,
 		decision,
 		decidedByUserId: personId,
-		decidedAt: new Date().toISOString(),
+		// The timestamp also identifies this lease. Distinguish two tabs
+		// claiming the same item in the same millisecond on a lost response.
+		decidedAt: new Date()
+			.toISOString()
+			.replace('Z', crypto.getRandomValues(new Uint32Array(2)).join('') + 'Z'),
 	} as const
-	if (
-		!(await claimApprovalBundleDecision(viewer.env.APP_DB, {
-			...claim,
-			orgId: bundle.orgId,
-		}))
-	) {
-		const latest = await loadCurrentItemView(viewer, bundle.id, ref)
+	const db = viewer.env.APP_DB
+	// Cleanup is conditional on this exact unfinalized lease and gets its
+	// own retry budget even if the batch has exhausted its retries.
+	const release = () =>
+		runD1WithRetry(() => releaseApprovalBundleDecision(db, claim), {
+			onRetry: () => {
+				backoff.reduced = true
+			},
+		})
+	let claimed = false
+	try {
+		claimed = await backoff.retry(() =>
+			claimApprovalBundleDecision(db, { ...claim, orgId: bundle.orgId }),
+		)
+	} catch (error) {
+		await release()
+		throw error
+	}
+	if (!claimed) {
+		const latest = await backoff.retry(() =>
+			loadCurrentItemView(viewer, bundle.id, ref),
+		)
 		return failure(
 			409,
 			latest.decision
@@ -464,25 +551,54 @@ export async function decideApprovalBundleItem(input: {
 	}
 	let outcome: ApproveOutcome
 	try {
-		outcome = approving
-			? await approveItem({
-					viewer,
-					request: input.request,
-					user: input.user,
-					ref,
-					fingerprint: input.decision.fingerprint,
-				})
-			: await denyItem({
-					viewer,
-					user: input.user,
-					ref,
-				})
+		const act = async (): Promise<ApproveOutcome> => {
+			if (expired())
+				return {
+					ok: false,
+					error: 'This approval bundle expired. Ask your agent for a new one.',
+				}
+			return approving
+				? await approveItem({
+						viewer,
+						request: input.request,
+						user: input.user,
+						ref,
+						fingerprint: input.decision.fingerprint,
+					})
+				: await denyItem({
+						viewer,
+						user: input.user,
+						ref,
+					})
+		}
+		if (approving && ref.type === 'credential-picks') {
+			// The proposal marker and mappings commit atomically. After an
+			// ambiguous write read the marker before any new approval attempt.
+			let attempted = false
+			outcome = await backoff.retry(async () => {
+				if (attempted) {
+					const recorded = await getRecordedCredentialProposal({
+						db,
+						id: ref.proposalId,
+						orgId: bundle.orgId,
+						personId,
+					})
+					if (recorded?.approvedAt) return { ok: true } as const
+				}
+				attempted = true
+				return act()
+			})
+		} else {
+			// Publish, capability and denial actions can have external effects.
+			// Never replay them on a lost response.
+			outcome = await act()
+		}
 	} catch (error) {
-		await releaseApprovalBundleDecision(viewer.env.APP_DB, claim)
+		await release()
 		throw error
 	}
 	if (!outcome.ok) {
-		await releaseApprovalBundleDecision(viewer.env.APP_DB, claim)
+		await release()
 		await auditFailure({
 			viewer,
 			bundle,
@@ -499,23 +615,29 @@ export async function decideApprovalBundleItem(input: {
 	const { decidedAt } = claim
 	// The approve or deny already happened, so it is audited even when the
 	// claim expired mid-way and another request took it over.
-	const { changed: finalized } = await runAppDbBatchWithOrgAudit({
-		appDb: viewer.env.APP_DB,
-		audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
-		statements: [
-			finalizeApprovalBundleDecisionStatement(
-				viewer.env.APP_DB,
-				claim,
-				new Date().toISOString(),
-			),
-		],
-		event: {
-			orgId: viewer.request.org.id,
-			action: approving ? 'approval.bundle.approve' : 'approval.bundle.deny',
-			resourceType: 'approval_bundle',
-			resourceId: bundle.id,
-			details: auditDetails(bundle, current),
-		},
+	let finalizing = false
+	const { changed: finalized } = await backoff.retry(async () => {
+		const retry = finalizing
+		finalizing = true
+		return runAppDbBatchWithOrgAudit({
+			onlyIfChanged: retry,
+			appDb: viewer.env.APP_DB,
+			audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
+			statements: [
+				finalizeApprovalBundleDecisionStatement(
+					viewer.env.APP_DB,
+					claim,
+					new Date().toISOString(),
+				),
+			],
+			event: {
+				orgId: viewer.request.org.id,
+				action: approving ? 'approval.bundle.approve' : 'approval.bundle.deny',
+				resourceType: 'approval_bundle',
+				resourceId: bundle.id,
+				details: auditDetails(bundle, current),
+			},
+		})
 	})
 	return {
 		ok: true,
@@ -525,14 +647,24 @@ export async function decideApprovalBundleItem(input: {
 			...(outcome.publishWorkflowId
 				? { publishWorkflowId: outcome.publishWorkflowId }
 				: {}),
-			item: finalized
-				? await loadApprovalItemView(viewer, ref, {
-						itemKey,
-						decision,
-						decidedByUserId: personId,
-						decidedAt,
-					})
-				: await loadCurrentItemView(viewer, bundle.id, ref),
+			item:
+				finalized && ref.type === 'credential-picks'
+					? {
+							...current,
+							decision: { decision, decidedAt },
+							status: decision,
+							statusMessage: null,
+							canApprove: false,
+							canDeny: false,
+						}
+					: finalized
+						? await loadApprovalItemView(viewer, ref, {
+								itemKey,
+								decision,
+								decidedByUserId: personId,
+								decidedAt,
+							})
+						: await loadCurrentItemView(viewer, bundle.id, ref),
 		},
 	}
 }
@@ -582,73 +714,101 @@ export async function approveApprovalBundleItems(input: {
 	onEvent?: (event: ApprovalBundleApproveAllEvent) => void
 }): Promise<Array<{ item: string; result: ApprovalBundleDecisionResponse }>> {
 	const { viewer } = input
-	const personId = viewer.request.actor?.userId
-	const bundle = personId
-		? await getApprovalBundleForPerson(viewer.env.APP_DB, {
-				id: input.bundleId,
-				orgId: viewer.request.org.id,
-				personUserId: personId,
-			})
-		: null
-	const position = new Map(
-		(bundle?.items ?? []).map((ref, index) => [approvalItemKey(ref), index]),
-	)
-	const unique = [
-		...new Map(input.items.map((entry) => [entry.item, entry])).values(),
-	].sort(
-		(a, b) =>
-			(position.get(a.item) ?? Number.MAX_SAFE_INTEGER) -
-			(position.get(b.item) ?? Number.MAX_SAFE_INTEGER),
-	)
-	const packageKeys = await Promise.all(
-		unique.map((entry) => approvalItemPackageKey(viewer, entry.item)),
-	)
-	const lanes = await approveAllLanes(
-		viewer,
-		unique.map((entry, index) => ({ entry, key: packageKeys[index]! })),
-	)
+	const backoff = new ApprovalBackoff()
 	const results: Array<{
 		item: string
 		result: ApprovalBundleDecisionResponse
 	}> = []
+	function finish(item: string, result: ApprovalBundleDecisionResponse) {
+		results.push({ item, result })
+		input.onEvent?.({ item, phase: 'done', result })
+	}
+	const overloaded = {
+		ok: false,
+		error: approvalOverloadedMessage,
+		item: null,
+	} as const
+	const requested = new Map(input.items.map((entry) => [entry.item, entry]))
+	let context: DecisionContext | null
+	let lanes: Array<Array<ApproveAllEntry>>
+	try {
+		context = await backoff.retry(() =>
+			loadDecisionContext(viewer, input.bundleId),
+		)
+		const bundle = context?.bundle
+		const position = new Map(
+			(bundle?.items ?? []).map((ref, index) => [approvalItemKey(ref), index]),
+		)
+		const unique = [...requested.values()].sort(
+			(a, b) =>
+				(position.get(a.item) ?? Infinity) - (position.get(b.item) ?? Infinity),
+		)
+		const ids = bundle
+			? await backoff.retry(() => approvalPackageIds(viewer.env.APP_DB, bundle))
+			: new Map<string, string>()
+		lanes = await backoff.retry(() =>
+			approveAllLanes(
+				viewer,
+				unique.map((entry) => {
+					const ref = parseApprovalItemKey(entry.item)
+					const id =
+						ref?.type === 'capabilities' ? ref.packageId : ids.get(entry.item)
+					return { entry, key: id ? 'package:' + id : 'item:' + entry.item }
+				}),
+			),
+		)
+	} catch (error) {
+		if (!isOverload(error)) throw error
+		for (const item of requested.keys()) finish(item, overloaded)
+		return results
+	}
 	const approveOne = async (entry: ApproveAllEntry) => {
 		input.onEvent?.({ item: entry.item, phase: 'approving' })
 		let result: ApprovalBundleDecisionResponse
 		try {
-			const decided = await decideApprovalBundleItem({
-				viewer,
-				request: input.request,
-				user: input.user,
-				bundleId: input.bundleId,
-				decision: { action: 'approve', ...entry },
-			})
+			const decided = await decideItem(
+				{
+					viewer,
+					request: input.request,
+					user: input.user,
+					bundleId: input.bundleId,
+					decision: { ...entry, action: 'approve' },
+				},
+				context,
+				backoff,
+			)
 			result = decided.body
 		} catch (error) {
-			console.error('Approve all could not finish an item:', {
-				bundleId: input.bundleId,
-				item: entry.item,
-				error: getErrorMessage(error),
-			})
-			result = {
-				ok: false,
-				error: 'Kody could not finish this approval. Try again.',
-				item: null,
+			if (isOverload(error)) {
+				backoff.exhausted = true
+				result = overloaded
+			} else {
+				console.error('Approve all could not finish an item:', {
+					error: getErrorMessage(error),
+				})
+				result = {
+					ok: false,
+					error: 'Kody could not finish this approval. Try again.',
+					item: null,
+				}
 			}
 		}
-		results.push({ item: entry.item, result })
-		input.onEvent?.({ item: entry.item, phase: 'done', result })
+		finish(entry.item, result)
 	}
-	const queue = [...lanes]
-	const lane = async () => {
-		for (let group = queue.shift(); group; group = queue.shift()) {
-			for (const entry of group) await approveOne(entry)
+	// A round never starts while a peer is backing off. Once overloaded,
+	// drain the remaining lanes serially, preserving dependency order.
+	const concurrency =
+		input.concurrency === 1 ? 1 : approvalBundleApproveConcurrency
+	while (lanes.length) {
+		if (backoff.exhausted) {
+			for (const group of lanes)
+				for (const entry of group) finish(entry.item, overloaded)
+			break
 		}
+		const round = lanes.slice(0, backoff.reduced ? 1 : concurrency)
+		await Promise.all(round.map((group) => approveOne(group.shift()!)))
+		lanes = lanes.filter((group) => group.length > 0)
 	}
-	const laneCount = Math.min(
-		Math.max(1, input.concurrency ?? approvalBundleApproveConcurrency),
-		queue.length,
-	)
-	await Promise.all(Array.from({ length: laneCount }, lane))
 	return results
 }
 
@@ -656,23 +816,19 @@ export async function approveApprovalBundleItems(input: {
  * Splits Approve all into lanes that may run at the same time. Each lane holds
  * one package's items (credential picks, capabilities, publish). Packages
  * where one imports the other share a lane, dependency first, so the
- * dependent builds against the newly published dependency. When an item's
- * package cannot be read, everything runs in one lane, publishes last.
+ * dependent builds against the newly published dependency.
  */
 async function approveAllLanes(
 	viewer: ApprovalViewer,
-	entries: ReadonlyArray<{ entry: ApproveAllEntry; key: string | null }>,
+	entries: ReadonlyArray<{ entry: ApproveAllEntry; key: string }>,
 ): Promise<Array<Array<ApproveAllEntry>>> {
 	const rank = (entry: ApproveAllEntry) => {
 		const ref = parseApprovalItemKey(entry.item)
 		return ref ? samePackageOrder[ref.type] : 0
 	}
-	if (entries.some(({ key }) => key === null)) {
-		return [entries.map(({ entry }) => entry).sort((a, b) => rank(a) - rank(b))]
-	}
 	const byPackage = new Map<string, Array<ApproveAllEntry>>()
 	for (const { entry, key } of entries) {
-		byPackage.set(key!, [...(byPackage.get(key!) ?? []), entry])
+		byPackage.set(key, [...(byPackage.get(key) ?? []), entry])
 	}
 	for (const group of byPackage.values())
 		group.sort((a, b) => rank(a) - rank(b))
@@ -720,24 +876,4 @@ async function approveAllLanes(
 		for (const key of keys) visit(key, new Set())
 		return ordered.flatMap((key) => byPackage.get(key)!)
 	})
-}
-
-/** The package an item acts on; null when it could not be read. */
-async function approvalItemPackageKey(
-	viewer: ApprovalViewer,
-	key: string,
-): Promise<string | null> {
-	const ref = parseApprovalItemKey(key)
-	if (!ref) return `item:${key}`
-	if (ref.type === 'capabilities') return `package:${ref.packageId}`
-	try {
-		const view = await loadApprovalItemView(viewer, ref, null)
-		return view.package ? `package:${view.package.id}` : `item:${key}`
-	} catch (error) {
-		console.error('Approve all could not read an item package:', {
-			item: key,
-			error: getErrorMessage(error),
-		})
-		return null
-	}
 }
