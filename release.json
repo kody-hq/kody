@@ -1,15 +1,15 @@
 {
-	"commit": "a53cc811b720e3e1afb164d25a55d82051077edd",
-	"tree": "c2d6f4e8c0ef5e4a91d0f629fac0e3c80679dbfe",
-	"recordedAt": "2026-12-30T03:46:01.689Z",
-	"runId": "52672760460",
+	"commit": "58e814fc100e53e1466bbbe8f22acca96896dc4d",
+	"tree": "64ac6aa7c6efd8d4dd42851888fdc56de10eb856",
+	"recordedAt": "2026-12-30T04:30:45.443Z",
+	"runId": "52678502050",
 	"versions": {
-		"platform": "8484de43-3532-438e-bb2f-37aff63dcf83",
-		"runtime": "ee0f4811-d979-4328-a78f-406a6e44d7b2",
-		"origin": "4e68bf0f-a66b-4c93-ad9e-25bc1a954ae6"
+		"platform": "fa929f35-2523-4a31-8a63-6dd825c3af72",
+		"runtime": "d9c160bd-bff9-460c-a311-cfffb8ac8714",
+		"origin": "729140e0-6dde-4385-80a9-3f3bfb439318"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "5ccdb4fa11bb3b73eabb8838c3af96902f462731:0576-org-subscription-switches.sql",
+		"packages/worker/migrations": "8d67ea76c9e0ab02728521bd8eec30c10393e36a:0579-person-credential-preferences.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
