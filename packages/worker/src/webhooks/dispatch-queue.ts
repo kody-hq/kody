@@ -570,13 +570,15 @@ async function parkPending(
 }
 
 async function deferForOwnerCap(
-	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
+	{ queueMessage, message, queuedMessage, delivery, attempts }: DispatchAttempt,
 	env: Env,
 	lastError?: string,
 ): Promise<DispatchDecision> {
 	// Re-send instead of retry(): a retry counts toward max_retries, so a
-	// long wait behind the owner's own backlog would dead-letter it.
-	const deferrals = message.deferrals ?? 0
+	// long wait behind the owner's own backlog would dead-letter it. Send the
+	// message as queued: its payload key names the owner it was queued under,
+	// and the next attempt looks up the current owner again.
+	const deferrals = queuedMessage.deferrals ?? 0
 	try {
 		await withDeadline(
 			{
@@ -586,7 +588,7 @@ async function deferForOwnerCap(
 			() =>
 				env.WEBHOOK_DISPATCH_QUEUE.send(
 					{
-						...message,
+						...queuedMessage,
 						deferrals: deferrals + 1,
 						priorAttempts: attempts - 1,
 					} satisfies WebhookDispatchQueueMessage,
