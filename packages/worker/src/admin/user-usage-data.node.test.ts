@@ -255,6 +255,7 @@ async function setupUsageUser(input: {
 				username: 'usage-user',
 				email: 'usage-user@example.com',
 				plan: input.plan,
+				stripe_plan: null,
 				stable_user_id: personId,
 				personal_org_id: usageUserId,
 				org_id: usageUserId,
@@ -464,6 +465,19 @@ test('loadAdminUserUsageData reads owner-keyed rollups by personal org id when d
 	const data = await load()
 	expect(data?.stableUserId).toBe(personId)
 	expect(getEventCount(data?.currentMonthUsage, 'job_run')).toBe(4)
+})
+
+test('credit billed usage warns only at the safety ceiling', async () => {
+	for (const count of [85_000, 100_000]) {
+		const { load } = await setupUsageUser({
+			plan: 'free',
+			meter: { outbound_fetches_per_day: count },
+		})
+		const data = await load()
+		expect(data?.warnings.map((item) => item.resource)).toEqual(
+			count === 100_000 ? ['outbound_fetches_per_day'] : [],
+		)
+	}
 })
 
 test('loadAdminUserUsageData warns above eighty percent of plan limits', async () => {

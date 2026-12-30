@@ -545,7 +545,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 			</AccountManagementPanel>
 			<AccountManagementPanel
 				title="Usage & quotas"
-				description="Metered usage rollups and entitlement consumption for this account. Warnings appear above 80% of a numeric limit."
+				description="Metered usage rollups and entitlement consumption for this account."
 			>
 				{!selectedUsage && props.usageStatus === 'loading' ? (
 					<LoadingIndicator label="Loading usage…" />
@@ -559,6 +559,25 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 				) : null}
 				{selectedUsage ? (
 					<>
+						{selectedUsage.creditBalances ? (
+							<p>
+								Monthly credits ·{' '}
+								{formatUsdFromCents(selectedUsage.creditBalances.usedCents)}{' '}
+								used of{' '}
+								{formatUsdFromCents(
+									selectedUsage.creditBalances.allowanceCents,
+								)}{' '}
+								·{' '}
+								{formatUsdFromCents(
+									selectedUsage.creditBalances.remainingCents,
+								)}{' '}
+								remaining ·{' '}
+								{formatUsdFromCents(
+									selectedUsage.creditBalances.prepaidMicroUsd / 10_000,
+								)}{' '}
+								prepaid
+							</p>
+						) : null}
 						{selectedUsage.warnings.length > 0 ? (
 							<div css={noticeCardCss}>
 								<strong>Quota watch:</strong>{' '}
@@ -810,8 +829,7 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 									id: item.resource,
 									values: {
 										current: item.current,
-										// Sorts above every number and exports as Infinity.
-										limit: isUnlimitedLimit(item.limit) ? Infinity : item.limit,
+										limit: isUnlimitedLimit(item.limit) ? null : item.limit,
 										used: item.percentOfLimit,
 									},
 									cells: {
@@ -820,11 +838,15 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 											item.current === null
 												? 'Not measured'
 												: formatIntegerNumber(item.current),
-										limit: formatUsageLimit(item.limit),
+										limit: isUnlimitedLimit(item.limit)
+											? '—'
+											: formatUsageLimit(item.limit),
 										used: (
 											<span
 												css={
-													item.overEightyPercent
+													selectedUsage.warnings.some(
+														(warning) => warning.resource === item.resource,
+													)
 														? {
 																color: chartColor.amber,
 																fontWeight: typography.fontWeight.semibold,

@@ -19,6 +19,7 @@ const {
 } = await import('#worker/admin/fleet-usage-insights.ts')
 
 type ActiveUserRow = {
+	is_team?: number
 	stable_user_id: string
 	org_id: string
 	username: string
@@ -793,4 +794,38 @@ test('loadFleetUsageInsights rankings expose person id for distinct personal org
 			totalDurationMs: 4_000,
 		},
 	])
+})
+
+test('the sweep uses a team org key for credit safety crossings only', async () => {
+	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([
+		consumption(
+			'outbound_fetches_per_day',
+			'outbound fetches',
+			100_000,
+			100_000,
+		),
+	])
+	const db = createFleetDb({
+		activeUsers: [
+			activeUser('org-a', 'team-a', 'free', 100_000, { is_team: 1 }),
+			activeUser('org-b', 'team-b', 'pro', 100_000, { is_team: 1 }),
+		],
+		runtimeByUser: { 'org-a': 100_000_000 },
+		uniqueWorkerDaysByUser: { 'org-a': 9999 },
+	})
+	const input = { db, env: { APP_DB: db } as Env, now }
+	expect(await loadFleetEntitlementCrossingSnapshots(input)).toEqual([
+		expect.objectContaining({
+			stableUserId: 'org-a',
+			username: 'team-a',
+			creditBilled: true,
+			runtimeDurationMs: 0,
+			uniqueWorkerDays: 0,
+		}),
+	])
+	expect(
+		(await loadFleetUsageInsights(input)).entitlementPressure.map(
+			(row) => row.stableUserId,
+		),
+	).toEqual(['org-a'])
 })

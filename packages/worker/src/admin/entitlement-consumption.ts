@@ -6,6 +6,7 @@ import {
 	resolveEntitlementLimit,
 	type EntitlementResource,
 	type UserEntitlement,
+	usesActivityCredits,
 } from '#universal/plans.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { readCurrentEntitlementResourceUsage } from '#worker/entitlements/service.ts'
@@ -50,6 +51,16 @@ const adminEntitlementResources = [
 ] as const satisfies ReadonlyArray<EntitlementResource>
 
 const entitlementWarningThreshold = 0.8
+
+export function adminUsageWarnings(
+	items: Array<AdminUsageEntitlementConsumption>,
+	entitlement: UserEntitlement,
+) {
+	const creditBilled = usesActivityCredits(entitlement)
+	return items.filter((item) =>
+		creditBilled ? (item.percentOfLimit ?? 0) >= 1 : item.overEightyPercent,
+	)
+}
 
 /**
  * Current entitlement consumption for one account. `storage_bytes` is read from

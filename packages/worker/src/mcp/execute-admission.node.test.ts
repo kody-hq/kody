@@ -1,3 +1,4 @@
+import { unlimitedLimit } from '#universal/plans.ts'
 import { expect, test } from 'vitest'
 import {
 	buildExecuteUsageReport,
@@ -21,6 +22,17 @@ test('the daily warning crossing fires only on the claim that lands on 80% or 10
 
 test('the usage report gives remaining allowance and the next UTC day and Monday resets', () => {
 	const wednesday = new Date('2026-10-07T15:30:00.000Z')
+	expect(
+		buildExecuteUsageReport(
+			{ used: 501, limit: unlimitedLimit, weekUsed: null, weekLimit: null },
+			wednesday,
+		).day,
+	).toEqual({
+		used: 501,
+		limit: null,
+		remaining: null,
+		resetsAt: '2026-10-08T00:00:00.000Z',
+	})
 	expect(
 		buildExecuteUsageReport(
 			{ used: 40, limit: 150, weekUsed: 390, weekLimit: 400 },

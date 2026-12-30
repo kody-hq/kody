@@ -14,6 +14,7 @@ import type {
 import { resolvePlanLimits } from '#universal/plans.ts'
 import { toAdminCostVsPay } from '#worker/admin/cost-vs-pay.ts'
 import {
+	adminUsageWarnings,
 	readAdminCreditBalances,
 	readAdminEntitlementConsumption,
 } from '#worker/admin/entitlement-consumption.ts'
@@ -191,7 +192,7 @@ export async function loadAdminUserUsageData(
 		monthUsage,
 		creditBalances,
 		entitlementConsumption,
-		warnings: entitlementConsumption.filter((item) => item.overEightyPercent),
+		warnings: adminUsageWarnings(entitlementConsumption, entitlement),
 		dynamicWorkerCost: toAdminDynamicWorkerCost(
 			uniqueWorkerDays,
 			includedUniqueWorkerDays,

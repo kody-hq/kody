@@ -46,10 +46,7 @@ import type {
 	AdminUsageMetric,
 } from '#universal/loader-data.ts'
 
-import {
-	joinOrgsOnPersonalOrgIdSql,
-	personalOrgIdSql,
-} from '#worker/orgs/personal-org-sql.ts'
+import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const adminFleetTopConsumersLimit = 10
 
@@ -106,7 +103,8 @@ type RuntimeDurationRow = {
 
 type ActiveUserRow = UserEntitlementRow & {
 	stable_user_id: OwnerId
-	/** Personal org id (owner key for usage / wallets / meters). */
+	is_team: number
+	/** Billed org id for usage, wallets and meters. */
 	org_id: OwnerId
 	username: string
 	event_count: number
@@ -234,6 +232,7 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 				row: user,
 				now: input.now,
 			})
+			if (user.is_team && !usesActivityCredits(effective)) return
 			const { plan, ladder } = effective
 			const consumption = await readAdminEntitlementConsumption({
 				env: input.env,
@@ -257,8 +256,13 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 					percentOfLimit: item.percentOfLimit,
 					overEightyPercent: item.overEightyPercent,
 				})),
-				runtimeDurationMs: durationByUser.get(user.org_id) ?? 0,
-				uniqueWorkerDays: uniqueWorkerDaysByUser.get(user.org_id) ?? 0,
+				// Only extend the team sweep to entitlement crossings.
+				runtimeDurationMs: user.is_team
+					? 0
+					: (durationByUser.get(user.org_id) ?? 0),
+				uniqueWorkerDays: user.is_team
+					? 0
+					: (uniqueWorkerDaysByUser.get(user.org_id) ?? 0),
 			})
 		},
 	)
@@ -548,6 +552,7 @@ async function buildEntitlementPressurePanel(input: {
 				row: user,
 				now: input.now,
 			})
+			if (user.is_team && !usesActivityCredits(entitlement)) return
 			const plan = toAdminPlanName(entitlement.plan)
 			const consumption = await readAdminEntitlementConsumption({
 				env: input.env,
@@ -593,14 +598,17 @@ async function listActiveUsersForEntitlementSweep(
 	const entitlementColumns = userEntitlementColumnsSql('o')
 	const rows = await db
 		.prepare(
-			`SELECT u.stable_user_id, o.id AS org_id, u.username, ${entitlementColumns}, SUM(r.event_count) AS event_count
+			`SELECT COALESCE(u.stable_user_id, o.id) AS stable_user_id, o.id AS org_id,
+			        COALESCE(u.username, o.slug) AS username, u.id IS NULL AS is_team,
+			        ${entitlementColumns}, SUM(r.event_count) AS event_count
 			 FROM usage_rollups r
-			 INNER JOIN users u ON ${personalOrgIdSql} = r.user_id
-			 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
+			 INNER JOIN orgs o ON o.id = r.user_id${andLiveDeletedAtSql('o')}
+			 LEFT JOIN users u ON ${personalOrgIdSql} = o.id
 			 WHERE r.month = ?
+				AND (u.id IS NOT NULL OR (o.plan = 'free' AND o.stripe_plan IS NULL))
 				AND r.metric NOT IN (${observeOnlyMetricPlaceholders})
 				AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-			 GROUP BY u.stable_user_id, o.id, u.username, ${entitlementColumns}
+			 GROUP BY o.id
 			 ORDER BY event_count DESC
 			 LIMIT ?`,
 		)

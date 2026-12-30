@@ -15,6 +15,7 @@ import {
 } from '#worker/entitlements/user-entitlement-warning-emails.ts'
 import {
 	entitlementResourceLabels,
+	isUnlimitedLimit,
 	executeCallsPerMinutePerSeat,
 	resolveEntitlementLimit,
 } from '#universal/plans.ts'
@@ -334,8 +335,8 @@ export function claimedUsageForNow(
 
 type ExecuteUsageWindow = {
 	used: number
-	limit: number
-	remaining: number
+	limit: number | null
+	remaining: number | null
 	resetsAt: string
 }
 
@@ -352,8 +353,8 @@ export function buildExecuteUsageReport(
 ): ExecuteUsageReport {
 	const window = (used: number, limit: number, resetsAt: Date) => ({
 		used,
-		limit,
-		remaining: Math.max(0, limit - used),
+		limit: isUnlimitedLimit(limit) ? null : limit,
+		remaining: isUnlimitedLimit(limit) ? null : Math.max(0, limit - used),
 		resetsAt: resetsAt.toISOString(),
 	})
 	return {
