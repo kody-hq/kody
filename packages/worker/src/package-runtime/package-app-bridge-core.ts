@@ -1,4 +1,5 @@
 import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -296,6 +297,10 @@ export class PackageAppBridgeCore {
 			user: visitor
 				? {
 						userId: visitor.userId,
+						personalOrgId: await loadPersonalOrgIdForPerson(
+							this.env.APP_DB,
+							visitor.userId,
+						),
 						email,
 						username: visitor.username,
 						displayName,

@@ -39,31 +39,40 @@ const baseUrl = 'https://kody.example'
 
 async function insertAccount(
 	db: D1Database,
-	input: { email: string; username: string },
+	input: { email: string; username: string; orgId?: string },
 ) {
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	await db
 		.prepare(
-			`INSERT INTO users (username, email, password_hash, email_verified_at, stable_user_id)
-			 VALUES (?, ?, 'test-password-hash', ?, ?)`,
+			`INSERT INTO users (username, email, password_hash, email_verified_at, stable_user_id, personal_org_id)
+			 VALUES (?, ?, 'test-password-hash', ?, ?, ?)`,
 		)
-		.bind(input.username, input.email, now, stableUserId)
+		.bind(
+			input.username,
+			input.email,
+			now,
+			stableUserId,
+			input.orgId ?? stableUserId,
+		)
 		.run()
 	await provisionPersonalOrg(db, {
 		stableUserId,
+		orgId: input.orgId ?? stableUserId,
 		username: input.username,
 		createdAt: now,
 	})
 	return personIdFromStored(stableUserId)
 }
 
-async function setup() {
+async function setup(workspace: 'team' | 'personal' = 'team') {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
+	const personalOrgId = ownerIdFromStored('a'.repeat(64))
 	const ownerId = await insertAccount(db, {
 		email: 'owner@acme.example',
 		username: 'owner',
+		orgId: personalOrgId,
 	})
 	const beaId = await insertAccount(db, {
 		email: 'bea@acme.example',
@@ -91,17 +100,18 @@ async function setup() {
 		)
 		.bind(orgId, beaId, now)
 		.run()
-	// Bea saved it, as a Member with package:create can.
+	const appOrgId = workspace === 'personal' ? personalOrgId : orgId
+	const slug = workspace === 'personal' ? 'owner' : 'quillworks'
 	await db
 		.prepare(
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
-			 VALUES ('pkg-app', ?, '@quillworks/app', 'app', '', 'source-pkg-app')`,
+			 VALUES ('pkg-app', ?, ?, 'app', '', 'source-pkg-app')`,
 		)
-		.bind(orgId)
+		.bind(appOrgId, `@${slug}/app`)
 		.run()
 	await recordPackageAppPublisher({
 		db,
-		scope: { orgId, packageId: 'pkg-app' },
+		scope: { orgId: appOrgId, packageId: 'pkg-app' },
 		personId: ownerId,
 	})
 	const env = {
@@ -113,10 +123,10 @@ async function setup() {
 	} as unknown as Env
 
 	const owner = {
-		userId: orgId,
-		username: 'quillworks',
-		email: 'bea@acme.example',
-		displayName: 'Bea',
+		userId: appOrgId,
+		username: slug,
+		email: workspace === 'personal' ? 'owner@acme.example' : 'bea@acme.example',
+		displayName: workspace === 'personal' ? 'Owner' : 'Bea',
 	}
 	const visitors = {
 		owner: { userId: ownerId, username: 'owner', role: 'owner' },
@@ -135,8 +145,8 @@ async function setup() {
 			{
 				props: {
 					baseUrl,
-					userId: orgId,
-					orgSlug: 'quillworks',
+					userId: owner.userId,
+					orgSlug: owner.username,
 					visitor,
 					email: owner.email,
 					displayName: owner.displayName,
@@ -147,6 +157,14 @@ async function setup() {
 					packageStorageGrantIds: ['pkg-app'],
 					declaredCapabilities: ['orgMemberUpdate'],
 					visitorNeeds: {
+						packages: {
+							capability: 'packageList',
+							description: 'List packages',
+						},
+						integrations: {
+							capability: 'integrationList',
+							description: 'List integrations',
+						},
 						insights: {
 							capability: 'adminInsightsGet',
 							description: 'Read insights',
@@ -324,4 +342,42 @@ test('admin insights require the verified viewer for direct calls and visitor ne
 			visitTicket,
 		}),
 	).rejects.toThrow(denial)
+})
+
+test('an owner can list their personal packages and integrations through consented visitor needs', async () => {
+	resetIsolateState()
+	const t = await setup('personal')
+	const visitor = t.visitors.owner
+	await upsertPackageAppOauthGrant({
+		db: t.env.APP_DB,
+		personId: visitor.userId,
+		orgUsername: visitor.username,
+		kodyId: 'app',
+		scopes: ['profile', 'need:packages', 'need:integrations'],
+	})
+	const { ticket: visitTicket } = await mintPackageAppVisitTicket({
+		env: t.env,
+		visitor,
+		owner: { ...t.owner, orgSlug: t.owner.username },
+		audience: t.visitAudience,
+		credentialClientBinding: 'run:packages',
+	})
+	const bridge = t.bridgeFor(visitor)
+	const call = (need: string) =>
+		bridge.callCapability({
+			name: 'visitorNeed',
+			args: { need, args: {} },
+			visitTicket,
+		})
+	vi.stubGlobal(Symbol.for('kody.blankPersonalOrgIdFallback'), false)
+	try {
+		await expect(call('packages')).resolves.toMatchObject({
+			packages: [{ name: '@owner/app' }],
+		})
+		await expect(call('integrations')).resolves.toMatchObject({
+			integrations: [],
+		})
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })
