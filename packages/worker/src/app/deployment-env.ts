@@ -4,8 +4,8 @@
  * Production wrangler env sets `SENTRY_ENVIRONMENT: 'production'`; the preview
  * and e2e-test environments set `'preview'` / `'test'`; `pnpm run dev` sets
  * `WRANGLER_IS_LOCAL_DEV=true`. Anything that should never be reachable in a
- * real deployment (developer tooling routes, signup) must fail closed: it is
- * only enabled when we can positively confirm a non-production runtime.
+ * production deployment (such as developer tooling routes) requires a
+ * positive non-production signal.
  */
 export type DeploymentEnvLike = {
 	WRANGLER_IS_LOCAL_DEV?: string | undefined

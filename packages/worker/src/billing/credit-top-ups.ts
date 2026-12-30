@@ -230,11 +230,10 @@ async function resolveCreditTopUpOrgId(
 }
 
 /**
- * Credit a completed top-up Checkout Session. Shared by the success
- * redirect (which passes the signed-in user) and the
- * `checkout.session.completed` webhook. The amount is Stripe's
- * `amount_total`, never client input; `client_reference_id` must match the
- * owning user's signed billing reference.
+ * Settle a paid Checkout Session from the return handler or webhook.
+ * Verify Stripe's client_reference_id against the signed org ID (or a
+ * personal stable_user_id). Usage payments also match the session and its
+ * amount_total against the org's reservation.
  */
 export async function applyCreditTopUpFromCheckoutSession(input: {
 	env: Env

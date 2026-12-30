@@ -236,11 +236,19 @@ the member and automation counters. A complete replay replaces all estimates.
 UserMeter stores the split and live counters in one transaction. Its
 `budget_spend_by_meter` table resets each UTC month (schema v18).
 
-**Settlement.** The return handler and `checkout.session.completed` webhook can
-still settle completed top-ups through
-[`applyCreditTopUpFromCheckoutSession`](../../../packages/worker/src/billing/credit-top-ups.ts).
-[Auto-refill](../../../packages/worker/src/billing/credit-auto-refill.ts) can
-reconcile a successful charge missing its ledger entry.
+**Usage payments.** The
+[Credits handler](../../../packages/worker/src/app/handlers/account-credits.ts)
+passes the page's `checkoutVersion` to
+[`startUsageCheckout`](../../../packages/worker/src/billing/credit-top-ups.ts).
+It reserves the purchase in `usage_credit_payments` before opening Stripe
+Checkout. The return handler and `checkout.session.completed` webhook both
+settle the reservation through `applyCreditTopUpFromCheckoutSession`.
+[Usage auto-refill](../../../packages/worker/src/billing/usage-payments.ts)
+reserves an off-session payment when the balance falls strictly below the
+authorized threshold. Both paths pass the reservation ID to the
+[Stripe client](../../../packages/worker/src/billing/stripe-client.ts).
+[Pro auto-refill](../../../packages/worker/src/billing/credit-auto-refill.ts)
+reconciles successful charges missing from the ledger.
 
 **Admin grants.** `adminOrgCreditGrant` (and the Credits panel on
 `/admin/orgs/$orgSlug`) adds house credit with a required reason, a ledger row

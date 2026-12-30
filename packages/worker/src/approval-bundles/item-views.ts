@@ -1,9 +1,9 @@
 /**
  * What each approval bundle item grants, in plain language, as one person
  * sees it. Reads only: approving lives in `#app/approval-bundle-decisions.ts`,
- * which calls each item's own approval code. Items a viewer cannot decide
- * come back `unavailable` without saying why, so a bundle never leaks which
- * packages exist.
+ * which calls each item's own approval code. Unavailable items omit package
+ * details. A visible item can still have both actions disabled, for example
+ * when the viewer can manage the package but lacks publish access.
  */
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'

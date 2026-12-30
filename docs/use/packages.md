@@ -922,20 +922,28 @@ for the signed-in person in the current workspace, newest first, ten at a time
 
 ### How Approve all runs
 
-Each item uses its package page's approval path. Up to four groups run in
-parallel with per-item progress; within a package: picks, capabilities, then
-publish. Packages whose published artifacts depend on each other share a group,
-dependency first (lookup errors fall back to serial by type). `waitUntil` keeps
-it running if the tab closes
+Each item uses its package page's approval path. Up to
+[two groups](../../packages/worker/universal/approval-bundles.ts) run in
+parallel with per-item progress. Within a package, Kody approves credential
+picks, then capabilities, then the publish. Packages linked by imports in their
+published artifacts share a group, dependency first.
+
+On
+[database overload](../../packages/worker/src/approval-bundles/approval-overload.node.test.ts),
+the batch backs off and runs subsequent rounds one item at a time. If the shared
+retry budget runs out, Kody reports the remaining items for retry. `waitUntil`
+keeps the batch running if the tab closes
 ([ordering](../../packages/worker/src/app/approval-bundle-decisions.ts),
 [stream](../../packages/worker/start/server/approval-bundles.ts)).
 
 ### What a decision records
 
-Denying a paused publish supersedes its request; other denials are recorded on
-the bundle. A 10-minute claim blocks competing decisions on the item org-wide
-until it expires. Finalized decisions and their audit entries are written in one
-batch ([claims](../../packages/worker/src/approval-bundles/repo.ts)).
+Denying a paused publish supersedes its request. Denying private app access
+records the denial on the app review. Other denials affect just the bundle. A
+claim blocks competing decisions on the same item across the org until release,
+finalization or expiry after 10 minutes. Finalized decisions and their audit
+entries are written in one batch
+([claims](../../packages/worker/src/approval-bundles/repo.ts)).
 
 ## Security audit
 

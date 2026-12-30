@@ -68,9 +68,9 @@ function readNotifySettings(value: unknown): CreditNotifySettings | null {
 }
 
 /**
- * Organization a credits mutation acts on. Path/Referer bind via
- * {@link loadRequestOrgResolution}; missing org falls back to the signup
- * organization. Requires `billing:write`.
+ * Resolve an explicit org slug first, otherwise use the request path or
+ * Referer with a personal org fallback. A resolved org must match the
+ * request org. Credits mutations require `billing:write`.
  */
 export async function resolveCreditsOrg(input: {
 	orgSlug?: string

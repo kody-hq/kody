@@ -351,13 +351,13 @@ bank-debit payments). **Manage failed payments** cancels the subscription when
 all retries fail. Kody also sends its own past-due / payment-failed mail; the
 Stripe mail is additive and carries the card-update link.
 
-Portal configuration enables `subscription_update` with
-`proration_behavior=always_invoice`. Its product list must offer only the
-purchasable Pro prices; switching to Pro from Kody uses the
-`subscription_update_confirm` flow pinned to the Pro price. Prepaid credit
-top-ups are one-off Checkout Sessions (`mode=payment`, card saved for
-off-session auto-refill); auto-refill charges are off-session PaymentIntents.
-Neither needs a Stripe Price.
+The portal configuration enables `subscription_update` with
+`proration_behavior=always_invoice` for the configured Pro prices. Production
+opens the ordinary billing portal for existing subscriptions. The
+[subscription update confirmation flow](./architecture/entitlements.md#billing)
+runs with purchases enabled in tests. Prepaid credit top-ups use one-off
+Checkout Sessions (`mode=payment`, card saved for off-session auto-refill).
+Auto-refill uses off-session PaymentIntents. Neither needs a Stripe Price.
 
 Rotation: roll the secret key and webhook signing secret in the Stripe
 dashboard, update the two Actions secrets, deploy. Price / portal id changes are

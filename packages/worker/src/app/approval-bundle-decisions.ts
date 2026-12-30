@@ -724,8 +724,8 @@ const samePackageOrder: Record<ApprovalItemType, number> = {
 /**
  * Approves items in bounded groups and reports each item's progress.
  *
- * Each group runs its items in order through `decideApprovalBundleItem`.
- * See `approveAllLanes` for package and dependency ordering.
+ * Each round takes one item per active group and shares a retry budget across
+ * the batch. See `approveAllLanes` for package and dependency ordering.
  */
 export async function approveApprovalBundleItems(input: {
 	viewer: ApprovalViewer

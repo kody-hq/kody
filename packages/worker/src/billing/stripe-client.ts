@@ -69,8 +69,9 @@ function readStripeErrorBody(body: unknown): {
 }
 
 /**
- * Last line of defense under every entry point (app, API, CLI, MCP, agent
- * checkout links): no Stripe call that starts a new charge leaves Kody.
+ * Guards subscription checkout and plan changes. Credit checkout and
+ * off-session refills skip this guard when the caller supplies the usage
+ * payment ID from its reservation.
  */
 function assertPaidPurchasesOpen(): void {
 	if (arePaidPurchasesClosed()) {

@@ -217,10 +217,10 @@ async function createAutoRefillPaymentIntent(input: {
 }
 
 /**
- * Usage wallets refill strictly below the threshold. Pro wallets refill at or below it.
- * Usage billing uses the reserved, consent-bound refill. For Pro, the Stripe
- * idempotency key is per (user, month, refill number), so a retried lane
- * cannot charge the same refill twice.
+ * Usage billing reserves a refill strictly below the authorized threshold.
+ * With purchases closed, the Pro path only reconciles successful charges
+ * missing from the ledger. When enabled in tests, Pro refills at or below
+ * the threshold with an idempotency key per user, month and refill number.
  */
 export async function runCreditAutoRefill(
 	input:
