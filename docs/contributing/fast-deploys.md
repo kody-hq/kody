@@ -6,19 +6,93 @@ started cold. Keep the approval rules in
 [ship-pr](../../.agents/skills/ship-pr/SKILL.md) and the
 [production runbook](./production-deploy-operations.md).
 
+## Check a change before commit
+
+Local checks work without a signing key. Reusing the result on GitHub requires a
+maintainer to enroll the builder. This path covers ordinary Markdown under
+`docs/guides` and `docs/contributing`, client UI, Start components and browser
+specs. Use standard validation for high risk, sensitive paths, other files,
+mixed changes, deletions, moves or mode changes. Treat the path check as a limit
+on eligibility. Always judge the behavior too.
+
+Fetch main before staging. If the ancestry check below fails, incorporate the
+fetched main into your feature branch and resolve conflicts first. Keep any
+uncommitted work safe. Stage only the intended files and review the entire
+range, including earlier commits. Then run the plan.
+
+```sh
+git fetch origin main
+base=$(git rev-parse origin/main)
+git merge-base --is-ancestor "$base" HEAD
+# Stage the intended files after the ancestry check passes.
+pnpm --silent run ship:check --base "$base" --plan
+```
+
+If the plan says `standard`, follow the regular checks below. Otherwise give the
+plan's `guide` object and your `intent` to `@kody-ops/ship`. Run the package
+locally with the Kody CLI. For example, for an avatar crop change, save the
+input in an ignored file and keep it for the next call.
+
+```sh
+mkdir -p .tmp
+pnpm --silent run ship:check --base "$base" --test packages/worker/client/avatar-crop.node.test.ts --plan |
+  jq '.guide + {intent:"Keep the avatar crop inside the selected bounds"}' > .tmp/ship-input.json
+kody execute --org kody-ops --invoke kody:@kody-ops/ship/tick --params-file .tmp/ship-input.json
+pnpm run ship:check --base "$base" --test packages/worker/client/avatar-crop.node.test.ts
+```
+
+Choose the smallest set covering the change, its callers and likely failures.
+Repeat `--test` for each Vitest or Playwright file. Changed tests are selected
+automatically. Code requires at least one test. Check the plan for the format,
+lint, docs and type checks that will run. The command stops on failed checks,
+missing results, skipped tests or edits to the staged tree.
+
+Keep the same input on each call and add the returned `localCi`, your preview
+result and any independent review. Exercise the change and a failure case. Code
+requires a passing preview and clean or resolved review. Low-risk docs can omit
+both. If the change or base moves, replan and check the affected work. Use
+Ship's evidence block and add the exact `Ship-Inputs` line printed after success
+in the same final paragraph. Keep private details out of commit messages. For
+GitHub reuse, sign the tip with your enrolled Git SSH signing key. Verify the
+committed tree with `git rev-parse 'HEAD^{tree}'` against the checked tree after
+hooks. Stop at Ship's push step. Use only the approved PR branch and the normal
+PR review process here. Never push directly to main.
+
+### Enable or stop local validation reuse
+
+Set the repository Actions variable `SHIP_BUILDER_KEYS` to one approved public
+`ssh-ed25519` key per line, without comments. Use dedicated signing keys.
+Private keys stay on the builder. The signature identifies who vouched for the
+checks. GitHub relies on that person to choose and run adequate coverage. It
+still builds the exact Worker archive, checks release compatibility against the
+base and enforces Validate. The push hook reuses matching unit files and checks
+any other affected tests.
+
+Only same-repository PRs targeting main can use this path. Missing or invalid
+evidence, a different merge tree or base, and forks get targeted GitHub checks.
+Remove a key to revoke it for new runs. Clear the variable to disable reuse of
+local evidence. Either change invalidates existing tree stamps. Set
+`VALIDATE_NO_CACHE=true` for a fresh run without any cache reuse.
+
 ## While the change is under review
 
-Run `pnpm run validate` while editing. Keep local-only work local. Once a push
-is authorized, start review and GitHub checks together as soon as the change
-settles. Keep related edits in one reviewable PR when practical. Never hold a
-requested ship to fill a batch.
+For other changes, run focused tests for the behavior and its callers before
+commit. Include affected typechecks, browser specs and any migration, native or
+release checks the change needs. Keep local-only work local. On push, the
+[hook](./setup/checks.md) selects related tests. The full suite runs once a day
+in Nightly Validate. Once a push is authorized, start review and GitHub checks
+together as soon as the change settles. Keep related edits in one reviewable PR
+when practical. Never hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
 for up to ten minutes. Continue requested ships, recovery and main. Investigate
 a Mac job waiting over a minute. A failing test needs a fix.
 
-### Share a finished check
+### Prepare a full shard when needed
+
+Use this only for an explicit full diagnostic or a scheduled suite. Ordinary
+pushes do not need prebuilt shards.
 
 Use a trusted checkout with the Node version in [the pin](../../.nvmrc). Commit
 the change, fetch main, and inspect the proposed merge without changing the
@@ -62,8 +136,9 @@ token and rechecks the checkout before publishing. It
 
 Cancel obsolete tasks on edits and refresh the plan if main moves. Leave the
 writer off for forks and unfamiliar code. Let GitHub start immediately. Missing
-credentials, a late result or an outage cost a cache hit. GitHub still runs the
-live npm tests, MCP, native checks, UI verification and release gates.
+credentials, a late result or an outage cost a cache hit. GitHub keeps the
+release gates and selects MCP, native and UI checks for relevant changes.
+Nightly Validate includes the full suites and live npm tests.
 
 ## From the request to the page
 
@@ -84,10 +159,27 @@ Use `mark` for events GitHub cannot supply, for example
 `repair-finished`, `blocked`, `failed` and `notified`. Use `--at` to recover the
 event time after a restart. Record failures too.
 
-On each GitHub update, sync and continue the existing run. A ready result
-requires the exact projected tree, trusted CI run and archive, current reviews,
-migration prefixes and no freeze. For high risk the fast path requires Kent's
+On each GitHub update, sync and continue the existing run. Let the PR run finish
+even if main advances. Fetch main and repeat readiness without pushing an update
+just to catch up. A new PR head needs its own checks. Current reviews, migration
+prefixes and the merge freeze still apply. For high risk, Ship requires Kent's
 approval of the exact head.
+
+Ship first looks for a trusted Validate run and archive for the projected merge.
+If main moved, Ship can also accept the same green head on the base GitHub
+actually tested. It verifies that run's stamp, gate and archive and compares the
+PR's paths, file contents and modes on both bases. It checks imports in both
+directions in the projected merge. If the patch changes, the edits depend on
+each other or both sides change migrations, update the PR against main and
+revalidate. When main's files change, also revalidate if either side changed a
+shared build or test input. For example, a new rule in the PR's `package.json`
+can reject data that passed the previous rule on main.
+
+For an independent change, `testedBase` and `testedTree` identify the original
+run. `base` and `tree` identify the proposed merge. When they differ,
+`mainValidation` is `fresh`. Follow the targeted checks and build on main. An
+unexpected interaction can break main. Production waits for a successful
+Validate run and a verified archive for the combined tree.
 
 If GitHub never assigns a Mac runner, it marks the host commands job cancelled.
 The Mac fallback and Validate must both pass on the same run that stamped the
@@ -99,14 +191,14 @@ arguments as `ready`. The reservation covers the final check and merge for up to
 `reservedUntil` as `reserved_until`. Release that reservation in a finally block
 with
 `pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
-a different agent merged, refresh the combination.
+a different agent merged, fetch main and repeat the reservation.
 
 Use the same reservation when `VALIDATE_NO_CACHE=true`. A fresh PR run still
 publishes a tested-tree stamp and release archive. If either is missing, rerun
 PR validation before merging. Require `Ready to ship` and an unexpired
-`reservedUntil`. When `mainValidation` is `fresh`, follow the full Validate run
-on main. With `reuse-if-matched`, main still runs the full suite on a miss.
-Investigate `checkMain` after 60 seconds using the
+`reservedUntil`. When `mainValidation` is `fresh`, follow the fresh Validate run
+on main. With `reuse-if-matched`, a miss runs targeted checks. Investigate
+`checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.
 

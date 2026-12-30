@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
 import type { CSSObject } from '@emotion/react'
+import { monthlyAllowanceCopy } from '#universal/public-pricing-copy.ts'
 import {
 	descriptionCss,
 	pageDescriptionCss,
@@ -54,11 +55,13 @@ export function AboutRoute() {
 				>
 					GitHub
 				</TextLink>
-				. A free plan is available with no card required to start; plan caps and
-				paid options are on{' '}
-				<TextLink tone="prose" href="/pricing">
-					Pricing
-				</TextLink>
+				<span data-app-price>
+					. {monthlyAllowanceCopy} See prepaid credit options and the monthly
+					cap on{' '}
+					<TextLink tone="prose" href="/pricing">
+						Pricing
+					</TextLink>
+				</span>
 				. Privacy, retention, and subprocessors are described on{' '}
 				<TextLink tone="prose" href="/privacy">
 					Privacy

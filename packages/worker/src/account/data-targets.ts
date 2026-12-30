@@ -386,6 +386,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['person_id'],
 	},
 	{ kind: 'user_id', table: 'credit_debit_progress' },
+	{ kind: 'org_id', table: 'tracked_usage_checkpoints' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;
 	// only the granter id is anonymized.
 	{
@@ -396,8 +397,16 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{ kind: 'user_id', table: 'credit_ledger_entries' },
+	{ kind: 'org_id', table: 'usage_credit_payments' },
 	{ kind: 'user_id', table: 'credit_wallets' },
 	{ kind: 'user_id', table: 'billing_promo_claims' },
+	{
+		kind: 'replace_user_column',
+		table: 'org_subscription_switches',
+		matchColumn: 'requested_by_user_id',
+		setColumn: 'requested_by_user_id',
+		value: 'deleted-user',
+	},
 	// Plan transfers are the billing record for both orgs; only the
 	// requesting owner is anonymized.
 	{
@@ -897,6 +906,16 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	// Their own default mappings and trigger overrides go with them; an org
 	// default they last edited survives with the editor anonymized.
+	{
+		kind: 'user_columns',
+		table: 'credential_provider_defaults',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
+		table: 'package_credential_picks',
+		columns: ['person_id'],
+	},
 	{
 		kind: 'user_columns',
 		table: 'credential_mappings',

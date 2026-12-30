@@ -110,7 +110,8 @@ ${wasm}
 }
 
 /**
- * Run the publish builder in a local workerd with no network or bindings.
+ * Run the publish builder in a local workerd. The builder can fetch npm
+ * dependencies even when its own artifact is loaded offline.
  */
 export async function loadPublishBuilder(
 	input?: Parameters<typeof resolvePublishBuilderArtifact>[0] & {

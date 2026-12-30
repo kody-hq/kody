@@ -247,6 +247,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 	resolved: FoundSecret
 	/** Default `'use'` (read/resolve). `'mutate'` always requires allowed_packages. */
 	intent?: 'use' | 'mutate'
+	preview?: boolean
 	/**
 	 * Stamp / call-site package id. When omitted, the bundler-run ALS or
 	 * `storageContext.packageId` (the run) is used.
@@ -314,7 +315,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 	if (input.resolved.allowedPackages.includes(packageId)) {
 		const boundIntrinsics = getBoundSandboxCallIntrinsics()
 		const credentialId = input.resolved.credentialId?.trim()
-		if (boundIntrinsics && credentialId) {
+		if (!input.preview && boundIntrinsics && credentialId) {
 			scheduleChangedIntrinsicsUse({
 				env: input.env,
 				use: {
@@ -355,7 +356,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 			// packages too (#4129). Keep the deduped refusal marker off the hot
 			// path; it never logs values.
 			const credentialId = input.resolved.credentialId?.trim()
-			if (credentialId) {
+			if (!input.preview && credentialId) {
 				scheduleAllowedPackagesWouldBlock({
 					env: input.env,
 					marker: {

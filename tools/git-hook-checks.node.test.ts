@@ -1,67 +1,108 @@
 import { expect, test } from 'vitest'
 import {
 	hookScripts,
-	nativeHookTestScripts,
+	targetedTestCommands,
 	planGitHookChecks,
 	runGitHookChecks,
 } from './git-hook-checks.ts'
 
-test('pre-push paths select native CLI and desktop test suites once each', () => {
+test('native changes select files and only install browsers when needed', () => {
+	const commands = targetedTestCommands([
+		'packages/cli/test/local-bundle.test.ts',
+		'packages/desktop/test/alerts.test.cjs',
+	])
 	expect(
-		nativeHookTestScripts(
-			[
-				'packages/cli/package.json',
-				'packages/cli/test/cli.test.ts',
-				'packages/desktop/main.cjs',
-				'packages/worker/src/index.ts',
-			],
-			'linux',
-		),
-	).toEqual([
-		'test:e2e:ensure',
-		'--dir packages/cli test',
-		'--dir packages/desktop test',
+		commands.filter(({ script }) => script.startsWith('node ')),
+	).toMatchObject([
+		{
+			script: 'node tools/targeted-tests.ts cli',
+			paths: ['test/local-bundle.test.ts'],
+		},
+		{
+			script: 'node tools/targeted-tests.ts desktop',
+			paths: ['test/alerts.test.cjs'],
+		},
 	])
-	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
-	expect(nativeHookTestScripts(null, 'linux')).toEqual([
-		'test:e2e:ensure',
-		'--dir packages/cli test',
-		'--dir packages/desktop test',
-	])
+	expect(commands.some(({ script }) => script === 'test:e2e:ensure')).toBe(
+		false,
+	)
+	expect(
+		targetedTestCommands(['packages/cli/test/app-check-run.test.ts']),
+	).toContainEqual({ script: 'test:e2e:ensure', paths: [] })
+	expect(targetedTestCommands(['packages/cli/README.md'])).toEqual([])
 })
 
-test('Windows pre-push selects the shell-portable CLI Windows suite', () => {
-	expect(
-		nativeHookTestScripts(['packages/cli/src/local-bundle.ts'], 'win32'),
-	).toEqual(['--dir packages/cli test:windows'])
+async function push(paths: Array<string> | null, fail = '') {
+	const scripts: Array<[string, ReadonlyArray<string> | undefined]> = []
+	const logs: Array<string> = []
+	const ref = 'refs/heads/feature'
+	const status = await runGitHookChecks({
+		hook: 'pre-push',
+		stdin: ref + ' ' + 'a'.repeat(40) + ' ' + ref + ' ' + 'b'.repeat(40) + '\n',
+		git: ([command]) => ({
+			status: command === 'diff' && paths ? 0 : 1,
+			stdout: command === 'diff' && paths ? paths.join('\0') + '\0' : '',
+			stderr: '',
+		}),
+		provenance: { read: () => ({ version: 1, checks: {} }), write: () => {} },
+		log: (message) => logs.push(message),
+		runScript: (script, _cwd, selected) => {
+			scripts.push([script, selected])
+			return script === fail ? 7 : 0
+		},
+	})
+	return { scripts, status, logs }
+}
+
+test.each([
+	['package.json', 'tools/check-installed-lockfile.node.test.ts'],
+	['pnpm-lock.yaml', 'tools/ci/pnpm-install-cache.node.test.ts'],
+	[
+		'packages/worker/migrations/0200-test.sql',
+		'tools/check-migrations.node.test.ts',
+	],
+	['vitest.config.ts', 'tools/unit-test-projects.node.test.ts'],
+	['.github/workflows/validate.yml', 'tools/ci/validate-shards.node.test.ts'],
+	['packages/worker/client/notes.css', 'packages/worker/client/notes.css'],
+])(
+	'pre-push targets %s without losing other changed tests',
+	async (path, expected) => {
+		const edited = 'tools/ci/ship-evidence.node.test.ts'
+		const { scripts, status } = await push([path, edited])
+		expect(status).toBe(0)
+		expect(scripts.map(([script]) => script)).not.toContain('test:push')
+		expect(scripts).toContainEqual([
+			'vitest related --project node-unit',
+			expect.arrayContaining([edited, expected]),
+		])
+	},
+)
+
+test('asset-only changes never trigger full suites and an unreadable range blocks the push', async () => {
+	const asset = await push(['packages/worker/public/logo.png'])
+	expect(asset.scripts.map(([script]) => script)).not.toContain('test:push')
+	const broken = await push(null)
+	expect(broken.status).toBe(1)
+	expect(broken.scripts).toEqual([])
+	expect(broken.logs.join(' ')).toContain('Fetch the remote')
+	const failed = await push(
+		['packages/worker/src/file.ts'],
+		'vitest related --project node-unit',
+	)
+	expect(failed.status).toBe(7)
+	expect(failed.scripts.at(-1)?.[0]).toBe('vitest related --project node-unit')
 })
 
 test('CLI-only source changes also reach related Vitest selection', async () => {
 	const source = 'packages/cli/src/local-bundle.ts'
-	const scripts: Array<[string, ReadonlyArray<string> | undefined]> = []
-	const ref = 'refs/heads/cli'
-	await runGitHookChecks({
-		hook: 'pre-push',
-		stdin: `${ref} ${'a'.repeat(40)} ${ref} ${'b'.repeat(40)}\n`,
-		git: ([command]) => ({
-			status: command === 'diff' ? 0 : 1,
-			stdout: command === 'diff' ? `${source}\0` : '',
-			stderr: '',
-		}),
-		provenance: { read: () => ({ version: 1, checks: {} }), write: () => {} },
-		log: () => {},
-		runScript: (script, _cwd, paths) => {
-			scripts.push([script, paths])
-			return 0
-		},
-	})
+	const { scripts } = await push([source])
 	expect(scripts).toContainEqual([
 		'vitest related --project node-unit',
 		[source],
 	])
 	expect(scripts).toContainEqual([
-		`--dir packages/cli ${process.platform === 'win32' ? 'test:windows' : 'test'}`,
-		undefined,
+		'node tools/targeted-tests.ts cli',
+		['test/local-bundle.test.ts'],
 	])
 })
 

@@ -4,7 +4,14 @@
  * decision is the signed-in person's, made in the browser through each
  * item's own approval code (`#app/approval-bundle-decisions.ts`).
  */
-import { listPendingCredentialProposals } from '#worker/credentials/agent-credential-proposals.ts'
+import { routes } from '#universal/routes.ts'
+import { classifyRetryableD1Error } from '@kody-internal/shared/d1-retry.ts'
+import { rethrowD1ReplicaRetry } from '#worker/d1-replica-reads.ts'
+import {
+	listPendingCredentialProposals,
+	listRecordedCredentialProposals,
+	type RecordedCredentialProposal,
+} from '#worker/credentials/agent-credential-proposals.ts'
 import {
 	orgAuditWriterFromRequest,
 	runAppDbBatchWithOrgAudit,
@@ -25,7 +32,12 @@ import {
 	type ApprovalItemType,
 	type ApprovalItemView,
 } from '#universal/approval-bundles.ts'
-import { loadApprovalItemView, type ApprovalViewer } from './item-views.ts'
+import {
+	approvalPreviews,
+	unavailable,
+	loadApprovalItemView,
+	type ApprovalViewer,
+} from './item-views.ts'
 import {
 	getApprovalBundleForPerson,
 	listApprovalBundleDecisions,
@@ -47,33 +59,89 @@ export type PendingApprovalFilter = {
 	packages?: ReadonlyArray<string>
 }
 
-const itemViewConcurrency = 8
+const itemViewConcurrency = 2
 
-/**
- * Capability items each compute a full capability summary, so views load a few
- * at a time to keep a large bundle inside Worker subrequest limits.
- */
 async function loadItemViews(
 	viewer: ApprovalViewer,
 	refs: ReadonlyArray<ApprovalItemRef>,
 	decisions?: ReadonlyMap<string, ApprovalBundleDecisionRecord>,
+	pending?: Array<RecordedCredentialProposal>,
 ): Promise<Array<ApprovalItemView>> {
+	const ids = refs.flatMap((ref) =>
+		ref.type === 'credential-picks' ? [ref.proposalId] : [],
+	)
+	const personId = viewer.request.actor?.userId
+	let overloaded = false
+	let failures = 0
+	// Only degrade displayed bundles. A partial pending list or create result
+	// would silently drop approvals from the agent's request.
+	function handleFailure(error: unknown) {
+		rethrowD1ReplicaRetry(error)
+		if (!decisions) throw error
+		overloaded ||= classifyRetryableD1Error(error) === 'overloaded'
+	}
+	let proposals = pending ?? []
+	if (!pending && ids.length && personId) {
+		try {
+			proposals = await listRecordedCredentialProposals({
+				db: viewer.env.APP_DB,
+				orgId: viewer.request.org.id,
+				personId,
+				ids,
+			})
+		} catch (error) {
+			handleFailure(error)
+		}
+	}
+	const previews = approvalPreviews(viewer, proposals)
+	async function load(ref: ApprovalItemRef) {
+		const decision = decisions?.get(approvalItemKey(ref)) ?? null
+		const record =
+			ref.type === 'credential-picks'
+				? previews.records.get(ref.proposalId)
+				: null
+		if (!overloaded && (ref.type !== 'credential-picks' || record)) {
+			try {
+				return await loadApprovalItemView(viewer, ref, decision, previews)
+			} catch (error) {
+				handleFailure(error)
+			}
+		}
+		failures++
+		const pkg = previews.authorized.get(approvalItemKey(ref))
+		const route =
+			ref.type === 'credential-picks'
+				? routes.communityPackageCredentials
+				: routes.communityPackageApproveCapabilities
+		return {
+			...unavailable(ref, decision),
+			title: 'Approval unavailable',
+			summary:
+				'We could not load the details for this approval. Try again in a moment.',
+			retryable: true,
+			package: pkg ?? null,
+			reviewHref: pkg
+				? route.href({
+						username: viewer.request.org.slug ?? '',
+						kodyId: pkg.kodyId,
+					})
+				: null,
+		}
+	}
 	const views: Array<ApprovalItemView> = []
 	for (let start = 0; start < refs.length; start += itemViewConcurrency) {
 		views.push(
 			...(await Promise.all(
-				refs
-					.slice(start, start + itemViewConcurrency)
-					.map((ref) =>
-						loadApprovalItemView(
-							viewer,
-							ref,
-							decisions?.get(approvalItemKey(ref)) ?? null,
-						),
-					),
+				refs.slice(start, start + itemViewConcurrency).map(load),
 			)),
 		)
 	}
+	if (failures)
+		console.warn('approval-bundle-items-unavailable', {
+			failures,
+			total: refs.length,
+			overloaded,
+		})
 	return views
 }
 
@@ -86,25 +154,36 @@ function wants(filter: PendingApprovalFilter, type: ApprovalItemType) {
 async function candidateRefs(
 	viewer: ApprovalViewer,
 	filter: PendingApprovalFilter,
-): Promise<Array<ApprovalItemRef>> {
+) {
+	let proposals: Array<RecordedCredentialProposal> = []
 	const { env, request } = viewer
 	const refs: Array<ApprovalItemRef> = []
+	const packages =
+		filter.packages?.length || wants(filter, 'capabilities')
+			? await listSavedPackagesByUserId(env.APP_DB, {
+					userId: request.org.id,
+					idsOrKodyIds: filter.packages,
+				})
+			: []
+	const selected = filter.packages?.length
+		? new Set(packages.map((pkg) => pkg.id))
+		: null
+	if (selected?.size === 0) return { refs, proposals }
 	if (wants(filter, 'publish')) {
 		const requests = await listPendingPackageApprovalRequestsForOwner(
 			env.APP_DB,
 			{ ownerUserId: request.org.id },
 		)
 		refs.push(
-			...requests.map((entry) => ({
-				type: 'publish' as const,
-				requestId: entry.id,
-			})),
+			...requests
+				.filter((entry) => !selected || selected.has(entry.packageId))
+				.map((entry) => ({
+					type: 'publish' as const,
+					requestId: entry.id,
+				})),
 		)
 	}
 	if (wants(filter, 'capabilities')) {
-		const packages = await listSavedPackagesByUserId(env.APP_DB, {
-			userId: request.org.id,
-		})
 		// A private app joins when its access waits for an owner (ADR 0104).
 		const reviews = await listPackageAppProfileReviews({
 			db: env.APP_DB,
@@ -129,11 +208,13 @@ async function candidateRefs(
 	}
 	const personId = request.actor?.userId
 	if (wants(filter, 'credential-picks') && personId) {
-		const proposals = await listPendingCredentialProposals({
+		proposals = await listPendingCredentialProposals({
 			db: env.APP_DB,
 			orgId: request.org.id,
 			personId,
 		})
+		if (selected)
+			proposals = proposals.filter((record) => selected.has(record.packageId))
 		refs.push(
 			...proposals.map((proposal) => ({
 				type: 'credential-picks' as const,
@@ -141,7 +222,7 @@ async function candidateRefs(
 			})),
 		)
 	}
-	return refs
+	return { refs, proposals }
 }
 
 function namesPackage(
@@ -160,7 +241,8 @@ export async function listPendingApprovalItems(
 	viewer: ApprovalViewer,
 	filter: PendingApprovalFilter = {},
 ): Promise<Array<ApprovalItemView>> {
-	const views = await loadItemViews(viewer, await candidateRefs(viewer, filter))
+	const { refs, proposals } = await candidateRefs(viewer, filter)
+	const views = await loadItemViews(viewer, refs, undefined, proposals)
 	return views.filter(
 		(item) =>
 			item.status === 'pending' && namesPackage(filter.packages, item.package),

@@ -1,6 +1,7 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	approvalBundleTtlMs,
+	approvalBundleMaxItems,
 	approvalItemKey,
 	parseApprovalItemKey,
 	type ApprovalItemRef,
@@ -25,17 +26,21 @@ export type ApprovalBundleDecisionRecord = {
 }
 
 function readItems(value: unknown): Array<ApprovalItemRef> {
-	if (typeof value !== 'string') return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.flatMap((entry) => {
-			const ref = typeof entry === 'string' ? parseApprovalItemKey(entry) : null
-			return ref ? [ref] : []
-		})
-	} catch {
-		return []
-	}
+	const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
+	if (
+		!Array.isArray(parsed) ||
+		!parsed.length ||
+		parsed.length > approvalBundleMaxItems
+	)
+		throw new Error('Invalid approval bundle')
+	const seen = new Set<string>()
+	return parsed.map((entry) => {
+		const ref = typeof entry === 'string' ? parseApprovalItemKey(entry) : null
+		if (!ref || seen.has(approvalItemKey(ref)))
+			throw new Error('Invalid approval item')
+		seen.add(approvalItemKey(ref))
+		return ref
+	})
 }
 
 function mapBundleRow(row: Record<string, unknown>): ApprovalBundleRecord {
@@ -200,6 +205,7 @@ const liveClaimElsewhere = `EXISTS (
  * claims for the same item key in the org.
  *
  * An unfinalized claim in this bundle can be replaced after its lease expires.
+ * A retry with the same unique lease timestamp can recover a lost claim response.
  * Returns false for a finalized decision in this bundle or a competing live
  * claim.
  */
@@ -233,7 +239,8 @@ export async function claimApprovalBundleDecision(
 			`UPDATE approval_bundle_decisions
 			SET decision = ?, decided_by_user_id = ?, decided_at = ?
 			WHERE bundle_id = ? AND item_key = ? AND finalized_at IS NULL
-				AND decided_at < ? AND NOT ${liveClaimElsewhere}`,
+				AND (decided_at < ? OR (decided_at = ? AND decision = ? AND decided_by_user_id = ?))
+				AND NOT ${liveClaimElsewhere}`,
 		)
 		.bind(
 			claim.decision,
@@ -242,6 +249,9 @@ export async function claimApprovalBundleDecision(
 			claim.bundleId,
 			claim.itemKey,
 			leaseCutoff,
+			claim.decidedAt,
+			claim.decision,
+			claim.decidedByUserId,
 			...elsewhere,
 		)
 		.run()
@@ -339,4 +349,38 @@ export async function listPackageDependencyEdges(
 		.bind(input.ownerUserId, ids, ids)
 		.all<{ dependent: string; dependency: string }>()
 	return result.results ?? []
+}
+
+/** Routing only. The decision still checks the live item and its permissions. */
+export async function approvalPackageIds(
+	db: D1Database,
+	bundle: ApprovalBundleRecord,
+) {
+	const requests: Array<string> = []
+	const proposals: Array<string> = []
+	const ids = new Map<string, string>()
+	for (const ref of bundle.items) {
+		if (ref.type === 'publish') requests.push(ref.requestId)
+		if (ref.type === 'credential-picks') proposals.push(ref.proposalId)
+	}
+	if (requests.length || proposals.length) {
+		const rows = await db
+			.prepare(`SELECT 'publish:' || id AS item_key, package_id
+				FROM package_approval_requests WHERE owner_user_id = ?
+				AND id IN (SELECT value FROM json_each(?))
+				UNION ALL
+				SELECT 'credential-picks:' || id AS item_key, package_id
+				FROM credential_mapping_proposals WHERE org_id = ? AND person_user_id = ?
+				AND id IN (SELECT value FROM json_each(?))`)
+			.bind(
+				bundle.orgId,
+				JSON.stringify(requests),
+				bundle.orgId,
+				bundle.personUserId,
+				JSON.stringify(proposals),
+			)
+			.all<{ item_key: string; package_id: string }>()
+		for (const row of rows.results) ids.set(row.item_key, row.package_id)
+	}
+	return ids
 }

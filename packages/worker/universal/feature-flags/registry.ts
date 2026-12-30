@@ -156,7 +156,7 @@ export const featureFlagDefinitions = [
 		removeWhen:
 			'Remove after build providers and sandboxed team commands are generally available.',
 		description:
-			'Owner-approved build providers, static asset uploads and sandboxed host commands for non-personal execution context runs.',
+			'Owner-approved build providers, builder-generated asset uploads and sandboxed host commands for non-personal execution context runs.',
 	},
 	{
 		key: 'ci-oidc-exchange',
@@ -196,21 +196,13 @@ export const featureFlagDefinitions = [
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
 	},
 	{
-		key: 'temporary-tracked-cost-cap',
-		removeWhen: 'Remove when exact usage credit enforcement ships.',
-		reviewBy: '2027-01-15',
-		defaultEnabled: false,
-		description:
-			'Temporary monthly tracked cost limit. Set the global note to the first deployment timestamp in UTC (YYYY-MM-DDTHH:mm:ss.sssZ). Use disabled org overrides for exemptions. Keep the timestamp on edits. Evaluated per org, ignoring user audience.',
-	},
-	{
 		key: 'monthly-safety-cap-enforce',
 		removeWhen:
 			'The monthly safety caps have run for two months with no stop that had to be switched off; delete the flag and its read.',
 		reviewBy: '2027-03-01',
 		defaultEnabled: true,
 		description:
-			'Hard-stop new compute for an org at 100 percent of any monthly safety cap. Turn off globally or for one org to log the stop without rejecting; threshold crossings are still recorded.',
+			'Enforce rollup caps when USER_METER is absent or a ceiling override applies. Turn off globally or per org to log rollup stops only. The combined $2,500 monthly ceiling in UserMeter always applies.',
 		// Intentionally no successMetric: a safety stop, not a product
 		// experiment.
 	},

@@ -7,6 +7,12 @@ import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
 import {
+	monthlyCreditCapCopy,
+	monthlyAllowanceCopy,
+	prepaidUsageCopy,
+	runPricingCopy,
+} from '#universal/public-pricing-copy.ts'
+import {
 	colors,
 	radius,
 	shadows,
@@ -125,11 +131,9 @@ const entityExplainerDefinitions = [
 		id: 'billing',
 		question: 'What is billing?',
 		paragraphs: [
-			'Billing manages this organization’s plan, paid seats, payment method, and invoices.',
+			'Billing manages this organization’s payment method, invoices and any existing subscription.',
 		],
-		learnMore: [
-			{ href: docHref('organizations'), label: 'Organizations and paid seats' },
-		],
+		learnMore: [{ href: '/pricing', label: 'Pricing and the monthly cap' }],
 	},
 	{
 		id: 'secret-providers',
@@ -357,7 +361,10 @@ const entityExplainerDefinitions = [
 		question: 'What is usage?',
 		paragraphs: [
 			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
-			'On Pro, credits pay for unique worker-days, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.',
+			monthlyAllowanceCopy,
+			prepaidUsageCopy,
+			runPricingCopy,
+			monthlyCreditCapCopy,
 		],
 		learnMore: [
 			{
@@ -370,7 +377,10 @@ const entityExplainerDefinitions = [
 		id: 'credits',
 		question: 'What are credits?',
 		paragraphs: [
-			"Credits are this organization's prepaid balance. On Pro, they pay for unique worker-days, rows read and hosted CPU time past each monthly include. That usage stops when credits run out.",
+			monthlyAllowanceCopy,
+			'After the allowance, usage draws from your organization’s shared prepaid balance. New runs stop if you run out of credits.',
+			prepaidUsageCopy,
+			runPricingCopy,
 			'The ledger lists every credit added (purchases, auto-refills, grants) and every usage charge. Budgets cap how much one person or automation can spend each month.',
 		],
 		learnMore: [
@@ -406,7 +416,13 @@ export function resolveEntityExplainer(
 	return {
 		id: entry.id,
 		question: entry.question,
-		paragraphs: entry.paragraphs,
+		paragraphs:
+			entry.id === 'usage' || entry.id === 'credits'
+				? [
+						'The monthly allowance and prepaid usage rules apply on Free. Existing subscriptions keep their current billing until an owner switches to Free.',
+						...entry.paragraphs,
+					]
+				: entry.paragraphs,
 		...('learnMore' in entry ? { learnMore: entry.learnMore } : {}),
 	}
 }
@@ -459,7 +475,11 @@ export function EntityExplainer(props: EntityExplainerProps) {
 						{copy.question}
 					</p>
 					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={entityExplainerBodyCss}>
+						<p
+							key={paragraph}
+							data-app-price={paragraph.includes('$') || undefined}
+							css={entityExplainerBodyCss}
+						>
 							{paragraph}
 						</p>
 					))}

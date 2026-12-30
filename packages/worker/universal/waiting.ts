@@ -13,7 +13,6 @@ import {
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
 import { packageScopeFromNameOrOwner } from './community-links.ts'
-import { accountCreditsPath } from './compute-overage.ts'
 import { orgResourcePath, orgResourcePathForAccountPath } from './org-pages.ts'
 import { routes } from './routes.ts'
 import { sessionAnalyticsAskTitle } from './session-analytics.ts'
@@ -210,6 +209,7 @@ export type WaitingSignals = {
 	pendingEmailChange: string | null
 	/** Open (untriaged) Activity errors vs runs in the Activity window. */
 	errorRate: { errorCount: number; eventCount: number } | null
+	cronRunout?: true
 	entitlementCaps: Array<WaitingEntitlementCapSignal>
 	/**
 	 * First-use gates we know are still open. Unknown probes are omitted so
@@ -559,12 +559,23 @@ export function buildWaitingOnboardingItems(
 export function buildWaitingStatusItems(
 	signals: Pick<
 		WaitingSignals,
-		'entitlementCaps' | 'errorRate' | 'firstUseMissing'
+		'cronRunout' | 'entitlementCaps' | 'errorRate' | 'firstUseMissing'
 	>,
 	orgSlug: string,
 ) {
 	const items: Array<WaitingItem> = []
 
+	if (signals.cronRunout)
+		items.push({
+			id: 'entitlement:cron-runout',
+			kind: 'entitlement',
+			title: 'Scheduled jobs could use your remaining credits within 24 hours',
+			why: 'Review projected usage and adjust your schedules or add credits.',
+			who: 'you',
+			doLabel: 'Review usage',
+			href: routes.accountUsage.href(),
+			severity: 'degraded',
+		})
 	for (const cap of signals.entitlementCaps) {
 		// Plan labels are written for mid-sentence use ("saved packages").
 		const label = cap.label.charAt(0).toUpperCase() + cap.label.slice(1)
@@ -573,10 +584,10 @@ export function buildWaitingStatusItems(
 				id: `entitlement:${cap.resource}`,
 				kind: 'entitlement',
 				title: `${label} monthly include used up`,
-				why: 'Package apps are paused because there are no credits left. Add credits to resume, or wait for the include to reset next UTC month.',
+				why: 'Package apps are paused because there are no credits left. The monthly include resets at the start of the next UTC month.',
 				who: 'you',
-				doLabel: 'Add credits',
-				href: accountCreditsPath,
+				doLabel: 'Review usage',
+				href: routes.accountUsage.href(),
 				severity: 'block',
 			})
 			continue
@@ -585,7 +596,7 @@ export function buildWaitingStatusItems(
 			id: `entitlement:${cap.resource}`,
 			kind: 'entitlement',
 			title: `${label} at your plan cap`,
-			why: 'New work that needs this resource will fail until you free some up or upgrade.',
+			why: 'New work that needs this resource will fail until you free some up or the limit resets.',
 			who: 'you',
 			doLabel: 'Review usage',
 			href: routes.accountUsage.href(),

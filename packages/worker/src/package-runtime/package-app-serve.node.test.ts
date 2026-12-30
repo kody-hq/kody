@@ -16,6 +16,7 @@ import {
 	consoleWarn,
 	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
+import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import {
@@ -1494,7 +1495,25 @@ test('D1 overload during realtime connect returns a retryable 503', async () => 
 	expect(consoleError).not.toHaveBeenCalled()
 })
 
+test('a depleted usage wallet links to the billed organization’s credit checkout', async () => {
+	seedFixture({ kodyId: 'depleted-app' })
+	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
+		ComputeOverageLimitError.trackedCost('app-team', 1_500),
+	)
+	const response = await serveHelloWorld({ kodyId: 'depleted-app' })
+	expect(response.status).toBe(429)
+	const page = await response.text()
+	expect(page).toContain(
+		'href="https://kody.codes/@app-team/-/credits">Buy credits',
+	)
+	expect(page).toMatch(
+		/<pre data-error-agent-prompt-text[^>]*>[^<]*Add credits at \/@app-team\/-\/credits/,
+	)
+	expect(page).not.toContain('check Account usage')
+})
+
 test('an app past the monthly include with no credits gets a 429 pause page, not a reported failure', async () => {
+	setPaidPurchasesClosed(true)
 	seedFixture({ kodyId: 'include-used-up-app' })
 	const overage = (resource: string, limit: number) =>
 		new ComputeOverageLimitError({
@@ -1512,7 +1531,11 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 	expect(html.status).toBe(429)
 	const page = await html.text()
 	expect(page).toContain('Monthly include used up')
-	expect(page).toContain('Add credits at /account/usage#credits to keep going')
+	expect(page).toContain(
+		'If you own this app, check Account usage at /account/usage',
+	)
+	expect(page).toContain('next UTC month')
+	expect(page).not.toMatch(/add credits|buy credits|upgrade to|switch to pro/i)
 	expect(page).toContain('data-error-agent-prompt')
 	expect(page).toContain('Copy prompt for your agent')
 	expect(consoleError).not.toHaveBeenCalled()
@@ -1528,6 +1551,9 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 	await expect(json.json()).resolves.toMatchObject({
 		error: 'Monthly include used up',
 		cause: expect.stringContaining('Rows read include used up'),
+		next_step: expect.stringMatching(
+			/Account usage at \/account\/usage.*next UTC month/,
+		),
 	})
 })
 

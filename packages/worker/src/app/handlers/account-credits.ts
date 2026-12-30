@@ -24,7 +24,10 @@ import {
 	type CreditNotifySettings,
 } from '#universal/credits.ts'
 import { isBillingConfigured } from '#worker/billing/billing-config.ts'
-import { startCreditTopUpCheckout } from '#worker/billing/credit-top-ups.ts'
+import {
+	startCreditTopUpCheckout,
+	startUsageCheckout,
+} from '#worker/billing/credit-top-ups.ts'
 import {
 	ensureCreditWallet,
 	updateCreditWalletSettings,
@@ -69,7 +72,7 @@ function readNotifySettings(value: unknown): CreditNotifySettings | null {
  * {@link loadRequestOrgResolution}; missing org falls back to the signup
  * organization. Requires `billing:write`.
  */
-async function resolveCreditsOrg(input: {
+export async function resolveCreditsOrg(input: {
 	orgSlug?: string
 	request: Request
 	env: Env
@@ -160,15 +163,18 @@ export async function startWebsiteCreditTopUp(input: {
 	if (!access.ok) {
 		return operationResult({ ok: false, error: access.error }, access.status)
 	}
-	if (arePaidPurchasesClosed()) {
+	const body = input.body as {
+		amountCents?: unknown
+		checkoutVersion?: unknown
+		cancel?: unknown
+	} | null
+	const version = body?.checkoutVersion
+	if (version === undefined && arePaidPurchasesClosed()) {
 		return operationResult(
 			{ ok: false, error: paidPurchasesClosedMessage },
 			409,
 		)
 	}
-	const body = input.body as {
-		amountCents?: unknown
-	} | null
 	const amount = validateCreditTopUpCents(body?.amountCents)
 	if (!amount.ok) {
 		return operationResult({ ok: false, error: amount.error }, 400)
@@ -180,6 +186,31 @@ export async function startWebsiteCreditTopUp(input: {
 		)
 	}
 	const now = new Date()
+	const creditsUrl = new URL(
+		orgUsageCreditsPath(access.org.slug),
+		request.url,
+	).toString()
+	if (version !== undefined) {
+		if (
+			typeof version !== 'number' ||
+			!Number.isSafeInteger(version) ||
+			version < 0
+		)
+			return operationResult(
+				{ ok: false, error: 'Invalid checkout version.' },
+				400,
+			)
+		const checkout = await startUsageCheckout({
+			env,
+			orgId: access.org.id,
+			amountCents: amount.cents,
+			checkoutVersion: version,
+			cancel: body?.cancel === true,
+			creditsUrl,
+			now,
+		})
+		return operationResult({ ok: true, url: checkout.url })
+	}
 	const creditsUser = await loadAccountCreditsUser({
 		env,
 		userId: user.userId,
@@ -209,10 +240,7 @@ export async function startWebsiteCreditTopUp(input: {
 			orgId: creditsUser.orgId,
 			stripeCustomerId: creditsUser.stripeCustomerId,
 			amountCents: amount.cents,
-			creditsUrl: new URL(
-				orgUsageCreditsPath(access.org.slug),
-				request.url,
-			).toString(),
+			creditsUrl,
 		})
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),

@@ -1,3 +1,4 @@
+import { isConsumer } from '#worker/jobs/output-use.ts'
 import { proxyOrgHost } from '../org-host/loader.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -199,6 +200,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 		if (!entry) {
 			entry = {
 				tools: createPackageStorageKodyTools({
+					consumer: isConsumer(input.callerContext.request),
 					inspectBatchQueries: async (queries) => {
 						const host = await proxyOrgHost(
 							input.env.LOADER,

@@ -2,8 +2,8 @@
 id: credits_and_usage
 title: Credits and usage
 summary:
-  Check your monthly unique worker-days, rows read and hosted CPU time. See what
-  Pro credits pay for and what happens when they run out.
+  Check monthly usage, buy prepaid credits and set a maximum for automatic
+  refills. See what happens when credits run out.
 category: platform
 ---
 
@@ -15,11 +15,64 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-| Meter              |    Free guideline |      Pro includes |    Pro rate past the include |
-| ------------------ | ----------------: | ----------------: | ---------------------------: |
-| Unique worker-days |        2,000 days |        2,000 days | $0.004 per unique worker-day |
-| Rows read          |         5 billion |         5 billion |      $0.002 per million rows |
-| CPU time           | 50 million CPU-ms | 50 million CPU-ms |     $0.04 per million CPU-ms |
+The following rates, limits and alerts take effect when usage billing launches
+for your organization. Usage is free up to
+$10 a month in credits for new organizations.
+As a thank you to early adopters, organizations that existed at launch get
+$15
+in credits every UTC month.
+
+**Usage** shows included credit and purchased or other credit separately. Usage
+spends included credit first. At the start of each UTC month, included credit
+resets to the full allowance. Unused included credit expires. The reset leaves
+purchased and other credit balances untouched.
+
+Usage consumes credits at 5x tracked cost. For example,
+$2 of tracked cost uses
+$10 in credits. After the allowance, usage draws from
+purchased or other credit.
+
+**Runs** cost $0.02 of credit per 1,000 runs. Each execute, job, trigger or
+webhook that creates a run record counts as one run. Package app HTTP requests
+are billed separately for requests and worker time. Storage and app state writes
+by your code also use credits.
+
+Usage stops when credits run out. The $2,500 usage cap per organization per UTC
+month counts the allowance and all prepaid credits used, including manual
+top-ups and automatic refills. It applies even with a positive balance. Contact
+us about Enterprise for higher limits. Once usage billing is active, Kody shows
+alerts only in the app at 50%, 75% and 100% of the monthly allowance.
+
+## Buy credits and set up auto-refill
+
+An owner or billing admin can open **Credits** from **Usage** or **Billing**.
+Add $5 to $2,500 with a new or saved card in Stripe Checkout. A
+$25 payment adds
+$25 to the organization balance. You can start on the monthly
+allowance without a card.
+
+Auto-refill starts off. After saving a card, choose a threshold, target and
+monthly maximum, check the authorization box and select **Save auto-refill**.
+With the suggested settings, the balance must fall below
+$25 for a refill to
+$500. Automatic payments have a
+$2,500 UTC monthly maximum. At exactly $25 there is no charge. At
+$24.99 the charge is $475.01. Changing the card requires fresh authorization.
+Uncheck the box and save to turn off future automatic charges.
+
+Refills round up to a whole cent and use at most the remaining monthly maximum.
+For example, if $10 remains, the final refill adds up to $10. Below the
+[Stripe minimum of $0.50 for USD](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts),
+refills pause until the next UTC month. A declined charge turns off auto-refill.
+A pending payment pauses additional purchases and refills until it settles.
+
+## Existing Pro subscriptions
+
+| Meter              |      Pro includes |    Pro rate past the include |
+| ------------------ | ----------------: | ---------------------------: |
+| Unique worker-days |        2,000 days | $0.004 per unique worker-day |
+| Rows read          |         5 billion |      $0.002 per million rows |
+| CPU time           | 50 million CPU-ms |     $0.04 per million CPU-ms |
 
 - **Unique worker-days** count each distinct worker once per UTC day. Reusing a
   worker that day does not add another count. See
@@ -36,15 +89,15 @@ include.
 
 ## Chat attachments
 
-The workspace hosting a [Chat](./chat.md) room pays for its attachments and
-recordings. The **Chat attachments** ledger line combines storage, successful
-chunk writes and successful reads. Eligible Pro wallets pay Cloudflare R2
-Standard rates plus 5%. Storage costs
-$0.01575 per GB-month through March 14,
-2027 UTC and $0.019425 from March 15,
-2027 UTC. Writes cost $4.725 per million
-and reads cost $0.378 per million. Kody
-charges no transfer or deletion fee.
+Existing Pro subscriptions use a separate rate for Chat. The workspace hosting a
+[Chat](./chat.md) room pays for its attachments and recordings. The **Chat
+attachments** ledger line combines storage, successful chunk writes and
+successful reads. Eligible Pro wallets pay Cloudflare R2 Standard rates plus 5%.
+Storage costs $0.01575 per GB-month through March 14,
+2027 UTC and $0.019425 from
+March 15, 2027 UTC. Writes cost $4.725 per million
+and reads cost $0.378 per
+million. Kody charges no transfer or deletion fee.
 
 Kody adds each UTC day's peak stored bytes. Thirty days at one billion bytes
 each count as one GB-month. An upload or download can use multiple chunk
@@ -58,15 +111,14 @@ reads use a separate path and carry no Chat read charge.
 
 ## When credits run out
 
+On usage billing, once both the monthly allowance and prepaid balance are
+exhausted, buy credits in **Credits** or wait for the next UTC month. At the
+monthly safety cap, contact us about Enterprise to discuss a higher limit.
+
 For Pro organizations with an eligible wallet, usage past each include draws
 from the prepaid balance. At $0 you keep the full include. If a meter is over
 its include and the wallet is empty, affected cloud runs stop until the balance
 is positive or the UTC month resets.
-[Credit purchases and automatic refill charges are closed](../../packages/worker/src/billing/paid-purchases.node.test.ts).
-
-On Free these three guidelines are informational. Separate monthly safety caps
-apply across plans, alongside daily and weekly limits. If you see
-`monthly_safety_cap_reached`, check the meter, cap and reset time in the error.
 
 ## Check a charge
 

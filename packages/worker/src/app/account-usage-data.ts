@@ -1,3 +1,5 @@
+import { cronRunoutAlert } from '#worker/jobs/cron-credits.ts'
+import { readUsageCreditSummary } from '#worker/billing/tracked-usage.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -192,74 +194,87 @@ export async function loadAccountUsageData(input: {
 		limitOverrides: entitlement.limitOverrides,
 		now,
 	})
-	const [snapshot, computeOverage, { credits, story }, whereItWent] =
-		await Promise.all([
-			input.includeLimits === false
-				? null
-				: readEntitlementUsageSnapshot({
-						db: input.env.APP_DB,
-						env: input.env,
-						usageUserId,
-						entitlement,
-						now,
-					}),
+	const [
+		snapshot,
+		computeOverage,
+		{ credits, story },
+		whereItWent,
+		creditSummary,
+		cronRunout,
+	] = await Promise.all([
+		input.includeLimits === false
+			? null
+			: readEntitlementUsageSnapshot({
+					db: input.env.APP_DB,
+					env: input.env,
+					usageUserId,
+					entitlement,
+					now,
+				}),
+		computeOverageRead,
+		Promise.all([
+			computeOverageRead.then((computeOverage) =>
+				loadAccountUsageCredits({
+					env: input.env,
+					stableUserId: usageUserId,
+					entitlement,
+					canBuyCredits,
+					hasPaidProSubscription,
+					computeOverage,
+					now,
+					billingHref,
+					...(wallet ? { wallet } : {}),
+				}),
+			),
+			readAccountActivity({
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				month: utcMonthKey(now),
+			}),
 			computeOverageRead,
-			Promise.all([
-				computeOverageRead.then((computeOverage) =>
-					loadAccountUsageCredits({
-						env: input.env,
-						stableUserId: usageUserId,
-						entitlement,
-						canBuyCredits,
-						hasPaidProSubscription,
-						computeOverage,
-						now,
-						billingHref,
-						...(wallet ? { wallet } : {}),
-					}),
-				),
-				readAccountActivity({
+		]).then(
+			async ([
+				{ credits, wallet: creditsWallet },
+				activity,
+				computeOverage,
+			]) => {
+				const story = await loadAccountUsageStory({
 					db: input.env.APP_DB,
 					stableUserId: usageUserId,
-					month: utcMonthKey(now),
-				}),
-				computeOverageRead,
-			]).then(
-				async ([
-					{ credits, wallet: creditsWallet },
-					activity,
+					plan: entitlement.plan,
+					creditWallet: entitlement.creditWallet,
+					canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
+					hasPaidProSubscription,
 					computeOverage,
-				]) => {
-					const story = await loadAccountUsageStory({
+					now,
+					activity,
+					...(creditsWallet ? { wallet: creditsWallet } : {}),
+				})
+				return { credits, story }
+			},
+		),
+		computeOverageRead.then((computeOverage) =>
+			input.includeAttribution === false
+				? undefined
+				: loadCreditAttributionBreakdown({
 						db: input.env.APP_DB,
 						stableUserId: usageUserId,
-						plan: entitlement.plan,
-						creditWallet: entitlement.creditWallet,
-						canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
-						hasPaidProSubscription,
+						username,
 						computeOverage,
 						now,
-						activity,
-						...(creditsWallet ? { wallet: creditsWallet } : {}),
-					})
-					return { credits, story }
-				},
-			),
-			computeOverageRead.then((computeOverage) =>
-				input.includeAttribution === false
-					? undefined
-					: loadCreditAttributionBreakdown({
-							db: input.env.APP_DB,
-							stableUserId: usageUserId,
-							username,
-							computeOverage,
-							now,
-						}),
-			),
-		])
-
+					}),
+		),
+		readUsageCreditSummary(input.env, usageUserId, utcMonthKey(now)).catch(
+			(error: unknown) => {
+				console.warn('usage-credit-summary-unavailable', error)
+				return null
+			},
+		),
+		cronRunoutAlert(input.env, usageUserId, now, 'usage'),
+	])
 	return {
 		ok: true,
+		...(cronRunout ? { cronRunout: true as const } : {}),
 		plan: entitlement.plan,
 		manualPlan,
 		stripePlan,
@@ -273,6 +288,8 @@ export async function loadAccountUsageData(input: {
 		computeOverage,
 		canBuyCredits,
 		...story,
+		...creditSummary,
+		monthlyRuns: story.activity.monthlyRuns,
 		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),

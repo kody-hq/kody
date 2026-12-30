@@ -94,6 +94,8 @@ const appTablesWithSeparateLifecycles = [
 	'system_email_graph_authority',
 	'system_email_send_keys',
 	'system_email_sends',
+	// Global launch timestamp, independent of accounts and transfers.
+	'tracked_usage_start',
 ]
 
 test('every migrated APP_DB table has an explicit data lifecycle classification', () => {

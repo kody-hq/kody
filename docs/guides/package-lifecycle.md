@@ -214,7 +214,7 @@ calls go: default `mock` for `kody dev`, `prod` for `execute` and `search`.
 | Schedules     | `kody dev job <name>`: runs the entry once without params; never schedules locally       |
 | Webhooks      | `kody dev webhook <name> --body fixture.json`: delivers the webhook envelope             |
 | Subscriptions | `kody dev emit <event> --body event.json`: `synthetic: true`; any declared event on mock |
-| Check         | `kody dev check`: local bundles, then the publish checks (`packageCheck`); `--offline`   |
+| Check         | `kody dev check`: local bundles, then the publish checks (`packageCheck`)                |
 
 ```bash
 cd ./my-package
@@ -224,6 +224,10 @@ npx @kodycodes/cli@latest dev job heartbeat
 npx @kodycodes/cli@latest dev webhook ping --body ./fixtures/ping.json
 npx @kodycodes/cli@latest dev emit user.deleted --body ./fixtures/user-deleted.json
 ```
+
+Use `kody dev check --offline` to skip server publish checks. With
+`--build local`, the publish builder may still need the npm registry to install
+dependencies, even if you already have `node_modules`.
 
 Mock first (scratch `packageStorage`, fake credentials), then `--target prod`
 for real capability calls. `--target prod` does not attach hosted

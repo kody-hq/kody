@@ -62,6 +62,7 @@ import {
 	isEmailSenderOneLiveConflict,
 	isWebhookOneLiveConflict,
 	listEnablementsForInstance,
+	listEnablementsForInstances,
 	listEnablementsForOrg,
 	narrowMigratedEmailCatchAll,
 	readCallerTrigger,
@@ -302,22 +303,36 @@ export async function listDeclaredTriggers(input: {
 			)
 		).flat(),
 	]
-	return await Promise.all(
-		declared.map(async (trigger) => ({
-			...trigger,
-			enablements: trigger.instanceId
-				? await listEnablementsForInstance({
-						db,
-						orgId,
-						triggerKind: trigger.kind,
-						instanceId: trigger.instanceId,
-						...(trigger.kind === 'subscription'
-							? { triggerName: trigger.name }
-							: {}),
-					})
-				: [],
-		})),
-	)
+	// One indexed read per kind. Subscription topics share the package instance.
+	const kinds = new Set(declared.map((trigger) => trigger.kind))
+	const rows = (
+		await Promise.all(
+			[...kinds].map((kind) => {
+				const instanceIds = declared.flatMap((trigger) =>
+					trigger.kind === kind && trigger.instanceId
+						? [trigger.instanceId]
+						: [],
+				)
+				return instanceIds.length
+					? listEnablementsForInstances({
+							db,
+							orgId,
+							triggerKind: kind,
+							instanceIds,
+						})
+					: []
+			}),
+		)
+	).flat()
+	return declared.map((trigger) => ({
+		...trigger,
+		enablements: rows.filter(
+			(row) =>
+				row.triggerKind === trigger.kind &&
+				row.instanceId === trigger.instanceId &&
+				(trigger.kind !== 'subscription' || row.triggerName === trigger.name),
+		),
+	}))
 }
 
 export type NewTriggerEnablementPlan = {

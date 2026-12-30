@@ -1,3 +1,6 @@
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import {
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileSiteRoleNeed,
@@ -10,6 +13,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#worker/secrets/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	listUsableCredentials,
 	listOrgPackageBoundCredentials,
 	listOrgReachableCredentials,
 	liveUsableCredentials,
@@ -24,6 +28,7 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
 	ownManifestCredentialNeeds,
+	savedCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
 import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/manifest.ts'
@@ -289,7 +294,9 @@ export async function computePackageCapabilitySet(input: {
 					sourceId: input.sourceId,
 				}))
 
+	const appMappings = new Map<string, Array<UsableCredential>>()
 	await appendPackageCapabilityEntries({
+		appMappings,
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		packageId: input.packageId,
@@ -302,6 +309,10 @@ export async function computePackageCapabilitySet(input: {
 		loadReachableCredentials,
 		loadUserSecrets,
 
+		app:
+			hasApp && !input.transferProjection
+				? { publisher: input.actorPersonId }
+				: undefined,
 		needs: rootNeeds,
 		loadedManifest: rootManifest,
 		...(appReachable ? { storageFiles: appReachable.reachableFiles } : {}),
@@ -354,6 +365,7 @@ export async function computePackageCapabilitySet(input: {
 		// root -> dependency kodyId.
 		const via = [input.packageKodyId, dependency.kodyId]
 		await appendPackageCapabilityEntries({
+			appMappings,
 			env: input.env,
 			ownerUserId: input.ownerUserId,
 			packageId,
@@ -887,6 +899,8 @@ async function appendPackageCapabilityEntries(input: {
 	storageFiles?: Record<string, string>
 	wholePackageStorage?: boolean
 	loadSecrets?: typeof listSecrets
+	app?: { publisher?: PersonId | null }
+	appMappings: Map<string, Array<UsableCredential>>
 	loadMappings?: typeof loadAllCredentialMappingsForPackage
 }): Promise<void> {
 	const [loaded, storageAccess] = await Promise.all([
@@ -1008,6 +1022,33 @@ async function appendPackageCapabilityEntries(input: {
 			packageId: input.packageId,
 		}),
 	])
+	const publisher =
+		input.app && mappings.length
+			? (input.app.publisher ??
+				(await input.env.APP_DB.prepare(
+					'SELECT published_by_person_id FROM package_app_authority WHERE owner_id=? AND package_id=? AND publisher_unknown=0',
+				)
+					.bind(input.ownerUserId, input.packageId)
+					.first<PersonId>('published_by_person_id')))
+			: null
+	const binding = publisher
+		? await loadOrgBindingForOrg(input.env.APP_DB, publisher, input.ownerUserId)
+		: null
+	// A mapping the publisher cannot use can fall through to automatic selection.
+	const publisherCredentials =
+		publisher && binding
+			? liveUsableCredentials(
+					await listUsableCredentials({
+						env: input.env,
+						request: deriveRequestContext({
+							user: { userId: publisher },
+							orgBinding: binding,
+							source: { kind: 'package-app' },
+						}),
+						packageId: input.packageId,
+					}),
+				)
+			: null
 	const mappedIdsByNeed = new Map<string, Array<string>>()
 	for (const row of mappings) {
 		let ids = mappedIdsByNeed.get(row.needKey)
@@ -1047,14 +1088,55 @@ async function appendPackageCapabilityEntries(input: {
 				...(index.providerlessPackageKeys.get(need.key) ?? []),
 			]),
 		)
-		const fromResolution = resolution.autoPick
-			? [resolution.autoPick]
-			: resolution.candidates
-		if (mapped.length === 0 && fromResolution.length === 0) {
+		// Only the app's applicable explicit mapping can replace automatic reach.
+		// Keep the full candidate set when a mapping is stale or cannot be verified.
+		const [savedNeed] = savedCredentialNeeds([need])
+		let reach = [
+			...mapped,
+			...(resolution.autoPick ? [resolution.autoPick] : resolution.candidates),
+		]
+		// Dependencies read the app entry's mappings. Reuse only an explicit
+		// decision for the same declared need, leaving unrelated access intact.
+		const mappingKey = JSON.stringify([
+			need.key,
+			need.provider,
+			need.kind,
+			need.supplier,
+			forVisitors,
+		])
+		if (!input.app && savedNeed) {
+			reach = input.appMappings.get(mappingKey) ?? reach
+		}
+		if (publisherCredentials && savedNeed) {
+			const mine = mappings.find(
+				(row) =>
+					row.needKey === need.key &&
+					row.target.target === 'mine' &&
+					row.target.personId === publisher,
+			)
+			const org = mappings.find(
+				(row) => row.needKey === need.key && row.target.target === 'org',
+			)
+			const stored = resolveDeclaredCredentialNeed(
+				savedNeed,
+				publisherCredentials,
+				{
+					mine: mine?.credentialIds,
+					org: org?.credentialIds,
+					grandfatheredJson: org?.grandfatheredJson,
+				},
+				true,
+			).mapping
+			if (stored && stored.status !== 'unusable') {
+				reach = stored.status === 'ready' ? stored.credentials : []
+				input.appMappings.set(mappingKey, reach)
+			}
+		}
+		if (reach.length === 0) {
 			input.declarations.unboundNeeds.push(declaration)
 			continue
 		}
-		for (const candidate of [...mapped, ...fromResolution]) {
+		for (const candidate of reach) {
 			if (forVisitors) {
 				const visitorKey = `${need.key}\0${candidate.id}`
 				if (seenVisitorEntries.has(visitorKey)) continue

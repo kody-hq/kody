@@ -128,6 +128,7 @@ export async function planCredentialProposalApproval(input: {
 	proposal: ParsedCredentialProposal
 	resolved: ReadonlyArray<ResolvedMappingChange>
 	now?: Date
+	approvedAt?: string
 }): Promise<D1PreparedStatement | null> {
 	const { scope } = input
 	const db = scope.env.APP_DB
@@ -164,7 +165,7 @@ export async function planCredentialProposalApproval(input: {
 		)
 		.bind(
 			JSON.stringify(picks),
-			(input.now ?? new Date()).toISOString(),
+			input.approvedAt ?? (input.now ?? new Date()).toISOString(),
 			input.proposalId,
 		)
 }
@@ -274,6 +275,22 @@ function mapRecordedProposal(
 const recordedProposalColumns = `id, org_id, package_id, person_user_id,
 	agent_credential_kind, agent_credential_id, proposal_json, approved_at,
 	created_at`
+
+export async function listRecordedCredentialProposals(input: {
+	db: D1Database
+	ids: Array<string>
+	orgId: string
+	personId: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT ${recordedProposalColumns} FROM credential_mapping_proposals
+			 WHERE org_id = ? AND person_user_id = ? AND id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(input.orgId, input.personId, JSON.stringify(input.ids))
+		.all<Record<string, unknown>>()
+	return results.flatMap((row) => mapRecordedProposal(row) ?? [])
+}
 
 /** One recorded proposal made for `personId` in `orgId`. */
 export async function getRecordedCredentialProposal(input: {

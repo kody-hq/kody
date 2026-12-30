@@ -1,3 +1,4 @@
+import type { UsagePaymentControls } from './usage-refill.ts'
 import type {
 	SessionAnalyticsSettingsView,
 	SessionAnalyticsState,
@@ -826,6 +827,7 @@ export type AdminUsageMetric =
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
 	| 'durable_object_rows_written'
+	| 'durable_object_platform_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'
@@ -956,6 +958,7 @@ export type AdminInsightsUsageMonth = {
 	month: string
 	/** Sampled estimate at list price before the usage credit multiplier. */
 	estimatedWriteCostUsd: number
+	estimatedPlatformWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
@@ -3255,6 +3258,14 @@ type AccountJobsAlarm = {
 }
 
 export type AccountJobsLoaderData = {
+	hourlyJobIds?: Array<string>
+	idleJobs?: Array<{
+		canManage: boolean
+		id: string
+		name: string
+		warnedAt: string
+		pausedAt: string | null
+	}>
 	ok: true
 	username: string
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
@@ -3837,6 +3848,7 @@ export type GiftTrialCheckout = {
 
 export type AccountBillingLoaderData = {
 	ok: true
+	switchAvailability?: 'eligible' | 'pending' | null
 	configured: boolean
 	manualPlan: AdminPlanName
 	stripePlan: AdminPlanName | null
@@ -3933,6 +3945,7 @@ export type OrgCreditsBudgets = {
 }
 
 export type OrgCreditsLoaderData = {
+	usageControls?: UsagePaymentControls
 	ok: true
 	org: { slug: string; displayName: string | null; personal: boolean }
 	/** `billing` sees balance and ledger; `member` sees only their budget. */
@@ -3994,13 +4007,13 @@ export type AccountUsageStoryData = {
  */
 
 /**
- * Credits section of `/account/usage`. Without a wallet (Free, retired
- * Standard/Pro, gift/referral overlays, manual grants) it is only the
- * switch-to-Pro prompt: no balance, no purchase UI.
+ * Free organizations can hold prepaid credit without a Pro wallet.
  */
 export type AccountUsageCredits =
 	| {
 			eligible: false
+			/** Prepaid and other credit, separate from the monthly allowance. */
+			balanceMicroUsd?: number
 			/** Checkout for the purchasable Pro is configured. */
 			canSwitchToPro: boolean
 			billingHref: string
@@ -4191,7 +4204,15 @@ export type AccountUsageComputeOverage = {
 	creditsCostMicroUsd: number
 }
 
+export type CreditBalances = {
+	allowanceCents: number
+	remainingCents: number
+	prepaidMicroUsd: number
+}
+
 export type AccountUsageLoaderData = AccountUsageStoryData & {
+	cronRunout?: true
+	allowanceAlert?: { percent: number; allowanceCents: number; cap?: true }
 	ok: true
 	plan: AdminPlanName
 	manualPlan: AdminPlanName
@@ -4211,6 +4232,10 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	whereItWent?: CreditAttributionBreakdown
 	/** Null for operator plans, which have no credits story. */
 	credits: AccountUsageCredits | null
+	/** Present when usage billing can report the current included balance. */
+	creditBalances?: CreditBalances
+	/** Run records created for this organization in the current UTC month. */
+	monthlyRuns?: number
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
 	notice?: string
 	error?: string

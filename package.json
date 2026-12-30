@@ -109,6 +109,7 @@
     "test:workers:registry": "node tools/run-workers-tests.ts --registry",
     "test:push": "node tools/run-test-push.ts",
     "install:check": "node tools/check-installed-lockfile.ts",
+    "ship:check": "node tools/ci/ship-check.ts",
     "ship:metrics": "node tools/ci/ship-metrics.ts",
     "ship:status": "node tools/ci/ship.ts",
     "ci:provider": "node tools/ci/check-provider.ts",

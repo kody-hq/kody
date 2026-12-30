@@ -14,46 +14,30 @@ const row = {
 
 const approval = ['--execute', '--confirm=migrate-paid-to-free']
 
-test('a blocker on a later page prevents all execution requests', async () => {
+test('rejects even the former full approval flags before any requests', async () => {
+	const read = vi.fn()
+	await expect(migrate(approval, read)).rejects.toThrow('Only the dry run')
+	expect(read).not.toHaveBeenCalled()
+})
+
+test('reports blockers from later pages and only requests previews', async () => {
 	const read = vi
 		.fn()
-		.mockResolvedValueOnce({
-			execute: false,
-			rows: [{ ...row, subscription: 'first' }],
-			next: 'cursor',
-		})
+		.mockResolvedValueOnce({ execute: false, rows: [row], next: 'cursor' })
 		.mockResolvedValueOnce({
 			execute: false,
 			rows: [{ ...row, subscription: 'second', blocker: 'unlinked' }],
 			next: null,
 		})
-	await expect(migrate(approval, read)).rejects.toThrow('subscription blockers')
-	expect(read.mock.calls.map(([input]) => input)).toEqual([
-		{ phase: 'subscriptions', execute: false },
-		{ phase: 'subscriptions', after: 'cursor', execute: false },
+		.mockResolvedValueOnce({ execute: false, rows: [], next: null })
+	expect((await migrate([], read)).blockers).toEqual([
+		{ subscription: 'second', reason: 'unlinked' },
 	])
-})
-
-test('a clean preflight restarts subscriptions and counts only execution results', async () => {
-	const subscription = {
-		...row,
-		subscription: 'first',
-		subscriptionRefundCents: 450,
-	}
-	const read = vi
-		.fn()
-		.mockResolvedValueOnce({ execute: false, rows: [subscription], next: null })
-		.mockResolvedValueOnce({ execute: true, rows: [subscription], next: null })
-		.mockResolvedValueOnce({ execute: true, rows: [], next: null })
-	expect(await migrate(approval, read)).toMatchObject({
-		execute: true,
-		totals: { subscriptions: 1, subscriptionRefundCents: 450 },
-	})
-	expect(read.mock.calls.map(([input]) => input)).toEqual([
-		{ phase: 'subscriptions', execute: false },
-		{ phase: 'subscriptions', execute: true, confirm: 'migrate-paid-to-free' },
-		{ phase: 'wallets', execute: true, confirm: 'migrate-paid-to-free' },
-	])
+	expect(
+		read.mock.calls.every(
+			([input]) => input.execute === false && !input.confirm,
+		),
+	).toBe(true)
 })
 
 test('joins subscription and wallet pages and includes paid non-subscribers', async () => {

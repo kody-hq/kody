@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { UsageCreditBalances } from './usage-credit-balances.tsx'
 import {
 	loadUsageAttribution,
 	loadUsageLimits,
@@ -7,6 +8,7 @@ import {
 	whereItWentSectionId,
 	orgBillingPath,
 	orgUsageCreditsPath,
+	orgCreditsPath,
 } from '#universal/org-pages.ts'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
@@ -379,17 +381,22 @@ export function AccountUsagePage({
 }) {
 	const usage = payload
 	const billingPath = orgBillingPath(orgSlug)
-	const accountCreditsPath = orgUsageCreditsPath(orgSlug)
+	const usageBilling = usage?.plan === 'free' && usage.stripePlan === null
+	const accountCreditsPath = usageBilling
+		? orgCreditsPath(orgSlug)
+		: orgUsageCreditsPath(orgSlug)
 
 	const { actorKey } = useMatchedPageScope()
-	const warningAction = usage
-		? creditsActionForWallet(
-				usage.computeOverage.creditWallet,
-				usage.plan,
-				usage.canBuyCredits,
-				accountCreditsPath,
-			)
-		: null
+	const warningAction = usageBilling
+		? { label: 'Add credits' as const, href: accountCreditsPath }
+		: usage
+			? creditsActionForWallet(
+					usage.computeOverage.creditWallet,
+					usage.plan,
+					usage.canBuyCredits,
+					accountCreditsPath,
+				)
+			: null
 
 	const itemId = new URL(currentHref, 'https://kody.local').searchParams.get(
 		'usageItem',
@@ -451,7 +458,11 @@ export function AccountUsagePage({
 								}}
 							>
 								<TextLink href={billingPath}>Manage billing</TextLink>
-								{usage.computeOverage.creditWallet !== 'none' ? (
+								{usageBilling ? (
+									<TextLink href={accountCreditsPath}>
+										Buy prepaid credits
+									</TextLink>
+								) : usage.computeOverage.creditWallet !== 'none' ? (
 									<TextLink href={accountCreditsPath}>Manage credits</TextLink>
 								) : null}
 							</span>
@@ -488,12 +499,29 @@ export function AccountUsagePage({
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
-						{renderActivityStrip(usage.activity, {
-							note:
-								usage.plan === 'free'
-									? 'Free is limited by daily and weekly execute caps, listed under Daily rates.'
-									: undefined,
-						})}
+						{usage.cronRunout ? (
+							<p role="alert" css={descriptionCss}>
+								At their current rate, scheduled jobs could use your remaining
+								credits within 24 hours. Review Jobs or add credits.
+							</p>
+						) : null}
+						{usage.allowanceAlert ? (
+							<p data-app-price role="status" css={descriptionCss}>
+								{usage.allowanceAlert.cap
+									? `You’ve reached ${usage.allowanceAlert.percent}% of the $${(usage.allowanceAlert.allowanceCents / 100).toLocaleString('en-US')} monthly usage cap. New runs pause at 100% until the next UTC month.`
+									: usage.allowanceAlert.percent === 100
+										? `You’ve used 100% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. New runs require prepaid credits.`
+										: `You’ve used at least ${usage.allowanceAlert.percent}% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. Further runs use prepaid credits after the allowance runs out.`}
+							</p>
+						) : null}
+						{usageBilling ? (
+							<UsageCreditBalances
+								balances={usage.creditBalances}
+								monthlyRuns={usage.monthlyRuns}
+								prepaidMicroUsd={usage.credits?.balanceMicroUsd ?? 0}
+							/>
+						) : null}
+						{renderActivityStrip(usage.activity)}
 					</AccountManagementPanel>
 					{renderCreditsAlarm(usage.creditsAlarm, { showAction: true })}
 					{renderIncludedComputePanel({
@@ -528,6 +556,7 @@ export function AccountUsagePage({
 							key={orgSlug}
 							orgSlug={orgSlug}
 							credits={usage.credits}
+							usageBilling={usageBilling}
 							newSubscription={usage.stripePlan === null}
 							giftTrialCheckout={usage.giftTrialCheckout}
 							notice={usage.notice}

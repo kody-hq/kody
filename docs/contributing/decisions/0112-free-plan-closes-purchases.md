@@ -1,81 +1,71 @@
-# 0112: One Free plan, with new purchases closed
+# 0112: Usage billing with new subscriptions closed
 
 - **Status:** accepted
-- **Date:** 2026-12-28
-- **Amends:** [0065](./0065-org-seats-and-prepaid-credits.md): seats and prepaid
-  credits are no longer sold, and the two free orgs per user limit is gone
+- **Date:** 2026-12-28, amended 2026-12-29
+- **Amends:** [0065](./0065-org-seats-and-prepaid-credits.md). New subscriptions
+  and paid seats are closed. The two free organizations per user limit is gone.
 
 ## Context
 
-Kody is moving to one Free plan with no seat pricing, unlimited organizations
-and unlimited members. Existing paid subscriptions and credit wallets still
-exist until a separate migration cancels and refunds them.
+Existing subscribers can keep their current plans. An owner can choose to end an
+individual subscription and convert its unused paid value to prepaid credits.
 
 ## Decision
 
-Free carries the limits Pro had, and the monthly safety caps
-([0110](./0110-monthly-safety-caps.md)) are the stop. Every other plan table is
-floored at Free, so no org resolves below it while paid rows remain.
+The purchase closure in `billing/paid-purchases.ts` covers new subscription
+checkout, plan moves and paid seat increases. Webhooks, the billing portal,
+cancellation and seat decreases stay open for existing subscriptions. The free
+organization limit and the comped seat cap no longer bind.
 
-`billing/paid-purchases.ts` closes everything that starts a new charge: plan
-checkout, plan moves, credit top-ups, auto-refill charges and added seats. The
-Stripe client refuses those calls as a last line of defense under every entry
-point. Webhooks, the billing portal, cancellation, refunds and seat decreases
-stay open so existing subscriptions can be managed and migrated.
-
-The free org limit and the comped seat cap no longer bind.
-
-Public pricing copy (page metadata, share image, discovery listing, FAQ limits
-and the mobile pricing route) stays on the paid wording behind
-`freePricingCopyReleased` in `universal/free-plan.ts`. Turn it on with, or right
-after, the migration, so nothing public says Free while a subscriber is still
-charged.
+The planned prepaid exception covers wallet top-ups and customer-enabled
+auto-refill. Both stay closed until the purchase controls ship. Refill starts
+off. Customers can adjust its $25 threshold, $500 target and $2,500 UTC monthly
+refill maximum. Existing balances and pending grants are honored when new signup
+bonuses end.
 
 ## Consequences
 
-- The paid plan names, Stripe columns and credit ledger stay in the schema until
-  the migration has run; removing them is a later cleanup.
-- Tests of the retained Stripe flows reopen purchases through the shared test
-  setup. Production has no way to reopen them.
+Keep paid plan names, Stripe columns and the credit ledger for existing
+subscribers and their wallet balances. Show usage alerts at 50%, 75% and 100% in
+the product. This change sends no customer email.
 
-## Operator procedure
+## Owner-confirmed conversion
 
-After deployment, an authenticated site admin with the repo CLI built can run
+Grandfathered subscriptions have unlimited members and continue until the owner
+opts in. For both monthly and annual invoices, prorate the actual amount paid
+over the service period and credit each unused dollar as $1 in the existing
+wallet. Preserve balances and refill preferences.
+
+Under current pricing, organization creation determines the allowance.
+Organizations created before launch receive \$15 in credits each UTC month as an
+early adopter thank you, even when their owners switch later. Organizations
+created from launch onward get \$10 each UTC month. Unused monthly credits
+expire.
+
+Spending uses a single rate of five times tracked cost, including attributable
+Durable Object writes. Usage draws on the monthly allowance and then prepaid
+credits. It stops at exhaustion or the \$2,500 monthly usage cap. Usage paid
+with manually added credits counts toward that cap. Higher caps require an
+Enterprise conversation. The spending rate applies only to usage.
+
+An organization owner can preview a switch from an active subscription to usage
+billing. The preview fixes the unused paid value for up to five minutes and
+expires before renewal. Confirmation rechecks ownership, eligibility and the
+billing source. The provider cancellation carries a receipt that lets a retry or
+signed webhook complete the conversion. One database transaction clears the
+subscription projection, adds the quoted amount to the existing wallet and marks
+the receipt complete.
+
+## Operator preview
+
+An authenticated site admin with the repo CLI built can run
 `pnpm exec node tools/free-plan-migration.ts` for a **dry run**. The private
-JSON report groups by Stripe customer (org when unlinked), includes subscription
-and paid-credit refunds in cents, and shows house balances and wallet totals in
-micro-USD. Do not paste the report into issue trackers or public logs.
-`adminFreePlanMigration` audits each page, including dry runs. Neither a preview
-nor deploying the tool changes Stripe, plans or wallets.
+report groups by Stripe customer (org when unlinked), includes hypothetical
+subscription and paid-credit refunds in cents, and shows house balances and
+wallet totals in micro-USD. Keep the report out of issue trackers and public
+logs.
 
-1. Verify purchase closure, cap enforcement and crossings in production. Check
-   Stripe notification settings separately. The tool sends no customer mail.
-2. Review the full preview, including wallets without subscriptions. Require an
-   empty `blockers` list. Reconcile past-due and price-only subscriptions,
-   discrepancies and in-flight payments first. Do not execute without separate
-   approval for cancellations, refunds and wallet changes.
-3. Only after approval, pass **both** `--execute` and
-   `--confirm=migrate-paid-to-free` to the same command. Run one operator at a
-   time. Each page is independent, not a fleet transaction. Stop on any error.
-   Reconcile pending Stripe operations before restarting from the beginning.
-4. Repeat the preview. Check for no blockers, remaining subscriptions, refunds
-   or balances, and confirm plan sync before releasing pricing copy. Accounts
-   are retained.
-
-The subscription pass walks Stripe in stable order including canceled rows for
-pagination. It selects active and trialing subscriptions with Kody metadata.
-Trials and zero-paid latest invoices (including fully discounted lifetime
-promos) get no credit note. The prorated note is bounded by the latest amount
-paid and previous credits. A note is marked before cancellation, so a retry can
-complete the cancellation without issuing a second refund.
-
-The wallet pass replays the entire ledger in order. Spend house grants first,
-then oldest paid funds. A later grant never replenishes spent paid funds. Only
-verified Stripe payments (top-ups and charged automatic refills) can be
-refunded. Refund whole cents per payment, clear sub-cent residue, grants and
-negative balances without charging anyone. A conditional D1 batch records refund
-reservations and clears each wallet before contacting Stripe. On restart the
-reservation and Stripe metadata identify outstanding refunds even after Stripe
-idempotency keys expire. Failed or canceled refund attempts allow a new attempt
-with the same reservation. Pending refunds require reconciliation. No new ledger
-table is needed.
+`adminFreePlanMigration` audits each page of the preview. Both the admin
+capability and the CLI reject execution requests. Existing subscriptions and
+wallets stay intact. The preview and owner switch share the same paid-value
+calculation and read-only credit note preview.

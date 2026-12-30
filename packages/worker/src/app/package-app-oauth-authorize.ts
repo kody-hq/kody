@@ -1,3 +1,5 @@
+import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { providerDefaults } from '#worker/credentials/credential-preferences.ts'
 import { selectPackageApp } from '#worker/package-registry/manifest.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -162,20 +164,13 @@ export function readAuthorizeQuery(url: URL): AuthorizeQuery {
 
 async function shouldSkipConsent(input: {
 	env: Env
-	personId: string
-	orgUsername: string
-	kodyId: string
+	grant: Awaited<ReturnType<typeof findLivePackageAppOauthGrant>>
 	ownerId: string
 	appId: string
 	viewer: Parameters<typeof viewerCanExecutePackageApp>[0]['viewer']
 	scopes: ReadonlyArray<PackageAppOauthScope>
 }): Promise<boolean> {
-	const grant = await findLivePackageAppOauthGrant({
-		db: input.env.APP_DB,
-		personId: input.personId,
-		orgUsername: input.orgUsername,
-		kodyId: input.kodyId,
-	})
+	const { grant } = input
 	if (grant && grantCoversScopes(grant, input.scopes)) return true
 	if (
 		input.scopes.includes('email') ||
@@ -655,10 +650,10 @@ async function loadExecutorNeedConsentData(input: {
 		visitor: input.user.request,
 		appOrgId: input.appOrgId,
 	})
-	const picks = await listAppVisitorCredentialPicks({
-		env: input.env,
-		requests,
-	})
+	const [defaults, picks] = await Promise.all([
+		providerDefaults(input.env.APP_DB, requests.team ?? requests.personal),
+		listAppVisitorCredentialPicks({ env: input.env, requests }),
+	])
 	const usable = picks.map(({ credential }) => credential)
 	const teamById = new Map(
 		picks.map(({ credential, teamSlug }) => [credential.id, teamSlug]),
@@ -745,7 +740,18 @@ async function loadExecutorNeedConsentData(input: {
 			// client this visitor intends to grant. Keep a valid prior choice.
 			const ambiguousAccount =
 				ranked.length > 1 && ranked.some(({ kind }) => kind === 'oauth')
-			const recommended = current ?? (ambiguousAccount ? null : ranked[0])
+			const preferredId =
+				need.key === need.provider && !mappedIds.has(need.key)
+					? defaults.find((item) => item.provider === need.provider)
+							?.credentialId
+					: undefined
+			const recommended =
+				current ??
+				(preferredId
+					? ranked.find((item) => item.id === preferredId)
+					: ambiguousAccount
+						? null
+						: ranked[0])
 			const createUrl = await buildNeedCreateUrl({
 				db: input.env.APP_DB,
 				baseUrl,
@@ -839,14 +845,17 @@ function logDeviceDecision(input: {
 export async function handlePackageAppOauthAuthorizeRequest(
 	request: Request,
 	env: Env,
-	options: { allowConsentSkip?: boolean } = {},
+	options: { allowConsentSkip?: boolean; form?: FormData } = {},
 ): Promise<Response | { consent: PackageAppOauthConsentLoaderData }> {
 	const url = new URL(request.url)
 	if (url.pathname !== packageAppOauthPaths.authorize) {
 		return new Response('Not found.', { status: 404 })
 	}
 
-	const form = request.method === 'POST' ? await request.formData() : null
+	const form =
+		request.method === 'POST'
+			? (options.form ?? (await request.formData()))
+			: null
 	const deviceUserCode =
 		(form
 			? String(form.get('device_user_code') ?? '')
@@ -1144,11 +1153,19 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		return new Response('Method not allowed.', { status: 405 })
 	}
 
+	const grant = await runD1WithRetry(
+		() =>
+			findLivePackageAppOauthGrant({
+				db: env.APP_DB,
+				personId: user.mcpUser.userId,
+				orgUsername: validated.client.username,
+				kodyId: validated.client.kodyId,
+			}),
+		{ maxAttempts: 2, jitter: true },
+	)
 	const skip = await shouldSkipConsent({
 		env,
-		personId: user.mcpUser.userId,
-		orgUsername: validated.client.username,
-		kodyId: validated.client.kodyId,
+		grant,
 		ownerId: validated.org.userId,
 		appId: validated.savedPackage.id,
 		viewer: user.mcpUser,
@@ -1197,12 +1214,6 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				scope: validated.scopes.join(' '),
 			}
 	if (validated.state && !deviceRow) hiddenFields.state = validated.state
-	const grant = await findLivePackageAppOauthGrant({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-		orgUsername: validated.client.username,
-		kodyId: validated.client.kodyId,
-	})
 	const alreadyAllowed = new Set(grant?.scopes ?? [])
 	const requiredScopes: Array<PackageAppOauthScope> = [
 		'profile',

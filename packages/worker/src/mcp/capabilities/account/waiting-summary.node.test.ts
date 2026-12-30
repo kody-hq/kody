@@ -161,10 +161,10 @@ test('waitingSummary requires auth and stays self-scoped', async () => {
 })
 
 test.each([
-	{ slug: 'personal', path: '/account/usage#credits' },
-	{ slug: 'example-team', path: '/@example-team/-/usage#credits' },
+	{ slug: 'personal', path: '/account/usage' },
+	{ slug: 'example-team', path: '/@example-team/-/usage' },
 ])(
-	'waitingSummary links the $slug monthly cap to its credits',
+	'waitingSummary links the $slug monthly cap to its usage',
 	async ({ slug, path }) => {
 		using sqlite = new DatabaseSync(':memory:')
 		applyAllMigrations(

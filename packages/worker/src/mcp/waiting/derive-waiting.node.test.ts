@@ -503,7 +503,8 @@ test.each([
 				expect.objectContaining({
 					title,
 					why: expect.stringContaining('Package apps are paused'),
-					href: '/@example-team/-/usage#credits',
+					doLabel: 'Review usage',
+					href: '/@example-team/-/usage',
 				}),
 			])
 		} else {
