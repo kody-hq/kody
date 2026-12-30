@@ -194,12 +194,12 @@ export async function buildMcpUserContextFromGrantProps(
 }
 
 /**
- * {@link buildMcpUserContextFromGrantProps} plus the grant's org binding, read
- * in one D1 batch. A batch is a single transaction, so the user row every auth
- * gate checks and the membership row that decides the org role come from the
- * same snapshot: the overlap can never surface a membership that is older than
- * the identity it is paired with. `orgBinding` is null when the person is not
- * bound to the grant's org (or has no live personal-org membership).
+ * {@link buildMcpUserContextFromGrantProps} plus the grant's org binding, all
+ * read in one D1 batch. A batch is a single transaction, so the user row every
+ * auth gate checks, the roles, and the membership row that decides the org role
+ * come from the same snapshot: the overlap can never surface a membership that
+ * is older than the identity it is paired with. `orgBinding` is null when the
+ * grant names no org or the person is not bound to it.
  */
 export async function buildMcpUserContextWithOrgBindingFromGrantProps(
 	env: Env,
@@ -224,16 +224,18 @@ async function readMcpUserContextWithOrgBinding(
 			personId: userId,
 			grantProps,
 		})
-		const [userResult, ...bindingResults] = await env.APP_DB.batch([
-			grantUserStatement(env, userId),
-			...plan.statements,
-		])
+		const [userResult, rolesResult, ...bindingResults] = await env.APP_DB.batch(
+			[
+				grantUserStatement(env, userId),
+				userRolesAndPermissionsByStableIdStatement(env.APP_DB, userId),
+				...plan.statements,
+			],
+		)
 		const row = (userResult?.results[0] ?? null) as GrantUserRow | null
 		if (!row) return { reason: 'user_missing_or_deleted' }
 		if (row.deleting_at) return { reason: 'user_deleting' }
-		const { roles, permissions } = await getUserRolesAndPermissions(
-			env.APP_DB,
-			row.id,
+		const { roles, permissions } = parseUserRolesAndPermissionRows(
+			(rolesResult?.results ?? []) as Array<PermissionRow>,
 		)
 		const context = contextFromGrantUserRowAndRoles({
 			grantProps,

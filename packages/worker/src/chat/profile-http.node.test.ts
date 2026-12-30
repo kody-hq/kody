@@ -86,6 +86,9 @@ test('a room-scoped token batches its identity and membership and still checks g
 	expect(snapshot).toHaveBeenCalledWith([
 		expect.objectContaining({ query: expect.stringContaining('FROM users') }),
 		expect.objectContaining({
+			query: expect.stringContaining('FROM user_roles'),
+		}),
+		expect.objectContaining({
 			query: expect.stringContaining('FROM org_memberships'),
 		}),
 		expect.objectContaining({ query: expect.stringContaining('EXISTS (') }),
