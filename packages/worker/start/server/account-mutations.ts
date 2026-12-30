@@ -395,6 +395,25 @@ export const deleteAccountMemory = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const keepJobsRunning = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z.string().min(1),
+			packageId: z.string().min(1),
+			warnedAt: z.string().min(1),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [{ withWebsiteMutation }, { keepPackageJobs }] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('#worker/jobs/idle-job-controls.ts'),
+		])
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug } },
+			async ({ env, user }) => keepPackageJobs(env.APP_DB, user.request, data),
+		)
+	})
+
 export const setJobKillSwitch = createServerFn({ method: 'POST' })
 	.validator(
 		resourceInput

@@ -3,8 +3,11 @@ import {
 	forAudienceHref,
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
-import { freePricingCopyReleased } from './free-plan.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
+import {
+	monthlyFreeAllowance,
+	earlyAdopterMonthlyAllowance,
+} from '#universal/public-pricing-copy.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
 const homeOgImageSubtitle =
@@ -208,23 +211,13 @@ export const publicOgPages = {
 			'Fork the Kody app starter with TanStack Router, Query and Form, then publish it as a hosted package app.',
 		path: '/with/tanstack',
 	},
-	pricing: freePricingCopyReleased
-		? {
-				imageTitle: 'Kody is free',
-				imageSubtitle: 'One Free plan. The whole factory, no seats to buy.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Kody is free: one plan with the whole factory, unlimited organizations and members, and monthly safety caps.',
-				path: '/pricing',
-			}
-		: {
-				imageTitle: 'Simple Kody pricing',
-				imageSubtitle: 'Every plan is the whole factory. You pay for volume.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Every plan is the whole factory. You pay for volume. Paid plans raise the caps.',
-				path: '/pricing',
-			},
+	pricing: {
+		imageTitle: `Free up to ${monthlyFreeAllowance} a month for new accounts`,
+		imageSubtitle: `${earlyAdopterMonthlyAllowance} a month for organizations that existed at launch. No seat fees.`,
+		ogTitle: 'Pricing | Kody',
+		ogDescription: `Free up to ${monthlyFreeAllowance} a month for new accounts. Organizations that existed at launch get ${earlyAdopterMonthlyAllowance} in credits each UTC month. No rollover. Then use prepaid credits.`,
+		path: '/pricing',
+	},
 	faq: {
 		imageTitle: 'FAQ',
 		imageSubtitle:

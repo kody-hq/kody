@@ -471,6 +471,13 @@ input[type='checkbox'] {
 	border-bottom: 1px solid var(--color-border);
 }
 
+/* A late font swap moves the centered pricing headline, signup button and
+ * shared navigation. Keep the local font stack while pricing is mounted. */
+:root:has([data-pricing-page]) {
+	--font-display: 'Bricolage Grotesque Fallback', system-ui, sans-serif;
+	--font-body: 'Wix Madefor Text Fallback', system-ui, sans-serif;
+}
+
 /* The account/admin shell owns its whole box (the prototype's `.account`
    padding: the shared page gutter inline, so its content lines up with the
    header's 72rem content box, plus the vertical rhythm). `<main>`'s generic
