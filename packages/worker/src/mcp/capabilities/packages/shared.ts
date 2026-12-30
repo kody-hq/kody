@@ -335,9 +335,18 @@ const packageCredentialNeedSchema = z.object({
 			'The credential name used when no call map entry is given. For a mapping of several credentials, the first one.',
 		),
 	source: z
-		.enum(['mine', 'org', 'auto', 'visitor'])
+		.enum([
+			'mine',
+			'org',
+			'auto',
+			'visitor',
+			'previous',
+			'packageKey',
+			'providerDefault',
+			'declined',
+		])
 		.describe(
-			'Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead.',
+			'Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), previous (the earlier automatic choice), packageKey (a matching package key), providerDefault (your personal provider choice), declined (approval declined), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead.',
 		),
 	yourOptions: z
 		.array(

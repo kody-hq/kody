@@ -908,6 +908,16 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// default they last edited survives with the editor anonymized.
 	{
 		kind: 'user_columns',
+		table: 'credential_provider_defaults',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
+		table: 'package_credential_picks',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
 		table: 'credential_mappings',
 		columns: ['person_user_id'],
 	},

@@ -115,6 +115,10 @@ export type StoredCredentialMapping = {
 }
 
 export type CredentialMappingSource =
+	| 'previous'
+	| 'providerDefault'
+	| 'declined'
+	| 'packageKey'
 	| 'call'
 	| 'trigger'
 	| 'mine'
