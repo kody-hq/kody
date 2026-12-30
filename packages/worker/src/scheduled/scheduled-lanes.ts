@@ -1,3 +1,4 @@
+import { reviewUnusedJobs } from '#worker/jobs/unused-jobs.ts'
 import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
@@ -345,6 +346,12 @@ export async function runScheduledLane(input: {
 			} catch (error) {
 				console.warn('credit-debits-lane-failed', error)
 				creditDebits = { status: 'failed' }
+			}
+			try {
+				await reviewUnusedJobs(input.env)
+			} catch (error) {
+				console.warn('unused-jobs-review-failed', error)
+				Sentry.captureException(error)
 			}
 			return {
 				...result,

@@ -1077,3 +1077,19 @@ carousel has no intake form).
   footer and RFC `List-Unsubscribe` / `List-Unsubscribe-Post` headers; signed
   `/unsubscribe/tips` turns every tips kind off. Opt-out skips mail but keeps
   campaign rows.
+
+## Unused package jobs on Free
+
+The production reviewer observes each eligible package for at least 7 days.
+Member activity or a publish protects the workspace. Consumer calls, app visits
+and stored output reads protect the package. Scheduled runs cannot reset their
+own inactivity clock.
+
+After 7 idle days, Kody emails the owners. At day 10 or later, the reviewer
+pauses dispatch only after 3 full days since successful warning delivery and a
+fresh inactivity check. Owners can choose **Keep running** or **Resume jobs** in
+Jobs. Missed events are skipped.
+
+For each of `unused_jobs.warned`, `unused_jobs.paused`, `unused_jobs.kept` and
+`unused_jobs.resumed`, count distinct workspaces and sum `details.jobs` in the
+organization audit stream.

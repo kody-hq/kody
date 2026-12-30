@@ -86,6 +86,7 @@ export function renderAccountJobDetail(input: {
 	work?: string
 	currentHref: string
 	detail: JobDetailForPage
+	pausedForInactivity: boolean
 	isMutating: boolean
 	runJobAction: PostAccountJobsAction<{ id: string }>
 	setKillSwitchAction: PostAccountJobsAction<{
@@ -127,7 +128,9 @@ export function renderAccountJobDetail(input: {
 						label: 'Status',
 						value: (
 							<span css={{ color: statusColor(detail) }}>
-								{statusLabel(detail)}
+								{input.pausedForInactivity
+									? 'Paused for inactivity'
+									: statusLabel(detail)}
 							</span>
 						),
 					},

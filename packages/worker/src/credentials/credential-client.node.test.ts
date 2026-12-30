@@ -1,3 +1,7 @@
+import {
+	saveProviderDefault,
+	providerDefaults,
+} from './credential-preferences.ts'
 import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1827,4 +1831,99 @@ test('an unbound need error names a same-named Key that did not match, with the 
 		`Credential "memo-bearer" (id ${id}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${id}", provider: "memo-bearer" }`,
 	)
 	expect(unbound.message).not.toContain(resendKey)
+})
+
+test('republishing preserves a sole pick, while provider defaults follow the person and workspace', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@example/relay',
+	})
+	const makeRequest = (person: 'ann' | 'bea') =>
+		deriveRequestContext({
+			user: { userId: t.people[person].personId },
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: t.acmeId, slug: 'acme-clients' },
+				role: person === 'bea' ? 'owner' : 'member',
+			},
+		})
+	const owner = makeRequest('bea')
+	const other = makeRequest('ann')
+	const open = (request = owner, key = 'mail', id = packageId) =>
+		openCredentialClient(t.contextFor({ request, packageId: id }), { key })
+	const first = await t.storeKey({ name: 'first', provider: 'mail' })
+	mockNeeds([{ key: 'mail' }])
+	await expect(open()).resolves.toMatchObject({ name: 'first' })
+	const second = await t.storeKey({ name: 'second', provider: 'mail' })
+	mockNeeds([
+		{ key: 'mail', description: 'Updated' },
+		{ key: 'mail_bot', provider: 'mail' },
+	])
+	await t.grantUse(first, 'ann')
+	await t.grantUse(second, 'ann')
+	await saveProviderDefault(t.env, owner, 'mail', second)
+	await expect(open()).resolves.toMatchObject({ name: 'first' })
+	await expect(open(other)).rejects.toMatchObject({
+		body: { code: 'credential_ambiguous' },
+	})
+	await saveProviderDefault(t.env, other, 'mail', second)
+	await expect(open(other)).resolves.toMatchObject({ name: 'second' })
+	const app = {
+		...t.contextFor({ request: owner, packageId }),
+		packageAppAuthority: {
+			issue: { runsAs: true as const },
+			runsAsRequest: async () => owner,
+			visitorNeedRequest: async () => null,
+			visitorNeedGrant: async () => null,
+		},
+	}
+	await expect(
+		openCredentialClient(app, { key: 'mail' }),
+	).rejects.toMatchObject({ body: { code: 'credential_ambiguous' } })
+	await expect(
+		openCredentialClient(
+			t.contextFor({
+				request: owner,
+				packageId,
+				credentials: { mail: { id: second } },
+			}),
+			{ key: 'mail' },
+		),
+	).resolves.toMatchObject({ name: 'second' })
+	await expect(open(other, 'mail_bot')).rejects.toMatchObject({
+		body: { code: 'credential_ambiguous' },
+	})
+	expect(
+		await providerDefaults(
+			t.db,
+			t.requestAs('bea', 'owner', brandPersonKeyedOwner(t.people.bea.personId)),
+		),
+	).toEqual([])
+	const fresh = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@example/fresh',
+	})
+	await expect(open(owner, 'mail', fresh)).resolves.toMatchObject({
+		name: 'second',
+	})
+	await saveProviderDefault(t.env, owner, 'mail', first)
+	await expect(open(owner, 'mail', fresh)).resolves.toMatchObject({
+		name: 'first',
+	})
+	await expect(open(other)).resolves.toMatchObject({ name: 'second' })
+	await expect(
+		saveProviderDefault(t.env, t.requestAs('bea', 'owner'), 'mail', second),
+	).rejects.toThrow(/Sign in/)
+	await t.db.prepare('DELETE FROM secret_entries WHERE id=?').bind(first).run()
+	await expect(open(makeRequest('bea'))).rejects.toMatchObject({
+		body: { code: 'credential_unbound' },
+	})
+	await expect(open(makeRequest('bea'), 'mail', fresh)).rejects.toMatchObject({
+		body: { code: 'credential_unbound' },
+	})
+	await saveProviderDefault(t.env, owner, 'mail', null)
+	await expect(open(makeRequest('bea'), 'mail', fresh)).resolves.toMatchObject({
+		name: 'second',
+	})
 })

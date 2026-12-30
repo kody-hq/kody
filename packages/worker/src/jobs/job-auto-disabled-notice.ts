@@ -1,3 +1,4 @@
+import { systemMailConfig } from '#worker/email/system-mail-config.ts'
 import { buildJobAutoDisabledEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
@@ -56,11 +57,7 @@ export async function notifyOwnersOfJobAutoDisabled(input: {
 				const sent = await sendGatedTransactionalEmail({
 					db,
 					notificationEnv: input.env,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
+					config: systemMailConfig(input.env),
 					category: 'holdable',
 					kind: 'job_auto_disabled',
 					message: {

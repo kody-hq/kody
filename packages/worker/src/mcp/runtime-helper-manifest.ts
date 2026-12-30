@@ -1,3 +1,4 @@
+import { isConsumer } from '#worker/jobs/output-use.ts'
 import {
 	resolveProvider,
 	type ResolvedProvider,
@@ -586,6 +587,7 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 			const ownerId = context.callerContext.request?.org.id ?? null
 			if (!packageStorageTools || !ownerId) return {}
 			return createPackageStorageKodyTools({
+				consumer: isConsumer(context.callerContext.request),
 				env: context.env,
 				userId: ownerId,
 				email: entitlementEmailForOwner(context.callerContext, ownerId),
