@@ -825,8 +825,10 @@ shared rate and list prices determine the equivalent thresholds in
 are diagnostic for these organizations. Guest trials retain explicit limits
 until claim.
 
-The following rollup limits apply to fallback checks without a UserMeter
-binding. Guest ceilings can lower them.
+Without a UserMeter binding, Free uses `usageMonthlySafetyCapLimits` in
+`packages/worker/universal/monthly-safety-caps.ts`, including $500 tracked cost
+and 250,000 worker days. The table shows the subscription fallback limits. Guest
+ceilings can lower them.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |

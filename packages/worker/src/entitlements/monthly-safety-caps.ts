@@ -5,10 +5,7 @@
 import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
 import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
-import {
-	withDeadline,
-	outboundTimeoutMs,
-} from '@kody-internal/shared/with-deadline.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	monthlySafetyCapPlanLimits,
@@ -102,7 +99,9 @@ export async function assertWithinUsageAllowance(
 	const stop = await withDeadline(
 		{
 			label: 'user_meter.exhausted_usage_org',
-			timeoutMs: outboundTimeoutMs.durableObject,
+			// Keep the synchronous admission read short. An unverified
+			// balance cannot authorize work, even on a public app.
+			timeoutMs: 5_000,
 		},
 		() => userMeterRpc({ env, userId }).exhaustedUsageOrg(now.toISOString()),
 	)

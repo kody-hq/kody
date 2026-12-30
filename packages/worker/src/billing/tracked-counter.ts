@@ -172,6 +172,12 @@ function available(
 ) {
 	const account = checkpoints[0]
 	if (!account?.balance) return 0
+	// A restore can lose the neighboring month's local row while its
+	// checkpoint still reserves funds awaiting settlement.
+	for (const checkpoint of checkpoints) {
+		if (checkpoint.month && checkpoint.month !== month && checkpoint.covered)
+			reconcile(sql, checkpoint.month, checkpoints)
+	}
 	let remaining = account.balance * nanosPerMicro
 	for (const { month: key, covered } of sql.exec<MonthRow>(
 		`

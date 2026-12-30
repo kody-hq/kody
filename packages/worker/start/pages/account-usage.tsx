@@ -500,7 +500,7 @@ export function AccountUsagePage({
 								: ''}
 						</p>
 						{usage.allowanceAlert ? (
-							<p role="status" css={descriptionCss}>
+							<p data-app-price role="status" css={descriptionCss}>
 								{usage.allowanceAlert.cap
 									? `You’ve reached ${usage.allowanceAlert.percent}% of the $${(usage.allowanceAlert.allowanceCents / 100).toLocaleString('en-US')} monthly usage cap. New runs pause at 100% until the next UTC month.`
 									: usage.allowanceAlert.percent === 100

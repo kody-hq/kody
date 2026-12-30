@@ -451,6 +451,21 @@ test('a Free org without a wallet recovers its stop without per-event D1 writes'
 	)
 })
 
+test('a restore preserves unpaid December reservations in January', async () => {
+	const { userId, reads, settle } = await seed(3_000_000_000)
+	await reads(500_000_000_000)
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec('DELETE FROM tracked_usage')
+	})
+	consoleWarn.mockImplementation(() => {})
+	const meter = userMeterRpc({ env, userId })
+	const nextMonth = () => meter.trackedUsageSnapshot('2027-01')
+	expect((await nextMonth()).prepaidMicroUsd).toBe(510_000_000)
+	expect(await settle()).toBe(2_490_000_000)
+	expect((await nextMonth()).prepaidMicroUsd).toBe(510_000_000)
+})
+
 test('a lost reply can be replayed after a burst larger than the inline id buffer', async () => {
 	const { userId } = await seed()
 	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
