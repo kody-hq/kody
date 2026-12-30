@@ -166,4 +166,22 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			)
 		},
 	},
+	{
+		// Without a rowid or an expiry index, a nonce costs one row write to
+		// add and one to delete. The name and columns stay, so code from
+		// before this migration still works on the table. Live rows are kept.
+		id: '0009-nonces-without-rowid',
+		up(sql) {
+			sql.exec(`CREATE TABLE nonces_next (
+				nonce TEXT PRIMARY KEY,
+				expires_at INTEGER NOT NULL
+			) WITHOUT ROWID`)
+			sql.exec(
+				`INSERT INTO nonces_next (nonce, expires_at)
+				 SELECT nonce, expires_at FROM nonces`,
+			)
+			sql.exec(`DROP TABLE nonces`)
+			sql.exec(`ALTER TABLE nonces_next RENAME TO nonces`)
+		},
+	},
 ]
