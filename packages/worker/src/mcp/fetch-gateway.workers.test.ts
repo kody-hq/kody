@@ -96,10 +96,10 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 			currentMinute,
 			bucket,
 		)
-		// A fetch delayed in the previous minute reaches the meter with
-		// no client timestamp. It must respect the current full bucket.
+		// A late admission must not reset this minute’s full counter.
 		expect(
 			await instance.admitWalletGuard({
+				nowMs: currentMinute - 1,
 				checks: [{ bucket, windowMs, limit: 1000 }],
 			}),
 		).toMatchObject({ admitted: false, bucket })

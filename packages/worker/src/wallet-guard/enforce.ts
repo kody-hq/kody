@@ -241,12 +241,7 @@ export async function enforceWalletGuard(
 					env: input.env,
 					userId: input.ownerId,
 				}).admitWalletGuard({
-					// Fetches can finish daily checks out of order across a minute
-					// boundary. Let the meter choose their window at admission.
-					nowMs:
-						input.guard === 'outbound_fetch'
-							? input.now?.getTime()
-							: (input.now ?? new Date()).getTime(),
+					nowMs: (input.now ?? new Date()).getTime(),
 					checks: prepared.checks,
 					...(input.mode ? { mode: input.mode } : {}),
 				}),

@@ -40,21 +40,26 @@ export function admitWalletGuardInWindows(input: {
 }): WalletGuardAdmission {
 	const mode = input.mode ?? 'admit'
 	const current = input.checks.map((check) => {
-		const windowStart =
-			Math.floor(input.nowMs / check.windowMs) * check.windowMs
 		const stored = input.store.read(check.bucket)
+		// Fetch admissions can arrive out of order. Never replace the
+		// newer minute's count with a late request from the previous one.
+		const nowMs =
+			check.bucket === 'org:outbound_fetches_per_minute' && stored
+				? Math.max(input.nowMs, stored.windowStart)
+				: input.nowMs
+		const windowStart = Math.floor(nowMs / check.windowMs) * check.windowMs
 		const count =
 			stored && stored.windowStart === windowStart ? stored.count : 0
-		return { check, windowStart, count }
+		return { check, windowStart, count, nowMs }
 	})
-	for (const { check, windowStart, count } of current) {
+	for (const { check, windowStart, count, nowMs } of current) {
 		if (mode !== 'record' && count >= check.limit) {
 			return {
 				admitted: false,
 				bucket: check.bucket,
 				limit: check.limit,
 				windowMs: check.windowMs,
-				retryAfterMs: Math.max(1, windowStart + check.windowMs - input.nowMs),
+				retryAfterMs: Math.max(1, windowStart + check.windowMs - nowMs),
 			}
 		}
 	}
