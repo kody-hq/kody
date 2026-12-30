@@ -2,6 +2,8 @@ export type SidebarPreferences = {
 	dismissedNavigationWelcome?: Array<string>
 	files?: {
 		view: 'columns' | 'icons' | 'list' | 'gallery'
+		/** Someone picked `view` by hand, so a phone does not swap it for its own default. */
+		viewChosen?: boolean
 		thumbnailSize: number
 		columnWidth: number
 		columnWidths: Array<number>
@@ -54,6 +56,7 @@ export function parseSidebarPreferences(cookies: string): SidebarPreferences {
 				? {
 						files: {
 							view: parsed.files.view,
+							...(parsed.files.viewChosen === true ? { viewChosen: true } : {}),
 							thumbnailSize:
 								typeof parsed.files.thumbnailSize === 'number' &&
 								Number.isFinite(parsed.files.thumbnailSize)

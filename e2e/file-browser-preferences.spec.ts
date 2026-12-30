@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
 let script: string
@@ -147,4 +147,61 @@ test('switching modes persists synchronously for the next server render', async 
 		),
 	).toBe('list')
 	await expect(page.getByTestId('view')).toHaveAttribute('data-view', 'list')
+})
+test.describe('on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 } })
+	const phoneCookie = (files: Record<string, unknown>) => ({
+		name: 'kody-sidebar',
+		url: 'https://finder-preferences.test/',
+		value: encodeURIComponent(
+			JSON.stringify({
+				files: { thumbnailSize: 132, columnWidth: 220, ...files },
+				viewport: 390,
+			}),
+		),
+	})
+	const initialView = (page: Page) =>
+		page.evaluate(
+			() => (window as unknown as { initialView: string }).initialView,
+		)
+
+	test('the default view is the Detailed list until a view is picked', async ({
+		page,
+	}) => {
+		await page.context().addCookies([phoneCookie({ view: 'columns' })])
+		await page.goto('https://finder-preferences.test/')
+		expect(await initialView(page)).toBe('list')
+		await expect(page.getByTestId('view')).toHaveAttribute('data-view', 'list')
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { views: Array<string> }).views,
+			),
+		).not.toContain('columns')
+		// Showing the list is not a choice: the saved view is still the default.
+		expect(
+			await page.evaluate(() => localStorage.getItem('kody.files.view')),
+		).not.toBe('list')
+
+		await page.getByRole('button', { name: 'columns', exact: true }).click()
+		await expect(page.getByTestId('view')).toHaveAttribute(
+			'data-view',
+			'columns',
+		)
+		await page.reload()
+		expect(await initialView(page)).toBe('columns')
+		await expect(page.getByTestId('view')).toHaveAttribute(
+			'data-view',
+			'columns',
+		)
+	})
+
+	test('a view saved before the default changed is kept', async ({ page }) => {
+		await page.context().addCookies([phoneCookie({ view: 'icons' })])
+		await page.addInitScript(() =>
+			localStorage.setItem('kody.files.view', 'icons'),
+		)
+		await page.goto('https://finder-preferences.test/')
+		expect(await initialView(page)).toBe('icons')
+		await expect(page.getByTestId('view')).toHaveAttribute('data-view', 'icons')
+	})
 })
