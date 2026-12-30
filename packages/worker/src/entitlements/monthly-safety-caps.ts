@@ -124,8 +124,8 @@ export type MonthlySafetyCapGateSurface =
 	| 'execute_admission'
 
 /**
- * Hard stop at 100% of any monthly safety cap. When the entitlement includes
- * override data, verify cached stops and any admission that depends on a raise.
+ * Check rollup caps without UserMeter or with a ceiling override. When bound,
+ * UserMeter checks the combined cap and allowance independently of the rollup flag.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
 	env?: UserMeterEnv

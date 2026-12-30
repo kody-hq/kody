@@ -1081,14 +1081,19 @@ carousel has no intake form).
 ## Unused package jobs on Free
 
 The production reviewer observes each eligible package for at least 7 days.
-Member activity or a publish protects the workspace. Consumer calls, app visits
-and stored output reads protect the package. Scheduled runs cannot reset their
-own inactivity clock.
+Member activity or a package update protects the workspace. A newly enabled
+trigger protects its package. Consumer calls, app visits and stored output reads
+count as package use. The
+[output tracker](../../../packages/worker/src/jobs/output-use.ts) excludes
+execution contexts with an enablement ID from consumer calls. It records use at
+most once an hour, so the reviewer allows an extra hour for that signal.
 
-After 7 idle days, Kody emails the owners. At day 10 or later, the reviewer
-pauses dispatch only after 3 full days since successful warning delivery and a
-fresh inactivity check. Owners can choose **Keep running** or **Resume jobs** in
-Jobs. Missed events are skipped.
+After 7 idle days with runnable work, Kody emails the owners. The
+[reviewer](../../../packages/worker/src/jobs/unused-jobs.ts) records a warning
+when at least one send succeeds. At least 3 full days later it checks for
+inactivity and runnable work again before pausing schedules and triggers.
+[Workspace owners](../../../packages/worker/src/jobs/idle-job-controls.ts) can
+choose **Keep running** or **Resume jobs** in Jobs. Missed events are skipped.
 
 For each of `unused_jobs.warned`, `unused_jobs.paused`, `unused_jobs.kept` and
 `unused_jobs.resumed`, count distinct workspaces and sum `details.jobs` in the

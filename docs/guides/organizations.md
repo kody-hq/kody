@@ -162,13 +162,16 @@ your personal profile under **Account**.
 Open **Waiting** (`/@<org>/-/waiting`) or **Invites** (`/account/organizations`)
 to accept or decline addressed invites and links you opened.
 [Verify your email](../../packages/worker/src/app/handlers/account-invites.ts)
-for email-addressed invites. Each addressed invite also has its own page,
-`/invites/<token>`. `inviteCreate` returns it as `accept_url`, **Members** has
-**Copy accept link**, and membership invite emails link to it. Send it only to
-the invitee. The page shows who the invite is for. Only that email or username
-can accept. Anyone signed in as another account is told to switch, and switching
-or adding the invited account returns to the page. Agents accept addressed
-invites with `inviteAccept`. Declining records `invite.declined`.
+before responding to an email-addressed invite in the browser. Each addressed
+invite also has its own page, `/invites/<token>`. When Kody can build the link
+from the request's base URL, `inviteCreate` includes it as `accept_url`.
+**Members** has **Copy accept link**, and membership invite emails link to it.
+Send it only to the invitee. The page shows who the invite is for. To accept,
+the account must
+[match the invite's email or username](../../packages/worker/src/mcp/capabilities/access/invites.ts).
+Anyone signed in as another account is told to switch, and switching or adding
+the invited account returns to the page. Agents accept addressed invites with
+`inviteAccept`. Declining records `invite.declined`.
 
 Find pending membership invites on **Members**, team links on **Teams**, and
 package links on **Collaborators**. Revoke an addressed invite with **Revoke**

@@ -1170,7 +1170,7 @@ export function inferCredentialNames(
 	return inferred
 }
 
-/** A single binding can be replaced only when the entire result is consumed. */
+/** Match the whole result or a single token field, including a local alias. */
 export function mintedBinding(id: AstNode, jwt: boolean) {
 	if (id.type === 'Identifier') return { name: getNodeName(id), field: null }
 	if (id.type !== 'ObjectPattern' || id.properties?.length !== 1) return null

@@ -66,6 +66,26 @@ For example, if $10 remains, the final refill adds up to $10. Below the
 refills pause until the next UTC month. A declined charge turns off auto-refill.
 A pending payment pauses additional purchases and refills until it settles.
 
+## Scheduled jobs
+
+When the prepaid balance is zero or negative and auto-refill is off, Kody limits
+each scheduled job to one run per hour, even if you still have included credit.
+**Jobs** marks affected schedules as hourly. Kody skips intervening runs and
+checks again at the next scheduled time. A positive balance or enabled
+auto-refill restores the original frequency automatically.
+
+**Usage** warns when scheduled jobs could use your remaining credits within 24
+hours. The estimate combines upcoming runs with recent scheduled CPU time, rows
+read and worker-days. It accounts for the monthly spending cap. Open **Jobs** to
+review frequent schedules.
+
+On Free, Kody emails workspace owners after at least 7 days of inactivity. If
+the package and workspace stay idle for another 3 days after the warning, Kody
+can pause the package's schedules and triggers. In **Jobs**,
+[workspace owners](../../packages/worker/src/jobs/idle-job-controls.ts) can
+choose **Keep running** before the pause or **Resume jobs** afterward. Missed
+events are skipped.
+
 ## Existing Pro subscriptions
 
 | Meter              |      Pro includes |    Pro rate past the include |

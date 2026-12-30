@@ -508,8 +508,8 @@ records a manual grant's seat count. While purchases are closed,
 
 ## Admin limit overrides
 
-Admins raise any daily, weekly, monthly or per-minute cap for one org without a
-plan change. Overrides are data; no code names an org.
+Admins can raise individual plan limits for one org without a plan change. The
+combined UserMeter credit ceiling applies across plans.
 
 - **Keys:** `limitOverrideKeys`, `walletGuardLimitKeys` and
   `monthlySafetyCapLimitKeys` in `plans.ts`. Value is a whole number or
@@ -520,13 +520,16 @@ plan change. Overrides are data; no code names an org.
   `applyLimitOverrides`. Every path with an entitlement uses
   `resolveEntitlementLimit` / `resolveWeeklyEntitlementLimit`; `resolvePlan*`
   only answers what a plan gives.
-- **Raise only:** enforced value is `max(plan, override)`. Weekly keys do
-  nothing where the plan has no weekly window. The fail-closed Free fallback
-  never carries overrides.
+- **Resolution of overrides:** admin raises use `max(plan, override)`.
+  [Guest ceilings](../../../packages/worker/src/entitlements/limit-overrides.ts)
+  have reason `guest_account` and use
+  [`min(plan, override)`](../../../packages/worker/universal/plans.ts) until the
+  guest claims the account. Weekly keys do nothing where the plan has no weekly
+  window. The fail-closed Free fallback never carries overrides.
 - **Freshness:** every counted check reads overrides live from D1 in parallel
   with the cached entitlement, so changes bind on the next check.
 - **Caps, never prices:** daily keys do not lift the
-  $0 monthly stop. Monthly
+  $0 monthly stop. Monthly compute include
   keys move only the $0 stop threshold
   (`resolvePastIncludeStop`); debits still use the plan include, so an empty
   wallet runs free between include and override. Usage page, alarm and warnings
@@ -878,8 +881,8 @@ ceiling independently of this flag.
   current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
   that code; MCP carries the same details as entitlement metadata.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
-  `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
-  entitlement includes override data,
+  `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. For rollup checks
+  with override data,
   [the gate](../../../packages/worker/src/entitlements/monthly-safety-caps.ts)
   uses live overrides before enforcing a stop or allowing work at or above a
   default cap. It reuses overrides already read for the request.
@@ -899,4 +902,4 @@ ceiling independently of this flag.
   reads these and delivers them.
 - **Telemetry:** log lines `monthly-safety-cap-check` (each sweep),
   `monthly-safety-cap-threshold-crossed` (each new crossing) and
-  `monthly-safety-cap-rejected` (each hard stop, with the gate surface).
+  `monthly-safety-cap-rejected` (enforced rollup stops, with the gate surface).

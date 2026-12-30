@@ -69,7 +69,9 @@ Also:
 
 Jobs belong to a package, not an integration or MCP connection. Runs:
 `/@<slug>/-/jobs`. Details:
-[Package-owned jobs](../use/packages.md#package-owned-jobs).
+[Package-owned jobs](../use/packages.md#package-owned-jobs). See
+[Scheduled jobs](./credits-and-usage.md#scheduled-jobs) for hourly limits and
+how to resume unused jobs on Free.
 
 ## Workflows: deferred and durable one-shot work
 
