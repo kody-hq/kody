@@ -9,6 +9,7 @@ import { parseComputeOverageLimitMessage } from '#worker/entitlements/errors.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
+import { readCronFunding } from '#worker/jobs/cron-credits.ts'
 import { readCreditWallet } from './credit-wallet.ts'
 import { readUsageCreditSummary, settleTrackedUsage } from './tracked-usage.ts'
 import { includedCreditsForMonth } from '#universal/usage-credit-policy.ts'
@@ -412,6 +413,10 @@ test('one burst writes one monthly row, including replay protection', async () =
 		covered: 800,
 		allowanceCents: 1000,
 		prepaidMicroUsd: 0,
+		creditFunding: {
+			eligibleFrom: now.toISOString(),
+			remainingNanos: 10_000_000_000 - 800,
+		},
 	})
 	await runInDurableObject(stub, async (_instance, state) => {
 		expect(state.storage.sql.exec('SELECT op FROM writes').toArray()).toEqual([
@@ -506,6 +511,10 @@ test('a queued retry survives a slow flush after replay chunk rotation', async (
 		covered: 302,
 		allowanceCents: 1000,
 		prepaidMicroUsd: 0,
+		creditFunding: {
+			eligibleFrom: now.toISOString(),
+			remainingNanos: 10_000_000_000 - 302,
+		},
 	})
 })
 
@@ -706,4 +715,45 @@ test('reads and writes share the last credit even when neither reaches its singl
 	})
 	expect(await settle()).toBe(2_490_000_000)
 	expect(await settle()).toBe(0)
+})
+
+test('cron funding follows the active plan, allowance, and reserved wallet funds', async () => {
+	const production = {
+		APP_DB: db,
+		USER_METER: env.USER_METER,
+		SENTRY_ENVIRONMENT: 'production',
+	} as Env
+	for (const [created, remaining] of [
+		['2025-01-01T00:00:00.000Z', 15_000_000_000],
+		[now.toISOString(), 10_000_000_000],
+	] as const) {
+		const { userId } = await seed(0, created)
+		const funding = () => readCronFunding(production, userId, now)
+		expect(await funding()).toEqual({ hourly: false, remaining })
+		for (const [plan, subscription] of [
+			['pro', null],
+			['free', 'pro'],
+		] as const) {
+			await db
+				.prepare('UPDATE orgs SET plan=?, stripe_plan=? WHERE id=?')
+				.bind(plan, subscription, userId)
+				.run()
+			expect(await funding()).toBeNull()
+		}
+	}
+	const { userId, reads } = await seed(1)
+	await reads(2_000_000_199)
+	expect(await readCronFunding(production, userId, now)).toEqual({
+		hourly: false,
+		remaining: 5,
+	})
+	await reads(1)
+	expect(await readCronFunding(production, userId, now)).toEqual({
+		hourly: true,
+		remaining: 0,
+	})
+	expect(await readCronFunding(production, userId, january)).toEqual({
+		hourly: false,
+		remaining: 10_000_000_000,
+	})
 })

@@ -2718,7 +2718,7 @@
 			"export type TrackedDelta = {\n    id: string;\n    sentAtMs: number;\n    at: string;\n    nanos: number;\n    overhead?: boolean;\n};"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:TrackedSnapshot": [
-			"export type TrackedSnapshot = TrackedTotals & {\n    allowanceCents: number;\n    legacyDebitNanos?: number;\n    prepaidMicroUsd?: number;\n}; /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedTotals */"
+			"export type TrackedSnapshot = TrackedTotals & {\n    allowanceCents: number;\n    legacyDebitNanos?: number;\n    prepaidMicroUsd?: number;\n    creditFunding?: {\n        eligibleFrom: string;\n        remainingNanos: number;\n    };\n}; /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedTotals */"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:TrackedTotals": [
 			"type TrackedTotals = {\n    cost: number;\n    covered: number;\n};"
