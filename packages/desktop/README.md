@@ -208,8 +208,9 @@ for a terminal runner, then resume **This machine**. See
 macOS opens allowed `kody.codes` links from other apps or other Safari sites in
 Kody Desktop. The
 [served allowlist](https://kody.codes/.well-known/apple-app-site-association)
-excludes docs, sign-in, and static assets. Other browsers and same-site Safari
-links stay in the browser. Use **Open in browser** to bypass the app.
+excludes docs, sign-in, and static assets. For links that stay in a Mac browser,
+choose **Open in Kody** from the account menu. Use **Open in browser** to bypass
+the app.
 
 Enable Associated Domains for bundle ID `codes.kody.desktop`, create a Developer
 ID provisioning profile matching the release certificate, and store the base64

@@ -41,6 +41,7 @@
     },
     "files": [
       "*.cjs",
+      "app-link-routes.mjs",
       "package.json",
       "assets/icon.png",
       "assets/tray-*.png",

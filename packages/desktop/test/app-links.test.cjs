@@ -59,3 +59,19 @@ test('Open in browser targets the default browser on macOS', async () => {
 	])
 	assert.equal(runs.length, 1)
 })
+
+test('the web handoff only opens eligible Kody pages', () => {
+	const { desktopPageUrl } = require('../app-links.cjs')
+	for (const link of [
+		'kody://app/kent/weather',
+		'kody://user@open/account',
+		'kody://open//example.org/account',
+		'kody://open/docs',
+		'kody://open/account/export.json',
+		'kody://open/@kent/-/auth/start',
+		'kody://open/@kent/pkg/raw/main/file',
+		'kody://open/account/../login',
+		'https://open/account',
+	])
+		assert.equal(desktopPageUrl(link, origin), null, link)
+})
