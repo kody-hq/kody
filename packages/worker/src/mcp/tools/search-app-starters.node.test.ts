@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	formatSearchAppStartersMarkdown,
 	isAppCreationSearchQuery,
+	toSearchAppStartersStructured,
 } from './search-app-starters.ts'
 
 test('app creation queries are recognized', () => {
@@ -36,6 +37,10 @@ test('starter results include the guide and a fork call for the listing', () => 
 		},
 	])
 	expect(markdown).toContain('guide:making_great_apps')
+	expect(markdown).toContain('guide:agent_wiki_building_apps')
+	expect(toSearchAppStartersStructured([]).wiki).toBe(
+		'guide:agent_wiki_building_apps',
+	)
 	expect(markdown).toContain('@kody/app-starter')
 	expect(markdown).toContain('communityFork({ listing_id: "listing-1" })')
 })

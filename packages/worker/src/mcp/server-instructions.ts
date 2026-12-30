@@ -18,7 +18,7 @@ export const baseMcpServerInstructions = `Kody is Your agents' cloud: a software
 - packages (published code you compose)
 - integrations
 - triggers
-- apps
+- apps (build or review: guide:agent_wiki_building_apps)
 
 ${preferLocalCliExecuteGuidance}
 

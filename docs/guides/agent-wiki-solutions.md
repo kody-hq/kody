@@ -10,6 +10,9 @@ audience: agents
 
 # Build from a Kody solution starter
 
+If the solution includes an app, read
+[Build a well-made Kody app](/docs/agent-wiki-building-apps).
+
 Read the starter page linked in the prompt for the requirements and test case.
 Build the requested workflow as reusable software with Kody.
 

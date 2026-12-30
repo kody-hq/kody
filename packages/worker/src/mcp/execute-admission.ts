@@ -17,13 +17,13 @@ import {
 	entitlementResourceLabels,
 	isUnlimitedLimit,
 	executeCallsPerMinutePerSeat,
-	resolveEntitlementLimit,
+	resolveEntitlementLimits,
 } from '#universal/plans.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { OrgBudgetGateContext } from '#worker/entitlements/budget-gate.ts'
 import {
 	consumeExecuteUniqueWorkerDay,
-	resolveLiveEntitlementForResource,
+	resolveLiveExecuteEntitlement,
 	type ExecuteUniqueWorkerDayUsage,
 	type ExecuteUniqueWorkerUsage,
 } from '#worker/entitlements/service.ts'
@@ -43,7 +43,7 @@ import {
 /**
  * Per-seat base for the hosted execute runaway brake. The org limit is
  * seats × this (min one seat), then admin overrides may raise it via
- * {@link resolveEntitlementLimit}. Production's busiest org-minute over
+ * {@link resolveEntitlementLimits}. Production's busiest org-minute over
  * the 30 days to 2026-10-10 was 64 calls, so 300 (about 5×) never touches
  * real one-seat work while still bounding a fan-out storm that only hits
  * warm workers and so never reaches the unique-worker cap.
@@ -153,11 +153,10 @@ export async function admitHostedExecuteCall(input: {
 	now?: Date
 }): Promise<void> {
 	const now = input.now ?? new Date()
-	const entitlement = await resolveLiveEntitlementForResource({
+	const { entitlement, recheckDaily } = await resolveLiveExecuteEntitlement({
 		db: input.env.APP_DB,
 		userId: input.ownerId,
 		email: input.email,
-		resource: 'execute_calls_per_minute',
 		now,
 	})
 	await assertWithinMonthlySafetyCaps({
@@ -169,19 +168,21 @@ export async function admitHostedExecuteCall(input: {
 		surface: 'execute_admission',
 		now,
 	})
-	const limitPerMinute = resolveEntitlementLimit(
-		entitlement,
-		'execute_calls_per_minute',
-		now,
+	const limits = resolveEntitlementLimits(entitlement, now)
+	const limitPerMinute = limits.maxExecuteCallsPerMinute
+	// With no existing daily override to change, the daily ceiling is
+	// independent of seats and the cached plan.
+	const walletGuard = await prepareWalletGuard(
+		{
+			env: input.env,
+			ownerId: input.ownerId,
+			email: input.email,
+			actorUserId: input.actorUserId,
+			guard: 'execute',
+			now,
+		},
+		recheckDaily ? undefined : limits,
 	)
-	const walletGuard = await prepareWalletGuard({
-		env: input.env,
-		ownerId: input.ownerId,
-		email: input.email,
-		actorUserId: input.actorUserId,
-		guard: 'execute',
-		now,
-	})
 	const admission = await withDeadline(
 		{
 			label: 'user_meter.admit_execute_call',

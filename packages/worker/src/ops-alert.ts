@@ -1,5 +1,6 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
+import { subscriptionDeliveryAccepted } from '#worker/package-invocations/subscription-envelope.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 
 /**
@@ -123,9 +124,7 @@ export async function dispatchOpsAlert(input: {
 			actorTokenId: `internal:${input.source}`,
 			additionalOwnerIds: firstPartyOrgIds(input.env),
 		})
-		delivered = responses.some(
-			(response) => response && response.status >= 200 && response.status < 400,
-		)
+		delivered = responses.some(subscriptionDeliveryAccepted)
 	} catch (error) {
 		console.warn('ops-alert-notification-failed', input.event.alert, error)
 		return 'notify_failed'

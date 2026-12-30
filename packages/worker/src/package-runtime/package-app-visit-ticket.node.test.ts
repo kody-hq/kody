@@ -172,11 +172,32 @@ test('lazy waitUntil retains liveness through response end but settlement blocks
 	await expect(verify({ startWork: true })).rejects.toBeInstanceOf(
 		PackageAppVisitTicketError,
 	)
-	await settlePackageAppVisitWork(env.APP_DB, visit.nonce!, visit)
+	await settlePackageAppVisitWork({ env, ticket: visit.ticket!, audience })
 	expect(row()).toMatchObject({ work_pending: 0, response_done: 1 })
 	await expect(verify({ activate: true })).rejects.toBeInstanceOf(
 		PackageAppVisitTicketError,
 	)
+})
+
+test('lazy settlement checks a missing nonce and a finished visit without reviving either', async () => {
+	const { db, env, now, visit, row, verify, end } = await lazyVisitFixture()
+	const settle = (at: number) =>
+		settlePackageAppVisitWork({ env, ticket: visit.ticket!, audience, now: at })
+	await settle(now)
+	expect(db.roundTrips).toBe(1)
+	expect(row()).toBeUndefined()
+	await verify({ startWork: true })
+	await end()
+	await expect(settle(now + 300_000)).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+	expect(row()).toMatchObject({ work_pending: 1, response_done: 1 })
+	db.reset()
+	await settle(now)
+	expect(db.roundTrips).toBe(1)
+	expect(row()).toMatchObject({ work_pending: 0, response_done: 1 })
+	await expect(settle(now)).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await expect(verify()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 })
 
 test('first lazy use can be late in a stream, but cannot extend or restart the original visit lifetime', async () => {
@@ -672,7 +693,8 @@ test.each(['response', 'work'] as const)(
 			endPackageAppVisitWithResponse(new Response(null, { status: 204 }), () =>
 				endPackageAppVisit(db, nonce),
 			)
-		const workDone = () => settlePackageAppVisitWork(db, nonce)
+		const workDone = () =>
+			settlePackageAppVisitWork({ env: secretEnv, ticket, audience })
 		const verify = () =>
 			verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience })
 		await (first === 'response' ? responseDone() : workDone())
@@ -681,6 +703,43 @@ test.each(['response', 'work'] as const)(
 		await expect(verify()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	},
 )
+
+test('settlement validates the audience before D1 and releases only a live visit in one trip', async () => {
+	const now = Date.now()
+	const { nonce, ticket } = await mintFor(visitorA, { now })
+	const counted = createCountingD1(secretEnv.APP_DB)
+	const env = { ...secretEnv, APP_DB: counted.db }
+	const input = { env, ticket, audience, now }
+	await verifyPackageAppVisitTicket({ ...input, startWork: true })
+	await endPackageAppVisit(env.APP_DB, nonce)
+	counted.reset()
+	await expect(
+		settlePackageAppVisitWork({
+			...input,
+			audience: { ...audience, publishedCommit: 'other' },
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await expect(
+		settlePackageAppVisitWork({ ...input, ticket: ticket + '.bad' }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	expect(counted.roundTrips).toBe(0)
+	await expect(
+		settlePackageAppVisitWork({ ...input, now: now + 300_000 }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await expect(verifyPackageAppVisitTicket(input)).resolves.toMatchObject({
+		nonce,
+	})
+	counted.reset()
+	await settlePackageAppVisitWork(input)
+	expect(counted.roundTrips).toBe(1)
+	expect(counted.statements).toHaveLength(2)
+	await expect(settlePackageAppVisitWork(input)).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+	await expect(verifyPackageAppVisitTicket(input)).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+})
 
 test('pending visit work cannot extend the existing expiry cap', async () => {
 	const now = Date.now()
@@ -733,7 +792,7 @@ test('starting work verifies audience before a single conditional update and ref
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await endPackageAppVisit(secretEnv.APP_DB, nonce)
 	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
-	await settlePackageAppVisitWork(secretEnv.APP_DB, nonce)
+	await settlePackageAppVisitWork({ env: secretEnv, ticket, audience })
 	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 })
 
@@ -1051,4 +1110,22 @@ test('post-response CPU attribution verifies the ticket and the cached app ident
 			audience,
 		}),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('lazy work can settle before the response closes without allowing replay afterward', async () => {
+	const { db, env, now, visit, row, verify, end } = await lazyVisitFixture()
+	const settle = () =>
+		settlePackageAppVisitWork({ env, now, ticket: visit.ticket!, audience })
+	await verify({ startWork: true })
+	db.reset()
+	await settle()
+	expect(db.roundTrips).toBe(1)
+	expect(row()).toMatchObject({ work_pending: 0, response_done: 0 })
+	await expect(verify()).resolves.toMatchObject({ nonce: visit.nonce })
+	await end()
+	expect(row()).toMatchObject({ work_pending: 0, response_done: 1 })
+	await expect(settle()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await expect(verify({ startWork: true })).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
 })

@@ -11,7 +11,7 @@ export type WorkerObservabilityEnv = Partial<
 
 export type WorkerObservabilityFilter = {
 	key: string
-	operation: 'eq' | 'includes'
+	operation: 'eq' | 'includes' | 'regex'
 	type: 'string'
 	value: string
 }
@@ -22,6 +22,18 @@ export const workerObservabilityTokenMissing =
 export function asRecord(value: unknown): Record<string, unknown> | null {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return null
 	return value as Record<string, unknown>
+}
+
+export function workerEventRequestId(row: Record<string, unknown> | null) {
+	const ids = [
+		asRecord(row?.$metadata)?.requestId,
+		asRecord(row?.$workers)?.requestId,
+		row?.requestId,
+	]
+	for (const id of ids) {
+		if (typeof id === 'string' && id.trim()) return id.trim()
+	}
+	return null
 }
 
 export async function queryWorkerObservability(input: {
@@ -75,7 +87,17 @@ export async function queryWorkerObservability(input: {
 			body: response.body,
 		}
 	}
-	const result = asRecord(asRecord(response.body)?.result)
+	const envelope = asRecord(response.body)
+	const result = asRecord(envelope?.result)
 	const events = asRecord(result?.events)?.events
-	return { kind: 'ok', events: Array.isArray(events) ? events : [] }
+	// An empty array is a healthy quiet window. A missing data set is not.
+	if (
+		envelope?.success !== true ||
+		(envelope.errors !== undefined &&
+			(!Array.isArray(envelope.errors) || envelope.errors.length > 0)) ||
+		!Array.isArray(events)
+	) {
+		return { kind: 'query_failed', status: response.status, body: null }
+	}
+	return { kind: 'ok', events }
 }

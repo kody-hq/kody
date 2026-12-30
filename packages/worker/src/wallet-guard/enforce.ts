@@ -149,12 +149,15 @@ function walletGuardUnavailableLine(input: WalletGuardInput, error: unknown) {
  */
 export async function prepareWalletGuard(
 	input: WalletGuardInput,
+	/** Only the same admission's live, owner-scoped limits can be reused. */
+	liveLimits?: PlanLimits,
 ): Promise<PreparedWalletGuard | null> {
 	if (!input.ownerId || !userMeterNamespace(input.env)) return null
 	let checks: Array<GuardCheck>
 	try {
 		const limits =
 			input.resolvedLimits ??
+			liveLimits ??
 			(await resolveLiveOverriddenLimits({
 				db: input.env.APP_DB,
 				userId: input.ownerId,

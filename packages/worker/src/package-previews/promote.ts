@@ -1,3 +1,4 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
 import { z } from 'zod'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -55,6 +56,7 @@ export const previewPromoteSchema = z
 	.strict()
 
 export const previewPromotionResultSchema = z.object({
+	app_guide: z.string().optional(),
 	status: z.enum(['published', 'finish_publishing']),
 	commit: z.string(),
 })
@@ -364,7 +366,11 @@ export async function runPreviewPromotion(
 	}
 	if (resume && (await settled(main))) {
 		await settlePreviewPromotion({ ...identity, completed: true })
-		return { status: 'published', commit: candidate }
+		return {
+			status: 'published',
+			commit: candidate,
+			...(await claimAppGuide(db, row.source_package_id)),
+		}
 	}
 	let beforeFinalizeCalled = false
 	let candidateRecorded = resume
@@ -423,7 +429,11 @@ export async function runPreviewPromotion(
 			(await settled(currentMain))
 		) {
 			await settlePreviewPromotion({ ...identity, completed: true })
-			return { status: 'published', commit: candidate }
+			return {
+				status: 'published',
+				commit: candidate,
+				...(await claimAppGuide(db, row.source_package_id)),
+			}
 		}
 		return { status: 'finish_publishing', commit: candidate }
 	}

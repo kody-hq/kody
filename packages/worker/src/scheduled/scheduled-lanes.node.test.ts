@@ -1,4 +1,6 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { runScheduledLane } from './scheduled-lanes.ts'
 import { getScheduledLaneCadence } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 
 test('scheduled lanes use their intended cadences', () => {
@@ -74,4 +76,54 @@ test('scheduled lanes use their intended cadences', () => {
 	expect(
 		getScheduledLaneCadence(new Date('2026-10-25T07:05:00.000Z')),
 	).toContain('dr_d1_paced_restore_drill')
+})
+
+const checks = vi.hoisted(() => ({
+	replica: vi.fn(),
+	overload: vi.fn(),
+	storage: vi.fn(),
+}))
+vi.mock('#worker/d1-replica-read-alert.ts', () => ({
+	checkD1ReplicaReadsAndAlert: checks.replica,
+}))
+vi.mock('#worker/d1-overload-alert.ts', () => ({
+	checkD1OverloadAndAlert: checks.overload,
+}))
+vi.mock('#worker/app-db-storage-alert.ts', () => ({
+	checkD1StorageAndAlert: checks.storage,
+}))
+
+const scheduledAt = new Date('2026-12-30T01:30:00Z')
+
+test('a log feed failure cannot obscure the replica check or expose a provider response', async () => {
+	const warn = consoleWarn.mockImplementation(() => {})
+	checks.replica.mockResolvedValueOnce({ status: 'notified' })
+	checks.overload.mockRejectedValueOnce(new Error('private provider response'))
+	await expect(
+		runScheduledLane({
+			env: {} as Env,
+			lane: 'd1_replica_read_alert',
+			scheduledAt,
+		}),
+	).resolves.toEqual({
+		status: 'notified',
+		overload: { status: 'skipped', reason: 'overload_alert_failed' },
+	})
+	expect(warn.mock.calls).toEqual([['d1-overload-alert-failed']])
+})
+
+test('audit capacity is still checked when APP_DB cannot respond', async () => {
+	checks.storage
+		.mockRejectedValueOnce(new Error('APP_DB unavailable'))
+		.mockResolvedValueOnce({ status: 'notified' })
+	await expect(
+		runScheduledLane({
+			env: {} as Env,
+			lane: 'app_db_storage_alert',
+			scheduledAt,
+		}),
+	).rejects.toThrow('APP_DB unavailable')
+	expect(
+		checks.storage.mock.calls.map(([options]) => options.database),
+	).toEqual(['APP_DB', 'AUDIT_DB'])
 })

@@ -24,3 +24,8 @@ test('file heads use the selected name and keep the view label as the fallback',
 		'Link unavailable',
 	)
 })
+
+test('the Partners page shares its paper plane artwork', () => {
+	const head = resolveDocumentHead('partners', '/partners')
+	expect(head.og?.imagePath).toBe('/images/partners/paper-plane.png')
+})

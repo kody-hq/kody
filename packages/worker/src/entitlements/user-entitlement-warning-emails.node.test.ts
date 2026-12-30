@@ -131,10 +131,10 @@ function createDb(
 				},
 				async first<T>() {
 					if (normalized.includes('from orgs o where o.id = ?')) {
-						return (
-							(users.find((user) => user.org_id === boundParams[0]) as T) ??
-							null
-						)
+						const user = users.find((user) => user.org_id === boundParams[0])
+						return user
+							? ({ ...user, seats: 1, overrides_json: '[]' } as T)
+							: null
 					}
 					if (normalized.includes('select usage_warnings_enabled from orgs')) {
 						return options.usageWarningsEnabled === false

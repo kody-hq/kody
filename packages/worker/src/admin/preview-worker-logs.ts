@@ -1,6 +1,7 @@
 import {
 	asRecord,
 	queryWorkerObservability,
+	workerEventRequestId,
 	workerObservabilityTokenMissing,
 	type WorkerObservabilityEnv,
 	type WorkerObservabilityFilter,
@@ -118,10 +119,7 @@ function normalizeObservabilityEvent(raw: unknown): PreviewWorkerLogEvent {
 			formatEventTimestamp(metadata?.timestamp),
 		level: asString(metadata?.level) ?? asString(record?.level),
 		message: truncateMessage(rawMessage),
-		requestId:
-			asString(metadata?.requestId) ??
-			asString(workers?.requestId) ??
-			asString(record?.requestId),
+		requestId: workerEventRequestId(record),
 		outcome: asString(workers?.outcome) ?? asString(metadata?.outcome),
 		statusCode:
 			asNumber(workersResponse?.status) ??

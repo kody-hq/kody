@@ -368,6 +368,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'packageAppCustomHostnameDelete',
 	'packageAppCustomHostnameList',
 	'packageAppCustomHostnameSync',
+	'packageAppGuide',
 	'packageBranchList',
 	'packageCheck',
 	'packageCheckUploadCreate',

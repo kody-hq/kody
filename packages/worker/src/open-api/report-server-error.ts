@@ -1,4 +1,8 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
 import { findOrgHostError } from '../org-host/error.ts'
 import { ApiError, wasReportedAsTransientD1 } from './errors.ts'
@@ -71,6 +75,13 @@ export function reportApiServerError(input: {
 			path: input.path ?? null,
 			status: apiError.status,
 			code: apiError.code,
+			// The proxy can log a sanitized ApiError. Only the D1 overload
+			// marker from toApiError distinguishes it from other storage 503s.
+			errorClass:
+				apiError.status === 503 &&
+				apiError.headers[transientOverloadHeader] === d1OverloadHeaderValue
+					? 'overloaded'
+					: undefined,
 			errorName: error instanceof Error ? error.name : typeof error,
 			errorMessage: error instanceof Error ? error.message : String(error),
 		}),

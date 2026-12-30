@@ -52,7 +52,7 @@ function percent(value: number | null, of: number) {
 	return value === null ? null : Math.round((value / of) * 1000) / 10
 }
 
-export async function readAppDbTotalBytes(db: D1Database) {
+export async function readD1TotalBytes(db: D1Database) {
 	const result = await db.prepare('SELECT 1 AS ok').all()
 	const size = (result.meta as { size_after?: unknown } | undefined)?.size_after
 	return typeof size === 'number' && Number.isFinite(size) && size > 0
@@ -176,7 +176,7 @@ export async function readAppDbStorageReport(input: {
 			appDbStorageTopTablesMax,
 		),
 	)
-	const totalBytes = await readAppDbTotalBytes(input.db)
+	const totalBytes = await readD1TotalBytes(input.db)
 	const dbstat = await readDbstatTableSizes(input.db)
 	const tableSizeSource: AppDbStorageReport['tableSizeSource'] = dbstat.ok
 		? 'dbstat'

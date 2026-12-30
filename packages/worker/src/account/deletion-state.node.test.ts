@@ -859,6 +859,34 @@ test('abortAccountDeleting clears the D1 gate and UserMeter tombstone only for t
 	).resolves.toEqual({ cleared: false })
 })
 
+test('one write fence read checks both distinct person and personal org ids, including tombstones', async () => {
+	const h = createLeaseHarness()
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(h.sqlite, { queries })
+	h.sqlite.exec(`UPDATE users SET personal_org_id = 'personal' WHERE id = 1;
+		UPDATE orgs SET id = 'personal' WHERE id = 'user-a'`)
+	const person = ownerIdFromStored('user-a')
+	const org = ownerIdFromStored('personal')
+	await assertAccountWritableDb(db, person)
+	await assertAccountWritableDb(db, org)
+	expect(queries).toHaveLength(2)
+	h.sqlite
+		.prepare('UPDATE orgs SET deleting_at = ? WHERE id = ?')
+		.run(fence, org)
+	for (const id of [person, org]) {
+		await expect(assertAccountWritableDb(db, id)).rejects.toBeInstanceOf(
+			AccountDeletionInProgressError,
+		)
+	}
+	h.sqlite.exec(
+		"UPDATE orgs SET deleting_at = NULL; UPDATE users SET deleted_at = '2026-01-01' WHERE id = 1",
+	)
+	await expect(assertAccountWritableDb(db, org)).rejects.toBeInstanceOf(
+		AccountDeletionInProgressError,
+	)
+	expect(queries).toHaveLength(5)
+})
+
 test('assertAccountWritableDb allows a live team org OwnerId with no users row', async () => {
 	const h = createLeaseHarness()
 	await expect(

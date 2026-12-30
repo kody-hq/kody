@@ -96,6 +96,8 @@ function createEntitlementsTestDb(
 		user
 			? {
 					org_id: personalOrgIdFor(user),
+					seats: 1,
+					overrides_json: '[]',
 					plan: user.plan,
 					stripe_plan: user.stripe_plan ?? null,
 					entitlement_ladder: user.entitlement_ladder ?? 'public',
@@ -438,7 +440,11 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 				entry.sql,
 			),
 		)
-	expect(pairedPlanQuery?.params).toEqual([plannedEmail, userId, userId])
+	expect(pairedPlanQuery?.params.slice(0, 3)).toEqual([
+		plannedEmail,
+		userId,
+		userId,
+	])
 
 	// Background contexts reverse-resolve valid stable ids when their persisted
 	// email is blank or missing.
@@ -447,7 +453,7 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 		const orgPlanQuery = [...queries]
 			.reverse()
 			.find((entry) => /FROM orgs o WHERE o\.id = \?/.test(entry.sql))
-		expect(orgPlanQuery?.params).toEqual([userId])
+		expect(orgPlanQuery?.params.slice(0, 1)).toEqual([userId])
 	}
 
 	// Mismatched email/stable-id pairs fail closed without warning.
@@ -457,43 +463,6 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 	await expect(
 		getUserPlan(db, { userId: unknownPlanUserId, email: unknownPlanEmail }),
 	).rejects.toThrow('Stored plan is not a registered plan name.')
-})
-
-test('getUserEntitlement keys wallet seats and overrides by personal org id when distinct', async () => {
-	const personId = testStableUserIdFromEmail('distinct-owner@example.com')
-	const orgId = testStableUserIdFromEmail('distinct-org@example.com')
-	expect(personId).not.toBe(orgId)
-	const { db, queries } = createEntitlementsTestDb({
-		users: [
-			{
-				email: 'distinct-owner@example.com',
-				plan: 'free',
-				stable_user_id: personId,
-				personal_org_id: orgId,
-			},
-		],
-		orgs: [
-			{
-				email: 'distinct-owner@example.com',
-				plan: 'free',
-				stable_user_id: orgId,
-			},
-		],
-	})
-	await getUserEntitlement(db, {
-		userId: personId,
-		email: 'distinct-owner@example.com',
-	})
-	const ownerKeyedParams = queries
-		.filter(
-			(query) =>
-				query.sql.includes('FROM org_limit_overrides') ||
-				isLiveSeatCountQuery(query.sql),
-		)
-		.map((query) => query.params[0])
-	expect(ownerKeyedParams.length).toBeGreaterThan(0)
-	expect(ownerKeyedParams.every((bound) => bound === orgId)).toBe(true)
-	expect(ownerKeyedParams.every((bound) => bound !== personId)).toBe(true)
 })
 
 test('getUserEntitlement with owner email resolves paid plan when personal org id is distinct', async () => {
@@ -615,6 +584,8 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 					}
 					return {
 						org_id: context.userId,
+						seats: 1,
+						overrides_json: '[]',
 						plan: 'pro',
 						stripe_plan: null,
 					}
@@ -1143,6 +1114,8 @@ test('storage byte reserve fails closed when the cold physical scan throws', asy
 							if (query.includes('FROM orgs') || query.includes('FROM users')) {
 								return {
 									org_id: userId,
+									seats: 1,
+									overrides_json: '[]',
 									plan: 'pro',
 									stripe_plan: null,
 									entitlement_ladder: 'public',

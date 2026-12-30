@@ -130,52 +130,35 @@ export async function getActiveStableUserRolesAndPermissions(
 
 /**
  * True when `stableUserId` is a live, unsuspended site admin right now. False
- * on pre-RBAC databases, like {@link listAdminStableUserIds}.
+ * on pre-RBAC databases.
  */
 export async function isActiveSiteAdmin(db: D1Database, stableUserId: string) {
 	try {
-		const access = await getActiveStableUserRolesAndPermissions(
-			db,
-			stableUserId,
-		)
-		return access?.roles.includes('admin') ?? false
+		// Use one live snapshot at handoff. The rest of the role's permissions
+		// are irrelevant and can fan out to many rows.
+		const admin = await db
+			.prepare(`SELECT 1 FROM users u
+				INNER JOIN user_roles ur ON ur.user_id = u.id
+				INNER JOIN roles r ON r.id = ur.role_id
+				WHERE u.stable_user_id = ? AND r.name = 'admin'
+				  AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+				LIMIT 1`)
+			.bind(stableUserId)
+			.first()
+		return Boolean(admin)
 	} catch (error) {
 		if (isMissingRbacTableError(error)) return false
 		throw error
 	}
 }
 
-function isMissingRbacTableError(error: unknown) {
+export function isMissingRbacTableError(error: unknown) {
 	if (!(error instanceof Error)) return false
 	const message = error.message.toLowerCase()
 	return (
 		message.includes('no such table: user_roles') ||
 		message.includes('no such table: roles')
 	)
-}
-
-/**
- * List stable user ids for every user holding the admin role. Returns an empty
- * list on pre-RBAC databases so callers can treat "no RBAC tables" as "no admins".
- */
-export async function listAdminStableUserIds(
-	db: D1Database,
-): Promise<Array<string>> {
-	try {
-		const result = await db
-			.prepare(
-				`SELECT DISTINCT u.stable_user_id
-				 FROM users u
-				 INNER JOIN user_roles ur ON ur.user_id = u.id
-				 INNER JOIN roles r ON r.id = ur.role_id
-				 WHERE r.name = 'admin'${andLiveDeletedAtSql()}`,
-			)
-			.all<{ stable_user_id: string }>()
-		return [...new Set((result.results ?? []).map((row) => row.stable_user_id))]
-	} catch (error) {
-		if (isMissingRbacTableError(error)) return []
-		throw error
-	}
 }
 
 export async function assignUserRole(input: {

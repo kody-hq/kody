@@ -14,7 +14,10 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
-import { ensureOrgLimitOverridesTestTable } from '#worker/users-test-schema.ts'
+import {
+	ensureCreditWalletsTestTable,
+	ensureOrgLimitOverridesTestTable,
+} from '#worker/users-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const messageRecord = {
@@ -411,6 +414,7 @@ async function usersAndOrgsDb() {
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
 	await ensureOrgLimitOverridesTestTable(db)
+	await ensureCreditWalletsTestTable(db)
 	await db
 		.prepare(
 			`CREATE TABLE users (
