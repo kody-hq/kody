@@ -74,7 +74,8 @@ that dispatcher with Husky via `.cursor-original-hooks-path`. Hook processes,
 - Pre-push runs lint, formatting, typechecks, Knip and
   [targeted tests](./setup/checks.md). Docs-only pushes skip them. Skill edits
   still run `tools/check-skills-lock.ts`. Shared inputs select focused tests.
-  The complete matrix runs daily in Nightly Validate.
+  The full suite runs daily only when
+  [Nightly Validate is enabled](./fast-deploys.md#temporary-build-only-mode).
 - Run affected Playwright specs before committing. `wrangler-env.ts` defaults
   `X_LOCAL_EXPLORER=false` on `dev` because the local explorer causes a reload
   loop on these VMs.

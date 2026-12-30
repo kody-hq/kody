@@ -104,10 +104,12 @@ local evidence. Either change invalidates existing tree stamps. Set
 For other changes, run focused tests for the behavior and its callers before
 commit. Include affected typechecks, browser specs and any migration, native or
 release checks the change needs. Keep local-only work local. On push, the
-[hook](./setup/checks.md) selects related tests. The full suite runs once a day
-in Nightly Validate. Once a push is authorized, start review and GitHub checks
-together as soon as the change settles. Keep related edits in one reviewable PR
-when practical. Never hold a requested ship to fill a batch.
+[hook](./setup/checks.md) selects related tests. The full suite runs daily only
+when [Nightly Validate is enabled](#temporary-build-only-mode).
+
+Once a push is authorized, start review and GitHub checks together as soon as
+the change settles. Keep related edits in one reviewable PR when practical.
+Never hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
@@ -162,8 +164,9 @@ token and rechecks the checkout before publishing. It
 Cancel obsolete tasks on edits and refresh the plan if main moves. Leave the
 writer off for forks and unfamiliar code. Let GitHub start immediately. Missing
 credentials, a late result or an outage cost a cache hit. GitHub keeps the
-release gates and selects MCP, native and UI checks for relevant changes.
-Nightly Validate includes the full suites and live npm tests.
+release gates. Under the normal policy, it selects MCP, native and UI checks for
+relevant changes. When enabled, Nightly Validate includes the full suites and
+live npm tests.
 
 ## From the request to the page
 
