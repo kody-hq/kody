@@ -20,6 +20,7 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  function refresh(): Promise<Response>
  function refresh(){return fetch('/status')}
  setInterval(refresh, 1000)
+ setInterval(()=>{const inner=()=>fetch('/status',{['method']:'GET'}); inner()},1000)
  const opts={refetchInterval: 300}
  retry(()=>fetch('/orders',{headers:{'Idempotency-Key':crypto.randomUUID()}}))
  for(let attempt=0;attempt<3;attempt++)submit({idempotencyKey:crypto.randomUUID()})
@@ -29,6 +30,7 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
 	assert.deepEqual(
 		report.suggestions.map((item) => item.check),
 		[
+			'browser-polling',
 			'browser-polling',
 			'browser-polling',
 			'browser-polling',
@@ -54,6 +56,12 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  const read=()=>fetch('/status')
  function clock(){const read=()=>Date.now();setInterval(read, 1000)}
  function display(read){setInterval(read, 1000)}
+ setInterval(()=>fetch('/write',{['method']:'POST'}),1000)
+ setInterval(()=>fetch('/unknown',{[key]:'POST'}),1000)
+ setInterval(()=>{const read=()=>fetch('/unused'); Date.now()},1000)
+ setInterval(()=>{function read(){fetch('/unused')} Date.now()},1000)
+ setInterval(()=>fetch(new Request('/write',{method:'POST'})),1000)
+ function shadow(fetch){setInterval(()=>fetch('/local'),1000)}
  const options={refetchInterval:false}
  `,
 		good,

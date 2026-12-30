@@ -59,14 +59,17 @@ export function analyzeSource(
 	// Resolve local callbacks through the parser's scope binder. A single
 	// source file is enough and keeps analysis independent of the app's build.
 	let checker: ts.TypeChecker | undefined
-	function helperBody(identifier: ts.Identifier) {
+	function localSymbol(identifier: ts.Identifier) {
 		if (!checker) {
 			const options = { noLib: true, noResolve: true, allowJs: true, types: [] }
 			const host = t.createCompilerHost(options)
 			host.getSourceFile = () => file
 			checker = t.createProgram([name], options, host).getTypeChecker()
 		}
-		const symbol = checker.getSymbolAtLocation(identifier)
+		return checker.getSymbolAtLocation(identifier)
+	}
+	function helperBody(identifier: ts.Identifier) {
+		const symbol = localSymbol(identifier)
 		const declaration = symbol?.valueDeclaration
 		if (!declaration) return
 		if (t.isFunctionDeclaration(declaration)) {
@@ -87,40 +90,63 @@ export function analyzeSource(
 			visit(child, fn)
 		})
 	}
+	function propertyKey(name: ts.PropertyName) {
+		if (t.isIdentifier(name) || t.isStringLiteralLike(name)) return name.text
+		if (
+			t.isComputedPropertyName(name) &&
+			t.isStringLiteralLike(name.expression)
+		)
+			return name.expression.text
+		return undefined
+	}
+	function isReadFetch(call: ts.CallExpression) {
+		const [url, options] = call.arguments
+		if (
+			!url ||
+			t.isSpreadElement(url) ||
+			t.isNewExpression(url) ||
+			/kody:ping|heartbeat/i.test(call.getText())
+		)
+			return false
+		if (!options) return true
+		if (!t.isObjectLiteralExpression(options)) return false
+		return options.properties.every((field) => {
+			if (!t.isPropertyAssignment(field)) return false
+			const key = propertyKey(field.name)
+			if (key === undefined) return false
+			if (key !== 'method') return true
+			return (
+				t.isStringLiteralLike(field.initializer) &&
+				field.initializer.text.toUpperCase() === 'GET'
+			)
+		})
+	}
 	function reads(node: ts.Node, depth = 0): boolean {
 		if (depth > 3) return false
 		if (t.isIdentifier(node)) {
 			const body = helperBody(node)
 			return !!body && reads(body, depth + 1)
 		}
+		if (t.isArrowFunction(node) || t.isFunctionExpression(node))
+			return reads(node.body, depth)
 		if (t.isCallExpression(node)) {
 			const callee = node.expression.getText()
-			if (/^(?:(?:window|globalThis)\.)?fetch$/.test(callee)) {
-				const options = node.arguments[1]
-				return (
-					!/kody:ping|heartbeat/i.test(node.getText()) &&
-					(!options ||
-						(t.isObjectLiteralExpression(options) &&
-							options.properties.every(
-								(field) =>
-									t.isPropertyAssignment(field) &&
-									(field.name.getText().replace(/['"]/g, '') !== 'method' ||
-										/^['"]GET['"]$/i.test(field.initializer.getText())),
-							)))
-				)
-			}
-			if (
+			if (t.isIdentifier(node.expression) && localSymbol(node.expression)) {
+				if (reads(node.expression, depth)) return true
+			} else if (/^(?:(?:window|globalThis)\.)?fetch$/.test(callee)) {
+				return isReadFetch(node)
+			} else if (
 				/^(?:localStorage|sessionStorage)\.getItem$|^storage\.(?:get|list)$/.test(
 					callee,
 				)
 			)
 				return true
-			if (reads(node.expression, depth + 1)) return true
 		}
-		return !!t.forEachChild(
-			node,
-			(child) => (!t.isIdentifier(child) && reads(child, depth)) || undefined,
-		)
+		// Nested callbacks and declarations are inert until called.
+		return !!t.forEachChild(node, (child) => {
+			if (t.isIdentifier(child) || t.isFunctionLike(child)) return
+			return reads(child, depth) || undefined
+		})
 	}
 	function add(
 		node: ts.Node,
@@ -166,7 +192,8 @@ export function analyzeSource(
 	}
 	visit(file, (node) => {
 		if (t.isPropertyAssignment(node)) {
-			const key = node.name.getText().replace(/['"]/g, '')
+			const key = propertyKey(node.name)
+			if (!key) return
 			if (
 				key === 'refetchInterval' &&
 				t.isNumericLiteral(node.initializer) &&
@@ -205,7 +232,14 @@ export function analyzeSource(
 			}
 		}
 		if (!t.isCallExpression(node)) return
-		const timer = node.expression.getText().split('.').at(-1)
+		const timer = /^(?:(?:window|globalThis)\.)?(setInterval|setTimeout)$/.exec(
+			node.expression.getText(),
+		)?.[1]
+		if (
+			!timer ||
+			(t.isIdentifier(node.expression) && localSymbol(node.expression))
+		)
+			return
 		const callback = node.arguments[0]
 		if (
 			!callback ||
