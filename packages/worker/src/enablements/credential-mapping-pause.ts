@@ -164,11 +164,6 @@ export async function checkEnablementMappedCredentials(input: {
 	const requiredOrMapped = new Map(
 		declared.map((pick) => [pick.needKey, pick.ids]),
 	)
-	const preferences = await packagePreferences(
-		input.env.APP_DB,
-		input.request,
-		packageId,
-	)
 	for (const need of requiredExecutorNeeds) {
 		if (!requiredOrMapped.has(need.key)) continue
 		requiredOrMapped.set(need.key, picksByNeed.get(need.key)!.ids)
