@@ -107,6 +107,10 @@ export async function enqueuePackageApprovalRequest(
 ): Promise<PackageApprovalRequest> {
 	const now = input.now ?? new Date().toISOString()
 	const slot = [input.packageId, input.ownerUserId, input.reason]
+	// An in-flight approval resolves by ID. Never reuse it for a different
+	// publisher or a different asset release, even at the same Git commit.
+	const replace = input.replaceSameCommitDetails ? 1 : 0
+	const details = JSON.stringify(input.details)
 	// Decide supersession and return the winning row in the same batch. A
 	// duplicate publish must never invalidate the request ID its peer received.
 	const [, , pending] = await db.batch<Record<string, unknown>>([
@@ -116,9 +120,22 @@ export async function enqueuePackageApprovalRequest(
 				SET status = 'superseded', resolved_at = ?
 				WHERE package_id = ? AND owner_user_id = ? AND reason = ?
 					AND status IN ${resolveGuard()}
-					AND (pending_commit <> ? OR base_commit IS NOT ?)`,
+					AND (pending_commit <> ? OR base_commit IS NOT ?
+						OR (? = 1 AND (
+							requested_by_user_id IS NOT ?
+							OR json_extract(details_json, '$.externalPublish.assetsDigest')
+								IS NOT json_extract(?, '$.externalPublish.assetsDigest')
+						)))`,
 			)
-			.bind(now, ...slot, input.pendingCommit, input.baseCommit),
+			.bind(
+				now,
+				...slot,
+				input.pendingCommit,
+				input.baseCommit,
+				replace,
+				input.requestedByUserId,
+				details,
+			),
 		db
 			.prepare(
 				`INSERT INTO package_approval_requests (
@@ -126,8 +143,7 @@ export async function enqueuePackageApprovalRequest(
 					details_json, status, requested_by_user_id, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
 				ON CONFLICT(package_id, reason) WHERE status = 'pending'
-				DO UPDATE SET details_json = excluded.details_json,
-					requested_by_user_id = excluded.requested_by_user_id
+				DO UPDATE SET details_json = excluded.details_json
 				WHERE owner_user_id = excluded.owner_user_id
 					AND ? = 1 AND details_json <> excluded.details_json`,
 			)
@@ -136,10 +152,10 @@ export async function enqueuePackageApprovalRequest(
 				...slot,
 				input.pendingCommit,
 				input.baseCommit,
-				JSON.stringify(input.details),
+				details,
 				input.requestedByUserId,
 				now,
-				input.replaceSameCommitDetails ? 1 : 0,
+				replace,
 			),
 		db.prepare(pendingRequestSql).bind(...slot),
 	])
