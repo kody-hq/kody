@@ -195,6 +195,34 @@ test('an unrelated advance keeps the checked head eligible but requires fresh ma
 	})
 })
 
+test('the run can report the branch point even though Validate tested a later main', async () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-stamped-base-'))
+	const f = fixture(dir.path)
+	const base = f.advance({ 'unrelated.md': 'new' })
+	f.run.pull_requests[0]!.base.sha = f.root
+	const proof = () =>
+		mergeEvidence(
+			dir.path,
+			7,
+			{ base, head: f.head },
+			[status, gate],
+			{},
+			f.api,
+		)
+	expect(await proof()).toMatchObject({
+		ok: true,
+		testedBase: f.base,
+		testedTree: f.tree,
+		mainValidation: 'fresh',
+	})
+	// A different base tree in the status cannot authorize this projection.
+	f.stamp.description = f.stamp.description.replace(
+		f.git('rev-parse', f.base + '^{tree}'),
+		f.git('rev-parse', f.root + '^{tree}'),
+	)
+	expect(await proof()).toMatchObject({ ok: false })
+})
+
 test('a PR that changes a shared check must validate against new main content', async () => {
 	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-pr-input-'))
 	const f = fixture(dir.path, { 'package.json': '{"config":{"limit":5}}' })

@@ -89,6 +89,22 @@ async function gatePassed(
 	)
 }
 
+export async function prStamps(
+	repository: string,
+	head: string,
+	api: <T>(path: string) => Promise<T>,
+) {
+	const statuses = await api<Array<CommitStatus>>(
+		`/repos/${repository}/commits/${head}/statuses?per_page=100`,
+	)
+	return statuses.filter(
+		(status) =>
+			status.context === stampContext &&
+			status.state === 'success' &&
+			status.creator?.login === stampCreator,
+	)
+}
+
 async function findPrStampForPull(input: {
 	repository: string
 	serverUrl: string
@@ -101,15 +117,7 @@ async function findPrStampForPull(input: {
 	if (pr.head.repo?.full_name !== repository) {
 		return { skip: false, reason: `PR #${pr.number} comes from a fork.` }
 	}
-	const statuses = await api<Array<CommitStatus>>(
-		`/repos/${repository}/commits/${pr.head.sha}/statuses?per_page=100`,
-	)
-	const stamps = statuses.filter(
-		(status) =>
-			status.context === stampContext &&
-			status.state === 'success' &&
-			status.creator?.login === stampCreator,
-	)
+	const stamps = await prStamps(repository, pr.head.sha, api)
 	const serverOrigin = new URL(input.serverUrl).origin
 	const runPath = `/${repository}/actions/runs/`
 	for (const stamp of stamps) {

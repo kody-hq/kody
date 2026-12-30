@@ -4,6 +4,7 @@ import { assertCurrent, currentInputs, trustedOrigin } from './prepare.ts'
 import { projectedTree, recheckReason } from './ship-merge.ts'
 import {
 	findQueuePrStamp,
+	prStamps,
 	stampContext,
 	treeStampDescription,
 } from './tested-tree.ts'
@@ -313,22 +314,43 @@ export async function mergeEvidence(
 		pull_requests?: Array<{
 			number: number
 			head: { sha: string }
-			base: { ref: string; sha: string }
+			base: { ref: string }
 		}>
 	}>('/repos/' + repository + '/actions/runs/' + runId)
-	const testedBase = run.pull_requests?.find(
+	const matches = run.pull_requests?.some(
 		(entry) =>
 			entry.number === pr &&
 			entry.head.sha === head &&
 			entry.base.ref === 'main',
-	)?.base.sha
-	if (
-		run.head_sha !== head ||
-		!testedBase ||
-		!/^[a-f0-9]{40}$/.test(testedBase) ||
-		testedBase === base
 	)
-		return exact
+	if (run.head_sha !== head || !matches) return exact
+
+	// Actions can report the branch point as pull_requests[].base.sha.
+	// Locate the stamped first-parent tree in main's history. The full
+	// stamp, run, gate and archive still have to pass proof() below.
+	const stamps = await prStamps(repository, head, read)
+	const stamp = stamps.find((item) => item.target_url === url)
+	const baseTree = stamp?.description?.match(
+		/^v1 tree=[a-f0-9]{40} base=([a-f0-9]{40}) inputs=[a-f0-9]{16}$/,
+	)?.[1]
+	if (!baseTree) return exact
+	const fork = git('merge-base', head, base)
+	const testedBase =
+		git('rev-parse', fork + '^{tree}') === baseTree
+			? fork
+			: git(
+					'log',
+					'--first-parent',
+					'--no-notes',
+					'--no-show-signature',
+					'--format=%H:%T',
+					fork + '..' + base,
+					'--',
+				)
+					.split('\n')
+					.find((line) => line.endsWith(':' + baseTree))
+					?.split(':')[0]
+	if (!testedBase || testedBase === base) return exact
 	const testedTree = projectedTree(cwd, testedBase, head)
 	const previous = await proof(testedBase, testedTree)
 	if (!previous.ok || previous.run !== url) return exact
