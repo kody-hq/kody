@@ -38,6 +38,7 @@ type JobRowRecord = {
 	last_run_status: JobRecord['lastRunStatus'] | null
 	next_run_at: string
 	claim_token: string | null
+	scheduled_start_ms?: number | null
 	running_since: string | null
 	lease_expires_at: string | null
 	claimed_scheduled_for: string | null
@@ -178,6 +179,10 @@ function mapRow(row: Record<string, unknown>): JobRow {
 		last_run_status: record.lastRunStatus ?? null,
 		next_run_at: record.nextRunAt,
 		claim_token: row['claim_token'] == null ? null : String(row['claim_token']),
+		scheduled_start_ms:
+			row['scheduled_start_ms'] == null
+				? null
+				: Number(row['scheduled_start_ms']),
 		running_since:
 			row['running_since'] == null ? null : String(row['running_since']),
 		lease_expires_at:
@@ -805,6 +810,7 @@ export async function renewClaimedJobRow(input: {
 	userId: string
 	jobId: string
 	claimToken: string
+	scheduledStart?: boolean
 	nowMs: number
 }): Promise<boolean> {
 	const leaseExpiresAt = new Date(
@@ -812,10 +818,16 @@ export async function renewClaimedJobRow(input: {
 	).toISOString()
 	const result = await input.db
 		.prepare(
-			`UPDATE jobs SET lease_expires_at = ?
+			`UPDATE jobs SET lease_expires_at = ? ${input.scheduledStart ? ', scheduled_start_ms = ?' : ''}
 			WHERE id = ? AND user_id = ? AND claim_token = ?`,
 		)
-		.bind(leaseExpiresAt, input.jobId, input.userId, input.claimToken)
+		.bind(
+			leaseExpiresAt,
+			...(input.scheduledStart ? [input.nowMs] : []),
+			input.jobId,
+			input.userId,
+			input.claimToken,
+		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
