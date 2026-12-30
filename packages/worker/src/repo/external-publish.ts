@@ -1,5 +1,7 @@
 import {
+	type PublisherAssets,
 	matchesAssetDeclaration,
+	verifyPublicPublisherAssets,
 	readAssetManifest,
 } from '#worker/publish-offload/asset-upload.ts'
 import {
@@ -467,8 +469,9 @@ export async function publishFromExternalRef(input: {
 	onChecksStatus?: (status: 'running' | 'passed' | 'failed') => Promise<void>
 	deferBundleCheckToRebuild?: boolean
 	reconciledPush?: boolean
-	/** Verified build whose typecheck ran before the upload. */
 	assetsDigest?: string
+	publisherAssets?: PublisherAssets
+	/** Verified build whose typecheck ran before the upload. */
 	uploadedBuildId?: string
 	/**
 	 * Finish the live tip's finalize even when it is sealed (admin repair of a
@@ -738,6 +741,12 @@ export async function publishFromExternalRef(input: {
 		if (!app) throw new McpCallerError('Asset package not found.')
 		if (
 			app.isInternetVisible &&
+			!(await verifyPublicPublisherAssets(
+				input.env.REPO_SESSION_BLOBS,
+				source,
+				assetsDigest,
+				input.publisherAssets,
+			)) &&
 			assetsDigest !== source.assets_manifest_digest
 		) {
 			const actor = input.publisherRequest?.actor

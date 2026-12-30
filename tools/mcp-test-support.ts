@@ -1,4 +1,6 @@
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
+import { resolve } from 'node:path'
+import { startMockArtifactsGitServer } from './mock-artifacts-git-server.ts'
 import { randomUUID } from 'node:crypto'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { CallToolRequest } from '@modelcontextprotocol/sdk/types.js'
@@ -49,6 +51,7 @@ export type SharedMcpE2eServer = {
 	origin: string
 	ensureUser(user: TestUser): Promise<void>
 	markEmailVerified(email: string): Promise<void>
+	makeAppPublic(packageId: string): Promise<void>
 	seedFileWorkspace(email: string): Promise<void>
 	assignRole(email: string, role: string): Promise<void>
 	clearAuthRateLimits(): Promise<void>
@@ -94,6 +97,7 @@ export async function getSharedMcpE2eServer(): Promise<SharedMcpE2eServer> {
 		origin: server.origin,
 		ensureUser: (user) => server.ensureUser(user),
 		markEmailVerified: (email) => server.markEmailVerified(email),
+		makeAppPublic: server.makeAppPublic,
 		seedFileWorkspace: (email) => server.seedFileWorkspace(email),
 		assignRole: (email, role) => server.assignRole(email, role),
 		clearAuthRateLimits: () => server.clearAuthRateLimits(),
@@ -137,6 +141,7 @@ async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
 		origin: started.origin,
 		ensureUser: started.ensureUser,
 		markEmailVerified: started.markEmailVerified,
+		makeAppPublic: started.makeAppPublic,
 		seedFileWorkspace: started.seedFileWorkspace,
 		assignRole: started.assignRole,
 		clearAuthRateLimits: started.clearAuthRateLimits,
@@ -149,9 +154,18 @@ async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
 async function startHarnessWithCloudflareMock() {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
 	const compiled = await buildOriginTestApp()
+	// External publish reads Git HEAD. Keep the bare repos in the disposable build directory.
+	const git = await startMockArtifactsGitServer({
+		root: resolve(compiled.configPath, '../../git'),
+	}).catch(async (error: unknown) => {
+		await compiled.close()
+		throw error
+	})
 	const cloudflareMock = await startCloudflareMock(
 		`mcp-e2e-cloudflare-${randomUUID()}`,
+		{ gitBackendUrl: git.origin },
 	).catch(async (error: unknown) => {
+		await git.close()
 		await compiled.close()
 		throw error
 	})
@@ -160,6 +174,7 @@ async function startHarnessWithCloudflareMock() {
 		CLOUDFLARE_API_TOKEN: cloudflareMock.token,
 		CLOUDFLARE_ACCOUNT_ID: 'cf_account_mock_123',
 		CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true',
+		WRANGLER_IS_LOCAL_DEV: 'true',
 	}
 	// Empty DSN binding so a developer .env cannot enable ingest during mcp-e2e
 	// (same class as vitest.workers.config.ts miniflare bindings).
@@ -178,7 +193,10 @@ async function startHarnessWithCloudflareMock() {
 			{
 				configPath: 'packages/mock-servers/cloudflare/wrangler.jsonc',
 				env: 'test',
-				vars: { MOCK_API_TOKEN: cloudflareMock.token },
+				vars: {
+					MOCK_API_TOKEN: cloudflareMock.token,
+					MOCK_GIT_BACKEND_URL: git.origin,
+				},
 			},
 			{
 				configPath: 'packages/jobs-worker/wrangler.jsonc',
@@ -212,6 +230,24 @@ async function startHarnessWithCloudflareMock() {
 			// looks ready, and signup rolls the user back.
 			async ensureUser(user: TestUser) {
 				await seedMcpTestUser(env.APP_DB, user)
+			},
+			async makeAppPublic(packageId: string) {
+				await env.APP_DB.prepare(`INSERT INTO feature_flag_user_overrides (flag_key,user_id,enabled,updated_by,updated_at)
+					SELECT 'build-providers',id,0,id,CURRENT_TIMESTAMP FROM users WHERE stable_user_id=(SELECT user_id FROM saved_packages WHERE id=? AND deleted_at IS NULL) AND deleted_at IS NULL
+					ON CONFLICT(flag_key,user_id) DO UPDATE SET enabled=0`)
+					.bind(packageId)
+					.run()
+				await env.APP_DB.prepare(
+					`UPDATE saved_packages SET is_internet_visible=1 WHERE id=? AND deleted_at IS NULL`,
+				)
+					.bind(packageId)
+					.run()
+				await env.APP_DB.prepare(`INSERT OR IGNORE INTO package_capability_approvals
+					(id, package_id, owner_user_id, published_commit, fingerprint, capability_set_json, approved_by_user_id, approved_at, created_at)
+					SELECT ?, entity_id, user_id, serving_commit, 'approved', '[]', user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+					FROM entity_sources WHERE entity_id=? AND entity_kind='package' AND deleted_at IS NULL`)
+					.bind(randomUUID(), packageId)
+					.run()
 			},
 			async seedFileWorkspace(email: string) {
 				await env.APP_DB.prepare(
@@ -276,6 +312,7 @@ WHERE u.email = ? AND r.name = ?`,
 					try {
 						await cloudflareMock[Symbol.asyncDispose]()
 					} finally {
+						await git.close()
 						await compiled.close()
 					}
 				}
@@ -286,6 +323,7 @@ WHERE u.email = ? AND r.name = ?`,
 		try {
 			await cloudflareMock[Symbol.asyncDispose]()
 		} finally {
+			await git.close()
 			await compiled.close()
 		}
 		throw error
