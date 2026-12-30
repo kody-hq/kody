@@ -23,9 +23,15 @@ subscription preserves the creation cohort. Both the allowance and prepaid usage
 use one configurable 5x multiplier over tracked cost. Apply it once at accrual.
 Retain existing balances and pending welcome grants, and end new welcome grants.
 The organization usage page shows an in-app alert at 50%, 75% and 100% of the
-monthly allowance. Count new worker days, verified customer CPU and both classes
-of Durable Object rows read, plus attributable rows written. Count observable
-SQL, index, key-value and alarm writes with a verified owner. Exclude global
+monthly allowance. Count new worker days, verified customer CPU, both classes of
+Durable Object rows read and writes by customer code to storage or app state.
+Count each new run record for an execute, job, trigger or webhook once. At
+$0.004 per 1,000 runs, the 5x rate uses $0.02 in credits. Package app HTTP
+requests stay on the request and worker time meters.
+
+Attribute observable SQL, index, key-value and alarm writes per organization.
+Kody bookkeeping writes contribute to internal cost in Admin Insights and to the
+monthly ceiling. They consume zero included or prepaid credit. Exclude global
 objects without an owner, unbound sessions and previews without verified billing
 identity, implicit runtime writes without observable row counts, and the
 counter's own writes to avoid charging recursively. Duration has no reliable
@@ -64,16 +70,17 @@ dry-run mode. Public pricing describes both paths directly, retiring the old
 
 ## Consequences
 
-Ship the billing controls before enforcing the allowance. Verify launch grants
-before activation. Every organization has one $2,500 monthly credit ceiling
-including the allowance, manually purchased credits, grants and automatic
-refills. The [per-meter caps](./0110-monthly-safety-caps.md) become reporting
-thresholds. Add posted legacy compute and chat debits for the usage month at
-face value to the exact metered total. Read those debits directly from the
-ledger so retries and checkpoint restores count them once. The combined total
-drives the 50%, 75% and 100% alerts and stops new work at 100%. Switching
-preserves that total and only subsequent usage can draw the Free allowance and
-prepaid balance. Unpriced operations have no fixed credit equivalent. Guest
-trials retain their explicit ceilings until claim. Larger limits require
-contacting the team about Enterprise. Enterprise arrears and customer spend
-limits continue on their existing path.
+Ship the billing controls before enforcing the allowance. Launch grants require
+separate approval. Every organization has one $2,500 monthly credit ceiling
+including internal overhead and usage funded by the allowance, manually
+purchased credits, grants and automatic refills. The
+[per-meter caps](./0110-monthly-safety-caps.md) become reporting thresholds. Add
+posted legacy compute and chat debits for the usage month at face value to the
+exact metered total. Read those debits directly from the ledger so retries and
+checkpoint restores count them once. The combined total drives the 50%, 75% and
+100% alerts and stops new work at 100%. Switching preserves that total and only
+subsequent usage can draw the Free allowance and prepaid balance. Unpriced
+operations have no fixed credit equivalent. Guest trials retain their explicit
+ceilings until claim. Larger limits require contacting the team about
+Enterprise. Enterprise arrears and customer spend limits continue on their
+existing path.
