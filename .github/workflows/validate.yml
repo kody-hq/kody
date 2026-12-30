@@ -195,9 +195,11 @@ jobs:
         id: paths
         continue-on-error: true
         env:
+          # A PR synchronize event's before is its previous head. Leave it
+          # empty so the selector compares the merge with its first parent.
           EVENT_BASE:
-            ${{ github.event.merge_group.base_sha || github.event.before || ''
-            }}
+            ${{ github.event.merge_group.base_sha || (github.event_name ==
+            'push' && github.event.before) || '' }}
         run: node tools/ci/validate-paths.ts
 
       # The advisory database changes without the tree changing, so a reused

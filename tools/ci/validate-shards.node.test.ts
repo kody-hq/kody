@@ -530,6 +530,26 @@ test('signed checks keep the release build, skew validation, upload and required
 	}
 })
 
+test('platform checks ignore the previous PR head but keep push and queue bases', () => {
+	const base = jobs.tested_tree!.steps.find((step) => step.id === 'paths')!.env!
+		.EVENT_BASE!
+	const event = { before: 'previous-head', action: 'synchronize' }
+	expect(
+		evaluate(base, { github: { event_name: 'pull_request', event } }),
+	).toBe('')
+	expect(evaluate(base, { github: { event_name: 'push', event } })).toBe(
+		'previous-head',
+	)
+	expect(
+		evaluate(base, {
+			github: {
+				event_name: 'merge_group',
+				event: { merge_group: { base_sha: 'queue-base' } },
+			},
+		}),
+	).toBe('queue-base')
+})
+
 test('PR skew and migration checks use the base of the checked-out merge tree', () => {
 	for (const id of ['static', 'node']) {
 		const base = jobs[id]!.steps.find(

@@ -31,22 +31,58 @@ function localImport(file: string, name: string) {
 	if (root) return root + name.slice(alias.length)
 }
 
+type Replacement = { find: string | RegExp; replacement: string }
+
+// Use each active Vitest project's resolved aliases. Only files under the
+// checkout can be part of a push. Pools often share the same aliases.
+export function localReplacements(
+	root: string,
+	aliases: ReadonlyArray<Replacement>,
+) {
+	const prefix = root.replaceAll('\\', '/') + '/'
+	const local = new Map<string, Replacement>()
+	for (const { find, replacement } of aliases) {
+		const path = replacement.replaceAll('\\', '/')
+		if (path.startsWith(prefix))
+			local.set(JSON.stringify([String(find), path]), {
+				find,
+				replacement: path.slice(prefix.length),
+			})
+	}
+	return [...local.values()]
+}
+
 // Scan import declarations once, including literal imports and re-exports.
 // Keep edges to removed modules. A test can still refer to the old path.
 export function affectedFiles(
 	changed: ReadonlyArray<string>,
 	files: Iterable<[string, string]>,
+	replacements: ReadonlyArray<Replacement> = [],
 ) {
 	const consumers = new Map<string, Set<string>>()
+	function record(path: string, file: string) {
+		const key = moduleName(path)
+		const importers = consumers.get(key) ?? new Set<string>()
+		importers.add(file)
+		consumers.set(key, importers)
+	}
 	for (const [file, source] of files) {
 		for (const { fileName } of ts.preProcessFile(source, true, true)
 			.importedFiles) {
 			const path = localImport(file, fileName)
-			if (!path) continue
-			const key = moduleName(path)
-			const importers = consumers.get(key) ?? new Set<string>()
-			importers.add(file)
-			consumers.set(key, importers)
+			if (path) record(path, file)
+			// A Node stub can replace a module that Workers still import.
+			// Keep both edges, including stubs for external package names.
+			for (const { find, replacement } of replacements) {
+				if (typeof find === 'string') {
+					if (fileName === find || fileName.startsWith(find + '/'))
+						record(replacement + fileName.slice(find.length), file)
+				} else {
+					const match = find.exec(fileName)
+					if (match)
+						record(fileName.slice(match.index).replace(find, replacement), file)
+				}
+			}
 		}
 	}
 	// Breadth-first order gives the shortest path from any changed input.

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { affectedFiles } from '../test-imports.ts'
+import { affectedFiles, localReplacements } from '../test-imports.ts'
 import { browserFilters, browserTests } from './test-changes.ts'
 import { comparisonBase } from './validate-paths.ts'
 import { classifyValidateNeeds, type Needs } from './validate-gate-verdict.ts'
@@ -34,6 +34,41 @@ test('the import graph follows aliases, re-exports, cycles, lazy imports and rem
 	expect(result.get('packages/worker/src/test.workers.test.ts')).toBe(3)
 	expect(result.get('tools/reader.node.test.ts')).toBe(2)
 	expect(result.has('tools/other.node.test.ts')).toBe(false)
+})
+
+test('Vitest aliases add replacement edges without hiding the original module', () => {
+	const dir = 'packages/worker/src/og/'
+	const graph: Array<[string, string]> = [
+		[dir + 'page-image.ts', 'import "#worker/og/og-image-assets.ts"'],
+		[dir + 'page-image.node.test.ts', 'import "./page-image.ts"'],
+		[dir + 'renderer.node.test.ts', 'import "../og/og-image-assets.ts"'],
+		['tools/sentry.node.test.ts', 'import "@sentry/cloudflare"'],
+	]
+	const aliases = [
+		{
+			find: '#worker/og/og-image-assets.ts',
+			replacement: '/repo/' + dir + 'og-image-assets.node.ts',
+		},
+		{
+			find: /\/og\/og-image-assets\.ts$/,
+			replacement: '/repo/' + dir + 'og-image-assets.node.ts',
+		},
+		{ find: '@sentry/cloudflare', replacement: '/repo/tools/sentry-stub.ts' },
+		{ find: 'external', replacement: '/repo-other/src/index.ts' },
+	]
+	const replacements = localReplacements('/repo', [...aliases, ...aliases])
+	expect(replacements).toHaveLength(3)
+	for (const asset of ['og-image-assets.node.ts', 'og-image-assets.ts']) {
+		const affected = affectedFiles([dir + asset], graph, replacements)
+		expect(affected.get(dir + 'page-image.node.test.ts')).toBe(2)
+		expect(affected.get(dir + 'renderer.node.test.ts')).toBe(1)
+		expect(affected.has('tools/sentry.node.test.ts')).toBe(false)
+	}
+	expect(
+		affectedFiles(['tools/sentry-stub.ts'], graph, replacements).get(
+			'tools/sentry.node.test.ts',
+		),
+	).toBe(1)
 })
 
 test('browser selection is literal, includes changed specs, and never runs an empty filter', () => {

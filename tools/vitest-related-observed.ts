@@ -12,7 +12,11 @@ import { dirname, join, relative, resolve } from 'node:path'
 import type { TestSpecification, Vitest } from 'vitest/node'
 import { isExecutedDirectly } from './node-runtime.ts'
 import { unitTestProjects } from './unit-test-projects.ts'
-import { affectedFiles, trackedSources } from './test-imports.ts'
+import {
+	affectedFiles,
+	localReplacements,
+	trackedSources,
+} from './test-imports.ts'
 import {
 	capPrePushTests,
 	mergeTestModuleMapShards,
@@ -299,7 +303,11 @@ async function main() {
 		} else if (direct) {
 			selected = pushed.filter((file) => byPath.has(file))
 		} else {
-			const distances = affectedFiles(pushed, trackedSources())
+			const replacements = localReplacements(
+				root,
+				vitest.projects.flatMap((p) => p.vite.config.resolve.alias),
+			)
+			const distances = affectedFiles(pushed, trackedSources(), replacements)
 			importDistance = distances
 			// Older observations may add runtime dependencies, but never hide
 			// a new import in the current tree.
