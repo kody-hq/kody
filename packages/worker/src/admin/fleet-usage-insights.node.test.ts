@@ -807,6 +807,7 @@ test('the sweep uses a team org key for credit safety crossings only', async () 
 	])
 	const db = createFleetDb({
 		activeUsers: [
+			activeUser('org-a', 'founder', 'free', 100_000, { org_id: 'org-new' }),
 			activeUser('org-a', 'team-a', 'free', 100_000, { is_team: 1 }),
 			activeUser('org-b', 'team-b', 'pro', 100_000, { is_team: 1 }),
 		],
@@ -814,9 +815,14 @@ test('the sweep uses a team org key for credit safety crossings only', async () 
 		uniqueWorkerDaysByUser: { 'org-a': 9999 },
 	})
 	const input = { db, env: { APP_DB: db } as Env, now }
-	expect(await loadFleetEntitlementCrossingSnapshots(input)).toEqual([
+	expect(
+		(await loadFleetEntitlementCrossingSnapshots(input)).sort((a, b) =>
+			a.username.localeCompare(b.username),
+		),
+	).toEqual([
+		expect.objectContaining({ stableUserId: 'org-a', username: 'founder' }),
 		expect.objectContaining({
-			stableUserId: 'org-a',
+			stableUserId: 'org:org-a',
 			username: 'team-a',
 			creditBilled: true,
 			runtimeDurationMs: 0,
@@ -827,5 +833,5 @@ test('the sweep uses a team org key for credit safety crossings only', async () 
 		(await loadFleetUsageInsights(input)).entitlementPressure.map(
 			(row) => row.stableUserId,
 		),
-	).toEqual(['org-a'])
+	).toEqual(['org-a', 'org:org-a'])
 })

@@ -110,6 +110,12 @@ type ActiveUserRow = UserEntitlementRow & {
 	event_count: number
 }
 
+// Conversion retains the original personal org id on the team. Its
+// founder's stable user id may be identical while billing a new personal org.
+function fleetAlertId(user: ActiveUserRow) {
+	return user.is_team ? `org:${user.org_id}` : user.stable_user_id
+}
+
 export type FleetEntitlementPressureIssue =
 	| {
 			kind: 'entitlement'
@@ -243,7 +249,7 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 			})
 			snapshots.push({
 				creditBilled: usesActivityCredits(effective),
-				stableUserId: user.stable_user_id,
+				stableUserId: fleetAlertId(user),
 				username: user.username,
 				plan,
 				ladder,
@@ -576,7 +582,7 @@ async function buildEntitlementPressurePanel(input: {
 				}))
 			if (pressuredResources.length === 0) return
 			pressured.push({
-				stableUserId: user.stable_user_id,
+				stableUserId: fleetAlertId(user),
 				username: user.username,
 				plan,
 				pressuredResources,
