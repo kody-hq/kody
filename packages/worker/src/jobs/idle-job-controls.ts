@@ -6,12 +6,16 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isProductionRuntime } from '#app/deployment-env.ts'
 
+export function idleJobsEnabled(env: Env) {
+	return isProductionRuntime(env)
+}
+
 export async function listIdleJobs(
 	env: Env,
 	request: RequestContext,
 	visiblePackageIds?: Array<string>,
 ) {
-	if (!isProductionRuntime(env) || visiblePackageIds?.length === 0) return []
+	if (!idleJobsEnabled(env) || visiblePackageIds?.length === 0) return []
 	const filter = visiblePackageIds
 		? 'AND id IN (SELECT value FROM json_each(?))'
 		: ''

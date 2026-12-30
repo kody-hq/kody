@@ -3,7 +3,10 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { resolvePackageForProvenance } from '#worker/admin/package-provenance.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { idleJobsAudit } from '#worker/jobs/idle-job-controls.ts'
+import {
+	idleJobsAudit,
+	idleJobsEnabled,
+} from '#worker/jobs/idle-job-controls.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -43,6 +46,8 @@ export const adminPackageJobsPauseCapability = defineDomainCapability(
 			outcome: z.enum(['would_pause', 'paused', 'already_paused']),
 		}),
 		async handler(args, ctx) {
+			if (!idleJobsEnabled(ctx.env))
+				throw new McpCallerError('Package job pauses require production.')
 			const db = ctx.env.APP_DB
 			const pkg = await resolvePackageForProvenance(
 				db,

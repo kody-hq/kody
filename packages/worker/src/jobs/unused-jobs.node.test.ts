@@ -16,8 +16,11 @@ const send = vi.hoisted(() => vi.fn())
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail: send,
 }))
+const loadRecipients = vi.hoisted(() =>
+	vi.fn(async () => [{ email: 'owner@example.com' }]),
+)
 vi.mock('#worker/orgs/owner-emails.ts', () => ({
-	loadOrgOwnerRecipientEmails: async () => [{ email: 'owner@example.com' }],
+	loadOrgOwnerRecipientEmails: loadRecipients,
 }))
 
 const owner = {
@@ -339,4 +342,23 @@ test('admin pause preserves an existing warning for owner resume', async () => {
 	sqlite.exec("UPDATE saved_packages SET jobs_warned_at='2026-07-31'")
 	await pause(args, context())
 	expect((await listIdleJobs(env, owner))[0]?.warnedAt).toBe('2026-07-31')
+})
+
+test('a pause during recipient lookup prevents an in-flight reviewer warning', async () => {
+	const { env, sqlite, context } = pauseFixture()
+	sqlite.exec("DELETE FROM enablements WHERE trigger_kind='cron'")
+	loadRecipients.mockImplementationOnce(async () => {
+		await pause(args, context())
+		return [{ email: 'owner@example.com' }]
+	})
+	await reviewUnusedJobs(env)
+	expect((await listIdleJobs(env, owner))[0]?.pausedAt).toBeTruthy()
+	expect(send).not.toHaveBeenCalled()
+})
+
+test('admin pause requires the production run gate and owner controls', async () => {
+	const { context } = pauseFixture()
+	const admin = context()
+	admin.env.SENTRY_ENVIRONMENT = 'preview'
+	await expect(pause(args, admin)).rejects.toThrow('require production')
 })
