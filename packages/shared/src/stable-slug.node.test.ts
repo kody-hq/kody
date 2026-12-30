@@ -8,6 +8,15 @@ test('fnv1a32 matches known FNV-1a vectors', () => {
 	expect(fnv1a32Hex('')).toBe('811c9dc5')
 })
 
+test('fnv1a32 continues from an earlier state at any split', () => {
+	const text = 'Déjà 😀 \ud83d 東京:383'
+	for (let split = 0; split <= text.length; split += 1) {
+		expect(fnv1a32(text.slice(split), fnv1a32(text.slice(0, split)))).toBe(
+			fnv1a32(text),
+		)
+	}
+})
+
 test('clean values pass through and lossy slugs gain a stable hash suffix', () => {
 	const options = {
 		fallback: 'server',
