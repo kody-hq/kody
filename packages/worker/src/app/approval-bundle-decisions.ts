@@ -396,6 +396,24 @@ class ApprovalBackoff {
 	exhausted = false
 	reduced = false
 
+	async pauseForOverload() {
+		this.reduced = true
+		if (!this.pause) {
+			if (this.attempts >= 4) {
+				this.exhausted = true
+				return
+			}
+			const delay = 750 * 2 ** this.attempts
+			this.attempts += 1
+			this.pause = new Promise<void>((resolve) =>
+				setTimeout(resolve, delay),
+			).finally(() => {
+				this.pause = null
+			})
+		}
+		await this.pause
+	}
+
 	async retry<T>(operation: () => Promise<T>): Promise<T> {
 		for (;;) {
 			if (this.pause) await this.pause
@@ -403,17 +421,8 @@ class ApprovalBackoff {
 				return await operation()
 			} catch (error) {
 				if (!isOverload(error)) throw error
-				this.reduced = true
-				if (!this.pause) {
-					if (this.attempts >= 4) throw error
-					const delay = 750 * 2 ** this.attempts
-					this.attempts += 1
-					this.pause = new Promise<void>((resolve) =>
-						setTimeout(resolve, delay),
-					).finally(() => {
-						this.pause = null
-					})
-				}
+				await this.pauseForOverload()
+				if (this.exhausted) throw error
 			}
 		}
 	}
@@ -794,7 +803,8 @@ export async function approveApprovalBundleItems(input: {
 			result = decided.body
 		} catch (error) {
 			if (isOverload(error)) {
-				backoff.exhausted = true
+				// A non-replayable action can fail before spending any retry budget.
+				await backoff.pauseForOverload()
 				result = overloaded
 			} else {
 				console.error('Approve all could not finish an item:', {

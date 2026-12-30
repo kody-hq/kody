@@ -5,6 +5,7 @@ import {
 } from './approval-bundles.test-support.ts'
 import { expect, test, vi } from 'vitest'
 import { readCredentialProposalId } from '#universal/credential-contracts.ts'
+import * as publishActions from '#app/account-package-approval-requests.ts'
 import * as enablements from '#worker/enablements/service.ts'
 import * as decisions from './repo.ts'
 import * as credentials from '#worker/credentials/credential-approval.ts'
@@ -1967,4 +1968,41 @@ test('persistent overload stops the batch before claims and reports every remain
 		vi.useRealTimers()
 		routing.mockRestore()
 	}
+})
+
+test('an overloaded publish pauses remaining lanes without replaying the action', async () => {
+	const t = await setup()
+	const created = await createApprovalBundle({
+		viewer: t.viewerFor('bea'),
+		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+	})
+	const publish = vi
+		.spyOn(publishActions, 'approveCredentialNeedsRequest')
+		.mockRejectedValueOnce(overloaded())
+	const { results, events } = await t.approveAll({
+		bundleId: created.bundle.id,
+		items: [
+			{
+				item: created.items[0]!.key,
+				fingerprint: created.items[0]!.fingerprint!,
+			},
+			...['a', 'b', 'c'].map((id) => ({
+				item: 'publish:' + id,
+				fingerprint: 'unused',
+			})),
+		],
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(
+		results.filter(
+			({ result }) =>
+				!result.ok && result.error.includes('temporarily overloaded'),
+		),
+	).toHaveLength(1)
+	expect(events.slice(-4).map((event) => event.phase)).toEqual([
+		'approving',
+		'done',
+		'approving',
+		'done',
+	])
 })
