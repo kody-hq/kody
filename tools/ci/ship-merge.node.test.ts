@@ -22,7 +22,7 @@ const gate = {
 	detailsUrl: url + '/job/123',
 }
 
-function fixture(cwd: string) {
+function fixture(cwd: string, changes?: Record<string, string>) {
 	const git = (...args: Array<string>) =>
 		execFileSync(
 			'git',
@@ -52,16 +52,20 @@ function fixture(cwd: string) {
 	const root = commit({
 		'.github/workflows/validate.yml': 'test',
 		'.nvmrc': '26.15.1\n',
+		'package.json': '{"config":{"limit":10}}',
+		'data.json': '{"value":0}',
 		'packages/worker/src/input.ts': 'export const input = 1',
 		'packages/worker/src/barrel.ts': 'export * from "./input.js"',
 		'feature.ts': '// first\n\n\n\n\n\n\n// last\n',
 	})
 	git('checkout', '-qb', 'change')
-	const head = commit({
-		'feature.ts': '// edited\n\n\n\n\n\n\n// last\n',
-		'client.ts': 'import "#worker/barrel.ts"',
-		'packages/worker/migrations/0012-feature.sql': 'select 1',
-	})
+	const head = commit(
+		changes ?? {
+			'feature.ts': '// edited\n\n\n\n\n\n\n// last\n',
+			'client.ts': 'import "#worker/barrel.ts"',
+			'packages/worker/migrations/0012-feature.sql': 'select 1',
+		},
+	)
 	git('checkout', '-q', 'main')
 	// The run's actual first parent is newer than the branch point.
 	const base = commit({ 'preexisting.md': 'already included' })
@@ -188,6 +192,35 @@ test('an unrelated advance keeps the checked head eligible but requires fresh ma
 	expect(release.skip).toBe(false)
 	expect(await proof(current, { SHIP_BUILDER_KEYS: 'changed' })).toMatchObject({
 		ok: false,
+	})
+})
+
+test('a PR that changes a shared check must validate against new main content', async () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-pr-input-'))
+	const f = fixture(dir.path, { 'package.json': '{"config":{"limit":5}}' })
+	// Each side passes its own limit. Together the new value exceeds it.
+	const proof = (base: string) =>
+		mergeEvidence(
+			dir.path,
+			7,
+			{ base, head: f.head },
+			[status, gate],
+			{},
+			f.api,
+		)
+	expect(await proof(f.base)).toMatchObject({ ok: true })
+	f.git('commit', '--allow-empty', '-qm', 'same files')
+	const empty = f.git('rev-parse', 'HEAD')
+	expect(
+		await recheckReason(dir.path, f, { base: empty, tree: f.tree }),
+	).toBeNull()
+	expect(await proof(empty)).toMatchObject({ ok: true })
+	const changed = f.advance({ 'data.json': '{"value":8}' })
+	expect(await proof(changed)).toMatchObject({
+		ok: false,
+		reason: expect.stringContaining(
+			'The PR changed a shared input, package.json.',
+		),
 	})
 })
 

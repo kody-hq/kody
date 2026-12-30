@@ -170,8 +170,10 @@ If main moved, Ship can also accept the same green head on the base GitHub
 actually tested. It verifies that run's stamp, gate and archive and compares the
 PR's paths, file contents and modes on both bases. It checks imports in both
 directions in the projected merge. If the patch changes, the edits depend on
-each other, both sides add migrations or main changed shared build or test
-inputs, update the PR against main and revalidate.
+each other or both sides change migrations, update the PR against main and
+revalidate. When main's files change, also revalidate if either side changed a
+shared build or test input. For example, a new rule in the PR's `package.json`
+can reject data that passed the previous rule on main.
 
 For an independent change, `testedBase` and `testedTree` identify the original
 run. `base` and `tree` identify the proposed merge. When they differ,

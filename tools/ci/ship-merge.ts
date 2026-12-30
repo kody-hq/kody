@@ -99,18 +99,24 @@ export async function recheckReason(
 	const paths = (raw: string) =>
 		raw.split('\0').filter((_, index) => index % 2 === 1)
 	const main = paths(advance)
+	if (!main.length) return null
 	const pr = paths(patch)
-	const input = main.find((file) =>
-		sharedInputs.some((pattern) => pattern.test(file)),
-	)
-	if (input) return 'Main changed a shared input, ' + input + '.'
+	// A new rule in the PR can reject data that passed the old rule on main.
+	for (const [side, files] of [
+		['Main', main],
+		['The PR', pr],
+	] as const) {
+		const input = files.find((file) =>
+			sharedInputs.some((pattern) => pattern.test(file)),
+		)
+		if (input) return side + ' changed a shared input, ' + input + '.'
+	}
 	if (
 		pr.some((file) => migration.test(file)) &&
 		main.some((file) => migration.test(file))
 	)
 		return 'Both changes include migrations.'
-	if (!main.length || ![...main, ...pr].some((file) => source.test(file)))
-		return null
+	if (![...main, ...pr].some((file) => source.test(file))) return null
 
 	const { importGraph } = await import('../test-imports.ts')
 	const affected = importGraph(sources(cwd, current.tree))
