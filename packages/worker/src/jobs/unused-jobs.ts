@@ -90,9 +90,9 @@ async function warnOwners(
 	})
 	let sent = false
 	for (const recipient of recipients) {
-		// An admin may pause while we count jobs or load recipients.
-		if (Date.now() >= deadline || !(await eligibility.first())) break
 		try {
+			// An admin may pause while we count jobs or load recipients.
+			if (Date.now() >= deadline || !(await eligibility.first())) break
 			const result = await sendGatedTransactionalEmail({
 				db: env.APP_DB,
 				notificationEnv: env,
