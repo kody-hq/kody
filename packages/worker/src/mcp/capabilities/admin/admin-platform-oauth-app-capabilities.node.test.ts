@@ -316,6 +316,7 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 test('admin-only token options survive partial updates and a rename and clear explicitly', async () => {
 	const { ctx } = createHarness()
 	const tokenOptions = {
+		requireScopeSelection: true,
 		requireExactScopes: true,
 		jsonBody: true,
 		refresh: { path: '/oauth/refresh', omitGrantType: true },

@@ -27,6 +27,7 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import {
 	connectOauthDisplayName,
+	connectOauthScopeError,
 	type ConnectOauthConfig,
 	type ConnectOauthNextSteps,
 	type StoredIntegrationConfig,
@@ -72,8 +73,9 @@ function renderScopePicker(input: {
 			</summary>
 			<div css={{ display: 'grid', gap: spacing.sm }}>
 				<p css={descriptionCss}>
-					Unchecked scopes are not requested. Defaults stay selected unless you
-					change them.
+					{currentConfig.platformRequiresScopeSelection
+						? 'Choose only the permissions you need. Without a selection, the provider could grant more access than you intended.'
+						: 'Unchecked scopes are not requested. Defaults stay selected unless you change them.'}
 				</p>
 				<ul css={{ ...listCss, listStyle: 'none', paddingLeft: 0 }}>
 					{menu.map((scope) => (
@@ -242,6 +244,8 @@ export function renderConnectStep(input: {
 	connectLabel?: string
 }) {
 	const displayName = connectOauthDisplayName(input.config)
+	const scopeError = connectOauthScopeError(input.config)
+	const showConnect = !input.wouldReplace || input.replaceConfirmed
 	return (
 		<section css={cardCss}>
 			{renderReplaceConfirmation({
@@ -281,12 +285,17 @@ export function renderConnectStep(input: {
 					approval. To cancel, decline access at {displayName}.
 				</p>
 			) : null}
+			{showConnect && scopeError ? (
+				<p role="status" css={descriptionCss}>
+					{scopeError}
+				</p>
+			) : null}
 			{/* The primary button yields to the replace confirmation so a
 			    different-app overwrite is never one ambient click away. */}
-			{input.wouldReplace && !input.replaceConfirmed ? null : (
+			{showConnect ? (
 				<Button
 					type="button"
-					disabled={input.submitting}
+					disabled={input.submitting || Boolean(scopeError)}
 					variant="primary"
 					size="md"
 					onClick={() => {
@@ -298,7 +307,7 @@ export function renderConnectStep(input: {
 							? 'Start device authorization'
 							: `Continue to ${displayName}`)}
 				</Button>
-			)}
+			) : null}
 			{input.onEditCredentials ? (
 				<Button
 					type="button"
@@ -310,16 +319,16 @@ export function renderConnectStep(input: {
 					Edit app credentials
 				</Button>
 			) : null}
-			{input.wouldReplace && !input.replaceConfirmed
-				? null
-				: renderScopePicker({
+			{showConnect
+				? renderScopePicker({
 						config: input.config,
 						currentStep: 'connect',
 						offeredScopeMenu: input.offeredScopeMenu,
 						onToggleScope: input.onToggleScope,
 						orgSlug: input.orgSlug,
 						memberConnectionName: input.memberConnectionName,
-					})}
+					})
+				: null}
 		</section>
 	)
 }
