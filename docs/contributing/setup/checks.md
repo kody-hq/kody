@@ -38,9 +38,10 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   local unit results have separate entries in `.tmp/git-hook-provenance.json`. A
   targeted pass cannot populate the full-suite cache.
 - A focused check can miss a dependency loaded by a computed path or filesystem
-  read. Cover that behavior directly before commit. Nightly Validate runs the
-  complete matrix on main once a day at 09:23 UTC. Use its manual dispatch for
-  an explicit full diagnostic run.
+  read. Cover that behavior directly before commit. When
+  [Nightly Validate is enabled](../fast-deploys.md#temporary-build-only-mode),
+  it runs the complete matrix on main at 09:23 UTC each day. You can also start
+  it manually while enabled.
 - `test:push` retains serial full Node/Workers suites and ADR 0011 Workers
   isolation. CI uses two Node and two Workers shards, keyed separately in Nx by
   `NODE_TEST_SHARD` and `WORKERS_TEST_SHARD`; local suites remain unsharded when

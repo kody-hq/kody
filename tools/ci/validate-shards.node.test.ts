@@ -547,6 +547,7 @@ test('build only runs the release, keeps its safeguards and rejects missing evid
 		'pnpm run migrations:check',
 		'node tools/ci/migration-contract.ts',
 		'pnpm run deploy-guardrails:check',
+		'pnpm run audit:prod',
 	])
 		expectEnabled(
 			steps.find((step) => step.run === command),
