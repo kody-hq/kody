@@ -1,5 +1,12 @@
 import { profilePackageClientFilterParams } from '#universal/profile-search.ts'
 import {
+	monthlyAllowanceCopy,
+	monthlyCreditCapCopy,
+	monthlyFreeAllowance,
+	prepaidUsageCopy,
+	runPricingCopy,
+} from '#universal/public-pricing-copy.ts'
+import {
 	listPublicWebsitePages,
 	listPublicBlogPages,
 } from '#app/public-content.ts'
@@ -461,7 +468,7 @@ export function buildHomeMarkdown(origin: string): string {
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,
 		`- [Connect a provider](${origin}/docs/connect.md) — Discord, GitHub, Google, and more`,
 		`- [Get started](${origin}/onboarding)`,
-		`- [Pricing](${origin}/pricing): Pro credits cover unique worker-days, rows read and hosted CPU time beyond monthly includes. Local CPU and Kody platform work are excluded.`,
+		`- [Pricing](${origin}/pricing): Free up to ${monthlyFreeAllowance} a month for new accounts. ${monthlyAllowanceCopy} ${prepaidUsageCopy} ${runPricingCopy} After the allowance, new runs stop when prepaid credits run out. ${monthlyCreditCapCopy} Contact us about Enterprise for a higher cap. Try without a card. Unlimited organizations and members, no seat fees. Active subscriptions continue unless the owner opts in.`,
 		`- [FAQ](${origin}/faq)`,
 		`- [Public packages](${origin}/community)`,
 		'',

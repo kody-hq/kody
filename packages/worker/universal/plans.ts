@@ -744,61 +744,6 @@ export const proCreditsPlanLimits: PlanLimits = {
 }
 
 /**
- * The Free table from before Kody was free. Public pricing copy shows it
- * until `freePricingCopyReleased` is on, so the page does not describe the
- * new Free plan while a subscriber is still charged. Not enforced anywhere.
- * Remove when: `freePricingCopyReleased` is on.
- */
-export const retiredFreePlanLimits: PlanLimits = {
-	maxRepos: 20,
-	maxSavedPackages: 10,
-	maxScheduledJobs: 5,
-	// Sessions are cheap (catalog row + dormant DO workspace + Artifacts
-	// branch). Unused (never-checkpointed) leftovers sweep after 30
-	// minutes idle; checkpointed sessions use the 7-day window so
-	// unpublished work is not lost mid-conversation. Sized for a couple
-	// of concurrent agent conversations, not a leftover pile.
-	maxRepoSessions: 5,
-	// notify-self and reply-to-stored only, so the outreach-abuse surface
-	// is small; a daily digest plus a few alerts should not hit the wall.
-	maxEmailSendsPerDay: 10,
-	// Inbound volume is attacker-controlled. Free inbound is unused in
-	// production; keep a small mailbox so a leaked address cannot fill
-	// storage.
-	maxEmailReceivesPerDay: 10,
-	maxStoredEmailMessages: 100,
-	maxEmailMessageBytes: 256 * 1024,
-	maxSecrets: 25,
-	maxStorageBytes: 16 * 1024 * 1024,
-	// Concurrent active runs (not lifetime or daily). One at a time on
-	// free; a second deferred workflow is the upgrade nudge.
-	maxConcurrentWorkflows: 1,
-	maxExecutionContextsPerSeat: 10,
-	// Unique execute workers are the Dynamic Worker bill. Daily headroom
-	// covers a bursty agent morning; the weekly total keeps a free account
-	// from spending a full week of that headroom every day.
-	maxExecuteUniqueWorkersPerDay: 150,
-	maxExecuteUniqueWorkersPerWeek: 400,
-	maxOutboundFetchesPerDay: 1_000,
-	maxOutboundFetchesPerWeek: 2_500,
-	maxJobRunsPerDay: 500,
-	// Modestly above job runs (500).
-	maxAutomationInvocationsPerDay: 1_000,
-	maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
-	minJobIntervalMs: 15 * 60 * 1000,
-	maxUniqueWorkerDaysPerMonth: 50,
-	maxDurableObjectRowsReadPerMonth: 500_000_000,
-	maxDynamicWorkerCpuMsPerMonth: 20_000_000,
-	...walletGuardPlanLimits,
-	...monthlySafetyCapPlanLimits,
-}
-
-/**
- * Kody is free: the single Free plan carries what the purchasable Pro
- * included (daily rates, stock, concurrency), with no seat pricing and no
- * credit wallet. The monthly safety caps are the only monthly stop.
- */
-/**
  * Free now carries the purchasable Pro limits, which are above some retired
  * Standard/Pro and overlay numbers. No plan, gift or overlay may leave an
  * org with less than Free, so every other table is raised to Free per field
@@ -840,7 +785,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
  * on {@link proCreditsPlanLimits}. Customer copy calls this a ceiling on how
  * far credits go, never something a balance unlocks.
  */
-export const creditsUnlockMultiplier = 50
+const creditsUnlockMultiplier = 50
 
 const creditsUnlockedLimitFields = [
 	'maxExecuteUniqueWorkersPerDay',
@@ -1022,20 +967,6 @@ export function formatMinJobInterval(minJobIntervalMs: number): string {
 	return `${minJobIntervalMs} ms`
 }
 
-const billionDurableObjectRows = 1_000_000_000
-
-/**
- * Compact label for monthly Durable Object rows-read includes (0.5B, 5B).
- */
-export function formatDurableObjectRowsRead(rows: number): string {
-	if (!Number.isFinite(rows) || rows < 0) return '0'
-	const billions = rows / billionDurableObjectRows
-	if (Number.isInteger(billions)) {
-		return billions === 1 ? '1B' : `${billions}B`
-	}
-	return `${billions}B`
-}
-
 /**
  * Resolve the numeric limit for a resource under a plan. Every plan limit is
  * finite. Pass `legacy` for continuous pre-cut Standard/Pro subscribers.
@@ -1114,13 +1045,6 @@ export function isWeeklyComputeWindowResource(
 		resource,
 	)
 }
-
-/**
- * One-liner for pricing and /account usage next to execute / outbound
- * daily+weekly meters.
- */
-export const weeklyComputeWindowNote =
-	'High daily headroom for bursts; weekly total keeps it sustainable.'
 
 /**
  * Weekly hard cap for execute or outbound on the public ladder.
