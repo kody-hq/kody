@@ -26,7 +26,7 @@ export type UsageStop =
 
 export const nanosPerMicro = 1_000
 export const trackedWriteTimeoutMs = 10_000
-export const fundingCacheTtlMs = 60_000
+const fundingCacheTtlMs = 60_000
 const deliveryWindowMs = 60_000
 const replayChunkSize = 256
 
