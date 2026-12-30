@@ -7,6 +7,7 @@ import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import {
+	clearBrowserSession,
 	createRequestGate,
 	expect,
 	test,
@@ -383,6 +384,7 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		username: `mr-visitor-${stamp}`,
 		password: 'package-review-visitor-password',
 	})
+	await clearBrowserSession(page)
 	await login({ ...outsider, mode: 'login' })
 	expect((await page.goto(repoHref))?.status()).toBe(200)
 	await expect(
@@ -412,6 +414,7 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		0,
 	)
 
+	await clearBrowserSession(page)
 	await login({ ...user, mode: 'login' })
 	await page.goto(listHref)
 	await waitForClientHydration(page)

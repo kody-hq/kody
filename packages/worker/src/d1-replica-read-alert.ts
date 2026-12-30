@@ -18,6 +18,7 @@ import {
 	type D1ReplicaReadCounts,
 	type D1ReplicaRetrySite,
 } from '#worker/d1-replica-read-events.ts'
+import { subscriptionDeliveryAccepted } from '#worker/package-invocations/subscription-envelope.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 
@@ -405,9 +406,7 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 			// The kody-ops org's @kody-ops/kody-factory turns the event into a card.
 			additionalOwnerIds: firstPartyOrgIds(input.env),
 		})
-		delivered = responses.some(
-			(response) => response && response.status >= 200 && response.status < 400,
-		)
+		delivered = responses.some(subscriptionDeliveryAccepted)
 	} catch (error) {
 		console.warn('d1-replica-read-alert-notification-failed', error)
 		return { status: 'skipped', reason: 'notify_failed' }

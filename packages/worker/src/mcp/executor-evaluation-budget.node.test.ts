@@ -1,5 +1,9 @@
-import { expect, test } from 'vitest'
-import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { expect, test, vi } from 'vitest'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import {
+	runQueueableDynamicWorkerWork,
+	getDynamicWorkerEvaluationContext,
+} from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
 	createExecuteExecutor,
 	createToolDispatchers,
@@ -28,10 +32,16 @@ function createLoaderEnv(evaluate: (serializedOptions: string) => unknown) {
 	return { LOADER: loader, APP_COMMIT_SHA: 'commit-for-test' } as Env
 }
 
-function executeAs(env: Env, userId: string, code: string) {
+function executeAs(
+	env: Env,
+	userId: string,
+	code: string,
+	assertCanDispatch?: () => Promise<void>,
+) {
 	return createExecuteExecutor({
 		env,
 		exports,
+		assertCanDispatch,
 		gatewayProps: {
 			baseUrl: 'https://heykody.dev',
 			userId: ownerIdFromStored(userId),
@@ -212,4 +222,68 @@ test('createToolDispatchers restores the captured budget after an ALS gap', asyn
 	for (const release of releases.splice(0)) release()
 	await fanOutCall
 	expect(counter.state).toEqual({ started: 5, active: 0, maxActive: 4 })
+})
+
+test('a fifth handler must still have access after waiting for an evaluation slot', async () => {
+	const releases: Array<() => void> = []
+	let activeAdmin = true
+	let dispatched = 0
+	const env = createLoaderEnv(async () => {
+		dispatched++
+		if (dispatched <= 4)
+			await new Promise<void>((resolve) => releases.push(resolve))
+		return { result: 'done', logs: [] }
+	})
+	const events: Array<string> = []
+	const restrictedEnv = createLoaderEnv(() => {
+		dispatched++
+		return { result: 'allowed', logs: [] }
+	})
+	Object.assign(restrictedEnv, createInMemoryUserMeterEnv().env, {
+		USAGE_EVENTS: {
+			writeDataPoint(point: AnalyticsEngineDataPoint) {
+				events.push(String(point.blobs?.[1]))
+			},
+		},
+	})
+	using load = vi.spyOn(restrictedEnv.LOADER, 'get')
+	await runWithDynamicWorkerEvaluationBudget(async () => {
+		const running = fanOut(env, 'busy', 4)
+		try {
+			await expect.poll(() => releases.length).toBe(4)
+			const gate = getDynamicWorkerEvaluationContext()!.gate
+			const delayed = executeAs(
+				restrictedEnv,
+				'admin',
+				'async () => 5',
+				async () => {
+					if (!activeAdmin) throw new Error('Access revoked')
+				},
+			)
+			await expect.poll(() => gate.queue.length).toBe(1)
+			activeAdmin = false
+			releases.shift()!()
+			await expect(delayed).rejects.toThrow('Access revoked')
+			expect(dispatched).toBe(4)
+			expect(events).toEqual([])
+			expect(load).not.toHaveBeenCalled()
+			const allowed = await executeAs(
+				restrictedEnv,
+				'admin',
+				'async () => 5',
+				async () => {},
+			)
+			expect(allowed.result).toBe('allowed')
+			expect(load).toHaveBeenCalledOnce()
+			expect(dispatched).toBe(5)
+			expect(events.sort()).toEqual([
+				'dynamic_worker_day',
+				'dynamic_worker_invoke',
+				'execute',
+			])
+		} finally {
+			for (const release of releases) release()
+			await running
+		}
+	})
 })

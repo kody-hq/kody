@@ -405,6 +405,7 @@ test('cross-org delivery cannot queue on an offline execution context', async ()
 		},
 	})
 	const settings: Array<unknown> = []
+	const assertCanDispatch = vi.fn(async () => {})
 	const ownerId = ownerIdFromStored(subscriber.userId)
 	const savedPackage = {
 		...subscriber,
@@ -420,6 +421,7 @@ test('cross-org delivery cannot queue on an offline execution context', async ()
 			_params,
 			options: Parameters<typeof runBundledModuleWithRegistry>[4],
 		) => {
+			await options?.assertCanDispatch?.()
 			settings.push((await options?.resolveExecutionRouting?.())?.setting)
 			return { result: { handled: true }, logs: [] }
 		},
@@ -442,9 +444,11 @@ test('cross-org delivery cannot queue on an offline execution context', async ()
 			notFoundCode: 'subscription_not_found',
 			executionTarget: { kind: 'subscription', name: messageCreated },
 			disallowOfflineQueue,
+			...(disallowOfflineQueue ? { assertCanDispatch } : {}),
 		})
 		expect(response.status).toBe(200)
 	}
+	expect(assertCanDispatch).toHaveBeenCalledOnce()
 	expect(settings).toEqual([
 		{ context: 'build-box', whenOffline: 'queue', queueMinutes: 10 },
 		{ context: 'build-box', whenOffline: 'fail' },
