@@ -783,30 +783,94 @@ test('Free and other wallet-less plans never get compute include emails; Free sk
 		now,
 	)
 	expect(result).toEqual({ status: 'no_warnings' })
-	for (const kind of ['approaching', 'reached'] as const) {
+	expect(sendCloudflareEmail).not.toHaveBeenCalled()
+})
+
+test.each([
+	'execute_unique_workers_per_day',
+	'job_runs_per_day',
+	'automation_invocations_per_day',
+] as const)(
+	'Free skips retired %s at both thresholds in both paths',
+	async (resource) => {
+		const now = new Date('2026-07-25T12:00:00.000Z')
 		const env = createEnv({
-			users: [freeUser('free-fetch@example.com')],
+			users: [freeUser('free@example.com')],
 			kv: createKv().kv,
 		})
-		const warning = row(
-			'outbound_fetches_per_day',
-			kind === 'approaching' ? 85_000 : 100_000,
-			100_000,
-		)
-		setConsumption(warning)
-		expect(await sendAt(env, now)).toEqual({ status: 'no_warnings' })
-		expect(
-			await sendEntitlementWarningNow({
+		for (const kind of ['approaching', 'reached'] as const) {
+			const warning = row(resource, kind === 'approaching' ? 80 : 100, 100)
+			setConsumption(warning)
+			expect(await sendAt(env, now.toISOString())).toEqual({
+				status: 'no_warnings',
+			})
+			expect(
+				await sendEntitlementWarningNow({
+					env,
+					ownerId: ownerIdFromStored(stableUserId),
+					kind,
+					warning,
+					now,
+				}),
+			).toBe(false)
+			expect(sendCloudflareEmail).not.toHaveBeenCalled()
+		}
+	},
+)
+
+test.each([
+	'outbound_fetches_per_day',
+	'email_sends_per_day',
+	'email_receives_per_day',
+	'stored_email_messages',
+	'storage_bytes',
+	'saved_packages',
+	'secrets',
+	'concurrent_workflows',
+] as const)(
+	'Free mails only at the %s ceiling and deduplicates hourly and immediate paths',
+	async (resource) => {
+		const now = new Date('2026-07-25T12:00:00.000Z')
+		const env = createEnv({
+			users: [freeUser('free@example.com')],
+			kv: createKv().kv,
+		})
+		const approaching = row(resource, 85, 100)
+		const reached = row(resource, 100, 100)
+		const immediate = (
+			kind: 'approaching' | 'reached',
+			warning: ReturnType<typeof row>,
+		) =>
+			sendEntitlementWarningNow({
 				env,
 				ownerId: ownerIdFromStored(stableUserId),
 				kind,
 				warning,
-				now: new Date(now),
-			}),
-		).toBe(false)
-	}
-	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-})
+				now,
+			})
+		setConsumption(approaching)
+		expect(await sendAt(env, now.toISOString())).toEqual({
+			status: 'no_warnings',
+		})
+		expect(await immediate('approaching', approaching)).toBe(false)
+		expect(sendCloudflareEmail).not.toHaveBeenCalled()
+		setConsumption(reached, row('job_runs_per_day', 100, 100))
+		expect(await sendAt(env, now.toISOString())).toEqual(notified(1, 1))
+		expect(await immediate('reached', reached)).toBe(false)
+		expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
+		// Re-arm the reached warning when usage drops below the ceiling.
+		setConsumption(approaching)
+		expect(await sendAt(env, now.toISOString())).toEqual({
+			status: 'no_warnings',
+		})
+		expect(await immediate('reached', reached)).toBe(true)
+		expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
+		setConsumption(reached)
+		expect(await sendAt(env, now.toISOString())).toEqual({
+			status: 'no_warnings',
+		})
+	},
+)
 
 test('warning sweep consumption uses personal org id when distinct from person id', async () => {
 	const personId = ownerIdFromStored('person-distinct').repeat(4).slice(0, 64)

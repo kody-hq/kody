@@ -387,7 +387,8 @@ only when access is at risk (`universal/usage-presentation.ts`). The `usageGet`
 warning rows are also scoped to stop risk
 (`computeIncludeWarningPutsAccessAtRisk`: empty Pro wallet). `/account/usage`
 and `/account/credits` redirect to the personal org. For credit-billed orgs the
-hourly sweep and immediate execute path skip entitlement emails. Only reached
+hourly sweep and immediate path skip retired quotas and 80% warnings. Customers
+and admins receive alerts when retained safety limits reach 100%. Only reached
 ceilings generate admin entitlement pressure and events. On subscriptions the
 hourly lane:
 

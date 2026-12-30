@@ -136,6 +136,14 @@ export type UserEntitlementWarningEmailResult =
 			warnedResources: number
 	  }
 
+function isRetiredActivity(resource: UserWarningResource) {
+	return (
+		resource === 'execute_unique_workers_per_day' ||
+		resource === 'job_runs_per_day' ||
+		resource === 'automation_invocations_per_day'
+	)
+}
+
 function isDailyEntitlementResource(resource: UserWarningResource) {
 	return resource.endsWith('_per_day')
 }
@@ -253,8 +261,7 @@ async function warnOneUserIfNeeded(input: {
 		now: input.now,
 		balanceMicroUsd,
 	})
-	// Credit-billed orgs get in-app allowance alerts. Abuse ceilings are admin-only.
-	if (usesActivityCredits(entitlement)) return null
+	const creditBilled = usesActivityCredits(entitlement)
 	const [consumption, computeWarnings] = await Promise.all([
 		input.user.computeOnly
 			? []
@@ -275,7 +282,11 @@ async function warnOneUserIfNeeded(input: {
 	const approaching: Array<UserEntitlementWarning> = []
 	const reached: Array<UserEntitlementWarning> = []
 	for (const item of [...consumption, ...computeWarnings]) {
-		if (item.percentOfLimit == null) continue
+		if (
+			item.percentOfLimit == null ||
+			(creditBilled && isRetiredActivity(item.resource))
+		)
+			continue
 		const warning = {
 			resource: item.resource,
 			label: item.label,
@@ -295,7 +306,7 @@ async function warnOneUserIfNeeded(input: {
 			continue
 		}
 		if (item.percentOfLimit >= userEntitlementApproachingThreshold) {
-			approaching.push(warning)
+			if (!creditBilled) approaching.push(warning)
 			await deleteWarningClaims({
 				kv,
 				userId: ownerId,
@@ -394,7 +405,13 @@ export async function sendEntitlementWarningNow(input: {
 		userId: input.ownerId,
 		email: null,
 	})
-	if (usesActivityCredits(entitlement)) return false
+	if (
+		usesActivityCredits(entitlement) &&
+		(input.kind !== 'reached' ||
+			input.warning.percentOfLimit < userEntitlementReachedThreshold ||
+			isRetiredActivity(input.warning.resource))
+	)
+		return false
 	const pending = await unclaimedWarnings({
 		kv,
 		userId: input.ownerId,

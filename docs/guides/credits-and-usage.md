@@ -43,7 +43,7 @@ without separate activity quotas. The organization shares a safety limit of
 batches. Guest limits and existing subscription limits still apply.
 
 The app shows credit alerts at 50%, 75% and 100%. Free organizations using
-credits do not receive activity limit emails.
+credits receive limit emails only when they reach a safety limit.
 
 ## Buy credits and set up auto-refill
 

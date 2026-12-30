@@ -102,6 +102,7 @@ The burst permits ten simultaneous batches of 100 requests.
 
 Apply these defaults before overrides. Guest ceilings and existing subscription
 limits continue. Keep monthly credits, budgets, the monthly safety cap and other
-resource guards. Suppress entitlement emails for credit-billed orgs and notify
-operators only at a reached ceiling. In-app allowance alerts remain at 50%, 75%
-and 100%.
+resource guards. For credit-billed orgs, skip customer emails for retired quotas
+and suppress 80% approaching alerts for customers and admins. Keep customer
+emails and admin events at 100% of retained safety limits. In-app allowance
+alerts remain at 50%, 75% and 100%.
