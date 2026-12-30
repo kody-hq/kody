@@ -738,9 +738,10 @@ accepted on mock).
 **`package.json#kody.dev`** (ignored by publish): `prebuild` runs from the
 package root before each serve rebuild with `KODY_DEV=1`, never for
 `kody dev check` or publish. Commit any generated files your exports import. For
-separately uploaded app assets, see
-[`kody:build-assets` and publish builders](./publish-large-packages.md).
-`ignore` lists path prefixes the watcher skips.
+private and internet-visible apps, use `kody package publish` to upload your own
+[assets outside Git](./publish-large-packages.md#app-assets-outside-git).
+Provider and execution context asset builds require `build-providers`. `ignore`
+lists path prefixes the watcher skips.
 
 ```json
 {

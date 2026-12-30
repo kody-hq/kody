@@ -1,3 +1,4 @@
+import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import { meterSessionWrites } from '#worker/usage/write-scope.ts'
 import type {
 	IsolatedCredentialStampFleetPackageRequest,
@@ -382,6 +383,7 @@ type RepoExternalRefPublishInput = {
 	deferBundleCheckToRebuild?: boolean
 	reconciledPush?: boolean
 	assetsDigest?: string
+	publisherAssets?: PublisherAssets
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
 	refuseCredentialNeedsApproval?: boolean
@@ -5888,6 +5890,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { deferBundleCheckToRebuild: true }
 					: {}),
 				assetsDigest: input.assetsDigest,
+				publisherAssets: input.publisherAssets,
 				reconciledPush: input.reconciledPush,
 				...(input.uploadedBuildId
 					? { uploadedBuildId: input.uploadedBuildId }
