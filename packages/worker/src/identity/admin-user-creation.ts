@@ -22,7 +22,6 @@ import {
 	claimAccountEmail,
 } from '#worker/identity/email-claims.ts'
 import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
-import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import {
 	mintPersonalOrgIdForSignup,
 	provisionPersonalOrgForSignup,
@@ -247,7 +246,6 @@ export async function adminCreateUserWithPasswordSetup(input: {
 			username,
 			createdAt: nowIso,
 			plan: 'free',
-			signupWelcomeCreditsPending: 1,
 		})
 	} catch (error) {
 		if (userId != null) {
@@ -327,13 +325,6 @@ export async function adminCreateUserWithPasswordSetup(input: {
 			error instanceof Error ? error.message : 'Unable to create setup link.',
 		)
 	}
-
-	await maybeGrantSignupWelcomeCredits({
-		env: input.env,
-		db: input.db,
-		userId: personalOrgId,
-		now,
-	})
 
 	return {
 		userId,

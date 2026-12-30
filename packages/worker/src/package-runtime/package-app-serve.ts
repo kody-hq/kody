@@ -555,6 +555,7 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 		return createPackageAppErrorResponse({
 			request: input.request,
 			kind: 'include-used-up',
+			creditsPath: input.error.details.creditsPath,
 			kodyId: input.kodyId,
 			packageName: input.packageName,
 			synthetic: input.synthetic,
@@ -721,6 +722,7 @@ function createKodyDevErrorResponse(error: KodyDevSerializedError) {
 
 function createPackageAppErrorResponse(input: {
 	request: Request
+	creditsPath?: string | undefined
 	kind: PackageAppFailureKind
 	kodyId: string
 	packageName: string
@@ -756,15 +758,17 @@ function createPackageAppErrorResponse(input: {
 		'include-used-up': {
 			title: 'Monthly include used up',
 			summary:
-				'The app is paused because it used its monthly include and has no credits left.',
-			nextStep: packageAppIncludeRecovery,
+				'This organization has used its monthly allowance and has no prepaid credits left, so the app is paused.',
+			nextStep: input.creditsPath
+				? `Add credits at ${input.creditsPath} to keep going, or wait for the allowance to reset next UTC month.`
+				: packageAppIncludeRecovery,
 		},
 		'monthly-safety-cap': {
 			title: 'Monthly safety cap reached',
 			summary:
 				'This organization reached a monthly safety cap, so the app is paused. Adding credits does not lift it.',
 			nextStep:
-				'Wait for the cap to reset next UTC month, or email support@kody.codes to have it raised.',
+				'Wait for the cap to reset next UTC month, or contact support@kody.codes about Enterprise.',
 		},
 		'runtime-bundle-pending': {
 			title: 'Package app is still preparing',
@@ -900,6 +904,8 @@ function createPackageAppErrorResponse(input: {
 							<h1 id="package-app-error-title">${message.title}</h1>
 							<p>${message.summary}</p>
 							<p>${message.nextStep}</p>
+							${input.kind === 'include-used-up' && input.creditsPath ? html`<a href="https://kody.codes${input.creditsPath}">Buy credits</a>` : ''}
+							${input.kind === 'monthly-safety-cap' ? html`<a href="https://kody.codes/contact">Contact us about Enterprise</a>` : ''}
 							${
 								unpublished
 									? html`<p>
@@ -947,6 +953,7 @@ function createPackageAppErrorResponse(input: {
 							${html.raw`${renderErrorAgentPromptStaticHtml(
 								buildPackageAppErrorAgentPrompt({
 									kind: input.kind,
+									nextStep: message.nextStep,
 									packageName: input.packageName,
 									kodyId: input.kodyId,
 									path: requestPath,

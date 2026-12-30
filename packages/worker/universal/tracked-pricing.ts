@@ -2,12 +2,12 @@ import {
 	customerCodeCpuUsdPerMs,
 	dynamicWorkerUsdPerUniqueDay,
 } from './dynamic-worker-cost.ts'
-import { cloudflareRowsReadUsdPerMillion } from './monthly-safety-caps.ts'
 import { usageRollupMetric, type UsageEventType } from './usage-event-types.ts'
 
 // Apply markup once, at accrual. Deposits and subscription conversions are
 // already denominated in credits and never pass through this calculation.
 export const usageCreditMultiplier = 5
+export const cloudflareRowsReadUsdPerMillion = 0.001
 export const runUsdPerThousand = 0.004
 export const nanosPerDollar = 1_000_000_000
 export const writeUsdPerMillion = 1

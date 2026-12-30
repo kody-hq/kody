@@ -134,10 +134,17 @@ test('the Dynamic Worker reports its first fetch as cold and later fetches as wa
 test('the app child reports bound storage and limiter round trips without changing their results', async ({
 	onTestFinished,
 }) => {
+	// Keep the lease away from an hourly rollover while staying within the
+	// delivery window of UserMeter, whose isolate uses the real clock.
 	const hour = 60 * 60 * 1000
-	const nextWindowMidpoint = (Math.floor(Date.now() / hour) + 1.5) * hour
+	const now = Date.now()
+	const windowStart = Math.floor(now / hour) * hour
+	const leaseTime = Math.max(
+		windowStart + 15_000,
+		Math.min(now, windowStart + hour - 15_000),
+	)
 	vi.useFakeTimers({ toFake: ['Date'] })
-	vi.setSystemTime(nextWindowMidpoint)
+	vi.setSystemTime(leaseTime)
 	onTestFinished(() => {
 		vi.useRealTimers()
 	})

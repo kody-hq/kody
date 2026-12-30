@@ -4210,6 +4210,7 @@ export type CreditBalances = {
 }
 
 export type AccountUsageLoaderData = AccountUsageStoryData & {
+	allowanceAlert?: { percent: number; allowanceCents: number; cap?: true }
 	ok: true
 	plan: AdminPlanName
 	manualPlan: AdminPlanName

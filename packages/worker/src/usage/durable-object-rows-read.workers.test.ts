@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
-import { ensureUsageRollupsTestSchema } from './test-schema.ts'
+import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 function testUserId() {
@@ -19,7 +19,7 @@ async function readRollup(userId: string, metric: string) {
 }
 
 test('StorageRunner key-value and SQL reads both land on the customer rows-read meter', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await ensureCreditWalletTestSchema(env.APP_DB)
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	const userId = testUserId()
 	const runner = storageRunnerRpc({
@@ -45,15 +45,16 @@ test('StorageRunner key-value and SQL reads both land on the customer rows-read 
 		expect(await readRollup(userId, 'durable_object_rows_read')).toBe(5)
 	})
 
-	await runner.sqlQuery({
+	const created = await runner.sqlQuery({
 		query: 'CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)',
 		writable: true,
 	})
-	await runner.sqlQuery({
+	const inserted = await runner.sqlQuery({
 		query: 'INSERT INTO t (id) VALUES (1), (2), (3), (4)',
 		writable: true,
 	})
-	const beforeSelect = await readRollup(userId, 'durable_object_rows_read')
+	// The setup statements can read rows and arrive in the same batch as SELECT.
+	const beforeSelect = 5 + created.rowsRead + inserted.rowsRead
 	const selected = await runner.sqlQuery({ query: 'SELECT id FROM t' })
 	expect(selected.rowsRead).toBeGreaterThanOrEqual(4)
 	await vi.waitFor(async () => {
@@ -65,7 +66,7 @@ test('StorageRunner key-value and SQL reads both land on the customer rows-read 
 })
 
 test('a cross-org visit meters StorageRunner reads to the visiting org while the bucket stays the owner', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await ensureCreditWalletTestSchema(env.APP_DB)
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	const ownerId = testUserId()
 	const visitorOrgId = testUserId()

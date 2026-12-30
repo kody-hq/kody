@@ -28,6 +28,7 @@ import {
 	monthlySafetyCapLimitKeyLabels,
 	monthlySafetyCapLimitKeys,
 	monthlySafetyCapPlanLimits,
+	usageMonthlySafetyCapLimits,
 	type MonthlySafetyCapLimitField,
 	type MonthlySafetyCapPlanLimits,
 } from './monthly-safety-caps.ts'
@@ -764,7 +765,7 @@ function atLeastFreeLimits(limits: PlanLimits): PlanLimits {
 }
 
 export const planLimits: Record<PlanName, PlanLimits> = {
-	free: proCreditsPlanLimits,
+	free: { ...proCreditsPlanLimits, ...usageMonthlySafetyCapLimits },
 	standard: atLeastFreeLimits(paidPlanLimits.standard),
 	pro: atLeastFreeLimits(paidPlanLimits.pro),
 	max: atLeastFreeLimits(paidPlanLimits.max),

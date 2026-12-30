@@ -164,6 +164,7 @@ export type PackageAppFailureKindForPrompt =
 /** Package-app visitor HTML failures (kody.run / package subdomain). */
 export function buildPackageAppErrorAgentPrompt(input: {
 	kind: PackageAppFailureKindForPrompt
+	nextStep: string
 	packageName: string
 	kodyId: string
 	path: string
@@ -217,11 +218,11 @@ export function buildPackageAppErrorAgentPrompt(input: {
 			'Retry the connection after fixing the package if needed.',
 		],
 		'include-used-up': [
-			packageAppIncludeRecovery,
+			input.nextStep,
 			'Do not invent a bypass for the entitlement limit.',
 		],
 		'monthly-safety-cap': [
-			'Explain that the cap resets next UTC month and that support can raise it.',
+			input.nextStep,
 			'Do not invent a bypass for the safety cap.',
 		],
 		'runtime-bundle-pending': [

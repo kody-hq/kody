@@ -2,6 +2,11 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-28
+- **Amended by:** [0113](./0113-tracked-cost-allowance.md). Under exact
+  enforcement the per-meter caps become reporting thresholds. The rollup checks
+  below run only without a `USER_METER` binding or with a ceiling override. The
+  flag controls only those checks. UserMeter enforces the combined $2,500
+  monthly ceiling for every organization.
 - **Amends:** [0051](./0051-include-credits-stop.md): the include stop stays,
   and a second stop now applies to every org
 

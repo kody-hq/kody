@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, onTestFinished, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { creditDebitBatchSize, runCreditDebits } from './credit-debits.ts'
 
@@ -81,7 +82,7 @@ test('runCreditDebits retries transient D1 overload on cursor and candidate quer
 	})
 
 	const result = await runCreditDebits({
-		env: { APP_DB: flakyDb } as Env,
+		env: { APP_DB: flakyDb, ...createInMemoryUserMeterEnv().env } as Env,
 		now: new Date('2026-07-15T12:00:00.000Z'),
 	})
 	expect(result).toEqual({
@@ -113,7 +114,7 @@ test('runCreditDebits advances cursor for completed batches when a later batch f
 
 	await expect(
 		runCreditDebits({
-			env: { APP_DB: failingDb } as Env,
+			env: { APP_DB: failingDb, ...createInMemoryUserMeterEnv().env } as Env,
 			now: new Date('2026-07-15T12:00:00.000Z'),
 		}),
 	).rejects.toThrow(/D1 DB is overloaded/)

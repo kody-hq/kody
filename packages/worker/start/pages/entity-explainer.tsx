@@ -416,7 +416,13 @@ export function resolveEntityExplainer(
 	return {
 		id: entry.id,
 		question: entry.question,
-		paragraphs: entry.paragraphs,
+		paragraphs:
+			entry.id === 'usage' || entry.id === 'credits'
+				? [
+						'The monthly allowance and prepaid usage rules apply on Free. Existing subscriptions keep their current billing until an owner switches to Free.',
+						...entry.paragraphs,
+					]
+				: entry.paragraphs,
 		...('learnMore' in entry ? { learnMore: entry.learnMore } : {}),
 	}
 }
@@ -469,7 +475,11 @@ export function EntityExplainer(props: EntityExplainerProps) {
 						{copy.question}
 					</p>
 					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={entityExplainerBodyCss}>
+						<p
+							key={paragraph}
+							data-app-price={paragraph.includes('$') || undefined}
+							css={entityExplainerBodyCss}
+						>
 							{paragraph}
 						</p>
 					))}

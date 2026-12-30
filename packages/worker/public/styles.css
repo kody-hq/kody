@@ -890,6 +890,8 @@ body {
 	display: none;
 }
 /* Pages that sell something. Keep in step with isPurchasePath. */
+:root[data-kody-app] [data-app-price],
+:root[data-kody-app] [data-faq='free-plan'],
 :root[data-kody-app]
 	:is(
 		a[href^='/pricing'],
