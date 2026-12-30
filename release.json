@@ -1,15 +1,15 @@
 {
-	"commit": "d1420e89874adeff7b441bc8013bca708d00a7ad",
-	"tree": "356f1a15e4117c95c0bbc6f7ca1ef056d9bc78aa",
-	"recordedAt": "2026-12-30T16:55:32.541Z",
-	"runId": "52795429642",
+	"commit": "591884d08b8f94e6b76ed3b371875551425f327e",
+	"tree": "abb1fa123c186c3a92d41b5b4fabef0785e68dbd",
+	"recordedAt": "2026-12-30T17:08:40.474Z",
+	"runId": "52797040377",
 	"versions": {
-		"platform": "24319721-133c-4c40-9cf7-9eb742fcaa66",
-		"runtime": "9359d2be-e628-4342-9df6-5716eb39430c",
-		"origin": "ce20f9cc-468b-4e0b-b9a6-1b0b86b57ec4"
+		"platform": "fe089b69-0371-484d-ac73-6d7989708d80",
+		"runtime": "9760aca6-58ec-49cb-8baf-0b81b5f7fba2",
+		"origin": "7f4c9c15-d9ff-46e4-87b4-4c91d44f4f6a"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "17f8c51a75016486587cbe208f5644d50d67c00a:0581-app-guide.sql",
+		"packages/worker/migrations": "d06531c06dad81105f2f1e22c5980bc1ca2d36df:0582-credit-ledger-legacy-debits.sql",
 		"packages/jobs-worker/migrations": "6fc5a54861368b97cce99b641c49bad9f8815caa:0013-scheduled-start.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
