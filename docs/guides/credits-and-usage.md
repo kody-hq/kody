@@ -43,6 +43,16 @@ top-ups and automatic refills. It applies even with a positive balance. Contact
 us about Enterprise for higher limits. Once usage billing is active, Kody shows
 alerts only in the app at 50%, 75% and 100% of the monthly allowance.
 
+## Activity and outbound requests
+
+On Free, unique execute workers, job runs and automation invocations show usage
+without separate activity quotas. The organization shares a safety limit of
+1,000 outbound fetches per minute and 100,000 per UTC day. Space out large
+batches. Guest limits and existing subscription limits still apply.
+
+The app shows credit alerts at 50%, 75% and 100%. Free organizations using
+credits do not receive activity limit emails.
+
 ## Buy credits and set up auto-refill
 
 An owner or billing admin can open **Credits** from **Usage** or **Billing**.

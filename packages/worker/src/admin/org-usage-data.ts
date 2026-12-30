@@ -20,7 +20,10 @@ import {
 	type UserEntitlement,
 } from '#universal/plans.ts'
 import { toAdminCostVsPay } from '#worker/admin/cost-vs-pay.ts'
-import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
+import {
+	readAdminCreditBalances,
+	readAdminEntitlementConsumption,
+} from '#worker/admin/entitlement-consumption.ts'
 import {
 	AdminOrgLimitOverrideError,
 	resolveAdminOrgTarget,
@@ -115,7 +118,7 @@ export async function loadAdminOrgUsageData(
 		? createKvCachifiedCache(env.BUNDLE_ARTIFACTS_KV)
 		: null
 
-	const [monthRows, entitlementConsumption, measuredDuration] =
+	const [monthRows, entitlementConsumption, measuredDuration, creditBalances] =
 		await Promise.all([
 			loadOwnerMonthRollups({
 				db: env.APP_DB,
@@ -135,6 +138,7 @@ export async function loadAdminOrgUsageData(
 				userId: usageUserId,
 				currentMonth,
 			}),
+			readAdminCreditBalances(env, usageUserId, currentMonth),
 		])
 
 	const monthUsage = toMonthUsage(monthRows, currentMonth)
@@ -179,6 +183,7 @@ export async function loadAdminOrgUsageData(
 		today,
 		currentMonthUsage,
 		monthUsage,
+		creditBalances,
 		entitlementConsumption,
 		warnings: entitlementConsumption.filter((item) => item.overEightyPercent),
 		dynamicWorkerCost: toAdminDynamicWorkerCost(

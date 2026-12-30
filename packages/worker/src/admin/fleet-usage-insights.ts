@@ -9,6 +9,7 @@ import {
 	toAdminDynamicWorkerCost,
 } from '#universal/dynamic-worker-cost.ts'
 import {
+	usesActivityCredits,
 	parseEntitlementLadder,
 	parseStoredPlanName,
 	resolveEffectivePlan,
@@ -138,6 +139,7 @@ export type FleetEntitlementPressureIssue =
 	  }
 
 export type FleetEntitlementCrossingSnapshot = {
+	creditBilled: boolean
 	stableUserId: string
 	username: string
 	plan: PlanName
@@ -153,6 +155,13 @@ export type FleetEntitlementCrossingSnapshot = {
 	}>
 	runtimeDurationMs: number
 	uniqueWorkerDays: number
+}
+
+function isPressure(
+	item: FleetEntitlementCrossingSnapshot['entitlements'][number],
+	creditBilled: boolean,
+) {
+	return creditBilled ? (item.percentOfLimit ?? 0) >= 1 : item.overEightyPercent
 }
 
 export async function loadFleetUsageInsights(input: {
@@ -234,6 +243,7 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 				inboundReceive: inboundReceiveAgainstBasePlan(user, effective),
 			})
 			snapshots.push({
+				creditBilled: usesActivityCredits(effective),
 				stableUserId: user.stable_user_id,
 				username: user.username,
 				plan,
@@ -270,7 +280,11 @@ export async function detectFleetUsagePressure(input: {
 	const issues: Array<FleetEntitlementPressureIssue> = []
 	for (const snapshot of snapshots) {
 		for (const item of snapshot.entitlements) {
-			if (!item.overEightyPercent || item.percentOfLimit == null) continue
+			if (
+				!isPressure(item, snapshot.creditBilled) ||
+				item.percentOfLimit == null
+			)
+				continue
 			issues.push({
 				kind: 'entitlement',
 				stableUserId: snapshot.stableUserId,
@@ -543,7 +557,11 @@ async function buildEntitlementPressurePanel(input: {
 				inboundReceive: inboundReceiveAgainstBasePlan(user, entitlement),
 			})
 			const pressuredResources = consumption
-				.filter((item) => item.overEightyPercent && item.percentOfLimit != null)
+				.filter(
+					(item) =>
+						isPressure(item, usesActivityCredits(entitlement)) &&
+						item.percentOfLimit != null,
+				)
 				.map((item) => ({
 					resource: item.resource,
 					label: item.label,

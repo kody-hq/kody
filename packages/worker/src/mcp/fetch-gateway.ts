@@ -60,6 +60,7 @@ import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { CredentialLoginRetryLaterError } from '#worker/credentials/credential-request.ts'
 import { recordRetriedLoginSession } from '#worker/credentials/login-session-store.ts'
 import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
+import { enforceWalletGuard } from '#worker/wallet-guard/enforce.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -474,6 +475,16 @@ async function fetchThroughGateway(
 				userId: billedUserId,
 				email,
 				resource: 'outbound_fetches_per_day',
+				checkFetchBurst: (resolvedLimits, now) =>
+					enforceWalletGuard({
+						env: input.env,
+						ownerId: billedUserId,
+						email,
+						actorUserId: null,
+						guard: 'outbound_fetch',
+						resolvedLimits,
+						now,
+					}),
 			})
 		}
 		const credentialClientToken = input.request.headers.get(

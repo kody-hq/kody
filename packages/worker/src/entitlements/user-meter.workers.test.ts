@@ -445,6 +445,9 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	const wednesday = new Date('2026-07-08T15:00:00.000Z')
 	const resource = 'execute_unique_workers_per_day'
 	const user = await seedFreeUser('meter-weekly-execute')
+	await env.APP_DB.prepare("UPDATE orgs SET stripe_plan='standard' WHERE id=?")
+		.bind(user.userId)
+		.run()
 	for (const [day, count] of [
 		[monday, 500],
 		[tuesday, 500],
@@ -489,7 +492,7 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	})
 }, 30_000)
 
-test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repeats free, and leaves denied workers unclaimed', async () => {
+test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, including beyond the old Free quota, repeats free', async () => {
 	const now = recentDailyCounterNow()
 	const nextDay = new Date(now.getTime() + 24 * 60 * 60 * 1000)
 	const user = await seedFreeUser('meter-execute-unique-workers')
@@ -527,13 +530,9 @@ test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repe
 		created: false,
 		used: limit,
 	})
-	const denied = await catchError(claim('kody-b'))
-	expect(denied).toMatchObject({
-		details: {
-			resource: 'execute_unique_workers_per_day',
-			limit,
-			current: limit,
-		},
+	await expect(claim('kody-b')).resolves.toMatchObject({
+		created: true,
+		used: limit + 1,
 	})
 	await runInDurableObject(
 		meterStub(user.userId),
@@ -545,7 +544,7 @@ test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repe
 						utcDayKey(now),
 					)
 					.toArray(),
-			).toEqual([{ worker_id: 'kody-a' }])
+			).toEqual([{ worker_id: 'kody-a' }, { worker_id: 'kody-b' }])
 		},
 	)
 	await expect(claim('kody-b', nextDay)).resolves.toMatchObject({

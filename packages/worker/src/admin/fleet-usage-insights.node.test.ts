@@ -185,7 +185,7 @@ const now = new Date('2026-07-08T12:00:00.000Z')
 
 test('loadFleetUsageInsights returns bounded consumer rankings and pressure panel', async () => {
 	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([
-		consumption('saved_packages', 'saved packages', 9, 10),
+		consumption('saved_packages', 'saved packages', 10, 10),
 	])
 	const eventCountBinds: Array<Array<unknown>> = []
 	const db = createFleetDb({
@@ -269,9 +269,9 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 				{
 					resource: 'saved_packages',
 					label: 'saved packages',
-					current: 9,
+					current: 10,
 					limit: 10,
-					percentOfLimit: 0.9,
+					percentOfLimit: 1,
 				},
 			],
 		},
@@ -307,7 +307,7 @@ test('detectFleetUsagePressure flags entitlement, runtime, and unique-worker cos
 		string,
 		Array<ReturnType<typeof consumption>>
 	> = {
-		'user-a': [consumption('secrets', 'secrets', 9, 10)],
+		'user-a': [consumption('secrets', 'secrets', 10, 10)],
 		'user-admin': [
 			consumption('saved_packages', 'saved packages', 9_001, 10_000),
 		],
@@ -347,9 +347,9 @@ test('detectFleetUsagePressure flags entitlement, runtime, and unique-worker cos
 			username: 'alice',
 			resource: 'secrets',
 			label: 'secrets',
-			current: 9,
+			current: 10,
 			limit: 10,
-			percentOfLimit: 0.9,
+			percentOfLimit: 1,
 		},
 		{
 			kind: 'dynamic_worker_cost',

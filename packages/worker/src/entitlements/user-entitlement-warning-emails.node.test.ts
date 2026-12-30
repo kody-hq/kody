@@ -92,6 +92,10 @@ type TestUser = {
 	admin_credits_eligible?: number
 }
 
+function subscriber(email: string, id = stableUserId, orgId = id): TestUser {
+	return { ...freeUser(email, id, orgId), stripe_plan: 'standard' }
+}
+
 function freeUser(email: string, id = stableUserId, orgId = id): TestUser {
 	return {
 		stable_user_id: id,
@@ -126,6 +130,12 @@ function createDb(
 					return this
 				},
 				async first<T>() {
+					if (normalized.includes('from orgs o where o.id = ?')) {
+						return (
+							(users.find((user) => user.org_id === boundParams[0]) as T) ??
+							null
+						)
+					}
 					if (normalized.includes('select usage_warnings_enabled from orgs')) {
 						return options.usageWarningsEnabled === false
 							? ({ usage_warnings_enabled: 0 } as T)
@@ -262,7 +272,7 @@ const at = (iso: string) => String(new Date(iso).getTime())
 test('user entitlement warnings mail once per entitlement crossing through lifecycle transitions', async () => {
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	const { kv, store, puts } = createKv()
-	const env = createEnv({ users: [freeUser('jelias@example.com')], kv })
+	const env = createEnv({ users: [subscriber('jelias@example.com')], kv })
 
 	// Daily resources claim per UTC day; stock resources (saved packages) claim
 	// without a day and expire on the stock TTL.
@@ -407,7 +417,7 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 test('user entitlement warning infra edges: missing bindings, TTL refresh, KV fail-open', async () => {
 	setConsumption(row('execute_unique_workers_per_day', 200, 250))
 	const noKv = await sendAt(
-		createEnv({ users: [freeUser('user@example.com')] }),
+		createEnv({ users: [subscriber('user@example.com')] }),
 		'2026-08-24T00:00:00.000Z',
 	)
 	expect(noKv).toEqual({ status: 'skipped', reason: 'no_kv' })
@@ -423,7 +433,7 @@ test('user entitlement warning infra edges: missing bindings, TTL refresh, KV fa
 	// Staying over a stock limit refreshes only the stock claims' TTL.
 	const ttl = createKv()
 	const ttlEnv = createEnv({
-		users: [freeUser('maciek@example.com')],
+		users: [subscriber('maciek@example.com')],
 		kv: ttl.kv,
 	})
 	setConsumption(
@@ -479,8 +489,8 @@ test('user entitlement warning infra edges: missing bindings, TTL refresh, KV fa
 	setConsumption(row('saved_packages', 10, 10))
 	const failEnv = createEnv({
 		users: [
-			freeUser('first@example.com'),
-			freeUser('second@example.com', otherUserId),
+			subscriber('first@example.com'),
+			subscriber('second@example.com', otherUserId),
 		],
 		kv: fail.kv,
 	})
@@ -712,7 +722,7 @@ test('funded Pro receives both compute thresholds and wallet exhaustion does not
 	}
 })
 
-test('Free and other wallet-less plans never get compute include emails; Free still gets execute-limit emails', async () => {
+test('Free and other wallet-less plans never get compute include emails; Free skips activity warnings in both paths', async () => {
 	setConsumption()
 	const now = '2026-07-25T12:00:00.000Z'
 	for (const [user, creditBalanceMicroUsd] of [
@@ -772,11 +782,30 @@ test('Free and other wallet-less plans never get compute include emails; Free st
 		}),
 		now,
 	)
-	expect(result).toMatchObject({ status: 'notified', warnedResources: 1 })
-	const payload = sendCloudflareEmail.mock.calls[0]?.[1] as { text: string }
-	expect(payload.text).toContain('Execute calls: 150 of 150 (100%).')
-	expect(payload.text).not.toContain('Worker compute')
-	expect(payload.text).not.toContain('unique worker-days')
+	expect(result).toEqual({ status: 'no_warnings' })
+	for (const kind of ['approaching', 'reached'] as const) {
+		const env = createEnv({
+			users: [freeUser('free-fetch@example.com')],
+			kv: createKv().kv,
+		})
+		const warning = row(
+			'outbound_fetches_per_day',
+			kind === 'approaching' ? 85_000 : 100_000,
+			100_000,
+		)
+		setConsumption(warning)
+		expect(await sendAt(env, now)).toEqual({ status: 'no_warnings' })
+		expect(
+			await sendEntitlementWarningNow({
+				env,
+				ownerId: ownerIdFromStored(stableUserId),
+				kind,
+				warning,
+				now: new Date(now),
+			}),
+		).toBe(false)
+	}
+	expect(sendCloudflareEmail).not.toHaveBeenCalled()
 })
 
 test('warning sweep consumption uses personal org id when distinct from person id', async () => {
@@ -787,7 +816,7 @@ test('warning sweep consumption uses personal org id when distinct from person i
 	const { kv } = createKv()
 	const result = await sendUserEntitlementWarningEmails({
 		env: createEnv({
-			users: [freeUser('distinct@example.com', personId, orgId)],
+			users: [subscriber('distinct@example.com', personId, orgId)],
 			kv,
 			rollups: [{ metric: 'execute', event_count: 10 }],
 		}),
@@ -845,7 +874,7 @@ test('compute warning sweep ranks each monthly meter separately and reserves com
 test('a full CPU group never delays the original 100 checks or adds full stock scans', async () => {
 	const group = (name: string, count: number) =>
 		Array.from({ length: count }, (_, i) =>
-			freeUser(`${name}-${i}@example.com`, `${name}-${i}`),
+			subscriber(`${name}-${i}@example.com`, `${name}-${i}`),
 		)
 	const workers = group('workers', 40)
 	const reads = group('reads', 40)
@@ -892,7 +921,7 @@ test('a full CPU group never delays the original 100 checks or adds full stock s
 test('an immediate execute warning mails once and the hourly sweep then skips the same crossing', async () => {
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	const { kv, store } = createKv()
-	const env = createEnv({ users: [freeUser('jelias@example.com')], kv })
+	const env = createEnv({ users: [subscriber('jelias@example.com')], kv })
 	const warning = row('execute_unique_workers_per_day', 120, 150)
 	sendCloudflareEmail.mockClear()
 	const sendNow = () =>
@@ -923,9 +952,9 @@ test('an org that turned usage warnings off gets no warning email', async () => 
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	const { kv, store } = createKv()
 	const env = {
-		...createEnv({ users: [freeUser('jelias@example.com')], kv }),
+		...createEnv({ users: [subscriber('jelias@example.com')], kv }),
 	} as Env
-	env.APP_DB = createDb([freeUser('jelias@example.com')], [], {
+	env.APP_DB = createDb([subscriber('jelias@example.com')], [], {
 		usageWarningsEnabled: false,
 	})
 	sendCloudflareEmail.mockClear()
@@ -963,8 +992,8 @@ test('a single D1 read failure does not interrupt warnings for other users', asy
 		const result = await sendUserEntitlementWarningEmails({
 			env: createEnv({
 				users: [
-					freeUser('failing@example.com', failingOrg, failingOrg),
-					freeUser('healthy@example.com', healthyOrg, healthyOrg),
+					subscriber('failing@example.com', failingOrg, failingOrg),
+					subscriber('healthy@example.com', healthyOrg, healthyOrg),
 				],
 				kv,
 			}),
@@ -1001,7 +1030,7 @@ test('when every candidate fails, the entitlement warning sweep throws instead o
 		await expect(
 			sendUserEntitlementWarningEmails({
 				env: createEnv({
-					users: [freeUser('all-fail@example.com', failingOrg, failingOrg)],
+					users: [subscriber('all-fail@example.com', failingOrg, failingOrg)],
 					kv,
 				}),
 				now: new Date('2026-07-25T12:00:00.000Z'),

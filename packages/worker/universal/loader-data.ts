@@ -880,6 +880,7 @@ export type AdminUsageMonthRollup = {
  * regardless of how many users the deployment has.
  */
 export type AdminUserUsageLoaderData = {
+	creditBalances: (CreditBalances & { usedCents: number }) | null
 	ok: true
 	stableUserId: string
 	username: string

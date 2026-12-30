@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	applyLimitOverrides,
+	resolveEntitlementLimits,
+	unlimitedLimit,
 	isLimitOverrideResource,
 	parseLimitOverrideKey,
 	parseEntitlementLadder,
@@ -413,4 +415,68 @@ test('limit override keys parse strictly and map to overridable resources', () =
 	expect(parseLimitOverrideKey(undefined)).toBeNull()
 	expect(isLimitOverrideResource('outbound_fetches_per_day')).toBe(true)
 	expect(isLimitOverrideResource('saved_packages')).toBe(false)
+})
+
+test('only credit-billed activity uses credits with a fetch safety limit', () => {
+	const org: UserEntitlement = {
+		plan: 'free',
+		ladder: 'public',
+		usageOrg: true,
+		creditWallet: 'none',
+	}
+	expect(resolveEntitlementLimits(org)).toMatchObject({
+		maxExecuteUniqueWorkersPerDay: unlimitedLimit,
+		maxExecuteUniqueWorkersPerWeek: null,
+		maxJobRunsPerDay: unlimitedLimit,
+		maxAutomationInvocationsPerDay: unlimitedLimit,
+		maxOutboundFetchesPerDay: 100_000,
+		maxOutboundFetchesPerWeek: null,
+		maxExecuteCallsPerMinute: planLimits.free.maxExecuteCallsPerMinute,
+	})
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
+				{ key: 'outbound_fetches_per_day', value: 120_000, expiresAt: null },
+			],
+		}).maxOutboundFetchesPerDay,
+	).toBe(120_000)
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
+				{
+					key: 'execute_unique_workers_per_day',
+					value: 200,
+					ceiling: true,
+					expiresAt: null,
+				},
+				{ key: 'job_runs_per_day', value: 50, ceiling: true, expiresAt: null },
+				{
+					key: 'automation_invocations_per_day',
+					value: 50,
+					ceiling: true,
+					expiresAt: null,
+				},
+				{
+					key: 'outbound_fetches_per_day',
+					value: 500,
+					ceiling: true,
+					expiresAt: null,
+				},
+			],
+		}),
+	).toMatchObject({
+		maxExecuteUniqueWorkersPerDay: 200,
+		maxJobRunsPerDay: 50,
+		maxAutomationInvocationsPerDay: 50,
+		maxOutboundFetchesPerDay: 500,
+	})
+	for (const plan of ['standard', 'pro', 'max'] as const) {
+		for (const ladder of ['public', 'legacy'] as const) {
+			expect(resolveEntitlementLimits({ ...org, plan, ladder })).toEqual(
+				resolvePlanLimits(plan, ladder, 'none'),
+			)
+		}
+	}
 })

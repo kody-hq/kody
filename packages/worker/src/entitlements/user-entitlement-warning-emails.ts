@@ -28,12 +28,14 @@ import {
 	type ComputeOverageWarningResource,
 } from '#universal/compute-overage.ts'
 import {
+	usesActivityCredits,
 	planLimits,
 	proCreditsPlanLimits,
 	type EntitlementResource,
 	type UserEntitlement,
 } from '#universal/plans.ts'
 import {
+	getUserEntitlement,
 	resolveUserEntitlementFromRow,
 	resolveUserPlanFromRow,
 	userEntitlementColumnsSql,
@@ -251,6 +253,8 @@ async function warnOneUserIfNeeded(input: {
 		now: input.now,
 		balanceMicroUsd,
 	})
+	// Credit-billed orgs get in-app allowance alerts. Abuse ceilings are admin-only.
+	if (usesActivityCredits(entitlement)) return null
 	const [consumption, computeWarnings] = await Promise.all([
 		input.user.computeOnly
 			? []
@@ -386,6 +390,11 @@ export async function sendEntitlementWarningNow(input: {
 	if (!kv) return false
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return false
+	const entitlement = await getUserEntitlement(input.env.APP_DB, {
+		userId: input.ownerId,
+		email: null,
+	})
+	if (usesActivityCredits(entitlement)) return false
 	const pending = await unclaimedWarnings({
 		kv,
 		userId: input.ownerId,

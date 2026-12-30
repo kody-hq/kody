@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { isUnlimitedLimit } from '#universal/plans.ts'
 import { UsageCreditBalances } from './usage-credit-balances.tsx'
 import {
 	loadUsageAttribution,
@@ -161,6 +162,7 @@ function formatCurrentValue(item: AccountUsageEntitlementConsumption) {
 }
 
 function formatLimitValue(item: AccountUsageEntitlementConsumption) {
+	if (isUnlimitedLimit(item.limit)) return '—'
 	return formatUsageValue(item.resource, item.limit)
 }
 
@@ -573,6 +575,7 @@ const usageLimitsQuery = createPageQuery('loadUsageLimits', loadUsageLimits)
 
 /** "0 of 10 · 0%": In use, Limit and Used on one line for a phone row. */
 function usageCompactLines(item: AccountUsageEntitlementConsumption) {
+	if (isUnlimitedLimit(item.limit)) return [formatCurrentValue(item)]
 	if (item.kind === 'per_unit_max') return [`Up to ${formatLimitValue(item)}`]
 	if (item.week) {
 		return [

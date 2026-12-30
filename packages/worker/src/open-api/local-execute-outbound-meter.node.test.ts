@@ -8,7 +8,6 @@ import {
 	apiTokenLifetimeAliases,
 	mintApiToken,
 } from '#worker/api-tokens/service.ts'
-import { planLimits } from '#universal/plans.ts'
 import type * as PackageRegistryRepoModule from '#worker/package-registry/repo.ts'
 import type * as PackageRegistrySourceModule from '#worker/package-registry/source.ts'
 import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -111,7 +110,7 @@ async function createApiWithExhaustedOutboundMeter() {
 		userId: api.userId,
 		resource: 'outbound_fetches_per_day',
 		day: utcDayKey(now),
-		count: planLimits.free.maxOutboundFetchesPerDay,
+		count: 100_000,
 	})
 	const { token } = await mintApiToken({
 		db: api.db,
@@ -156,7 +155,7 @@ export default async function main(params) { return greet(params.name) }`,
 			day: utcDayKey(now),
 			now: now.toISOString(),
 		}),
-	).toMatchObject({ count: planLimits.free.maxOutboundFetchesPerDay })
+	).toMatchObject({ count: 100_000 })
 })
 
 test('a CapabilityProxy gatewayFetch past the daily outbound cap says when the meter resets', async () => {
