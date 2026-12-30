@@ -128,6 +128,7 @@ export async function planCredentialProposalApproval(input: {
 	proposal: ParsedCredentialProposal
 	resolved: ReadonlyArray<ResolvedMappingChange>
 	now?: Date
+	approvedAt?: string
 }): Promise<D1PreparedStatement | null> {
 	const { scope } = input
 	const db = scope.env.APP_DB
@@ -164,7 +165,7 @@ export async function planCredentialProposalApproval(input: {
 		)
 		.bind(
 			JSON.stringify(picks),
-			(input.now ?? new Date()).toISOString(),
+			input.approvedAt ?? (input.now ?? new Date()).toISOString(),
 			input.proposalId,
 		)
 }
