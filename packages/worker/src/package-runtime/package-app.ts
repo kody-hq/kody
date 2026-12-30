@@ -121,6 +121,7 @@ import {
 	readOnlyPackageStorageIdsOf,
 } from '#worker/package-runtime/package-app-profile.ts'
 import { assertWithinComputeInclude } from '#worker/entitlements/service.ts'
+import { assertWithinUsageAllowance } from '#worker/entitlements/monthly-safety-caps.ts'
 import {
 	pushServerTiming,
 	recordServerTimingPhase,
@@ -1818,6 +1819,9 @@ export async function buildPackageAppWorker(input: {
 		await requirePackageAppPreview({ ...input, preview: input.preview })
 	} else
 		await pushServerTiming(input.serverTiming, 'usageGate', async () => {
+			// The breaker can check other limits after serving. Prepaid funds
+			// must still be available before this invocation starts.
+			await assertWithinUsageAllowance(input.env, billedOrgId, new Date())
 			await gatePackageAppUsage({
 				env: input.env,
 				ownerId: billedOrgId,

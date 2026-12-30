@@ -1,10 +1,8 @@
 /**
- * Monthly per-org safety caps: one table for every meter that hard-stops an
- * organization at 100% of its UTC-month cap. Caps are spread into every plan
- * table and raised per org through `org_limit_overrides`.
+ * Per-org UTC monthly rollup thresholds for reporting. All plans stop
+ * on exact aggregate credit usage in UserMeter.
  *
- * Usage comes from the hourly `usage_rollups` recompute, so a stop can trail
- * real usage by about an hour.
+ * The hourly `usage_rollups` recompute can trail real usage by about an hour.
  */
 import {
 	cloudflareDurableObjectDurationUsdPerMillionGbSeconds,
@@ -14,6 +12,11 @@ import {
 	customerCodeCpuUsdPerMs,
 	dynamicWorkerUsdPerUniqueDay,
 } from './dynamic-worker-cost.ts'
+import { monthlyCreditCapCents } from './usage-credit-policy.ts'
+import {
+	cloudflareRowsReadUsdPerMillion,
+	usageCreditMultiplier,
+} from './tracked-pricing.ts'
 
 export const monthlySafetyCapMeters = [
 	'tracked_cost_cents',
@@ -40,7 +43,7 @@ function isMonthlySafetyCapMeter(
 	)
 }
 
-/** Default caps. Spread into every plan table; overrides raise them. */
+/** Subscription defaults and lower bounds for rollup candidate scans. */
 export const monthlySafetyCapPlanLimits = {
 	maxTrackedCostCentsPerMonth: 15_000,
 	maxWorkerComputeDaysPerMonth: 60_000,
@@ -53,6 +56,26 @@ export const monthlySafetyCapPlanLimits = {
 	maxJobRunsPerMonth: 500_000,
 	maxPackageExportsPerMonth: 600_000,
 	maxOutboundFetchesPerMonth: 20_000_000,
+}
+
+// Operator reports use list-price cents. Each priced input on its own
+// reaches the same credit ceiling. Unpriced counters remain diagnostics.
+// Writes enter the exact combined gate directly, without a sampled stop.
+const listCostUsd = monthlyCreditCapCents / 100 / usageCreditMultiplier
+const cpuMs = Math.ceil(listCostUsd / customerCodeCpuUsdPerMs)
+const rowsRead = Math.ceil(
+	(listCostUsd * 1_000_000) / cloudflareRowsReadUsdPerMillion,
+)
+export const usageMonthlySafetyCapLimits = {
+	...monthlySafetyCapPlanLimits,
+	maxTrackedCostCentsPerMonth: Math.ceil(listCostUsd * 100),
+	maxWorkerComputeDaysPerMonth: Math.ceil(
+		listCostUsd / dynamicWorkerUsdPerUniqueDay,
+	),
+	maxDynamicWorkerCpuMsSafetyCapPerMonth: cpuMs,
+	maxCustomerCodeCpuMsSafetyCapPerMonth: cpuMs,
+	maxDurableObjectRowsReadSafetyCapPerMonth: rowsRead,
+	maxDurableObjectPlatformRowsReadPerMonth: rowsRead,
 }
 
 export type MonthlySafetyCapPlanLimits = {
@@ -209,8 +232,6 @@ export type MonthlySafetyCapRollupRow = {
 
 export type MonthlySafetyCapUsage = Record<MonthlySafetyCapMeter, number>
 
-export const cloudflareRowsReadUsdPerMillion = 0.001
-
 function nonNegative(value: number | null | undefined): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
 		? value
@@ -365,7 +386,7 @@ const monthlySafetyCapMessagePattern =
 	/^Monthly safety cap reached \(([a-z_]+)\): ([\d.]+) of ([\d.]+) .+ used in (\d{4}-\d{2})\. Resets at (\S+)\. /
 
 export function buildMonthlySafetyCapNextStep(resetAt: string): string {
-	return `This organization is paused on new compute until ${resetAt}. Email ${monthlySafetyCapSupportEmail} to have the cap raised.`
+	return `This organization is paused on new compute until ${resetAt}. Email ${monthlySafetyCapSupportEmail} about Enterprise for a higher cap.`
 }
 
 /**
@@ -377,7 +398,7 @@ export function buildMonthlySafetyCapMessage(
 ): string {
 	const explanation =
 		details.meter === 'tracked_cost_cents'
-			? `This organization reached its $${details.cap / 100} monthly tracked cost limit. `
+			? `This organization reached its $${details.cap / 100} monthly usage limit. `
 			: ''
 	return `Monthly safety cap reached (${details.meter}): ${details.current} of ${details.cap} ${details.unit} used in ${details.month}. Resets at ${details.resetAt}. ${explanation}${buildMonthlySafetyCapNextStep(details.resetAt)}`
 }

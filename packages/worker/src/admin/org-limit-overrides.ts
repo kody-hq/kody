@@ -143,6 +143,12 @@ function normalizeValue(
 	key: LimitOverrideKey,
 	value: LimitOverrideValue,
 ): LimitOverrideValue {
+	if (key === 'tracked_cost_cents_safety_cap_per_month') {
+		throw new AdminOrgLimitOverrideError(
+			400,
+			'The combined monthly usage ceiling applies to every organization. Only removal of a previous tracked cost override is allowed.',
+		)
+	}
 	if (value === 'unlimited') return value
 	if (!Number.isSafeInteger(value) || value < 0) {
 		throw new AdminOrgLimitOverrideError(

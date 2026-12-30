@@ -2053,6 +2053,7 @@ async function resolveDailyEntitlementWindow(input: {
 	})
 	// Before the counter so a stopped attempt does not spend daily quota.
 	await assertWithinMonthlySafetyCaps({
+		env: input.env,
 		db: input.db,
 		orgId: input.userId,
 		entitlement: cachedEntitlement,
@@ -2273,6 +2274,7 @@ export async function assertWithinComputeInclude(input: {
 				}
 			: cached
 	await assertWithinMonthlySafetyCaps({
+		env: input.env,
 		db: input.db,
 		orgId: input.userId,
 		entitlement,
