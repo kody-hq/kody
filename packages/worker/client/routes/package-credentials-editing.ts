@@ -64,7 +64,12 @@ export function draftForMappingEditor(
 	stored: StoredCredentialMapping | null,
 ): MappingDraft {
 	if (stored) return draftFromStored(stored)
-	if (need.effective.status === 'ready' && need.effective.source === 'auto') {
+	if (
+		need.effective.status === 'ready' &&
+		['auto', 'previous', 'providerDefault', 'packageKey'].includes(
+			need.effective.source,
+		)
+	) {
 		return { mode: 'inherit' }
 	}
 	const choices = mappingOptions(need, target)

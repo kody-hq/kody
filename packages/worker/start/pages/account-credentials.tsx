@@ -246,15 +246,11 @@ function ProviderDefaults({
 	const defaults = new Map(
 		payload.providerDefaults?.map((item) => [item.provider, item.credentialId]),
 	)
+	const eligible = new Set(payload.providerDefaultOptionIds)
 	const choices = new Map<string, Array<CredentialListItem>>()
 	for (const provider of defaults.keys()) choices.set(provider, [])
 	for (const item of payload.credentials) {
-		if (
-			!item.provider ||
-			item.packageId ||
-			item.status !== 'ok' ||
-			(item.kind === 'mcp' && item.scope === 'personal')
-		)
+		if (!item.provider || !eligible.has(item.id) || item.status !== 'ok')
 			continue
 		const list = choices.get(item.provider) ?? []
 		list.push(item)

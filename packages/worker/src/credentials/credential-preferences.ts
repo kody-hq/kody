@@ -21,6 +21,20 @@ export async function providerDefaults(
 	return rows.results
 }
 
+export async function providerDefaultOptions(
+	env: Env,
+	request: RequestContext,
+) {
+	const usable = await listUsableCredentials({ env, request, packageId: null })
+	return usable.filter(
+		(c) =>
+			c.provider &&
+			!c.expired &&
+			!c.packageId &&
+			!(c.kind === 'mcp' && c.scope === 'personal'),
+	)
+}
+
 export async function saveProviderDefault(
 	env: Env,
 	request: RequestContext,
@@ -37,21 +51,8 @@ export async function saveProviderDefault(
 			.bind(request.org.id, person, provider)
 			.run()
 	} else {
-		const usable = await listUsableCredentials({
-			env,
-			request,
-			packageId: null,
-		})
-		if (
-			!usable.some(
-				(c) =>
-					c.id === credentialId &&
-					c.provider === provider &&
-					!c.expired &&
-					!c.packageId &&
-					!(c.kind === 'mcp' && c.scope === 'personal'),
-			)
-		)
+		const options = await providerDefaultOptions(env, request)
+		if (!options.some((c) => c.id === credentialId && c.provider === provider))
 			throw new Error('Choose an available credential for this provider.')
 		await env.APP_DB.prepare(`INSERT INTO credential_provider_defaults (org_id,person_id,provider,credential_id) VALUES (?,?,?,?)
  ON CONFLICT(org_id,person_id,provider) DO UPDATE SET credential_id=excluded.credential_id`)

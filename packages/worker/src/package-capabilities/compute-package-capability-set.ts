@@ -1,3 +1,5 @@
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import {
 	loadPackageAppProfileGrantNeeds,
@@ -11,6 +13,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#worker/secrets/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	listUsableCredentials,
 	listOrgPackageBoundCredentials,
 	listOrgReachableCredentials,
 	liveUsableCredentials,
@@ -1015,22 +1018,31 @@ async function appendPackageCapabilityEntries(input: {
 			packageId: input.packageId,
 		}),
 	])
-	const authority =
+	const publisher =
 		input.app && mappings.length
-			? await input.env.APP_DB.prepare(
-					'SELECT runs_as_person_id, published_by_person_id, publisher_unknown FROM package_app_authority WHERE owner_id=? AND package_id=?',
+			? (input.app.publisher ??
+				(await input.env.APP_DB.prepare(
+					'SELECT published_by_person_id FROM package_app_authority WHERE owner_id=? AND package_id=? AND publisher_unknown=0',
 				)
 					.bind(input.ownerUserId, input.packageId)
-					.first<{
-						runs_as_person_id: string | null
-						published_by_person_id: string | null
-						publisher_unknown: number
-					}>()
+					.first<PersonId>('published_by_person_id')))
 			: null
-	const publisher =
-		input.app?.publisher ??
-		(authority?.publisher_unknown ? null : authority?.published_by_person_id)
-	const runsAs = authority?.runs_as_person_id ?? publisher
+	const binding = publisher
+		? await loadOrgBindingForOrg(input.env.APP_DB, publisher, input.ownerUserId)
+		: null
+	// A mapping the publisher cannot use can fall through to automatic selection.
+	const publisherCredentials =
+		publisher && binding
+			? await listUsableCredentials({
+					env: input.env,
+					request: deriveRequestContext({
+						user: { userId: publisher },
+						orgBinding: binding,
+						source: { kind: 'package-app' },
+					}),
+					packageId: input.packageId,
+				})
+			: null
 	const mappedIdsByNeed = new Map<string, Array<string>>()
 	for (const row of mappings) {
 		let ids = mappedIdsByNeed.get(row.needKey)
@@ -1077,25 +1089,25 @@ async function appendPackageCapabilityEntries(input: {
 			...mapped,
 			...(resolution.autoPick ? [resolution.autoPick] : resolution.candidates),
 		]
-		if (input.app && mappings.length && savedNeed) {
+		if (publisherCredentials && savedNeed) {
 			const mine = mappings.find(
 				(row) =>
 					row.needKey === need.key &&
 					row.target.target === 'mine' &&
-					row.target.personId === runsAs,
+					row.target.personId === publisher,
 			)
 			const org = mappings.find(
 				(row) => row.needKey === need.key && row.target.target === 'org',
 			)
 			const stored = resolveDeclaredCredentialNeed(
 				savedNeed,
-				mapped,
+				publisherCredentials,
 				{
 					mine: mine?.credentialIds,
 					org: org?.credentialIds,
 					grandfatheredJson: org?.grandfatheredJson,
 				},
-				Boolean(publisher && publisher === runsAs),
+				true,
 			).mapping
 			if (stored && stored.status !== 'unusable') {
 				reach = stored.status === 'ready' ? stored.credentials : []

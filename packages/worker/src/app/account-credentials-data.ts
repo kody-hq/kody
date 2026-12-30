@@ -1,4 +1,7 @@
-import { providerDefaults } from '#worker/credentials/credential-preferences.ts'
+import {
+	providerDefaults,
+	providerDefaultOptions,
+} from '#worker/credentials/credential-preferences.ts'
 import {
 	canWritePinnedCredential,
 	loadPinnedCredentialEditTarget,
@@ -79,8 +82,9 @@ export async function loadAccountCredentialsData(input: {
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
 	const creation = input.creationPackageLabelIds !== undefined
-	const [defaults, personalBinding, listed, providers, allPackages] =
+	const [options, defaults, personalBinding, listed, providers, allPackages] =
 		await Promise.all([
+			creation ? [] : providerDefaultOptions(input.env, input.user.request),
 			creation ? [] : providerDefaults(input.env.APP_DB, input.user.request),
 			teamOrg && !creation
 				? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId)
@@ -315,6 +319,7 @@ export async function loadAccountCredentialsData(input: {
 		selectedRawSigningUnavailableFor,
 		localReadBadges,
 		providerDefaults: defaults,
+		providerDefaultOptionIds: options.map((c) => c.id),
 		credentials: input.filters
 			? filterCredentialList(listed, input.filters)
 			: listed,

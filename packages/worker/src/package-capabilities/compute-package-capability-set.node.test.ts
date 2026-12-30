@@ -93,8 +93,9 @@ async function setup(input: {
 		await t.storeKey('stripeCourseSecretKey', 'stripe'),
 		await t.storeKey('discordOfficialGatewayWebhookMessageCreated', 'discord'),
 	]
-	const compute = () =>
+	const compute = (actorPersonId?: typeof t.people.bea.personId) =>
 		computePackageCapabilitySet({
+			actorPersonId,
 			env: t.env,
 			ownerUserId: t.acmeId,
 			packageId: t.savedPackage.id,
@@ -655,18 +656,23 @@ test('only an explicit app mapping keeps new provider candidates out of the appr
  VALUES('mail-pick',?,?,'mail','org',?,'now','now')`)
 		.bind(t.acmeId, t.savedPackage.id, JSON.stringify([first]))
 		.run()
-	const before = await t.compute()
+	const before = await t.compute(t.people.bea.personId)
 	expect(before.capabilitySet.entries).toContainEqual(
 		expect.objectContaining({ credentialId: first }),
 	)
-	await t.storeKey('second', 'mail')
-	expect((await t.compute()).capabilitySet.fingerprint).toBe(
-		before.capabilitySet.fingerprint,
+	const second = await t.storeKey('second', 'mail')
+	await t.grantUse(second, 'ann')
+	const fallback = await t.compute(t.people.ann.personId)
+	expect(fallback.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: second }),
 	)
+	expect(
+		(await t.compute(t.people.bea.personId)).capabilitySet.fingerprint,
+	).toBe(before.capabilitySet.fingerprint)
 	await t.db
 		.prepare("DELETE FROM credential_mappings WHERE id='mail-pick'")
 		.run()
-	expect((await t.compute()).capabilitySet.fingerprint).not.toBe(
-		before.capabilitySet.fingerprint,
-	)
+	expect(
+		(await t.compute(t.people.bea.personId)).capabilitySet.fingerprint,
+	).not.toBe(before.capabilitySet.fingerprint)
 })
