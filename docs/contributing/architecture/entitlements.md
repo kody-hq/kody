@@ -129,6 +129,37 @@ paid period end. No referrer cap. Stored in
 
 ## Prepaid credits
 
+### Usage billing
+
+[UserMeter](../../../packages/worker/src/billing/tracked-counter.ts) counts
+total cost and covered usage separately each UTC month. Internal overhead and
+work that finishes after exhaustion count toward the safety cap. Eligible usage
+draws on the allowance first, then reserves available wallet funds.
+[Settlement](../../../packages/worker/src/billing/tracked-usage.ts) subtracts
+the allowance and posted tracked debits from cumulative covered usage. One D1
+batch posts the difference up to the wallet balance, updates the balance and
+records the checkpoint.
+
+[Automatic refills](../../../packages/worker/src/billing/usage-payments.ts)
+require opt-in and a saved card. For a nonnegative wallet balance below the
+threshold, Kody rounds the gap to the target up to a cent, caps it at the
+remaining UTC monthly refill budget and skips charges below $0.50. A pending
+checkout or refill occupies the org’s payment slot. An uncertain Stripe result
+leaves the slot pending for reconciliation.
+
+For a
+[subscription switch](../../../packages/worker/src/billing/subscription-switch.ts),
+the owner confirms a
+[quote](../../../packages/worker/src/billing/subscription-switch-quote.ts) valid
+for at most five minutes. Confirmation checks current Stripe data and
+recalculates the credit using the original quote time. The
+[preview](../../../packages/worker/src/billing/subscription-value-preview.ts)
+prorates eligible lines and caps credit by the unused share of the payment and
+the amount remaining after prior credits. Settlement matches the cancellation
+marker before adding any quoted credit to the wallet.
+
+### Existing subscriptions
+
 Existing subscriptions on `STRIPE_PRO_PRICE_ID` or `STRIPE_PRO_YEARLY_PRICE_ID`
 use `proCreditsPlanLimits`. Retired Standard and Pro prices retain their plan
 with the Free floor.
@@ -251,13 +282,10 @@ org or amount is a caller error
 Deprecated `adminCreditGrant` and `adminCreditWalletGet` target the personal
 org.
 
-**Signup welcome credits.** Each new person account gets
-`signupWelcomeCreditCents` as an `admin_grant` with id
-`signup_welcome:{stableUserId}`. The balance is held until the account is
-credit-eligible Pro. Best-effort: inserts set
-`orgs.signup_welcome_credits_pending = 1`; logins and usage loads call
-`reconcileSignupWelcomeCreditsIfPending`. When Stripe later turns eligibility
-on, `forgiveCreditUsageBeforeUnlock` keeps Free-period usage from being charged.
+**Legacy welcome credits.**
+[Reconciliation](../../../packages/worker/src/billing/signup-welcome-credits.ts)
+retries a promised grant when `orgs.signup_welcome_credits_pending` is set. New
+organizations receive the monthly allowance described above.
 
 **Admin eligibility without Stripe:** set the manual plan to `pro`
 (`adminOrgPlanSet`), fund it (`adminOrgCreditGrant`), then

@@ -676,7 +676,17 @@ Kody checks these in order:
    `--credential github=id:<credential-id>` in the CLI.
 2. Mapping on the trigger that started the run.
 3. Your personal default, then the org default, on the **entry package**.
-4. A single usable credential matching the need.
+4. For eligible direct and trigger runs, your remembered pick for this package
+   and need, then a unique live package Key named for the need, then your
+   provider default in this organization when the key matches the provider.
+5. Automatic selection of an exact-name package Key or a sole matching provider
+   credential.
+
+For example, a
+[remembered pick](../../packages/worker/src/credentials/credential-client.node.test.ts)
+for `mail` takes precedence over a new provider default. If that pick becomes
+unavailable, choose a replacement on the package’s **Credentials** tab. See
+[when preferences apply](../contributing/contracts/credential-mappings-api.md#resolution-order).
 
 Get IDs with `credentialList` or **Credentials**. For a `multiple` need, pass an
 array of picks; `[]` intentionally selects none. An unknown map key warns on

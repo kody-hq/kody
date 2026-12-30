@@ -265,13 +265,16 @@ credentials.
    in the run org (org credentials with Use, plus the actor's own personal
    credentials granted to that org). When the need declares `kind`, candidates
    must also match that kind; when `kind` is omitted, any fetch-capable
-   credential for the provider qualifies (Key/secret, oauth, login). A null
-   provider never auto-resolves.
+   credential for the provider qualifies (Key/secret, oauth, login). A package
+   Key named for the need can match even without a provider.
 2. **Map entry:** an exact pick. Kind must match when the need declares one;
    provider must match when both sides have one.
-3. **No map entry:** exactly one candidate is used (`[it]` for `multiple`); zero
-   is `credential_unbound`; two or more is `credential_ambiguous`. A `multiple`
-   need never gets "all of them". An explicit `[]` means none on purpose.
+3. **No map entry:** apply the
+   [package preferences and exact-name Key rules](../contracts/credential-mappings-api.md#resolution-order)
+   first. A sole live provider match supplies one credential (`[it]` for
+   `multiple`). Several live matches yield `credential_ambiguous`. See the
+   [mapping statuses](../contracts/credential-mappings-api.md) for expired
+   matches. An explicit `[]` means none on purpose.
 4. **Timing:** map values are validated before code runs. An unknown map key is
    an error in `packageInvoke` and a warning in ad hoc execute or with a dynamic
    `import()`. Needs without a map entry resolve lazily on first use.
@@ -284,11 +287,11 @@ credentials.
 7. **Name collisions:** an org and a personal credential with the same name
    return `credential_ambiguous` listing both; the caller retries with
    `{ name, scope }`.
-8. **Drift:** a need that auto-resolved becomes ambiguous when a second match is
-   added, and the error carries a ready-to-retry call. Pinned trigger mappings
-   store ids and do not drift; a trigger need without an override follows the
-   current defaults on each run. There is no global default credential
-   (per-person and org default mappings are the only defaults).
+8. **Drift:** a
+   [remembered pick](../../../packages/worker/src/credentials/credential-client.node.test.ts)
+   survives republishing and adding a second match. Without a pick or default,
+   multiple live provider matches can make a need ambiguous. Trigger overrides
+   store ids. Other needs follow the current defaults on each run.
 
 ### Errors
 
@@ -682,7 +685,7 @@ are the long-term design, not an interim step.
   for a publisher-supplied need) and a per-person layer.
 - **Trigger mappings:** each trigger instance (enablement) may override a need.
   Trigger credential picks are stored mappings that follow the enabler's
-  default, then the org default, then the single usable credential. They are not
+  default, then the org default, then the selection rules above. They are not
   frozen at enable time. A need with no override inherits those defaults on each
   run.
 - **When triggers resolve:** enabling resolves nothing and never fails on needs.
@@ -695,7 +698,7 @@ are the long-term design, not an interim step.
   Unusable refs in a default are skipped. A publish that adds needs while the
   package has live enablements gets a check note.
 - **Resolution order:** call map, then trigger mapping, then the person's
-  default, then the org default, then auto-resolve (rule 3).
+  default, then the org default, then preferences and auto-resolution (rule 3).
 - **Authority is unchanged:** a mapping grants nothing. Runs still need the
   actor's Use plus `package:execute`, and option lists stay filtered by Use.
 - **How picks change:** agents propose mapping changes. One Approve on the

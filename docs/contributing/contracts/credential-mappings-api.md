@@ -50,7 +50,19 @@ First step that yields a mapping wins for `credential(key)`:
    runs only, #3599).
 2. **Trigger mapping** of the run's enablement.
 3. **Default mapping**: `mine`, then `org`.
-4. **Auto-resolve**: exactly one candidate (ADR 0068 rule 3).
+4. **Package preferences** for eligible runs, then **auto-resolution**.
+
+For a person running a saved package directly or through a trigger,
+[preferences](../../../packages/worker/src/credentials/credential-preferences.ts)
+apply when the entry and calling packages are live in the org and any community
+fork is adopted. Publisher needs and owner credentials for visitors skip this
+step. A decline on either package stops selection. Otherwise Kody tries the
+person’s remembered pick for the entry package, key and provider, then a unique
+live package Key named for the need, then the person’s provider default in this
+org when the key equals the provider. If a remembered pick or configured default
+points to an unavailable credential, selection stops. With no preference, the
+[candidate resolver](../../../packages/worker/src/credentials/credential-candidates.ts)
+prefers a unique live exact-name package Key, then a sole live provider match.
 
 Steps 2 and 3 read the run's entry package even when a dependency calls (the
 caller if it is an entry, else the first entry whose pinned closure has the key;
@@ -60,7 +72,7 @@ amendment 2026-10-27). Ad hoc code skips them.
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `publisher`, package-owned run                             | Org mapping, then auto-resolution. Both can use the recorded publisher's own personal credentials when running as that person. Legacy stored overrides still take precedence. |
 | `publisher`, visitor run through `credential.visitor(key)` | Refused with `credential_denied` and `Credential need "<key>" is supplied by the publisher; use credential("<key>")`.                                                         |
-| `executor`, direct or trigger run                          | Existing call, trigger, default, and auto-resolution order.                                                                                                                   |
+| `executor`, direct or trigger run                          | Call, trigger, default, package preferences, then auto-resolution.                                                                                                            |
 | `executor`, package-app visitor run                        | Only the credential IDs in the visitor's live grant mapping for that need. There is no publisher, personal-default, org-mapping, or automatic fallback.                       |
 
 With supplier-aware semantics off, supplier and required change nothing. With
@@ -109,13 +121,15 @@ Source of truth:
   are refs the viewer cannot Use (deleted or Use revoked; ids only).
 - `CredentialMappingChange.credentials: null` clears the override (inherit).
 - `EffectiveCredentialMapping.source`: `call` | `trigger` | `mine` | `org` |
-  `auto` | `none`. `status`:
+  `previous` | `packageKey` | `providerDefault` | `declined` | `auto` | `none`.
+  `status`:
   - `ready`: a run would use `credentials`.
   - `none`: mapped to `[]`; the need is unbound.
   - `unbound`: nothing mapped, no provider match; kind-matching credentials with
     no provider sit in `candidates` as possible links.
   - `ambiguous`: several `candidates`.
-  - `unusable`: a trigger mapping names a credential the enabler cannot Use.
+  - `unusable`: a trigger pick is unusable, a remembered pick or provider
+    default is unavailable, or the package has a declined decision.
   - `expired`: bound to a past-expiry Key (a sole auto-pick stays in
     `credentials`; several expired-only matches for a non-`multiple` need sit in
     `candidates`); runtime still refuses expired values.

@@ -52,6 +52,13 @@ retained sites or an incomplete proposed scan can also produce a warning. For an
 operator-assisted migration, see
 [codemod 0022](../contributing/package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
+The
+[publish check](../../packages/worker/src/credentials/legacy-placeholder-publish-gate.ts)
+also warns about sealed token strings when it detects `oauthClientCredentials`
+or `secretJwtSign` without a literal `client` or `structured` token format. This
+warning alone allows publication. Use `tokenFormat: 'client'` and
+`client.fetch()`.
+
 When the [fetch gateway](../../packages/worker/src/mcp/fetch-gateway.ts) records
 legacy placeholder use, it adds `x-kody-legacy-credential-warning` to the
 response; sandboxed execute also logs that warning.
