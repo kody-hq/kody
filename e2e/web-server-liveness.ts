@@ -155,10 +155,17 @@ export async function assertE2eWebServerAlive(
 	}
 
 	const healthUrl = new URL('/health', origin)
+	const signal = AbortSignal.timeout(3_000)
 	try {
-		await fetch(healthUrl, { signal: AbortSignal.timeout(3_000) })
+		await fetch(healthUrl, { signal })
 	} catch (error) {
 		throwIfE2eWebServerDead(error, origin)
+		if (signal.aborted && error === signal.reason) {
+			throw new Error(
+				'Playwright web server health check (GET /health) timed out after 3s',
+				{ cause: error },
+			)
+		}
 		throw error
 	}
 }

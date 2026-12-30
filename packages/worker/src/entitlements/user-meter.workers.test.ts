@@ -1515,7 +1515,7 @@ test('UserMeter write leases lapse without renewal, and a deletion claims the la
 test('UserMeter run write leases are acquired or extended in one call and refused once deletion starts', async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
-		const { meter } = await seedFreeUser('meter-run-lease')
+		const { meter, userId } = await seedFreeUser('meter-run-lease')
 		const run = 'run-' + 'e'.repeat(48)
 		const hold = () =>
 			meter.holdRunWriteLease({
@@ -1523,8 +1523,23 @@ test('UserMeter run write leases are acquired or extended in one call and refuse
 				holder: 'execution-context run',
 				acquiredAt: '2026-08-01 10:00:00',
 			})
+		const expiry = () =>
+			runInDurableObject(
+				meterStub(userId),
+				async (_instance: UserMeter, state) =>
+					state.storage.sql
+						.exec<{ expires_at: string }>(
+							'SELECT expires_at FROM account_write_leases WHERE token = ?',
+							run,
+						)
+						.one().expires_at,
+			)
 		expect(await hold()).toEqual({ held: true })
-		vi.setSystemTime(Date.now() + writeLeaseTtlMs - 1_000)
+		const firstExpiry = await expiry()
+		vi.setSystemTime(Date.now() + 1_000)
+		expect(await hold()).toEqual({ held: true })
+		expect(await expiry()).toBe(firstExpiry)
+		vi.setSystemTime(Date.now() + writeLeaseTtlMs - 2_000)
 		expect(await hold()).toEqual({ held: true })
 		vi.setSystemTime(Date.now() + 2_000)
 		// Extended by the second hop, so still live past the first expiry.

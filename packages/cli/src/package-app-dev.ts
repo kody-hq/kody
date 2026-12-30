@@ -10,7 +10,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { rmSync, statSync } from 'node:fs'
+import { lstatSync, rmSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
 	type IncomingHttpHeaders,
@@ -776,9 +776,25 @@ export async function startPackageAppDev(
 
 	function isFailedPrebuildEcho(path: string): boolean {
 		const trigger = failedPrebuildTrigger
-		if (!trigger?.paths.has(path)) return false
+		if (!trigger) return false
 		try {
-			return statSync(path).mtimeMs < trigger.startedAtMs
+			const info = lstatSync(path)
+			// A tracked link can change through either the link or its target.
+			if (info.isSymbolicLink()) {
+				const target = statSync(path)
+				return (
+					info.ctimeMs < trigger.startedAtMs &&
+					info.mtimeMs < trigger.startedAtMs &&
+					target.ctimeMs < trigger.startedAtMs &&
+					target.mtimeMs < trigger.startedAtMs
+				)
+			}
+			// macOS can also replay changes for other files in the directory.
+			// A rename or copy with preserved mtime still has a fresh ctime.
+			return (
+				info.mtimeMs < trigger.startedAtMs &&
+				(trigger.paths.has(path) || info.ctimeMs < trigger.startedAtMs)
+			)
 		} catch {
 			return false
 		}
@@ -1371,7 +1387,7 @@ export async function startPackageAppDev(
 					return createDevWatcher({
 						root,
 						ignore: options.manifest.dev?.ignore,
-						onChange: (path) => {
+						onChange: (path, source) => {
 							if (closed) return
 							const now = performance.now()
 							// Soft absorb: fingerprint already advanced by the
@@ -1390,7 +1406,9 @@ export async function startPackageAppDev(
 							}
 							// Late echo of the failed build's own trigger (slow CI
 							// watchers can deliver it after the absorb window).
-							if (isFailedPrebuildEcho(path)) return
+							// A poll already proved the resolved fingerprint changed,
+							// even if an intermediate link now points to an older file.
+							if (source === 'watch' && isFailedPrebuildEcho(path)) return
 							// Fold mid-build watcher events into the active loop
 							// (including another save of a file already building).
 							// Debouncing them instead schedules a second rebuild

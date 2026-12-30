@@ -84,6 +84,11 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 			thread.getByRole('log').getByText(text, { exact: true }),
 		).toBeInViewport({ ratio: 0.95 })
 	}
+	// The thread sends replies in order. A pending row is already visible,
+	// but scrolling back must wait for the last send to settle.
+	const posted = thread.getByRole('log').getByRole('article')
+	for (const text of proofs)
+		await expect(posted.getByText(text, { exact: true })).toBeAttached()
 	// The pending send should keep us at the end. A deliberate scroll back
 	// to an earlier reply must still survive a composer resize.
 	const first = thread.getByText('Proof 1', { exact: true })
@@ -91,11 +96,6 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 	await expect(first).toBeInViewport({ ratio: 0.95 })
 	await reply.fill('Draft notes for this proof.\n'.repeat(5))
 	await expect(first).toBeInViewport({ ratio: 0.95 })
-	// The thread sends replies in order. A pending row is already visible,
-	// but the quote below needs the server to confirm the earlier replies.
-	const posted = thread.getByRole('log').getByRole('article')
-	for (const text of proofs)
-		await expect(posted.getByText(text, { exact: true })).toBeAttached()
 	// Quote a reply that will fall outside the 50-message window on reload.
 	const proofId = await thread
 		.getByRole('article')

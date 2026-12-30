@@ -19,6 +19,7 @@ import {
 	recordChatUsage,
 } from '#worker/billing/chat-usage.ts'
 import {
+	accountWriteLeaseHeartbeatMs,
 	endedRunWriteLeaseGraceMs,
 	endedRunWriteLeaseHolder,
 	writeLeaseTtlMs,
@@ -2334,8 +2335,9 @@ class UserMeterBase extends DurableObject<Env> {
 
 	/**
 	 * Write lease shared by every write hop of one execution-context run: each
-	 * hop acquires or extends it in this one call. Refused once a deletion has
-	 * started, so the run's next write hop stops; hops already writing keep
+	 * hop acquires or refreshes it in this one call. Reuse the first heartbeat
+	 * interval so a burst of hops still has at least three heartbeats left.
+	 * Refused once deletion starts. Hops already writing keep
 	 * the row (and renew it) until they finish.
 	 */
 	async holdRunWriteLease(input: {
@@ -2354,11 +2356,16 @@ class UserMeterBase extends DurableObject<Env> {
 				token, holder, acquired_at, pending_repair_id, expires_at
 			)
 			VALUES (?, ?, ?, NULL, ?)
-			ON CONFLICT(token) DO UPDATE SET expires_at = excluded.expires_at`,
+			ON CONFLICT(token) DO UPDATE SET expires_at = excluded.expires_at
+			WHERE account_write_leases.expires_at IS NULL
+				OR account_write_leases.expires_at <= ?`,
 			token,
 			holder,
 			acquiredAt,
 			new Date(nowMs + writeLeaseTtlMs).toISOString(),
+			new Date(
+				nowMs + writeLeaseTtlMs - accountWriteLeaseHeartbeatMs,
+			).toISOString(),
 		)
 		const row = this.readWriteLeaseRow(token)
 		return { held: row != null && row.pending_repair_id == null }

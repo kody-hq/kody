@@ -98,6 +98,12 @@ test('only fixed pnpm tasks can run, without the writer or an inherited server',
 	expect(() => preparationTask('workers', undefined, env)).toThrow(
 		'Choose typecheck',
 	)
+	const proxy = 'https://git-manager.devin.ai/proxy/github.com/kody-hq/kody'
+	expect(trustedOrigin(proxy)).toBe(true)
+	expect(trustedOrigin(proxy + '.git')).toBe(true)
+	expect(trustedOrigin(proxy.replace('kody-hq', 'fork'))).toBe(false)
+	expect(trustedOrigin(proxy.replace('.ai/', '.ai.example.org/'))).toBe(false)
+	expect(trustedOrigin(proxy + '/other')).toBe(false)
 	expect(trustedOrigin('https://github.com/kody-hq/kody.git')).toBe(true)
 	expect(trustedOrigin('git@github.com:kody-hq/kody.git')).toBe(true)
 	expect(trustedOrigin('https://github.com/fork/kody')).toBe(false)

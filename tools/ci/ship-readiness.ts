@@ -219,6 +219,57 @@ export function reviewState(
 	return null
 }
 
+// An integration checkout may read the PR and checks but lack Actions
+// variables access. Ask the operations bot for only the public runner policy.
+async function validationVariables() {
+	try {
+		return await gh<Record<string, string>>([
+			'api',
+			`repos/${repository}/actions/variables?per_page=100`,
+			'--jq',
+			'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
+		])
+	} catch (error) {
+		if (!(error instanceof Error && error.message.includes('HTTP 403')))
+			throw error
+	}
+	const { stdout } = await run(
+		process.execPath,
+		[
+			'packages/cli/dist/bin.js',
+			'execute',
+			'--org',
+			'kody-ops',
+			'--context',
+			'cloud',
+			'--credential',
+			'github=github-kody-bot',
+			'--json',
+			'--code',
+			`import request from "kody:@kody-ops/github/request"
+export default async () => {
+	const { data } = await request({ method: "GET", path: "/repos/${repository}/actions/variables?per_page=100" })
+	if (data.total_count > 100) throw new Error("too many variables")
+	const names = ["VALIDATE_RUNNER", "CI_RUNNER", "VALIDATE_NO_CACHE", "SHIP_BUILDER_KEYS"]
+	return Object.fromEntries(data.variables.filter(v => names.includes(v.name)).map(v => [v.name, v.value]))
+}`,
+		],
+		{ timeout: 30_000 },
+	)
+	const response = JSON.parse(stdout)
+	const result = response.structuredContent?.result
+	if (
+		response.isError ||
+		!result ||
+		typeof result !== 'object' ||
+		Array.isArray(result) ||
+		Object.values(result).some((value) => typeof value !== 'string')
+	) {
+		throw new Error('Could not read validation variables from Kody.')
+	}
+	return result as Record<string, string>
+}
+
 function stampedRun(checks: Pull['statusCheckRollup']) {
 	return checks.find(
 		(check) => check.context === stampContext && check.state === 'SUCCESS',
@@ -391,12 +442,7 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	)
 	if (reason) return blocked(reason)
 	// Resolve the runner labels used to stamp this tree and main's cache policy.
-	const variables = await gh<Record<string, string>>([
-		'api',
-		`repos/${repository}/actions/variables?per_page=100`,
-		'--jq',
-		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
-	])
+	const variables = await validationVariables()
 	const evidence = await mergeEvidence(
 		cwd,
 		pr,

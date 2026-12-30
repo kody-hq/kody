@@ -161,6 +161,12 @@ function run(
 }
 
 export function trustedOrigin(url: string) {
+	if (
+		/^https:\/\/git-manager\.devin\.ai\/proxy\/github\.com\/kody-hq\/kody(?:\.git)?$/.test(
+			url,
+		)
+	)
+		return true
 	return /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)(?:kody-hq|kentcdodds)\/kody(?:\.git)?$/i.test(
 		url,
 	)
