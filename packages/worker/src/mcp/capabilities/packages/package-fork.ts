@@ -1,3 +1,4 @@
+import { forkGuideSteps } from '#mcp/capabilities/packages/app-guide.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
 import { resolvePackageForkSource } from '#worker/community/package-fork-source.ts'
@@ -155,7 +156,11 @@ export const packageForkCapability = defineDomainCapability(
 				...(result.message ? { message: result.message } : {}),
 				cross_scope_references: result.crossScopeReferences,
 				leftover_origin_references: result.leftoverOriginReferences,
-				next_steps: packageForkNextSteps,
+				next_steps: await forkGuideSteps(
+					ctx.env.APP_DB,
+					result,
+					packageForkNextSteps,
+				),
 				content_warning: communityContentWarning,
 			}
 		},

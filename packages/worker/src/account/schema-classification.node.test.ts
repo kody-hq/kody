@@ -25,6 +25,8 @@ const appTablesWithSeparateLifecycles = [
 	// Release history cascades on package deletion and clears on transfer.
 	'package_app_asset_releases',
 	'package_app_capability_allowances',
+	// Hard deletion of the package or unpublished fork source clears prompts.
+	'package_app_guide',
 	'package_preview_revisions',
 	'package_preview_runs',
 	'package_preview_shares',
