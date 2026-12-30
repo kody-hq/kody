@@ -10,7 +10,10 @@ import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
-import type { ArtifactObjectReader } from './artifact-objects.ts'
+import {
+	readArtifactBranchHead,
+	type ArtifactObjectReader,
+} from './artifact-objects.ts'
 import type { EntityKind } from './types.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
@@ -1214,6 +1217,22 @@ export async function resolveArtifactSourceHead(env: Env, repoId: string) {
 		branch: ref?.defaultBranch ?? 'main',
 		commit: ref?.commit ?? null,
 	}
+}
+
+/**
+ * Tip of the default branch for the push reconcile. A native repo answers with
+ * one ref read, the same one the publish it dispatches checks, so no token is
+ * minted. REST and local Git remotes have no ref read and use smart HTTP.
+ */
+export async function resolveArtifactReconcileHead(env: Env, repoId: string) {
+	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
+	if (!repo) return { commit: null }
+	if (!repo.objects) {
+		const ref = await resolveArtifactDefaultBranchHead({ repo })
+		return { commit: ref?.commit ?? null }
+	}
+	using objects = repo.objects
+	return { commit: await readArtifactBranchHead(objects) }
 }
 
 /** Read the exact advertised branch ref; prefix matches for other refs do not count. */

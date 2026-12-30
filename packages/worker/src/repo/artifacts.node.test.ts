@@ -31,6 +31,7 @@ const {
 	isSnapshotOnlyArtifactsRemote,
 	parseArtifactTokenSecret,
 	resolveArtifactDefaultBranchHead,
+	resolveArtifactReconcileHead,
 	resolveArtifactSourceHead,
 	resolveArtifactSourceNamedRef,
 	resolveArtifactSourceRepo,
@@ -477,6 +478,101 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 		head('retried-oid'),
 	)
 	expect(gitMocks.listServerRefs).toHaveBeenCalledTimes(2)
+})
+
+test('the reconcile HEAD of a native repo is one ref read that mints no token and leaves no stub open', async () => {
+	const fetchSpy = mockFetch(() => undefined)
+	gitMocks.listServerRefs.mockReset()
+	const openStubs = new Set<object>()
+	const listRefs = vi.fn()
+	const createToken = vi.fn()
+	const get = vi.fn(async (): Promise<unknown> => {
+		const stub = {}
+		openStubs.add(stub)
+		return nativeRepoHandle('repo-1', {
+			readTree: vi.fn(),
+			createToken,
+			listRefs: async (options: unknown) => {
+				// A real stub rejects calls made after it is disposed.
+				if (!openStubs.has(stub)) throw new Error('stub was disposed')
+				return listRefs(options)
+			},
+			[Symbol.dispose]: () => openStubs.delete(stub),
+		})
+	})
+	const env = {
+		...restEnv,
+		ARTIFACTS_NAMESPACE: 'production',
+		ARTIFACTS: { create: vi.fn(), get },
+	} as unknown as Env
+	const head = () => resolveArtifactReconcileHead(env, 'repo-1')
+
+	listRefs.mockResolvedValueOnce({
+		head: { target: 'refs/heads/trunk', hash: 'trunk-tip' },
+		refs: [{ name: 'refs/heads/main', hash: 'main-tip' }],
+	})
+	await expect(head()).resolves.toEqual({ commit: 'trunk-tip' })
+	expect(listRefs).toHaveBeenCalledTimes(1)
+	expect(openStubs.size).toBe(0)
+
+	listRefs.mockResolvedValueOnce({ head: null, refs: [] })
+	await expect(head()).resolves.toEqual({ commit: null })
+
+	// Same retry rules as the smart HTTP read: a dropped connection retries.
+	listRefs.mockClear()
+	listRefs
+		.mockRejectedValueOnce(new Error('Network connection lost.'))
+		.mockResolvedValueOnce({
+			head: { target: 'refs/heads/main', hash: 'retried-tip' },
+			refs: [],
+		})
+	await expect(head()).resolves.toEqual({ commit: 'retried-tip' })
+	expect(listRefs).toHaveBeenCalledTimes(2)
+
+	// A failed read must not look like a repo without a HEAD.
+	listRefs.mockRejectedValueOnce(new Error('Repository not found: repo-1'))
+	await expect(head()).rejects.toThrow('Repository not found')
+	expect(openStubs.size).toBe(0)
+
+	get.mockRejectedValueOnce(new Error('Repository not found: repo-1'))
+	await expect(head()).resolves.toEqual({ commit: null })
+
+	expect(createToken).not.toHaveBeenCalled()
+	expect(fetchSpy).not.toHaveBeenCalled()
+	expect(gitMocks.listServerRefs).not.toHaveBeenCalled()
+})
+
+test('the reconcile HEAD of a REST repo still comes from its default branch over smart HTTP', async () => {
+	gitMocks.listServerRefs.mockReset()
+	gitMocks.listServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/main', oid: 'main-tip' },
+		{ ref: 'refs/heads/trunk', oid: 'trunk-tip' },
+	])
+	let missing = false
+	mockFetch((method, url) => {
+		if (method === 'GET' && url.pathname.endsWith('/repos/repo-1')) {
+			return missing
+				? repoNotFound()
+				: apiResponse(restRepo('repo-1', { default_branch: 'trunk' }))
+		}
+		if (method === 'POST' && url.pathname.endsWith('/tokens')) {
+			return apiResponse({
+				id: 'tok_read',
+				plaintext: 'art_v1_read?expires=1760000300',
+				scope: 'read',
+				expires_at: '2026-10-09T08:55:00.000Z',
+			})
+		}
+		return undefined
+	})
+	await expect(
+		resolveArtifactReconcileHead(restEnv, 'repo-1'),
+	).resolves.toEqual({ commit: 'trunk-tip' })
+	missing = true
+	silenceExpectedConsoleWarns(['artifacts-rest'])
+	await expect(
+		resolveArtifactReconcileHead(restEnv, 'repo-1'),
+	).resolves.toEqual({ commit: null })
 })
 
 test('named source refs resolve exactly and exclude internal branches', async () => {
