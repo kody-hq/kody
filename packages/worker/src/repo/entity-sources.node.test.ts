@@ -6,6 +6,7 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { publishedPayloadChunkPrefix } from '#worker/package-runtime/published-payload-kv.ts'
+import { emptyArtifactPublicationsViewSql } from './entity-sources-test-schema.ts'
 import type { RepoSessionIndexRpc } from './repo-session-index-do.ts'
 import type { RepoSessionRow } from './types.ts'
 import {
@@ -765,6 +766,7 @@ test.each([false, true])(
 	'restoring an interrupted publish restores its serving state (artifacts advanced: %s)',
 	async (advanced) => {
 		const sqlite = entitySourcesSqlite()
+		sqlite.exec(emptyArtifactPublicationsViewSql)
 		sqlite.exec(`
  INSERT INTO entity_sources(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,held_commit,assets_manifest_digest,pending_assets_digest,manifest_path,source_root,created_at,updated_at,published_attempt)
  VALUES('s','org','package','app','repo','C','A','B','D0','D2','package.json','/','now','now',3);
@@ -902,6 +904,7 @@ test('reverting a failed publish only moves the pointer while the failed commit 
 
 test('readEntitySourceById sees a publish that lands after the request first read the source', async () => {
 	const sqlite = entitySourcesSqlite()
+	sqlite.exec(emptyArtifactPublicationsViewSql)
 	sqlite.exec(`
 		INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,

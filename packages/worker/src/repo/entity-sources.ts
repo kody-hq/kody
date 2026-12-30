@@ -68,6 +68,34 @@ export function mapEntitySourceRow(
 	return { ...parsed, user_id: userId }
 }
 
+/**
+ * The org transfer that republished a row's `published_commit` artifacts, or
+ * null when none did. Both sides are found by primary key. Reading it in the
+ * row's own statement keeps the two consistent and saves readers a round trip.
+ */
+const artifactTransferIdSelect = `(SELECT publication.transfer_id
+	FROM committed_org_transfer_artifact_publications publication
+	WHERE publication.source_id = entity_sources.id
+		AND publication.published_commit = entity_sources.published_commit
+) AS artifact_transfer_id`
+
+/** {@link mapEntitySourceRow} for rows selected with {@link artifactTransferIdSelect}. */
+function mapEntitySourceRowWithArtifactPublication(
+	row: Record<string, unknown>,
+): EntitySourceRow {
+	const source = mapEntitySourceRow(row)
+	if ('artifact_transfer_id' in row) {
+		source.artifactPublication = {
+			publishedCommit: source.published_commit,
+			transferId:
+				row.artifact_transfer_id == null
+					? null
+					: String(row.artifact_transfer_id),
+		}
+	}
+	return source
+}
+
 export async function insertEntitySource(
 	db: D1Database,
 	row: EntitySourceRow,
@@ -121,11 +149,11 @@ export async function readEntitySourceById(
 ): Promise<EntitySourceRow | null> {
 	const result = await db
 		.prepare(
-			`SELECT * FROM entity_sources WHERE id = ?${andLiveDeletedAtSql()}`,
+			`SELECT entity_sources.*, ${artifactTransferIdSelect} FROM entity_sources WHERE id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(id)
 		.first<Record<string, unknown>>()
-	return result ? mapEntitySourceRow(result) : null
+	return result ? mapEntitySourceRowWithArtifactPublication(result) : null
 }
 
 export async function listEntitySourcesByIds(
@@ -136,37 +164,19 @@ export async function listEntitySourcesByIds(
 	if (ids.length === 0) return []
 	const uniqueIds = [...new Set(ids)]
 	const sources: Array<EntitySourceRow> = []
-	const publicationSelect = options?.includeArtifactPublication
-		? ', publication.transfer_id AS artifact_transfer_id'
-		: ''
-	const publicationJoin = options?.includeArtifactPublication
-		? `LEFT JOIN committed_org_transfer_artifact_publications publication
-			ON publication.source_id = entity_sources.id
-			AND publication.published_commit = entity_sources.published_commit`
-		: ''
+	const columns = options?.includeArtifactPublication
+		? `entity_sources.*, ${artifactTransferIdSelect}`
+		: '*'
 	for (const idChunk of chunkArray(uniqueIds, maxD1BoundParameters)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
 		const { results } = await db
 			.prepare(
-				options?.includeArtifactPublication
-					? `SELECT entity_sources.*${publicationSelect} FROM entity_sources
-						${publicationJoin} WHERE entity_sources.id IN (${placeholders})${andLiveDeletedAtSql('entity_sources')}`
-					: `SELECT * FROM entity_sources WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
+				`SELECT ${columns} FROM entity_sources WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
 			)
 			.bind(...idChunk)
 			.all<Record<string, unknown>>()
 		for (const row of results ?? []) {
-			const source = mapEntitySourceRow(row)
-			if ('artifact_transfer_id' in row) {
-				source.artifactPublication = {
-					publishedCommit: source.published_commit,
-					transferId:
-						row.artifact_transfer_id == null
-							? null
-							: String(row.artifact_transfer_id),
-				}
-			}
-			sources.push(source)
+			sources.push(mapEntitySourceRowWithArtifactPublication(row))
 		}
 	}
 	return sources

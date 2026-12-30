@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { emptyArtifactPublicationsViewSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	buildPackageSubscriptionTopicMapKey,
@@ -41,6 +42,7 @@ const { loadMatchingPackageSubscriptions } =
 	await import('./admin-package-subscriptions.ts')
 
 function createEntitySourcesTable(sqlite: DatabaseSync) {
+	sqlite.exec(emptyArtifactPublicationsViewSql)
 	sqlite.exec(`
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY,
@@ -151,7 +153,7 @@ test('discovery over 12 packages issues one entity_sources IN query', async () =
 		query.includes('FROM entity_sources'),
 	)
 	expect(sourceQueries).toEqual([
-		'SELECT * FROM entity_sources WHERE id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AND deleted_at IS NULL',
 	])
 })
 
@@ -188,7 +190,7 @@ test('topic-map refresh over 12 packages issues one entity_sources IN query', as
 		query.includes('FROM entity_sources'),
 	)
 	expect(sourceQueries).toEqual([
-		'SELECT * FROM entity_sources WHERE id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AND deleted_at IS NULL',
 	])
 })
 
@@ -239,6 +241,6 @@ test('missing source row yields a discovery error without filling the KV map', a
 		query.includes('FROM entity_sources'),
 	)
 	expect(sourceQueries).toEqual([
-		'SELECT * FROM entity_sources WHERE id IN (?, ?) AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id IN (?, ?) AND deleted_at IS NULL',
 	])
 })
