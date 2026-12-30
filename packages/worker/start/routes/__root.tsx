@@ -67,6 +67,7 @@ import { CommandProvider } from '../commands/provider.tsx'
 import { DesktopNavigation } from '../components/desktop-navigation.tsx'
 import { DesktopArchitectureBanner } from '../components/desktop-architecture-banner.tsx'
 import { Toaster } from '../components/toaster.tsx'
+import { IncidentIndicator } from '../components/incident-indicator.tsx'
 import { YouTubeWatchOverlay } from '../components/youtube-watch-overlay.tsx'
 
 import { readDocumentFailure } from '#start/server/document-failure'
@@ -401,6 +402,7 @@ function ActiveAppLayout() {
 					<a href="#main" css={visuallyHiddenUntilFocusedCss}>
 						Skip to content
 					</a>
+					{session ? <IncidentIndicator /> : null}
 					{authShell || standalone || workspace ? null : (
 						<SiteHeader
 							focused={focused}

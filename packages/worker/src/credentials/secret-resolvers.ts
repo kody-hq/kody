@@ -316,6 +316,7 @@ export const webhookSecretResolver: CredentialResolver<'webhook-secret'> = {
 					authorityPackageId: packageId,
 					secretName: lookup.storedName ?? credential.name,
 					resolved: found,
+					preview: credential.access === 'presence',
 				})
 			},
 			apply:

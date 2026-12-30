@@ -130,12 +130,19 @@ const subscriptionItemSchema = object({
 
 const subscriptionFields = {
 	id: string(),
+	customer: optional(string()),
+	latest_invoice: optional(nullable(string())),
+	cancellation_details: optional(
+		nullable(object({ comment: optional(nullable(string())) })),
+	),
+	cancel_at_period_end: optional(boolean()),
 	status: string(),
 	cancel_at: nullable(number()),
 	current_period_end: optional(nullable(number())),
 	currency: optional(nullable(string())),
 	metadata: optional(record(string(), string())),
 	items: object({
+		has_more: optional(boolean()),
 		data: array(subscriptionItemSchema),
 	}),
 }
@@ -172,6 +179,20 @@ export const computeOverageInvoiceMetadataKey = 'kody_compute_overage'
 // this raw number.
 const invoiceLineItemSchema = object({
 	id: string(),
+	subscription_item: optional(nullable(string())),
+	parent: optional(
+		nullable(
+			object({
+				subscription_item_details: optional(
+					nullable(
+						object({
+							subscription_item: optional(nullable(string())),
+						}),
+					),
+				),
+			}),
+		),
+	),
 	amount: number(),
 	period: object({
 		start: number(),
@@ -182,21 +203,37 @@ const invoiceLineItemSchema = object({
 
 const paidInvoiceSchema = object({
 	id: string(),
+	status: optional(nullable(string())),
+	customer: optional(nullable(string())),
+	subscription: optional(nullable(string())),
+	parent: optional(
+		nullable(
+			object({
+				subscription_details: optional(
+					nullable(object({ subscription: string() })),
+				),
+			}),
+		),
+	),
 	amount_paid: number(),
 	currency: string(),
 	lines: object({
+		has_more: optional(boolean()),
 		data: array(invoiceLineItemSchema),
 	}),
 })
 
 const paidInvoiceListSchema = object({
 	data: array(paidInvoiceSchema),
+	has_more: optional(boolean()),
 })
 
 const creditNoteSchema = object({
 	id: string(),
 	invoice: string(),
 	total: number(),
+	pre_payment_amount: optional(number()),
+	post_payment_amount: optional(number()),
 	currency: string(),
 	status: string(),
 	metadata: optional(record(string(), string())),
@@ -355,7 +392,7 @@ async function stripeRequest(
 		signal: AbortSignal.timeout(10_000),
 	}
 
-	if (input.method === 'POST' && input.form) {
+	if (input.method !== 'GET' && input.form) {
 		headers['content-type'] = 'application/x-www-form-urlencoded'
 		init.body = new URLSearchParams(input.form).toString()
 	}
@@ -711,6 +748,7 @@ export async function updateSubscriptionItemQuantity(
 export async function cancelSubscription(
 	env: StripeEnv,
 	subscriptionId: string,
+	switchReceipt?: string,
 ): Promise<void> {
 	const trimmed = subscriptionId.trim()
 	if (!trimmed) {
@@ -721,6 +759,13 @@ export async function cancelSubscription(
 		body = await stripeRequest(env, {
 			method: 'DELETE',
 			path: `/v1/subscriptions/${encodeURIComponent(trimmed)}`,
+			form: switchReceipt
+				? {
+						invoice_now: 'false',
+						prorate: 'false',
+						'cancellation_details[comment]': switchReceipt,
+					}
+				: undefined,
 		})
 	} catch (error) {
 		if (error instanceof StripeApiError && error.code === 'resource_missing') {
@@ -748,6 +793,13 @@ export async function listPaidInvoicesForSubscription(
 	env: StripeEnv,
 	subscriptionId: string,
 ): Promise<Array<StripePaidInvoice>> {
+	return (await paidInvoicePageForSubscription(env, subscriptionId)).data
+}
+
+export async function paidInvoicePageForSubscription(
+	env: StripeEnv,
+	subscriptionId: string,
+) {
 	const trimmed = subscriptionId.trim()
 	if (!trimmed) {
 		throw new StripeApiError('Subscription id is required.', { status: 400 })
@@ -767,7 +819,7 @@ export async function listPaidInvoicesForSubscription(
 			status: 502,
 		})
 	}
-	return parsed.value.data
+	return parsed.value
 }
 
 /**
@@ -1792,51 +1844,6 @@ export async function listRefundsForPaymentIntent(
 		})
 	}
 	return parsed.value.data
-}
-
-/**
- * Refund part of one PaymentIntent to its original payment method. The
- * idempotency key makes a retry within Stripe's key window return the first
- * refund; callers that retry later look for their metadata on the listing.
- */
-export async function createPaymentIntentRefund(
-	env: StripeEnv,
-	input: {
-		paymentIntentId: string
-		amountMinor: number
-		metadata: Record<string, string>
-		idempotencyKey: string
-	},
-): Promise<StripeRefund> {
-	const paymentIntentId = input.paymentIntentId.trim()
-	if (!paymentIntentId) {
-		throw new StripeApiError('Payment intent id is required.', { status: 400 })
-	}
-	if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
-		throw new StripeApiError('Refund amount must be a positive integer.', {
-			status: 400,
-		})
-	}
-	const form: Record<string, string> = {
-		payment_intent: paymentIntentId,
-		amount: String(input.amountMinor),
-	}
-	for (const [key, value] of Object.entries(input.metadata)) {
-		form[`metadata[${key}]`] = value
-	}
-	const body = await stripeRequest(env, {
-		method: 'POST',
-		path: '/v1/refunds',
-		form,
-		idempotencyKey: input.idempotencyKey,
-	})
-	const parsed = parseSafe(refundSchema, body)
-	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe refund shape.', {
-			status: 502,
-		})
-	}
-	return parsed.value
 }
 
 /** Include cancelled subscriptions so cancellation cannot move the cursor. */

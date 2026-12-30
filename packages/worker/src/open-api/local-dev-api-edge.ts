@@ -34,6 +34,7 @@ const forwardedHeaderNames = [
 	ecpSignatureHeader,
 	ecpRunHeader,
 	'Content-Type',
+	'Content-Length',
 	'Accept',
 	'If-None-Match',
 	'User-Agent',

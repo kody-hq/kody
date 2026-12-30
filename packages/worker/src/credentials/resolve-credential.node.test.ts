@@ -1634,3 +1634,17 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		result: 'failure',
 	})
 })
+
+test('webhook eligibility previews check presence without auditing credential use', async () => {
+	const t = await setup()
+	const preview = await resolveCredential({
+		env: t.env,
+		orgId: t.orgId,
+		actor: null,
+		packageStamp: attestedPackageStamp(t.packageId),
+		baseUrl: 'https://example.com',
+		credential: { use: 'webhook-secret', name: 'orgToken', access: 'presence' },
+	})
+	expect(preview).toMatchObject({ found: true, value: null })
+	expect(await t.auditRows()).toEqual([])
+})

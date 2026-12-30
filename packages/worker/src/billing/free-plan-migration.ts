@@ -1,29 +1,19 @@
 import { microUsdPerCent } from '#universal/credits.ts'
-import { prepareOrgBillingUpdate } from '#worker/orgs/org-billing-columns.ts'
 import {
 	isKodySubscription,
 	selectKodyPlanRetainingSubscriptions,
 } from './billing-config.ts'
-import { arePaidPurchasesClosed } from './paid-purchases.ts'
 import { resolveOrgIdFromStripeMetadata } from './org-stripe-metadata.ts'
 import {
-	cancelSubscription,
-	createPaymentIntentRefund,
-	createProratedRefundCreditNote,
 	getCreditTopUpCheckoutSession,
 	listCreditNotesForInvoice,
 	listRefundsForPaymentIntent,
-	listSubscriptions,
 	migrationInvoice,
 	migrationPayment,
-	previewPlanTransferCreditNote,
 	subscriptionMigrationPage,
 	type StripeSubscription,
 } from './stripe-client.ts'
-import {
-	computeMaxRefundMinor,
-	computeProratedRefundMinor,
-} from './unused-subscription-value.ts'
+import { previewSubscriptionValue } from './subscription-value-preview.ts'
 
 const marker = 'kody_free_plan_migration'
 const refundPrefix = 'free-plan:refund:'
@@ -64,6 +54,9 @@ export function allocateCredits(rows: Array<LedgerRow>, balance: number) {
 			house = 0
 			for (const credit of paid.values())
 				if (!credit.pending) credit.remaining = 0
+		} else if (row.id.startsWith('subscription-switch:')) {
+			// Converted subscription value has no separate wallet payment.
+			house += amount
 		} else if (row.kind === 'top_up' || row.kind === 'auto_refill') {
 			if (!row.stripe_reference || amount <= 0 || amount % microUsdPerCent)
 				throw new Error('Unreconciled credit payment.')
@@ -143,26 +136,15 @@ async function planCredit(env: Env, credit: Credit, orgId: string) {
 	)
 	if (amount > payment.amount_received - refunded)
 		throw new Error('Credit payment already partially refunded.')
-	// Only a confirmed terminal failure can advance the Stripe attempt key.
-	const idempotencyKey = attempts.length
-		? `${key}:retry:${attempts.length}`
-		: key
-	return { key, idempotencyKey, amount, intent, pending: credit.pending }
+	return { amount, intent }
 }
 
-async function migrateWallet(
-	env: Env,
-	id: string,
-	execute: boolean,
-	now: Date,
-) {
+async function previewWallet(env: Env, id: string) {
 	const db = env.APP_DB
 	const wallet = await db
-		.prepare(
-			'SELECT balance_micro_usd, auto_refill_enabled FROM credit_wallets WHERE user_id = ?',
-		)
+		.prepare('SELECT balance_micro_usd FROM credit_wallets WHERE user_id = ?')
 		.bind(id)
-		.first<{ balance_micro_usd: number; auto_refill_enabled: number }>()
+		.first<{ balance_micro_usd: number }>()
 	const rows: Array<LedgerRow> = []
 	let after = ''
 	let created = ''
@@ -190,54 +172,6 @@ async function migrateWallet(
 	}
 	if (new Set(refunds.map((r) => r.intent)).size !== refunds.length)
 		throw new Error('Duplicate payment intent.')
-	if (execute && wallet && (balance !== 0 || wallet.auto_refill_enabled)) {
-		const stamp = new Date(
-			Math.max(now.getTime(), created ? Date.parse(created) + 1 : 0),
-		).toISOString()
-		if (stamp <= created) throw new Error('Unexpected ledger timestamp.')
-		// Reserve refunds and close the wallet atomically before calling Stripe.
-		// Every insert depends on the preceding statement winning the CAS.
-		const batch = [
-			db
-				.prepare(`UPDATE credit_wallets SET balance_micro_usd = 0, auto_refill_enabled = 0, updated_at = ?
-			WHERE user_id = ? AND balance_micro_usd = ? AND
-			(SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = ?) = ?`)
-				.bind(stamp, id, balance, id, rows.length),
-		]
-		function debit(key: string, amount: number) {
-			batch.push(
-				db
-					.prepare(`INSERT INTO credit_ledger_entries
-				(id,user_id,kind,amount_micro_usd,meter,month,created_at)
-				SELECT ?, ?, 'debit', ?, 'free_plan_migration', ?, ? WHERE changes() = 1`)
-					.bind(key, id, -amount, stamp.slice(0, 7), stamp),
-			)
-		}
-		let remainder = balance
-		for (const refund of refunds) {
-			if (refund.pending) continue
-			debit(refund.key, refund.amount * microUsdPerCent)
-			remainder -= refund.amount * microUsdPerCent
-		}
-		if (remainder) debit(`${zeroPrefix}${id}:${rows.length}`, remainder)
-		const result = await db.batch(batch)
-		if (result.some((r) => r.meta.changes !== 1))
-			throw new Error('Wallet changed. Restart the migration.')
-	}
-	if (execute) {
-		for (const refund of refunds) {
-			const result = await createPaymentIntentRefund(env, {
-				paymentIntentId: refund.intent,
-				amountMinor: refund.amount,
-				idempotencyKey: refund.idempotencyKey,
-				metadata: { [marker]: refund.key },
-			})
-			if (result.status !== 'succeeded' || result.amount !== refund.amount)
-				throw new Error(
-					'Credit refund not settled. Check Stripe before retrying.',
-				)
-		}
-	}
 	return {
 		ledgerEntries: rows.length,
 		paidRefundCents: refunds.reduce((sum, r) => sum + r.amount, 0),
@@ -248,9 +182,8 @@ async function migrateWallet(
 
 async function subscriptionRefund(
 	env: Env,
-	sub: StripeSubscription & { latest_invoice?: string | null },
+	sub: StripeSubscription,
 	now: Date,
-	execute: boolean,
 ) {
 	if (sub.status === 'trialing') return 0
 	if (!sub.latest_invoice)
@@ -260,53 +193,15 @@ async function subscriptionRefund(
 	if (invoice.currency !== 'usd')
 		throw new Error('Review non-USD invoice before migration.')
 	const notes = await listCreditNotesForInvoice(env, invoice.id)
-	if (notes.some((n) => n.status === 'issued' && n.metadata?.[marker] === '1'))
-		return 0
-	const nowSeconds = Math.floor(now.getTime() / 1000)
-	const gross = invoice.lines.data.reduce(
-		(sum, l) => sum + Math.max(0, l.amount),
-		0,
-	)
-	const lines = invoice.lines.data
-		.filter((l) => l.amount > 0 && l.period.start <= nowSeconds)
-		.map((l) => ({
-			invoiceLineItemId: l.id,
-			amount: computeProratedRefundMinor({
-				lineAmount: l.amount,
-				periodStart: l.period.start,
-				periodEnd: l.period.end,
-				nowSeconds,
-			}),
-		}))
-		.filter((l) => l.amount > 0)
-	if (!lines.length) return 0
-	const unused = lines.reduce((sum, l) => sum + l.amount, 0)
-	const maxRefundMinor = Math.min(
-		computeMaxRefundMinor(invoice, notes),
-		Math.floor((invoice.amount_paid * unused) / gross),
-	)
-	if (maxRefundMinor <= 0) return 0
-	const input = { invoiceId: invoice.id, lines, maxRefundMinor }
-	const result = execute
-		? await createProratedRefundCreditNote(env, {
-				...input,
-				subscriptionId: sub.id,
-				reason: 'order_change',
-				marker: {
-					memo: 'Unused subscription time on the move to Free',
-					metadataKey: marker,
-					subscriptionMetadataKey: 'kody_subscription_id',
-					idempotencyKey: `free-plan:${invoice.id}`,
-				},
-			})
-		: await previewPlanTransferCreditNote(env, {
-				...input,
-				maxCreditMinor: maxRefundMinor,
-			})
-	if (result.outcome === 'nothing_to_refund') return 0
-	if (result.outcome !== 'issued' && result.outcome !== 'previewed')
+	const amount = await previewSubscriptionValue({
+		env,
+		invoice,
+		notes,
+		nowSeconds: Math.floor(now.getTime() / 1000),
+	})
+	if (amount === null)
 		throw new Error('Cannot fit subscription refund. Review invoice.')
-	return result.total
+	return amount
 }
 
 type MigrationRow = {
@@ -331,14 +226,8 @@ export async function freePlanMigrationPage(
 	},
 	now = new Date(),
 ) {
-	const execute = input.execute === true
-	if (
-		execute &&
-		(input.confirm !== 'migrate-paid-to-free' || !arePaidPurchasesClosed())
-	)
-		throw new Error(
-			'Close purchases and explicitly confirm the migration first.',
-		)
+	if (input.execute || input.confirm !== undefined)
+		throw new Error('The free plan migration is dry-run only.')
 	const rows: Array<MigrationRow> = []
 	const db = env.APP_DB
 	let next: string | null = null
@@ -365,12 +254,9 @@ export async function freePlanMigrationPage(
 					  (owner && owner !== org.id)
 					? 'Unlinked or ambiguous subscription.'
 					: undefined
-			if (execute && blocker)
-				throw new Error(`${blocker} Reconcile before cancellation.`)
 			const subscriptionRefundCents = blocker
 				? 0
-				: await subscriptionRefund(env, sub, now, execute)
-			if (execute) await cancelSubscription(env, sub.id)
+				: await subscriptionRefund(env, sub, now)
 			rows.push({
 				blocker,
 				orgId: org?.id ?? null,
@@ -392,52 +278,17 @@ export async function freePlanMigrationPage(
 			UNION SELECT id FROM orgs WHERE deleted_at IS NULL AND
 				(plan <> 'free' OR stripe_plan IS NOT NULL OR stripe_credits_eligible OR admin_credits_eligible)
 		)
-		SELECT c.id, o.stripe_customer_id, o.plan, o.stripe_plan, o.stripe_credits_eligible, o.admin_credits_eligible
+		SELECT c.id, o.stripe_customer_id
 		FROM candidates c LEFT JOIN orgs o ON o.id = c.id AND o.deleted_at IS NULL
 		WHERE c.id > ? ORDER BY c.id LIMIT 10`)
 			.bind(input.after ?? '')
 			.all<{
 				id: string
 				stripe_customer_id: string | null
-				plan: string | null
-				stripe_plan: string | null
-				stripe_credits_eligible: number
-				admin_credits_eligible: number
 			}>()
 		for (const org of page.results) {
 			const customer = org.stripe_customer_id
-			if (
-				execute &&
-				customer &&
-				selectKodyPlanRetainingSubscriptions(
-					env,
-					await listSubscriptions(env, customer),
-				).length
-			)
-				throw new Error(
-					'Subscription still active. Reconcile before moving to Free.',
-				)
-			const wallet = await migrateWallet(env, org.id, execute, now)
-			if (
-				execute &&
-				org.plan &&
-				(org.plan !== 'free' ||
-					org.stripe_plan ||
-					org.stripe_credits_eligible ||
-					org.admin_credits_eligible)
-			) {
-				const result = await prepareOrgBillingUpdate(
-					db,
-					org.id,
-					`plan = 'free', stripe_plan = NULL, stripe_price_id = NULL, stripe_credits_eligible = 0,
-					admin_credits_eligible = 0, entitlement_ladder = 'public', updated_at = CURRENT_TIMESTAMP`,
-					[],
-					' AND stripe_customer_id IS ?',
-					[customer],
-				).run()
-				if (!result.meta.changes)
-					throw new Error('Billing link changed. Restart the migration.')
-			}
+			const wallet = await previewWallet(env, org.id)
 			rows.push({
 				orgId: org.id,
 				customer,
@@ -460,5 +311,5 @@ export async function freePlanMigrationPage(
 		totals.houseMicroUsd += row.houseMicroUsd
 		totals.ledgerEntries += row.ledgerEntries
 	}
-	return { execute, rows, totals, next }
+	return { execute: false as const, rows, totals, next }
 }
