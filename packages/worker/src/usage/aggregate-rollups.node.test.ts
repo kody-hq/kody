@@ -92,7 +92,9 @@ function createFakeDb(
 								return { results: input.systemEmailUsageRows ?? [] }
 							}
 							if (
-								!sql.includes('SELECT rowid,user_id,metric FROM usage_rollups')
+								!sql.includes(
+									'SELECT rowid,user_id,metric,event_count,total_cpu_ms FROM usage_rollups',
+								)
 							) {
 								throw new Error(`Unsupported all query: ${sql}`)
 							}
@@ -105,8 +107,7 @@ function createFakeDb(
 									)
 									.slice(0, Number(params[2]))
 									.map((row) => ({
-										user_id: row.user_id,
-										metric: row.metric,
+										...row,
 										rowid: rowids.get(row),
 									})),
 							}
@@ -170,6 +171,19 @@ function createAggregationEnv(db: D1Database) {
 
 const midJuly = new Date('2026-07-15T10:00:00.000Z')
 
+async function expectSkip(run: () => Promise<unknown>, reason: string) {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	try {
+		await expect(run()).resolves.toEqual({ skipped: true, reason })
+		expect(warn).toHaveBeenCalledWith(
+			'usage-rollup-aggregation-skipped',
+			expect.stringContaining(JSON.stringify(reason)),
+		)
+	} finally {
+		warn.mockRestore()
+	}
+}
+
 function aggregate(db: D1Database, now = midJuly) {
 	return aggregateUsageRollups(createAggregationEnv(db), now)
 }
@@ -214,6 +228,10 @@ function aeRow(
 		total_cpu_ms: 0,
 		total_bytes: 0,
 		...counts,
+		observed_units:
+			metric === 'customer_code_cpu_ms'
+				? (counts.total_cpu_ms ?? 0)
+				: (counts.event_count ?? 1),
 	}
 }
 
@@ -279,6 +297,7 @@ test('aggregateUsageRollups merges current and previous Analytics months with du
 
 	await expect(aggregate(db, now)).resolves.toEqual({
 		budgetUnitsByOrg: new Map(),
+		debitUsage: new Map(),
 		skipped: false,
 		month: '2026-07',
 		upsertedRows: 5,
@@ -445,7 +464,7 @@ test('hourly aggregation cannot recreate rollups for deleting or deleted users',
 test('aggregateUsageRollups deletes current-month rows absent from the Analytics Engine result', async () => {
 	using _fetch = fetchReplying(
 		dataReply(aeRow('user-a', 'execute', { event_count: 5 })),
-		empty,
+		dataReply(aeRow('user-a')),
 	)
 	const { db, batches, deletes, rollups } = createFakeDb({
 		existingRollups: [
@@ -478,9 +497,10 @@ test('aggregateUsageRollups deletes current-month rows absent from the Analytics
 
 	await expect(aggregate(db)).resolves.toEqual({
 		budgetUnitsByOrg: new Map(),
+		debitUsage: new Map(),
 		skipped: false,
 		month: '2026-07',
-		upsertedRows: 1,
+		upsertedRows: 2,
 		deletedRows: 2,
 		users: 1,
 	})
@@ -515,24 +535,28 @@ test('aggregateUsageRollups deletes current-month rows absent from the Analytics
 })
 
 test('aggregateUsageRollups chunks stale-row deletes under the bind-parameter cap', async () => {
-	using _fetch = fetchReplying(dataReply(aeRow('user-live')), empty)
+	const retained = Array.from({ length: 400 }, (_, i) => aeRow('live-' + i))
+	using _fetch = fetchReplying(dataReply(...retained), empty)
 	const { db, deletes, rollups } = createFakeDb({
-		existingRollups: Array.from({ length: 120 }, (_, index) => ({
-			user_id: `stale-user-${index}`,
-			metric: 'execute',
-			month: '2026-07',
-		})),
+		existingRollups: [
+			...retained.map((row) => ({ ...row, month: '2026-07' })),
+			...Array.from({ length: 120 }, (_, index) => ({
+				user_id: `stale-user-${index}`,
+				metric: 'execute',
+				month: '2026-07',
+			})),
+		],
 	})
 
 	await expect(aggregate(db)).resolves.toMatchObject({
-		upsertedRows: 1,
+		upsertedRows: 400,
 		deletedRows: 120,
 	})
 	// 49 pairs per statement: 1 month param + 2 per pair = 99 binds max.
 	expect(
 		staleDeletes(deletes).map((statement) => statement.params.length),
 	).toEqual([99, 99, 45])
-	expect(rollups).toEqual([])
+	expect(rollups).toHaveLength(400)
 })
 
 test('aggregateUsageRollups keeps existing rollups when the Analytics Engine result is empty', async () => {
@@ -559,14 +583,7 @@ test('aggregateUsageRollups keeps existing rollups when the Analytics Engine res
 		],
 	})
 
-	await expect(aggregate(db)).resolves.toEqual({
-		budgetUnitsByOrg: new Map(),
-		skipped: false,
-		month: '2026-07',
-		upsertedRows: 0,
-		deletedRows: 0,
-		users: 0,
-	})
+	await expectSkip(() => aggregate(db), 'empty-sample')
 	expect(staleDeletes(deletes)).toHaveLength(0)
 	expect(batches).toHaveLength(0)
 	expect(rollups).toEqual(existingRollups)
@@ -604,8 +621,10 @@ test('monthly counters change only for corrections, reconcile both periods and p
 	sqlite.exec(`WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<501)
  INSERT INTO usage_rollups(user_id,metric,month,event_count,updated_at)
  SELECT 'owner','old-'||n,'2026-07',1,'2026-07-01' FROM counter`)
-	const correction = await run(2, 4, 5)
-	expect(correction).toMatchObject({ deletedRows: 501 })
+	await expectSkip(() => run(2, 4, 5), 'row-coverage')
+	expect(read()).toHaveLength(503)
+	sqlite.exec("DELETE FROM usage_rollups WHERE metric LIKE 'old-%'")
+	await run(2, 4, 5)
 	expect(read()).toEqual([
 		{
 			month: '2026-06',
@@ -1011,4 +1030,69 @@ test('aggregateUsageRollups logs per-meter credit rollup totals and sample decre
 	} finally {
 		warnSpy.mockRestore()
 	}
+})
+
+test.each([
+	{
+		orgs: 25,
+		total: 53000,
+		missing: 3877,
+		counts: [...Array<number>(14).fill(3000), ...Array<number>(11).fill(1000)],
+	},
+	{
+		orgs: 4,
+		total: 90000,
+		missing: 5600,
+		counts: [40000, 20000, 20000, 10000],
+	},
+])(
+	'rejects $orgs orgs and $total worker days before replacing either month',
+	async ({ orgs, total, missing, counts }) => {
+		const days = (i: number, units: number) =>
+			aeRow('org-' + i, 'dynamic_worker_day', { event_count: units })
+		const previous = Array.from({ length: 286 }, (_, i) =>
+			days(i, i === 0 ? 242 : 155),
+		)
+		expect(previous.reduce((n, row) => n + row.event_count, 0)).toBe(44417)
+		const existingRollups = [
+			...previous,
+			...Array.from({ length: missing + orgs - 286 }, (_, i) =>
+				aeRow('org-' + (i % 286), 'metric-' + i),
+			),
+		].map((row) => ({ ...row, month: '2026-07' }))
+		const { db, batches, deletes, rollups } = createFakeDb({ existingRollups })
+		expect(counts.reduce((n, value) => n + value, 0)).toBe(total)
+		using _fetch = fetchReplying(
+			dataReply(...counts.map((units, i) => days(i, units))),
+			dataReply(days(0, 123)),
+		)
+		await expectSkip(() => aggregate(db), 'org-coverage')
+		expect(batches).toEqual([])
+		expect(deletes).toEqual([])
+		expect(rollups).toEqual(existingRollups)
+	},
+)
+
+test.each([
+	{ counts: [1000, 1000, 1000, 1000], reason: 'rounded-units' },
+	{ counts: [3101, 3101, 3101, 3101], reason: 'total-spike' },
+	{ counts: [2001, 999, 999, 999], reason: 'unsupported-growth' },
+])('rejects $reason with full coverage', async ({ counts, reason }) => {
+	const days = (i: number, units: number) =>
+		aeRow('org-' + i, 'dynamic_worker_day', { event_count: units })
+	const { db, batches, deletes } = createFakeDb({
+		existingRollups: counts.map((_, i) => ({
+			...days(i, 999),
+			month: '2026-07',
+		})),
+	})
+	using _fetch = fetchReplying(
+		dataReply(
+			...counts.map((units, i) => ({ ...days(i, units), observed_units: 1 })),
+		),
+		empty,
+	)
+	await expectSkip(() => aggregate(db), reason)
+	expect(batches).toEqual([])
+	expect(deletes).toEqual([])
 })

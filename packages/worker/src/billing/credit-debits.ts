@@ -66,7 +66,12 @@ import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import { creditDebitMonths } from './credit-wallet.ts'
 import { debitFundedWallet } from './credit-debit-statement.ts'
 import { appendChatDebit, loadChatCharges } from './chat-charges.ts'
-import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
+import {
+	readMonthlyComputeUsage,
+	debitUsageKey,
+	type DebitUsage,
+	type MonthlyComputeUsage,
+} from './compute-overage-usage.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { syncOrgBudgetSpendFromCreditLedger } from '#worker/entitlements/budget-gate.ts'
 
@@ -103,6 +108,7 @@ export async function runCreditDebits(input: {
 	now: Date
 	/** Current-month subject split from this sweep. No map means local D1. */
 	budgetUnitsByOrg?: BudgetUnitsByOrg
+	debitUsage?: DebitUsage
 }): Promise<CreditDebitRunResult> {
 	const db = input.env.APP_DB
 	const months = creditDebitMonths(input.now)
@@ -128,6 +134,7 @@ export async function runCreditDebits(input: {
 						env: input.env,
 						row,
 						months,
+						debitUsage: input.debitUsage,
 						budgetUnits: input.budgetUnitsByOrg
 							? (input.budgetUnitsByOrg.get(row.user_id) ?? null)
 							: undefined,
@@ -303,6 +310,7 @@ async function debitOneWallet(input: {
 	env: Env
 	row: CreditDebitCandidateRow
 	months: ReadonlyArray<string>
+	debitUsage?: DebitUsage
 	budgetUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit> | null
 	now: Date
 }): Promise<{ debitedMicroUsd: number; autoRefilled: boolean }> {
@@ -324,6 +332,15 @@ async function debitOneWallet(input: {
 			: await loadChatCharges({ env: input.env, userId, now: input.now })
 	let debitedMicroUsd = 0
 	for (const month of input.months) {
+		// Settle only the observed units from the accepted query. Missing
+		// meters in a hosted sample cannot authorize a debit from stale D1 rows.
+		const usage = input.debitUsage
+			? (input.debitUsage.get(debitUsageKey(month, userId)) ?? {
+					unique_worker_days: 0,
+					durable_object_rows_read: 0,
+					customer_code_cpu_ms: 0,
+				})
+			: undefined
 		const outcome = await settleCreditDebitMonth({
 			db,
 			env: input.env,
@@ -332,6 +349,7 @@ async function debitOneWallet(input: {
 			entitlement,
 			month,
 			chatCharges,
+			usage,
 			budgetUnits: input.budgetUnits,
 			now: input.now,
 		})
@@ -403,16 +421,19 @@ export async function settleCreditDebitMonth(input: {
 	row: UserEntitlementRow
 	entitlement: UserEntitlement
 	month: string
+	usage?: MonthlyComputeUsage
 	/** Reuse the same UserMeter snapshot across both months of a sweep. */
 	chatCharges?: Readonly<Record<string, number>>
 	budgetUnits?: ReadonlyArray<BudgetSpendAttributionDailyUnit> | null
 	now: Date
 }): Promise<CreditDebitMonthOutcome> {
-	const usage = await readMonthlyComputeUsage({
-		db: input.db,
-		stableUserId: input.userId,
-		month: input.month,
-	})
+	const usage =
+		input.usage ??
+		(await readMonthlyComputeUsage({
+			db: input.db,
+			stableUserId: input.userId,
+			month: input.month,
+		}))
 	const { included, billable } = computeMonthlyOverage({
 		...input.entitlement,
 		usage,

@@ -58,10 +58,8 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
 	.join(', ')
 
 /**
- * Hourly user-facing entitlement warnings. Shares the
- * `usage_entitlement_alert` lane with operator
- * `fleet.entitlement.crossed` events so both stay on the same UTC-hour
- * cadence. Failures here must not block the operator events.
+ * Hourly user-facing entitlement warnings run after accepted rollups
+ * in the usage aggregation lane.
  *
  * One email per crossing of 80% or 100% on a specific entitlement or
  * monthly compute include. Include crossings mail for
