@@ -1,3 +1,4 @@
+import type { PlanLimits } from '#universal/plans.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveLiveOverriddenLimits } from '#worker/entitlements/service.ts'
@@ -146,16 +147,20 @@ function walletGuardUnavailableLine(input: WalletGuardInput, error: unknown) {
  */
 export async function prepareWalletGuard(
 	input: WalletGuardInput,
+	/** Only the same admission's live, owner-scoped limits can be reused. */
+	liveLimits?: PlanLimits,
 ): Promise<PreparedWalletGuard | null> {
 	if (!input.ownerId || !userMeterNamespace(input.env)) return null
 	let checks: Array<GuardCheck>
 	try {
-		const limits = await resolveLiveOverriddenLimits({
-			db: input.env.APP_DB,
-			userId: input.ownerId,
-			email: input.email,
-			now: input.now,
-		})
+		const limits =
+			liveLimits ??
+			(await resolveLiveOverriddenLimits({
+				db: input.env.APP_DB,
+				userId: input.ownerId,
+				email: input.email,
+				now: input.now,
+			}))
 		checks = walletGuards[input.guard].limits.flatMap(({ key, window }) => {
 			const orgLimit = limits[walletGuardLimitFields[key]]
 			const org: GuardCheck = {

@@ -918,8 +918,6 @@ export function createWaitUntilDrain() {
  * Minimal D1 stub for the OwnerId write gate used by
  * {@link withAccountWriteLease} in node tests. The DO handles all lease
  * storage; D1 only answers the person / personal-org / team-org point gates.
- * The soft-deleted-person probe is intentionally unmatched so stubs return
- * null (no tombstone) from their default `first()` path.
  */
 export function createPermissiveAccountWriteLeaseDbHooks() {
 	return {
@@ -929,11 +927,7 @@ export function createPermissiveAccountWriteLeaseDbHooks() {
 				compact.includes(
 					'SELECT deleting_at FROM users WHERE stable_user_id',
 				) ||
-				(compact.includes(
-					'SELECT deleting_at, stable_user_id, personal_org_id',
-				) &&
-					compact.includes('FROM users') &&
-					compact.includes('stable_user_id = ? OR personal_org_id = ?')) ||
+				compact.includes('AS account_writable') ||
 				(/FROM orgs\b/.test(compact) &&
 					compact.includes('deleting_at') &&
 					/\bWHERE id = \?/.test(compact))
@@ -941,6 +935,7 @@ export function createPermissiveAccountWriteLeaseDbHooks() {
 		},
 		deletingAtFirstResult() {
 			return {
+				account_writable: 1,
 				deleting_at: null as string | null,
 				deleted_at: null as string | null,
 				stable_user_id: null as string | null,

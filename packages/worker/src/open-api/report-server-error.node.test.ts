@@ -290,3 +290,39 @@ test('RPC-rebuilt repo diff line-limit McpCallerError returns 400 and is not sen
 	expect(spy).not.toHaveBeenCalled()
 	expect(sentry.captureException).not.toHaveBeenCalled()
 })
+
+test('a proxy overload keeps its classification after redaction without logging the underlying error', () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const apiError = toApiError(new Error(overloadMessage), {
+		operation: 'capability:kody.gatewayFetch',
+	})
+	reportApiServerError({
+		label: 'open-api-operation-failed',
+		apiError,
+		error: apiError,
+		operationId: 'capabilityProxyCall',
+	})
+	expect(loggedEvents(spy)).toEqual([
+		expect.objectContaining({
+			status: 503,
+			code: 'internal_error',
+			errorClass: 'overloaded',
+			errorMessage: apiError.message,
+		}),
+	])
+	expect(JSON.stringify(loggedEvents(spy))).not.toContain('D1_ERROR')
+	expect(sentry.captureException).not.toHaveBeenCalled()
+})
+
+test('a generic storage 503 without the D1 overload marker has no overload classification', () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const apiError = toApiError(new Error('D1_ERROR: database is locked'))
+	expect(apiError.status).toBe(503)
+	reportApiServerError({
+		label: 'open-api-request-failed',
+		apiError,
+		error: apiError,
+	})
+	expect(loggedEvents(spy)).toHaveLength(1)
+	expect(loggedEvents(spy)[0]).not.toHaveProperty('errorClass')
+})

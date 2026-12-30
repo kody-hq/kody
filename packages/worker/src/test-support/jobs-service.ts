@@ -293,7 +293,10 @@ export function createDatabase(
 									publish_attempt_seq: publishAttemptSeq,
 								} as T
 							}
-							if (query.includes('SELECT 1 AS ok FROM orgs')) {
+							if (
+								query.includes('SELECT 1 AS ok FROM orgs') ||
+								query.includes('LEFT JOIN org_user_budgets')
+							) {
 								return null
 							}
 							// Org rows: an explicit orgs row (soft-deleted when it has
@@ -316,6 +319,26 @@ export function createDatabase(
 									plan: user?.['plan'] ?? 'free',
 									entitlement_ladder: 'standard',
 								} as T
+							}
+							if (
+								query.includes('SELECT plan, stripe_plan') ||
+								query.includes('entitlement_ladder')
+							) {
+								const pairLookup = query.includes('email = ?')
+								const user = selectOne('users', (row) =>
+									pairLookup
+										? row['email'] === params[0] &&
+											row['stable_user_id'] === params[1]
+										: row['stable_user_id'] === params[0],
+								)
+								return user
+									? ({
+											...user,
+											org_id: user['stable_user_id'],
+											seats: 1,
+											overrides_json: '[]',
+										} as T)
+									: null
 							}
 							if (query.includes('FROM org_memberships m')) {
 								const membership = selectOne(
@@ -341,18 +364,6 @@ export function createDatabase(
 							}
 							if (query.includes('FROM orgs o') && query.includes('EXISTS (')) {
 								return null
-							}
-							if (
-								query.includes('SELECT plan, stripe_plan') ||
-								query.includes('entitlement_ladder')
-							) {
-								const pairLookup = query.includes('email = ?')
-								return selectOne('users', (row) =>
-									pairLookup
-										? row['email'] === params[0] &&
-											row['stable_user_id'] === params[1]
-										: row['stable_user_id'] === params[0],
-								) as T | null
 							}
 							if (query.includes('SELECT COUNT(*) AS count FROM jobs')) {
 								return {

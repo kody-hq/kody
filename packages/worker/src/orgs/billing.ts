@@ -77,21 +77,23 @@ export const FREE_ORG_LIMIT_MESSAGE =
  * Count live owner/member memberships (seats). Billing-only and deleted rows
  * are excluded.
  */
+export function liveSeatCountSql(orgId: '?' | 'owner.org_id') {
+	return `SELECT COUNT(*) AS count
+			 FROM org_memberships m
+			 INNER JOIN users u
+			   ON u.stable_user_id = m.user_id
+			  AND u.deleted_at IS NULL
+			 WHERE m.org_id = ${orgId}
+			   AND m.role IN ('owner', 'admin', 'member')
+			   AND m.deleted_at IS NULL`
+}
+
 export async function countLiveSeats(
 	db: D1Database,
 	orgId: string,
 ): Promise<number> {
 	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
-			 FROM org_memberships m
-			 INNER JOIN users u
-			   ON u.stable_user_id = m.user_id
-			  AND u.deleted_at IS NULL
-			 WHERE m.org_id = ?
-			   AND m.role IN ('owner', 'admin', 'member')
-			   AND m.deleted_at IS NULL`,
-		)
+		.prepare(liveSeatCountSql('?'))
 		.bind(orgId)
 		.first<{ count: number }>()
 	return row?.count ?? 0

@@ -317,6 +317,7 @@ type DynamicWorkerExecutorInput = {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
+	assertCanDispatch?: () => Promise<void>
 	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
 	/**
 	 * Capped unique-worker-day claim. Awaited before the worker loads, so a
@@ -859,6 +860,7 @@ export function createExecuteExecutor(input: {
 	 * meters). Use to stamp run metadata before evaluate finishes.
 	 */
 	onWorkerId?: (workerId: string) => void
+	assertCanDispatch?: () => Promise<void>
 	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
 	/** Capped unique-worker-day claim awaited before load (hosted execute). */
 	claimWorkerDay?: ClaimWorkerDay
@@ -913,6 +915,7 @@ export function createExecuteExecutor(input: {
 		packageId: input.packageId,
 		executeShape: input.executeShape,
 		onWorkerId: input.onWorkerId,
+		assertCanDispatch: input.assertCanDispatch,
 		onEvaluateDispatched: input.onEvaluateDispatched,
 		claimWorkerDay: input.claimWorkerDay,
 		waitUntil: input.waitUntil,
@@ -1072,6 +1075,11 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						async (signal) =>
 							await withDynamicWorkerEvaluationPermit(async () => {
 								throwIfEvaluationDeadlineAborted(signal)
+								// A restricted event can wait behind four other evaluations.
+								if (input.assertCanDispatch) {
+									await input.assertCanDispatch()
+									throwIfEvaluationDeadlineAborted(signal)
+								}
 								// Capture grants into dispatchers: sandbox → host
 								// capability RPC loses AsyncLocalStorage (same gap
 								// as evaluation-budget restore). Without this,

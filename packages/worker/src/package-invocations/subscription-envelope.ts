@@ -83,3 +83,31 @@ export function buildSubscriptionInvocationRunMetadata(input: {
 	}
 	return metadata
 }
+
+/** A declared subscription with no live enablement ran no handler. */
+export function subscriptionRanNoHandler(response: {
+	status: number
+	body: unknown
+}) {
+	if (response.status !== 202) return false
+	const body = response.body as { skipped?: { reason?: unknown } } | null
+	return body?.skipped?.reason === 'no_enablement_on'
+}
+
+/** An offline execution context can let a queued run expire without starting. */
+export function subscriptionQueued(response: { body: unknown }) {
+	const body = response.body as { result?: { status?: unknown } } | null
+	return body?.result?.status === 'queued_for_execution_context'
+}
+
+export function subscriptionDeliveryAccepted(
+	response: { status: number; body: unknown } | null,
+) {
+	return (
+		response !== null &&
+		response.status >= 200 &&
+		response.status < 400 &&
+		!subscriptionRanNoHandler(response) &&
+		!subscriptionQueued(response)
+	)
+}

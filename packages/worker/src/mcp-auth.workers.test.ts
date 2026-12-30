@@ -246,15 +246,10 @@ function createMockDb(options: MockDbOptions = {}) {
 						password_changed_at: options.passwordChangedAt ?? null,
 					} satisfies MockAccountRow
 				}
-				if (
-					normalized.includes('select deleting_at from users') ||
-					normalized.includes(
-						'select deleting_at, stable_user_id, personal_org_id',
-					)
-				) {
+				if (normalized.includes('as account_writable')) {
 					if (!boundStableUserId) return null
 					if (options.writableCheckDeletingAt !== undefined) {
-						return { deleting_at: options.writableCheckDeletingAt }
+						return { account_writable: options.writableCheckDeletingAt ? 0 : 1 }
 					}
 					if (options.accountByStableId !== undefined) {
 						if (
@@ -264,11 +259,11 @@ function createMockDb(options: MockDbOptions = {}) {
 							return null
 						}
 						return {
-							deleting_at: options.accountByStableId.deleting_at ?? null,
+							account_writable: options.accountByStableId.deleting_at ? 0 : 1,
 						}
 					}
 					if (boundStableUserId !== defaultStableUserId) return null
-					return { deleting_at: null }
+					return { account_writable: 1 }
 				}
 				if (
 					normalized.includes('select suspended_at from users') ||

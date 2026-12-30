@@ -1,7 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
-import { listLiveSubscriptionTargetsForEnablers } from '#worker/enablements/repo.ts'
-import { listAdminStableUserIds } from '#worker/identity/permissions-db.ts'
+import { listAdminSubscriptionTargets } from '#worker/enablements/repo.ts'
 import { listPackageSubscriptions } from '#worker/package-registry/manifest.ts'
 import {
 	listSavedPackagesByIds,
@@ -253,24 +252,22 @@ async function loadSubscriptionsForSavedPackages(input: {
 async function loadAdminEnabledPackageSubscriptions(input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	topic: string
-	adminUserIds: ReadonlyArray<string>
 	skipOrgIds: ReadonlySet<string>
 }) {
-	const subscriptions: Array<LoadedPackageSubscription> = []
+	const subscriptions: Array<AdminDispatchTarget> = []
 	const discoveryErrors: Array<unknown> = []
-	if (input.adminUserIds.length === 0) {
-		return { subscriptions, discoveryErrors }
-	}
-	const targets = await listLiveSubscriptionTargetsForEnablers({
+	const targets = await listAdminSubscriptionTargets({
 		db: input.env.APP_DB,
 		topic: input.topic,
-		enablerUserIds: input.adminUserIds,
 	})
-	const packageIdsByOrg = new Map<string, Array<string>>()
+	const adminUserIds = [
+		...new Set(targets.map((target) => target.enablerUserId)),
+	]
+	const packageIdsByOrg = new Map<string, Set<string>>()
 	for (const target of targets) {
 		if (input.skipOrgIds.has(target.orgId)) continue
-		const packageIds = packageIdsByOrg.get(target.orgId) ?? []
-		packageIds.push(target.packageId)
+		const packageIds = packageIdsByOrg.get(target.orgId) ?? new Set<string>()
+		packageIds.add(target.packageId)
 		packageIdsByOrg.set(target.orgId, packageIds)
 	}
 	const orgIds = [...packageIdsByOrg.keys()]
@@ -279,7 +276,7 @@ async function loadAdminEnabledPackageSubscriptions(input: {
 		try {
 			savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
 				userId: orgId,
-				packageIds: packageIdsByOrg.get(orgId) ?? [],
+				packageIds: [...(packageIdsByOrg.get(orgId) ?? [])],
 			})
 		} catch (error) {
 			if (isMissingSavedPackagesTableError(error)) {
@@ -296,7 +293,12 @@ async function loadAdminEnabledPackageSubscriptions(input: {
 	})
 	for (const [index, result] of loaded.entries()) {
 		if (result.status === 'fulfilled') {
-			subscriptions.push(...result.value.subscriptions)
+			subscriptions.push(
+				...result.value.subscriptions.map((subscription) => ({
+					...subscription,
+					enablerIds: adminUserIds,
+				})),
+			)
 			discoveryErrors.push(...result.value.discoveryErrors)
 			continue
 		}
@@ -334,18 +336,13 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	deferInProgressInvocations?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const adminUserIds = await listAdminStableUserIds(input.env.APP_DB)
 	const trustedOrgIds = [...new Set(input.additionalOwnerIds ?? [])]
-	if (adminUserIds.length === 0 && trustedOrgIds.length === 0) {
-		return []
-	}
 	const subscriptions: Array<AdminDispatchTarget> = []
 	const discoveryErrors: Array<unknown> = []
 	const [adminEnabled, ...trusted] = await Promise.allSettled([
 		loadAdminEnabledPackageSubscriptions({
 			env: input.env,
 			topic: input.topic,
-			adminUserIds,
 			skipOrgIds: new Set(trustedOrgIds),
 		}),
 		...trustedOrgIds.map(
@@ -360,13 +357,7 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	])
 	for (const [index, result] of [adminEnabled!, ...trusted].entries()) {
 		if (result.status === 'fulfilled') {
-			subscriptions.push(
-				...result.value.subscriptions.map((subscription) =>
-					index === 0
-						? { ...subscription, enablerIds: adminUserIds }
-						: subscription,
-				),
-			)
+			subscriptions.push(...result.value.subscriptions)
 			discoveryErrors.push(...result.value.discoveryErrors)
 			continue
 		}
@@ -402,7 +393,14 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 						actorTokenId: input.actorTokenId,
 						request: { kind: 'platform-event', sourceId: input.source },
 						deferInProgressInvocations: input.deferInProgressInvocations,
-						...(enablerIds ? { enablerIds } : {}),
+						// An admin can lose the role during manifest or payload loading.
+						// Trusted owners use their normal subscription audience instead.
+						...(enablerIds
+							? {
+									enablerIds,
+									requireSiteAdmin: true as const,
+								}
+							: {}),
 						waitUntil: input.waitUntil,
 					})
 					const deferral = input.deferInProgressInvocations

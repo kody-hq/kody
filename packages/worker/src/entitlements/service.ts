@@ -44,7 +44,7 @@ import {
 	buildEntitlementUpgradeHint,
 } from './errors.ts'
 import { orgBillingPath, orgUsagePath } from '#universal/org-pages.ts'
-import { countLiveSeats } from '#worker/orgs/billing.ts'
+import { countLiveSeats, liveSeatCountSql } from '#worker/orgs/billing.ts'
 import { joinOrgsOnPersonalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
 import {
@@ -52,7 +52,11 @@ import {
 	orgBudgetFromGateContext,
 	type OrgBudgetGateContext,
 } from './budget-gate.ts'
-import { readActiveOrgLimitOverrides } from './limit-overrides.ts'
+import {
+	readActiveOrgLimitOverrides,
+	ownerOverridesSql,
+	parseOwnerOverrides,
+} from './limit-overrides.ts'
 import type { UserMeterUsageSnapshotResult } from './user-meter-do.ts'
 import {
 	userMeterNamespace,
@@ -327,30 +331,76 @@ async function withLiveSeats(input: {
 	}
 }
 
-/**
- * Cached entitlement with live seats (when the resource pools by seats) and
- * live limit overrides (when the resource is overridable). Used by counted
- * checks and the execute runaway brake so a seat or override change binds
- * on the next call.
- */
-export async function resolveLiveEntitlementForResource(input: {
+type LiveLimitRow = { seats: number; overrides_json: string }
+
+function liveLimitColumnsSql(now: '?2' | '?4') {
+	return `(${liveSeatCountSql('owner.org_id')}) AS seats,
+	        (${ownerOverridesSql(now)}) AS overrides_json`
+}
+
+type LiveEntitlementInput = {
 	db: D1Database
 	userId: OwnerId
 	email: string | null | undefined
-	resource: EntitlementResource
-	now?: Date
-}): Promise<UserEntitlement> {
-	const now = input.now ?? new Date()
+	now: Date
+}
+
+/** Seats and overrides can change between calls, even on a warm plan. */
+export async function resolveLiveExecuteEntitlement(
+	input: LiveEntitlementInput,
+) {
+	if (!stableUserIdPattern.test(input.userId)) {
+		return {
+			entitlement: await resolveLiveEntitlementForResource({
+				...input,
+				resource: 'execute_calls_per_minute',
+			}),
+			recheckDaily: false,
+		}
+	}
+	// A renewal updates expires_at in place. Even an expired daily row can
+	// be live at the original admission timestamp after the allowance RPC.
+	const [entitlement, live] = await Promise.all([
+		getCachedUserEntitlement(input.db, input),
+		input.db
+			.prepare(`WITH owner AS (SELECT ? AS org_id)
+			    SELECT ${liveLimitColumnsSql('?2')},
+			           EXISTS (SELECT 1 FROM org_limit_overrides
+			                   WHERE org_id = owner.org_id
+			                     AND limit_key = 'execute_calls_per_day') AS daily_override
+			    FROM owner`)
+			.bind(input.userId, input.now.toISOString())
+			.first<LiveLimitRow & { daily_override: number }>(),
+	])
+	if (!live) throw new Error('Missing live execute limits.')
+	// Never attach overrides to a mismatched or missing owner.
+	return {
+		entitlement: {
+			...entitlement,
+			seats: Math.max(1, live.seats),
+			...(entitlement.limitOverrides === undefined
+				? {}
+				: { limitOverrides: parseOwnerOverrides(live.overrides_json) }),
+		},
+		recheckDaily:
+			entitlement.limitOverrides !== undefined && Boolean(live.daily_override),
+	}
+}
+
+async function resolveLiveEntitlementForResource(
+	input: LiveEntitlementInput & {
+		resource: EntitlementResource
+	},
+): Promise<UserEntitlement> {
+	const { now } = input
+	const cached = getCachedUserEntitlement(input.db, input)
 	return await withLiveSeats({
 		db: input.db,
 		orgId: input.userId,
 		entitlement: await withLiveLimitOverrides({
 			db: input.db,
 			orgId: input.userId,
-			entitlement: getCachedUserEntitlement(input.db, {
-				userId: input.userId,
-				email: input.email,
-			}),
+			entitlement: cached,
 			resource: input.resource,
 			now,
 		}),
@@ -405,14 +455,16 @@ export async function resolveLiveOverriddenLimits(input: {
  * paid access remains continuous. The credit wallet is `funded` only for
  * the purchasable Pro with a positive balance.
  */
-type UserEntitlementLookupRow = UserEntitlementRow & {
-	/** Personal (or team) org id for wallet / seat / override reads. */
-	org_id: string
-}
+type UserEntitlementLookupRow = UserEntitlementRow &
+	LiveLimitRow & {
+		/** Personal (or team) org id for wallet / seat / override reads. */
+		org_id: string
+		balance_micro_usd: number | null
+	}
 
 async function loadEntitlementRowForStableUserId(
 	db: D1Database,
-	input: { stableUserId: string; email: string | null | undefined },
+	input: { stableUserId: string; email: string | null | undefined; now: Date },
 ): Promise<UserEntitlementLookupRow | null> {
 	const orgColumns = userEntitlementColumnsSql('o')
 	const email = input.email?.trim().toLowerCase()
@@ -424,25 +476,28 @@ async function loadEntitlementRowForStableUserId(
 	// must not inherit another account's plan (team org id + member email
 	// stays Free). Entitlement columns come from `orgs` only; `org_id` is the
 	// owner key for wallets, seats, and overrides.
-	if (email) {
-		return await db
-			.prepare(
-				`SELECT o.id AS org_id, ${orgColumns}
-				 FROM users u
-				 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
-				 WHERE u.email = ?
-				   AND (u.stable_user_id = ? OR u.personal_org_id = ?)
-				   AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}`,
-			)
-			.bind(email, input.stableUserId, input.stableUserId)
-			.first<UserEntitlementLookupRow>()
-	}
-
+	const owner = email
+		? `SELECT o.id AS org_id, ${orgColumns}
+			 FROM users u
+			 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
+			 WHERE u.email = ?
+			   AND (u.stable_user_id = ? OR u.personal_org_id = ?)
+			   AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}`
+		: `SELECT o.id AS org_id, ${orgColumns} FROM orgs o WHERE o.id = ?${andLiveDeletedAtSql('o')}`
+	const ids = email
+		? [email, input.stableUserId, input.stableUserId]
+		: [input.stableUserId]
+	// Resolve the owner once, then look up its wallet, seats and overrides
+	// in the same snapshot. Separate scalar subqueries avoid multiplying
+	// seats by the number of overrides. Live refreshes still bypass the cache.
 	return await db
 		.prepare(
-			`SELECT o.id AS org_id, ${orgColumns} FROM orgs o WHERE o.id = ?${andLiveDeletedAtSql('o')}`,
+			`WITH owner AS (${owner})
+		 SELECT owner.*, w.balance_micro_usd,
+		        ${liveLimitColumnsSql(email ? '?4' : '?2')}
+		 FROM owner LEFT JOIN credit_wallets w ON w.user_id = owner.org_id`,
 		)
-		.bind(input.stableUserId)
+		.bind(...ids, input.now.toISOString())
 		.first<UserEntitlementLookupRow>()
 }
 
@@ -456,16 +511,24 @@ export async function getUserEntitlement(
 	const row = await loadEntitlementRowForStableUserId(db, {
 		stableUserId: input.userId,
 		email,
+		now: new Date(),
 	})
 	if (!row) return publicFreeEntitlement
-	const { org_id: orgId, ...entitlementRow } = row
-	return await resolveUserEntitlementFromRow({
+	// A gift or referral may expire while D1 is resolving the owner. Check
+	// the result at receipt before caching the effective plan.
+	const now = new Date()
+	const billing = await resolveMonthlyBillingEntitlement({
 		db,
-		// Wallets, seats, and overrides are owner-keyed (orgs.id), which may
-		// differ from the person id when personal_org_id is distinct.
-		stableUserId: (orgId ?? '').trim() || input.userId,
-		row: entitlementRow,
+		stableUserId: row.org_id,
+		row,
+		now,
+		balanceMicroUsd: Number(row.balance_micro_usd ?? 0),
 	})
+	return {
+		...billing,
+		seats: Math.max(1, row.seats),
+		limitOverrides: parseOwnerOverrides(row.overrides_json),
+	}
 }
 
 /**
@@ -1927,20 +1990,10 @@ export async function readExecuteUniqueWorkerUsage(input: {
 }): Promise<ExecuteUniqueWorkerUsage> {
 	const resource = executeUniqueWorkersResource
 	const now = input.now ?? new Date()
-	const entitlement = await withLiveSeats({
-		db: input.db,
-		orgId: input.userId,
-		entitlement: await withLiveLimitOverrides({
-			db: input.db,
-			orgId: input.userId,
-			entitlement: getCachedUserEntitlement(input.db, {
-				userId: input.userId,
-				email: input.email,
-			}),
-			resource,
-			now,
-		}),
+	const entitlement = await resolveLiveEntitlementForResource({
+		...input,
 		resource,
+		now,
 	})
 	const limit = resolveEntitlementLimit(entitlement, resource, now)
 	const weekLimit = resolveWeeklyEntitlementLimit(entitlement, resource, now)

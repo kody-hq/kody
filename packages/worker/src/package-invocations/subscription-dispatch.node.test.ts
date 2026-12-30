@@ -153,3 +153,59 @@ test('a subscription disabled while an earlier handler runs is skipped at dispat
 	})
 	expect(mocks.invokeSavedPackageModule).toHaveBeenCalledOnce()
 })
+
+test('a delivery-time role check rules out offline queuing while trusted owners keep their routing', async () => {
+	const input = {
+		env: {} as Env,
+		request: { kind: 'platform-event' as const, sourceId: 'ops' },
+		baseUrl: 'https://example.com',
+		savedPackage,
+		topic: 'ops.alert',
+		idempotencyKey: 'admin-event',
+	}
+	mocks.plan.mockReturnValueOnce({
+		runs: [enablement],
+		skipped: [],
+		access: new Map([[enablement.id, {}]]),
+	})
+	await invokePackageSubscription({ ...input, canDeliverTo: async () => true })
+	expect(mocks.invokeSavedPackageModule).toHaveBeenLastCalledWith(
+		expect.objectContaining({ disallowOfflineQueue: true }),
+	)
+	await invokePackageSubscription({ ...input, idempotencyKey: 'trusted-owner' })
+	expect(mocks.invokeSavedPackageModule).toHaveBeenLastCalledWith(
+		expect.not.objectContaining({ disallowOfflineQueue: true }),
+	)
+})
+
+test('a queued enabler cannot hide another delivery or the first failure', async () => {
+	const later = { ...enablement, id: 'enablement-2' }
+	const success = { status: 200, body: { ok: true } }
+	const queued = {
+		status: 200,
+		body: { ok: true, result: { status: 'queued_for_execution_context' } },
+	}
+	const failed = { status: 503, body: { ok: false } }
+	for (const [first, second, expected] of [
+		[success, queued, success],
+		[queued, success, success],
+		[queued, queued, queued],
+		[failed, queued, failed],
+		[success, failed, failed],
+	] as const) {
+		mocks.plan.mockReturnValueOnce({ runs: [enablement, later], skipped: [] })
+		mocks.invokeSavedPackageModule
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(second)
+		await expect(
+			invokePackageSubscription({
+				env: {} as Env,
+				request: { kind: 'platform-event', sourceId: 'ops' },
+				baseUrl: 'https://example.com',
+				savedPackage,
+				topic: 'ops.alert',
+				idempotencyKey: 'ops-delivery',
+			}),
+		).resolves.toEqual(expected)
+	}
+})

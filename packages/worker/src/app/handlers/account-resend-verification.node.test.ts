@@ -86,20 +86,11 @@ function createResendTestDb(
 				if (isOrgBindingMembershipQuery(normalized)) {
 					return mockPersonalOrgBindingRow(user.stable_user_id, user.username)
 				}
-				if (
-					normalized.includes('select deleting_at from users') ||
-					normalized.includes(
-						'select deleting_at, stable_user_id, personal_org_id',
-					)
-				) {
+				if (normalized.includes('as account_writable')) {
 					if (options.fenceAfterWritableCheck) {
 						state.fenceAfterWritableCheck = true
 					}
-					return {
-						deleting_at: options.deletingAt ?? null,
-						stable_user_id: user.stable_user_id,
-						personal_org_id: user.stable_user_id,
-					}
+					return { account_writable: options.deletingAt ? 0 : 1 }
 				}
 				if (normalized.includes('from email_recipient_suppressions')) {
 					return options.hardBounced

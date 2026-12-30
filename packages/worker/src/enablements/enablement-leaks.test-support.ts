@@ -1,4 +1,13 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	assignUserRole,
+	removeUserRole,
+} from '#worker/identity/permissions-db.ts'
+import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -22,4 +31,62 @@ export async function insertAccount(
 		createdAt: now,
 	})
 	return personIdFromStored(stableUserId)
+}
+
+export async function setSiteAdmin(
+	db: D1Database,
+	stableUserId: string,
+	enabled: boolean,
+) {
+	const user = await db
+		.prepare(
+			'SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL',
+		)
+		.bind(stableUserId)
+		.first<{ id: number }>()
+	if (!user) throw new Error('Missing test user')
+	const changeRole = enabled ? assignUserRole : removeUserRole
+	await changeRole({ db, userId: user.id, roleName: 'admin' })
+}
+
+export async function createTeam(db: D1Database) {
+	const ownerId = await insertAccount(db, {
+		email: 'owner@acme.example',
+		username: 'owner',
+	})
+	const beaId = await insertAccount(db, {
+		email: 'bea@acme.example',
+		username: 'bea',
+	})
+	const cyId = await insertAccount(db, {
+		email: 'cy@acme.example',
+		username: 'cy',
+	})
+	const created = await createOrganization(
+		db,
+		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+		{
+			personId: ownerId,
+			audit: createTestOrgAuditWriter(),
+			slug: 'quillworks',
+			displayName: 'Acme',
+		},
+	)
+	if (!created.ok) throw new Error(created.error)
+	const teamOrg = await db
+		.prepare('SELECT id FROM orgs WHERE slug = ? AND deleted_at IS NULL')
+		.bind(created.slug)
+		.first<{ id: string }>()
+	if (!teamOrg) throw new Error('Missing team org')
+	const orgId = ownerIdFromStored(teamOrg.id)
+	for (const memberId of [beaId, cyId]) {
+		await db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, 'member', ?)`,
+			)
+			.bind(orgId, memberId, now)
+			.run()
+	}
+	return { orgId, ownerId, beaId, cyId }
 }

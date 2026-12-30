@@ -510,38 +510,6 @@ export async function endPackageAppVisit(
 	}
 }
 
-export async function settlePackageAppVisitWork(
-	db: D1Database,
-	nonce: string,
-	options?: { lazy?: boolean; exp?: number },
-) {
-	if (options?.lazy) {
-		await runOnD1Primary(() =>
-			db
-				.prepare(
-					'UPDATE package_app_visits SET work_pending = 0 WHERE nonce = ?',
-				)
-				.bind(nonce)
-				.run(),
-		)
-		return
-	}
-	await runOnD1Primary(() =>
-		db.batch([
-			db
-				.prepare(
-					'UPDATE package_app_visits SET work_pending = 0 WHERE nonce = ?',
-				)
-				.bind(nonce),
-			db
-				.prepare(
-					'DELETE FROM package_app_visits WHERE nonce = ? AND response_done = 1',
-				)
-				.bind(nonce),
-		]),
-	)
-}
-
 /**
  * Signal response completion when the returned body ends, is canceled, or
  * cannot be watched. HEAD, upgrades, and bodyless responses signal immediately.
@@ -727,6 +695,24 @@ export async function mintPackageAppAnonymousVisitTicket(input: {
 	return { ticket, nonce, exp }
 }
 
+function lazyVisitLiveness(
+	db: D1Database,
+	stored: StoredAnonymousVisitTicket,
+	now: number | null,
+) {
+	const deadline = stored.exp
+	const sqlNow = `COALESCE(?, ${visitDatabaseNow})`
+	return db
+		.prepare(
+			`SELECT COALESCE(
+				(SELECT live_until > ${sqlNow} AND (response_done = 0 OR work_pending = 1)
+				 FROM package_app_visits WHERE nonce = ?),
+				? > ${sqlNow}
+			) AS live`,
+		)
+		.bind(now, stored.nonce, deadline, now)
+}
+
 async function verifyLazyPackageAppVisit(
 	db: D1Database,
 	stored: StoredAnonymousVisitTicket,
@@ -769,16 +755,9 @@ async function verifyLazyPackageAppVisit(
 		}
 		// Identity and ordinary app calls check liveness without opening a
 		// credential client or registering tracked work.
-		const row = await db
-			.prepare(
-				`SELECT COALESCE(
-				(SELECT live_until > ${sqlNow} AND (response_done = 0 OR work_pending = 1)
-				 FROM package_app_visits WHERE nonce = ?),
-				? > ${sqlNow}
-			) AS live`,
-			)
-			.bind(now, stored.nonce, deadline, now)
-			.first<{ live: number }>()
+		const row = await lazyVisitLiveness(db, stored, now).first<{
+			live: number
+		}>()
 		return row?.live === 1
 	})
 }
@@ -864,15 +843,15 @@ export async function readPackageAppCpuAttribution(input: {
 	}
 }
 
-export async function verifyPackageAppVisitTicket(input: {
+type VisitTicketInput = {
 	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	ticket: string
 	audience: PackageAppVisitAudience
 	now?: number
-	startWork?: boolean
-	activate?: boolean
-	authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
-}): Promise<PackageAppVerifiedVisit> {
+}
+
+/** Check the signature and audience. The caller must still check live state on the primary. */
+async function readVisitForAudience(input: VisitTicketInput) {
 	const fail = () => new PackageAppVisitTicketError()
 	const { stored, lazy } = await readSignedVisitTicket(input)
 	const now = input.now ?? Date.now()
@@ -893,6 +872,53 @@ export async function verifyPackageAppVisitTicket(input: {
 		'anon' in stored
 			? anonymousClaimsFromStored(stored)
 			: claimsFromStored(stored)
+	return { stored, lazy, now, claims }
+}
+
+/**
+ * Settlement can only release work, including after a preview is revoked.
+ * Check liveness and release in one primary transaction. Eager visits can
+ * be deleted outright if the response finished. Lazy visits must retain
+ * the tombstone, even when the nonce has never been activated.
+ */
+export async function settlePackageAppVisitWork(input: VisitTicketInput) {
+	const { stored, lazy, now } = await readVisitForAudience(input)
+	const db = input.env.APP_DB
+	const live = await runOnD1Primary(async () => {
+		if (lazy && 'anon' in stored) {
+			// An unactivated but unexpired lazy ticket still passes as a no-op.
+			const [checked] = await db.batch<{ live: number }>([
+				lazyVisitLiveness(db, stored, input.now ?? null),
+				db
+					.prepare(`UPDATE package_app_visits SET work_pending = 0
+					WHERE nonce = ? AND work_pending = 1 AND live_until > COALESCE(?, ${visitDatabaseNow})`)
+					.bind(stored.nonce, input.now ?? null),
+			])
+			return checked?.results[0]?.live === 1
+		}
+		const results = await db.batch([
+			db
+				.prepare(`DELETE FROM package_app_visits
+				WHERE nonce = ? AND live_until > ? AND response_done = 1`)
+				.bind(stored.nonce, now),
+			db
+				.prepare(`UPDATE package_app_visits SET work_pending = 0
+				WHERE nonce = ? AND live_until > ? AND response_done = 0`)
+				.bind(stored.nonce, now),
+		])
+		return results.some((result) => result.meta.changes === 1)
+	})
+	if (!live) throw new PackageAppVisitTicketError()
+}
+
+export async function verifyPackageAppVisitTicket(
+	input: VisitTicketInput & {
+		startWork?: boolean
+		activate?: boolean
+		authorize?: (claims: PackageAppVerifiedVisit) => Promise<void>
+	},
+): Promise<PackageAppVerifiedVisit> {
+	const { stored, lazy, now, claims } = await readVisitForAudience(input)
 	const authorizesBeforeWrite = input.startWork || (lazy && input.activate)
 	if (authorizesBeforeWrite && input.authorize) await input.authorize(claims)
 	const db = input.env.APP_DB
@@ -916,7 +942,7 @@ export async function verifyPackageAppVisitTicket(input: {
 						.bind(stored.nonce, now)
 						.first()
 				})
-	if (!live) throw fail()
+	if (!live) throw new PackageAppVisitTicketError()
 	if (!authorizesBeforeWrite && input.authorize) await input.authorize(claims)
 	return claims
 }

@@ -310,13 +310,35 @@ test('a failed dispatch does not start the cooldown', async () => {
 test('a handler error or no subscriber does not start the cooldown', async () => {
 	vi.stubGlobal('fetch', analytics({ replica_reads: 100, retries: 50 }))
 	const store = kv()
-	for (const responses of [[new Response(null, { status: 500 }), null], []]) {
+	const skipped = {
+		status: 202,
+		body: { skipped: { reason: 'no_enablement_on' } },
+	}
+	const queued = {
+		status: 200,
+		body: { ok: true, result: { status: 'queued_for_execution_context' } },
+	}
+	for (const responses of [
+		[new Response(null, { status: 500 }), null],
+		[],
+		[skipped],
+		[queued],
+	]) {
 		dispatch.mockResolvedValueOnce(responses)
 		expect(await checkD1ReplicaReadsAndAlert({ env: env(store), now })).toEqual(
 			{ status: 'skipped', reason: 'notify_failed' },
 		)
 	}
 	expect(store.put).not.toHaveBeenCalled()
+	dispatch.mockResolvedValueOnce([
+		skipped,
+		{ status: 200, body: { ok: true } },
+		queued,
+	])
+	await expect(
+		checkD1ReplicaReadsAndAlert({ env: env(store), now }),
+	).resolves.toMatchObject({ status: 'notified' })
+	expect(store.put).toHaveBeenCalledOnce()
 	vi.unstubAllGlobals()
 })
 

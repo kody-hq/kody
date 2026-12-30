@@ -1601,6 +1601,8 @@ export async function runBundledModuleWithRegistry(
 		 * sandbox; a context run never reaches it.
 		 */
 		executionRouting?: AutomationRouting | null
+		/** Revalidate restricted event access at every payload handoff. */
+		assertCanDispatch?: () => Promise<void>
 		/**
 		 * Looks up a declared automation's setting when the run has an actor.
 		 */
@@ -1851,7 +1853,9 @@ export async function runBundledModuleWithRegistry(
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
-				routing,
+				routing: options?.assertCanDispatch
+					? { ...routing, assertCanDispatch: options.assertCanDispatch }
+					: routing,
 				runRecord: contextRunRecord,
 				params,
 				// Wait out the run's cloud budget plus its deadline cancel, so a
@@ -2251,6 +2255,7 @@ export async function runBundledModuleWithRegistry(
 						return { created: taskDispatch.workerDayCreated }
 					}
 				: options?.claimWorkerDay,
+			assertCanDispatch: options?.assertCanDispatch,
 			onEvaluateDispatched: startEvidence
 				? (moduleChars, paramsChars) => {
 						options?.executeTrace?.dispatch(moduleChars, paramsChars)

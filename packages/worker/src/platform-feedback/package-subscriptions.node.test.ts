@@ -17,19 +17,13 @@ import type { PlatformFeedbackRecord } from './types.ts'
 const mocks = vi.hoisted(() => ({
 	getPlatformFeedbackForAdmin: vi.fn(),
 	invokePackageSubscription: vi.fn(),
-	listAdminStableUserIds: vi.fn(),
 	listSavedPackagesByIds: vi.fn(),
-	listLiveSubscriptionTargetsForEnablers: vi.fn(),
+	listAdminSubscriptionTargets: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 }))
 
 vi.mock('#worker/enablements/repo.ts', () => ({
-	listLiveSubscriptionTargetsForEnablers:
-		mocks.listLiveSubscriptionTargetsForEnablers,
-}))
-
-vi.mock('#worker/identity/permissions-db.ts', () => ({
-	listAdminStableUserIds: mocks.listAdminStableUserIds,
+	listAdminSubscriptionTargets: mocks.listAdminSubscriptionTargets,
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
@@ -130,15 +124,14 @@ function seedAdminPackages(
 	} = {},
 ) {
 	const all = Object.values(byUser).flat()
-	mocks.listAdminStableUserIds.mockResolvedValue(Object.keys(byUser))
-	mocks.listLiveSubscriptionTargetsForEnablers.mockImplementation(
-		async (input: { enablerUserIds: Array<string> }) =>
-			input.enablerUserIds.flatMap((enablerId) =>
-				(byUser[enablerId] ?? []).map((entry) => ({
-					orgId: entry.userId,
-					packageId: entry.id,
-				})),
-			),
+	mocks.listAdminSubscriptionTargets.mockResolvedValue(
+		Object.entries(byUser).flatMap(([enablerUserId, packages]) =>
+			packages.map((entry) => ({
+				orgId: entry.userId,
+				packageId: entry.id,
+				enablerUserId,
+			})),
+		),
 	)
 	mocks.listSavedPackagesByIds.mockImplementation(
 		async (
@@ -382,7 +375,7 @@ test('platform feedback defers a busy subscription without failure logs', async 
 })
 
 test('platform feedback skips lazy enrichment without admins and cancels permanently when the row is deleted', async () => {
-	mocks.listAdminStableUserIds.mockResolvedValue([])
+	mocks.listAdminSubscriptionTargets.mockResolvedValue([])
 	await expect(dispatch()).resolves.toEqual([])
 	expect(mocks.getPlatformFeedbackForAdmin).not.toHaveBeenCalled()
 

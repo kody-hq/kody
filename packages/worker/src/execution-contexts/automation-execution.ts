@@ -28,6 +28,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 export type AutomationRouting = {
+	assertCanDispatch?: () => Promise<void>
 	/** Explicit execution setting, or null to follow the acting person's chain. */
 	setting: AutomationExecution | null
 	/** Module the context runs: imports the package export or declared handler and calls it. */
@@ -141,6 +142,7 @@ export async function routeAutomationRun(input: {
 				apiUrl: input.callerContext.baseUrl,
 				waitMs: input.waitMs,
 				...(input.signal ? { signal: input.signal } : {}),
+				assertCanDispatch: input.routing.assertCanDispatch,
 				queue:
 					setting?.whenOffline === 'queue'
 						? { expiresAt: automationQueueExpiresAt(setting) }

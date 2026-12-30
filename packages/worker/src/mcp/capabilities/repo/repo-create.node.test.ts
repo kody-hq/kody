@@ -63,7 +63,11 @@ function createDatabase(
 											row['email'] === email &&
 											row['stable_user_id'] === stableUserId,
 									)
-								return (user ? { plan: user['plan'] } : null) as T | null
+								return (
+									user
+										? { plan: user['plan'], seats: 1, overrides_json: '[]' }
+										: null
+								) as T | null
 							}
 							if (isLiveSeatCountQuery(query)) {
 								return mockLiveSeatCountRow() as T

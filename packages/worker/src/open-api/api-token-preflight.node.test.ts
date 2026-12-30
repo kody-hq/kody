@@ -110,7 +110,7 @@ test('a team member read waits on the database twice instead of eight times', as
 	expect(after.status).toBe(200)
 	expect(after.body).toEqual(before.body)
 	expect({ calls: before.trips.length, waits: before.waits }).toEqual({
-		calls: 9,
+		calls: 8,
 		waits: 8,
 	})
 	expect({ calls: after.trips.length, waits: after.waits }).toEqual({
@@ -120,15 +120,15 @@ test('a team member read waits on the database twice instead of eight times', as
 	// One batch carries every read the checks made one by one, and nothing
 	// else: the second round trip is the operation's own read.
 	expect([...after.trips[0]!].sort()).toEqual(
-		before.trips.slice(0, 8).flat().sort(),
+		before.trips.slice(0, 7).flat().sort(),
 	)
-	expect(after.trips[1]).toEqual(before.trips[8])
+	expect(after.trips[1]).toEqual(before.trips[7])
 })
 
 test.each([
-	['owner', '/v1/orgs/teams', 7, 6],
-	['owner', `/v1/orgs/teams?org=${teamSlug}`, 7, 6],
-	['member', `/v1/me?org=${teamSlug}`, 7, 6],
+	['owner', '/v1/orgs/teams', 6, 6],
+	['owner', `/v1/orgs/teams?org=${teamSlug}`, 6, 6],
+	['member', `/v1/me?org=${teamSlug}`, 6, 6],
 ] as const)(
 	'%s reading %s goes from %i calls and %i waits to two of each',
 	async (person, path, calls, waits) => {
@@ -171,9 +171,7 @@ test('a write shares the sign-in batch and keeps its own account check in its wr
 		})
 	const accountCheck = (trips: Array<Array<string>>) =>
 		trips.filter(
-			(trip) =>
-				trip.length === 1 &&
-				/^SELECT deleting_at, (stable_user_id|deleted_at)/.test(trip[0]!),
+			(trip) => trip.length === 1 && trip[0]!.includes('AS account_writable'),
 		).length
 
 	startIsolate('one by one')
@@ -185,12 +183,12 @@ test('a write shares the sign-in batch and keeps its own account check in its wr
 
 	expect(before.status).toBe(200)
 	expect(after.status).toBe(200)
-	// The lease's own account reads are sent one by one on both paths.
-	expect(accountCheck(before.trips)).toBe(2)
-	expect(accountCheck(after.trips)).toBe(2)
+	// The lease checks person and org together, after the sign-in batch.
+	expect(accountCheck(before.trips)).toBe(1)
+	expect(accountCheck(after.trips)).toBe(1)
 	expect(after.trips[0]!.length).toBeGreaterThan(1)
 	expect(
-		after.trips[0]!.some((sql) => sql.startsWith('SELECT deleting_at')),
+		after.trips[0]!.some((sql) => sql.includes('AS account_writable')),
 	).toBe(false)
 	expect(after.waits).toBeLessThan(before.waits)
 })
@@ -940,7 +938,7 @@ test('a deletion marker written after the batch read its rows is honoured by the
 	// that reached its account check just before the marker does without the
 	// batch. No later request is allowed.
 	expect(underWay.status).toBe(200)
-	expect(underWay.trips.map((trip) => trip.length)).toEqual([8, 1])
+	expect(underWay.trips.map((trip) => trip.length)).toEqual([7, 1])
 	expect(next).toMatchObject({
 		status: 409,
 		body: { error: { code: 'account_deleting' } },
@@ -960,7 +958,7 @@ test('a revoked bearer sent again sends exactly the statements it sends without 
 	startIsolate('one by one')
 	const oneByOne = await read()
 
-	expect(first.trips.map((trip) => trip.length)).toEqual([8])
+	expect(first.trips.map((trip) => trip.length)).toEqual([7])
 	expect(oneByOne.trips).toHaveLength(1)
 	for (const replay of replays) {
 		expect(replay.status).toBe(401)
@@ -1117,8 +1115,8 @@ const cliHeaders = {
 }
 
 test.each([
-	['a team member read', 9, 8, 'member', `/v1/orgs/teams?org=${teamSlug}`],
-	['an owner read', 7, 6, 'owner', '/v1/orgs/teams'],
+	['a team member read', 8, 8, 'member', `/v1/orgs/teams?org=${teamSlug}`],
+	['an owner read', 6, 6, 'owner', '/v1/orgs/teams'],
 ] as const)(
 	'%s sent by the CLI goes from %i calls and %i waits to two of each, and records its client version once',
 	async (_, calls, waits, person, path) => {
@@ -1241,8 +1239,9 @@ test.each(Object.keys(whileTheBodyArrives))(
 		// paths, statement for statement, so it sees the change.
 		expect(batched.afterBody).toEqual(oneByOne.afterBody)
 		expect(batched.afterBody.flat()).toEqual([
-			expect.stringMatching(/^SELECT deleting_at, stable_user_id/),
-			expect.stringMatching(/^SELECT deleting_at, deleted_at FROM orgs/),
+			expect.stringMatching(
+				/^SELECT .*FROM users .*JOIN orgs .*AS account_writable/,
+			),
 		])
 		expect({ status: batched.status, body: batched.body }).toEqual({
 			status: oneByOne.status,
@@ -1282,12 +1281,12 @@ test('a read with a body goes from seven waits to two: its sign-in and authoriza
 
 	expect(after.body).toEqual(before.body)
 	expect({ calls: before.trips.length, waits: before.waits }).toEqual({
-		calls: 8,
+		calls: 7,
 		waits: 7,
 	})
-	// One batch of the six reads of sign-in and authorization, then the two
-	// account reads side by side. The batch carries no account read.
-	expect(after.trips.map((trip) => trip.length)).toEqual([6, 1, 1])
+	// One batch of the six reads of sign-in and authorization, then the
+	// live account check after the body. The batch carries no account read.
+	expect(after.trips.map((trip) => trip.length)).toEqual([6, 1])
 	expect(after.waits).toBe(2)
 	expect([...after.trips[0]!].sort()).toEqual(
 		before.trips.slice(0, 6).flat().sort(),
@@ -1330,7 +1329,7 @@ test('a batch that answers more than a quarter of a second after it was sent ans
 		}
 		// The batch, then every check one by one, then the operation's read.
 		expect(slow.trips.map((trip) => trip.length)).toEqual([
-			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			7, 1, 1, 1, 1, 1, 1, 1, 1,
 		])
 		expect(slow.trips.slice(1, -1).flat().sort()).toEqual(
 			[...slow.trips[0]!].sort(),
@@ -1385,7 +1384,7 @@ test('a batch that answers with something other than its results falls back to t
 		expect(fallback.status).toBe(200)
 		expect(fallback.body).toEqual(batched.body)
 		expect(fallback.trips.map((trip) => trip.length)).toEqual([
-			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			7, 1, 1, 1, 1, 1, 1, 1, 1,
 		])
 		// Backed off: the next request sends no batch.
 		expect(next.status).toBe(200)
@@ -1420,7 +1419,7 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 	expect(fallback.body).toEqual(batched.body)
 	// The failed batch, then every statement on its own, as without the batch.
 	expect(fallback.trips.map((trip) => trip.length)).toEqual([
-		8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		7, 1, 1, 1, 1, 1, 1, 1, 1,
 	])
 	// The next request sends no batch.
 	expect(next.status).toBe(200)
@@ -1472,7 +1471,7 @@ test('twenty requests at once each send their own batch and all succeed', async 
 	expect(world.tracing.trips.map((trip) => trip.length).sort()).toEqual(
 		[
 			...Array.from({ length: 20 }, () => 1),
-			...Array.from({ length: 20 }, () => 8),
+			...Array.from({ length: 20 }, () => 7),
 		].sort(),
 	)
 })
