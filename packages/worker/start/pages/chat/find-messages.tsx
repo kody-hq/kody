@@ -129,7 +129,7 @@ export function FindMessages({
 				<Input
 					type="search"
 					aria-label="Search messages"
-					placeholder="Text, sender or filename"
+					placeholder="Search by text, sender or file name"
 					value={query}
 					maxLength={200}
 					onChange={(e) => {
@@ -238,11 +238,21 @@ export function FindMessages({
 			{task.error ? <ChatError message={task.error} /> : null}
 			<DialogActions>
 				<span css={{ ...muted, marginInlineEnd: 'auto' }} role="status">
-					{results.length
-						? results.length === 1
-							? '1 match'
-							: results.length + ' matches'
-						: 'No matches'}
+					{
+						// Nothing typed means nothing was matched: the list is the
+						// newest messages, so count them as messages.
+						query.trim()
+							? results.length
+								? results.length === 1
+									? '1 match'
+									: results.length + ' matches'
+								: 'No matches'
+							: results.length
+								? results.length === 1
+									? '1 message'
+									: results.length + ' messages'
+								: 'No messages'
+					}
 					{snapshot.hasMore ? ' in loaded messages' : ''}
 				</span>
 				{snapshot.hasMore ? (

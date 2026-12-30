@@ -84,8 +84,11 @@ import {
 
 // Center the controls on the last line as the draft grows. Keep their
 // touch targets square when the user enlarges the text.
-const composerButtonSize = '44px'
-const composerLine = `max(${composerButtonSize}, 2.5rem)`
+// A mouse gets the 32px controls the rest of the room uses; touch keeps
+// the 44px target.
+const composerButtonVar = '--chat-composer-button'
+const composerButtonSize = `var(${composerButtonVar})`
+const composerLine = `max(${composerButtonSize}, 2rem)`
 
 // At large text sizes a one-row toolbar can leave only a few characters
 // for the draft. Move its controls below the text without changing focus.
@@ -981,6 +984,13 @@ export function Composer({
 				},
 			}}
 		>
+			{/* Above the previews, so a reply or attachment sits on the editor
+			    instead of floating over the idle activity line. */}
+			<ActivityLine
+				snapshot={snapshot}
+				threadId={threadId}
+				notice={draftNotice()}
+			/>
 			<div
 				css={{
 					...stackCss('sm'),
@@ -1125,11 +1135,6 @@ export function Composer({
 					onError={task.setError}
 				/>
 			) : null}
-			<ActivityLine
-				snapshot={snapshot}
-				threadId={threadId}
-				notice={draftNotice()}
-			/>
 			<div css={{ position: 'relative', flex: 'none', minWidth: 0 }}>
 				{!import.meta.env.SSR && mentions ? (
 					<MentionPicker
@@ -1150,6 +1155,8 @@ export function Composer({
 					}}
 					background="canvas"
 					css={{
+						[composerButtonVar]: '32px',
+						'@media (pointer: coarse)': { [composerButtonVar]: '44px' },
 						alignItems: 'flex-end',
 						'& > button': {
 							flex: 'none',
