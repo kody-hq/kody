@@ -1,3 +1,8 @@
+import {
+	packagePreferences,
+	preferredPick,
+	type PackagePreferences,
+} from './credential-preferences.ts'
 /**
  * A package's credential needs as an agent reads them in `packageGet`
  * (ADR 0068): the published closure, each need with how it resolves for the
@@ -47,10 +52,16 @@ function resolveNeedForCaller(
 	rows: ReadonlyArray<CredentialMappingRow>,
 	isPublisher: boolean,
 	migrationApprovalRequired: boolean,
+	preferences: PackagePreferences,
 ): {
 	status: NeedStatus
 	autoPick: string | null
-	source: 'mine' | 'org' | 'auto' | 'visitor'
+	source:
+		| 'mine'
+		| 'org'
+		| 'auto'
+		| 'visitor'
+		| ReturnType<typeof preferredPick>['source']
 } {
 	// Each visitor picks on consent; the caller's own defaults never fill it.
 	if (need.supplier === 'executor') {
@@ -92,10 +103,21 @@ function resolveNeedForCaller(
 	if (migrationApprovalRequired) {
 		return { status: 'unbound', autoPick: null, source: 'auto' }
 	}
+	const { source, credential } = preferredPick(
+		need,
+		resolution.auto,
+		preferences,
+	)
 	return {
-		status: resolution.auto.status,
-		autoPick: resolution.auto.autoPick?.name ?? null,
-		source: 'auto',
+		source,
+		autoPick: credential?.name ?? null,
+		status: credential
+			? credential.expired
+				? 'expired'
+				: 'ready'
+			: source === 'auto'
+				? resolution.auto.status
+				: 'unbound',
 	}
 }
 
@@ -126,33 +148,35 @@ export async function describePackageCredentialNeeds(input: {
 			}),
 		)
 		if (needs.length === 0) return []
-		const [usable, rows, isPublisher, migrationApprovals] = await Promise.all([
-			listUsableCredentials({
-				env: input.env,
-				request: input.request,
-				packageId: input.packageId,
-			}),
-			loadCredentialMappings({
-				db: input.env.APP_DB,
-				// Same scope a run reads (credential-client resolveMappedNeed).
-				orgId: input.request.org.id,
-				packageId: input.packageId,
-				personId: input.request.actor?.userId ?? null,
-			}),
-			needs.some((need) => need.supplier === 'publisher') &&
-				isRecordedCredentialPublisher({
+		const [preferences, usable, rows, isPublisher, migrationApprovals] =
+			await Promise.all([
+				packagePreferences(input.env.APP_DB, input.request, input.packageId),
+				listUsableCredentials({
+					env: input.env,
+					request: input.request,
+					packageId: input.packageId,
+				}),
+				loadCredentialMappings({
 					db: input.env.APP_DB,
+					// Same scope a run reads (credential-client resolveMappedNeed).
 					orgId: input.request.org.id,
 					packageId: input.packageId,
 					personId: input.request.actor?.userId ?? null,
 				}),
-			loadLegacyMigrationApprovalKeys({
-				db: input.env.APP_DB,
-				orgId: input.request.org.id,
-				packageId: input.packageId,
-				commit: input.source?.published_commit,
-			}),
-		])
+				needs.some((need) => need.supplier === 'publisher') &&
+					isRecordedCredentialPublisher({
+						db: input.env.APP_DB,
+						orgId: input.request.org.id,
+						packageId: input.packageId,
+						personId: input.request.actor?.userId ?? null,
+					}),
+				loadLegacyMigrationApprovalKeys({
+					db: input.env.APP_DB,
+					orgId: input.request.org.id,
+					packageId: input.packageId,
+					commit: input.source?.published_commit,
+				}),
+			])
 		return needs.map((need) => {
 			const candidates = usable.filter((credential) =>
 				acceptsPublisherCredential(need, credential, isPublisher),
@@ -164,6 +188,7 @@ export async function describePackageCredentialNeeds(input: {
 				rows,
 				isPublisher,
 				migrationApprovals.has(need.key),
+				preferences,
 			)
 			return {
 				...need,

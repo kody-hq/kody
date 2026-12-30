@@ -36,6 +36,7 @@ async function setup(input: {
 	kody?: Record<string, unknown>
 	files?: Record<string, string> | null
 	closure?: Array<CredentialNeed>
+	withDependency?: boolean
 }) {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
@@ -93,8 +94,19 @@ async function setup(input: {
 		await t.storeKey('stripeCourseSecretKey', 'stripe'),
 		await t.storeKey('discordOfficialGatewayWebhookMessageCreated', 'discord'),
 	]
-	const compute = () =>
+	const compute = (actorPersonId?: typeof t.people.bea.personId) =>
 		computePackageCapabilitySet({
+			actorPersonId,
+			bundledDependencies: input.withDependency
+				? [
+						{
+							sourceId: 'dep-source',
+							packageId: 'dep-package',
+							kodyId: 'dep',
+							publishedCommit,
+						},
+					]
+				: undefined,
 			env: t.env,
 			ownerUserId: t.acmeId,
 			packageId: t.savedPackage.id,
@@ -640,4 +652,56 @@ test('a package without an app keeps read and write even when it only uses readO
 	const [entry] = (await t.compute()).capabilitySet.entries
 	expect(entry).toMatchObject({ kind: 'storage', storageId: t.savedPackage.id })
 	expect(entry?.storageAccess).toBeUndefined()
+})
+
+test('only an explicit app mapping keeps new provider candidates out of the approval fingerprint', async () => {
+	const t = await setup({
+		withDependency: true,
+		kody: {
+			app: { entry: 'app/router.ts' },
+			credentials: { mail: { description: 'Send mail' } },
+		},
+	})
+	const first = await t.storeKey('first', 'mail')
+	await t.db
+		.prepare(`INSERT INTO credential_mappings(id,org_id,package_id,need_key,target,credential_ids_json,created_at,updated_at)
+ VALUES('mail-pick',?,?,'mail','org',?,'now','now')`)
+		.bind(t.acmeId, t.savedPackage.id, JSON.stringify([first]))
+		.run()
+	const before = await t.compute(t.people.bea.personId)
+	expect(before.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: first }),
+	)
+	const second = await t.storeKey('second', 'mail')
+	await t.grantUse(second, 'ann')
+	const fallback = await t.compute(t.people.ann.personId)
+	expect(fallback.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: second }),
+	)
+	expect(
+		(await t.compute(t.people.bea.personId)).capabilitySet.fingerprint,
+	).toBe(before.capabilitySet.fingerprint)
+	await t.db
+		.prepare(
+			"UPDATE secret_entries SET expires_at='2020-01-01T00:00:00.000Z' WHERE id=?",
+		)
+		.bind(first)
+		.run()
+	const expired = await t.compute(t.people.bea.personId)
+	expect(expired.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: second }),
+	)
+	expect(expired.capabilitySet.entries).not.toContainEqual(
+		expect.objectContaining({ credentialId: first }),
+	)
+	await t.db
+		.prepare('UPDATE secret_entries SET expires_at=NULL WHERE id=?')
+		.bind(first)
+		.run()
+	await t.db
+		.prepare("DELETE FROM credential_mappings WHERE id='mail-pick'")
+		.run()
+	expect(
+		(await t.compute(t.people.bea.personId)).capabilitySet.fingerprint,
+	).not.toBe(before.capabilitySet.fingerprint)
 })

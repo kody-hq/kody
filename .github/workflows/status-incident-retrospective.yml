@@ -1,6 +1,6 @@
 name: 📝 Status Incident Retrospective
 
-# Publishes a committed retrospective file to one or more resolved status
+# Publishes inline or committed retrospective JSON to one or more resolved status
 # incidents through
 # POST https://status.kody.build/__maintenance/incidents/:id/retrospective.
 # The bearer is the STATUS_INCIDENT_EVENT_SECRET Actions secret, which no
@@ -14,11 +14,16 @@ on:
         description: Comma-separated status incident ids (from /status.json)
         required: true
         type: string
+      retrospective_json:
+        description:
+          Reviewed public retrospective JSON (supply this or retrospective_file)
+        required: false
+        type: string
       retrospective_file:
         description:
           Committed file, for example
           packages/status/retrospectives/app-2026-11-20.json
-        required: true
+        required: false
         type: string
       confirm:
         description: Type "publish status retrospective <incident_ids>"
@@ -45,6 +50,7 @@ jobs:
           ACTOR: ${{ github.actor }}
           REF: ${{ github.ref }}
           INCIDENT_IDS: ${{ inputs.incident_ids }}
+          RETROSPECTIVE_JSON: ${{ inputs.retrospective_json }}
           RETROSPECTIVE_FILE: ${{ inputs.retrospective_file }}
           CONFIRM: ${{ inputs.confirm }}
         run: |
@@ -66,7 +72,12 @@ jobs:
             echo "incident_ids must be comma-separated positive integers with no spaces, got '$INCIDENT_IDS'." >&2
             exit 1
           fi
-          if ! [[ "$RETROSPECTIVE_FILE" =~ ^packages/status/retrospectives/[a-z0-9_-]+\.json$ ]]; then
+          if [[ -n "$RETROSPECTIVE_JSON" && -n "$RETROSPECTIVE_FILE" ]] ||
+             [[ -z "$RETROSPECTIVE_JSON" && -z "$RETROSPECTIVE_FILE" ]]; then
+            echo "Supply exactly one of retrospective_json or retrospective_file." >&2
+            exit 1
+          fi
+          if [[ -n "$RETROSPECTIVE_FILE" ]] && ! [[ "$RETROSPECTIVE_FILE" =~ ^packages/status/retrospectives/[a-z0-9_-]+\.json$ ]]; then
             echo "retrospective_file must be packages/status/retrospectives/<name>.json, got '$RETROSPECTIVE_FILE'." >&2
             exit 1
           fi
@@ -76,12 +87,14 @@ jobs:
           fi
 
       - name: 📦 Checkout
+        if: inputs.retrospective_file != ''
         uses: actions/checkout@v6.0.2
 
       - name: 📝 Publish the retrospective
         shell: bash
         env:
           INCIDENT_IDS: ${{ inputs.incident_ids }}
+          RETROSPECTIVE_JSON: ${{ inputs.retrospective_json }}
           RETROSPECTIVE_FILE: ${{ inputs.retrospective_file }}
           STATUS_INCIDENT_EVENT_SECRET:
             ${{ secrets.STATUS_INCIDENT_EVENT_SECRET }}
@@ -91,12 +104,12 @@ jobs:
             echo "Missing GitHub Actions secret STATUS_INCIDENT_EVENT_SECRET." >&2
             exit 1
           fi
-          if [ ! -f "$RETROSPECTIVE_FILE" ]; then
-            echo "Retrospective file $RETROSPECTIVE_FILE is not committed on main." >&2
-            exit 1
+          if [[ -n "$RETROSPECTIVE_JSON" ]]; then
+            RETROSPECTIVE_FILE="$RUNNER_TEMP/retrospective.json"
+            printf '%s' "$RETROSPECTIVE_JSON" > "$RETROSPECTIVE_FILE"
           fi
-          jq -e 'type == "object"' "$RETROSPECTIVE_FILE" > /dev/null
-          echo "## 📝 Status retrospective \`${RETROSPECTIVE_FILE}\`" >> "$GITHUB_STEP_SUMMARY"
+          jq -se 'length == 1 and (.[0] | type == "object")' "$RETROSPECTIVE_FILE" > /dev/null
+          echo "## Status retrospective" >> "$GITHUB_STEP_SUMMARY"
           failed=0
           IFS=',' read -ra ids <<< "$INCIDENT_IDS"
           for id in "${ids[@]}"; do
@@ -106,18 +119,14 @@ jobs:
               -H "Content-Type: application/json" \
               --data-binary "@${RETROSPECTIVE_FILE}")
             echo "Incident ${id}: HTTP ${status}"
-            cat response.json
-            echo
             {
               echo ""
               echo "### Incident ${id}: HTTP ${status}"
               echo ""
-              echo '```json'
-              cat response.json
-              echo
-              echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             if [ "$status" != "200" ]; then
+              jq -ce '.error | select(type == "string")' response.json >&2 ||
+                echo "Status worker returned HTTP ${status} without a JSON error." >&2
               failed=1
             fi
           done

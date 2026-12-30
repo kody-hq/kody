@@ -964,6 +964,16 @@ test.each(['secret', 'oauth'])(
 			expect(first.consent.executorNeeds[0]?.recommendedCredentialId).toBe(
 				kind === 'oauth' ? null : a,
 			)
+			const personId = testStableUserIdFromEmail(ownerEmail)
+			await env.APP_DB.prepare(
+				"INSERT OR REPLACE INTO credential_provider_defaults(org_id,person_id,provider,credential_id) VALUES (?,?,'calendar',?)",
+			)
+				.bind(personId, personId, a)
+				.run()
+			const suggested = await loadExecutorConsent(slug)
+			expect(suggested.consent.executorNeeds[0]?.recommendedCredentialId).toBe(
+				a,
+			)
 			const form = new URLSearchParams()
 			for (const [name, value] of Object.entries(first.consent.hiddenFields))
 				form.append(name, value)
@@ -1018,6 +1028,11 @@ test.each(['secret', 'oauth'])(
 			expect(need?.credentials.map(({ id }) => id)).toEqual([a, b])
 			expect(need?.recommendedCredentialId).toBe(b)
 		} finally {
+			await env.APP_DB.prepare(
+				"DELETE FROM credential_provider_defaults WHERE provider='calendar' AND person_id=?",
+			)
+				.bind(testStableUserIdFromEmail(ownerEmail))
+				.run()
 			calendarKind.mockReset()
 			usableCredentials.mockResolvedValue([])
 		}

@@ -200,23 +200,30 @@ test('the mapping editor pre-selects a sole option or an exact name match', () =
 			null,
 		),
 	).toEqual({ mode: 'pick', ids: ['cred-openai'] })
-	// Auto-ready stays inherit so saving is not required.
-	expect(
-		draftForMappingEditor(
-			need({
-				effective: {
-					source: 'auto',
-					status: 'ready',
-					credentials: [orgRef],
-					candidates: [],
-					createUrl: null,
-				},
-				options: [orgRef],
-			}),
-			{ type: 'default', layer: 'org' },
-			null,
-		),
-	).toEqual({ mode: 'inherit' })
+	for (const source of [
+		'auto',
+		'previous',
+		'providerDefault',
+		'packageKey',
+	] as const) {
+		// Auto-ready stays inherit so saving is not required.
+		expect(
+			draftForMappingEditor(
+				need({
+					effective: {
+						source,
+						status: 'ready',
+						credentials: [orgRef],
+						candidates: [],
+						createUrl: null,
+					},
+					options: [orgRef],
+				}),
+				{ type: 'default', layer: 'org' },
+				null,
+			),
+		).toEqual({ mode: 'inherit' })
+	}
 	expect(packageBoundKeysPickerNote).toContain('other packages are hidden')
 })
 
