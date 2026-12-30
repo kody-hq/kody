@@ -1,5 +1,6 @@
 import { buildPackageAppAuthSlug } from '@kody-internal/shared/public-urls.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestBilling } from '@kody-internal/shared/request-context.ts'
@@ -290,12 +291,16 @@ export class PackageAppBridgeCore {
 		const email = visit?.owner.email ?? this.ctx.props.email
 		const displayName = visit?.owner.displayName ?? this.ctx.props.displayName
 		const orgSlug = visit?.owner.orgSlug ?? this.ctx.props.orgSlug
+		const personalOrgId = visitor
+			? await loadPersonalOrgIdForPerson(this.env.APP_DB, visitor.userId)
+			: null
 		const callerContext = createMcpCallerContext({
 			baseUrl: this.ctx.props.baseUrl,
 			executionOrigin: 'background',
 			user: visitor
 				? {
 						userId: visitor.userId,
+						...(personalOrgId ? { personalOrgId } : {}),
 						email,
 						username: visitor.username,
 						displayName,
