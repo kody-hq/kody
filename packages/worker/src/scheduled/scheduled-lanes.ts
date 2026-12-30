@@ -1,4 +1,7 @@
-import { reviewUnusedJobs } from '#worker/jobs/unused-jobs.ts'
+import {
+	observeUnusedJobs,
+	reviewUnusedJobs,
+} from '#worker/jobs/unused-jobs.ts'
 import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
@@ -240,13 +243,27 @@ export async function runScheduledLane(input: {
 			// The lane lease keeps other sweeps from replacing the D1 totals
 			// before settlement reads them alongside this sample's budget split.
 			// Keep member identities out of the lane result.
-			const { budgetUnitsByOrg, debitUsage, ...result } =
-				await aggregateUsageRollups(input.env, input.scheduledAt)
+			let aggregated: Awaited<ReturnType<typeof aggregateUsageRollups>>
+			let aggregationError: unknown
 			try {
-				await recordMonthlySafetyCapCrossings({
-					db: input.env.APP_DB,
-					now: input.scheduledAt,
-				})
+				aggregated = await aggregateUsageRollups(input.env, input.scheduledAt)
+			} catch (error) {
+				// Keep going so idle-job review still observes Free packages, then
+				// rethrow so this lane still reports the rollup failure.
+				console.warn('usage-aggregation-failed', error)
+				Sentry.captureException(error)
+				aggregationError = error
+				aggregated = { skipped: true, reason: 'aggregation_failed' }
+			}
+			const { budgetUnitsByOrg, debitUsage, ...result } = aggregated
+			try {
+				// A failed rollup can leave mixed rows, and crossing records are permanent.
+				if (!aggregationError) {
+					await recordMonthlySafetyCapCrossings({
+						db: input.env.APP_DB,
+						now: input.scheduledAt,
+					})
+				}
 			} catch (error) {
 				console.warn('monthly-safety-cap-crossings-failed', error)
 				Sentry.captureException(error)
@@ -257,9 +274,11 @@ export async function runScheduledLane(input: {
 				console.warn('credit-attribution-aggregation-failed', error)
 				Sentry.captureException(error)
 			}
+			let connectionUsageFailed = false
 			try {
 				await aggregateConnectionUsageDaily(input.env, input.scheduledAt)
 			} catch (error) {
+				connectionUsageFailed = true
 				console.warn('connection-usage-aggregation-failed', error)
 			}
 			let fleetPackageErrorRate:
@@ -366,11 +385,15 @@ export async function runScheduledLane(input: {
 				customerUsage = { creditDebits, userWarnings }
 			}
 			try {
-				await reviewUnusedJobs(input.env)
+				// A failed connection rollup can hide recent api-token use, so only
+				// record that the package was seen. Do not warn or pause from it.
+				if (connectionUsageFailed) await observeUnusedJobs(input.env)
+				else await reviewUnusedJobs(input.env)
 			} catch (error) {
 				console.warn('unused-jobs-review-failed', error)
 				Sentry.captureException(error)
 			}
+			if (aggregationError) throw aggregationError
 			return {
 				...result,
 				fleetPackageErrorRate,
@@ -585,6 +608,15 @@ export async function runScheduledLaneWithFailureIsolation(input: {
 					lane,
 					scheduledTime: scheduledAt.toISOString(),
 				})
+				if (lane === 'usage_aggregation') {
+					try {
+						// The lease holder may not have rolled up connection usage yet.
+						await observeUnusedJobs(input.env)
+					} catch (error) {
+						console.warn('unused-jobs-review-failed', error)
+						Sentry.captureException(error)
+					}
+				}
 				return 'completed'
 			}
 			leaseHolder = holder
