@@ -53,6 +53,23 @@ function schemaFingerprint() {
 	return hash.digest('hex')
 }
 
+// Bridge unchanged application secrets across a ledger key rotation.
+export function releaseFingerprints(
+	inputs: string,
+	signingKey: string,
+	previousKey?: string,
+) {
+	const fingerprint = (key: string) =>
+		createHmac('sha256', key).update(inputs).digest('hex')
+	return {
+		secrets: fingerprint(signingKey),
+		previousKeySecrets:
+			previousKey && previousKey !== signingKey
+				? fingerprint(previousKey)
+				: undefined,
+	}
+}
+
 async function record() {
 	const phase = process.argv[2]
 	const account = required('CLOUDFLARE_ACCOUNT_ID')
@@ -81,7 +98,7 @@ async function record() {
 		console.log('pair=' + oldFront + ':' + currentRuntime)
 		return
 	}
-	const signingKey = required('DR_LEDGER_KEY')
+	const signingKey = process.env.DR_LEDGER_KEY_NEXT || required('DR_LEDGER_KEY')
 	const commit = required('DEPLOY_COMMIT_SHA')
 	let release: Release | undefined
 	if (phase === 'record') {
@@ -108,15 +125,16 @@ async function record() {
 		].map((name) => readProductionState('secrets-' + name).parent)
 		if (states.slice(0, 3).some((value) => !value))
 			throw new Error('Missing production secret sync state.')
-		const secrets = createHmac('sha256', signingKey)
-			.update(JSON.stringify([states, packageAppServingSecrets(process.env)]))
-			.digest('hex')
 		release = {
 			commit,
 			versions,
 			migrations: await api.migrations(),
 			schema: schemaFingerprint(),
-			secrets,
+			...releaseFingerprints(
+				JSON.stringify([states, packageAppServingSecrets(process.env)]),
+				signingKey,
+				process.env.DR_LEDGER_KEY,
+			),
 			verifiedPreviousFront:
 				verifiedRuntime === versions[runtime] ? verifiedFront : undefined,
 		}

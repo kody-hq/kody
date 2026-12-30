@@ -495,6 +495,7 @@ jobs:
           DR_BACKUP_ACCOUNT_ID: ${{ secrets.DR_BACKUP_ACCOUNT_ID }}
           DR_LEDGER_WRITE_TOKEN: ${{ secrets.DR_LEDGER_WRITE_TOKEN }}
           DR_LEDGER_KEY: ${{ secrets.DR_LEDGER_KEY }}
+          DR_LEDGER_KEY_NEXT: ${{ secrets.DR_LEDGER_KEY_NEXT }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: node tools/ci/dr-worker-release.ts begin
 
@@ -1316,6 +1317,7 @@ jobs:
           DR_BACKUP_ACCOUNT_ID: ${{ secrets.DR_BACKUP_ACCOUNT_ID }}
           DR_LEDGER_WRITE_TOKEN: ${{ secrets.DR_LEDGER_WRITE_TOKEN }}
           DR_LEDGER_KEY: ${{ secrets.DR_LEDGER_KEY }}
+          DR_LEDGER_KEY_NEXT: ${{ secrets.DR_LEDGER_KEY_NEXT }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           RELEASE_VERSIONS: ${{ steps.deploy.outputs.versions }}
           DR_PAIR: ${{ steps.dr_pair.outputs.pair }}
@@ -1430,6 +1432,7 @@ jobs:
             "DR_BACKUP_ACCOUNT_ID": ${{ toJSON(secrets.DR_BACKUP_ACCOUNT_ID) }},
             "DR_LEDGER_WRITE_TOKEN": ${{ toJSON(secrets.DR_LEDGER_WRITE_TOKEN)
             }}, "DR_LEDGER_KEY": ${{ toJSON(secrets.DR_LEDGER_KEY) }},
+            "DR_LEDGER_KEY_NEXT": ${{ toJSON(secrets.DR_LEDGER_KEY_NEXT) }},
             "CAPABILITY_REINDEX_SECRET": ${{
             toJSON(secrets.CAPABILITY_REINDEX_SECRET) }},
             "CLOUDFLARE_API_TOKEN": ${{ toJSON(secrets.CLOUDFLARE_API_TOKEN) }},
