@@ -7,8 +7,8 @@
  * months’ rows from Analytics Engine via the SQL API and upserts them with
  * absolute values — an idempotent recompute, not an increment — so the hourly
  * cron can run any number of times without drift. The recompute is
- * authoritative only after checking both samples against stored usage: rows whose (user, metric) pair is
- * absent from the Analytics Engine result are deleted, so stragglers from
+ * authoritative only after checking both samples against stored usage.
+ * Missing current-month pairs are deleted, so stragglers from
  * direct local-development or recovery D1 upserts cannot linger.
  * Retention covers both months but sampling can still omit or inflate usage.
  *
@@ -342,6 +342,7 @@ export function buildMonthToDateAggregateQuery(
 SELECT
 	blob1 AS user_id,
 	${usageRollupMetricSql} AS metric,${subjects}
+	max(_sample_interval) AS max_interval,
 	sum(if(blob2 = 'dynamic_worker_cpu', double2,
 		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0)
 	)) AS observed_units,
@@ -376,6 +377,7 @@ FORMAT JSON
 }
 
 type AnalyticsEngineSqlRow = {
+	max_interval?: number | string
 	observed_units?: number | string
 	platform_writes?: number | string
 	budget_day?: number | string
@@ -738,6 +740,10 @@ export async function aggregateUsageRollups(
 		const key = `${rowMonth}\n${rollupPairKey(row)}`
 		const existing = mergedRows.get(key)
 		const merged = {
+			max_interval: Math.max(
+				finiteValue(existing?.max_interval),
+				finiteValue(row.max_interval),
+			),
 			observed_units:
 				finiteValue(existing?.observed_units) + finiteValue(row.observed_units),
 			user_id: row.user_id,
@@ -809,10 +815,7 @@ export async function aggregateUsageRollups(
 			durable_object_rows_read: 0,
 			customer_code_cpu_ms: 0,
 		}
-		usage[meter] = Math.max(
-			0,
-			Math.min(creditUnits(row), toCount(row.observed_units)),
-		)
+		usage[meter] = Math.max(0, creditUnits(row))
 		debitUsage.set(key, usage)
 	}
 	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
@@ -947,15 +950,20 @@ async function checkSample(
 			summary.totalUnits >= summary.previousTotalUnits * 3
 		)
 			return skip('total-spike')
-		// A weighted estimate alone cannot establish new billable usage.
-		if (
-			meterRows.some(
-				(row) =>
-					creditUnits(row) >= growthFloors[metric] &&
-					creditUnits(row) > toCount(row.observed_units),
-			)
+		// Normal sampling weights historical events too. Compare the increase
+		// against the unweighted units, never the entire weighted balance.
+		const previous = new Map(
+			stored
+				.filter((row) => row.metric === metric)
+				.map((row) => [row.user_id, creditUnits(row)]),
 		)
-			return skip('unsupported-growth')
+		for (const row of meterRows) {
+			if (toCount(row.max_interval) >= 1000) return skip('coarse-sample')
+			const units = creditUnits(row)
+			const growth = units - (previous.get(row.user_id) ?? 0)
+			if (units >= growthFloors[metric] && growth > toCount(row.observed_units))
+				return skip('unsupported-growth')
+		}
 	}
 	return { skipped: false as const, creditRollups, stalePairs }
 }

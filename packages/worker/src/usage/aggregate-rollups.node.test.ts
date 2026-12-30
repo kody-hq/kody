@@ -1096,3 +1096,34 @@ test.each([
 	expect(batches).toEqual([])
 	expect(deletes).toEqual([])
 })
+
+test('normal sampling of historical events permits supported growth but coarse sampling blocks both months', async () => {
+	const metric = 'dynamic_worker_day'
+	const stored = {
+		...aeRow('team', metric, { event_count: 2100 }),
+		month: '2026-07',
+	}
+	const { db, batches } = createFakeDb({ existingRollups: [stored] })
+	const sample = {
+		...aeRow('team', metric, { event_count: 2101 }),
+		observed_units: 1500,
+		max_interval: 4,
+	}
+	using _fetch = fetchReplying(
+		dataReply(sample),
+		dataReply({ ...sample, max_interval: 1000 }),
+		dataReply(sample),
+		empty,
+	)
+	await expectSkip(() => aggregate(db), 'coarse-sample')
+	expect(batches).toEqual([])
+	const accepted = await aggregate(db)
+	if (accepted.skipped) throw Error('expected normal growth')
+	expect([...accepted.debitUsage.values()]).toEqual([
+		{
+			unique_worker_days: 2101,
+			durable_object_rows_read: 0,
+			customer_code_cpu_ms: 0,
+		},
+	])
+})
