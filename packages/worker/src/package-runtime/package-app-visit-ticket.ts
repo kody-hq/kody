@@ -439,6 +439,24 @@ async function beginPackageAppVisit(
 	})
 }
 
+/** A visit row whose insert began before its ticket could be signed. */
+export type StartedPackageAppVisit = {
+	nonce: string
+	stored: Promise<void>
+}
+
+/**
+ * Start storing a visit while the claims for its ticket are still loading.
+ * The row grants nothing until a ticket signs its nonce. The caller must end
+ * the visit if no ticket is minted for it.
+ */
+export function startPackageAppVisit(db: D1Database): StartedPackageAppVisit {
+	const nonce = crypto.randomUUID()
+	const stored = beginPackageAppVisit(db, nonce, Date.now())
+	stored.catch(() => {}) // Minting the ticket reports a failed insert.
+	return { nonce, stored }
+}
+
 const visitDatabaseNow = "unixepoch('subsec') * 1000"
 
 function deleteExpiredPackageAppVisits(db: D1Database) {
@@ -628,10 +646,11 @@ export async function mintPackageAppVisitTicket(input: {
 	billing?: RequestBilling | null
 	nonce?: string
 	now?: number
+	startedVisit?: StartedPackageAppVisit | null
 }): Promise<{ ticket: string; nonce: string; exp: number }> {
 	assertTicketBinding(input.credentialClientBinding)
 	const now = input.now ?? Date.now()
-	const nonce = input.nonce ?? crypto.randomUUID()
+	const nonce = input.startedVisit?.nonce ?? input.nonce ?? crypto.randomUUID()
 	const exp = now + packageAppVisitTicketTtlMs
 	const ticket = await signTicket({
 		env: input.env,
@@ -676,7 +695,8 @@ export async function mintPackageAppVisitTicket(input: {
 			...(input.billing ? { bo: input.billing.orgId } : {}),
 		},
 	})
-	await beginPackageAppVisit(input.env.APP_DB, nonce, now)
+	await (input.startedVisit?.stored ??
+		beginPackageAppVisit(input.env.APP_DB, nonce, now))
 	return { ticket, nonce, exp }
 }
 
@@ -1016,6 +1036,8 @@ export async function createPackageAppRequestVisit(input: {
 	executorVisitor?: RuntimePackageAppVisitor | null
 	requireAnonymousTicket?: boolean
 	deferAnonymousTicket?: boolean
+	/** Only for an acting visitor: the row this visit's ticket will name. */
+	startedVisit?: StartedPackageAppVisit | null
 	now?: number
 }): Promise<PackageAppRequestVisit> {
 	if (
@@ -1093,6 +1115,7 @@ export async function createPackageAppRequestVisit(input: {
 		credential: input.request.credential,
 		billing,
 		now: input.now,
+		startedVisit: input.startedVisit,
 	})
 	const claims: PackageAppVisitClaims = {
 		visitor: input.visitor,

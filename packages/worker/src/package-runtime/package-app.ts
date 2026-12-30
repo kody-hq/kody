@@ -159,6 +159,7 @@ import {
 	endPackageAppVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
+	startPackageAppVisit,
 	type PackageAppRequestVisit,
 	type PackageAppVisitAudience,
 } from './package-app-visit-ticket.ts'
@@ -1713,7 +1714,8 @@ function visitHostOf(hostedUrl: string, baseUrl: string) {
 
 type PackageAppWorkerPublicInput = {
 	publicContext: Awaited<ReturnType<typeof buildPackageAppPublicContext>>
-	visitorGrant: Awaited<ReturnType<typeof findLivePackageAppOauthGrant>>
+	/** Never rejects: a failed lookup is a visit without a grant. */
+	visitorGrant: ReturnType<typeof findLivePackageAppOauthGrant>
 }
 
 export async function resolvePackageAppWorkerPublicInput(
@@ -1730,7 +1732,7 @@ export async function resolvePackageAppWorkerPublicInput(
 	)
 	const visitorGrant =
 		!input.preview && visitor && orgSlug
-			? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
+			? pushServerTiming(input.serverTiming, 'visitorGrant', () =>
 					findLivePackageAppOauthGrant({
 						db: input.env.APP_DB,
 						personId: visitor.userId,
@@ -1744,7 +1746,7 @@ export async function resolvePackageAppWorkerPublicInput(
 						return null
 					}),
 				)
-			: null
+			: Promise.resolve(null)
 	return { publicContext, visitorGrant }
 }
 
@@ -1847,6 +1849,8 @@ export async function buildPackageAppWorker(input: {
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
 		const { publicContext, visitorGrant } = await (input.publicInput?.() ??
 			resolvePackageAppWorkerPublicInput(input))
+		// Realtime caches this lookup across events, so finish it in this one.
+		if (input.deferVisit) await visitorGrant
 		const { orgSlug, visitor } = packageAppVisitorOf(
 			input.runtime.callerContext,
 			input.runtime.servingUsername,
@@ -1868,18 +1872,24 @@ export async function buildPackageAppWorker(input: {
 			Boolean(input.preview) ||
 			input.runtime.needsAnonymousCredentialVisit === true ||
 			(input.runtime.openedCredentialClientCount ?? 0) > 0
-		const createVisit = () => {
-			if (visitorGrant) {
+		// The insert needs nothing from the grant read, so they run together.
+		const startedVisit =
+			!input.deferVisit && !input.preview && visitVisitor
+				? startPackageAppVisit(input.env.APP_DB)
+				: null
+		const createVisit = async () => {
+			const grant = await visitorGrant
+			if (grant) {
 				waitUntil(
 					notePackageAppOauthGrantUse({
 						db: input.env.APP_DB,
-						grant: visitorGrant,
+						grant,
 					}).catch((error: unknown) => {
 						console.warn('package-app-grant-last-used-failed', error)
 					}),
 				)
 			}
-			return pushServerTiming(input.serverTiming, 'appLoaderVisit', () =>
+			return await pushServerTiming(input.serverTiming, 'appLoaderVisit', () =>
 				createPackageAppRequestVisit({
 					env: input.env,
 					visitor: visitVisitor,
@@ -1895,9 +1905,8 @@ export async function buildPackageAppWorker(input: {
 						input.preview && !input.preview.target
 							? null
 							: (input.runtime.callerContext.request ?? null),
-					grantId:
-						visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
-					scopes: visitorGrant?.scopes ??
+					grantId: grant?.id ?? input.runtime.executorVisit?.grantId ?? null,
+					scopes: grant?.scopes ??
 						input.runtime.executorVisit?.scopes ?? ['profile'],
 					executorVisitor: input.preview
 						? null
@@ -1905,6 +1914,7 @@ export async function buildPackageAppWorker(input: {
 					requireAnonymousTicket,
 					deferAnonymousTicket:
 						!input.preview && input.runtime.deferAnonymousTicket,
+					startedVisit,
 				}),
 			)
 		}
@@ -1923,11 +1933,18 @@ export async function buildPackageAppWorker(input: {
 				return await Promise.all([build, visitPending])
 			} catch (error) {
 				waitUntil(
-					visitPending.then(
-						(visit) => endPackageAppVisit(input.env.APP_DB, visit.nonce, visit),
-						// A failed mint has no nonce to clean up; Promise.all reports it.
-						() => {},
-					),
+					startedVisit
+						? startedVisit.stored.then(
+								() => endPackageAppVisit(input.env.APP_DB, startedVisit.nonce),
+								// A failed insert left no row; Promise.all reports it.
+								() => {},
+							)
+						: visitPending.then(
+								(visit) =>
+									endPackageAppVisit(input.env.APP_DB, visit.nonce, visit),
+								// A failed mint has no nonce to clean up; Promise.all reports it.
+								() => {},
+							),
 				)
 				throw error
 			}
