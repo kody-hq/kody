@@ -257,10 +257,13 @@ export async function runScheduledLane(input: {
 			}
 			const { budgetUnitsByOrg, debitUsage, ...result } = aggregated
 			try {
-				await recordMonthlySafetyCapCrossings({
-					db: input.env.APP_DB,
-					now: input.scheduledAt,
-				})
+				// A failed rollup can leave mixed rows, and crossing records are permanent.
+				if (!aggregationError) {
+					await recordMonthlySafetyCapCrossings({
+						db: input.env.APP_DB,
+						now: input.scheduledAt,
+					})
+				}
 			} catch (error) {
 				console.warn('monthly-safety-cap-crossings-failed', error)
 				Sentry.captureException(error)
