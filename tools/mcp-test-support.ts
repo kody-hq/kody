@@ -240,6 +240,13 @@ async function startHarnessWithCloudflareMock(localApi = false) {
 			async ensureUser(user: TestUser) {
 				await seedMcpTestUser(env.APP_DB, user)
 			},
+			async servingAssetDigest(packageId: string) {
+				return env.APP_DB.prepare(
+					"SELECT assets_manifest_digest FROM entity_sources WHERE entity_id=? AND entity_kind='package' AND deleted_at IS NULL",
+				)
+					.bind(packageId)
+					.first<string>('assets_manifest_digest')
+			},
 			async makeAppPublic(packageId: string) {
 				await env.APP_DB.prepare(`INSERT INTO feature_flag_user_overrides (flag_key,user_id,enabled,updated_by,updated_at)
 					SELECT 'build-providers',id,0,id,CURRENT_TIMESTAMP FROM users WHERE stable_user_id=(SELECT user_id FROM saved_packages WHERE id=? AND deleted_at IS NULL) AND deleted_at IS NULL

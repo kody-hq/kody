@@ -1166,7 +1166,9 @@ test.each([
 				externalPublish: {
 					allowForce: !reconciledPush,
 					destructiveOverwriteConfirmed: !reconciledPush,
-					...(reconciledPush ? { reconciledPush: true } : {}),
+					...(reconciledPush
+						? { reconciledPush: true }
+						: { assetsDigest: 'b'.repeat(64), assetsBuildId: 'sealed-ticket' }),
 				},
 			},
 		})
@@ -1204,7 +1206,14 @@ test.each([
 					destructiveOverwriteConfirmed: !reconciledPush,
 					...(reconciledPush
 						? { reconciledPush: true, assetsDigest: undefined }
-						: {}),
+						: {
+								assetsDigest: 'b'.repeat(64),
+								publisherAssets: {
+									kind: 'cli',
+									digest: 'b'.repeat(64),
+									buildId: 'sealed-ticket',
+								},
+							}),
 					rebuildPackageArtifacts: false,
 				}),
 			)

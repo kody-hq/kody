@@ -2139,8 +2139,17 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// Durable params carry the ticket id. Recheck it on re-entry instead
 			// of accepting an origin or a verification bit from workflow params.
 			let publisherAssets: PublisherAssets | undefined
-			let assetsDigest = args.assets_manifest_digest
-			if (args.assets_build_id) {
+			// Approval is bound to the package, commit and internal session.
+			// Its server-side record can outlive the sealed CLI ticket.
+			const paused = credentialApproval?.overwrite
+			let assetsDigest = paused?.assetsDigest ?? args.assets_manifest_digest
+			if (paused?.assetsBuildId && paused.assetsDigest) {
+				publisherAssets = {
+					kind: 'cli',
+					buildId: paused.assetsBuildId,
+					digest: paused.assetsDigest,
+				}
+			} else if (args.assets_build_id) {
 				const sealed = await ctx.env.APP_DB.prepare(
 					"SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND source_id=? AND org_id=? AND origin='cli' AND status='uploading' AND assets_sealed=1 AND expires_at>?",
 				)
