@@ -1,12 +1,12 @@
 {
-	"commit": "8f8ef13273e311e5ee7bcadbc37bb6b1abcb95b2",
-	"tree": "17669a410ed489e4712b29bbfebe01fc1d0a59a9",
-	"recordedAt": "2026-12-30T02:15:16.424Z",
-	"runId": "52660150485",
+	"commit": "98e1db9418c5679bfa3418b5f62a4e09e3db1b88",
+	"tree": "e604062c686510c46af88bfbd1176da7b1e45a0c",
+	"recordedAt": "2026-12-30T02:39:30.083Z",
+	"runId": "52663671334",
 	"versions": {
-		"platform": "02f9bfd6-ffb9-4760-a552-5c304abde7fe",
-		"runtime": "c9cea7b9-6c00-4ef4-9f2f-7402b583c40a",
-		"origin": "dd715f72-3d51-4acf-91cf-e79d5ed53790"
+		"platform": "90a15b5d-4ec6-46fd-9dc6-e66f4b839f71",
+		"runtime": "df741750-2f86-4030-a500-bcfb3dbdebcf",
+		"origin": "0ee4b73b-f0aa-47dc-8a7b-dcfd0e2eae52"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "77d57a4b878f31d9c60a08489c1d576df7a418e5:0575-usage-credit-payments.sql",
