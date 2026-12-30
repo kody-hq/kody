@@ -3,6 +3,9 @@ import { prPlatformLanes } from './validate-paths.ts'
 
 test.each([
 	['docs/contributing/rollback.md', false, false],
+	['tools/ci/test-changes.ts', false, true],
+	['.github/workflows/validate.yml', false, true],
+	['.github/actions/host-commands/action.yml', true, true],
 	['docs/guides/workflows.md', false, true],
 	['packages/worker/app/routes/index.tsx', false, true],
 	['packages/cli/test/install.test.ts', true, true],

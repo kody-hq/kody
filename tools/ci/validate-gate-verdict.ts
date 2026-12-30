@@ -1,8 +1,8 @@
 /**
  * ✅ Validate gate verdict from `toJSON(needs)`.
  *
- * Require a positive result for every check, including the CLI job's
- * conditional runtime step and both Workers shards. Only a budget timeout
+ * Require all jobs in the selected path. Nightly Validate also requires
+ * the CLI runtime step and both Workers shards. Only a budget timeout
  * can defer a shard to a fresh runner. Only an unassigned macOS job can
  * defer to the other runner pool.
  *
@@ -27,7 +27,16 @@ export const deployRehearsalForkPrDetail =
 	'skipped on fork PR (rehearsal secrets are restricted to same-repo PRs)'
 const deployRehearsalBlockedByStaticDetail = 'skipped (static did not succeed)'
 const workersShards = [1, 2]
-const unaffected = 'not affected by PR paths'
+const unaffected = 'not affected by changed paths'
+const signedChecks = 'covered by signed local Ship checks'
+const nightlyOnly = [
+	'node',
+	'workers',
+	'workers_retry',
+	'e2e',
+	'ui_verify',
+	'cli',
+]
 
 function plain(job: string, need: Need | undefined): JobVerdict {
 	const result = need?.result ?? 'missing'
@@ -155,6 +164,56 @@ function deployRehearsal(
 	return plain(job, need)
 }
 
+// A builder supplies evidence only. GitHub must still produce the release for
+// that exact tree, check it against the base, and rule out a deploy rehearsal.
+function builderJobs(
+	needs: Needs,
+	tree: string,
+	ordinaryPr: boolean,
+): Array<JobVerdict> {
+	const outputs = needs.static?.outputs
+	const matches =
+		ordinaryPr &&
+		needs.tested_tree?.outputs?.skip === 'false' &&
+		/^[a-f0-9]{40}$/.test(tree) &&
+		outputs?.release_tree === tree &&
+		outputs.skew_checked_base === 'true' &&
+		outputs.deploy_rehearsal_required === 'false'
+	const jobs: Array<JobVerdict> = [
+		plain('tested_tree', needs.tested_tree),
+		plain('static', needs.static),
+		{
+			job: 'local_validation',
+			verdict: matches ? 'pass' : 'fail',
+			detail: matches
+				? signedChecks
+				: 'expected a same-repo PR, matching release tree, checked base and no rehearsal',
+		},
+	]
+	const skipped = [
+		'checks',
+		...nightlyOnly,
+		'cli_windows',
+		'host_commands_macos',
+		'host_commands_macos_fallback',
+		'deploy_rehearsal',
+	]
+	for (const job of skipped) {
+		const result = needs[job]?.result
+		if (result !== 'skipped')
+			jobs.push({
+				job,
+				verdict: 'fail',
+				detail: 'expected skipped, got ' + (result ?? 'missing'),
+			})
+	}
+	for (const job of Object.keys(needs)) {
+		if (job !== 'tested_tree' && job !== 'static' && !skipped.includes(job))
+			jobs.push(plain(job, needs[job]))
+	}
+	return jobs
+}
+
 export function classifyValidateNeeds(
 	needs: Needs,
 	options: {
@@ -165,8 +224,20 @@ export function classifyValidateNeeds(
 	} = {},
 ) {
 	const pr = options.event === 'pull_request'
+	const builderTree = needs.tested_tree?.outputs?.builder_tree
+	if (builderTree) {
+		const jobs = builderJobs(
+			needs,
+			builderTree,
+			pr && !options.nightly && options.isForkPr === false,
+		)
+		return verdictFor(jobs)
+	}
+	const targeted = needs.checks?.outputs?.targeted_tree
 	const paths =
-		pr && needs.tested_tree?.result === 'success'
+		!options.nightly &&
+		(pr || targeted) &&
+		needs.tested_tree?.result === 'success'
 			? needs.tested_tree.outputs
 			: undefined
 	const skipNative = paths?.native === 'false' ? unaffected : undefined
@@ -187,16 +258,10 @@ export function classifyValidateNeeds(
 		optional(
 			'tested_tree',
 			needs.tested_tree,
-			noLookup ? 'full suite' : undefined,
+			noLookup ? 'no tree lookup for this event' : undefined,
 		),
-		...['static', 'checks', 'node', 'e2e', 'ui_verify', 'cli', 'workers'].map(
-			(job) => plain(job, needs[job]),
-		),
-		optional(
-			'dev_runtime',
-			{ result: needs.cli?.outputs?.dev_runtime ?? 'missing' },
-			paths?.dev_runtime === 'false' ? unaffected : undefined,
-		),
+		plain('static', needs.static),
+		plain('checks', needs.checks),
 		optional('cli_windows', needs.cli_windows, skipNative),
 		macSkipped
 			? optional(
@@ -205,19 +270,63 @@ export function classifyValidateNeeds(
 					main ? macosOnMainDetail : skipNative,
 				)
 			: classifyMacosNeeds(needs),
-		...workersShards.map((shard) => workersShard(needs, shard)),
 		deployRehearsal(needs, options),
 	]
-	if (retry || needs.workers_retry?.result !== 'skipped')
-		jobs.push(plain('workers_retry', needs.workers_retry))
+	if (targeted) {
+		const matches =
+			!options.nightly &&
+			['pull_request', 'push', 'merge_group', 'workflow_dispatch'].includes(
+				options.event ?? '',
+			) &&
+			/^[0-9a-f]{40}$/.test(targeted) &&
+			needs.static?.outputs?.release_tree === targeted
+		jobs.push({
+			job: 'targeted_tests',
+			verdict: matches ? 'pass' : 'fail',
+			detail: matches
+				? 'tested the release tree'
+				: 'missing or mismatched release tree or unexpected targeted run',
+		})
+		for (const job of nightlyOnly) {
+			const result = needs[job]?.result
+			if (result !== 'skipped')
+				jobs.push({
+					job,
+					verdict: 'fail',
+					detail: 'expected skipped, got ' + (result ?? 'missing'),
+				})
+		}
+	} else {
+		jobs.push(
+			...['node', 'e2e', 'ui_verify', 'cli', 'workers'].map((job) =>
+				plain(job, needs[job]),
+			),
+			optional(
+				'dev_runtime',
+				{ result: needs.cli?.outputs?.dev_runtime ?? 'missing' },
+				paths?.dev_runtime === 'false' ? unaffected : undefined,
+			),
+			...workersShards.map((shard) => workersShard(needs, shard)),
+		)
+		if (retry || needs.workers_retry?.result !== 'skipped')
+			jobs.push(plain('workers_retry', needs.workers_retry))
+	}
 	// A new workflow dependency is required by default, even before it
 	// gets a special case here.
 	for (const job of Object.keys(needs)) {
-		if (job === 'workers_retry' || job === 'host_commands_macos_fallback')
+		if (
+			(targeted && nightlyOnly.includes(job)) ||
+			job === 'workers_retry' ||
+			job === 'host_commands_macos_fallback'
+		)
 			continue
 		if (!jobs.some((entry) => entry.job === job))
 			jobs.push(plain(job, needs[job]))
 	}
+	return verdictFor(jobs)
+}
+
+function verdictFor(jobs: Array<JobVerdict>) {
 	const verdict: Verdict = jobs.some((job) => job.verdict === 'fail')
 		? 'fail'
 		: jobs.some((job) => job.verdict === 'infra')
@@ -238,6 +347,7 @@ export function renderVerdict(
 				`::error title=CI infrastructure, not a code failure: ${job.job}::${job.detail}. No code ran; re-run the job once a runner is available.`,
 			]
 		}
+		if (job.detail === signedChecks || job.job === 'targeted_tests') return []
 		if (job.detail === macosOnMainDetail) {
 			return [`::notice title=Not gating deploy: ${job.job}::${job.detail}`]
 		}
@@ -248,7 +358,7 @@ export function renderVerdict(
 			job.detail === deployRehearsalNotRequiredDetail ||
 			job.detail === deployRehearsalBlockedByStaticDetail ||
 			job.detail === unaffected ||
-			job.detail === 'full suite'
+			job.detail === 'no tree lookup for this event'
 		) {
 			return []
 		}

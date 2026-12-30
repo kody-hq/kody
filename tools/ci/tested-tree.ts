@@ -11,7 +11,7 @@ import { isExecutedDirectly } from '../node-runtime.ts'
  * checks for a matching PR stamp first, then falls back to a passing
  * `merge_group` stamp (for merges that passed through the queue before it is
  * disabled). Any miss or lookup error returns `skip=false` so main runs the
- * full Validate suite.
+ * targeted checks.
  */
 
 export const stampContext = 'kody/tested-tree'
@@ -27,6 +27,7 @@ export type TreeKey = {
 	ciRunner: string
 	rehearsalRunner?: string
 	nodeVersion: string
+	builderKeys?: string
 }
 
 export function treeStampDescription(key: TreeKey) {
@@ -37,6 +38,7 @@ export function treeStampDescription(key: TreeKey) {
 				runner: key.ciRunner,
 				rehearsal: key.rehearsalRunner ?? key.ciRunner,
 				node: key.nodeVersion,
+				builderKeys: key.builderKeys || undefined,
 			}),
 		)
 		.digest('hex')
@@ -87,6 +89,22 @@ async function gatePassed(
 	)
 }
 
+export async function prStamps(
+	repository: string,
+	head: string,
+	api: <T>(path: string) => Promise<T>,
+) {
+	const statuses = await api<Array<CommitStatus>>(
+		`/repos/${repository}/commits/${head}/statuses?per_page=100`,
+	)
+	return statuses.filter(
+		(status) =>
+			status.context === stampContext &&
+			status.state === 'success' &&
+			status.creator?.login === stampCreator,
+	)
+}
+
 async function findPrStampForPull(input: {
 	repository: string
 	serverUrl: string
@@ -99,15 +117,7 @@ async function findPrStampForPull(input: {
 	if (pr.head.repo?.full_name !== repository) {
 		return { skip: false, reason: `PR #${pr.number} comes from a fork.` }
 	}
-	const statuses = await api<Array<CommitStatus>>(
-		`/repos/${repository}/commits/${pr.head.sha}/statuses?per_page=100`,
-	)
-	const stamps = statuses.filter(
-		(status) =>
-			status.context === stampContext &&
-			status.state === 'success' &&
-			status.creator?.login === stampCreator,
-	)
+	const stamps = await prStamps(repository, pr.head.sha, api)
 	const serverOrigin = new URL(input.serverUrl).origin
 	const runPath = `/${repository}/actions/runs/`
 	for (const stamp of stamps) {
@@ -200,10 +210,13 @@ export async function findQueuePrStamp(input: {
 	description: string
 	tree: string
 	queuePull: number
+	expectedHead?: string
 	api: <T>(path: string) => Promise<T>
 }): Promise<LookupResult> {
 	const { repository, queuePull, api } = input
 	const pr = await api<PullRequest>(`/repos/${repository}/pulls/${queuePull}`)
+	if (input.expectedHead && pr.head.sha !== input.expectedHead)
+		return { skip: false, reason: 'The PR head changed. Check the new head.' }
 	if (pr.base.ref !== 'main')
 		return { skip: false, reason: `PR #${queuePull} does not target main.` }
 	return findPrStampForPull({
@@ -232,6 +245,7 @@ function readTreeKey(base: string): TreeKey {
 		ciRunner: requireEnv('VALIDATE_RUNNER'),
 		rehearsalRunner: process.env.REHEARSAL_RUNNER,
 		nodeVersion: process.version,
+		builderKeys: process.env.SHIP_BUILDER_KEYS,
 	}
 }
 
@@ -366,9 +380,9 @@ async function lookupPr() {
 		)
 		return
 	}
-	console.log(`Running full Validate: ${result.reason}`)
+	console.log(`Running targeted checks: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running full Validate\n\n${result.reason}`)
+	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
 }
 
 async function lookupMain() {
@@ -431,9 +445,9 @@ async function lookupMain() {
 		)
 		return
 	}
-	console.log(`Running full Validate: ${result.reason}`)
+	console.log(`Running targeted checks: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running full Validate\n\n${result.reason}`)
+	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
 }
 
 async function stamp(queue: boolean) {

@@ -120,6 +120,12 @@ function lookupQueuePr(overrides: LookupOverrides = {}) {
 
 test('stamp description keys on trees and CI inputs and fits a commit status', () => {
 	expect(description.length).toBeLessThanOrEqual(140)
+	expect(treeStampDescription({ ...key, builderKeys: '' })).toBe(description)
+	const enabled = treeStampDescription({ ...key, builderKeys: 'first' })
+	expect(enabled).not.toBe(description)
+	expect(treeStampDescription({ ...key, builderKeys: 'second' })).not.toBe(
+		enabled,
+	)
 	expect(treeStampDescription({ ...key, baseTree: 'v'.repeat(40) })).not.toBe(
 		description,
 	)
