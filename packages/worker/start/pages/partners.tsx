@@ -191,14 +191,27 @@ export function PartnersPage({
 					</h1>
 					<p
 						css={{
+							fontFamily: 'var(--font-display)',
+							fontSize: 'clamp(26px,3.1vw,46px)',
+							fontWeight: 800,
+							letterSpacing: '-.025em',
+							lineHeight: 1.1,
+							textWrap: 'balance',
+						}}
+					>
+						Lead AI Transformation for your clients.
+					</p>
+					<p
+						css={{
 							maxWidth: '32em',
 							textWrap: 'balance',
 							fontSize: 'clamp(18px,1.7vw,24px)',
 							lineHeight: 1.4,
 						}}
 					>
-						Start a business or grow your agency by replacing the tools your
-						clients pay for with software built around how they work.
+						Agents can write software. Businesses need someone who understands
+						their work, knows what to build and can help their team put it to
+						use.
 					</p>
 					<SiteLink
 						href="#apply"
@@ -228,16 +241,30 @@ export function PartnersPage({
 						paddingBlock: 'var(--spacing-md)',
 					}}
 				>
-					<h2>Start with one client.</h2>
+					<h2>Build an AI Transformation agency.</h2>
 					<p>
-						Imagine a landscaper who copies quote requests from a website into a
-						spreadsheet, then texts the crew. Move their site from WordPress,
-						Wix or Squarespace to Kody and connect each request to the crew’s
-						schedule.
+						Digital transformation agencies helped businesses move online in the
+						2000s and 2010s. Now you can help those businesses replace the tools
+						they pay for and the manual work that holds them together.
 					</p>
 					<p>
-						Kody gives your agent the tools to build, review and ship those
-						changes. You and your client can each use the agent you prefer.
+						Starting solo? Show a local business something you’ve built for
+						yourself. Already run an agency? Ask a client what still happens by
+						hand after someone fills out a form on the site you built.
+					</p>
+					<div>
+						<h3>Start with one workflow</h3>
+						<p>
+							Say a landscaper copies quote requests into a spreadsheet and
+							texts the crew. Move their site from WordPress, Wix or Squarespace
+							to Kody. Have your agent build one system that collects requests,
+							suggests open times and drafts replies for the owner to approve.
+						</p>
+					</div>
+					<p>
+						Kody gives your agent the tools to build, review and ship changes.
+						Try the new process with the crew. If they can answer more requests
+						in a day, you’ve got a result to show your next client.
 					</p>
 					<div>
 						<h3>Run it for them</h3>
@@ -250,9 +277,9 @@ export function PartnersPage({
 					<div>
 						<h3>Teach their team</h3>
 						<p>
-							Connect their agent, build their first packages and show them how
-							to make changes. Stay on retainer for bigger projects and ongoing
-							support.
+							Connect the agent they prefer, build their first packages and show
+							them how to make changes. Stay on retainer for bigger projects and
+							ongoing support.
 						</p>
 					</div>
 				</section>
@@ -293,9 +320,9 @@ function Application({ siteKey }: { siteKey: string | null }) {
 					<Flight />
 					<h2>You’re a Kody Partner!</h2>
 					<p>
-						Your application is approved. Start by building something you need
-						in your own work. Then show it to a client and ask what they’d like
-						to change.
+						Your application is approved. Ask a client to walk you through a
+						task they repeat every week. Build a first version with your agent,
+						then try it together.
 					</p>
 					<Button href="/docs">Explore the docs</Button>
 				</div>

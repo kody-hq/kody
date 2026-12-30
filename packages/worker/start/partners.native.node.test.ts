@@ -9,6 +9,7 @@ test('visitors can apply as individuals, teams and agencies', async () => {
 		'/partners',
 	)
 	expect(html).toContain('Kody Partner')
+	expect(html).toContain('Lead AI Transformation for your clients.')
 	expect(html).toContain('Run it for them')
 	expect(html).toContain('Teach their team')
 	expect(html).toContain('kody-turnstile')
