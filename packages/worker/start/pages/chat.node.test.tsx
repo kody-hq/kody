@@ -1132,7 +1132,8 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 	const feed = new ThreadFeed(session, 1)
 	const page = pendingPage()
 	read.mockReturnValueOnce(page.promise)
-	const stop = feed.start()
+	const stop = feed.connect()
+	feed.open()
 	const socket = sockets[0]!
 	const first = { ...message(2, 'Older'), threadId: 1, threadPosition: 1 }
 	const second = { ...message(3, 'Latest'), threadId: 1, threadPosition: 2 }
@@ -1241,7 +1242,8 @@ test('an open conversation stays live and opens threads after a deploy, but reje
 	expect(session.read().connection).toBe('live')
 
 	const feed = new ThreadFeed(session, 1)
-	onTestFinished(feed.start())
+	onTestFinished(feed.connect())
+	feed.open()
 	await vi.waitFor(() => expect(feed.read().pending).toBe(false))
 	expect(feed.read()).toMatchObject({ failed: false, messages: [reply] })
 
@@ -1296,7 +1298,8 @@ test('opening a distant approval seeks once, keeps live answers and pages from r
 		)
 		.mockReturnValueOnce(lookup.promise)
 	const feed = new ThreadFeed(session, 1)
-	const stop = feed.start(2)
+	const stop = feed.connect()
+	feed.open(2)
 	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
 	expect(read.mock.lastCall?.[0].data).toEqual({
 		supportsEdits: true,
@@ -1353,31 +1356,27 @@ test('switching alerts cancels a stale lookup and never displays a reply from a 
 		hasMore: true,
 	})
 	const lookup = pendingPage()
-	read
-		.mockResolvedValueOnce(recent)
-		.mockReturnValueOnce(lookup.promise)
-		.mockResolvedValueOnce(recent)
+	read.mockResolvedValueOnce(recent).mockReturnValueOnce(lookup.promise)
 	const feed = new ThreadFeed(session, 1)
-	const close = feed.start(2)
+	const stop = feed.connect()
+	feed.open(2)
 	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-	close()
-	const leave = feed.start(80)
-	await vi.waitFor(() => expect(feed.read().messages).toEqual([latest]))
-	expect(read).toHaveBeenCalledTimes(3)
+	feed.open(80)
+	expect(feed.read().messages).toEqual([latest])
+	expect(read).toHaveBeenCalledTimes(2)
 	lookup.resolve(
 		snapshot({ events: [{ ...message(2, 'Stale'), threadId: 1 }] }),
 	)
 	await lookup.promise
 	expect(feed.read().earlier).toBeUndefined()
-	leave()
 	read.mockResolvedValueOnce(
 		snapshot({
 			events: [{ ...message(3, 'Different discussion'), threadId: 2 }],
 		}),
 	)
-	const stop = feed.start(3)
+	feed.open(3)
 	await vi.waitFor(() => expect(feed.read().failed).toBe(true))
-	expect(read).toHaveBeenCalledTimes(4)
+	expect(read).toHaveBeenCalledTimes(3)
 	expect(read.mock.lastCall?.[0].data).toEqual({
 		supportsEdits: true,
 		orgSlug: 'studio',
@@ -1388,6 +1387,131 @@ test('switching alerts cancels a stale lookup and never displays a reply from a 
 	expect(feed.read().earlier).toBeUndefined()
 	expect(feed.read().messages).toEqual([latest])
 	stop()
+})
+
+test('a newer alert during opening refreshes once and keeps late live replies', async () => {
+	const { session, sockets } = connect(snapshot({ cursor: 80 }))
+	const root = message(1, 'Root')
+	const first = pendingPage()
+	const refresh = pendingPage()
+	const previous = { ...message(80, 'Previous'), threadId: 1 }
+	const latest = { ...message(81, 'New alert'), threadId: 1 }
+	const pages = vi
+		.spyOn(session, 'readThread')
+		.mockReturnValueOnce(first.promise)
+		.mockReturnValueOnce(refresh.promise)
+	const feed = new ThreadFeed(session, 1)
+	onTestFinished(feed.connect())
+	feed.open(80)
+	feed.open(81)
+	const page = snapshot({ threadRoot: root, events: [previous], cursor: 80 })
+	first.resolve(page)
+	await first.promise
+	expect(pages).toHaveBeenCalledTimes(2)
+	expect(feed.read()).toMatchObject({
+		root,
+		messages: [previous],
+		pending: true,
+	})
+	expect(pages).toHaveBeenLastCalledWith(1, undefined)
+	sockets[0]!.sendFrame({ type: 'event', event: latest })
+	const delivered = feed.read()
+	expect(delivered).toMatchObject({
+		pending: false,
+		failed: false,
+		messages: [previous, latest],
+	})
+	refresh.resolve(page)
+	await refresh.promise
+	expect(feed.read()).toBe(delivered)
+	expect(pages).toHaveBeenCalledTimes(2)
+})
+
+test('an alert refresh keeps the whole first page when the HTTP response arrives first', async () => {
+	const { session } = connect(snapshot({ cursor: 51 }))
+	const root = message(1, 'Root')
+	const first = pendingPage()
+	const replies = Array.from({ length: 51 }, (_, index) => ({
+		...message(index + 2, 'Reply ' + (index + 1)),
+		threadId: 1,
+		threadPosition: index + 1,
+	}))
+	const updated = { ...replies[1]!, text: 'Updated reply' }
+	const recent = [updated, ...replies.slice(2)]
+	const pages = vi
+		.spyOn(session, 'readThread')
+		.mockReturnValueOnce(first.promise)
+		.mockResolvedValueOnce(
+			snapshot({ threadRoot: root, events: recent, cursor: 52, hasMore: true }),
+		)
+	const feed = new ThreadFeed(session, 1)
+	onTestFinished(feed.connect())
+	feed.open(51)
+	feed.open(52)
+	first.resolve(
+		snapshot({ threadRoot: root, events: replies.slice(0, 50), cursor: 51 }),
+	)
+	await vi.waitFor(() => expect(feed.read().pending).toBe(false))
+	expect(pages).toHaveBeenCalledTimes(2)
+	expect(feed.read().messages).toEqual([replies[0], ...recent])
+	expect(feed.read()).toMatchObject({ hasMore: false, failed: false })
+})
+
+test('cancelling before the first page arrives skips the distant reply lookup', async () => {
+	const { session } = connect(snapshot())
+	const first = pendingPage()
+	const latest = { ...message(80, 'Latest'), threadId: 1 }
+	read.mockReturnValueOnce(first.promise)
+	const feed = new ThreadFeed(session, 1)
+	onTestFinished(feed.connect())
+	feed.open(2)
+	feed.cancelTarget()
+	first.resolve(
+		snapshot({
+			threadRoot: message(1, 'Root'),
+			events: [latest],
+			cursor: 80,
+			hasMore: true,
+		}),
+	)
+	await vi.waitFor(() => expect(feed.read().pending).toBe(false))
+	expect(feed.read()).toMatchObject({ failed: false, messages: [latest] })
+	expect(read).toHaveBeenCalledTimes(1)
+})
+
+test('cancelling a linked reply keeps the first page and ignores a queued response', async () => {
+	const { session, sockets } = connect(snapshot({ cursor: 80 }))
+	const latest = { ...message(80, 'Latest'), threadId: 1 }
+	const incoming = { ...message(81, 'Incoming'), threadId: 1 }
+	const earlier = { ...message(2, 'Earlier'), threadId: 1 }
+	const lookup = pendingPage<ChatMessage>()
+	const seek = vi
+		.spyOn(session, 'readMessage')
+		.mockReturnValueOnce(lookup.promise)
+	read.mockResolvedValueOnce(
+		snapshot({
+			threadRoot: message(1, 'Root'),
+			events: [latest],
+			cursor: 80,
+			hasMore: true,
+		}),
+	)
+	const feed = new ThreadFeed(session, 1)
+	onTestFinished(feed.connect())
+	feed.open(2)
+	await vi.waitFor(() => expect(seek).toHaveBeenCalledWith(2))
+	expect(feed.read().messages).toEqual([latest])
+	// The response is queued, but its promise continuation hasn't run yet.
+	lookup.resolve(earlier)
+	feed.cancelTarget()
+	const cancelled = feed.read()
+	expect(cancelled.pending).toBe(false)
+	await lookup.promise
+	expect(feed.read()).toBe(cancelled)
+	expect(feed.read().earlier).toBeUndefined()
+	expect(read).toHaveBeenCalledTimes(1)
+	sockets[0]!.sendFrame({ type: 'event', event: incoming })
+	expect(feed.read().messages).toEqual([latest, incoming])
 })
 
 test('a recording and its transcript share a player and discussion even across intervening posts', () => {

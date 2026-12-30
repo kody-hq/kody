@@ -227,6 +227,56 @@ test('a slow thread quote cannot take focus back from a later selection', async 
 	await selectDuringLookup(page, thread, thread.recent, thread.post('Note 26'))
 })
 
+test('following a room quote while a linked thread opens keeps its first page and draft', async ({
+	page,
+}) => {
+	const room = page.getByRole('log', { name: 'Conversation history' })
+	const message = page.getByRole('textbox', { name: 'Message', exact: true })
+	await message.fill('Opening notes')
+	await message.press('Enter')
+	const root = room.getByRole('article').first()
+	const id = await messageSequence(root)
+	await root.hover()
+	await root.getByRole('button', { name: /Reply to / }).click()
+	await message.fill('See the notes')
+	await message.press('Enter')
+	const quote = room.getByRole('button', { name: 'Opening notes' })
+	await expect(quote).toBeVisible()
+	await root.hover()
+	await root.getByRole('button', { name: /Start a thread on/ }).click()
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	const draft = thread.getByRole('textbox', { name: 'Reply in thread' })
+	const replies = thread.getByRole('log').getByRole('article')
+	await draft.fill('Detailed notes\n'.repeat(36))
+	await draft.press('Enter')
+	const reply = await messageSequence(replies.first())
+	const url = new URL(page.url())
+	url.searchParams.set('focus', `thread-${id}-message-${reply}`)
+	const matches = historyRequest(page, { thread_id: id })
+	const requests: Array<Request> = []
+	page.on('request', (request) => {
+		if (matches(request)) requests.push(request)
+	})
+	const opening = await holdHistory(page, { thread_id: id })
+	const top = () =>
+		thread.locator('[data-chat-scroller]').evaluate((node) => node.scrollTop)
+	try {
+		await page.goto(url.href)
+		await opening.started
+		await draft.fill('Still editing')
+		await quote.click()
+		await expect(root).toBeFocused()
+		expect(await top()).toBe(0)
+	} finally {
+		opening.release()
+	}
+	await expect(replies).toHaveCount(1)
+	await expect(root).toBeFocused()
+	await expect(draft).toHaveValue('Still editing')
+	expect(requests).toHaveLength(1)
+	expect(await top()).toBe(0)
+})
+
 test('following a room quote cancels a pending thread jump in place', async ({
 	page,
 }) => {
@@ -272,6 +322,14 @@ test('following a room quote cancels a pending thread jump in place', async ({
 	await page.route('**/_serverFn/**', fail)
 	await thread.earlier.click()
 	const retry = thread.container.getByRole('button', { name: 'Try again' })
+	await expect(retry).toBeVisible()
+
+	// A failed lookup can still receive its reply live. Drop the old target
+	// when the reader chooses a room quote, even before they retry.
+	await quote.click()
+	await expect(original).toBeFocused()
+	await expect(retry).toHaveCount(0)
+	await thread.earlier.click()
 	await expect(retry).toBeVisible()
 	await page.unroute('**/_serverFn/**', fail)
 	await selectDuringLookup(page, thread, quote, original, retry)

@@ -15,7 +15,11 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Select } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
-import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../../lib/primitives.ts'
 import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
 import { MediaGallery } from './media-gallery.tsx'
 import { MentionProvider } from './mention-name.tsx'
@@ -96,7 +100,10 @@ export function ThreadPanel({
 			? snapshot.events.find((event) => event.sequence === id)
 			: undefined
 	const root = loaded ?? (local?.type === 'message' ? local : undefined)
-	useResourceLifetime(() => feed.start(target ?? undefined), [feed, target])
+	useResourceLifetime(() => feed.connect(), [feed])
+	useExternalInstanceSync(() => {
+		if (target !== null) feed.open(target)
+	}, [feed, target])
 	const composer = useRef<ComposerHandle>(null)
 	const list = useRef<HTMLDivElement>(null)
 	const content = useRef<HTMLDivElement>(null)
@@ -113,9 +120,16 @@ export function ThreadPanel({
 	useImperativeHandle(
 		ref,
 		() => () => {
-			if (target && !ready && pending) onTargetChange(null)
+			// Even after a failed lookup, a live reply can still satisfy the target.
+			if (target && !ready) {
+				// Loading the rest of the thread must not pull a reader away
+				// from the root after they have chosen a room message.
+				if (!loaded) pinnedAt.current = null
+				feed.cancelTarget()
+				onTargetChange(null)
+			}
 		},
-		[target, ready, pending, onTargetChange],
+		[feed, target, ready, loaded, onTargetChange],
 	)
 	const { room, self, paused } = snapshot
 	const available = room.actions.includes('read_stream') ? transcripts : []
@@ -197,8 +211,10 @@ export function ThreadPanel({
 		)
 		// Changing the target cancels an outstanding lookup, even when this
 		// quote is already loaded. Otherwise the older response steals focus.
-		if (!node || (target && !ready && target !== sequence))
+		if (!node || (target && !ready && target !== sequence)) {
+			if (target !== sequence) feed.cancelTarget()
 			return onTargetChange(sequence)
+		}
 		reveal(node)
 		node.focus({ preventScroll: true })
 	}

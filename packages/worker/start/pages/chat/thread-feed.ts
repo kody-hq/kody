@@ -109,8 +109,7 @@ export class ThreadFeed {
 		for (const listener of this.listeners) listener()
 	}
 
-	start = (target?: number) => {
-		this.pendingTarget = target
+	connect() {
 		const unsubscribe = this.session.onEvents((events) => {
 			const additions = events.filter(
 				(event) => event.sequence > this.through && touches(event, this.id),
@@ -119,9 +118,34 @@ export class ThreadFeed {
 			if (this.pending) this.pending.push(...additions)
 			if (this.state.root) {
 				this.through = additions.at(-1)!.sequence
-				this.set(merge(this.state, additions))
+				const next = merge(this.state, additions)
+				// A live reply can satisfy an alert before its refresh finishes.
+				if (
+					this.pendingTarget &&
+					additions.some(
+						(event) =>
+							event.type === 'message' && event.sequence === this.pendingTarget,
+					)
+				) {
+					this.pendingTarget = undefined
+					this.pending = undefined
+					next.pending = false
+					next.failed = false
+				}
+				this.set(next)
 			}
 		})
+		return () => {
+			unsubscribe()
+			this.pending = undefined
+		}
+	}
+
+	open(target?: number) {
+		this.pendingTarget = target
+		// The first page belongs to the thread, regardless of which reply was linked.
+		if (!this.state.root && this.pending) return
+		this.pending = undefined
 		if (
 			this.state.root &&
 			(!target || this.state.messages.some((m) => m.sequence === target))
@@ -134,21 +158,26 @@ export class ThreadFeed {
 				failed: false,
 			})
 		} else void this.load()
-		return () => {
-			unsubscribe()
-			this.pending = undefined
-		}
+	}
+
+	cancelTarget() {
+		if (!this.pendingTarget) return
+		this.pendingTarget = undefined
+		if (!this.state.root) return
+		// Invalidate the lookup now, before a queued response can publish.
+		this.pending = undefined
+		this.set({ ...this.state, pending: false, failed: false })
 	}
 
 	load = async () => {
 		if (this.pending) return
-		const target = this.pendingTarget
-		const before = target ? undefined : this.state.messages[0]?.sequence
+		const requested = this.pendingTarget
+		const before = requested ? undefined : this.state.messages[0]?.sequence
 		const pending: Array<ChatEvent> = []
 		this.pending = pending
 		this.set({
 			...this.state,
-			earlier: target ? undefined : this.state.earlier,
+			earlier: requested ? undefined : this.state.earlier,
 			pending: true,
 			failed: false,
 		})
@@ -156,7 +185,7 @@ export class ThreadFeed {
 			let cursor = this.through
 			let next = { ...this.state, pending: false }
 			// A second alert in the open thread can use the existing window.
-			if (!target || !next.root || target > cursor) {
+			if (!requested || !next.root || requested > cursor) {
 				const page = await this.session.readThread(this.id, before)
 				if (this.pending !== pending) return
 				if (!page.threadRoot) throw new Error('Missing thread root.')
@@ -179,30 +208,57 @@ export class ThreadFeed {
 						e.type === 'message' && e.threadId === this.id,
 				)
 				next.hasMore = page.hasMore
-			}
-			const { messages } = next
-			if (!before) {
-				// Seek directly to a distant reply. Never walk every intervening page
-				// or use the linked message as the cursor for Earlier replies.
+				// A refresh can push replies off the front of the latest page.
+				// Keep the loaded prefix only if there is no gap between pages.
+				const first = next.messages[0]
+				const previous = this.state.messages
+				const last = previous.at(-1)
 				if (
-					target &&
-					!messages.some((message) => message.sequence === target)
+					!before &&
+					page.hasMore &&
+					first &&
+					last &&
+					(first.sequence <= last.sequence + 1 ||
+						(last.threadPosition &&
+							first.threadPosition === last.threadPosition + 1))
 				) {
-					if (!next.hasMore || target >= (messages[0]?.sequence ?? 0))
+					next.messages = [
+						...previous.filter((m) => m.sequence < first.sequence),
+						...next.messages,
+					]
+					next.hasMore = this.state.hasMore
+				}
+			}
+			if (!before) {
+				// The reader may have changed or cancelled the target during readThread.
+				const target = this.pendingTarget
+				const live = () => pending.filter((event) => event.sequence > cursor)
+				next = merge(next, live())
+				const seek = target && !next.messages.some((m) => m.sequence === target)
+				this.through = Math.max(cursor, pending.at(-1)?.sequence ?? 0)
+				if (seek) {
+					// Keep the page and live updates even if the separate lookup is cancelled.
+					this.set({ ...next, pending: true })
+					if (this.pending !== pending) return
+					// A newer alert can overtake the first request. Refresh once
+					// with that target unless the socket already delivered it.
+					if (target !== requested && target > cursor) return this.open(target)
+					if (!next.hasMore || target >= (next.messages[0]?.sequence ?? 0))
 						throw new Error('Missing thread reply.')
+					// Seek directly without using the distant reply as a page cursor.
 					const earlier = await this.session.readMessage(target)
 					if (this.pending !== pending) return
 					if (earlier.threadId !== this.id) throw new Error('Wrong thread.')
-					next.earlier = earlier
+					next = {
+						...this.state,
+						pending: false,
+						earlier: withLiveChanges(earlier, live()),
+					}
 				}
 				this.pendingTarget = undefined
-				this.through = Math.max(cursor, pending.at(-1)?.sequence ?? 0)
-				next = merge(
-					next,
-					pending.filter((event) => event.sequence > cursor),
-				)
 			} else {
 				// Edits received during pagination may target the newly loaded page.
+				const { messages } = next
 				next.messages = messages.map((message) =>
 					withLiveChanges(message, pending),
 				)
