@@ -248,9 +248,12 @@ export function Conversation({
 			? { ...liveSnapshot, room: { ...liveSnapshot.room, name: listedName } }
 			: liveSnapshot
 	const [linked, setLinked] = useState<number | null>(null)
-	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
-		null,
-	)
+	const [thread, setThread] = useState<{
+		id: number
+		target?: number | null
+	} | null>(null)
+	const cancelThreadLookup = useRef<() => void>(null)
+	const onRoomTarget = useCallback(() => cancelThreadLookup.current?.(), [])
 	// Keep the current feed and its fixed-width contents mounted through exit.
 	const drawer = useRef<HTMLDivElement>(null)
 	const [closing, setClosing] = useState(false)
@@ -726,6 +729,7 @@ export function Conversation({
 						linked={linked}
 						setLinked={setLinked}
 						thread={expanded}
+						onRoomTarget={onRoomTarget}
 						openThread={openThread}
 						closeThread={closeThread}
 						ref={scrollEnd}
@@ -781,13 +785,14 @@ export function Conversation({
 					{!import.meta.env.SSR && thread ? (
 						<ThreadPanel
 							key={thread.id}
+							ref={cancelThreadLookup}
 							id={thread.id}
 							target={thread.target}
 							snapshot={snapshot}
 							session={session}
 							renderRecording={renderRecording}
 							// Quoted replies belong to this thread and its own mention composer.
-							onMissing={(sequence) => openThread(thread.id, sequence)}
+							onTargetChange={(target) => setThread({ id: thread.id, target })}
 							onClose={closeThread}
 						/>
 					) : null}

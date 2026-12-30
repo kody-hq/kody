@@ -57,3 +57,44 @@ export function bottomPosition(node: HTMLElement) {
 		? node.scrollTop
 		: null
 }
+
+// Prepending history normally preserves the distance from the end. If the
+// reader follows a quote while waiting, anchor that row instead. Regrouping
+// consecutive posts can add or remove author headings below it.
+export function historyAnchor(
+	node: HTMLElement,
+	first: number | undefined,
+	message?: HTMLElement,
+) {
+	const position = () =>
+		message
+			? message.getBoundingClientRect().top - node.getBoundingClientRect().top
+			: node.scrollHeight - node.scrollTop
+	let before = position()
+	return {
+		first,
+		// A preview above the message may have grown since the last scroll.
+		onScroll() {
+			before = position()
+		},
+		restore() {
+			if (message && !node.contains(message)) return
+			node.scrollTop += position() - before
+		},
+	}
+}
+
+// scrollIntoView can move the whole workspace when the history reaches an
+// edge. Only scroll this pane, and leave an already visible message in place.
+export function revealMessage(
+	scroller: HTMLElement,
+	message: HTMLElement,
+	alignTall: 'center' | 'end' = 'center',
+) {
+	const view = scroller.getBoundingClientRect()
+	const row = message.getBoundingClientRect()
+	if (row.top >= view.top && row.bottom <= view.bottom) return
+	const space = view.height - row.height
+	const offset = space < 0 && alignTall === 'end' ? space : space / 2
+	scroller.scrollTop += row.top - view.top - offset
+}

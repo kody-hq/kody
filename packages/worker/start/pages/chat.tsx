@@ -252,6 +252,8 @@ function ChatWorkspace({
 				'[data-workspace-panel]:has(> &)': {
 					flexDirection: 'column',
 					'& > [data-guest-banner]': { flexShrink: 0, marginBottom: 0 },
+					// The decorative texture can extend below a short panel.
+					'&::before': { display: 'none' },
 				},
 				'[data-workspace-panel] > &': {
 					height: 'auto',
@@ -270,8 +272,6 @@ function ChatWorkspace({
 						flexDirection: 'column-reverse',
 						overflowY: 'auto',
 						'& [data-workspace-layout]': { minHeight: '100%', flexShrink: 0 },
-						// The decorative texture can extend below a short panel.
-						'& [data-workspace-panel]::before': { display: 'none' },
 					},
 					// Firefox needs a content-based flex basis to include the header
 					// and enlarged composer in the workspace's minimum height.

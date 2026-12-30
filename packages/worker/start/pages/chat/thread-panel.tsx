@@ -1,5 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { useRef, useState, useSyncExternalStore } from 'react'
+import {
+	useImperativeHandle,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type Ref,
+} from 'react'
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
 import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -16,7 +22,13 @@ import { MentionProvider } from './mention-name.tsx'
 import { Message, OutgoingMessage, threadTime } from './message.tsx'
 import { TranscriptBrowsing } from './captions.tsx'
 import type { MediaPart } from './meetings.ts'
-import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
+import {
+	bottomPosition,
+	historyAnchor,
+	observeChatLayout,
+	pinToBottom,
+	revealMessage,
+} from './scroll.ts'
 import {
 	chatIcon,
 	ChatError,
@@ -31,21 +43,24 @@ import { ThreadFeed } from './thread-feed.ts'
 import type { RecordingRenderer } from './transcript.tsx'
 
 export function ThreadPanel({
+	ref,
 	id,
 	target,
 	session,
 	snapshot,
 	onClose,
 	renderRecording,
-	onMissing,
+	onTargetChange,
 }: {
+	ref: Ref<() => void>
 	id: number
-	target?: number
+	// An omitted target opens the latest reply. null cancels a lookup in place.
+	target?: number | null
 	session: ChatSession
 	snapshot: ChatSnapshot
 	onClose: () => void
 	renderRecording?: RecordingRenderer
-	onMissing: (sequence: number) => void
+	onTargetChange: (sequence: number | null) => void
 }) {
 	const panel = useRef<HTMLDivElement>(null)
 	useLayoutMeasure(() => {
@@ -81,13 +96,11 @@ export function ThreadPanel({
 			? snapshot.events.find((event) => event.sequence === id)
 			: undefined
 	const root = loaded ?? (local?.type === 'message' ? local : undefined)
-	useResourceLifetime(() => feed.start(target), [feed, target])
+	useResourceLifetime(() => feed.start(target ?? undefined), [feed, target])
 	const composer = useRef<ComposerHandle>(null)
 	const list = useRef<HTMLDivElement>(null)
 	const content = useRef<HTMLDivElement>(null)
-	const anchor = useRef<{ height: number; top: number; first?: number } | null>(
-		null,
-	)
+	const anchor = useRef<ReturnType<typeof historyAnchor> | null>(null)
 	const pinnedAt = useRef<number | null>(0)
 	const viewHeight = useRef(0)
 	const focused = useRef<{ item: HTMLElement; top: number } | null>(null)
@@ -97,6 +110,13 @@ export function ThreadPanel({
 		target &&
 		(earlier?.sequence === target ||
 			messages.some((m) => m.sequence === target))
+	useImperativeHandle(
+		ref,
+		() => () => {
+			if (target && !ready && pending) onTargetChange(null)
+		},
+		[target, ready, pending, onTargetChange],
+	)
 	const { room, self, paused } = snapshot
 	const available = room.actions.includes('read_stream') ? transcripts : []
 	const held = room.actions.includes('read_stream') ? browsing : undefined
@@ -126,9 +146,8 @@ export function ThreadPanel({
 		const scroller = list.current
 		if (!scroller) return
 		// The choices follow the text and attachments, including in tall posts.
-		item.scrollIntoView({
-			block: item.offsetHeight > scroller.clientHeight ? 'end' : 'center',
-		})
+		revealMessage(scroller, item, 'end')
+		if (anchor.current) anchor.current = historyAnchor(scroller, first, item)
 		focused.current = { item, top: scroller.scrollTop }
 		pinnedAt.current = null
 	}
@@ -146,16 +165,21 @@ export function ThreadPanel({
 		})
 	}, [root?.sequence])
 	useLayoutMeasure(() => {
-		const node = list.current
-		if (!node) return
 		if (anchor.current && first !== anchor.current.first) {
-			node.scrollTop =
-				anchor.current.top + node.scrollHeight - anchor.current.height
+			anchor.current.restore()
 			anchor.current = null
+			// Our own scroll event must not cancel tracking for late previews.
+			if (focused.current && list.current)
+				focused.current.top = list.current.scrollTop
 		} else if (pinnedAt.current !== null) end()
 	}, [first, last, root?.sequence])
 	useLayoutMeasure(() => {
+		// A failed or empty page can finish without changing the first reply.
+		if (!pending) anchor.current = null
+	}, [pending])
+	useLayoutMeasure(() => {
 		anchor.current = null
+		if (target === null) return
 		focused.current = null
 		if (!target) return end()
 		if (ready) open(target)
@@ -164,15 +188,17 @@ export function ThreadPanel({
 	function older() {
 		focused.current = null
 		const node = list.current
-		if (first && node)
-			anchor.current = { height: node.scrollHeight, top: node.scrollTop, first }
+		if (first && node) anchor.current = historyAnchor(node, first)
 		void feed.load()
 	}
 	function open(sequence: number) {
 		const node = list.current?.querySelector<HTMLElement>(
 			'#thread-message-' + sequence,
 		)
-		if (!node) return onMissing(sequence)
+		// Changing the target cancels an outstanding lookup, even when this
+		// quote is already loaded. Otherwise the older response steals focus.
+		if (!node || (target && !ready && target !== sequence))
+			return onTargetChange(sequence)
 		reveal(node)
 		node.focus({ preventScroll: true })
 	}
@@ -199,6 +225,26 @@ export function ThreadPanel({
 				onReply={original ? undefined : reply}
 				onOpen={original ? undefined : open}
 			/>
+		)
+	}
+
+	// Keep the same keyed message mounted and focused when an older page
+	// catches up to a reply that was fetched separately.
+	const replies = messages.map((message) => renderMessage(message))
+	if (earlier) {
+		replies.unshift(
+			renderMessage(earlier),
+			<p
+				key="recent-replies"
+				css={{
+					...muted,
+					marginInline: spacing.md,
+					paddingBlock: spacing.sm,
+					borderTop: '1px solid ' + colors.borderSubtle,
+				}}
+			>
+				Recent replies
+			</p>,
 		)
 	}
 
@@ -302,6 +348,7 @@ export function ThreadPanel({
 							pinnedAt.current === node.scrollTop
 						)
 							return
+						anchor.current?.onScroll()
 						focused.current = null
 						pinnedAt.current = bottomPosition(node)
 					}}
@@ -382,22 +429,7 @@ export function ThreadPanel({
 								) : null}
 							</Inline>
 							<div role="log" aria-label="Thread replies" aria-live="polite">
-								{earlier ? (
-									<>
-										{renderMessage(earlier)}
-										<p
-											css={{
-												...muted,
-												marginInline: spacing.md,
-												paddingBlock: spacing.sm,
-												borderTop: '1px solid ' + colors.borderSubtle,
-											}}
-										>
-											Recent replies
-										</p>
-									</>
-								) : null}
-								{messages.map((message) => renderMessage(message))}
+								{replies}
 								{outgoing.map((item) => (
 									<OutgoingMessage
 										onOpen={open}
@@ -441,7 +473,7 @@ export function ThreadPanel({
 				{root ? (
 					<Composer
 						threadMessages={messages}
-						focusOnOpen={!target}
+						focusOnOpen={target === undefined}
 						ref={composer}
 						snapshot={snapshot}
 						session={session}

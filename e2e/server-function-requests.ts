@@ -1,9 +1,11 @@
 import type { Page, Request } from './playwright-utils.ts'
 
+type DataFields = Record<string, string | number | null | undefined>
+
 /** Match the root RPC input, not nested values from context or another request. */
 export function requestHasDataFields(
 	request: Pick<Request, 'url' | 'method'>,
-	fields: Record<string, string | null | undefined>,
+	fields: DataFields,
 	excludedFields: Array<string> = [],
 ) {
 	const url = new URL(request.url())
@@ -18,7 +20,7 @@ export function requestHasDataFields(
 
 export function requestHasMutationDataFields(
 	request: Pick<Request, 'url' | 'method' | 'postData'>,
-	fields: Record<string, string | null | undefined>,
+	fields: DataFields,
 	excludedFields: Array<string> = [],
 ) {
 	if (
@@ -31,7 +33,7 @@ export function requestHasMutationDataFields(
 
 function serializedDataMatches(
 	serialized: string,
-	fields: Record<string, string | null | undefined>,
+	fields: DataFields,
 	excludedFields: Array<string>,
 ) {
 	try {
@@ -46,11 +48,9 @@ function serializedDataMatches(
 			const index = input.k.indexOf(key)
 			if (index < 0) return false
 			const node = input.v[index]
-			return value === undefined
-				? node?.t === 2 && node.s === 1
-				: value === null
-					? node?.t === 2 && node.s === 0
-					: node?.t === 1 && node.s === value
+			if (value === undefined) return node?.t === 2 && node.s === 1
+			if (value === null) return node?.t === 2 && node.s === 0
+			return node?.t === (typeof value === 'number' ? 0 : 1) && node.s === value
 		})
 	} catch {
 		return false

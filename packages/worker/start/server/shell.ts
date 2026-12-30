@@ -159,6 +159,9 @@ export const loadWorkspaceInviteCount = createServerFn({
 
 export const loadActiveIncidents = createServerFn({ method: 'GET' }).handler(
 	async () => {
+		// A live production incident can cover controls in the isolated browser tests.
+		const { env } = await import('cloudflare:workers')
+		if (env.SENTRY_ENVIRONMENT === 'test') return []
 		const { readActiveIncidents } =
 			await import('@kody-internal/shared/active-incidents.ts')
 		return readActiveIncidents()

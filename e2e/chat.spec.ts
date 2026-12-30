@@ -1334,6 +1334,7 @@ test('editing messages keeps room and thread drafts separate', async ({
 		)
 		await retry.click()
 		await expect(earlier).toContainText('Available now')
+		await expect(earlier.getByRole('article')).toBeFocused()
 	} finally {
 		await linked.close()
 	}

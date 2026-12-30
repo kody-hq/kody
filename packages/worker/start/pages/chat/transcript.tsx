@@ -40,7 +40,13 @@ import { MediaGallery } from './media-gallery.tsx'
 import { FindMessages } from './find-messages.tsx'
 import { MessageEdits } from './edit-message.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
-import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
+import {
+	bottomPosition,
+	historyAnchor,
+	observeChatLayout,
+	pinToBottom,
+	revealMessage,
+} from './scroll.ts'
 import {
 	ReplyPreview,
 	ChatEmpty,
@@ -112,6 +118,11 @@ function Day({ date }: { date: string }) {
 	)
 }
 
+// Attach only once the earlier message has loaded, including after a retry.
+function focusLinkedMessage(dialog: HTMLDivElement | null) {
+	dialog?.querySelector('article')?.focus({ preventScroll: true })
+}
+
 function LinkedMessage({
 	sequence,
 	session,
@@ -162,6 +173,7 @@ function LinkedMessage({
 		<MessageEdits>
 			<DismissOnMention close={onClose}>
 				<Dialog
+					ref={message && !failed ? focusLinkedMessage : undefined}
 					open
 					title="Earlier message"
 					size="lg"
@@ -214,6 +226,7 @@ export function Transcript({
 	linked,
 	setLinked,
 	thread,
+	onRoomTarget,
 	openThread,
 	closeThread,
 	finding,
@@ -233,6 +246,7 @@ export function Transcript({
 	linked: number | null
 	setLinked: (sequence: number | null) => void
 	thread: boolean
+	onRoomTarget: () => void
 	openThread: (id: number, target?: number) => void
 	closeThread: () => void
 	finding: boolean
@@ -259,11 +273,7 @@ export function Transcript({
 	const viewHeight = useRef(0)
 	const viewWidth = useRef(0)
 	const [atEnd, setAtEnd] = useState(true)
-	const loadingAnchor = useRef<{
-		height: number
-		top: number
-		first?: number
-	} | null>(null)
+	const loadingAnchor = useRef<ReturnType<typeof historyAnchor> | null>(null)
 	const first = events[0]?.sequence
 	const scrollEnd = useCallback(() => {
 		pinnedAt.current = pinToBottom(view.current)
@@ -284,16 +294,20 @@ export function Transcript({
 					.snapshot.events.find((e) => e.sequence === sequence)
 				if (found?.type === 'message' && found.threadId)
 					return openThread(found.threadId, sequence)
+				onRoomTarget()
 				setLinked(sequence)
 				return
 			}
-			target.scrollIntoView({ block: 'center' })
+			onRoomTarget()
+			revealMessage(node, target)
+			if (loadingAnchor.current)
+				loadingAnchor.current = historyAnchor(node, first, target)
 			target.focus({ preventScroll: true })
 			pinnedAt.current = bottomPosition(node)
 			session.setFollowing(pinnedAt.current !== null)
 			setAtEnd(pinnedAt.current !== null)
 		},
-		[session, openThread, setLinked],
+		[session, openThread, onRoomTarget, setLinked, first],
 	)
 	useLayoutMeasure(() => {
 		if (!hydrated) return
@@ -321,10 +335,9 @@ export function Transcript({
 	}, [])
 
 	useLayoutMeasure(() => {
-		const node = view.current
 		const anchor = loadingAnchor.current
-		if (node && anchor && first !== anchor.first) {
-			node.scrollTop = anchor.top + node.scrollHeight - anchor.height
+		if (anchor && first !== anchor.first) {
+			anchor.restore()
 			loadingAnchor.current = null
 		} else if (pinnedAt.current !== null) scrollEnd()
 	}, [cursor, first])
@@ -394,11 +407,7 @@ export function Transcript({
 	async function older() {
 		const node = view.current
 		if (!node) return
-		loadingAnchor.current = {
-			height: node.scrollHeight,
-			top: node.scrollTop,
-			first,
-		}
+		loadingAnchor.current = historyAnchor(node, first)
 		try {
 			await session.loadOlder()
 		} catch (error) {
@@ -657,6 +666,7 @@ export function Transcript({
 					)
 						return
 					if (pinnedAt.current === node.scrollTop) return
+					loadingAnchor.current?.onScroll()
 					pinnedAt.current = bottomPosition(node)
 					session.setFollowing(pinnedAt.current !== null)
 					setAtEnd(pinnedAt.current !== null)
