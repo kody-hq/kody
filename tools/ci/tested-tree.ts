@@ -27,6 +27,7 @@ export type TreeKey = {
 	ciRunner: string
 	rehearsalRunner?: string
 	nodeVersion: string
+	builderKeys?: string
 }
 
 export function treeStampDescription(key: TreeKey) {
@@ -37,6 +38,7 @@ export function treeStampDescription(key: TreeKey) {
 				runner: key.ciRunner,
 				rehearsal: key.rehearsalRunner ?? key.ciRunner,
 				node: key.nodeVersion,
+				builderKeys: key.builderKeys || undefined,
 			}),
 		)
 		.digest('hex')
@@ -232,6 +234,7 @@ function readTreeKey(base: string): TreeKey {
 		ciRunner: requireEnv('VALIDATE_RUNNER'),
 		rehearsalRunner: process.env.REHEARSAL_RUNNER,
 		nodeVersion: process.version,
+		builderKeys: process.env.SHIP_BUILDER_KEYS,
 	}
 }
 

@@ -28,6 +28,7 @@ export const deployRehearsalForkPrDetail =
 const deployRehearsalBlockedByStaticDetail = 'skipped (static did not succeed)'
 const workersShards = [1, 2]
 const unaffected = 'not affected by PR paths'
+const signedChecks = 'covered by signed local Ship checks'
 
 function plain(job: string, need: Need | undefined): JobVerdict {
 	const result = need?.result ?? 'missing'
@@ -155,6 +156,61 @@ function deployRehearsal(
 	return plain(job, need)
 }
 
+// A builder supplies evidence only. GitHub must still produce the release for
+// that exact tree, check it against the base, and rule out a deploy rehearsal.
+function builderJobs(
+	needs: Needs,
+	tree: string,
+	ordinaryPr: boolean,
+): Array<JobVerdict> {
+	const outputs = needs.static?.outputs
+	const matches =
+		ordinaryPr &&
+		needs.tested_tree?.outputs?.skip === 'false' &&
+		/^[a-f0-9]{40}$/.test(tree) &&
+		outputs?.release_tree === tree &&
+		outputs.skew_checked_base === 'true' &&
+		outputs.deploy_rehearsal_required === 'false'
+	const jobs: Array<JobVerdict> = [
+		plain('tested_tree', needs.tested_tree),
+		plain('static', needs.static),
+		{
+			job: 'local_validation',
+			verdict: matches ? 'pass' : 'fail',
+			detail: matches
+				? signedChecks
+				: 'expected a same-repo PR, matching release tree, checked base and no rehearsal',
+		},
+	]
+	const skipped = [
+		'checks',
+		'node',
+		'workers',
+		'workers_retry',
+		'e2e',
+		'ui_verify',
+		'cli',
+		'cli_windows',
+		'host_commands_macos',
+		'host_commands_macos_fallback',
+		'deploy_rehearsal',
+	]
+	for (const job of skipped) {
+		const result = needs[job]?.result
+		if (result !== 'skipped')
+			jobs.push({
+				job,
+				verdict: 'fail',
+				detail: 'expected skipped, got ' + (result ?? 'missing'),
+			})
+	}
+	for (const job of Object.keys(needs)) {
+		if (job !== 'tested_tree' && job !== 'static' && !skipped.includes(job))
+			jobs.push(plain(job, needs[job]))
+	}
+	return jobs
+}
+
 export function classifyValidateNeeds(
 	needs: Needs,
 	options: {
@@ -165,6 +221,15 @@ export function classifyValidateNeeds(
 	} = {},
 ) {
 	const pr = options.event === 'pull_request'
+	const builderTree = needs.tested_tree?.outputs?.builder_tree
+	if (builderTree) {
+		const jobs = builderJobs(
+			needs,
+			builderTree,
+			pr && !options.nightly && options.isForkPr === false,
+		)
+		return verdictFor(jobs)
+	}
 	const paths =
 		pr && needs.tested_tree?.result === 'success'
 			? needs.tested_tree.outputs
@@ -218,6 +283,10 @@ export function classifyValidateNeeds(
 		if (!jobs.some((entry) => entry.job === job))
 			jobs.push(plain(job, needs[job]))
 	}
+	return verdictFor(jobs)
+}
+
+function verdictFor(jobs: Array<JobVerdict>) {
 	const verdict: Verdict = jobs.some((job) => job.verdict === 'fail')
 		? 'fail'
 		: jobs.some((job) => job.verdict === 'infra')
@@ -238,6 +307,7 @@ export function renderVerdict(
 				`::error title=CI infrastructure, not a code failure: ${job.job}::${job.detail}. No code ran; re-run the job once a runner is available.`,
 			]
 		}
+		if (job.detail === signedChecks) return []
 		if (job.detail === macosOnMainDetail) {
 			return [`::notice title=Not gating deploy: ${job.job}::${job.detail}`]
 		}

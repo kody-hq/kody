@@ -51,6 +51,8 @@ permissions:
 # and set NX_SKIP_NX_CACHE so neither remote nor local Nx cache is used.
 env:
   CI: '1'
+  # Public signing keys only. Changing the allowlist also invalidates stamps.
+  SHIP_BUILDER_KEYS: ${{ vars.SHIP_BUILDER_KEYS }}
   # Keep Nx evidence and local artifacts scoped to this job's checkout.
   NX_CACHE_DIRECTORY: .nx/cache
   NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
@@ -117,6 +119,9 @@ jobs:
       stamp_run_url:
         ${{ steps.main_lookup.outputs.stamp_run_url ||
         steps.lookup.outputs.stamp_run_url }}
+      builder_tree:
+        ${{ steps.builder.outcome == 'success' && steps.builder.outputs.tree ||
+        '' }}
       native: ${{ steps.paths.outputs.native }}
       dev_runtime: ${{ steps.paths.outputs.dev_runtime }}
     steps:
@@ -163,6 +168,29 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
         run: node tools/ci/tested-tree.ts lookup
 
+      # Read the verifier from the merge base, never the proposed changes.
+      # An unavailable key, tool or verifier leaves the full suite selected.
+      - name: Verify signed local Ship checks
+        id: builder
+        if: >-
+          github.event_name == 'pull_request' && inputs.nightly != true &&
+          github.repository == 'kody-hq/kody' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.fork == false &&
+          env.VALIDATE_NO_CACHE == 'false' && env.SHIP_BUILDER_KEYS != ''
+        continue-on-error: true
+        env:
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git show 'HEAD^1:tools/ci/ship-evidence.ts' > "$RUNNER_TEMP/ship-evidence.mts"
+          node "$RUNNER_TEMP/ship-evidence.mts" lookup
+
       - name: Choose PR-only platform lanes
         id: paths
         if: github.event_name == 'pull_request'
@@ -201,7 +229,7 @@ jobs:
         ${{ steps.deploy_rehearsal_filter.outputs.required }}
       release_tree: ${{ steps.worker_bundles.outputs.tree }}
       skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}
-    if: &verify >-
+    if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
       'skipped') && (github.event_name != 'pull_request' ||
@@ -268,51 +296,52 @@ jobs:
             ${{ github.event_name == 'pull_request' && 'skip' || 'fail' }}
 
       - name: 🧾 Generated worker types
-        if: ${{ !cancelled() }}
+        if: &full_checks >-
+          ${{ !cancelled() && !needs.tested_tree.outputs.builder_tree }}
         run: pnpm run generate-types:check
 
       - name: 🌳 Generated Start route tree
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run routes:generate:check
 
       - name: 🏗️ Backup build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run backup:build
 
       - name: 📟 Status build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run status:build
 
       - name: 🧊 Nx cache build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run nx-cache:build
 
       - name: 🗓️ Jobs build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run jobs:build
 
       - name: 🏃 Runtime build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run runtime:build
 
       - name: 🧱 Platform build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run platform:build
 
       - name: 🖍️ Highlight build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run highlight:build
 
       - name: 📮 Push queue build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run push-queue:build
 
       - name: 🔌 API build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run api:build
 
       - name: 📚 API docs build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run api-docs:build
 
       - name: 📦 Worker startup bundles
@@ -451,31 +480,31 @@ jobs:
           .tmp/worker-release/origin
 
       - name: 🚚 Origin production exports
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run origin-production-exports:check
 
       - name: Cross-script RPC contracts
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run cross-script-rpc:check
 
       - name: 📬 Queue consumers
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run queue-consumers:check
 
       - name: 🧽 Slop ratchet
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run slop-ratchet:check
 
       - name: 🗺️ Primitives
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run primitives:check
 
       - name: 🗺️ Feature Map
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run feature-map:check
 
       - name: 🗄️ Migrations
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run migrations:check
         env:
           # Advisory open-PR migration prefix scan. Missing auth skips it and
@@ -483,37 +512,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Check migration expand and contract
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run docs:check
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: 📦 Deps
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run deps:check
 
       - name: 🗑️ Soft-delete read filter
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run soft-delete-read-filter:check
 
       - name: 🔐 Raw role comparisons
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run raw-role-comparison:check
 
       - name: 🩹 Error agent prompt
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run error-agent-prompt:check
 
       - name: 🛡️ Deploy guardrails
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run deploy-guardrails:check
 
       - name: 🧾 Workflow refs
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run workflows:check
         env:
           # PRs and merge groups compare server.json to the fetched base SHA; main pushes
@@ -540,7 +569,11 @@ jobs:
     name: 🔍 Lint, types and MCP
     timeout-minutes: 15
     needs: tested_tree
-    if: *verify
+    if: &verify >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.event_name
+      != 'pull_request' || github.event.pull_request.draft == false)
     steps:
       - &checkout
         name: 📦 Checkout
@@ -887,10 +920,11 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
-      (github.event_name != 'pull_request' || (github.event.pull_request.draft
-      == false && needs.tested_tree.outputs.native != 'false'))
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.ref !=
+      'refs/heads/main' || inputs.nightly) && (github.event_name !=
+      'pull_request' || (github.event.pull_request.draft == false &&
+      needs.tested_tree.outputs.native != 'false'))
     env: &host-env
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
@@ -964,9 +998,9 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.event_name
+      != 'pull_request' || (github.event.pull_request.draft == false &&
       needs.tested_tree.outputs.native != 'false'))
     defaults:
       run:
@@ -1192,9 +1226,10 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # tools/ci/validate-gate-verdict.ts: success only when every job passed (a
-      # Workers shard may pass on its fresh-runner retry, macOS on its
-      # fallback pool). A job GitHub never assigned a runner is reported as CI
+      # Signed Ship PRs require an exact release and only expected skips.
+      # Otherwise require every job to pass. A Workers shard can pass on a
+      # fresh runner and macOS can pass on its fallback pool.
+      # A job GitHub never assigned a runner is reported as CI
       # infrastructure, not a code failure, and still fails the gate so an
       # unverified tree is never stamped or deployed.
       - name: ✅ All checks passed

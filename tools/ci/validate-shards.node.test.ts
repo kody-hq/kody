@@ -301,6 +301,7 @@ test.each([
 	['pull_request', false, { native: 'false' }, linux],
 	['pull_request', false, {}, full],
 	['pull_request', false, { native: 'true' }, full],
+	['pull_request', false, { builder_tree: 'a'.repeat(40) }, ['static']],
 	['schedule', false, {}, full],
 	['push', false, { skip: 'true' }, []],
 	['push', false, { skip: 'false' }, [...linux, 'cli_windows']],
@@ -328,6 +329,149 @@ test.each([
 		expect(requested.sort()).toEqual(expected.toSorted())
 	},
 )
+
+test('builder verification uses main policy and is opt-in for same-repo PRs only', () => {
+	const job = jobs.tested_tree!
+	const verifier = job.steps.find((s) => s.id === 'builder')!
+	expect(verifier.run).toContain("git show 'HEAD^1:tools/ci/ship-evidence.ts'")
+	const repository = 'kody-hq/kody'
+	const context = {
+		github: {
+			event_name: 'pull_request',
+			repository,
+			event: {
+				pull_request: {
+					head: { repo: { full_name: repository, fork: false } },
+					base: { ref: 'main' },
+				},
+			},
+		},
+		env: { SHIP_BUILDER_KEYS: 'key', VALIDATE_NO_CACHE: 'false' },
+		inputs: { nightly: false },
+	}
+	const enabled = (changes: Partial<typeof context>) =>
+		evaluate(verifier.if!, { ...context, ...changes })
+	expect(enabled({})).toBe(true)
+	for (const event_name of [
+		'push',
+		'merge_group',
+		'workflow_dispatch',
+		'schedule',
+	]) {
+		expect(enabled({ github: { ...context.github, event_name } })).toBe(false)
+	}
+	expect(enabled({ env: { ...context.env, SHIP_BUILDER_KEYS: '' } })).toBe(
+		false,
+	)
+	expect(enabled({ env: { ...context.env, VALIDATE_NO_CACHE: 'true' } })).toBe(
+		false,
+	)
+	expect(enabled({ inputs: { nightly: true } })).toBe(false)
+	context.github.event.pull_request.head.repo.fork = true
+	expect(enabled({})).toBe(false)
+	context.github.event.pull_request.head.repo = {
+		full_name: 'another/repo',
+		fork: false,
+	}
+	expect(enabled({})).toBe(false)
+	for (const outcome of ['success', 'failure', 'skipped']) {
+		const tree = 'a'.repeat(40)
+		expect(
+			evaluate(job.outputs!.builder_tree!, {
+				steps: { builder: { outcome, outputs: { tree } } },
+			}),
+		).toBe(outcome === 'success' ? tree : '')
+	}
+})
+
+test('signed checks keep the release build, skew validation, upload and required gate', () => {
+	const tree = 'b'.repeat(40)
+	const context = {
+		needs: { tested_tree: { outputs: { builder_tree: tree } } },
+		steps: { worker_bundles: { outcome: 'success' } },
+	}
+	const steps = jobs.static!.steps
+	for (const id of [
+		'worker_bundles',
+		'deploy_rehearsal_filter',
+		'worker_skew',
+	]) {
+		expect(evaluate(steps.find((step) => step.id === id)!.if!, context)).toBe(
+			true,
+		)
+	}
+	expect(
+		evaluate(
+			steps.find((step) =>
+				String(step.with?.name).startsWith('worker-release-'),
+			)!.if!,
+			context,
+		),
+	).toBe(true)
+	const independent = steps.find((step) => step.run === 'pnpm run docs:check')!
+	expect(evaluate(independent.if!, context)).toBe(false)
+	expect(
+		evaluate(independent.if!, { needs: { tested_tree: { outputs: {} } } }),
+	).toBe(true)
+	const needs: Needs = Object.fromEntries(
+		(jobs.validate!.needs as Array<string>).map((id) => [
+			id,
+			{ result: 'skipped' },
+		]),
+	)
+	needs.tested_tree = {
+		result: 'success',
+		outputs: { builder_tree: tree, skip: 'false' },
+	}
+	needs.static = {
+		result: 'success',
+		outputs: {
+			release_tree: tree,
+			skew_checked_base: 'true',
+			deploy_rehearsal_required: 'false',
+		},
+	}
+	const pr = { event: 'pull_request', isForkPr: false }
+	expect(classifyValidateNeeds(needs, pr).verdict).toBe('pass')
+	for (const options of [
+		{ event: 'push' },
+		{ ...pr, nightly: true },
+		{ ...pr, isForkPr: true },
+	]) {
+		expect(classifyValidateNeeds(needs, options).verdict).toBe('fail')
+	}
+	for (const job of [...Object.keys(needs), 'new_job']) {
+		const failed = { ...needs, [job]: { ...needs[job], result: 'failure' } }
+		expect(classifyValidateNeeds(failed, pr).verdict).toBe('fail')
+	}
+	expect(
+		classifyValidateNeeds({ ...needs, workers: undefined }, pr).verdict,
+	).toBe('fail')
+	expect(
+		classifyValidateNeeds(
+			{
+				...needs,
+				tested_tree: { result: 'success', outputs: { skip: 'false' } },
+			},
+			pr,
+		).verdict,
+	).toBe('fail')
+	for (const changes of [
+		{ release_tree: 'a'.repeat(40) },
+		{ release_tree: '' },
+		{ skew_checked_base: '' },
+		{ deploy_rehearsal_required: 'true' },
+	]) {
+		const invalid = {
+			...needs,
+			static: {
+				result: 'success',
+				outputs: { ...needs.static.outputs, ...changes },
+			},
+		}
+		expect(classifyValidateNeeds(invalid, pr).verdict).toBe('fail')
+	}
+})
 
 test('PR skew and migration checks use the base of the checked-out merge tree', () => {
 	for (const id of ['static', 'node']) {

@@ -6,12 +6,74 @@ started cold. Keep the approval rules in
 [ship-pr](../../.agents/skills/ship-pr/SKILL.md) and the
 [production runbook](./production-deploy-operations.md).
 
+## Check a change before commit
+
+This option is off until a maintainer adds an approved signing key. It covers
+ordinary Markdown under `docs/guides` and `docs/contributing`, client UI, Start
+components and browser specs. Use standard validation for high risk, sensitive
+paths, other files, mixed changes, deletions, moves or mode changes. Treat the
+path check as a limit on eligibility. Always judge the behavior too.
+
+Fetch main, stage only the intended files, and inspect the whole change. Run the
+plan from a clean feature branch. Include earlier commits in the review.
+
+```sh
+git fetch origin main
+base=$(git rev-parse origin/main)
+pnpm --silent run ship:check --base "$base" --plan
+```
+
+If the plan says `standard`, follow the regular checks below. Otherwise give the
+plan's `guide` object and your `intent` to `@kody-ops/ship`. Run the package
+locally with the Kody CLI. For example, for an avatar crop change, save the
+input in an ignored file and keep it for the next call.
+
+```sh
+mkdir -p .tmp
+pnpm --silent run ship:check --base "$base" --test packages/worker/client/avatar-crop.node.test.ts --plan |
+  jq '.guide + {intent:"Keep the avatar crop inside the selected bounds"}' > .tmp/ship-input.json
+kody execute --org kody-ops --invoke kody:@kody-ops/ship/tick --params-file .tmp/ship-input.json
+pnpm run ship:check --base "$base" --test packages/worker/client/avatar-crop.node.test.ts
+```
+
+Choose the smallest set covering the change, its callers and likely failures.
+Repeat `--test` for each Vitest or Playwright file. Changed tests are selected
+automatically. Code requires at least one test. Check the plan for the format,
+lint, docs and type checks that will run. The command stops on failed checks,
+missing results, skipped tests or edits to the staged tree.
+
+Keep the same input on each call and add the returned `localCi`, your preview
+result and any independent review. Exercise the change and a failure case. Code
+requires a passing preview and clean or resolved review. Low-risk docs can omit
+both. If the change or base moves, replan and check the affected work. Use
+Ship's evidence block and add the exact `Ship-Inputs` line printed after success
+in the same final paragraph. Keep private details out of commit messages. Sign
+the tip with your enrolled Git SSH signing key. Verify the committed tree with
+`git rev-parse 'HEAD^{tree}'` against the checked tree after hooks. Stop at
+Ship's push step. Use only the approved PR branch and the normal PR review
+process here. Never push directly to main.
+
+### Enable or stop local validation reuse
+
+Set the repository Actions variable `SHIP_BUILDER_KEYS` to one approved public
+`ssh-ed25519` key per line, without comments. Use dedicated signing keys.
+Private keys stay on the builder. The signature identifies who vouched for the
+checks. GitHub relies on that person to choose and run adequate coverage. It
+still builds the exact Worker archive, checks release compatibility against the
+base and enforces Validate. Standard Git hooks and nightly coverage remain.
+
+Only same-repository PRs targeting main can use this path. Missing or invalid
+evidence, a different merge tree or base, and forks get standard validation.
+Remove a key to revoke it for new runs. Clear the variable to disable reuse of
+local evidence. Either change invalidates existing tree stamps. Set
+`VALIDATE_NO_CACHE=true` for a fresh run without any cache reuse.
+
 ## While the change is under review
 
-Run `pnpm run validate` while editing. Keep local-only work local. Once a push
-is authorized, start review and GitHub checks together as soon as the change
-settles. Keep related edits in one reviewable PR when practical. Never hold a
-requested ship to fill a batch.
+For standard validation, run `pnpm run validate` while editing. Keep local-only
+work local. Once a push is authorized, start review and GitHub checks together
+as soon as the change settles. Keep related edits in one reviewable PR when
+practical. Never hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts

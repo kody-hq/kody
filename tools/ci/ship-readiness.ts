@@ -250,11 +250,12 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		'api',
 		`repos/${repository}/actions/variables?per_page=100`,
 		'--jq',
-		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE") | {key:.name,value:.value}] | from_entries end',
+		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
 	])
 	// Cold PR runs still stamp the tested tree and upload the release archive.
 	// Main decides whether to reuse them. Require the same proof either way.
 	const description = treeStampDescription({
+		builderKeys: variables.SHIP_BUILDER_KEYS,
 		tree,
 		baseTree: git(cwd, 'rev-parse', inputs.base + '^{tree}'),
 		githubTree: git(directory, 'rev-parse', 'HEAD:.github'),
