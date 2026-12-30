@@ -1,3 +1,4 @@
+import { acceptInvitedPartner } from '#app/partner-enrollment.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { executeVerifyEmail } from '#app/handlers/verify-email.ts'
@@ -28,6 +29,10 @@ vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
 
 vi.mock('#app/email-verification.ts', () => ({
 	verifyEmailToken: vi.fn(),
+}))
+
+vi.mock('#app/partner-enrollment.ts', () => ({
+	acceptInvitedPartner: vi.fn(async () => {}),
 }))
 
 vi.mock('#app/founder-welcome-email.ts', () => ({
@@ -199,6 +204,10 @@ test('verify-email sends the founder welcome now and defers the connect-agent ti
 		email: 'verified@example.com',
 		stableUserId: ownerIdFromStored('user_verified'),
 	})
+	expect(acceptInvitedPartner).toHaveBeenCalledWith(
+		env,
+		ownerIdFromStored('user_verified'),
+	)
 	expect(onEmailVerified).toHaveBeenCalledWith({
 		env: expect.anything(),
 		stableUserId: ownerIdFromStored('user_verified'),

@@ -1,3 +1,5 @@
+import { normalizeEmail } from '#worker/identity/normalize-email.ts'
+import { acceptPartner, notifyPartner } from './partner-enrollment.ts'
 import {
 	application,
 	type PartnerApplication,
@@ -7,8 +9,8 @@ import { checkRateLimit } from '#worker/rate-limit.ts'
 import { checkPublicFormProtection } from './public-form-protection.ts'
 
 export async function applyForPartnership(
-	env: Pick<Env, 'APP_DB'> &
-		Parameters<typeof checkPublicFormProtection>[0]['env'],
+	env: Env,
+	personId: string | null,
 	request: Request,
 	body: Record<string, unknown>,
 ) {
@@ -27,15 +29,45 @@ export async function applyForPartnership(
 			error:
 				result.error.issues[0]?.path[0] === 'email'
 					? 'Enter a valid email address.'
-					: 'Enter your name, select how you work and add a short note.',
+					: 'Enter your name, select how you work and answer both questions.',
 		}
-	const { name, email, applicantType, company, note } = result.data
-	const now = new Date().toISOString()
+	const { name, applicantType, company, built, clients } = result.data
+	const email = normalizeEmail(result.data.email)
+	const member =
+		await env.APP_DB.prepare(`SELECT stable_user_id, email_verified_at FROM users
+ WHERE lower(email) = ? AND deleted_at IS NULL AND guest_expires_at IS NULL
+ ORDER BY email_verified_at IS NOT NULL DESC LIMIT 1`)
+			.bind(email)
+			.first<{ stable_user_id: string; email_verified_at: string | null }>()
+	const ownsEmail =
+		member &&
+		member.stable_user_id === personId &&
+		member.email_verified_at !== null
+	// Only the verified owner can replace details entered by a stranger.
 	await env.APP_DB.prepare(`INSERT INTO partner_applications
- (name,email,applicant_type,company,note,submitted_at,approved_at)
- VALUES (?, ?, ?, ?, ?, ?, ?)`)
-		.bind(name, email, applicantType, company, note, now, now)
+ (name,email,applicant_type,company,note,clients,submitted_at,signup_invited)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(email) WHERE legacy_approved_at IS NULL DO UPDATE SET
+ name=excluded.name, applicant_type=excluded.applicant_type,company=excluded.company,
+ note=excluded.note,clients=excluded.clients
+ WHERE ? AND accepted_at IS NULL`)
+		.bind(
+			name,
+			email,
+			applicantType,
+			company,
+			built,
+			clients,
+			new Date().toISOString(),
+			member ? 0 : 1,
+			ownsEmail ? 1 : 0,
+		)
 		.run()
+	if (ownsEmail && personId) {
+		await acceptPartner(env, personId, email)
+	} else {
+		await notifyPartner(env, email, member ? 'confirm' : 'signup')
+	}
 	return { error: null }
 }
 
@@ -44,8 +76,8 @@ export async function listPartnerApplications(
 	before: number | null,
 ) {
 	const { results } = await db
-		.prepare(`SELECT id,name,email,applicant_type AS applicantType,company,note,
- submitted_at AS submittedAt,approved_at AS approvedAt FROM partner_applications
+		.prepare(`SELECT id,name,email,applicant_type AS applicantType,company,note AS built,clients,
+ submitted_at AS submittedAt,accepted_at AS acceptedAt FROM partner_applications
  ${before === null ? '' : 'WHERE id < ?'} ORDER BY id DESC LIMIT 51`)
 		.bind(...(before === null ? [] : [before]))
 		.all<PartnerApplication>()

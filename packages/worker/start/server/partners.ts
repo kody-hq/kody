@@ -15,9 +15,15 @@ export const submitPartnerApplication = createServerFn({ method: 'POST' })
 	.handler(async ({ data }) => {
 		const { applyForPartnership } =
 			await import('../../src/app/partner-applications.ts')
+		const { readAuthenticatedAppUser } =
+			await import('#app/authenticated-user.ts')
+		const env = getStartRequestEnv()
+		const request = getRequest()
+		const user = await readAuthenticatedAppUser(request, env)
 		return applyForPartnership(
-			getStartRequestEnv(),
-			getRequest(),
+			env,
+			user?.mcpUser.userId ?? null,
+			request,
 			Object.fromEntries(data),
 		)
 	})

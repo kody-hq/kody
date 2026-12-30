@@ -5,7 +5,7 @@ import { renderStartPage } from './test-support/render-start-page.ts'
 
 test('visitors can apply as individuals, teams and agencies', async () => {
 	const html = await renderStartPage(
-		jsx(PartnersPage, { isSignedIn: false, siteKey: 'public-key' }),
+		jsx(PartnersPage, { isSignedIn: false, email: '', siteKey: 'public-key' }),
 		'/partners',
 	)
 	expect(html).toContain('Kody Partner')
@@ -18,10 +18,23 @@ test('visitors can apply as individuals, teams and agencies', async () => {
 		'email',
 		'company',
 		'applicantType',
-		'note',
+		'built',
+		'clients',
 		'kody_hp',
 	])
 		expect(html).toContain('name="' + field + '"')
 	for (const option of ['Individual', 'Small team', 'Agency'])
 		expect(html).toContain(option)
+})
+
+test('the account email renders in the initial form', async () => {
+	const html = await renderStartPage(
+		jsx(PartnersPage, {
+			isSignedIn: true,
+			email: 'applicant@example.org',
+			siteKey: null,
+		}),
+		'/partners',
+	)
+	expect(html).toContain('value="applicant@example.org"')
 })

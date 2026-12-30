@@ -1,3 +1,4 @@
+import { acceptInvitedPartner } from '#app/partner-enrollment.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import { maybeTagKitSubscriberOnSignup } from '#app/kit-signup.ts'
@@ -360,6 +361,7 @@ export async function createOauthSignupAccount(input: {
 		userId: stableUserId,
 	})
 	await recordMarketingVerifiedAccount({ env, stableUserId })
+	await acceptInvitedPartner(env, stableUserId)
 
 	return { ok: true, user: newUser }
 }

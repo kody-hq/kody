@@ -155,9 +155,11 @@ function Flight() {
 
 export function PartnersPage({
 	isSignedIn,
+	email,
 	siteKey,
 }: {
 	isSignedIn: boolean
+	email: string
 	siteKey: string | null
 }) {
 	return (
@@ -308,14 +310,20 @@ export function PartnersPage({
 						</p>
 					</div>
 				</section>
-				<Application siteKey={siteKey} />
+				<Application email={email} siteKey={siteKey} />
 			</div>
 			<RollingHills />
 		</div>
 	)
 }
 
-function Application({ siteKey }: { siteKey: string | null }) {
+function Application({
+	siteKey,
+	email,
+}: {
+	email: string
+	siteKey: string | null
+}) {
 	const hydrated = useHydrated()
 	const mutation = useMutation({
 		mutationFn: (data: FormData) => submitPartnerApplication({ data }),
@@ -333,115 +341,129 @@ function Application({ siteKey }: { siteKey: string | null }) {
 		? 'We could not save your application. Please try again.'
 		: mutation.data?.error
 	return (
-		<section id="apply" css={panelCss}>
+		<section id="apply" css={[panelCss, { display: 'grid' }]}>
 			{mutation.data?.error === null ? (
 				<div
 					role="status"
 					tabIndex={-1}
 					ref={(node) => {
-						node?.focus()
+						node?.focus({ preventScroll: true })
 					}}
-					css={{ display: 'grid', gap: 'var(--spacing-md)' }}
+					css={{
+						gridArea: '1 / 1',
+						alignSelf: 'center',
+						display: 'grid',
+						gap: 'var(--spacing-md)',
+					}}
 				>
 					<Flight />
-					<h2>You’re a Kody Partner!</h2>
+					<h2>We received your application</h2>
 					<p>
-						Your application is approved. Ask a client to walk you through a
-						task they repeat every week. Build a first version with your agent,
-						then try it together.
+						We sent you an email. If you still need a Kody account, check your
+						inbox for an invitation to sign up.
 					</p>
 					<Button href="/docs">Explore the docs</Button>
 				</div>
-			) : (
-				<>
-					<Inline align="end" justify="between" gap="sm" wrap={false}>
-						<h2>Apply now</h2>
-						<AirMailStamp />
-					</Inline>
-					<p css={{ marginTop: 'var(--spacing-sm)' }}>
-						Apply on your own, with a small team or as an agency.
-					</p>
-					<noscript>Please turn on JavaScript to apply.</noscript>
-					<form
-						method="post"
-						aria-busy={mutation.isPending}
-						onSubmit={(event) => {
-							event.preventDefault()
-							if (mutation.isPending) return
-							const form = event.currentTarget
-							const data = new FormData(form)
-							data.set(
-								turnstileResponseFieldName,
-								readPublicFormProtection(data, form)[
-									turnstileResponseFieldName
-								],
-							)
-							mutation.mutate(data)
-						}}
-					>
+			) : null}
+			<div
+				css={{
+					gridArea: '1 / 1',
+					minWidth: 0,
+					visibility: mutation.data?.error === null ? 'hidden' : 'visible',
+				}}
+				inert={mutation.data?.error === null}
+			>
+				<Inline align="end" justify="between" gap="sm" wrap={false}>
+					<h2>Apply now</h2>
+					<AirMailStamp />
+				</Inline>
+				<p css={{ marginTop: 'var(--spacing-sm)' }}>
+					When you join, we’ll add you to the Kody Partners organization and
+					turn on Chat for your account.
+				</p>
+				<noscript>Please turn on JavaScript to apply.</noscript>
+				<form
+					method="post"
+					aria-busy={mutation.isPending}
+					onSubmit={(event) => {
+						event.preventDefault()
+						if (mutation.isPending) return
+						const form = event.currentTarget
+						const data = new FormData(form)
+						data.set(
+							turnstileResponseFieldName,
+							readPublicFormProtection(data, form)[turnstileResponseFieldName],
+						)
+						mutation.mutate(data)
+					}}
+				>
+					<Input
+						type="text"
+						name={honeypotFieldName}
+						tabIndex={-1}
+						aria-hidden="true"
+						{...passwordManagerIgnoreProps}
+						css={{ position: 'absolute', left: -10000, width: 1, height: 1 }}
+					/>
+					<Field label="Name">
+						<Input name="name" autoComplete="name" required maxLength={120} />
+					</Field>
+					<Field label="Email">
 						<Input
-							type="text"
-							name={honeypotFieldName}
-							tabIndex={-1}
-							aria-hidden="true"
-							{...passwordManagerIgnoreProps}
-							css={{ position: 'absolute', left: -10000, width: 1, height: 1 }}
+							name="email"
+							defaultValue={email}
+							autoComplete="email"
+							type="email"
+							required
+							maxLength={254}
 						/>
-						<Field label="Name">
-							<Input name="name" autoComplete="name" required maxLength={120} />
-						</Field>
-						<Field label="Email">
-							<Input
-								name="email"
-								autoComplete="email"
-								type="email"
-								required
-								maxLength={254}
-							/>
-						</Field>
-						<Field label="How do you work?">
-							<Select name="applicantType" required defaultValue="">
-								<option disabled value="">
-									Choose one
-								</option>
-								<option>Individual</option>
-								<option>Small team</option>
-								<option>Agency</option>
-							</Select>
-						</Field>
-						<Field label="Company or website (optional)">
-							<Input
-								name="company"
-								autoComplete="organization"
-								maxLength={180}
-							/>
-						</Field>
-						<Field label="What have you built, or who do you work with?">
-							<Textarea name="note" rows={3} required maxLength={800} />
-						</Field>
-						{siteKey ? (
-							<div
-								className={turnstileWidgetClassName}
-								ref={widget}
-								css={{ height: 65 }}
-							/>
-						) : null}
-						{error ? (
-							<Alert tone="error" role="alert">
-								{error}
-							</Alert>
-						) : null}
-						<Button
-							type="submit"
-							disabled={!hydrated}
-							pending={mutation.isPending}
-							pendingLabel="Applying..."
-						>
-							Become a Kody Partner
-						</Button>
-					</form>
-				</>
-			)}
+					</Field>
+					<Field label="How do you work?">
+						<Select name="applicantType" required defaultValue="">
+							<option disabled value="">
+								Choose one
+							</option>
+							<option>Individual</option>
+							<option>Small team</option>
+							<option>Agency</option>
+						</Select>
+					</Field>
+					<Field label="Company website (optional)">
+						<Input
+							name="company"
+							autoComplete="url"
+							inputMode="url"
+							maxLength={180}
+						/>
+					</Field>
+					<Field label="What have you built?">
+						<Textarea name="built" rows={3} required maxLength={800} />
+					</Field>
+					<Field label="Who do you work with?">
+						<Textarea name="clients" rows={3} required maxLength={800} />
+					</Field>
+					{siteKey ? (
+						<div
+							className={turnstileWidgetClassName}
+							ref={widget}
+							css={{ height: 65 }}
+						/>
+					) : null}
+					{error ? (
+						<Alert tone="error" role="alert">
+							{error}
+						</Alert>
+					) : null}
+					<Button
+						type="submit"
+						disabled={!hydrated}
+						pending={mutation.isPending}
+						pendingLabel="Applying..."
+					>
+						Become a Kody Partner
+					</Button>
+				</form>
+			</div>
 		</section>
 	)
 }

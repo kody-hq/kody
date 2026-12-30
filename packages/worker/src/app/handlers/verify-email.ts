@@ -1,3 +1,4 @@
+import { acceptInvitedPartner } from '#app/partner-enrollment.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
@@ -115,6 +116,7 @@ export async function executeVerifyEmail({
 			stableUserId: result.stableUserId,
 		})
 		await onEmailVerified({ env, stableUserId: result.stableUserId })
+		await acceptInvitedPartner(env, result.stableUserId)
 	}
 	const cta = resolveVerifyEmailSuccessCta(redirectTo ?? null)
 	return {

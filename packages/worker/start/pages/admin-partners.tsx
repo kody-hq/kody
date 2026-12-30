@@ -23,13 +23,36 @@ export function AdminPartnersPage({
 					<h2 css={sectionTitleCss}>{row.name}</h2>
 					<p>
 						{row.applicantType}
-						{row.company ? ' · ' + row.company : null}
+						{row.company
+							? (row.clients === null ? ' · ' : ' · Company website: ') +
+								row.company
+							: null}
 					</p>
 					<TextLink href={'mailto:' + row.email}>{row.email}</TextLink>
-					<p css={{ whiteSpace: 'pre-wrap' }}>{row.note}</p>
+					<p css={{ whiteSpace: 'pre-wrap' }}>
+						{row.clients === null ? 'Original note' : 'What have you built?'}
+						<br />
+						{row.built}
+					</p>
+					{row.clients !== null ? (
+						<p css={{ whiteSpace: 'pre-wrap' }}>
+							Who do you work with?
+							<br />
+							{row.clients}
+						</p>
+					) : null}
 					<p css={descriptionCss}>
 						Submitted <time dateTime={row.submittedAt}>{row.submittedAt}</time>{' '}
-						· Approved <time dateTime={row.approvedAt}>{row.approvedAt}</time>
+						·{' '}
+						{row.clients === null ? (
+							'Legacy application'
+						) : row.acceptedAt ? (
+							<span>
+								Accepted <time dateTime={row.acceptedAt}>{row.acceptedAt}</time>
+							</span>
+						) : (
+							'Pending'
+						)}
 					</p>
 				</article>
 			))}

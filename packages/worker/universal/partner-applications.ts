@@ -4,11 +4,16 @@ export const application = z.object({
 	email: z.string().trim().max(254).email(),
 	applicantType: z.enum(['Individual', 'Small team', 'Agency']),
 	company: z.string().trim().max(180),
-	note: z.string().trim().min(1).max(800),
+	clients: z.string().trim().min(1).max(800),
+	built: z.string().trim().min(1).max(800),
 })
 
-export type PartnerApplication = z.infer<typeof application> & {
+export type PartnerApplication = Omit<
+	z.infer<typeof application>,
+	'clients'
+> & {
+	clients: string | null
 	id: number
 	submittedAt: string
-	approvedAt: string
+	acceptedAt: string | null
 }

@@ -1,3 +1,4 @@
+import { acceptInvitedPartner } from '#app/partner-enrollment.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createFlowCompletionCookie } from '#app/flow-completion-cookie.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
@@ -395,6 +396,7 @@ export async function convertGuestInPlace(
 				stableUserId: guest.personId,
 			})
 			await onEmailVerified({ env, stableUserId: guest.personId })
+			await acceptInvitedPartner(env, guest.personId)
 			return {
 				mode: 'new',
 				username,

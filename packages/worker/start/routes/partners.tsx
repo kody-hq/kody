@@ -16,6 +16,7 @@ function Partners() {
 	return (
 		<PartnersPage
 			isSignedIn={session !== null}
+			email={session?.email ?? ''}
 			siteKey={Route.useLoaderData().siteKey}
 		/>
 	)
