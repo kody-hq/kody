@@ -13,7 +13,6 @@ import {
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
 import { packageScopeFromNameOrOwner } from './community-links.ts'
-import { accountCreditsPath } from './compute-overage.ts'
 import { orgResourcePath, orgResourcePathForAccountPath } from './org-pages.ts'
 import { routes } from './routes.ts'
 import { sessionAnalyticsAskTitle } from './session-analytics.ts'
@@ -573,10 +572,10 @@ export function buildWaitingStatusItems(
 				id: `entitlement:${cap.resource}`,
 				kind: 'entitlement',
 				title: `${label} monthly include used up`,
-				why: 'Package apps are paused because there are no credits left. Add credits to resume, or wait for the include to reset next UTC month.',
+				why: 'Package apps are paused because there are no credits left. The monthly include resets at the start of the next UTC month.',
 				who: 'you',
-				doLabel: 'Add credits',
-				href: accountCreditsPath,
+				doLabel: 'Review usage',
+				href: routes.accountUsage.href(),
 				severity: 'block',
 			})
 			continue
@@ -585,7 +584,7 @@ export function buildWaitingStatusItems(
 			id: `entitlement:${cap.resource}`,
 			kind: 'entitlement',
 			title: `${label} at your plan cap`,
-			why: 'New work that needs this resource will fail until you free some up or upgrade.',
+			why: 'New work that needs this resource will fail until you free some up or the limit resets.',
 			who: 'you',
 			doLabel: 'Review usage',
 			href: routes.accountUsage.href(),

@@ -32,6 +32,10 @@ test('dev check help lists --build local, and the limit advice recommends it', a
 	const help = await capture(['dev', 'check', '--help'])
 	assert.equal(help.code, 0)
 	assert.match(help.stdout, /kody dev check .*--build local/)
+	assert.match(
+		help.stdout.replace(/\s+/g, ' '),
+		/--offline +Skip the server publish checks\. With --build local, .*npm registry/,
+	)
 	const { publishOutsideCloudAdvice } =
 		await import('../src/publish-limit-advice.ts')
 	assert.doesNotMatch(publishOutsideCloudAdvice, /experiment/)

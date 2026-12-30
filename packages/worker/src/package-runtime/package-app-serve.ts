@@ -38,10 +38,12 @@ import {
 	isPackageAppHostProbePath,
 	packageAppHostLegacyMountSegment,
 } from '@kody-internal/shared/package-app-host-paths.ts'
-import { accountCreditsPath } from '#universal/compute-overage.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { renderErrorAgentPromptStaticHtml } from '#universal/error-agent-prompt.ts'
-import { buildPackageAppErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
+import {
+	buildPackageAppErrorAgentPrompt,
+	packageAppIncludeRecovery,
+} from '#universal/error-agent-prompt-presets.ts'
 import { packageAppHandoffQueryParam } from '#app/package-app-handoff.ts'
 import {
 	needsPackageAppRunConsent,
@@ -754,8 +756,8 @@ function createPackageAppErrorResponse(input: {
 		'include-used-up': {
 			title: 'Monthly include used up',
 			summary:
-				'This month’s included Pro usage is used up and there are no credits left, so the app is paused.',
-			nextStep: `Add credits at ${accountCreditsPath} to keep going, or wait for the include to reset next UTC month.`,
+				'The app is paused because it used its monthly include and has no credits left.',
+			nextStep: packageAppIncludeRecovery,
 		},
 		'monthly-safety-cap': {
 			title: 'Monthly safety cap reached',
