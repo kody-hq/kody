@@ -39,6 +39,7 @@ import { readPackageAppsRunsAs } from '#worker/package-runtime/package-app-autho
 import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import { packageAppUsageReachesBreakerThreshold } from '#worker/package-runtime/package-app-usage-breaker.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
+import { cronRunoutAlert } from '#worker/jobs/cron-credits.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
@@ -272,14 +273,18 @@ export async function collectWaitingStatus(input: {
 		return { errorRate: null, entitlementCaps: [], firstJob: null }
 	}
 	const scheduledJobCount = readScheduledJobCount(env, user.stableUserId)
-	const [errorRate, entitlementCaps, firstJob] = await Promise.all([
+	const [errorRate, entitlementCaps, firstJob, cronRunout] = await Promise.all([
 		mayReadJobs ? collectErrorRate(env, user.stableUserId, now) : null,
 		mayReadUsage
 			? collectEntitlementCaps(env, user, now, scheduledJobCount)
 			: [],
 		mayReadJobs ? checkFirstJob(scheduledJobCount) : null,
+		mayReadUsage
+			? cronRunoutAlert(env, user.stableUserId, now, 'waiting')
+			: false,
 	])
 	return {
+		...(cronRunout ? { cronRunout: true as const } : {}),
 		errorRate,
 		entitlementCaps,
 		firstJob,
@@ -558,6 +563,9 @@ export async function collectWaitingSignals(input: {
 			: [],
 		appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
 		pendingEmailChange,
+		...('cronRunout' in status && status.cronRunout
+			? { cronRunout: true as const }
+			: {}),
 		errorRate: status.errorRate,
 		entitlementCaps: status.entitlementCaps,
 		sessionAnalyticsChoice,

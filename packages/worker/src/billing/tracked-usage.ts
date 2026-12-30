@@ -93,7 +93,11 @@ export async function readUsageCreditSummary(
 	}
 }
 
-function readTrackedUsage(env: UserMeterEnv, userId: OwnerId, month: string) {
+export function readTrackedUsage(
+	env: UserMeterEnv,
+	userId: OwnerId,
+	month: string,
+) {
 	return withDeadline(
 		{
 			label: 'user_meter.tracked_usage_snapshot',
