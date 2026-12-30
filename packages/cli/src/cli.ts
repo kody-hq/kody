@@ -1916,8 +1916,16 @@ async function dispatch(
 			return await runAppCheck({
 				async guide(name, appId) {
 					const apiUrl = destination.apiUrl
+					const signal = AbortSignal.timeout(5000)
 					const token = await accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),
+						fetchFn: (url, init) =>
+							fetch(url, {
+								...init,
+								signal: init?.signal
+									? AbortSignal.any([signal, init.signal])
+									: signal,
+							}),
 						apiUrl,
 						mcpUrl,
 						org,
@@ -1929,7 +1937,7 @@ async function dispatch(
 						token,
 						apiUrl,
 						org,
-						signal: AbortSignal.timeout(5000),
+						signal,
 					})
 					if (
 						response &&
@@ -3275,6 +3283,7 @@ async function accessTokenForOpenApi(input: {
 	apiUrl: string
 	mcpUrl: string
 	org?: string
+	fetchFn?: typeof fetch
 }): Promise<string> {
 	const credential = resolveCliCredential({
 		tokenValues: input.tokenValues,
@@ -3285,6 +3294,7 @@ async function accessTokenForOpenApi(input: {
 	if (credential?.token) return credential.token
 	const { ensureOpenApiCredentials } = await import('./auth.js')
 	const session = await ensureOpenApiCredentials({
+		fetchFn: input.fetchFn,
 		mcpUrl: input.mcpUrl,
 		apiUrl: input.apiUrl,
 		...(input.org ? { org: input.org } : {}),

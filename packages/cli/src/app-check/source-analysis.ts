@@ -56,27 +56,35 @@ export function analyzeSource(
 	report: Suggestions,
 ) {
 	const file = t.createSourceFile(name, source, t.ScriptTarget.Latest, true)
-	const functions = new Map<string, ts.Node>()
+	// Resolve local callbacks through the parser's scope binder. A single
+	// source file is enough and keeps analysis independent of the app's build.
+	let checker: ts.TypeChecker | undefined
+	function helperBody(identifier: ts.Identifier) {
+		if (!checker) {
+			const options = { noLib: true, noResolve: true, allowJs: true }
+			const host = t.createCompilerHost(options)
+			host.getSourceFile = () => file
+			checker = t.createProgram([name], options, host).getTypeChecker()
+		}
+		const declaration =
+			checker.getSymbolAtLocation(identifier)?.valueDeclaration
+		if (!declaration) return
+		if (t.isFunctionDeclaration(declaration)) return declaration.body
+		if (!t.isVariableDeclaration(declaration)) return
+		const value = declaration.initializer
+		if (value && (t.isArrowFunction(value) || t.isFunctionExpression(value)))
+			return value.body
+	}
 	function visit(node: ts.Node, fn: (n: ts.Node) => void) {
 		fn(node)
 		t.forEachChild(node, (child) => {
 			visit(child, fn)
 		})
 	}
-	visit(file, (node) => {
-		if (t.isFunctionDeclaration(node) && node.name && node.body)
-			functions.set(node.name.text, node.body)
-		if (
-			t.isVariableDeclaration(node) &&
-			node.initializer &&
-			t.isArrowFunction(node.initializer)
-		)
-			functions.set(node.name.getText(), node.initializer.body)
-	})
 	function reads(node: ts.Node, depth = 0): boolean {
 		if (depth > 3) return false
 		if (t.isIdentifier(node)) {
-			const body = functions.get(node.text)
+			const body = helperBody(node)
 			return !!body && reads(body, depth + 1)
 		}
 		if (t.isCallExpression(node)) {
@@ -211,7 +219,9 @@ export function analyzeSource(
 		const delay = node.arguments[1]
 		const interval =
 			delay && t.isNumericLiteral(delay) ? ' every ' + delay.text + ' ms' : ''
-		const body = functions.get(callback.getText()) ?? callback
+		const body = t.isIdentifier(callback)
+			? (helperBody(callback) ?? callback)
+			: callback
 		const guard = /visibilityState|document.hidden/.test(body.getText())
 			? ' A visibility guard is present.'
 			: ''

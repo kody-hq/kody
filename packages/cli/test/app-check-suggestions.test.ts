@@ -16,6 +16,7 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  const read=()=>fetch('/status')
  setInterval(()=>read(),1000)
  function poll(){storage.get('state');setTimeout(poll,500)}
+ function anotherComponent(){const read=()=>Date.now();setInterval(read, 1000)}
  const opts={refetchInterval: 300}
  retry(()=>fetch('/orders',{headers:{'Idempotency-Key':crypto.randomUUID()}}))
  for(let attempt=0;attempt<3;attempt++)submit({idempotencyKey:crypto.randomUUID()})
@@ -46,6 +47,9 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  setInterval(fetch('/only-once'),1000)
  retry(submit({idempotencyKey:crypto.randomUUID()}))
  setTimeout(()=>fetch('/status'),1000)
+ const read=()=>fetch('/status')
+ function clock(){const read=()=>Date.now();setInterval(read, 1000)}
+ function display(read){setInterval(read, 1000)}
  const options={refetchInterval:false}
  `,
 		good,

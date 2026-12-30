@@ -19,12 +19,11 @@ export function observeApp() {
 	} = globalThis
 	const selector = (element) => {
 		const parts = []
-		for (
-			let current = element;
-			current && parts.length < 5;
-			current = current.parentElement
-		) {
-			if (current.id) {
+		for (let current = element; current; current = current.parentElement) {
+			if (
+				current.id &&
+				document.querySelectorAll('#' + CSS.escape(current.id)).length === 1
+			) {
 				parts.unshift('#' + CSS.escape(current.id))
 				break
 			}

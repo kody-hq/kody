@@ -1550,7 +1550,6 @@ async function runExternalPublishAttempt(input: {
 					jitter: true,
 				})
 				const sharedSuccessFields = {
-					...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 					...publishRecordedFields({
 						extras: alreadyPublishedExtras,
 						phaseTimings,
@@ -1907,13 +1906,11 @@ async function runExternalPublishAttempt(input: {
 					previous_commit: result.previous_commit,
 					...publishedExtras.held,
 					...recordedFields,
-					...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 				}
 			}
 			return {
 				...result,
 				...recordedFields,
-				...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 				...(await runD1WithRetry(
 					() =>
 						servingLegacyMigrationPublishFields({
@@ -2333,16 +2330,20 @@ export const publishExternalPushCapability = defineDomainCapability(
 					),
 				)
 				if (
-					credentialApproval &&
-					(result.status === 'published' ||
-						result.status === 'already_published' ||
-						result.status === 'held_for_approval')
+					result.status === 'published' ||
+					result.status === 'already_published' ||
+					result.status === 'held_for_approval'
 				) {
-					await resolvePackageApprovalRequest(ctx.env.APP_DB, {
-						id: credentialApproval.approval.id,
-						status: 'approved',
-						resolvedByUserId: credentialApproval.actorUserId,
-					})
+					if (credentialApproval)
+						await resolvePackageApprovalRequest(ctx.env.APP_DB, {
+							id: credentialApproval.approval.id,
+							status: 'approved',
+							resolvedByUserId: credentialApproval.actorUserId,
+						})
+					return {
+						...result,
+						...(await claimAppGuide(ctx.env.APP_DB, publishInput.packageId)),
+					}
 				}
 				return result
 			}

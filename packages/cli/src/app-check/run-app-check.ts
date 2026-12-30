@@ -126,11 +126,11 @@ export async function runAppCheck(input: {
 		appId: manifest.appId ?? 'default',
 	})
 	let preview: DevPreview
-	if (
+	const attach =
 		running &&
 		(running.registration.org === input.org ||
 			(input.target === 'mock' && input.org === undefined))
-	) {
+	if (attach) {
 		status(
 			`kody app check: using the running kody dev preview for ${manifest.name} (pid ${running.registration.pid})…`,
 		)
@@ -206,7 +206,7 @@ export async function runAppCheck(input: {
 				viewports,
 				preview.url,
 				manifest.root,
-				input.target === 'mock' && !running,
+				input.target === 'mock' && !attach,
 				advisory,
 			).catch(() => advisory.coverage.notRun.push('Browser suggestions'))
 		} finally {
