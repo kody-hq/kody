@@ -126,7 +126,8 @@ export async function enqueuePackageApprovalRequest(
 					details_json, status, requested_by_user_id, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
 				ON CONFLICT(package_id, reason) WHERE status = 'pending'
-				DO UPDATE SET details_json = excluded.details_json
+				DO UPDATE SET details_json = excluded.details_json,
+					requested_by_user_id = excluded.requested_by_user_id
 				WHERE owner_user_id = excluded.owner_user_id
 					AND ? = 1 AND details_json <> excluded.details_json`,
 			)

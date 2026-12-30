@@ -64,11 +64,13 @@ test.each([{ baseCommit: 'different' }, { pendingCommit: 'different' }])(
 			enqueuePackageApprovalRequest(db, {
 				...input,
 				replaceSameCommitDetails: true,
+				requestedByUserId: 'second',
 				details: { upload: 'replacement' },
 			}),
 		])
 		expect(replacement).toEqual({
 			...first,
+			requestedByUserId: 'second',
 			details: { upload: 'replacement' },
 		})
 		const next = await enqueuePackageApprovalRequest(db, {
