@@ -1,3 +1,4 @@
+import { isProductionRuntime } from '#app/deployment-env.ts'
 /**
  * The one gate every trigger passes before it runs (credentials plan v4,
  * section 3.3). A trigger runs once per on enablement, as that enablement's
@@ -431,6 +432,24 @@ export async function planEnablementRuns(input: {
 		triggerName: input.trigger.triggerName,
 	}
 	const enablements = await listEnablementsForInstance(instance)
+	const packagePaused = async () =>
+		isProductionRuntime(input.env) &&
+		(await db
+			.prepare(
+				'SELECT 1 FROM saved_packages WHERE id = ? AND user_id = ? AND jobs_paused_at IS NOT NULL AND deleted_at IS NULL',
+			)
+			.bind(input.packageId, input.orgId)
+			.first())
+	if (enablements.length && (await packagePaused())) {
+		return {
+			runs: [],
+			skipped: enablements.map((row) => ({
+				enablementId: row.id,
+				enablerUserId: row.enablerUserId,
+				reason: 'paused',
+			})),
+		}
+	}
 	const runs: Array<EnablementRun> = []
 	const skipped: Array<EnablementSkip> = []
 	const access = new Map<string, EffectivePermissions>()
@@ -547,8 +566,10 @@ export async function planEnablementRuns(input: {
 			.filter((row) => row.state === 'on')
 			.map((row) => [row.id, row.revision]),
 	)
+	const paused = await packagePaused()
 	const current = runs.filter((run) => {
-		if (live.has(run.id) && live.get(run.id) === run.revision) return true
+		if (!paused && live.has(run.id) && live.get(run.id) === run.revision)
+			return true
 		access.delete(run.id)
 		skipped.push({
 			enablementId: run.id,
@@ -562,7 +583,7 @@ export async function planEnablementRuns(input: {
 		skipped,
 		access,
 		async isCurrent(run) {
-			if (run.revision === undefined) return false
+			if (run.revision === undefined || (await packagePaused())) return false
 			const key = { db, orgId: input.orgId, id: run.id }
 			const audience = input.audience
 			if (!audience?.resourcePermission)

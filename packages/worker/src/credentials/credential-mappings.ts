@@ -544,14 +544,21 @@ export async function deleteCredentialMappingsForMember(input: {
 	orgId: string
 	personId: string
 }) {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_mappings WHERE org_id = ? AND person_user_id = ?`,
-		)
-		.bind(input.orgId, input.personId)
-		.run()
+	const [result] = await input.db.batch(
+		[
+			'credential_mappings',
+			'credential_provider_defaults',
+			'package_credential_picks',
+		].map((table) =>
+			input.db
+				.prepare(
+					`DELETE FROM ${table} WHERE org_id = ? AND ${table === 'credential_mappings' ? 'person_user_id' : 'person_id'} = ?`,
+				)
+				.bind(input.orgId, input.personId),
+		),
+	)
 	bumpCredentialMappingGeneration(input.db)
-	return result.meta?.changes ?? 0
+	return result?.meta?.changes ?? 0
 }
 
 export type StoredMappingResolution =

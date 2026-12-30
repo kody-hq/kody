@@ -1,4 +1,5 @@
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { providerDefaults } from '#worker/credentials/credential-preferences.ts'
 import { selectPackageApp } from '#worker/package-registry/manifest.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -649,10 +650,10 @@ async function loadExecutorNeedConsentData(input: {
 		visitor: input.user.request,
 		appOrgId: input.appOrgId,
 	})
-	const picks = await listAppVisitorCredentialPicks({
-		env: input.env,
-		requests,
-	})
+	const [defaults, picks] = await Promise.all([
+		providerDefaults(input.env.APP_DB, requests.team ?? requests.personal),
+		listAppVisitorCredentialPicks({ env: input.env, requests }),
+	])
 	const usable = picks.map(({ credential }) => credential)
 	const teamById = new Map(
 		picks.map(({ credential, teamSlug }) => [credential.id, teamSlug]),
@@ -739,7 +740,18 @@ async function loadExecutorNeedConsentData(input: {
 			// client this visitor intends to grant. Keep a valid prior choice.
 			const ambiguousAccount =
 				ranked.length > 1 && ranked.some(({ kind }) => kind === 'oauth')
-			const recommended = current ?? (ambiguousAccount ? null : ranked[0])
+			const preferredId =
+				need.key === need.provider && !mappedIds.has(need.key)
+					? defaults.find((item) => item.provider === need.provider)
+							?.credentialId
+					: undefined
+			const recommended =
+				current ??
+				(preferredId
+					? ranked.find((item) => item.id === preferredId)
+					: ambiguousAccount
+						? null
+						: ranked[0])
 			const createUrl = await buildNeedCreateUrl({
 				db: input.env.APP_DB,
 				baseUrl,

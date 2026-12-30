@@ -1,4 +1,8 @@
 import {
+	providerDefaults,
+	providerDefaultOptions,
+} from '#worker/credentials/credential-preferences.ts'
+import {
 	canWritePinnedCredential,
 	loadPinnedCredentialEditTarget,
 } from '#worker/credentials/credential-edit-target.ts'
@@ -78,25 +82,28 @@ export async function loadAccountCredentialsData(input: {
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
 	const creation = input.creationPackageLabelIds !== undefined
-	const [personalBinding, listed, providers, allPackages] = await Promise.all([
-		teamOrg && !creation
-			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId)
-			: null,
-		listCredentialsForViewer({
-			env: input.env,
-			request: input.user.request,
-			actorPersonalOrgId: input.user.mcpUser.personalOrgId,
-		}),
-		creation ? [] : listCredentialProviderBindings(input.env.APP_DB, orgId),
-		input.creationPackageLabelIds
-			? listSavedPackagesByIds(input.env.APP_DB, {
-					userId: orgId,
-					packageIds: input.creationPackageLabelIds,
-				})
-			: input.listPackageLabelsOnly
-				? null
-				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
-	])
+	const [options, defaults, personalBinding, listed, providers, allPackages] =
+		await Promise.all([
+			creation ? [] : providerDefaultOptions(input.env, input.user.request),
+			creation ? [] : providerDefaults(input.env.APP_DB, input.user.request),
+			teamOrg && !creation
+				? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId)
+				: null,
+			listCredentialsForViewer({
+				env: input.env,
+				request: input.user.request,
+				actorPersonalOrgId: input.user.mcpUser.personalOrgId,
+			}),
+			creation ? [] : listCredentialProviderBindings(input.env.APP_DB, orgId),
+			input.creationPackageLabelIds
+				? listSavedPackagesByIds(input.env.APP_DB, {
+						userId: orgId,
+						packageIds: input.creationPackageLabelIds,
+					})
+				: input.listPackageLabelsOnly
+					? null
+					: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
+		])
 	const personalOrgSlug =
 		teamOrg && !creation ? (personalBinding?.org.slug ?? null) : orgSlug
 	const packages = await visiblePackages(
@@ -311,6 +318,8 @@ export async function loadAccountCredentialsData(input: {
 		selectedRawSigning,
 		selectedRawSigningUnavailableFor,
 		localReadBadges,
+		providerDefaults: defaults,
+		providerDefaultOptionIds: options.map((c) => c.id),
 		credentials: input.filters
 			? filterCredentialList(listed, input.filters)
 			: listed,
