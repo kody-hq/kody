@@ -51,7 +51,7 @@ export type SharedMcpE2eServer = {
 	origin: string
 	ensureUser(user: TestUser): Promise<void>
 	markEmailVerified(email: string): Promise<void>
-	makeAppPublic(packageId: string): Promise<void>
+
 	seedFileWorkspace(email: string): Promise<void>
 	assignRole(email: string, role: string): Promise<void>
 	clearAuthRateLimits(): Promise<void>
@@ -97,7 +97,7 @@ export async function getSharedMcpE2eServer(): Promise<SharedMcpE2eServer> {
 		origin: server.origin,
 		ensureUser: (user) => server.ensureUser(user),
 		markEmailVerified: (email) => server.markEmailVerified(email),
-		makeAppPublic: server.makeAppPublic,
+
 		seedFileWorkspace: (email) => server.seedFileWorkspace(email),
 		assignRole: (email, role) => server.assignRole(email, role),
 		clearAuthRateLimits: () => server.clearAuthRateLimits(),
@@ -141,7 +141,7 @@ async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
 		origin: started.origin,
 		ensureUser: started.ensureUser,
 		markEmailVerified: started.markEmailVerified,
-		makeAppPublic: started.makeAppPublic,
+
 		seedFileWorkspace: started.seedFileWorkspace,
 		assignRole: started.assignRole,
 		clearAuthRateLimits: started.clearAuthRateLimits,
@@ -151,21 +151,30 @@ async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
 	}
 }
 
-async function startHarnessWithCloudflareMock() {
+// Local API mode disables the production HTML cache. Keep it isolated from
+// the shared MCP harness used by the cache tests.
+export async function startPublishTestServer() {
+	const server = await startHarnessWithCloudflareMock(true)
+	return { ...server, [Symbol.asyncDispose]: server.close }
+}
+
+async function startHarnessWithCloudflareMock(localApi = false) {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
 	const compiled = await buildOriginTestApp()
 	// External publish reads Git HEAD. Keep the bare repos in the disposable build directory.
-	const git = await startMockArtifactsGitServer({
-		root: resolve(compiled.configPath, '../../git'),
-	}).catch(async (error: unknown) => {
-		await compiled.close()
-		throw error
-	})
+	const git = localApi
+		? await startMockArtifactsGitServer({
+				root: resolve(compiled.configPath, '../../git'),
+			}).catch(async (error: unknown) => {
+				await compiled.close()
+				throw error
+			})
+		: undefined
 	const cloudflareMock = await startCloudflareMock(
 		`mcp-e2e-cloudflare-${randomUUID()}`,
-		{ gitBackendUrl: git.origin },
+		git ? { gitBackendUrl: git.origin } : {},
 	).catch(async (error: unknown) => {
-		await git.close()
+		await git?.close()
 		await compiled.close()
 		throw error
 	})
@@ -174,7 +183,7 @@ async function startHarnessWithCloudflareMock() {
 		CLOUDFLARE_API_TOKEN: cloudflareMock.token,
 		CLOUDFLARE_ACCOUNT_ID: 'cf_account_mock_123',
 		CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true',
-		WRANGLER_IS_LOCAL_DEV: 'true',
+		...(localApi ? { WRANGLER_IS_LOCAL_DEV: 'true' } : {}),
 	}
 	// Empty DSN binding so a developer .env cannot enable ingest during mcp-e2e
 	// (same class as vitest.workers.config.ts miniflare bindings).
@@ -195,7 +204,7 @@ async function startHarnessWithCloudflareMock() {
 				env: 'test',
 				vars: {
 					MOCK_API_TOKEN: cloudflareMock.token,
-					MOCK_GIT_BACKEND_URL: git.origin,
+					...(git ? { MOCK_GIT_BACKEND_URL: git.origin } : {}),
 				},
 			},
 			{
@@ -312,7 +321,7 @@ WHERE u.email = ? AND r.name = ?`,
 					try {
 						await cloudflareMock[Symbol.asyncDispose]()
 					} finally {
-						await git.close()
+						await git?.close()
 						await compiled.close()
 					}
 				}
@@ -323,7 +332,7 @@ WHERE u.email = ? AND r.name = ?`,
 		try {
 			await cloudflareMock[Symbol.asyncDispose]()
 		} finally {
-			await git.close()
+			await git?.close()
 			await compiled.close()
 		}
 		throw error

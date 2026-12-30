@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import {
 	createMcpClient,
 	createUniqueTestUser,
-	getSharedMcpE2eServer,
+	startPublishTestServer,
 } from '../../../../tools/mcp-test-support.ts'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 
@@ -15,7 +15,7 @@ test(
 		silenceExpectedConsoleWarns([
 			/Ignoring duplicate module:.*generated\/esbuild\.wasm/,
 		])
-		const server = await getSharedMcpE2eServer()
+		await using server = await startPublishTestServer()
 		const user = createUniqueTestUser()
 		await using mcp = await createMcpClient(server.origin, user, server)
 		async function call<T>(
