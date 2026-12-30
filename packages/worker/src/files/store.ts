@@ -1,4 +1,8 @@
 import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
+import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
@@ -172,6 +176,11 @@ function publicMetadata(file: StoredFile): FileMetadata {
 
 /** One org's catalog and quota coordinator. Contents are immutable R2 objects. */
 export class FileStore extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'FileStore')
+	}
+
 	private catalogIndex?: FileCatalog<StoredFile>
 	private storageMigration?: FileStorageMigration
 	private readonly activeCleanupKeys = new Set<string>()
@@ -1293,6 +1302,12 @@ export class FileStore extends DurableObject<Env> {
 			parentId?: string
 		}
 	}) {
+		return withWriteAttribution({ actorUserId: input.actorId }, () =>
+			this.#write(input),
+		)
+	}
+
+	#write(input: Parameters<FileStore['write']>[0]) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
 			validateFileInput(

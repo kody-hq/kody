@@ -1,7 +1,15 @@
+import {
+	annotateExecuteFailure,
+	withIncidentNote,
+} from '@kody-internal/shared/active-incidents.ts'
 import { parseArgs } from 'node:util'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { cliBootstrapMintCall, expectedPairedApiOrigin } from './api-token.js'
+import {
+	cliBootstrapMintCall,
+	expectedPairedApiOrigin,
+	isScopedApiToken,
+} from './api-token.js'
 import { deleteStoredApiToken, loadStoredApiToken } from './api-token-store.js'
 import {
 	describeCliCredential,
@@ -1506,6 +1514,12 @@ async function dispatch(
 				credentials,
 			})
 			const prodApiUrl = destination.apiUrl
+			const production = target !== 'mock' && prodApiUrl === defaultApiUrl
+			const finishExecute = async (result: ToolCallResult) => {
+				if (production && result.isError) await annotateExecuteFailure(result)
+				write(formatToolResult(result, json))
+				return result.isError ? 1 : 0
+			}
 			let apiUrl = prodApiUrl
 			const { parsePassthroughHosts } =
 				await import('./mock/mock-fetch-gateway.js')
@@ -1572,8 +1586,7 @@ async function dispatch(
 								parsed.values['allow-private-network'] === true,
 							onStatus: (message) => writeErr(`${message}\n`),
 						})
-						write(formatToolResult(result, json))
-						return result.isError ? 1 : 0
+						return await finishExecute(result)
 					}
 				}
 				if (target === 'mock') {
@@ -1658,8 +1671,7 @@ async function dispatch(
 								onStatus: (message) => writeErr(`${message}\n`),
 							}),
 					)
-					write(formatToolResult(result, json))
-					return result.isError ? 1 : 0
+					return await finishExecute(result)
 				}
 				const cloudCredential = local
 					? null
@@ -1769,9 +1781,11 @@ async function dispatch(
 									...(org ? { org } : {}),
 								})
 							})()
-				write(formatToolResult(result, json))
-				return result.isError ? 1 : 0
+				return await finishExecute(result)
 			} catch (error) {
+				if (production && error instanceof Error) {
+					error.message = await withIncidentNote(error.message)
+				}
 				// Package-graph runs before workerd starts. Under --json, keep
 				// stdout machine-readable with a stable code instead of leaving it
 				// empty (kody#4067). Human output stays on stderr via runCli.
@@ -1904,6 +1918,36 @@ async function dispatch(
 						: undefined,
 			})
 			return await runAppCheck({
+				async guide(name, appId) {
+					const apiUrl = destination.apiUrl
+					// Optional guidance must never start or interrupt credential rotation.
+					const credential = resolveCliCredential({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					})
+					const token = credential?.token ?? credential?.login?.accessToken
+					if (!token || !isScopedApiToken(token)) return undefined
+					const signal = AbortSignal.timeout(5000)
+					const { callOpenApiOperation } = await import('./open-api-client.js')
+					const response = await callOpenApiOperation({
+						operationId: 'packageAppGuide',
+						params: { name, app_id: appId },
+						token,
+						apiUrl,
+						org,
+						signal,
+					})
+					if (
+						response &&
+						typeof response === 'object' &&
+						'app_guide' in response &&
+						typeof response.app_guide === 'string'
+					)
+						return response.app_guide
+					return undefined
+				},
 				target,
 				json,
 				io: { stdout: write, stderr: writeErr },

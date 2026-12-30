@@ -547,3 +547,37 @@ test('a saved token goes to the token host, exact approved hosts, and its audien
 	expect(sealedTokenNameFromInput('not a sealed token')).toBeNull()
 	expect(sealedTokenNameFromInput(` ${name} `)).toBe(name)
 })
+
+test('a signing client confines the assertion to its selected host while preserving exchange approvals', async () => {
+	const minter = {
+		secret: 'signer',
+		scope: 'user' as const,
+		hosts: ['issuer.example.com', 'api.other.test'],
+	}
+	const assertion = await sealToken({
+		env,
+		value: 'assertion',
+		to: { ...to, domains: [], source: 'jwt-sign', mintedWith: [minter] },
+		audienceHosts: ['issuer.example.com'],
+	})
+	await expect(
+		open(assertion, { requestHost: 'api.other.test' }),
+	).rejects.toThrow(/only be sent to issuer.example.com/)
+	const { mintedWith } = await openSealedToken({
+		env,
+		name: nameOf(assertion),
+		org: to.org,
+		binding: to.binding,
+		requestHost: 'issuer.example.com',
+		parts: ['body'],
+	})
+	expect(mintedWith).toEqual([minter])
+	const access = await sealToken({
+		env,
+		value: 'opaque',
+		to: { ...to, source: 'token-response', mintedWith },
+	})
+	await expect(open(access, { requestHost: 'api.other.test' })).resolves.toBe(
+		'opaque',
+	)
+})

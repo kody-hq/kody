@@ -1,9 +1,12 @@
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as ObservabilityModule from '#mcp/observability.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { z } from 'zod'
-import { expect, onTestFinished, test, vi } from 'vitest'
+import { afterAll, expect, onTestFinished, test, vi } from 'vitest'
 import { planLimits } from '#universal/plans.ts'
 import { transientDatabaseUnavailableMessage } from '#worker/d1-retry.ts'
 import {
@@ -253,33 +256,11 @@ const { registerExecuteTool, runExecuteToolCall, executeToolOutputSchema } =
 
 const userMeter = createInMemoryUserMeterEnv()
 
-/**
- * Minimal env stub: UserMeter is in memory, and plan lookup never touches
- * D1 because these caller contexts carry no account email (resolves to
- * `max`).
- */
-const stubEnv = {
-	...userMeter.env,
-	APP_DB: {
-		prepare() {
-			return {
-				bind() {
-					return {
-						async run() {
-							return { meta: { changes: 1 } }
-						},
-						async first() {
-							return null
-						},
-						async all() {
-							return { results: [] }
-						},
-					}
-				},
-			}
-		},
-	},
-}
+// Empty, migrated D1 keeps the public Free fallback and live seat lookup real.
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+afterAll(() => sqlite.close())
+const stubEnv = { ...userMeter.env, APP_DB: createD1FromSqlite(sqlite) }
 
 const mockPerformanceNow = vi.spyOn(performance, 'now')
 

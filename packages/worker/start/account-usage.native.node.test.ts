@@ -231,10 +231,31 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 	)
 	expect(text).toContain('Activity this month')
 	expect(text).toContain('Code executions')
-	expect(text).toContain('Free is limited by daily and weekly execute caps')
+	expect(text).toMatch(/Runs\s+\$0\.02 of credit per 1,000 runs/)
+	expect(text).toContain(
+		'Each execute, job, trigger or webhook that creates a run record',
+	)
+	expect(text).toContain(
+		'Package app HTTP requests are billed separately for requests and worker time',
+	)
+	expect(text).toContain(
+		'Storage and app state writes by your code also use credits',
+	)
+	expect(text).toContain('Included credit this month')
+	expect(text).toContain('Unavailable')
+	expect(text).toMatch(/Purchased and other credit\s+\$0\.00/)
+	expect(text).toContain(
+		'Each organization gets $10 in free credits each calendar month.',
+	)
+	expect(text).toContain('Unused allowance doesn’t roll over.')
+	expect(text).not.toMatch(/early adopter|at launch|\$15|tracked cost|\b5x\b/i)
+	expect(text).toContain('$2,500 monthly usage cap')
+	expect(text).toContain('including manual top-ups')
 	expect(text).toContain('Behind the scenes')
 	expect(text).toContain('517 unique worker-days this month')
-	expect(text).toContain('Informational · never charged on Free')
+	expect(text).toContain(
+		'See how your runs use workers, CPU time and storage reads',
+	)
 	expect(html).not.toContain('data-included-compute-bar')
 	expect(html).not.toContain('data-credits-alarm')
 	expect(text).not.toMatch(overHundredPercent)
@@ -242,6 +263,51 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 		html.indexOf('Behind the scenes'),
 	)
 })
+
+test('Free usage shows prepaid credit before launch and uses both live balances once metered', async () => {
+	const usage = usagePage({ plan: 'free', computeOverage: overage({}) })
+	usage.credits = {
+		eligible: false,
+		canSwitchToPro: false,
+		billingHref: '/billing',
+		balanceMicroUsd: 12_345_678,
+	}
+	const pending = await renderUsagePage(usage)
+	expect(pending.text).toMatch(/Purchased and other credit\s+\$12\.34/)
+	expect(pending.text).toContain('Unavailable')
+	const live = await renderUsagePage({
+		...usage,
+		creditBalances: {
+			allowanceCents: 1500,
+			remainingCents: 307,
+			prepaidMicroUsd: 0,
+		},
+	})
+	expect(live.text).toContain('$3.07 of $15.00 remaining')
+	expect(live.text).toMatch(/Purchased and other credit\s+\$0\.00/)
+	expect(live.text).not.toContain('Unavailable')
+	expect(live.text).toContain(
+		'Unused included credit expires at the end of each month.',
+	)
+	expect(live.text).not.toContain('$12.34')
+})
+
+test.each([
+	[0, '0 this month · $0.00'],
+	[1, '1 this month · $0.00002'],
+	[1250, '1,250 this month · $0.025'],
+] as const)(
+	'Free usage shows the run count and credit cost for %i runs',
+	async (monthlyRuns, expected) => {
+		const { text } = await renderUsagePage({
+			...usagePage({ plan: 'free', computeOverage: overage({}) }),
+			monthlyRuns,
+		})
+		expect(text.replaceAll(/\s+/g, ' ')).toContain(
+			`Runs ${expected} $0.02 of credit per 1,000 runs`,
+		)
+	},
+)
 
 test('Pro usage page past include matches credits: capped bar, dollars on credits, no alarm', async () => {
 	const fundedOverage = overage({

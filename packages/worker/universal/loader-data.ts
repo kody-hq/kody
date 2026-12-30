@@ -1,3 +1,4 @@
+import type { UsagePaymentControls } from './usage-refill.ts'
 import type {
 	SessionAnalyticsSettingsView,
 	SessionAnalyticsState,
@@ -825,6 +826,8 @@ export type AdminUsageMetric =
 	| 'durable_object_gb_seconds'
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
+	| 'durable_object_platform_rows_written'
 
 export type AdminUsageEntitlementResource =
 	| 'saved_packages'
@@ -877,6 +880,7 @@ export type AdminUsageMonthRollup = {
  * regardless of how many users the deployment has.
  */
 export type AdminUserUsageLoaderData = {
+	creditBalances: (CreditBalances & { usedCents: number }) | null
 	ok: true
 	stableUserId: string
 	username: string
@@ -953,6 +957,9 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
+	/** Sampled estimate at list price before the usage credit multiplier. */
+	estimatedWriteCostUsd: number
+	estimatedPlatformWriteCostUsd: number
 	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
@@ -1639,6 +1646,52 @@ export type OrgInviteJoinLoaderData =
 	  }
 
 /**
+ * The `/invites/:token` page for one direct invite (`inviteCreate`).
+ * `viewer.state` says what the signed-in account can do: accept it, verify the
+ * invited email first, or switch because the invite names another account.
+ */
+export type OrgDirectInviteLoaderData =
+	| {
+			ok: true
+			token: string
+			inviteId: string
+			org: {
+				slug: string
+				displayName: string | null
+				avatarUrl: string | null
+				/** Where accepting lands, and where a current member goes. */
+				homeHref: string
+			}
+			kind: 'membership' | 'grant'
+			/** What accepting gives, as on Waiting ("Join as Owner"). */
+			label: string
+			teamNames: Array<string>
+			invitedBy: string | null
+			/** The invited username and/or masked email. */
+			addressedTo: string
+			expiresAt: string
+			viewer: null | {
+				label: string
+				state:
+					| 'can_accept'
+					| 'wrong_account'
+					| 'verify_email'
+					| 'already_member'
+			}
+	  }
+	| {
+			ok: false
+			error: string
+			reason:
+				| 'missing'
+				| 'invalid'
+				| 'accepted'
+				| 'revoked'
+				| 'expired'
+				| 'org_inactive'
+	  }
+
+/**
  * An active invite link on a Teams or package Collaborators page. `teamId`
  * groups team links under their team and is never shown.
  */
@@ -2242,6 +2295,8 @@ export type AccountIntegrationListItem = {
 	platform?: boolean
 	/** Scope menu for platform apps: the superset an operator verified. */
 	platformAllowedScopes?: Array<string>
+	/** The built-in requires a nonempty selection, including on reconnect. */
+	platformRequiresScopeSelection?: boolean
 	/** Relative serving path of the operator-uploaded provider logo. */
 	platformLogoPath?: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */
@@ -3206,6 +3261,14 @@ type AccountJobsAlarm = {
 }
 
 export type AccountJobsLoaderData = {
+	hourlyJobIds?: Array<string>
+	idleJobs?: Array<{
+		canManage: boolean
+		id: string
+		name: string
+		warnedAt: string
+		pausedAt: string | null
+	}>
 	ok: true
 	username: string
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
@@ -3715,6 +3778,7 @@ export type AppLoaderData = {
 	orgSettings?: OrgSettingsLoaderData
 	orgMembers?: OrgMembersLoaderData
 	orgInviteJoin?: OrgInviteJoinLoaderData
+	orgDirectInvite?: OrgDirectInviteLoaderData
 	orgTeams?: OrgTeamsLoaderData
 	orgGrants?: OrgGrantsLoaderData
 	orgGrantAccess?: OrgSubjectAccessLoaderData
@@ -3787,6 +3851,7 @@ export type GiftTrialCheckout = {
 
 export type AccountBillingLoaderData = {
 	ok: true
+	switchAvailability?: 'eligible' | 'pending' | null
 	configured: boolean
 	manualPlan: AdminPlanName
 	stripePlan: AdminPlanName | null
@@ -3883,6 +3948,7 @@ export type OrgCreditsBudgets = {
 }
 
 export type OrgCreditsLoaderData = {
+	usageControls?: UsagePaymentControls
 	ok: true
 	org: { slug: string; displayName: string | null; personal: boolean }
 	/** `billing` sees balance and ledger; `member` sees only their budget. */
@@ -3944,13 +4010,13 @@ export type AccountUsageStoryData = {
  */
 
 /**
- * Credits section of `/account/usage`. Without a wallet (Free, retired
- * Standard/Pro, gift/referral overlays, manual grants) it is only the
- * switch-to-Pro prompt: no balance, no purchase UI.
+ * Free organizations can hold prepaid credit without a Pro wallet.
  */
 export type AccountUsageCredits =
 	| {
 			eligible: false
+			/** Prepaid and other credit, separate from the monthly allowance. */
+			balanceMicroUsd?: number
 			/** Checkout for the purchasable Pro is configured. */
 			canSwitchToPro: boolean
 			billingHref: string
@@ -4141,7 +4207,15 @@ export type AccountUsageComputeOverage = {
 	creditsCostMicroUsd: number
 }
 
+export type CreditBalances = {
+	allowanceCents: number
+	remainingCents: number
+	prepaidMicroUsd: number
+}
+
 export type AccountUsageLoaderData = AccountUsageStoryData & {
+	cronRunout?: true
+	allowanceAlert?: { percent: number; allowanceCents: number; cap?: true }
 	ok: true
 	plan: AdminPlanName
 	manualPlan: AdminPlanName
@@ -4161,6 +4235,10 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	whereItWent?: CreditAttributionBreakdown
 	/** Null for operator plans, which have no credits story. */
 	credits: AccountUsageCredits | null
+	/** Present when usage billing can report the current included balance. */
+	creditBalances?: CreditBalances
+	/** Run records created for this organization in the current UTC month. */
+	monthlyRuns?: number
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
 	notice?: string
 	error?: string

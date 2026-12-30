@@ -116,7 +116,7 @@ function sandboxGrant(input: {
 	gatewayEnv?: Env
 	tokenUrl?: string
 	boundPackageId?: string
-	tokenFormat?: 'structured'
+	tokenFormat?: 'structured' | 'client'
 }) {
 	if (input.boundPackageId)
 		mockPackageNeeds(
@@ -342,6 +342,37 @@ function structuredHandle(value = structuredToken) {
 		},
 	})
 }
+
+test('minted client retains the run binding and sends only Bearer upstream', async () => {
+	const upstream = vi.fn<typeof fetch>(async (resource) => {
+		const request = new Request(resource)
+		expect(request.headers.has('x-kody-token-helper')).toBe(false)
+		expect(request.headers.has('x-kody-credential-client')).toBe(false)
+		if (request.url.endsWith('/token'))
+			return Response.json({ access_token: 'fixture-access' })
+		expect(request.headers.get('authorization')).toBe('Bearer fixture-access')
+		return new Response('ok')
+	})
+	const client = (await sandboxGrant({ upstream, tokenFormat: 'client' })) as {
+		fetch: typeof fetch
+	}
+	expect(Object.keys(client)).toEqual(['fetch'])
+	expect(JSON.stringify(client)).toBe('{}')
+	vi.stubGlobal('fetch', upstream)
+	try {
+		await expect(
+			client.fetch('https://auth.example.com/me', {
+				headers: { Authorization: 'other' },
+			}),
+		).rejects.toThrow('own authorization')
+		expect(
+			await (await client.fetch('https://auth.example.com/me')).text(),
+		).toBe('ok')
+		expect(upstream).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
 
 test('structured OAuth helper tokens can be sent through the explicit bearer gateway path', async () => {
 	const upstream = vi.fn<typeof fetch>(async (resource) => {

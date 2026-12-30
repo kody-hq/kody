@@ -1,3 +1,5 @@
+import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
+import { recordMintedToken } from '#worker/credentials/legacy-fill-audit.ts'
 import { OrgHostError } from '#worker/org-host/error.ts'
 import type { OrgHostClient } from '#worker/org-host/loader.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
@@ -58,6 +60,7 @@ import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { CredentialLoginRetryLaterError } from '#worker/credentials/credential-request.ts'
 import { recordRetriedLoginSession } from '#worker/credentials/login-session-store.ts'
 import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
+import { enforceWalletGuard } from '#worker/wallet-guard/enforce.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -100,7 +103,14 @@ export type FetchGatewayEnv = Pick<
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
 > &
 	Partial<
-		Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL' | 'RUN_LOG'>
+		Pick<
+			Env,
+			| 'PACKAGE_APP_BASE_URL'
+			| 'PACKAGE_APP_LEGACY_HOSTS'
+			| 'KODY_DEV_MOCK_SECRETS'
+			| 'KODY_DEV_OUTBOUND_URL'
+			| 'RUN_LOG'
+		>
 	> &
 	UsageEnv
 
@@ -418,9 +428,30 @@ async function fetchThroughGateway(
 	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
-	const oauthGrant = oauthGrantResponseMode(input.request.headers)
-	if (oauthGrant) {
+	const caller = input.props.request
+	if (
+		caller &&
+		(caller.attribution.kind === 'automation' ||
+			caller.credential.kind === 'schedule' ||
+			caller.credential.kind === 'webhook' ||
+			(caller.credential.kind === 'execution-context-run' &&
+				caller.credential.contextRunEnablementId)) &&
+		parsePackageAppRequestHost({
+			env: input.env,
+			url: new URL(input.request.url),
+		})
+	) {
+		// This marker can only suppress an activity signal. Never use it for access.
 		const headers = new Headers(input.request.headers)
+		headers.set('x-kody-automated-visit', '1')
+		input = { ...input, request: new Request(input.request, { headers }) }
+	}
+	const oauthGrant = oauthGrantResponseMode(input.request.headers)
+	const helperHint = input.request.headers.get('x-kody-token-helper')
+	let legacyToken = false
+	if (oauthGrant || helperHint !== null) {
+		const headers = new Headers(input.request.headers)
+		headers.delete('x-kody-token-helper')
 		headers.delete(oauthGrantHeaderName)
 		input = { ...input, request: new Request(input.request, { headers }) }
 	}
@@ -444,6 +475,15 @@ async function fetchThroughGateway(
 				userId: billedUserId,
 				email,
 				resource: 'outbound_fetches_per_day',
+				checkFetchBurst: (resolvedLimits) =>
+					enforceWalletGuard({
+						env: input.env,
+						ownerId: billedUserId,
+						email,
+						actorUserId: null,
+						guard: 'outbound_fetch',
+						resolvedLimits,
+					}),
 			})
 		}
 		const credentialClientToken = input.request.headers.get(
@@ -702,6 +742,24 @@ async function fetchThroughGateway(
 					requireSealing: oauthGrant !== null,
 					structured: oauthGrant === oauthGrantStructuredMode,
 					redactStructuredResponse: redactResponse,
+					onSealed: () => {
+						legacyToken = oauthGrant !== oauthGrantStructuredMode
+						recordMintedToken({
+							env: input.env as Env,
+							orgId: input.props.userId,
+							packageId: resolveGatewayPackageStamp(input.props)?.packageId,
+							waitUntil: input.waitUntil,
+							helper:
+								helperHint === 'oauth' || helperHint === 'client'
+									? 'oauthClientCredentials'
+									: 'endpoint',
+							format: legacyToken
+								? 'legacy'
+								: helperHint === 'client'
+									? 'client'
+									: 'structured',
+						})
+					},
 				})
 			}
 		} catch (error) {
@@ -722,12 +780,18 @@ async function fetchThroughGateway(
 			redacted = withResponseHeaders(redacted, headers)
 		}
 		if (
+			legacyToken ||
 			expanded.usedLegacyPlaceholders() ||
 			redacted.headers.has(legacyCredentialWarningHeaderName)
 		) {
 			const headers = new Headers(redacted.headers)
 			headers.delete(legacyCredentialWarningHeaderName)
-			if (expanded.usedLegacyPlaceholders()) {
+			if (legacyToken) {
+				headers.set(
+					legacyCredentialWarningHeaderName,
+					"Sealed token strings are deprecated. Use tokenFormat: 'client' and client.fetch().",
+				)
+			} else if (expanded.usedLegacyPlaceholders()) {
 				headers.set(
 					legacyCredentialWarningHeaderName,
 					'Credential placeholders are deprecated. Declare a need and use credential(key).',

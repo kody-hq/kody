@@ -200,12 +200,10 @@ is served at (the same canonical URL a browser opens, including a verified
 custom hostname). Both app fields are `null` when the package has no app.
 `kody execute` reads the same values. `kodyId` and other run fields are absent
 because the module has not been entered as its own package runtime. Imported
-modules keep stamped `packageStorage()` and stamp-aligned secret authority: A's
-export may use secrets locked to A (or A's `kody.secretMounts`) without granting
-those secrets to the execute entry. The execute entry cannot select A's id on
-`kody.packageSecretGet` / `Has`; only A's stamped `packageSecrets` binding
-carries that authority. Unstamped execute entry code can still use **your**
-credentials through `credential(key)`; it cannot use A's mounts. In the execute
+modules keep stamped `packageStorage()` and `credential(key)`. A's export
+resolves its declared needs against A's mappings and package Keys. Importing A
+does not grant the execute entry access to A's package Keys. Unstamped execute
+code can open **your** credentials through `credential(key)`. In the execute
 entry itself, `packageContext` stays `null`.
 
 To edit, use [repo sessions](./repo-sessions.md) or a Git remote from
@@ -322,14 +320,16 @@ placeholder API host and generic client credential secret names:
 import { oauthClientCredentials } from 'kody:runtime'
 
 export default async function main() {
-	const token = await oauthClientCredentials({
+	const client = await oauthClientCredentials({
+		tokenFormat: 'client',
 		tokenUrl: 'https://api.example.com/oauth/token',
 		clientIdSecret: 'exampleClientId',
 		clientSecretSecret: 'exampleClientSecret',
 		scope: 'user',
 	})
 
-	return { tokenType: token.token_type, hasAccessToken: !!token.access_token }
+	const response = await client.fetch('https://api.example.com/invoices')
+	return response.json()
 }
 ```
 
@@ -339,8 +339,8 @@ the worked example in [Secrets and host approval](./secrets-and-values.md).
 Kody resolves both saved secrets server-side, requires the token endpoint host
 to be approved for both secrets, and only sends the derived Basic header in the
 outbound request. The token request runs on Kody, for both hosted and local
-runs. By default the helper returns sealed placeholder strings: pass an access
-token as `Authorization: Bearer ${token.access_token}`. With
+runs. Use `tokenFormat: 'client'` to receive a fetch client bound to this run.
+The default sealed strings are deprecated. For raw grants with
 `tokenFormat: 'structured'`, use the
 [explicit sealed-handle fetch](../guides/credentials.md#signing). The
 [gateway tests](../../packages/worker/src/mcp/fetch-gateway-sealed-token.node.test.ts)

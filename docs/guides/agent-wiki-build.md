@@ -8,6 +8,9 @@ audience: agents
 
 # Build with your agent
 
+When building an app, read
+[Build a well-made Kody app](/docs/agent-wiki-building-apps).
+
 ## Check the connection
 
 If Kody tools already work in this session, skip setup. Otherwise open the

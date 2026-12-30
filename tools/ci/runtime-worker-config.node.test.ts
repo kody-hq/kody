@@ -426,7 +426,7 @@ test.each([
 			armed ? 'true' : undefined,
 		)
 		expect(owner?.version_metadata).toEqual(
-			armed ? { binding: 'CF_VERSION_METADATA' } : undefined,
+			envName === 'production' ? { binding: 'CF_VERSION_METADATA' } : undefined,
 		)
 		expect(owner?.durable_objects?.code_update_strategy).toEqual(
 			armed ? { mode: 'immediate' } : undefined,

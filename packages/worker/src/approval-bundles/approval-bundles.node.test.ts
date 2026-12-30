@@ -1,3 +1,4 @@
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	approvalBundleMocks as mocks,
 	setup,
@@ -898,7 +899,7 @@ test('Approve all runs separate packages in parallel, up to its concurrency', as
 	])
 })
 
-test('Approve all starts at most four packages at once', async () => {
+test('Approve all starts at most two packages at once', async () => {
 	const t = await setup()
 	const created = await createApprovalBundle({
 		viewer: t.viewerFor('bea'),
@@ -911,9 +912,7 @@ test('Approve all starts at most four packages at once', async () => {
 			fingerprint: 'reviewed',
 		})),
 	})
-	expect(events.slice(0, 5).map((event) => event.phase)).toEqual([
-		'approving',
-		'approving',
+	expect(events.slice(0, 3).map((event) => event.phase)).toEqual([
 		'approving',
 		'approving',
 		'done',
@@ -1704,4 +1703,130 @@ test('a went-public item waits for the capability set, which the package page ap
 		canApprove: true,
 		statusMessage: null,
 	})
+})
+
+test('approval previews share proposal and trigger reads and make no writes', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	await t.db
+		.prepare(`INSERT INTO credential_mapping_proposals (
+        id, org_id, package_id, person_user_id, agent_credential_kind,
+        agent_credential_id, proposal_json, created_at
+    ) SELECT 'second', org_id, package_id, person_user_id,
+        agent_credential_kind, 'other-agent', proposal_json, created_at
+    FROM credential_mapping_proposals LIMIT 1`)
+		.run()
+	const viewer = t.viewerFor('bea')
+	const prepare = vi.spyOn(t.db, 'prepare')
+	const statements = () => prepare.mock.calls.map(([sql]) => sql)
+	const created = await createApprovalBundle({
+		viewer,
+		filter: { types: ['credential-picks'], packages: ['digest'] },
+	})
+	expect(created.items).toHaveLength(2)
+	expect(
+		statements().filter((sql) =>
+			sql.includes('FROM credential_mapping_proposals'),
+		),
+	).toHaveLength(1)
+	prepare.mockClear()
+	const loaded = await loadApprovalBundleView({
+		viewer: t.viewerFor('bea'),
+		bundleId: created.bundle.id,
+	})
+	if (!loaded.ok) throw new Error('bundle did not load')
+	expect(approvalItemsReadyToApprove(loaded.view)).toHaveLength(2)
+	expect(
+		statements().filter((sql) =>
+			sql.includes('FROM credential_mapping_proposals'),
+		),
+	).toHaveLength(1)
+	expect(
+		statements().filter(
+			(sql) =>
+				sql.includes('FROM enablements') && sql.includes('instance_id IN'),
+		),
+	).toHaveLength(2) // One cron and one subscription query.
+	expect(
+		statements().filter((sql) =>
+			/^\s*(INSERT|UPDATE|DELETE|REPLACE)/i.test(sql),
+		),
+	).toEqual([])
+})
+
+test('filters out unrelated proposals and publishes before loading views', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	await t.pausePublish()
+	const prepare = vi.spyOn(t.db, 'prepare')
+	const result = await approvalPendingListCapability.handler(
+		{ packages: ['elsewhere'] },
+		t.agent('bea'),
+	)
+	expect(result.items).toEqual([])
+	expect(
+		prepare.mock.calls.filter(([sql]) =>
+			/FROM (credential_mapping_proposals|package_approval_requests|enablements)/.test(
+				sql,
+			),
+		),
+	).toHaveLength(0)
+	const byId = await approvalPendingListCapability.handler(
+		{ packages: [t.savedPackage.id] },
+		t.agent('bea'),
+	)
+	expect(byId.items).toHaveLength(2)
+})
+
+test('an unreadable proposal leaves its sibling ready and has no decision or fingerprint', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const t = await setup()
+	await t.proposeDailyChat()
+	await t.pausePublish()
+	const viewer = t.viewerFor('bea')
+	const { bundle } = await createApprovalBundle({ viewer })
+	await t.db
+		.prepare('UPDATE credential_mapping_proposals SET proposal_json = ?')
+		.bind(JSON.stringify({ changes: [null], enable: [] }))
+		.run()
+	const loaded = await loadApprovalBundleView({ viewer, bundleId: bundle.id })
+	if (!loaded.ok) throw new Error('bundle did not load')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'approval-bundle-items-unavailable',
+		{ failures: 1, total: 2, overloaded: false },
+	)
+	const failed = bundleItems(loaded.view).find(
+		(item) => item.type === 'credential-picks',
+	)
+	expect(failed).toMatchObject({
+		status: 'unavailable',
+		retryable: true,
+		canApprove: false,
+		canDeny: false,
+		fingerprint: null,
+		decision: null,
+		reviewHref: expect.stringContaining('/digest/credentials'),
+	})
+	const ready = approvalItemsReadyToApprove(loaded.view)
+	expect(ready.map((item) => item.type)).toEqual(['publish'])
+	expect(
+		approvalItemsReadyToApprove(loaded.view, new Set([ready[0]!.key])),
+	).toEqual([])
+	expect((await t.bundleAudits()).map((entry) => entry.action)).toEqual([
+		'approval.bundle.create',
+	])
+})
+
+test('malformed bundle data fails closed instead of dropping bad entries', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	const viewer = t.viewerFor('bea')
+	const { bundle } = await createApprovalBundle({ viewer })
+	await t.db
+		.prepare('UPDATE approval_bundles SET items_json = ? WHERE id = ?')
+		.bind('["publish:one",null]', bundle.id)
+		.run()
+	await expect(
+		loadApprovalBundleView({ viewer, bundleId: bundle.id }),
+	).rejects.toThrow('Invalid approval item')
 })

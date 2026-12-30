@@ -213,7 +213,10 @@ function createEnv(overrides: Record<string, unknown> = {}) {
 		EMAIL_BLOBS: createR2(),
 		COMMUNITY_ASSETS: createR2(),
 		BUNDLE_ARTIFACTS_KV: { get: async () => null },
-		STORAGE_RUNNER: {},
+		STORAGE_RUNNER: {
+			idFromName: (name: string) => name,
+			get: () => ({ importStorage: storageMocks.importStorage }),
+		},
 		...overrides,
 	} as unknown as Env
 }

@@ -1,3 +1,5 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
+import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
@@ -620,6 +622,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -696,6 +699,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -718,6 +722,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			credential_supplier_alias_notice: z.string().optional(),
 			legacy_placeholder_publish_notice: z.string().optional(),
+			app_guide: z.string().optional(),
 			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
@@ -1156,6 +1161,7 @@ export type ExternalPublishSemanticInput = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	assetsDigest?: string
+	assetOrigin?: PublisherAssets['kind']
 	previousAssetsDigest?: string | null
 	previousAssetAttempt?: number
 	publishBuildId?: string
@@ -1185,6 +1191,7 @@ export function buildExternalPublishIdempotencyParts(
 }
 
 async function runExternalPublishAttempt(input: {
+	publisherAssets?: PublisherAssets
 	assetsDigest?: string
 	env: Env
 	baseUrl: string
@@ -1274,6 +1281,7 @@ async function runExternalPublishAttempt(input: {
 						sourceId: input.source.id,
 						userId: input.ownerUserId,
 						assetsDigest: input.assetsDigest,
+						publisherAssets: input.publisherAssets,
 						newCommit: input.newCommit,
 						expectedHead: input.newCommit,
 						allowForce: input.allowForce,
@@ -2132,8 +2140,20 @@ export const publishExternalPushCapability = defineDomainCapability(
 					? (await getPublishBuild(ctx.env.APP_DB, publishBuildId))
 							?.requester_user_id
 					: requestedByUserId
-			let assetsDigest = args.assets_manifest_digest
-			if (args.assets_build_id) {
+			// Durable params carry the ticket id. Recheck it on re-entry instead
+			// of accepting an origin or a verification bit from workflow params.
+			let publisherAssets: PublisherAssets | undefined
+			// Approval is bound to the package, commit and internal session.
+			// Its server-side record can outlive the sealed CLI ticket.
+			const paused = credentialApproval?.overwrite
+			let assetsDigest = paused?.assetsDigest ?? args.assets_manifest_digest
+			if (paused?.assetsBuildId && paused.assetsDigest) {
+				publisherAssets = {
+					kind: 'cli',
+					buildId: paused.assetsBuildId,
+					digest: paused.assetsDigest,
+				}
+			} else if (args.assets_build_id) {
 				const sealed = await ctx.env.APP_DB.prepare(
 					"SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND source_id=? AND org_id=? AND origin='cli' AND status='uploading' AND assets_sealed=1 AND expires_at>?",
 				)
@@ -2148,36 +2168,47 @@ export const publishExternalPushCapability = defineDomainCapability(
 						new Date().toISOString(),
 					)
 					.first<{ assets_digest: string }>()
-				if (!sealed)
+				if (!sealed?.assets_digest)
 					throw new McpCallerError(
 						'Asset ticket expired or HEAD changed. Run kody package publish again.',
 					)
 				assetsDigest = sealed.assets_digest
+				publisherAssets = {
+					kind: 'cli',
+					buildId: args.assets_build_id,
+					digest: sealed.assets_digest,
+				}
 			} else if (assetsDigest) {
-				if (
-					!(await ctx.env.APP_DB.prepare(
-						'SELECT 1 FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND assets_manifest_digest=?',
-					)
-						.bind(packageId, userId, assetsDigest)
-						.first())
+				const retained = await ctx.env.APP_DB.prepare(
+					'SELECT MAX(was_public) AS was_public FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND assets_manifest_digest=? GROUP BY package_id',
 				)
+					.bind(packageId, userId, assetsDigest)
+					.first<{ was_public: number }>()
+				if (!retained)
 					throw new McpCallerError(
 						'Choose a retained asset digest from this package.',
 					)
+				if (retained.was_public === 1)
+					publisherAssets = { kind: 'retained', digest: assetsDigest }
 			} else if (
 				newCommit !== source.published_commit &&
 				!credentialApproval?.overwrite.reconciledPush
 			) {
-				assetsDigest = (
-					await ctx.env.APP_DB.prepare(
-						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
-					)
-						.bind(packageId, userId, newCommit)
-						.first<{ assets_manifest_digest: string }>()
-				)?.assets_manifest_digest
+				const retained = await ctx.env.APP_DB.prepare(
+					'SELECT assets_manifest_digest, was_public FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
+				)
+					.bind(packageId, userId, newCommit)
+					.first<{ assets_manifest_digest: string; was_public: number }>()
+				assetsDigest = retained?.assets_manifest_digest
+				if (retained?.was_public === 1)
+					publisherAssets = {
+						kind: 'retained',
+						digest: retained.assets_manifest_digest,
+					}
 			}
 
 			const publishInput = {
+				publisherAssets,
 				assetsDigest,
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
@@ -2278,6 +2309,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 						throw new McpCallerError(
 							'Build assets require a matching generated asset plan.',
 						)
+					publishInput.publisherAssets = undefined
 					publishInput.assetsDigest = upload.assetsDigest
 				} else if (publishInput.build?.assetDirectory)
 					throw new McpCallerError(
@@ -2298,16 +2330,20 @@ export const publishExternalPushCapability = defineDomainCapability(
 					),
 				)
 				if (
-					credentialApproval &&
-					(result.status === 'published' ||
-						result.status === 'already_published' ||
-						result.status === 'held_for_approval')
+					result.status === 'published' ||
+					result.status === 'already_published' ||
+					result.status === 'held_for_approval'
 				) {
-					await resolvePackageApprovalRequest(ctx.env.APP_DB, {
-						id: credentialApproval.approval.id,
-						status: 'approved',
-						resolvedByUserId: credentialApproval.actorUserId,
-					})
+					if (credentialApproval)
+						await resolvePackageApprovalRequest(ctx.env.APP_DB, {
+							id: credentialApproval.approval.id,
+							status: 'approved',
+							resolvedByUserId: credentialApproval.actorUserId,
+						})
+					return {
+						...result,
+						...(await claimAppGuide(ctx.env.APP_DB, publishInput.packageId)),
+					}
 				}
 				return result
 			}
@@ -2316,6 +2352,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				...(assetsDigest || source.assets_manifest_digest
 					? {
 							assetsDigest,
+							...(publisherAssets ? { assetOrigin: publisherAssets.kind } : {}),
 							previousAssetsDigest: source.assets_manifest_digest ?? null,
 							previousAssetAttempt: source.published_attempt ?? 0,
 						}

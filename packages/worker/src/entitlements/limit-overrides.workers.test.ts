@@ -507,6 +507,21 @@ test('admin capabilities: non-admins are denied; admins set and read overrides b
 		env: { ...env, AUDIT_DB: env.APP_DB } as Env,
 		callerContext: callerFor(['admin']),
 	}
+	await expect(
+		adminOrgLimitOverridesSetCapability.handler(
+			{
+				org: `@${org.username}`,
+				changes: [
+					{
+						key: 'tracked_cost_cents_safety_cap_per_month',
+						value: 'unlimited',
+					},
+				],
+				reason: 'capability test',
+			},
+			ctx as never,
+		),
+	).rejects.toThrow('combined monthly usage ceiling')
 	const result = await adminOrgLimitOverridesSetCapability.handler(
 		{
 			org: `@${org.username}`,

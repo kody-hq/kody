@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -43,7 +43,9 @@ async function seedOutboundFetchCounter(userId: string, count: number) {
 }
 
 test('gateway fetches consume the daily outbound-fetch entitlement and deny over the plan limit', async () => {
-	silenceIncidentalRuntimeWarnings()
+	silenceIncidentalRuntimeWarnings([
+		/^\{"event":"wallet_guard_limit_hit","guard":"outbound_fetch"/,
+	])
 	await ensureEntitlementTestSchema(env.APP_DB)
 	const email = `fetcher-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -81,11 +83,72 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 		}),
 	).toMatchObject({ outcome: 'ready', count: 1 })
 
-	// Fill the remaining free-plan quota in UserMeter, then expect denial.
-	await seedOutboundFetchCounter(
-		userId,
-		planLimits.free.maxOutboundFetchesPerDay,
+	// Exhaust the current minute without consuming the rest of the day.
+	using _clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+	const stub = env.USER_METER.get(
+		env.USER_METER.idFromName(userMeterDurableObjectName(props.userId)),
 	)
+	await runInDurableObject(stub, async (instance: UserMeter, state) => {
+		const bucket = 'org:outbound_fetches_per_minute'
+		const windowMs = 60_000
+		const currentMinute = Math.floor(Date.now() / windowMs) * windowMs
+		// The first arrival after rollover was queued in the previous minute.
+		state.storage.sql.exec(
+			'UPDATE wallet_guard_windows SET window_start = ?, count = 999 WHERE bucket = ?',
+			currentMinute - windowMs,
+			bucket,
+		)
+		expect(
+			await instance.admitWalletGuard({
+				nowMs: currentMinute - 1,
+				checks: [{ bucket, windowMs, limit: 1000 }],
+			}),
+		).toEqual({ admitted: true })
+		expect(
+			state.storage.sql
+				.exec(
+					'SELECT window_start, count FROM wallet_guard_windows WHERE bucket = ?',
+					bucket,
+				)
+				.one(),
+		).toMatchObject({ window_start: currentMinute, count: 1 })
+		state.storage.sql.exec(
+			'UPDATE wallet_guard_windows SET window_start = ?, count = 1000 WHERE bucket = ?',
+			currentMinute,
+			bucket,
+		)
+		// A late admission must not reset this minute’s full counter.
+		expect(
+			await instance.admitWalletGuard({
+				nowMs: currentMinute - 1,
+				checks: [{ bucket, windowMs, limit: 1000 }],
+			}),
+		).toMatchObject({ admitted: false, bucket })
+	})
+	await expect(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.net/data'),
+			globalFetch,
+			waitUntil: drain.waitUntil,
+		}),
+	).rejects.toMatchObject({
+		details: { guard: 'outbound_fetch', limit: 1000, scope: 'org' },
+	})
+	await runInDurableObject(stub, async (_instance: UserMeter, state) => {
+		state.storage.sql.exec(
+			"DELETE FROM wallet_guard_windows WHERE bucket='org:outbound_fetches_per_minute'",
+		)
+	})
+	expect(
+		await userMeterRpc({ env, userId: props.userId }).read({
+			resource: 'outbound_fetches_per_day',
+			day: utcDayKey(),
+		}),
+	).toMatchObject({ count: 1 })
+	// Fill the daily ceiling in UserMeter, then expect denial.
+	await seedOutboundFetchCounter(userId, 100_000)
 	const denied = await executeGatewayFetch({
 		env,
 		props,

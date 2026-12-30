@@ -64,6 +64,37 @@ const saveInput = {
 	requiredHosts: ['api.github.com'],
 }
 
+test('a device-only app accepts only the selection policy and needs no client secret', async () => {
+	const { ctx } = createHarness()
+	const save = adminPlatformOauthAppSaveCapability.handler
+	const app = {
+		...saveInput,
+		flow: 'device' as const,
+		clientSecret: null,
+		authorizeUrl: '',
+		deviceAuthorizationUrl: 'https://accounts.example.com/device',
+		tokenOptions: { requireScopeSelection: true },
+	}
+	const saved = await save(app, ctx)
+	expect(saved.app).toMatchObject({
+		flow: 'device',
+		tokenOptions: app.tokenOptions,
+	})
+	for (const other of [
+		{ requireExactScopes: true },
+		{ jsonBody: false },
+		{ refresh: { path: '/renew' } },
+		{ apiRoute: { field: 'region', hosts: ['us.example.com'], path: '/api' } },
+	]) {
+		await expect(
+			save({ ...app, tokenOptions: { ...app.tokenOptions, ...other } }, ctx),
+		).rejects.toThrow(/confidential/)
+	}
+	expect(
+		(await save({ ...app, tokenOptions: undefined }, ctx)).app.tokenOptions,
+	).toEqual(app.tokenOptions)
+})
+
 test('admin preview shows the workspace and deadline, records them and clears on the next save', async () => {
 	const { sqlite, auditSqlite, ctx } = createHarness()
 	sqlite.exec(
@@ -316,6 +347,7 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 test('admin-only token options survive partial updates and a rename and clear explicitly', async () => {
 	const { ctx } = createHarness()
 	const tokenOptions = {
+		requireScopeSelection: true,
 		requireExactScopes: true,
 		jsonBody: true,
 		refresh: { path: '/oauth/refresh', omitGrantType: true },
@@ -347,6 +379,64 @@ test('admin-only token options survive partial updates and a rename and clear ex
 	expect(cleared.app.tokenOptions).toBeNull()
 })
 
+test('operators can register account routing only on a dedicated confidential client with bounded hosts', async () => {
+	const { ctx, env } = createHarness()
+	const apiRoute = {
+		field: 'host',
+		hosts: ['east.example.com', 'west.example.com'],
+		path: '/api/v2',
+		refreshOnApiHost: true,
+	}
+	const app = {
+		slug: 'regional-planner',
+		clientId: 'planner-id',
+		clientSecret: 'test-shared-secret',
+		tokenUrl: 'https://login.example.com/token',
+		authorizeUrl: 'https://login.example.com/authorize',
+		flow: 'confidential' as const,
+		usePkce: true,
+		tokenOptions: { apiRoute },
+	}
+	const save = adminPlatformOauthAppSaveCapability.handler
+	for (const invalid of [
+		{ flow: 'pkce' as const },
+		{ usePkce: false },
+		{ requiredHosts: ['east.example.com'] },
+		{ apiBaseUrl: 'https://api.example.com' },
+		{ deviceAuthorizationUrl: 'https://login.example.com/device' },
+		{ tokenUrl: 'https://login.example.net/token' },
+		{ tokenOptions: { apiRoute: { ...apiRoute, hosts: ['*.example.com'] } } },
+		{
+			tokenOptions: {
+				apiRoute: { ...apiRoute, path: '//outside.example.com' },
+			},
+		},
+	])
+		await expect(save({ ...app, ...invalid }, ctx)).rejects.toBeInstanceOf(
+			McpCallerError,
+		)
+	const saved = await save(app, ctx)
+	expect(saved.app.tokenOptions).toEqual({ apiRoute })
+	const edited = await save(
+		{
+			...app,
+			clientSecret: undefined,
+			tokenOptions: undefined,
+			label: 'Planner',
+		},
+		ctx,
+	)
+	expect(edited.app.tokenOptions).toEqual({ apiRoute })
+	const registered = await getPlatformOauthAppBySlug({
+		db: env.APP_DB,
+		slug: app.slug,
+	})
+	expect(toPlatformOauthAppPublic(registered!)).not.toHaveProperty(
+		'tokenOptions',
+	)
+	expect(JSON.stringify([saved, edited])).not.toContain(app.clientSecret)
+})
+
 test.each([
 	'https://other.example/revoke',
 	'//other.example',
@@ -366,7 +456,7 @@ test.each([
 			{ ...saveInput, tokenOptions: { refresh: { path } } },
 			ctx,
 		),
-	).rejects.toThrow(/absolute path on the token origin/i)
+	).rejects.toThrow(/absolute path on the selected origin/i)
 	await expect(
 		adminPlatformOauthAppSaveCapability.handler(
 			{
@@ -377,7 +467,7 @@ test.each([
 			},
 			ctx,
 		),
-	).rejects.toThrow(/absolute path on the token origin/i)
+	).rejects.toThrow(/absolute path on the selected origin/i)
 })
 
 test('token options reject nonconfidential clients and conflicting body encodings', async () => {

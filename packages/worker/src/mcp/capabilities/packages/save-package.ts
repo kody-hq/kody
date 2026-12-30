@@ -1,3 +1,4 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	optionalOrgAuditWriter,
@@ -318,6 +319,7 @@ export const savePackageCapability = defineDomainCapability(
 					'Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals.',
 				),
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
+			app_guide: z.string().optional(),
 			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			status: z
 				.enum(['published', 'held_for_approval', 'merge_request_opened'])
@@ -788,6 +790,9 @@ export const savePackageCapability = defineDomainCapability(
 				updated_at: saved.updatedAt,
 				pending_secret_package_approvals: pendingSecretApprovals,
 				app_access_approval_notice: appAccessApprovalNotice,
+				...(saved.hasApp &&
+					!mergeRequestOpened &&
+					(await claimAppGuide(ctx.env.APP_DB, saved.id))),
 				...(mergeRequestOpened
 					? {
 							status: 'merge_request_opened' as const,

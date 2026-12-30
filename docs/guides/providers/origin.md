@@ -90,7 +90,8 @@ export default async function main(params: { appId?: string } = {}) {
 		throw new Error('Pass appId in execute params.')
 	}
 	const now = Math.floor(Date.now() / 1000)
-	const { jwt } = await kody.secretJwtSign({
+	const client = await kody.secretJwtSign({
+		tokenFormat: 'client',
 		private_key_secret_name: 'originAppPrivateKey',
 		algorithm: 'EdDSA',
 		header: { kid: appId },
@@ -102,9 +103,9 @@ export default async function main(params: { appId?: string } = {}) {
 			exp: now + 300,
 		},
 	})
-	const rateLimit = await fetch('https://api.cursor.com/v1/origin/rate_limit', {
-		headers: { Authorization: `Bearer ${jwt}` },
-	})
+	const rateLimit = await client.fetch(
+		'https://api.cursor.com/v1/origin/rate_limit',
+	)
 	if (!rateLimit.ok) {
 		throw new Error(`Origin rate_limit failed: ${String(rateLimit.status)}`)
 	}

@@ -18,6 +18,7 @@ import {
 	AccountPickerPreview,
 	AccountsPicker,
 } from '../components/account-picker.tsx'
+import { OpenInKodyRow } from '../components/open-in-kody-row.tsx'
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { RestartAccountAdd } from '../components/restart-account-add.tsx'
 import { BackLink } from '../components/back-link.tsx'
@@ -710,6 +711,9 @@ const uiGallerySections: ReadonlyArray<{
 						displayName="Gallery Member"
 						avatarUrl={null}
 					/>
+				</GalleryRow>
+				<GalleryRow label="Mac browser">
+					<OpenInKodyRow preview />
 				</GalleryRow>
 				<GalleryRow label="mobile menu">
 					<PhoneAccountGroups

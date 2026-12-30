@@ -86,7 +86,8 @@ function snapshot(input: {
 	return {
 		stableUserId: input.stableUserId ?? 'user-a',
 		username: input.username ?? 'alice',
-		plan: input.plan ?? 'free',
+		plan: input.plan ?? 'standard',
+		creditBilled: false,
 		ladder: 'public',
 		isAdmin: input.isAdmin ?? false,
 		entitlements: [
@@ -361,4 +362,29 @@ test('admin accounts do not page repeated-execute or unique-worker cost trains',
 		await emit(createEnv(createKv().kv), '2026-08-24T12:00:00.000Z'),
 	).toEqual(emitted(1))
 	expect(dispatchedEvent(0)?.kind).toBe('entitlement')
+})
+
+test('credit-billed orgs emit only reached fetch ceilings', async () => {
+	silenceExpectedConsoleWarns(['fleet-entitlement-crossing-emitted'])
+	const env = createEnv(createKv().kv)
+	const setFetches = (current: number) =>
+		setSnapshots({
+			...snapshot({
+				plan: 'free',
+				resource: 'outbound_fetches_per_day',
+				current,
+				limit: 100_000,
+			}),
+			creditBilled: true,
+		})
+	setFetches(85_000)
+	expect(await emit(env, '2026-08-24T12:00:00.000Z')).toEqual({
+		status: 'no_pressure',
+	})
+	setFetches(100_000)
+	expect(await emit(env, '2026-08-24T13:00:00.000Z')).toEqual(emitted(1))
+	expect(dispatchedEvent(0)).toMatchObject({
+		threshold: 'reached',
+		resource: 'outbound_fetches_per_day',
+	})
 })

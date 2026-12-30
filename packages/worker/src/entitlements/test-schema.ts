@@ -16,6 +16,30 @@ export async function ensureEntitlementTestSchema(db: D1Database) {
 		db,
 		columns: ['email_verified_at'],
 	})
+	await db.batch([
+		db.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flags (
+	key TEXT PRIMARY KEY NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 0,
+	rollout_percent INTEGER,
+	note TEXT NOT NULL DEFAULT '',
+	audience TEXT NOT NULL DEFAULT 'everyone',
+	updated_by INTEGER,
+	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+)`,
+		),
+		db.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
+	flag_key TEXT NOT NULL,
+	org_id TEXT NOT NULL,
+	enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+	note TEXT NOT NULL DEFAULT '',
+	updated_by TEXT,
+	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+	PRIMARY KEY (flag_key, org_id)
+)`,
+		),
+	])
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS stripe_webhook_events (

@@ -28,6 +28,7 @@ import {
 	monthlySafetyCapLimitKeyLabels,
 	monthlySafetyCapLimitKeys,
 	monthlySafetyCapPlanLimits,
+	usageMonthlySafetyCapLimits,
 	type MonthlySafetyCapLimitField,
 	type MonthlySafetyCapPlanLimits,
 } from './monthly-safety-caps.ts'
@@ -255,6 +256,8 @@ const creditWalletStates = ['none', 'empty', 'funded'] as const
 export type CreditWalletState = (typeof creditWalletStates)[number]
 
 export type UserEntitlement = {
+	/** Set only after resolving a real Free org with no Stripe plan. */
+	usageOrg?: boolean
 	plan: PlanName
 	ladder: EntitlementLadder
 	creditWallet: CreditWalletState
@@ -744,61 +747,6 @@ export const proCreditsPlanLimits: PlanLimits = {
 }
 
 /**
- * The Free table from before Kody was free. Public pricing copy shows it
- * until `freePricingCopyReleased` is on, so the page does not describe the
- * new Free plan while a subscriber is still charged. Not enforced anywhere.
- * Remove when: `freePricingCopyReleased` is on.
- */
-export const retiredFreePlanLimits: PlanLimits = {
-	maxRepos: 20,
-	maxSavedPackages: 10,
-	maxScheduledJobs: 5,
-	// Sessions are cheap (catalog row + dormant DO workspace + Artifacts
-	// branch). Unused (never-checkpointed) leftovers sweep after 30
-	// minutes idle; checkpointed sessions use the 7-day window so
-	// unpublished work is not lost mid-conversation. Sized for a couple
-	// of concurrent agent conversations, not a leftover pile.
-	maxRepoSessions: 5,
-	// notify-self and reply-to-stored only, so the outreach-abuse surface
-	// is small; a daily digest plus a few alerts should not hit the wall.
-	maxEmailSendsPerDay: 10,
-	// Inbound volume is attacker-controlled. Free inbound is unused in
-	// production; keep a small mailbox so a leaked address cannot fill
-	// storage.
-	maxEmailReceivesPerDay: 10,
-	maxStoredEmailMessages: 100,
-	maxEmailMessageBytes: 256 * 1024,
-	maxSecrets: 25,
-	maxStorageBytes: 16 * 1024 * 1024,
-	// Concurrent active runs (not lifetime or daily). One at a time on
-	// free; a second deferred workflow is the upgrade nudge.
-	maxConcurrentWorkflows: 1,
-	maxExecutionContextsPerSeat: 10,
-	// Unique execute workers are the Dynamic Worker bill. Daily headroom
-	// covers a bursty agent morning; the weekly total keeps a free account
-	// from spending a full week of that headroom every day.
-	maxExecuteUniqueWorkersPerDay: 150,
-	maxExecuteUniqueWorkersPerWeek: 400,
-	maxOutboundFetchesPerDay: 1_000,
-	maxOutboundFetchesPerWeek: 2_500,
-	maxJobRunsPerDay: 500,
-	// Modestly above job runs (500).
-	maxAutomationInvocationsPerDay: 1_000,
-	maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
-	minJobIntervalMs: 15 * 60 * 1000,
-	maxUniqueWorkerDaysPerMonth: 50,
-	maxDurableObjectRowsReadPerMonth: 500_000_000,
-	maxDynamicWorkerCpuMsPerMonth: 20_000_000,
-	...walletGuardPlanLimits,
-	...monthlySafetyCapPlanLimits,
-}
-
-/**
- * Kody is free: the single Free plan carries what the purchasable Pro
- * included (daily rates, stock, concurrency), with no seat pricing and no
- * credit wallet. The monthly safety caps are the only monthly stop.
- */
-/**
  * Free now carries the purchasable Pro limits, which are above some retired
  * Standard/Pro and overlay numbers. No plan, gift or overlay may leave an
  * org with less than Free, so every other table is raised to Free per field
@@ -819,7 +767,7 @@ function atLeastFreeLimits(limits: PlanLimits): PlanLimits {
 }
 
 export const planLimits: Record<PlanName, PlanLimits> = {
-	free: proCreditsPlanLimits,
+	free: { ...proCreditsPlanLimits, ...usageMonthlySafetyCapLimits },
 	standard: atLeastFreeLimits(paidPlanLimits.standard),
 	pro: atLeastFreeLimits(paidPlanLimits.pro),
 	max: atLeastFreeLimits(paidPlanLimits.max),
@@ -840,7 +788,7 @@ export const legacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
  * on {@link proCreditsPlanLimits}. Customer copy calls this a ceiling on how
  * far credits go, never something a balance unlocks.
  */
-export const creditsUnlockMultiplier = 50
+const creditsUnlockMultiplier = 50
 
 const creditsUnlockedLimitFields = [
 	'maxExecuteUniqueWorkersPerDay',
@@ -1022,20 +970,6 @@ export function formatMinJobInterval(minJobIntervalMs: number): string {
 	return `${minJobIntervalMs} ms`
 }
 
-const billionDurableObjectRows = 1_000_000_000
-
-/**
- * Compact label for monthly Durable Object rows-read includes (0.5B, 5B).
- */
-export function formatDurableObjectRowsRead(rows: number): string {
-	if (!Number.isFinite(rows) || rows < 0) return '0'
-	const billions = rows / billionDurableObjectRows
-	if (Number.isInteger(billions)) {
-		return billions === 1 ? '1B' : `${billions}B`
-	}
-	return `${billions}B`
-}
-
 /**
  * Resolve the numeric limit for a resource under a plan. Every plan limit is
  * finite. Pass `legacy` for continuous pre-cut Standard/Pro subscribers.
@@ -1114,13 +1048,6 @@ export function isWeeklyComputeWindowResource(
 		resource,
 	)
 }
-
-/**
- * One-liner for pricing and /account usage next to execute / outbound
- * daily+weekly meters.
- */
-export const weeklyComputeWindowNote =
-	'High daily headroom for bursts; weekly total keeps it sustainable.'
 
 /**
  * Weekly hard cap for execute or outbound on the public ladder.
@@ -1314,8 +1241,18 @@ export function isLimitOverrideActive(
 	return Number.isFinite(expiresAtMs) && expiresAtMs > now.getTime()
 }
 
+const creditActivityKeys = new Set<LimitOverrideKey>([
+	'execute_unique_workers_per_day',
+	'execute_unique_workers_per_week',
+	'job_runs_per_day',
+	'automation_invocations_per_day',
+	'outbound_fetches_per_day',
+	'outbound_fetches_per_week',
+	'outbound_fetches_per_minute',
+])
+
 /**
- * Plan limits with active overrides applied on top. An override only
+ * Plan limits with active overrides applied on top. A normal override only
  * raises: each field becomes the larger of the plan limit and the override,
  * so a growing seat pool is never cut back by an older override. A weekly
  * field the plan leaves `null` (no weekly window) stays `null`. Expired
@@ -1326,6 +1263,7 @@ export function applyLimitOverrides(
 	limits: PlanLimits,
 	overrides: ReadonlyArray<LimitOverride> | undefined,
 	now: Date = new Date(),
+	creditBilled = false,
 ): PlanLimits {
 	if (!overrides || overrides.length === 0) return limits
 	const next: PlanLimits = { ...limits }
@@ -1333,9 +1271,15 @@ export function applyLimitOverrides(
 		if (!isLimitOverrideActive(override, now)) continue
 		const field = limitOverrideField(override.key)
 		const planValue = next[field]
-		if (planValue === null) continue
 		const overrideValue =
 			override.value === 'unlimited' ? unlimitedLimit : override.value
+		// The old activity defaults have been removed. Keep explicit admin
+		// limits on these resources, including an opt-in weekly window.
+		if (creditBilled && creditActivityKeys.has(override.key)) {
+			next[field] = overrideValue
+			continue
+		}
+		if (planValue === null) continue
 		next[field] = override.ceiling
 			? Math.min(planValue, overrideValue)
 			: Math.max(planValue, overrideValue)
@@ -1349,19 +1293,46 @@ export function applyLimitOverrides(
  * enforcement and display path that has an entitlement resolves through
  * here; the `resolvePlan*` helpers answer "what does this plan give".
  */
+export function usesActivityCredits(entitlement: UserEntitlement): boolean {
+	// Ceiling overrides identify guest accounts. The unknown-owner Free
+	// fallback has no usageOrg marker and keeps its restrictive defaults.
+	return (
+		entitlement.plan === 'free' &&
+		entitlement.usageOrg === true &&
+		!entitlement.limitOverrides?.some((override) => override.ceiling)
+	)
+}
+
+export function entitlementPlanLimits(
+	entitlement: UserEntitlement,
+): PlanLimits {
+	const limits = resolvePlanLimits(
+		entitlement.plan,
+		entitlement.ladder,
+		entitlement.creditWallet,
+		entitlement.seats,
+	)
+	if (!usesActivityCredits(entitlement)) return limits
+	return {
+		...limits,
+		maxExecuteUniqueWorkersPerDay: unlimitedLimit,
+		maxExecuteUniqueWorkersPerWeek: null,
+		maxJobRunsPerDay: unlimitedLimit,
+		maxAutomationInvocationsPerDay: unlimitedLimit,
+		maxOutboundFetchesPerDay: 100_000,
+		maxOutboundFetchesPerWeek: null,
+	}
+}
+
 export function resolveEntitlementLimits(
 	entitlement: UserEntitlement,
 	now: Date = new Date(),
 ): PlanLimits {
 	return applyLimitOverrides(
-		resolvePlanLimits(
-			entitlement.plan,
-			entitlement.ladder,
-			entitlement.creditWallet,
-			entitlement.seats,
-		),
+		entitlementPlanLimits(entitlement),
 		entitlement.limitOverrides,
 		now,
+		usesActivityCredits(entitlement),
 	)
 }
 

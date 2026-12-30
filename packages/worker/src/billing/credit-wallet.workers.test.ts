@@ -393,7 +393,7 @@ test('credits carry rates beyond your included amount up to 50×; stock stays Ma
 	expect(await limitsFor(user, resources)).toEqual([500, 10_000, 200, 200])
 })
 
-test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funded runs on; Free stops at 501 with no credit offer', async () => {
+test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funded and credit-billed Free keep counting', async () => {
 	const empty = await seedPro('credits-empty-daily')
 	expect((await entitlementFor(empty)).creditWallet).toBe('empty')
 	await consumeThroughExecuteBoundary(empty, 500)
@@ -412,25 +412,18 @@ test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funde
 
 	const funded = await seedPro('credits-funded-daily')
 	await topUp(funded.stableUserId, 1_000)
-	await consumeThroughExecuteBoundary(funded, 501)
-	expect(
-		await readDailyEntitlementResourceUsage({
-			env,
-			userId: ownerIdFromStored(funded.stableUserId),
-			resource: 'execute_unique_workers_per_day',
-			now,
-		}),
-	).toBe(501)
-
 	const free = await seedUser({ label: 'credits-free-daily' })
-	await consumeThroughExecuteBoundary(free, 500)
-	const freeDenied = await catchError(
-		consume(free, 'execute_unique_workers_per_day'),
-	)
-	expect(isEntitlementLimitError(freeDenied)).toBe(true)
-	if (!isEntitlementLimitError(freeDenied)) return
-	expect(freeDenied.details).toMatchObject({ plan: 'free', limit: 500 })
-	expect(freeDenied.message).not.toContain('add credits')
+	for (const user of [funded, free]) {
+		await consumeThroughExecuteBoundary(user, 501)
+		expect(
+			await readDailyEntitlementResourceUsage({
+				env,
+				userId: ownerIdFromStored(user.stableUserId),
+				resource: 'execute_unique_workers_per_day',
+				now,
+			}),
+		).toBe(501)
+	}
 }, 60_000)
 
 test('a 3-seat Pro org shares one 1,500/day pool; at $0 it keeps the include and stops at 1,501', async () => {
@@ -685,6 +678,7 @@ test('only hosted customer CPU beyond the monthly include costs credits, once pe
 	await setCpuRollup(id, 100_000_000, 'capability_proxy_cpu')
 	await setCpuRollup(id, 100_000_000, 'api_call')
 	await setCpuRollup(id, 100_000_000, 'durable_object_platform_rows_read')
+	await setCpuRollup(id, 100_000_000, 'durable_object_rows_written')
 	await setCpuRollup(id, 50_000_000)
 	await debit()
 	expect(await balance(id)).toBe(10_000_000)

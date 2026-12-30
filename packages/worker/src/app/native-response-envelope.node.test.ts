@@ -267,3 +267,38 @@ test('first-party documents allow only the reviewed scripts and this request non
 		],
 	])
 })
+
+test('authorize errors keep OAuth parameters out of same-origin referrers', () => {
+	const response = secureNativeResponse(
+		new Request('https://kody.test/oauth/package-app/authorize?state=private'),
+		new Response(null, {
+			status: 503,
+			headers: {
+				'Content-Type': 'text/html',
+				'Referrer-Policy': 'no-referrer',
+				'Retry-After': '10',
+			},
+		}),
+		env,
+		'nonce',
+	)
+	expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+	expect(response.headers.get('Retry-After')).toBe('10')
+})
+
+test('consent documents keep the browser Origin on form submissions', () => {
+	const response = secureNativeResponse(
+		new Request('https://kody.test/oauth/package-app/authorize'),
+		new Response(null, {
+			headers: {
+				'Content-Type': 'text/html',
+				'Referrer-Policy': 'no-referrer',
+			},
+		}),
+		env,
+		'nonce',
+	)
+	expect(response.headers.get('Referrer-Policy')).toBe(
+		'strict-origin-when-cross-origin',
+	)
+})

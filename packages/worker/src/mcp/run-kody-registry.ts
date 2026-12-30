@@ -1,3 +1,4 @@
+import { isConsumer, recordOutputUse } from '#worker/jobs/output-use.ts'
 import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import { proxyOrgHost, type OrgHostClient } from '../org-host/loader.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
@@ -1445,6 +1446,8 @@ function createComputedPackageImportTools(input: {
 			})
 			const conversationId = input.conversationId?.trim()
 			const calleePackageId = artifact.packageContext?.packageId?.trim()
+			if (calleePackageId && isConsumer(input.callerContext.request))
+				await recordOutputUse(input.env, calleePackageId)
 			if (conversationId && actorUserId && calleePackageId) {
 				await scheduleAgentPackageConversationUses(
 					input.env,
@@ -1598,6 +1601,8 @@ export async function runBundledModuleWithRegistry(
 		 * sandbox; a context run never reaches it.
 		 */
 		executionRouting?: AutomationRouting | null
+		/** Revalidate restricted event access at every payload handoff. */
+		assertCanDispatch?: () => Promise<void>
 		/**
 		 * Looks up a declared automation's setting when the run has an actor.
 		 */
@@ -1663,6 +1668,8 @@ export async function runBundledModuleWithRegistry(
 		if (options?.skipPackageExportUsage) return
 		const userId = callerContext.request?.org.id ?? null
 		if (!options?.packageContext || !userId) return
+		if (isConsumer(callerContext.request))
+			await recordOutputUse(env, options.packageContext.packageId)
 		const errorName =
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
 		await recordUsage(env, {
@@ -1846,7 +1853,9 @@ export async function runBundledModuleWithRegistry(
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
-				routing,
+				routing: options?.assertCanDispatch
+					? { ...routing, assertCanDispatch: options.assertCanDispatch }
+					: routing,
 				runRecord: contextRunRecord,
 				params,
 				// Wait out the run's cloud budget plus its deadline cancel, so a
@@ -2246,6 +2255,7 @@ export async function runBundledModuleWithRegistry(
 						return { created: taskDispatch.workerDayCreated }
 					}
 				: options?.claimWorkerDay,
+			assertCanDispatch: options?.assertCanDispatch,
 			onEvaluateDispatched: startEvidence
 				? (moduleChars, paramsChars) => {
 						options?.executeTrace?.dispatch(moduleChars, paramsChars)

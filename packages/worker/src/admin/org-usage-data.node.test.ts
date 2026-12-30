@@ -1,6 +1,7 @@
 import { planLimits } from '#universal/plans.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import * as trackedUsage from '#worker/billing/tracked-usage.ts'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
@@ -199,4 +200,27 @@ test('loadAdminOrgUsageData keeps unit list MRR for retired prices (seat-sync sk
 		estimatedPaidUsdCents: 1_200,
 		paidSource: 'stripe_catalog',
 	})
+})
+
+test('admin usage reads live credits for the billed org with fractional cents', async () => {
+	const { db } = createDb()
+	const env = createUsageEnv(db)
+	const read = vi.spyOn(trackedUsage, 'readTrackedUsage').mockResolvedValue({
+		cost: 400_000,
+		covered: 2_000_000,
+		allowanceCents: 1000,
+		prepaidMicroUsd: 3_000_000,
+	})
+	try {
+		const usage = await loadAdminOrgUsageData(env, { orgId: personId }, now)
+		expect(read).toHaveBeenCalledWith(env, personId, '2026-08')
+		expect(usage?.creditBalances).toEqual({
+			allowanceCents: 1000,
+			usedCents: 0.2,
+			remainingCents: 999.8,
+			prepaidMicroUsd: 3_000_000,
+		})
+	} finally {
+		read.mockRestore()
+	}
 })

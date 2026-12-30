@@ -1,3 +1,11 @@
+import { releaseFingerprints } from './dr-worker-release.ts'
+import {
+	front,
+	runtime,
+	servingWorkers,
+	planRollback,
+	type Fleet,
+} from '../../packages/shared/src/dr-release.ts'
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 import {
@@ -12,6 +20,98 @@ const v1 = '11111111-1111-1111-1111-111111111111'
 const v2 = '22222222-2222-2222-2222-222222222222'
 const prior = { platform: v1, runtime: v1, origin: v1 }
 const latest = { ...prior, origin: v2 }
+
+function release(version: string) {
+	const versions = Object.fromEntries(
+		servingWorkers.map((name) => [name, version]),
+	) as Fleet
+	return {
+		commit: version,
+		versions,
+		schema: 'schema',
+		migrations: { ...versions, [runtime]: 'tag' },
+		secrets: 'unchanged',
+	}
+}
+
+test('only the serving front can move ahead of runtime and the verified prefix resumes after a failure', async () => {
+	const target = release(v1)
+	const source = {
+		...release(v2),
+		migrations: target.migrations,
+		verifiedPreviousFront: v1,
+	}
+	const records = [source, target]
+	const input = {
+		records,
+		source,
+		target,
+		live: source.versions,
+		servingFront: true,
+	}
+	await assertRollbackRuntimeCompatibility(input)
+	expect(planRollback(records, input.live, false).remaining).toEqual(
+		servingWorkers,
+	)
+	expect(planRollback(records, input.live, true).remaining.slice(0, 4)).toEqual(
+		['kody-production', front, runtime, 'kody-platform'],
+	)
+	const partial = { ...input.live, 'kody-production': v1, [front]: v1 }
+	expect(planRollback(records, partial, true).remaining[0]).toBe(runtime)
+	await expect(
+		assertRollbackRuntimeCompatibility({ ...input, records: [source] }),
+	).rejects.toThrow('never recorded together')
+	await expect(
+		assertRollbackRuntimeCompatibility({
+			...input,
+			source: { ...source, verifiedPreviousFront: undefined },
+		}),
+	).rejects.toThrow('No verified call')
+	expect(() => planRollback(records, target.versions, true)).toThrow('No older')
+})
+
+test('ledger rotation preserves secret comparisons across cutover and abort', () => {
+	const target = { ...release(v1), ...releaseFingerprints('same', 'old') }
+	const source = { ...release(v2), migrations: target.migrations }
+	const overlap = releaseFingerprints('same', 'next', 'old')
+	const rotated = { ...source, ...overlap }
+	expect(planRollback([rotated, target], source.versions, false).target).toBe(
+		target,
+	)
+	const beforeAbort = { ...target, ...overlap }
+	expect(
+		planRollback(
+			[{ ...source, secrets: target.secrets }, beforeAbort],
+			source.versions,
+			false,
+		).target,
+	).toBe(beforeAbort)
+	const changed = {
+		...source,
+		...releaseFingerprints('different', 'next', 'old'),
+	}
+	expect(() => planRollback([changed, target], source.versions, false)).toThrow(
+		'rotation',
+	)
+})
+
+test('refuses changes to secrets, schema and DO lifecycle including intervening records', () => {
+	const target = release(v1)
+	const source = { ...release(v2), migrations: target.migrations }
+	for (const [change, reason] of [
+		[{ secrets: 'new' }, 'rotation'],
+		[{ schema: 'other' }, 'D1'],
+		[{ migrations: release(v2).migrations }, 'lifecycle'],
+	] as const) {
+		expect(() =>
+			planRollback(
+				[source, { ...source, ...change }, target],
+				source.versions,
+				false,
+			),
+		).toThrow(reason)
+	}
+})
 
 test('approved rollback checks browser visit support on the exact origin version being restored', async () => {
 	const binding = { type: 'plain_text', name: 'APP_BROWSER_VISITS', text: '1' }

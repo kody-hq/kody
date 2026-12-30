@@ -1,4 +1,7 @@
-import { expect, test, vi } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { afterAll, expect, test, vi } from 'vitest'
 import type * as AccessControlModule from '#mcp/capabilities/access-control.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -41,20 +44,15 @@ const { registerExecuteTool } = await import('./execute.ts')
 
 type AdmitExecuteCall = (input: unknown) => Promise<unknown>
 
-/**
- * UserMeter answers admission; everything else in the env is inert because
- * these callers carry no account email (plan lookup resolves to `max`).
- */
+// Empty, migrated D1 keeps the public Free fallback and live seat lookup real.
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+afterAll(() => sqlite.close())
+
 function createEnv(admitExecuteCall: AdmitExecuteCall) {
 	const userMeter = createInMemoryUserMeterEnv()
 	const namespace = userMeter.env.USER_METER
 	const get = namespace.get.bind(namespace)
-	const statement = {
-		bind: () => statement,
-		run: async () => ({ meta: { changes: 1 } }),
-		first: async () => null,
-		all: async () => ({ results: [] }),
-	}
 	return {
 		...userMeter.env,
 		USER_METER: {
@@ -65,7 +63,7 @@ function createEnv(admitExecuteCall: AdmitExecuteCall) {
 				admitExecuteCall,
 			}),
 		},
-		APP_DB: { prepare: () => statement },
+		APP_DB: createD1FromSqlite(sqlite),
 	}
 }
 

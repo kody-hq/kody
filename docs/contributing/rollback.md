@@ -3,6 +3,60 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
+## DR dashboard rollback
+
+Freeze releases and check the application-specific compatibility requirements
+below. Open [DR](https://kody-dr.kentcdodds.com) through Access and select
+**Review Worker rollback**. Check all eight live version IDs, the proposed older
+verified release and the ordered changes. **Confirm Worker rollback** rechecks
+Cloudflare and the signed DR ledger. The review expires in ten minutes. Each
+deployment promotes one version to 100% and verifies it. This works without the
+production origin or GitHub.
+
+The order is kody-production, kody-runtime, kody-platform, kody-jobs,
+kody-highlight, kody-push-queue, kody-package-app-front and kody-app-state. Skip
+unchanged versions. Only when the front serves the wildcard does it move
+immediately after origin. Its target must be recorded with the target runtime.
+The current runtime must also have served with that target front or passed its
+service-binding probe before the newer front deployed. A failure after switching
+the front leaves this verified pairing. Reopen the review, check the remaining
+changes and confirm again. An unknown mix, partial traffic split, missing proof,
+unfinished release, lifecycle change, secret rotation or unverified D1 change
+stops the operation. Use Path B if blocked.
+
+Check health and the affected surfaces after promotion. Worker versions restore
+code, bindings and variables. The button leaves routes, kody-status, preview and
+utility Workers, D1, KV, R2 and Durable Object data alone. Use the separate
+[confirmed data restore](./disaster-recovery/restore.md) only for data loss.
+
+### Enable recording after review
+
+Provision a production Workers Scripts edit and package zone Workers Routes read
+token as DR secret `DR_WORKER_TOKEN`. Set `PACKAGE_APP_ZONE_ID` on DR. Use a
+fresh high-entropy `DR_LEDGER_KEY` in both DR and the production CI environment,
+plus CI `DR_LEDGER_WRITE_TOKEN` scoped to object writes in the DR backup bucket.
+Enable the production variable `DR_WORKER_LEDGER=true` only once the eight
+scripts and secret sync state exist.
+
+Rotate the verifier first, switch signing to `DR_LEDGER_KEY_NEXT`, then retire
+the old Worker key after the latest 32 objects pass the new-key-only check.
+Follow the [DR ledger key rotation runbook](./dr-ledger-key-rotation.md).
+
+Deploy writes signed records under `dr-worker-releases/v1/` before production
+changes and after the verified release including the front. A failed write fails
+Deploy. A failed optional front probe withholds compatibility proof. The
+dashboard needs two distinct successful releases within the latest 32 entries.
+Each completed record must match the start of the same deploy attempt. Jobs,
+highlight and push-only releases verify the three product versions against the
+latest production tuple. The dashboard checks browser visit support on the exact
+target origin before switching. It compares Cloudflare migration tags, secret
+sync revisions and front secret fingerprints, and hashes all migration SQL
+except simple additive tables and indexes. Keep all changes in CI. Out-of-band
+schema or secret edits invalidate this evidence. The approved GitHub rollback
+operation continues using its own three-Worker ledger.
+
+## Incident triage
+
 1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
    attempted [automatic recovery](#ci-only-production-deploys), check whether it
    restored service before rolling back manually. If it restored an origin

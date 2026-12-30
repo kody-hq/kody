@@ -13,6 +13,7 @@ type DurableObjectUsageEventType =
 	| typeof durableObjectGbSecondsEventType
 	| 'durable_object_rows_read'
 	| 'durable_object_platform_rows_read'
+	| 'durable_object_rows_written'
 
 /**
  * Wait after the last RPC in a burst before writing one Analytics Engine
@@ -27,6 +28,7 @@ export const durableObjectUsageMaxBurstMs = 5_000
 
 type PendingDurableObjectUsage = {
 	env: UsageEnv
+	actorUserId?: string
 	eventType: DurableObjectUsageEventType
 	userId: string
 	doClass: string
@@ -44,14 +46,28 @@ type PendingDurableObjectUsage = {
 	timestamp: string
 }
 
-const pendingByKey = new Map<string, PendingDurableObjectUsage>()
-let coalesceTimer: ReturnType<typeof setTimeout> | null = null
-let flushWaitUntil: (() => void) | null = null
-// Serializes flushes; a waiter tolerates a flush whose request ended (see
-// `flushQueuedDurableObjectUsage`).
-// oxlint-disable-next-line kody-custom/no-isolate-promise-memo
-let inFlightFlush: Promise<void> | null = null
-let burstStartedAt: number | null = null
+// Timers, waitUntil promises and Analytics Engine bindings belong to their
+// originating object. Never flush one object's writes from another object.
+class UsageQueue {
+	readonly pendingByKey = new Map<string, PendingDurableObjectUsage>()
+	coalesceTimer: ReturnType<typeof setTimeout> | null = null
+	flushWaitUntil: (() => void) | null = null
+	inFlightFlush: Promise<void> | null = null
+	burstStartedAt: number | null = null
+}
+
+const workerQueue = new UsageQueue()
+const objectQueues = new WeakMap<DurableObjectState, UsageQueue>()
+
+function usageQueue(ctx?: DurableObjectState) {
+	if (!ctx) return workerQueue
+	let queue = objectQueues.get(ctx)
+	if (!queue) {
+		queue = new UsageQueue()
+		objectQueues.set(ctx, queue)
+	}
+	return queue
+}
 
 /**
  * Wrap a per-user Durable Object RPC stub so method calls record observe-only
@@ -136,16 +152,19 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
  * Flush queued Durable Object duration now. Tests call this instead of
  * waiting for the coalesce timer; production waitUntil uses the same path.
  */
-export async function flushDurableObjectUsageWrites(): Promise<void> {
-	if (coalesceTimer != null) {
-		clearTimeout(coalesceTimer)
-		coalesceTimer = null
+export async function flushDurableObjectUsageWrites(
+	ctx?: DurableObjectState,
+): Promise<void> {
+	const queue = usageQueue(ctx)
+	if (queue.coalesceTimer != null) {
+		clearTimeout(queue.coalesceTimer)
+		queue.coalesceTimer = null
 	}
-	burstStartedAt = null
-	const pending = flushWaitUntil
-	flushWaitUntil = null
+	queue.burstStartedAt = null
+	const pending = queue.flushWaitUntil
+	queue.flushWaitUntil = null
 	try {
-		await flushQueuedDurableObjectUsage()
+		await flushQueuedDurableObjectUsage(queue)
 	} finally {
 		pending?.()
 	}
@@ -220,8 +239,36 @@ export function queueDurableObjectRowsRead(input: {
 	}
 }
 
-function queueDurableObjectUsage(input: {
+export function queueDurableObjectRowsWritten(input: {
+	ctx?: DurableObjectState
 	env: UsageEnv
+	userId: string
+	actorUserId?: string | null
+	doClass: string
+	rowsWritten: number
+	packageAppOwnerOrgId?: string
+}) {
+	if (
+		!input.env.USAGE_EVENTS ||
+		!input.userId ||
+		!Number.isSafeInteger(input.rowsWritten) ||
+		input.rowsWritten <= 0
+	)
+		return
+	queueDurableObjectUsage({
+		...input,
+		actorUserId: input.actorUserId?.trim() || undefined,
+		eventType: 'durable_object_rows_written',
+		durationMs: 0,
+		units: input.rowsWritten,
+		outcome: 'success',
+	})
+}
+
+function queueDurableObjectUsage(input: {
+	ctx?: DurableObjectState
+	env: UsageEnv
+	actorUserId?: string
 	eventType: DurableObjectUsageEventType
 	userId: string
 	doClass: string
@@ -234,6 +281,7 @@ function queueDurableObjectUsage(input: {
 	packageAppVisitorProfileId?: string
 	packageAppOwnerOrgId?: string
 }) {
+	const queue = usageQueue(input.ctx)
 	const timestamp = new Date().toISOString()
 	// Buckets never span a UTC month, so a burst that crosses midnight on the
 	// last day cannot move earlier units into the next month's rollup.
@@ -247,14 +295,15 @@ function queueDurableObjectUsage(input: {
 			? ''
 			: `visitor:${packageAppVisitorUserId}\0${packageAppVisitorProfileId ?? ''}`
 	const ownerOrgId = input.packageAppOwnerOrgId?.trim() || ''
-	const key = `${input.eventType}\0${input.userId}\0${input.doClass}\0${input.outcome}\0${month}\0${packageId}\0${visitorKey}\0${ownerOrgId}`
-	const existing = pendingByKey.get(key)
+	const key = `${input.eventType}\0${input.userId}\0${input.doClass}\0${input.outcome}\0${month}\0${packageId}\0${visitorKey}\0${ownerOrgId}\0${input.actorUserId ?? ''}`
+	const existing = queue.pendingByKey.get(key)
 	if (existing) {
 		existing.durationMs += input.durationMs
 		existing.eventCount += input.units
 	} else {
-		pendingByKey.set(key, {
+		queue.pendingByKey.set(key, {
 			env: input.env,
+			actorUserId: input.actorUserId,
 			eventType: input.eventType,
 			userId: input.userId,
 			doClass: input.doClass,
@@ -270,62 +319,64 @@ function queueDurableObjectUsage(input: {
 			timestamp,
 		})
 	}
-	scheduleDurableObjectUsageFlush()
+	scheduleDurableObjectUsageFlush(input.ctx)
 }
 
-function scheduleDurableObjectUsageFlush() {
-	if (coalesceTimer != null) {
-		clearTimeout(coalesceTimer)
+function scheduleDurableObjectUsageFlush(ctx?: DurableObjectState) {
+	const queue = usageQueue(ctx)
+	if (queue.coalesceTimer != null) {
+		clearTimeout(queue.coalesceTimer)
 	}
-	if (burstStartedAt == null) burstStartedAt = Date.now()
+	if (queue.burstStartedAt == null) queue.burstStartedAt = Date.now()
 	const remainingMs = Math.max(
 		0,
-		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
+		durableObjectUsageMaxBurstMs - (Date.now() - queue.burstStartedAt),
 	)
 	if (remainingMs === 0) {
-		// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
-		void flushDurableObjectUsageWrites()
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by queue.flushWaitUntil; a timer callback must not register work with a finished request.
+		void flushDurableObjectUsageWrites(ctx)
 		return
 	}
-	if (flushWaitUntil == null) {
+	if (queue.flushWaitUntil == null) {
 		let resolveFlush: (() => void) | undefined
 		const keepAlive = new Promise<void>((resolve) => {
 			resolveFlush = resolve
 		})
 		try {
 			waitUntil(keepAlive)
-			flushWaitUntil = resolveFlush ?? null
+			queue.flushWaitUntil = resolveFlush ?? null
 		} catch (error) {
 			console.debug('durable-object-usage-waituntil-failed', error)
 		}
 	}
-	coalesceTimer = setTimeout(
+	queue.coalesceTimer = setTimeout(
 		() => {
-			coalesceTimer = null
-			// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
-			void flushDurableObjectUsageWrites()
+			queue.coalesceTimer = null
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by queue.flushWaitUntil; a timer callback must not register work with a finished request.
+			void flushDurableObjectUsageWrites(ctx)
 		},
 		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
 	)
 }
 
-async function flushQueuedDurableObjectUsage() {
-	if (inFlightFlush) {
+async function flushQueuedDurableObjectUsage(queue: UsageQueue) {
+	if (queue.inFlightFlush) {
 		// The previous flush may belong to a request that has since ended, and
 		// its failure is not this flush's: only wait for it to finish. Its
 		// buckets are already dequeued, so a failure loses only their metrics.
-		await inFlightFlush.catch((error: unknown) => {
+		await queue.inFlightFlush.catch((error: unknown) => {
 			console.info('durable-object-usage-previous-flush-failed', error)
 		})
-		if (pendingByKey.size === 0) return
+		if (queue.pendingByKey.size === 0) return
 	}
-	const buckets = [...pendingByKey.values()]
-	pendingByKey.clear()
+	const buckets = [...queue.pendingByKey.values()]
+	queue.pendingByKey.clear()
 	if (buckets.length === 0) return
 	const flush = Promise.all(
 		buckets.map((bucket) =>
 			recordUsage(bucket.env, {
 				userId: bucket.userId,
+				...(bucket.actorUserId ? { actorUserId: bucket.actorUserId } : {}),
 				eventType: bucket.eventType,
 				entityId: bucket.doClass,
 				...(bucket.eventType === durableObjectGbSecondsEventType
@@ -347,10 +398,10 @@ async function flushQueuedDurableObjectUsage() {
 			}),
 		),
 	).then(() => undefined)
-	inFlightFlush = flush
+	queue.inFlightFlush = flush
 	try {
 		await flush
 	} finally {
-		if (inFlightFlush === flush) inFlightFlush = null
+		if (queue.inFlightFlush === flush) queue.inFlightFlush = null
 	}
 }

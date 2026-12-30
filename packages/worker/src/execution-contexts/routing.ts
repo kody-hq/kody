@@ -507,6 +507,7 @@ const chainLoadMaxAgeMs = 1_000
  * run it, or the context run's result. Only called when the flag is on.
  */
 export async function routeExecute(input: {
+	assertCanDispatch?: () => Promise<void>
 	env: Env
 	request: {
 		userId: string
@@ -889,6 +890,8 @@ export async function routeExecute(input: {
 				},
 			}
 		}
+		// Earlier contexts may have held the request while access changed.
+		if (input.assertCanDispatch) await input.assertCanDispatch()
 		const dispatched = await withDeadline(
 			{
 				label: 'stub.dispatch',

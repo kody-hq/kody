@@ -1,3 +1,4 @@
+import { assertRollbackRuntimeCompatibility as assertFleetCompatibility } from '../../packages/shared/src/dr-release.ts'
 import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -81,6 +82,15 @@ export function readLedgerTuple(source: unknown): VersionTuple {
 	)
 		throw new Error('Invalid Worker version in production ledger.')
 	return tuple as VersionTuple
+}
+
+// A jobs, highlight or push-only deploy must retain a verified product tuple.
+export function latestProductTuple() {
+	const tip = stateTip(ledgerRef)
+	if (!tip) throw new Error('Missing verified production release.')
+	return readLedgerTuple(
+		JSON.parse(git(['show', tip + ':release.json'])).versions,
+	)
 }
 
 export function selectRollbackTuple(
@@ -277,13 +287,20 @@ export async function assertRollbackOriginCompatibility(
 		)
 }
 
-export async function assertRollbackRuntimeCompatibility(input: {
-	live: VersionTuple
-	targetRuntime: string
-	readWildcardOwner: () => typeof runtimeRouteOwner | typeof frontRouteOwner
-	readFrontBindings: () => Promise<Array<VersionBinding>>
-	readRecords: () => Iterable<ReleaseRecord>
-}) {
+export async function assertRollbackRuntimeCompatibility(
+	input:
+		| Parameters<typeof assertFleetCompatibility>[0]
+		| {
+				live: VersionTuple
+				targetRuntime: string
+				readWildcardOwner: () =>
+					| typeof runtimeRouteOwner
+					| typeof frontRouteOwner
+				readFrontBindings: () => Promise<Array<VersionBinding>>
+				readRecords: () => Iterable<ReleaseRecord>
+		  },
+) {
+	if ('servingFront' in input) return assertFleetCompatibility(input)
 	if (
 		input.targetRuntime === input.live.runtime ||
 		input.readWildcardOwner() === runtimeRouteOwner

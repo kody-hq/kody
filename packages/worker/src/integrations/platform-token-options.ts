@@ -1,16 +1,17 @@
 import { z } from 'zod'
-
-// Paths are relative to the registered HTTPS token origin. Disallow authority,
-// userinfo, query strings, fragments, backslashes and encoded path segments.
-const endpointPath = z
-	.string()
-	.max(512)
-	.regex(
-		/^\/(?:[a-zA-Z0-9_~-][a-zA-Z0-9_~.-]*\/)*[a-zA-Z0-9_~-][a-zA-Z0-9_~.-]*\/?$/,
-		'Use an absolute path on the token origin, such as /oauth/revoke.',
-	)
+import { parseJsonArray } from '@kody-internal/shared/json-parsing.ts'
+import { apiRouteSchema, endpointPath } from './platform-api-route.ts'
 
 export const platformTokenOptionsSchema = z.strictObject({
+	apiRoute: apiRouteSchema
+		.optional()
+		.describe('Provider-selected API host per account.'),
+	requireScopeSelection: z
+		.boolean()
+		.optional()
+		.describe(
+			'Require at least one permission from the menu on connect and reconnect. Use a dedicated registration. For provider confirmation, use requireExactScopes.',
+		),
 	requireExactScopes: z
 		.boolean()
 		.optional()
@@ -39,6 +40,25 @@ export const platformTokenOptionsSchema = z.strictObject({
 })
 
 export type PlatformTokenOptions = z.infer<typeof platformTokenOptionsSchema>
+
+export function requiresScopeSelection(
+	options: PlatformTokenOptions | null | undefined,
+) {
+	return !!(options?.requireScopeSelection || options?.requireExactScopes)
+}
+
+/** A malformed list cannot establish permission to use or renew a grant. */
+export function readGrantList(raw: string | null): Array<string> {
+	const list = parseJsonArray(raw)
+	return list.every((item) => typeof item === 'string') ? list : []
+}
+
+/** Only the server can establish which account host or exact grant was issued. */
+export function needsServerExchange(
+	options: PlatformTokenOptions | null | undefined,
+) {
+	return !!(options?.requireExactScopes || options?.apiRoute)
+}
 
 export function parsePlatformTokenOptions(raw: string | null | undefined) {
 	if (!raw) return null

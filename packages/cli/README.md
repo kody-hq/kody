@@ -438,9 +438,11 @@ server serves these files directly from disk at `/_assets/`. Set
 `dev check` checks bundles and snapshot membership and contacts the publish
 checker. The CLI sends generated asset paths, sizes, and SHA-256 hashes to the
 checker. Publish uploads the generated files. `--offline` skips the server
-checks. `--debug` shows the HTTP status, error code, and request ID. Retry
-notices for transient HTTP 502/503/504 publish-check errors also include the
-request ID when available.
+checks. With `--build local`, the publish builder may still need the npm
+registry to install dependencies, even if you already have `node_modules`.
+`--debug` shows the HTTP status, error code, and request ID. Retry notices for
+transient HTTP 502/503/504 publish-check errors also include the request ID when
+available.
 
 `package publish --dry-run` measures a depth-one Git pack of HEAD separately
 from the working tree's filtered source, encoded check upload, and generated
@@ -470,7 +472,23 @@ kody app check ./my-package --out ./reports/app-check --json
 Read `.kody/app-check/app-check.md` (or the chosen output folder) for
 accessibility, Lighthouse, console errors, and screenshots. Findings are in the
 report, not the exit code. See
-[app quality](https://kody.codes/docs/making-great-apps).
+[app quality](https://kody.codes/docs/making-great-apps) and
+[Build a well-made Kody app](https://kody.codes/docs/agent-wiki-building-apps).
+Resolve report failures, investigate checks that couldn't run, and use judgment
+on advisory suggestions.
+
+Production previews and reused dev servers get passive observations only. For an
+isolated mock run, you can specify CSS selectors in `.kody/app-check.json`. The
+optional `theme` controls run in order, with a reload after dark. Optional
+`clicks` replace automatic discovery and can exercise saves on mock data. The
+report lists skipped checks and interactions.
+
+```json
+{
+	"theme": { "light": "#light", "dark": "#dark", "system": "#system" },
+	"clicks": ["#edit", "#save"]
+}
+```
 
 ### Testing from other devices (`--host`)
 

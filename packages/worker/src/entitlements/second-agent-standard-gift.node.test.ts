@@ -93,6 +93,7 @@ test('first second-ecosystem grant gives 14-day Pro once; later events and manua
 		const free = await createGiftTestDb({ email: 'free-gift@example.com' })
 		expect(await evaluate(free, 1)).toEqual({ outcome: 'below_threshold' })
 		expect(await entitlementOf(free)).toEqual({
+			usageOrg: true,
 			plan: 'free',
 			ladder: 'public',
 			creditWallet: 'none',

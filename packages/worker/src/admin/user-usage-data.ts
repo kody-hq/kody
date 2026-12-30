@@ -13,7 +13,11 @@ import type {
 } from '#universal/loader-data.ts'
 import { resolvePlanLimits } from '#universal/plans.ts'
 import { toAdminCostVsPay } from '#worker/admin/cost-vs-pay.ts'
-import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
+import {
+	adminUsageWarnings,
+	readAdminCreditBalances,
+	readAdminEntitlementConsumption,
+} from '#worker/admin/entitlement-consumption.ts'
 import {
 	resolveUserEntitlementFromRow,
 	userEntitlementColumnsSql,
@@ -41,6 +45,8 @@ export const adminUsageMetrics = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
+	'durable_object_platform_rows_written',
 ] as const satisfies ReadonlyArray<AdminUsageMetric>
 
 /**
@@ -122,27 +128,33 @@ export async function loadAdminUserUsageData(
 		? createKvCachifiedCache(env.BUNDLE_ARTIFACTS_KV)
 		: null
 
-	const [monthRows, entitlementConsumption, isOperator, measuredDuration] =
-		await Promise.all([
-			loadUserMonthRollups({
-				db: env.APP_DB,
-				cache: rollupCache,
-				userId: usageUserId,
-				currentMonth,
-			}),
-			readAdminEntitlementConsumption({
-				env,
-				usageUserId,
-				entitlement,
-				now,
-			}),
-			userHasAdminRole(env.APP_DB, personStableUserId),
-			loadMeasuredDurableObjectDuration({
-				db: env.APP_DB,
-				userId: usageUserId,
-				currentMonth,
-			}),
-		])
+	const [
+		monthRows,
+		entitlementConsumption,
+		isOperator,
+		measuredDuration,
+		creditBalances,
+	] = await Promise.all([
+		loadUserMonthRollups({
+			db: env.APP_DB,
+			cache: rollupCache,
+			userId: usageUserId,
+			currentMonth,
+		}),
+		readAdminEntitlementConsumption({
+			env,
+			usageUserId,
+			entitlement,
+			now,
+		}),
+		userHasAdminRole(env.APP_DB, personStableUserId),
+		loadMeasuredDurableObjectDuration({
+			db: env.APP_DB,
+			userId: usageUserId,
+			currentMonth,
+		}),
+		readAdminCreditBalances(env, usageUserId, currentMonth),
+	])
 
 	const monthUsage = toMonthUsage(monthRows, currentMonth)
 	const currentMonthUsage =
@@ -178,8 +190,9 @@ export async function loadAdminUserUsageData(
 		today,
 		currentMonthUsage,
 		monthUsage,
+		creditBalances,
 		entitlementConsumption,
-		warnings: entitlementConsumption.filter((item) => item.overEightyPercent),
+		warnings: adminUsageWarnings(entitlementConsumption, entitlement),
 		dynamicWorkerCost: toAdminDynamicWorkerCost(
 			uniqueWorkerDays,
 			includedUniqueWorkerDays,

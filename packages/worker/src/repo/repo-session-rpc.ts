@@ -1,3 +1,4 @@
+import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import type {
 	PackageCheckPrepareRequest,
 	PackageCheckPrepareResult,
@@ -297,6 +298,7 @@ export type RepoSessionRpc = {
 		deferBundleCheckToRebuild?: boolean
 		reconciledPush?: boolean
 		assetsDigest?: string
+		publisherAssets?: PublisherAssets
 		uploadedBuildId?: string
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null

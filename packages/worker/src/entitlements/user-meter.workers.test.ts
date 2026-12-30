@@ -112,13 +112,13 @@ function sqliteNames(state: DurableObjectState, where: string) {
 		.map((row) => row.name)
 }
 
-function expectSchemaV19(state: DurableObjectState) {
+function expectSchemaV20(state: DurableObjectState) {
 	const version = state.storage.sql
 		.exec<{ value: number }>(
 			`SELECT value FROM user_meter_meta WHERE key = 'schema_version' LIMIT 1`,
 		)
 		.toArray()[0]
-	expect(Number(version?.value)).toBe(19)
+	expect(Number(version?.value)).toBe(20)
 	expect(
 		sqliteNames(state, "type = 'table' AND name = 'storage_allocations'"),
 	).toEqual(['storage_allocations'])
@@ -183,7 +183,7 @@ test('v17 totals survive upgrade and partial replay until the first complete spl
 				initializeSchema: () => void
 			}
 			proto.initializeSchema.call(instance)
-			expectSchemaV19(state)
+			expectSchemaV20(state)
 		},
 	)
 	expect(await meter.getBudgetSpend({ month })).toEqual(prior)
@@ -213,7 +213,7 @@ test('v18 upgrade preserves storage and D1 reconciliation cannot erase a new ext
 				initializeSchema: () => void
 			}
 			proto.initializeSchema.call(instance)
-			expectSchemaV19(state)
+			expectSchemaV20(state)
 		},
 	)
 	const allocated = await meter.setStorageAllocation({
@@ -256,13 +256,13 @@ test('v18 upgrade preserves storage and D1 reconciliation cannot erase a new ext
 	})
 })
 
-test('fresh UserMeter schema is v19 and warm v7 upgrades to v19 preserving leases with a grace expiry', async () => {
+test('fresh UserMeter schema is v20 and warm v7 upgrades to v20 preserving leases with a grace expiry', async () => {
 	const fresh = await seedFreeUser('meter-schema-v12-fresh')
 	await runInDurableObject(
 		meterStub(fresh.userId),
 		async (instance: UserMeter, state) => {
 			expect(instance).toBeInstanceOf(UserMeter)
-			expectSchemaV19(state)
+			expectSchemaV20(state)
 		},
 	)
 
@@ -309,7 +309,7 @@ test('fresh UserMeter schema is v19 and warm v7 upgrades to v19 preserving lease
 			}
 			proto.initializeSchema.call(instance)
 
-			expectSchemaV19(state)
+			expectSchemaV20(state)
 			expect(
 				state.storage.sql
 					.exec(
@@ -445,6 +445,9 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	const wednesday = new Date('2026-07-08T15:00:00.000Z')
 	const resource = 'execute_unique_workers_per_day'
 	const user = await seedFreeUser('meter-weekly-execute')
+	await env.APP_DB.prepare("UPDATE orgs SET stripe_plan='standard' WHERE id=?")
+		.bind(user.userId)
+		.run()
 	for (const [day, count] of [
 		[monday, 500],
 		[tuesday, 500],
@@ -489,7 +492,7 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	})
 }, 30_000)
 
-test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repeats free, and leaves denied workers unclaimed', async () => {
+test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, including beyond the old Free quota, repeats free', async () => {
 	const now = recentDailyCounterNow()
 	const nextDay = new Date(now.getTime() + 24 * 60 * 60 * 1000)
 	const user = await seedFreeUser('meter-execute-unique-workers')
@@ -527,13 +530,9 @@ test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repe
 		created: false,
 		used: limit,
 	})
-	const denied = await catchError(claim('kody-b'))
-	expect(denied).toMatchObject({
-		details: {
-			resource: 'execute_unique_workers_per_day',
-			limit,
-			current: limit,
-		},
+	await expect(claim('kody-b')).resolves.toMatchObject({
+		created: true,
+		used: limit + 1,
 	})
 	await runInDurableObject(
 		meterStub(user.userId),
@@ -545,7 +544,7 @@ test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repe
 						utcDayKey(now),
 					)
 					.toArray(),
-			).toEqual([{ worker_id: 'kody-a' }])
+			).toEqual([{ worker_id: 'kody-a' }, { worker_id: 'kody-b' }])
 		},
 	)
 	await expect(claim('kody-b', nextDay)).resolves.toMatchObject({

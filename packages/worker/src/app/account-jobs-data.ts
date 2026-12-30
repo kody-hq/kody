@@ -1,3 +1,6 @@
+import { readCronFunding } from '#worker/jobs/cron-credits.ts'
+import { estimateScheduleMinIntervalMs } from '#worker/jobs/schedule.ts'
+import { listIdleJobs } from '#worker/jobs/idle-job-controls.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
@@ -194,7 +197,7 @@ export async function loadAccountJobList(input: {
 		userId,
 		selected ? [...jobs, selected] : jobs,
 	)
-	const [packagesById, detail] = await Promise.all([
+	const [packagesById, detail, idleJobs, funding] = await Promise.all([
 		labels,
 		selected
 			? toJobPageDetail({
@@ -202,8 +205,34 @@ export async function loadAccountJobList(input: {
 					packagesById: labels,
 				})
 			: null,
+		listIdleJobs(
+			input.env,
+			input.user.request,
+			input.visibleJobIds
+				? (selected ? [...jobs, selected] : jobs).map((job) =>
+						requirePackageIdFromJobId(job.id),
+					)
+				: undefined,
+		),
+		records.length || selected
+			? readCronFunding(input.env, userId, new Date()).catch(
+					(error: unknown) => {
+						console.warn('cron-credit-status-unavailable', error)
+						return null
+					},
+				)
+			: null,
 	])
+	const isThrottled = (job: JobView) =>
+		funding?.hourly &&
+		job.enabled &&
+		!job.killSwitchEnabled &&
+		(estimateScheduleMinIntervalMs(job) ?? Infinity) < 3600000
 	return {
+		idleJobs,
+		hourlyJobIds: (selected ? [...jobs, selected] : jobs)
+			.filter(isThrottled)
+			.map((job) => job.id),
 		ok: true as const,
 		username: boundOrgSlugForUrls(input.user),
 		teamOrg: userId !== personalOrgIdForPerson(input.user.mcpUser),

@@ -37,7 +37,7 @@ export function resolveTokenExchangeStyle(input: {
 	return oauthTokenEndpointDefaults(input.tokenUrl).style
 }
 
-/** A configured refresh path is always on the registered token origin. */
+/** A configured refresh path stays on the renewal origin selected by the host. */
 export function buildOAuthRefreshRequest(input: {
 	tokenUrl: string
 	tokenExchangeStyle?: string | null
@@ -188,7 +188,7 @@ function formUrlEncodeBasicCredential(value: string) {
 	return encodeURIComponent(value).replace(/%20/g, '+')
 }
 
-// JSON.parse keeps only the last value of a repeated key. For an exact grant,
+// JSON.parse keeps only the last value of a repeated key. For a verified grant,
 // check decoded top-level names (including escapes) before that information is lost.
 export function parseOAuthTokenPayload(
 	text: string,

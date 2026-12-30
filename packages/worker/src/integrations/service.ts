@@ -1,5 +1,10 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
+	needsServerExchange,
+	requiresScopeSelection,
+} from './platform-token-options.ts'
+import { accountHost, routeRefusal } from './platform-api-route.ts'
+import {
 	temporaryListGrantStatements,
 	type TemporaryChange,
 } from '#worker/credentials/temporary-grants.ts'
@@ -359,7 +364,7 @@ async function refreshPlatformIntegrationRequiredHosts(
 	db: D1Database | null,
 	joined: JoinedIntegration,
 ): Promise<JoinedIntegration> {
-	if (joined.lane === 'user') return joined
+	if (joined.lane === 'user' || joined.app.tokenOptions?.apiRoute) return joined
 	const requiredHosts = normalizeAllowedHosts([
 		...joined.connection.requiredHosts,
 		...joined.app.requiredHosts,
@@ -467,7 +472,7 @@ export async function upsertIntegration(
 	assertLocallyManagedIntegration(existing)
 	if (
 		existing?.lane === 'platform' &&
-		existing.app.tokenOptions?.requireExactScopes
+		needsServerExchange(existing.app.tokenOptions)
 	)
 		throw new OauthConnectionNameTakenError(config.name)
 	const appConfig = oauthAppWriteConfigFromIntegration(config)
@@ -801,6 +806,8 @@ type UpsertPlatformIntegrationInput = {
 	platformAppSlug: string
 	/** The server-selected registration from this sign-in. */
 	browserApp?: PlatformOauthApp
+	/** Selected only by the provider's response during the browser code exchange. */
+	accountHost?: string | null
 	deviceRegistration?: PlatformDeviceRegistration
 	signIn?: ConnectionSignIn
 	name?: string | null
@@ -857,12 +864,25 @@ export async function upsertPlatformIntegration(
 	const name =
 		canonicalIntegrationName(input.name?.trim() || app.slug) || app.slug
 	const scopes = assertScopesAllowedForPlatformApp(app, input.scopes)
-	const tokenHost = safeParseHost(app.tokenUrl)
-	const requiredHosts = normalizeAllowedHosts([
-		...app.requiredHosts,
-		...(tokenHost ? [tokenHost] : []),
-		...(app.apiBaseUrl ? [safeParseHost(app.apiBaseUrl) ?? ''] : []),
-	])
+	const route = app.tokenOptions?.apiRoute
+	let requiredHosts: Array<string>
+	if (route) {
+		requiredHosts = input.accountHost ? [input.accountHost] : []
+		if (
+			!input.signIn ||
+			!selected ||
+			device ||
+			!accountHost(route, requiredHosts)
+		)
+			throw new McpCallerError(routeRefusal)
+	} else {
+		const tokenHost = safeParseHost(app.tokenUrl)
+		requiredHosts = normalizeAllowedHosts([
+			...app.requiredHosts,
+			...(tokenHost ? [tokenHost] : []),
+			...(app.apiBaseUrl ? [safeParseHost(app.apiBaseUrl) ?? ''] : []),
+		])
+	}
 
 	const existing = await getJoinedIntegrationByName({
 		db: input.env.APP_DB,
@@ -874,13 +894,20 @@ export async function upsertPlatformIntegration(
 		existing &&
 		(existing.lane !== 'platform' || existing.app.slug !== app.slug),
 	)
-	// Previews and exact grants may reconnect only their own registration.
+	// Reusing the name would silently point existing packages at a different account host.
+	if (
+		route &&
+		existing &&
+		accountHost(route, existing.connection.requiredHosts) !== input.accountHost
+	)
+		throw new OauthConnectionNameTakenError(name)
+	// Previews and server-verified grants may reconnect only their own registration.
 	if (
 		resetRefreshToken &&
 		(app.visibility === 'draft' ||
-			app.tokenOptions?.requireExactScopes ||
+			needsServerExchange(app.tokenOptions) ||
 			(existing?.lane === 'platform' &&
-				existing.app.tokenOptions?.requireExactScopes))
+				needsServerExchange(existing.app.tokenOptions)))
 	)
 		throw new OauthConnectionNameTakenError(name)
 	if (!input.signIn && resetRefreshToken) {
@@ -899,7 +926,7 @@ export async function upsertPlatformIntegration(
 			updatedAt: app.updatedAt,
 			revision: app.registrationRevision ?? null,
 			devicePolicy: device?.policy,
-			requireExactScopes: app.tokenOptions?.requireExactScopes,
+			verifiedGrant: needsServerExchange(app.tokenOptions),
 		},
 		signIn: input.signIn,
 		signInAudit: input.audit,
@@ -982,6 +1009,11 @@ export function assertScopesAllowedForPlatformApp(
 	const scopes = Array.from(
 		new Set(requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
 	)
+	if (!scopes.length && requiresScopeSelection(app.tokenOptions)) {
+		throw new McpCallerError(
+			'Choose at least one permission to connect this account.',
+		)
+	}
 	const disallowed = scopes.filter((scope) => !allowedScopes.has(scope))
 	if (disallowed.length > 0) {
 		throw new Error(

@@ -9,6 +9,10 @@
  * preview is serving its build-error page instead of the app.
  */
 
+import { observeVariants } from './browser-analysis.js'
+import { scanSources } from './source-analysis.js'
+import { newSuggestions, orderSuggestions } from './suggestions.js'
+import type { Browser } from 'playwright'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -89,6 +93,7 @@ function defaultAppCheckOutputDir(packageRoot: string): string {
 export async function runAppCheck(input: {
 	/** Package directory (defaults to the current directory). */
 	packageDir?: string
+	guide?: (name: string, appId: string) => Promise<string | undefined>
 	outputDir?: string
 	target: KodyTarget
 	org?: string
@@ -121,11 +126,11 @@ export async function runAppCheck(input: {
 		appId: manifest.appId ?? 'default',
 	})
 	let preview: DevPreview
-	if (
+	const attach =
 		running &&
 		(running.registration.org === input.org ||
 			(input.target === 'mock' && input.org === undefined))
-	) {
+	if (attach) {
 		status(
 			`kody app check: using the running kody dev preview for ${manifest.name} (pid ${running.registration.pid})…`,
 		)
@@ -148,6 +153,7 @@ export async function runAppCheck(input: {
 		})
 	}
 	let report: AppCheckReport
+	const advisory = newSuggestions()
 	try {
 		const assertAppBuilds = (servedErrorPage = false) =>
 			assertPreviewServesApp({
@@ -177,6 +183,32 @@ export async function runAppCheck(input: {
 				onStatus: status,
 				onBuildErrorPage: () => assertAppBuilds(true),
 			}))
+			status('kody app check: running Lighthouse…')
+			const lighthouse = await runLighthouse({ tools, url: preview.url })
+			await assertAppBuilds()
+			await preview.collectServerErrors()
+			report = buildAppCheckReport({
+				package: { name: manifest.name, root: manifest.root },
+				url: preview.url,
+				target: input.target,
+				checkedAt: new Date().toISOString(),
+				outputDir,
+				screenshots,
+				axe,
+				lighthouse,
+				consoleEntries: [...consoleEntries],
+			})
+
+			// Mock interactions can write state or log server errors. Finish all
+			// pass/fail checks before exploring the page.
+			await observeVariants(
+				browser as unknown as Browser,
+				viewports,
+				preview.url,
+				manifest.root,
+				input.target === 'mock' && !attach,
+				advisory,
+			).catch(() => advisory.coverage.notRun.push('Browser suggestions'))
 		} finally {
 			await browser
 				.close()
@@ -186,25 +218,19 @@ export async function runAppCheck(input: {
 					),
 				)
 		}
-		status('kody app check: running Lighthouse…')
-		const lighthouse = await runLighthouse({ tools, url: preview.url })
-		await assertAppBuilds()
-		await preview.collectServerErrors()
-		report = buildAppCheckReport({
-			package: { name: manifest.name, root: manifest.root },
-			url: preview.url,
-			target: input.target,
-			checkedAt: new Date().toISOString(),
-			outputDir,
-			screenshots,
-			axe,
-			lighthouse,
-			consoleEntries,
-		})
+		await scanSources(manifest.root, tools.parser, advisory).catch(() =>
+			advisory.coverage.notRun.push('Source analysis'),
+		)
+		orderSuggestions(advisory)
+		Object.assign(report, advisory)
 	} finally {
 		await preview.close()
 	}
 
+	// Older workers, offline checks and read-only callers can still report quality.
+	report.appGuide = await input
+		.guide?.(manifest.name, manifest.appId ?? 'default')
+		.catch(() => undefined)
 	const markdownPath = join(outputDir, 'app-check.md')
 	const jsonPath = join(outputDir, 'app-check.json')
 	await writeFile(markdownPath, formatAppCheckMarkdown(report))
@@ -214,13 +240,16 @@ export async function runAppCheck(input: {
 			`${JSON.stringify({
 				result: report.result,
 				summary: report.summary,
+				suggestions: report.suggestions,
+				coverage: report.coverage,
+				appGuide: report.appGuide,
 				markdown: markdownPath,
 				json: jsonPath,
 			})}\n`,
 		)
 	} else {
 		input.io.stdout(
-			`${report.summary}\n\nReport: ${markdownPath}\nFull results: ${jsonPath}\n`,
+			`${report.summary}\n${report.appGuide ?? ''}\nhttps://kody.codes/docs/agent-wiki-building-apps.md\nReport: ${markdownPath}\nFull results: ${jsonPath}\n`,
 		)
 	}
 	return 0

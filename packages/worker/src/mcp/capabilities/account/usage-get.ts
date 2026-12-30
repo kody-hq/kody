@@ -6,7 +6,7 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { emptyCapabilityInputSchema } from '#mcp/capabilities/types.ts'
-import { planNames } from '#universal/plans.ts'
+import { isUnlimitedLimit, planNames } from '#universal/plans.ts'
 import {
 	computeOverageUsageWarningRows,
 	readAccountComputeOverage,
@@ -38,7 +38,7 @@ const usageResourceSchema = z.object({
 	whatCounts: z.string(),
 	howToReduce: z.string(),
 	current: z.number().int().nonnegative(),
-	limit: z.number().int().nonnegative(),
+	limit: z.number().int().nonnegative().nullable(),
 	percent: z.number().nullable(),
 	overEightyPercent: z.boolean(),
 	mechanic: z.string().optional(),
@@ -54,7 +54,7 @@ export const usageGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read entitlement usage for the org this connection is bound to (personal or team) against that org’s plan limits, including monthly unique worker-days, Rows read and hosted CPU time plus execute/outbound hard caps: per-resource current, limit, percent used, and plain-language guidance on what counts and how to reduce it. To stop the 80%/100% usage emails and the execute usage heads-up, an Owner sets orgUpdate usage_warnings: false.',
+			'Read usage for the connected org. Activity counters with no quota have null limit and percent. Includes applicable weekly windows, current consumption and guidance for reducing usage.',
 		keywords: [
 			'account',
 			'usage',
@@ -136,7 +136,7 @@ export const usageGetCapability = defineDomainCapability(
 				whatCounts: row.whatCounts,
 				howToReduce: row.howToReduce,
 				current: row.current,
-				limit: row.limit,
+				limit: isUnlimitedLimit(row.limit) ? null : row.limit,
 				percent: row.percentOfLimit,
 				overEightyPercent: row.overEightyPercent,
 				...(row.week

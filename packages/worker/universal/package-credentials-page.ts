@@ -120,6 +120,14 @@ export function describeTrigger(trigger: CredentialTriggerRef) {
 /** Where an effective mapping came from, as a short phrase. */
 export function mappingSourceLabel(source: CredentialMappingSource) {
 	switch (source) {
+		case 'previous':
+			return 'Previously used by this package'
+		case 'providerDefault':
+			return 'Your provider default'
+		case 'packageKey':
+			return 'Key stored for this package'
+		case 'declined':
+			return 'Approval declined'
 		case 'call':
 			return 'Set by the call'
 		case 'trigger':

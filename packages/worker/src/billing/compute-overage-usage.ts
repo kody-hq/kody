@@ -42,3 +42,8 @@ export async function readMonthlyComputeUsage(input: {
 	}
 	return usage
 }
+
+export type DebitUsage = Map<string, MonthlyComputeUsage>
+export function debitUsageKey(month: string, userId: string) {
+	return month + '\n' + userId
+}

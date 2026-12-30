@@ -1,16 +1,10 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempDisposableSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { promisify } from 'node:util'
-import {
-	assertCurrent,
-	checkoutMerge,
-	currentInputs,
-	trustedOrigin,
-} from './prepare.ts'
+import { assertCurrent, currentInputs, trustedOrigin } from './prepare.ts'
+import { projectedTree, recheckReason } from './ship-merge.ts'
 import {
 	findQueuePrStamp,
+	prStamps,
 	stampContext,
 	treeStampDescription,
 } from './tested-tree.ts'
@@ -141,6 +135,17 @@ export async function productionActivity(read = readProductionDeployments) {
 	return JSON.stringify([totalCount, statuses])
 }
 
+function inRun(job: Pull['statusCheckRollup'][number], run: string) {
+	const url = URL.parse(job.detailsUrl ?? '')
+	const id = url?.pathname.match(/\/job\/(\d+)$/)?.[1]
+	return (
+		job.workflowName === '✅ Validate' &&
+		job.status === 'COMPLETED' &&
+		id !== undefined &&
+		job.detailsUrl === `${run}/job/${id}`
+	)
+}
+
 // Validate only runs the fallback when the primary never got a runner.
 // GitHub still reports CANCELLED on the primary and UNSTABLE on the PR.
 function coveredByMacFallback(
@@ -148,25 +153,16 @@ function coveredByMacFallback(
 	primary: Pull['statusCheckRollup'][number],
 	run: string,
 ) {
-	function inRun(job: typeof primary) {
-		const url = URL.parse(job.detailsUrl ?? '')
-		const id = url?.pathname.match(/\/job\/(\d+)$/)?.[1]
-		return (
-			job.workflowName === '✅ Validate' &&
-			job.status === 'COMPLETED' &&
-			id !== undefined &&
-			job.detailsUrl === `${run}/job/${id}`
-		)
-	}
 	const passed = (name: string) =>
 		pr.statusCheckRollup.some(
-			(job) => job.name === name && job.conclusion === 'SUCCESS' && inRun(job),
+			(job) =>
+				job.name === name && job.conclusion === 'SUCCESS' && inRun(job, run),
 		)
 	return (
 		pr.mergeable === 'MERGEABLE' &&
 		primary.name === '🖥️ Host commands (macOS)' &&
 		primary.conclusion === 'CANCELLED' &&
-		inRun(primary) &&
+		inRun(primary, run) &&
 		passed('🖥️ Host commands (macOS fallback)') &&
 		passed('✅ Validate')
 	)
@@ -185,8 +181,10 @@ export function reviewState(
 		pr.baseRefName !== 'main'
 	)
 		return 'Use an open, same-repository PR to main.'
-	if (pr.headRefOid !== expected.head || pr.mainSha !== expected.base)
-		return 'Head or main changed. Refresh the merge and checks.'
+	if (pr.headRefOid !== expected.head)
+		return 'The PR head changed. Check the new head.'
+	if (pr.mainSha !== expected.base)
+		return 'Fetch origin main and repeat readiness without updating the PR branch.'
 	if (
 		pr.reviewDecision === 'CHANGES_REQUESTED' ||
 		pr.reviewDecision === 'REVIEW_REQUIRED'
@@ -229,7 +227,7 @@ async function validationVariables() {
 			'api',
 			`repos/${repository}/actions/variables?per_page=100`,
 			'--jq',
-			'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE") | {key:.name,value:.value}] | from_entries end',
+			'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
 		])
 	} catch (error) {
 		if (!(error instanceof Error && error.message.includes('HTTP 403')))
@@ -252,7 +250,7 @@ async function validationVariables() {
 export default async () => {
 	const { data } = await request({ method: "GET", path: "/repos/${repository}/actions/variables?per_page=100" })
 	if (data.total_count > 100) throw new Error("too many variables")
-	const names = ["VALIDATE_RUNNER", "CI_RUNNER", "VALIDATE_NO_CACHE"]
+	const names = ["VALIDATE_RUNNER", "CI_RUNNER", "VALIDATE_NO_CACHE", "SHIP_BUILDER_KEYS"]
 	return Object.fromEntries(data.variables.filter(v => names.includes(v.name)).map(v => [v.name, v.value]))
 }`,
 		],
@@ -272,12 +270,162 @@ export default async () => {
 	return result as Record<string, string>
 }
 
+function stampedRun(checks: Pull['statusCheckRollup']) {
+	return checks.find(
+		(check) => check.context === stampContext && check.state === 'SUCCESS',
+	)?.targetUrl
+}
+
+function greenRun(checks: Pull['statusCheckRollup'], url: string) {
+	return (
+		stampedRun(checks) === url &&
+		checks.some(
+			(check) =>
+				check.name === '✅ Validate' &&
+				check.conclusion === 'SUCCESS' &&
+				inRun(check, url),
+		)
+	)
+}
+
+// A prior PR run can authorize a merge only. The main and queue lookups
+// still require an exact stamp for the combined tree and its actual parent.
+export async function mergeEvidence(
+	cwd: string,
+	pr: number,
+	inputs: { head: string; base: string },
+	checks: Pull['statusCheckRollup'],
+	variables: Record<string, string>,
+	api = github,
+) {
+	const { head, base } = inputs
+	const tree = projectedTree(cwd, base, head)
+	const git = (...args: Array<string>) =>
+		execFileSync('git', ['--no-replace-objects', ...args], {
+			cwd,
+			encoding: 'utf8',
+		}).trim()
+	// Share one snapshot of the PR and status records across both lookups.
+	const reads = new Map<string, unknown>()
+	async function read<T>(path: string) {
+		if (!reads.has(path)) reads.set(path, await api<T>(path))
+		return reads.get(path) as T
+	}
+	async function proof(testedBase: string, testedTree: string) {
+		const description = treeStampDescription({
+			builderKeys: variables.SHIP_BUILDER_KEYS,
+			tree: testedTree,
+			baseTree: git('rev-parse', testedBase + '^{tree}'),
+			githubTree: git('rev-parse', testedTree + ':.github'),
+			ciRunner:
+				variables.VALIDATE_RUNNER || variables.CI_RUNNER || 'ubuntu-24.04',
+			rehearsalRunner: variables.CI_RUNNER || 'ubuntu-24.04',
+			nodeVersion: 'v' + git('show', testedTree + ':.nvmrc'),
+		})
+		const stamp = await findQueuePrStamp({
+			repository,
+			serverUrl: 'https://github.com',
+			description,
+			tree: testedTree,
+			queuePull: pr,
+			expectedHead: head,
+			api: read,
+		})
+		if (!stamp.skip) return { ok: false as const, tree, reason: stamp.reason }
+		return {
+			ok: true as const,
+			tree,
+			testedTree,
+			testedBase,
+			run: stamp.runUrl,
+			description,
+			mainValidation:
+				testedBase !== base ||
+				variables.VALIDATE_NO_CACHE?.toLowerCase() === 'true'
+					? ('fresh' as const)
+					: ('reuse-if-matched' as const),
+		}
+	}
+	const exact = await proof(base, tree)
+	if (exact.ok) return exact
+
+	// The branch point and the current PR base can both differ from the
+	// parent GitHub checked. Only use the run for this PR and this head.
+	const url = stampedRun(checks)
+	const runId = URL.parse(url ?? '')?.pathname.match(/\/runs\/(\d+)$/)?.[1]
+	if (
+		!url ||
+		!runId ||
+		url !== 'https://github.com/' + repository + '/actions/runs/' + runId ||
+		!greenRun(checks, url)
+	)
+		return exact
+	const run = await read<{
+		head_sha: string
+		pull_requests?: Array<{
+			number: number
+			head: { sha: string }
+			base: { ref: string }
+		}>
+	}>('/repos/' + repository + '/actions/runs/' + runId)
+	const matches = run.pull_requests?.some(
+		(entry) =>
+			entry.number === pr &&
+			entry.head.sha === head &&
+			entry.base.ref === 'main',
+	)
+	if (run.head_sha !== head || !matches) return exact
+
+	// Actions can report the branch point as pull_requests[].base.sha.
+	// Locate the stamped first-parent tree in main's history. The full
+	// stamp, run, gate and archive still have to pass proof() below.
+	const stamps = await prStamps(repository, head, read)
+	const stamp = stamps.find((item) => item.target_url === url)
+	const baseTree = stamp?.description?.match(
+		/^v1 tree=[a-f0-9]{40} base=([a-f0-9]{40}) inputs=[a-f0-9]{16}$/,
+	)?.[1]
+	if (!baseTree) return exact
+	const fork = git('merge-base', head, base)
+	const testedBase =
+		git('rev-parse', fork + '^{tree}') === baseTree
+			? fork
+			: git(
+					'log',
+					'--first-parent',
+					'--no-notes',
+					'--no-show-signature',
+					'--format=%H:%T',
+					fork + '..' + base,
+					'--',
+				)
+					.split('\n')
+					.find((line) => line.endsWith(':' + baseTree))
+					?.split(':')[0]
+	if (!testedBase || testedBase === base) return exact
+	const testedTree = projectedTree(cwd, testedBase, head)
+	const previous = await proof(testedBase, testedTree)
+	if (!previous.ok || previous.run !== url) return exact
+	const reason = await recheckReason(
+		cwd,
+		{ base: testedBase, tree: testedTree },
+		{ base, tree },
+	)
+	if (reason)
+		return {
+			ok: false as const,
+			tree,
+			reason: reason + ' Update the PR against main and revalidate.',
+		}
+	return previous
+}
+
 export async function checkReadiness(pr: number, highRisk: boolean) {
 	const cwd = process.cwd()
-	const git = (path: string, ...args: Array<string>) =>
-		execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim()
-	if (!trustedOrigin(git(cwd, 'remote', 'get-url', 'origin')))
-		throw new Error('Use the Kody checkout.')
+	const origin = execFileSync('git', ['remote', 'get-url', 'origin'], {
+		cwd,
+		encoding: 'utf8',
+	}).trim()
+	if (!trustedOrigin(origin)) throw new Error('Use the Kody checkout.')
 	const inputs = currentInputs(cwd)
 	const blocked = (reason: string) => ({
 		state: 'Blocked' as const,
@@ -286,44 +434,29 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		...inputs,
 	})
 	const before = await pull(pr)
-	// The advertised run is only a candidate. Recheck against the trusted
-	// exact-tree stamp, passing gate and release archive before returning ready.
-	const candidate = before.statusCheckRollup.find(
-		(check) => check.context === stampContext && check.state === 'SUCCESS',
-	)?.targetUrl
-	const reason = reviewState(before, inputs, highRisk, candidate)
+	const reason = reviewState(
+		before,
+		inputs,
+		highRisk,
+		stampedRun(before.statusCheckRollup),
+	)
 	if (reason) return blocked(reason)
-	using temporary = mkdtempDisposableSync(join(tmpdir(), 'kody-readiness-'))
-	const directory = join(temporary.path, 'source')
-	const { tree } = checkoutMerge(cwd, directory, inputs)
 	// Resolve the runner labels used to stamp this tree and main's cache policy.
 	const variables = await validationVariables()
-	// Cold PR runs still stamp the tested tree and upload the release archive.
-	// Main decides whether to reuse them. Require the same proof either way.
-	const description = treeStampDescription({
-		tree,
-		baseTree: git(cwd, 'rev-parse', inputs.base + '^{tree}'),
-		githubTree: git(directory, 'rev-parse', 'HEAD:.github'),
-		ciRunner:
-			variables.VALIDATE_RUNNER || variables.CI_RUNNER || 'ubuntu-24.04',
-		rehearsalRunner: variables.CI_RUNNER || 'ubuntu-24.04',
-		nodeVersion: 'v' + readFileSync(join(directory, '.nvmrc'), 'utf8').trim(),
-	})
-	const stamp = await findQueuePrStamp({
-		repository,
-		serverUrl: 'https://github.com',
-		description,
-		tree,
-		queuePull: pr,
-		api: github,
-	})
-	if (!stamp.skip)
+	const evidence = await mergeEvidence(
+		cwd,
+		pr,
+		inputs,
+		before.statusCheckRollup,
+		variables,
+	)
+	if (!evidence.ok)
 		return {
 			state: 'Checking' as const,
 			pr,
-			tree,
+			tree: evidence.tree,
 			...inputs,
-			reason: stamp.reason,
+			reason: evidence.reason,
 		}
 	execFileSync(
 		process.execPath,
@@ -333,19 +466,23 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	const [after, freeze] = await Promise.all([pull(pr), frozen()])
 	assertCurrent(cwd, inputs)
 	if (freeze) return blocked('Production merges are frozen.')
-	const changed = reviewState(after, inputs, highRisk, stamp.runUrl)
+	const changed = reviewState(after, inputs, highRisk, evidence.run)
 	if (changed) return blocked(changed)
+	if (
+		evidence.testedBase !== inputs.base &&
+		!greenRun(after.statusCheckRollup, evidence.run)
+	)
+		return blocked('The checked PR run changed. Repeat readiness.')
 	return {
 		state: 'Ready to ship' as const,
 		pr,
-		tree,
 		...inputs,
-		run: stamp.runUrl,
-		mainValidation:
-			variables.VALIDATE_NO_CACHE?.toLowerCase() === 'true'
-				? 'fresh'
-				: 'reuse-if-matched',
-		description,
+		tree: evidence.tree,
+		testedTree: evidence.testedTree,
+		testedBase: evidence.testedBase,
+		run: evidence.run,
+		mainValidation: evidence.mainValidation,
+		description: evidence.description,
 		checkedAt: new Date().toISOString(),
 	}
 }

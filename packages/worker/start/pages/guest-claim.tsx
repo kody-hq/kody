@@ -124,12 +124,6 @@ function GuestClaimed(props: {
 							again.
 						</span>
 					</li>
-					{data.mode === 'merge' ? null : (
-						<li css={checkItemCss}>
-							{renderIcon('check', { size: '1rem' })}
-							<span>Your $5 welcome credits are on the account.</span>
-						</li>
-					)}
 				</ul>
 				<Button
 					href="/account"

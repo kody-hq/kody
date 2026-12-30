@@ -49,7 +49,11 @@ test('an empty Pro wallet does not debit usage beyond your included amount', () 
 			plan: 'pro',
 			creditWallet: 'empty',
 		}),
-	).toMatchObject({ pastInclude: true, onCreditsMicroUsd: 0 })
+	).toMatchObject({
+		pastInclude: true,
+		onCreditsMicroUsd: 0,
+		status: expect.stringContaining('next month'),
+	})
 })
 
 test('credits alarm fires only when the wallet or access is at risk', () => {

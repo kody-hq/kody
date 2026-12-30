@@ -36,11 +36,11 @@ export function ContactRoute() {
 			</p>
 
 			<p css={descriptionCss}>
-				For teams and sales questions about plans beyond Free, email{' '}
+				For Enterprise, a higher monthly cap or billing in arrears, email{' '}
 				<TextLink tone="prose" href="mailto:kody@kody.codes">
 					kody@kody.codes
 				</TextLink>
-				. Pricing details, including the $0 Free plan caps, are on{' '}
+				. See the standard monthly limits on{' '}
 				<TextLink tone="prose" href="/pricing">
 					Pricing
 				</TextLink>

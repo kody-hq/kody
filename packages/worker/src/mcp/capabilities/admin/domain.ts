@@ -14,6 +14,7 @@ import { adminCreditGrantCapability } from './admin-credit-grant.ts'
 import { adminCreditWalletGetCapability } from './admin-credit-wallet-get.ts'
 import { adminOrgLimitOverridesSetCapability } from './admin-org-limit-overrides-set.ts'
 import { adminOrgPlanSetCapability } from './admin-org-plan-set.ts'
+import { adminFreePlanMigrationCapability } from './admin-free-plan-migration.ts'
 import { adminOrgCreditGrantCapability } from './admin-org-credit-grant.ts'
 import { adminOrgCompedSeatsSetCapability } from './admin-org-comped-seats-set.ts'
 import { adminOrgCreditEligibilitySetCapability } from './admin-org-credit-eligibility-set.ts'
@@ -75,6 +76,7 @@ import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.
 import { adminPackagePlacementFailuresCapability } from './admin-package-placement-failures.ts'
 import { adminPackageArtifactEvidenceCapability } from './admin-package-artifact-evidence.ts'
 import { adminPackageJobAttributionRepairCapability } from './admin-package-job-attribution-repair.ts'
+import { adminPackageJobsPauseCapability } from './admin-package-jobs-pause.ts'
 import { adminPackageProvenanceCapability } from './admin-package-provenance.ts'
 import { adminPlatformExecutionCountsCapability } from './admin-platform-execution-counts.ts'
 import { adminPlatformHostedMcpListCapability } from './admin-platform-hosted-mcp-list.ts'
@@ -363,6 +365,7 @@ export const adminDomain = defineDomain({
 		adminRecapRollupReportCapability,
 		adminOrgLimitOverridesSetCapability,
 		adminOrgPlanSetCapability,
+		adminFreePlanMigrationCapability,
 		adminOrgCreditGrantCapability,
 		adminOrgCreditEligibilitySetCapability,
 		adminOrgCompedSeatsSetCapability,
@@ -429,5 +432,6 @@ export const adminDomain = defineDomain({
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,
 		adminPlatformExecutionCountsCapability,
+		adminPackageJobsPauseCapability,
 	],
 })

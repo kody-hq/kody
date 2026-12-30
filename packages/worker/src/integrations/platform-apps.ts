@@ -24,10 +24,13 @@ import {
 	assertSafeTokenUrl,
 } from './device-flow.ts'
 import {
+	needsServerExchange,
 	parsePlatformTokenOptions,
 	platformTokenOptionsSchema,
+	requiresScopeSelection,
 	type PlatformTokenOptions,
 } from './platform-token-options.ts'
+import { apiRouteMatchesIssuer } from './platform-api-route.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import { isPlatformScopeName } from './platform-scope-check.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
@@ -545,11 +548,17 @@ async function savePlatformRegistration(
 		const result = platformTokenOptionsSchema.safeParse(tokenOptions)
 		if (!result.success)
 			throw new PlatformOauthAppValidationError(
-				'Invalid platform token options. Use paths on the token origin.',
+				'Invalid platform token options. Check the endpoint paths and approved hosts.',
 			)
-		if (input.app.flow !== 'confidential')
+		// A device client can require an explicit selection before starting.
+		// Keep exchange and renewal options exclusive to confidential clients.
+		const deviceSelectionOnly =
+			input.app.flow === 'device' &&
+			typeof result.data.requireScopeSelection === 'boolean' &&
+			Object.keys(result.data).every((key) => key === 'requireScopeSelection')
+		if (input.app.flow !== 'confidential' && !deviceSelectionOnly)
 			throw new PlatformOauthAppValidationError(
-				'Platform token options require a confidential client.',
+				'Platform token options require a confidential client. Device apps can set requireScopeSelection alone.',
 			)
 		if (
 			result.data.jsonBody &&
@@ -579,28 +588,52 @@ async function savePlatformRegistration(
 				: input.app.usePkce
 					? 1
 					: 0
-	if (tokenOptions?.requireExactScopes) {
+	if (needsServerExchange(tokenOptions) && !usePkce)
+		throw new PlatformOauthAppValidationError(
+			'Enable PKCE for server-verified account routing or exact scope checks.',
+		)
+	if (requiresScopeSelection(tokenOptions)) {
 		if (
 			!allowedScopes.length ||
 			allowedScopes.some((scope) => !isPlatformScopeName(scope))
 		) {
 			throw new PlatformOauthAppValidationError(
-				'Exact scope checks require individual, unambiguous permission names.',
+				'Provide at least one individual, unambiguous permission name in the scope menu.',
 			)
 		}
-		if (!usePkce)
-			throw new PlatformOauthAppValidationError(
-				'Enable PKCE for an exact scope check.',
-			)
 	}
-	const wasExact = parsePlatformTokenOptions(
+	const apiBaseUrl =
+		input.app.apiBaseUrl === undefined
+			? (existing?.api_base_url ?? null)
+			: input.app.apiBaseUrl?.trim() || null
+	const requiredHostsJson =
+		input.app.requiredHosts === undefined
+			? (existing?.required_hosts_json ?? '[]')
+			: JSON.stringify(input.app.requiredHosts)
+	const route = tokenOptions?.apiRoute
+	if (
+		route &&
+		(apiBaseUrl ||
+			deviceAuthorizationUrl ||
+			parseJsonStringArray(requiredHostsJson).length ||
+			!apiRouteMatchesIssuer(route, tokenUrl))
+	)
+		throw new PlatformOauthAppValidationError(
+			'Account routing requires public hosts in the token issuer domain, no device endpoint, no fixed API base and an empty host list.',
+		)
+	const previousOptions = parsePlatformTokenOptions(
 		existing?.token_options_json,
-	)?.requireExactScopes
+	)
 	const changeGrantPolicy =
 		existing !== null &&
 		(hasUnknownTokenOptions(existing) ||
-			Boolean(wasExact) !== Boolean(tokenOptions?.requireExactScopes) ||
-			(Boolean(wasExact) &&
+			requiresScopeSelection(previousOptions) !==
+				requiresScopeSelection(tokenOptions) ||
+			Boolean(previousOptions?.requireExactScopes) !==
+				Boolean(tokenOptions?.requireExactScopes) ||
+			canonicalJsonStringify(previousOptions?.apiRoute) !==
+				canonicalJsonStringify(route) ||
+			(needsServerExchange(previousOptions) &&
 				(existing.client_id !== clientId ||
 					existing.token_url !== tokenUrl ||
 					existing.authorize_url !== authorizeUrl)))
@@ -613,7 +646,7 @@ async function savePlatformRegistration(
 		})) > 0
 	) {
 		throw new PlatformOauthAppValidationError(
-			'Use a separate registration for exact scope checks. Existing accounts need fresh consent.',
+			'Use a separate registration for these permissions or hosts. Existing accounts need fresh consent.',
 		)
 	}
 	// Finish validation and fallible storage work before changing the preview.
@@ -664,9 +697,7 @@ async function savePlatformRegistration(
 			tokenUrl,
 			authorizeUrl,
 			deviceAuthorizationUrl,
-			input.app.apiBaseUrl === undefined
-				? (existing?.api_base_url ?? null)
-				: input.app.apiBaseUrl?.trim() || null,
+			apiBaseUrl,
 			input.app.flow,
 			usePkce,
 			tokenExchangeStyle,
@@ -681,9 +712,7 @@ async function savePlatformRegistration(
 					),
 			JSON.stringify(allowedScopes),
 			JSON.stringify(defaultScopes),
-			input.app.requiredHosts === undefined
-				? (existing?.required_hosts_json ?? '[]')
-				: JSON.stringify(input.app.requiredHosts),
+			requiredHostsJson,
 			preserveEquivalentJson(
 				existing?.auth_failure_detection_json,
 				authFailureDetectionJson,
@@ -837,7 +866,7 @@ export async function getPlatformOauthAppClientSecret(input: {
 	slug: string
 	/** Browser exchanges recheck enrollment on the same row as the secret. */
 	connectOrgId?: string
-	/** Recheck exact renewal against the current registration before sending a token. */
+	/** Recheck server-verified grants against the registration before renewal. */
 	renewalScopes?: ReadonlyArray<string>
 	/** Refuse a replaced app if the caller already selected a destination. */
 	expectedApp?: Pick<
@@ -857,7 +886,7 @@ export async function getPlatformOauthAppClientSecret(input: {
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted || hasUnknownTokenOptions(row)) return null
 	const expected = input.expectedApp
-	if (input.renewalScopes && expected?.tokenOptions?.requireExactScopes) {
+	if (input.renewalScopes && needsServerExchange(expected?.tokenOptions)) {
 		const allowed = new Set(parseJsonStringArray(row.allowed_scopes_json))
 		if (
 			!row.enabled ||

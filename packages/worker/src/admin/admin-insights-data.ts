@@ -1,4 +1,5 @@
 import { signupDays, activationWeeks } from './admin-activation-weeks.ts'
+import { writeUsdPerMillion } from '#universal/tracked-pricing.ts'
 import { cloudflareSnapshot } from './admin-insights-cloudflare-snapshot.ts'
 import { cachified } from '@epic-web/cachified'
 import {
@@ -562,12 +563,30 @@ export function buildUsageMonths(
 ): Array<AdminInsightsUsageMonth> {
 	const byMonth = new Map<string, AdminInsightsUsageMonth>()
 	for (const month of listUtcMonthKeys(now, months)) {
-		byMonth.set(month, { month, events: emptyMetricEvents(), errorCount: 0 })
+		byMonth.set(month, {
+			month,
+			events: emptyMetricEvents(),
+			errorCount: 0,
+			estimatedWriteCostUsd: 0,
+			estimatedPlatformWriteCostUsd: 0,
+		})
 	}
 	for (const row of rows) {
 		const entry = byMonth.get(row.month)
 		if (!entry || !isInsightsMetric(row.metric)) continue
 		entry.events[row.metric] += Number(row.events)
+		if (row.metric === 'durable_object_rows_written') {
+			entry.estimatedWriteCostUsd =
+				(entry.events.durable_object_rows_written * writeUsdPerMillion) /
+				1_000_000
+		}
+		if (row.metric === 'durable_object_platform_rows_written') {
+			entry.estimatedPlatformWriteCostUsd =
+				(entry.events.durable_object_platform_rows_written *
+					writeUsdPerMillion) /
+				1_000_000
+			continue
+		}
 		entry.errorCount += Number(row.errors)
 	}
 	return Array.from(byMonth.values())

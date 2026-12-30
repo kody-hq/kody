@@ -1,3 +1,4 @@
+const { isDesktopPage } = require('./app-link-routes.mjs')
 const { execFile } = require('node:child_process')
 
 const browsingWebActivity = 'NSUserActivityTypeBrowsingWeb'
@@ -9,6 +10,26 @@ function appLinkPath(value, origin) {
 		const url = new URL(value)
 		if (url.origin !== origin || url.username || url.password) return null
 		return `${url.pathname}${url.search}${url.hash}`
+	} catch {
+		return null
+	}
+}
+
+// A custom scheme can come from any site. Only accept the same pages that
+// macOS can hand off, and always build the destination on the production origin.
+function desktopPageUrl(value, origin) {
+	try {
+		const url = new URL(value)
+		if (
+			url.protocol !== 'kody:' ||
+			url.host !== 'open' ||
+			url.username ||
+			url.password ||
+			!isDesktopPage(url.pathname) ||
+			url.pathname.includes('\\')
+		)
+			return null
+		return origin + url.pathname + url.search + url.hash
 	} catch {
 		return null
 	}
@@ -67,6 +88,7 @@ async function openInBrowser(
 }
 
 module.exports = {
+	desktopPageUrl,
 	browsingWebActivity,
 	appLinkPath,
 	createAppLinkRouter,

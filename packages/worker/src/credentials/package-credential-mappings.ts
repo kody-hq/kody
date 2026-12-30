@@ -1,3 +1,8 @@
+import {
+	packagePreferences,
+	preferredPick,
+	type PackagePreferences,
+} from './credential-preferences.ts'
 /**
  * The package credentials view (contract: docs/contributing/contracts/
  * credential-mappings-api.md, "Package credentials API"): a package's needs
@@ -65,6 +70,7 @@ import {
 } from './resolve-declared-credential-need.ts'
 
 export type PackageMappingScope = {
+	preferences?: PackagePreferences
 	env: Env
 	baseUrl: string
 	/** A session context bound to the package's org. */
@@ -165,6 +171,11 @@ async function loadUsernames(db: D1Database, ids: ReadonlyArray<string>) {
 	)
 }
 
+export type MappingPreview = {
+	usable: (packageId: string) => Promise<Array<UsableCredential>>
+	includesPick: (credential: UsableCredential) => boolean
+}
+
 export async function loadPackageMappingScope(input: {
 	env: Env
 	baseUrl: string
@@ -172,26 +183,29 @@ export async function loadPackageMappingScope(input: {
 	actorPersonalOrgId?: OwnerId
 	savedPackage: SavedPackageRecord
 	canManage: boolean
+	preview?: MappingPreview
 }): Promise<PackageMappingScope> {
 	const actorId = input.request.actor?.userId
 	if (!actorId) {
 		throw new Error('Package credentials are only available to a person.')
 	}
 	const { savedPackage } = input
-	const [needs, usable, triggers, pendingLegacyMigrationKeys] =
+	const [preferences, needs, usable, triggers, pendingLegacyMigrationKeys] =
 		await Promise.all([
+			packagePreferences(input.env.APP_DB, input.request, savedPackage.id),
 			loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
 				request: input.request,
 			}).then(savedCredentialNeeds),
-			listUsableCredentials({
-				env: input.env,
-				request: input.request,
-				packageId: savedPackage.id,
-				actorPersonalOrgId: input.actorPersonalOrgId,
-			}),
+			input.preview?.usable(savedPackage.id) ??
+				listUsableCredentials({
+					env: input.env,
+					request: input.request,
+					packageId: savedPackage.id,
+					actorPersonalOrgId: input.actorPersonalOrgId,
+				}),
 			listDeclaredTriggers({
 				env: input.env,
 				baseUrl: input.baseUrl,
@@ -228,7 +242,11 @@ export async function loadPackageMappingScope(input: {
 	const [eligibleIds, { rows, usernames }, isPublisher] = await Promise.all([
 		mapWithConcurrency(
 			hasWebhookSecrets
-				? usable.filter((credential) => credential.scope === 'org')
+				? usable.filter(
+						(credential) =>
+							credential.scope === 'org' &&
+							(!input.preview || input.preview.includesPick(credential)),
+					)
 				: [],
 			8,
 			async ({ id }) => {
@@ -268,6 +286,7 @@ export async function loadPackageMappingScope(input: {
 		baseUrl: input.baseUrl,
 		request: input.request,
 		actorId,
+		preferences,
 		pendingWebhookEnablementIds,
 		actorPersonalOrgId: input.actorPersonalOrgId,
 		savedPackage,
@@ -490,11 +509,17 @@ export function effectiveMapping(
 			acceptsPublisherCredential(need, credential, scope.isPublisher),
 		),
 	)
-	if (resolution.autoPick) {
+	const { source, credential } = preferredPick(
+		need,
+		resolution,
+		scope.preferences,
+	)
+	if (!credential && source !== 'auto') return notReady('unusable', source)
+	if (credential) {
 		return {
-			source: 'auto',
-			status: resolution.status === 'expired' ? 'expired' : 'ready',
-			credentials: [toCredentialRef(resolution.autoPick)],
+			source,
+			status: credential.expired ? 'expired' : 'ready',
+			credentials: [toCredentialRef(credential)],
 			candidates: [],
 			createUrl: null,
 		}

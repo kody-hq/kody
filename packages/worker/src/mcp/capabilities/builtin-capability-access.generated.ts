@@ -476,6 +476,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminFreePlanMigration',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminHandleGet',
 		{
 			domain: 'admin',
@@ -963,6 +972,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	],
 	[
 		'adminPackageJobAttributionRepair',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminPackageJobsPause',
 		{
 			domain: 'admin',
 			readOnly: false,
@@ -2466,6 +2484,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	[
 		'packageAppCustomHostnameSync',
 		{ domain: 'orgs', readOnly: false, contextRuns: 'deny' },
+	],
+	[
+		'packageAppGuide',
+		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
 	],
 	[
 		'packageBranchList',

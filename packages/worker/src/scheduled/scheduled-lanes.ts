@@ -1,9 +1,11 @@
+import { reviewUnusedJobs } from '#worker/jobs/unused-jobs.ts'
 import { drainDeviceNotifications } from '#worker/integrations/device-notifications.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
 import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
-import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
+import { checkD1StorageAndAlert } from '#worker/app-db-storage-alert.ts'
+import { checkD1OverloadAndAlert } from '#worker/d1-overload-alert.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
 import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
@@ -238,10 +240,8 @@ export async function runScheduledLane(input: {
 			// The lane lease keeps other sweeps from replacing the D1 totals
 			// before settlement reads them alongside this sample's budget split.
 			// Keep member identities out of the lane result.
-			const { budgetUnitsByOrg, ...result } = await aggregateUsageRollups(
-				input.env,
-				input.scheduledAt,
-			)
+			const { budgetUnitsByOrg, debitUsage, ...result } =
+				await aggregateUsageRollups(input.env, input.scheduledAt)
 			try {
 				await recordMonthlySafetyCapCrossings({
 					db: input.env.APP_DB,
@@ -331,20 +331,45 @@ export async function runScheduledLane(input: {
 				console.warn('platform-execution-counts-snapshot-lane-failed', error)
 				platformExecutionCountsSnapshot = { status: 'failed' }
 			}
-			// Credits debit only right after a successful recompute, so they
-			// never read rollups older than this hour.
-			let creditDebits:
-				| Awaited<ReturnType<typeof runCreditDebits>>
-				| { status: 'failed' }
+			// Both hourly jobs depend on this particular sample. The separate
+			// entitlement alert lane can run before aggregation or after a skip.
+			let customerUsage
+			if (!result.skipped) {
+				// Credits debit only right after a successful recompute, so they
+				// never read rollups older than this hour.
+				let creditDebits:
+					| Awaited<ReturnType<typeof runCreditDebits>>
+					| { status: 'failed' }
+				try {
+					creditDebits = await runCreditDebits({
+						env: input.env,
+						now: input.scheduledAt,
+						budgetUnitsByOrg,
+						debitUsage,
+					})
+				} catch (error) {
+					console.warn('credit-debits-lane-failed', error)
+					creditDebits = { status: 'failed' }
+				}
+				let userWarnings:
+					| Awaited<ReturnType<typeof sendUserEntitlementWarningEmails>>
+					| { status: 'failed' }
+				try {
+					userWarnings = await sendUserEntitlementWarningEmails({
+						env: input.env,
+						now: input.scheduledAt,
+					})
+				} catch (error) {
+					console.warn('user-entitlement-warning-emails-failed', error)
+					userWarnings = { status: 'failed' }
+				}
+				customerUsage = { creditDebits, userWarnings }
+			}
 			try {
-				creditDebits = await runCreditDebits({
-					env: input.env,
-					now: input.scheduledAt,
-					budgetUnitsByOrg,
-				})
+				await reviewUnusedJobs(input.env)
 			} catch (error) {
-				console.warn('credit-debits-lane-failed', error)
-				creditDebits = { status: 'failed' }
+				console.warn('unused-jobs-review-failed', error)
+				Sentry.captureException(error)
 			}
 			return {
 				...result,
@@ -353,7 +378,7 @@ export async function runScheduledLane(input: {
 				runLogSnapshot,
 				platformExecutionCountsSnapshot,
 				sessionAnalytics,
-				creditDebits,
+				...customerUsage,
 			}
 		}
 		case 'recap_rollups':
@@ -410,18 +435,6 @@ export async function runScheduledLane(input: {
 				now: input.scheduledAt,
 			})
 		case 'usage_entitlement_alert': {
-			let userWarnings:
-				| Awaited<ReturnType<typeof sendUserEntitlementWarningEmails>>
-				| { status: 'failed' }
-			try {
-				userWarnings = await sendUserEntitlementWarningEmails({
-					env: input.env,
-					now: input.scheduledAt,
-				})
-			} catch (error) {
-				console.warn('user-entitlement-warning-emails-failed', error)
-				userWarnings = { status: 'failed' }
-			}
 			let errorRateEmails:
 				| Awaited<ReturnType<typeof sendUserErrorRateEmails>>
 				| { status: 'failed' }
@@ -450,7 +463,7 @@ export async function runScheduledLane(input: {
 				env: input.env,
 				now: input.scheduledAt,
 			})
-			return { ...ops, userWarnings, errorRateEmails, usageCampaign }
+			return { ...ops, errorRateEmails, usageCampaign }
 		}
 		case 'kit_subscriber_sync': {
 			try {
@@ -503,16 +516,41 @@ export async function runScheduledLane(input: {
 				env: input.env,
 				now: input.scheduledAt,
 			})
-		case 'd1_replica_read_alert':
-			return checkD1ReplicaReadsAndAlert({
-				env: input.env,
-				now: input.scheduledAt,
-			})
-		case 'app_db_storage_alert':
-			return checkAppDbStorageAndAlert({
-				env: input.env,
-				now: input.scheduledAt,
-			})
+		case 'd1_replica_read_alert': {
+			const options = { env: input.env, now: input.scheduledAt }
+			const [replica, overload] = await Promise.allSettled([
+				checkD1ReplicaReadsAndAlert(options),
+				checkD1OverloadAndAlert(options),
+			])
+			// Keep the replica check independent of the optional log feed.
+			// Do not include a failed provider payload in the scheduled result.
+			if (overload.status === 'rejected')
+				console.warn('d1-overload-alert-failed')
+			if (replica.status === 'rejected') throw replica.reason
+			return {
+				...replica.value,
+				overload:
+					overload.status === 'fulfilled'
+						? overload.value
+						: { status: 'skipped', reason: 'overload_alert_failed' },
+			}
+		}
+		case 'app_db_storage_alert': {
+			// One database's failure must not cancel the other check.
+			const check = (database: 'APP_DB' | 'AUDIT_DB') =>
+				checkD1StorageAndAlert({
+					env: input.env,
+					database,
+					now: input.scheduledAt,
+				})
+			const [app, audit] = await Promise.allSettled([
+				check('APP_DB'),
+				check('AUDIT_DB'),
+			])
+			if (app.status === 'rejected') throw app.reason
+			if (audit.status === 'rejected') throw audit.reason
+			return { ...app.value, audit: audit.value }
+		}
 		case 'vectorize_account_alert':
 			return checkVectorizeAccountsAndAlert({
 				env: input.env,

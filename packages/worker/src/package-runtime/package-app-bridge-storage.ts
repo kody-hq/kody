@@ -206,14 +206,19 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 	}
 
 	/** Facet storage meters to the visit's billed org (ADR 0095). */
-	protected async facetBilledOrgId(visitTicket?: string | null) {
+	private async facetAttribution(visitTicket?: string | null) {
 		if (
 			this.ctx.props.preview?.target !== 'prod' &&
 			visitTicket?.trim().startsWith(packageAppAnonymousVisitTicketPrefix)
 		) {
-			return undefined
+			return {}
 		}
-		return (await this.requireActingVisit(visitTicket))?.billing?.orgId
+		const visit = await this.requireActingVisit(visitTicket)
+		return {
+			billedOrgId: visit?.billing?.orgId,
+			packageAppVisitorUserId: visit?.visitor.userId,
+			packageAppVisitorProfileId: visit?.credentialProfileId ?? undefined,
+		}
 	}
 
 	async storageGet(input: AppStorageInput & { key: string }) {
@@ -223,7 +228,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
+			(await this.facetAttribution(input.visitTicket)).billedOrgId,
 		).getValue({
 			key: input.key,
 		})
@@ -242,7 +247,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
+			(await this.facetAttribution(input.visitTicket)).billedOrgId,
 		).listValues({
 			prefix: input.prefix,
 			pageSize: input.pageSize,
@@ -392,7 +397,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 			query: input.query,
 			params: input.params,
 			writable: input.writable ?? false,
-			billedOrgId: await this.facetBilledOrgId(input.visitTicket),
+			...(await this.facetAttribution(input.visitTicket)),
 		})
 	}
 
@@ -404,7 +409,7 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 			storageId,
 			key: input.key,
 			value: input.value,
-			billedOrgId: await this.facetBilledOrgId(input.visitTicket),
+			...(await this.facetAttribution(input.visitTicket)),
 		})
 	}
 
@@ -412,10 +417,12 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		const storageId = await this.resolveRuntimeStorageId(
 			this.assertAppOwnedStorageId(input.storageId),
 		)
+		const visit = await this.facetAttribution(input.visitTicket)
 		return await this.getStorageRunner(
 			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
+			visit.packageAppVisitorUserId,
+			visit.billedOrgId,
+			visit.packageAppVisitorProfileId,
 		).deleteValue({
 			key: input.key,
 		})
@@ -425,10 +432,12 @@ export class PackageAppStorageBridge extends PackageAppCapabilitiesBridge {
 		const storageId = await this.resolveRuntimeStorageId(
 			this.assertAppOwnedStorageId(input.storageId),
 		)
+		const visit = await this.facetAttribution(input.visitTicket)
 		return await this.getStorageRunner(
 			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
+			visit.packageAppVisitorUserId,
+			visit.billedOrgId,
+			visit.packageAppVisitorProfileId,
 		).clearStorage()
 	}
 

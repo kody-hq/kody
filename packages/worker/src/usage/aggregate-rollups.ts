@@ -7,20 +7,25 @@
  * months’ rows from Analytics Engine via the SQL API and upserts them with
  * absolute values — an idempotent recompute, not an increment — so the hourly
  * cron can run any number of times without drift. The recompute is
- * authoritative for the current month: rows whose (user, metric) pair is
- * absent from the Analytics Engine result are deleted, so stragglers from
+ * authoritative only after checking both samples against stored usage.
+ * Missing current-month pairs are deleted, so stragglers from
  * direct local-development or recovery D1 upserts cannot linger.
- * Analytics Engine retention (~90 days) always covers a full month, so a
- * month-to-date recompute is complete. Older months stay untouched.
+ * Retention covers both months but sampling can still omit or inflate usage.
  *
  * In local dev and tests (no `USAGE_EVENTS` binding or Cloudflare REST
  * credentials) this is a no-op: `recordUsage` upserts `usage_rollups`
  * directly there.
  */
 
+import * as Sentry from '@sentry/cloudflare'
+import {
+	debitUsageKey,
+	type DebitUsage,
+} from '#worker/billing/compute-overage-usage.ts'
 import {
 	coalescedCountUsageEventTypes,
 	customerCpuSurfaces,
+	customerWriteClass,
 } from '#universal/usage-event-types.ts'
 import {
 	creditAttributionMeterFromRollup,
@@ -67,10 +72,16 @@ export type UsageAggregationEnv = {
 }
 
 export type UsageAggregationResult =
-	| { skipped: true; reason: string; budgetUnitsByOrg?: BudgetUnitsByOrg }
+	| {
+			skipped: true
+			reason: string
+			budgetUnitsByOrg?: BudgetUnitsByOrg
+			debitUsage?: never
+	  }
 	| {
 			skipped: false
 			month: string
+			debitUsage: DebitUsage
 			upsertedRows: number
 			deletedRows: number
 			users: number
@@ -331,6 +342,12 @@ export function buildMonthToDateAggregateQuery(
 SELECT
 	blob1 AS user_id,
 	${usageRollupMetricSql} AS metric,${subjects}
+	max(_sample_interval) AS max_interval,
+	sum(if(blob2 = 'dynamic_worker_cpu', double2,
+		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0)
+	)) AS observed_units,
+	sum(if(blob2 = 'durable_object_rows_written' AND blob3 != '${customerWriteClass}',
+		if(double3 > 0, double3, 1.0), 0.0) * _sample_interval) AS platform_writes,
 	sum(
 		if(${coalescedMetrics} AND double3 > 0, double3, 1.0) * _sample_interval
 	) AS event_count,
@@ -360,6 +377,9 @@ FORMAT JSON
 }
 
 type AnalyticsEngineSqlRow = {
+	max_interval?: number | string
+	observed_units?: number | string
+	platform_writes?: number | string
 	budget_day?: number | string
 	budget_hour?: number | string
 	first_second?: number | string
@@ -504,60 +524,62 @@ function previousMonth(month: string) {
 		.slice(0, 7)
 }
 
-/**
- * Delete current-month rollup rows whose (user_id, metric) pair is absent
- * from the Analytics Engine result, making the recompute authoritative for
- * the month (a direct recovery upsert or a row whose Analytics Engine data
- * point was lost would otherwise linger forever). A NOT IN over the full pair
- * set cannot be chunked without
- * deleting everything, so stale pairs are compared one indexed page at a time
- * and deleted in parameter-capped chunks. Rows for other months are never
- * touched.
- */
-async function deleteStaleCurrentMonthRollups(input: {
-	db: D1Database
-	month: string
-	presentPairs: ReadonlySet<string>
-}) {
-	const pageSize = 250
-	let deleted = 0
+type StoredRollup = Pick<
+	AnalyticsEngineSqlRow,
+	'user_id' | 'metric' | 'event_count' | 'total_cpu_ms'
+>
+
+// Finish the comparison before the first write, including all pages. Reuse
+// those exact keys for cleanup so a later insert cannot join the delete set.
+async function readStoredRollups(db: D1Database, month: string) {
+	const stored: Array<StoredRollup> = []
+	const pageSize = 500
 	let after = 0
 	while (true) {
 		const { results } = await runD1WithRetry(() =>
+			db
+				.prepare(
+					`SELECT rowid,user_id,metric,event_count,total_cpu_ms FROM usage_rollups
+ WHERE month=? AND rowid>? AND (${liveUserMatchSql('usage_rollups.user_id')} OR ${liveOrgMatchSql('usage_rollups.user_id')} OR user_id='system:email')
+ ORDER BY rowid LIMIT ?`,
+				)
+				.bind(month, after, pageSize)
+				.all<StoredRollup & { rowid: number }>(),
+		)
+		stored.push(...results)
+		if (results.length < pageSize) return stored
+		after = results[results.length - 1]!.rowid
+	}
+}
+
+async function deleteStaleCurrentMonthRollups(input: {
+	db: D1Database
+	month: string
+	stalePairs: Array<StoredRollup>
+}) {
+	const { stalePairs } = input
+	let deleted = 0
+	for (
+		let index = 0;
+		index < stalePairs.length;
+		index += deleteStatementPairLimit
+	) {
+		const chunk = stalePairs.slice(index, index + deleteStatementPairLimit)
+		const pairPredicates = chunk
+			.map(() => '(user_id = ? AND metric = ?)')
+			.join(' OR ')
+		const result = await runD1WithRetry(() =>
 			input.db
 				.prepare(
-					`SELECT rowid,user_id,metric FROM usage_rollups WHERE month=? AND rowid>? ORDER BY rowid LIMIT ?`,
+					`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
 				)
-				.bind(input.month, after, pageSize)
-				.all<{ rowid: number; user_id: string; metric: string }>(),
+				.bind(
+					input.month,
+					...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
+				)
+				.run(),
 		)
-		const stalePairs = results.filter(
-			(row) => !input.presentPairs.has(rollupPairKey(row)),
-		)
-		for (
-			let index = 0;
-			index < stalePairs.length;
-			index += deleteStatementPairLimit
-		) {
-			const chunk = stalePairs.slice(index, index + deleteStatementPairLimit)
-			const pairPredicates = chunk
-				.map(() => '(user_id = ? AND metric = ?)')
-				.join(' OR ')
-			const result = await runD1WithRetry(() =>
-				input.db
-					.prepare(
-						`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
-					)
-					.bind(
-						input.month,
-						...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
-					)
-					.run(),
-			)
-			deleted += result.meta.changes ?? 0
-		}
-		if (results.length < pageSize) break
-		after = results[results.length - 1]!.rowid
+		deleted += result.meta.changes ?? 0
 	}
 	return deleted
 }
@@ -698,12 +720,32 @@ export async function aggregateUsageRollups(
 			(row) => row.month && analyticsMonthsWithRows.has(row.month),
 		),
 	]
+	// Keep the historical write total. Expose the internal share from the
+	// same sample without another Analytics Engine point or query.
+	for (const row of rows) {
+		if (
+			row.metric !== 'durable_object_rows_written' ||
+			!Number(row.platform_writes)
+		)
+			continue
+		allRows.push({
+			...row,
+			metric: 'durable_object_platform_rows_written',
+			event_count: Number(row.platform_writes),
+		})
+	}
 	for (const row of allRows) {
 		if (!row.user_id || !row.metric) continue
 		const rowMonth = row.month ?? month
 		const key = `${rowMonth}\n${rollupPairKey(row)}`
 		const existing = mergedRows.get(key)
 		const merged = {
+			max_interval: Math.max(
+				finiteValue(existing?.max_interval),
+				finiteValue(row.max_interval),
+			),
+			observed_units:
+				finiteValue(existing?.observed_units) + finiteValue(row.observed_units),
 			user_id: row.user_id,
 			metric: row.metric,
 			month: rowMonth,
@@ -757,22 +799,25 @@ export async function aggregateUsageRollups(
 	const currentRows = presentRows.filter(
 		(row) => (row.month ?? month) === month,
 	)
-	let previousCreditTotals: Map<
-		CreditRollupMetric,
-		{ orgs: number; totalUnits: number }
-	> | null = null
-	try {
-		previousCreditTotals = await readCreditRollupTotals(env.APP_DB, month)
-	} catch (error) {
-		console.warn('usage-rollup-credit-audit-read-failed', {
-			month,
-			impact: 'skipped credit rollup decrease audit for this run',
-			error: error instanceof Error ? error.message : String(error),
-		})
+	const current = await checkSample(env.APP_DB, month, currentRows)
+	if (current.skipped) return current
+	const priorRows = presentRows.filter((row) => row.month === priorMonth)
+	const prior = await checkSample(env.APP_DB, priorMonth, priorRows)
+	if (prior.skipped) return prior
+	const creditRollups = current.creditRollups
+	const debitUsage: DebitUsage = new Map()
+	for (const row of presentRows) {
+		const meter = creditAttributionMeterFromRollup(row.metric)
+		if (!meter) continue
+		const key = debitUsageKey(row.month ?? month, row.user_id)
+		const usage = debitUsage.get(key) ?? {
+			unique_worker_days: 0,
+			durable_object_rows_read: 0,
+			customer_code_cpu_ms: 0,
+		}
+		usage[meter] = Math.max(0, creditUnits(row))
+		debitUsage.set(key, usage)
 	}
-	const creditRollups = previousCreditTotals
-		? summarizeCreditRollups(currentRows, previousCreditTotals)
-		: null
 	const upsertedRows = await writeUsageRows(env.APP_DB, presentRows, (row) =>
 		env.APP_DB.prepare(usageRollupAbsoluteUpsertStatement).bind(
 			row.user_id,
@@ -788,18 +833,11 @@ export async function aggregateUsageRollups(
 		),
 	)
 	const users = new Set(presentRows.map((row) => row.user_id)).size
-	// An entirely empty result is more likely Analytics Engine ingestion
-	// lag (or a dataset misconfiguration) than a genuinely event-free
-	// month; skip the stale-row cleanup rather than wiping real counters.
-	// The next hourly run reconciles once events are visible again.
-	const deletedStaleRows =
-		!analyticsMonthsWithRows.has(month) || currentRows.length === 0
-			? 0
-			: await deleteStaleCurrentMonthRollups({
-					db: env.APP_DB,
-					month,
-					presentPairs: new Set(currentRows.map(rollupPairKey)),
-				})
+	const deletedStaleRows = await deleteStaleCurrentMonthRollups({
+		db: env.APP_DB,
+		month,
+		stalePairs: current.stalePairs,
+	})
 	const deletedNonLiveRows = await deleteNonLiveUserRollups({
 		db: env.APP_DB,
 		months: [month, priorMonth],
@@ -815,23 +853,17 @@ export async function aggregateUsageRollups(
 	}
 	console.info(
 		'usage-rollup-aggregation',
-		JSON.stringify(creditRollups ? { ...result, creditRollups } : result),
+		JSON.stringify({ ...result, creditRollups }),
 	)
-	if (
-		creditRollups &&
-		analyticsMonthsWithRows.has(month) &&
-		currentRows.length > 0
-	) {
-		for (const [meter, summary] of Object.entries(creditRollups)) {
-			if (summary.deltaUnits < 0) {
-				console.warn(
-					'usage-rollup-credit-sample-decreased',
-					JSON.stringify({ month, meter, ...summary }),
-				)
-			}
+	for (const [meter, summary] of Object.entries(creditRollups)) {
+		if (summary.deltaUnits < 0) {
+			console.warn(
+				'usage-rollup-credit-sample-decreased',
+				JSON.stringify({ month, meter, ...summary }),
+			)
 		}
 	}
-	return { ...result, budgetUnitsByOrg }
+	return { ...result, budgetUnitsByOrg, debitUsage }
 }
 
 const creditRollupMetrics = [
@@ -841,12 +873,6 @@ const creditRollupMetrics = [
 ] as const
 
 type CreditRollupMetric = (typeof creditRollupMetrics)[number]
-
-type CreditRollupTotalRow = {
-	metric: CreditRollupMetric
-	orgs: number
-	total_units: number
-}
 
 export type CreditRollupAuditSummary = Record<
 	CreditRollupMetric,
@@ -859,43 +885,90 @@ export type CreditRollupAuditSummary = Record<
 	}
 >
 
-async function readCreditRollupTotals(
-	db: D1Database,
-	month: string,
-): Promise<Map<CreditRollupMetric, { orgs: number; totalUnits: number }>> {
-	const { results } = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`SELECT
-					metric,
-					SUM(CASE WHEN (CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END) > 0 THEN 1 ELSE 0 END) AS orgs,
-					COALESCE(SUM(CASE WHEN metric = 'customer_code_cpu_ms' THEN total_cpu_ms ELSE event_count END), 0) AS total_units
-				 FROM usage_rollups
-				 WHERE month = ?
-					AND metric IN ('dynamic_worker_day', 'durable_object_rows_read', 'customer_code_cpu_ms')
-					AND (${liveUserMatchSql('usage_rollups.user_id')} OR ${liveOrgMatchSql('usage_rollups.user_id')})
-				 GROUP BY metric`,
-			)
-			.bind(month)
-			.all<CreditRollupTotalRow>(),
+function creditUnits(row: StoredRollup) {
+	return toCount(
+		row.metric === 'customer_code_cpu_ms' ? row.total_cpu_ms : row.event_count,
 	)
-	const totals = new Map<
-		CreditRollupMetric,
-		{ orgs: number; totalUnits: number }
-	>()
-	for (const row of results) {
-		totals.set(row.metric, {
-			orgs: toCount(row.orgs),
-			totalUnits: toCount(row.total_units),
-		})
-	}
-	return totals
 }
 
-function summarizeCreditRollups(
-	currentRows: Array<AnalyticsEngineSqlRow>,
-	previous: Map<CreditRollupMetric, { orgs: number; totalUnits: number }>,
-): CreditRollupAuditSummary {
+const growthFloors = {
+	dynamic_worker_day: 1000,
+	durable_object_rows_read:
+		proCreditsPlanLimits.maxDurableObjectRowsReadPerMonth,
+	customer_code_cpu_ms: proCreditsPlanLimits.maxDynamicWorkerCpuMsPerMonth,
+}
+
+// Allow small corrections and a sparse start to a month. A mature month
+// should retain at least 75% of its keys and most owners on each meter.
+function lostCoverage(before: number, after: number) {
+	return before >= 10 && after < before * 0.75
+}
+
+async function checkSample(
+	db: D1Database,
+	month: string,
+	rows: Array<AnalyticsEngineSqlRow>,
+) {
+	const stored = await readStoredRollups(db, month)
+	const keys = new Set(rows.map(rollupPairKey))
+	const stalePairs = stored.filter((row) => !keys.has(rollupPairKey(row)))
+	const previousOrgs = new Set(stored.map((row) => row.user_id)).size
+	const orgs = new Set(rows.map((row) => row.user_id)).size
+	const creditRollups = summarizeCreditRollups(rows, creditTotals(stored))
+	function skip(reason: string) {
+		console.warn(
+			'usage-rollup-aggregation-skipped',
+			JSON.stringify({
+				month,
+				reason,
+				orgs,
+				previousOrgs,
+				previousRows: stored.length,
+				missingRows: stalePairs.length,
+				creditRollups,
+			}),
+		)
+		Sentry.metrics?.count('usage.rollup.skipped', 1, { attributes: { reason } })
+		return { skipped: true as const, reason }
+	}
+	if (!rows.length && stored.length) return skip('empty-sample')
+	if (lostCoverage(previousOrgs, orgs)) return skip('org-coverage')
+	if (lostCoverage(stored.length, stored.length - stalePairs.length))
+		return skip('row-coverage')
+	for (const metric of creditRollupMetrics) {
+		const summary = creditRollups[metric]
+		if (lostCoverage(summary.previousOrgs, summary.orgs))
+			return skip('meter-coverage')
+		const meterRows = rows.filter((row) => row.metric === metric)
+		const rounded = meterRows.filter(
+			(row) => creditUnits(row) > 0 && creditUnits(row) % 1000 === 0,
+		).length
+		if (rounded >= 3 && rounded * 2 >= summary.orgs)
+			return skip('rounded-units')
+		if (
+			summary.previousTotalUnits >= growthFloors[metric] &&
+			summary.totalUnits >= summary.previousTotalUnits * 3
+		)
+			return skip('total-spike')
+		// Normal sampling weights historical events too. Compare the increase
+		// against the unweighted units, never the entire weighted balance.
+		const previous = new Map(
+			stored
+				.filter((row) => row.metric === metric)
+				.map((row) => [row.user_id, creditUnits(row)]),
+		)
+		for (const row of meterRows) {
+			if (toCount(row.max_interval) >= 1000) return skip('coarse-sample')
+			const units = creditUnits(row)
+			const growth = units - (previous.get(row.user_id) ?? 0)
+			if (units >= growthFloors[metric] && growth > toCount(row.observed_units))
+				return skip('unsupported-growth')
+		}
+	}
+	return { skipped: false as const, creditRollups, stalePairs }
+}
+
+function creditTotals(currentRows: Array<StoredRollup>) {
 	const current = new Map<
 		CreditRollupMetric,
 		{ orgs: number; totalUnits: number }
@@ -908,13 +981,19 @@ function summarizeCreditRollups(
 			continue
 		}
 		const metric = row.metric as CreditRollupMetric
-		const units = toCount(
-			metric === 'customer_code_cpu_ms' ? row.total_cpu_ms : row.event_count,
-		)
+		const units = creditUnits(row)
 		const entry = current.get(metric)!
 		if (units > 0) entry.orgs += 1
 		entry.totalUnits += units
 	}
+	return current
+}
+
+function summarizeCreditRollups(
+	rows: Array<StoredRollup>,
+	previous: ReturnType<typeof creditTotals>,
+): CreditRollupAuditSummary {
+	const current = creditTotals(rows)
 	return {
 		dynamic_worker_day: buildCreditRollupMetricAudit(
 			current.get('dynamic_worker_day')!,

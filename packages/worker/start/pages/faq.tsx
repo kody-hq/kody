@@ -3,13 +3,13 @@ import { SiteLink } from '../components/site-link.tsx'
 import type { CSSObject } from '@emotion/react'
 import { revealRef } from '../components/reveal.ts'
 import type { ReactNode, CSSProperties } from 'react'
-import { freePricingCopyReleased } from '#universal/free-plan.ts'
-import {
-	formatMinJobInterval,
-	planLimits,
-	retiredFreePlanLimits,
-} from '#universal/plans.ts'
 import { publicSignupHref } from '#universal/public-signup-copy.ts'
+import {
+	monthlyAllowanceCopy,
+	monthlyCreditCapCopy,
+	prepaidUsageCopy,
+	runPricingCopy,
+} from '#universal/public-pricing-copy.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import {
@@ -26,10 +26,6 @@ type FaqItem = {
 	answer: ReactNode
 }
 
-const count = new Intl.NumberFormat('en-US')
-const freeLimits = freePricingCopyReleased
-	? planLimits.free
-	: retiredFreePlanLimits
 const whatIsKodyHref = docHref('what-is-kody')
 
 const faqItems: ReadonlyArray<FaqItem> = [
@@ -153,27 +149,25 @@ const faqItems: ReadonlyArray<FaqItem> = [
 	},
 	{
 		id: 'free-plan',
-		question: 'What does the free plan include?',
+		question: 'How much does Kody cost?',
 		answer: (
 			<>
 				<p>
-					{freePricingCopyReleased
-						? 'Kody is free for unlimited organizations and members.'
-						: 'Every plan is the whole factory.'}{' '}
-					The free plan is $0 with volume caps:{' '}
-					{count.format(freeLimits.maxSavedPackages)} saved packages,{' '}
-					{count.format(freeLimits.maxScheduledJobs)} scheduled jobs (no faster
-					than every {formatMinJobInterval(freeLimits.minJobIntervalMs)}),{' '}
-					{count.format(freeLimits.maxExecuteUniqueWorkersPerDay)} unique
-					execute workers per day (
-					{count.format(freeLimits.maxExecuteUniqueWorkersPerWeek ?? 0)} this
-					week), and the rest of the entitlements on Pricing.{' '}
-					{freePricingCopyReleased
-						? 'If an organization reaches a monthly safety cap, new runs stop until the next UTC month. There are no overage charges.'
-						: 'Free stops at its execute caps and other hard limits. Monthly unique worker-days, rows read and CPU time are guidelines on Free. They never charge you or stop runs. Pro includes more each month. Beyond that, prepaid credits cover usage until they run out.'}
+					{monthlyAllowanceCopy} Prepaid credits cover further usage. Create
+					unlimited organizations and invite unlimited members without seat
+					fees.
+				</p>
+				<p>{prepaidUsageCopy}</p>
+				<p>{runPricingCopy}</p>
+				<p>
+					Try Kody without an account or card. After the allowance, new runs
+					stop when prepaid credits run out. {monthlyCreditCapCopy} Active
+					subscriptions continue unless the owner opts into prepaid pricing.
 				</p>
 				<p>
-					<SiteLink href={routes.pricing.href()}>Plans and pricing</SiteLink>
+					<SiteLink href={routes.pricing.href()}>
+						Pricing and the monthly cap
+					</SiteLink>
 				</p>
 			</>
 		),

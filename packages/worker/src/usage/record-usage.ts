@@ -51,6 +51,7 @@ import {
 	type UsageEventType,
 } from '#universal/usage-event-types.ts'
 import { stampFirstExecute } from '#worker/identity/activation-stamps.ts'
+import { accrueTrackedUsage } from '#worker/billing/tracked-usage.ts'
 import type { DynamicWorkerDaySurface } from './dynamic-worker-day-surface.ts'
 import type { ExecuteThinGlueClass } from './execute-thin-glue.ts'
 import {
@@ -270,7 +271,10 @@ export function usageAttributionFieldsFromRequest(
 }
 
 function resolvedUsageAttributionBlobs(
-	event: Pick<UsageEvent, 'userId' | 'actorUserId' | 'automationSource'>,
+	event: Pick<
+		UsageEvent,
+		'eventType' | 'userId' | 'actorUserId' | 'automationSource'
+	>,
 ): [string, string | null] {
 	// Normalize before actor selection so unsupported sources (e.g. empty or
 	// "cron") do not take the automation branch and then become NULL at D1
@@ -285,6 +289,7 @@ function resolvedUsageAttributionBlobs(
 	if (automationSource) {
 		return ['', automationSource]
 	}
+	if (event.eventType === 'durable_object_rows_written') return ['', null]
 	return [event.userId, null]
 }
 
@@ -384,6 +389,7 @@ function packageAppVisitorProfileIdOf(
 }
 
 export type UsageEnv = {
+	USER_METER?: DurableObjectNamespace
 	USAGE_EVENTS?: AnalyticsEngineDataset
 	APP_DB?: D1Database
 }
@@ -446,8 +452,9 @@ ON CONFLICT (
 /**
  * Record one usage event.
  *
- * With `USAGE_EVENTS` bound this is a single non-blocking `writeDataPoint`
- * call; the D1 rollup is derived later by the hourly aggregation cron.
+ * Eligible metered events first reach the organization's UserMeter.
+ * With `USAGE_EVENTS` bound the analytics sink uses `writeDataPoint`.
+ * The D1 rollup is derived later by the hourly aggregation cron.
  * Without it (local dev, tests) the event is upserted into `usage_rollups`
  * directly.
  *
@@ -472,6 +479,13 @@ export async function recordUsage(
 		}
 		emitUsageSpan(event)
 		const timestamp = event.timestamp ?? new Date().toISOString()
+		if (env.USER_METER) {
+			await accrueTrackedUsage(env, event, timestamp).catch(
+				(error: unknown) => {
+					console.error('tracked-usage-accrual-failed', event.eventType, error)
+				},
+			)
+		}
 		if (
 			event.eventType === 'execute' &&
 			event.outcome === 'success' &&

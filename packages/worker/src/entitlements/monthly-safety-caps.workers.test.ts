@@ -7,6 +7,8 @@ import { beforeEach, expect, test } from 'vitest'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { isMonthlySafetyCapError } from '#worker/entitlements/errors.ts'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import { assertWithinMonthlySafetyCaps } from './monthly-safety-caps.ts'
 import {
 	assertWithinComputeInclude,
 	consumeDailyEntitlement,
@@ -51,34 +53,10 @@ type SeededOrg = { email: string; stableUserId: string; username: string }
 
 async function ensureSchema() {
 	await ensureCreditWalletTestSchema(env.APP_DB)
-	await env.APP_DB.batch([
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flags (
-	key TEXT PRIMARY KEY NOT NULL,
-	enabled INTEGER NOT NULL DEFAULT 0,
-	rollout_percent INTEGER,
-	note TEXT NOT NULL DEFAULT '',
-	audience TEXT NOT NULL DEFAULT 'everyone',
-	updated_by INTEGER,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-)`,
-		),
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
-	flag_key TEXT NOT NULL,
-	org_id TEXT NOT NULL,
-	enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-	note TEXT NOT NULL DEFAULT '',
-	updated_by TEXT,
-	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
-	PRIMARY KEY (flag_key, org_id)
-)`,
-		),
-		env.APP_DB.prepare(
-			`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flags (key, enabled) VALUES ('monthly-safety-cap-enforce', 1)
 			 ON CONFLICT (key) DO UPDATE SET enabled = 1`,
-		),
-	])
+	).run()
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS monthly_safety_cap_crossings (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,7 +91,10 @@ async function ensureSchema() {
 	).run()
 }
 
-async function seedOrg(label: string): Promise<SeededOrg> {
+async function seedOrg(
+	label: string,
+	plan: 'free' | 'standard' = 'standard',
+): Promise<SeededOrg> {
 	await ensureSchema()
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -134,7 +115,7 @@ async function seedOrg(label: string): Promise<SeededOrg> {
 	await provisionPersonalOrg(env.APP_DB, {
 		stableUserId,
 		username,
-		plan: 'free',
+		plan,
 		stripeCustomerId: null,
 		stripePlan: null,
 		stripeCreditsEligible: 0,
@@ -235,6 +216,22 @@ function outboundFetch(org: SeededOrg, at = now) {
 	})
 }
 
+function fallbackCheck(org: SeededOrg) {
+	return assertWithinMonthlySafetyCaps({
+		db: env.APP_DB,
+		orgId: org.stableUserId,
+		entitlement: {
+			plan: 'standard',
+			ladder: 'public',
+			creditWallet: 'none',
+			limitOverrides: [],
+		},
+		overridesLive: false,
+		surface: 'daily_entitlement',
+		now,
+	})
+}
+
 async function caught(promise: Promise<unknown>) {
 	return await promise.then(
 		() => null,
@@ -243,13 +240,14 @@ async function caught(promise: Promise<unknown>) {
 }
 
 test.each(monthlySafetyCapMeters)(
-	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
+	'without UserMeter, %s at 100 percent reports the meter, usage, cap, and reset time',
 	async (meter) => {
-		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`)
+		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`, 'standard')
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
 		await setUsage(org, meter, 1)
 
-		const error = await caught(outboundFetch(org))
+		await outboundFetch(org)
+		const error = await caught(fallbackCheck(org))
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (!isMonthlySafetyCapError(error)) return
 		expect(error.details).toMatchObject({
@@ -276,6 +274,15 @@ test.each(monthlySafetyCapMeters)(
 	},
 )
 
+test.each(monthlySafetyCapMeters)(
+	'Free admission uses exact credits when sampled %s exceeds its historical threshold',
+	async (meter) => {
+		const org = await seedOrg('free-cap', 'free')
+		await setUsage(org, meter, 10)
+		expect(await caught(outboundFetch(org))).toBeNull()
+	},
+)
+
 test('usage under every cap is let through', async () => {
 	const org = await seedOrg('cap-under')
 	for (const meter of monthlySafetyCapMeters) {
@@ -298,7 +305,7 @@ test('with enforcement off for an org, a reached cap is logged and work continue
 		.run()
 	await setUsage(org, 'executes', 1)
 
-	expect(await caught(outboundFetch(org))).toBeNull()
+	expect(await caught(fallbackCheck(org))).toBeNull()
 	expect(consoleInfo).toHaveBeenCalledWith(
 		'monthly-safety-cap-would-reject',
 		expect.stringContaining('"meter":"executes"'),
@@ -332,14 +339,19 @@ test('a reached cap stops every gated entry point, and last month does not count
 			now,
 		}),
 	]
-	for (const attempt of attempts()) {
-		expect(isMonthlySafetyCapError(await caught(attempt))).toBe(false)
+	for (const error of await Promise.all(attempts().map(caught))) {
+		expect(isMonthlySafetyCapError(error)).toBe(false)
 	}
 
 	const stopped = await seedOrg('cap-surfaces-stopped')
-	await setUsage(stopped, 'executes', 1)
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
-	for (const attempt of [
+	await userMeterRpc({ env, userId: stoppedId }).addTrackedUsage({
+		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
+		at: now.toISOString(),
+		nanos: 2_500_000_000_000,
+	})
+	const stoppedAttempts = [
 		outboundFetch(stopped),
 		consumeExecuteUniqueWorkerDay({
 			db: env.APP_DB,
@@ -362,11 +374,12 @@ test('a reached cap stops every gated entry point, and last month does not count
 			actorUserId: null,
 			now,
 		}),
-	]) {
-		const error = await caught(attempt)
+	]
+	for (const error of await Promise.all(stoppedAttempts.map(caught))) {
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (isMonthlySafetyCapError(error)) {
-			expect(error.details.meter).toBe('executes')
+			expect(error.details.meter).toBe('tracked_cost_cents')
+			expect(error.details.cap).toBe(250_000)
 		}
 	}
 	// The next month starts clean.
@@ -375,12 +388,12 @@ test('a reached cap stops every gated entry point, and last month does not count
 	).toBeNull()
 })
 
-test('an admin override raises one org past the cap right away, and only that org', async () => {
+test('without UserMeter an admin override raises only the selected org', async () => {
 	const org = await seedOrg('cap-raised')
 	const other = await seedOrg('cap-not-raised')
 	await setUsage(org, 'job_runs', 1.5)
 	await setUsage(other, 'job_runs', 1.5)
-	expect(isMonthlySafetyCapError(await caught(outboundFetch(org)))).toBe(true)
+	expect(isMonthlySafetyCapError(await caught(fallbackCheck(org)))).toBe(true)
 
 	await applyAdminOrgLimitOverrideChanges({
 		db: env.APP_DB,
@@ -397,9 +410,65 @@ test('an admin override raises one org past the cap right away, and only that or
 		reason: 'raised after reaching out',
 		now,
 	})
-	expect(await caught(outboundFetch(org))).toBeNull()
-	const error = await caught(outboundFetch(other))
+	expect(await caught(fallbackCheck(org))).toBeNull()
+	const error = await caught(fallbackCheck(other))
 	expect(isMonthlySafetyCapError(error)).toBe(true)
+})
+
+function raiseExecuteCap(org: SeededOrg, at: Date, reason: string) {
+	return applyAdminOrgLimitOverrideChanges({
+		db: env.APP_DB,
+		audit: {
+			appDb: env.APP_DB,
+			db: env.APP_DB,
+			actorUserId: adminId,
+			actorUsername: 'caps-admin',
+			credentialKind: null,
+			credentialId: null,
+		},
+		target: { orgId: org.stableUserId },
+		changes: [
+			{
+				key: 'executes_safety_cap_per_month',
+				value: monthlySafetyCapPlanLimits[monthlySafetyCaps.executes.field] * 4,
+			},
+		],
+		reason,
+		now: at,
+	})
+}
+
+test('without UserMeter compute stops when another isolate removes a cached raised cap', async () => {
+	const org = await seedOrg('cap-removed')
+	await setUsage(org, 'executes', 1.5)
+	await raiseExecuteCap(org, now, 'temporary increase')
+	const check = () =>
+		assertWithinComputeInclude({
+			db: env.APP_DB,
+			env: {},
+			userId: ownerIdFromStored(org.stableUserId),
+			now,
+		})
+	expect(await caught(check())).toBeNull()
+	// A write in another isolate leaves this isolate's entitlement cache warm.
+	await env.APP_DB.prepare(
+		"DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = 'executes_safety_cap_per_month'",
+	)
+		.bind(org.stableUserId)
+		.run()
+	expect(isMonthlySafetyCapError(await caught(check()))).toBe(true)
+})
+
+test('editing only the reason keeps the prior month cap for late rollups', async () => {
+	const org = await seedOrg('cap-reason')
+	await raiseExecuteCap(org, now, 'temporary increase')
+	await setUsage(org, 'executes', 1.2)
+	await raiseExecuteCap(org, new Date('2027-01-01T00:05:00Z'), 'updated reason')
+	await recordMonthlySafetyCapCrossings({
+		db: env.APP_DB,
+		now: new Date('2027-01-01T00:10:00Z'),
+	})
+	expect(await crossingsFor(org)).toEqual(['executes:25'])
 })
 
 async function crossingsFor(org: SeededOrg) {
@@ -485,26 +554,11 @@ test('the first day of a month also records crossings for the month that just en
 	await setUsage(org, 'executes', 0.3)
 	const newYear = new Date('2027-01-01T00:10:00.000Z')
 	// An override set after the month ended does not rewrite that month.
-	await applyAdminOrgLimitOverrideChanges({
-		db: env.APP_DB,
-		audit: {
-			appDb: env.APP_DB,
-			db: env.APP_DB,
-			actorUserId: adminId,
-			actorUsername: 'caps-admin',
-			credentialKind: null,
-			credentialId: null,
-		},
-		target: { orgId: org.stableUserId },
-		changes: [
-			{
-				key: 'executes_safety_cap_per_month',
-				value: monthlySafetyCapPlanLimits[monthlySafetyCaps.executes.field] * 4,
-			},
-		],
-		reason: 'raised in the new month',
-		now: new Date('2027-01-01T00:05:00.000Z'),
-	})
+	await raiseExecuteCap(
+		org,
+		new Date('2027-01-01T00:05:00.000Z'),
+		'raised in the new month',
+	)
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: newYear })
 
@@ -519,6 +573,87 @@ test('the first day of a month also records crossings for the month that just en
 			.map((entry) => [entry.meter, entry.threshold, entry.crossedAt]),
 	).toEqual([['executes', 25, newYear.toISOString()]])
 })
+
+test.each([
+	{
+		label: 'edited',
+		original: 4_000_000,
+		next: 2_000_000,
+		usage: 1.2,
+		expected: [25],
+	},
+	{
+		label: 'removed',
+		original: 4_000_000,
+		next: null,
+		usage: 1.2,
+		expected: [25],
+	},
+	{
+		label: 'ceiling',
+		original: 100_000,
+		next: null,
+		usage: 0.06,
+		expected: [25, 50],
+	},
+	{
+		label: 'expired',
+		original: 4_000_000,
+		next: 4_000_000,
+		usage: 0.3,
+		expected: [25],
+	},
+	{
+		label: 'unlimited',
+		original: 'unlimited',
+		next: null,
+		usage: 1.2,
+		expected: [],
+	},
+] as const)(
+	'late rollups use the month-end execute cap ($label)',
+	async ({ label, original, next, usage, expected }) => {
+		const org = await seedOrg('snapshot-' + label)
+		const change = (
+			value: number | 'unlimited' | null,
+			at: Date,
+			expiresAt: string | null = null,
+		) =>
+			applyAdminOrgLimitOverrideChanges({
+				db: env.APP_DB,
+				audit: {
+					appDb: env.APP_DB,
+					db: env.APP_DB,
+					actorUserId: adminId,
+					actorUsername: 'caps-admin',
+					credentialKind: null,
+					credentialId: null,
+				},
+				target: { orgId: org.stableUserId },
+				changes: [{ key: 'executes_safety_cap_per_month', value, expiresAt }],
+				reason: label === 'ceiling' ? 'guest_account' : 'month-end test',
+				now: at,
+			})
+		await change(
+			original,
+			now,
+			label === 'expired' ? '2026-12-31T23:00:00.000Z' : null,
+		)
+		await change(next, new Date('2027-01-01T00:00:00.000Z'))
+		if (label === 'edited') {
+			await change(null, new Date('2027-01-01T00:01:00.000Z'))
+			await change(1_500_000, new Date('2027-01-01T00:02:00.000Z'))
+		}
+		await setUsage(org, 'executes', usage)
+		await recordMonthlySafetyCapCrossings({
+			db: env.APP_DB,
+			now: new Date('2027-01-01T00:10:00.000Z'),
+		})
+		expect((await crossingsFor(org)).sort()).toEqual(
+			expected.map((percent) => `executes:${percent}`),
+		)
+	},
+)
 
 test('admin primitives: utilization, heavy orgs, and crossings with a cursor and acknowledgement', async () => {
 	const heavy = await seedOrg('admin-heavy')

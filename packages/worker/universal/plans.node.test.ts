@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	applyLimitOverrides,
+	resolveEntitlementLimits,
+	unlimitedLimit,
 	isLimitOverrideResource,
 	parseLimitOverrideKey,
 	parseEntitlementLadder,
@@ -212,11 +214,13 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 			'empty',
 		),
 	]).toEqual([1_200, 40_000])
-	// Never below Free on any limit, at $0.
+	// Compare included limits at $0. Usage orgs have separate credit thresholds.
 	const belowFree = (
-		Object.keys(planLimits.free) as Array<keyof typeof planLimits.free>
+		Object.keys(proCreditsPlanLimits) as Array<
+			keyof typeof proCreditsPlanLimits
+		>
 	).filter((key) => {
-		const free = planLimits.free[key]
+		const free = proCreditsPlanLimits[key]
 		const pro = empty[key]
 		if (key === 'minJobIntervalMs') return (pro ?? 0) > (free ?? 0)
 		return pro !== null && free !== null && pro < free
@@ -411,4 +415,82 @@ test('limit override keys parse strictly and map to overridable resources', () =
 	expect(parseLimitOverrideKey(undefined)).toBeNull()
 	expect(isLimitOverrideResource('outbound_fetches_per_day')).toBe(true)
 	expect(isLimitOverrideResource('saved_packages')).toBe(false)
+})
+
+test('only credit-billed activity uses credits with a fetch safety limit', () => {
+	const org: UserEntitlement = {
+		plan: 'free',
+		ladder: 'public',
+		usageOrg: true,
+		creditWallet: 'none',
+	}
+	expect(resolveEntitlementLimits(org)).toMatchObject({
+		maxExecuteUniqueWorkersPerDay: unlimitedLimit,
+		maxExecuteUniqueWorkersPerWeek: null,
+		maxJobRunsPerDay: unlimitedLimit,
+		maxAutomationInvocationsPerDay: unlimitedLimit,
+		maxOutboundFetchesPerDay: 100_000,
+		maxOutboundFetchesPerWeek: null,
+		maxExecuteCallsPerMinute: planLimits.free.maxExecuteCallsPerMinute,
+	})
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
+				{ key: 'outbound_fetches_per_day', value: 120_000, expiresAt: null },
+			],
+		}).maxOutboundFetchesPerDay,
+	).toBe(120_000)
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
+				{ key: 'outbound_fetches_per_day', value: 0, expiresAt: null },
+				{ key: 'execute_unique_workers_per_week', value: 100, expiresAt: null },
+				{ key: 'job_runs_per_day', value: 50, expiresAt: null },
+			],
+		}),
+	).toMatchObject({
+		maxOutboundFetchesPerDay: 0,
+		maxExecuteUniqueWorkersPerWeek: 100,
+		maxJobRunsPerDay: 50,
+	})
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
+				{
+					key: 'execute_unique_workers_per_day',
+					value: 200,
+					ceiling: true,
+					expiresAt: null,
+				},
+				{ key: 'job_runs_per_day', value: 50, ceiling: true, expiresAt: null },
+				{
+					key: 'automation_invocations_per_day',
+					value: 50,
+					ceiling: true,
+					expiresAt: null,
+				},
+				{
+					key: 'outbound_fetches_per_day',
+					value: 500,
+					ceiling: true,
+					expiresAt: null,
+				},
+			],
+		}),
+	).toMatchObject({
+		maxExecuteUniqueWorkersPerDay: 200,
+		maxJobRunsPerDay: 50,
+		maxAutomationInvocationsPerDay: 50,
+		maxOutboundFetchesPerDay: 500,
+	})
+	for (const plan of ['standard', 'pro', 'max'] as const) {
+		for (const ladder of ['public', 'legacy'] as const) {
+			expect(resolveEntitlementLimits({ ...org, plan, ladder })).toEqual(
+				resolvePlanLimits(plan, ladder, 'none'),
+			)
+		}
+	}
 })

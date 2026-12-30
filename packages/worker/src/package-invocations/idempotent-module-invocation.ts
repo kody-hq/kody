@@ -167,6 +167,7 @@ export async function invokeSavedPackageModule(input: {
 	notFoundCode: 'export_not_found' | 'subscription_not_found'
 	runtimeInvokeDepth?: number
 	pinnedSubscriptionCommit?: string
+	assertCanDispatch?: () => Promise<void>
 	disallowOfflineQueue?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 	/**
@@ -529,6 +530,7 @@ export async function invokeSavedPackageModule(input: {
 		topic: input.topic,
 		notFoundCode: input.notFoundCode,
 		runtimeInvokeDepth: input.runtimeInvokeDepth,
+		assertCanDispatch: input.assertCanDispatch,
 		disallowOfflineQueue: input.disallowOfflineQueue,
 		pinnedSubscriptionCommit: input.pinnedSubscriptionCommit,
 		waitUntil: input.waitUntil,

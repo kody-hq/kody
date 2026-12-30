@@ -2,6 +2,11 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-28
+- **Amended by:** [0113](./0113-tracked-cost-allowance.md). Under exact
+  enforcement the per-meter caps become reporting thresholds. The rollup checks
+  below run only without a `USER_METER` binding or with a ceiling override. The
+  flag controls only those checks. UserMeter enforces the combined $2,500
+  monthly ceiling for every organization.
 - **Amends:** [0051](./0051-include-credits-stop.md): the include stop stays,
   and a second stop now applies to every org
 
@@ -40,5 +45,4 @@ that meter is not populated yet and its cap is a placeholder.
 The `monthly-safety-cap-enforce` feature flag, on by default, is the off switch.
 With it off globally or for one org, a reached cap is logged and work continues.
 
-Tracked cost is priced at Cloudflare list rates from the other meters. Durable
-Object rows written are not tracked per org, so they are not in it.
+Usage pricing also counts verified Durable Object writes at accrual.

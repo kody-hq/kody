@@ -16,6 +16,7 @@ afterEach(() => {
 
 const routes: Array<{ method: string; path: string }> = [
 	{ method: 'GET', path: '/' },
+	{ method: 'GET', path: '/ledger-status' },
 	{ method: 'GET', path: '/restore-status?id=demo' },
 	{ method: 'GET', path: '/seal-status?id=seal-day-2026-09-22' },
 	{ method: 'POST', path: '/actions/run-backup' },
@@ -23,6 +24,10 @@ const routes: Array<{ method: string; path: string }> = [
 	{ method: 'POST', path: '/actions/run-drill' },
 	{ method: 'POST', path: '/actions/restore/prepare' },
 	{ method: 'POST', path: '/actions/restore/execute' },
+	{ method: 'POST', path: '/actions/rollback/prepare' },
+	{ method: 'POST', path: '/actions/rollback/execute' },
+	{ method: 'POST', path: '/actions/mailbox/prepare' },
+	{ method: 'POST', path: '/actions/mailbox/execute' },
 ]
 
 test('fetch handler returns 403 without a valid Access JWT for every route', async () => {
@@ -62,4 +67,56 @@ test('fetch handler serves the dashboard with a valid Access JWT', async () => {
 	)
 	assert.equal(response.status, 200)
 	assert.match(response.headers.get('content-type') ?? '', /text\/html/)
+})
+
+test('confirmed Mailbox import signs the completed restore day without contacting origin', async () => {
+	resetIsolateState()
+	const { fetcher, sign } = accessSigner()
+	const env = environment()
+	const day = '2026-09-22'
+	Object.assign(env.RESTORE_WORKFLOW, {
+		get: async () => ({
+			status: async () => ({
+				status: 'complete',
+				output: { phase: 'complete', day, storeRestoreComplete: true },
+			}),
+		}),
+	})
+	const send = vi
+		.spyOn(globalThis, 'fetch')
+		.mockImplementation(async (url, init) => {
+			assert.equal(url, env.RESTORE_WORKER_ORIGIN + '/mailbox')
+			assert.ok(new Headers(init?.headers).has('x-dr-signature'))
+			assert.equal(JSON.parse(String(init?.body)).day, day)
+			return Response.json({ done: true, verified: true })
+		})
+	const post = (action: string, fields: Record<string, string>) =>
+		handleControlPlaneFetch(
+			new Request('https://backup.example/actions/mailbox/' + action, {
+				method: 'POST',
+				headers: {
+					'cf-access-jwt-assertion': sign(accessClaims(env)),
+					'sec-fetch-site': 'same-origin',
+					origin: 'https://backup.example',
+				},
+				body: new URLSearchParams({ id: 'demo', ...fields }),
+			}),
+			env,
+			fetcher,
+		)
+	const form = await (await post('prepare', {})).text()
+	const fields = {
+		token: form.match(/name="token" value="([^"]+)"/)?.[1] ?? '',
+		expiresAt: form.match(/name="expiresAt" value="([^"]+)"/)?.[1] ?? '',
+		request: JSON.stringify({ owners: 'all-from-index', day: '2026-01-01' }),
+	}
+	vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+	await post('execute', { ...fields, typedDatabaseName: 'wrong' })
+	assert.equal(send.mock.calls.length, 0)
+	const result = await post('execute', {
+		...fields,
+		typedDatabaseName: env.SOURCE_DATABASE_NAME,
+	})
+	assert.match(await result.text(), /Import verified/)
+	assert.equal(send.mock.calls.length, 1)
 })

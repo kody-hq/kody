@@ -11,6 +11,7 @@ import {
 } from './service.ts'
 import { BudgetLimitError } from './errors.ts'
 import {
+	assertWithinOrgBudget,
 	orgBudgetForJobExecution,
 	recordOrgBudgetSpend,
 	syncOrgBudgetSpendFromCreditLedger,
@@ -224,6 +225,40 @@ test('over automation budget denies scheduled job runs via consumeDailyEntitleme
 		month,
 	})
 	expect(state.automationMicroUsd).toBe(1_000_000)
+})
+
+test('live individual budgets override the default until removed, including a zero limit', async () => {
+	const { orgId, userId } = await seedBudgetOrg({
+		prefix: 'budget-override',
+		userBudgetMicroUsd: 1_000_000,
+		automationBudgetMicroUsd: null,
+	})
+	await env.APP_DB.prepare(`INSERT INTO org_user_budgets
+		(org_id, user_id, monthly_budget_micro_usd, set_by_user_id, updated_at)
+		VALUES (?, ?, 0, ?, ?)`)
+		.bind(orgId, userId, userId, now.toISOString())
+		.run()
+	const admit = () =>
+		assertWithinOrgBudget({
+			db: env.APP_DB,
+			env,
+			orgId,
+			actorUserId: userId,
+			estimatedDeltaMicroUsd: 1,
+			automationSource: null,
+			now,
+		})
+	await expect(admit()).rejects.toBeInstanceOf(BudgetLimitError)
+	await env.APP_DB.prepare(
+		'UPDATE org_user_budgets SET deleted_at = ? WHERE org_id = ? AND user_id = ?',
+	)
+		.bind(now.toISOString(), orgId, userId)
+		.run()
+	await admit()
+	expect(
+		(await userMeterRpc({ env, userId: orgId }).getBudgetSpend({ month }))
+			.users[userId],
+	).toBe(1)
 })
 
 test('recordOrgBudgetSpend records the live month without a limit check', async () => {

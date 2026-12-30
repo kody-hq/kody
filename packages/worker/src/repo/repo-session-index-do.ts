@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -113,8 +114,9 @@ function mapStoredRow(
 }
 
 class RepoSessionIndexBase extends DurableObject<Env> {
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	constructor(original: DurableObjectState, env: Env) {
+		super(original, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'RepoSessionIndex')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})

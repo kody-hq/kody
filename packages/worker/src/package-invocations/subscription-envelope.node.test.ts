@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
+import { boundedResponseJson, parseStoredResponse } from './repo.ts'
 import {
 	buildSubscriptionInvocationRunMetadata,
+	subscriptionDeliveryAccepted,
 	stripUntrustedSubscriptionEnvelopeFields,
 } from './subscription-envelope.ts'
 
@@ -73,4 +76,21 @@ test('subscription envelope strips forged markers and builds run metadata from t
 		source: 'synthetic',
 		topic: null,
 	})
+})
+
+test('queue state comes from routing and survives ledger replay, even when the handler returns the same status', () => {
+	const queued = queuedSubscriptionResponse()
+	const ran = {
+		...queued,
+		executionContext: {
+			...queued.executionContext!,
+			attempts: [{ target: 'device', outcome: 'ran' as const }],
+		},
+	}
+	for (const response of [queued, ran, { status: 200, body: queued.body }]) {
+		const replay = parseStoredResponse(boundedResponseJson(response))
+		expect(replay).toEqual(response)
+		expect(subscriptionDeliveryAccepted(response)).toBe(response !== queued)
+		expect(subscriptionDeliveryAccepted(replay)).toBe(response !== queued)
+	}
 })

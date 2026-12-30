@@ -1,3 +1,8 @@
+import * as Sentry from '@sentry/cloudflare'
+import { packagePreferences, preferredPick } from './credential-preferences.ts'
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
+import { sealTokenHandle } from './sealed-token.ts'
+import { recordMintedToken } from './legacy-fill-audit.ts'
 /**
  * The host half of the `credential()` scoped client (ADR 0068).
  *
@@ -323,6 +328,7 @@ export type OpenedCredentialClient = {
 }
 
 type Picked = {
+	remember?: () => Promise<boolean>
 	credential: UsableCredential
 	hint: string | null
 	grandfathered?: GrandfatheredCredentialBinding
@@ -915,6 +921,47 @@ async function resolveKey(
 			),
 			possibleMatches: [] as Array<UsableCredential>,
 		}
+		if (
+			need &&
+			resolution?.auto &&
+			ctx.packageId &&
+			!ctx.packageAppAuthority &&
+			need.supplier !== 'publisher' &&
+			!need.ownerCredentialForVisitors
+		) {
+			const request = requireActorRequest(ctx)
+			const entry = await mappingPackageIdFor(ctx, key)
+			const preferences = entry
+				? await packagePreferences(
+						ctx.env.APP_DB,
+						request,
+						entry,
+						ctx.packageId,
+					)
+				: null
+			const { source, credential } = preferredPick(
+				need,
+				resolution.auto,
+				preferences,
+			)
+			Sentry.metrics?.count('credential.package_selection', 1, {
+				attributes: { source, selected: Boolean(credential) },
+			})
+			if ((!credential || credential.expired) && source !== 'auto')
+				throw refusal(
+					'credential_unbound',
+					'Choose an available credential for this need on the package Credentials tab.',
+				)
+			if (credential) {
+				const remember =
+					preferences &&
+					!credential.expired &&
+					(source === 'auto' || source === 'packageKey')
+						? () => preferences.remember(need, credential.id)
+						: undefined
+				return [{ credential, hint: null, remember }]
+			}
+		}
 		if (auto.autoPick) {
 			return withPackageAppIssue([{ credential: auto.autoPick, hint: null }])
 		}
@@ -1056,7 +1103,13 @@ async function resolveKeyThroughProfile(
 async function issueClient(
 	ctx: CredentialClientContext,
 	key: string | null,
-	{ credential: picked, hint, packageAppRequest, grandfathered }: Picked,
+	{
+		credential: picked,
+		hint,
+		packageAppRequest,
+		grandfathered,
+		remember,
+	}: Picked,
 	options: {
 		packageAppIssue?: PackageAppCredentialHandleIssue | null
 	} = {},
@@ -1090,6 +1143,12 @@ async function issueClient(
 				: (ctx.packageAppAuthority?.issue ?? {})),
 		},
 	})
+	// Profile probes resolve without issuing a client. Only a real open can win the first-pick race.
+	if (remember && !(await remember()))
+		throw refusal(
+			'credential_unbound',
+			'The saved credential changed. Retry the run.',
+		)
 	return {
 		handle,
 		key,
@@ -1660,7 +1719,7 @@ export async function signWithCredentialClient(
 				? (['signing', 'secret'] as const)
 				: (['signing'] as const)
 		const use = await readHandle(ctx, input.handle, allowedKinds, 'sign()')
-		return await resolveCredential(
+		const result = await resolveCredential(
 			doorInput(ctx, use, {
 				use: 'signing',
 				credentialId: use.handle.id,
@@ -1668,6 +1727,35 @@ export async function signWithCredentialClient(
 				operation: validatedOperation,
 			}),
 		)
+		if (operation.type !== 'jwt') return result
+		const client = operation.tokenFormat === 'client'
+		const { org } = requireActorRequest(ctx)
+		recordMintedToken({
+			env: ctx.env,
+			orgId: org.id,
+			packageId: ctx.packageId,
+			waitUntil: ctx.waitUntil,
+			helper: 'credential.sign',
+			format: client ? 'client' : 'signature',
+		})
+		if (!client) return result
+		const exp = operation.claims.exp
+		return {
+			jwt_handle: await sealTokenHandle({
+				env: ctx.env,
+				value: result.signature,
+				to: {
+					org: org.id,
+					binding: ctx.binding,
+					domains: [],
+					source: 'jwt-sign',
+					mintedWith: result.minter ? [result.minter] : [],
+				},
+				audienceHosts: [normalizeHost(host)],
+				expiresInSeconds:
+					typeof exp === 'number' ? exp - Math.floor(Date.now() / 1000) : null,
+			}),
+		}
 	})
 }
 

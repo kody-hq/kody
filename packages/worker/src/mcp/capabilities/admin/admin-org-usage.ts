@@ -1,5 +1,10 @@
+import {
+	adminCreditBalancesSchema,
+	visibleConsumption,
+} from './usage-shared.ts'
 import { z } from 'zod'
 import { planNames } from '#universal/plans.ts'
+import { adminUsageMetrics } from '#worker/admin/user-usage-data.ts'
 import { loadAdminOrgUsageData } from '#worker/admin/org-usage-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -9,22 +14,7 @@ import {
 } from './admin-shared.ts'
 import { adminOrgTargetSchema } from './org-limit-override-shared.ts'
 
-const usageMetricSchema = z.enum([
-	'execute',
-	'package_export',
-	'package_static_call',
-	'job_run',
-	'workflow_run',
-	'outbound_fetch',
-	'email_send',
-	'email_received',
-	'dynamic_worker_day',
-	'dynamic_worker_cpu',
-	'customer_code_cpu_ms',
-	'durable_object_gb_seconds',
-	'durable_object_rows_read',
-	'durable_object_platform_rows_read',
-])
+const usageMetricSchema = z.enum(adminUsageMetrics)
 
 const entitlementResourceSchema = z.enum([
 	'saved_packages',
@@ -58,7 +48,7 @@ const entitlementConsumptionSchema = z.object({
 	resource: entitlementResourceSchema,
 	label: z.string(),
 	current: z.number().int().nonnegative(),
-	limit: z.number().int().nonnegative(),
+	limit: z.number().int().nonnegative().nullable(),
 	percentOfLimit: z.number().nonnegative().nullable(),
 	overEightyPercent: z.boolean(),
 })
@@ -81,6 +71,7 @@ const outputSchema = z.object({
 					usage: z.array(usageRollupSchema),
 				}),
 			),
+			creditBalances: adminCreditBalancesSchema,
 			entitlementConsumption: z.array(entitlementConsumptionSchema),
 			warnings: z.array(entitlementConsumptionSchema),
 			dynamicWorkerCost: z.object({
@@ -161,7 +152,13 @@ export const adminOrgUsageCapability = defineDomainCapability(
 				})
 				if (!data) return { usage: null }
 				const { ok: _ok, ...usage } = data
-				return { usage }
+				return {
+					usage: {
+						...usage,
+						entitlementConsumption:
+							usage.entitlementConsumption.map(visibleConsumption),
+					},
+				}
 			})
 		},
 	},

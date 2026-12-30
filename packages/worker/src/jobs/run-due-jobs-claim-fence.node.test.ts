@@ -1300,3 +1300,22 @@ test('settleHungDueJobsForUser pages through running runs before finalizing', as
 	expect(finishRunRecord).toHaveBeenCalledTimes(2)
 	expect(finalizeClaimedJobRow).toHaveBeenCalledOnce()
 })
+
+test('hourly throttle preserves the schedule and permits the exact hour boundary', async () => {
+	const { throttleNextRun } = await import('./cron-credits.ts')
+	const record = createJobRecord({
+		schedule: { type: 'interval', every: '5m' },
+	})
+	const row = {
+		...claimedRow(record),
+		scheduled_start_ms: now.getTime() - 3599999,
+	}
+	expect(throttleNextRun(row, now)).toBe('2026-07-30T19:05:00.000Z')
+	expect(
+		throttleNextRun(
+			{ ...row, scheduled_start_ms: now.getTime() - 3600000 },
+			now,
+		),
+	).toBeNull()
+	expect(record.schedule).toEqual({ type: 'interval', every: '5m' })
+})

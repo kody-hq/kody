@@ -72,6 +72,7 @@ const {
 } = require('./navigation.cjs')
 const {
 	browsingWebActivity,
+	desktopPageUrl,
 	createAppLinkRouter,
 	openInBrowser,
 } = require('./app-links.cjs')
@@ -1282,7 +1283,12 @@ else {
 		return true
 	}
 	app.on('open-url', (event, url) => {
-		if (approveCliLink(url) || receivePackageAppLink(url))
+		const page = desktopPageUrl(url, productionOrigin)
+		if (
+			(page && appLinks.receive(page)) ||
+			approveCliLink(url) ||
+			receivePackageAppLink(url)
+		)
 			event.preventDefault()
 	})
 	app.on('second-instance', (_event, argv) => {

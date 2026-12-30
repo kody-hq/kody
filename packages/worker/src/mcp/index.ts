@@ -1,3 +1,4 @@
+import { meterSessionWrites } from '#worker/usage/write-scope.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { exports as workerExports } from 'cloudflare:workers'
 import { invariant } from '@epic-web/invariant'
@@ -47,11 +48,16 @@ export type State = {
 export type Props = McpServerProps
 
 class MCPBase extends McpAgent<Env, State, Props> {
-	constructor(ctx: DurableObjectState, env: Env) {
+	readonly #writeMeter: ReturnType<typeof meterSessionWrites>
+
+	constructor(original: DurableObjectState, env: Env) {
 		super(
-			ctx,
-			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+			original,
+			withPackageAppAdmissionWrites(env, (work) => original.waitUntil(work)),
 		)
+		const meter = meterSessionWrites(this.ctx, env, 'MCP')
+		this.ctx = meter.ctx
+		this.#writeMeter = meter
 	}
 
 	initialState: State = {
@@ -66,6 +72,9 @@ class MCPBase extends McpAgent<Env, State, Props> {
 	async init() {
 		const caller = this.getCallerContext()
 		const userId = caller.user?.userId ?? null
+		// A multi-org session has no verified billing org at initialization.
+		if (userId && caller.request)
+			this.#writeMeter.bind(caller.request.org.id, userId)
 		const [, instructions] = await Promise.all([
 			userId !== null &&
 				registerMcpAgentSession({

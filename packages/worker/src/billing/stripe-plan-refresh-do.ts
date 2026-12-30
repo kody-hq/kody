@@ -1,3 +1,4 @@
+import { meterNamedWrites } from '#worker/usage/write-scope.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -16,6 +17,11 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const userIdStorageKey = 'user-id'
 
 class StripePlanRefreshBase extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env)
+		this.ctx = meterNamedWrites(this.ctx, env, 'StripePlanRefresh')
+	}
+
 	async schedule(input: { userId: OwnerId; refreshAt?: number }) {
 		const userId = input.userId.trim()
 		if (!userId) {

@@ -127,6 +127,7 @@ export async function recordDynamicWorkerCpu(input: {
 	env: Pick<Env, 'USAGE_EVENTS' | 'APP_DB' | 'SECRET_STORE_KEY'>
 	props: DynamicWorkerUsageTailProps
 	event: Pick<TraceItem, 'cpuTime' | 'wallTime' | 'outcome'> & {
+		eventTimestamp?: number | null
 		event?: TraceItem['event']
 	}
 }): Promise<void> {
@@ -184,6 +185,9 @@ export async function recordDynamicWorkerCpu(input: {
 				}
 			: {}),
 		eventType: dynamicWorkerCpuEventType,
+		...(input.event.eventTimestamp && input.event.eventTimestamp > 0
+			? { timestamp: new Date(input.event.eventTimestamp).toISOString() }
+			: {}),
 		entityId: input.props.workerId,
 		cpuMs,
 		durationMs: Number.isFinite(wallMs) ? Math.round(wallMs) : null,

@@ -86,7 +86,11 @@ async function setup(now = start) {
 }
 
 test('agent-led claim emails a code, then converts the guest in place keeping the same person', async () => {
-	const { sqlite, env, guest, created } = await setup()
+	const today = new Date()
+	const start = new Date(
+		Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1) - 1,
+	)
+	const { sqlite, env, guest, created } = await setup(start)
 	const started = await startGuestClaim({
 		env,
 		guest,
@@ -102,6 +106,15 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 			message: expect.objectContaining({ to: 'claimer@example.test' }),
 		}),
 	)
+	// The claim starts before rollover but D1 processes the deletion afterward.
+	sqlite
+		.prepare(
+			`INSERT INTO org_limit_overrides
+		 (org_id, limit_key, limit_value, reason, set_by_user_id, created_at, updated_at)
+		 VALUES (?, 'executes_safety_cap_per_month', 100000, 'guest_account', ?,
+		         date('now', 'start of month', '-1 day'), date('now', 'start of month', '-1 day'))`,
+		)
+		.run(created.personalOrgId, created.personId)
 	const result = await finishGuestClaim({
 		env,
 		guest,
@@ -125,13 +138,25 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 		email: 'claimer@example.test',
 		guest_expires_at: null,
 	})
-	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledWith(
-		expect.objectContaining({ userId: created.personalOrgId }),
-	)
+	expect(maybeGrantSignupWelcomeCredits).not.toHaveBeenCalled()
+	expect(
+		sqlite
+			.prepare('SELECT signup_welcome_credits_pending FROM orgs WHERE id = ?')
+			.get(created.personalOrgId),
+	).toEqual({ signup_welcome_credits_pending: 0 })
 	const overrides = sqlite
 		.prepare('SELECT COUNT(*) AS n FROM org_limit_overrides WHERE org_id = ?')
 		.get(created.personalOrgId) as { n: number }
 	expect(overrides.n).toBe(0)
+	expect(
+		sqlite
+			.prepare(
+				`SELECT limit_value, ceiling FROM monthly_safety_cap_snapshots
+		 WHERE org_id = ? AND limit_key = 'executes_safety_cap_per_month'
+		   AND month = strftime('%Y-%m', 'now', 'start of month', '-1 day')`,
+			)
+			.get(created.personalOrgId),
+	).toEqual({ limit_value: 100000, ceiling: 1 })
 	const claimed = await readGuestAccountByPerson(env.APP_DB, created.personId)
 	expect(claimed?.claimedAt).toBeTruthy()
 	const { guest_slug: guestSlug } = sqlite
@@ -222,7 +247,7 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 			.all(created.personalOrgId),
 	).toEqual([{ handle: 'first-claimer' }])
 	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
-	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
+	expect(maybeGrantSignupWelcomeCredits).not.toHaveBeenCalled()
 })
 
 test('a successful guest conversion never shows another account as the new owner', async () => {

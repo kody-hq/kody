@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { ensureChromium } from '../src/app-check/browser-tools.js'
 import { StructuredCliError } from '../src/structured-error.js'
 
-const cliRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+// pnpm installs playwright-core next to its direct dependent, Playwright.
+const playwrightRoot = dirname(
+	fileURLToPath(import.meta.resolve('playwright/package.json')),
+)
 
 test('a failed Chromium download reports Playwright errors, not its last stderr line', async () => {
 	const browsers = await mkdtemp(join(tmpdir(), 'kody-app-check-browsers-'))
@@ -17,7 +20,7 @@ test('a failed Chromium download reports Playwright errors, not its last stderr 
 				chromium: {
 					executablePath: () => join(browsers, 'missing-chrome'),
 				} as never,
-				root: cliRoot,
+				root: playwrightRoot,
 				env: {
 					...process.env,
 					PLAYWRIGHT_BROWSERS_PATH: browsers,

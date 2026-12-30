@@ -11,13 +11,16 @@ import {
 	limitOverrideKeyLabels,
 	limitOverrideKeys,
 	resolveEntitlementLimits,
-	resolvePlanLimits,
+	entitlementPlanLimits,
+	usesActivityCredits,
+	isUnlimitedLimit,
 	type LimitOverrideKey,
 	type LimitOverrideValue,
 } from '#universal/plans.ts'
 import type { AdminOrgLimits } from '#universal/loader-data.ts'
 import {
 	listOrgLimitOverrides,
+	snapshotMonthlyCapsBeforeChange,
 	type OrgLimitOverrideRecord,
 } from '#worker/entitlements/limit-overrides.ts'
 import {
@@ -88,12 +91,18 @@ export async function loadAdminOrgLimits(input: {
 		getUserEntitlement(input.db, { userId: org.id, email: null }),
 		listOrgLimitOverrides(input.db, org.id, now),
 	])
-	const planLimits = resolvePlanLimits(
-		entitlement.plan,
-		entitlement.ladder,
-		entitlement.creditWallet,
-		entitlement.seats,
-	)
+	const planLimits = entitlementPlanLimits(entitlement)
+	const creditBilled = usesActivityCredits(entitlement)
+	function visibleLimit(key: LimitOverrideKey, value: number | null) {
+		return creditBilled &&
+			(key === 'execute_unique_workers_per_day' ||
+				key === 'job_runs_per_day' ||
+				key === 'automation_invocations_per_day') &&
+			value !== null &&
+			isUnlimitedLimit(value)
+			? null
+			: value
+	}
 	const effectiveLimits = resolveEntitlementLimits(entitlement, now)
 	const recordsByKey = new Map(records.map((record) => [record.key, record]))
 	return {
@@ -101,16 +110,21 @@ export async function loadAdminOrgLimits(input: {
 		plan: entitlement.plan,
 		creditWallet: entitlement.creditWallet,
 		seats: entitlement.seats ?? 1,
-		limits: limitOverrideKeys.map((key) => {
-			const record = recordsByKey.get(key)
-			return {
-				key,
-				label: limitOverrideKeyLabels[key],
-				planLimit: limitForOverrideKey(planLimits, key),
-				effectiveLimit: limitForOverrideKey(effectiveLimits, key),
-				override: record ? withoutKey(record) : null,
-			}
-		}),
+		limits: limitOverrideKeys
+			.filter((key) => key !== 'outbound_fetches_per_minute' || creditBilled)
+			.map((key) => {
+				const record = recordsByKey.get(key)
+				return {
+					key,
+					label: limitOverrideKeyLabels[key],
+					planLimit: visibleLimit(key, limitForOverrideKey(planLimits, key)),
+					effectiveLimit: visibleLimit(
+						key,
+						limitForOverrideKey(effectiveLimits, key),
+					),
+					override: record ? withoutKey(record) : null,
+				}
+			}),
 	}
 }
 
@@ -142,6 +156,12 @@ function normalizeValue(
 	key: LimitOverrideKey,
 	value: LimitOverrideValue,
 ): LimitOverrideValue {
+	if (key === 'tracked_cost_cents_safety_cap_per_month') {
+		throw new AdminOrgLimitOverrideError(
+			400,
+			'The combined monthly usage ceiling applies to every organization. Only removal of a previous tracked cost override is allowed.',
+		)
+	}
 	if (value === 'unlimited') return value
 	if (!Number.isSafeInteger(value) || value < 0) {
 		throw new AdminOrgLimitOverrideError(
@@ -240,6 +260,12 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 				appDb: input.db,
 				audit: input.audit,
 				statements: [
+					...snapshotMonthlyCapsBeforeChange(
+						input.db,
+						org.id,
+						change,
+						input.now,
+					),
 					input.db
 						.prepare(
 							`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
@@ -270,17 +296,19 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 		) {
 			continue
 		}
-		const nowIso = now.toISOString()
+		const writeTime = input.now?.toISOString() ?? 'now'
 		await runAppDbBatchWithOrgAudit({
 			appDb: input.db,
 			audit: input.audit,
 			statements: [
+				...snapshotMonthlyCapsBeforeChange(input.db, org.id, change, input.now),
 				input.db
 					.prepare(
 						`INSERT INTO org_limit_overrides (
 							org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 							created_at, updated_at
-						) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+						) VALUES (?, ?, ?, ?, ?, ?,
+							strftime('%Y-%m-%dT%H:%M:%fZ', ?), strftime('%Y-%m-%dT%H:%M:%fZ', ?))
 						ON CONFLICT (org_id, limit_key) DO UPDATE SET
 							limit_value = excluded.limit_value,
 							reason = excluded.reason,
@@ -295,8 +323,8 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 						reason,
 						change.expiresAt,
 						adminUserId,
-						nowIso,
-						nowIso,
+						writeTime,
+						writeTime,
 					),
 			],
 			event: {
@@ -325,7 +353,7 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 	const limits = await loadAdminOrgLimits({
 		db: input.db,
 		target: { orgId: org.id },
-		now,
+		now: input.now,
 	})
 	return { ...limits, changedKeys }
 }

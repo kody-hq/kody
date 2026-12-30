@@ -21,11 +21,7 @@ import {
 import type { TransactionalEmailEnv } from '#worker/email/sender-config.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { sendBudgetHitEmail } from '#worker/billing/org-budget-hit-emails.ts'
-import {
-	readOrgBudgetSettings,
-	readUserBudgetMicroUsd,
-	resolveEffectiveUserBudgetMicroUsd,
-} from '#worker/orgs/billing.ts'
+import { resolveEffectiveUserBudgetMicroUsd } from '#worker/orgs/billing.ts'
 import { isBudgetLimitError, type BudgetLimitError } from './errors.ts'
 import {
 	checkUserMeterBudgetAndRecord,
@@ -77,18 +73,31 @@ async function loadBudgetLimits(input: {
 }): Promise<{
 	userBudgetMicroUsd: number | null
 	automationBudgetMicroUsd: number | null
-}> {
-	const settings = await readOrgBudgetSettings(input.db, input.orgId)
-	const individual =
-		input.actorUserId == null
-			? null
-			: await readUserBudgetMicroUsd(input.db, input.orgId, input.actorUserId)
+} | null> {
+	// Check existence, defaults and any personal override in one snapshot.
+	// A deleted override must leave the org default in force.
+	const row = await input.db
+		.prepare(
+			`SELECT o.default_user_budget_micro_usd, o.automation_budget_micro_usd,
+		        b.monthly_budget_micro_usd
+		 FROM orgs o
+		 LEFT JOIN org_user_budgets b ON b.org_id = o.id AND b.user_id = ?
+		   AND b.deleted_at IS NULL
+		 WHERE o.id = ?${andLiveDeletedAtSql('o')}`,
+		)
+		.bind(input.actorUserId, input.orgId)
+		.first<{
+			default_user_budget_micro_usd: number | null
+			automation_budget_micro_usd: number | null
+			monthly_budget_micro_usd: number | null
+		}>()
+	if (!row) return null
 	return {
 		userBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
-			individualBudget: individual,
-			orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
+			individualBudget: row.monthly_budget_micro_usd,
+			orgDefaultBudget: row.default_user_budget_micro_usd,
 		}),
-		automationBudgetMicroUsd: settings.automationBudgetMicroUsd,
+		automationBudgetMicroUsd: row.automation_budget_micro_usd,
 	}
 }
 
@@ -134,9 +143,6 @@ export async function assertWithinOrgBudget(input: {
 	estimatedDeltaMicroUsd: number
 	now?: Date
 }): Promise<void> {
-	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
-		return
-	}
 	const actorUserId = input.actorUserId
 	const isAutomation = actorUserId == null && input.automationSource != null
 	const limits = await loadBudgetLimits({
@@ -144,6 +150,7 @@ export async function assertWithinOrgBudget(input: {
 		orgId: input.orgId,
 		actorUserId: isAutomation ? null : actorUserId,
 	})
+	if (!limits) return
 	const userBudget = isAutomation ? null : limits.userBudgetMicroUsd
 	const automationBudget = isAutomation ? limits.automationBudgetMicroUsd : null
 	if (userBudget == null && automationBudget == null) {

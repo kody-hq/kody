@@ -3,6 +3,7 @@ import {
 	agentSkills,
 	buildAgentSkillsIndex,
 	buildAuthMarkdown,
+	buildHomeMarkdown,
 	buildRobotsTxt,
 	getAgentSkill,
 	sha256Hex,
@@ -14,6 +15,25 @@ import {
 } from './agent-discovery.ts'
 
 const env = { APP_BASE_URL: 'https://kody.example' } as Env
+
+test('agent discovery names the free credit allowance, rate and safety cap', () => {
+	const home = buildHomeMarkdown(env.APP_BASE_URL!)
+	expect(home).toContain(
+		'[Pricing](https://kody.example/pricing): Each organization gets $10 in free credits each calendar month. Unused allowance doesn’t roll over.',
+	)
+	expect(home).not.toMatch(/tracked cost|multiplier|markup|\b5x\b/i)
+	expect(home).toContain('writes your code makes to storage or app state')
+	expect(home).toContain('Runs cost $0.02 in credits per 1,000 runs')
+	expect(home).toContain(
+		'Each run record created by an execute call, job, trigger or webhook counts once.',
+	)
+	expect(home).toContain(
+		'Package app HTTP requests count toward requests and worker time, not runs.',
+	)
+	expect(home).toContain(
+		'one combined limit of $2,500 in usage credits per calendar month',
+	)
+})
 
 test('robots excludes profile facets in any query position, but not clean profiles', () => {
 	const blocks = buildRobotsTxt(env.APP_BASE_URL!)

@@ -9,6 +9,9 @@ category: platform
 
 # Package apps
 
+Before building or reviewing an app, read
+[Build a well-made Kody app](/docs/agent-wiki-building-apps).
+
 A package app is a Worker app hosted on `*.kody.run`. For a new app,
 [fork a starter](./making-great-apps.md#fork-a-recommended-starter) or point
 `kody.app.entry` at a [fetch handler](#fetch-handlers). Test with
@@ -636,9 +639,13 @@ without an entry here):
 
 ### Mock package secrets
 
-`packageSecrets.get(alias)` returns a placeholder naming the alias and `has`
-returns `true`. The local runtime never reads the secret store here, even with
-the local-read toggle on. Assert on the placeholder in `.kody/mocks.ts`.
+For new code, declare a need in `kody.credentials` and use
+[`credential(key)`](./credentials.md#scoped-clients-credentialkey).
+
+For older bundles, `packageSecrets.get(alias)` returns a placeholder naming the
+alias and `has` returns `true`. The local runtime never reads the secret store
+here, even with the local-read toggle on. Assert on the placeholder in
+`.kody/mocks.ts`.
 
 ### Email outbox
 
@@ -691,9 +698,8 @@ nulled or refused without being listed as an open gap or a won't-do (none are
 open).
 
 This does not apply to code imported from a published package. It uses that
-package's hosted storage for reads and writes and can access its mounted secrets
-with `packageSecrets.get()` and `.has()`, subject to the caller's permissions.
-`packageSecrets` has no write methods. See
+package's hosted storage for reads and writes and resolves its declared needs
+through `credential(key)`, subject to the caller's permissions. See
 [Running from a package checkout](./local-execute.md#running-from-a-package-checkout).
 
 ### Capabilities outside the guarded surface
@@ -735,9 +741,10 @@ accepted on mock).
 **`package.json#kody.dev`** (ignored by publish): `prebuild` runs from the
 package root before each serve rebuild with `KODY_DEV=1`, never for
 `kody dev check` or publish. Commit any generated files your exports import. For
-separately uploaded app assets, see
-[`kody:build-assets` and publish builders](./publish-large-packages.md).
-`ignore` lists path prefixes the watcher skips.
+private and internet-visible apps, use `kody package publish` to upload your own
+[assets outside Git](./publish-large-packages.md#app-assets-outside-git).
+Provider and execution context asset builds require `build-providers`. `ignore`
+lists path prefixes the watcher skips.
 
 ```json
 {

@@ -37,6 +37,7 @@ import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NewsletterRouteImport } from './routes/newsletter'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PendingVerificationRouteImport } from './routes/pending-verification'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
@@ -110,6 +111,7 @@ import { Route as HtmlPreviewOrgSlugRouteImport } from './routes/html-preview_.$
 import { Route as IntegrationsClaudeRouteImport } from './routes/integrations_.claude'
 import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gmail'
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
+import { Route as InvitesTokenRouteImport } from './routes/invites.$token'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
 import { Route as McpAppClientSplatRouteImport } from './routes/mcp-app-client.$'
@@ -175,6 +177,7 @@ import { Route as AppAdminCodemodsRouteImport } from './routes/_app.admin.codemo
 import { Route as AppAdminCommunityReportsRouteImport } from './routes/_app.admin.community-reports'
 import { Route as AppAdminFeatureFlagsRouteImport } from './routes/_app.admin.feature-flags'
 import { Route as AppAdminOrgsRouteImport } from './routes/_app.admin.orgs'
+import { Route as AppAdminPartnersRouteImport } from './routes/_app.admin.partners'
 import { Route as AppAdminPlatformFeedbackRouteImport } from './routes/_app.admin.platform-feedback'
 import { Route as AppAdminPlatformIntegrationsRouteImport } from './routes/_app.admin.platform-integrations'
 import { Route as AppAdminProviderMarksRouteImport } from './routes/_app.admin.provider-marks'
@@ -489,6 +492,11 @@ const NewsletterRoute = NewsletterRouteImport.update({
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PartnersRoute = PartnersRouteImport.update({
+  id: '/partners',
+  path: '/partners',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PendingVerificationRoute = PendingVerificationRouteImport.update({
@@ -865,6 +873,11 @@ const IntegrationsSlackRoute = IntegrationsSlackRouteImport.update({
   path: '/integrations/slack',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InvitesTokenRoute = InvitesTokenRouteImport.update({
+  id: '/invites/$token',
+  path: '/invites/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const JoinTokenRoute = JoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
@@ -1201,6 +1214,11 @@ const AppAdminFeatureFlagsRoute = AppAdminFeatureFlagsRouteImport.update({
 const AppAdminOrgsRoute = AppAdminOrgsRouteImport.update({
   id: '/admin/orgs',
   path: '/admin/orgs',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminPartnersRoute = AppAdminPartnersRouteImport.update({
+  id: '/admin/partners',
+  path: '/admin/partners',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAdminPlatformFeedbackRoute =
@@ -2269,6 +2287,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
   '/onboarding': typeof OnboardingRouteWithChildren
+  '/partners': typeof PartnersRoute
   '/pending-verification': typeof PendingVerificationRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -2340,6 +2359,7 @@ export interface FileRoutesByFullPath {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -2406,6 +2426,7 @@ export interface FileRoutesByFullPath {
   '/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
   '/admin/orgs': typeof AppAdminOrgsRoute
+  '/admin/partners': typeof AppAdminPartnersRoute
   '/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
   '/admin/provider-marks': typeof AppAdminProviderMarksRoute
@@ -2611,6 +2632,7 @@ export interface FileRoutesByTo {
   '/llms.txt': typeof LlmsDottxtRoute
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
+  '/partners': typeof PartnersRoute
   '/pending-verification': typeof PendingVerificationRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -2682,6 +2704,7 @@ export interface FileRoutesByTo {
   '/integrations/claude': typeof IntegrationsClaudeRoute
   '/integrations/gmail': typeof IntegrationsGmailRoute
   '/integrations/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -2748,6 +2771,7 @@ export interface FileRoutesByTo {
   '/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
   '/admin/orgs': typeof AppAdminOrgsRoute
+  '/admin/partners': typeof AppAdminPartnersRoute
   '/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
   '/admin/provider-marks': typeof AppAdminProviderMarksRoute
@@ -2956,6 +2980,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
   '/onboarding': typeof OnboardingRouteWithChildren
+  '/partners': typeof PartnersRoute
   '/pending-verification': typeof PendingVerificationRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -3027,6 +3052,7 @@ export interface FileRoutesById {
   '/integrations_/claude': typeof IntegrationsClaudeRoute
   '/integrations_/gmail': typeof IntegrationsGmailRoute
   '/integrations_/slack': typeof IntegrationsSlackRoute
+  '/invites/$token': typeof InvitesTokenRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
   '/mcp-app-client/$': typeof McpAppClientSplatRoute
@@ -3093,6 +3119,7 @@ export interface FileRoutesById {
   '/_app/admin/community-reports': typeof AppAdminCommunityReportsRoute
   '/_app/admin/feature-flags': typeof AppAdminFeatureFlagsRoute
   '/_app/admin/orgs': typeof AppAdminOrgsRoute
+  '/_app/admin/partners': typeof AppAdminPartnersRoute
   '/_app/admin/platform-feedback': typeof AppAdminPlatformFeedbackRoute
   '/_app/admin/platform-integrations': typeof AppAdminPlatformIntegrationsRoute
   '/_app/admin/provider-marks': typeof AppAdminProviderMarksRoute
@@ -3301,6 +3328,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/newsletter'
     | '/onboarding'
+    | '/partners'
     | '/pending-verification'
     | '/pricing'
     | '/privacy'
@@ -3372,6 +3400,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -3438,6 +3467,7 @@ export interface FileRouteTypes {
     | '/admin/community-reports'
     | '/admin/feature-flags'
     | '/admin/orgs'
+    | '/admin/partners'
     | '/admin/platform-feedback'
     | '/admin/platform-integrations'
     | '/admin/provider-marks'
@@ -3643,6 +3673,7 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/login'
     | '/newsletter'
+    | '/partners'
     | '/pending-verification'
     | '/pricing'
     | '/privacy'
@@ -3714,6 +3745,7 @@ export interface FileRouteTypes {
     | '/integrations/claude'
     | '/integrations/gmail'
     | '/integrations/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login/device'
     | '/mcp-app-client/$'
@@ -3780,6 +3812,7 @@ export interface FileRouteTypes {
     | '/admin/community-reports'
     | '/admin/feature-flags'
     | '/admin/orgs'
+    | '/admin/partners'
     | '/admin/platform-feedback'
     | '/admin/platform-integrations'
     | '/admin/provider-marks'
@@ -3987,6 +4020,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/newsletter'
     | '/onboarding'
+    | '/partners'
     | '/pending-verification'
     | '/pricing'
     | '/privacy'
@@ -4058,6 +4092,7 @@ export interface FileRouteTypes {
     | '/integrations_/claude'
     | '/integrations_/gmail'
     | '/integrations_/slack'
+    | '/invites/$token'
     | '/join/$token'
     | '/login_/device'
     | '/mcp-app-client/$'
@@ -4124,6 +4159,7 @@ export interface FileRouteTypes {
     | '/_app/admin/community-reports'
     | '/_app/admin/feature-flags'
     | '/_app/admin/orgs'
+    | '/_app/admin/partners'
     | '/_app/admin/platform-feedback'
     | '/_app/admin/platform-integrations'
     | '/_app/admin/provider-marks'
@@ -4332,6 +4368,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NewsletterRoute: typeof NewsletterRoute
   OnboardingRoute: typeof OnboardingRouteWithChildren
+  PartnersRoute: typeof PartnersRoute
   PendingVerificationRoute: typeof PendingVerificationRoute
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -4401,6 +4438,7 @@ export interface RootRouteChildren {
   IntegrationsClaudeRoute: typeof IntegrationsClaudeRoute
   IntegrationsGmailRoute: typeof IntegrationsGmailRoute
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
+  InvitesTokenRoute: typeof InvitesTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
   McpAppClientSplatRoute: typeof McpAppClientSplatRoute
@@ -4667,6 +4705,13 @@ declare module '@tanstack/react-router' {
       path: '/onboarding'
       fullPath: '/onboarding'
       preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/partners': {
+      id: '/partners'
+      path: '/partners'
+      fullPath: '/partners'
+      preLoaderRoute: typeof PartnersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pending-verification': {
@@ -5180,6 +5225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IntegrationsSlackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/invites/$token': {
+      id: '/invites/$token'
+      path: '/invites/$token'
+      fullPath: '/invites/$token'
+      preLoaderRoute: typeof InvitesTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/join/$token': {
       id: '/join/$token'
       path: '/join/$token'
@@ -5633,6 +5685,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/orgs'
       fullPath: '/admin/orgs'
       preLoaderRoute: typeof AppAdminOrgsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin/partners': {
+      id: '/_app/admin/partners'
+      path: '/admin/partners'
+      fullPath: '/admin/partners'
+      preLoaderRoute: typeof AppAdminPartnersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/platform-feedback': {
@@ -6924,6 +6983,7 @@ interface AppRouteChildren {
   AppAdminCommunityReportsRoute: typeof AppAdminCommunityReportsRoute
   AppAdminFeatureFlagsRoute: typeof AppAdminFeatureFlagsRoute
   AppAdminOrgsRoute: typeof AppAdminOrgsRoute
+  AppAdminPartnersRoute: typeof AppAdminPartnersRoute
   AppAdminPlatformFeedbackRoute: typeof AppAdminPlatformFeedbackRoute
   AppAdminPlatformIntegrationsRoute: typeof AppAdminPlatformIntegrationsRoute
   AppAdminProviderMarksRoute: typeof AppAdminProviderMarksRoute
@@ -7096,6 +7156,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdminCommunityReportsRoute: AppAdminCommunityReportsRoute,
   AppAdminFeatureFlagsRoute: AppAdminFeatureFlagsRoute,
   AppAdminOrgsRoute: AppAdminOrgsRoute,
+  AppAdminPartnersRoute: AppAdminPartnersRoute,
   AppAdminPlatformFeedbackRoute: AppAdminPlatformFeedbackRoute,
   AppAdminPlatformIntegrationsRoute: AppAdminPlatformIntegrationsRoute,
   AppAdminProviderMarksRoute: AppAdminProviderMarksRoute,
@@ -7375,6 +7436,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NewsletterRoute: NewsletterRoute,
   OnboardingRoute: OnboardingRouteWithChildren,
+  PartnersRoute: PartnersRoute,
   PendingVerificationRoute: PendingVerificationRoute,
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
@@ -7445,6 +7507,7 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsClaudeRoute: IntegrationsClaudeRoute,
   IntegrationsGmailRoute: IntegrationsGmailRoute,
   IntegrationsSlackRoute: IntegrationsSlackRoute,
+  InvitesTokenRoute: InvitesTokenRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
   McpAppClientSplatRoute: McpAppClientSplatRoute,

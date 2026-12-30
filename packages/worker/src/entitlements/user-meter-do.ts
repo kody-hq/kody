@@ -1,4 +1,15 @@
+import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
 import * as Sentry from '@sentry/cloudflare'
+import {
+	initializeTrackedUsage,
+	TrackedUsageCounter,
+	type TrackedDelta,
+	type TrackedSnapshot,
+	type UsageStop,
+} from '#worker/billing/tracked-counter.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -49,7 +60,7 @@ import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */
-const userMeterSchemaVersion = 19
+const userMeterSchemaVersion = 20
 // How long a completed release is remembered for reset-retry idempotency.
 const writeLeaseReleaseMemoryMs = 60 * 60 * 1000
 /** Leases taken before expiry existed get this long to finish. */
@@ -631,8 +642,36 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 }
 
 class UserMeterBase extends DurableObject<Env> {
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	// Metering its own writes would feed another billable event back into the counter.
+	private readonly counterSql: SqlStorage
+	private counter?: TrackedUsageCounter
+
+	private tracked() {
+		const org = this.ctx.id.name
+		if (!org) throw new Error('Missing UserMeter owner')
+		return (this.counter ??= new TrackedUsageCounter(
+			this.counterSql,
+			this.env.APP_DB,
+			org,
+		))
+	}
+
+	async addTrackedUsage(delta: TrackedDelta) {
+		await this.tracked().add(delta)
+	}
+
+	async trackedUsageSnapshot(month: string): Promise<TrackedSnapshot> {
+		return this.tracked().snapshot(month)
+	}
+
+	async exhaustedUsageOrg(at: string): Promise<UsageStop | null> {
+		return this.tracked().exhausted(at)
+	}
+
+	constructor(original: DurableObjectState, env: Env) {
+		super(original, env)
+		this.counterSql = original.storage.sql
+		this.ctx = meterNamedWrites(this.ctx, env, 'UserMeter')
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})
@@ -672,6 +711,7 @@ class UserMeterBase extends DurableObject<Env> {
 			.toArray()[0]
 		const version = versionRow == null ? null : Number(versionRow.value) || 0
 		if (version === userMeterSchemaVersion) return
+		initializeTrackedUsage(this.counterSql)
 
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS daily_counters (
@@ -1251,9 +1291,16 @@ class UserMeterBase extends DurableObject<Env> {
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}): Promise<WalletGuardAdmission> {
-		return this.ctx.storage.transactionSync(() =>
-			this.admitWalletGuardSync(input),
-		)
+		return this.ctx.storage.transactionSync(() => {
+			// A fetch can wait in the RPC queue across a minute boundary.
+			// Count it in the minute the meter actually admits it.
+			const isFetch = input.checks.some(
+				(check) => check.bucket === 'org:outbound_fetches_per_minute',
+			)
+			return this.admitWalletGuardSync(
+				isFetch ? { ...input, nowMs: Date.now() } : input,
+			)
+		})
 	}
 
 	private admitWalletGuardSync(input: {
@@ -2658,6 +2705,14 @@ class UserMeterBase extends DurableObject<Env> {
 	async checkBudgetAndRecord(
 		input: UserMeterBudgetCheckInput,
 	): Promise<UserMeterBudgetCheckResult> {
+		return withWriteAttribution({ actorUserId: input.actorUserId }, () =>
+			this.#checkBudgetAndRecord(input),
+		)
+	}
+
+	#checkBudgetAndRecord(
+		input: UserMeterBudgetCheckInput,
+	): UserMeterBudgetCheckResult {
 		const month = assertUtcMonthKey(input.month)
 		const delta = Math.max(0, Math.floor(Number(input.deltaMicroUsd ?? 0)))
 		const orgSlug = input.orgSlug?.trim() || 'org'
@@ -2947,6 +3002,9 @@ export const UserMeter = Sentry.instrumentDurableObjectWithSentry(
 export type UserMeter = InstanceType<typeof UserMeter>
 
 export type UserMeterRpc = DurableObjectPitrRpc & {
+	addTrackedUsage: (delta: TrackedDelta) => Promise<void>
+	trackedUsageSnapshot: (month: string) => Promise<TrackedSnapshot>
+	exhaustedUsageOrg: (at: string) => Promise<UsageStop | null>
 	initialize: (input: {
 		resource: string
 		day: string

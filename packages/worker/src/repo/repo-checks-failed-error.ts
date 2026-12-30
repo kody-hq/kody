@@ -1,8 +1,17 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import {
-	formatFailedRepoCheckMessages,
-	type RepoCheckResult,
-} from './checks.ts'
+import type { RepoCheckResult } from './checks.ts'
+
+// Runtime error classification must not initialize the publish checker.
+function formatFailedRepoCheckMessages(
+	results: ReadonlyArray<RepoCheckResult>,
+	fallback = 'Publish checks failed.',
+) {
+	const failed = results
+		.filter((entry) => !entry.ok)
+		.map((entry) => entry.message)
+		.filter((message) => message.trim().length > 0)
+	return failed.length > 0 ? failed.join('\n') : fallback
+}
 
 /**
  * Stable Error.name for failed publish/repo checks (typecheck, docs, bundle

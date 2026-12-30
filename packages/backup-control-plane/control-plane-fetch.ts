@@ -10,6 +10,8 @@ import type { BackupEnvironment } from './backup-types.ts'
 import {
 	htmlResponse,
 	renderDashboard,
+	renderMailboxForm,
+	renderRollback,
 	renderPacedDrillStatusPage,
 	renderMessagePage,
 	renderRestoreAlreadyStartedPage,
@@ -40,6 +42,12 @@ import {
 } from './seal-day-run.ts'
 import { handleDrOpsMaintenanceRequest } from './dr-ops-maintenance.ts'
 import { enqueueWorkflow } from './workflow-trigger.ts'
+import { restoreRequest, restoreEndpoint } from './restore-client.ts'
+import {
+	ledgerStatus,
+	prepareRollback,
+	executeRollback,
+} from './worker-rollback.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 async function readForm(request: Request): Promise<URLSearchParams> {
@@ -90,6 +98,16 @@ async function handleAuthenticated(
 
 	if (request.method === 'GET' && path === '/') {
 		return htmlResponse(await renderDashboard(env))
+	}
+
+	if (request.method === 'GET' && path === '/ledger-status') {
+		const reader =
+			url.searchParams.get('only') === 'new'
+				? { ...env, DR_LEDGER_KEY: '' }
+				: env
+		return Response.json(await ledgerStatus(reader), {
+			headers: { 'cache-control': 'no-store' },
+		})
 	}
 
 	if (request.method === 'GET' && path === '/seal-status') {
@@ -198,6 +216,38 @@ async function handleAuthenticated(
 	const form = await readForm(request)
 
 	switch (path) {
+		case '/actions/rollback/prepare':
+		case '/actions/rollback/execute': {
+			try {
+				if (path.endsWith('/prepare')) {
+					const plan = await prepareRollback(env)
+					return htmlResponse(
+						renderRollback(
+							plan,
+							await issueRestoreConfirmToken(
+								env,
+								'workers:' + JSON.stringify(plan),
+							),
+						),
+					)
+				}
+				const completed = await executeRollback(env, form)
+				return htmlResponse(
+					renderMessagePage('Worker rollback complete', completed.join(', ')),
+				)
+			} catch (error) {
+				return htmlResponse(
+					renderMessagePage(
+						'Worker rollback stopped',
+						error instanceof Error
+							? error.message
+							: 'Unable to verify rollback.',
+						{ danger: true },
+					),
+					409,
+				)
+			}
+		}
 		case '/actions/seal-day': {
 			const day = requireDay(form.get('day'))
 			const instanceId = sealDayWorkflowInstanceId(day)
@@ -230,7 +280,75 @@ async function handleAuthenticated(
 			location.searchParams.set('id', runId)
 			return seeOther(location.toString())
 		}
+		case '/actions/mailbox/prepare':
+		case '/actions/mailbox/execute': {
+			const id = form.get('id') ?? ''
+			const status = await (await env.RESTORE_WORKFLOW.get(id)).status()
+			const output = status.output as
+				| { day: string; phase: string; storeRestoreComplete: boolean }
+				| undefined
+			if (
+				status.status !== 'complete' ||
+				output?.phase !== 'complete' ||
+				!output.storeRestoreComplete
+			)
+				throw new BackupError(
+					'mailbox-before-stores',
+					'Complete the store restore first.',
+				)
+			const day = requireDay(output.day)
+			const scope = 'mailbox:' + id + ':' + day
+			let body: Record<string, unknown> = {
+				owners: 'all-from-index',
+				conflictPolicy: 'refuse',
+			}
+			let progress: string | undefined
+			if (path.endsWith('/execute')) {
+				await verifyRestoreConfirmToken(env, {
+					day: scope,
+					expiresAt: form.get('expiresAt') ?? '',
+					token: form.get('token') ?? '',
+				})
+				if (form.get('typedDatabaseName') !== env.SOURCE_DATABASE_NAME)
+					throw new BackupError(
+						'restore-name-mismatch',
+						'Incorrect database name.',
+					)
+				body = JSON.parse(form.get('request') ?? '{}')
+				const response = await restoreRequest(env, '/mailbox', { ...body, day })
+				const result = (await response.json()) as {
+					done: boolean
+					verified: boolean
+					nextCursor?: string
+				}
+				progress = JSON.stringify(result, null, 2)
+				if (!response.ok || result.done || !result.nextCursor) {
+					const verified = response.ok && result.done && result.verified
+					return htmlResponse(
+						renderMessagePage(
+							'Mailbox import',
+							verified
+								? 'Import verified.'
+								: 'Import stopped. Check the response before resuming.',
+							{ danger: !verified, details: progress },
+						),
+						verified ? 200 : 409,
+					)
+				}
+				body.cursor = result.nextCursor
+			}
+			return htmlResponse(
+				renderMailboxForm({
+					id,
+					day,
+					token: await issueRestoreConfirmToken(env, scope),
+					request: JSON.stringify(body, null, 2),
+					progress,
+				}),
+			)
+		}
 		case '/actions/restore/prepare': {
+			restoreEndpoint(env)
 			const day = requireDay(form.get('day'))
 			const validated = await validateSealedDayForRestore(env, day)
 			const token = await issueRestoreConfirmToken(env, day)

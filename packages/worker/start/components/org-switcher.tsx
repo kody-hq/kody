@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { OpenInKodyRow } from './open-in-kody-row.tsx'
 import { useDesktopMachine } from './desktop-execution.tsx'
 import { Menu, MenuItem, MenuTrigger, type MenuActions } from './menu.tsx'
 import {
@@ -424,21 +425,23 @@ export function AccountMenu(props: {
 									<span css={switcherRowDetailCss}>{`@${props.username}`}</span>
 								) : null}
 							</div>
-							{desktop
-								? renderSwitcherRow(
-										{
-											key: 'this-machine',
-											href: '/account/execution-contexts',
-											label: 'This machine',
-											detail: null,
-											ariaCurrent: undefined,
-											selected: false,
-											leading: renderIconWell('server'),
-											badge: null,
-										},
-										true,
-									)
-								: null}
+							{desktop ? (
+								renderSwitcherRow(
+									{
+										key: 'this-machine',
+										href: '/account/execution-contexts',
+										label: 'This machine',
+										detail: null,
+										ariaCurrent: undefined,
+										selected: false,
+										leading: renderIconWell('server'),
+										badge: null,
+									},
+									true,
+								)
+							) : (
+								<OpenInKodyRow />
+							)}
 							{renderManageGroup({
 								links: manageLinks,
 								currentPathname: pathname,

@@ -54,8 +54,16 @@ test.each([null, 'base'])(
 	},
 )
 
-test.each([{ baseCommit: 'different' }, { pendingCommit: 'different' }])(
-	'a replacement upload keeps the request ID until a commit changes (%j)',
+test.each([
+	{ baseCommit: 'different' },
+	{ pendingCommit: 'different' },
+	{ replaceSameCommitDetails: true, requestedByUserId: 'second' },
+	{
+		replaceSameCommitDetails: true,
+		details: { externalPublish: { assetsDigest: 'different' } },
+	},
+])(
+	'a replacement upload keeps the request ID until the commit, requester or digest changes (%j)',
 	async (change) => {
 		using sqlite = new DatabaseSync(':memory:')
 		const db = setup(sqlite)
@@ -76,6 +84,9 @@ test.each([{ baseCommit: 'different' }, { pendingCommit: 'different' }])(
 			...change,
 		})
 		expect(next.id).not.toBe(first.id)
+		expect(next.requestedByUserId).toBe(
+			{ ...input, ...change }.requestedByUserId,
+		)
 		expect(await getPackageApprovalRequest(db, first)).toMatchObject({
 			status: 'superseded',
 		})

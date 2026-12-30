@@ -157,3 +157,11 @@ test('no marker on paths that already deny or skip the exception', async () => {
 	).resolves.toBeUndefined()
 	expect(mockModule.scheduleAllowedPackagesWouldBlock).not.toHaveBeenCalled()
 })
+
+test('a preview enforces the same package restriction without logging a use', async () => {
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	await expect(
+		assertPackageCanAccessResolvedSecret(accessInput({ preview: true })),
+	).rejects.toBeInstanceOf(PackageSecretAccessDeniedError)
+	expect(mockModule.scheduleAllowedPackagesWouldBlock).not.toHaveBeenCalled()
+})

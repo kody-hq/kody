@@ -1,8 +1,12 @@
 import { expect, test } from 'vitest'
+import { renderStartPage } from './test-support/render-start-page.ts'
 import {
 	mergeConnectOauthConfig,
+	toStoredIntegrationConfig,
+	type ConnectOauthConfig,
 	type StoredIntegrationConfig,
 } from '../client/routes/connect-oauth-config.ts'
+import { renderConnectStep } from './pages/connect-oauth-forms.tsx'
 import {
 	buildConnectOauthAuthorizeUrl,
 	connectOauthDataWithChooserOrg,
@@ -252,6 +256,76 @@ test('a reconnect link applies consent parameters only to the authorization requ
 	})
 	expect(new URL(href).searchParams.get('prompt')).toBe('consent')
 	expect(new URL(href).searchParams.get('access_type')).toBe('offline')
+})
+
+test('clearing the last required permission stops Continue until the owner chooses one', async () => {
+	using _browser = installBrowserSession()
+	const storedIntegration = toStoredIntegrationConfig({
+		name: 'calendar-work',
+		provider: 'calendar',
+		appSlug: 'calendar',
+		appLabel: 'Calendar',
+		accountLabel: null,
+		createdAt: '2026-01-01',
+		updatedAt: '2026-01-01',
+		clientId: 'calendar-web',
+		flow: 'confidential',
+		tokenUrl: 'https://accounts.example.com/token',
+		platform: true,
+		platformRequiresScopeSelection: true,
+		platformAllowedScopes: ['read', 'write'],
+		authorization: {
+			authorizeUrl: 'https://accounts.example.com/authorize',
+			scopes: ['read'],
+		},
+	})
+	const config = mergeConnectOauthConfig({
+		queryConfig: googlePersonalQuery('/connect/oauth?provider=calendar-work'),
+		storedIntegration,
+	})
+	if (!config) throw Error('Missing built-in config')
+	const render = (current: ConnectOauthConfig) =>
+		renderStartPage(
+			renderConnectStep({
+				config: current,
+				existingConnection: null,
+				wouldReplace: false,
+				replaceConfirmed: false,
+				submitting: false,
+				offeredScopeMenu: [],
+				onConfirmReplace() {},
+				onConnect() {},
+				onToggleScope() {},
+			}),
+		)
+	const authorize = (current: ConnectOauthConfig) =>
+		buildConnectOauthAuthorizeUrl({
+			config: current,
+			hasConfigError: false,
+			redirectUri: 'https://kody.local/connect/oauth',
+		})
+	expect(new URL(await authorize(config)).searchParams.get('scope')).toBe(
+		'read',
+	)
+	const restored = readStoredConnectOauthConfig()
+	if (!restored) throw Error('Missing callback config')
+	const cleared = { ...restored, scopes: [] }
+	const blocked = await render(cleared)
+	expect(blocked).toMatch(/<button[^>]*disabled[^>]*>Continue to Calendar/)
+	expect(blocked).toContain('at least one permission')
+	expect(blocked).toContain('Change scopes (0 of 2)')
+	await expect(authorize(cleared)).rejects.toThrow(/at least one permission/)
+	const selected = { ...cleared, scopes: ['write'] }
+	const enabled = await render(selected)
+	expect(enabled).toContain('Continue to Calendar')
+	expect(enabled).not.toMatch(/<button[^>]*disabled[^>]*>Continue to Calendar/)
+	expect(new URL(await authorize(selected)).searchParams.get('scope')).toBe(
+		'write',
+	)
+	const optional = { ...cleared, platformRequiresScopeSelection: false }
+	expect(new URL(await authorize(optional)).searchParams.has('scope')).toBe(
+		false,
+	)
 })
 
 test('platform Google with cleared scopes refuses authorize instead of omitting scope', async () => {

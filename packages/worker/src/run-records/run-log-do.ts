@@ -1,4 +1,8 @@
 import {
+	meterNamedWrites,
+	withWriteAttribution,
+} from '#worker/usage/write-scope.ts'
+import {
 	IllegalStateTransitionError,
 	isState,
 	nextState,
@@ -148,6 +152,7 @@ import {
 } from './external-writes.ts'
 import { runLocationFromMetadata, runLocationKey } from './run-location.ts'
 import { recordDurableObjectPlatformRowsRead } from '#worker/usage/durable-object-rows.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	RunLogSqlStats,
 	type RunLogSqlStatsSnapshot,
@@ -181,7 +186,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 28
+export const runLogSchemaVersion = 30
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -949,8 +954,10 @@ class RunLogBase extends DurableObject<Env> {
 		summary: RunRecordSummary
 	} | null = null
 
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env)
+	constructor(original: DurableObjectState, env: Env) {
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'RunLog')
+		this.ctx = ctx
 		this.sqlStats = new RunLogSqlStats({
 			onRowsRead: (rowsRead) => {
 				const userId = this.ctx.id.name
@@ -1061,7 +1068,8 @@ class RunLogBase extends DurableObject<Env> {
 				log_count INTEGER NOT NULL DEFAULT 0,
 				stale_after TEXT,
 				counted_location TEXT,
-				counted_execution TEXT
+				counted_execution TEXT,
+				live_dashboard INTEGER NOT NULL DEFAULT 0
 			)
 		`)
 		if (installedVersion != null && installedVersion < 10) {
@@ -1082,6 +1090,16 @@ class RunLogBase extends DurableObject<Env> {
 		if (installedVersion != null && installedVersion < 28) {
 			migrateRunsCountedExecutionForV28(this.sql)
 		}
+		if (
+			!this.sql
+				.exec(`PRAGMA table_info(runs)`)
+				.toArray()
+				.some((row) => row.name === 'live_dashboard')
+		) {
+			this.sql.exec(
+				`ALTER TABLE runs ADD COLUMN live_dashboard INTEGER NOT NULL DEFAULT 0`,
+			)
+		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC, id DESC)`,
 		)
@@ -1095,18 +1113,24 @@ class RunLogBase extends DurableObject<Env> {
 			`CREATE INDEX IF NOT EXISTS idx_runs_status_started_id ON runs(status, started_at DESC, id DESC)`,
 		)
 		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_job_started`)
+		// Equality filters imply IS NOT NULL. Do not index missing dimensions
+		// on every start, finish and eviction. Replace the dense v28 indexes.
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_job_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_package_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_name_started_id`)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_started_by_user_started_id`)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_job_started_id ON runs(job_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_job ON runs(job_id, started_at DESC, id DESC) WHERE job_id IS NOT NULL`,
 		)
 		this.sql.exec(`DROP INDEX IF EXISTS idx_runs_package_started`)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_package_started_id ON runs(package_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_package ON runs(package_id, started_at DESC, id DESC) WHERE package_id IS NOT NULL`,
 		)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_name_started_id ON runs(name, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_name ON runs(name, started_at DESC, id DESC) WHERE name IS NOT NULL`,
 		)
 		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_runs_started_by_user_started_id ON runs(started_by_user_id, started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_runs_with_user ON runs(started_by_user_id, started_at DESC, id DESC) WHERE started_by_user_id IS NOT NULL`,
 		)
 		// Non-unique: package invocations / workflows may reuse the same
 		// idempotency key across history. Keyed execute claim/replay stays
@@ -1276,10 +1300,8 @@ class RunLogBase extends DurableObject<Env> {
 				PRIMARY KEY (day, surface, status)
 			)
 		`)
-		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_run_day_counts_day
-			ON run_day_counts(day)`,
-		)
+		// Both aggregate primary keys already start with day.
+		this.sql.exec(`DROP INDEX IF EXISTS idx_run_day_counts_day`)
 		// Durable per-UTC-day "Where runs happened" aggregate: finished top-level
 		// non-export runs by the place they finished (`cloud`, `local`, or
 		// `context:<id>`). `fallback_from` names the context a cloud run passed
@@ -1297,10 +1319,7 @@ class RunLogBase extends DurableObject<Env> {
 				PRIMARY KEY (day, ran_on, status, fallback_from, fallback_reason)
 			)
 		`)
-		this.sql.exec(
-			`CREATE INDEX IF NOT EXISTS idx_run_location_day_counts_day
-			ON run_location_day_counts(day)`,
-		)
+		this.sql.exec(`DROP INDEX IF EXISTS idx_run_location_day_counts_day`)
 		// One row per package event delivery in progress for this owner.
 		this.sql.exec(`
 			CREATE TABLE IF NOT EXISTS package_event_slots (
@@ -1893,13 +1912,7 @@ class RunLogBase extends DurableObject<Env> {
 			input.status,
 			remove,
 		)
-		this.sql.exec(
-			`DELETE FROM run_day_counts
-			WHERE day = ? AND surface = ? AND status = ? AND count <= 0`,
-			input.day,
-			input.surface,
-			input.status,
-		)
+		// Zero buckets are filtered on read and pruned with the day.
 	}
 
 	/**
@@ -1939,7 +1952,7 @@ class RunLogBase extends DurableObject<Env> {
 		previousStartedAt?: string | null
 		run: Pick<
 			RunLogRowInput,
-			'surface' | 'parentRunId' | 'startedAt' | 'status'
+			'id' | 'surface' | 'parentRunId' | 'startedAt' | 'status'
 		>
 	}) {
 		if (input.previousStatus != null)
@@ -1949,11 +1962,28 @@ class RunLogBase extends DurableObject<Env> {
 					: input.previousStatus,
 			)
 		if (!this.countsTowardDashboard(input.run)) return
+		// A running row cannot be evicted. New starts supply their own live
+		// count; legacy runs still retire their original durable bucket.
+		// Permanent: restored snapshots can contain pre-v30 running rows.
+		const next = input.run.status
+		const live =
+			(next === 'running' || input.previousStatus === 'running') &&
+			this.sql
+				.exec<{ live_dashboard: number }>(
+					`SELECT live_dashboard FROM runs WHERE id = ?`,
+					input.run.id,
+				)
+				.toArray()[0]?.live_dashboard === 1
+		if (
+			live &&
+			next === 'running' &&
+			(input.previousStatus == null || input.previousStatus === 'running')
+		)
+			return
 		// Clamp pre-migration startedAt days up to the warm coverage floor so
 		// MIN(day) cannot drift before the no-backfill boundary.
 		const day = this.runDayCountDayFromStartedAt(input.run.startedAt)
 		const surface = input.run.surface
-		const next = input.run.status
 		if (input.previousStatus == null) {
 			this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
 			return
@@ -1962,37 +1992,59 @@ class RunLogBase extends DurableObject<Env> {
 			? this.runDayCountDayFromStartedAt(input.previousStartedAt)
 			: day
 		if (input.previousStatus === next && previousDay === day) return
-		this.adjustRunDayCount({
-			day: previousDay,
-			surface,
-			status: input.previousStatus,
-			delta: -1,
-		})
-		this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
+		if (!live || input.previousStatus !== 'running')
+			this.adjustRunDayCount({
+				day: previousDay,
+				surface,
+				status: input.previousStatus,
+				delta: -1,
+			})
+		if (!live || next !== 'running')
+			this.adjustRunDayCount({ day, surface, status: next, delta: 1 })
 	}
 
-	private insertRunningRun(run: RunLogRowInput) {
-		const existed = this.runExists(run.id)
-		if (!existed) {
-			this.upsertRun(run, 'ignore')
-			// INSERT OR IGNORE: count only when the row is new.
-			if (this.runExists(run.id)) {
-				this.adjustRunCount(1)
-				this.applyRunDayCountTransition({
-					previousStatus: null,
-					run,
-				})
-				// New row ⇒ future age/stale work exists; idle conclusion is stale.
-				// Clear armed too: a new `running` row may need an earlier wake.
-				this.retentionIdleConfirmed = false
-				this.retentionAlarmArmed = false
-				this.invalidateReadMemos()
-				this.resetRetentionEmptyBackoff()
-			}
+	// Count a committed insert, including terminal-only deliveries. Retried
+	// claims, lease renewals and finishes of existing runs do not create runs.
+	private recordRunCreated(run: RunLogRowInput) {
+		const userId = this.ctx.id.name
+		if (!this.env.USAGE_EVENTS || !userId || run.surface === 'app_fetch') return
+		this.ctx.waitUntil(
+			recordUsage(this.env, {
+				userId,
+				eventType: 'run_created',
+				entityId: run.id,
+				actorUserId: run.startedBy?.userId,
+				outcome: 'success',
+			}),
+		)
+	}
+
+	private insertRunningRun(run: RunLogRowInput, staleAfter?: string | null) {
+		if (this.runExists(run.id)) {
+			if (staleAfter != null) this.holdRunningUntil(run.id, staleAfter)
+			return
 		}
+		const inserted = this.upsertRun(
+			run,
+			'ignore',
+			run.status === 'running' ? staleAfter : null,
+		)
+		if (!inserted) return
+		this.adjustRunCount(1)
+		this.recordRunCreated(run)
+		this.applyRunDayCountTransition({ previousStatus: null, run })
+		// A new row may need an earlier wake.
+		this.retentionIdleConfirmed = false
+		this.retentionAlarmArmed = false
+		this.invalidateReadMemos()
+		this.resetRetentionEmptyBackoff()
 	}
 
-	private upsertRun(run: RunLogRowInput, mode: 'ignore' | 'replace') {
+	private upsertRun(
+		run: RunLogRowInput,
+		mode: 'ignore' | 'replace',
+		staleAfter: string | null = null,
+	) {
 		const metadataJson = clampMetadataJson(run.metadataJson || '{}')
 		const startedBy = normalizeRunStartedBy(run.startedBy)
 		// New rows start with open triage (NULL). On conflict, preserve soft
@@ -2003,14 +2055,14 @@ class RunLogBase extends DurableObject<Env> {
 		const statement =
 			mode === 'ignore'
 				? `INSERT OR IGNORE INTO runs (
-					id, surface, status, name, package_id, package_kody_id, source_id,
+					live_dashboard, stale_after, id, surface, status, name, package_id, package_kody_id, source_id,
 					published_commit, storage_id, job_id, workflow_id, invocation_id,
 					session_id, idempotency_key, parent_run_id, started_at, finished_at,
 					duration_ms, error_name, error_message, metadata_json, created_at,
 					updated_at, error_triage, triage_note, triaged_at, triaged_by,
 					started_by_user_id, started_by_username, started_by_client, started_by_label,
 					started_by_profile_id, started_by_profile_chain
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
+				) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
 				: `INSERT INTO runs (
 					id, surface, status, name, package_id, package_kody_id, source_id,
 					published_commit, storage_id, job_id, workflow_id, invocation_id,
@@ -2064,39 +2116,42 @@ class RunLogBase extends DurableObject<Env> {
 					started_by_label = COALESCE(excluded.started_by_label, runs.started_by_label),
 					started_by_profile_id = COALESCE(excluded.started_by_profile_id, runs.started_by_profile_id),
 					started_by_profile_chain = COALESCE(excluded.started_by_profile_chain, runs.started_by_profile_chain)`
-		this.sql.exec(
-			statement,
-			run.id,
-			run.surface,
-			run.status,
-			run.name,
-			run.packageId,
-			run.kodyId,
-			run.sourceId,
-			run.publishedCommit,
-			run.storageId,
-			run.jobId,
-			run.workflowId,
-			run.invocationId,
-			run.sessionId,
-			run.idempotencyKey,
-			run.parentRunId,
-			run.startedAt,
-			run.finishedAt,
-			run.durationMs,
-			run.errorName,
-			run.errorMessage,
-			metadataJson,
-			run.createdAt,
-			run.updatedAt,
-			startedBy?.userId ?? null,
-			startedBy?.username ?? null,
-			startedBy?.client ?? null,
-			startedBy?.label ?? null,
-			startedBy?.profileId ?? null,
-			startedBy?.profileChain?.length
-				? JSON.stringify(startedBy.profileChain)
-				: null,
+		return (
+			this.sql.exec(
+				statement,
+				...(mode === 'ignore' ? [staleAfter] : []),
+				run.id,
+				run.surface,
+				run.status,
+				run.name,
+				run.packageId,
+				run.kodyId,
+				run.sourceId,
+				run.publishedCommit,
+				run.storageId,
+				run.jobId,
+				run.workflowId,
+				run.invocationId,
+				run.sessionId,
+				run.idempotencyKey,
+				run.parentRunId,
+				run.startedAt,
+				run.finishedAt,
+				run.durationMs,
+				run.errorName,
+				run.errorMessage,
+				metadataJson,
+				run.createdAt,
+				run.updatedAt,
+				startedBy?.userId ?? null,
+				startedBy?.username ?? null,
+				startedBy?.client ?? null,
+				startedBy?.label ?? null,
+				startedBy?.profileId ?? null,
+				startedBy?.profileChain?.length
+					? JSON.stringify(startedBy.profileChain)
+					: null,
+			).rowsWritten > 0
 		)
 	}
 
@@ -2239,17 +2294,26 @@ class RunLogBase extends DurableObject<Env> {
 
 	/** Hold a still-`running` row until `staleAfter`; a finished row is left alone. */
 	private holdRunningUntil(runId: string, staleAfter: string): boolean {
-		const held = this.sql.exec(
-			`UPDATE runs SET stale_after = ? WHERE id = ? AND status = 'running'`,
-			staleAfter,
-			runId,
-		).rowsWritten
-		if (held > 0) {
-			// The stale due-time moved later; re-arm for it.
+		const held =
+			this.sql.exec(
+				`UPDATE runs SET stale_after = ? WHERE id = ? AND status = 'running' AND stale_after IS NOT ?`,
+				staleAfter,
+				runId,
+				staleAfter,
+			).rowsWritten > 0 ||
+			this.sql
+				.exec(
+					`SELECT 1 FROM runs WHERE id = ? AND status = 'running' AND stale_after = ?`,
+					runId,
+					staleAfter,
+				)
+				.toArray().length > 0
+		if (held) {
+			// Preserve the alarm recheck even on an identical renewal.
 			this.retentionIdleConfirmed = false
 			this.retentionAlarmArmed = false
 		}
-		return held > 0
+		return held
 	}
 
 	private markRunningInterrupted(input: {
@@ -2952,9 +3016,13 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}): Promise<{ ok: true }> {
-		this.insertRunningRun(input.run)
-		if (input.staleAfter) this.holdRunningUntil(input.run.id, input.staleAfter)
-		await this.ensureRetentionAlarm()
+		await withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => {
+				this.insertRunningRun(input.run, input.staleAfter || null)
+				return this.ensureRetentionAlarm()
+			},
+		)
 		return { ok: true }
 	}
 
@@ -3028,6 +3096,15 @@ class RunLogBase extends DurableObject<Env> {
 		staleAfter: string
 		limit: number
 	}): Promise<{ started: boolean; inFlight: number }> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#startWebhookDeliveryAttempt(input),
+		)
+	}
+
+	async #startWebhookDeliveryAttempt(
+		input: Parameters<RunLogBase['startWebhookDeliveryAttempt']>[0],
+	): ReturnType<RunLogBase['startWebhookDeliveryAttempt']> {
 		const inFlight =
 			Number(
 				this.sql
@@ -3064,10 +3141,10 @@ class RunLogBase extends DurableObject<Env> {
 			this.retentionAlarmArmed = false
 			this.invalidateReadMemos()
 			this.resetRetentionEmptyBackoff()
+			this.holdRunningUntil(input.run.id, input.staleAfter)
 		} else {
-			this.insertRunningRun(input.run)
+			this.insertRunningRun(input.run, input.staleAfter)
 		}
-		this.holdRunningUntil(input.run.id, input.staleAfter)
 		await this.updateRunningMetadata({
 			runId: input.run.id,
 			metadataJson: input.run.metadataJson,
@@ -3086,6 +3163,13 @@ class RunLogBase extends DurableObject<Env> {
 		claimed: boolean
 		run: RunRecord
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#claimRun(input),
+		)
+	}
+
+	async #claimRun(input: { run: RunLogRowInput }) {
 		const key = input.run.idempotencyKey?.trim() || null
 		if (key) {
 			const existing = this.findRunByIdempotencyKey({
@@ -3317,12 +3401,13 @@ class RunLogBase extends DurableObject<Env> {
 	}): Promise<{ deleted: boolean }> {
 		const row = this.sql
 			.exec<{
+				live_dashboard: number
 				status: string
 				surface: string
 				started_at: string
 				parent_run_id: string | null
 			}>(
-				`SELECT status, surface, started_at, parent_run_id
+				`SELECT status, surface, started_at, parent_run_id, live_dashboard
 				FROM runs WHERE id = ? LIMIT 1`,
 				input.runId,
 			)
@@ -3333,7 +3418,10 @@ class RunLogBase extends DurableObject<Env> {
 		const surface = isRunSurface(row.surface) ? row.surface : 'execute'
 		const parentRunId =
 			row.parent_run_id == null ? null : String(row.parent_run_id)
-		if (this.countsTowardDashboard({ surface, parentRunId })) {
+		if (
+			!row.live_dashboard &&
+			this.countsTowardDashboard({ surface, parentRunId })
+		) {
 			// Same clamp as applyRunDayCountTransition: abandon must decrement
 			// the floor day when start was clamped up from a pre-migration day.
 			this.adjustRunDayCount({
@@ -3648,6 +3736,15 @@ class RunLogBase extends DurableObject<Env> {
 		onlyIfRunning?: boolean
 		skipIfTerminal?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
+		return withWriteAttribution(
+			{ actorUserId: input.run.startedBy?.userId },
+			() => this.#finishRun(input),
+		)
+	}
+
+	async #finishRun(
+		input: Parameters<RunLogBase['finishRun']>[0],
+	): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
 		if (input.onlyIfRunning && previous?.status !== 'running') {
 			return { ok: true, wrote: false }
@@ -3689,6 +3786,7 @@ class RunLogBase extends DurableObject<Env> {
 				run: run,
 			})
 		})
+		if (!existed) this.recordRunCreated(run)
 		// Any write invalidates idle. Keep `retentionAlarmArmed` so repeated
 		// finishes inside an already-scheduled window stay off alarm storage;
 		// terminal rows only push age deadlines later.
@@ -3761,6 +3859,15 @@ class RunLogBase extends DurableObject<Env> {
 		 */
 		initialLogs?: Array<RunLogEntryInput>
 	}): Promise<PackageInvocationClaimResult> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#claimPackageInvocation(input),
+		)
+	}
+
+	async #claimPackageInvocation(
+		input: Parameters<RunLogBase['claimPackageInvocation']>[0],
+	): ReturnType<RunLogBase['claimPackageInvocation']> {
 		const now = new Date().toISOString()
 		const claimOwner = normalizeClaimOwner(input.invocation.claimOwner)
 		const existing = this.findInvocationLedgerRow(input.invocation)
@@ -3863,13 +3970,22 @@ class RunLogBase extends DurableObject<Env> {
 		/** Current row when the fence failed, so the caller can resolve it. */
 		record: PackageInvocationLedgerRecord | null
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#finishPackageInvocation(input),
+		)
+	}
+
+	async #finishPackageInvocation(
+		input: Parameters<RunLogBase['finishPackageInvocation']>[0],
+	): ReturnType<RunLogBase['finishPackageInvocation']> {
 		const now = new Date().toISOString()
 		// Fence + run/log/derived side effects share one transaction so a SQL
 		// failure cannot leave a terminal run without its ledger/side effects.
 		// Alarm scheduling stays outside.
 		let ledgerUpdated = false
 		let current: PackageInvocationLedgerRecord | null = null
-		this.transactionSyncWithMetaCache(() => {
+		const created = this.transactionSyncWithMetaCache(() => {
 			current = this.getInvocationLedgerRowById(input.invocationId)
 			ledgerUpdated =
 				current != null &&
@@ -3924,8 +4040,11 @@ class RunLogBase extends DurableObject<Env> {
 					previousStatus,
 					run: input.run,
 				})
+				return !existed
 			}
+			return false
 		})
+		if (created && input.run) this.recordRunCreated(input.run)
 		// A terminal ledger row creates future age-prune work even when no run
 		// row was written, so a stale idle conclusion must be cleared.
 		this.retentionIdleConfirmed = false
@@ -3959,6 +4078,15 @@ class RunLogBase extends DurableObject<Env> {
 		claimUpdatedAt: string | null
 		record: PackageInvocationLedgerRecord | null
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#stagePackageInvocationResult(input),
+		)
+	}
+
+	async #stagePackageInvocationResult(
+		input: Parameters<RunLogBase['stagePackageInvocationResult']>[0],
+	): ReturnType<RunLogBase['stagePackageInvocationResult']> {
 		const now = new Date().toISOString()
 		const current = this.getInvocationLedgerRowById(input.invocationId)
 		if (
@@ -3972,7 +4100,7 @@ class RunLogBase extends DurableObject<Env> {
 				record: current,
 			}
 		}
-		this.transactionSyncWithMetaCache(() => {
+		const created = this.transactionSyncWithMetaCache(() => {
 			this.sql.exec(
 				`UPDATE package_invocation_ledger
 				SET response_json = ?, updated_at = ?
@@ -3998,9 +4126,12 @@ class RunLogBase extends DurableObject<Env> {
 					previousStatus,
 					run: input.run,
 				})
+				return !existed
 			}
+			return false
 		})
 		if (input.run) {
+			if (created) this.recordRunCreated(input.run)
 			this.retentionIdleConfirmed = false
 			this.invalidateReadMemos()
 			this.resetRetentionEmptyBackoff()
@@ -4118,6 +4249,15 @@ class RunLogBase extends DurableObject<Env> {
 		/** True when this RPC finished the attempt's run as an error. */
 		runFinished: boolean
 	}> {
+		return withWriteAttribution(
+			{ actorUserId: input.run?.startedBy?.userId },
+			() => this.#releasePackageInvocation(input),
+		)
+	}
+
+	async #releasePackageInvocation(
+		input: Parameters<RunLogBase['releasePackageInvocation']>[0],
+	): ReturnType<RunLogBase['releasePackageInvocation']> {
 		// Same explicit read-then-write fence as finishPackageInvocation: DO
 		// execution is serialized, so this is atomic within the RPC.
 		const current = this.getInvocationLedgerRowById(input.invocationId)
@@ -4155,6 +4295,7 @@ class RunLogBase extends DurableObject<Env> {
 						run: releasedRun,
 					})
 				})
+				if (!existed) this.recordRunCreated(releasedRun)
 				runFinished = true
 				this.retentionIdleConfirmed = false
 				this.invalidateReadMemos()
@@ -5026,7 +5167,7 @@ class RunLogBase extends DurableObject<Env> {
 				// The exported marker belongs to the source owner's aggregate.
 				const runId = String(row['id'])
 				this.sql.exec(
-					`UPDATE runs SET counted_location = NULL, counted_execution = NULL WHERE id = ?`,
+					`UPDATE runs SET counted_location = NULL, counted_execution = NULL, live_dashboard = 0 WHERE id = ?`,
 					runId,
 				)
 				this.syncRunLocationCount(runId)
@@ -5329,12 +5470,21 @@ class RunLogBase extends DurableObject<Env> {
 			countsSince != null && countsSince > sinceDay ? countsSince : sinceDay
 		const buckets = this.sql
 			.exec<WorkspaceRunBucket>(
-				`SELECT day, surface, status, count
-			FROM run_day_counts
-			WHERE day >= ? AND day <= ?
+				`WITH buckets AS (
+				SELECT day, surface, status, count FROM run_day_counts
+				WHERE day BETWEEN ?1 AND ?2 AND count > 0
+				UNION ALL
+				SELECT MAX(substr(started_at, 1, 10), ?3), surface, status, 1
+				FROM runs WHERE status = 'running' AND live_dashboard = 1
+					AND surface != 'export' AND COALESCE(parent_run_id, '') = ''
+			)
+			SELECT day, surface, status, SUM(count) AS count FROM buckets
+			WHERE day BETWEEN ?1 AND ?2
+			GROUP BY day, surface, status
 			ORDER BY day, surface, status`,
 				lowerDay,
 				untilDay,
+				countsSince ?? '',
 			)
 			.toArray()
 			.map((row) => ({

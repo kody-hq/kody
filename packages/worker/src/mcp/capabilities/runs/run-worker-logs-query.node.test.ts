@@ -180,6 +180,7 @@ test('returns only the safe projection of authentic diagnostics for the exact ru
 	const modified = { ...matching, status_code: 200 }
 	fetchMock.mockImplementation(async () =>
 		Response.json({
+			success: true,
 			result: {
 				events: {
 					events: [

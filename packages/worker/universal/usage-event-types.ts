@@ -8,6 +8,7 @@
  */
 
 export const usageEventTypes = [
+	'run_created',
 	'execute',
 	'package_export',
 	'package_static_call',
@@ -24,6 +25,7 @@ export const usageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
@@ -47,11 +49,22 @@ export const observeOnlyUsageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 	'api_call',
 	'git_push',
 	'search_followup_entity_lookup',
 	'capability_proxy_cpu',
-] as const satisfies ReadonlyArray<UsageEventType | 'customer_code_cpu_ms'>
+	'run_created',
+	'durable_object_platform_rows_written',
+] as const satisfies ReadonlyArray<
+	| UsageEventType
+	| 'customer_code_cpu_ms'
+	| 'durable_object_platform_rows_written'
+>
+
+// Customer code writes package storage and app state through StorageRunner.
+// New bookkeeping classes default to platform cost.
+export const customerWriteClass = 'StorageRunner'
 
 /**
  * Only the trusted Loader tail sets these surfaces. Untagged observations
@@ -82,6 +95,7 @@ export const coalescedCountUsageEventTypes = [
 	'durable_object_gb_seconds',
 	'durable_object_rows_read',
 	'durable_object_platform_rows_read',
+	'durable_object_rows_written',
 ] as const satisfies ReadonlyArray<UsageEventType>
 
 export function isCoalescedCountUsageEventType(

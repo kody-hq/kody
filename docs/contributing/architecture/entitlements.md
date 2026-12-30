@@ -24,17 +24,16 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 
 ## Plan model
 
-Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
-resource; no uncapped tier and no env-var backstop.
+Plans: `free`, `standard`, `pro`, `max`. Resolve activity limits from the
+effective entitlement after selecting the plan table.
 
-Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
-carries the limits Pro had, every other plan is floored at Free, and
-[the purchase gate](../../../packages/worker/src/billing/paid-purchases.ts)
-closes checkout, plan changes, transfers, top-ups and new auto-refill charges.
-The billing portal, cancellation, refunds and webhooks serve existing
-subscriptions.
-[Tests](../../../packages/worker/src/billing/paid-purchases.node.test.ts) cover
-the closed gate. Shared test setup opens it for the retained purchase flows.
+Each Free organization shares
+$10 of credit across all members each UTC month. Organizations created at or before launch receive $15
+each month instead. Excess draws down prepaid credits. New subscriptions and
+seat purchases remain closed. Existing subscribers can keep their plan or
+confirm an opt-in conversion to credits. See
+[0113](../decisions/0113-tracked-cost-allowance.md) for the allowance and
+[0110](../decisions/0110-monthly-safety-caps.md) for the absolute caps.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):
@@ -270,11 +269,13 @@ entitlement cache.
 ## Compute rate limits
 
 `execute_unique_workers_per_day`, `outbound_fetches_per_day`, `job_runs_per_day`
-and `automation_invocations_per_day` are UserMeter daily counters. Public Free,
-Standard and Pro also cap execute and outbound per UTC week (Monday to Sunday,
-summed from the daily rows); whichever window hits first blocks. `max` and
-legacy are daily-only. Counters consume only when the context has a `userId`,
-keyed by the billing org (`ownerIdFromCaller`).
+and `automation_invocations_per_day` are UserMeter daily counters. For
+credit-billed Free orgs only outbound fetches have activity ceilings (1,000 per
+minute and 100,000 per UTC day). The other three counters report usage only.
+Guests keep their ceilings. Public Standard and Pro also cap execute and
+outbound per UTC week (Monday to Sunday, summed from the daily rows); whichever
+window hits first blocks. `max` and legacy are daily-only. Counters consume only
+when the context has a `userId`, keyed by the billing org (`ownerIdFromCaller`).
 
 - **Unique execute workers** count what Cloudflare bills: one unit per new
   Dynamic Worker per org per UTC day. The execute tool passes a capped claim
@@ -385,7 +386,11 @@ compute capped at 100% with past-include usage as dollars, and one credits alarm
 only when access is at risk (`universal/usage-presentation.ts`). The `usageGet`
 warning rows are also scoped to stop risk
 (`computeIncludeWarningPutsAccessAtRisk`: empty Pro wallet). `/account/usage`
-and `/account/credits` redirect to the personal org. The hourly lane:
+and `/account/credits` redirect to the personal org. For credit-billed orgs the
+hourly sweep and immediate path skip retired quotas and 80% warnings. Customers
+and admins receive alerts when retained safety limits reach 100%. Only reached
+ceilings generate admin entitlement pressure and events. On subscriptions the
+hourly lane:
 
 - mails 80% and 100% monthly compute include warnings for funded and empty
   wallets. Compute claims are scoped to the UTC month and do not change when the
@@ -521,9 +526,12 @@ plan change. Overrides are data; no code names an org.
   `applyLimitOverrides`. Every path with an entitlement uses
   `resolveEntitlementLimit` / `resolveWeeklyEntitlementLimit`; `resolvePlan*`
   only answers what a plan gives.
-- **Raise only:** enforced value is `max(plan, override)`. Weekly keys do
-  nothing where the plan has no weekly window. The fail-closed Free fallback
-  never carries overrides.
+- **Activity overrides on credit-billed Free orgs** set the effective limit for
+  unique execute workers, job runs, automation invocations and outbound fetches.
+  A stored cap can restrict activity or add a weekly window. Zero blocks it.
+- **Other admin overrides** use `max(plan, override)` and apply weekly keys only
+  where a weekly window exists. The fail-closed Free fallback never carries
+  overrides.
 - **Freshness:** every counted check reads overrides live from D1 in parallel
   with the cached entitlement, so changes bind on the next check.
 - **Caps, never prices:** daily keys do not lift the
@@ -813,9 +821,20 @@ refresh stays an error so the caller or Stripe retries.
 
 ## Monthly safety caps
 
-Every org has a hard stop per UTC month on eleven meters, whatever its plan or
-wallet. The table, the usage mapping and the error text are in
-`packages/worker/universal/monthly-safety-caps.ts`.
+Usage billing has one $2,500 credit ceiling per organization per UTC month.
+UserMeter counts usage covered by the allowance and prepaid credits, internal
+write costs and legacy overage debits together. Legacy debits count at face
+value. One input alone reaches it at 250,000 worker days, 25 billion verified
+CPU milliseconds, 500 billion customer or platform rows read, 500 million
+attributable writes or 125 million runs. The shared usage rates determine the
+equivalent thresholds in `packages/worker/universal/monthly-safety-caps.ts`. The
+sampled rollup meters are diagnostic for these organizations. Guest trials
+retain explicit limits until claim.
+
+Without a UserMeter binding, Free uses `usageMonthlySafetyCapLimits` in
+`packages/worker/universal/monthly-safety-caps.ts`, including 250,000 worker
+days. The table shows the subscription fallback limits. Guest ceilings can lower
+them.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
@@ -834,39 +853,52 @@ wallet. The table, the usage mapping and the error text are in
 Each cap is about ten times the busiest org's use of that meter in December
 2026, projected to a full month and rounded to a clean number no lower than
 eight times. Durable Object duration read zero for every org then, so that meter
-is not populated yet and its cap is a placeholder. The
-`monthly-safety-cap-enforce` feature flag is the off switch: turned off globally
-or for one org, a reached cap is logged as `monthly-safety-cap-would-reject` and
-work continues. A failed flag read also leaves enforcement off. The Worker
-caches usage and flag decisions separately for one minute.
+is not populated yet and its cap is a placeholder. Rollup checks run only when
+the Worker lacks a `USER_METER` binding or a ceiling override applies. Turning
+off `monthly-safety-cap-enforce` globally or for one org logs those stops as
+`monthly-safety-cap-would-reject`. A failed flag read also leaves rollup
+enforcement off. The Worker caches rollup usage and flag decisions separately
+for one minute. UserMeter always enforces the combined $2,500 UTC monthly
+ceiling independently of this flag.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
-  Tracked cost prices worker-compute days, Dynamic Worker CPU, Durable Object
-  duration and rows read at Cloudflare list rates; Durable Object rows written
-  are not tracked per org and are left out.
+- **Write attribution:** Admin Insights reports Durable Object writes. The
+  estimate covers SQL cursor writes including indexes, successful key changes
+  and alarm operations. A bulk reset counts once. Session objects wait for
+  verified ownership. Preview buckets, preview deployments, global objects and
+  implicit runtime writes are excluded. StorageRunner writes use credits. All
+  other attributed writes count only toward the combined cap. The counter
+  bypasses its own observer to avoid recursion.
+- **Runs:** RunLog records one event per new run, including a terminal record
+  with no prior start. Retries and package app HTTP requests add no runs. The
+  rate is $0.02 per thousand runs. UserMeter accrues before analytics sampling.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and
-  realtime compute check. At 100% of any meter it throws `MonthlySafetyCapError`
-  with `code: 'monthly_safety_cap_reached'`, the meter, current usage, cap,
-  month and `resetAt`. Open API maps it to HTTP `429` with that code; MCP
-  carries the same details as entitlement metadata.
+  realtime compute check. At the applicable limit it throws
+  `MonthlySafetyCapError` with `code: 'monthly_safety_cap_reached'`, the meter,
+  current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
+  that code; MCP carries the same details as entitlement metadata.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,
   [the gate](../../../packages/worker/src/entitlements/monthly-safety-caps.ts)
-  rechecks active overrides before enforcing a stop.
+  uses live overrides before enforcing a stop or allowing work at or above a
+  default cap. It reuses overrides already read for the request.
 - **Crossings:** after each hourly rollup the `usage_aggregation` lane records
   the first time an org passes 25, 50, 75 or 100 percent of a meter in D1
   `monthly_safety_cap_crossings`, unique per
-  `(org_id, meter, threshold, month)`.
+  `(org_id, meter, threshold, month)`. On the first UTC day, a second sweep
+  covers late rollups for the previous month. The first edit or removal of each
+  existing cap saves its month-end value, ceiling flag and expiry in
+  `monthly_safety_cap_snapshots` in the same D1 batch. The sweep uses these rows
+  for changed keys and includes orgs with a lower ceiling at month-end.
 - **Admin primitives:** `adminMonthlySafetyCapUtilization` (one org, every
   meter), `adminMonthlySafetyCapHeavyOrgs` (top orgs by percent of cap or
-  tracked cost), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`,
-  filter by month and lowest threshold) and
-  `adminMonthlySafetyCapCrossingsAcknowledge`. Core sends no alerts; a package
-  reads these and delivers them.
+  usage), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`, filter by
+  month and lowest threshold) and `adminMonthlySafetyCapCrossingsAcknowledge`.
+  Core sends no alerts; a package reads these and delivers them.
 - **Telemetry:** log lines `monthly-safety-cap-check` (each sweep),
   `monthly-safety-cap-threshold-crossed` (each new crossing) and
   `monthly-safety-cap-rejected` (each hard stop, with the gate surface).

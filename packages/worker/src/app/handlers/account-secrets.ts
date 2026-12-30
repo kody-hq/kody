@@ -2,6 +2,11 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { parseTemporaryExpiresAt } from '#worker/credentials/temporary-grants.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	needsServerExchange,
+	type PlatformTokenOptions,
+} from '#worker/integrations/platform-token-options.ts'
+import { routeRefusal } from '#worker/integrations/platform-api-route.ts'
+import {
 	isPlatformScopeSelection,
 	scopeGrantRefusal,
 } from '#worker/integrations/platform-scope-check.ts'
@@ -461,17 +466,26 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 			)
 		try {
 			assertScopesAllowedForPlatformApp(platformApp, scopes)
-		} catch {
+		} catch (error) {
 			return operationResult(
 				{
 					ok: false,
-					error: 'Requested scopes are not allowed for this integration.',
+					error:
+						error instanceof McpCallerError
+							? error.message
+							: 'Requested scopes are not allowed for this integration.',
 				},
 				400,
 			)
 		}
-		const exact = platformApp.tokenOptions?.requireExactScopes
-		if (exact && (!platformCode || !isPlatformScopeSelection(scopes))) {
+		if (!platformCode) {
+			const rejection = separatePlatformExchangeError(platformApp)
+			if (rejection) return rejection
+		}
+		if (
+			platformApp.tokenOptions?.requireExactScopes &&
+			!isPlatformScopeSelection(scopes)
+		) {
 			return operationResult(
 				{
 					ok: false,
@@ -481,15 +495,14 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 				400,
 			)
 		}
-		if (!platformCode && platformApp.visibility === 'draft')
-			return restartPlatformSignIn()
 		connectTarget = await requireWebsiteConnectionAccess({
 			env: input.env,
 			user: input.user,
 			name: connectionName,
 		})
 		if (
-			(platformApp.visibility === 'draft' || exact) &&
+			(platformApp.visibility === 'draft' ||
+				needsServerExchange(platformApp.tokenOptions)) &&
 			connectTarget &&
 			connectTarget.platformAppSlug !== platformApp.slug
 		)
@@ -1040,17 +1053,8 @@ async function handlePlatformOAuthExchange(input: {
 			400,
 		)
 	}
-	// Older browser tabs may finish a published connection. A draft must
-	// exchange and save through one server-selected registration.
-	if (platformApp.tokenOptions?.requireExactScopes)
-		return operationResult(
-			{
-				ok: false,
-				error: 'Restart sign-in to verify the permissions for this connection.',
-			},
-			400,
-		)
-	if (platformApp.visibility === 'draft') return restartPlatformSignIn()
+	const rejection = separatePlatformExchangeError(platformApp)
+	if (rejection) return rejection
 	await requireWebsiteConnectionAccess({
 		env: input.env,
 		user: input.user,
@@ -1064,7 +1068,21 @@ async function handlePlatformOAuthExchange(input: {
 	})
 }
 
-function restartPlatformSignIn() {
+// Older tabs exchange and save separately. Only the combined callback has
+// the selected permissions and the provider response in the same request.
+function separatePlatformExchangeError(app: PlatformOauthApp) {
+	if (
+		needsServerExchange(app.tokenOptions) ||
+		app.tokenOptions?.requireScopeSelection
+	)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Reload Kody and restart sign-in to save this connection.',
+			},
+			400,
+		)
+	if (app.visibility !== 'draft') return null
 	return operationResult(
 		{
 			ok: false,
@@ -1133,8 +1151,7 @@ async function exchangeSelectedPlatformCode(input: {
 		params,
 		flow: platformApp.flow === 'confidential' ? 'confidential' : 'pkce',
 		clientSecret,
-		jsonBody: platformApp.tokenOptions?.jsonBody,
-		requireTopLevelGrant: platformApp.tokenOptions?.requireExactScopes,
+		tokenOptions: platformApp.tokenOptions,
 		style: resolveTokenExchangeStyle({
 			tokenUrl: platformApp.tokenUrl,
 			tokenExchangeStyle: platformApp.tokenExchangeStyle,
@@ -1148,8 +1165,7 @@ async function exchangeOAuthToken(input: {
 	flow: 'pkce' | 'confidential'
 	clientSecret: string | null
 	style: TokenExchangeStyle
-	jsonBody?: boolean
-	requireTopLevelGrant?: boolean
+	tokenOptions?: PlatformTokenOptions | null
 }) {
 	let exchangeRequest: { headers: Record<string, string>; body: string }
 	try {
@@ -1158,7 +1174,7 @@ async function exchangeOAuthToken(input: {
 			flow: input.flow,
 			clientSecret: input.clientSecret,
 			style: input.style,
-			jsonBody: input.jsonBody,
+			jsonBody: input.tokenOptions?.jsonBody,
 		})
 	} catch (error) {
 		return operationResult(
@@ -1212,12 +1228,13 @@ async function exchangeOAuthToken(input: {
 			oauthTokenExchangeFailureHttpStatus(),
 		)
 	}
-	const payloadRecord = parseOAuthTokenPayload(
-		await response.text(),
-		input.requireTopLevelGrant,
-	)
-	if (response.ok && input.requireTopLevelGrant && !payloadRecord) {
-		return operationResult({ ok: false, error: scopeGrantRefusal }, 400)
+	const verify = needsServerExchange(input.tokenOptions)
+	const payloadRecord = parseOAuthTokenPayload(await response.text(), verify)
+	if (response.ok && verify && !payloadRecord) {
+		const error = input.tokenOptions?.apiRoute
+			? routeRefusal
+			: scopeGrantRefusal
+		return operationResult({ ok: false, error }, 400)
 	}
 	if (
 		!response.ok ||
@@ -1251,10 +1268,10 @@ async function exchangeOAuthToken(input: {
 	return operationResult(
 		z
 			.record(z.string(), z.json())
-			// For an exact grant the access token and scope must come from
+			// The verified access token, host and scope must come from
 			// the same top-level response. Nested grants can differ.
 			.parse(
-				input.requireTopLevelGrant
+				verify
 					? payloadRecord
 					: normalizeOAuthTokenExchangePayload(payloadRecord),
 			),

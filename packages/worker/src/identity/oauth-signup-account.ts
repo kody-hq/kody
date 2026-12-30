@@ -13,7 +13,6 @@ import {
 import { resolvePlanWrite } from '#universal/plans.ts'
 import { resolveReferralCodeForSignup } from '#universal/referral-cookie.ts'
 import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
-import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import {
@@ -202,7 +201,6 @@ export async function createOauthSignupAccount(input: {
 			username,
 			createdAt,
 			plan: resolvePlanWrite(null),
-			signupWelcomeCreditsPending: 1,
 		})
 	} catch (error) {
 		if (newUser) {
@@ -329,11 +327,6 @@ export async function createOauthSignupAccount(input: {
 		attribution,
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
-	await maybeGrantSignupWelcomeCredits({
-		env,
-		db: env.APP_DB,
-		userId: signupPersonalOrgId,
-	})
 	try {
 		await attributeReferralAtSignup({
 			db: env.APP_DB,

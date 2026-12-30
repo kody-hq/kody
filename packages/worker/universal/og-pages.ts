@@ -3,8 +3,8 @@ import {
 	forAudienceHref,
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
-import { freePricingCopyReleased } from './free-plan.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
+import { monthlyFreeAllowance } from '#universal/public-pricing-copy.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
 const homeOgImageSubtitle =
@@ -208,23 +208,13 @@ export const publicOgPages = {
 			'Fork the Kody app starter with TanStack Router, Query and Form, then publish it as a hosted package app.',
 		path: '/with/tanstack',
 	},
-	pricing: freePricingCopyReleased
-		? {
-				imageTitle: 'Kody is free',
-				imageSubtitle: 'One Free plan. The whole factory, no seats to buy.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Kody is free: one plan with the whole factory, unlimited organizations and members, and monthly safety caps.',
-				path: '/pricing',
-			}
-		: {
-				imageTitle: 'Simple Kody pricing',
-				imageSubtitle: 'Every plan is the whole factory. You pay for volume.',
-				ogTitle: 'Pricing | Kody',
-				ogDescription:
-					'Every plan is the whole factory. You pay for volume. Paid plans raise the caps.',
-				path: '/pricing',
-			},
+	pricing: {
+		imageTitle: `Free up to ${monthlyFreeAllowance} a month`,
+		imageSubtitle: 'Unlimited organizations and members. No seat fees.',
+		ogTitle: 'Pricing | Kody',
+		ogDescription: `Free up to ${monthlyFreeAllowance} a month. Then pay with prepaid credits. No seat fees.`,
+		path: '/pricing',
+	},
 	faq: {
 		imageTitle: 'FAQ',
 		imageSubtitle:
@@ -267,6 +257,14 @@ export const publicOgPages = {
 		ogDescription:
 			"Kody is Your agents' cloud for individuals and teams. Built by Kent C. Dodds at kody.codes.",
 		path: '/about',
+	},
+	partners: {
+		imageTitle: 'Become a Kody Partner',
+		imageSubtitle: 'Lead AI Transformation for your clients.',
+		ogTitle: 'Become a Kody Partner',
+		ogDescription:
+			'Lead AI Transformation for your clients. Start solo or grow your agency by helping businesses replace disconnected tools with software built around their work.',
+		path: '/partners',
 	},
 	newsletter: {
 		imageTitle: "What's New in Kody",

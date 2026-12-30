@@ -14,8 +14,68 @@ vi.mock('cloudflare:workers', () => ({
 import {
 	recordDurableObjectPlatformRowsRead,
 	recordDurableObjectRowsRead,
+	recordDurableObjectRowsWritten,
 } from './durable-object-rows.ts'
 import { flushDurableObjectUsageWrites } from './durable-object-usage.ts'
+
+test('writes coalesce by actor and class, ignoring missing and invalid counts', async () => {
+	const env = { USAGE_EVENTS: { writeDataPoint() {} } }
+	const input = {
+		env,
+		userId: 'org',
+		doClass: 'StorageRunner',
+		actorUserId: 'one',
+	}
+	for (const rowsWritten of [0, -1, NaN, 2, 3]) {
+		recordDurableObjectRowsWritten({ ...input, rowsWritten })
+	}
+	recordDurableObjectRowsWritten({
+		...input,
+		rowsWritten: 4,
+		actorUserId: 'two',
+	})
+	recordDurableObjectRowsWritten({ ...input, rowsWritten: 20, env: {} })
+	await flushDurableObjectUsageWrites()
+	expect(recordUsage).toHaveBeenCalledTimes(2)
+	for (const [actorUserId, eventCount] of [
+		['one', 5],
+		['two', 4],
+	]) {
+		expect(recordUsage).toHaveBeenCalledWith(
+			env,
+			expect.objectContaining({
+				userId: 'org',
+				actorUserId,
+				eventCount,
+				entityId: 'StorageRunner',
+				eventType: 'durable_object_rows_written',
+			}),
+		)
+	}
+})
+
+test('objects for the same org flush only their own storage writes', async () => {
+	const first = {} as DurableObjectState
+	const second = {} as DurableObjectState
+	const input = {
+		env: { USAGE_EVENTS: { writeDataPoint() {} } },
+		userId: 'org',
+		doClass: 'StorageRunner',
+	}
+	recordDurableObjectRowsWritten({ ...input, ctx: first, rowsWritten: 2 })
+	recordDurableObjectRowsWritten({ ...input, ctx: second, rowsWritten: 3 })
+	await flushDurableObjectUsageWrites(second)
+	expect(recordUsage).toHaveBeenCalledTimes(1)
+	expect(recordUsage).toHaveBeenLastCalledWith(
+		input.env,
+		expect.objectContaining({ eventCount: 3 }),
+	)
+	await flushDurableObjectUsageWrites(first)
+	expect(recordUsage).toHaveBeenLastCalledWith(
+		input.env,
+		expect.objectContaining({ eventCount: 2 }),
+	)
+})
 
 test('without Analytics Engine each read records directly with the truncated count', () => {
 	recordDurableObjectRowsRead({

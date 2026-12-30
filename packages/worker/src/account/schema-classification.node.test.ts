@@ -25,6 +25,8 @@ const appTablesWithSeparateLifecycles = [
 	// Release history cascades on package deletion and clears on transfer.
 	'package_app_asset_releases',
 	'package_app_capability_allowances',
+	// Hard deletion of the package or unpublished fork source clears prompts.
+	'package_app_guide',
 	'package_preview_revisions',
 	'package_preview_runs',
 	'package_preview_shares',
@@ -38,6 +40,8 @@ const appTablesWithSeparateLifecycles = [
 	'guest_claim_codes',
 	'marketing_consent_outbox',
 	'newsletter_signups',
+	// Public partner applications belong to applicants, including people without accounts.
+	'partner_applications',
 	'oauth_authorization_code_claims',
 	'package_app_oauth_codes',
 	'package_app_oauth_grants',
@@ -92,6 +96,8 @@ const appTablesWithSeparateLifecycles = [
 	'system_email_graph_authority',
 	'system_email_send_keys',
 	'system_email_sends',
+	// Global launch timestamp, independent of accounts and transfers.
+	'tracked_usage_start',
 ]
 
 test('every migrated APP_DB table has an explicit data lifecycle classification', () => {

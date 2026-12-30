@@ -1,6 +1,8 @@
 import { queueDurableObjectRowsRead } from './durable-object-usage.ts'
 import type { UsageEnv } from './record-usage.ts'
 
+export { queueDurableObjectRowsWritten as recordDurableObjectRowsWritten } from './durable-object-usage.ts'
+
 const durableObjectRowsReadEventType = 'durable_object_rows_read'
 const durableObjectPlatformRowsReadEventType =
 	'durable_object_platform_rows_read'
@@ -34,8 +36,8 @@ export function recordDurableObjectRowsRead(input: {
 
 /**
  * Record rows read by a Kody-owned per-user Durable Object (RunLog run
- * history). Observe-only cost visibility: never part of the include or
- * overage math, because the query shapes are Kody's, not the customer's.
+ * history). Included in tracked cost. Subscription includes still
+ * count only customer-controlled queries.
  * Only recorded with Analytics Engine bound: the local D1 fallback would add
  * one rollup upsert per RunLog statement.
  */
