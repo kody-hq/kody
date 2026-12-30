@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,6 +16,21 @@ if (process.platform === 'darwin') {
 			'Caches',
 			'ms-playwright',
 		)
+	}
+	// Share the pinned workerd download. macOS checks each new copy the first
+	// time it runs, and many copies at once can pass the 30s start limit.
+	const workerdCache = join(homedir(), 'Library', 'Caches', 'kody', 'workerd')
+	const isolatedCache = join(isolatedConfigDir, 'Library', 'Caches', 'kody')
+	try {
+		mkdirSync(workerdCache, { recursive: true })
+		mkdirSync(isolatedCache, { recursive: true })
+		symlinkSync(workerdCache, join(isolatedCache, 'workerd'))
+	} catch (error) {
+		console.warn('cli_test_share_workerd_cache_failed', {
+			dir: workerdCache,
+			impact: 'each test process downloads its own workerd',
+			error,
+		})
 	}
 	process.env.HOME = isolatedConfigDir
 }
