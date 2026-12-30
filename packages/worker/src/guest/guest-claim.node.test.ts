@@ -67,8 +67,14 @@ async function setup(now = start) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
+	const auditSqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	const env = {
 		APP_DB: db,
+		AUDIT_DB: createD1FromSqlite(auditSqlite),
 		APP_BASE_URL: 'https://kody.test',
 		COOKIE_SECRET: 'guest-claim-test-secret-for-session-cookies',
 		SECRET_STORE_KEY: 'guest-test-secret-store-key-32-characters-ok',

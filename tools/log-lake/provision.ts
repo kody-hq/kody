@@ -40,6 +40,7 @@ export function logLakeNames(environment: LogLakeEnvironment) {
 
 export async function provisionLogLake(input: {
 	environment: LogLakeEnvironment
+	accountId: string
 	api: LogLakeApi
 	apply: boolean
 	catalogToken: string | undefined
@@ -55,11 +56,11 @@ export async function provisionLogLake(input: {
 		if (status >= 300) throw new Error(`Creating ${label} failed: ${status}`)
 		return result as Partial<Named> | null
 	}
-	async function exists(path: string) {
-		const { status } = await api('GET', path)
-		if (status === 404) return false
+	async function read(path: string) {
+		const { status, result } = await api('GET', path)
+		if (status === 404) return null
 		if (status >= 300) throw new Error(`Reading ${path} failed: ${status}`)
-		return true
+		return (result ?? {}) as { status?: string }
 	}
 	async function named(type: 'streams' | 'sinks' | 'pipelines') {
 		const { status, result } = await api(
@@ -83,12 +84,14 @@ export async function provisionLogLake(input: {
 		throw new Error('Set LOG_LAKE_CATALOG_TOKEN before creating a sink.')
 	}
 
-	if (!(await exists(`/r2/buckets/${names.bucket}`))) {
+	if (!(await read(`/r2/buckets/${names.bucket}`))) {
 		await create(`bucket ${names.bucket}`, '/r2/buckets', {
 			name: names.bucket,
 		})
 	}
-	if (!(await exists(`/r2-catalog/${names.bucket}`))) {
+	// A disabled catalog still answers, but accepts no writes.
+	const catalog = await read(`/r2-catalog/${names.bucket}`)
+	if (catalog?.status !== 'active') {
 		await create(
 			`catalog for ${names.bucket}`,
 			`/r2-catalog/${names.bucket}/enable`,
@@ -118,6 +121,7 @@ export async function provisionLogLake(input: {
 				type: 'r2_data_catalog',
 				format: { type: 'parquet', compression: 'zstd' },
 				config: {
+					account_id: input.accountId,
 					bucket: names.bucket,
 					namespace: 'logs',
 					table_name: kind,
@@ -172,12 +176,11 @@ async function main(argv: Array<string>) {
 	if (!argv.includes('--env') || !environments.includes(environment ?? '')) {
 		throw new Error('Pass --env production or --env preview.')
 	}
+	const accountId = requiredEnv('CLOUDFLARE_ACCOUNT_ID')
 	const { streamId } = await provisionLogLake({
 		environment: environment as LogLakeEnvironment,
-		api: cloudflareApi(
-			requiredEnv('CLOUDFLARE_ACCOUNT_ID'),
-			requiredEnv('CLOUDFLARE_API_TOKEN'),
-		),
+		accountId,
+		api: cloudflareApi(accountId, requiredEnv('CLOUDFLARE_API_TOKEN')),
 		apply: argv.includes('--apply'),
 		catalogToken: process.env.LOG_LAKE_CATALOG_TOKEN?.trim() || undefined,
 		log: (line) => console.log(line),

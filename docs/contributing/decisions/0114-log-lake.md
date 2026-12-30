@@ -23,7 +23,8 @@ Iceberg tables in R2, and Basin SQL reads them.
   the schema without telling the sender, so Kody checks first.
 - **People and orgs appear only as random ids.** Basin SQL cannot change or
   delete rows. `log_subject_links` in `AUDIT_DB` maps each id, and account
-  deletion removes the person's link. Usernames and IP hashes are not sent.
+  deletion replaces the person's link with a hashed marker, so a late event
+  cannot add another. Usernames and IP hashes are not sent.
 - **Readers count distinct `event_id`s.** A retry can store a record twice.
 - **Changes people make stay in D1.** They commit with the change through the
   outbox, and product features read them.

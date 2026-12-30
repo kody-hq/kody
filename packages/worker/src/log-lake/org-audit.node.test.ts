@@ -53,7 +53,7 @@ function setup(mode?: string, send?: () => Promise<void>) {
 			(
 				await db
 					.prepare(`SELECT * FROM log_subject_links`)
-					.all<{ subject_id: string; log_id: string }>()
+					.all<{ subject_id: string; log_id: string | null }>()
 			).results,
 	}
 }
@@ -167,9 +167,19 @@ test('deleting an account removes the link, and a late event cannot restore it',
 		env: { APP_DB: appDb, AUDIT_DB: db } as Env,
 		userId: person,
 	})
-	expect(await links()).toEqual([])
+	const marker = [
+		{
+			subject_id: expect.stringMatching(/^deleted:[0-9a-f]{64}$/),
+			log_id: null,
+		},
+	]
+	expect(await links()).toMatchObject(marker)
+	// A late event in another isolate, which has nothing cached.
+	resetIsolateState()
 	await log()
-	expect(sent[1]!.actor_log_id).not.toBe(sent[0]!.actor_log_id)
+	expect(await links()).toMatchObject(marker)
+	expect(sent[1]!.actor_log_id).toBe('log_deleted')
+	expect(JSON.stringify(sent[1])).not.toContain(person)
 })
 
 test('record checks match the stream schema', () => {
