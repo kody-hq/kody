@@ -9,6 +9,7 @@ import {
 	toAdminDynamicWorkerCost,
 } from '#universal/dynamic-worker-cost.ts'
 import {
+	usesActivityCredits,
 	parseEntitlementLadder,
 	parseStoredPlanName,
 	resolveEffectivePlan,
@@ -45,10 +46,7 @@ import type {
 	AdminUsageMetric,
 } from '#universal/loader-data.ts'
 
-import {
-	joinOrgsOnPersonalOrgIdSql,
-	personalOrgIdSql,
-} from '#worker/orgs/personal-org-sql.ts'
+import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const adminFleetTopConsumersLimit = 10
 
@@ -105,10 +103,17 @@ type RuntimeDurationRow = {
 
 type ActiveUserRow = UserEntitlementRow & {
 	stable_user_id: OwnerId
-	/** Personal org id (owner key for usage / wallets / meters). */
+	is_team: number
+	/** Billed org id for usage, wallets and meters. */
 	org_id: OwnerId
 	username: string
 	event_count: number
+}
+
+// Conversion retains the original personal org id on the team. Its
+// founder's stable user id may be identical while billing a new personal org.
+function fleetAlertId(user: ActiveUserRow) {
+	return user.is_team ? `org:${user.org_id}` : user.stable_user_id
 }
 
 export type FleetEntitlementPressureIssue =
@@ -138,6 +143,7 @@ export type FleetEntitlementPressureIssue =
 	  }
 
 export type FleetEntitlementCrossingSnapshot = {
+	creditBilled: boolean
 	stableUserId: string
 	username: string
 	plan: PlanName
@@ -153,6 +159,13 @@ export type FleetEntitlementCrossingSnapshot = {
 	}>
 	runtimeDurationMs: number
 	uniqueWorkerDays: number
+}
+
+function isPressure(
+	item: FleetEntitlementCrossingSnapshot['entitlements'][number],
+	creditBilled: boolean,
+) {
+	return creditBilled ? (item.percentOfLimit ?? 0) >= 1 : item.overEightyPercent
 }
 
 export async function loadFleetUsageInsights(input: {
@@ -225,6 +238,7 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 				row: user,
 				now: input.now,
 			})
+			if (user.is_team && !usesActivityCredits(effective)) return
 			const { plan, ladder } = effective
 			const consumption = await readAdminEntitlementConsumption({
 				env: input.env,
@@ -234,7 +248,8 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 				inboundReceive: inboundReceiveAgainstBasePlan(user, effective),
 			})
 			snapshots.push({
-				stableUserId: user.stable_user_id,
+				creditBilled: usesActivityCredits(effective),
+				stableUserId: fleetAlertId(user),
 				username: user.username,
 				plan,
 				ladder,
@@ -247,8 +262,13 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 					percentOfLimit: item.percentOfLimit,
 					overEightyPercent: item.overEightyPercent,
 				})),
-				runtimeDurationMs: durationByUser.get(user.org_id) ?? 0,
-				uniqueWorkerDays: uniqueWorkerDaysByUser.get(user.org_id) ?? 0,
+				// Only extend the team sweep to entitlement crossings.
+				runtimeDurationMs: user.is_team
+					? 0
+					: (durationByUser.get(user.org_id) ?? 0),
+				uniqueWorkerDays: user.is_team
+					? 0
+					: (uniqueWorkerDaysByUser.get(user.org_id) ?? 0),
 			})
 		},
 	)
@@ -270,7 +290,11 @@ export async function detectFleetUsagePressure(input: {
 	const issues: Array<FleetEntitlementPressureIssue> = []
 	for (const snapshot of snapshots) {
 		for (const item of snapshot.entitlements) {
-			if (!item.overEightyPercent || item.percentOfLimit == null) continue
+			if (
+				!isPressure(item, snapshot.creditBilled) ||
+				item.percentOfLimit == null
+			)
+				continue
 			issues.push({
 				kind: 'entitlement',
 				stableUserId: snapshot.stableUserId,
@@ -534,6 +558,7 @@ async function buildEntitlementPressurePanel(input: {
 				row: user,
 				now: input.now,
 			})
+			if (user.is_team && !usesActivityCredits(entitlement)) return
 			const plan = toAdminPlanName(entitlement.plan)
 			const consumption = await readAdminEntitlementConsumption({
 				env: input.env,
@@ -543,7 +568,11 @@ async function buildEntitlementPressurePanel(input: {
 				inboundReceive: inboundReceiveAgainstBasePlan(user, entitlement),
 			})
 			const pressuredResources = consumption
-				.filter((item) => item.overEightyPercent && item.percentOfLimit != null)
+				.filter(
+					(item) =>
+						isPressure(item, usesActivityCredits(entitlement)) &&
+						item.percentOfLimit != null,
+				)
 				.map((item) => ({
 					resource: item.resource,
 					label: item.label,
@@ -553,7 +582,7 @@ async function buildEntitlementPressurePanel(input: {
 				}))
 			if (pressuredResources.length === 0) return
 			pressured.push({
-				stableUserId: user.stable_user_id,
+				stableUserId: fleetAlertId(user),
 				username: user.username,
 				plan,
 				pressuredResources,
@@ -575,14 +604,17 @@ async function listActiveUsersForEntitlementSweep(
 	const entitlementColumns = userEntitlementColumnsSql('o')
 	const rows = await db
 		.prepare(
-			`SELECT u.stable_user_id, o.id AS org_id, u.username, ${entitlementColumns}, SUM(r.event_count) AS event_count
+			`SELECT COALESCE(u.stable_user_id, o.id) AS stable_user_id, o.id AS org_id,
+			        COALESCE(u.username, o.slug) AS username, u.id IS NULL AS is_team,
+			        ${entitlementColumns}, SUM(r.event_count) AS event_count
 			 FROM usage_rollups r
-			 INNER JOIN users u ON ${personalOrgIdSql} = r.user_id
-			 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
+			 INNER JOIN orgs o ON o.id = r.user_id${andLiveDeletedAtSql('o')}
+			 LEFT JOIN users u ON ${personalOrgIdSql} = o.id
 			 WHERE r.month = ?
+				AND (u.id IS NOT NULL OR (o.plan = 'free' AND o.stripe_plan IS NULL))
 				AND r.metric NOT IN (${observeOnlyMetricPlaceholders})
 				AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-			 GROUP BY u.stable_user_id, o.id, u.username, ${entitlementColumns}
+			 GROUP BY o.id
 			 ORDER BY event_count DESC
 			 LIMIT ?`,
 		)

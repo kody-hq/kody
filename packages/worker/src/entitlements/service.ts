@@ -7,6 +7,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { resolvePastIncludeStop } from '#universal/compute-overage.ts'
 import {
+	usesActivityCredits,
 	isCreditsUnlockedResource,
 	isDailyEntitlementResource,
 	isLimitOverrideResource,
@@ -295,7 +296,14 @@ export async function resolveUserEntitlementFromRow(
 		readPaidSeats(input.db, input.stableUserId),
 		readActiveOrgLimitOverrides(input.db, input.stableUserId, input.now),
 	])
-	return { ...billing, seats, limitOverrides }
+	return {
+		...billing,
+		seats,
+		limitOverrides,
+		...(billing.plan === 'free' && input.row.stripe_plan === null
+			? { usageOrg: true }
+			: {}),
+	}
 }
 
 /**
@@ -528,6 +536,9 @@ export async function getUserEntitlement(
 		...billing,
 		seats: Math.max(1, row.seats),
 		limitOverrides: parseOwnerOverrides(row.overrides_json),
+		...(billing.plan === 'free' && row.stripe_plan === null
+			? { usageOrg: true }
+			: {}),
 	}
 }
 
@@ -1915,6 +1926,8 @@ export async function assertWithinEntitlement(
 }
 
 export type ConsumeDailyEntitlementInput = {
+	/** Fetch gateway admission shares this call's live plan and override read. */
+	checkFetchBurst?: (limits: PlanLimits) => Promise<void>
 	db: D1Database
 	/** Must expose `USER_METER` (sole daily counter authority). */
 	env: UserMeterEnv
@@ -1942,6 +1955,15 @@ export async function consumeDailyEntitlement(
 		)
 	}
 	const window = await resolveDailyEntitlementWindow({ ...input, resource })
+	if (
+		resource === 'outbound_fetches_per_day' &&
+		input.checkFetchBurst &&
+		usesActivityCredits(window.entitlement)
+	) {
+		await input.checkFetchBurst(
+			resolveEntitlementLimits(window.entitlement, window.now),
+		)
+	}
 	const consumeInput = {
 		resource,
 		day: window.day,

@@ -41,7 +41,7 @@ const limitNumberSchema = z
 	.number()
 	.nullable()
 	.describe(
-		`Null when the plan has no such window (weekly on max / legacy). ${unlimitedLimit} means unlimited.`,
+		`Null for a usage-only counter or absent weekly window. ${unlimitedLimit} means unlimited.`,
 	)
 
 export const adminOrgLimitsSchema = z.object({
@@ -61,7 +61,7 @@ export const adminOrgLimitsSchema = z.object({
 				'Plan limit for this org (seat pool and credits ceiling included).',
 			),
 			effectiveLimit: limitNumberSchema.describe(
-				'Enforced limit: the larger of the plan limit and an active override.',
+				'Effective limit after active overrides, or null for usage only.',
 			),
 			override: z
 				.object({

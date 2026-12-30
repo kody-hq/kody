@@ -112,7 +112,9 @@ export function walletGuardActorUserId(
 }
 
 type WalletGuardInput = {
-	env: Env
+	/** Daily entitlement admission has already read the live overrides. */
+	resolvedLimits?: PlanLimits
+	env: Pick<Env, 'APP_DB' | 'USER_METER'>
 	ownerId: OwnerId
 	email: string | null | undefined
 	/** From {@link walletGuardActorUserId}; null for automation. */
@@ -154,6 +156,7 @@ export async function prepareWalletGuard(
 	let checks: Array<GuardCheck>
 	try {
 		const limits =
+			input.resolvedLimits ??
 			liveLimits ??
 			(await resolveLiveOverriddenLimits({
 				db: input.env.APP_DB,

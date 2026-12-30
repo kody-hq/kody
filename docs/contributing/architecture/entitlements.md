@@ -24,8 +24,8 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 
 ## Plan model
 
-Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
-resource; no uncapped tier and no env-var backstop.
+Plans: `free`, `standard`, `pro`, `max`. Resolve activity limits from the
+effective entitlement after selecting the plan table.
 
 Each Free organization shares
 $10 of credit across all members each UTC month. Organizations created at or before launch receive $15
@@ -269,11 +269,13 @@ entitlement cache.
 ## Compute rate limits
 
 `execute_unique_workers_per_day`, `outbound_fetches_per_day`, `job_runs_per_day`
-and `automation_invocations_per_day` are UserMeter daily counters. Public Free,
-Standard and Pro also cap execute and outbound per UTC week (Monday to Sunday,
-summed from the daily rows); whichever window hits first blocks. `max` and
-legacy are daily-only. Counters consume only when the context has a `userId`,
-keyed by the billing org (`ownerIdFromCaller`).
+and `automation_invocations_per_day` are UserMeter daily counters. For
+credit-billed Free orgs only outbound fetches have activity ceilings (1,000 per
+minute and 100,000 per UTC day). The other three counters report usage only.
+Guests keep their ceilings. Public Standard and Pro also cap execute and
+outbound per UTC week (Monday to Sunday, summed from the daily rows); whichever
+window hits first blocks. `max` and legacy are daily-only. Counters consume only
+when the context has a `userId`, keyed by the billing org (`ownerIdFromCaller`).
 
 - **Unique execute workers** count what Cloudflare bills: one unit per new
   Dynamic Worker per org per UTC day. The execute tool passes a capped claim
@@ -384,7 +386,11 @@ compute capped at 100% with past-include usage as dollars, and one credits alarm
 only when access is at risk (`universal/usage-presentation.ts`). The `usageGet`
 warning rows are also scoped to stop risk
 (`computeIncludeWarningPutsAccessAtRisk`: empty Pro wallet). `/account/usage`
-and `/account/credits` redirect to the personal org. The hourly lane:
+and `/account/credits` redirect to the personal org. For credit-billed orgs the
+hourly sweep and immediate path skip retired quotas and 80% warnings. Customers
+and admins receive alerts when retained safety limits reach 100%. Only reached
+ceilings generate admin entitlement pressure and events. On subscriptions the
+hourly lane:
 
 - mails 80% and 100% monthly compute include warnings for funded and empty
   wallets. Compute claims are scoped to the UTC month and do not change when the
@@ -520,9 +526,12 @@ plan change. Overrides are data; no code names an org.
   `applyLimitOverrides`. Every path with an entitlement uses
   `resolveEntitlementLimit` / `resolveWeeklyEntitlementLimit`; `resolvePlan*`
   only answers what a plan gives.
-- **Raise only:** enforced value is `max(plan, override)`. Weekly keys do
-  nothing where the plan has no weekly window. The fail-closed Free fallback
-  never carries overrides.
+- **Activity overrides on credit-billed Free orgs** set the effective limit for
+  unique execute workers, job runs, automation invocations and outbound fetches.
+  A stored cap can restrict activity or add a weekly window. Zero blocks it.
+- **Other admin overrides** use `max(plan, override)` and apply weekly keys only
+  where a weekly window exists. The fail-closed Free fallback never carries
+  overrides.
 - **Freshness:** every counted check reads overrides live from D1 in parallel
   with the cached entitlement, so changes bind on the next check.
 - **Caps, never prices:** daily keys do not lift the

@@ -11,7 +11,9 @@ import {
 	limitOverrideKeyLabels,
 	limitOverrideKeys,
 	resolveEntitlementLimits,
-	resolvePlanLimits,
+	entitlementPlanLimits,
+	usesActivityCredits,
+	isUnlimitedLimit,
 	type LimitOverrideKey,
 	type LimitOverrideValue,
 } from '#universal/plans.ts'
@@ -89,12 +91,18 @@ export async function loadAdminOrgLimits(input: {
 		getUserEntitlement(input.db, { userId: org.id, email: null }),
 		listOrgLimitOverrides(input.db, org.id, now),
 	])
-	const planLimits = resolvePlanLimits(
-		entitlement.plan,
-		entitlement.ladder,
-		entitlement.creditWallet,
-		entitlement.seats,
-	)
+	const planLimits = entitlementPlanLimits(entitlement)
+	const creditBilled = usesActivityCredits(entitlement)
+	function visibleLimit(key: LimitOverrideKey, value: number | null) {
+		return creditBilled &&
+			(key === 'execute_unique_workers_per_day' ||
+				key === 'job_runs_per_day' ||
+				key === 'automation_invocations_per_day') &&
+			value !== null &&
+			isUnlimitedLimit(value)
+			? null
+			: value
+	}
 	const effectiveLimits = resolveEntitlementLimits(entitlement, now)
 	const recordsByKey = new Map(records.map((record) => [record.key, record]))
 	return {
@@ -102,16 +110,21 @@ export async function loadAdminOrgLimits(input: {
 		plan: entitlement.plan,
 		creditWallet: entitlement.creditWallet,
 		seats: entitlement.seats ?? 1,
-		limits: limitOverrideKeys.map((key) => {
-			const record = recordsByKey.get(key)
-			return {
-				key,
-				label: limitOverrideKeyLabels[key],
-				planLimit: limitForOverrideKey(planLimits, key),
-				effectiveLimit: limitForOverrideKey(effectiveLimits, key),
-				override: record ? withoutKey(record) : null,
-			}
-		}),
+		limits: limitOverrideKeys
+			.filter((key) => key !== 'outbound_fetches_per_minute' || creditBilled)
+			.map((key) => {
+				const record = recordsByKey.get(key)
+				return {
+					key,
+					label: limitOverrideKeyLabels[key],
+					planLimit: visibleLimit(key, limitForOverrideKey(planLimits, key)),
+					effectiveLimit: visibleLimit(
+						key,
+						limitForOverrideKey(effectiveLimits, key),
+					),
+					override: record ? withoutKey(record) : null,
+				}
+			}),
 	}
 }
 

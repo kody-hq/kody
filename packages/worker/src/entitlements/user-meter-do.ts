@@ -1290,9 +1290,16 @@ class UserMeterBase extends DurableObject<Env> {
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}): Promise<WalletGuardAdmission> {
-		return this.ctx.storage.transactionSync(() =>
-			this.admitWalletGuardSync(input),
-		)
+		return this.ctx.storage.transactionSync(() => {
+			// A fetch can wait in the RPC queue across a minute boundary.
+			// Count it in the minute the meter actually admits it.
+			const isFetch = input.checks.some(
+				(check) => check.bucket === 'org:outbound_fetches_per_minute',
+			)
+			return this.admitWalletGuardSync(
+				isFetch ? { ...input, nowMs: Date.now() } : input,
+			)
+		})
 	}
 
 	private admitWalletGuardSync(input: {

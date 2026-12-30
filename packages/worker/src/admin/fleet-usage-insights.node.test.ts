@@ -19,6 +19,7 @@ const {
 } = await import('#worker/admin/fleet-usage-insights.ts')
 
 type ActiveUserRow = {
+	is_team?: number
 	stable_user_id: string
 	org_id: string
 	username: string
@@ -185,7 +186,7 @@ const now = new Date('2026-07-08T12:00:00.000Z')
 
 test('loadFleetUsageInsights returns bounded consumer rankings and pressure panel', async () => {
 	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([
-		consumption('saved_packages', 'saved packages', 9, 10),
+		consumption('saved_packages', 'saved packages', 10, 10),
 	])
 	const eventCountBinds: Array<Array<unknown>> = []
 	const db = createFleetDb({
@@ -269,9 +270,9 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 				{
 					resource: 'saved_packages',
 					label: 'saved packages',
-					current: 9,
+					current: 10,
 					limit: 10,
-					percentOfLimit: 0.9,
+					percentOfLimit: 1,
 				},
 			],
 		},
@@ -307,7 +308,7 @@ test('detectFleetUsagePressure flags entitlement, runtime, and unique-worker cos
 		string,
 		Array<ReturnType<typeof consumption>>
 	> = {
-		'user-a': [consumption('secrets', 'secrets', 9, 10)],
+		'user-a': [consumption('secrets', 'secrets', 10, 10)],
 		'user-admin': [
 			consumption('saved_packages', 'saved packages', 9_001, 10_000),
 		],
@@ -347,9 +348,9 @@ test('detectFleetUsagePressure flags entitlement, runtime, and unique-worker cos
 			username: 'alice',
 			resource: 'secrets',
 			label: 'secrets',
-			current: 9,
+			current: 10,
 			limit: 10,
-			percentOfLimit: 0.9,
+			percentOfLimit: 1,
 		},
 		{
 			kind: 'dynamic_worker_cost',
@@ -793,4 +794,44 @@ test('loadFleetUsageInsights rankings expose person id for distinct personal org
 			totalDurationMs: 4_000,
 		},
 	])
+})
+
+test('the sweep uses a team org key for credit safety crossings only', async () => {
+	entitlementMocks.readAdminEntitlementConsumption.mockResolvedValue([
+		consumption(
+			'outbound_fetches_per_day',
+			'outbound fetches',
+			100_000,
+			100_000,
+		),
+	])
+	const db = createFleetDb({
+		activeUsers: [
+			activeUser('org-a', 'founder', 'free', 100_000, { org_id: 'org-new' }),
+			activeUser('org-a', 'team-a', 'free', 100_000, { is_team: 1 }),
+			activeUser('org-b', 'team-b', 'pro', 100_000, { is_team: 1 }),
+		],
+		runtimeByUser: { 'org-a': 100_000_000 },
+		uniqueWorkerDaysByUser: { 'org-a': 9999 },
+	})
+	const input = { db, env: { APP_DB: db } as Env, now }
+	expect(
+		(await loadFleetEntitlementCrossingSnapshots(input)).sort((a, b) =>
+			a.username.localeCompare(b.username),
+		),
+	).toEqual([
+		expect.objectContaining({ stableUserId: 'org-a', username: 'founder' }),
+		expect.objectContaining({
+			stableUserId: 'org:org-a',
+			username: 'team-a',
+			creditBilled: true,
+			runtimeDurationMs: 0,
+			uniqueWorkerDays: 0,
+		}),
+	])
+	expect(
+		(await loadFleetUsageInsights(input)).entitlementPressure.map(
+			(row) => row.stableUserId,
+		),
+	).toEqual(['org-a', 'org:org-a'])
 })

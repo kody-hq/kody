@@ -1,3 +1,7 @@
+import {
+	adminCreditBalancesSchema,
+	visibleConsumption,
+} from './usage-shared.ts'
 import { z } from 'zod'
 import { planNames } from '#universal/plans.ts'
 import { adminUsageMetrics } from '#worker/admin/user-usage-data.ts'
@@ -44,7 +48,7 @@ const entitlementConsumptionSchema = z.object({
 	resource: entitlementResourceSchema,
 	label: z.string(),
 	current: z.number().int().nonnegative(),
-	limit: z.number().int().nonnegative(),
+	limit: z.number().int().nonnegative().nullable(),
 	percentOfLimit: z.number().nonnegative().nullable(),
 	overEightyPercent: z.boolean(),
 })
@@ -67,6 +71,7 @@ const outputSchema = z.object({
 					usage: z.array(usageRollupSchema),
 				}),
 			),
+			creditBalances: adminCreditBalancesSchema,
 			entitlementConsumption: z.array(entitlementConsumptionSchema),
 			warnings: z.array(entitlementConsumptionSchema),
 			dynamicWorkerCost: z.object({
@@ -147,7 +152,13 @@ export const adminOrgUsageCapability = defineDomainCapability(
 				})
 				if (!data) return { usage: null }
 				const { ok: _ok, ...usage } = data
-				return { usage }
+				return {
+					usage: {
+						...usage,
+						entitlementConsumption:
+							usage.entitlementConsumption.map(visibleConsumption),
+					},
+				}
 			})
 		},
 	},

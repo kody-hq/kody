@@ -91,3 +91,18 @@ operations have no fixed credit equivalent. Guest trials retain their explicit
 ceilings until claim. Larger limits require contacting the team about
 Enterprise. Enterprise arrears and customer spend limits continue on their
 existing path.
+
+## Amendment 2026-12-30: activity counters and fetch safety
+
+For credit-billed organizations, meter unique execute worker days, scheduled
+runs and automation invocations without separate daily or weekly quotas.
+Preserve the worker-day claim for billing. Outbound fetches have a shared
+1,000-per-minute guard and a 100,000-per-UTC-day ceiling, with no weekly window.
+The burst permits ten simultaneous batches of 100 requests.
+
+Apply these defaults before overrides. Guest ceilings and existing subscription
+limits continue. Keep monthly credits, budgets, the monthly safety cap and other
+resource guards. For credit-billed orgs, skip customer emails for retired quotas
+and suppress 80% approaching alerts for customers and admins. Keep customer
+emails and admin events at 100% of retained safety limits. In-app allowance
+alerts remain at 50%, 75% and 100%.

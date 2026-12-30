@@ -765,7 +765,7 @@ test('plan user daily entitlements increment, enforce at limit, and reset on a n
 	expect(await readMeterDailyCount(env, userId, resource, now)).toBe(limit)
 })
 
-test('public execute and outbound enforce daily and weekly windows; legacy and max stay daily-only', async () => {
+test('Free records workers beyond old windows, fetches stop at 100k, legacy and max stay daily-only', async () => {
 	const freeEmail = 'weekly-free@example.com'
 	const legacyEmail = 'weekly-legacy@example.com'
 	const maxEmail = 'weekly-max@example.com'
@@ -826,30 +826,36 @@ test('public execute and outbound enforce daily and weekly windows; legacy and m
 
 	await seed(freeUserId, 'execute_unique_workers_per_day', monday, 450)
 	await seed(freeUserId, 'execute_unique_workers_per_day', tuesday, 450)
-	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 299)
+	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 499)
 	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
-	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(300)
-	const weeklyDenied = await expectLimitError(
-		consume(freeUserId, freeEmail, 'execute_unique_workers_per_day'),
-	)
-	expect(weeklyDenied.details).toMatchObject({
-		resource: 'execute_unique_workers_per_day',
-		plan: 'free',
-		limit: 1_200,
-		current: 1_200,
-		window: 'week',
-	})
-	expect(weeklyDenied.message).toContain('unique execute workers this week')
-
-	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 15_000)
+	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(500)
+	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
+	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(501)
+	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 99_999)
+	await expect(
+		consumeDailyEntitlement({
+			db,
+			env: meter.env,
+			userId: ownerIdFromStored(dailyUserId),
+			email: dailyEmail,
+			resource: 'outbound_fetches_per_day',
+			now: wednesday,
+			checkFetchBurst: async (limits) => {
+				expect(limits.maxOutboundFetchesPerMinute).toBe(1_000)
+				throw new Error('burst refused')
+			},
+		}),
+	).rejects.toThrow('burst refused')
+	expect(await count(dailyUserId, 'outbound_fetches_per_day')).toBe(99_999)
+	await consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day')
 	const dailyDenied = await expectLimitError(
 		consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day'),
 	)
 	expect(dailyDenied.details).toMatchObject({
 		resource: 'outbound_fetches_per_day',
 		plan: 'free',
-		limit: 15_000,
-		current: 15_000,
+		limit: 100_000,
+		current: 100_000,
 	})
 	expect(dailyDenied.details.window).toBeUndefined()
 
