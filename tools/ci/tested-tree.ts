@@ -202,10 +202,13 @@ export async function findQueuePrStamp(input: {
 	description: string
 	tree: string
 	queuePull: number
+	expectedHead?: string
 	api: <T>(path: string) => Promise<T>
 }): Promise<LookupResult> {
 	const { repository, queuePull, api } = input
 	const pr = await api<PullRequest>(`/repos/${repository}/pulls/${queuePull}`)
+	if (input.expectedHead && pr.head.sha !== input.expectedHead)
+		return { skip: false, reason: 'The PR head changed. Check the new head.' }
 	if (pr.base.ref !== 'main')
 		return { skip: false, reason: `PR #${queuePull} does not target main.` }
 	return findPrStampForPull({

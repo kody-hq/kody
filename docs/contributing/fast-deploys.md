@@ -159,10 +159,25 @@ Use `mark` for events GitHub cannot supply, for example
 `repair-finished`, `blocked`, `failed` and `notified`. Use `--at` to recover the
 event time after a restart. Record failures too.
 
-On each GitHub update, sync and continue the existing run. A ready result
-requires the exact projected tree, trusted CI run and archive, current reviews,
-migration prefixes and no freeze. For high risk the fast path requires Kent's
+On each GitHub update, sync and continue the existing run. Let the PR run finish
+even if main advances. Fetch main and repeat readiness without pushing an update
+just to catch up. A new PR head needs its own checks. Current reviews, migration
+prefixes and the merge freeze still apply. For high risk, Ship requires Kent's
 approval of the exact head.
+
+Ship first looks for a trusted Validate run and archive for the projected merge.
+If main moved, Ship can also accept the same green head on the base GitHub
+actually tested. It verifies that run's stamp, gate and archive and compares the
+PR's paths, file contents and modes on both bases. It checks imports in both
+directions in the projected merge. If the patch changes, the edits depend on
+each other, both sides add migrations or main changed shared build or test
+inputs, update the PR against main and revalidate.
+
+For an independent change, `testedBase` and `testedTree` identify the original
+run. `base` and `tree` identify the proposed merge. When they differ,
+`mainValidation` is `fresh`. Follow the targeted checks and build on main. An
+unexpected interaction can break main. Production waits for a successful
+Validate run and a verified archive for the combined tree.
 
 If GitHub never assigns a Mac runner, it marks the host commands job cancelled.
 The Mac fallback and Validate must both pass on the same run that stamped the
@@ -174,7 +189,7 @@ arguments as `ready`. The reservation covers the final check and merge for up to
 `reservedUntil` as `reserved_until`. Release that reservation in a finally block
 with
 `pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
-a different agent merged, refresh the combination.
+a different agent merged, fetch main and repeat the reservation.
 
 Use the same reservation when `VALIDATE_NO_CACHE=true`. A fresh PR run still
 publishes a tested-tree stamp and release archive. If either is missing, rerun

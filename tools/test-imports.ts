@@ -54,8 +54,7 @@ export function localReplacements(
 
 // Scan import declarations once, including literal imports and re-exports.
 // Keep edges to removed modules. A test can still refer to the old path.
-export function affectedFiles(
-	changed: ReadonlyArray<string>,
+export function importGraph(
 	files: Iterable<[string, string]>,
 	replacements: ReadonlyArray<Replacement> = [],
 ) {
@@ -85,12 +84,22 @@ export function affectedFiles(
 			}
 		}
 	}
-	// Breadth-first order gives the shortest path from any changed input.
-	const affected = new Map(changed.map((file) => [file, 0]))
-	for (const [file, distance] of affected)
-		for (const importer of consumers.get(moduleName(file)) ?? [])
-			if (!affected.has(importer)) affected.set(importer, distance + 1)
-	return affected
+	return (changed: ReadonlyArray<string>) => {
+		// Breadth-first order gives the shortest path from any changed input.
+		const affected = new Map(changed.map((file) => [file, 0]))
+		for (const [file, distance] of affected)
+			for (const importer of consumers.get(moduleName(file)) ?? [])
+				if (!affected.has(importer)) affected.set(importer, distance + 1)
+		return affected
+	}
+}
+
+export function affectedFiles(
+	changed: ReadonlyArray<string>,
+	files: Iterable<[string, string]>,
+	replacements: ReadonlyArray<Replacement> = [],
+) {
+	return importGraph(files, replacements)(changed)
 }
 
 export function* trackedSources(): Generator<[string, string]> {
