@@ -16,6 +16,7 @@ import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { Button } from '../components/button.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
+import { Inline } from '../components/layout.tsx'
 import { Field } from '../components/field.tsx'
 import { Input, Select, Textarea } from '../components/input.tsx'
 import { Alert } from '../components/alert.tsx'
@@ -353,17 +354,10 @@ function Application({ siteKey }: { siteKey: string | null }) {
 				</div>
 			) : (
 				<>
-					<div
-						css={{
-							display: 'flex',
-							alignItems: 'flex-end',
-							justifyContent: 'space-between',
-							gap: 'var(--spacing-sm)',
-						}}
-					>
+					<Inline align="end" justify="between" gap="sm" wrap={false}>
 						<h2>Apply now</h2>
 						<AirMailStamp />
-					</div>
+					</Inline>
 					<p css={{ marginTop: 'var(--spacing-sm)' }}>
 						Apply on your own, with a small team or as an agency.
 					</p>
