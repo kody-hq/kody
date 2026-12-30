@@ -533,24 +533,32 @@ test('build only runs the release, keeps its safeguards and rejects missing evid
 		)
 		.map(([id]) => id)
 	expect(selected).toEqual(['static'])
-	for (const step of jobs.static!.steps) {
-		if (
-			['worker_bundles', 'worker_skew', 'deploy_rehearsal_filter'].includes(
-				step.id ?? '',
-			) ||
-			[
-				'pnpm run migrations:check',
-				'node tools/ci/migration-contract.ts',
-				'pnpm run deploy-guardrails:check',
-			].includes(step.run ?? '') ||
-			String(step.with?.name).startsWith('worker-release-')
-		)
-			expect(evaluate(step.if!, context)).toBe(true)
+	const steps = jobs.static!.steps
+	function expectEnabled(step: Step | undefined, label: string) {
+		if (!step?.if || evaluate(step.if, context) !== true)
+			throw new Error(`Release safeguard ${label} is missing or disabled`)
 	}
+	for (const id of ['worker_bundles', 'worker_skew', 'deploy_rehearsal_filter'])
+		expectEnabled(
+			steps.find((step) => step.id === id),
+			id,
+		)
+	for (const command of [
+		'pnpm run migrations:check',
+		'node tools/ci/migration-contract.ts',
+		'pnpm run deploy-guardrails:check',
+	])
+		expectEnabled(
+			steps.find((step) => step.run === command),
+			command,
+		)
+	expectEnabled(
+		steps.find((step) => String(step.with?.name).startsWith('worker-release-')),
+		'Worker release upload',
+	)
 	expect(
 		evaluate(
-			jobs.static!.steps.find((step) => step.run === 'pnpm run docs:check')!
-				.if!,
+			steps.find((step) => step.run === 'pnpm run docs:check')!.if!,
 			context,
 		),
 	).toBe(false)
