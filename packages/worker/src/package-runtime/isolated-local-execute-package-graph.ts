@@ -7,6 +7,9 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * 2. A throwaway `REPO_SESSION` Durable Object reads or builds the unsigned
  *    graph, checks the served-size limit, signs it, and serializes the response.
  * 3. The API forwards the JSON response body from RPC as a stream.
+ *
+ * When the client already holds the current graph, the API answers from a
+ * small summary stored beside it and never reads the graph itself.
  */
 import {
 	automationInternalSpecifierMarker,
@@ -67,6 +70,10 @@ const maxCachedGraphBytes = 20 * 1024 * 1024
 export const maxServedGraphBytes = 32 * 1024 * 1024
 /** Headroom below the 32 MiB Durable Object RPC value cap. */
 const maxGzippedGraphBytes = 30 * 1024 * 1024
+/** The API parses summaries, so they stay small whatever the graph size. */
+const maxGraphSummaryBytes = 64 * 1024
+/** A summary never changes under its content-addressed key. */
+const graphSummaryEdgeCacheSeconds = 60 * 60
 const largestModulesListed = 5
 const maxCacheHeaderBytes = 64 * 1024
 const cacheHeaderLengthBytes = 4
@@ -105,6 +112,12 @@ const unsignedGraphSchema = z.object({
 		.optional(),
 	resolvedPackageIds: z.array(z.string()),
 }) satisfies z.ZodType<UnsignedLocalExecutePackageGraph>
+
+/** What an `unchanged` response needs from a cached graph: no module text. */
+const graphSummarySchema = z.object({
+	graph: unsignedGraphSchema.omit({ modules: true }),
+	wasmSha256s: z.array(z.string()),
+})
 
 export type IsolatedLocalExecutePackageGraphRequest = {
 	userId: OwnerId
@@ -212,6 +225,15 @@ export async function serveLocalExecutePackageGraph(input: {
 			env,
 			imports,
 		})
+		if (cache && input.knownRevision === cache.revision) {
+			const unchanged = await serveUnchangedPackageGraph({
+				env,
+				baseUrl: input.baseUrl,
+				cache,
+				subject,
+			})
+			if (unchanged) return unchanged
+		}
 		const stub = env.REPO_SESSION.get(
 			env.REPO_SESSION.idFromName(
 				`isolated-package-graph-${input.userId}-${crypto.randomUUID()}`,
@@ -252,6 +274,39 @@ export async function serveLocalExecutePackageGraph(input: {
 }
 
 /**
+ * Answer a client that already holds the graph at `cache.revision` from the
+ * stored summary. Null when there is no usable summary; the isolate then
+ * serves the request.
+ */
+async function serveUnchangedPackageGraph(input: {
+	env: Env
+	baseUrl: string
+	cache: PackageGraphCache
+	subject: { org: string; actor: string | null }
+}): Promise<ServedPackageGraph | null> {
+	const { env, cache } = input
+	const summary = await readPackageGraphSummary(env, cache.key)
+	if (!summary) return null
+	console.info('local-execute package graph unchanged', {
+		userId: input.subject.org,
+		imports: summary.graph.imports.length,
+	})
+	const signed = await signAllowedPackageGraph(
+		env,
+		input.baseUrl,
+		getPackageAppBaseUrl({ env }),
+		// Without modules, signing returns only the runtime shim.
+		{ ...summary.graph, modules: [] },
+		summary.wasmSha256s,
+		input.subject,
+	)
+	return packageGraphResponse(
+		{ ...signed, revision: cache.revision, unchanged: true },
+		shouldCheckNativeOutput(env),
+	)
+}
+
+/**
  * A signed graph plus its content address. With `unchanged`, `modules` holds
  * only the per-caller primary runtime shim (fresh signed bindings and app
  * locations); every other module is the client's copy at `revision`.
@@ -285,17 +340,21 @@ function packageGraphResponse(
 	}
 }
 
+function graphWasmSha256s(graph: UnsignedLocalExecutePackageGraph) {
+	return graph.modules.flatMap((module) =>
+		module.wasm ? [module.wasm.sha256] : [],
+	)
+}
+
 /** Checks the denylist on every request, cached graph or not, then signs. */
 async function signAllowedPackageGraph(
 	env: Env,
 	baseUrl: string,
 	packageAppBaseUrl: string | null,
 	graph: UnsignedLocalExecutePackageGraph,
+	wasmShas: Array<string>,
 	subject: { org: string; actor: string | null },
 ) {
-	const wasmShas = graph.modules.flatMap((module) =>
-		module.wasm ? [module.wasm.sha256] : [],
-	)
 	if (wasmShas.length > 0) {
 		const denied = await loadPackageWasmDeniedSha256s(env)
 		const blocked = wasmShas.find((sha256) => denied.has(sha256))
@@ -438,6 +497,55 @@ async function readCachedPackageGraph(
 			throw error
 		reportHandledError('read-cached-package-graph-decode', error)
 		return null
+	}
+}
+
+function packageGraphSummaryKey(cacheKey: string) {
+	return `${cacheKey}:summary`
+}
+
+async function readPackageGraphSummary(env: Env, cacheKey: string) {
+	try {
+		const stored = await withDeadline(
+			{
+				label: 'kv.read_package_graph_summary',
+				timeoutMs: outboundTimeoutMs.kv,
+			},
+			() =>
+				env.BUNDLE_ARTIFACTS_KV.get(packageGraphSummaryKey(cacheKey), {
+					type: 'json',
+					cacheTtl: graphSummaryEdgeCacheSeconds,
+				}),
+		)
+		const parsed = graphSummarySchema.safeParse(stored)
+		return parsed.success ? parsed.data : null
+	} catch (error) {
+		reportHandledError('read-package-graph-summary', error)
+		return null
+	}
+}
+
+async function cachePackageGraphSummary(
+	env: Env,
+	cacheKey: string,
+	graph: UnsignedLocalExecutePackageGraph,
+) {
+	const { modules: _modules, ...rest } = graph
+	const summary = JSON.stringify({
+		graph: rest,
+		wasmSha256s: graphWasmSha256s(graph),
+	} satisfies z.input<typeof graphSummarySchema>)
+	if (new TextEncoder().encode(summary).byteLength > maxGraphSummaryBytes) {
+		return
+	}
+	try {
+		await env.BUNDLE_ARTIFACTS_KV.put(
+			packageGraphSummaryKey(cacheKey),
+			summary,
+			{ expirationTtl: cacheTtlSeconds },
+		)
+	} catch (error) {
+		reportHandledError('write-package-graph-summary', error)
 	}
 }
 
@@ -653,6 +761,7 @@ export async function runIsolatedLocalExecutePackageGraphServe(
 			baseUrl,
 			input.packageAppBaseUrl,
 			graph,
+			graphWasmSha256s(graph),
 			{
 				org: userId,
 				actor: actorUserId,
@@ -734,13 +843,16 @@ async function cachePackageGraph(
 	const headerLength = new ArrayBuffer(cacheHeaderLengthBytes)
 	new DataView(headerLength).setUint32(0, header.byteLength)
 	try {
-		await env.BUNDLE_ARTIFACTS_KV.put(
-			cache.key,
-			new Blob([headerLength, header, gzippedGraph]).stream(),
-			{
-				expirationTtl: cacheTtlSeconds,
-			},
-		)
+		await Promise.all([
+			env.BUNDLE_ARTIFACTS_KV.put(
+				cache.key,
+				new Blob([headerLength, header, gzippedGraph]).stream(),
+				{
+					expirationTtl: cacheTtlSeconds,
+				},
+			),
+			cachePackageGraphSummary(env, cache.key, graph),
+		])
 	} catch (error) {
 		if (isPackageGraphResourceLimitError(error)) throw error
 		console.warn('local-execute package graph cache write failed', {

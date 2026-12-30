@@ -28,6 +28,11 @@ const mocks = vi.hoisted(() => ({
 	loadPackageSourceRowForUser: vi.fn(),
 	listArtifacts: vi.fn(),
 	resolvePackageAppRunLocations: vi.fn(async (_input: unknown) => ({})),
+	deniedWasmSha256s: vi.fn(async () => new Set<string>()),
+}))
+
+vi.mock('./package-wasm-denylist.ts', () => ({
+	loadPackageWasmDeniedSha256s: mocks.deniedWasmSha256s,
 }))
 
 vi.mock('#worker/package-app-public-url.ts', () => ({
@@ -185,6 +190,10 @@ function createEnv(
 	return { env, store, isolateNames }
 }
 
+const summaryKey = (graphKey: string) => `${graphKey}:summary`
+const graphKeys = (store: ReadonlyMap<string, unknown>) =>
+	[...store.keys()].filter((key) => !key.endsWith(':summary'))
+
 async function serve(
 	env: Env,
 	code: string,
@@ -266,7 +275,7 @@ test('a cache hit serves the stored graph without rebuilding it', async () => {
 
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
 	expect(new Set(isolateNames).size).toBe(2)
-	expect(store.size).toBe(1)
+	expect(graphKeys(store)).toHaveLength(1)
 	expect(second.modules).toEqual(
 		first.modules.map((module) =>
 			module.name === runtimeModulePath
@@ -283,7 +292,7 @@ test('a cache hit serves the stored graph without rebuilding it', async () => {
 	expect(second.packageBindings['pkg-hub']).not.toBe(
 		first.packageBindings['pkg-hub'],
 	)
-	const [stored] = [...store.values()]
+	const stored = store.get(graphKeys(store)[0]!)
 	if (!(stored instanceof Uint8Array)) throw new Error('expected binary graph')
 	const headerLength = new DataView(stored.buffer).getUint32(0)
 	const storedText = await new Response(
@@ -316,15 +325,118 @@ test('a client holding the current revision gets only the freshly signed runtime
 	)
 })
 
+test('an unchanged graph is answered without an isolate or a graph read, and matches the isolate', async () => {
+	addPackage('@acme/hub')
+	const bundle = { id: 'pkg-hub', name: '@acme/hub' }
+	mocks.buildUnsigned.mockImplementation(async (input: { code: string }) => ({
+		...unsignedGraphFor(importsIn(input.code)),
+		firstBundleMissingDependencyIds: bundle,
+	}))
+	mocks.resolvePackageAppRunLocations.mockResolvedValue({
+		'pkg-hub': { hostedUrl: 'https://hub.example.com', appBasePath: '' },
+	})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const { env, store, isolateNames } = createEnv()
+		const first = await serve(env, hubCode, 'actor-1')
+		const [graphKey] = graphKeys(store)
+		const get = vi.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+
+		const fast = await serve(env, hubCode, 'actor-2', first.revision)
+
+		expect(isolateNames).toHaveLength(1)
+		expect(get.mock.calls.map(([key]) => key)).toEqual([summaryKey(graphKey!)])
+		expect(fast.unchanged).toBe(true)
+		expect(fast.firstBundleMissingDependencyIds).toEqual(bundle)
+		expect(fast.modules[0]?.esModule).toContain('https://hub.example.com')
+
+		store.delete(summaryKey(graphKey!))
+		const isolated = await serve(env, hubCode, 'actor-2', first.revision)
+
+		expect(isolateNames).toHaveLength(2)
+		expect(fast).toEqual(isolated)
+	} finally {
+		vi.useRealTimers()
+		mocks.resolvePackageAppRunLocations.mockResolvedValue({})
+	}
+})
+
+test.each([
+	['unreadable', '{"graph":'],
+	['of another shape', '{"graph":{"imports":[]},"wasmSha256s":[]}'],
+])('a summary that is %s sends the request to the isolate', async (_, text) => {
+	addPackage('@acme/hub')
+	const { env, store, isolateNames } = createEnv()
+	const first = await serve(env, hubCode)
+	store.set(summaryKey(graphKeys(store)[0]!), text)
+
+	const again = await serve(env, hubCode, 'actor-1', first.revision)
+
+	expect(again.unchanged).toBe(true)
+	expect(isolateNames).toHaveLength(2)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
+})
+
+test('a graph whose summary would be large is cached without one', async () => {
+	addPackage('@acme/hub')
+	const dependencyIds = Array.from({ length: 2000 }, (_, i) =>
+		`pkg-dependency-${i}`.padEnd(40, '0'),
+	)
+	mocks.buildUnsigned.mockImplementation(async (input: { code: string }) => {
+		const graph = unsignedGraphFor(importsIn(input.code))
+		return {
+			...graph,
+			graphPackageIds: [...graph.graphPackageIds, ...dependencyIds],
+		}
+	})
+	const { env, store } = createEnv()
+
+	await serve(env, hubCode)
+
+	expect([...store.keys()]).toEqual(graphKeys(store))
+	expect(store.size).toBe(1)
+})
+
+test('an unchanged graph still checks import access and the Wasm denylist', async () => {
+	addPackage('@acme/hub')
+	const sha256 = 'a'.repeat(64)
+	mocks.buildUnsigned.mockImplementation(async (input: { code: string }) => {
+		const graph = unsignedGraphFor(importsIn(input.code))
+		graph.modules.push({
+			name: '.__kody_packages__/pkg-hub/.__published_bundle__/lib.wasm',
+			wasm: { sha256, byteSize: 8 },
+		})
+		return graph
+	})
+	const { env, isolateNames } = createEnv()
+	const first = await serve(env, hubCode)
+
+	mocks.deniedWasmSha256s.mockResolvedValueOnce(new Set([sha256]))
+	await expect(
+		serve(env, hubCode, 'actor-1', first.revision),
+	).rejects.toMatchObject({
+		code: 'package_wasm_blocked',
+		message: `WebAssembly module ${sha256} in this package graph is blocked.`,
+	})
+
+	const denied = new Error('denied')
+	mocks.resolveSavedPackageImport.mockRejectedValueOnce(denied)
+	await expect(serve(env, hubCode, 'actor-1', first.revision)).rejects.toBe(
+		denied,
+	)
+	expect(isolateNames).toHaveLength(1)
+})
+
 test('graph signing resolves apps against the origin deployment configuration', async () => {
 	addPackage('@acme/hub')
 	const { env } = createEnv()
 	Object.assign(env, { PACKAGE_APP_BASE_URL: 'https://apps.example.com' })
 
+	const { revision } = await serve(env, hubCode)
 	await serve(env, hubCode)
-	await serve(env, hubCode)
+	await serve(env, hubCode, 'actor-1', revision)
 
-	expect(mocks.resolvePackageAppRunLocations).toHaveBeenCalledTimes(2)
+	expect(mocks.resolvePackageAppRunLocations).toHaveBeenCalledTimes(3)
 	for (const [input] of mocks.resolvePackageAppRunLocations.mock.calls) {
 		expect(input).toMatchObject({
 			env: {
@@ -340,7 +452,8 @@ test('an oversized cache hit fails before decoding, including on a revision matc
 	addPackage('@acme/hub')
 	const { env, store } = createEnv()
 	const first = await serve(env, hubCode)
-	const key = [...store.keys()][0]!
+	const key = graphKeys(store)[0]!
+	store.delete(summaryKey(key))
 	const byteSize = maxServedGraphBytes + 1
 	const largestModules = [{ name: 'package/index.js', byteSize }]
 	const metadata = new TextEncoder().encode(
@@ -375,7 +488,9 @@ test('a cache entry with no size header is rebuilt instead of decompressed', asy
 	addPackage('@acme/hub')
 	const { env, store } = createEnv()
 	const first = await serve(env, hubCode)
-	const [key, stored] = [...store][0]!
+	const key = graphKeys(store)[0]!
+	const stored = store.get(key)
+	store.delete(summaryKey(key))
 	if (!(stored instanceof Uint8Array)) throw new Error('expected binary graph')
 	const headerLength = new DataView(stored.buffer).getUint32(0)
 	store.set(key, stored.subarray(4 + headerLength))
@@ -449,7 +564,7 @@ test('a new commit on an imported package misses the cache and rebuilds', async 
 	const again = await serve(env, hubCode)
 
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
-	expect(store.size).toBe(2)
+	expect(graphKeys(store)).toHaveLength(2)
 	expect(JSON.stringify(before.modules)).toContain('pkg-hub@commit-1')
 	expect(JSON.stringify(after.modules)).toContain('pkg-hub@commit-2')
 	expect(again.modules).toEqual(
@@ -470,7 +585,7 @@ test('an artifact repaired at the same commit misses the cache and rebuilds', as
 	await serve(env, hubCode)
 
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
-	expect(store.size).toBe(2)
+	expect(graphKeys(store)).toHaveLength(2)
 })
 
 test('entry code that imports an internal runtime module is rejected even when the graph is cached', async () => {
@@ -531,7 +646,7 @@ export default async () => small()`
 	expect(
 		isolateNames.every((name) => name.startsWith('isolated-package-graph-')),
 	).toBe(true)
-	expect(store.size).toBe(1)
+	expect(graphKeys(store)).toHaveLength(1)
 })
 
 test('a graph larger than the KV value limit is cached compressed and served on the next call', async () => {
@@ -559,7 +674,7 @@ test('a graph larger than the KV value limit is cached compressed and served on 
 	expect(JSON.stringify(second.modules).length).toBeGreaterThan(
 		25 * 1024 * 1024,
 	)
-	expect(store.size).toBe(1)
+	expect(graphKeys(store)).toHaveLength(1)
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
 })
 
@@ -592,7 +707,7 @@ test('a graph whose module text clones past the 32 MiB RPC cap is served and cac
 		).toBe(dependency)
 	}
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
-	expect(store.size).toBe(1)
+	expect(graphKeys(store)).toHaveLength(1)
 })
 
 test('a graph over the served limit fails with a typed error that names its size and largest modules', async () => {
