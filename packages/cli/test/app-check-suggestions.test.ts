@@ -17,6 +17,8 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  setInterval(()=>read(),1000)
  function poll(){storage.get('state');const timer=setTimeout(poll,500)}
  const repeat=()=>{fetch('/count');const timer=setTimeout(repeat,500)}
+ const tick=()=>setTimeout(tick,Number(localStorage.getItem('interval'))||1000)
+ const loop=()=>{return setTimeout(loop,Number(localStorage.getItem('interval'))||1000)}
  function anotherComponent(){const read=()=>Date.now();setInterval(read, 1000)}
  function refresh(): Promise<Response>
  function refresh(){return fetch('/status')}
@@ -31,6 +33,8 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
 	assert.deepEqual(
 		report.suggestions.map((item) => item.check),
 		[
+			'browser-polling',
+			'browser-polling',
 			'browser-polling',
 			'browser-polling',
 			'browser-polling',

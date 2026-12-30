@@ -191,7 +191,7 @@ export function analyzeSource(
 		if (!t.isIdentifier(callback)) return false
 		const body = helperBody(callback)
 		if (!body) return false
-		for (let parent = timer.parent; parent; parent = parent.parent) {
+		for (let parent: ts.Node = timer; parent; parent = parent.parent) {
 			if (parent === body) return true
 			if (t.isFunctionLike(parent)) return false
 		}
