@@ -479,7 +479,8 @@ export async function recordUsage(
 		}
 		emitUsageSpan(event)
 		const timestamp = event.timestamp ?? new Date().toISOString()
-		if (env.USER_METER) {
+		// The gateway already counted and charged this attempt at admission.
+		if (env.USER_METER && event.eventType !== 'outbound_fetch') {
 			await accrueTrackedUsage(env, event, timestamp).catch(
 				(error: unknown) => {
 					console.error('tracked-usage-accrual-failed', event.eventType, error)

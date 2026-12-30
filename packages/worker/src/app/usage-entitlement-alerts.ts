@@ -219,7 +219,11 @@ async function collectCrossingsForSnapshot(input: {
 	const observedAt = input.now.toISOString()
 
 	for (const item of input.snapshot.entitlements) {
-		if (item.percentOfLimit == null) continue
+		if (
+			item.resource === 'outbound_fetches_per_day' ||
+			item.percentOfLimit == null
+		)
+			continue
 		const atReached = item.percentOfLimit >= 1
 		const atApproaching =
 			!input.snapshot.creditBilled && item.overEightyPercent && !atReached

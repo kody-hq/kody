@@ -11,7 +11,12 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
 import { readCronFunding } from '#worker/jobs/cron-credits.ts'
 import { readCreditWallet } from './credit-wallet.ts'
-import { readUsageCreditSummary, settleTrackedUsage } from './tracked-usage.ts'
+import { fetchBilling } from './tracked-counter.ts'
+import {
+	accrueTrackedUsage,
+	readUsageCreditSummary,
+	settleTrackedUsage,
+} from './tracked-usage.ts'
 import { includedCreditsForMonth } from '#universal/usage-credit-policy.ts'
 import { settleCreditDebitMonth } from './credit-debits.ts'
 import {
@@ -757,3 +762,51 @@ test('cron funding follows the active plan, allowance, and reserved wallet funds
 		remaining: 10_000_000_000,
 	})
 })
+
+test.each(['plan', 'stripe_plan'] as const)(
+	'legacy %s fetches only accrue after opt-in',
+	async (field) => {
+		const { userId, usageEnv } = await seed()
+		await db
+			.prepare(`UPDATE orgs SET ${field} = 'pro' WHERE id = ?`)
+			.bind(userId)
+			.run()
+		const meter = userMeterRpc({ env, userId })
+		const fetchOnce = () =>
+			accrueTrackedUsage(
+				usageEnv,
+				{ userId, eventType: 'outbound_fetch', outcome: 'success' },
+				now.toISOString(),
+			)
+		expect(fetchBilling.chargeLegacyFetches).toBe(false)
+		await fetchOnce()
+		expect(await meter.trackedUsageSnapshot(month)).toMatchObject({
+			cost: 0,
+			covered: 0,
+		})
+		try {
+			fetchBilling.chargeLegacyFetches = true
+			await fetchOnce()
+			expect(await meter.trackedUsageSnapshot(month)).toMatchObject({
+				cost: 18000,
+				covered: 18000,
+			})
+			await accrueTrackedUsage(
+				usageEnv,
+				{
+					userId,
+					eventType: 'outbound_fetch',
+					eventCount: 1_000_000,
+					outcome: 'success',
+				},
+				now.toISOString(),
+			)
+			expect(
+				await meter.exhaustedUsageOrg(now.toISOString(), true),
+			).toMatchObject({ kind: 'allowance' })
+			expect(await meter.exhaustedUsageOrg(now.toISOString())).toBeNull()
+		} finally {
+			fetchBilling.chargeLegacyFetches = false
+		}
+	},
+)

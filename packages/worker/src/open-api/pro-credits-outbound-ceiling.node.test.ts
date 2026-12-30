@@ -61,45 +61,14 @@ function gatewayFetch(
 	})
 }
 
-test('a funded Pro org keeps fetching past 80,000 a day', async () => {
-	const { api, token } = await createPurchasableProApi('funded')
-	const upstream = vi.fn(async () => new Response('{"ok":true}'))
-	vi.stubGlobal('fetch', upstream)
-	await seedOutboundToday(api, 80_000)
-
-	const response = await gatewayFetch(api, token)
-
-	expect(response.status).toBe(200)
-	expect(upstream).toHaveBeenCalledTimes(1)
-})
-
-test('a funded Pro org stops at 50x its include', async () => {
-	const { api, token } = await createPurchasableProApi('funded')
-	const upstream = vi.fn(async () => new Response('{"ok":true}'))
-	vi.stubGlobal('fetch', upstream)
-	await seedOutboundToday(api, 750_000)
-
-	const denied = await gatewayFetch(api, token)
-
-	expect(denied.status).toBe(429)
-	expect(denied.body.error?.message).toMatch(/outbound fetches per day/)
-	expect(denied.body.error?.message).toContain('750000')
-	expect(denied.body.error?.message).toContain('1h 26m')
-	expect(denied.body.error?.message).not.toMatch(/Add credits/)
-	expect(upstream).not.toHaveBeenCalled()
-})
-
-test('an empty-wallet Pro org keeps its include and is told to add credits', async () => {
-	const { api, token } = await createPurchasableProApi('empty')
-	const upstream = vi.fn(async () => new Response('{"ok":true}'))
-	vi.stubGlobal('fetch', upstream)
-
-	await seedOutboundToday(api, 15_000)
-	const denied = await gatewayFetch(api, token)
-	expect(denied.status).toBe(429)
-	expect(denied.body.error?.message).toMatch(/outbound fetches per day/)
-	expect(denied.body.error?.message).toContain('15000')
-	expect(denied.body.error?.message).toContain('1h 26m')
-	expect(denied.body.error?.message).toMatch(/Add credits/)
-	expect(upstream).not.toHaveBeenCalled()
-})
+test.each(['funded', 'empty'] as const)(
+	'a %s Pro wallet has no outbound ceiling',
+	async (wallet) => {
+		const { api, token } = await createPurchasableProApi(wallet)
+		const upstream = vi.fn(async () => new Response('{"ok":true}'))
+		vi.stubGlobal('fetch', upstream)
+		await seedOutboundToday(api, 750_000)
+		expect((await gatewayFetch(api, token)).status).toBe(200)
+		expect(upstream).toHaveBeenCalledTimes(1)
+	},
+)

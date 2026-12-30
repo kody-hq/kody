@@ -60,8 +60,8 @@ import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { CredentialLoginRetryLaterError } from '#worker/credentials/credential-request.ts'
 import { recordRetriedLoginSession } from '#worker/credentials/login-session-store.ts'
 import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
-import { enforceWalletGuard } from '#worker/wallet-guard/enforce.ts'
-import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
+import { accrueTrackedUsage } from '#worker/billing/tracked-usage.ts'
+import { checkFetchAllowance } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
@@ -97,7 +97,7 @@ export {
 
 import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 
-/** Bindings every gateway fetch needs: secrets, quota, and usage metering. */
+/** Bindings every gateway fetch needs: secrets, credits, and usage metering. */
 export type FetchGatewayEnv = Pick<
 	Env,
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
@@ -116,7 +116,7 @@ export type FetchGatewayEnv = Pick<
 
 /**
  * Overall deadline for one gateway fetch, from sending the upstream request
- * (after quota and placeholder expansion) until the response body ends (time
+ * (after credit checks and placeholder expansion) until the response body ends (time
  * to headers included), on every surface. The run
  * budget of the calling sandbox still applies on top, so a 90s execute stops
  * its fetches at 90s. A body that goes quiet stops sooner, after
@@ -240,7 +240,7 @@ export async function runKodyGatewayFetch(input: {
 		}
 		// An app reading its own platform assets is answered by this script's
 		// package-app HTTP handler in process: the same access decisions as
-		// the public request, without the outbound quota or a network hop.
+		// the public request, without a fetch charge or a network hop.
 		const selfFetch = props?.packageAppSelfFetch
 		if (
 			selfFetch &&
@@ -457,34 +457,30 @@ async function fetchThroughGateway(
 	}
 
 	try {
-		// Daily outbound-fetch quota: every sandbox fetch leaves through
-		// this gateway, so the atomic counter here bounds cost abuse and
-		// third-party hammering from user code. Consumed before secret
-		// expansion so over-limit requests never resolve secrets.
-		// A visit from another org to an internal app charges the visiting
-		// org's quota and meter (ADR 0095).
+		// Charge the visiting org before expanding secrets (ADR 0095).
 		const billedUserId = billedOrgIdOf(input.props.request, input.props.userId)
 		if (billedUserId) {
 			// Without an email the plan resolves from the billed org row
 			// itself, so team orgs and converted orgs bill their own plan.
 			const email =
 				billedUserId === input.props.userId ? input.props.email : null
-			await consumeDailyEntitlement({
+			await checkFetchAllowance({
 				db: input.env.APP_DB,
 				env: input.env,
 				userId: billedUserId,
 				email,
-				resource: 'outbound_fetches_per_day',
-				checkFetchBurst: (resolvedLimits) =>
-					enforceWalletGuard({
-						env: input.env,
-						ownerId: billedUserId,
-						email,
-						actorUserId: null,
-						guard: 'outbound_fetch',
-						resolvedLimits,
-					}),
 			})
+			if (input.env.USER_METER) {
+				await accrueTrackedUsage(
+					input.env,
+					{
+						userId: billedUserId,
+						eventType: 'outbound_fetch',
+						outcome: 'success',
+					},
+					new Date().toISOString(),
+				)
+			}
 		}
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,

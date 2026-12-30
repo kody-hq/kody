@@ -39,7 +39,6 @@ test('subscription plans retain their eleven agreed monthly caps', () => {
 		executes: 1_000_000,
 		job_runs: 500_000,
 		package_exports: 600_000,
-		outbound_fetches: 20_000_000,
 	})
 	for (const plan of planNames) {
 		if (plan === 'free') continue
@@ -48,7 +47,7 @@ test('subscription plans retain their eleven agreed monthly caps', () => {
 })
 
 test('every cap has its own admin override key that raises only that cap', () => {
-	expect(monthlySafetyCapLimitKeys).toHaveLength(11)
+	expect(monthlySafetyCapLimitKeys).toHaveLength(10)
 	for (const meter of monthlySafetyCapMeters) {
 		const { limitKey, field } = monthlySafetyCaps[meter]
 		expect(limitOverrideKeys).toContain(limitKey)
@@ -123,12 +122,6 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 			total_cpu_ms: 5,
 		},
 		{
-			metric: 'outbound_fetch',
-			event_count: 14,
-			total_duration_ms: 5,
-			total_cpu_ms: 5,
-		},
-		{
 			metric: 'durable_object_rows_written',
 			event_count: 900_000_000,
 			total_duration_ms: 0,
@@ -153,7 +146,6 @@ test('usage maps each rollup metric to its meter and prices tracked cost at list
 		executes: 11,
 		job_runs: 12,
 		package_exports: 13,
-		outbound_fetches: 14,
 	})
 	expect(monthlySafetyCapUsageFromRollups([])).toEqual(
 		emptyMonthlySafetyCapUsage,
@@ -239,7 +231,6 @@ test('utilization reports the thresholds each meter has crossed', () => {
 			executes: 249_000,
 			job_runs: 125_000,
 			package_exports: planLimits.free.maxPackageExportsPerMonth * 0.52,
-			outbound_fetches: 15_000_000,
 		},
 	})
 	const byMeter = Object.fromEntries(
@@ -252,7 +243,6 @@ test('utilization reports the thresholds each meter has crossed', () => {
 		executes: [24.9, []],
 		job_runs: [25, [25]],
 		package_exports: [52, [25, 50]],
-		outbound_fetches: [75, [25, 50, 75]],
 		worker_compute_days: [0, []],
 	})
 })

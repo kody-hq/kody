@@ -11,7 +11,7 @@ import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { assertWithinMonthlySafetyCaps } from './monthly-safety-caps.ts'
 import {
 	assertWithinComputeInclude,
-	consumeDailyEntitlement,
+	checkFetchAllowance,
 	consumeExecuteUniqueWorkerDay,
 } from '#worker/entitlements/service.ts'
 import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
@@ -168,8 +168,6 @@ function rollupsFor(meter: MonthlySafetyCapMeter, fraction: number) {
 			return [row('job_run', { events: amount })]
 		case 'package_exports':
 			return [row('package_export', { events: amount })]
-		case 'outbound_fetches':
-			return [row('outbound_fetch', { events: amount })]
 		default: {
 			const exhaustive: never = meter
 			throw new Error(`Unknown meter ${String(exhaustive)}`)
@@ -206,12 +204,11 @@ async function setUsage(
 }
 
 function outboundFetch(org: SeededOrg, at = now) {
-	return consumeDailyEntitlement({
+	return checkFetchAllowance({
 		db: env.APP_DB,
 		env,
 		userId: ownerIdFromStored(org.stableUserId),
 		email: org.email,
-		resource: 'outbound_fetches_per_day',
 		now: at,
 	})
 }
@@ -658,8 +655,8 @@ test.each([
 test('admin primitives: utilization, heavy orgs, and crossings with a cursor and acknowledgement', async () => {
 	const heavy = await seedOrg('admin-heavy')
 	const light = await seedOrg('admin-light')
-	await setUsage(heavy, 'outbound_fetches', 0.9)
-	await setUsage(light, 'outbound_fetches', 0.3)
+	await setUsage(heavy, 'executes', 0.9)
+	await setUsage(light, 'executes', 0.3)
 	await env.APP_DB.prepare(
 		`INSERT INTO users (
 			username, email, password_hash, email_verified_at, stable_user_id
@@ -702,8 +699,8 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 
 	// The capabilities read the wall clock month, so seed it too.
 	const currentMonth = new Date().toISOString().slice(0, 7)
-	await setUsage(heavy, 'outbound_fetches', 0.9, currentMonth)
-	await setUsage(light, 'outbound_fetches', 0.3, currentMonth)
+	await setUsage(heavy, 'executes', 0.9, currentMonth)
+	await setUsage(light, 'executes', 0.3, currentMonth)
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: new Date() })
 
 	const { utilization } =
@@ -720,14 +717,14 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 	])
 	expect(utilization).toMatchObject({
 		month: currentMonth,
-		highestMeter: 'outbound_fetches',
+		highestMeter: 'executes',
 		highestPercentOfCap: 90,
 	})
 	expect(
-		utilization.meters.find((entry) => entry.meter === 'outbound_fetches'),
+		utilization.meters.find((entry) => entry.meter === 'executes'),
 	).toMatchObject({
-		current: 18_000_000,
-		cap: 20_000_000,
+		current: 900_000,
+		cap: 1_000_000,
 		reached: false,
 		crossedThresholds: [25, 50, 75],
 	})
@@ -785,7 +782,7 @@ test('admin primitives: utilization, heavy orgs, and crossings with a cursor and
 	// Cursor: nothing new after the last id until a new crossing is recorded.
 	const lastId = Math.max(...all.map((crossing) => crossing.id))
 	expect(await listMine({ afterId: lastId })).toEqual([])
-	await setUsage(heavy, 'outbound_fetches', 1, currentMonth)
+	await setUsage(heavy, 'executes', 1, currentMonth)
 	await recordMonthlySafetyCapCrossings({ db: env.APP_DB, now: new Date() })
 	const fresh = await listMine({ afterId: lastId })
 	expect(fresh.map((crossing) => crossing.threshold)).toEqual([100])

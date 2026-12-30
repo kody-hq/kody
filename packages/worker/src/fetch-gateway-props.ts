@@ -20,7 +20,7 @@ export type FetchGatewayProps = {
 	userId: OwnerId | null
 	/**
 	 * Acting user's account email when the caller context carries one.
-	 * Backs the entitlement plan lookup for the outbound-fetch quota;
+	 * Backs the entitlement plan lookup for the outbound fetch allowance;
 	 * when absent, the gateway reverse-resolves the account from the
 	 * stable userId so the caller's real plan still binds.
 	 */

@@ -55,7 +55,6 @@ const guestCreateDailyRateLimit: RateLimitConfig = {
  */
 export const guestLimitOverrides: ReadonlyArray<readonly [string, number]> = [
 	['execute_unique_workers_per_day', 200],
-	['outbound_fetches_per_day', 500],
 	['job_runs_per_day', 50],
 	['automation_invocations_per_day', 50],
 	['email_sends_per_day', 0],

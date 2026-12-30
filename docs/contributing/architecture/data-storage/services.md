@@ -341,16 +341,16 @@ per untrimmed stable `userId` (`userMeterDurableObjectName`), schema version
 **14** in `user_meter_meta`. Semantics and enforcement:
 [entitlements UserMeter](../entitlements.md#usermeter).
 
-| Table                                       | Holds                                                                                                                                                                                                |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `daily_counters`                            | authoritative UTC-day counts for `email_sends_per_day`, `email_receives_per_day`, `execute_unique_workers_per_day`, `outbound_fetches_per_day`, `job_runs_per_day`, `automation_invocations_per_day` |
-| `inbound_delivery_claims`                   | delivery-id ledger so Email Routing retries in the 48-hour window cannot double-charge                                                                                                               |
-| `storage_bytes_state`                       | authoritative D1 payload bytes (`reserveStorageBytes`, `initializeStorageBytes`, `setStorageBytes` / `reconcileStorageBytes`); never time-pruned                                                     |
-| `deletion_state` / `account_write_leases`   | deletion tombstone and all write leases (v8); D1 `account_write_lease_repairs` is the audit log, `users.deleting_at` the permanent gate                                                              |
-| `dynamic_worker_days`                       | first-seen Dynamic Worker ids per day for `dynamic_worker_day` events and invoke hit or miss; not exported                                                                                           |
-| `execute_call_days`                         | admitted execute calls per day for the usage trend                                                                                                                                                   |
-| `budget_spend_state` / `budget_spend_users` | this month's org budget spend in micro-USD                                                                                                                                                           |
-| `inbound_mcp_connection_last_used`          | last bearer validation per inbound `clientId`, advanced only when more than five minutes newer; removed on revoke and purge                                                                          |
+| Table                                       | Holds                                                                                                                                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `daily_counters`                            | authoritative UTC-day counts for `email_sends_per_day`, `email_receives_per_day`, `execute_unique_workers_per_day`, `job_runs_per_day`, `automation_invocations_per_day` |
+| `inbound_delivery_claims`                   | delivery-id ledger so Email Routing retries in the 48-hour window cannot double-charge                                                                                   |
+| `storage_bytes_state`                       | authoritative D1 payload bytes (`reserveStorageBytes`, `initializeStorageBytes`, `setStorageBytes` / `reconcileStorageBytes`); never time-pruned                         |
+| `deletion_state` / `account_write_leases`   | deletion tombstone and all write leases (v8); D1 `account_write_lease_repairs` is the audit log, `users.deleting_at` the permanent gate                                  |
+| `dynamic_worker_days`                       | first-seen Dynamic Worker ids per day for `dynamic_worker_day` events and invoke hit or miss; not exported                                                               |
+| `execute_call_days`                         | admitted execute calls per day for the usage trend                                                                                                                       |
+| `budget_spend_state` / `budget_spend_users` | this month's org budget spend in micro-USD                                                                                                                               |
+| `inbound_mcp_connection_last_used`          | last bearer validation per inbound `clientId`, advanced only when more than five minutes newer; removed on revoke and purge                                              |
 
 - Rows older than 14 UTC days (`userMeterDailyCounterRetentionDays`) are pruned
   on every read and write.

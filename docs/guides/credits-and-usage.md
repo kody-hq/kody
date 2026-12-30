@@ -56,9 +56,8 @@ To reduce run fees, batch related work by looping over the items in each
 ## Activity and outbound requests
 
 On Free, unique execute workers, job runs and automation invocations show usage
-without separate activity quotas. The organization shares a safety limit of
-1,000 outbound fetches per minute and 100,000 per UTC day. Space out large
-batches. Guest limits and existing subscription limits still apply.
+without separate activity quotas. Outbound fetches use $0.018 in credits per
+1,000 fetches. Existing subscriptions are exempt from this charge.
 
 The app shows credit alerts at 50%, 75% and 100%. Free organizations using
 credits receive limit emails only when they reach a safety limit.

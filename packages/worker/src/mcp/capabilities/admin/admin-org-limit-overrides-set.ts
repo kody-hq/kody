@@ -65,7 +65,7 @@ export const adminOrgLimitOverridesSetCapability = defineDomainCapability(
 		name: 'adminOrgLimitOverridesSet',
 		contextRuns: 'deny',
 		description:
-			'Set, change, or remove admin limit overrides on any org (daily, weekly, and monthly caps). For credit-billed Free organizations, explicit worker, job run, automation invocation and outbound fetch caps replace the corresponding activity limits, including absent weekly windows. Zero blocks that activity. Other overrides only raise limits. Takes effect on the next counted check. Credits and billing are unchanged. Every change writes an org audit event with the admin, old and new values, and the reason.',
+			'Set, change, or remove admin limit overrides on any org (daily, weekly, and monthly caps). For credit-billed Free organizations, explicit worker, job run and automation invocation caps replace the corresponding activity limits, including absent weekly windows. Zero blocks that activity. Other overrides only raise limits. Takes effect on the next counted check. Credits and billing are unchanged. Every change writes an org audit event with the admin, old and new values, and the reason.',
 		keywords: [
 			'admin',
 			'limits',

@@ -5,6 +5,7 @@ import {
 	monthlyAllowanceCopy,
 	monthlyCreditCap,
 	monthlyFreeAllowance,
+	fetchRate,
 	runRate,
 } from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
@@ -59,8 +60,8 @@ export function PricingPage() {
 						<h3>Runs</h3>
 						<p>
 							{runRate} per 1,000 runs. The same rate applies on your own
-							machine. Hosted compute, database reads and writes also use
-							credits.{' '}
+							machine. Outbound fetches use {fetchRate} per 1,000 fetches.
+							Hosted compute, database reads and writes also use credits.{' '}
 							<TextLink
 								href="/docs/credits-and-usage#batching-local-runs"
 								tone="prose"

@@ -70,8 +70,7 @@ overrides; enforcement resolves limits from that.
 (`maxPlanEmailLimits`) stay finite because inbound volume is
 attacker-controlled, but dominate every plan, so granting `max` never lowers
 email capacity. Its compute caps are runaway caps with at least 2x busy-day
-headroom. `outbound_fetches_per_day` on `max` equals the per-seat credits
-ceiling (50x the Pro include).
+headroom.
 
 Schema history: `0002-restructure-plan-tiers.sql` (stored `pro` to `standard`,
 `partner` to `pro`), `0043`, `0044`, then the orgs backfill.
@@ -148,11 +147,11 @@ to Free.
 
 - **Stock is not credit-extended.** Credit-eligible Pro always has Max stock and
   concurrency, empty or funded.
-- **Rates pool per org.** Execute, outbound, job runs and automation invocations
-  (daily and weekly) are counted once per org in UserMeter against the include
-  times live paid seats (`countLiveSeats`, min 1).
-  `resolveDailyEntitlementWindow` re-reads seats uncached on every counted
-  check. Free, `max` and wallet-less Pro ignore seats.
+- **Rates pool per org.** Execute, job runs and automation invocations (daily
+  and weekly) are counted once per org in UserMeter against the include times
+  live paid seats (`countLiveSeats`, min 1). `resolveDailyEntitlementWindow`
+  re-reads seats uncached on every counted check. Free, `max` and wallet-less
+  Pro ignore seats.
 - **Credits ceiling.** A funded wallet raises those fields to
   `creditsUnlockMultiplier` (50) x the pooled include, capped at the `max` daily
   ceilings x seats. `creditsCeilingScalesWithSeats` is the switch.
@@ -268,14 +267,13 @@ entitlement cache.
 
 ## Compute rate limits
 
-`execute_unique_workers_per_day`, `outbound_fetches_per_day`, `job_runs_per_day`
-and `automation_invocations_per_day` are UserMeter daily counters. For
-credit-billed Free orgs only outbound fetches have activity ceilings (1,000 per
-minute and 100,000 per UTC day). The other three counters report usage only.
-Guests keep their ceilings. Public Standard and Pro also cap execute and
-outbound per UTC week (Monday to Sunday, summed from the daily rows); whichever
-window hits first blocks. `max` and legacy are daily-only. Counters consume only
-when the context has a `userId`, keyed by the billing org (`ownerIdFromCaller`).
+`execute_unique_workers_per_day`, `job_runs_per_day` and
+`automation_invocations_per_day` are UserMeter daily counters. On credit-billed
+Free orgs they report usage only. Guests keep their ceilings. Public Standard
+and Pro also cap execute per UTC week (Monday to Sunday, summed from the daily
+rows); whichever window hits first blocks. `max` and legacy are daily-only.
+Counters consume only when the context has a `userId`, keyed by the billing org
+(`ownerIdFromCaller`).
 
 - **Unique execute workers** count what Cloudflare bills: one unit per new
   Dynamic Worker per org per UTC day. The execute tool passes a capped claim
@@ -310,7 +308,8 @@ when the context has a `userId`, keyed by the billing org (`ownerIdFromCaller`).
 - **Outbound fetches** consume in
   [`executeGatewayFetch`](../../../packages/worker/src/mcp/fetch-gateway.ts)
   before secret expansion, against the billed org (the visiting org for an
-  internal package app). No billed id skips the charge; an unknown id uses Free.
+  internal package app). The tracked monthly row stores daily counts beside
+  credit accrual. Historical daily rows contribute only to reporting.
 - **Job runs** consume at the top of `executeJobOnce` before sandbox work.
   Separate from `scheduled_jobs` stock.
 - **Automation invocations** consume in `runSavedPackageModuleOnce` for
@@ -327,9 +326,8 @@ Per-org Durable Object (`USER_METER`;
 naming in [Data storage](./data-storage.md)). It is the only authority for:
 
 - daily counters (`email_sends_per_day`, `email_receives_per_day`,
-  `execute_unique_workers_per_day`, `outbound_fetches_per_day`,
-  `job_runs_per_day`, `automation_invocations_per_day`). D1 has no daily counter
-  table.
+  `execute_unique_workers_per_day`, `job_runs_per_day`,
+  `automation_invocations_per_day`). D1 has no daily counter table.
 - current-month member and automation budgets, reconciled from D1 ledger debits.
 - D1 payload [storage bytes](#d1-payload-storage-bytes-usermeter-authority).
 - [account-deletion write leases](#account-deletion-write-fencing).
@@ -527,8 +525,8 @@ plan change. Overrides are data; no code names an org.
   `resolveEntitlementLimit` / `resolveWeeklyEntitlementLimit`; `resolvePlan*`
   only answers what a plan gives.
 - **Activity overrides on credit-billed Free orgs** set the effective limit for
-  unique execute workers, job runs, automation invocations and outbound fetches.
-  A stored cap can restrict activity or add a weekly window. Zero blocks it.
+  unique execute workers, job runs, and automation invocations. A stored cap can
+  restrict activity or add a weekly window. Zero blocks it.
 - **Other admin overrides** use `max(plan, override)` and apply weekly keys only
   where a weekly window exists. The fail-closed Free fallback never carries
   overrides.
@@ -675,7 +673,6 @@ await assertWithinEntitlement({
 | `secrets`                        | new-entry branch of `saveSecret` (`packages/worker/src/secrets/service.ts`)                                    |
 | `concurrent_workflows`           | `createDynamicCallableWorkflow` (`reserveWorkflowProjectionSlot`)                                              |
 | `execute_unique_workers_per_day` | execute capped claim (`consumeExecuteUniqueWorkerDay`)                                                         |
-| `outbound_fetches_per_day`       | `executeGatewayFetch` before secret expansion                                                                  |
 | `job_runs_per_day`               | `executeJobOnce` (cron, interval, run-now)                                                                     |
 | `automation_invocations_per_day` | `runSavedPackageModuleOnce` (top-level only)                                                                   |
 | `storage_bytes`                  | `assertWithinStorageBytesEntitlement`; StorageRunner writes use check-only `getCurrent`                        |
@@ -848,7 +845,6 @@ them.
 | `executes`                          | 1,000,000      |
 | `job_runs`                          | 500,000        |
 | `package_exports`                   | 600,000        |
-| `outbound_fetches`                  | 20,000,000     |
 
 Each cap is about ten times the busiest org's use of that meter in December
 2026, projected to a full month and rounded to a clean number no lower than

@@ -269,11 +269,10 @@ Surfaces nest, and each metric answers its own question:
 
 `PlanLimits.maxUniqueWorkerDaysPerMonth` is the public `/pricing` include; it is
 not in `entitlementResources` and does not replace daily `execute` / `job_run`
-caps or the weekly execute and outbound-fetch windows. `usageGet` and account
-usage report it, rows read and CPU time with `whatCounts` / `howToReduce`, plus
-a short `mechanic` line when pressure is hot (denial or over 80%). Agent docs do
-not repeat the cost model
-([platform efficiency](../../guides/platform-efficiency.md)).
+caps or the weekly execute window. `usageGet` and account usage report it, rows
+read and CPU time with `whatCounts` / `howToReduce`, plus a short `mechanic`
+line when pressure is hot (denial or over 80%). Agent docs do not repeat the
+cost model ([platform efficiency](../../guides/platform-efficiency.md)).
 
 ### Unique worker days by surface
 
@@ -343,12 +342,12 @@ only `params` reuse one worker id.
 ([ADR 0095](../decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md)):
 cross-org visits to internal apps carry `RequestContext.billing` (ticket claim
 `bo`). Metering reads `billedOrgIdOf(request, owner)` for `userId` (storage rows
-read and duration, outbound fetch and its quota, package export, static calls,
-email sends and request CPU); storage and request CPU events also set
-`packageAppOwnerOrgId` (`blob16`). `dynamic_worker_day` always stays on the
-owning org. Agent-profile visits (`appFetch`, `appOpenLink` sessions) set
-`packageAppVisitorProfileId` (`blob17`) beside `packageAppVisitorUserId`, so
-Visitors counts the person once and names the profiles.
+read and duration, outbound fetch, package export, static calls, email sends and
+request CPU); storage and request CPU events also set `packageAppOwnerOrgId`
+(`blob16`). `dynamic_worker_day` always stays on the owning org. Agent-profile
+visits (`appFetch`, `appOpenLink` sessions) set `packageAppVisitorProfileId`
+(`blob17`) beside `packageAppVisitorUserId`, so Visitors counts the person once
+and names the profiles.
 
 `APP_LOADER` records UWD only with a stable id (`app_fetch` / `app_realtime`),
 never `dynamic_worker_invoke`. Both cached and one-off loads meter customer CPU.

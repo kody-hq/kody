@@ -8,6 +8,8 @@ import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 
 // One row per UTC month. The exact counter includes work that finished
 // after exhaustion. Only the covered part can ever be settled.
+// Enable only outbound fetch billing for orgs still on subscription billing.
+export const fetchBilling = { chargeLegacyFetches: false }
 export const nanosPerCent = nanosPerDollar / 100
 export const monthlyCreditCapNanos = monthlyCreditCapCents * nanosPerCent
 
@@ -33,6 +35,7 @@ export type TrackedDelta = {
 	at: string
 	nanos: number
 	overhead?: boolean
+	fetchCount?: number
 }
 
 type TrackedTotals = {
@@ -50,6 +53,7 @@ export type TrackedSnapshot = TrackedTotals & {
 type MonthRow = TrackedTotals & {
 	month: string
 	recent: string
+	fetches: string
 }
 
 type Funding = {
@@ -71,6 +75,17 @@ export function initializeTrackedUsage(sql: SqlStorage) {
 		month TEXT PRIMARY KEY, cost INTEGER NOT NULL,
 		covered INTEGER NOT NULL, recent TEXT NOT NULL
 	) WITHOUT ROWID`)
+	if (
+		!sql
+			.exec(
+				"SELECT 1 FROM pragma_table_info('tracked_usage') WHERE name='fetches'",
+			)
+			.toArray().length
+	) {
+		sql.exec(
+			"ALTER TABLE tracked_usage ADD COLUMN fetches TEXT NOT NULL DEFAULT '{}'",
+		)
+	}
 	sql.exec(`CREATE TABLE IF NOT EXISTS tracked_replay (
 		created INTEGER NOT NULL, ids TEXT NOT NULL
 	)`)
@@ -120,7 +135,7 @@ async function funding(db: D1Database, org: string, month: string) {
 }
 
 function allowanceFor(account: Funding, month: string) {
-	if (!account.eligibleFrom) return 0
+	if (!account.eligibleFrom && !fetchBilling.chargeLegacyFetches) return 0
 	return includedCreditsForMonth(account.cohortCents, account.firstMonth, month)
 }
 
@@ -132,12 +147,13 @@ function capRemaining(account: Funding, cost: number) {
 
 function store(sql: SqlStorage, row: MonthRow) {
 	sql.exec(
-		`INSERT INTO tracked_usage (month, cost, covered, recent) VALUES (?, ?, ?, ?)
-		ON CONFLICT(month) DO UPDATE SET cost=excluded.cost, covered=excluded.covered, recent=excluded.recent`,
+		`INSERT INTO tracked_usage (month, cost, covered, recent, fetches) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(month) DO UPDATE SET cost=excluded.cost, covered=excluded.covered, recent=excluded.recent, fetches=excluded.fetches`,
 		row.month,
 		row.cost,
 		row.covered,
 		row.recent,
+		row.fetches,
 	)
 }
 
@@ -145,7 +161,13 @@ function readMonth(sql: SqlStorage, month: string): MonthRow {
 	return (
 		sql
 			.exec<MonthRow>('SELECT * FROM tracked_usage WHERE month = ?', month)
-			.toArray()[0] ?? { month, cost: 0, covered: 0, recent: '[]' }
+			.toArray()[0] ?? {
+			month,
+			cost: 0,
+			covered: 0,
+			recent: '[]',
+			fetches: '{}',
+		}
 	)
 }
 
@@ -284,31 +306,46 @@ export class TrackedUsageCounter {
 		}
 		// All plans share one monthly ceiling, including across a switch.
 		// Only the post-switch portion can draw allowance or reserve a wallet.
+		const daily: Record<string, number> = JSON.parse(row.fetches)
+		let fetchCount = 0
+		let creditFetchCount = 0
+		let creditFetchNanos = 0
+		let legacyFetchNanos = 0
 		let cost = 0
 		let billable = 0
 		for (const delta of deltas) {
 			if (delta.at < account.startedAt || ids.has(delta.id)) continue
 			ids.add(delta.id)
 			recent.push(delta.id)
+			const eligible = account.eligibleFrom && delta.at >= account.eligibleFrom
+			if (delta.fetchCount) {
+				const day = delta.at.slice(0, 10)
+				daily[day] = (daily[day] ?? 0) + delta.fetchCount
+				fetchCount += delta.fetchCount
+				if (eligible) {
+					creditFetchCount += delta.fetchCount
+					creditFetchNanos += delta.nanos
+				} else {
+					if (!fetchBilling.chargeLegacyFetches) continue
+					legacyFetchNanos += delta.nanos
+				}
+			}
 			cost += delta.nanos
-			if (
-				!delta.overhead &&
-				account.eligibleFrom &&
-				delta.at >= account.eligibleFrom
-			)
+			if (!delta.overhead && (eligible || delta.fetchCount))
 				billable += delta.nanos
 		}
-		if (!cost) return this.checkpointIfNeeded(row, checkpoints)
+		if (!cost && !fetchCount) return this.checkpointIfNeeded(row, checkpoints)
 		const allowanceCents = allowanceFor(account, month)
 		const allowanceNanos = allowanceCents * nanosPerCent
 		const included = Math.max(0, allowanceNanos - row.covered)
 		const funds =
 			billable > included ? available(this.sql, month, checkpoints) : 0
-		row.covered += Math.min(
+		const covered = Math.min(
 			billable,
 			included + funds,
 			Math.max(0, capRemaining(account, row.cost + cost - billable)),
 		)
+		row.covered += covered
 		row.cost += cost
 		if (recent.length >= replayChunkSize) {
 			this.sql.exec('DELETE FROM tracked_replay WHERE created < ?', replayFrom)
@@ -320,7 +357,21 @@ export class TrackedUsageCounter {
 			recent.length = 0
 		}
 		row.recent = JSON.stringify(recent)
+		if (fetchCount) row.fetches = JSON.stringify(daily)
 		store(this.sql, row)
+		if (fetchCount)
+			console.info('tracked-outbound-fetch', {
+				creditFetchCount,
+				legacyFetchCount: fetchCount - creditFetchCount,
+				chargeLegacyFetches: fetchBilling.chargeLegacyFetches,
+				creditFetchNanos,
+				legacyFetchNanos,
+				// Attribute limited funding to non-fetch units first in mixed batches.
+				coveredFetchNanos: Math.max(
+					0,
+					covered - (billable - creditFetchNanos - legacyFetchNanos),
+				),
+			})
 		this.checked = account.legacyDebitMicro
 			? undefined
 			: {
@@ -384,13 +435,17 @@ export class TrackedUsageCounter {
 			covered,
 			allowanceCents,
 			// Match admission even while last month's wallet debit is pending.
-			...(account.eligibleFrom
+			...(account.eligibleFrom || fetchBilling.chargeLegacyFetches
 				? {
 						prepaidMicroUsd: Math.floor(prepaid / nanosPerMicro),
-						creditFunding: {
-							eligibleFrom: account.eligibleFrom,
-							remainingNanos: included + prepaid,
-						},
+						...(account.eligibleFrom
+							? {
+									creditFunding: {
+										eligibleFrom: account.eligibleFrom,
+										remainingNanos: included + prepaid,
+									},
+								}
+							: {}),
 					}
 				: {}),
 			...(account.legacyDebitMicro
@@ -399,7 +454,10 @@ export class TrackedUsageCounter {
 		}
 	}
 
-	async exhausted(at: string): Promise<UsageStop | null> {
+	async exhausted(
+		at: string,
+		outboundFetch = false,
+	): Promise<UsageStop | null> {
 		await this.last
 		const month = at.slice(0, 7)
 		// Reconcile before the first admission after a cold start or restore.
@@ -420,7 +478,11 @@ export class TrackedUsageCounter {
 		const remaining = capRemaining(account, row.cost)
 		if (remaining <= 0)
 			return { kind: 'cap', cost: monthlyCreditCapNanos - remaining }
-		if (!account.eligibleFrom || at < account.eligibleFrom) return null
+		if (
+			!(outboundFetch && fetchBilling.chargeLegacyFetches) &&
+			(!account.eligibleFrom || at < account.eligibleFrom)
+		)
+			return null
 		const allowanceCents = allowanceFor(account, month)
 		const allowanceNanos = allowanceCents * nanosPerCent
 		this.checked = account.legacyDebitMicro

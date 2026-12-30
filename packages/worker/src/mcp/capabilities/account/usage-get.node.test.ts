@@ -254,6 +254,6 @@ test('usageGet on a team-bound connection reports the team org plan and usage', 
 		})
 		expect(personal.resource(resource)?.week).toBeUndefined()
 	}
-	expect(personal.resource('outbound_fetches_per_day')?.limit).toBe(100_000)
+	expect(personal.resource('outbound_fetches_per_day')?.limit).toBeNull()
 	expect(personal.resource('outbound_fetches_per_day')?.week).toBeUndefined()
 })

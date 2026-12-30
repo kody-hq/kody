@@ -55,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers()
+	vi.unstubAllGlobals()
 	vi.clearAllMocks()
 })
 
@@ -158,9 +159,13 @@ export default async function main(params) { return greet(params.name) }`,
 	).toMatchObject({ count: 100_000 })
 })
 
-test('a CapabilityProxy gatewayFetch past the daily outbound cap says when the meter resets', async () => {
+test('gatewayFetch ignores historical daily counts', async () => {
 	const { api, token } = await createApiWithExhaustedOutboundMeter()
 
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response('ok')),
+	)
 	const response = await api.call('POST', '/v1/capability-proxy/call', {
 		token,
 		body: {
@@ -169,8 +174,5 @@ test('a CapabilityProxy gatewayFetch past the daily outbound cap says when the m
 		},
 	})
 
-	expect(response.status).toBe(429)
-	expect(response.body.error?.message).toMatch(/outbound fetches per day/)
-	expect(response.body.error?.message).toContain('1h 26m')
-	expect(response.body.error?.message).not.toMatch(/[Uu]pgrade your plan/)
+	expect(response.status).toBe(200)
 })

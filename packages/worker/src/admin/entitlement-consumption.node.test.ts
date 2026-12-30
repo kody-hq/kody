@@ -17,7 +17,7 @@ vi.mock('#worker/entitlements/service.ts', () => ({
 const { readAdminEntitlementConsumption } =
 	await import('#worker/admin/entitlement-consumption.ts')
 
-test('readAdminEntitlementConsumption scores legacy Standard against legacyPlanLimits', async () => {
+test('readAdminEntitlementConsumption reports fetch counts without pressure on both ladders', async () => {
 	const outboundCurrent = 15_016
 	readCurrentEntitlementResourceUsage.mockImplementation(async (input) => {
 		return input.resource === 'outbound_fetches_per_day' ? outboundCurrent : 0
@@ -46,9 +46,9 @@ test('readAdminEntitlementConsumption scores legacy Standard against legacyPlanL
 	)
 	expect(publicOutbound?.current).toBe(outboundCurrent)
 	expect(legacyOutbound?.current).toBe(outboundCurrent)
-	expect(publicOutbound?.overEightyPercent).toBe(true)
+	expect(publicOutbound?.overEightyPercent).toBe(false)
 	expect(legacyOutbound?.overEightyPercent).toBe(false)
-	expect(legacyOutbound?.limit ?? 0).toBeGreaterThan(publicOutbound?.limit ?? 0)
+	expect(legacyOutbound?.percentOfLimit).toBeNull()
 })
 
 test('readAdminEntitlementConsumption scores inbound receives against an optional base plan', async () => {

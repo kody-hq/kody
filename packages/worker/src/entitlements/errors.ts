@@ -262,13 +262,13 @@ export function buildEntitlementLimitMessage(
 export function parseEntitlementLimitMessage(
 	message: string,
 ): EntitlementLimitErrorDetails | null {
-	const weeklyLabels = (
-		['execute_unique_workers_per_day', 'outbound_fetches_per_day'] as const
-	).map((resource) => ({
-		resource: resource satisfies WeeklyComputeWindowResource,
-		label: weeklyEntitlementResourceLabel(resource),
-		window: 'week' as const,
-	}))
+	const weeklyLabels = (['execute_unique_workers_per_day'] as const).map(
+		(resource) => ({
+			resource: resource satisfies WeeklyComputeWindowResource,
+			label: weeklyEntitlementResourceLabel(resource),
+			window: 'week' as const,
+		}),
+	)
 	const dailyLabels = (
 		Object.entries(entitlementResourceLabels) as Array<
 			[EntitlementResource, string]

@@ -341,20 +341,6 @@ export type PlanLimits = {
 	 */
 	maxExecuteUniqueWorkersPerWeek: number | null
 	/**
-	 * Maximum sandbox outbound fetches (through the fetch gateway) per UTC
-	 * day. Bounds cost abuse and third-party hammering from user code; the
-	 * shared Worker egress identity means one user's fetch flood can burn
-	 * reputation for the whole deployment.
-	 */
-	maxOutboundFetchesPerDay: number
-	/**
-	 * Maximum sandbox outbound fetches per UTC week (Monday–Sunday).
-	 * `null` means no weekly window. Same public-vs-legacy/`max` rule as
-	 * {@link PlanLimits.maxExecuteUniqueWorkersPerWeek}.
-	 * Remove when: no org has `entitlement_ladder = 'legacy'`.
-	 */
-	maxOutboundFetchesPerWeek: number | null
-	/**
 	 * Maximum scheduled-job executions per UTC day (cron, interval, and
 	 * run-now). Separate from `maxScheduledJobs` (how many job rows you may
 	 * own) so a handful of minutely jobs cannot burn unbounded compute.
@@ -459,7 +445,7 @@ export const entitlementResourceLabels: Record<EntitlementResource, string> = {
 
 /**
  * How each resource counts usage. `utc_day` meters reset at 00:00 UTC
- * (execute and outbound also keep a Monday-start UTC week). `standing`
+ * (execute also keeps a Monday-start UTC week). `standing`
  * counts are what exists right now and drop when items are removed or
  * finish. `per_item` caps bound a single request and never accumulate.
  * `utc_minute` brakes count calls in the current UTC clock minute and reset
@@ -565,8 +551,6 @@ const paidPlanLimits: Record<Exclude<PlanName, 'free'>, PlanLimits> = {
 		// {@link legacyPlanLimits} (daily-only, no weekly window).
 		maxExecuteUniqueWorkersPerDay: 500,
 		maxExecuteUniqueWorkersPerWeek: 1_200,
-		maxOutboundFetchesPerDay: 15_000,
-		maxOutboundFetchesPerWeek: 40_000,
 		maxJobRunsPerDay: 1_500,
 		// Burst-friendly above job runs (1_500).
 		maxAutomationInvocationsPerDay: 10_000,
@@ -594,8 +578,6 @@ const paidPlanLimits: Record<Exclude<PlanName, 'free'>, PlanLimits> = {
 		// Retired $49 Pro. Execute is a hard daily + weekly cap.
 		maxExecuteUniqueWorkersPerDay: 1_500,
 		maxExecuteUniqueWorkersPerWeek: 4_000,
-		maxOutboundFetchesPerDay: 50_000,
-		maxOutboundFetchesPerWeek: 120_000,
 		maxJobRunsPerDay: 8_000,
 		// Burst-friendly above job runs (8_000).
 		maxAutomationInvocationsPerDay: 50_000,
@@ -637,8 +619,6 @@ const paidPlanLimits: Record<Exclude<PlanName, 'free'>, PlanLimits> = {
 		maxExecuteUniqueWorkersPerWeek: null,
 		// 50× the purchasable Pro include (15_000), so the funded credits
 		// ceiling per seat matches the 50× multiplier like execute does.
-		maxOutboundFetchesPerDay: 750_000,
-		maxOutboundFetchesPerWeek: null,
 		// 2× the previous public Pro (20_000). Busy days are ~1,500–1,700
 		// job runs. `max` ceilings stay on that earlier Pro table; they
 		// still dominate every paid plan.
@@ -682,8 +662,6 @@ const retiredLegacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		maxExecutionContextsPerSeat: 20,
 		maxExecuteUniqueWorkersPerDay: 500,
 		maxExecuteUniqueWorkersPerWeek: null,
-		maxOutboundFetchesPerDay: 20_000,
-		maxOutboundFetchesPerWeek: null,
 		maxJobRunsPerDay: 10_000,
 		maxAutomationInvocationsPerDay: 10_000,
 		maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
@@ -710,8 +688,6 @@ const retiredLegacyPlanLimits: Record<'standard' | 'pro', PlanLimits> = {
 		maxExecutionContextsPerSeat: 20,
 		maxExecuteUniqueWorkersPerDay: 800,
 		maxExecuteUniqueWorkersPerWeek: null,
-		maxOutboundFetchesPerDay: 40_000,
-		maxOutboundFetchesPerWeek: null,
 		maxJobRunsPerDay: 20_000,
 		maxAutomationInvocationsPerDay: 20_000,
 		maxExecuteCallsPerMinute: executeCallsPerMinutePerSeat,
@@ -793,8 +769,6 @@ const creditsUnlockMultiplier = 50
 const creditsUnlockedLimitFields = [
 	'maxExecuteUniqueWorkersPerDay',
 	'maxExecuteUniqueWorkersPerWeek',
-	'maxOutboundFetchesPerDay',
-	'maxOutboundFetchesPerWeek',
 	'maxJobRunsPerDay',
 	'maxAutomationInvocationsPerDay',
 ] as const satisfies ReadonlyArray<keyof PlanLimits>
@@ -802,7 +776,6 @@ const creditsUnlockedLimitFields = [
 /** Entitlement resources credits can carry past the include (rates only). */
 export const creditsUnlockedResources = [
 	'execute_unique_workers_per_day',
-	'outbound_fetches_per_day',
 	'job_runs_per_day',
 	'automation_invocations_per_day',
 ] as const satisfies ReadonlyArray<EntitlementResource>
@@ -818,8 +791,6 @@ export function isCreditsUnlockedResource(
  * empty wallet, these stop once any monthly compute
  * include is used up, so usage past the include never runs with nothing to
  * charge (hosted package apps take the same stop without a counter).
- * Outbound fetches are left out: they happen inside a run that was already
- * admitted, and failing them mid-run would strand half-done work.
  */
 const pastIncludeStopResources = [
 	'execute_unique_workers_per_day',
@@ -872,9 +843,6 @@ function dailyCeilingFor(field: CreditsUnlockedLimitField): number {
 		case 'maxExecuteUniqueWorkersPerDay':
 		case 'maxExecuteUniqueWorkersPerWeek':
 			return planLimits.max.maxExecuteUniqueWorkersPerDay
-		case 'maxOutboundFetchesPerDay':
-		case 'maxOutboundFetchesPerWeek':
-			return planLimits.max.maxOutboundFetchesPerDay
 		case 'maxJobRunsPerDay':
 			return planLimits.max.maxJobRunsPerDay
 		case 'maxAutomationInvocationsPerDay':
@@ -887,10 +855,7 @@ function dailyCeilingFor(field: CreditsUnlockedLimitField): number {
 }
 
 function isWeeklyCreditsField(field: CreditsUnlockedLimitField): boolean {
-	return (
-		field === 'maxExecuteUniqueWorkersPerWeek' ||
-		field === 'maxOutboundFetchesPerWeek'
-	)
+	return field === 'maxExecuteUniqueWorkersPerWeek'
 }
 
 function unlockCreditsLimits(include: PlanLimits, seats: number): PlanLimits {
@@ -1018,7 +983,7 @@ export function limitForResource(
 		case 'execute_unique_workers_per_day':
 			return limits.maxExecuteUniqueWorkersPerDay
 		case 'outbound_fetches_per_day':
-			return limits.maxOutboundFetchesPerDay
+			return unlimitedLimit
 		case 'job_runs_per_day':
 			return limits.maxJobRunsPerDay
 		case 'automation_invocations_per_day':
@@ -1035,7 +1000,6 @@ export function limitForResource(
 /** Daily resources that also have a public-ladder weekly hard cap. */
 const weeklyComputeWindowResources = [
 	'execute_unique_workers_per_day',
-	'outbound_fetches_per_day',
 ] as const satisfies ReadonlyArray<EntitlementResource>
 
 export type WeeklyComputeWindowResource =
@@ -1050,7 +1014,7 @@ export function isWeeklyComputeWindowResource(
 }
 
 /**
- * Weekly hard cap for execute or outbound on the public ladder.
+ * Weekly hard cap for execute on the public ladder.
  * Returns `null` when the plan/ladder has no weekly window (`max`,
  * legacy Standard/Pro, or any other resource).
  * Remove when: no org has `entitlement_ladder = 'legacy'`.
@@ -1077,8 +1041,6 @@ export function weeklyLimitForResource(
 	switch (resource) {
 		case 'execute_unique_workers_per_day':
 			return limits.maxExecuteUniqueWorkersPerWeek
-		case 'outbound_fetches_per_day':
-			return limits.maxOutboundFetchesPerWeek
 		default: {
 			const exhaustive: never = resource
 			throw new Error(`Unknown weekly compute resource: ${String(exhaustive)}`)
@@ -1086,15 +1048,13 @@ export function weeklyLimitForResource(
 	}
 }
 
-/** Human label for a weekly execute/outbound denial. */
+/** Human label for a weekly execute denial. */
 export function weeklyEntitlementResourceLabel(
 	resource: WeeklyComputeWindowResource,
 ): string {
 	switch (resource) {
 		case 'execute_unique_workers_per_day':
 			return 'unique execute workers this week'
-		case 'outbound_fetches_per_day':
-			return 'outbound fetches this week'
 		default: {
 			const exhaustive: never = resource
 			throw new Error(`Unknown weekly compute resource: ${String(exhaustive)}`)
@@ -1110,8 +1070,6 @@ export function weeklyEntitlementResourceLabel(
 export const limitOverrideKeys = [
 	'execute_unique_workers_per_day',
 	'execute_unique_workers_per_week',
-	'outbound_fetches_per_day',
-	'outbound_fetches_per_week',
 	'job_runs_per_day',
 	'automation_invocations_per_day',
 	'email_sends_per_day',
@@ -1136,8 +1094,6 @@ export function parseLimitOverrideKey(value: unknown): LimitOverrideKey | null {
 export const limitOverrideKeyLabels: Record<LimitOverrideKey, string> = {
 	execute_unique_workers_per_day: 'Unique execute workers per day',
 	execute_unique_workers_per_week: 'Unique execute workers per week',
-	outbound_fetches_per_day: 'Outbound fetches per day',
-	outbound_fetches_per_week: 'Outbound fetches per week',
 	job_runs_per_day: 'Job runs per day',
 	automation_invocations_per_day: 'Automation invocations per day',
 	email_sends_per_day: 'Email sends per day',
@@ -1153,8 +1109,6 @@ export const limitOverrideKeyLabels: Record<LimitOverrideKey, string> = {
 type LimitOverrideField =
 	| 'maxExecuteUniqueWorkersPerDay'
 	| 'maxExecuteUniqueWorkersPerWeek'
-	| 'maxOutboundFetchesPerDay'
-	| 'maxOutboundFetchesPerWeek'
 	| 'maxJobRunsPerDay'
 	| 'maxAutomationInvocationsPerDay'
 	| 'maxEmailSendsPerDay'
@@ -1176,10 +1130,6 @@ function limitOverrideField(key: LimitOverrideKey): LimitOverrideField {
 			return 'maxExecuteUniqueWorkersPerDay'
 		case 'execute_unique_workers_per_week':
 			return 'maxExecuteUniqueWorkersPerWeek'
-		case 'outbound_fetches_per_day':
-			return 'maxOutboundFetchesPerDay'
-		case 'outbound_fetches_per_week':
-			return 'maxOutboundFetchesPerWeek'
 		case 'job_runs_per_day':
 			return 'maxJobRunsPerDay'
 		case 'automation_invocations_per_day':
@@ -1246,9 +1196,6 @@ const creditActivityKeys = new Set<LimitOverrideKey>([
 	'execute_unique_workers_per_week',
 	'job_runs_per_day',
 	'automation_invocations_per_day',
-	'outbound_fetches_per_day',
-	'outbound_fetches_per_week',
-	'outbound_fetches_per_minute',
 ])
 
 /**
@@ -1319,8 +1266,6 @@ export function entitlementPlanLimits(
 		maxExecuteUniqueWorkersPerWeek: null,
 		maxJobRunsPerDay: unlimitedLimit,
 		maxAutomationInvocationsPerDay: unlimitedLimit,
-		maxOutboundFetchesPerDay: 100_000,
-		maxOutboundFetchesPerWeek: null,
 	}
 }
 

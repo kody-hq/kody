@@ -30,7 +30,6 @@ const walletGuardWindowLabels: Record<WalletGuardWindow, string> = {
 export const walletGuardPlanLimits = {
 	maxExecuteCallsPerDay: 120_000,
 	// Credit-billed orgs only. Allow ten 100-request batches in one minute.
-	maxOutboundFetchesPerMinute: 1_000,
 	maxGitOperationsPer5Minutes: 5_000,
 	maxGitOperationsPerDay: 40_000,
 	maxPublishesPerHour: 1_200,
@@ -51,7 +50,6 @@ export type WalletGuardLimitField = keyof WalletGuardPlanLimits
 
 export const walletGuardLimitKeys = [
 	'execute_calls_per_day',
-	'outbound_fetches_per_minute',
 	'git_operations_per_5_minutes',
 	'git_operations_per_day',
 	'publishes_per_hour',
@@ -71,7 +69,6 @@ export const walletGuardLimitFields: Record<
 	WalletGuardLimitField
 > = {
 	execute_calls_per_day: 'maxExecuteCallsPerDay',
-	outbound_fetches_per_minute: 'maxOutboundFetchesPerMinute',
 	git_operations_per_5_minutes: 'maxGitOperationsPer5Minutes',
 	git_operations_per_day: 'maxGitOperationsPerDay',
 	publishes_per_hour: 'maxPublishesPerHour',
@@ -85,7 +82,6 @@ export const walletGuardLimitFields: Record<
 }
 
 export const walletGuardLimitKeyLabels: Record<WalletGuardLimitKey, string> = {
-	outbound_fetches_per_minute: 'Outbound fetches per minute (safety ceiling)',
 	execute_calls_per_day: 'Execute calls per day (safety ceiling)',
 	git_operations_per_5_minutes: 'Git operations per 5 minutes (safety ceiling)',
 	git_operations_per_day: 'Git operations per day (safety ceiling)',
@@ -107,7 +103,6 @@ export function isWalletGuardLimitKey(
 
 export const walletGuardNames = [
 	'execute',
-	'outbound_fetch',
 	'git',
 	'publish',
 	'check',
@@ -124,10 +119,6 @@ export type WalletGuardDefinition = {
 }
 
 export const walletGuards: Record<WalletGuardName, WalletGuardDefinition> = {
-	outbound_fetch: {
-		label: 'outbound fetches',
-		limits: [{ key: 'outbound_fetches_per_minute', window: 'minute' }],
-	},
 	// The per-minute burst is the existing `execute_calls_per_minute` brake.
 	execute: {
 		label: 'execute calls',

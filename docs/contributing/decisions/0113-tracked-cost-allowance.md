@@ -92,13 +92,12 @@ ceilings until claim. Larger limits require contacting the team about
 Enterprise. Enterprise arrears and customer spend limits continue on their
 existing path.
 
-## Amendment 2026-12-30: activity counters and fetch safety
+## Amendment 2026-12-30: activity counters and fetch billing
 
 For credit-billed organizations, meter unique execute worker days, scheduled
 runs and automation invocations without separate daily or weekly quotas.
-Preserve the worker-day claim for billing. Outbound fetches have a shared
-1,000-per-minute guard and a 100,000-per-UTC-day ceiling, with no weekly window.
-The burst permits ten simultaneous batches of 100 requests.
+Preserve the worker-day claim for billing. Charge outbound fetches through the
+same tracked counter at $0.018 per 1,000. Legacy billing is exempt by default.
 
 Apply these defaults before overrides. Guest ceilings and existing subscription
 limits continue. Keep monthly credits, budgets, the monthly safety cap and other

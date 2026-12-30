@@ -17,6 +17,7 @@ test('public pricing explains the allowance, wallet and one combined monthly cap
 	expect(text).toContain('Unused allowance doesn’t roll over')
 	expect(text).toContain('Then pay with prepaid credits.')
 	expect(text).toContain('$0.02 per 1,000 runs')
+	expect(text).toContain('$0.018 per 1,000 fetches')
 	expect(text).toContain('continues with unlimited members')
 	expect(text).toContain('owner switches to prepaid credits')
 	expect(text).toContain(

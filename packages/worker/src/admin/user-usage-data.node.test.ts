@@ -467,16 +467,14 @@ test('loadAdminUserUsageData reads owner-keyed rollups by personal org id when d
 	expect(getEventCount(data?.currentMonthUsage, 'job_run')).toBe(4)
 })
 
-test('credit billed usage warns only at the safety ceiling', async () => {
+test('credit billed usage never warns for fetch counts', async () => {
 	for (const count of [85_000, 100_000]) {
 		const { load } = await setupUsageUser({
 			plan: 'free',
 			meter: { outbound_fetches_per_day: count },
 		})
 		const data = await load()
-		expect(data?.warnings.map((item) => item.resource)).toEqual(
-			count === 100_000 ? ['outbound_fetches_per_day'] : [],
-		)
+		expect(data?.warnings.map((item) => item.resource)).toEqual([])
 	}
 })
 

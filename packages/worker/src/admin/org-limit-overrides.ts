@@ -111,7 +111,7 @@ export async function loadAdminOrgLimits(input: {
 		creditWallet: entitlement.creditWallet,
 		seats: entitlement.seats ?? 1,
 		limits: limitOverrideKeys
-			.filter((key) => key !== 'outbound_fetches_per_minute' || creditBilled)
+
 			.map((key) => {
 				const record = recordsByKey.get(key)
 				return {

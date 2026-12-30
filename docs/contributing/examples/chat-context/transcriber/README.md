@@ -54,7 +54,7 @@ names, speaker IDs and other fields the endpoint supplies. The adjacent
 
 The example accepts up to 3 MiB, 100 parts, 128 reads and 80 lines, with a
 20-second speech request deadline. Keep input small enough for the package
-execution and fetch limits on your plan. For a long meeting, have a durable
+execution deadline and available credits. For a long meeting, have a durable
 consumer follow `chat.stream` with its own scoped profile, read incrementally
 and write finalized lines while the meeting is running. See the
 [live audio example](../live-audio.mjs) for a local decoder and the

@@ -65,6 +65,7 @@ import { sendCreditLowBalanceEmail } from '#app/user-account-emails.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import { creditDebitMonths } from './credit-wallet.ts'
 import { debitFundedWallet } from './credit-debit-statement.ts'
+import { fetchBilling } from './tracked-counter.ts'
 import { settleTrackedUsage } from './tracked-usage.ts'
 import { appendChatDebit, loadChatCharges } from './chat-charges.ts'
 import {
@@ -333,14 +334,16 @@ async function debitOneWallet(input: {
 			: await loadChatCharges({ env: input.env, userId, now: input.now })
 	let debitedMicroUsd = 0
 	for (const month of input.months) {
-		if (entitlement.plan === 'free' && input.row.stripe_plan == null) {
+		const creditBilled =
+			entitlement.plan === 'free' && input.row.stripe_plan == null
+		if (creditBilled || fetchBilling.chargeLegacyFetches) {
 			debitedMicroUsd += await settleTrackedUsage({
 				env: input.env,
 				userId,
 				month,
 				now: input.now,
 			})
-			continue
+			if (creditBilled) continue
 		}
 		// Settle only the observed units from the accepted query. Missing
 		// meters in a hosted sample cannot authorize a debit from stale D1 rows.

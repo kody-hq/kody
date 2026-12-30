@@ -765,15 +765,13 @@ test('plan user daily entitlements increment, enforce at limit, and reset on a n
 	expect(await readMeterDailyCount(env, userId, resource, now)).toBe(limit)
 })
 
-test('Free records workers beyond old windows, fetches stop at 100k, legacy and max stay daily-only', async () => {
+test('Free records workers beyond old windows, legacy and max stay daily-only', async () => {
 	const freeEmail = 'weekly-free@example.com'
 	const legacyEmail = 'weekly-legacy@example.com'
 	const maxEmail = 'weekly-max@example.com'
-	const dailyEmail = 'daily-first@example.com'
 	const freeUserId = testStableUserIdFromEmail(freeEmail)
 	const legacyUserId = testStableUserIdFromEmail(legacyEmail)
 	const maxUserId = testStableUserIdFromEmail(maxEmail)
-	const dailyUserId = testStableUserIdFromEmail(dailyEmail)
 	const { db } = createEntitlementsTestDb({
 		users: [
 			{ email: freeEmail, plan: 'free', stable_user_id: freeUserId },
@@ -785,7 +783,6 @@ test('Free records workers beyond old windows, fetches stop at 100k, legacy and 
 				stable_user_id: legacyUserId,
 			},
 			{ email: maxEmail, plan: 'max', stable_user_id: maxUserId },
-			{ email: dailyEmail, plan: 'free', stable_user_id: dailyUserId },
 		],
 	})
 	const meter = createInMemoryUserMeterEnv()
@@ -831,41 +828,14 @@ test('Free records workers beyond old windows, fetches stop at 100k, legacy and 
 	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(500)
 	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
 	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(501)
-	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 99_999)
-	await expect(
-		consumeDailyEntitlement({
-			db,
-			env: meter.env,
-			userId: ownerIdFromStored(dailyUserId),
-			email: dailyEmail,
-			resource: 'outbound_fetches_per_day',
-			now: wednesday,
-			checkFetchBurst: async (limits) => {
-				expect(limits.maxOutboundFetchesPerMinute).toBe(1_000)
-				throw new Error('burst refused')
-			},
-		}),
-	).rejects.toThrow('burst refused')
-	expect(await count(dailyUserId, 'outbound_fetches_per_day')).toBe(99_999)
-	await consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day')
-	const dailyDenied = await expectLimitError(
-		consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day'),
-	)
-	expect(dailyDenied.details).toMatchObject({
-		resource: 'outbound_fetches_per_day',
-		plan: 'free',
-		limit: 100_000,
-		current: 100_000,
-	})
-	expect(dailyDenied.details.window).toBeUndefined()
 
 	await seed(legacyUserId, 'execute_unique_workers_per_day', monday, 400)
 	await consume(legacyUserId, legacyEmail, 'execute_unique_workers_per_day')
 	expect(await count(legacyUserId, 'execute_unique_workers_per_day')).toBe(1)
 
-	await seed(maxUserId, 'outbound_fetches_per_day', monday, 10_000)
-	await consume(maxUserId, maxEmail, 'outbound_fetches_per_day')
-	expect(await count(maxUserId, 'outbound_fetches_per_day')).toBe(1)
+	await seed(maxUserId, 'execute_unique_workers_per_day', monday, 10_000)
+	await consume(maxUserId, maxEmail, 'execute_unique_workers_per_day')
+	expect(await count(maxUserId, 'execute_unique_workers_per_day')).toBe(1)
 })
 
 test('refundDailyEntitlement decrements the user/day counter and floors at zero', async () => {

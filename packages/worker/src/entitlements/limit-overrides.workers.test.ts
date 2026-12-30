@@ -525,18 +525,18 @@ test('admin capabilities: non-admins are denied; admins set and read overrides b
 	const result = await adminOrgLimitOverridesSetCapability.handler(
 		{
 			org: `@${org.username}`,
-			changes: [{ key: 'outbound_fetches_per_day', value: 1_000_000 }],
+			changes: [{ key: 'job_runs_per_day', value: 1_000_000 }],
 			reason: 'capability test',
 		},
 		ctx as never,
 	)
-	expect(result.changedKeys).toEqual(['outbound_fetches_per_day'])
+	expect(result.changedKeys).toEqual(['job_runs_per_day'])
 	const read = await adminOrgLimitsGetCapability.handler(
 		{ orgId: org.stableUserId },
 		ctx as never,
 	)
 	expect(
-		read.limits.find((row) => row.key === 'outbound_fetches_per_day'),
+		read.limits.find((row) => row.key === 'job_runs_per_day'),
 	).toMatchObject({ effectiveLimit: 1_000_000 })
 	expect(await readAuditEvents(org.stableUserId)).toEqual([
 		expect.objectContaining({

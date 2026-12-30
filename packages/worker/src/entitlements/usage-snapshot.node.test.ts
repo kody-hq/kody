@@ -211,8 +211,6 @@ test('readEntitlementUsageSnapshot shows effective limits with active overrides 
 	const env = withUsageEnv({ APP_DB: db })
 	const snapshot = await readSnapshot(db, env, stableUserId, {
 		limitOverrides: [
-			{ key: 'outbound_fetches_per_day', value: 1_000_000, expiresAt: null },
-			{ key: 'outbound_fetches_per_week', value: 'unlimited', expiresAt: null },
 			{
 				key: 'email_sends_per_day',
 				value: 500,
@@ -221,8 +219,8 @@ test('readEntitlementUsageSnapshot shows effective limits with active overrides 
 		],
 	})
 	const outbound = resource(snapshot, 'outbound_fetches_per_day')
-	expect(outbound?.limit).toBe(1_000_000)
-	expect(outbound?.week?.limit).toBe(unlimitedLimit)
+	expect(outbound?.limit).toBe(unlimitedLimit)
+	expect(outbound?.week).toBeUndefined()
 	expect(resource(snapshot, 'email_sends_per_day')?.limit).toBe(
 		planLimits.free.maxEmailSendsPerDay,
 	)

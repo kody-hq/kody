@@ -15,7 +15,7 @@ const site: PackageAppSelfFetch = {
 	appBasePath: '',
 }
 
-/** D1 is overloaded for everything: the outbound quota read fails. */
+/** An in-process asset request must work even if D1 is unavailable. */
 function fixture() {
 	const prepare = vi.fn(() => {
 		throw new Error(
@@ -101,7 +101,7 @@ test('matches only GET/HEAD reads of this mount’s own _assets on its own origi
 	)
 })
 
-test('an app reading its own assets goes to the HTTP handler in process, without quota reads or a network hop', async () => {
+test('an app reading its own assets goes to the HTTP handler in process, without billing reads or a network hop', async () => {
 	const { prepare, upstream, handler, gatewayFetch } = fixture()
 	const responses = await Promise.all(
 		Array.from({ length: 50 }, (_, index) =>
@@ -129,38 +129,37 @@ test('an app reading its own assets goes to the HTTP handler in process, without
 })
 
 test('other hosts, writes, scripts without the handler and handler failures keep the outbound path', async () => {
-	const { prepare, handler, gatewayFetch } = fixture()
+	const { upstream, handler, gatewayFetch } = fixture()
 	consoleWarn.mockImplementation(() => {})
-	// The outbound path consumes the daily quota first, which fails here.
 	expect(
 		(await gatewayFetch('https://other.example/_assets/index.html')).status,
-	).toBeGreaterThanOrEqual(400)
+	).toBe(200)
 	expect(
 		(
 			await gatewayFetch('https://site.example/_assets/index.html', {
 				method: 'POST',
 			})
 		).status,
-	).toBeGreaterThanOrEqual(400)
+	).toBe(200)
 	expect(
 		(
 			await gatewayFetch('https://site.example/_assets/index.html', undefined, {
 				packageAppSelfFetch: null,
 			})
 		).status,
-	).toBeGreaterThanOrEqual(400)
+	).toBe(200)
 	expect(handler).not.toHaveBeenCalled()
-	expect(prepare).toHaveBeenCalledTimes(3)
+	expect(upstream).toHaveBeenCalledTimes(3)
 
 	handler.mockRejectedValueOnce(new Error('handler failed'))
 	expect(
 		(await gatewayFetch('https://site.example/_assets/index.html')).status,
-	).toBeGreaterThanOrEqual(400)
+	).toBe(200)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'package-app-self-fetch-failed',
 		expect.any(Error),
 	)
-	expect(prepare).toHaveBeenCalledTimes(4)
+	expect(upstream).toHaveBeenCalledTimes(4)
 
 	// A redirect goes back through the outbound path, so the app's own
 	// redirect mode decides whether it is followed.
@@ -172,12 +171,12 @@ test('other hosts, writes, scripts without the handler and handler failures keep
 	)
 	expect(
 		(await gatewayFetch('https://site.example/_assets/index.html')).status,
-	).toBeGreaterThanOrEqual(400)
-	expect(prepare).toHaveBeenCalledTimes(5)
+	).toBe(200)
+	expect(upstream).toHaveBeenCalledTimes(5)
 
 	registerPackageAppSelfFetchHandler(null)
 	expect(
 		(await gatewayFetch('https://site.example/_assets/index.html')).status,
-	).toBeGreaterThanOrEqual(400)
-	expect(prepare).toHaveBeenCalledTimes(6)
+	).toBe(200)
+	expect(upstream).toHaveBeenCalledTimes(6)
 })

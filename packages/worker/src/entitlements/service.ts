@@ -7,7 +7,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { resolvePastIncludeStop } from '#universal/compute-overage.ts'
 import {
-	usesActivityCredits,
 	isCreditsUnlockedResource,
 	isDailyEntitlementResource,
 	isLimitOverrideResource,
@@ -1925,9 +1924,24 @@ export async function assertWithinEntitlement(
 	}
 }
 
+export async function checkFetchAllowance(
+	input: Omit<ConsumeDailyEntitlementInput, 'resource'>,
+) {
+	await assertWithinMonthlySafetyCaps({
+		env: input.env,
+		db: input.db,
+		orgId: input.userId,
+		entitlement: await getCachedUserEntitlement(input.db, {
+			userId: input.userId,
+			email: input.email,
+		}),
+		overridesLive: false,
+		surface: 'outbound_fetch',
+		now: input.now ?? new Date(),
+	})
+}
+
 export type ConsumeDailyEntitlementInput = {
-	/** Fetch gateway admission shares this call's live plan and override read. */
-	checkFetchBurst?: (limits: PlanLimits) => Promise<void>
 	db: D1Database
 	/** Must expose `USER_METER` (sole daily counter authority). */
 	env: UserMeterEnv
@@ -1955,15 +1969,6 @@ export async function consumeDailyEntitlement(
 		)
 	}
 	const window = await resolveDailyEntitlementWindow({ ...input, resource })
-	if (
-		resource === 'outbound_fetches_per_day' &&
-		input.checkFetchBurst &&
-		usesActivityCredits(window.entitlement)
-	) {
-		await input.checkFetchBurst(
-			resolveEntitlementLimits(window.entitlement, window.now),
-		)
-	}
 	const consumeInput = {
 		resource,
 		day: window.day,
@@ -2113,8 +2118,7 @@ async function resolveDailyEntitlementWindow(input: {
 }): Promise<DailyEntitlementWindow> {
 	const resource = input.resource
 	const now = input.now ?? new Date()
-	// Cached plan resolution: this runs on every new execute worker and every
-	// sandbox outbound fetch; the UserMeter call after it is the only
+	// Cached plan resolution: this runs on every new execute worker; the UserMeter call after it is the only
 	// counter state that must be fresh. Overrides are read live in parallel.
 	const cachedEntitlement = await withLiveLimitOverrides({
 		db: input.db,

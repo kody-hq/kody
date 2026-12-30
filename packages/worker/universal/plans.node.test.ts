@@ -36,7 +36,6 @@ test('resolvePlanLimit uses public numbers unless the legacy ladder applies', ()
 			[500, 'standard', 'execute_unique_workers_per_day', 'public'],
 			[500, 'standard', 'execute_unique_workers_per_day', 'legacy'],
 			[1_500, 'pro', 'execute_unique_workers_per_day'],
-			[50_000, 'pro', 'outbound_fetches_per_day'],
 			// Retired Pro tables are raised to the Free stock.
 			[planLimits.free.maxScheduledJobs, 'pro', 'scheduled_jobs', 'legacy'],
 			[planLimits.free.maxScheduledJobs, 'pro', 'scheduled_jobs', 'public'],
@@ -50,12 +49,9 @@ test('resolvePlanLimit uses public numbers unless the legacy ladder applies', ()
 	)
 })
 
-test('public Free/Standard/Pro have weekly execute and outbound windows; max and legacy do not', () => {
+test('public Free/Standard/Pro have weekly execute windows; max and legacy do not', () => {
 	for (const plan of ['free', 'standard', 'pro'] as const) {
-		for (const resource of [
-			'execute_unique_workers_per_day',
-			'outbound_fetches_per_day',
-		] as const) {
+		for (const resource of ['execute_unique_workers_per_day'] as const) {
 			expect(resolveWeeklyPlanLimit(plan, resource)).toBeGreaterThan(0)
 		}
 	}
@@ -191,7 +187,6 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 			[100 * 1024 * 1024 * 1024, 'pro', 'storage_bytes', 'public', 'empty'],
 			[200, 'pro', 'concurrent_workflows', 'public', 'empty'],
 			[500, 'pro', 'execute_unique_workers_per_day', 'public', 'empty'],
-			[15_000, 'pro', 'outbound_fetches_per_day', 'public', 'empty'],
 			[1_500, 'pro', 'job_runs_per_day', 'public', 'empty'],
 			[10_000, 'pro', 'automation_invocations_per_day', 'public', 'empty'],
 			[200, 'pro', 'email_sends_per_day', 'public', 'empty'],
@@ -213,7 +208,7 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 			'public',
 			'empty',
 		),
-	]).toEqual([1_200, 40_000])
+	]).toEqual([1_200, null])
 	// Compare included limits at $0. Usage orgs have separate credit thresholds.
 	const belowFree = (
 		Object.keys(proCreditsPlanLimits) as Array<
@@ -238,8 +233,6 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 		maxSavedPackages: 10_000,
 		maxSecrets: 10_000,
 		maxConcurrentWorkflows: 200,
-		maxOutboundFetchesPerDay: 750_000,
-		maxOutboundFetchesPerWeek: 2_000_000,
 		maxJobRunsPerDay: 40_000,
 		maxAutomationInvocationsPerDay: 200_000,
 		minJobIntervalMs: 15 * 60 * 1000,
@@ -263,13 +256,11 @@ test('purchasable Pro rates pool across paid seats; funded ceilings scale with s
 	expect(
 		limitMismatches([
 			[1_500, 'pro', 'execute_unique_workers_per_day', 'public', 'empty', 3],
-			[45_000, 'pro', 'outbound_fetches_per_day', 'public', 'empty', 3],
 			[4_500, 'pro', 'job_runs_per_day', 'public', 'empty', 3],
 			[10_000, 'pro', 'saved_packages', 'public', 'empty', 3],
 			[200, 'pro', 'email_sends_per_day', 'public', 'empty', 3],
 			[75_000, 'pro', 'execute_unique_workers_per_day', 'public', 'funded', 3],
 			// 45,000 × 50 and seats × 750,000 agree, like execute.
-			[2_250_000, 'pro', 'outbound_fetches_per_day', 'public', 'funded', 3],
 			[200, 'pro', 'concurrent_workflows', 'public', 'funded', 3],
 			[500, 'free', 'execute_unique_workers_per_day', 'public', 'none', 3],
 			[1_500, 'pro', 'execute_unique_workers_per_day', 'public', 'none', 3],
@@ -297,7 +288,7 @@ test('purchasable Pro rates pool across paid seats; funded ceilings scale with s
 			'funded',
 			3,
 		),
-	]).toEqual([3_600, 180_000, 6_000_000])
+	]).toEqual([3_600, 180_000, null])
 	expect(resolvePlanLimits('free', 'public', 'none', 3)).toEqual({
 		...planLimits.free,
 		maxExecuteCallsPerMinute: 900,
@@ -336,12 +327,20 @@ test('limit overrides only raise caps, skip expired entries, and never add a mis
 		limitOverrides: UserEntitlement['limitOverrides'],
 	): UserEntitlement => ({ ...entitlement, limitOverrides })
 
-	expect(resolveEntitlementLimit(pro, 'outbound_fetches_per_day', now)).toBe(
-		750_000,
-	)
+	expect(
+		resolveEntitlementLimit(pro, 'execute_unique_workers_per_day', now),
+	).toBe(25_000)
 	const raised = withOverrides(pro, [
-		{ key: 'outbound_fetches_per_day', value: 1_000_000, expiresAt: null },
-		{ key: 'outbound_fetches_per_week', value: 'unlimited', expiresAt: null },
+		{
+			key: 'execute_unique_workers_per_day',
+			value: 1_000_000,
+			expiresAt: null,
+		},
+		{
+			key: 'execute_unique_workers_per_week',
+			value: 'unlimited',
+			expiresAt: null,
+		},
 		{ key: 'job_runs_per_day', value: 1, expiresAt: null },
 		{
 			key: 'automation_invocations_per_day',
@@ -355,8 +354,12 @@ test('limit overrides only raise caps, skip expired entries, and never add a mis
 		},
 	])
 	expect([
-		resolveEntitlementLimit(raised, 'outbound_fetches_per_day', now),
-		resolveWeeklyEntitlementLimit(raised, 'outbound_fetches_per_day', now),
+		resolveEntitlementLimit(raised, 'execute_unique_workers_per_day', now),
+		resolveWeeklyEntitlementLimit(
+			raised,
+			'execute_unique_workers_per_day',
+			now,
+		),
 		resolveEntitlementLimit(raised, 'job_runs_per_day', now),
 		resolveEntitlementLimit(raised, 'automation_invocations_per_day', now),
 		resolveEntitlementLimit(raised, 'email_sends_per_day', now),
@@ -364,20 +367,20 @@ test('limit overrides only raise caps, skip expired entries, and never add a mis
 
 	// Legacy ladders have no weekly windows; an override does not add one.
 	const legacyLimits = resolvePlanLimits('standard', 'legacy', 'none')
-	expect(legacyLimits.maxOutboundFetchesPerWeek).toBeNull()
+	expect(legacyLimits.maxExecuteUniqueWorkersPerWeek).toBeNull()
 	expect(
 		applyLimitOverrides(
 			legacyLimits,
-			[{ key: 'outbound_fetches_per_week', value: 5, expiresAt: null }],
+			[{ key: 'execute_unique_workers_per_week', value: 5, expiresAt: null }],
 			now,
-		).maxOutboundFetchesPerWeek,
+		).maxExecuteUniqueWorkersPerWeek,
 	).toBeNull()
 	expect(
 		resolveWeeklyEntitlementLimit(
 			withOverrides(legacy, [
-				{ key: 'outbound_fetches_per_week', value: 5, expiresAt: null },
+				{ key: 'execute_unique_workers_per_week', value: 5, expiresAt: null },
 			]),
-			'outbound_fetches_per_day',
+			'execute_unique_workers_per_day',
 			now,
 		),
 	).toBeNull()
@@ -413,11 +416,11 @@ test('ceiling overrides cap plan limits instead of raising them', () => {
 test('limit override keys parse strictly and map to overridable resources', () => {
 	expect(parseLimitOverrideKey('saved_packages')).toBeNull()
 	expect(parseLimitOverrideKey(undefined)).toBeNull()
-	expect(isLimitOverrideResource('outbound_fetches_per_day')).toBe(true)
+	expect(isLimitOverrideResource('outbound_fetches_per_day')).toBe(false)
 	expect(isLimitOverrideResource('saved_packages')).toBe(false)
 })
 
-test('only credit-billed activity uses credits with a fetch safety limit', () => {
+test('only credit-billed activity uses credits without activity limits', () => {
 	const org: UserEntitlement = {
 		plan: 'free',
 		ladder: 'public',
@@ -429,29 +432,17 @@ test('only credit-billed activity uses credits with a fetch safety limit', () =>
 		maxExecuteUniqueWorkersPerWeek: null,
 		maxJobRunsPerDay: unlimitedLimit,
 		maxAutomationInvocationsPerDay: unlimitedLimit,
-		maxOutboundFetchesPerDay: 100_000,
-		maxOutboundFetchesPerWeek: null,
 		maxExecuteCallsPerMinute: planLimits.free.maxExecuteCallsPerMinute,
 	})
 	expect(
 		resolveEntitlementLimits({
 			...org,
 			limitOverrides: [
-				{ key: 'outbound_fetches_per_day', value: 120_000, expiresAt: null },
-			],
-		}).maxOutboundFetchesPerDay,
-	).toBe(120_000)
-	expect(
-		resolveEntitlementLimits({
-			...org,
-			limitOverrides: [
-				{ key: 'outbound_fetches_per_day', value: 0, expiresAt: null },
 				{ key: 'execute_unique_workers_per_week', value: 100, expiresAt: null },
 				{ key: 'job_runs_per_day', value: 50, expiresAt: null },
 			],
 		}),
 	).toMatchObject({
-		maxOutboundFetchesPerDay: 0,
 		maxExecuteUniqueWorkersPerWeek: 100,
 		maxJobRunsPerDay: 50,
 	})
@@ -472,19 +463,12 @@ test('only credit-billed activity uses credits with a fetch safety limit', () =>
 					ceiling: true,
 					expiresAt: null,
 				},
-				{
-					key: 'outbound_fetches_per_day',
-					value: 500,
-					ceiling: true,
-					expiresAt: null,
-				},
 			],
 		}),
 	).toMatchObject({
 		maxExecuteUniqueWorkersPerDay: 200,
 		maxJobRunsPerDay: 50,
 		maxAutomationInvocationsPerDay: 50,
-		maxOutboundFetchesPerDay: 500,
 	})
 	for (const plan of ['standard', 'pro', 'max'] as const) {
 		for (const ladder of ['public', 'legacy'] as const) {
@@ -493,4 +477,24 @@ test('only credit-billed activity uses credits with a fetch safety limit', () =>
 			)
 		}
 	}
+})
+
+test('fetch counts have no rate window or configurable ceiling on any plan', () => {
+	for (const plan of ['free', 'standard', 'pro', 'max'] as const) {
+		for (const ladder of ['public', 'legacy'] as const) {
+			expect(resolvePlanLimit(plan, 'outbound_fetches_per_day', ladder)).toBe(
+				Number.MAX_SAFE_INTEGER,
+			)
+			expect(
+				resolveWeeklyPlanLimit(plan, 'outbound_fetches_per_day', ladder),
+			).toBeNull()
+			expect(
+				Object.keys(resolvePlanLimits(plan, ladder)).filter((key) =>
+					key.includes('OutboundFetch'),
+				),
+			).toEqual([])
+		}
+	}
+	for (const period of ['day', 'week', 'minute'])
+		expect(parseLimitOverrideKey('outbound_fetches_per_' + period)).toBeNull()
 })

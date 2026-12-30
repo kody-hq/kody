@@ -8,6 +8,7 @@ import {
 } from '#worker/entitlements/user-meter-client.ts'
 import {
 	allowanceAlert,
+	fetchBilling,
 	nanosPerCent,
 	nanosPerMicro,
 	trackedWriteTimeoutMs,
@@ -31,6 +32,9 @@ export async function accrueTrackedUsage(
 	const userId = parseOwnerId(event.userId)
 	if (!userId) return
 	const delta = {
+		...(event.eventType === 'outbound_fetch'
+			? { fetchCount: event.eventCount ?? 1 }
+			: {}),
 		at: new Date(timestamp).toISOString(),
 		nanos,
 		// Only StorageRunner writes come from customer code. Keep unclassified
@@ -148,13 +152,20 @@ export async function settleTrackedUsage(input: {
 			SELECT ?4, ?1, 'debit', -MIN(w.balance_micro_usd, ?5 - ${postedSql}), 'tracked_cost', ?2, ?3
 			FROM credit_wallets w JOIN orgs o ON o.id = w.user_id
 			WHERE w.user_id = ?1 AND w.balance_micro_usd > 0 AND ?5 > ${postedSql}
-				AND o.plan = 'free' AND o.stripe_plan IS NULL
 				AND o.deleted_at IS NULL AND o.deleting_at IS NULL
+ AND (?6 OR (o.plan = 'free' AND o.stripe_plan IS NULL
 				AND (o.second_agent_standard_gift_expires_at IS NULL OR o.second_agent_standard_gift_expires_at <= ?3)
-				AND (o.referral_standard_credit_expires_at IS NULL OR o.referral_standard_credit_expires_at <= ?3)
+				AND (o.referral_standard_credit_expires_at IS NULL OR o.referral_standard_credit_expires_at <= ?3)))
 			RETURNING amount_micro_usd
 		`)
-			.bind(userId, month, now, id, target),
+			.bind(
+				userId,
+				month,
+				now,
+				id,
+				target,
+				Number(fetchBilling.chargeLegacyFetches),
+			),
 		db
 			.prepare(`
 			UPDATE credit_wallets SET balance_micro_usd = balance_micro_usd +

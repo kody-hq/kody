@@ -8,6 +8,7 @@ import { usageRollupMetric, type UsageEventType } from './usage-event-types.ts'
 // already denominated in credits and never pass through this calculation.
 export const usageCreditMultiplier = 5
 export const cloudflareRowsReadUsdPerMillion = 0.001
+export const outboundFetchUsdPerThousand = 0.0036
 export const runUsdPerThousand = 0.004
 export const nanosPerDollar = 1_000_000_000
 export const writeUsdPerMillion = 1
@@ -21,6 +22,9 @@ export function usageCreditNanos(event: {
 	const rows = event.eventCount ?? 0
 	let usd: number
 	switch (usageRollupMetric(event.eventType, event.surface)) {
+		case 'outbound_fetch':
+			usd = ((event.eventCount ?? 1) * outboundFetchUsdPerThousand) / 1_000
+			break
 		case 'run_created':
 			usd = ((event.eventCount ?? 1) * runUsdPerThousand) / 1_000
 			break

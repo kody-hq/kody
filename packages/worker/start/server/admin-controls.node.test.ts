@@ -61,7 +61,7 @@ test('native admin limit reads and writes refuse non-admins before domain access
 		updateAdminOrgLimits({
 			data: {
 				orgId: 'org',
-				changes: [{ key: 'outbound_fetches_per_day', value: 'unlimited' }],
+				changes: [{ key: 'job_runs_per_day', value: 'unlimited' }],
 				reason: 'not an admin',
 			},
 		}),

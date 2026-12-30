@@ -326,7 +326,7 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 	const reachedAt = new Date('2026-07-26T03:00:00.000Z')
 	setConsumption(
 		row('execute_unique_workers_per_day', 250, 250),
-		row('outbound_fetches_per_day', 500, 500),
+		row('job_runs_per_day', 500, 500),
 		row('saved_packages', 9, 10),
 	)
 	expect(await sendAt(env, reachedAt.toISOString())).toEqual(notified(1, 2))
@@ -334,7 +334,7 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 	for (const [kind, resource] of [
 		['reached', 'execute_unique_workers_per_day'],
 		['approaching', 'execute_unique_workers_per_day'],
-		['reached', 'outbound_fetches_per_day'],
+		['reached', 'job_runs_per_day'],
 	] as const) {
 		expect(store.get(instanceKey(kind, resource, reachedAt))).toBe(
 			String(reachedAt.getTime()),
@@ -349,13 +349,13 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 	const nextUtcDay = new Date('2026-07-27T02:00:00.000Z')
 	setConsumption(
 		row('execute_unique_workers_per_day', 200, 250),
-		row('outbound_fetches_per_day', 500, 500),
+		row('job_runs_per_day', 500, 500),
 		row('saved_packages', 9, 10),
 	)
 	expect(await sendAt(env, nextUtcDay.toISOString())).toEqual(notified(2, 2))
 	expect(sendCloudflareEmail).toHaveBeenCalledTimes(2)
 	expect(
-		store.get(instanceKey('reached', 'outbound_fetches_per_day', nextUtcDay)),
+		store.get(instanceKey('reached', 'job_runs_per_day', nextUtcDay)),
 	).toBe(String(nextUtcDay.getTime()))
 	expect(
 		store.get(
@@ -372,7 +372,7 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 	const clearedAt = new Date('2026-07-27T04:00:00.000Z')
 	setConsumption(
 		row('execute_unique_workers_per_day', 10, 250),
-		row('outbound_fetches_per_day', 0, 500),
+		row('job_runs_per_day', 0, 500),
 		row('saved_packages', 2, 10),
 	)
 	await sendAt(env, clearedAt.toISOString())
@@ -380,7 +380,7 @@ test('user entitlement warnings mail once per entitlement crossing through lifec
 		[
 			instanceKey('approaching', 'execute_unique_workers_per_day', clearedAt),
 			instanceKey('approaching', 'saved_packages'),
-			instanceKey('reached', 'outbound_fetches_per_day', clearedAt),
+			instanceKey('reached', 'job_runs_per_day', clearedAt),
 		].filter((key) => store.has(key)),
 	).toEqual([])
 
@@ -787,6 +787,7 @@ test('Free and other wallet-less plans never get compute include emails; Free sk
 })
 
 test.each([
+	'outbound_fetches_per_day',
 	'execute_unique_workers_per_day',
 	'job_runs_per_day',
 	'automation_invocations_per_day',
@@ -819,7 +820,6 @@ test.each([
 )
 
 test.each([
-	'outbound_fetches_per_day',
 	'email_sends_per_day',
 	'email_receives_per_day',
 	'stored_email_messages',

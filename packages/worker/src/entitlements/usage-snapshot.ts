@@ -183,8 +183,8 @@ export async function readEntitlementUsageSnapshot(input: {
 			kind: visibility.kind,
 			whatCounts,
 			howToReduce:
-				usesActivityCredits(entitlement) &&
-				(isUnlimitedLimit(limit) || resource === 'outbound_fetches_per_day')
+				resource === 'outbound_fetches_per_day' ||
+				(usesActivityCredits(entitlement) && isUnlimitedLimit(limit))
 					? visibility.howToReduce
 					: buildEntitlementHowToReduce(
 							resource,

@@ -390,7 +390,6 @@ type FleetEntitlementCrossedEvent =
 				| 'concurrent_workflows'
 				| 'storage_bytes'
 				| 'execute_unique_workers_per_day'
-				| 'outbound_fetches_per_day'
 				| 'job_runs_per_day'
 			label: string
 			threshold: 'approaching' | 'reached'

@@ -60,7 +60,7 @@ import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */
-const userMeterSchemaVersion = 20
+const userMeterSchemaVersion = 21
 // How long a completed release is remembered for reset-retry idempotency.
 const writeLeaseReleaseMemoryMs = 60 * 60 * 1000
 /** Leases taken before expiry existed get this long to finish. */
@@ -641,6 +641,19 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 	}
 }
 
+// Keep pre-cutover counts for display only. New fetches share the monthly
+// tracked write and never initialize or increment a daily quota row.
+const reportedCounters = `(
+ SELECT resource, day, SUM(count) AS count, SUM(revision) AS revision, MAX(updated_at) AS updated_at
+ FROM (
+ SELECT resource, day, count, revision, updated_at FROM daily_counters
+ UNION ALL
+ SELECT 'outbound_fetches_per_day', d.key, d.value, d.value, d.key || 'T00:00:00.000Z'
+ FROM tracked_usage t, json_each(t.fetches) d
+ )
+ GROUP BY resource, day
+)`
+
 class UserMeterBase extends DurableObject<Env> {
 	// Metering its own writes would feed another billable event back into the counter.
 	private readonly counterSql: SqlStorage
@@ -664,8 +677,11 @@ class UserMeterBase extends DurableObject<Env> {
 		return this.tracked().snapshot(month)
 	}
 
-	async exhaustedUsageOrg(at: string): Promise<UsageStop | null> {
-		return this.tracked().exhausted(at)
+	async exhaustedUsageOrg(
+		at: string,
+		outboundFetch = false,
+	): Promise<UsageStop | null> {
+		return this.tracked().exhausted(at, outboundFetch)
 	}
 
 	constructor(original: DurableObjectState, env: Env) {
@@ -1025,7 +1041,7 @@ class UserMeterBase extends DurableObject<Env> {
 		const row = this.ctx.storage.sql
 			.exec<{ count: number; revision: number; updated_at: string }>(
 				`SELECT count, revision, updated_at
-				FROM daily_counters
+				FROM ${resource === 'outbound_fetches_per_day' ? reportedCounters : 'daily_counters'}
 				WHERE resource = ? AND day = ?`,
 				resource,
 				day,
@@ -1047,7 +1063,7 @@ class UserMeterBase extends DurableObject<Env> {
 		const row = this.ctx.storage.sql
 			.exec<{ total: number }>(
 				`SELECT COALESCE(SUM(count), 0) AS total
-				FROM daily_counters
+				FROM ${resource === 'outbound_fetches_per_day' ? reportedCounters : 'daily_counters'}
 				WHERE resource = ? AND day >= ? AND day <= ?`,
 				resource,
 				startDay,
@@ -1292,14 +1308,7 @@ class UserMeterBase extends DurableObject<Env> {
 		mode?: WalletGuardMode
 	}): Promise<WalletGuardAdmission> {
 		return this.ctx.storage.transactionSync(() => {
-			// A fetch can wait in the RPC queue across a minute boundary.
-			// Count it in the minute the meter actually admits it.
-			const isFetch = input.checks.some(
-				(check) => check.bucket === 'org:outbound_fetches_per_minute',
-			)
-			return this.admitWalletGuardSync(
-				isFetch ? { ...input, nowMs: Date.now() } : input,
-			)
+			return this.admitWalletGuardSync(input)
 		})
 	}
 
@@ -1542,7 +1551,7 @@ class UserMeterBase extends DurableObject<Env> {
 				count: number
 			}>(
 				`SELECT resource, day, count
-				FROM daily_counters
+				FROM ${reportedCounters}
 				WHERE day >= ? AND day <= ?
 				ORDER BY day ASC, resource ASC`,
 				startDay,
@@ -2902,7 +2911,9 @@ class UserMeterBase extends DurableObject<Env> {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<UserMeterExportResult> {
-		this.deleteStaleCounters(new Date())
+		const now = new Date()
+		this.deleteStaleCounters(now)
+		const cutoff = retentionCutoffDay(now)
 		const pageSize = normalizePageSize(input.pageSize)
 		const cursor =
 			typeof input.startAfter === 'string' && input.startAfter.length > 0
@@ -2919,11 +2930,12 @@ class UserMeterBase extends DurableObject<Env> {
 						updated_at: string
 					}>(
 						`SELECT resource, day, count, revision, updated_at
-						FROM daily_counters
-						WHERE day > ?
-							OR (day = ? AND resource > ?)
+						FROM ${reportedCounters}
+						WHERE day >= ? AND (day > ?
+							OR (day = ? AND resource > ?))
 						ORDER BY day ASC, resource ASC
 						LIMIT ?`,
+						cutoff,
 						cursor.day,
 						cursor.day,
 						cursor.resource,
@@ -2937,9 +2949,10 @@ class UserMeterBase extends DurableObject<Env> {
 						updated_at: string
 					}>(
 						`SELECT resource, day, count, revision, updated_at
-						FROM daily_counters
+						FROM ${reportedCounters} WHERE day >= ?
 						ORDER BY day ASC, resource ASC
 						LIMIT ?`,
+						cutoff,
 						pageSize + 1,
 					)
 		).toArray()
@@ -3004,7 +3017,10 @@ export type UserMeter = InstanceType<typeof UserMeter>
 export type UserMeterRpc = DurableObjectPitrRpc & {
 	addTrackedUsage: (delta: TrackedDelta) => Promise<void>
 	trackedUsageSnapshot: (month: string) => Promise<TrackedSnapshot>
-	exhaustedUsageOrg: (at: string) => Promise<UsageStop | null>
+	exhaustedUsageOrg: (
+		at: string,
+		outboundFetch?: boolean,
+	) => Promise<UsageStop | null>
 	initialize: (input: {
 		resource: string
 		day: string

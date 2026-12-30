@@ -868,10 +868,9 @@ egress, so one bad actor can poison shared identity.
   sends reject while paused, and audited `resume_email_outbound` clears it. The
   "Email delivery health" chart and `email_delivery_alert` cover platform-wide
   trends.
-- **Compute quotas:** `execute_unique_workers_per_day` and
-  `outbound_fetches_per_day` per org per UTC day, with public-ladder weekly caps
-  (Monday–Sunday; first window hit blocks), plus an execute runaway brake (300
-  calls/min per paid seat, raised by overrides):
+- **Compute quotas:** `execute_unique_workers_per_day` per org per UTC day, with
+  public-ladder weekly caps (Monday–Sunday; first window hit blocks), plus an
+  execute runaway brake (300 calls/min per paid seat, raised by overrides):
   [entitlements](./architecture/entitlements.md).
 
 ## Accepted residual risks and out-of-scope items

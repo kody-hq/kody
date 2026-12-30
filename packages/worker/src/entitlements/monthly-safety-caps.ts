@@ -93,6 +93,7 @@ export async function assertWithinUsageAllowance(
 	env: UserMeterEnv,
 	orgId: string,
 	now: Date,
+	outboundFetch = false,
 ) {
 	const userId = parseOwnerId(orgId)
 	if (!userId || !env.USER_METER) return
@@ -103,7 +104,11 @@ export async function assertWithinUsageAllowance(
 			// balance cannot authorize work, even on a public app.
 			timeoutMs: 5_000,
 		},
-		() => userMeterRpc({ env, userId }).exhaustedUsageOrg(now.toISOString()),
+		() =>
+			userMeterRpc({ env, userId }).exhaustedUsageOrg(
+				now.toISOString(),
+				outboundFetch,
+			),
 	)
 	if (stop?.kind === 'cap') {
 		throw new MonthlySafetyCapError({
@@ -120,6 +125,7 @@ export async function assertWithinUsageAllowance(
 
 export type MonthlySafetyCapGateSurface =
 	| 'daily_entitlement'
+	| 'outbound_fetch'
 	| 'compute_include'
 	| 'execute_admission'
 
@@ -144,7 +150,12 @@ export async function assertWithinMonthlySafetyCaps(input: {
 		await assertAbsoluteCaps(input)
 	}
 	if (input.env)
-		await assertWithinUsageAllowance(input.env, input.orgId, input.now)
+		await assertWithinUsageAllowance(
+			input.env,
+			input.orgId,
+			input.now,
+			input.surface === 'outbound_fetch',
+		)
 }
 
 async function assertAbsoluteCaps(

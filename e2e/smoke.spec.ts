@@ -237,6 +237,9 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 			{ exact: false },
 		),
 	).toBeVisible()
+	await expect(page.locator('[data-pricing-page]')).toContainText(
+		'$0.018 per 1,000 fetches',
+	)
 	await expect(page.locator('[data-pricing-page]')).not.toContainText(
 		/auto-refill|tracked cost|early adopter|\b5x\b/i,
 	)

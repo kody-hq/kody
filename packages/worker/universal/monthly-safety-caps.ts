@@ -29,7 +29,6 @@ export const monthlySafetyCapMeters = [
 	'executes',
 	'job_runs',
 	'package_exports',
-	'outbound_fetches',
 ] as const
 
 export type MonthlySafetyCapMeter = (typeof monthlySafetyCapMeters)[number]
@@ -55,7 +54,6 @@ export const monthlySafetyCapPlanLimits = {
 	maxExecutesPerMonth: 1_000_000,
 	maxJobRunsPerMonth: 500_000,
 	maxPackageExportsPerMonth: 600_000,
-	maxOutboundFetchesPerMonth: 20_000_000,
 }
 
 // Operator reports use list-price cents. Each priced input on its own
@@ -95,7 +93,6 @@ export const monthlySafetyCapLimitKeys = [
 	'executes_safety_cap_per_month',
 	'job_runs_safety_cap_per_month',
 	'package_exports_safety_cap_per_month',
-	'outbound_fetches_safety_cap_per_month',
 ] as const
 
 export type MonthlySafetyCapLimitKey =
@@ -179,12 +176,6 @@ export const monthlySafetyCaps: Record<
 		limitKey: 'package_exports_safety_cap_per_month',
 		field: 'maxPackageExportsPerMonth',
 	},
-	outbound_fetches: {
-		label: 'Outbound fetches',
-		unit: 'outbound fetches',
-		limitKey: 'outbound_fetches_safety_cap_per_month',
-		field: 'maxOutboundFetchesPerMonth',
-	},
 }
 
 function mapMeters<Value>(
@@ -220,7 +211,6 @@ export const monthlySafetyCapRollupMetrics = [
 	'execute',
 	'job_run',
 	'package_export',
-	'outbound_fetch',
 ] as const
 
 export type MonthlySafetyCapRollupRow = {
@@ -286,7 +276,6 @@ export function monthlySafetyCapUsageFromRollups(
 		executes: events('execute'),
 		job_runs: events('job_run'),
 		package_exports: events('package_export'),
-		outbound_fetches: events('outbound_fetch'),
 	}
 	return { tracked_cost_cents: trackedCostCents(usage), ...usage }
 }

@@ -1657,7 +1657,7 @@ A plain `GET` or `HEAD` of a decodable path under the app's own
 `<assetBasePath>/…` on the same origin can be served inside Kody. The
 [in-process path](../../packages/worker/src/app/package-app-origin.workers.test.ts)
 uses the visitor-facing handler's access checks and
-[skips outbound quota and the public network hop](../../packages/worker/src/package-runtime/package-app-self-fetch.node.test.ts).
+[skips the outbound fetch charge and the public network hop](../../packages/worker/src/package-runtime/package-app-self-fetch.node.test.ts).
 Requests with gateway credential instructions fall back to outbound fetch, as do
 requests that the in-process handler cannot answer or answers with a 3xx.
 

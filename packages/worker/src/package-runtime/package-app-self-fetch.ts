@@ -1,7 +1,7 @@
 /**
  * The gateway can send matching reads of an app's own platform-served assets
  * to the package-app HTTP handler in process. The handler makes the access
- * decision without charging outbound fetch quota or making a network hop.
+ * decision without charging for an outbound fetch or making a network hop.
  */
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'

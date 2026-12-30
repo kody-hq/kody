@@ -364,7 +364,7 @@ test('admin accounts do not page repeated-execute or unique-worker cost trains',
 	expect(dispatchedEvent(0)?.kind).toBe('entitlement')
 })
 
-test('credit-billed orgs emit only reached fetch ceilings', async () => {
+test('retired fetch ceilings never emit even with a stale snapshot', async () => {
 	silenceExpectedConsoleWarns(['fleet-entitlement-crossing-emitted'])
 	const env = createEnv(createKv().kv)
 	const setFetches = (current: number) =>
@@ -382,9 +382,7 @@ test('credit-billed orgs emit only reached fetch ceilings', async () => {
 		status: 'no_pressure',
 	})
 	setFetches(100_000)
-	expect(await emit(env, '2026-08-24T13:00:00.000Z')).toEqual(emitted(1))
-	expect(dispatchedEvent(0)).toMatchObject({
-		threshold: 'reached',
-		resource: 'outbound_fetches_per_day',
+	expect(await emit(env, '2026-08-24T13:00:00.000Z')).toEqual({
+		status: 'no_pressure',
 	})
 })

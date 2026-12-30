@@ -67,7 +67,6 @@ function candidateRowSql(percent: number): string {
 		`(metric = 'execute' AND event_count >= ${floor('maxExecutesPerMonth')})`,
 		`(metric = 'job_run' AND event_count >= ${floor('maxJobRunsPerMonth')})`,
 		`(metric = 'package_export' AND event_count >= ${floor('maxPackageExportsPerMonth')})`,
-		`(metric = 'outbound_fetch' AND event_count >= ${floor('maxOutboundFetchesPerMonth')})`,
 	].join('\n\t\t\t\tOR ')
 }
 

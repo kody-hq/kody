@@ -21,9 +21,9 @@ Kent decided on 2026-10-25 (option B):
 2. **The visiting org pays for its metered work.** On an internal app, a visitor
    with no role in the owning org (a grant-only outside collaborator) is billed
    to their own personal org for the metered work their requests cause: storage
-   reads and writes, outbound fetches and their daily quota, capability calls,
-   package export and static call events, and email sends. The usage breaker for
-   those requests checks the visiting org.
+   reads and writes, outbound fetches, capability calls, package export and
+   static call events, and email sends. The usage breaker for those requests
+   checks the visiting org.
 3. **The publisher keeps the worker.** The app's Dynamic Worker day stays on the
    owning org, and so does storage capacity (the data lives in the publisher's
    buckets). Realtime sessions run as the owner and stay on it.

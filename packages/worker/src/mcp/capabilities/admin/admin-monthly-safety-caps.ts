@@ -113,7 +113,7 @@ export const adminMonthlySafetyCapUtilizationCapability =
 		name: 'adminMonthlySafetyCapUtilization',
 		contextRuns: 'deny',
 		description:
-			'Read one org\'s current-month usage against every monthly safety cap (tracked cost, worker-compute days, Dynamic Worker CPU, customer code CPU, Durable Object duration, rows read, platform rows read, executes, job runs, package exports, outbound fetches). Caps include any admin override. Usage comes from the hourly rollups. Raise a cap with adminOrgLimitOverridesSet and a "*_safety_cap_per_month" key. Admin-only; never returns user content.',
+			'Read one org\'s current-month usage against every monthly safety cap (tracked cost, worker-compute days, Dynamic Worker CPU, customer code CPU, Durable Object duration, rows read, platform rows read, executes, job runs, package exports). Caps include any admin override. Usage comes from the hourly rollups. Raise a cap with adminOrgLimitOverridesSet and a "*_safety_cap_per_month" key. Admin-only; never returns user content.',
 		keywords: [
 			'admin',
 			'safety cap',

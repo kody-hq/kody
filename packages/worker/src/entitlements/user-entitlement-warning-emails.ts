@@ -283,6 +283,7 @@ async function warnOneUserIfNeeded(input: {
 	const reached: Array<UserEntitlementWarning> = []
 	for (const item of [...consumption, ...computeWarnings]) {
 		if (
+			item.resource === 'outbound_fetches_per_day' ||
 			item.percentOfLimit == null ||
 			(creditBilled && isRetiredActivity(item.resource))
 		)
@@ -398,7 +399,7 @@ export async function sendEntitlementWarningNow(input: {
 }): Promise<boolean> {
 	const now = input.now ?? new Date()
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
-	if (!kv) return false
+	if (!kv || input.warning.resource === 'outbound_fetches_per_day') return false
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return false
 	const entitlement = await getUserEntitlement(input.env.APP_DB, {

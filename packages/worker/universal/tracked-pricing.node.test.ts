@@ -2,6 +2,12 @@ import { planLimits } from './plans.ts'
 import { monthlyCreditCapCents } from './usage-credit-policy.ts'
 import { expect, test } from 'vitest'
 import { nanosPerDollar, usageCreditNanos } from './tracked-pricing.ts'
+test('outbound fetches use the tracked credit rate', () => {
+	expect(usageCreditNanos({ eventType: 'outbound_fetch' })).toBe(18_000)
+	expect(
+		usageCreditNanos({ eventType: 'outbound_fetch', eventCount: 1000 }),
+	).toBe(18_000_000)
+})
 
 test('run records cost two cents per thousand, independently of request events', () => {
 	expect(usageCreditNanos({ eventType: 'run_created' })).toBe(20_000)
