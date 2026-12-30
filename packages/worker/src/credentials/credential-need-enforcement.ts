@@ -280,24 +280,29 @@ async function loadEnforcedPackage(input: {
 		input.packageId,
 	)
 	const empty = async (): Promise<Declarations> => []
-	const stamped = await packageCarriesCredentialStamp(input)
 	if (!saved) {
 		return {
 			kind: 'enforced',
-			stamped,
+			stamped: false,
 			saved: null,
 			stored: empty,
 			dependencyRetry: empty,
 		}
 	}
-	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
-		return { kind: 'exempt' }
-	}
-	// Declarations of the commit the app runs, not one held for approval.
+	// The stamp and the declarations both come from this one read of the commit
+	// the app runs, not one held for approval.
 	const source = memo(async () => {
 		const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
 		return row ? toUnheldSourceView(row) : null
 	})
+	const stamped = await packageCarriesCredentialStamp({
+		env: input.env,
+		saved,
+		unheldSource: source,
+	})
+	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
+		return { kind: 'exempt' }
+	}
 	const declarations = (load: typeof loadPublishedCredentialNeeds) =>
 		memo(async () =>
 			load({

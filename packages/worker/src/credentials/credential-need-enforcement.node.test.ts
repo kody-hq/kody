@@ -17,7 +17,7 @@ import { saveSecret } from '#worker/secrets/service.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
-import * as runtimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { buildPublishedCredentialStampKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import * as entitySources from '#worker/repo/entity-sources.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -27,9 +27,11 @@ import {
 } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { openCredentialClient } from './credential-client.ts'
 import {
+	assertCredentialUsesDeclared,
 	findDeclaredNeed,
 	isPackageCredentialUseLimited,
 	isCredentialReferenceDeclared,
@@ -66,7 +68,8 @@ afterEach(() => {
 async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite)
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries })
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: createAuditTestDb(),
@@ -198,6 +201,8 @@ async function setup() {
 		personalId,
 		storeSecret,
 		savePackage,
+		queries,
+		requestIn,
 		fill,
 		clientContext,
 	}
@@ -275,35 +280,6 @@ test('a stamped package owned by another org is still limited to its declaration
 			header: 'Bearer {{secret:RESEND}}',
 		}),
 	).rejects.toMatchObject({ code: 'credential_need_undeclared' })
-})
-
-test('stamp presence follows a package owned by another org', async () => {
-	const t = await setup()
-	const packageId = await t.savePackage({
-		ownerId: t.acmeId,
-		name: '@acme/mailer',
-	})
-	vi.spyOn(runtimeArtifacts, 'hasPublishedRuntimeArtifacts').mockReturnValue(
-		true,
-	)
-	vi.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp').mockResolvedValue({
-		version: 1,
-		keys: ['RESEND'],
-		depStamps: [],
-		stampHash: 'abc',
-	})
-	vi.spyOn(entitySources, 'getEntitySourceById').mockResolvedValue({
-		published_commit: 'commit-1',
-		user_id: t.acmeId,
-	} as unknown as Awaited<ReturnType<typeof entitySources.getEntitySourceById>>)
-	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.personalId,
-			packageId,
-		}),
-	).resolves.toBe(true)
 })
 
 test('a stamped package limits its author; an unstamped author package does not', async () => {
@@ -676,22 +652,6 @@ test('a missing stamp stays legacy and any stored blob fail-closes', () => {
 	expect(stampPresence.storedCredentialStampEnforces('not-a-stamp')).toBe(true)
 })
 
-test('a package with no artifact binding is unstamped', async () => {
-	const t = await setup()
-	const packageId = await t.savePackage({
-		ownerId: t.acmeId,
-		name: '@acme/mailer',
-	})
-	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.acmeId,
-			packageId,
-		}),
-	).resolves.toBe(false)
-})
-
 test('a declared slot counts only when its kind can fill the use', () => {
 	const cases: Array<
 		[CredentialNeedReference, Array<CredentialNeed>, boolean]
@@ -962,32 +922,162 @@ test("a commit held for approval does not widen the running code's declarations"
 	)
 })
 
-test('stamp presence reads the commit everyone runs while a newer one is held', async () => {
+/** Real source rows and a real artifact store, so nothing stubs the stamp. */
+async function setupStamps() {
 	const t = await setup()
-	const packageId = await t.savePackage({
-		ownerId: t.acmeId,
-		name: '@acme/mailer',
+	const env = {
+		...t.env,
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+	} as Env
+	const publish = async (input: {
+		packageOwnerId?: OwnerId
+		sourceOwnerId?: OwnerId
+		publishedCommit?: string | null
+		servingCommit?: string
+		heldCommit?: string
+		stamps?: Record<string, string>
+	}) => {
+		const packageId = await t.savePackage({
+			ownerId: input.packageOwnerId ?? t.personalId,
+			name: `@bea/${crypto.randomUUID()}`,
+		})
+		const sourceId = `source-${packageId}`
+		const publishedCommit =
+			input.publishedCommit === undefined ? 'live' : input.publishedCommit
+		await entitySources.insertEntitySource(t.db, {
+			id: sourceId,
+			user_id: input.sourceOwnerId ?? t.personalId,
+			entity_kind: 'package',
+			entity_id: packageId,
+			repo_id: `package-${packageId}`,
+			published_commit: publishedCommit,
+			indexed_commit: publishedCommit,
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		})
+		await t.db
+			.prepare(
+				'UPDATE entity_sources SET serving_commit = ?, held_commit = ? WHERE id = ?',
+			)
+			.bind(input.servingCommit ?? null, input.heldCommit ?? null, sourceId)
+			.run()
+		for (const [commit, blob] of Object.entries(input.stamps ?? {})) {
+			await env.BUNDLE_ARTIFACTS_KV.put(
+				buildPublishedCredentialStampKvKey({
+					sourceId,
+					publishedCommit: commit,
+				}),
+				blob,
+			)
+		}
+		return packageId
+	}
+	const reads = () => ({
+		package: t.queries.filter((query) =>
+			/ FROM saved_packages WHERE id = \?/.test(query),
+		).length,
+		source: t.queries.filter((query) =>
+			/ FROM entity_sources WHERE id = \?/.test(query),
+		).length,
 	})
-	vi.spyOn(runtimeArtifacts, 'hasPublishedRuntimeArtifacts').mockReturnValue(
-		true,
-	)
-	const readStamp = vi
-		.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp')
-		.mockImplementation(async (input) =>
-			input.publishedCommit === 'held-commit'
-				? { version: 1, keys: [], depStamps: [], stampHash: 'abc' }
-				: null,
-		)
-	heldSource(t.acmeId)
+	return { ...t, env, publish, reads }
+}
+
+const sealedStamp = JSON.stringify({
+	version: 1,
+	keys: ['RESEND'],
+	depStamps: [],
+	stampHash: 'abc',
+})
+
+test("only a stamp on the running commit of the package's own source limits its author", async () => {
+	const t = await setupStamps()
+	// Without a stamp the author is exempt, so "limited" means "stamped".
+	const limited = async (
+		input: Parameters<typeof t.publish>[0],
+		env: Env = t.env,
+		orgId = t.personalId,
+	) =>
+		isPackageCredentialUseLimited({
+			env,
+			request: t.requestIn(orgId),
+			orgId,
+			packageId: await t.publish(input),
+		})
+	const live = { live: sealedStamp }
+	const held = {
+		publishedCommit: 'held',
+		servingCommit: 'served',
+		heldCommit: 'held',
+	}
+
+	await expect(limited({ stamps: live })).resolves.toBe(true)
+	await expect(limited({ stamps: live }, t.env, t.acmeId)).resolves.toBe(true)
+	await expect(limited({ stamps: { live: '"malformed"' } })).resolves.toBe(true)
+	await expect(limited({})).resolves.toBe(false)
 	await expect(
-		stampPresence.packageCarriesCredentialStamp({
-			env: t.env,
-			request: null,
-			orgId: t.acmeId,
-			packageId,
-		}),
+		limited({ stamps: live, sourceOwnerId: t.acmeId }),
 	).resolves.toBe(false)
-	expect(readStamp).toHaveBeenCalledWith(
-		expect.objectContaining({ publishedCommit: 'served-commit' }),
+	await expect(
+		limited({ ...held, stamps: { held: sealedStamp } }),
+	).resolves.toBe(false)
+	await expect(
+		limited({ ...held, stamps: { served: sealedStamp } }),
+	).resolves.toBe(true)
+	await expect(limited({ publishedCommit: null, stamps: live })).resolves.toBe(
+		false,
 	)
+	// No artifact store bound.
+	await expect(
+		limited({ stamps: live }, {
+			...t.env,
+			BUNDLE_ARTIFACTS_KV: undefined,
+		} as unknown as Env),
+	).resolves.toBe(false)
+})
+
+test('a credential use reads the package and its source once', async () => {
+	const t = await setupStamps()
+	declare([need('RESEND')])
+	const stamped = await t.publish({ stamps: { live: sealedStamp } })
+	const exempt = await t.publish({})
+	for (const packageId of [stamped, exempt]) {
+		const request = t.requestIn(t.personalId)
+		t.queries.length = 0
+		for (let use = 0; use < 2; use++) {
+			await assertCredentialUsesDeclared({
+				env: t.env,
+				request,
+				orgId: t.personalId,
+				packageId,
+				references: [{ use: 'secret', name: 'RESEND', scope: 'user' }],
+			})
+		}
+		expect(t.reads()).toEqual({ package: 1, source: 1 })
+	}
+})
+
+test('a failed source read refuses the use and is not remembered for the request', async () => {
+	const t = await setupStamps()
+	declare([need('RESEND')])
+	const packageId = await t.publish({ stamps: { live: sealedStamp } })
+	const request = t.requestIn(t.personalId)
+	const use = () =>
+		assertCredentialUsesDeclared({
+			env: t.env,
+			request,
+			orgId: t.personalId,
+			packageId,
+			references: [{ use: 'secret', name: 'RESEND', scope: 'user' }],
+		})
+	vi.spyOn(entitySources, 'getEntitySourceById').mockRejectedValueOnce(
+		new Error('D1 unavailable'),
+	)
+	await expect(use()).rejects.toThrow('D1 unavailable')
+	const declared = await use()
+	expect(declared.get('RESEND')).toMatchObject({ key: 'RESEND' })
 })
