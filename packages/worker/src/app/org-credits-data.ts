@@ -1,3 +1,7 @@
+import {
+	isUsageOrg,
+	readUsageControls,
+} from '#worker/billing/usage-payments.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
@@ -357,14 +361,18 @@ export async function loadOrgCreditsData(input: {
 		loadOrgCreditsLedgerPage({ db, orgId, before: input.before }),
 	])
 	if (!row) return null
+	const usageControls = isUsageOrg(row, now)
+		? await readUsageControls(input.env, orgId, now)
+		: null
 	return {
+		...(usageControls ? { usageControls } : {}),
 		ok: true,
 		org,
 		access: 'billing',
 		wallet: {
 			balanceMicroUsd: ledger.balanceMicroUsd,
 			creditsEligible: resolveUserPlanFromRow(row, now).creditsEligible,
-			autoRefillEnabled: wallet.autoRefill.enabled,
+			autoRefillEnabled: usageControls?.enabled ?? wallet.autoRefill.enabled,
 			manageHref: orgUsageCreditsPath(input.org.slug),
 			whereItWentHref: orgUsageWhereItWentPath(input.org.slug),
 		},

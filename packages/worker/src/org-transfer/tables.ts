@@ -309,6 +309,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	credit_debit_progress: keep(usageHistory),
 	credit_ledger_entries: keep(usageHistory),
+	usage_credit_payments: keep(usageHistory),
 	credit_wallets: keep(usageHistory),
 	durable_object_duration_daily: keep(usageHistory),
 	email_inbound_due_owners: keep(emailStays),

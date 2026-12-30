@@ -103,7 +103,7 @@ test('plan moves are blocked once purchases are closed', async () => {
 	).toMatchObject({ ok: false, reason: 'purchases_closed' })
 })
 
-test('nobody can buy credits once purchases are closed', () => {
+test('legacy subscription purchases still require switching to usage billing', () => {
 	const input = {
 		row: {
 			plan: 'pro',
@@ -123,6 +123,9 @@ test('nobody can buy credits once purchases are closed', () => {
 test('configured Pro prices do not reopen checkout from the usage page', async () => {
 	const { credits } = await loadAccountUsageCredits({
 		env: {
+			APP_DB: {
+				prepare: () => ({ bind: () => ({ first: async () => null }) }),
+			},
 			STRIPE_SECRET_KEY: 'sk_test_usage',
 			STRIPE_PRO_PRICE_ID: 'price_test',
 		} as unknown as Env,
@@ -135,6 +138,7 @@ test('configured Pro prices do not reopen checkout from the usage page', async (
 		billingHref: '/billing',
 	})
 	expect(credits?.canSwitchToPro).toBe(false)
+	expect(credits?.balanceMicroUsd).toBe(0)
 })
 
 test('Free carries the purchasable Pro limits and nothing upgrades', () => {
@@ -143,7 +147,7 @@ test('Free carries the purchasable Pro limits and nothing upgrades', () => {
 	expect(MAX_FREE_ORGS_PER_USER).toBe(Number.MAX_SAFE_INTEGER)
 })
 
-test('no Stripe call that starts a new charge leaves Kody', async () => {
+test('production blocks subscriptions and unreserved credit payments', async () => {
 	const closed = { message: paidPurchasesClosedMessage, status: 409 }
 	await expect(
 		createCheckoutSession(untouched, {

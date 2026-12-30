@@ -54,6 +54,29 @@ test('writes coalesce by actor and class, ignoring missing and invalid counts', 
 	}
 })
 
+test('objects for the same org flush only their own storage writes', async () => {
+	const first = {} as DurableObjectState
+	const second = {} as DurableObjectState
+	const input = {
+		env: { USAGE_EVENTS: { writeDataPoint() {} } },
+		userId: 'org',
+		doClass: 'StorageRunner',
+	}
+	recordDurableObjectRowsWritten({ ...input, ctx: first, rowsWritten: 2 })
+	recordDurableObjectRowsWritten({ ...input, ctx: second, rowsWritten: 3 })
+	await flushDurableObjectUsageWrites(second)
+	expect(recordUsage).toHaveBeenCalledTimes(1)
+	expect(recordUsage).toHaveBeenLastCalledWith(
+		input.env,
+		expect.objectContaining({ eventCount: 3 }),
+	)
+	await flushDurableObjectUsageWrites(first)
+	expect(recordUsage).toHaveBeenLastCalledWith(
+		input.env,
+		expect.objectContaining({ eventCount: 2 }),
+	)
+})
+
 test('without Analytics Engine each read records directly with the truncated count', () => {
 	recordDurableObjectRowsRead({
 		env: {},

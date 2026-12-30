@@ -61,8 +61,8 @@ function namedOwner(doClass: NamedObject, name: string) {
 	}
 }
 
-export function meterNamedWrites(
-	ctx: DurableObjectState,
+export function meterNamedWrites<State extends DurableObjectState>(
+	ctx: State,
 	env: Env,
 	doClass: NamedObject,
 ) {
@@ -74,6 +74,7 @@ export function meterNamedWrites(
 		const userId =
 			(doClass === 'StorageRunner' && current?.meterUserId) || orgId
 		recordDurableObjectRowsWritten({
+			ctx,
 			env,
 			doClass,
 			userId,
@@ -89,8 +90,8 @@ export function meterNamedWrites(
 // Eviction before the first bind loses that instance's setup count. Applied
 // migrations won't run again, so their one-time writes stay unattributed.
 // Persisting an unbound counter would add a storage write to every setup.
-export function meterSessionWrites(
-	ctx: DurableObjectState,
+export function meterSessionWrites<State extends DurableObjectState>(
+	ctx: State,
 	env: Env,
 	doClass: BoundObject,
 ) {
@@ -103,6 +104,7 @@ export function meterSessionWrites(
 			return
 		}
 		recordDurableObjectRowsWritten({
+			ctx,
 			env,
 			doClass,
 			userId: owner,

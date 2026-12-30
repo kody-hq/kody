@@ -101,7 +101,13 @@ export const addReferrer = createServerFn({ method: 'POST' })
 		)
 	})
 export const startCreditTopUp = createServerFn({ method: 'POST' })
-	.validator(orgInput.extend({ amountCents: z.number() }))
+	.validator(
+		orgInput.extend({
+			amountCents: z.number(),
+			checkoutVersion: z.number().int().nonnegative().optional(),
+			cancel: z.boolean().optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const { withWebsiteMutation } = await import('./mutation-context.ts')
 		const { startWebsiteCreditTopUp } =

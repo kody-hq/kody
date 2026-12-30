@@ -1,3 +1,7 @@
+import {
+	reconcileUsageIntent,
+	usagePaymentMetadataKey,
+} from './usage-payments.ts'
 /**
  * Platform Stripe billing webhook processing (not package inbound webhooks).
  *
@@ -28,7 +32,10 @@ import {
 	refreshStripePlanForStripeCustomer,
 	refreshStripePlanForUser,
 } from './subscription-sync.ts'
-import { planTransferMetadataKey } from './stripe-client.ts'
+import {
+	planTransferMetadataKey,
+	paymentIntentSchema,
+} from './stripe-client.ts'
 import {
 	isQualifyingPaidReferralInvoice,
 	readStripeInvoiceCustomerId,
@@ -46,6 +53,7 @@ import {
 import {
 	applyCreditTopUpFromCheckoutSession,
 	creditTopUpMetadataKey,
+	expireUsageCheckout,
 	CreditTopUpError,
 } from './credit-top-ups.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
@@ -490,6 +498,18 @@ async function processStripeWebhookEvent(input: {
 	now?: Date
 }): Promise<void> {
 	switch (input.eventType) {
+		case 'payment_intent.succeeded':
+		case 'payment_intent.canceled':
+		case 'payment_intent.payment_failed': {
+			const parsed = parseSafe(paymentIntentSchema, input.object)
+			if (parsed.success)
+				await reconcileUsageIntent(
+					input.env.APP_DB,
+					parsed.value,
+					input.now ?? new Date(),
+				)
+			return
+		}
 		case 'checkout.session.completed':
 			await handleCheckoutSessionCompleted({
 				env: input.env,
@@ -500,6 +520,18 @@ async function processStripeWebhookEvent(input: {
 		case 'checkout.session.expired': {
 			const sessionId = input.object.id
 			if (typeof sessionId !== 'string' || !sessionId) return
+			const parsed = parseSafe(checkoutSessionObjectSchema, input.object)
+			const id =
+				parsed.success && parsed.value.metadata?.[usagePaymentMetadataKey]
+			if (id) {
+				await expireUsageCheckout(
+					input.env,
+					id,
+					sessionId,
+					input.now ?? new Date(),
+				)
+				return
+			}
 			await releasePromoReservationForCheckoutSession({
 				db: input.env.APP_DB,
 				checkoutSessionId: sessionId,

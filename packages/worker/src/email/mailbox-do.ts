@@ -87,8 +87,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 	private readonly inbound: MailboxInboundCommands
 
 	constructor(original: DurableObjectState, env: Env) {
-		const ctx = meterNamedWrites(original, env, 'Mailbox')
-		super(ctx, env)
+		super(original, env)
+		const ctx = meterNamedWrites(this.ctx, env, 'Mailbox')
+		this.ctx = ctx
 		this.store = new MailboxStore(ctx.storage)
 		this.maintenance = new MailboxMaintenanceCommands(ctx, env, this.store)
 		this.graphCommits = new MailboxGraphCommitCommands(

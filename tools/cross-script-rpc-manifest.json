@@ -4498,7 +4498,7 @@
 			"z.ZodObject<{ slideId: z.ZodUUID; fragment: z.ZodNumber; media: z.ZodOptional<z.ZodArray<z.ZodObject<{ key: z.ZodString; time: z.ZodNumber; paused: z.ZodBoolean; rate: z.ZodNumber; }, z.core.$strip>>>; }, z.core.$strip>"
 		],
 		"typeof packages/worker/universal/usage-event-types.ts:usageEventTypes": [
-			"readonly [\"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"package_app_dispatch\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"durable_object_rows_written\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\", \"capability_proxy_cpu\"]"
+			"readonly [\"run_created\", \"execute\", \"package_export\", \"package_static_call\", \"job_run\", \"workflow_run\", \"realtime_session\", \"outbound_fetch\", \"email_send\", \"email_received\", \"dynamic_worker_day\", \"dynamic_worker_invoke\", \"package_app_dispatch\", \"dynamic_worker_cpu\", \"durable_object_gb_seconds\", \"durable_object_rows_read\", \"durable_object_platform_rows_read\", \"durable_object_rows_written\", \"api_call\", \"git_push\", \"search_followup_entity_lookup\", \"capability_proxy_cpu\"]"
 		],
 		"typeof packages/worker/universal/workspace-presentation.ts:presentationSnapshotsSchema": [
 			"z.ZodRecord<z.ZodString, z.ZodJSONSchema>"
