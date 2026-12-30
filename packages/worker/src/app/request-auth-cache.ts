@@ -1,3 +1,4 @@
+import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
 /**
  * Per-request auth deduplication.
  *
@@ -47,6 +48,7 @@ import {
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
 type AuthUserRow = {
+	last_active_at: string | null
 	id: number
 	email: string
 	username: string
@@ -287,6 +289,14 @@ async function resolveRequestAuth(
 	)
 	const accountDeleting = Boolean(userRecord.deleting_at)
 	const accountSuspended = Boolean(userRecord.suspended_at)
+	if (
+		!accountSuspended &&
+		!accountDeleting &&
+		userRecord.last_active_at?.slice(0, 10) !==
+			new Date(now).toISOString().slice(0, 10)
+	) {
+		await touchLastActiveAt(env.APP_DB, { stableUserId })
+	}
 
 	// Associate uncaught request errors with the signed-in user in Sentry.
 	// Id only: sendDefaultPii is false and emails stay out of Sentry. Must
