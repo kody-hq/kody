@@ -5,6 +5,7 @@ import {
 	authRateLimitConfig,
 	checkAuthRateLimit,
 	checkRateLimit,
+	releaseRateLimit,
 } from './rate-limit.ts'
 
 test('D1 rate limiting cleans up only the key being checked', async () => {
@@ -78,4 +79,15 @@ test('auth budget holds globally even when the per-location binding admits every
 	await expect(
 		checkAuthRateLimit(env, 'auth:ip:198.51.100.43'),
 	).resolves.toEqual({ allowed: true, retryAfterSeconds: null })
+})
+
+test('refunding a slot before the table exists creates it, and a refund frees the slot it took', async () => {
+	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
+	const once = { maxRequests: 1, windowSeconds: 60 }
+
+	await releaseRateLimit(db, 'send:one')
+	expect((await checkRateLimit(db, 'send:one', once)).allowed).toBe(true)
+	expect((await checkRateLimit(db, 'send:one', once)).allowed).toBe(false)
+	await releaseRateLimit(db, 'send:one')
+	expect((await checkRateLimit(db, 'send:one', once)).allowed).toBe(true)
 })

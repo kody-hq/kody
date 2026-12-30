@@ -34,6 +34,40 @@ function createDb() {
 	return { sqlite, db }
 }
 
+function search(db: D1Database, userId: string) {
+	return consumeSearchRateLimit({
+		db,
+		userId: ownerIdFromStored(userId),
+		email: 'user@example.com',
+	})
+}
+
+/** The limiter creates its table on first use, so another user searches once. */
+async function createDbWithTable() {
+	const created = createDb()
+	await search(created.db, 'someone-else')
+	return created
+}
+
+function seedSlots(
+	sqlite: DatabaseSync,
+	key: string,
+	count: number,
+	ageSeconds = 0,
+) {
+	const ts = Math.floor(Date.now() / 1000) - ageSeconds
+	const insert = sqlite.prepare(
+		`INSERT INTO _rate_limits (key, ts) VALUES (?, ?)`,
+	)
+	for (let index = 0; index < count; index++) insert.run(key, ts)
+}
+
+function countSlots(sqlite: DatabaseSync, key: string) {
+	return sqlite
+		.prepare(`SELECT COUNT(*) AS n FROM _rate_limits WHERE key = ?`)
+		.get(key)?.n
+}
+
 test('consumeSearchRateLimit returns the resolved plan so search does not look it up again', async () => {
 	const { db } = createDb()
 	vi.mocked(getCachedUserPlan).mockClear()
@@ -107,51 +141,115 @@ test('consumeSearchRateLimit rejects over the free burst ceiling', async () => {
 	)
 })
 
-test('consumeSearchRateLimit rejects over the daily ceiling and refunds the burst slot', async () => {
-	vi.useFakeTimers()
-	vi.setSystemTime(new Date('2026-07-31T04:00:00.000Z'))
-	const { sqlite, db } = createDb()
-	const dailyLimit = searchRateLimitByPlan.free.daily.maxRequests
-	const dailyKey = searchDailyRateLimitKey('user-search-3')
+test('a daily refusal reports the day window and leaves the burst count unchanged', async () => {
+	const { sqlite, db } = await createDbWithTable()
 	const burstKey = searchBurstRateLimitKey('user-search-3')
-	const now = Math.floor(Date.now() / 1000)
+	const dailyKey = searchDailyRateLimitKey('user-search-3')
+	const { burst, daily } = searchRateLimitByPlan.free
+	seedSlots(sqlite, burstKey, 3)
+	seedSlots(sqlite, dailyKey, daily.maxRequests)
 
-	await consumeSearchRateLimit({
-		db,
-		userId: ownerIdFromStored('user-search-3'),
-		email: 'user@example.com',
-	})
-	sqlite.prepare(`DELETE FROM _rate_limits WHERE key = ?`).run(burstKey)
-	sqlite.prepare(`DELETE FROM _rate_limits WHERE key = ?`).run(dailyKey)
-	const insert = sqlite.prepare(
-		`INSERT INTO _rate_limits (key, ts) VALUES (?, ?)`,
-	)
-	for (let index = 0; index < dailyLimit; index++) {
-		insert.run(dailyKey, now)
-	}
-
-	const error = await consumeSearchRateLimit({
-		db,
-		userId: ownerIdFromStored('user-search-3'),
-		email: 'user@example.com',
-	}).then(
-		() => null,
+	const error = await search(db, 'user-search-3').catch(
 		(cause: unknown) => cause,
 	)
-	expect(isSearchRateLimitError(error)).toBe(true)
 	expect(error).toBeInstanceOf(SearchRateLimitError)
-	if (!(error instanceof SearchRateLimitError)) {
-		throw new Error('expected SearchRateLimitError')
+	expect(error).toMatchObject({
+		window: 'day',
+		limit: daily.maxRequests,
+		plan: 'free',
+		retryAfterSeconds: daily.windowSeconds,
+	})
+	expect(countSlots(sqlite, burstKey)).toBe(3)
+	expect(countSlots(sqlite, dailyKey)).toBe(daily.maxRequests)
+
+	seedSlots(sqlite, burstKey, burst.maxRequests - 3)
+	await expect(search(db, 'user-search-3')).rejects.toMatchObject({
+		window: 'burst',
+		limit: burst.maxRequests,
+		retryAfterSeconds: burst.windowSeconds,
+	})
+})
+
+test('concurrent searches admit exactly what is left and record a slot in both windows for each', async () => {
+	const { sqlite, db } = await createDbWithTable()
+	const { burst, daily } = searchRateLimitByPlan.free
+	for (const [userId, seededBurst, seededDaily] of [
+		['burst-nearly-full', burst.maxRequests - 3, 10],
+		['daily-nearly-full', 10, daily.maxRequests - 3],
+	] as const) {
+		const burstKey = searchBurstRateLimitKey(userId)
+		const dailyKey = searchDailyRateLimitKey(userId)
+		seedSlots(sqlite, burstKey, seededBurst)
+		seedSlots(sqlite, dailyKey, seededDaily)
+		const results = await Promise.allSettled(
+			Array.from({ length: 12 }, () => search(db, userId)),
+		)
+		expect(
+			results.filter((result) => result.status === 'fulfilled'),
+		).toHaveLength(3)
+		expect(countSlots(sqlite, burstKey)).toBe(seededBurst + 3)
+		expect(countSlots(sqlite, dailyKey)).toBe(seededDaily + 3)
 	}
-	expect(error.window).toBe('day')
-	expect(error.limit).toBe(dailyLimit)
+})
+
+test('expired slots free up both windows and other keys are left alone', async () => {
+	const { sqlite, db } = await createDbWithTable()
+	const { burst, daily } = searchRateLimitByPlan.free
+	const burstKey = searchBurstRateLimitKey('user-search-expired')
+	const dailyKey = searchDailyRateLimitKey('user-search-expired')
+	seedSlots(sqlite, burstKey, burst.maxRequests, burst.windowSeconds)
+	seedSlots(sqlite, dailyKey, daily.maxRequests - 1, daily.windowSeconds)
+	// Outside the burst window, still inside the daily one.
+	seedSlots(sqlite, dailyKey, 1, burst.windowSeconds)
+	seedSlots(sqlite, 'other', 1, daily.windowSeconds)
+
+	await search(db, 'user-search-expired')
+	expect(countSlots(sqlite, burstKey)).toBe(1)
+	expect(countSlots(sqlite, dailyKey)).toBe(2)
+	expect(countSlots(sqlite, 'other')).toBe(1)
+})
+
+test('a search makes one database trip, plus table setup only when the table is missing', async () => {
+	const { sqlite, db } = createDb()
+	let trips = 0
+	// API requests wrap the database per request, so each search gets a new object.
+	const perRequestDb = () =>
+		({
+			prepare: (query: string) => db.prepare(query),
+			batch: (statements: Array<D1PreparedStatement>) => {
+				trips++
+				return db.batch(statements)
+			},
+		}) as unknown as D1Database
+
+	await search(perRequestDb(), 'user-search-trips')
+	expect(trips).toBe(3)
 	expect(
 		sqlite
-			.prepare(`SELECT COUNT(*) AS n FROM _rate_limits WHERE key = ?`)
-			.get(burstKey),
-	).toEqual({ n: 0 })
+			.prepare(
+				`SELECT name FROM sqlite_master WHERE name LIKE 'idx_rate_limits%'`,
+			)
+			.all(),
+	).toHaveLength(2)
 
-	vi.useRealTimers()
+	trips = 0
+	await search(perRequestDb(), 'user-search-trips')
+	expect(trips).toBe(1)
+	expect(countSlots(sqlite, searchBurstRateLimitKey('user-search-trips'))).toBe(
+		2,
+	)
+	expect(countSlots(sqlite, searchDailyRateLimitKey('user-search-trips'))).toBe(
+		2,
+	)
+})
+
+test('a database error fails the search without a retry', async () => {
+	const { db } = await createDbWithTable()
+	const batch = vi
+		.spyOn(db, 'batch')
+		.mockRejectedValue(new Error('D1_ERROR: D1 DB is overloaded.'))
+	await expect(search(db, 'user-search-error')).rejects.toThrow('overloaded')
+	expect(batch).toHaveBeenCalledTimes(1)
 })
 
 test('an MCP search reading a replica takes its rate-limit slot and activity stamps on the primary without a rerun', async () => {
