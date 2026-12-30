@@ -1,4 +1,8 @@
 import {
+	isExecutePath,
+	withIncidentNote,
+} from '@kody-internal/shared/active-incidents.ts'
+import {
 	parseApiToken,
 	readBearerApiToken,
 } from '@kody-internal/shared/api-token-format.ts'
@@ -806,7 +810,11 @@ async function fetchOrigin(
 				{
 					error: {
 						code: 'internal_error',
-						message: failure.message,
+						message:
+							new URL(forwarded.url).hostname === 'api.kody.codes' &&
+							isExecutePath(path)
+								? await withIncidentNote(failure.message)
+								: failure.message,
 						details: {
 							reason: failure.reason,
 							request_id: requestId,

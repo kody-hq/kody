@@ -9,41 +9,18 @@ import type { ProviderIncident } from './provider-incidents.ts'
 import type {
 	AttachedStatusIncident,
 	ManualIncident,
-	PublicStatusComponentId,
 } from '@kody-internal/shared/status-manual-incident.ts'
 
 export type { ExecuteHealthSnapshot, ProviderIncident }
 
-export const statusComponents = [
-	{ id: 'app', name: 'App & API' },
-	{ id: 'mcp', name: 'MCP endpoint' },
-	{ id: 'package_apps', name: 'Package runtime' },
-	{ id: 'package_execution', name: 'Package execution' },
-	{ id: 'jobs', name: 'Jobs' },
-	{ id: 'app_db', name: 'Primary database' },
-	// AUDIT_DB is fail-open operator evidence on /health/components only;
-	// it is not a public status card.
-	{ id: 'kv', name: 'Key-value storage' },
-	{ id: 'assets', name: 'Asset storage' },
-] as const satisfies ReadonlyArray<{
-	id: PublicStatusComponentId
-	name: string
-}>
-
-export type StatusComponentId = (typeof statusComponents)[number]['id']
-
-export const statusComponentIds = statusComponents.map(
-	(component) => component.id,
-)
-
-export function isStatusComponentId(value: string): value is StatusComponentId {
-	return (statusComponentIds as ReadonlyArray<string>).includes(value)
-}
-
-export function statusComponentName(id: StatusComponentId): string {
-	const component = statusComponents.find((entry) => entry.id === id)
-	return component?.name ?? id
-}
+import type { StatusComponentId } from '@kody-internal/shared/status-components.ts'
+export {
+	statusComponents,
+	statusComponentIds,
+	isStatusComponentId,
+	statusComponentName,
+	type StatusComponentId,
+} from '@kody-internal/shared/status-components.ts'
 
 export type ProbeOutcome = {
 	component: StatusComponentId

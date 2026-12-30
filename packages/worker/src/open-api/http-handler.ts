@@ -1,4 +1,8 @@
 import {
+	isExecutePath,
+	withIncidentNote,
+} from '@kody-internal/shared/active-incidents.ts'
+import {
 	startExecuteRequest,
 	type ExecuteRequestTrace,
 } from '#worker/usage/execute-request-trace.ts'
@@ -962,6 +966,12 @@ export async function handleOpenApiRequest(input: {
 					? ecpGatewayHopTimingHeader
 					: 'Server-Timing'
 			apiError.headers[header] = formatServerTimingHeader(serverTiming)
+		}
+		if (
+			input.env.SENTRY_ENVIRONMENT === 'production' &&
+			isExecutePath(url.pathname)
+		) {
+			apiError.message = await withIncidentNote(apiError.message)
 		}
 		return finishHop(apiErrorResponse(apiError))
 	} finally {
