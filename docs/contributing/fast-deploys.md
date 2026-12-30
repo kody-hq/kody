@@ -136,8 +136,9 @@ token and rechecks the checkout before publishing. It
 
 Cancel obsolete tasks on edits and refresh the plan if main moves. Leave the
 writer off for forks and unfamiliar code. Let GitHub start immediately. Missing
-credentials, a late result or an outage cost a cache hit. GitHub still runs the
-live npm tests, MCP, native checks, UI verification and release gates.
+credentials, a late result or an outage cost a cache hit. GitHub keeps the
+release gates and selects MCP, native and UI checks for relevant changes.
+Nightly Validate includes the full suites and live npm tests.
 
 ## From the request to the page
 

@@ -809,6 +809,13 @@ test('native coverage uses the CLI install on Linux and Windows and an alternate
 		mac.steps.some((step) => step.uses === './.github/actions/host-commands'),
 	).toBe(true)
 	expect(fallback.steps).toEqual(mac.steps)
+	const macCli = mac.steps.find((step) => step.id === 'mac_cli')!
+	expect(macCli.run).toBe(
+		'node tools/targeted-tests.ts cli test/command-sandbox.test.ts test/local-publish-build.test.ts',
+	)
+	for (const nightly of [true, false, undefined]) {
+		expect(evaluate(macCli.if!, { inputs: { nightly } })).toBe(nightly === true)
+	}
 	const arm = workflow('windows-arm-main')
 	expect(Object.keys(arm.on).sort()).toEqual([
 		'workflow_call',

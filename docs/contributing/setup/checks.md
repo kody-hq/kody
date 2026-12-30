@@ -45,13 +45,13 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   isolation. CI uses two Node and two Workers shards, keyed separately in Nx by
   `NODE_TEST_SHARD` and `WORKERS_TEST_SHARD`; local suites remain unsharded when
   these variables are unset. Each Workers shard caps concurrency at three on its
-  runner. Workers keeps a 40s test/hook timeout; Node keeps 20s. Each CI Node
-  shard retains its conservative watch 700s / hard 840s job budget until new
-  sharded timing data supports tightening it. Each Workers shard retains the
-  watch 620s / hard 780s attempt budget and one timeout retry.
-  `KODY_VALIDATE_LOAD=1` only lowers Workers concurrency during local validate;
-  it is not hashed by Nx because it changes neither assertions nor budgets. Keep
-  `pnpm run hooks:ensure` wired through the Cloud Agent dispatcher (see
+  runner. Workers keeps a 40s test/hook timeout and Node keeps 20s. Nightly
+  reports slow Node shards at 700s and 840s. The GitHub job times out after 15
+  minutes. Workers reports slow shards at 620s and gets one retry on a fresh
+  runner after a 780s attempt timeout. `KODY_VALIDATE_LOAD=1` only lowers
+  Workers concurrency during local validate; it is not hashed by Nx because it
+  changes neither assertions nor budgets. Keep `pnpm run hooks:ensure` wired
+  through the Cloud Agent dispatcher (see
   [cloud-agents.md](../cloud-agents.md#git-hooks)).
 - Run affected Playwright specs before committing browser changes. The push hook
   leaves browser coverage to the developer and GitHub's targeted checks.
@@ -85,8 +85,10 @@ pushes. See the [setup index](./index.md) for the other setup pages.
 - Nightly Validate includes four
   [balanced browser shards](../end-to-end-testing.md),
   [UI verify](../ui-verify.md), full CLI, desktop, runtime and unit coverage,
-  Windows Arm and Apple Silicon. Linux jobs default to `ubuntu-24.04`. The
-  lookup, report and verdict stay on GitHub.
+  Windows Arm and Apple Silicon. The nightly Mac job also runs the sandbox and
+  local build files because the full Linux CLI suite skips their macOS cases.
+  Linux jobs default to `ubuntu-24.04`. The lookup, report and verdict stay on
+  GitHub.
 - Agents can [prepare checks](../fast-deploys.md) with
   `pnpm run ci:prepare:kody`. Kody brokers short-lived cache access. Leave local
   reads off and keep the shared key out of the agent environment.

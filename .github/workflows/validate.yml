@@ -990,6 +990,13 @@ jobs:
       - *checkout
       - name: 🖥️ Host commands
         uses: ./.github/actions/host-commands
+      # Linux skips the Seatbelt and Mac build cases in these two files.
+      - name: macOS sandbox and local build tests
+        id: mac_cli
+        if: inputs.nightly == true
+        run: >-
+          node tools/targeted-tests.ts cli test/command-sandbox.test.ts
+          test/local-publish-build.test.ts
 
   host_commands_macos_fallback:
     runs-on:
