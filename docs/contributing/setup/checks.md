@@ -73,12 +73,14 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   other checks finish, keeping CPU measurements free of build contention (#2475,
   #2759). The unit-test and Playwright legs set `CI=1` so timeouts, worker
   limits, and Nx cache hashes match GitHub Actions.
-- GitHub requires one `✅ Validate` verdict. For a PR, merge queue entry or main
-  push without reusable evidence, GitHub runs static checks, targeted tests and
-  the release build. The tested tree must match the built tree. Platform changes
-  get Windows and macOS checks where applicable. Deployment changes in a
-  same-repo PR still require an isolated rehearsal. A missing result or failed
-  job blocks the gate.
+- GitHub requires one `✅ Validate` verdict. During
+  [build-only mode](../fast-deploys.md#temporary-build-only-mode), same-repo PRs
+  and main pushes skip routine GitHub tests. Keep running focused local checks.
+  Under the normal policy, for a PR, merge queue entry or main push without
+  reusable evidence, GitHub runs static checks, targeted tests and the release
+  build. The tested tree must match the built tree. Platform changes get Windows
+  and macOS checks where applicable. Deployment changes in a same-repo PR still
+  require an isolated rehearsal. A missing result or failed job blocks the gate.
 - A trusted [signed Ship result](../fast-deploys.md) can replace the targeted
   test job on an eligible PR. Main can reuse a passing release only when the
   tree, base and CI inputs match. A miss triggers targeted checks.

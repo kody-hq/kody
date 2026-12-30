@@ -29,6 +29,7 @@ const deployRehearsalBlockedByStaticDetail = 'skipped (static did not succeed)'
 const workersShards = [1, 2]
 const unaffected = 'not affected by changed paths'
 const signedChecks = 'covered by signed local Ship checks'
+const buildOnlyDetail = 'release built without CI tests'
 const nightlyOnly = [
 	'node',
 	'workers',
@@ -164,6 +165,40 @@ function deployRehearsal(
 	return plain(job, need)
 }
 
+// The build-only policy and signed checks waive the same test jobs. Neither
+// can mask an actual failure, an absent job or a new required dependency.
+function checkSkippedTests(
+	needs: Needs,
+	jobs: Array<JobVerdict>,
+	skipRehearsal = false,
+) {
+	const skipped = [
+		'checks',
+		...nightlyOnly,
+		'cli_windows',
+		'host_commands_macos',
+		'host_commands_macos_fallback',
+		...(skipRehearsal ? ['deploy_rehearsal'] : []),
+	]
+	for (const job of skipped) {
+		const result = needs[job]?.result
+		if (result !== 'skipped')
+			jobs.push({
+				job,
+				verdict: 'fail',
+				detail: 'expected skipped, got ' + (result ?? 'missing'),
+			})
+	}
+	for (const job of Object.keys(needs)) {
+		if (
+			!skipped.includes(job) &&
+			!['tested_tree', 'static', 'deploy_rehearsal'].includes(job)
+		)
+			jobs.push(plain(job, needs[job]))
+	}
+	return jobs
+}
+
 // A builder supplies evidence only. GitHub must still produce the release for
 // that exact tree, check it against the base, and rule out a deploy rehearsal.
 function builderJobs(
@@ -190,28 +225,7 @@ function builderJobs(
 				: 'expected a same-repo PR, matching release tree, checked base and no rehearsal',
 		},
 	]
-	const skipped = [
-		'checks',
-		...nightlyOnly,
-		'cli_windows',
-		'host_commands_macos',
-		'host_commands_macos_fallback',
-		'deploy_rehearsal',
-	]
-	for (const job of skipped) {
-		const result = needs[job]?.result
-		if (result !== 'skipped')
-			jobs.push({
-				job,
-				verdict: 'fail',
-				detail: 'expected skipped, got ' + (result ?? 'missing'),
-			})
-	}
-	for (const job of Object.keys(needs)) {
-		if (job !== 'tested_tree' && job !== 'static' && !skipped.includes(job))
-			jobs.push(plain(job, needs[job]))
-	}
-	return jobs
+	return checkSkippedTests(needs, jobs, true)
 }
 
 export function classifyValidateNeeds(
@@ -220,11 +234,42 @@ export function classifyValidateNeeds(
 		event?: string
 		ref?: string
 		nightly?: boolean
+		buildOnly?: boolean
 		isForkPr?: boolean
 	} = {},
 ) {
 	const pr = options.event === 'pull_request'
 	const builderTree = needs.tested_tree?.outputs?.builder_tree
+	const buildTree = needs.tested_tree?.outputs?.build_only_tree
+	if (options.buildOnly || buildTree) {
+		const trusted = pr
+			? options.isForkPr === false
+			: options.event === 'push' && options.ref === 'refs/heads/main'
+		const matches =
+			options.buildOnly &&
+			trusted &&
+			!options.nightly &&
+			!builderTree &&
+			needs.tested_tree?.outputs?.skip === 'false' &&
+			buildTree &&
+			/^[a-f0-9]{40}$/.test(buildTree) &&
+			needs.static?.outputs?.release_tree === buildTree &&
+			needs.static.outputs.skew_checked_base === 'true'
+		return verdictFor(
+			checkSkippedTests(needs, [
+				plain('tested_tree', needs.tested_tree),
+				plain('static', needs.static),
+				deployRehearsal(needs, options),
+				{
+					job: 'build_only',
+					verdict: matches ? 'pass' : 'fail',
+					detail: matches
+						? buildOnlyDetail
+						: 'missing build-only authorization, matching tree or base compatibility',
+				},
+			]),
+		)
+	}
 	if (builderTree) {
 		const jobs = builderJobs(
 			needs,
@@ -347,6 +392,8 @@ export function renderVerdict(
 				`::error title=CI infrastructure, not a code failure: ${job.job}::${job.detail}. No code ran; re-run the job once a runner is available.`,
 			]
 		}
+		if (job.detail === buildOnlyDetail)
+			return ['::notice title=Build only::Routine GitHub tests were skipped.']
 		if (job.detail === signedChecks || job.job === 'targeted_tests') return []
 		if (job.detail === macosOnMainDetail) {
 			return [`::notice title=Not gating deploy: ${job.job}::${job.detail}`]
@@ -368,7 +415,9 @@ export function renderVerdict(
 	})
 	const icon = { pass: '✅', infra: '🏗️', fail: '❌' }
 	const heading = {
-		pass: '✅ All checks passed',
+		pass: result.jobs.some((job) => job.job === 'build_only')
+			? 'Release built. Routine GitHub tests were skipped.'
+			: '✅ All checks passed',
 		infra:
 			'🏗️ CI infrastructure: a job never got a runner (not a code failure)',
 		fail: '❌ Validate failed',
@@ -393,6 +442,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		ref: process.env.GITHUB_REF,
 		isForkPr: process.env.GITHUB_PR_IS_FORK === 'true',
 		nightly: process.env.VALIDATE_NIGHTLY === 'true',
+		buildOnly: process.env.VALIDATE_BUILD_ONLY === 'true',
 	})
 	const { annotations, summary } = renderVerdict(result)
 	for (const line of annotations) console.log(line)

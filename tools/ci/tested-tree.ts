@@ -11,10 +11,14 @@ import { isExecutedDirectly } from '../node-runtime.ts'
  * checks for a matching PR stamp first, then falls back to a passing
  * `merge_group` stamp (for merges that passed through the queue before it is
  * disabled). Any miss or lookup error returns `skip=false` so main runs the
- * targeted checks.
+ * selected checks. A build-only receipt has its own version and context.
  */
 
 export const stampContext = 'kody/tested-tree'
+export const buildStampContext = 'kody/built-tree'
+function contextFor(description: string) {
+	return description.startsWith('build-v1 ') ? buildStampContext : stampContext
+}
 export const queueStampContext = 'kody/queue-tested-tree'
 const stampCreator = 'github-actions[bot]'
 const validateWorkflowPath = '.github/workflows/validate.yml'
@@ -28,6 +32,7 @@ export type TreeKey = {
 	rehearsalRunner?: string
 	nodeVersion: string
 	builderKeys?: string
+	buildOnly?: boolean
 }
 
 export function treeStampDescription(key: TreeKey) {
@@ -43,7 +48,9 @@ export function treeStampDescription(key: TreeKey) {
 		)
 		.digest('hex')
 		.slice(0, 16)
-	return `v1 tree=${key.tree} base=${key.baseTree} inputs=${inputs}`
+	// Keep the policy in the receipt, even if a caller only compares its text.
+	const version = key.buildOnly ? 'build-v1' : 'v1'
+	return `${version} tree=${key.tree} base=${key.baseTree} inputs=${inputs}`
 }
 
 type PullRequest = {
@@ -93,13 +100,14 @@ export async function prStamps(
 	repository: string,
 	head: string,
 	api: <T>(path: string) => Promise<T>,
+	context = stampContext,
 ) {
 	const statuses = await api<Array<CommitStatus>>(
 		`/repos/${repository}/commits/${head}/statuses?per_page=100`,
 	)
 	return statuses.filter(
 		(status) =>
-			status.context === stampContext &&
+			status.context === context &&
 			status.state === 'success' &&
 			status.creator?.login === stampCreator,
 	)
@@ -117,7 +125,8 @@ async function findPrStampForPull(input: {
 	if (pr.head.repo?.full_name !== repository) {
 		return { skip: false, reason: `PR #${pr.number} comes from a fork.` }
 	}
-	const stamps = await prStamps(repository, pr.head.sha, api)
+	const context = contextFor(input.description)
+	const stamps = await prStamps(repository, pr.head.sha, api, context)
 	const serverOrigin = new URL(input.serverUrl).origin
 	const runPath = `/${repository}/actions/runs/`
 	for (const stamp of stamps) {
@@ -162,7 +171,7 @@ async function findPrStampForPull(input: {
 		skip: false,
 		reason: stamps.length
 			? `PR #${pr.number} head ${pr.head.sha} was stamped for a different tree or run (main moved after its Validate run).`
-			: `PR #${pr.number} head ${pr.head.sha} has no ${stampContext} stamp.`,
+			: `PR #${pr.number} head ${pr.head.sha} has no ${context} stamp.`,
 	}
 }
 
@@ -246,6 +255,7 @@ function readTreeKey(base: string): TreeKey {
 		rehearsalRunner: process.env.REHEARSAL_RUNNER,
 		nodeVersion: process.version,
 		builderKeys: process.env.SHIP_BUILDER_KEYS,
+		buildOnly: process.env.VALIDATE_BUILD_ONLY === 'true',
 	}
 }
 
@@ -380,9 +390,13 @@ async function lookupPr() {
 		)
 		return
 	}
-	console.log(`Running targeted checks: ${result.reason}`)
+	const action =
+		process.env.VALIDATE_BUILD_ONLY === 'true'
+			? 'Building without CI tests'
+			: 'Running targeted checks'
+	console.log(`${action}: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
+	writeSummary(`### 🌳 ${action}\n\n${result.reason}`)
 }
 
 async function lookupMain() {
@@ -445,9 +459,13 @@ async function lookupMain() {
 		)
 		return
 	}
-	console.log(`Running targeted checks: ${result.reason}`)
+	const action =
+		process.env.VALIDATE_BUILD_ONLY === 'true'
+			? 'Building without CI tests'
+			: 'Running targeted checks'
+	console.log(`${action}: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
+	writeSummary(`### 🌳 ${action}\n\n${result.reason}`)
 }
 
 async function stamp(queue: boolean) {
@@ -466,7 +484,7 @@ async function stamp(queue: boolean) {
 			method: 'POST',
 			body: JSON.stringify({
 				state: 'success',
-				context: queue ? queueStampContext : stampContext,
+				context: queue ? queueStampContext : contextFor(description),
 				description,
 				target_url: requireEnv('RUN_URL'),
 			}),

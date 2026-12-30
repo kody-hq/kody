@@ -32,9 +32,15 @@ jobs:
   plan:
     name: Plan
     # A draft event supersedes the previous run without allocating the matrix.
-    if:
-      github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false
+    # This workflow tests unsigned installers. Desktop release is separate.
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
+      false) && !(vars.KODY_CI_MODE == 'build-only' && github.repository ==
+      'kody-hq/kody' && vars.VALIDATE_NO_CACHE != 'true' && ((github.event_name
+      == 'push' && github.ref == 'refs/heads/main') || (github.event_name ==
+      'pull_request' && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
