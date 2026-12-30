@@ -19,9 +19,10 @@ before confirmation. Keep existing objects immutable throughout rotation.
 3. **Switch writers.** Between deploys, set the same `DR_LEDGER_KEY_NEXT` in the
    GitHub production environment and update the operations release-writer
    package's signing secret for `ledger.kody.invalid`. Retain the old signing
-   configuration for abort. Check the next deploy's begin and record object keys
-   against status. Both must match `new`, every older object must still verify
-   and the rollback dry run must pass.
+   configuration for abort and for computing the compatibility fingerprint of
+   application secrets during overlap. Check the next deploy's begin and record
+   object keys against status. Both must match `new`, every older object must
+   still verify and the rollback dry run must pass.
 4. **Wait for 32/32 new.** Each complete deploy writes two objects, so expect
    about 16 deploys. Use the observed counts to decide.
 5. **Remove the old verifier.** Pause writers. Immediately before removal, run
@@ -50,6 +51,13 @@ before confirmation. Keep existing objects immutable throughout rotation.
 
    Remove only `DR_LEDGER_KEY` from the Worker. Verify new-only status and
    repeat the rollback dry run before resuming writers.
+
+**Reset the slots after success.** Before another rotation, use the protected
+copy from step 1 to set the active key as `DR_LEDGER_KEY` on the Worker and in
+GitHub production. Require 32 `both` matches. Clear `DR_LEDGER_KEY_NEXT` in
+GitHub and then on the Worker. Confirm 32 `old` matches, check the next deploy
+and repeat the rollback dry run. The release writer keeps the active key
+throughout.
 
 **Abort on any failed check.** Before switching writers, remove the new key.
 After switching, revert signing to the original configuration and keep both

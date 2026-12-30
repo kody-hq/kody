@@ -1,3 +1,4 @@
+import { releaseFingerprints } from './dr-worker-release.ts'
 import {
 	front,
 	runtime,
@@ -67,6 +68,31 @@ test('only the serving front can move ahead of runtime and the verified prefix r
 		}),
 	).rejects.toThrow('No verified call')
 	expect(() => planRollback(records, target.versions, true)).toThrow('No older')
+})
+
+test('ledger rotation preserves secret comparisons across cutover and abort', () => {
+	const target = { ...release(v1), ...releaseFingerprints('same', 'old') }
+	const source = { ...release(v2), migrations: target.migrations }
+	const overlap = releaseFingerprints('same', 'next', 'old')
+	const rotated = { ...source, ...overlap }
+	expect(planRollback([rotated, target], source.versions, false).target).toBe(
+		target,
+	)
+	const beforeAbort = { ...target, ...overlap }
+	expect(
+		planRollback(
+			[{ ...source, secrets: target.secrets }, beforeAbort],
+			source.versions,
+			false,
+		).target,
+	).toBe(beforeAbort)
+	const changed = {
+		...source,
+		...releaseFingerprints('different', 'next', 'old'),
+	}
+	expect(() => planRollback([changed, target], source.versions, false)).toThrow(
+		'rotation',
+	)
 })
 
 test('refuses changes to secrets, schema and DO lifecycle including intervening records', () => {

@@ -20,6 +20,7 @@ export type Release = {
 	migrations: Fleet
 	schema: string
 	secrets: string
+	previousKeySecrets?: string
 	// Exact version observed calling this release's runtime before front deploy.
 	verifiedPreviousFront?: string
 }
@@ -108,7 +109,11 @@ export function planRollback(
 				throw new Error('Durable Object class lifecycle changed.')
 			if (entry.schema !== target.schema)
 				throw new Error('Non-additive or unverified D1 migration.')
-			if (entry.secrets !== target.secrets)
+			if (
+				entry.secrets !== target.secrets &&
+				entry.previousKeySecrets !== target.secrets &&
+				entry.secrets !== target.previousKeySecrets
+			)
 				throw new Error('Worker secret rotation detected.')
 		}
 		assertRollbackRuntimeCompatibility({
