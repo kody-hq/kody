@@ -6,7 +6,8 @@ import { claimAppGuide } from './app-guide.ts'
 
 test('only new declarations can be claimed once across entry points', async () => {
 	const sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(`CREATE TABLE saved_packages(id TEXT PRIMARY KEY,has_app INTEGER,app_ids_json TEXT,deleted_at TEXT);
+	sqlite.exec(`CREATE TABLE entity_sources(entity_kind TEXT,entity_id TEXT);
+ CREATE TABLE saved_packages(id TEXT PRIMARY KEY,has_app INTEGER,app_ids_json TEXT,deleted_at TEXT);
  INSERT INTO saved_packages VALUES ('old',1,'["admin"]',NULL),('stub',0,NULL,NULL);`)
 	sqlite.exec(
 		readFileSync(
@@ -33,5 +34,16 @@ test('only new declarations can be claimed once across entry points', async () =
 		"UPDATE saved_packages SET has_app=0 WHERE id='new'; UPDATE saved_packages SET has_app=1 WHERE id='new'",
 	)
 	expect(await claimAppGuide(db, 'new')).toEqual({})
+	sqlite.exec(`INSERT INTO entity_sources VALUES ('package','pending');
+ INSERT INTO package_app_guide(package_id,app_id) VALUES ('pending','default');
+ DELETE FROM entity_sources;
+ DELETE FROM saved_packages WHERE id='new';`)
+	expect(
+		sqlite
+			.prepare(
+				"SELECT * FROM package_app_guide WHERE package_id IN ('pending','new')",
+			)
+			.all(),
+	).toEqual([])
 	sqlite.close()
 })

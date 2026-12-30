@@ -19,6 +19,9 @@ WHEN NEW.has_app = 1
 BEGIN
   INSERT INTO package_app_guide(package_id, app_id) VALUES(NEW.id, 'default')
   ON CONFLICT DO NOTHING;
+  INSERT INTO package_app_guide(package_id, app_id)
+  SELECT NEW.id, value FROM json_each(NEW.app_ids_json) WHERE value IS NOT NULL
+  ON CONFLICT DO NOTHING;
 END;
 
 CREATE TRIGGER app_guide_first_app AFTER UPDATE OF has_app ON saved_packages
@@ -35,4 +38,16 @@ BEGIN
   SELECT NEW.id, value FROM json_each(NEW.app_ids_json)
   WHERE value NOT IN (SELECT value FROM json_each(OLD.app_ids_json))
   ON CONFLICT DO NOTHING;
+END;
+
+-- Unpublished forks have an entity source before they have a saved package.
+CREATE TRIGGER app_guide_delete_package AFTER DELETE ON saved_packages
+BEGIN
+  DELETE FROM package_app_guide WHERE package_id = OLD.id;
+END;
+
+CREATE TRIGGER app_guide_delete_source AFTER DELETE ON entity_sources
+WHEN OLD.entity_kind = 'package'
+BEGIN
+  DELETE FROM package_app_guide WHERE package_id = OLD.entity_id;
 END;
