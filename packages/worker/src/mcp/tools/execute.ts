@@ -1,3 +1,7 @@
+import {
+	annotateExecuteFailure,
+	withIncidentNote,
+} from '@kody-internal/shared/active-incidents.ts'
 import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import {
 	type PreparedExecuteTaskModule,
@@ -420,6 +424,12 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 					args.code,
 				)
 			} catch (error) {
+				if (
+					error instanceof Error &&
+					agent.getEnv().SENTRY_ENVIRONMENT === 'production'
+				) {
+					error.message = await withIncidentNote(error.message)
+				}
 				if (!(error instanceof ApiError)) throw error
 				return {
 					isError: true,
@@ -489,6 +499,9 @@ export async function runExecuteToolCall(
 			source,
 			readExecuteFailure(content),
 		)
+	}
+	if (result.isError && input.env.SENTRY_ENVIRONMENT === 'production') {
+		await annotateExecuteFailure(result)
 	}
 	return result
 }

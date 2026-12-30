@@ -129,6 +129,68 @@ function finishOk(
 const getRun = (userId: string, runId: string) =>
 	getRunRecord({ env, userId: ownerIdFromStored(userId), runId })
 
+test('meters new runs once across retries and terminal-only records, excluding app HTTP', async () => {
+	const userId = uniqueUserId('run-meter')
+	const now = new Date().toISOString()
+	const events: Array<AnalyticsEngineDataPoint> = []
+	await runInDurableObject(runLogStub(userId), async (_, ctx) => {
+		const log = new RunLog(ctx, {
+			...env,
+			USAGE_EVENTS: {
+				writeDataPoint(point) {
+					if (point) events.push(point)
+				},
+			},
+		})
+		for (const surface of [
+			'execute',
+			'job',
+			'subscription',
+			'webhook',
+			'app_fetch',
+		] as const) {
+			const run: RunLogRowInput = {
+				id: surface,
+				surface,
+				status: 'running',
+				name: null,
+				packageId: null,
+				kodyId: null,
+				sourceId: null,
+				publishedCommit: null,
+				storageId: null,
+				jobId: null,
+				workflowId: null,
+				invocationId: null,
+				sessionId: null,
+				idempotencyKey: null,
+				parentRunId: null,
+				startedAt: now,
+				finishedAt: null,
+				durationMs: null,
+				errorName: null,
+				errorMessage: null,
+				startedBy: null,
+				metadataJson: '{}',
+				createdAt: now,
+				updatedAt: now,
+			}
+			if (surface !== 'webhook') {
+				await log.startRun({ run })
+				await log.startRun({ run })
+			}
+			const terminal = { ...run, status: 'error' as const, finishedAt: now }
+			await log.finishRun({ run: terminal, logs: [] })
+			await log.finishRun({ run: terminal, logs: [] })
+		}
+	})
+	expect(
+		events
+			.filter((event) => event.blobs?.[1] === 'run_created')
+			.map((event) => event.blobs?.[2]),
+	).toEqual(['execute', 'job', 'subscription', 'webhook'])
+})
+
 test('non-scheduled replace upserts preserve every accepted status and finish-without-begin', async () => {
 	const userId = uniqueUserId('replace-statuses')
 	const stub = runLogStub(userId)

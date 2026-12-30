@@ -6,6 +6,7 @@
  */
 import {
 	arePaidPurchasesClosed,
+	canStartCreditPayment,
 	paidPurchasesClosedMessage,
 } from './paid-purchases.ts'
 import {
@@ -1504,6 +1505,7 @@ const creditCheckoutSessionSchema = object({
 	id: string(),
 	mode: string(),
 	status: nullable(string()),
+	url: optional(nullable(string())),
 	payment_status: string(),
 	amount_total: nullable(number()),
 	currency: nullable(string()),
@@ -1530,7 +1532,8 @@ export type StripeCreditCheckoutSession = InferOutput<
 export async function createCreditTopUpCheckoutSession(
 	env: StripeEnv,
 	input: {
-		customerId: string
+		customerId: string | null
+		usagePaymentId?: string
 		amountCents: number
 		clientReferenceId: string
 		successUrl: string
@@ -1538,9 +1541,9 @@ export async function createCreditTopUpCheckoutSession(
 		metadata: Record<string, string>
 	},
 ): Promise<{ id: string; url: string }> {
-	assertPaidPurchasesOpen()
-	const customerId = input.customerId.trim()
-	if (!customerId) {
+	if (!canStartCreditPayment(input.usagePaymentId)) assertPaidPurchasesOpen()
+	const customerId = input.customerId?.trim()
+	if (!customerId && !input.usagePaymentId) {
 		throw new StripeApiError('Customer id is required.', { status: 400 })
 	}
 	if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
@@ -1550,7 +1553,9 @@ export async function createCreditTopUpCheckoutSession(
 	}
 	const form: Record<string, string> = {
 		mode: 'payment',
-		customer: customerId,
+		...(customerId
+			? { customer: customerId }
+			: { customer_creation: 'always' }),
 		client_reference_id: input.clientReferenceId.trim(),
 		success_url: input.successUrl.trim(),
 		cancel_url: input.cancelUrl.trim(),
@@ -1571,6 +1576,9 @@ export async function createCreditTopUpCheckoutSession(
 	const body = await stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/checkout/sessions',
+		idempotencyKey: input.usagePaymentId
+			? 'kody-usage-checkout:' + input.usagePaymentId
+			: undefined,
 		form,
 	})
 	const parsed = parseSafe(createdCheckoutSessionSchema, body)
@@ -1608,11 +1616,13 @@ export async function getCreditTopUpCheckoutSession(
 	return parsed.value
 }
 
-const paymentIntentSchema = object({
+export const paymentIntentSchema = object({
 	id: string(),
 	status: string(),
 	amount: number(),
 	currency: string(),
+	customer: optional(nullable(string())),
+	metadata: optional(record(string(), string())),
 })
 
 export type StripePaymentIntent = InferOutput<typeof paymentIntentSchema>
@@ -1631,10 +1641,11 @@ export async function createOffSessionPaymentIntent(
 		amountCents: number
 		description: string
 		idempotencyKey: string
+		usagePaymentId?: string
 		metadata: Record<string, string>
 	},
 ): Promise<StripePaymentIntent> {
-	assertPaidPurchasesOpen()
+	if (!canStartCreditPayment(input.usagePaymentId)) assertPaidPurchasesOpen()
 	const customerId = input.customerId.trim()
 	const paymentMethodId = input.paymentMethodId.trim()
 	if (!customerId || !paymentMethodId) {
@@ -1674,13 +1685,7 @@ export async function createOffSessionPaymentIntent(
 	return parsed.value
 }
 
-const paymentIntentListItemSchema = object({
-	id: string(),
-	status: string(),
-	amount: number(),
-	currency: string(),
-	metadata: optional(record(string(), string())),
-})
+const paymentIntentListItemSchema = paymentIntentSchema
 
 const paymentIntentListSchema = object({
 	data: array(paymentIntentListItemSchema),

@@ -1,3 +1,7 @@
+import {
+	annotateExecuteFailure,
+	withIncidentNote,
+} from '@kody-internal/shared/active-incidents.ts'
 import { parseArgs } from 'node:util'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -1506,6 +1510,12 @@ async function dispatch(
 				credentials,
 			})
 			const prodApiUrl = destination.apiUrl
+			const production = target !== 'mock' && prodApiUrl === defaultApiUrl
+			const finishExecute = async (result: ToolCallResult) => {
+				if (production && result.isError) await annotateExecuteFailure(result)
+				write(formatToolResult(result, json))
+				return result.isError ? 1 : 0
+			}
 			let apiUrl = prodApiUrl
 			const { parsePassthroughHosts } =
 				await import('./mock/mock-fetch-gateway.js')
@@ -1572,8 +1582,7 @@ async function dispatch(
 								parsed.values['allow-private-network'] === true,
 							onStatus: (message) => writeErr(`${message}\n`),
 						})
-						write(formatToolResult(result, json))
-						return result.isError ? 1 : 0
+						return await finishExecute(result)
 					}
 				}
 				if (target === 'mock') {
@@ -1658,8 +1667,7 @@ async function dispatch(
 								onStatus: (message) => writeErr(`${message}\n`),
 							}),
 					)
-					write(formatToolResult(result, json))
-					return result.isError ? 1 : 0
+					return await finishExecute(result)
 				}
 				const cloudCredential = local
 					? null
@@ -1769,9 +1777,11 @@ async function dispatch(
 									...(org ? { org } : {}),
 								})
 							})()
-				write(formatToolResult(result, json))
-				return result.isError ? 1 : 0
+				return await finishExecute(result)
 			} catch (error) {
+				if (production && error instanceof Error) {
+					error.message = await withIncidentNote(error.message)
+				}
 				// Package-graph runs before workerd starts. Under --json, keep
 				// stdout machine-readable with a stable code instead of leaving it
 				// empty (kody#4067). Human output stays on stderr via runCli.
