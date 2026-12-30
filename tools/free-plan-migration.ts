@@ -4,7 +4,6 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { isExecutedDirectly } from './node-runtime.ts'
 
-const confirmation = 'migrate-paid-to-free'
 const rowSchema = z.object({
 	blocker: z.string().optional(),
 	orgId: z.string().nullable(),
@@ -17,15 +16,14 @@ const rowSchema = z.object({
 	balanceMicroUsd: z.number().int(),
 })
 const pageSchema = z.object({
-	execute: z.boolean(),
+	execute: z.literal(false),
 	next: z.string().min(1).nullable(),
 	rows: z.array(rowSchema),
 })
 type Input = {
 	phase: 'subscriptions' | 'wallets'
 	after?: string
-	execute: boolean
-	confirm?: string
+	execute: false
 }
 async function requestPage(input: Input): Promise<unknown> {
 	const cli = fileURLToPath(
@@ -61,7 +59,6 @@ function zero() {
 
 async function* migrationPages(
 	phase: Input['phase'],
-	execute: boolean,
 	read: (input: Input) => Promise<unknown>,
 ) {
 	let after: string | undefined
@@ -71,11 +68,9 @@ async function* migrationPages(
 			await read({
 				phase,
 				after,
-				execute,
-				...(execute ? { confirm: confirmation } : {}),
+				execute: false,
 			}),
 		)
-		if (page.execute !== execute) throw new Error('Unexpected migration mode.')
 		yield page.rows
 		after = page.next ?? undefined
 		if (after) {
@@ -89,26 +84,13 @@ export async function migrate(
 	args: Array<string>,
 	read: (input: Input) => Promise<unknown>,
 ) {
-	const execute =
-		args.length === 2 &&
-		args[0] === '--execute' &&
-		args[1] === `--confirm=${confirmation}`
-	if (args.length && !execute)
-		throw new Error('Invalid migration flags. Omit all flags for a dry run.')
-	if (execute) {
-		// A later page can block cancellation of an otherwise eligible first page.
-		let blocked = 0
-		for await (const rows of migrationPages('subscriptions', false, read)) {
-			for (const row of rows) if (row.blocker) blocked++
-		}
-		if (blocked)
-			throw new Error('Resolve subscription blockers before migration.')
-	}
+	if (args.length)
+		throw new Error('Invalid migration flags. Only the dry run is available.')
 	const totals = zero()
 	const blockers: Array<{ subscription: string | null; reason: string }> = []
 	const customers = new Map<string, ReturnType<typeof zero>>()
 	for (const phase of ['subscriptions', 'wallets'] as const) {
-		for await (const rows of migrationPages(phase, execute, read)) {
+		for await (const rows of migrationPages(phase, read)) {
 			for (const row of rows) {
 				if (row.blocker)
 					blockers.push({ subscription: row.subscription, reason: row.blocker })
@@ -128,7 +110,12 @@ export async function migrate(
 			}
 		}
 	}
-	return { execute, blockers, totals, customers: Object.fromEntries(customers) }
+	return {
+		execute: false,
+		blockers,
+		totals,
+		customers: Object.fromEntries(customers),
+	}
 }
 
 if (isExecutedDirectly(import.meta.url)) {
@@ -138,7 +125,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	} catch {
 		// CLI errors may include Stripe identifiers or partial customer reports.
 		console.error(
-			'Migration incomplete. Check flags, admin access and the private audit trail. Reconcile before retrying.',
+			'Dry run only. Omit all flags and check admin access and the private audit trail.',
 		)
 		process.exitCode = 1
 	}

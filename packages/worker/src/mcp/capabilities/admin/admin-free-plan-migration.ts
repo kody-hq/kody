@@ -3,7 +3,7 @@ import { freePlanMigrationPage } from '#worker/billing/free-plan-migration.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
-	adminMutationCapabilityAccess,
+	adminCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 
@@ -14,24 +14,25 @@ const totals = z.object({
 	ledgerEntries: z.number().int(),
 })
 
+export const migrationPreviewInput = z.object({
+	phase: z.enum(['subscriptions', 'wallets']),
+	after: z.string().min(1).max(255).optional(),
+	execute: z.literal(false).default(false),
+	confirm: z.never().optional(),
+})
+
 export const adminFreePlanMigrationCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
-		...adminMutationCapabilityAccess,
+		...adminCapabilityAccess,
 		name: 'adminFreePlanMigration',
 		contextRuns: 'deny',
-		destructive: true,
 		description:
-			'Preview one page of the paid to Free migration. Scan subscriptions first, then wallets, passing next as after until null for each phase. Dry run by default. Execution cancels subscriptions, refunds unused payments, clears wallets and moves orgs to Free. Requires execute and explicit confirmation.',
+			'Dry run only. Preview subscription and wallet values one page at a time. Pass next as after until null for each phase. Only an organization owner can switch an individual subscription from billing settings.',
 		keywords: ['admin', 'billing', 'migration', 'refund', 'free'],
-		inputSchema: z.object({
-			phase: z.enum(['subscriptions', 'wallets']),
-			after: z.string().min(1).max(255).optional(),
-			execute: z.boolean().default(false),
-			confirm: z.literal('migrate-paid-to-free').optional(),
-		}),
+		inputSchema: migrationPreviewInput,
 		outputSchema: z.object({
-			execute: z.boolean(),
+			execute: z.literal(false),
 			next: z.string().nullable(),
 			totals,
 			rows: z.array(

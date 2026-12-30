@@ -273,6 +273,7 @@ export async function loadAccountUsageData(input: {
 		computeOverage,
 		canBuyCredits,
 		...story,
+		monthlyRuns: story.activity.monthlyRuns,
 		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),

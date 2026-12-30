@@ -145,7 +145,12 @@ test('account deletion cancels Stripe billing before cleanup and keeps customer 
 			current_period_end: undefined,
 			currency: undefined,
 			metadata: undefined,
+			customer: undefined,
+			latest_invoice: undefined,
+			cancellation_details: undefined,
+			cancel_at_period_end: undefined,
 			items: {
+				has_more: false,
 				data: [
 					{
 						id: undefined,
@@ -890,6 +895,8 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 							id: 'cn_support',
 							invoice: 'in_sub_retry',
 							total: 100,
+							pre_payment_amount: 0,
+							post_payment_amount: 100,
 							currency: 'usd',
 							status: 'issued',
 							metadata: { memo: stripeClient.accountDeletionCreditNoteMemo },

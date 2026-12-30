@@ -1,6 +1,7 @@
 [
 	"packages/api-worker/src/edge.ts",
 	"packages/api-worker/src/index.ts",
+	"packages/shared/src/active-incidents.ts",
 	"packages/shared/src/api-request-progress.ts",
 	"packages/shared/src/api-route-path.ts",
 	"packages/shared/src/api-token-format.ts",
@@ -13,5 +14,8 @@
 	"packages/shared/src/execution-context-protocol/replay.ts",
 	"packages/shared/src/execution-context-protocol/server-keys.ts",
 	"packages/shared/src/is-record.ts",
+	"packages/shared/src/isolate-state.ts",
+	"packages/shared/src/status-components.ts",
+	"packages/shared/src/status-manual-incident.ts",
 	"packages/shared/src/with-deadline.ts"
 ]

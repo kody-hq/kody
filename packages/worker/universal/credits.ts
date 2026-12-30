@@ -97,14 +97,14 @@ export function createDailyCreditCost(
 
 export const creditTopUpPackCents = [1_000, 2_500, 5_000] as const
 export const creditTopUpMinCents = 500
-export const creditTopUpMaxCents = 50_000
+export const creditTopUpMaxCents = 250_000
 
 /** Low-balance notice (only while auto-refill is off) and refill floor. */
 export const creditLowBalanceCents = 500
 export const creditAutoRefillMinThresholdCents = 500
 const creditAutoRefillMinAmountCents = creditTopUpMinCents
 const creditAutoRefillMaxAmountCents = creditTopUpMaxCents
-const creditAutoRefillMaxMonthlyCapCents = 200_000
+export const creditAutoRefillMaxMonthlyCapCents = 250_000
 
 /** Admin grants: positive only, bounded so a typo cannot mint a fortune. */
 const creditAdminGrantMinCents = 1

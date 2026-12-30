@@ -12,7 +12,11 @@ import {
 	authorize,
 	AuthorizationError,
 } from '#worker/authorization/authorize.ts'
-import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
+import {
+	orgCreditsPath,
+	orgUsageCreditsPath,
+	orgUsagePath,
+} from '#universal/org-pages.ts'
 import {
 	applyCreditTopUpFromCheckoutSession,
 	CreditTopUpError,
@@ -106,12 +110,17 @@ export async function completeOrgCreditTopUp(input: {
 		}
 	let query: Record<string, string>
 	try {
-		await applyCreditTopUpFromCheckoutSession({
+		const payment = await applyCreditTopUpFromCheckoutSession({
 			env,
 			sessionId: input.sessionId.trim(),
 			expectedOrgId: access.org.id,
 			now: new Date(),
 		})
+		if (payment.usage)
+			return {
+				kind: 'redirect' as const,
+				href: orgCreditsPath(access.org.slug),
+			}
 		query = { credits: 'added' }
 	} catch (error) {
 		const code = error instanceof CreditTopUpError ? error.code : 'topup_failed'

@@ -1,3 +1,4 @@
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	authenticated: true,
@@ -27,6 +28,8 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('@tanstack/react-router', () => ({
+	isNotFound: (value: { notFound?: boolean }) => value.notFound,
+	isRedirect: (value: { redirect?: unknown }) => Boolean(value.redirect),
 	notFound: () => ({ notFound: true }),
 	redirect: (options: unknown) => ({ redirect: options }),
 }))
@@ -223,4 +226,24 @@ test('outsiders cannot start Approve all', async () => {
 		}),
 	).resolves.toEqual({ ok: false, error: 'Approval bundle not found.' })
 	expect(state.approveAll).not.toHaveBeenCalled()
+})
+
+test('an unavailable database returns a safe approval fallback without retrying', async () => {
+	consoleWarn.mockImplementation(() => {})
+	state.load.mockRejectedValueOnce(
+		new Error('D1_ERROR: D1 DB is overloaded. Too many requests queued.'),
+	)
+	await expect(loadApprovalBundle({ data: input })).resolves.toEqual({
+		ok: false,
+		reason: 'failed',
+	})
+	expect(state.load).toHaveBeenCalledOnce()
+	expect(consoleWarn).toHaveBeenCalledWith('approval-bundle-unavailable')
+})
+test('a refused replica write still reaches the primary replay handler', async () => {
+	const { D1ReplicaReadWriteError } =
+		await import('../../src/d1-replica-reads.ts')
+	const retry = new D1ReplicaReadWriteError()
+	state.load.mockRejectedValueOnce(retry)
+	await expect(loadApprovalBundle({ data: input })).rejects.toBe(retry)
 })

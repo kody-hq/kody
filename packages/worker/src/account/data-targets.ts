@@ -396,8 +396,16 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{ kind: 'user_id', table: 'credit_ledger_entries' },
+	{ kind: 'org_id', table: 'usage_credit_payments' },
 	{ kind: 'user_id', table: 'credit_wallets' },
 	{ kind: 'user_id', table: 'billing_promo_claims' },
+	{
+		kind: 'replace_user_column',
+		table: 'org_subscription_switches',
+		matchColumn: 'requested_by_user_id',
+		setColumn: 'requested_by_user_id',
+		value: 'deleted-user',
+	},
 	// Plan transfers are the billing record for both orgs; only the
 	// requesting owner is anonymized.
 	{

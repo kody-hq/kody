@@ -57,3 +57,43 @@ export const loadCreditsPage = createServerFn({ method: 'GET' })
 			throw error
 		}
 	})
+
+export const saveUsageRefillSettings = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z.string().min(1),
+			version: z.string().max(64),
+			settings: z
+				.object({
+					thresholdCents: z.number().int(),
+					targetCents: z.number().int(),
+					monthlyCapCents: z.number().int(),
+				})
+				.nullable(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { resolveCreditsOrg } =
+			await import('#app/handlers/account-credits.ts')
+		const { saveUsageRefill } =
+			await import('#worker/billing/usage-payments.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug } },
+			async (context) => {
+				const access = await resolveCreditsOrg({
+					...context,
+					orgSlug: data.orgSlug,
+				})
+				if (!access.ok) throw new Error(access.error)
+				await saveUsageRefill({
+					env: context.env,
+					orgId: access.org.id,
+					now: new Date(),
+					version: data.version,
+					settings: data.settings,
+				})
+				return { ok: true }
+			},
+		)
+	})

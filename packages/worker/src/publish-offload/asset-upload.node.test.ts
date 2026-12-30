@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs'
 import { test, expect, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { serveExternalAsset } from '#worker/package-runtime/package-app-external-assets.ts'
-import { canonicalAssets, assetUpload } from './asset-upload.ts'
+import {
+	canonicalAssets,
+	assetUpload,
+	verifyPublicPublisherAssets,
+} from './asset-upload.ts'
 import type { PublishBuildRow } from './store.ts'
 import { sha256Hex } from './module-hashes.ts'
 
@@ -48,6 +52,59 @@ const policy = vi.hoisted(() => ({ enabled: true }))
 vi.mock('./flag.ts', () => ({
 	buildProvidersEnabled: async () => policy.enabled,
 }))
+
+test.each(['provider', 'context'] as const)(
+	'%s cannot prepare assets without build-providers even with a claimed CLI origin',
+	async (origin) => {
+		policy.enabled = false
+		try {
+			const row = { status: 'uploading', origin } as PublishBuildRow
+			const request = new Request('https://test/', {
+				method: 'POST',
+				body: JSON.stringify({ origin: 'cli' }),
+			})
+			await expect(
+				assetUpload({} as Env, row, request, 'prepare'),
+			).rejects.toThrow(/cannot upload/)
+		} finally {
+			policy.enabled = true
+		}
+	},
+)
+
+test('only a verified publisher upload can establish provenance for a retained public digest', async () => {
+	const records = new Map<string, string>()
+	const bucket = {
+		put: async (key: string, value: string) => records.set(key, value),
+		head: async (key: string) => records.get(key),
+	} as unknown as R2Bucket
+	const source = { entity_id: 'app', id: 'source', user_id: 'owner' }
+	const retained = { kind: 'retained', digest: 'one' } as const
+	const cli = { kind: 'cli', digest: 'one', buildId: 'ticket' } as const
+	expect(
+		await verifyPublicPublisherAssets(bucket, source, 'one', retained),
+	).toBe(false)
+	expect(await verifyPublicPublisherAssets(bucket, source, 'two', cli)).toBe(
+		false,
+	)
+	expect(await verifyPublicPublisherAssets(bucket, source, 'one', cli)).toBe(
+		true,
+	)
+	expect(
+		await verifyPublicPublisherAssets(bucket, source, 'one', retained),
+	).toBe(true)
+	expect(
+		await verifyPublicPublisherAssets(bucket, source, 'one', undefined),
+	).toBe(false)
+	expect(
+		await verifyPublicPublisherAssets(
+			bucket,
+			{ ...source, user_id: 'other' },
+			'one',
+			retained,
+		),
+	).toBe(false)
+})
 
 test.each(['cli', 'context', 'provider'] as const)(
 	'%s requires complete uploads and serves verified asset ranges',
@@ -103,13 +160,6 @@ test.each(['cli', 'context', 'provider'] as const)(
 				body,
 				headers: { 'Content-Length': String(body.length) },
 			})
-		if (origin !== 'cli') {
-			policy.enabled = false
-			await expect(
-				assetUpload(env, row, request(''), 'prepare'),
-			).rejects.toThrow(/cannot upload/)
-			policy.enabled = true
-		}
 		const prepared = await assetUpload(
 			env,
 			row,
