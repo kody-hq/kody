@@ -1352,7 +1352,7 @@
 				"(input: { token: string; }): Promise<UserMeterEndRunWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterEndRunWriteLeaseResult */"
 			],
 			"exhaustedUsageOrg": [
-				"(at: string): Promise<UsageStop | null> /* resolves: packages/worker/src/billing/tracked-counter.ts:UsageStop */"
+				"(at: string, outboundFetch?: boolean): Promise<UsageStop | null> /* resolves: packages/worker/src/billing/tracked-counter.ts:UsageStop */"
 			],
 			"exportCounters": [
 				"(input: { pageSize?: number; startAfter?: string | null; }): Promise<UserMeterExportResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterExportResult */"
@@ -2715,7 +2715,7 @@
 			"export type PinnedConnectionPermissions = ReadonlyMap<string, ReadonlySet<string>>;"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:TrackedDelta": [
-			"export type TrackedDelta = {\n    id: string;\n    sentAtMs: number;\n    at: string;\n    nanos: number;\n    overhead?: boolean;\n};"
+			"export type TrackedDelta = {\n    id: string;\n    sentAtMs: number;\n    at: string;\n    nanos: number;\n    overhead?: boolean;\n    fetchCount?: number;\n};"
 		],
 		"packages/worker/src/billing/tracked-counter.ts:TrackedSnapshot": [
 			"export type TrackedSnapshot = TrackedTotals & {\n    allowanceCents: number;\n    legacyDebitNanos?: number;\n    prepaidMicroUsd?: number;\n    creditFunding?: {\n        eligibleFrom: string;\n        remainingNanos: number;\n    };\n}; /* resolves: packages/worker/src/billing/tracked-counter.ts:TrackedTotals */"
