@@ -239,10 +239,8 @@ export async function runScheduledLane(input: {
 			// The lane lease keeps other sweeps from replacing the D1 totals
 			// before settlement reads them alongside this sample's budget split.
 			// Keep member identities out of the lane result.
-			const { budgetUnitsByOrg, ...result } = await aggregateUsageRollups(
-				input.env,
-				input.scheduledAt,
-			)
+			const { budgetUnitsByOrg, debitUsage, ...result } =
+				await aggregateUsageRollups(input.env, input.scheduledAt)
 			try {
 				await recordMonthlySafetyCapCrossings({
 					db: input.env.APP_DB,
@@ -332,20 +330,39 @@ export async function runScheduledLane(input: {
 				console.warn('platform-execution-counts-snapshot-lane-failed', error)
 				platformExecutionCountsSnapshot = { status: 'failed' }
 			}
-			// Credits debit only right after a successful recompute, so they
-			// never read rollups older than this hour.
-			let creditDebits:
-				| Awaited<ReturnType<typeof runCreditDebits>>
-				| { status: 'failed' }
-			try {
-				creditDebits = await runCreditDebits({
-					env: input.env,
-					now: input.scheduledAt,
-					budgetUnitsByOrg,
-				})
-			} catch (error) {
-				console.warn('credit-debits-lane-failed', error)
-				creditDebits = { status: 'failed' }
+			// Both hourly jobs depend on this particular sample. The separate
+			// entitlement alert lane can run before aggregation or after a skip.
+			let customerUsage
+			if (!result.skipped) {
+				// Credits debit only right after a successful recompute, so they
+				// never read rollups older than this hour.
+				let creditDebits:
+					| Awaited<ReturnType<typeof runCreditDebits>>
+					| { status: 'failed' }
+				try {
+					creditDebits = await runCreditDebits({
+						env: input.env,
+						now: input.scheduledAt,
+						budgetUnitsByOrg,
+						debitUsage,
+					})
+				} catch (error) {
+					console.warn('credit-debits-lane-failed', error)
+					creditDebits = { status: 'failed' }
+				}
+				let userWarnings:
+					| Awaited<ReturnType<typeof sendUserEntitlementWarningEmails>>
+					| { status: 'failed' }
+				try {
+					userWarnings = await sendUserEntitlementWarningEmails({
+						env: input.env,
+						now: input.scheduledAt,
+					})
+				} catch (error) {
+					console.warn('user-entitlement-warning-emails-failed', error)
+					userWarnings = { status: 'failed' }
+				}
+				customerUsage = { creditDebits, userWarnings }
 			}
 			try {
 				await reviewUnusedJobs(input.env)
@@ -360,7 +377,7 @@ export async function runScheduledLane(input: {
 				runLogSnapshot,
 				platformExecutionCountsSnapshot,
 				sessionAnalytics,
-				creditDebits,
+				...customerUsage,
 			}
 		}
 		case 'recap_rollups':
@@ -417,18 +434,6 @@ export async function runScheduledLane(input: {
 				now: input.scheduledAt,
 			})
 		case 'usage_entitlement_alert': {
-			let userWarnings:
-				| Awaited<ReturnType<typeof sendUserEntitlementWarningEmails>>
-				| { status: 'failed' }
-			try {
-				userWarnings = await sendUserEntitlementWarningEmails({
-					env: input.env,
-					now: input.scheduledAt,
-				})
-			} catch (error) {
-				console.warn('user-entitlement-warning-emails-failed', error)
-				userWarnings = { status: 'failed' }
-			}
 			let errorRateEmails:
 				| Awaited<ReturnType<typeof sendUserErrorRateEmails>>
 				| { status: 'failed' }
@@ -457,7 +462,7 @@ export async function runScheduledLane(input: {
 				env: input.env,
 				now: input.scheduledAt,
 			})
-			return { ...ops, userWarnings, errorRateEmails, usageCampaign }
+			return { ...ops, errorRateEmails, usageCampaign }
 		}
 		case 'kit_subscriber_sync': {
 			try {

@@ -53,7 +53,8 @@ const mocks = vi.hoisted(() => ({
 		alerted: 0,
 		cooldown: 0,
 	})),
-	aggregateUsageRollups: vi.fn(async () => ({ skipped: true })),
+	aggregateUsageRollups: vi.fn(async () => ({ skipped: false })),
+	sendWarnings: vi.fn(async () => ({ status: 'no_warnings' })),
 	runCreditDebits: vi.fn(async () => ({
 		scanned: 0,
 		debitedUsers: 0,
@@ -156,6 +157,9 @@ vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => ({
 	aggregateUsageRollups: mocks.aggregateUsageRollups,
 }))
 
+vi.mock('#worker/entitlements/user-entitlement-warning-emails.ts', () => ({
+	sendUserEntitlementWarningEmails: mocks.sendWarnings,
+}))
 vi.mock('#worker/billing/credit-debits.ts', () => ({
 	runCreditDebits: mocks.runCreditDebits,
 }))
@@ -339,6 +343,7 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 		expect.objectContaining({ blobs: env.EMAIL_BLOBS }),
 	)
 	expect(mocks.aggregateUsageRollups).toHaveBeenCalledWith(env, scheduledAt)
+	expect(mocks.sendWarnings).toHaveBeenCalledWith({ env, now: scheduledAt })
 	expect(mocks.runCreditDebits).toHaveBeenCalledWith({
 		env,
 		now: scheduledAt,
@@ -361,6 +366,16 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 			scheduledAt: new Date(),
 		}),
 	).rejects.toThrow(/owned by the jobs worker/)
+})
+
+test('skipped rollups suppress the debit and entitlement warning sweeps', async () => {
+	mocks.runCreditDebits.mockClear()
+	mocks.sendWarnings.mockClear()
+	mocks.aggregateUsageRollups.mockResolvedValueOnce({ skipped: true })
+	const scheduledAt = new Date('2026-07-10T02:00:00Z')
+	await runScheduledLane({ env, lane: 'usage_aggregation', scheduledAt })
+	expect(mocks.runCreditDebits).not.toHaveBeenCalled()
+	expect(mocks.sendWarnings).not.toHaveBeenCalled()
 })
 
 test('scheduled OAuth maintenance settles an interrupted notification after its connection was deleted', async () => {
