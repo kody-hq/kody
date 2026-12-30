@@ -1,3 +1,4 @@
+import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
 import { recordMintedToken } from '#worker/credentials/legacy-fill-audit.ts'
 import { OrgHostError } from '#worker/org-host/error.ts'
 import type { OrgHostClient } from '#worker/org-host/loader.ts'
@@ -101,7 +102,14 @@ export type FetchGatewayEnv = Pick<
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
 > &
 	Partial<
-		Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL' | 'RUN_LOG'>
+		Pick<
+			Env,
+			| 'PACKAGE_APP_BASE_URL'
+			| 'PACKAGE_APP_LEGACY_HOSTS'
+			| 'KODY_DEV_MOCK_SECRETS'
+			| 'KODY_DEV_OUTBOUND_URL'
+			| 'RUN_LOG'
+		>
 	> &
 	UsageEnv
 
@@ -419,6 +427,24 @@ async function fetchThroughGateway(
 	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
+	const caller = input.props.request
+	if (
+		caller &&
+		(caller.attribution.kind === 'automation' ||
+			caller.credential.kind === 'schedule' ||
+			caller.credential.kind === 'webhook' ||
+			(caller.credential.kind === 'execution-context-run' &&
+				caller.credential.contextRunEnablementId)) &&
+		parsePackageAppRequestHost({
+			env: input.env,
+			url: new URL(input.request.url),
+		})
+	) {
+		// This marker can only suppress an activity signal. Never use it for access.
+		const headers = new Headers(input.request.headers)
+		headers.set('x-kody-automated-visit', '1')
+		input = { ...input, request: new Request(input.request, { headers }) }
+	}
 	const oauthGrant = oauthGrantResponseMode(input.request.headers)
 	const helperHint = input.request.headers.get('x-kody-token-helper')
 	let legacyToken = false

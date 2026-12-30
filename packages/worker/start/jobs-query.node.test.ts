@@ -32,6 +32,7 @@ it('reuses the current list page when selecting and revisiting jobs', async () =
 			username: 'team',
 			teamOrg: true,
 			jobs: [],
+			idleJobs: [],
 			page: 2,
 			pageSize: 25,
 			hasNextPage: false,

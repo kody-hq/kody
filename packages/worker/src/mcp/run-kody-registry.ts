@@ -1,3 +1,4 @@
+import { isConsumer, recordOutputUse } from '#worker/jobs/output-use.ts'
 import type { ExecuteRequestTrace } from '#worker/usage/execute-request-trace.ts'
 import { proxyOrgHost, type OrgHostClient } from '../org-host/loader.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
@@ -1445,6 +1446,8 @@ function createComputedPackageImportTools(input: {
 			})
 			const conversationId = input.conversationId?.trim()
 			const calleePackageId = artifact.packageContext?.packageId?.trim()
+			if (calleePackageId && isConsumer(input.callerContext.request))
+				await recordOutputUse(input.env, calleePackageId)
 			if (conversationId && actorUserId && calleePackageId) {
 				await scheduleAgentPackageConversationUses(
 					input.env,
@@ -1663,6 +1666,8 @@ export async function runBundledModuleWithRegistry(
 		if (options?.skipPackageExportUsage) return
 		const userId = callerContext.request?.org.id ?? null
 		if (!options?.packageContext || !userId) return
+		if (isConsumer(callerContext.request))
+			await recordOutputUse(env, options.packageContext.packageId)
 		const errorName =
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
 		await recordUsage(env, {
