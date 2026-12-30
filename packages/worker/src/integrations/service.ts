@@ -1,5 +1,8 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { needsServerExchange } from './platform-token-options.ts'
+import {
+	needsServerExchange,
+	requiresScopeSelection,
+} from './platform-token-options.ts'
 import { accountHost, routeRefusal } from './platform-api-route.ts'
 import {
 	temporaryListGrantStatements,
@@ -1006,6 +1009,11 @@ export function assertScopesAllowedForPlatformApp(
 	const scopes = Array.from(
 		new Set(requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
 	)
+	if (!scopes.length && requiresScopeSelection(app.tokenOptions)) {
+		throw new McpCallerError(
+			'Choose at least one permission to connect this account.',
+		)
+	}
 	const disallowed = scopes.filter((scope) => !allowedScopes.has(scope))
 	if (disallowed.length > 0) {
 		throw new Error(

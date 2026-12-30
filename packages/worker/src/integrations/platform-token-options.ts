@@ -6,6 +6,12 @@ export const platformTokenOptionsSchema = z.strictObject({
 	apiRoute: apiRouteSchema
 		.optional()
 		.describe('Provider-selected API host per account.'),
+	requireScopeSelection: z
+		.boolean()
+		.optional()
+		.describe(
+			'Require at least one permission from the menu on connect and reconnect. Use a dedicated registration. For provider confirmation, use requireExactScopes.',
+		),
 	requireExactScopes: z
 		.boolean()
 		.optional()
@@ -34,6 +40,12 @@ export const platformTokenOptionsSchema = z.strictObject({
 })
 
 export type PlatformTokenOptions = z.infer<typeof platformTokenOptionsSchema>
+
+export function requiresScopeSelection(
+	options: PlatformTokenOptions | null | undefined,
+) {
+	return !!(options?.requireScopeSelection || options?.requireExactScopes)
+}
 
 /** A malformed list cannot establish permission to use or renew a grant. */
 export function readGrantList(raw: string | null): Array<string> {
