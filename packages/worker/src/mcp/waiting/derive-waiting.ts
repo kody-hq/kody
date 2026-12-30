@@ -45,11 +45,9 @@ import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { readOfficialDiscordMembershipForUser } from '#worker/discord/guild-membership.ts'
 import { summarizeRunRecords } from '#worker/run-records/service.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
-import {
-	accountCreditsPath,
-	computeOverageWarningResourceLabels,
-} from '#universal/compute-overage.ts'
-import { orgUsageCreditsPath } from '#universal/org-pages.ts'
+import { computeOverageWarningResourceLabels } from '#universal/compute-overage.ts'
+import { routes } from '#universal/routes.ts'
+import { orgUsagePath } from '#universal/org-pages.ts'
 import {
 	buildWaitingItems,
 	buildWaitingOnboardingItems,
@@ -174,10 +172,12 @@ export async function deriveWaitingItemsForStableUser(input: {
 			waitUntil: input.waitUntil,
 		})
 		if (input.orgId && input.orgId !== userRow.personal_org_id) return items
-		const creditsPath = orgUsageCreditsPath(orgSlug)
+		const usagePath = orgUsagePath(orgSlug)
 		return items.map((item) =>
-			item.kind === 'entitlement' && item.href === creditsPath
-				? { ...item, href: accountCreditsPath }
+			item.kind === 'entitlement' &&
+			item.href === usagePath &&
+			item.severity === 'block'
+				? { ...item, href: routes.accountUsage.href() }
 				: item,
 		)
 	} catch (error) {

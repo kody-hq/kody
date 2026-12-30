@@ -51,6 +51,8 @@ permissions:
 # and set NX_SKIP_NX_CACHE so neither remote nor local Nx cache is used.
 env:
   CI: '1'
+  # Public signing keys only. Changing the allowlist also invalidates stamps.
+  SHIP_BUILDER_KEYS: ${{ vars.SHIP_BUILDER_KEYS }}
   # Keep Nx evidence and local artifacts scoped to this job's checkout.
   NX_CACHE_DIRECTORY: .nx/cache
   NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
@@ -94,7 +96,7 @@ concurrency:
 
 jobs:
   # Only a trusted matching tree, base and CI inputs can skip the suite.
-  # A lookup miss runs everything. Drafts wait for ready_for_review.
+  # A lookup miss runs targeted checks. Drafts wait for ready_for_review.
   tested_tree:
     runs-on: &hosted ubuntu-24.04
     name: 🌳 Tested tree lookup
@@ -117,6 +119,9 @@ jobs:
       stamp_run_url:
         ${{ steps.main_lookup.outputs.stamp_run_url ||
         steps.lookup.outputs.stamp_run_url }}
+      builder_tree:
+        ${{ steps.builder.outcome == 'success' && steps.builder.outputs.tree ||
+        '' }}
       native: ${{ steps.paths.outputs.native }}
       dev_runtime: ${{ steps.paths.outputs.dev_runtime }}
     steps:
@@ -163,10 +168,38 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
         run: node tools/ci/tested-tree.ts lookup
 
-      - name: Choose PR-only platform lanes
-        id: paths
-        if: github.event_name == 'pull_request'
+      # Read the verifier from the merge base, never the proposed changes.
+      # An unavailable key, tool or verifier leaves targeted checks selected.
+      - name: Verify signed local Ship checks
+        id: builder
+        if: >-
+          github.event_name == 'pull_request' && inputs.nightly != true &&
+          github.repository == 'kody-hq/kody' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.fork == false &&
+          env.VALIDATE_NO_CACHE == 'false' && env.SHIP_BUILDER_KEYS != ''
         continue-on-error: true
+        env:
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          PR_TARGET: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git show 'HEAD^1:tools/ci/ship-evidence.ts' > "$RUNNER_TEMP/ship-evidence.mts"
+          node "$RUNNER_TEMP/ship-evidence.mts" lookup
+
+      - name: Choose affected platform checks
+        id: paths
+        continue-on-error: true
+        env:
+          # A PR synchronize event's before is its previous head. Leave it
+          # empty so the selector compares the merge with its first parent.
+          EVENT_BASE:
+            ${{ github.event.merge_group.base_sha || (github.event_name ==
+            'push' && github.event.before) || '' }}
         run: node tools/ci/validate-paths.ts
 
       # The advisory database changes without the tree changing, so a reused
@@ -201,7 +234,7 @@ jobs:
         ${{ steps.deploy_rehearsal_filter.outputs.required }}
       release_tree: ${{ steps.worker_bundles.outputs.tree }}
       skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}
-    if: &verify >-
+    if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
       'skipped') && (github.event_name != 'pull_request' ||
@@ -268,51 +301,52 @@ jobs:
             ${{ github.event_name == 'pull_request' && 'skip' || 'fail' }}
 
       - name: 🧾 Generated worker types
-        if: ${{ !cancelled() }}
+        if: &full_checks >-
+          ${{ !cancelled() && !needs.tested_tree.outputs.builder_tree }}
         run: pnpm run generate-types:check
 
       - name: 🌳 Generated Start route tree
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run routes:generate:check
 
       - name: 🏗️ Backup build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run backup:build
 
       - name: 📟 Status build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run status:build
 
       - name: 🧊 Nx cache build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run nx-cache:build
 
       - name: 🗓️ Jobs build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run jobs:build
 
       - name: 🏃 Runtime build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run runtime:build
 
       - name: 🧱 Platform build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run platform:build
 
       - name: 🖍️ Highlight build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run highlight:build
 
       - name: 📮 Push queue build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run push-queue:build
 
       - name: 🔌 API build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run api:build
 
       - name: 📚 API docs build
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run api-docs:build
 
       - name: 📦 Worker startup bundles
@@ -451,31 +485,31 @@ jobs:
           .tmp/worker-release/origin
 
       - name: 🚚 Origin production exports
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run origin-production-exports:check
 
       - name: Cross-script RPC contracts
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run cross-script-rpc:check
 
       - name: 📬 Queue consumers
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run queue-consumers:check
 
       - name: 🧽 Slop ratchet
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run slop-ratchet:check
 
       - name: 🗺️ Primitives
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run primitives:check
 
       - name: 🗺️ Feature Map
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run feature-map:check
 
       - name: 🗄️ Migrations
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run migrations:check
         env:
           # Advisory open-PR migration prefix scan. Missing auth skips it and
@@ -483,37 +517,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Check migration expand and contract
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run docs:check
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: 📦 Deps
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run deps:check
 
       - name: 🗑️ Soft-delete read filter
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run soft-delete-read-filter:check
 
       - name: 🔐 Raw role comparisons
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run raw-role-comparison:check
 
       - name: 🩹 Error agent prompt
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run error-agent-prompt:check
 
       - name: 🛡️ Deploy guardrails
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run deploy-guardrails:check
 
       - name: 🧾 Workflow refs
-        if: ${{ !cancelled() }}
+        if: *full_checks
         run: pnpm run workflows:check
         env:
           # PRs and merge groups compare server.json to the fetched base SHA; main pushes
@@ -537,17 +571,25 @@ jobs:
 
   checks:
     runs-on: *linux
-    name: 🔍 Lint, types and MCP
-    timeout-minutes: 15
+    name: 🔍 Checks
+    timeout-minutes: 25
+    outputs:
+      targeted_tree: ${{ steps.targeted.outputs.tree }}
     needs: tested_tree
-    if: *verify
+    if: >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.event_name
+      != 'pull_request' || github.event.pull_request.draft == false)
     steps:
-      - &checkout
-        name: 📦 Checkout
+      - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
+          # The base of a multi-commit push may be older than HEAD^.
+          fetch-depth: 0
           persist-credentials: false
 
+      - *resolve-validation-base
       - &worker-setup
         name: 🧰 Setup
         uses: ./.github/actions/setup-validate
@@ -581,10 +623,50 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm run knip
 
+      # Automatic runs use the same selector as pre-push without reading
+      # local results. Never publish this selection as a complete shard.
+      - name: Run affected tests
+        id: targeted
+        if: >-
+          !cancelled() && inputs.nightly != true
+        run: node tools/ci/test-changes.ts
+
+      - name: Install Chromium for selected browser tests
+        if: steps.targeted.outputs.browser == 'true'
+        run: pnpm run test:e2e:ensure
+
+      - name: Prepare D1 for selected browser tests
+        if:
+          steps.targeted.outputs.browser == 'true' || steps.targeted.outputs.ui
+          == 'true'
+        uses: ./.github/actions/e2e-d1-state
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      - name: Run selected browser tests
+        if: steps.targeted.outputs.browser == 'true'
+        env:
+          VITE_KODY_PERF_PROBE: '1'
+        run:
+          bash tools/ci/run-browser-tests.sh node tools/ci/test-changes.ts
+          browser
+
+      - name: Verify UI contract changes
+        if: steps.targeted.outputs.ui == 'true'
+        run: bash tools/ci/run-browser-tests.sh pnpm run ui:verify
+
+      - name: Verify development runtime changes
+        if: steps.targeted.outputs.runtime == 'true'
+        run: |
+          pnpm --filter @kodycodes/dev-runtime run build
+          pnpm --filter @kodycodes/dev-runtime test
+          pnpm run test:cli-runtime
+
       # These two files fetch real npm packages. A cached unit result must
       # never stand in for the registry checks. Share the existing runner.
       - name: 📦 Live npm bundling tests
-        if: ${{ !cancelled() }}
+        if: >-
+          !cancelled() && inputs.nightly == true
         id: registry
         env:
           KODY_TEST_MODULE_MAP_OUT: .tmp/test-module-map/workers-unit.json
@@ -602,7 +684,9 @@ jobs:
           retention-days: 7
 
       - name: 🔌 MCP E2E
-        if: ${{ !cancelled() }}
+        if: >-
+          !cancelled() && (inputs.nightly == true || steps.targeted.outputs.mcp
+          == 'true')
         run: pnpm run test:mcp
 
   node:
@@ -616,7 +700,10 @@ jobs:
       NODE_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     timeout-minutes: 15
     needs: tested_tree
-    if: *verify
+    # The existing Nightly Validate caller also supports manual diagnostics.
+    # Only this caller runs the complete Node, Workers, browser and CLI suites.
+    if: &nightly_suite >-
+      !cancelled() && inputs.nightly == true
     steps:
       - &unit-start
         name: ⏱️ Mark unit job start
@@ -663,10 +750,14 @@ jobs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
     needs: tested_tree
-    if: *verify
+    if: *nightly_suite
     steps: &worker-steps
       - *unit-start
-      - *checkout
+      - &checkout
+        name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
       - *worker-setup
 
       - name: ☁️ Workers unit tests
@@ -721,7 +812,7 @@ jobs:
     # Allow one fresh server after a recognized runtime crash.
     timeout-minutes: 25
     needs: tested_tree
-    if: *verify
+    if: *nightly_suite
     steps:
       - *checkout
 
@@ -775,7 +866,7 @@ jobs:
     name: 🖼️ UI verify
     timeout-minutes: 25
     needs: tested_tree
-    if: *verify
+    if: *nightly_suite
     steps:
       - *checkout
       # UI verification connects to the pinned Docker browser.
@@ -887,10 +978,11 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
-      (github.event_name != 'pull_request' || (github.event.pull_request.draft
-      == false && needs.tested_tree.outputs.native != 'false'))
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.ref !=
+      'refs/heads/main' || inputs.nightly) && (github.event_name !=
+      'pull_request' || github.event.pull_request.draft == false) &&
+      needs.tested_tree.outputs.native != 'false'
     env: &host-env
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
@@ -898,6 +990,13 @@ jobs:
       - *checkout
       - name: 🖥️ Host commands
         uses: ./.github/actions/host-commands
+      # Linux skips the Seatbelt and Mac build cases in these two files.
+      - name: macOS sandbox and local build tests
+        id: mac_cli
+        if: inputs.nightly == true
+        run: >-
+          node tools/targeted-tests.ts cli test/command-sandbox.test.ts
+          test/local-publish-build.test.ts
 
   host_commands_macos_fallback:
     runs-on:
@@ -918,7 +1017,7 @@ jobs:
       dev_runtime: ${{ steps.dev_runtime.outcome }}
     timeout-minutes: 20
     needs: tested_tree
-    if: *verify
+    if: *nightly_suite
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -964,10 +1063,10 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-      needs.tested_tree.outputs.native != 'false'))
+      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      'success' || needs.tested_tree.result == 'skipped') && (github.event_name
+      != 'pull_request' || github.event.pull_request.draft == false) &&
+      needs.tested_tree.outputs.native != 'false'
     defaults:
       run:
         shell: bash
@@ -1192,9 +1291,10 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # tools/ci/validate-gate-verdict.ts: success only when every job passed (a
-      # Workers shard may pass on its fresh-runner retry, macOS on its
-      # fallback pool). A job GitHub never assigned a runner is reported as CI
+      # Signed Ship PRs require an exact release and only expected skips.
+      # The targeted path must cover the built tree. A nightly Workers shard can pass on a
+      # fresh runner and macOS can pass on its fallback pool.
+      # A job GitHub never assigned a runner is reported as CI
       # infrastructure, not a code failure, and still fails the gate so an
       # unverified tree is never stamped or deployed.
       - name: ✅ All checks passed

@@ -29,16 +29,11 @@ Use `pnpm run dev` instead of `dev:ensure` for an interactive session. More:
 
 ## Verify a change
 
-```bash
-pnpm run validate
-```
-
-The single authoritative gate: format, lint, typecheck, unit, Playwright and MCP
-E2E, dry-run builds of every worker, structure checks (`docs:check`,
-`deps:check`, `knip`, ratchets), `audit:prod`, then `worker-startup-time:check`.
-Machines with at most 8 cores or under 48 GiB RAM run legs one at a time. CI
-runs the same checks as separate jobs. Focused commands:
-[checks](./setup/checks.md), [test runners](./test-runners.md).
+Run the affected [tests](./test-runners.md) and typechecks before committing.
+Use the [Ship plan](./fast-deploys.md#check-a-change-before-commit) for eligible
+changes. The [push hook](./setup/checks.md) selects related tests and Nightly
+Validate runs the complete matrix once a day. Use `pnpm run validate` for an
+explicit full local diagnostic.
 
 ### Trace a package check across the CLI and Worker
 

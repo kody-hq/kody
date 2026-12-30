@@ -198,7 +198,7 @@ export function pickTestModuleMap(
 /**
  * Tests that loaded a pushed module in the mapped run, plus tests the map has
  * not seen (new files). Import edges added since the mapped run are not
- * followed: pre-push is fast feedback and CI runs the full suites.
+ * followed: nightly validation runs the full suites.
  */
 export function selectObservedTests(input: {
 	observed: ReadonlyMap<string, ReadonlySet<string>>
@@ -231,11 +231,11 @@ export function selectObservedTests(input: {
 /**
  * Pre-push test files per project. A shared module (a run log, a search tool
  * definition) relates to most of a project, so above the cap the hook keeps
- * the closest tests and leaves the rest to CI's full suites.
+ * the closest tests and leaves the rest to nightly validation.
  */
 export const prePushTestCaps: Readonly<Record<string, number>> = {
-	'node-unit': 150,
-	'workers-unit': 40,
+	'node-unit': 32,
+	'workers-unit': 12,
 }
 
 const testFileSuffixPattern = /\.test\.[cm]?[jt]sx?$/
@@ -281,17 +281,31 @@ export function capPrePushTests(input: {
 	selected: ReadonlyArray<string>
 	pushed: ReadonlyArray<string>
 	cap: number
+	importDistance?: ReadonlyMap<string, number>
 }) {
 	const ranked = input.selected
 		.map((file) => ({
 			file,
+			hops: input.pushed.includes(file)
+				? 0
+				: (input.importDistance?.get(file) ?? Number.MAX_SAFE_INTEGER),
 			distance: prePushTestDistance(file, input.pushed),
 		}))
-		.sort((a, b) => a.distance - b.distance || a.file.localeCompare(b.file))
+		.sort(
+			(a, b) =>
+				a.hops - b.hops ||
+				a.distance - b.distance ||
+				a.file.localeCompare(b.file),
+		)
 		.map((entry) => entry.file)
+	// Every edited test is required, even in a change larger than the cap.
+	const limit = Math.max(
+		input.cap,
+		ranked.filter((file) => input.pushed.includes(file)).length,
+	)
 	return {
-		run: ranked.slice(0, input.cap),
-		skipped: ranked.slice(input.cap),
+		run: ranked.slice(0, limit),
+		skipped: ranked.slice(limit),
 	}
 }
 

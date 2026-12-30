@@ -12,6 +12,8 @@ import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { parse as parseYaml } from 'yaml'
+import { nativeTests, relatedHookTestPaths } from './targeted-tests.ts'
+import { checkedUnitTests } from './ci/ship-unit-results.ts'
 import {
 	envWithNodeHeapFloor,
 	isExecutedDirectly,
@@ -29,14 +31,9 @@ import {
 } from './git-hook-provenance.ts'
 
 /**
- * Docs-only commits/pushes skip expensive checks. Unreadable diffs fail closed.
- * Pre-commit keeps install and migration checks; pre-push runs CI's lint and
- * format checks, typechecks, runs Knip, and selects related unit tests unless
- * global inputs require the full suites. Paths whose pushed content matches
- * origin/main (merged-in main) are left to main's CI when picking unit tests.
- * Only full successful suites can record test:push provenance; a passing
- * related-tests run records its own provenance so a retried push of the same
- * tree (say, after the remote dropped the connection) does not rerun it.
+ * Pre-commit checks installation and migrations. Pre-push runs the static
+ * checks and tests related to the complete pushed range. A full test:push
+ * result covers a related selection, never the reverse.
  */
 
 export type GitHookName = 'pre-commit' | 'pre-push'
@@ -87,7 +84,7 @@ const newRefBaseCandidates = ['origin/HEAD', 'origin/main', 'main'] as const
 
 const mainlineRefCandidates = ['origin/main', 'main'] as const
 
-/** Heartbeat while a long hook script (test:push) inherits silence from vitest. */
+/** Heartbeat while a long hook script inherits silence from vitest. */
 export const gitHookProgressIntervalMs = 30_000
 
 function normalizeHookPath(filePath: string) {
@@ -143,7 +140,6 @@ export function hookScripts(plan: GitHookCheckPlan) {
 		scripts.push('node tools/soft-delete-read-filter.ts')
 	}
 	if (plan.runKnip) scripts.push('knip')
-	if (plan.runUnitTests) scripts.push('test:push')
 	return scripts
 }
 
@@ -463,19 +459,6 @@ function gitWithoutIndexFile(
 	}
 }
 
-export function isGlobalHookTestPath(filePath: string) {
-	const path = normalizeHookPath(filePath)
-	const basename = path.slice(path.lastIndexOf('/') + 1)
-	return (
-		/^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vitest.*\.ts|vite\.config\.ts|tsconfig.*|wrangler.*\.jsonc|nx\.json|project\.json)$/.test(
-			basename,
-		) ||
-		path.startsWith('tools/vitest-global-setup') ||
-		path.startsWith('patches/') ||
-		/(?:^|\/)migrations(?:\/|$)/.test(path)
-	)
-}
-
 /**
  * Drops pushed paths whose content at every pushed tip equals the mainline
  * ref (`origin/main`, else `main`). Those changes came from merging main, and
@@ -520,39 +503,48 @@ export function withoutMainlinePaths(input: {
 	return kept
 }
 
-export function relatedHookTestPaths(paths: ReadonlyArray<string>) {
-	return paths.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
+const unitScripts = [
+	'vitest related --project node-unit',
+	'vitest related --project workers-unit',
+] as const
+
+type TestCommand = { script: string; paths: ReadonlyArray<string> }
+
+export function targetedTestCommands(paths: ReadonlyArray<string>) {
+	const commands: Array<TestCommand> = []
+	const code = paths.filter((path) => !skipsPrePushUnitTests(path))
+	const related = relatedHookTestPaths(code)
+	if (related.length) {
+		for (const script of unitScripts) {
+			const other = script === unitScripts[0] ? '.workers.test.' : '.node.test.'
+			if (!related.every((file) => file.includes(other)))
+				commands.push({ script, paths: related })
+		}
+	}
+	for (const workspace of ['cli', 'desktop'] as const) {
+		if (!code.some((path) => path.startsWith('packages/' + workspace + '/')))
+			continue
+		const tests = nativeTests(workspace, code)
+		if (workspace === 'cli' && tests.includes('test/app-check-run.test.ts'))
+			commands.push({ script: 'test:e2e:ensure', paths: [] })
+		commands.push({
+			script: 'node tools/targeted-tests.ts ' + workspace,
+			paths: tests,
+		})
+	}
+	return commands
 }
 
-function nativeTestWorkspace(filePath: string) {
-	const path = normalizeHookPath(filePath)
-	if (path.startsWith('packages/cli/')) return 'packages/cli'
-	if (path.startsWith('packages/desktop/')) return 'packages/desktop'
-	return null
-}
-
-export function nativeHookTestScripts(
-	paths: ReadonlyArray<string> | null,
-	platform = process.platform,
-) {
-	const workspaces = paths
-		? new Set(
-				paths
-					.filter((path) => !skipsPrePushUnitTests(path))
-					.map(nativeTestWorkspace),
-			)
-		: new Set(['packages/cli', 'packages/desktop'])
-	return [...workspaces].flatMap((workspace) => {
-		if (!workspace) return []
-		const script =
-			workspace === 'packages/cli' && platform === 'win32'
-				? 'test:windows'
-				: 'test'
-		const command = `--dir ${workspace} ${script}`
-		return workspace === 'packages/cli' && script === 'test'
-			? ['test:e2e:ensure', command]
-			: [command]
-	})
+export async function runTargetedTests(paths: ReadonlyArray<string>) {
+	for (const command of targetedTestCommands(paths)) {
+		const status = await defaultRunNpmScript(
+			command.script,
+			undefined,
+			command.paths,
+		)
+		if (status !== 0)
+			throw new Error(command.script + ' failed with exit ' + status)
+	}
 }
 
 export async function runGitHookChecks(input: {
@@ -563,6 +555,7 @@ export async function runGitHookChecks(input: {
 		script: string,
 		cwd?: string,
 		paths?: ReadonlyArray<string>,
+		checked?: ReadonlySet<string>,
 	) => number | Promise<number>
 	log?: (message: string) => void
 	provenance?: ProvenanceStore
@@ -589,13 +582,10 @@ export async function runGitHookChecks(input: {
 	}
 
 	let scripts = hookScripts(plan)
-	let relatedPaths: ReadonlyArray<string> | null = null
+	const targets = new Map<string, ReadonlyArray<string>>()
+	let checked: ReadonlySet<string> | undefined
 	if (input.hook === 'pre-push') {
-		const testPaths =
-			plan.runUnitTests && paths !== null
-				? withoutMainlinePaths({ git, stdin: input.stdin ?? null, paths, log })
-				: paths
-		if (plan.runUnitTests) scripts.push(...nativeHookTestScripts(testPaths))
+		if (!paths) return 1
 		if (scripts.includes('knip')) {
 			const skipKnip = shouldSkipProvenanceCheck({
 				git,
@@ -608,78 +598,49 @@ export async function runGitHookChecks(input: {
 				scripts = scripts.filter((script) => script !== 'knip')
 			}
 		}
-		if (scripts.includes('test:push')) {
-			const skipTests = shouldSkipProvenanceCheck({
+		if (plan.runUnitTests) {
+			const testPaths = withoutMainlinePaths({
+				git,
+				stdin: input.stdin ?? null,
+				paths,
+				log,
+			})
+			const commands = targetedTestCommands(testPaths)
+			const full = shouldSkipTestPushForProvenance({
 				git,
 				stdin: input.stdin,
 				store: provenance,
-				check: 'test:push',
 			})
-			if (skipTests.skip && skipTests.reason) {
-				log(skipTests.reason)
-				scripts = scripts.filter((script) => script !== 'test:push')
-			}
-		}
-		const globalTestPaths =
-			scripts.includes('test:push') && testPaths
-				? testPaths.filter(isGlobalHookTestPath)
-				: []
-		if (globalTestPaths.length > 0) {
-			log(
-				`pre-push: full test:push because global test inputs changed (${formatPathList(globalTestPaths)})`,
-			)
-		}
-		if (
-			scripts.includes('test:push') &&
-			testPaths &&
-			globalTestPaths.length === 0
-		) {
-			const listed = listPushedPaths(git, input.stdin ?? null, true)
-			const nonDeleted =
-				listed.paths === null
-					? null
-					: listed.paths.filter((path) => testPaths.includes(path))
-			if (nonDeleted !== null) {
-				relatedPaths = relatedHookTestPaths(nonDeleted)
-				if (
-					relatedPaths.length > 0 ||
-					nonDeleted.every(skipsPrePushUnitTests)
-				) {
-					scripts = scripts.flatMap((script) =>
-						script === 'test:push'
-							? relatedPaths!.length > 0
-								? [
-										'vitest related --project node-unit',
-										'vitest related --project workers-unit',
-									]
-								: []
-							: [script],
-					)
-					log(
-						relatedPaths.length > 0
-							? `pre-push: related tests for ${relatedPaths.length} source path${relatedPaths.length === 1 ? '' : 's'} changed since ${pushBaseSummary(git, input.stdin ?? null)} (${formatPathList(relatedPaths)}); a pass skips them on the next push of this tree, not test:push`
-							: 'pre-push: skipping unit tests (no pushed source paths differ from main)',
-					)
+			if (!full.skip) checked = checkedUnitTests(process.cwd(), full.treeSha)
+			if (full.skip && full.reason) log(full.reason)
+			if (!commands.length)
+				log('pre-push: no related unit or native tests for these paths')
+			for (const command of commands) {
+				const { script, paths: selected } = command
+				if (isRelatedTestScript(script)) {
+					if (full.skip) continue
+					const skip = shouldSkipProvenanceCheck({
+						git,
+						stdin: input.stdin,
+						store: provenance,
+						check: relatedTestProvenanceCheck(script, selected),
+					})
+					if (skip.skip && skip.reason) {
+						log(skip.reason)
+						continue
+					}
 				}
+				scripts.push(script)
+				targets.set(script, selected)
 			}
-			scripts = scripts.filter((script) => {
-				if (!isRelatedTestScript(script)) return true
-				const skipRelated = shouldSkipProvenanceCheck({
-					git,
-					stdin: input.stdin,
-					store: provenance,
-					check: relatedTestProvenanceCheck(script, relatedPaths ?? []),
-				})
-				if (skipRelated.skip && skipRelated.reason) log(skipRelated.reason)
-				return !skipRelated.skip
-			})
-			if (scripts.includes('test:push')) {
+			if (targets.size)
 				log(
-					listed.unlistedReason !== null
-						? `pre-push: full test:push because pushed paths could not be listed (${listed.unlistedReason})`
-						: 'pre-push: full test:push because no pushed path is JS/TS source with related tests',
+					'pre-push: targeted tests for changes since ' +
+						pushBaseSummary(git, input.stdin ?? null) +
+						' (' +
+						formatPathList(testPaths) +
+						')',
 				)
-			}
 		}
 	}
 
@@ -697,8 +658,7 @@ export async function runGitHookChecks(input: {
 		// Provenance must bind to the tree that was actually tested, not
 		// whatever commit tips appear on stdin (#3745 review). Skip the
 		// fingerprint when stdin has no pushable SHAs (blank / delete-only).
-		const recordsProvenance =
-			script === 'test:push' || script === 'knip' || isRelatedTestScript(script)
+		const recordsProvenance = script === 'knip' || isRelatedTestScript(script)
 		const pushShas = recordsProvenance
 			? pushedCommitShas(input.stdin ?? null)
 			: []
@@ -715,7 +675,8 @@ export async function runGitHookChecks(input: {
 				status = await runScript(
 					script,
 					undefined,
-					isRelatedTestScript(script) ? (relatedPaths ?? []) : undefined,
+					targets.get(script),
+					checked,
 				)
 			}
 		} finally {
@@ -754,10 +715,8 @@ export async function runGitHookChecks(input: {
 				if (!commitTree || commitTree !== testedTreeAfter) continue
 				recordProvenanceCheck(provenance, {
 					check: isRelatedTestScript(script)
-						? relatedTestProvenanceCheck(script, relatedPaths ?? [])
-						: script === 'knip'
-							? 'knip'
-							: 'test:push',
+						? relatedTestProvenanceCheck(script, targets.get(script) ?? [])
+						: 'knip',
 					treeSha: commitTree,
 					source: 'pre-push',
 				})
@@ -888,13 +847,13 @@ function planPrePushWithoutDecisions(
 			runUnitTests: true,
 			runSkillsLockCheck: true,
 			summary:
-				'pre-push: running lint, format, typecheck, knip, test:push, and skills-lock (could not list pushed paths)',
+				'pre-push: cannot select tests. Fetch the remote branch and main, then retry the push.',
 		}
 	}
 	const skillsLock = paths.some(isSkillsLockHookPath)
 	// skills-lock.json is not markdown. Markdown under .agents/skills/ is
 	// already docs-only. Executable skill scripts (.mjs, tests) are not, so
-	// they still run knip and test:push.
+	// they still run Knip and related tests.
 	if (paths.every(skipsPrePushUnitTests)) {
 		if (skillsLock) {
 			return {
@@ -916,7 +875,7 @@ function planPrePushWithoutDecisions(
 			runKnip: false,
 			runUnitTests: false,
 			runSkillsLockCheck: false,
-			summary: `pre-push: skipping typecheck, knip and test:push (${docsOnlySummary(paths)})`,
+			summary: `pre-push: skipping typecheck, knip and tests (${docsOnlySummary(paths)})`,
 		}
 	}
 	return {
@@ -993,7 +952,6 @@ function pushBaseSummary(git: GitRunner, stdin: string | null) {
 function listPushedPaths(
 	git: GitRunner,
 	stdin: string | null,
-	nonDeleted = false,
 ): HookPathListing {
 	const updates = parsePrePushUpdates(stdin)
 	if (updates === null) {
@@ -1023,7 +981,6 @@ function listPushedPaths(
 			'--name-only',
 			'--no-renames',
 			'-z',
-			...(nonDeleted ? ['--diff-filter=d'] : []),
 			from,
 			update.localSha,
 		])
@@ -1235,6 +1192,7 @@ function runVitestRelatedOnce(
 	project: string,
 	paths: ReadonlyArray<string>,
 	cwd?: string,
+	checked?: ReadonlySet<string>,
 ): Promise<{ code: number; workerCrashWithoutFailures: boolean }> {
 	return new Promise((resolve) => {
 		const child = spawn(
@@ -1244,6 +1202,7 @@ function runVitestRelatedOnce(
 				'--project',
 				project,
 				...paths.map((path) => resolvePath(path)),
+				...(checked?.size ? ['--checked', ...checked] : []),
 			],
 			{
 				stdio: ['inherit', 'pipe', 'pipe'],
@@ -1287,21 +1246,26 @@ function defaultRunNpmScript(
 	script: string,
 	cwd?: string,
 	paths: ReadonlyArray<string> = [],
+	checked?: ReadonlySet<string>,
 ): Promise<number> {
 	if (script.startsWith('vitest related --project ')) {
 		const project = script.slice('vitest related --project '.length)
 		return runVitestWithWorkerCrashRetry({
 			label: script,
-			runOnce: () => runVitestRelatedOnce(project, paths, cwd),
+			runOnce: () => runVitestRelatedOnce(project, paths, cwd, checked),
 		})
 	}
 	return new Promise((resolve) => {
 		const child = script.startsWith('node ')
-			? spawn(process.execPath, script.slice('node '.length).split(' '), {
-					stdio: 'inherit',
-					env: gitHookScriptEnv(),
-					cwd,
-				})
+			? spawn(
+					process.execPath,
+					[...script.slice('node '.length).split(' '), ...paths],
+					{
+						stdio: 'inherit',
+						env: gitHookScriptEnv(),
+						cwd,
+					},
+				)
 			: spawn(resolvePnpmCommand(), ['run', ...script.split(' ')], {
 					stdio: 'inherit',
 					env: gitHookScriptEnv(),
