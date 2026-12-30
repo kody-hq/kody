@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../tools/run-tsc.ts --noEmit",
     "test": "node --test --test-concurrency=1 test/*.test.ts"
   },
   "engines": {

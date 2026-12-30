@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run *.node.test.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.browser.json"
+    "typecheck": "node ../../tools/run-tsc.ts --noEmit -p tsconfig.json && node ../../tools/run-tsc.ts --noEmit -p tsconfig.browser.json"
   },
   "dependencies": {
     "@kody-internal/shared": "workspace:*",

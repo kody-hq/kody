@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run *.node.test.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "node ../../tools/run-tsc.ts --noEmit -p tsconfig.json"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261003.1",
