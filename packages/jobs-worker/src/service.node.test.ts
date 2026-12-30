@@ -1314,3 +1314,35 @@ test('an expired job turns off with the expiry saved as its disabled reason', as
 	expect(row?.record.enabled).toBe(false)
 	expect(row?.record.disabledReason).toBe('The job passed its expiry time.')
 })
+
+test('only the current scheduler claim can stamp a start and lease recovery retains it', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const job = { userId: 'org-example', jobId: 'frequent' }
+	insertJob(sqlite, { id: job.jobId, userId: job.userId })
+	const nowMs = Date.parse('2026-10-05T00:00:00.000Z')
+	const claim = { ...job, claimToken: 'first', nowMs }
+	expect(await service.claimJob(claim)).toMatchObject({
+		scheduled_start_ms: null,
+	})
+	expect(
+		await service.renewClaimedJob({ ...claim, scheduledStart: true }),
+	).toBe(true)
+	expect(
+		await service.claimJob({
+			...job,
+			claimToken: 'second',
+			nowMs: nowMs + 1200000,
+		}),
+	).toMatchObject({ scheduled_start_ms: nowMs })
+	expect(
+		await service.renewClaimedJob({
+			...claim,
+			scheduledStart: true,
+			nowMs: nowMs + 1200001,
+		}),
+	).toBe(false)
+	expect(await service.getJobById(job)).toMatchObject({
+		scheduled_start_ms: nowMs,
+	})
+})

@@ -1,9 +1,11 @@
 /**
- * Server side of the monthly per-org safety caps: read month-to-date usage
- * from `usage_rollups`, resolve it against the org's caps, and hard-stop new
- * compute at 100%. The `monthly-safety-cap-enforce` flag is the off switch. See `#universal/monthly-safety-caps.ts` for the table.
+ * All plans use the exact combined UserMeter ceiling. Rollup checks remain
+ * for explicit guest restrictions and callers without a meter binding.
  */
+import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
+import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { monthlySafetyCapEnforceFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	monthlySafetyCapPlanLimits,
@@ -20,7 +22,9 @@ import {
 } from '#universal/plans.ts'
 import { isOrgRoutingFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
-import { MonthlySafetyCapError } from './errors.ts'
+import { ComputeOverageLimitError, MonthlySafetyCapError } from './errors.ts'
+import { userMeterRpc, type UserMeterEnv } from './user-meter-client.ts'
+import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { readActiveOrgLimitOverrides } from './limit-overrides.ts'
 
 const rollupMetricsSql = monthlySafetyCapRollupMetrics
@@ -85,27 +89,33 @@ function isMonthlySafetyCapEnforced(db: D1Database, orgId: string) {
 
 const orgIdPattern = /^[a-f0-9]{64}$/i
 
-// Remove with the temporary flag when UserMeter credit enforcement lands.
-// Keep the original deploy instant in the flag note across deploys and edits.
-// Only consult live billing and org exemptions at or above the lowest stop.
-async function temporaryCostCap(db: D1Database, orgId: string, cents: number) {
-	if (cents < 200) return null
-	const key = 'temporary-tracked-cost-cap'
-	if (!(await isOrgRoutingFeatureEnabled(db, key, orgId))) return null
-	const row = await db
-		.prepare(
-			`SELECT o.created_at, f.note AS cutoff FROM orgs o
-			 JOIN feature_flags f ON f.key = ? AND f.enabled = 1
-			 WHERE o.id = ? AND o.deleted_at IS NULL AND o.deleting_at IS NULL
-			   AND o.stripe_plan IS NULL`,
-		)
-		.bind(key, orgId)
-		.first<{ created_at: string; cutoff: string }>()
-	if (!row) return null
-	// Round-trip the deployment timestamp so normalized dates like Feb 30 fail.
-	const cutoff = new Date(row.cutoff)
-	if (cutoff.toJSON() !== row.cutoff) return null
-	return Date.parse(row.created_at) > cutoff.getTime() ? 200 : 300
+export async function assertWithinUsageAllowance(
+	env: UserMeterEnv,
+	orgId: string,
+	now: Date,
+) {
+	const userId = parseOwnerId(orgId)
+	if (!userId || !env.USER_METER) return
+	const stop = await withDeadline(
+		{
+			label: 'user_meter.exhausted_usage_org',
+			// Keep the synchronous admission read short. An unverified
+			// balance cannot authorize work, even on a public app.
+			timeoutMs: 5_000,
+		},
+		() => userMeterRpc({ env, userId }).exhaustedUsageOrg(now.toISOString()),
+	)
+	if (stop?.kind === 'cap') {
+		throw new MonthlySafetyCapError({
+			meter: 'tracked_cost_cents',
+			current: stop.cost / (nanosPerDollar / 100),
+			cap: monthlyCreditCapNanos / (nanosPerDollar / 100),
+			month: utcMonthKey(now),
+			resetAt: monthlySafetyCapResetAt(now),
+		})
+	}
+	if (stop)
+		throw ComputeOverageLimitError.trackedCost(stop.slug, stop.allowanceCents)
 }
 
 export type MonthlySafetyCapGateSurface =
@@ -118,6 +128,7 @@ export type MonthlySafetyCapGateSurface =
  * override data, verify cached stops and any admission that depends on a raise.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	orgId: string
 	entitlement: UserEntitlement
@@ -126,6 +137,19 @@ export async function assertWithinMonthlySafetyCaps(input: {
 	now: Date
 }): Promise<void> {
 	if (!orgIdPattern.test(input.orgId)) return
+	if (
+		!input.env?.USER_METER ||
+		input.entitlement.limitOverrides?.some((override) => override.ceiling)
+	) {
+		await assertAbsoluteCaps(input)
+	}
+	if (input.env)
+		await assertWithinUsageAllowance(input.env, input.orgId, input.now)
+}
+
+async function assertAbsoluteCaps(
+	input: Parameters<typeof assertWithinMonthlySafetyCaps>[0],
+) {
 	const month = utcMonthKey(input.now)
 	const usage = await usageCaches.for(input.db).getOrCreate({
 		cacheKey: `${input.orgId}\n${month}`,
@@ -133,34 +157,10 @@ export async function assertWithinMonthlySafetyCaps(input: {
 			readMonthlySafetyCapUsage({ db: input.db, orgId: input.orgId, month }),
 	})
 	const { entitlement } = input
-	const costCap = await temporaryCostCap(
-		input.db,
-		input.orgId,
-		usage.tracked_cost_cents,
-	).catch((error: unknown) => {
-		console.warn('temporary-cost-cap-read-failed', {
-			orgId: input.orgId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return null
+	let stop = resolveMonthlySafetyCapStop({
+		limits: resolveEntitlementLimits(entitlement, input.now),
+		usage,
 	})
-	function resolveStop(current: UserEntitlement) {
-		const limits = resolveEntitlementLimits(current, input.now)
-		return resolveMonthlySafetyCapStop({
-			limits:
-				costCap === null
-					? limits
-					: {
-							...limits,
-							maxTrackedCostCentsPerMonth: Math.min(
-								costCap,
-								limits.maxTrackedCostCentsPerMonth,
-							),
-						},
-			usage,
-		})
-	}
-	let stop = resolveStop(entitlement)
 	// Another isolate may have removed a raise. Below the default caps,
 	// a cached allow needs no D1 read.
 	if (!input.overridesLive && entitlement.limitOverrides !== undefined) {
@@ -177,7 +177,13 @@ export async function assertWithinMonthlySafetyCaps(input: {
 			input.orgId,
 			input.now,
 		)
-		stop = resolveStop({ ...entitlement, limitOverrides })
+		stop = resolveMonthlySafetyCapStop({
+			limits: resolveEntitlementLimits(
+				{ ...entitlement, limitOverrides },
+				input.now,
+			),
+			usage,
+		})
 	}
 	if (!stop) return
 	const resetAt = monthlySafetyCapResetAt(input.now)

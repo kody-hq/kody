@@ -160,6 +160,7 @@ export async function admitHostedExecuteCall(input: {
 		now,
 	})
 	await assertWithinMonthlySafetyCaps({
+		env: input.env,
 		db: input.env.APP_DB,
 		orgId: input.ownerId,
 		entitlement,

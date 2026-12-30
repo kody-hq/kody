@@ -126,6 +126,7 @@ test('only an explicit preview in the selected workspace prefills a hidden app',
 			clientId: 'workshop-web',
 			clientSecret: 'fixture-only-value',
 			description: 'Check your upcoming workshops.',
+			tokenOptions: { requireScopeSelection: true },
 			allowedScopes: ['schedule.read', 'schedule.write'],
 			defaultScopes: ['schedule.read'],
 			preview: {
@@ -157,6 +158,7 @@ test('only an explicit preview in the selected workspace prefills a hidden app',
 		platformDescription:
 			'Private preview for this workspace. Check your upcoming workshops.',
 		platformAllowedScopes: app.allowedScopes,
+		platformRequiresScopeSelection: true,
 		authorization: { scopes: ['schedule.read'] },
 	})
 	expect(JSON.stringify(record)).not.toMatch(
@@ -171,9 +173,12 @@ test('only an explicit preview in the selected workspace prefills a hidden app',
 		scopes: ['schedule.read'],
 		audit: null,
 	})
-	expect(await lookup(name)).toMatchObject({ platform: false, clientId: '' })
+	const personal = await lookup(name)
+	expect(personal).toMatchObject({ platform: false, clientId: '' })
+	expect(personal?.platformRequiresScopeSelection).toBeUndefined()
 	expect(await lookup(name, direct)).toMatchObject({
 		platform: true,
+		platformRequiresScopeSelection: true,
 		platformDescription: record?.platformDescription,
 	})
 	expect(await lookup(name, { platformSlug: 'another' })).toMatchObject({

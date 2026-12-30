@@ -34,6 +34,7 @@ import {
 } from '#worker/integrations/service.ts'
 import { buildPlatformOauthAppLogoPath } from '#worker/integrations/platform-app-logo.ts'
 import { isPlatformOauthAppDiscoverable } from '#worker/integrations/platform-apps.ts'
+import { requiresScopeSelection } from '#worker/integrations/platform-token-options.ts'
 import { buildUserOauthAppLogoPaths } from '#worker/integrations/user-oauth-app-logo.ts'
 import { backfillMissingUserOauthAppFavicons } from '#worker/integrations/user-oauth-app-favicon.ts'
 import {
@@ -72,6 +73,9 @@ function toAccountIntegrationRecord(
 		...(entry.lane === 'platform'
 			? {
 					platformAllowedScopes: entry.app.allowedScopes,
+					platformRequiresScopeSelection: requiresScopeSelection(
+						entry.app.tokenOptions,
+					),
 					platformLogoPath: buildPlatformOauthAppLogoPath(entry.app),
 					platformDescription: entry.app.description,
 				}
@@ -130,6 +134,7 @@ function toPlatformAppPrefillRecord(
 			: null,
 		platform: true,
 		platformAllowedScopes: app.allowedScopes,
+		platformRequiresScopeSelection: requiresScopeSelection(app.tokenOptions),
 		platformLogoPath: buildPlatformOauthAppLogoPath(app),
 		platformDescription: platformConnectDescription(app),
 		createdAt: app.createdAt,
@@ -156,6 +161,7 @@ function toBringYourOwnReconnectRecord(
 		clientId: '',
 		hasClientSecret: false,
 		platformAllowedScopes: undefined,
+		platformRequiresScopeSelection: undefined,
 		platformLogoPath: undefined,
 		platformDescription: undefined,
 	}

@@ -1,3 +1,4 @@
+import { debitUsageKey } from './compute-overage-usage.ts'
 import { env } from 'cloudflare:test'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
@@ -581,3 +582,36 @@ async function checkForgivenCpuReplay(sameHour: boolean) {
 		details: { code: 'org_budget_limit_exceeded', kind: 'user' },
 	})
 }
+
+test('hosted settlement advances progress only for observed usage even if D1 reports a spike', async () => {
+	const { stableUserId: id } = await seedPersonalPro('sample', 'cus_sample')
+	const start = await fund(id)
+	await setRollup(id, 40000)
+	for (const days of [2001, 2001, 2002]) {
+		await rewindDebitCursor()
+		await runCreditDebits({
+			env,
+			now,
+			budgetUnitsByOrg: new Map(),
+			debitUsage: new Map([
+				[
+					debitUsageKey(month, id),
+					{
+						unique_worker_days: days,
+						customer_code_cpu_ms: 0,
+						durable_object_rows_read: 0,
+					},
+				],
+			]),
+		})
+		const progress = await env.APP_DB.prepare(
+			"SELECT accounted_units FROM credit_debit_progress WHERE user_id=? AND month=? AND meter='unique_worker_days'",
+		)
+			.bind(id, month)
+			.first('accounted_units')
+		expect(progress).toBe(days - 2000)
+		expect(await balance(id)).toBe(
+			start - (days - 2000) * oneBillableDayMicroUsd,
+		)
+	}
+})

@@ -499,6 +499,21 @@ export function AccountUsagePage({
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
+						{usage.cronRunout ? (
+							<p role="alert" css={descriptionCss}>
+								At their current rate, scheduled jobs could use your remaining
+								credits within 24 hours. Review Jobs or add credits.
+							</p>
+						) : null}
+						{usage.allowanceAlert ? (
+							<p data-app-price role="status" css={descriptionCss}>
+								{usage.allowanceAlert.cap
+									? `You’ve reached ${usage.allowanceAlert.percent}% of the $${(usage.allowanceAlert.allowanceCents / 100).toLocaleString('en-US')} monthly usage cap. New runs pause at 100% until the next UTC month.`
+									: usage.allowanceAlert.percent === 100
+										? `You’ve used 100% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. New runs require prepaid credits.`
+										: `You’ve used at least ${usage.allowanceAlert.percent}% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. Further runs use prepaid credits after the allowance runs out.`}
+							</p>
+						) : null}
 						{usageBilling ? (
 							<UsageCreditBalances
 								balances={usage.creditBalances}

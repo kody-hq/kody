@@ -22,7 +22,7 @@ export function UsageCreditBalances({
 	prepaidMicroUsd: number
 }) {
 	return (
-		<>
+		<div data-app-price css={{ display: 'contents' }}>
 			<MetadataGrid
 				items={[
 					{
@@ -61,6 +61,6 @@ export function UsageCreditBalances({
 			</p>
 			<p css={descriptionCss}>{runCopy}</p>
 			<p css={descriptionCss}>{creditLimitCopy}</p>
-		</>
+		</div>
 	)
 }

@@ -207,6 +207,7 @@ export class JobsService
 		userId: string
 		jobId: string
 		claimToken: string
+		scheduledStart?: boolean
 		nowMs: number
 	}): Promise<boolean> {
 		return jobsStore(this.env).renewClaimedJob(input)

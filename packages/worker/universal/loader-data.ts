@@ -2294,6 +2294,8 @@ export type AccountIntegrationListItem = {
 	platform?: boolean
 	/** Scope menu for platform apps: the superset an operator verified. */
 	platformAllowedScopes?: Array<string>
+	/** The built-in requires a nonempty selection, including on reconnect. */
+	platformRequiresScopeSelection?: boolean
 	/** Relative serving path of the operator-uploaded provider logo. */
 	platformLogoPath?: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */
@@ -3258,6 +3260,7 @@ type AccountJobsAlarm = {
 }
 
 export type AccountJobsLoaderData = {
+	hourlyJobIds?: Array<string>
 	idleJobs?: Array<{
 		canManage: boolean
 		id: string
@@ -4210,6 +4213,8 @@ export type CreditBalances = {
 }
 
 export type AccountUsageLoaderData = AccountUsageStoryData & {
+	cronRunout?: true
+	allowanceAlert?: { percent: number; allowanceCents: number; cap?: true }
 	ok: true
 	plan: AdminPlanName
 	manualPlan: AdminPlanName

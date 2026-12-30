@@ -349,13 +349,14 @@ primitives:
       - docs/contributing/decisions/0109-bill-customer-code-cpu.md
       - docs/contributing/decisions/0110-monthly-safety-caps.md
       - docs/contributing/decisions/0112-free-plan-closes-purchases.md
+      - docs/contributing/decisions/0113-tracked-cost-allowance.md
 
   - id: billing
     group: auth
     name: Stripe billing
     summary:
-      Purchase closure, Stripe webhooks, customer linking, cancellation,
-      refunds, subscription sync and the admin migration to Free.
+      Prepaid credits, automatic refill, usage settlement, Stripe webhooks,
+      customer linking, cancellation, refunds and subscription conversion.
     code:
       - packages/worker/src/billing/
       - packages/worker/src/app/handlers/stripe-webhook.ts
@@ -367,6 +368,7 @@ primitives:
       - docs/contributing/decisions/0065-org-seats-and-prepaid-credits.md
       - docs/contributing/decisions/0109-bill-customer-code-cpu.md
       - docs/contributing/decisions/0112-free-plan-closes-purchases.md
+      - docs/contributing/decisions/0113-tracked-cost-allowance.md
 
   - id: feature-flags
     group: auth

@@ -27,14 +27,13 @@ counters and storage reserve; `errors.ts` `EntitlementLimitError`,
 Plans: `free`, `standard`, `pro`, `max`. Every plan has a finite limit for every
 resource; no uncapped tier and no env-var backstop.
 
-Kody is free ([0112](../decisions/0112-free-plan-closes-purchases.md)): Free
-carries the limits Pro had, every other plan is floored at Free, and
-[the purchase gate](../../../packages/worker/src/billing/paid-purchases.ts)
-closes checkout, plan changes, transfers, top-ups and new auto-refill charges.
-The billing portal, cancellation, refunds and webhooks serve existing
-subscriptions.
-[Tests](../../../packages/worker/src/billing/paid-purchases.node.test.ts) cover
-the closed gate. Shared test setup opens it for the retained purchase flows.
+Each Free organization shares
+$10 of credit across all members each UTC month. Organizations created at or before launch receive $15
+each month instead. Excess draws down prepaid credits. New subscriptions and
+seat purchases remain closed. Existing subscribers can keep their plan or
+confirm an opt-in conversion to credits. See
+[0113](../decisions/0113-tracked-cost-allowance.md) for the allowance and
+[0110](../decisions/0110-monthly-safety-caps.md) for the absolute caps.
 
 **Columns** (all on `orgs`; plan, ladder, Stripe, gift and credit-eligibility
 state never live on `users`):
@@ -813,9 +812,23 @@ refresh stays an error so the caller or Stripe retries.
 
 ## Monthly safety caps
 
-Every org has a hard stop per UTC month on eleven meters, whatever its plan or
-wallet. The table, the usage mapping and the error text are in
-`packages/worker/universal/monthly-safety-caps.ts`.
+Usage billing has one
+$2,500 credit ceiling per organization per UTC month.
+UserMeter counts usage covered by the allowance and prepaid credits, internal
+write costs and legacy overage debits together. Legacy debits count at face
+value. At 5x, $500
+in tracked cost alone reaches the ceiling. One input alone reaches it at 250,000
+worker days, 25 billion verified CPU milliseconds, 500 billion customer or
+platform rows read, 500 million attributable writes or 125 million runs. The
+shared rate and list prices determine the equivalent thresholds in
+`packages/worker/universal/monthly-safety-caps.ts`. The sampled rollup meters
+are diagnostic for these organizations. Guest trials retain explicit limits
+until claim.
+
+Without a UserMeter binding, Free uses `usageMonthlySafetyCapLimits` in
+`packages/worker/universal/monthly-safety-caps.ts`, including $500 tracked cost
+and 250,000 worker days. The table shows the subscription fallback limits. Guest
+ceilings can lower them.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
@@ -834,11 +847,13 @@ wallet. The table, the usage mapping and the error text are in
 Each cap is about ten times the busiest org's use of that meter in December
 2026, projected to a full month and rounded to a clean number no lower than
 eight times. Durable Object duration read zero for every org then, so that meter
-is not populated yet and its cap is a placeholder. The
-`monthly-safety-cap-enforce` feature flag is the off switch: turned off globally
-or for one org, a reached cap is logged as `monthly-safety-cap-would-reject` and
-work continues. A failed flag read also leaves enforcement off. The Worker
-caches usage and flag decisions separately for one minute.
+is not populated yet and its cap is a placeholder. Rollup checks run only when
+the Worker lacks a `USER_METER` binding or a ceiling override applies. Turning
+off `monthly-safety-cap-enforce` globally or for one org logs those stops as
+`monthly-safety-cap-would-reject`. A failed flag read also leaves rollup
+enforcement off. The Worker caches rollup usage and flag decisions separately
+for one minute. UserMeter always enforces the combined $2,500 UTC monthly
+ceiling independently of this flag.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
@@ -848,16 +863,20 @@ caches usage and flag decisions separately for one minute.
   million rows. The estimate covers SQL cursor writes including indexes,
   successful key changes and alarm operations. A bulk reset counts once. Session
   objects wait for verified ownership. Preview buckets, preview deployments,
-  global objects and implicit runtime writes are excluded. Usage pricing counts
-  attributable writes at 5x list price before analytics sampling. Exclude the
-  counter's own bookkeeping to prevent recursive charges.
+  global objects and implicit runtime writes are excluded. StorageRunner writes
+  use credits at 5x list price. All other attributed writes count only toward
+  the combined cap. The counter bypasses its own observer to avoid recursion.
+- **Runs:** RunLog records one event per new run, including a terminal record
+  with no prior start. Retries and package app HTTP requests add no runs. The
+  rate is $0.004 per thousand runs before the 5x multiplier. UserMeter accrues
+  before analytics sampling.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and
-  realtime compute check. At 100% of any meter it throws `MonthlySafetyCapError`
-  with `code: 'monthly_safety_cap_reached'`, the meter, current usage, cap,
-  month and `resetAt`. Open API maps it to HTTP `429` with that code; MCP
-  carries the same details as entitlement metadata.
+  realtime compute check. At the applicable limit it throws
+  `MonthlySafetyCapError` with `code: 'monthly_safety_cap_reached'`, the meter,
+  current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
+  that code; MCP carries the same details as entitlement metadata.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,

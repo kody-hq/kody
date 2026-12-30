@@ -432,3 +432,70 @@ test('connect page names the destination org and asks multi-org users to pick on
 			.getByRole('link', { name: new RegExp(provider) }),
 	).toHaveCount(0)
 })
+
+test('a built-in device app requires a permission on connect and reconnect without an authorize URL', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(100_000)
+	const id = crypto.randomUUID().slice(0, 8)
+	const slug = `device-${id}`
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	const { origin } = readE2eCloudflareMockState()
+	const base = `${origin}/__mocks/rehearsal/oauth`
+	executeE2eD1Command(`
+		INSERT INTO platform_oauth_apps
+			(slug, provider, label, client_id, token_url, authorize_url, device_authorization_url,
+			flow, allowed_scopes_json, token_options_json, visibility)
+		VALUES ('${slug}', '${slug}', 'Planner', 'rehearsal-client', '${base}/token', '', '${base}/device/authorize',
+			'device', '["rehearsal.read"]', '{"requireScopeSelection":true}', 'published');
+	`)
+	try {
+		const connect = `/connect/oauth?provider=${slug}&org=${user.username}`
+		for (const url of [`${connect}&platform=${slug}`, connect]) {
+			await page.goto(url)
+			await waitForClientHydration(page)
+			const start = page.getByRole('button', {
+				name: 'Start device authorization',
+				exact: true,
+			})
+			if (url === connect) {
+				await expect(start).toHaveCount(0)
+				await page
+					.getByRole('button', { name: `Replace ${slug}`, exact: true })
+					.click()
+			}
+			const picker = page.getByTestId('connect-oauth-scopes')
+			await expect(picker).toBeVisible()
+			await picker.locator('summary').click()
+			const permission = picker.getByRole('checkbox', {
+				name: 'rehearsal.read',
+			})
+			await permission.check()
+			await expect(start).toBeEnabled()
+			await permission.uncheck()
+			await expect(start).toBeDisabled()
+			await expect(
+				page.getByText(/Choose at least one permission/),
+			).toBeVisible()
+			await permission.check()
+			await expect(
+				page.getByText(/Choose at least one permission/),
+			).toHaveCount(0)
+			await start.click()
+			await expect(page.getByTestId('connect-oauth-user-code')).not.toBeEmpty()
+			await expect(
+				page.getByText("You're connected.", { exact: true }),
+			).toBeVisible({
+				timeout: 30_000,
+			})
+		}
+	} finally {
+		executeE2eD1Command(`
+			DELETE FROM user_integrations WHERE platform_app_slug='${slug}';
+			DELETE FROM platform_oauth_apps WHERE slug='${slug}';
+		`)
+	}
+})

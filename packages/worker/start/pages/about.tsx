@@ -55,11 +55,13 @@ export function AboutRoute() {
 				>
 					GitHub
 				</TextLink>
-				. {monthlyAllowanceCopy} See prepaid credit options and the monthly cap
-				on{' '}
-				<TextLink tone="prose" href="/pricing">
-					Pricing
-				</TextLink>
+				<span data-app-price>
+					. {monthlyAllowanceCopy} See prepaid credit options and the monthly
+					cap on{' '}
+					<TextLink tone="prose" href="/pricing">
+						Pricing
+					</TextLink>
+				</span>
 				. Privacy, retention, and subprocessors are described on{' '}
 				<TextLink tone="prose" href="/privacy">
 					Privacy
