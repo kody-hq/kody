@@ -4250,6 +4250,24 @@ export type AccountWaitingLoaderData = {
 	invites: Array<AccountPendingInvite>
 }
 
+/** Waiting across every workspace the person can open. */
+export type PersonWaitingLoaderData = {
+	ok: true
+	workspaces: Array<{
+		slug: string
+		displayName: string | null
+		personal: boolean
+		items: Array<WaitingItem>
+		/** The newest approval requests an agent made for this person. */
+		approvals: Array<{ id: string; note: string | null; createdAt: string }>
+		/** Older requests exist; the workspace's own Waiting page lists them. */
+		moreApprovals: boolean
+		/** Part of this workspace failed to load, so the list may be short. */
+		incomplete: boolean
+	}>
+	invites: Array<AccountPendingInvite>
+}
+
 export type AccountExperimentsLoaderData = {
 	ok: true
 	experimentsOptIn: boolean

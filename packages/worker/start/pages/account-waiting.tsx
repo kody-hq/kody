@@ -179,7 +179,7 @@ export function AccountWaitingPage({
 	)
 }
 
-function renderWaitingBody(
+export function renderWaitingBody(
 	data: AccountWaitingLoaderData,
 	currentHref: string,
 	orgSlug: string | null,

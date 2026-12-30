@@ -641,6 +641,7 @@ export const routes = {
 	account: { href: () => '/account' },
 	accountSecurity: { href: () => '/account/security' },
 	accountChat: { href: () => '/account/chat' },
+	accountInbox: { href: () => '/account/inbox' },
 	accountNotifications: { href: () => '/account/notifications' },
 	accountFeedback: {
 		href: (options?: SearchOptions) => withSearch('/account/feedback', options),

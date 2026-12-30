@@ -265,7 +265,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 		id: 'waiting',
 		title: 'Waiting inbox',
 		file: 'waiting.md',
-		prefixes: ['/account/waiting', '/@{$orgSlug}/-/waiting'],
+		prefixes: ['/account/inbox', '/account/waiting', '/@{$orgSlug}/-/waiting'],
 	},
 	{
 		id: 'experiments',

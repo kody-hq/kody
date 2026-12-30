@@ -410,6 +410,39 @@ export const loadWaitingStatus = createServerFn({ method: 'GET' })
 		return loadAccountWaitingStatus({ env: bindings, user })
 	})
 
+/** The Inbox: what needs the person, across every workspace they can open. */
+export const loadInboxPage = createServerFn({ method: 'GET' })
+	.validator(z.object({}))
+	.handler(async () => {
+		const [{ loadPersonalCollection }, { loadPersonWaitingData }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-waiting-data.ts'),
+			])
+		const { bindings, user } = await loadPersonalCollection(
+			routes.accountInbox.href(),
+		)
+		return loadPersonWaitingData({
+			env: bindings,
+			user,
+			waitUntil: (await import('cloudflare:workers')).waitUntil,
+		})
+	})
+
+export const loadInboxStatus = createServerFn({ method: 'GET' })
+	.validator(z.object({}))
+	.handler(async () => {
+		const [{ loadPersonalCollection }, { loadPersonWaitingStatus }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-waiting-data.ts'),
+			])
+		const { bindings, user } = await loadPersonalCollection(
+			routes.accountInbox.href(),
+		)
+		return loadPersonWaitingStatus({ env: bindings, user })
+	})
+
 export const loadExperimentsPage = createServerFn({ method: 'GET' })
 	.validator(z.object({}))
 	.handler(async () => {
