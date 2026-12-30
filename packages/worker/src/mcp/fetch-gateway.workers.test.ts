@@ -91,6 +91,26 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 		const bucket = 'org:outbound_fetches_per_minute'
 		const windowMs = 60_000
 		const currentMinute = Math.floor(Date.now() / windowMs) * windowMs
+		// The first arrival after rollover was queued in the previous minute.
+		state.storage.sql.exec(
+			'UPDATE wallet_guard_windows SET window_start = ?, count = 999 WHERE bucket = ?',
+			currentMinute - windowMs,
+			bucket,
+		)
+		expect(
+			await instance.admitWalletGuard({
+				nowMs: currentMinute - 1,
+				checks: [{ bucket, windowMs, limit: 1000 }],
+			}),
+		).toEqual({ admitted: true })
+		expect(
+			state.storage.sql
+				.exec(
+					'SELECT window_start, count FROM wallet_guard_windows WHERE bucket = ?',
+					bucket,
+				)
+				.one(),
+		).toMatchObject({ window_start: currentMinute, count: 1 })
 		state.storage.sql.exec(
 			'UPDATE wallet_guard_windows SET window_start = ?, count = 1000 WHERE bucket = ?',
 			currentMinute,
