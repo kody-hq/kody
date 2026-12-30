@@ -7,6 +7,8 @@ import {
 
 const makingGreatAppsGuideEntity = 'guide:making_great_apps'
 
+const appWiki = 'guide:agent_wiki_building_apps'
+
 const appNouns = new Set([
 	'app',
 	'apps',
@@ -48,6 +50,7 @@ type RecommendedStarter = AppStarterEntry & { starter: AppStarterManifest }
 
 export type SearchAppStartersStructured = {
 	guide: string
+	wiki: string
 	starters: Array<{
 		package: string
 		listingId: string
@@ -63,6 +66,7 @@ export function toSearchAppStartersStructured(
 ): SearchAppStartersStructured {
 	return {
 		guide: makingGreatAppsGuideEntity,
+		wiki: appWiki,
 		starters: starters.map((entry) => ({
 			package: entry.packageName,
 			listingId: entry.listingId ?? '',
@@ -80,7 +84,7 @@ export function formatSearchAppStartersMarkdown(
 	const lines = [
 		'## Making an app',
 		'',
-		`Start from a recommended starter and read ${formatMarkdownInlineCode(`search({ entity: "${makingGreatAppsGuideEntity}" })`)} first.`,
+		`Start from a recommended starter and read ${formatMarkdownInlineCode(`search({ entity: "${makingGreatAppsGuideEntity}" })`)} and ${formatMarkdownInlineCode(`search({ entity: "${appWiki}" })`)} first.`,
 	]
 	if (starters.length > 0) {
 		lines.push('')

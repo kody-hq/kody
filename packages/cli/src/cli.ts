@@ -1914,6 +1914,32 @@ async function dispatch(
 						: undefined,
 			})
 			return await runAppCheck({
+				async guide(name, appId) {
+					const apiUrl = destination.apiUrl
+					const token = await accessTokenForOpenApi({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					})
+					const { callOpenApiOperation } = await import('./open-api-client.js')
+					const response = await callOpenApiOperation({
+						operationId: 'packageAppGuide',
+						params: { name, app_id: appId },
+						token,
+						apiUrl,
+						org,
+						signal: AbortSignal.timeout(5000),
+					})
+					if (
+						response &&
+						typeof response === 'object' &&
+						'app_guide' in response &&
+						typeof response.app_guide === 'string'
+					)
+						return response.app_guide
+					return undefined
+				},
 				target,
 				json,
 				io: { stdout: write, stderr: writeErr },

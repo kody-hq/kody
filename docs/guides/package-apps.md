@@ -9,6 +9,9 @@ category: platform
 
 # Package apps
 
+Before building or reviewing an app, read
+[Build a well-made Kody app](/docs/agent-wiki-building-apps).
+
 A package app is a Worker app hosted on `*.kody.run`. For a new app,
 [fork a starter](./making-great-apps.md#fork-a-recommended-starter) or point
 `kody.app.entry` at a [fetch handler](#fetch-handlers). Test with

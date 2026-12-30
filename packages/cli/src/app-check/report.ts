@@ -1,3 +1,4 @@
+import type { Suggestions } from './suggestions.js'
 /**
  * The `kody app check` report: a short `app-check.md` for an agent's context
  * window and an uncapped `app-check.json` sidecar for programmatic use. The
@@ -104,7 +105,8 @@ type AppCheckIssue = {
 	message: string
 }
 
-export type AppCheckReport = {
+export type AppCheckReport = Partial<Suggestions> & {
+	appGuide?: string
 	version: 1
 	cliVersion: string
 	dependencies: Record<string, string>
@@ -453,6 +455,34 @@ export function formatAppCheckMarkdown(report: AppCheckReport): string {
 			),
 		)
 	}
+	lines.push('', '## Suggestions', '')
+	const suggestions = report.suggestions ?? []
+	if (!suggestions.length) lines.push('None observed.')
+	for (const item of suggestions.slice(0, 5))
+		lines.push(
+			`- [${item.check}](${item.guidance}) ${inlineCode(item.selector)} (${item.variant}): ${item.message}`,
+		)
+	lines.push(...remainder(suggestions.length - 5, 'suggestions'))
+	if (report.coverage) {
+		lines.push('', '## Coverage', '')
+		for (const [label, items] of [
+			['Pages', report.coverage.pages],
+			['Interactions', report.coverage.interactions],
+			['Checks', report.coverage.checks],
+			['Not run', report.coverage.notRun],
+		] as const) {
+			lines.push(
+				'- ' + label + ': ' + (items.map(inlineCode).join(', ') || 'none'),
+			)
+		}
+	}
+	lines.push(
+		'',
+		'[Build a well-made Kody app](https://kody.codes/docs/agent-wiki-building-apps.md)',
+		'',
+		"Resolve report failures, investigate checks that couldn't run, and use judgment on advisory suggestions.",
+	)
+	if (report.appGuide) lines.push('', report.appGuide)
 	lines.push('')
 	return lines.join('\n')
 }

@@ -1088,7 +1088,7 @@ export function parsePackageCheckResult(value: unknown): PackageCheckResult {
  * fetch is detected. `offline` skips the server checks and says so.
  */
 const devCheckAppCheckHint =
-	'Run `kody app check` while you develop to see your app on desktop and mobile, in light and dark, then fix what it shows.'
+	"Run `kody app check` while you develop to see your app on desktop and mobile, in light and dark. See guide:agent_wiki_building_apps. Resolve report failures, investigate checks that couldn't run, and use judgment on advisory suggestions."
 
 export async function runDevCheck(input: {
 	target: KodyTarget

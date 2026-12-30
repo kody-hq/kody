@@ -1,3 +1,4 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
 import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -621,6 +622,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -697,6 +699,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -719,6 +722,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			credential_supplier_alias_notice: z.string().optional(),
 			legacy_placeholder_publish_notice: z.string().optional(),
+			app_guide: z.string().optional(),
 			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
@@ -1546,6 +1550,7 @@ async function runExternalPublishAttempt(input: {
 					jitter: true,
 				})
 				const sharedSuccessFields = {
+					...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 					...publishRecordedFields({
 						extras: alreadyPublishedExtras,
 						phaseTimings,
@@ -1902,11 +1907,13 @@ async function runExternalPublishAttempt(input: {
 					previous_commit: result.previous_commit,
 					...publishedExtras.held,
 					...recordedFields,
+					...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 				}
 			}
 			return {
 				...result,
 				...recordedFields,
+				...(await claimAppGuide(input.env.APP_DB, input.packageId)),
 				...(await runD1WithRetry(
 					() =>
 						servingLegacyMigrationPublishFields({

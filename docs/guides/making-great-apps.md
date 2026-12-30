@@ -11,6 +11,9 @@ category: platform
 
 # Making a great app
 
+For design, copy, data and review guidance, read
+[Build a well-made Kody app](/docs/agent-wiki-building-apps).
+
 1. **[Ask who the app is for](#ask-who-the-app-is-for).**
 2. **[Fork a recommended starter](#fork-a-recommended-starter).**
 3. **[Fill in content and logic](#fill-in-content-and-logic)**, keeping the
@@ -27,6 +30,10 @@ visitors sign in and whose data it keeps. Write the answers in the README.
 `search({ query: "make an app" })` lists up to five validated starters under
 "Making an app", ranked, each with a `communityFork` call; pick the one whose
 "Use when" fits. If the lookup times out, search shows what it validated.
+
+Recommended examples include `@kody/app-starter` for general apps,
+`@kody/dashboard-starter` for dashboards and `@kody/remote-starter` for device
+controls.
 
 ### What a starter includes
 
@@ -54,4 +61,5 @@ Entry, client and publishing details: [Package apps](./package-apps.md).
 ## Check it
 
 `kody app check` in the package folder inspects the running app in light, dark
-and phone width; fix what it reports.
+and phone width. Resolve report failures, investigate checks that couldn't run,
+and use judgment on advisory suggestions.

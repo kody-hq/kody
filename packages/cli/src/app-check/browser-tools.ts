@@ -1,3 +1,4 @@
+import type ts from 'typescript'
 /**
  * The browser stack `kody app check` needs, installed into the Kody user cache
  * the first time the check runs and reused after that (the same on-demand
@@ -22,6 +23,7 @@ export const appCheckDependencies = {
 	lighthouse: '13.6.0',
 	'axe-core': '4.14.0',
 	'chrome-launcher': '1.2.3',
+	typescript: '5.9.3',
 } as const
 
 export type PlaywrightPage = {
@@ -52,6 +54,7 @@ export type PlaywrightBrowser = {
 }
 
 export type AppCheckTools = {
+	parser: typeof ts
 	chromium: {
 		launch: (options: Record<string, unknown>) => Promise<PlaywrightBrowser>
 		executablePath: () => string
@@ -124,7 +127,8 @@ export async function loadAppCheckTools(input: {
 		.default as AppCheckTools['lighthouse']
 	const launch = (await importFromCache('chrome-launcher'))
 		.launch as AppCheckTools['launchChrome']
-	return { chromium, axeSource, lighthouse, launchChrome: launch }
+	const parser = require('typescript') as typeof ts
+	return { parser, chromium, axeSource, lighthouse, launchChrome: launch }
 }
 
 export async function ensureChromium(input: {

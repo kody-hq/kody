@@ -1,3 +1,4 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -226,12 +227,16 @@ export const repoPublishSessionCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						commit: result.publishedCommit,
 					})
+					const guide = packageId
+						? await claimAppGuide(ctx.env.APP_DB, packageId)
+						: {}
 					if (held) {
 						return {
 							status: 'held_for_approval' as const,
 							session_id: result.sessionId,
 							published_commit: null,
 							...held,
+							...guide,
 							...(absorbNotice ? { notice: absorbNotice } : {}),
 						}
 					}
@@ -247,6 +252,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 								packageId,
 								commit: result.publishedCommit,
 							}))),
+						...guide,
 						...(absorbNotice ? { notice: absorbNotice } : {}),
 						...(appAccessApprovalNotice
 							? { app_access_approval_notice: appAccessApprovalNotice }

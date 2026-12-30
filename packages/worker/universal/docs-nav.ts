@@ -85,6 +85,22 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 		description: 'Playbooks for the short prompts you copy into your agent.',
 		items: [
 			{ slug: 'agent-wiki', label: 'Agent wiki index' },
+			{ slug: 'agent-wiki-building-apps', label: 'Build a well-made Kody app' },
+			{
+				slug: 'agent-wiki-building-apps-copy-and-components',
+				label: 'Copy and components',
+			},
+			{ slug: 'agent-wiki-building-apps-data', label: 'Data and events' },
+			{
+				slug: 'agent-wiki-building-apps-interface',
+				label: 'Stable interfaces',
+			},
+			{ slug: 'agent-wiki-building-apps-judgment', label: 'Use judgment' },
+			{ slug: 'agent-wiki-building-apps-reliability', label: 'Reliability' },
+			{
+				slug: 'agent-wiki-building-apps-visual-design',
+				label: 'Visual design',
+			},
 			{ slug: 'agent-wiki-chat', label: 'Set up a Chat bot' },
 			{ slug: 'agent-wiki-build', label: 'Build with your agent' },
 			{ slug: 'agent-wiki-repository', label: 'Start work in a repository' },

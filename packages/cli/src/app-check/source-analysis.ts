@@ -1,0 +1,222 @@
+import { readFile, readdir } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+import type ts from 'typescript'
+import { suggest, type Suggestions } from './suggestions.js'
+
+type Parser = typeof ts
+const ignored = new Set([
+	'node_modules',
+	'dist',
+	'build',
+	'coverage',
+	'vendor',
+	'out',
+	'generated',
+	'test',
+	'tests',
+	'__tests__',
+])
+export async function scanSources(
+	root: string,
+	parser: Parser,
+	report: Suggestions,
+) {
+	let remaining = 200
+	async function scan(dir: string): Promise<void> {
+		for (const file of await readdir(dir, { withFileTypes: true })) {
+			if (remaining <= 0) return
+			if (file.name.startsWith('.') || ignored.has(file.name)) continue
+			const path = join(dir, file.name)
+			if (file.isDirectory()) await scan(path)
+			if (
+				!file.isFile() ||
+				!/\.[cm]?[jt]sx?$/.test(file.name) ||
+				/\.(test|spec|generated|gen|d|min)\./.test(file.name)
+			)
+				continue
+			remaining--
+			const source = await readFile(path, 'utf8')
+			const name = relative(root, path)
+			if (source.length > 500000) {
+				report.coverage.notRun.push('Large source: ' + name)
+				continue
+			}
+			analyzeSource(parser, name, source, report)
+		}
+	}
+	await scan(root)
+	if (remaining <= 0) report.coverage.notRun.push('Source files beyond 200')
+	report.coverage.checks.push('retry-key', 'browser-polling')
+}
+
+export function analyzeSource(
+	t: Parser,
+	name: string,
+	source: string,
+	report: Suggestions,
+) {
+	const file = t.createSourceFile(name, source, t.ScriptTarget.Latest, true)
+	const functions = new Map<string, ts.Node>()
+	function visit(node: ts.Node, fn: (n: ts.Node) => void) {
+		fn(node)
+		t.forEachChild(node, (child) => {
+			visit(child, fn)
+		})
+	}
+	visit(file, (node) => {
+		if (t.isFunctionDeclaration(node) && node.name && node.body)
+			functions.set(node.name.text, node.body)
+		if (
+			t.isVariableDeclaration(node) &&
+			node.initializer &&
+			t.isArrowFunction(node.initializer)
+		)
+			functions.set(node.name.getText(), node.initializer.body)
+	})
+	function reads(node: ts.Node, depth = 0): boolean {
+		if (depth > 3) return false
+		if (t.isIdentifier(node)) {
+			const body = functions.get(node.text)
+			return !!body && reads(body, depth + 1)
+		}
+		if (t.isCallExpression(node)) {
+			const callee = node.expression.getText()
+			if (/^(?:(?:window|globalThis)\.)?fetch$/.test(callee)) {
+				const options = node.arguments[1]
+				return (
+					!/kody:ping|heartbeat/i.test(node.getText()) &&
+					(!options ||
+						(t.isObjectLiteralExpression(options) &&
+							options.properties.every(
+								(field) =>
+									t.isPropertyAssignment(field) &&
+									(field.name.getText().replace(/['"]/g, '') !== 'method' ||
+										/^['"]GET['"]$/i.test(field.initializer.getText())),
+							)))
+				)
+			}
+			if (
+				/^(?:localStorage|sessionStorage)\.getItem$|^storage\.(?:get|list)$/.test(
+					callee,
+				)
+			)
+				return true
+			if (reads(node.expression, depth + 1)) return true
+		}
+		return !!t.forEachChild(
+			node,
+			(child) => (!t.isIdentifier(child) && reads(child, depth)) || undefined,
+		)
+	}
+	function add(
+		node: ts.Node,
+		check: 'browser-polling' | 'retry-key',
+		message: string,
+	) {
+		const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1
+		suggest(report, {
+			check,
+			message,
+			selector: name + ':' + line,
+			variant: 'source',
+		})
+	}
+	function repeated(node: ts.Node) {
+		for (let parent = node.parent; parent; parent = parent.parent) {
+			if (
+				t.isCallExpression(parent) &&
+				/(?:^|\.)(retry|withRetry|pRetry)$/.test(parent.expression.getText())
+			)
+				return true
+			if (
+				t.isIterationStatement(parent, false) &&
+				/\b(?:attempts?|retry|retries)\b/i.test(
+					parent.getText().split('{')[0] ?? '',
+				)
+			)
+				return true
+		}
+		return false
+	}
+	function recursive(timer: ts.CallExpression, callback: ts.Expression) {
+		for (let parent = timer.parent; parent; parent = parent.parent) {
+			if (t.isFunctionDeclaration(parent) && parent.name)
+				return callback.getText() === parent.name.text
+			if (t.isVariableDeclaration(parent))
+				return callback.getText() === parent.name.getText()
+		}
+		return false
+	}
+	visit(file, (node) => {
+		if (t.isPropertyAssignment(node)) {
+			const key = node.name.getText().replace(/['"]/g, '')
+			if (
+				key === 'refetchInterval' &&
+				t.isNumericLiteral(node.initializer) &&
+				Number(node.initializer.text) > 0
+			) {
+				add(
+					node,
+					'browser-polling',
+					'refetchInterval is ' +
+						node.initializer.text +
+						' ms. Consider events when available.',
+				)
+			}
+			if (
+				/^idempotency-?key$/i.test(key) &&
+				t.isCallExpression(node.initializer) &&
+				/(^|\.)(randomUUID|uuidv4|nanoid)$/.test(
+					node.initializer.expression.getText(),
+				)
+			) {
+				let operation: ts.Node = node.parent
+				while (
+					t.isObjectLiteralExpression(operation) ||
+					t.isPropertyAssignment(operation)
+				)
+					operation = operation.parent
+				if (t.isCallExpression(operation) && repeated(operation))
+					add(
+						node,
+						'retry-key',
+						key +
+							' calls ' +
+							node.initializer.expression.getText() +
+							' inside a retry. Reuse one key per operation.',
+					)
+			}
+		}
+		if (!t.isCallExpression(node)) return
+		const timer = node.expression.getText().split('.').at(-1)
+		const callback = node.arguments[0]
+		if (
+			!callback ||
+			!(
+				timer === 'setInterval' ||
+				(timer === 'setTimeout' && recursive(node, callback))
+			)
+		)
+			return
+		if (!reads(callback)) return
+		const delay = node.arguments[1]
+		const interval =
+			delay && t.isNumericLiteral(delay) ? ' every ' + delay.text + ' ms' : ''
+		const body = functions.get(callback.getText()) ?? callback
+		const guard = /visibilityState|document.hidden/.test(body.getText())
+			? ' A visibility guard is present.'
+			: ''
+		add(
+			node,
+			'browser-polling',
+			timer +
+				' repeats a read' +
+				interval +
+				'. Consider push events.' +
+				guard +
+				(/clearInterval|clearTimeout/.test(body.getText())
+					? ' The callback clears a timer.'
+					: ''),
+		)
+	})
+}

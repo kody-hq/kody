@@ -470,7 +470,23 @@ kody app check ./my-package --out ./reports/app-check --json
 Read `.kody/app-check/app-check.md` (or the chosen output folder) for
 accessibility, Lighthouse, console errors, and screenshots. Findings are in the
 report, not the exit code. See
-[app quality](https://kody.codes/docs/making-great-apps).
+[app quality](https://kody.codes/docs/making-great-apps) and
+[Build a well-made Kody app](https://kody.codes/docs/agent-wiki-building-apps).
+Resolve report failures, investigate checks that couldn't run, and use judgment
+on advisory suggestions.
+
+Production previews and reused dev servers get passive observations only. For an
+isolated mock run, you can specify CSS selectors in `.kody/app-check.json`. The
+optional `theme` controls run in order, with a reload after dark. Optional
+`clicks` replace automatic discovery and can exercise saves on mock data. The
+report lists skipped checks and interactions.
+
+```json
+{
+	"theme": { "light": "#light", "dark": "#dark", "system": "#system" },
+	"clicks": ["#edit", "#save"]
+}
+```
 
 ### Testing from other devices (`--host`)
 
