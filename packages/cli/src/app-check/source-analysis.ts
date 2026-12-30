@@ -21,10 +21,12 @@ export async function scanSources(
 	parser: Parser,
 	report: Suggestions,
 ) {
-	let remaining = 200
+	const budget = 200
+	let remaining = budget
+	let truncated = false
 	async function scan(dir: string): Promise<void> {
 		for (const file of await readdir(dir, { withFileTypes: true })) {
-			if (remaining <= 0) return
+			if (truncated) return
 			if (file.name.startsWith('.') || ignored.has(file.name)) continue
 			const path = join(dir, file.name)
 			if (file.isDirectory()) await scan(path)
@@ -34,6 +36,10 @@ export async function scanSources(
 				/\.(test|spec|generated|gen|d|min)\./.test(file.name)
 			)
 				continue
+			if (!remaining) {
+				truncated = true
+				return
+			}
 			remaining--
 			const source = await readFile(path, 'utf8')
 			const name = relative(root, path)
@@ -45,7 +51,7 @@ export async function scanSources(
 		}
 	}
 	await scan(root)
-	if (remaining <= 0) report.coverage.notRun.push('Source files beyond 200')
+	if (truncated) report.coverage.notRun.push('Source files beyond ' + budget)
 	report.coverage.checks.push('retry-key', 'browser-polling')
 }
 
@@ -182,11 +188,12 @@ export function analyzeSource(
 		return false
 	}
 	function recursive(timer: ts.CallExpression, callback: ts.Expression) {
+		if (!t.isIdentifier(callback)) return false
+		const body = helperBody(callback)
+		if (!body) return false
 		for (let parent = timer.parent; parent; parent = parent.parent) {
-			if (t.isFunctionDeclaration(parent) && parent.name)
-				return callback.getText() === parent.name.text
-			if (t.isVariableDeclaration(parent))
-				return callback.getText() === parent.name.getText()
+			if (parent === body) return true
+			if (t.isFunctionLike(parent)) return false
 		}
 		return false
 	}
