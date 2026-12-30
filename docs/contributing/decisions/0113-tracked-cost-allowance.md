@@ -50,10 +50,16 @@ checkpoint commit together. On retry the ledger determines the amount already
 paid. A lagging checkpoint catches up from UserMeter and a restored UserMeter
 recovers at least the last committed checkpoint. Organizations without a wallet
 fall outside the sweep. UserMeter saves their covered usage to D1 when they
-cross a whole dollar or exhaust the allowance.
+cross a whole dollar or exhaust the allowance. Each delivery attempt carries the
+original send time and identifier. UserMeter admits deliveries within one minute
+of that send time and pins replay history at batch entry through any queue or
+database waits. A delivery outside that window raises an accrual error because
+the meter can no longer establish whether it already committed.
 
 Excess consumes the organization's prepaid balance. Stop new work when the
-allowance and balance are exhausted. Keep the existing wallet, micro-dollar
+allowance and balance are exhausted. If the balance check fails or times out,
+deny admission, including public package app traffic, until the meter can verify
+headroom under the combined ceiling. Keep the existing wallet, micro-dollar
 ledger and payment references. Owners can buy credits and opt into automatic
 refills. Below the selected threshold, refill toward the target within the
 remaining UTC calendar-month maximum. Auto-refill starts off. The defaults are

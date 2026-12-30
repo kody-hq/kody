@@ -202,7 +202,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-03-01',
 		defaultEnabled: true,
 		description:
-			'Hard-stop new compute for an org at 100 percent of any monthly safety cap. Turn off globally or for one org to log the stop without rejecting; threshold crossings are still recorded.',
+			'Enforce rollup caps when USER_METER is absent or a ceiling override applies. Turn off globally or per org to log rollup stops only. The combined $2,500 monthly ceiling in UserMeter always applies.',
 		// Intentionally no successMetric: a safety stop, not a product
 		// experiment.
 	},

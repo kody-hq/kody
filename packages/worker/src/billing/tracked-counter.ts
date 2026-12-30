@@ -23,13 +23,13 @@ export type UsageStop =
 	| { kind: 'cap'; cost: number }
 
 export const nanosPerMicro = 1_000
-// A single retry with the same identifier must fit inside the replay window.
 export const trackedWriteTimeoutMs = 10_000
-const replayWindowMs = 60_000
+const deliveryWindowMs = 60_000
 const replayChunkSize = 256
 
 export type TrackedDelta = {
 	id: string
+	sentAtMs: number
 	at: string
 	nanos: number
 	overhead?: boolean
@@ -217,9 +217,18 @@ export class TrackedUsageCounter {
 	}
 
 	async add(delta: TrackedDelta) {
+		// Both attempts share a send time independent of the age of the event.
+		// Reject an ambiguous late arrival before it can enter a new batch.
+		const received = Date.now()
+		if (!(Math.abs(received - delta.sentAtMs) <= deliveryWindowMs)) {
+			throw new Error('Tracked usage delivery outside the replay window')
+		}
 		if (!this.batch) {
 			const deltas = new Map<string, Array<TrackedDelta>>()
-			const done = this.flush(deltas, this.last)
+			// Two accepted deliveries can arrive up to two windows apart with
+			// clock skew. Freeze the cutoff before any queue or database waits.
+			const replayFrom = received - 2 * deliveryWindowMs
+			const done = this.flush(deltas, replayFrom, this.last)
 			this.batch = { deltas, done }
 			this.last = done
 		}
@@ -233,6 +242,7 @@ export class TrackedUsageCounter {
 
 	private async flush(
 		batches: Map<string, Array<TrackedDelta>>,
+		replayFrom: number,
 		previous?: Promise<void>,
 	) {
 		// A failed batch rejects its own RPCs. They retry with the original
@@ -243,25 +253,29 @@ export class TrackedUsageCounter {
 		await new Promise((resolve) => setTimeout(resolve, 5))
 		this.batch = undefined
 		try {
-			for (const [month, deltas] of batches) await this.persist(month, deltas)
+			for (const [month, deltas] of batches)
+				await this.persist(month, deltas, replayFrom)
 		} finally {
 			if (!this.batch) this.last = undefined
 		}
 	}
 
-	private async persist(month: string, deltas: Array<TrackedDelta>) {
+	private async persist(
+		month: string,
+		deltas: Array<TrackedDelta>,
+		replayFrom: number,
+	) {
 		const checkpoints = await funding(this.db, this.org, month)
 		const account = checkpoints[0]
 		if (!account) return
 		const row = reconcile(this.sql, month, checkpoints)
 		const recent: Array<string> = JSON.parse(row.recent)
 		const ids = new Set(recent)
-		// Keep the common case in the counter row. Under sustained load retain
-		// whole chunks for longer than both RPC deadlines, even across eviction.
-		const now = Date.now()
+		// Serialized batches prune only chunks older than their first arrival's
+		// cutoff, so a stalled flush cannot erase a queued retry's history.
 		for (const chunk of this.sql.exec<{ ids: string }>(
 			'SELECT ids FROM tracked_replay WHERE created >= ?',
-			now - replayWindowMs,
+			replayFrom,
 		)) {
 			for (const id of JSON.parse(chunk.ids) as Array<string>) ids.add(id)
 		}
@@ -294,13 +308,10 @@ export class TrackedUsageCounter {
 		)
 		row.cost += cost
 		if (recent.length >= replayChunkSize) {
-			this.sql.exec(
-				'DELETE FROM tracked_replay WHERE created < ?',
-				now - replayWindowMs,
-			)
+			this.sql.exec('DELETE FROM tracked_replay WHERE created < ?', replayFrom)
 			this.sql.exec(
 				'INSERT INTO tracked_replay VALUES (?,?)',
-				now,
+				Date.now(),
 				JSON.stringify(recent),
 			)
 			recent.length = 0

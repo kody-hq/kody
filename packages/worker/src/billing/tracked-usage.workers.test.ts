@@ -3,7 +3,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { assertWithinMonthlySafetyCaps } from '#worker/entitlements/monthly-safety-caps.ts'
 import { parseComputeOverageLimitMessage } from '#worker/entitlements/errors.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
@@ -398,6 +398,7 @@ test('one burst writes one monthly row, including replay protection', async () =
 	})
 	const deltas = Array.from({ length: 32 }, () => ({
 		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
 		at: now.toISOString(),
 		nanos: 25,
 	}))
@@ -466,10 +467,15 @@ test('a restore preserves unpaid December reservations in January', async () => 
 	expect((await nextMonth()).prepaidMicroUsd).toBe(510_000_000)
 })
 
-test('a lost reply can be replayed after a burst larger than the inline id buffer', async () => {
+test('a queued retry survives a slow flush after replay chunk rotation', async () => {
 	const { userId } = await seed()
 	const stub = env.USER_METER.get(env.USER_METER.idFromName(userId))
-	const first = { id: crypto.randomUUID(), at: now.toISOString(), nanos: 1 }
+	const first = {
+		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
+		at: now.toISOString(),
+		nanos: 1,
+	}
 	await runInDurableObject(stub, async (instance) => {
 		await instance.addTrackedUsage(first)
 		await Promise.all(
@@ -477,12 +483,27 @@ test('a lost reply can be replayed after a burst larger than the inline id buffe
 				instance.addTrackedUsage({ ...first, id: crypto.randomUUID() }),
 			),
 		)
+		// Both RPCs arrive promptly, then the batch stalls before persistence.
+		const retry = instance.addTrackedUsage(first)
+		const fresh = instance.addTrackedUsage({
+			...first,
+			id: crypto.randomUUID(),
+		})
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 180_000)
+		try {
+			await Promise.all([retry, fresh])
+			await expect(instance.addTrackedUsage(first)).rejects.toThrow(
+				'outside the replay window',
+			)
+		} finally {
+			clock.mockRestore()
+		}
 	})
 	const meter = userMeterRpc({ env, userId })
 	await meter.addTrackedUsage(first)
 	expect(await meter.trackedUsageSnapshot(month)).toEqual({
-		cost: 301,
-		covered: 301,
+		cost: 302,
+		covered: 302,
 		allowanceCents: 1000,
 		prepaidMicroUsd: 0,
 	})

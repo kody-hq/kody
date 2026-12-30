@@ -847,11 +847,13 @@ ceilings can lower them.
 Each cap is about ten times the busiest org's use of that meter in December
 2026, projected to a full month and rounded to a clean number no lower than
 eight times. Durable Object duration read zero for every org then, so that meter
-is not populated yet and its cap is a placeholder. The
-`monthly-safety-cap-enforce` feature flag is the off switch: turned off globally
-or for one org, a reached cap is logged as `monthly-safety-cap-would-reject` and
-work continues. A failed flag read also leaves enforcement off. The Worker
-caches usage and flag decisions separately for one minute.
+is not populated yet and its cap is a placeholder. Rollup checks run only when
+the Worker lacks a `USER_METER` binding or a ceiling override applies. Turning
+off `monthly-safety-cap-enforce` globally or for one org logs those stops as
+`monthly-safety-cap-would-reject`. A failed flag read also leaves rollup
+enforcement off. The Worker caches rollup usage and flag decisions separately
+for one minute. UserMeter always enforces the combined $2,500 UTC monthly
+ceiling independently of this flag.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.

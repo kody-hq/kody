@@ -347,6 +347,7 @@ test('a reached cap stops every gated entry point, and last month does not count
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
 	await userMeterRpc({ env, userId: stoppedId }).addTrackedUsage({
 		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
 		at: now.toISOString(),
 		nanos: 2_500_000_000_000,
 	})

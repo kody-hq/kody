@@ -39,6 +39,7 @@ export async function accrueTrackedUsage(
 			event.eventType === 'durable_object_rows_written' &&
 			event.entityId !== customerWriteClass,
 		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
 	}
 	const send = () =>
 		withDeadline(
