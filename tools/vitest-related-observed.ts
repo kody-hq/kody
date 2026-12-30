@@ -13,6 +13,11 @@ import type { TestSpecification, Vitest } from 'vitest/node'
 import { isExecutedDirectly } from './node-runtime.ts'
 import { unitTestProjects } from './unit-test-projects.ts'
 import {
+	affectedFiles,
+	localReplacements,
+	trackedSources,
+} from './test-imports.ts'
+import {
 	capPrePushTests,
 	mergeTestModuleMapShards,
 	pickTestModuleMap,
@@ -25,9 +30,9 @@ import {
 } from './test-module-map.ts'
 
 /**
- * Pre-push unit tests for one project: the tests that loaded a pushed path in
- * a recent CI run (see `test-module-map.ts`), or `vitest related` without a
- * map, capped per project to the tests closest to the pushed paths.
+ * Pre-push and CI run the same affected tests without a network round trip.
+ * Use the import graph by default. An existing CI map provides observed
+ * runtime edges. Vitest's own traversal is available for comparison.
  *
  *   node tools/vitest-related-observed.ts --project node-unit <paths...>
  */
@@ -118,6 +123,9 @@ function localTrees() {
 function loadTestModuleMap(project: string) {
 	const cacheDir = resolve('node_modules/.cache/kody/test-module-map')
 	mkdirSync(cacheDir, { recursive: true })
+	const history = localTrees()
+	const local = readTestModuleMap(cacheDir, project, history, [])
+	if (local || process.env[selectionEnvName] !== 'observed') return local
 	const runIds = gh(
 		[
 			'api',
@@ -136,7 +144,7 @@ function loadTestModuleMap(project: string) {
 	)
 		?.split('\n')
 		.filter(Boolean)
-	return readTestModuleMap(cacheDir, project, localTrees(), runIds ?? [])
+	return readTestModuleMap(cacheDir, project, history, runIds ?? [])
 }
 
 export function readTestModuleMap(
@@ -193,6 +201,8 @@ async function runCappedSpecs(input: {
 	root: string
 	project: string
 	pushed: ReadonlyArray<string>
+	checked: ReadonlySet<string>
+	importDistance?: ReadonlyMap<string, number>
 }) {
 	const { vitest, project } = input
 	const byPath = new Map(
@@ -202,11 +212,21 @@ async function runCappedSpecs(input: {
 		]),
 	)
 	const cap = prePushTestCaps[project] ?? Number.POSITIVE_INFINITY
-	const { run, skipped } = capPrePushTests({
+	const { run: selected, skipped } = capPrePushTests({
 		selected: [...byPath.keys()],
 		pushed: input.pushed,
+		importDistance: input.importDistance,
 		cap,
 	})
+	const run = selected.filter((file) => !input.checked.has(file))
+	if (run.length < selected.length)
+		console.log(
+			'Reused ' +
+				(selected.length - run.length) +
+				' ' +
+				project +
+				' files checked by Ship on this tree.',
+		)
 	if (run.length === 0) {
 		console.log(`pre-push: no ${project} tests to run`)
 		return 0
@@ -216,7 +236,7 @@ async function runCappedSpecs(input: {
 	)
 	if (skipped.length > 0) {
 		console.log(
-			`pre-push: skipped ${skipped.length} more related ${project} test file${skipped.length === 1 ? '' : 's'} (cap ${cap}, closest to the pushed paths first); CI runs the full suite:\n${listTestFiles(skipped)}`,
+			`pre-push: skipped ${skipped.length} more related ${project} test file${skipped.length === 1 ? '' : 's'} (cap ${cap}, closest to the pushed paths first). Nightly Validate covers the rest.`,
 		)
 	}
 	await vitest.standalone()
@@ -230,6 +250,8 @@ async function runCappedSpecs(input: {
 
 async function main() {
 	const args = process.argv.slice(2)
+	const boundary = args.indexOf('--checked')
+	const checked = new Set(boundary === -1 ? [] : args.splice(boundary).slice(1))
 	const projectIndex = args.indexOf('--project')
 	const project = projectIndex === -1 ? undefined : args[projectIndex + 1]
 	if (!project) {
@@ -241,67 +263,81 @@ async function main() {
 		.filter((_, index) => index !== projectIndex && index !== projectIndex + 1)
 		.map((path) => relative(root, resolve(path)).replaceAll('\\', '/'))
 	const forceRelated = process.env[selectionEnvName] === 'related'
-	const map = forceRelated ? null : loadTestModuleMap(project)
+	if (!pushed.length)
+		throw new Error('Expected at least one input for targeted tests.')
+	const direct = pushed.every((file) =>
+		/\.(node|workers)\.test\.tsx?$/.test(file),
+	)
+	const touchesSetup = pushed.some((path) => path.startsWith(setupPathPrefix))
+	const map =
+		direct || forceRelated || process.env.GITHUB_ACTIONS === 'true'
+			? null
+			: loadTestModuleMap(project)
 	const observed = map?.projects.get(project)
 	const { createVitest } = await import('vitest/node')
-	const options = {
+	const vitest = await createVitest('test', {
 		project: unitTestProjects(project),
 		run: true,
 		watch: false,
 		passWithNoTests: true,
-	}
-
-	if (map && observed) {
-		const vitest = await createVitest('test', options)
-		try {
-			const specs = await vitest.globTestSpecifications()
-			const byPath = new Map(
-				specs.map((spec) => [
-					relative(root, spec.moduleId).replaceAll('\\', '/'),
-					spec,
-				]),
-			)
-			const { selected, unmapped } = selectObservedTests({
-				observed,
-				testFiles: [...byPath.keys()],
-				changed: new Set(pushed),
-			})
-			console.log(
-				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in tree ${map.tree.slice(0, 12)}` +
-					(unmapped.length > 0 ? ` (${unmapped.length} new or unmapped)` : '') +
-					`. ${selectionEnvName}=related uses vitest related instead.`,
-			)
-			return await runCappedSpecs({
-				vitest,
-				specs: selected.map((path) => byPath.get(path)!),
-				root,
-				project,
-				pushed,
-			})
-		} finally {
-			await vitest.close()
-		}
-	}
-
-	const touchesSetup = pushed.some((path) => path.startsWith(setupPathPrefix))
-	console.log(
-		touchesSetup
-			? `pre-push: no CI test module map for ${project}; every ${project} test is related because ${setupPathPrefix} changed`
-			: forceRelated
-				? `pre-push: ${selectionEnvName}=related; using vitest related`
-				: `pre-push: no matching CI test module map for ${project}; using vitest related`,
-	)
-	const vitest = await createVitest('test', {
-		...options,
-		...(touchesSetup
-			? {}
-			: { related: pushed.map((path) => resolve(root, path)) }),
+		...(forceRelated && !touchesSetup
+			? { related: pushed.map((path) => resolve(root, path)) }
+			: {}),
 	})
 	try {
-		const specs = touchesSetup
-			? await vitest.globTestSpecifications()
-			: await vitest.getRelevantTestSpecifications()
-		return await runCappedSpecs({ vitest, specs, root, project, pushed })
+		const specs =
+			forceRelated && !touchesSetup
+				? await vitest.getRelevantTestSpecifications()
+				: await vitest.globTestSpecifications()
+		const byPath = new Map(
+			specs.map((spec) => [
+				relative(root, spec.moduleId).replaceAll('\\', '/'),
+				spec,
+			]),
+		)
+		const testFiles = [...byPath.keys()]
+		let selected: Array<string>
+		let importDistance: Map<string, number> | undefined
+		if (forceRelated || touchesSetup) {
+			selected = testFiles
+		} else if (direct) {
+			selected = pushed.filter((file) => byPath.has(file))
+		} else {
+			const replacements = localReplacements(
+				root,
+				vitest.projects.flatMap((p) => p.vite.config.resolve.alias),
+			)
+			const distances = affectedFiles(pushed, trackedSources(), replacements)
+			importDistance = distances
+			// Older observations may add runtime dependencies, but never hide
+			// a new import in the current tree.
+			if (observed) {
+				const runtime = selectObservedTests({
+					observed,
+					testFiles,
+					changed: new Set(pushed),
+				})
+				for (const file of runtime.selected) {
+					if (observed.has(file))
+						importDistance.set(
+							file,
+							Math.min(importDistance.get(file) ?? Infinity, 2),
+						)
+					else if (!importDistance.has(file))
+						importDistance.set(file, Number.MAX_SAFE_INTEGER)
+				}
+			}
+			selected = testFiles.filter((file) => distances.has(file))
+		}
+		return await runCappedSpecs({
+			vitest,
+			specs: selected.map((file) => byPath.get(file)!),
+			root,
+			project,
+			pushed,
+			checked,
+			importDistance,
+		})
 	} finally {
 		await vitest.close()
 	}

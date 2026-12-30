@@ -298,22 +298,54 @@ test('Validate and Desktop binaries fit together on GitHub Free for a native PR'
 
 test.each([
 	['pull_request', true, {}, []],
-	['pull_request', false, { native: 'false' }, linux],
-	['pull_request', false, {}, full],
-	['pull_request', false, { native: 'true' }, full],
+	['pull_request', false, { native: 'false' }, ['static', 'checks']],
+	[
+		'pull_request',
+		false,
+		{},
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
+	[
+		'pull_request',
+		false,
+		{ native: 'true' },
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
+	['pull_request', false, { builder_tree: 'a'.repeat(40) }, ['static']],
 	['schedule', false, {}, full],
 	['push', false, { skip: 'true' }, []],
-	['push', false, { skip: 'false' }, [...linux, 'cli_windows']],
+	['push', false, { skip: 'false', native: 'false' }, ['static', 'checks']],
+	[
+		'merge_group',
+		false,
+		{ skip: 'false', native: 'false' },
+		['static', 'checks'],
+	],
+	['push', false, { skip: 'false' }, ['static', 'checks', 'cli_windows']],
+	[
+		'merge_group',
+		false,
+		{ skip: 'false' },
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
+	['workflow_dispatch', false, {}, ['static', 'checks', 'cli_windows']],
 ] as const)(
 	'selects runners for %s with draft=%s and outputs %j',
 	(event, draft, outputs, expected) => {
 		const github = {
 			event_name: event,
-			ref: event === 'pull_request' ? 'refs/pull/1/merge' : 'refs/heads/main',
+			ref:
+				event === 'pull_request'
+					? 'refs/pull/1/merge'
+					: event === 'merge_group'
+						? 'refs/heads/gh-readonly-queue/main/pr-1'
+						: 'refs/heads/main',
 			event: { pull_request: { draft } },
 		}
 		const lookup = evaluate(jobs.tested_tree!.if!, { github })
-		expect(lookup).toBe(!draft && event !== 'schedule')
+		expect(lookup).toBe(
+			!draft && event !== 'schedule' && event !== 'workflow_dispatch',
+		)
 		const inputs = { nightly: event === 'schedule' }
 		const needs = {
 			tested_tree: { result: lookup ? 'success' : 'skipped', outputs },
@@ -328,6 +360,195 @@ test.each([
 		expect(requested.sort()).toEqual(expected.toSorted())
 	},
 )
+
+test('only Nightly Validate selects the entire suite, including a manual nightly dispatch', () => {
+	const nightly = workflow('nightly-validate')
+	expect(nightly.on.schedule).toEqual([{ cron: '23 9 * * *' }])
+	expect(nightly.jobs.suite).toMatchObject({ with: { nightly: true } })
+	const checks = jobs.checks!
+	expect(checks.outputs?.targeted_tree).toContain('steps.targeted.outputs.tree')
+	const targeted = checks.steps.find((step) => step.id === 'targeted')!
+	expect(targeted.run).toBe('node tools/ci/test-changes.ts')
+	for (const enabled of [true, false]) {
+		const context = {
+			inputs: { nightly: enabled },
+			github: { event_name: 'workflow_dispatch' },
+			needs: { tested_tree: { result: 'skipped', outputs: {} } },
+		}
+		for (const id of ['node', 'workers', 'e2e', 'ui_verify', 'cli'])
+			expect(evaluate(jobs[id]!.if!, context)).toBe(enabled)
+		expect(evaluate(targeted.if!, context)).toBe(!enabled)
+		expect(
+			evaluate(
+				checks.steps.find((step) => step.id === 'registry')!.if!,
+				context,
+			),
+		).toBe(enabled)
+	}
+})
+
+test('builder verification uses main policy and is opt-in for same-repo PRs only', () => {
+	const job = jobs.tested_tree!
+	const verifier = job.steps.find((s) => s.id === 'builder')!
+	expect(verifier.run).toContain("git show 'HEAD^1:tools/ci/ship-evidence.ts'")
+	const repository = 'kody-hq/kody'
+	const context = {
+		github: {
+			event_name: 'pull_request',
+			repository,
+			event: {
+				pull_request: {
+					head: { repo: { full_name: repository, fork: false } },
+					base: { ref: 'main' },
+				},
+			},
+		},
+		env: { SHIP_BUILDER_KEYS: 'key', VALIDATE_NO_CACHE: 'false' },
+		inputs: { nightly: false },
+	}
+	const enabled = (changes: Partial<typeof context>) =>
+		evaluate(verifier.if!, { ...context, ...changes })
+	expect(enabled({})).toBe(true)
+	for (const event_name of [
+		'push',
+		'merge_group',
+		'workflow_dispatch',
+		'schedule',
+	]) {
+		expect(enabled({ github: { ...context.github, event_name } })).toBe(false)
+	}
+	expect(enabled({ env: { ...context.env, SHIP_BUILDER_KEYS: '' } })).toBe(
+		false,
+	)
+	expect(enabled({ env: { ...context.env, VALIDATE_NO_CACHE: 'true' } })).toBe(
+		false,
+	)
+	expect(enabled({ inputs: { nightly: true } })).toBe(false)
+	context.github.event.pull_request.head.repo.fork = true
+	expect(enabled({})).toBe(false)
+	context.github.event.pull_request.head.repo = {
+		full_name: 'another/repo',
+		fork: false,
+	}
+	expect(enabled({})).toBe(false)
+	for (const outcome of ['success', 'failure', 'skipped']) {
+		const tree = 'a'.repeat(40)
+		expect(
+			evaluate(job.outputs!.builder_tree!, {
+				steps: { builder: { outcome, outputs: { tree } } },
+			}),
+		).toBe(outcome === 'success' ? tree : '')
+	}
+})
+
+test('signed checks keep the release build, skew validation, upload and required gate', () => {
+	const tree = 'b'.repeat(40)
+	const context = {
+		needs: { tested_tree: { outputs: { builder_tree: tree } } },
+		steps: { worker_bundles: { outcome: 'success' } },
+	}
+	const steps = jobs.static!.steps
+	for (const id of [
+		'worker_bundles',
+		'deploy_rehearsal_filter',
+		'worker_skew',
+	]) {
+		expect(evaluate(steps.find((step) => step.id === id)!.if!, context)).toBe(
+			true,
+		)
+	}
+	expect(
+		evaluate(
+			steps.find((step) =>
+				String(step.with?.name).startsWith('worker-release-'),
+			)!.if!,
+			context,
+		),
+	).toBe(true)
+	const independent = steps.find((step) => step.run === 'pnpm run docs:check')!
+	expect(evaluate(independent.if!, context)).toBe(false)
+	expect(
+		evaluate(independent.if!, { needs: { tested_tree: { outputs: {} } } }),
+	).toBe(true)
+	const needs: Needs = Object.fromEntries(
+		(jobs.validate!.needs as Array<string>).map((id) => [
+			id,
+			{ result: 'skipped' },
+		]),
+	)
+	needs.tested_tree = {
+		result: 'success',
+		outputs: { builder_tree: tree, skip: 'false' },
+	}
+	needs.static = {
+		result: 'success',
+		outputs: {
+			release_tree: tree,
+			skew_checked_base: 'true',
+			deploy_rehearsal_required: 'false',
+		},
+	}
+	const pr = { event: 'pull_request', isForkPr: false }
+	expect(classifyValidateNeeds(needs, pr).verdict).toBe('pass')
+	for (const options of [
+		{ event: 'push' },
+		{ ...pr, nightly: true },
+		{ ...pr, isForkPr: true },
+	]) {
+		expect(classifyValidateNeeds(needs, options).verdict).toBe('fail')
+	}
+	for (const job of [...Object.keys(needs), 'new_job']) {
+		const failed = { ...needs, [job]: { ...needs[job], result: 'failure' } }
+		expect(classifyValidateNeeds(failed, pr).verdict).toBe('fail')
+	}
+	expect(
+		classifyValidateNeeds({ ...needs, workers: undefined }, pr).verdict,
+	).toBe('fail')
+	expect(
+		classifyValidateNeeds(
+			{
+				...needs,
+				tested_tree: { result: 'success', outputs: { skip: 'false' } },
+			},
+			pr,
+		).verdict,
+	).toBe('fail')
+	for (const changes of [
+		{ release_tree: 'a'.repeat(40) },
+		{ release_tree: '' },
+		{ skew_checked_base: '' },
+		{ deploy_rehearsal_required: 'true' },
+	]) {
+		const invalid = {
+			...needs,
+			static: {
+				result: 'success',
+				outputs: { ...needs.static.outputs, ...changes },
+			},
+		}
+		expect(classifyValidateNeeds(invalid, pr).verdict).toBe('fail')
+	}
+})
+
+test('platform checks ignore the previous PR head but keep push and queue bases', () => {
+	const base = jobs.tested_tree!.steps.find((step) => step.id === 'paths')!.env!
+		.EVENT_BASE!
+	const event = { before: 'previous-head', action: 'synchronize' }
+	expect(
+		evaluate(base, { github: { event_name: 'pull_request', event } }),
+	).toBe('')
+	expect(evaluate(base, { github: { event_name: 'push', event } })).toBe(
+		'previous-head',
+	)
+	expect(
+		evaluate(base, {
+			github: {
+				event_name: 'merge_group',
+				event: { merge_group: { base_sha: 'queue-base' } },
+			},
+		}),
+	).toBe('queue-base')
+})
 
 test('PR skew and migration checks use the base of the checked-out merge tree', () => {
 	for (const id of ['static', 'node']) {
@@ -588,6 +809,13 @@ test('native coverage uses the CLI install on Linux and Windows and an alternate
 		mac.steps.some((step) => step.uses === './.github/actions/host-commands'),
 	).toBe(true)
 	expect(fallback.steps).toEqual(mac.steps)
+	const macCli = mac.steps.find((step) => step.id === 'mac_cli')!
+	expect(macCli.run).toBe(
+		'node tools/targeted-tests.ts cli test/command-sandbox.test.ts test/local-publish-build.test.ts',
+	)
+	for (const nightly of [true, false, undefined]) {
+		expect(evaluate(macCli.if!, { inputs: { nightly } })).toBe(nightly === true)
+	}
 	const arm = workflow('windows-arm-main')
 	expect(Object.keys(arm.on).sort()).toEqual([
 		'workflow_call',
