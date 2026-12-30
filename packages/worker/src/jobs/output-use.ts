@@ -3,6 +3,7 @@ import {
 	type DeploymentEnvLike,
 } from '#app/deployment-env.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 
 // An enabled trigger acts as a person for billing. Its credential still
@@ -45,16 +46,18 @@ export async function recordOutputUse(
 async function stampOutput(db: D1Database, packageId: string) {
 	const now = new Date()
 
-	const result = await db
-		.prepare(`UPDATE saved_packages SET output_used_at = ?,
+	const result = await runD1WithRetry(() =>
+		db
+			.prepare(`UPDATE saved_packages SET output_used_at = ?,
     jobs_warned_at = CASE WHEN jobs_paused_at IS NULL THEN NULL ELSE jobs_warned_at END
     WHERE id = ? AND deleted_at IS NULL AND jobs_observed_at IS NOT NULL
     AND (output_used_at IS NULL OR output_used_at < ?)`)
-		.bind(
-			now.toISOString(),
-			packageId,
-			new Date(now.getTime() - 3600000).toISOString(),
-		)
-		.run()
+			.bind(
+				now.toISOString(),
+				packageId,
+				new Date(now.getTime() - 3600000).toISOString(),
+			)
+			.run(),
+	)
 	return { value: undefined, retain: result.meta.changes > 0 }
 }

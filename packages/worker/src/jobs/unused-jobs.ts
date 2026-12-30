@@ -7,6 +7,7 @@ import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { loadOrgOwnerRecipientEmails } from '#worker/orgs/owner-emails.ts'
 import { jobsData } from './jobs-data.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 
 type Candidate = {
 	id: string
@@ -168,17 +169,34 @@ async function reviewPackage(
 	await db.batch([update, idleJobsAudit(db, row.user_id, row.id, action, jobs)])
 }
 
+export async function observeUnusedJobs(env: Env) {
+	if (!isProductionRuntime(env)) return
+	const stamp = new Date().toISOString()
+	await runD1WithRetry(() =>
+		env.APP_DB.prepare(`UPDATE saved_packages SET jobs_observed_at=?
+ WHERE jobs_observed_at IS NULL AND deleted_at IS NULL AND id IN (
+ SELECT DISTINCT p.id
+ FROM enablements e JOIN saved_packages p ON p.id=e.package_id AND p.user_id=e.org_id JOIN orgs o ON o.id=e.org_id
+ WHERE e.state='on' AND p.deleted_at IS NULL AND p.deleting_at IS NULL AND p.jobs_paused_at IS NULL AND ${freeOrg}
+ AND p.jobs_observed_at IS NULL
+ ORDER BY p.id LIMIT 40)`)
+			.bind(stamp)
+			.run(),
+	)
+}
+
 export async function reviewUnusedJobs(env: Env) {
 	if (!isProductionRuntime(env)) return
 	const now = new Date()
-	const { results } =
-		await env.APP_DB.prepare(`SELECT DISTINCT p.id,p.user_id,p.name,o.slug,p.jobs_warned_at,p.jobs_checked_at
+	const { results } = await runD1WithRetry(() =>
+		env.APP_DB.prepare(`SELECT DISTINCT p.id,p.user_id,p.name,o.slug,p.jobs_warned_at,p.jobs_checked_at
  FROM enablements e JOIN saved_packages p ON p.id=e.package_id AND p.user_id=e.org_id JOIN orgs o ON o.id=e.org_id
  WHERE e.state='on' AND p.deleted_at IS NULL AND p.deleting_at IS NULL AND p.jobs_paused_at IS NULL AND ${freeOrg}
  AND (p.jobs_checked_at IS NULL OR p.jobs_checked_at<=?)
- ORDER BY p.jobs_checked_at,p.id LIMIT 20`)
+ ORDER BY p.jobs_checked_at,p.id LIMIT 40`)
 			.bind(new Date(now.getTime() - day / 2).toISOString())
-			.all<Candidate>()
+			.all<Candidate>(),
+	)
 	// Leave the remaining candidates unclaimed for the next tick if mail stalls.
 	const deadline = now.getTime() + 30000
 	for (const row of results) {
