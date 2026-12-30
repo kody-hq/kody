@@ -812,23 +812,20 @@ refresh stays an error so the caller or Stripe retries.
 
 ## Monthly safety caps
 
-Usage billing has one
-$2,500 credit ceiling per organization per UTC month.
+Usage billing has one $2,500 credit ceiling per organization per UTC month.
 UserMeter counts usage covered by the allowance and prepaid credits, internal
 write costs and legacy overage debits together. Legacy debits count at face
-value. At 5x, $500
-in tracked cost alone reaches the ceiling. One input alone reaches it at 250,000
-worker days, 25 billion verified CPU milliseconds, 500 billion customer or
-platform rows read, 500 million attributable writes or 125 million runs. The
-shared rate and list prices determine the equivalent thresholds in
-`packages/worker/universal/monthly-safety-caps.ts`. The sampled rollup meters
-are diagnostic for these organizations. Guest trials retain explicit limits
-until claim.
+value. One input alone reaches it at 250,000 worker days, 25 billion verified
+CPU milliseconds, 500 billion customer or platform rows read, 500 million
+attributable writes or 125 million runs. The shared usage rates determine the
+equivalent thresholds in `packages/worker/universal/monthly-safety-caps.ts`. The
+sampled rollup meters are diagnostic for these organizations. Guest trials
+retain explicit limits until claim.
 
 Without a UserMeter binding, Free uses `usageMonthlySafetyCapLimits` in
-`packages/worker/universal/monthly-safety-caps.ts`, including $500 tracked cost
-and 250,000 worker days. The table shows the subscription fallback limits. Guest
-ceilings can lower them.
+`packages/worker/universal/monthly-safety-caps.ts`, including 250,000 worker
+days. The table shows the subscription fallback limits. Guest ceilings can lower
+them.
 
 | Meter                               | Cap            |
 | ----------------------------------- | -------------- |
@@ -857,19 +854,16 @@ ceiling independently of this flag.
 
 - **Usage:** month-to-date D1 `usage_rollups`, so a stop can trail real usage by
   about an hour. Dynamic Worker CPU adds the platform and customer code rows.
-  Tracked cost prices worker-compute days, Dynamic Worker CPU, Durable Object
-  duration and rows read at Cloudflare list rates.
-- **Write attribution:** Admin Insights reports Durable Object writes at $1 per
-  million rows. The estimate covers SQL cursor writes including indexes,
-  successful key changes and alarm operations. A bulk reset counts once. Session
-  objects wait for verified ownership. Preview buckets, preview deployments,
-  global objects and implicit runtime writes are excluded. StorageRunner writes
-  use credits at 5x list price. All other attributed writes count only toward
-  the combined cap. The counter bypasses its own observer to avoid recursion.
+- **Write attribution:** Admin Insights reports Durable Object writes. The
+  estimate covers SQL cursor writes including indexes, successful key changes
+  and alarm operations. A bulk reset counts once. Session objects wait for
+  verified ownership. Preview buckets, preview deployments, global objects and
+  implicit runtime writes are excluded. StorageRunner writes use credits. All
+  other attributed writes count only toward the combined cap. The counter
+  bypasses its own observer to avoid recursion.
 - **Runs:** RunLog records one event per new run, including a terminal record
   with no prior start. Retries and package app HTTP requests add no runs. The
-  rate is $0.004 per thousand runs before the 5x multiplier. UserMeter accrues
-  before analytics sampling.
+  rate is $0.02 per thousand runs. UserMeter accrues before analytics sampling.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
   daily counter, on hosted execute admission, and on the package app and
@@ -893,10 +887,9 @@ ceiling independently of this flag.
   for changed keys and includes orgs with a lower ceiling at month-end.
 - **Admin primitives:** `adminMonthlySafetyCapUtilization` (one org, every
   meter), `adminMonthlySafetyCapHeavyOrgs` (top orgs by percent of cap or
-  tracked cost), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`,
-  filter by month and lowest threshold) and
-  `adminMonthlySafetyCapCrossingsAcknowledge`. Core sends no alerts; a package
-  reads these and delivers them.
+  usage), `adminMonthlySafetyCapCrossingsList` (cursor by `afterId`, filter by
+  month and lowest threshold) and `adminMonthlySafetyCapCrossingsAcknowledge`.
+  Core sends no alerts; a package reads these and delivers them.
 - **Telemetry:** log lines `monthly-safety-cap-check` (each sweep),
   `monthly-safety-cap-threshold-crossed` (each new crossing) and
   `monthly-safety-cap-rejected` (each hard stop, with the gate surface).

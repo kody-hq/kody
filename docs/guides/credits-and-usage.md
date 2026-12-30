@@ -10,27 +10,19 @@ category: platform
 # Credits and usage
 
 Open **Usage** in your organization (`/@<slug>/-/usage`) or call `usageGet`. The
-monthly meters reset on the first day of each UTC month and update about once an
+monthly meters reset on the first day of each month and update about once an
 hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-The following rates, limits and alerts take effect when usage billing launches
-for your organization. Usage is free up to
-$10 a month in credits for new organizations.
-As a thank you to early adopters, organizations that existed at launch get
-$15
-in credits every UTC month.
+Each organization gets $10 in free credits each calendar month.
 
 **Usage** shows included credit and purchased or other credit separately. Usage
-spends included credit first. At the start of each UTC month, included credit
-resets to the full allowance. Unused included credit expires. The reset leaves
+spends included credit first. At the start of each month, included credit resets
+to the full allowance. Unused included credit expires. The reset leaves
 purchased and other credit balances untouched.
 
-Usage consumes credits at 5x tracked cost. For example,
-$2 of tracked cost uses
-$10 in credits. After the allowance, usage draws from
-purchased or other credit.
+After the allowance, usage draws from purchased or other credit.
 
 **Runs** cost $0.02 of credit per 1,000 runs. Each execute, job, trigger or
 webhook that creates a run record counts as one run. Package app HTTP requests
@@ -63,8 +55,8 @@ Uncheck the box and save to turn off future automatic charges.
 Refills round up to a whole cent and use at most the remaining monthly maximum.
 For example, if $10 remains, the final refill adds up to $10. Below the
 [Stripe minimum of $0.50 for USD](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts),
-refills pause until the next UTC month. A declined charge turns off auto-refill.
-A pending payment pauses additional purchases and refills until it settles.
+refills pause until the next month. A declined charge turns off auto-refill. A
+pending payment pauses additional purchases and refills until it settles.
 
 ## Existing Pro subscriptions
 
@@ -112,13 +104,13 @@ reads use a separate path and carry no Chat read charge.
 ## When credits run out
 
 On usage billing, once both the monthly allowance and prepaid balance are
-exhausted, buy credits in **Credits** or wait for the next UTC month. At the
-monthly safety cap, contact us about Enterprise to discuss a higher limit.
+exhausted, buy credits in **Credits** or wait for the next month. At the monthly
+safety cap, contact us about Enterprise to discuss a higher limit.
 
 For Pro organizations with an eligible wallet, usage past each include draws
 from the prepaid balance. At $0 you keep the full include. If a meter is over
 its include and the wallet is empty, affected cloud runs stop until the balance
-is positive or the UTC month resets.
+is positive or the month resets.
 
 ## Check a charge
 

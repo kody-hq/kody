@@ -7,7 +7,6 @@ import { publicSignupHref } from '#universal/public-signup-copy.ts'
 import {
 	monthlyAllowanceCopy,
 	monthlyCreditCapCopy,
-	monthlyFreeAllowance,
 	prepaidUsageCopy,
 	runPricingCopy,
 } from '#universal/public-pricing-copy.ts'
@@ -154,10 +153,9 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Kody is free up to {monthlyFreeAllowance} a month for new accounts,
-					then prepaid credits cover further usage. {monthlyAllowanceCopy}{' '}
-					Create unlimited organizations and invite unlimited members without
-					seat fees.
+					{monthlyAllowanceCopy} Prepaid credits cover further usage. Create
+					unlimited organizations and invite unlimited members without seat
+					fees.
 				</p>
 				<p>{prepaidUsageCopy}</p>
 				<p>{runPricingCopy}</p>

@@ -1,11 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { monthlyAllowanceCopy } from '#universal/public-pricing-copy.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { formatCents, formatMicroUsd } from '#universal/credits.ts'
 import type { CreditBalances } from '#universal/loader-data.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { MetadataGrid } from './account-management-components.tsx'
 import {
-	allowanceCopy,
 	creditLimitCopy,
 	formatRunCredits,
 	runCopy,
@@ -29,7 +29,7 @@ export function UsageCreditBalances({
 						label: 'Included credit this month',
 						value: balances
 							? `${formatCents(balances.remainingCents)} of ${formatCents(balances.allowanceCents)} remaining`
-							: 'Pending launch',
+							: 'Unavailable',
 					},
 					{
 						label: 'Purchased and other credit',
@@ -52,11 +52,11 @@ export function UsageCreditBalances({
 			/>
 			<p css={descriptionCss}>
 				{balances
-					? 'Unused included credit expires at the end of each UTC month.'
-					: allowanceCopy}
+					? 'Unused included credit expires at the end of each month.'
+					: monthlyAllowanceCopy}
 			</p>
 			<p css={descriptionCss}>
-				Usage spends included credit first. Each UTC month starts with the full
+				Usage spends included credit first. Each month starts with the full
 				allowance. Purchased and other credit carries forward.
 			</p>
 			<p css={descriptionCss}>{runCopy}</p>

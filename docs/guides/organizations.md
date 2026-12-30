@@ -265,15 +265,12 @@ picks your only org or asks you to choose. For the CLI, use
 
 ## Organization limits
 
-Under the current prepaid policy, new organizations get
-$10 in free credits each UTC calendar
-month. As a thank you to early adopters, organizations that existed at launch
-get $15
-in free credits each UTC calendar month. Unused allowance does not roll over.
+Each organization gets
+$10 in free credits each calendar month. Unused allowance does not roll over.
 Further usage draws from the org's wallet. Usage covered by free credits, manual
-purchases and auto-refills shares a single $2,500 ceiling per organization per
-UTC calendar month. At that ceiling, new runs stop until the monthly reset.
-Contact Kody about Enterprise for a higher ceiling.
+purchases and auto-refills shares a single $2,500
+ceiling per organization per calendar month. At that ceiling, new runs stop
+until the monthly reset. Contact Kody about Enterprise for a higher ceiling.
 
 Auto-refill is off by default. With the default settings, it triggers only below
 $25. A balance of $24.99 triggers a $475.01 refill to $500. The $2,500 limit on
