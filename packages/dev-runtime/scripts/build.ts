@@ -25,6 +25,10 @@ import {
 } from '../../shared/src/publish-builder-artifact.ts'
 import { parseJsonc } from '../../../tools/ci/resource-utils.ts'
 import { isExecutedDirectly } from '../../../tools/node-runtime.ts'
+import {
+	packageGraphFingerprint,
+	packageGraphFingerprintDefine,
+} from '../../../tools/package-graph-fingerprint.ts'
 import { publishBuilderDigestDefine } from '../../../tools/vite-publish-builder.ts'
 import {
 	createLocalWorkerConfig,
@@ -141,7 +145,11 @@ function buildOrigin(skipBuild: boolean) {
 	return droppedBindingKeys(production)
 }
 
-function buildSibling(worker: SiblingWorker, builderDigest: string) {
+function buildSibling(
+	worker: SiblingWorker,
+	builderDigest: string,
+	graphFingerprint: string,
+) {
 	const configPath = join(repoRoot, `packages/${worker}-worker/wrangler.jsonc`)
 	const out = join(workersDir, worker)
 	run('pnpm', [
@@ -159,6 +167,8 @@ function buildSibling(worker: SiblingWorker, builderDigest: string) {
 			? [
 					'--define',
 					`${publishBuilderDigestDefine}:${JSON.stringify(builderDigest)}`,
+					'--define',
+					`${packageGraphFingerprintDefine}:${JSON.stringify(graphFingerprint)}`,
 				]
 			: []),
 	])
@@ -279,8 +289,13 @@ async function main() {
 			'Expected one publish builder artifact in the packaged origin.',
 		)
 	}
+	const graphFingerprint = await packageGraphFingerprint()
 	for (const worker of Object.keys(siblingWorkers) as Array<SiblingWorker>) {
-		boundaryBindings[worker] = buildSibling(worker, builderDigests[0])
+		boundaryBindings[worker] = buildSibling(
+			worker,
+			builderDigests[0],
+			graphFingerprint,
+		)
 	}
 	buildMockCloudflare()
 	copyMigrations()

@@ -3,7 +3,8 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * Serve imported package graphs outside the API isolate.
  *
  * 1. The API resolves direct imports and keys the graph on their serving
- *    commits and artifact rows, plus the org, base URL, and worker version.
+ *    commits and artifact rows, plus the org, base URL, and a fingerprint of
+ *    the code that builds graphs.
  * 2. A throwaway `REPO_SESSION` Durable Object reads or builds the unsigned
  *    graph, checks the served-size limit, signs it, and serializes the response.
  * 3. The API forwards the JSON response body from RPC as a stream.
@@ -53,9 +54,26 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-/** Bump when the unsigned graph or its cache envelope changes. */
+/**
+ * Kill switch: bump to drop every cached graph and client revision. Code
+ * changes need no bump; {@link packageGraphBuilder} covers them.
+ */
 const cacheKeyVersion = 'v7'
 const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
+
+declare const __KODY_PACKAGE_GRAPH_FINGERPRINT__: string
+
+/**
+ * Hash of the code that builds a graph, set at build time by
+ * `tools/package-graph-fingerprint.ts`. Undefined in a build without it, such
+ * as `wrangler dev`, where graphs are then never cached.
+ */
+function packageGraphBuilder() {
+	return typeof __KODY_PACKAGE_GRAPH_FINGERPRINT__ === 'string'
+		? __KODY_PACKAGE_GRAPH_FINGERPRINT__
+		: undefined
+}
+
 const cacheTtlSeconds = 7 * 24 * 60 * 60
 /** KV values cap at 25 MiB; leave headroom for the size metadata. */
 const maxCachedGraphBytes = 20 * 1024 * 1024
@@ -135,6 +153,8 @@ export type IsolatedLocalExecutePackageGraphOutcome =
 	| IsolatedPackageGraphFailure
 
 type PackageGraphCache = {
+	/** {@link packageGraphBuilder} of the Worker that made the key. */
+	builder: string
 	key: string
 	revision: string
 	packageIds: Array<string>
@@ -144,7 +164,8 @@ export type IsolatedLocalExecutePackageGraphServeRequest =
 	IsolatedLocalExecutePackageGraphRequest & {
 		actorUserId: string | null
 		imports: Array<string>
-		cache: PackageGraphCache | null
+		/** Use through {@link cacheForThisBuilder}. */
+		graphCache: PackageGraphCache | null
 		knownRevision?: string
 		validateOutput: boolean
 		packageAppBaseUrl: string | null
@@ -226,7 +247,7 @@ export async function serveLocalExecutePackageGraph(input: {
 				stub.serveIsolatedLocalExecutePackageGraph({
 					...request,
 					imports,
-					cache,
+					graphCache: cache,
 					validateOutput: shouldCheckNativeOutput(env),
 					packageAppBaseUrl: getPackageAppBaseUrl({ env }),
 				}),
@@ -323,12 +344,12 @@ async function signAllowedPackageGraph(
 
 /**
  * Content address for the unsigned graph: org, base URL (baked into
- * rewritten modules), worker version (the rewrite code), and each direct
- * import's package id, serving commit, and artifact rows (a repair rebuilds
- * artifacts at the same commit; dependents of a changed dependency are
- * rebuilt too, so their rows change with it). Throws for an import that does
- * not resolve. Null when a package has no served commit yet; the build then
- * reports why.
+ * rewritten modules), {@link packageGraphBuilder}, and each direct import's
+ * package id, serving commit, and artifact rows (a repair rebuilds artifacts
+ * at the same commit; dependents of a changed dependency are rebuilt too, so
+ * their rows change with it). Throws for an import that does
+ * not resolve. Null when a package has no served commit yet (the build then
+ * reports why) or the building code is unknown.
  */
 async function resolvePackageGraphCacheKey(input: {
 	env: Env
@@ -387,21 +408,33 @@ async function resolvePackageGraphCacheKey(input: {
 				.sort(([left], [right]) => left.localeCompare(right)),
 		])
 	}
+	const builder = packageGraphBuilder()
+	if (!builder) return null
 	parts.sort(([left], [right]) => left.localeCompare(right))
 	const digest = await sha256Hex(
 		JSON.stringify({
 			version: cacheKeyVersion,
-			workerVersion: input.env.CF_VERSION_METADATA?.id ?? null,
+			builder,
 			userId: input.userId,
 			baseUrl: input.baseUrl,
 			packages: parts,
 		}),
 	)
 	return {
+		builder,
 		key: `${cacheKeyPrefix}${digest}`,
 		revision: digest,
 		packageIds: [...new Set(parts.map(([, packageId]) => packageId))],
 	}
+}
+
+/**
+ * The API and this isolate are separate Workers, so during a deploy or a
+ * partial rollback they can run different code. A graph then must not be read
+ * or stored under a key that names the other Worker's code.
+ */
+function cacheForThisBuilder(cache: PackageGraphCache | null | undefined) {
+	return cache && cache.builder === packageGraphBuilder() ? cache : null
 }
 
 async function readCachedPackageGraph(
@@ -627,7 +660,8 @@ export async function runIsolatedLocalExecutePackageGraphServe(
 	input: IsolatedLocalExecutePackageGraphServeRequest,
 ): Promise<IsolatedLocalExecutePackageGraphServeOutcome> {
 	return captureGraphFailure(async () => {
-		const { userId, actorUserId, imports, baseUrl, cache } = input
+		const { userId, actorUserId, imports, baseUrl } = input
+		const cache = cacheForThisBuilder(input.graphCache)
 		let graph = cache
 			? await readCachedPackageGraph(env, cache.key, imports)
 			: null
