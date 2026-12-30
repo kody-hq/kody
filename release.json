@@ -1,12 +1,12 @@
 {
-	"commit": "afbb069d522289f5611b6e1b318edf38e2bbdf5f",
-	"tree": "ab47feb69ccca706b46d142806bef32ceef821d7",
-	"recordedAt": "2026-12-30T00:07:25.679Z",
-	"runId": "52641702220",
+	"commit": "8af633e9cd66cf6c347ec0f5f85f48fb2fa59dba",
+	"tree": "5523b32fe31dc6a2db1736e16560b82d000f6000",
+	"recordedAt": "2026-12-30T00:27:13.869Z",
+	"runId": "52644912892",
 	"versions": {
 		"platform": "46e443d0-5c69-4c62-8735-96a9c67ea253",
 		"runtime": "28d6d1cb-5970-406c-8b8e-071e73325588",
-		"origin": "8a7d96c8-e9dc-41b9-a143-94dc3f280da7"
+		"origin": "c4ebf2d3-1bc3-4c22-9cea-f1185f69ace8"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "6fab8ad8053e885422ac213511a1008935afe4ff:0573-partner-applications.sql",
