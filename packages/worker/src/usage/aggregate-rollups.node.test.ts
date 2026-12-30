@@ -308,6 +308,8 @@ test('aggregateUsageRollups merges current and previous Analytics months with du
 			"blob2 IN ('durable_object_gb_seconds', 'durable_object_rows_read', 'durable_object_platform_rows_read', 'durable_object_rows_written')",
 			'double3 > 0',
 			'AS event_count',
+			"blob2 = 'durable_object_rows_written' AND blob3 != 'StorageRunner'",
+			'AS platform_writes',
 			`blob4 = 'error'`,
 			'AS error_count',
 			`blob4 = 'caught'`,

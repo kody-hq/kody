@@ -1,5 +1,10 @@
 import { createServerFn } from '@tanstack/react-start'
-import { notFound, redirect } from '@tanstack/react-router'
+import {
+	isNotFound,
+	isRedirect,
+	notFound,
+	redirect,
+} from '@tanstack/react-router'
 import { z } from 'zod'
 import {
 	approvalBundleMaxItems,
@@ -18,11 +23,13 @@ export const loadApprovalBundle = createServerFn({ method: 'GET' })
 			{ withWebsiteRead, WebsiteAuthenticationError },
 			{ loadApprovalViewerForSlug },
 			{ loadApprovalBundleView },
+			{ rethrowD1ReplicaRetry },
 			{ setResponseStatus, setResponseHeader },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
 			import('../../src/app/approval-bundle-decisions.ts'),
 			import('../../src/approval-bundles/service.ts'),
+			import('../../src/d1-replica-reads.ts'),
 			import('@tanstack/react-start/server'),
 		])
 		try {
@@ -52,7 +59,11 @@ export const loadApprovalBundle = createServerFn({ method: 'GET' })
 					href: `/login?redirectTo=${encodeURIComponent(href)}`,
 				})
 			}
-			throw error
+			if (isRedirect(error) || isNotFound(error)) throw error
+			rethrowD1ReplicaRetry(error)
+			console.warn('approval-bundle-unavailable')
+			setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
+			return { ok: false, reason: 'failed' } as const
 		}
 	})
 

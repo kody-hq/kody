@@ -46,9 +46,13 @@ test('debit rates price cumulative units exactly', () => {
 
 test('top-up and admin grant amounts are bounded whole cents', () => {
 	expect(validateCreditTopUpCents(1_000)).toEqual({ ok: true, cents: 1_000 })
+	expect(validateCreditTopUpCents(250_000)).toEqual({
+		ok: true,
+		cents: 250_000,
+	})
 	expect(validateCreditAdminGrantCents(1)).toEqual({ ok: true, cents: 1 })
 	expect(
-		[499, 50_001, 10.5, '1000'].filter(
+		[499, 250_001, 10.5, '1000'].filter(
 			(cents) => validateCreditTopUpCents(cents).ok,
 		),
 	).toEqual([])
@@ -78,7 +82,15 @@ test('auto-refill is off by default and needs a $5+ threshold, amount, and cap t
 		ok: true,
 		value: valid,
 	})
+	expect(
+		validateCreditAutoRefillSettings({
+			...valid,
+			amountCents: 50_000,
+			monthlyCapCents: 250_000,
+		}).ok,
+	).toBe(true)
 	for (const invalid of [
+		{ ...valid, monthlyCapCents: 250_001 },
 		{ ...valid, thresholdCents: 499 },
 		{ ...valid, thresholdCents: null },
 		{ ...valid, monthlyCapCents: null },

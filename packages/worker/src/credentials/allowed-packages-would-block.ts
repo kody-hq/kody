@@ -12,6 +12,8 @@
 import { waitUntil } from 'cloudflare:workers'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+
 export type AllowedPackagesWouldBlockAccessKind = 'self_authored' | 'adopted'
 
 export type AllowedPackagesWouldBlockMarker = {
@@ -100,15 +102,17 @@ async function flushPendingMarkers(db: D1Database, delayMs: number) {
 	const markers = [...pending.values()]
 	pending.clear()
 	try {
-		await db.batch(
-			markers.map((marker) =>
-				buildWouldBlockUpsert({
-					db,
-					marker,
-					firstSeenAt: marker.firstSeenAt,
-					lastSeenAt: marker.lastSeenAt,
-					observations: marker.observations,
-				}),
+		await runOnD1Primary(() =>
+			db.batch(
+				markers.map((marker) =>
+					buildWouldBlockUpsert({
+						db,
+						marker,
+						firstSeenAt: marker.firstSeenAt,
+						lastSeenAt: marker.lastSeenAt,
+						observations: marker.observations,
+					}),
+				),
 			),
 		)
 	} catch (error) {

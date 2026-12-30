@@ -17,12 +17,13 @@ export const statusRefreshScript = `<script>
 	const toggle = document.createElement('button')
 	toggle.type = 'button'
 	toggle.textContent = 'Pause updates'
-	const notice = document.createElement('span')
+	const notice = document.querySelector('[data-refresh-notice]') ?? document.createElement('span')
 	notice.setAttribute('aria-live', 'polite')
 	const announcement = document.createElement('span')
 	announcement.setAttribute('role', 'status')
 	announcement.style.cssText = 'position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden'
-	link.after(' ', toggle, ' ', notice, announcement)
+	link.after(' ', toggle, announcement)
+	if (!notice.isConnected) toggle.after(' ', notice)
 	let paused = false
 	let timer
 	let request
@@ -121,7 +122,7 @@ export const statusRefreshScript = `<script>
 			const message = 'Could not refresh. Showing the last available status.'
 			// Fetch errors may contain a recovery URL. Log only the failed phase.
 			console.warn('status_refresh_failed', controller.signal.aborted ? 'timeout' : phase, message)
-			notice.textContent = message
+			notice.textContent = notice.dataset.refreshNotice || message
 		} finally {
 			clearTimeout(timeout)
 			// An immediate resume may have started a newer fetch.

@@ -177,14 +177,15 @@ test('an approval request can be reopened from the sidebar without the original 
 	const user = await seedE2eUser()
 	const id = seedStableUserIdFromEmail(user.email)
 	const bundleId = randomUUID()
+	const items = JSON.stringify([`credential-picks:${randomUUID()}`])
 	const newer = Array.from(
 		{ length: 10 },
 		() =>
-			`('${randomUUID()}','${id}','${id}',NULL,'[]','${new Date().toISOString()}')`,
+			`('${randomUUID()}','${id}','${id}',NULL,'${items}','${new Date().toISOString()}')`,
 	)
 	executeE2eD1Command(`INSERT INTO approval_bundles (id,org_id,person_user_id,note,items_json,created_at) VALUES
 		${newer.join(',')},
-		('${bundleId}','${id}','${id}','Review calendar access','[]','${new Date(Date.now() - 60_000).toISOString()}')`)
+		('${bundleId}','${id}','${id}','Review calendar access','${items}','${new Date(Date.now() - 60_000).toISOString()}')`)
 	await login({ ...user, mode: 'login' })
 	const base = '/@' + user.username + '/-/'
 	await page.goto(base + 'home')

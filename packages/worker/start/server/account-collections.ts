@@ -642,12 +642,14 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			{ loadDocumentHead },
 			{ orgBillingPath },
 			{ checkoutLinkReasons },
+			{ subscriptionSwitchAvailability },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/handlers/org-billing.ts'),
 			import('./document-head.ts'),
 			import('../../universal/org-pages.ts'),
 			import('../../src/billing/checkout-link.ts'),
+			import('../../src/billing/subscription-switch.ts'),
 		])
 		const pathname = orgBillingPath(data.orgSlug)
 		const params = new URLSearchParams()
@@ -681,12 +683,18 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			noticeCode: data.billing,
 		})
 		if (!loaded) throw notFound()
+		// The refresh above can settle a pending cancellation.
+		const switchAvailability = await subscriptionSwitchAvailability({
+			env: bindings,
+			orgId: access.org.id,
+			actorUserId: user.mcpUser.userId,
+		})
 		const payload =
 			data.code && !loaded.notice
 				? { ...loaded, notice: checkoutLinkReasons.codeNotApplied }
 				: loaded
 		return {
-			payload,
+			payload: { ...payload, switchAvailability },
 			head: loadDocumentHead(
 				'orgBilling',
 				pathname,

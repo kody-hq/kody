@@ -1,13 +1,9 @@
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 
 /**
- * Kody is free: nothing new is sold. Checkout, plan changes and transfers, credit
- * top-ups, auto-refill charges and added seats are closed. Stripe webhooks,
- * the billing portal, cancellation and refunds stay open so existing
- * subscriptions can be migrated.
- *
- * Always closed in production. The shared test setup reopens it so the
- * suites for the retained Stripe flows keep running.
+ * Permanent: production permits prepaid usage payments with a durable reservation.
+ * New subscriptions, seats, plan changes and legacy unreserved charges stay
+ * closed. Tests can open those paths to exercise existing integrations.
  */
 export const paidPurchases = isolateState(() => ({ closed: true }))
 
@@ -15,5 +11,9 @@ export function arePaidPurchasesClosed(): boolean {
 	return paidPurchases.current.closed
 }
 
+export function canStartCreditPayment(usagePaymentId: string | undefined) {
+	return Boolean(usagePaymentId) || !arePaidPurchasesClosed()
+}
+
 export const paidPurchasesClosedMessage =
-	'Kody is free now, so there is nothing to buy. An existing subscription can still be managed or canceled on the billing page.'
+	'New subscriptions are closed. Manage existing subscriptions on the billing page or buy prepaid credits for usage on the Credits page.'

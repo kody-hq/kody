@@ -838,6 +838,7 @@ export async function handleMcpRequest({
 			return guardLegacyLaneSseResponse(
 				legacyRequestIds,
 				await settleReplicaReadResponse(response),
+				{ production: env.SENTRY_ENVIRONMENT === 'production' },
 			)
 		}
 		const guestExpiresAt = authContext.context.guestExpiresAt

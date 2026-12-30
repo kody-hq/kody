@@ -1,5 +1,7 @@
 import {
+	type PublisherAssets,
 	matchesAssetDeclaration,
+	verifyPublicPublisherAssets,
 	readAssetManifest,
 } from '#worker/publish-offload/asset-upload.ts'
 import {
@@ -467,8 +469,9 @@ export async function publishFromExternalRef(input: {
 	onChecksStatus?: (status: 'running' | 'passed' | 'failed') => Promise<void>
 	deferBundleCheckToRebuild?: boolean
 	reconciledPush?: boolean
-	/** Verified build whose typecheck ran before the upload. */
 	assetsDigest?: string
+	publisherAssets?: PublisherAssets
+	/** Verified build whose typecheck ran before the upload. */
 	uploadedBuildId?: string
 	/**
 	 * Finish the live tip's finalize even when it is sealed (admin repair of a
@@ -736,8 +739,17 @@ export async function publishFromExternalRef(input: {
 			packageId: source.entity_id,
 		})
 		if (!app) throw new McpCallerError('Asset package not found.')
+		// A private upload may later serve publicly. Record its CLI proof now,
+		// but require a public release history before restoring it publicly.
+		const publisherVerified = await verifyPublicPublisherAssets(
+			input.env.REPO_SESSION_BLOBS,
+			source,
+			assetsDigest,
+			input.publisherAssets,
+		)
 		if (
 			app.isInternetVisible &&
+			!publisherVerified &&
 			assetsDigest !== source.assets_manifest_digest
 		) {
 			const actor = input.publisherRequest?.actor
@@ -939,6 +951,14 @@ export async function publishFromExternalRef(input: {
 					pendingCommit: input.newCommit,
 					requestedByUserId: input.requestedByUserId,
 					pausedExternalPublish: {
+						...(input.assetsDigest &&
+						(input.publisherAssets || !input.uploadedBuildId)
+							? { assetsDigest: input.assetsDigest }
+							: {}),
+						...(input.publisherAssets?.kind === 'cli' &&
+						input.publisherAssets.digest === input.assetsDigest
+							? { assetsBuildId: input.publisherAssets.buildId }
+							: {}),
 						allowForce: input.allowForce === true,
 						destructiveOverwriteConfirmed:
 							input.destructiveOverwriteConfirmed === true,
